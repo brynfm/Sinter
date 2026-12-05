@@ -1,6 +1,7 @@
 """The rename window (spec F): one command, run from a terminal outside the checkout, every Claude Code window, VS
-Code and Antigravity closed. Part 1: F0 (copy itself into the stamp folder, run the copy there, wait) and F1 (every
-precondition checked, the full list refused, nothing changed; then the one question), plus the window record.
+Code and Antigravity closed. F0 (copy itself into the stamp folder, run the copy there, wait); F1 (every precondition
+checked, the full list refused, nothing changed; then the one question); F2-F9 with the S abort table's undo, each
+step and undo step marked in the window record before its act; a rerun resumes from the record.
 
 Stdlib only, never imports cidelib: the checkout moves under it. Old names (`cide`, `CIDE`) are literal by design.
 Never kills, never pushes. Every git call carries GIT_ENV and GIT_FLAGS (no prompt, no background maintenance)."""
@@ -15,7 +16,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,52 @@ DISK_MARGIN_BYTES = 1 << 30  # free disk asked beyond the snapshot estimate (M3)
 LISTED_MAX = 10  # a blocker names at most this many items, then a count
 GIT_TIMEOUT = 60
 REMOTE_TIMEOUT = 30
+CHILD_TIMEOUT = 3600  # one migrate or install run
+RESTAMP_VOID = 4  # `migrate --restamp`: files changed outside this run, rollback closed (T10)
+PLAN_FILE = 'plan.txt'  # F4's plan output, in the stamp folder
+OLD_EXTENSION = 'cide.cide'
+NEW_EXTENSION = 'sinter.sinter'
+SHARED_URL = ('cide.sharedUrl', 'sinter.sharedUrl')  # F3: old -> new, repo-local config
+SHARED_REF = ('refs/cide/shared/main', 'refs/sinter/shared/main')
+SESSION_TITLES = ('coordinator', 'dev', 'tests', 'backup', 'pm', 'pi')  # F9 start order: coordinator first
+UNDO_MARK = 'U:'  # window.json marks of undo steps: `U:<step>`
+
+# Argv templates (spec F4-F9, M). `{rehearse}` alone -> nothing, or `--rehearse DIR` in a rehearsal (`fill`).
+BRANCH_COMMANDS: dict[str, tuple[str, ...]] = {
+    'plan': ('sinter.py', 'migrate', '--stamp', '{stamp}', '{rehearse}'),
+    'apply': ('sinter.py', 'migrate', '--stamp', '{stamp}', '--moved-from', '{old}', '--apply', '{rehearse}'),
+    'rollback_in_run': ('sinter.py', 'migrate', '--rollback', '{stamp}', '--in-run', '{rehearse}'),
+    'rollback_in_run_check': ('sinter.py', 'migrate', '--rollback', '{stamp}', '--in-run', '--check', '{rehearse}'),
+    'rollback_check': ('sinter.py', 'migrate', '--rollback', '{stamp}', '--check', '{rehearse}'),
+    'rollback': ('sinter.py', 'migrate', '--rollback', '{stamp}', '{rehearse}'),
+    'rollback_accept': ('sinter.py', 'migrate', '--rollback', '{stamp}', '--accept-loss', '{rehearse}'),
+    'restamp': ('sinter.py', 'migrate', '--stamp', '{stamp}', '--restamp', '{rehearse}'),
+    'verify': ('sinter.py', 'migrate', '--verify', '{rehearse}'),
+    'install': ('sinter.py', 'install', '--machine', '{machine}', '--apply'),
+    'install_ag': ('sinter.py', 'install', '--harness', 'antigravity', '--apply'),
+    'rename_project': ('skills/sessions/skill/sessions.py', 'rename-project', '--from', '{old}', '--to', '{new}',
+                       '--apply'),  # + --history on F1's y; run from the new checkout (m19)
+}
+OLD_COMMANDS: dict[str, tuple[str, ...]] = {  # the old installer, run from the old checkout at pre-sinter
+    'old_plan': ('cide.py', 'install', '--machine', '{machine}'),
+    'old_apply': ('cide.py', 'install', '--machine', '{machine}', '--apply'),
+    'old_apply_remove': ('cide.py', 'install', '--machine', '{machine}', '--apply', '--remove-extension',
+                         NEW_EXTENSION),
+}
+OLD_PLAN_ITEM = re.compile(r'^  (add|replace|remove|edited|install|update|extra|retire)\s+(\S+)')
+OLD_ALLOWED = {('install', OLD_EXTENSION), ('remove', NEW_EXTENSION)}  # the last step's only acceptable items
+FORWARD = ('F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9')
+RERUN = {'F2': 'forward', 'F3': 'forward', 'F4': 'forward', 'F5': 'abort', 'F6': 'abort', 'F7': 'abort',
+         'F8': 'forward', 'F9': 'forward'}  # a started step (before mark, no after) on a rerun (R2-I6)
+_UNDO_GIT = ('reset', 'git_back', 'folder_back')
+UNDO_ROWS: dict[str, tuple[str, ...]] = {  # S abort table + "Rollback order after F9"
+    'F2': _UNDO_GIT, 'F3': _UNDO_GIT, 'F4': _UNDO_GIT,
+    'F5': ('migrate_rollback', *_UNDO_GIT),
+    'F6': ('migrate_rollback', *_UNDO_GIT, 'old_install'), 'F7': ('migrate_rollback', *_UNDO_GIT, 'old_install'),
+    'F8': ('f8_back', 'migrate_rollback', *_UNDO_GIT, 'old_install'),
+    'F9': ('f8_back', 'migrate_rollback', *_UNDO_GIT, 'old_install'),
+    'after': ('guard', 'f8_back', 'migrate_rollback', 'folder_back', 'git_back', 'reset', 'old_install'),
+}
 
 # Process kinds (plan: process names), case-folded, `.exe` dropped.
 CLAUDE_NAMES = ('claude',)
@@ -148,11 +195,18 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _run_editor(*args: str) -> subprocess.CompletedProcess[str]:
+    exe = shutil.which('code')
+    return RUN([exe, *args]) if exe else subprocess.CompletedProcess(['code', *args], 127, '', 'code not found')
+
+
 RUN: Callable[..., subprocess.CompletedProcess[str]] = _run
 SPAWN: Callable[..., int] = _spawn
 ASK: Callable[[str], str] = _ask
 DISK_FREE: Callable[[Path], int] = _disk_free
 NOW: Callable[[], datetime] = _now
+MOVE: Callable[[Path, Path], None] = os.rename  # folder moves: F2, F3's common-dir folder, their undo
+RUN_EDITOR: Callable[..., subprocess.CompletedProcess[str]] = _run_editor
 
 
 def _iso() -> str:
@@ -547,6 +601,9 @@ def preconditions(roots: Roots, env: Mapping[str, str]) -> list[Blocker]:
     blockers += [Blocker(text, False) for text in _git_blockers(roots, env)]
     if roots.new_checkout.exists():
         blockers.append(Blocker(f'{roots.new_checkout} already exists', False))
+    if recorded_machine(roots.claude) is None:
+        blockers.append(Blocker(f'no machine name in {roots.claude / OLD_STATE / "installed.json"}: F6 installs that '
+                                'machine again; install once with --machine first', False))
     new_state = roots.claude / NEW_STATE
     if new_state.is_dir():
         extra = sorted(entry.name for entry in new_state.iterdir() if entry.name != 'tests')
@@ -560,6 +617,15 @@ def preconditions(roots: Roots, env: Mapping[str, str]) -> list[Blocker]:
         blockers.append(Blocker(f'not enough free disk for the snapshot: {free >> 20} MB free, '
                                 f'{need >> 20} MB needed', False))
     return blockers
+
+
+def recorded_machine(claude: Path) -> str | None:
+    """The machine the old installer recorded (`<claude>/cide/installed.json` `machine`): F6 installs it again."""
+    try:
+        value = json.loads((claude / OLD_STATE / 'installed.json').read_text(encoding='utf-8')).get('machine')
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, str) and value else None
 
 
 def history_folder(roots: Roots) -> Path:
@@ -584,19 +650,60 @@ def ask_history(roots: Roots) -> str | None:
 # -- window record ---------------------------------------------------------------------------------------------------
 
 
-def _write_json(path: Path, value: Mapping[str, Any]) -> None:
+def _write_text(path: Path, text: str) -> None:
     """temp + fsync + os.replace: on disk before the act it announces."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + '.tmp')
     with open(temporary, 'w', encoding='utf-8', newline='\n') as handle:
-        handle.write(json.dumps(value, indent=2, sort_keys=True) + '\n')
+        handle.write(text)
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(temporary, path)
 
 
+def _write_json(path: Path, value: Mapping[str, Any]) -> None:
+    _write_text(path, json.dumps(value, indent=2, sort_keys=True) + '\n')
+
+
 RECORD_TEXTS = ('stamp', 'checkout', 'new_checkout')  # window.json fields that must be text
 RECORD_OPTIONAL_TEXTS = ('answer', 'machine', 'rehearse')  # text or null
+_TEXT_OR_NONE = (str, type(None))
+DATA_FIELDS: dict[str, dict[str, tuple[type, ...]]] = {  # data.<group>.<field> the window reads -> its types
+    'F3': {'origin': _TEXT_OR_NONE, 'user_name': _TEXT_OR_NONE, 'user_email': _TEXT_OR_NONE,
+           'shared_url': _TEXT_OR_NONE, 'shared_ref': _TEXT_OR_NONE, 'common_folder': (bool,),
+           'origin_set': _TEXT_OR_NONE, 'origin_left': _TEXT_OR_NONE},
+    'F8': {'moves': (list,), 'exit': (int,)},
+    'F9': {'void': (list,), 'closed': (bool,)},
+    'undo': {'from': (str,), 'steps': (list,), 'migrate': (str,), 'finished': (bool,)},
+}
+DATA_TEXT_LISTS = ('abort_refused', 'rerun_guard', 'rerun_tree_edits')  # data.<name>: lists of text
+
+
+def _data_wrong(data: dict[str, Any]) -> list[str]:
+    wrong: list[str] = []
+    groups = {name: data.get(name, {}) for name in DATA_FIELDS}
+    for name, group in groups.items():
+        if not isinstance(group, dict):
+            wrong.append(f'data.{name}')
+            groups[name] = {}
+            continue
+        wrong += [f'data.{name}.{field}' for field, types in DATA_FIELDS[name].items()
+                  if field in group and not isinstance(group[field], types)]
+    texts = {f'data.{name}': data.get(name, []) for name in DATA_TEXT_LISTS}
+    texts['data.F9.void'] = groups['F9'].get('void', [])
+    wrong += [name for name, items in texts.items()
+              if not (isinstance(items, list) and all(isinstance(item, str) for item in items))]
+    moves = groups['F8'].get('moves', [])
+    if not (isinstance(moves, list) and all(isinstance(move, list) and len(move) == 2
+                                            and all(isinstance(path, str) for path in move) for move in moves)):
+        wrong.append('data.F8.moves')
+    undo = groups['undo']
+    row = UNDO_ROWS.get(undo['from']) if isinstance(undo.get('from'), str) else None
+    steps, migrate = undo.get('steps'), undo.get('migrate')
+    if undo and (row is None or not isinstance(steps, list) or not all(step in row for step in steps)
+                 or not isinstance(migrate, str) or migrate not in BRANCH_COMMANDS):
+        wrong.append('data.undo')
+    return wrong
 
 
 def _checked(record: Any, path: Path) -> dict[str, Any]:
@@ -612,6 +719,8 @@ def _checked(record: Any, path: Path) -> dict[str, Any]:
         wrong.append('marks')
     if not isinstance(record.get('data'), dict):
         wrong.append('data')
+    else:
+        wrong += _data_wrong(record['data'])
     if wrong:
         raise ValueError(f'{path}: wrong type in {", ".join(wrong)}')
     return record
@@ -637,7 +746,7 @@ class Window:
         _write_json(self.path, self.record)
 
     def mark(self, step: str, phase: str, **data: Any) -> None:
-        if step not in STEPS or phase not in PHASES:
+        if not (step in STEPS or step.startswith(UNDO_MARK)) or phase not in PHASES:
             raise ValueError(f'not a step mark: {step} {phase}')
         marks = self.record.setdefault('marks', {}).setdefault(step, {})
         if phase == 'before' and 'before' in marks:
@@ -659,6 +768,536 @@ class Window:
 
     def open(self) -> bool:
         return not self.done('F9')
+
+
+# -- commands --------------------------------------------------------------------------------------------------------
+
+
+class StepFailed(Exception):
+    """A step or an undo step could not finish; the text says why."""
+
+
+def fill(template: Sequence[str], values: Mapping[str, Any]) -> list[str]:
+    """An argv from a template: an item exactly `{rehearse}` -> nothing in a real run, `--rehearse DIR` in a rehearsal
+    (R2-I1); every other `{name}` -> its value (never expanded again)."""
+    argv: list[str] = []
+    for item in template:
+        if item == '{rehearse}':
+            argv += ['--rehearse', str(values['rehearse'])] if values.get('rehearse') else []
+        else:
+            argv.append(re.sub(r'\{(\w+)\}', lambda match: str(values[match.group(1)]), item))
+    return argv
+
+
+def _lines(text: str) -> list[str]:
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+def _child(base: Path, argv: Sequence[str], env: Mapping[str, str],
+           echo: bool = True) -> subprocess.CompletedProcess[str]:
+    """A checkout's program (argv[0] relative to `base`), run by this Python with cwd `base`; its output shown."""
+    print(f'> {subprocess.list2cmdline(argv)}', flush=True)
+    ran = RUN([sys.executable, str(base / argv[0]), *argv[1:]], cwd=base, env=env, timeout=CHILD_TIMEOUT)
+    for line in _lines(ran.stdout + '\n' + ran.stderr) if echo else ():
+        print(f'  | {line}')
+    return ran
+
+
+@dataclass
+class Run:
+    """One window run: its record, roots and env (every child inherits env)."""
+    window: Window
+    roots: Roots
+    env: Mapping[str, str]
+
+    @property
+    def data(self) -> dict[str, Any]:
+        return self.window.record['data']
+
+    @property
+    def stamp(self) -> str:
+        return self.window.record['stamp']
+
+    def here(self) -> Path:
+        """The checkout where it is now: the new folder once F2 moved it."""
+        return self.roots.new_checkout if self.roots.new_checkout.exists() else self.roots.checkout
+
+    def argv(self, key: str) -> list[str]:
+        record = self.window.record
+        values = {'stamp': self.stamp, 'old': str(self.roots.checkout), 'new': str(self.roots.new_checkout),
+                  'machine': record.get('machine') or '', 'rehearse': record.get('rehearse')}
+        history = ('--history',) if key == 'rename_project' and record.get('answer') == 'y' else ()
+        return fill((*BRANCH_COMMANDS[key], *history), values)
+
+    def child(self, key: str, echo: bool = True) -> subprocess.CompletedProcess[str]:
+        return _child(self.roots.new_checkout, self.argv(key), self.env, echo)
+
+    def require(self, key: str) -> None:
+        ran = self.child(key)
+        if ran.returncode != 0:
+            raise StepFailed(f'{subprocess.list2cmdline(self.argv(key))} exited {ran.returncode}')
+
+
+def _git_ok(cwd: Path, *args: str, env: Mapping[str, str] | None = None) -> str:
+    ran = _git(cwd, *args, env=env)
+    if ran.returncode != 0:
+        raise StepFailed(f'git {" ".join(args)}: {(ran.stderr or ran.stdout).strip()[:300]}')
+    return ran.stdout
+
+
+def _config_get(cwd: Path, key: str, env: Mapping[str, str]) -> str | None:
+    ran = _git(cwd, 'config', '--local', '--get', key, env=env)
+    return ran.stdout.strip() if ran.returncode == 0 else None
+
+
+def _config_set(cwd: Path, key: str, value: str | None, env: Mapping[str, str]) -> None:
+    """Repo-local `key` = value; None = unset (exit 5: it was not set)."""
+    if value is not None:
+        _git_ok(cwd, 'config', '--local', key, value, env=env)
+    elif _git(cwd, 'config', '--local', '--unset-all', key, env=env).returncode not in (0, 5):
+        raise StepFailed(f'git config --unset-all {key} failed')
+
+
+def _ref(cwd: Path, name: str, env: Mapping[str, str]) -> str | None:
+    ran = _git(cwd, 'rev-parse', '-q', '--verify', name, env=env)
+    return (ran.stdout.strip() or None) if ran.returncode == 0 else None
+
+
+def _ref_move(cwd: Path, source: str, target: str, value: str, env: Mapping[str, str]) -> None:
+    """`target` = value, `source` gone; each checked first (a redo or a resumed undo finds it done)."""
+    if _ref(cwd, target, env) != value:
+        _git_ok(cwd, 'update-ref', target, value, env=env)
+    if _ref(cwd, source, env) is not None:
+        _git_ok(cwd, 'update-ref', '-d', source, env=env)
+
+
+def _common_dir(cwd: Path, env: Mapping[str, str]) -> Path:
+    return Path(_git_ok(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir', env=env).strip())
+
+
+def _folder_move(source: Path, target: Path) -> None:
+    if source.exists() and not target.exists():
+        MOVE(source, target)
+
+
+def _prune_empty(top: Path, folder: Path) -> None:
+    """Empty folders from `folder` up to (not including) `top` go."""
+    for each in (folder, *folder.parents):
+        if each == top or top not in each.parents:
+            return
+        try:
+            each.rmdir()
+        except OSError:
+            return
+
+
+def _holders(run: Run) -> str:
+    procs = LIST_PROCESSES() or []
+    found = quiet_blockers(replace(run.roots, checkout=run.here()), procs, own_pids(procs, os.getpid()), env=run.env)
+    return f'; held by: {_listed(found)}' if found else ''
+
+
+def quiet_now(run: Run) -> list[str]:
+    """M1 again on a rerun, so right before F2 on a resume too (W1 review): the apps, the state folders, the checkout
+    where it is now, this terminal's folder."""
+    roots = replace(run.roots, checkout=run.here())
+    procs = LIST_PROCESSES()
+    if procs is None:
+        return ['cannot list running processes']
+    own = own_pids(procs, os.getpid())
+    return [*ancestor_apps(procs, os.getpid()), *quiet_blockers(roots, procs, own, env=run.env), *cwd_blockers(roots)]
+
+
+# -- F2-F9 -----------------------------------------------------------------------------------------------------------
+
+
+def step_f2(run: Run) -> None:
+    """The one folder move; forward on a rerun: already moved -> only the after mark."""
+    old, new = run.roots.checkout, run.roots.new_checkout
+    run.window.mark('F2', 'before')
+    if old.exists() or not new.exists():
+        try:
+            MOVE(old, new)
+        except OSError as error:
+            raise StepFailed(f'cannot move {old} to {new} ({error}){_holders(run)}') from None
+    run.window.mark('F2', 'after')
+
+
+def _f3_state(checkout: Path, env: Mapping[str, str]) -> dict[str, Any]:
+    """What F3 changes, read before it does (one config read); the undo puts it back (m6: a redo keeps the first)."""
+    config: dict[str, str] = {}
+    for entry in _git_ok(checkout, 'config', '--local', '--list', '-z', env=env).split('\0'):
+        key, _, value = entry.partition('\n')
+        if key:
+            config.setdefault(key.lower(), value)
+    return {'origin': config.get('remote.origin.url'), 'user_name': config.get('user.name'),
+            'user_email': config.get('user.email'), 'shared_url': config.get(SHARED_URL[0].lower()),
+            'shared_ref': _ref(checkout, SHARED_REF[0], env),
+            'common_folder': (_common_dir(checkout, env) / OLD_STATE).is_dir()}
+
+
+def _new_origin(url: str) -> str | None:
+    """The renamed repo's URL: a last path segment `cide` (any case, `.git` kept) -> `Sinter`; else None."""
+    match = re.search(r'(?i)(?<=[/\\:])cide(?=(?:\.git)?/?$)', url)
+    return None if match is None else url[:match.start()] + NEW_FOLDER_NAME + url[match.end():]
+
+
+def _switch_origin(checkout: Path, origin: str | None, env: Mapping[str, str]) -> tuple[str | None, str | None]:
+    """`origin` -> the new URL only when it answers `pre-sinter`'s commit on main: (set, None); else (None, left)."""
+    target = _new_origin(origin) if origin else None
+    if target is None:
+        return None, None
+    if _config_get(checkout, 'remote.origin.url', env) == target:
+        return target, None
+    answer = _git(checkout, 'ls-remote', target, f'refs/heads/{MAIN}', env=env, timeout=REMOTE_TIMEOUT)
+    if answer.returncode == 0 and answer.stdout.split()[:1] == [_commit(checkout, TAG, env)]:
+        _git_ok(checkout, 'remote', 'set-url', 'origin', target, env=env)
+        return target, None
+    print(f'origin left at {origin}: {target} does not answer yet (the line to set it comes at the end).')
+    return None, target
+
+
+def step_f3(run: Run) -> None:
+    new, env = run.roots.new_checkout, run.env
+    run.window.mark('F3', 'before', **_f3_state(new, env))
+    first = run.data['F3']
+    for leftover in [new / 'cidelib' / '__pycache__', *(new / 'mods' / 'cide-extension').rglob('__pycache__')]:
+        shutil.rmtree(leftover, ignore_errors=True)  # ignored files under renamed paths
+    if _commit(new, 'HEAD', env) != _commit(new, BRANCH, env):
+        _git_ok(new, 'merge', '-q', '--ff-only', BRANCH, env=env)
+    _git_ok(new, 'worktree', 'prune', env=env)
+    _config_set(new, 'user.name', SINTER_NAME, env)
+    _config_set(new, 'user.email', SINTER_EMAIL, env)
+    if first.get('shared_url') is not None:
+        _config_set(new, SHARED_URL[1], first['shared_url'], env)
+        _config_set(new, SHARED_URL[0], None, env)
+    if first.get('shared_ref'):
+        _ref_move(new, SHARED_REF[0], SHARED_REF[1], first['shared_ref'], env)
+    if first.get('common_folder'):
+        common = _common_dir(new, env)
+        _folder_move(common / OLD_STATE, common / NEW_STATE)
+    origin_set, origin_left = _switch_origin(new, first.get('origin'), env)
+    run.window.mark('F3', 'after', origin_set=origin_set, origin_left=origin_left)
+
+
+def step_f4(run: Run) -> None:
+    run.window.mark('F4', 'before')
+    ran = run.child('plan')
+    _write_text(run.roots.stamp_folder(run.stamp) / PLAN_FILE, ran.stdout)
+    if ran.returncode != 0:
+        raise StepFailed(f'the migrate plan refused (exit {ran.returncode})')
+    run.window.mark('F4', 'after')
+
+
+def _programs_step(run: Run, step: str, *keys: str) -> None:
+    run.window.mark(step, 'before')
+    for key in keys:
+        run.require(key)
+    run.window.mark(step, 'after')
+
+
+def step_f5(run: Run) -> None:
+    _programs_step(run, 'F5', 'apply')
+
+
+def step_f6(run: Run) -> None:
+    _programs_step(run, 'F6', 'install', 'install_ag')  # "Not proven" in its output = expected: exit code decides
+
+
+def step_f7(run: Run) -> None:
+    _programs_step(run, 'F7', 'verify')
+
+
+def record_key(path: Path) -> str:
+    """testing.py's record folder name for a checkout."""
+    return re.sub(r'[^A-Za-z0-9]', '-', os.path.normcase(os.path.realpath(path)))
+
+
+def f8_moves(roots: Roots, answer: str | None) -> list[list[str]]:
+    """What F8 moves, recorded for the rollback after F9 (it moves them back itself): the test-record folder; on y the
+    history folder (the new name keeps the old folder's drive-letter case)."""
+    tests = roots.claude / NEW_STATE / 'tests'
+    moves = [[str(tests / record_key(roots.checkout)), str(tests / record_key(roots.new_checkout))]]
+    if answer == 'y':
+        old = history_folder(roots)
+        slug = re.sub(r'[^A-Za-z0-9]', '-', str(roots.new_checkout))
+        moves.append([str(old), str(old.with_name(old.name[:1] + slug[1:]))])
+    return moves
+
+
+def step_f8(run: Run) -> None:
+    """Non-fatal (spec F8): a failure is recorded and its rerun line printed at the end; on to F9."""
+    run.window.mark('F8', 'before', moves=f8_moves(run.roots, run.window.record.get('answer')))
+    ran = run.child('rename_project')
+    if ran.returncode != 0:
+        print(f'F8 did not finish (exit {ran.returncode}): recorded; its rerun line comes at the end. On to F9.')
+    run.window.mark('F8', 'after', exit=ran.returncode)
+
+
+F9_VOID_LINE = ('Rollback is closed: the files below changed outside this run. Only --rollback --accept-loss undoes '
+                'the window now, and it loses them.')
+F9_TEXT = '\n'.join((
+    'Rollback ends at the first Claude Code, VS Code or Antigravity window opened: every check you can see comes '
+    'after it.',
+    'Roll back (before opening any of them): {rollback}',
+    "Start the sessions again, coordinator first; each one's first message is its /rename line:",
+    '{starts}',
+    'First session: run the checks, then git push origin {main} and git push origin {tag}; install again (the tree '
+    'is on origin/{main} now): python sinter.py install --machine {machine} --apply; then git push origin good.',
+    '{f8}By hand, any time after:',
+    '  - GitHub: rename the repo to Sinter (the old URL redirects).{origin}',
+    '  - claude.ai: upload the sinter chat plugin; remove the cide one.',
+    '  - Every other machine: pull, migrate and install in one sitting, Claude Code and VS Code closed.',
+    '  - Antigravity: open it; confirm the sinter plugin is enabled.',
+    '  - A logon task "CIDE restore <project>", if present: delete it, then run sessions.py restore --task on from '
+    'the new folder.'))
+
+
+def f9_text(run: Run) -> str:
+    new, resume = run.roots.new_checkout, 'claude --resume' if run.window.record.get('answer') == 'y' else 'claude'
+    starts = '\n'.join(f'  cd "{new}"; {resume}   first message: /rename sinter {title}' for title in SESSION_TITLES)
+    f8 = (f'F8 did not finish: from {new} run: python {subprocess.list2cmdline(run.argv("rename_project"))}\n'
+          if run.data.get('F8', {}).get('exit') else '')
+    left = run.data.get('F3', {}).get('origin_left')
+    return F9_TEXT.format(rollback=f'{_rerun_line(run.roots, run.stamp)} --rollback', starts=starts, main=MAIN,
+                          tag=TAG, machine=run.window.record.get('machine') or '', f8=f8,
+                          origin=f' Then: git remote set-url origin {left}' if left else '')
+
+
+def step_f9(run: Run) -> None:
+    """Re-stamp the guard, then the closing text; exit RESTAMP_VOID = rollback closed: the text led by its line."""
+    run.window.mark('F9', 'before')
+    ran = run.child('restamp', echo=False)
+    if ran.returncode not in (0, RESTAMP_VOID):
+        print(''.join(f'  | {line}\n' for line in _lines(ran.stdout + '\n' + ran.stderr)), end='')
+        raise StepFailed(f'the re-stamp exited {ran.returncode}')
+    closed = ran.returncode == RESTAMP_VOID
+    void = _lines(ran.stdout) if closed else []
+    run.window.mark('F9', 'after', void=void, closed=closed)
+    print('\n'.join([*([F9_VOID_LINE, *(f'  {path}' for path in void)] if closed else []), f9_text(run)]))
+
+
+FORWARD_ACTS: dict[str, Callable[[Run], None]] = {'F2': step_f2, 'F3': step_f3, 'F4': step_f4, 'F5': step_f5,
+                                                   'F6': step_f6, 'F7': step_f7, 'F8': step_f8, 'F9': step_f9}
+
+
+# -- undo ------------------------------------------------------------------------------------------------------------
+
+
+def _blobs(checkout: Path, ref: str, env: Mapping[str, str]) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for entry in _git_ok(checkout, 'ls-tree', '-r', '-z', '--full-tree', ref, env=env).split('\0'):
+        meta, _, path = entry.partition('\t')
+        if path and meta.split()[1:2] == ['blob']:
+            found[path] = meta.split()[2]
+    return found
+
+
+def _hashes(checkout: Path, paths: Sequence[str], env: Mapping[str, str]) -> dict[str, str]:
+    """Each present file's blob id through the checkout's filters, in batches (command-line length)."""
+    present = [path for path in paths if (checkout / path).is_file()]
+    found: dict[str, str] = {}
+    for start in range(0, len(present), 100):
+        batch = present[start:start + 100]
+        found.update(zip(batch, _git_ok(checkout, 'hash-object', '--', *batch, env=env).split()))
+    return found
+
+
+def tree_edits(checkout: Path, env: Mapping[str, str] | None = None) -> list[str]:
+    """What `git status` reports that this run did not write: a path whose content (filters applied) equals its blob
+    at `pre-sinter` or at `sinter-rename` (absent here and at that ref = equal) is not listed; an untracked path only
+    where one of them tracks it (R2-I7)."""
+    env = os.environ if env is None else env
+    status = _git_ok(checkout, '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all',
+                     env=env).split('\0')
+    paths: dict[str, bool] = {}  # path -> untracked
+    entries = iter(status)
+    for entry in entries:
+        if len(entry) > 3:
+            paths[entry[3:]] = entry[:2] == '??'
+            if entry[0] in 'RC':
+                paths[next(entries, '')] = False  # a rename's old path
+    blobs = [_blobs(checkout, ref, env) for ref in (TAG, BRANCH)]
+    candidates = [path for path, untracked in paths.items()
+                  if path and (not untracked or any(path in each for each in blobs))]
+    hashes = _hashes(checkout, candidates, env)
+    return [path for path in candidates if not any(each.get(path) == hashes.get(path) for each in blobs)]
+
+
+def _undo_migrate(run: Run) -> None:
+    run.require(run.data['undo']['migrate'])  # exit 0 printing "nothing to undo" = done (T10, R2-I5)
+
+
+def _undo_reset(run: Run) -> None:
+    """`reset --hard pre-sinter` only once `tree_edits` is empty (never over an unlisted edit); a stale index.lock
+    goes when no git process runs; then the merge's untracked files (R2-I7) and `sinterlib/__pycache__/`."""
+    checkout, env = run.here(), run.env
+    edits = tree_edits(checkout, env)
+    if edits:
+        raise StepFailed(f'files changed in {checkout} outside this run: {_listed(edits)}. Nothing reset')
+    lock = _common_dir(checkout, env) / 'index.lock'
+    if lock.exists():
+        procs = LIST_PROCESSES()
+        if procs is None or any(proc.name.casefold().removesuffix('.exe') == 'git' for proc in procs):
+            raise StepFailed(f'{lock} exists and a git process may hold it: let it end, then rerun')
+        lock.unlink()
+    _git_ok(checkout, 'reset', '-q', '--hard', TAG, env=env)
+    blobs = _blobs(checkout, BRANCH, env)
+    others = _git_ok(checkout, 'ls-files', '--others', '--exclude-standard', '-z', env=env).split('\0')
+    for path, blob in _hashes(checkout, [path for path in others if path in blobs], env).items():
+        if blob == blobs[path]:
+            (checkout / path).unlink()
+            _prune_empty(checkout, (checkout / path).parent)
+    shutil.rmtree(checkout / 'sinterlib' / '__pycache__', ignore_errors=True)
+    _prune_empty(checkout, checkout / 'sinterlib')
+
+
+def _undo_git_back(run: Run) -> None:
+    """F3's git changes back, from its first before data (m6); each checked first."""
+    first, checkout, env = run.data.get('F3'), run.here(), run.env
+    if not first:
+        return
+    _config_set(checkout, 'user.name', first.get('user_name'), env)
+    _config_set(checkout, 'user.email', first.get('user_email'), env)
+    if first.get('shared_url') is not None:
+        _config_set(checkout, SHARED_URL[0], first['shared_url'], env)
+        _config_set(checkout, SHARED_URL[1], None, env)
+    if first.get('shared_ref'):
+        _ref_move(checkout, SHARED_REF[1], SHARED_REF[0], first['shared_ref'], env)
+    if first.get('common_folder'):
+        common = _common_dir(checkout, env)
+        _folder_move(common / NEW_STATE, common / OLD_STATE)
+    origin = first.get('origin')
+    if origin and _config_get(checkout, 'remote.origin.url', env) != origin:
+        _git_ok(checkout, 'remote', 'set-url', 'origin', origin, env=env)
+
+
+def _undo_folder_back(run: Run) -> None:
+    old, new = run.roots.checkout, run.roots.new_checkout
+    try:
+        _folder_move(new, old)
+    except OSError as error:
+        raise StepFailed(f'cannot move {new} back to {old} ({error}){_holders(run)}') from None
+    if not old.is_dir():
+        raise StepFailed(f'{old} is missing')
+
+
+def old_install_last_step(roots: Roots, machine: str, env: Mapping[str, str] | None = None) -> int:
+    """M6's last step, from the old checkout at `pre-sinter`: the old installer's plan may only install the old
+    extension and remove the new one (reminder and policy lines, a person's own extras ignored), else stop and
+    report; then apply, `--remove-extension` only when the editor lists the new extension."""
+    env, values = (os.environ if env is None else env), {'machine': machine}
+    plan = _child(roots.checkout, fill(OLD_COMMANDS['old_plan'], values), env)
+    items: list[tuple[str, str]] = []
+    for line in plan.stdout.splitlines():
+        found = OLD_PLAN_ITEM.match(line)
+        if found is not None and (found[1] != 'extra' or found[2] == NEW_EXTENSION):
+            items.append(({'extra': 'remove', 'update': 'install'}.get(found[1], found[1]), found[2]))
+    other = [f'{verb} {name}' for verb, name in items if (verb, name) not in OLD_ALLOWED]
+    if plan.returncode != 0 or other:
+        why = f'it plans more than the extension: {_listed(other)}' if other else f'its plan exited {plan.returncode}'
+        print(f'Stopped at the old installer last step: {why}. Nothing applied; check, then run it by hand from '
+              f'{roots.checkout}: python {subprocess.list2cmdline(fill(OLD_COMMANDS["old_apply"], values))}')
+        return 1
+    listed = RUN_EDITOR('--list-extensions')
+    names = {line.strip().casefold() for line in listed.stdout.splitlines()} if listed.returncode == 0 else set()
+    key = 'old_apply_remove' if NEW_EXTENSION in names else 'old_apply'
+    return 0 if _child(roots.checkout, fill(OLD_COMMANDS[key], values), env).returncode == 0 else 1
+
+
+def _undo_old_install(run: Run) -> None:
+    if old_install_last_step(run.roots, run.window.record.get('machine') or '', run.env) != 0:
+        raise StepFailed('the old installer last step stopped (above)')
+
+
+UNDO_ACTS: dict[str, Callable[[Run], None]] = {'migrate_rollback': _undo_migrate, 'reset': _undo_reset,
+                                               'git_back': _undo_git_back, 'folder_back': _undo_folder_back,
+                                               'old_install': _undo_old_install}
+
+
+def undo_steps(from_step: str) -> tuple[str, ...]:
+    """The undo for a step that failed or was killed; 'after' = the rollback after F9 (UNDO_ROWS)."""
+    return UNDO_ROWS[from_step]
+
+
+def undo(run: Run, from_step: str, migrate: str = 'rollback_in_run') -> int:
+    """`undo_steps(from_step)`, each write-ahead marked `U:<step>` and skipped once done (a rerun resumes); 0 = all
+    undone."""
+    record = run.data.setdefault('undo', {'from': from_step, 'steps': list(undo_steps(from_step)),
+                                          'migrate': migrate, 'finished': False})
+    for name in record['steps']:
+        if run.window.done(UNDO_MARK + name):
+            continue
+        run.window.mark(UNDO_MARK + name, 'before')
+        try:
+            UNDO_ACTS[name](run)
+        except (StepFailed, OSError) as failure:
+            print(f'Stopped undoing at {name}: {failure}. Fix that, then rerun: {_rerun_line(run.roots, run.stamp)}')
+            return 1
+        run.window.mark(UNDO_MARK + name, 'after')
+    record['finished'] = True
+    run.window.save()
+    print(f'Undone: {", ".join(record["steps"])}. {run.roots.checkout} is back at {TAG}.')
+    return 0
+
+
+# -- forward and rerun -----------------------------------------------------------------------------------------------
+
+
+def forward(run: Run) -> int:
+    """F2-F9 from the first step without an after mark. A failure stops; at F3-F7 the S abort table's undo runs."""
+    for step in FORWARD:
+        if run.window.done(step):
+            continue
+        try:
+            FORWARD_ACTS[step](run)
+        except (StepFailed, OSError) as failure:
+            print(f'Stopped at {step}: {failure}')
+            if step in ('F2', 'F9'):
+                print(f'{"Nothing changed" if step == "F2" else "Steps F2-F8 stay done"}. Fix it, then rerun: '
+                      f'{_rerun_line(run.roots, run.stamp)}')
+                return 1
+            undo(run, step)
+            return 1
+    return 0
+
+
+def rerun(window: Window, roots: Roots, env: Mapping[str, str]) -> int:
+    """A stamp past F1: M1 first; an open undo resumes; a started F5-F7 aborts once the in-run rollback check passes;
+    else forward, the rollback guard checked first once F5 is done (R2-I6)."""
+    run = Run(window, roots, env)
+    begun = run.data.get('undo')
+    if window.done('F9') or (begun and begun.get('finished')):
+        print(f'This window has ended ({"F9 done" if window.done("F9") else "undone"}): nothing to rerun.')
+        return 0
+    blockers = quiet_now(run)
+    if blockers:
+        print(f'Refused: {len(blockers)} problem(s). Nothing changed. Fix each, then run again:')
+        print(''.join(f'  - {text}\n' for text in blockers) + f'  {_rerun_line(roots, run.stamp)}')
+        return 1
+    if begun:
+        undo(run, begun['from'])
+        return 1
+    started = next((step for step in FORWARD if window.started(step) and not window.done(step)), None)
+    if started is not None and RERUN[started] == 'abort':
+        check = run.child('rollback_in_run_check')
+        if check.returncode != 0:
+            run.data['abort_refused'] = _lines(check.stdout)
+            window.save()
+            print(f'Refused: {started} started, and undoing it would lose the files listed above. Nothing undone.')
+            return 1
+        undo(run, started)
+        return 1
+    if window.done('F5'):
+        guard = run.child('rollback_check')
+        if guard.returncode == 1:
+            run.data['rerun_guard'] = _lines(guard.stdout)
+            window.save()
+            print('The files above changed outside this run: going forward; F9 closes the rollback for them.')
+        elif guard.returncode != 0:
+            print(f'Stopped: the rollback guard check exited {guard.returncode}. Nothing changed.')
+            return 1
+    return forward(run)
 
 
 # -- F0 and main -----------------------------------------------------------------------------------------------------
@@ -753,8 +1392,7 @@ def _stamp_run(args: argparse.Namespace, env: Mapping[str, str]) -> int:
     if args.rollback:
         return _rollback(window)
     if window.done('F1'):
-        print('F1 already passed for this stamp; steps F2-F9 are not in this copy of the script.')
-        return 0
+        return rerun(window, roots, env)
     window.mark('F1', 'before')
     blockers = preconditions(roots, env)
     if blockers:
@@ -769,9 +1407,9 @@ def _stamp_run(args: argparse.Namespace, env: Mapping[str, str]) -> int:
         print(f'  {_rerun_line(roots, args.stamp)}')
         return 1
     window.record['answer'] = answer
+    window.record['machine'] = recorded_machine(roots.claude)
     window.mark('F1', 'after', answer=answer)
-    print('Preconditions met. Steps F2-F9 are not in this copy of the script.')
-    return 0
+    return forward(Run(window, roots, env))
 
 
 def _parser() -> argparse.ArgumentParser:

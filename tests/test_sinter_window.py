@@ -16,14 +16,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from sinter_window_fakes import DEV, MACHINE, SHARED_URL, SINTER, STUB_ENV, build_template, git
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts' / 'sinter_window.py'
 REFUSED_STEMS = {'claude', 'code', 'code-insiders', 'agy', 'antigravity', 'schtasks'}
-DEV = {'GIT_AUTHOR_NAME': 'Dev', 'GIT_AUTHOR_EMAIL': 'dev@example.invalid',
-       'GIT_COMMITTER_NAME': 'Dev', 'GIT_COMMITTER_EMAIL': 'dev@example.invalid'}
-SINTER = {'GIT_AUTHOR_NAME': 'Sinter', 'GIT_AUTHOR_EMAIL': 'sinter@example.invalid',
-          'GIT_COMMITTER_NAME': 'Sinter', 'GIT_COMMITTER_EMAIL': 'sinter@example.invalid'}
 FIXED_NOW = datetime(2026, 12, 5, 12, 0, 0, tzinfo=timezone.utc)
 STAMP = '20261205-120000'
 
@@ -77,33 +74,6 @@ def confine(tmp_path, monkeypatch):
     return home
 
 
-def git(cwd: Path, *args: str, env: dict, identity: dict | None = None) -> str:
-    ran = subprocess.run(['git', *args], cwd=cwd, env={**env, **(identity or {})}, capture_output=True, text=True)
-    assert ran.returncode == 0, f'git {args}: {ran.stderr}'
-    return ran.stdout.strip()
-
-
-def _build_template(base: Path, crlf: bool, env: dict) -> None:
-    remote, checkout = base / 'remote.git', base / 'Dev' / 'CIDE'
-    checkout.mkdir(parents=True)
-    git(base, 'init', '-q', '--bare', '-b', 'main', str(remote), env=env)
-    git(checkout, 'init', '-q', '-b', 'main', env=env)
-    if crlf:
-        git(checkout, 'config', 'core.autocrlf', 'true', env=env)
-    (checkout / 'scripts').mkdir()
-    data = SCRIPT.read_bytes().replace(b'\r\n', b'\n')
-    (checkout / 'scripts' / 'sinter_window.py').write_bytes(data.replace(b'\n', b'\r\n') if crlf else data)
-    (checkout / 'README.md').write_bytes(b'fake checkout\n')
-    git(checkout, 'add', '-A', env=env)
-    git(checkout, 'commit', '-q', '-m', 'base', env=env, identity=DEV)
-    git(checkout, 'tag', 'pre-sinter', env=env)
-    git(checkout, 'remote', 'add', 'origin', str(remote), env=env)
-    git(checkout, 'push', '-q', 'origin', 'main', env=env)
-    tree = git(checkout, 'rev-parse', 'HEAD^{tree}', env=env)
-    renamed = git(checkout, 'commit-tree', tree, '-p', 'pre-sinter', '-m', 'rename', env=env, identity=SINTER)
-    git(checkout, 'branch', 'sinter-rename', renamed, env=env)
-
-
 @pytest.fixture(scope='module')
 def templates(tmp_path_factory):
     """Built once per module (git is slow on Windows); each test copies one. Own env: no user or system git config."""
@@ -114,9 +84,10 @@ def templates(tmp_path_factory):
            'GIT_CONFIG_GLOBAL': str(empty)}
     env.pop('XDG_CONFIG_HOME', None)
     built = {}
+    commands = {**getattr(sw, 'BRANCH_COMMANDS', {}), **getattr(sw, 'OLD_COMMANDS', {})}  # getattr: red run collects
     for crlf in (False, True):
         folder = base / ('crlf' if crlf else 'lf')
-        _build_template(folder, crlf, env)
+        build_template(folder, crlf, env, SCRIPT.read_bytes(), commands)
         built[crlf] = folder
     return built
 
@@ -133,22 +104,35 @@ def make_fake(tmp_path: Path, templates, crlf: bool = False, record: bool = True
     source = templates[crlf]
     shutil.copytree(source / 'Dev', tmp_path / 'Dev')
     shutil.copytree(source / 'remote.git', tmp_path / 'remote.git')
-    env = dict(os.environ)
+    stub = tmp_path / 'stub'
+    stub.mkdir(exist_ok=True)
+    (stub / 'editor.txt').write_text('cide.cide\n', encoding='utf-8')
+    env = {**os.environ, STUB_ENV: str(stub)}
     checkout = tmp_path / 'Dev' / 'CIDE'
     git(checkout, 'remote', 'set-url', 'origin', str(tmp_path / 'remote.git'), env=env)
     roots = sw.Roots.from_env(env, checkout)
     fake = SimpleNamespace(checkout=checkout, remote=tmp_path / 'remote.git', home=tmp_path / 'home',
-                           claude=roots.claude, roots=roots, env=env)
+                           claude=roots.claude, roots=roots, env=env, stub=stub)
     fake.head = lambda: git(checkout, 'rev-parse', 'sinter-rename', env=env)
+    (roots.claude / 'cide').mkdir(parents=True, exist_ok=True)
+    (roots.claude / 'cide' / 'installed.json').write_text(json.dumps({'machine': MACHINE}), encoding='utf-8')
     if record:
         write_full_record(roots.claude, fake.head())
     return fake
+
+
+def _editor(stub: Path):
+    def run_editor(*args: str) -> subprocess.CompletedProcess:
+        assert args == ('--list-extensions',), args
+        return subprocess.CompletedProcess(args, 0, (stub / 'editor.txt').read_text(encoding='utf-8'), '')
+    return run_editor
 
 
 @pytest.fixture
 def fake(tmp_path, templates, confine, monkeypatch):
     made = make_fake(tmp_path, templates)
     made.monkeypatch, made.copy_bytes = monkeypatch, SCRIPT.read_bytes()
+    monkeypatch.setattr(sw, 'RUN_EDITOR', _editor(made.stub), raising=False)
     return made
 
 
@@ -360,6 +344,7 @@ def test_f1_asks_one_question_after_checks(fake, monkeypatch, capsys):
     monkeypatch.setattr(sw, 'LIST_PROCESSES', lambda: events.append(('procs',)) or [])
     monkeypatch.setattr(sw, 'DISK_FREE', lambda path: events.append(('disk',)) or 1 << 40)
     monkeypatch.setattr(sw, 'ASK', lambda prompt: events.append(('ask', prompt)) or 'y')
+    monkeypatch.setattr(sw, 'forward', lambda run: 0, raising=False)  # F2-F9: their own tests
 
     code, out = run_window(fake, capsys)
 
@@ -627,3 +612,414 @@ def test_deleted_cwd_is_a_listed_blocker(fake, monkeypatch, capsys):
     assert len(texts) == 1 and "this terminal's folder is gone" in texts[0], texts
     assert sw.main(['--checkout', str(fake.checkout)], fake.env) == 1
     assert "this terminal's folder is gone" in capsys.readouterr().out
+
+
+# -- F2-F9, aborts, the old installer's last step ----------------------------------------------------------------------
+
+
+class Killed(BaseException):
+    """The window process dying: a BaseException, so no `except` in the window catches it."""
+
+
+def at_f1_done(fake, answer: str = 'y') -> None:
+    """window.json as F1 leaves it: step tests start at F2 (F1's own tests are above; its checks cost git calls)."""
+    when = FIXED_NOW.isoformat(timespec='seconds')
+    record = {'stamp': STAMP, 'checkout': str(fake.checkout), 'new_checkout': str(fake.roots.new_checkout),
+              'answer': answer, 'machine': MACHINE, 'rehearse': None, 'data': {},
+              'marks': {step: {'before': when, 'after': when} for step in ('F0', 'F1')}}
+    folder = fake.roots.stamp_folder(STAMP)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'window.json').write_text(json.dumps(record), encoding='utf-8')
+
+
+def record_of(fake) -> dict:
+    return json.loads((fake.roots.stamp_folder(STAMP) / 'window.json').read_text(encoding='utf-8'))
+
+
+def stub_log(fake) -> list[list[str]]:
+    path = fake.stub / 'log.jsonl'
+    return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()] if path.exists() else []
+
+
+def logged_keys(fake) -> list[str]:
+    values = {'stamp': STAMP, 'old': str(fake.checkout), 'new': str(fake.roots.new_checkout), 'machine': MACHINE,
+              'rehearse': None}
+    table = {tuple(sw.fill(template, values)): key
+             for key, template in {**sw.BRANCH_COMMANDS, **sw.OLD_COMMANDS}.items()}
+    table[(*sw.fill(sw.BRANCH_COMMANDS['rename_project'], values), '--history')] = 'rename_project'
+    return [table.get(tuple(argv), f'unknown {argv}') for argv in stub_log(fake)]
+
+
+def fail_at(fake, *lines: str) -> None:
+    (fake.stub / 'fail_at.txt').write_text(''.join(line + '\n' for line in lines), encoding='utf-8')
+
+
+def f9_first_line() -> str:
+    return sw.F9_TEXT.split('\n')[0]
+
+
+def state(fake) -> dict:
+    """What an abort puts back: files under Dev and home by content (no .git, no stamp folder), git config, refs,
+    HEAD, the common dir's state folder, the editor's extensions."""
+    files = {}
+    for root in (fake.checkout.parent, fake.home):
+        for path in root.rglob('*'):
+            if '.git' not in path.parts and 'sinter-migration' not in path.parts:
+                files[path.relative_to(root.parent).as_posix()] = path.read_bytes() if path.is_file() else None
+    here = fake.checkout if fake.checkout.exists() else fake.roots.new_checkout
+    return {'files': files, 'config': sorted(git(here, 'config', '--local', '--list', env=fake.env).splitlines()),
+            'refs': git(here, 'for-each-ref', '--format=%(refname) %(objectname)', env=fake.env),
+            'head': git(here, 'rev-parse', 'HEAD', env=fake.env),
+            'common': sorted(path.name for path in (here / '.git').iterdir() if path.name in ('cide', 'sinter')),
+            'editor': (fake.stub / 'editor.txt').read_text(encoding='utf-8')}
+
+
+def assert_original(fake, before: dict) -> None:
+    assert fake.checkout.is_dir() and not fake.roots.new_checkout.exists()
+    after = state(fake)
+    for key in before:
+        assert after[key] == before[key], key
+
+
+def kill_at(monkeypatch, step: str, phase: str) -> None:
+    """The window dies at a mark: `before` once that mark is on disk (act not run); `after` once the act ran (mark
+    not saved). The next run uses the real mark."""
+    real = sw.Window.mark
+
+    def mark(self, name, at, **data):
+        if (name, at) == (step, phase):
+            if at == 'before':
+                real(self, name, at, **data)
+            monkeypatch.setattr(sw.Window, 'mark', real)
+            raise Killed(f'{name} {at}')
+        real(self, name, at, **data)
+
+    monkeypatch.setattr(sw.Window, 'mark', mark)
+
+
+def window_killed(fake) -> None:
+    as_stamp_copy(fake)
+    with pytest.raises(Killed):
+        sw.main(['--stamp', STAMP, '--checkout', str(fake.checkout)], fake.env)
+
+
+def fail_git(monkeypatch, *words: str) -> None:
+    """The first git call holding `words` (adjacent) fails, once: the undo's own calls run."""
+    real, left = sw.RUN, [1]
+
+    def run(args, **kwargs):
+        if args[0] == 'git' and left[0] and any(tuple(args[at:at + len(words)]) == words for at in range(len(args))):
+            left[0] = 0
+            return subprocess.CompletedProcess(args, 1, '', 'injected failure')
+        return real(args, **kwargs)
+
+    monkeypatch.setattr(sw, 'RUN', run)
+
+
+def fail_move(monkeypatch, source: Path) -> None:
+    real, left = sw.MOVE, [1]
+
+    def move(old, new):
+        if Path(old) == source and left[0]:
+            left[0] = 0
+            raise PermissionError(13, 'in use by another process', str(old))
+        return real(old, new)
+
+    monkeypatch.setattr(sw, 'MOVE', move)
+
+
+def remotes(fake, *names: str) -> Path:
+    folder = fake.remote.parent / 'remotes'
+    for name in names:
+        shutil.copytree(fake.remote, folder / name)
+    return folder
+
+
+def test_full_run_reaches_f9(fake, monkeypatch, capsys):
+    monkeypatch.setattr(sw, 'ASK', lambda prompt: 'y')
+
+    code, out = run_window(fake, capsys)
+
+    old, new = str(fake.checkout), fake.roots.new_checkout
+    assert code == 0, out
+    assert stub_log(fake) == [
+        ['sinter.py', 'migrate', '--stamp', STAMP],
+        ['sinter.py', 'migrate', '--stamp', STAMP, '--moved-from', old, '--apply'],
+        ['sinter.py', 'install', '--machine', MACHINE, '--apply'],
+        ['sinter.py', 'install', '--harness', 'antigravity', '--apply'],
+        ['sinter.py', 'migrate', '--verify'],
+        ['skills/sessions/skill/sessions.py', 'rename-project', '--from', old, '--to', str(new), '--apply',
+         '--history'],
+        ['sinter.py', 'migrate', '--stamp', STAMP, '--restamp']]
+    assert new.name == 'Sinter' and new.is_dir() and not fake.checkout.exists()
+    config = git(new, 'config', '--local', '--list', env=fake.env).splitlines()
+    assert f'sinter.sharedurl={SHARED_URL}' in config and not any(line.startswith('cide.') for line in config)
+    assert 'user.name=Sinter' in config and 'user.email=sinter@example.invalid' in config
+    refs = git(new, 'for-each-ref', '--format=%(refname)', env=fake.env).splitlines()
+    assert 'refs/sinter/shared/main' in refs and 'refs/cide/shared/main' not in refs
+    assert (new / '.git' / 'sinter' / 'state.json').is_file() and not (new / '.git' / 'cide').exists()
+    assert git(new, 'rev-parse', 'HEAD', env=fake.env) == git(new, 'rev-parse', 'sinter-rename', env=fake.env)
+    record = record_of(fake)
+    assert record['machine'] == MACHINE and all('after' in record['marks'][step] for step in sw.STEPS[1:])
+    assert (fake.roots.stamp_folder(STAMP) / 'plan.txt').read_text(encoding='utf-8').startswith('plan:')
+    tail = out.split(f9_first_line())[1]
+    assert tail.index('/rename sinter coordinator') < tail.index('/rename sinter dev')
+    assert tail.count('claude --resume') == 6 and '--rollback' in tail
+
+
+def test_stub_rejects_unexpected_argv_and_window_aborts(fake, monkeypatch, capsys):
+    ran = subprocess.run([sys.executable, str(fake.checkout / 'cide.py'), 'install', '--bogus'], env=fake.env,
+                         capture_output=True, text=True)
+    assert ran.returncode == 2
+    at_f1_done(fake)
+    before = state(fake)
+    monkeypatch.setitem(sw.BRANCH_COMMANDS, 'plan', (*sw.BRANCH_COMMANDS['plan'], '--bogus'))
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 1 and 'Stopped at F4' in out, out
+    assert ['sinter.py', 'migrate', '--stamp', STAMP, '--bogus'] in stub_log(fake)
+    assert_original(fake, before)
+
+
+@pytest.mark.parametrize('step', ['F2', 'F3', 'F4', 'F5', 'F6', 'F7'])
+def test_failure_at_each_step_restores_original(step, fake, monkeypatch, capsys):
+    at_f1_done(fake)
+    before = state(fake)
+    if step == 'F2':
+        fail_move(monkeypatch, fake.checkout)
+    elif step == 'F3':
+        fail_git(monkeypatch, 'merge')
+    else:
+        fail_at(fake, {'F4': 'plan 1', 'F5': 'apply 1', 'F6': 'install_ag 1', 'F7': 'verify 1'}[step])
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 1 and f'Stopped at {step}' in out, out
+    assert_original(fake, before)
+    if step in ('F6', 'F7'):
+        assert logged_keys(fake)[-3:] == ['rollback_in_run', 'old_plan', 'old_apply_remove']
+
+
+@pytest.mark.parametrize('point', ['prune', 'email', 'ref', 'common'])
+def test_f3_interrupted_part_way_restores(point, fake, monkeypatch, capsys):
+    at_f1_done(fake)
+    before = state(fake)
+    if point == 'common':
+        fail_move(monkeypatch, fake.roots.new_checkout / '.git' / 'cide')
+    else:
+        words = {'prune': ('worktree', 'prune'), 'email': ('user.email', 'sinter@example.invalid'),
+                 'ref': ('update-ref', '-d')}[point]
+        fail_git(monkeypatch, *words)
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 1 and 'Stopped at F3' in out, out
+    assert_original(fake, before)
+
+
+def test_f3_origin_switched_then_abort_puts_url_back(fake, capsys):
+    folder = remotes(fake, 'CIDE.git', 'Sinter.git')
+    git(fake.checkout, 'remote', 'set-url', 'origin', str(folder / 'CIDE.git'), env=fake.env)
+    at_f1_done(fake)
+    before = state(fake)
+    fail_at(fake, 'plan 1')
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 1 and 'Stopped at F4' in out, out
+    assert record_of(fake)['data']['F3']['origin_set'] == str(folder / 'Sinter.git')
+    assert git(fake.checkout, 'config', 'remote.origin.url', env=fake.env) == str(folder / 'CIDE.git')
+    assert_original(fake, before)
+
+
+def test_f6_killed_mid_install_uses_in_run_rollback(fake, monkeypatch, capsys):
+    at_f1_done(fake)
+    before = state(fake)
+    real = sw.RUN
+
+    def run(args, **kwargs):
+        if 'antigravity' in args:
+            raise Killed('mid install')
+        return real(args, **kwargs)
+
+    monkeypatch.setattr(sw, 'RUN', run)
+    window_killed(fake)
+    monkeypatch.setattr(sw, 'RUN', real)
+    (fake.stub / 'log.jsonl').unlink()
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 1, out
+    assert logged_keys(fake) == ['rollback_in_run_check', 'rollback_in_run', 'old_plan', 'old_apply_remove']
+    assert_original(fake, before)
+
+
+def test_f8_failure_completes_with_rerun_line(fake, capsys):
+    at_f1_done(fake)
+    fail_at(fake, 'rename_project 2 a file is held')
+
+    code, out = run_window(fake, capsys)
+
+    record = record_of(fake)
+    assert code == 0, out
+    assert record['data']['F8']['exit'] == 2 and 'after' in record['marks']['F9']
+    tail = out.split(f9_first_line())[1]
+    assert 'rename-project --from' in tail and '--history' in tail
+
+
+@pytest.mark.parametrize('phase', ['before', 'after'])
+@pytest.mark.parametrize('step', ['F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9'])
+def test_killed_at_each_step_rerun(step, phase, fake, monkeypatch, capsys):
+    at_f1_done(fake)
+    before = state(fake)
+    kill_at(monkeypatch, step, phase)
+    window_killed(fake)
+    capsys.readouterr()
+    (fake.stub / 'log.jsonl').unlink(missing_ok=True)
+
+    code, out = run_window(fake, capsys)
+
+    keys = logged_keys(fake)
+    if step in ('F5', 'F6', 'F7'):  # RERUN: abort
+        assert code == 1, out
+        assert keys[:2] == ['rollback_in_run_check', 'rollback_in_run'], keys
+        assert_original(fake, before)
+        return
+    new = fake.roots.new_checkout
+    assert code == 0, out
+    assert 'after' in record_of(fake)['marks']['F9'] and new.is_dir() and not fake.checkout.exists()
+    assert git(new, 'rev-parse', 'HEAD', env=fake.env) == git(new, 'rev-parse', 'sinter-rename', env=fake.env)
+    assert keys[0] == ('rollback_check' if step in ('F8', 'F9') else 'plan'), keys
+    assert keys[-1] == 'restamp' and 'rollback_in_run' not in keys
+
+
+@pytest.mark.parametrize('blocker', ['claude', 'cwd'])
+def test_resume_before_f2_runs_the_quiet_check_again(blocker, fake, monkeypatch, capsys):
+    at_f1_done(fake)
+    if blocker == 'claude':
+        monkeypatch.setattr(sw, 'LIST_PROCESSES', lambda: [_proc('claude.exe')])
+    else:
+        monkeypatch.chdir(fake.checkout)
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 1 and 'Refused' in out, out
+    assert fake.checkout.is_dir() and not fake.roots.new_checkout.exists()
+    assert 'F2' not in record_of(fake)['marks'] and stub_log(fake) == []
+
+
+BRIEF_COMMANDS = {
+    'plan': 'sinter.py migrate --stamp S', 'apply': 'sinter.py migrate --stamp S --moved-from O --apply',
+    'rollback_in_run': 'sinter.py migrate --rollback S --in-run',
+    'rollback_in_run_check': 'sinter.py migrate --rollback S --in-run --check',
+    'rollback_check': 'sinter.py migrate --rollback S --check', 'rollback': 'sinter.py migrate --rollback S',
+    'rollback_accept': 'sinter.py migrate --rollback S --accept-loss',
+    'restamp': 'sinter.py migrate --stamp S --restamp', 'verify': 'sinter.py migrate --verify',
+    'install': 'sinter.py install --machine M --apply', 'install_ag': 'sinter.py install --harness antigravity --apply',
+    'rename_project': 'skills/sessions/skill/sessions.py rename-project --from O --to N --apply'}
+BRIEF_OLD_COMMANDS = {'old_plan': 'cide.py install --machine M', 'old_apply': 'cide.py install --machine M --apply',
+                      'old_apply_remove': 'cide.py install --machine M --apply --remove-extension sinter.sinter'}
+
+
+def test_commands_fill_rehearse_both_forms():
+    values = {'stamp': 'S', 'old': 'O', 'new': 'N', 'machine': 'M'}
+    for table, brief in ((sw.BRANCH_COMMANDS, BRIEF_COMMANDS), (sw.OLD_COMMANDS, BRIEF_OLD_COMMANDS)):
+        assert set(table) == set(brief)
+        for key, template in table.items():
+            real = sw.fill(template, {**values, 'rehearse': None})
+            rehearsal = sw.fill(template, {**values, 'rehearse': 'D'})
+            assert real == brief[key].split(), key
+            assert rehearsal == real + (['--rehearse', 'D'] if '{rehearse}' in template else []), key
+    assert sw.fill(('{old}x', '{rehearse}', 'y'), {'old': '{new}', 'rehearse': 'D'}) == ['{new}x', '--rehearse', 'D',
+                                                                                         'y']
+    assert sw.RERUN == {'F2': 'forward', 'F3': 'forward', 'F4': 'forward', 'F5': 'abort', 'F6': 'abort',
+                        'F7': 'abort', 'F8': 'forward', 'F9': 'forward'}
+    assert sw.undo_steps('F3') == sw.undo_steps('F4') == ('reset', 'git_back', 'folder_back')
+    assert sw.undo_steps('F5') == ('migrate_rollback', 'reset', 'git_back', 'folder_back')
+    assert sw.undo_steps('F6') == sw.undo_steps('F7') == (*sw.undo_steps('F5'), 'old_install')
+    assert sw.undo_steps('after') == ('guard', 'f8_back', 'migrate_rollback', 'folder_back', 'git_back', 'reset',
+                                      'old_install')
+
+
+def write_old_plan(fake, text: str) -> None:
+    (fake.stub / 'old_plan.txt').write_text(text, encoding='utf-8')
+
+
+def test_last_step_plan_then_apply(fake, capsys):
+    write_old_plan(fake, '  install cide.cide\nReminder: restart the editor.\n')
+
+    assert sw.old_install_last_step(fake.roots, MACHINE, fake.env) == 0
+
+    assert stub_log(fake) == [['cide.py', 'install', '--machine', MACHINE],
+                              ['cide.py', 'install', '--machine', MACHINE, '--apply']]
+
+
+def test_last_step_other_item_stops_and_reports(fake, capsys):
+    write_old_plan(fake, '  install cide.cide\n  add rules/extra.md\n')
+
+    assert sw.old_install_last_step(fake.roots, MACHINE, fake.env) == 1
+
+    assert 'add rules/extra.md' in capsys.readouterr().out
+    assert stub_log(fake) == [['cide.py', 'install', '--machine', MACHINE]]
+
+
+@pytest.mark.parametrize('listed', [True, False])
+def test_last_step_flag_only_when_editor_lists_new_extension(listed, fake):
+    (fake.stub / 'editor.txt').write_text('cide.cide\n' + ('sinter.sinter\n' if listed else ''), encoding='utf-8')
+    write_old_plan(fake, '  extra sinter.sinter\n  extra someone.theirs\n')  # a person's own extra never blocks
+
+    assert sw.old_install_last_step(fake.roots, MACHINE, fake.env) == 0
+
+    flag = ['--remove-extension', 'sinter.sinter'] if listed else []
+    assert stub_log(fake)[-1] == ['cide.py', 'install', '--machine', MACHINE, '--apply', *flag]
+
+
+@pytest.mark.parametrize('ending', ['finished', 'aborted'])
+def test_never_pushes_never_kills(ending, fake, monkeypatch, capsys):
+    calls, real = [], sw.RUN
+    monkeypatch.setattr(sw, 'RUN', lambda args, **kwargs: calls.append(list(args)) or real(args, **kwargs))
+    monkeypatch.setattr(os, 'kill', lambda *args: pytest.fail('os.kill called'))
+    at_f1_done(fake)
+    if ending == 'aborted':
+        fail_at(fake, 'verify 1')
+
+    code, out = run_window(fake, capsys)
+
+    assert code == (1 if ending == 'aborted' else 0), out
+    assert calls and not [args for args in calls if 'push' in args]
+    assert not [args for args in calls if Path(args[0]).stem.casefold() in {'taskkill', 'kill', 'pkill'}]
+    source = SCRIPT.read_text(encoding='utf-8')
+    assert not [word for word in ('os.kill', 'taskkill', 'Stop-Process', '.terminate(', "'push'") if word in source]
+
+
+@pytest.mark.parametrize('remote', ['missing', 'empty'])
+def test_origin_left_when_new_url_does_not_answer(remote, fake, capsys):
+    folder = remotes(fake, 'CIDE.git')
+    if remote == 'empty':
+        git(folder, 'init', '-q', '--bare', 'Sinter.git', env=fake.env)
+    old_url, new_url = str(folder / 'CIDE.git'), str(folder / 'Sinter.git')
+    git(fake.checkout, 'remote', 'set-url', 'origin', old_url, env=fake.env)
+    at_f1_done(fake)
+
+    code, out = run_window(fake, capsys)
+
+    new = fake.roots.new_checkout
+    assert code == 0, out
+    assert git(new, 'config', 'remote.origin.url', env=fake.env) == old_url
+    assert record_of(fake)['data']['F3']['origin_left'] == new_url
+    assert f'git remote set-url origin {new_url}' in out.split(f9_first_line())[1]
+
+
+@pytest.mark.parametrize('data', [{'F3': {'origin': 5}}, {'F3': []}, {'undo': {'steps': ['nope']}},
+                                  {'undo': {'from': 'F5', 'steps': 'reset'}}, {'F8': {'moves': [['a']]}},
+                                  {'F9': {'void': [3]}}, {'abort_refused': 'x'}])
+def test_window_data_with_a_wrong_type_is_refused(data, fake, capsys):
+    at_f1_done(fake)
+    path = fake.roots.stamp_folder(STAMP) / 'window.json'
+    path.write_text(json.dumps({**record_of(fake), 'data': data}), encoding='utf-8')
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 1 and 'window record unreadable' in out, out
+    assert fake.checkout.is_dir() and stub_log(fake) == []
