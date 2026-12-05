@@ -744,6 +744,8 @@ def test_install_py_and_cidelib_retire_the_same_ids():
     spec.loader.exec_module(module)
     assert module.RETIRED == extensions.RETIRED and module.CLASHING == extensions.CLASHING
     assert module.CODE_TIMEOUT_SECONDS == extensions.INSTALL_TIMEOUT_SECONDS
+    main_ts = (ROOT / 'mods/cide-extension/main.ts').read_text(encoding='utf-8')
+    assert f"const OLD_BOARD = '{extensions.CLASHING}'" in main_ts  # third copy: the extension's old-board guard
 
 
 HOLDER = ('import subprocess, sys, time\n'
