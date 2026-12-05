@@ -25,6 +25,7 @@ description: Public web site or web app for many users: TypeScript, typecheck, u
 - [postgres-drizzle](../pieces/postgres-drizzle.md): database where money or locks matter; two test tiers (optional)
 - [better-auth](../pieces/better-auth.md): self-hosted sign-in, passkeys, 2FA (optional)
 - [stripe-connect](../pieces/stripe-connect.md): marketplace payments held until release (optional)
+- [pwa](../pieces/pwa.md): install + offline, when users return to it as an app (suggested, optional)
 
 ## Sessions
 
