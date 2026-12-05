@@ -29,6 +29,7 @@ from pathlib import Path
 
 from sessions_base import DETACHED_PROCESS, NO_WINDOW, process_creation_time, process_state, _stamp, State, WARM_MINUTES
 from sessions_busy import busy_reasons, MACHINE_BUSY
+from sessions_state import state_dir
 from sessions_tokens_read import (bucket_value, Contribution, JOB_COUNTS, JOB_VERSION, LONG_TEST_SECONDS, read_file,
                                   ReadState, Source, UNEXPLAINED, with_job_state)
 
@@ -138,15 +139,15 @@ class StoreTooNew(Exception):
 
 
 def db_path(claude: Path) -> Path:
-    return claude / 'cide' / 'tokens.db'
+    return state_dir(claude) / 'tokens.db'
 
 
 def lock_path(claude: Path) -> Path:
-    return claude / 'cide' / 'tokens.lock'
+    return state_dir(claude) / 'tokens.lock'
 
 
 def log_path(claude: Path) -> Path:
-    return claude / 'cide' / 'tokens.log'
+    return state_dir(claude) / 'tokens.log'
 
 
 def _check_layout(connection: sqlite3.Connection, path: Path) -> int:

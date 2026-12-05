@@ -17,6 +17,7 @@ from typing import Callable
 from sessions_base import AGREEMENT, Refusal
 from sessions_files import write_atomic
 from sessions_raised import cide_folder, run_raise
+from sessions_state import state_dir
 
 CHANGELOG_URL = 'https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md'
 MODELS_URL = 'https://platform.claude.com/docs/en/about-claude/model-deprecations.md'
@@ -101,7 +102,7 @@ def build_report(changelog: str, page: str, seen_version: str | None, seen_model
 
 
 def _state_path(claude: Path) -> Path:
-    return claude / 'cide' / 'updates.json'
+    return state_dir(claude) / 'updates.json'
 
 
 def _read_state(claude: Path) -> dict:

@@ -15,16 +15,30 @@ export async function homeFolder($: EngineInterface): Promise<string | undefined
   return home || undefined
 }
 
+export const STATE_NAME = 'cide' // the product's state folder under <config dir>
+export const OLD_STATE_NAME = 'cide' // reader: an old install's folder, used until its state is moved
+export const MIGRATED_MARK = '.migrated' // in the new folder: the state move finished
+
+// `name` under `parent` once it holds installed.json or MIGRATED_MARK, else an old install's `old` while that folder
+// exists, else `name` (a fresh machine). Same rule as state_dir in the Python scripts (tests/test_cide_data_dir.py).
+export async function stateDir($: EngineInterface, parent: string, name = STATE_NAME, old = OLD_STATE_NAME): Promise<string> {
+  for (const mark of ['installed.json', MIGRATED_MARK]) {
+    if (await $.fs.exists(`${parent}/${name}/${mark}`).catch(() => false)) return `${parent}/${name}`
+  }
+  return (await $.fs.exists(`${parent}/${old}`).catch(() => false)) ? `${parent}/${old}` : `${parent}/${name}`
+}
+// (No env twin of this: $.env.get takes a literal variable name, so a mod reads each name it needs by itself.)
+
 // A folder named from the root (`/x`, `C:/x`, `\\server`); anything else resolves per working folder.
 const absolute = (path: string) => /^(\/|[A-Za-z]:\/)/.test(slashes(path))
 
-// `<config dir>/cide/screen-share.json`: CLAUDE_CONFIG_DIR, else the home folder's `.claude`. A relative folder gives
+// `<config dir>/<state folder>/screen-share.json`: CLAUDE_CONFIG_DIR, else the home folder's `.claude`. A relative folder gives
 // no location (fails closed): its flag would land per project, unseen by the other sessions.
 export async function flagPath($: EngineInterface): Promise<string | null> {
   const config = await $.env.get('CLAUDE_CONFIG_DIR')
   const home = await homeFolder($)
   const dir = config || (home ? `${home}/.claude` : '')
-  return dir && absolute(dir) ? `${slashes(dir).replace(/\/$/, '')}/cide/screen-share.json` : null
+  return dir && absolute(dir) ? `${await stateDir($, slashes(dir).replace(/\/$/, ''))}/screen-share.json` : null
 }
 
 // The file's text; null when missing; undefined when it cannot be read, or no folder says where it is (fails closed).

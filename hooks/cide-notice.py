@@ -9,11 +9,14 @@ Data only on cwd: stat and scandir, nothing in it is opened, read or run.
 
 Never in a session's way: any failure, or a status slower than the budget, prints nothing (the entry's own
 timeout is 5 s; this keeps it to about 1)."""
+from __future__ import annotations
+
 import json
 import os
 import re
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 BUDGET_SECONDS = 1.0
@@ -110,13 +113,31 @@ def fable_line(claude: Path, model: object) -> str | None:
         return None
 
 
+ENV_PREFIX = 'CIDE_'
+OLD_ENV_PREFIX = 'CIDE_'  # reader: a setting an old install's user set by hand keeps working
+_NOTED_OLD_ENV: set[str] = set()  # old names already reported on stderr in this process
+
+
+def env_value(env: Mapping[str, str], suffix: str, prefix: str = ENV_PREFIX, old: str = OLD_ENV_PREFIX) -> str | None:
+    """A setting a person sets by hand: `prefix`+`suffix`, else an old install's `old`+`suffix` (one stderr line per
+    process per name). Runner-internal and test-only names are read directly, never through here."""
+    value = env.get(prefix + suffix)
+    if value is not None or old == prefix:
+        return value
+    value = env.get(old + suffix)
+    if value is not None and old + suffix not in _NOTED_OLD_ENV:
+        _NOTED_OLD_ENV.add(old + suffix)
+        print(f'{old}{suffix} is the old name of {prefix}{suffix}: set {prefix}{suffix} instead.', file=sys.stderr)
+    return value
+
+
 def emit(line: str) -> None:
     sys.stdout.buffer.write((line + '\n').encode('utf-8'))
     sys.stdout.buffer.flush()
 
 
 def main() -> int:
-    if os.environ.get('CIDE_USAGE_PROBE') == '1':
+    if env_value(os.environ, 'USAGE_PROBE') == '1':
         return 0  # j74: `sessions.py usage --fable`'s headless claude, no session of the user's: nothing to say
     started = {}
     try:

@@ -482,11 +482,28 @@ def judge(payload, home, platform='linux'):
     return None
 
 
+STATE_NAME = 'cide'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
+OLD_STATE_NAME = 'cide'  # reader: an old install's folder, used until its state is moved
+MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the old folder is no longer read
+
+
+def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -> Path:
+    """The state folder under `parent`: `name` once it holds installed.json or MIGRATED_MARK (an install or the state
+    move wrote it), else an old install's `old` while that folder exists, else `name` (a fresh machine). Copied into
+    every script that needs it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    current = parent / name
+    if (current / 'installed.json').is_file() or (current / MIGRATED_MARK).exists():
+        return current
+    previous = parent / old
+    return previous if previous.is_dir() else current
+
+
 def main(stdin_text, home, platform=sys.platform):
     """Hook output for one stdin payload: deny JSON or ''."""
-    if (home / '.gemini' / 'cide' / 'guard-log').exists():  # opt-in: record raw payloads to learn Antigravity's shape
+    folder = state_dir(home / '.gemini')
+    if (folder / 'guard-log').exists():  # opt-in: record raw payloads to learn Antigravity's shape
         try:
-            with open(home / '.gemini' / 'cide' / 'guard-stdin.jsonl', 'a', encoding='utf-8', newline='\n') as log:
+            with open(folder / 'guard-stdin.jsonl', 'a', encoding='utf-8', newline='\n') as log:
                 log.write(stdin_text.replace('\r', '').replace('\n', '') + '\n')
         except OSError:
             pass

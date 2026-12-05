@@ -24,6 +24,8 @@ feeds the note with a warning and keeps it.
 CLAUDE_PID, then SessionStart (source clear, new id) takes that record and feeds the old conversation's note.
 No note: the path line alone. A known subagent (agent_id, `/subagents/` transcript): nothing, not even the line, which
 would name its parent's file. Exits 0; every failure is swallowed."""
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -31,6 +33,7 @@ import stat
 import sys
 import tempfile
 import time
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -45,7 +48,8 @@ LOG = Path(__file__).resolve().parent / 'compact-handoff.log'
 CLEAR_MINUTES = 10
 CLEAR_RECORDS = '.handoff-on-clear'  # <config root>/<this>/<CLAUDE_PID>: the id the process's last conversation had
 SESSION_ID = re.compile(r'[0-9A-Za-z-]+')
-HANDOFFS = ('cide', 'handoffs')  # <config root>/<these>/<session id>/handoff.md: the user's own folder, outside git
+HANDOFFS = ('cide', 'handoffs')  # <config root>/<these>/<session id>/handoff.md: the user's own folder, outside git;
+# settings/shared.json allows Edit on it (a test pins both). The state folder part resolves through state_dir.
 PATH_LINE = 'CIDE handoff file for this session: '  # rules/compacting.md quotes it
 KEEP_USED = 5  # used notes a session folder keeps: recent notes to look back on; every compaction adds one
 IDLE_DAYS = 30  # a session folder untouched this long is over: its used notes go
@@ -53,12 +57,48 @@ IDLE_SCAN_LIMIT = 200  # session folders examined per run: a huge handoffs folde
 USED_NOTE = re.compile(r'handoff\.used-[0-9]{8}-[0-9]{6}\.md')  # the rename's name in main(), no other file
 
 
+STATE_NAME = 'cide'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
+OLD_STATE_NAME = 'cide'  # reader: an old install's folder, used until its state is moved
+MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the old folder is no longer read
+ENV_PREFIX = 'CIDE_'
+OLD_ENV_PREFIX = 'CIDE_'  # reader: a setting an old install's user set by hand keeps working
+_NOTED_OLD_ENV: set[str] = set()  # old names already reported on stderr in this process
+
+
+def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -> Path:
+    """The state folder under `parent`: `name` once it holds installed.json or MIGRATED_MARK (an install or the state
+    move wrote it), else an old install's `old` while that folder exists, else `name` (a fresh machine). Copied into
+    every script that needs it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    current = parent / name
+    if (current / 'installed.json').is_file() or (current / MIGRATED_MARK).exists():
+        return current
+    previous = parent / old
+    return previous if previous.is_dir() else current
+
+
+def env_value(env: Mapping[str, str], suffix: str, prefix: str = ENV_PREFIX, old: str = OLD_ENV_PREFIX) -> str | None:
+    """A setting a person sets by hand: `prefix`+`suffix`, else an old install's `old`+`suffix` (one stderr line per
+    process per name). Runner-internal and test-only names are read directly, never through here."""
+    value = env.get(prefix + suffix)
+    if value is not None or old == prefix:
+        return value
+    value = env.get(old + suffix)
+    if value is not None and old + suffix not in _NOTED_OLD_ENV:
+        _NOTED_OLD_ENV.add(old + suffix)
+        print(f'{old}{suffix} is the old name of {prefix}{suffix}: set {prefix}{suffix} instead.', file=sys.stderr)
+    return value
+
+
 def config_root(env) -> Path:
     return Path(env['CLAUDE_CONFIG_DIR']) if env.get('CLAUDE_CONFIG_DIR') else Path.home() / '.claude'
 
 
+def handoffs_root(env) -> Path:
+    return state_dir(config_root(env)) / HANDOFFS[-1]
+
+
 def handoff_file(session: str, env) -> Path:
-    return config_root(env).joinpath(*HANDOFFS, session, 'handoff.md')
+    return handoffs_root(env) / session / 'handoff.md'
 
 
 def roots(env) -> list:
@@ -216,7 +256,7 @@ def prune(note: Path, owner: str, current: str, env, now: float, used_name: str 
     """After the feed. Only unlink and rmdir, only under the handoffs root; every failure swallowed per file or folder.
     owner = the session whose note was fed (the previous one after a clear); neither it nor current is ever idle.
     used_name = the name just renamed to: never deleted, whatever its stamp sorts to (a clock moved back)."""
-    root = config_root(env).joinpath(*HANDOFFS)
+    root = handoffs_root(env)
     try:
         if not is_own_folder(root.lstat()):
             return
@@ -253,7 +293,7 @@ def say(text: str) -> None:
 
 
 def main() -> int:
-    if os.environ.get('CIDE_USAGE_PROBE') == '1':
+    if env_value(os.environ, 'USAGE_PROBE') == '1':
         return 0  # j74: `sessions.py usage --fable`'s headless claude, no session of the user's: nothing to feed
     try:
         payload = json.loads(sys.stdin.buffer.read().decode('utf-8-sig'))

@@ -1,6 +1,7 @@
 import type { On, RenderComponent, RenderSurface } from 'claude-code'
 import { type Engine, expect, mock, test } from 'claude-code/testing'
 import { redactQuestions } from '../hooks/rows.ts'
+import { stateDir } from '../hooks/screenshareflag.ts'
 
 // Invented: home folder samq, git user Robin Vale. The flag file sits under the home folder's .claude: USERPROFILE on
 // Windows (OS names it), HOME elsewhere.
@@ -485,6 +486,19 @@ test('on Linux with CLAUDE_CONFIG_DIR set: the flag is read and written there, n
   await $.command.run({ command: 'screen-share', args: 'off' } as never)
   expect(JSON.parse(w.files.get('/srv/cc/cide/screen-share.json')!)).toEqual({ on: false })
   expect(w.files.has(LINUX_FLAG)).toBe(false)
+})
+
+// Neutral names stand in for the product's: the reader logic must not depend on them. The engine is a disk of paths.
+const disk = (...paths: string[]) => ({ fs: { exists: async (path: string) => paths.includes(path) } }) as never
+
+test("state folder: an old install's until the state move marks the new one", async () => {
+  expect(await stateDir(disk(), '/cfg', 'newname', 'oldname')).toBe('/cfg/newname') // a fresh machine
+  expect(await stateDir(disk('/cfg/oldname'), '/cfg', 'newname', 'oldname')).toBe('/cfg/oldname')
+  expect(await stateDir(disk('/cfg/oldname', '/cfg/newname/.migrated'), '/cfg', 'newname', 'oldname')).toBe('/cfg/newname')
+})
+
+test('state folder: an install record in the new folder counts as the mark', async () => {
+  expect(await stateDir(disk('/cfg/oldname', '/cfg/newname/installed.json'), '/cfg', 'newname', 'oldname')).toBe('/cfg/newname')
 })
 
 // Fails closed (j63): a home folder that is not this machine's would put the flag where no other session looks.

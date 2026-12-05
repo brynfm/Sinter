@@ -47,6 +47,7 @@ from sessions_setup import read_settings
 from sessions_mode import ATTENDED, read_day_start, read_mode
 from sessions_claude_md import mode_label
 from sessions_accounts import accounts_path, board_entries, load as load_accounts
+from sessions_state import env_value, state_dir
 from sessions_fable import board_guard, board_marks
 from sessions_pace import places_now
 from sessions_park import Park, park_of
@@ -1082,7 +1083,7 @@ def _tests_status(claude: Path, project: Path) -> dict | None:
     {claude}/cide/tests) whose `root` is this project; read only. An unreadable or malformed record is skipped, so
     the board always answers: None when no readable one matches."""
     try:
-        base = Path(os.environ.get('CIDE_TESTS_DIR') or claude / 'cide' / 'tests')
+        base = Path(env_value(os.environ, 'TESTS_DIR') or state_dir(claude) / 'tests')
         want = os.path.normcase(os.path.realpath(project))
         paths = sorted(base.glob('*/status.json'))
     except Exception:

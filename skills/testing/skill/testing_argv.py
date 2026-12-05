@@ -10,6 +10,23 @@ from typing import Mapping, Sequence
 
 WINDOWS = os.name == 'nt'
 
+ENV_PREFIX = 'CIDE_'
+OLD_ENV_PREFIX = 'CIDE_'  # reader: a setting an old install's user set by hand keeps working
+_NOTED_OLD_ENV: set[str] = set()  # old names already reported on stderr in this process
+
+
+def env_value(env: Mapping[str, str], suffix: str, prefix: str = ENV_PREFIX, old: str = OLD_ENV_PREFIX) -> str | None:
+    """A setting a person sets by hand: `prefix`+`suffix`, else an old install's `old`+`suffix` (one stderr line per
+    process per name). Runner-internal and test-only names are read directly, never through here."""
+    value = env.get(prefix + suffix)
+    if value is not None or old == prefix:
+        return value
+    value = env.get(old + suffix)
+    if value is not None and old + suffix not in _NOTED_OLD_ENV:
+        _NOTED_OLD_ENV.add(old + suffix)
+        print(f'{old}{suffix} is the old name of {prefix}{suffix}: set {prefix}{suffix} instead.', file=sys.stderr)
+    return value
+
 
 def _env_get(env: Mapping[str, str], key: str) -> str | None:
     if key in env:
@@ -42,7 +59,7 @@ NODE_FALLBACKS: tuple[str, ...] = _node_fallbacks()  # tests patch this to ()
 
 
 def _resolve_node(env: Mapping[str, str]) -> tuple[str, dict[str, str]] | None:
-    explicit = _env_get(env, 'CIDE_NODE')
+    explicit = env_value(env, 'NODE')
     if explicit:
         return explicit, {}
     search = _env_get(env, 'PATH')
@@ -64,7 +81,7 @@ def _resolve_node(env: Mapping[str, str]) -> tuple[str, dict[str, str]] | None:
 def _find_bash(env: Mapping[str, str]) -> str | None:
     """Git's bash on Windows: CIDE_BASH, else next to git (…/Git/cmd/git.exe -> …/Git/bin/bash.exe), else a bash on
     PATH that is not the WSL launcher in System32 (it runs a Linux distribution, not this checkout)."""
-    explicit = _env_get(env, 'CIDE_BASH')
+    explicit = env_value(env, 'BASH')
     if explicit:
         return explicit if os.path.isfile(explicit) else None
     search = _env_get(env, 'PATH')

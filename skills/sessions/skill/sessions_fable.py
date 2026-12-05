@@ -23,6 +23,7 @@ from sessions_directory import Caller, find_caller
 from sessions_files import project_root, write_atomic
 from sessions_key import is_key, key_sessions
 from sessions_mode import AUTONOMOUS, read_mode
+from sessions_state import env_value
 
 SHARE_SETTING = 'CIDE_FABLE_SHARE'  # percent of the Fable meter (D1); shipped in settings/shared.json `env`
 SHARE_DEFAULT = 80  # absent or unreadable setting
@@ -47,7 +48,7 @@ def is_fable(model: object) -> bool:
 
 def read_share(env: Mapping[str, str]) -> tuple[int, str]:
     """The share and where it came from: 'setting' (0-100), 'default' (absent or empty), 'unreadable' (else)."""
-    raw = (env.get(SHARE_SETTING) or '').strip()
+    raw = (env_value(env, 'FABLE_SHARE') or '').strip()  # SHARE_SETTING names it in full
     if not raw:
         return SHARE_DEFAULT, 'default'
     if _WHOLE.fullmatch(raw) and int(raw) <= 100:

@@ -14,6 +14,7 @@ import sessions_store as store  # beside this script: the project's sessions dat
 from sessions_base import config_root, Refusal
 from sessions_coordination import file_lock
 from sessions_files import _reading, project_root, write_atomic
+from sessions_state import state_dir
 
 ATTENDED, AUTONOMOUS = 'attended', 'autonomous'
 DEFAULT_DAY_START = '08:00'
@@ -81,7 +82,7 @@ SHARE_SPENT = ('This project used its share of the week ({share}%): nothing star
 def shares_path(env: Mapping[str, str]) -> Path:
     """{claude}/cide/shares.json: project -> percent of the account's week (D10); Claude's config folder is the
     account's."""
-    return config_root(env) / 'cide' / 'shares.json'
+    return state_dir(config_root(env)) / 'shares.json'
 
 
 def share_key(project: Path) -> str:

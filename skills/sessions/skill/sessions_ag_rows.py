@@ -15,6 +15,7 @@ from pathlib import Path
 import sessions_store as store
 from sessions_base import _age, AG_PREFIX, _one_line, _parse_moment, _stamp, STUCK_ON_WORDS
 from sessions_files import load_session_files, _reading, SessionFile
+from sessions_state import env_value, state_dir
 
 AG_BUSY_STALE_S = 1800  # spec D2 proposal: busy only while seenAt is newer; a long run_command sends no hook event
 STATE_ENV = 'CIDE_AG_STATE'  # the chat state folder, for tests and a moved install; else under ~/.gemini
@@ -62,8 +63,8 @@ def is_ag(session_id: str) -> bool:
 
 
 def ag_state_dir(env: Mapping[str, str]) -> Path:
-    given = env.get(STATE_ENV)
-    return Path(given) if given else Path.home() / '.gemini' / 'cide' / 'antigravity'
+    given = env_value(env, 'AG_STATE')  # STATE_ENV names it in full
+    return Path(given) if given else state_dir(Path.home() / '.gemini') / 'antigravity'
 
 
 def chat_state(state_dir: Path, row_id: str, project: Path) -> ChatState:

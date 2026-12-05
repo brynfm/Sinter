@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from sessions_base import REPLACE_PAUSE_SECONDS, REPLACE_TRIES, Refusal, State, process_creation_time, process_state
 from sessions_land_state import pid_view
+from sessions_state import env_value, state_dir as resolve_state_dir
 
 if TYPE_CHECKING:
     from sessions_pi_local import LocalProvider
@@ -72,13 +73,13 @@ def state_dir(env: Mapping[str, str], platform: str = sys.platform) -> Path:
     """{pi_state} (spec D1): env's CIDE_PI_STATE, else this process's, else %LOCALAPPDATA%/cide/pi on Windows, else
     ~/.local/state/cide/pi. An empty value counts as unset."""
     for source in (env, os.environ):
-        value = source.get(STATE_ENV)
+        value = env_value(source, 'PI_STATE')  # STATE_ENV names it in full: the runner writes that one
         if value:
             return Path(value)
     local = env.get('LOCALAPPDATA') or os.environ.get('LOCALAPPDATA')
     if platform == 'win32' and local:
-        return Path(local) / 'cide' / 'pi'
-    return Path.home() / '.local' / 'state' / 'cide' / 'pi'
+        return resolve_state_dir(Path(local)) / 'pi'
+    return resolve_state_dir(Path.home() / '.local' / 'state') / 'pi'
 
 
 # -- models.json ------------------------------------------------------------------------------------

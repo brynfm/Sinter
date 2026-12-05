@@ -39,7 +39,7 @@ if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 sys.modules.setdefault('testing', sys.modules[__name__])
 import testing_sizes
-from testing_argv import NODE_FALLBACKS, _env_get, _find_bash, _resolve_node, resolve_argv
+from testing_argv import NODE_FALLBACKS, _env_get, _find_bash, _resolve_node, env_value, resolve_argv
 from testing_argv import cannot_start_reason as _cannot_start_reason
 from testing_peak import wait_with_peak
 from testing_records import (LOAD_CPU_PERCENT, SLOWER_HISTORY, STATUS_FILE, _append_lines, _flag_texts, _number,
@@ -433,6 +433,22 @@ def record_key(main: Path) -> str:
     return re.sub(r'[^A-Za-z0-9]', '-', os.path.normcase(os.path.realpath(main)))
 
 
+STATE_NAME = 'cide'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
+OLD_STATE_NAME = 'cide'  # reader: an old install's folder, used until its state is moved
+MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the old folder is no longer read
+
+
+def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -> Path:
+    """The state folder under `parent`: `name` once it holds installed.json or MIGRATED_MARK (an install or the state
+    move wrote it), else an old install's `old` while that folder exists, else `name` (a fresh machine). Copied into
+    every script that needs it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    current = parent / name
+    if (current / 'installed.json').is_file() or (current / MIGRATED_MARK).exists():
+        return current
+    previous = parent / old
+    return previous if previous.is_dir() else current
+
+
 def antigravity_data_dir(here: Path | None = None) -> Path | None:
     """CIDE's data folder when this script runs inside an Antigravity plugin
     (<home>/.gemini/config/plugins/cide/skills/<skill>/<script>): <home>/.gemini/cide; else None (a Claude install).
@@ -442,7 +458,7 @@ def antigravity_data_dir(here: Path | None = None) -> Path | None:
     if len(here.parents) < 6:
         return None
     if tuple(here.parents[index].name for index in range(1, 6)) == ('skills', 'cide', 'plugins', 'config', '.gemini'):
-        return here.parents[5] / 'cide'
+        return state_dir(here.parents[5])
     return None
 
 
@@ -454,8 +470,8 @@ def config_root(env: Mapping[str, str]) -> Path:
 def record_base(env: Mapping[str, str]) -> Path:
     """Every project's record folders: env CIDE_TESTS_DIR, else <data folder>/tests: ~/.gemini/cide inside an
     Antigravity plugin, else <config root>/cide."""
-    base = _env_get(env, 'CIDE_TESTS_DIR')
-    return Path(base) if base else (antigravity_data_dir() or config_root(env) / 'cide') / 'tests'
+    base = env_value(env, 'TESTS_DIR')
+    return Path(base) if base else (antigravity_data_dir() or state_dir(config_root(env))) / 'tests'
 
 
 def _sessions_script(env: Mapping[str, str]) -> Path:
@@ -802,7 +818,7 @@ def tree_popen_kwargs() -> dict[str, Any]:
     return {'creationflags': NO_WINDOW} if WINDOWS else {'start_new_session': True}
 
 
-NORMAL_PRIORITY_ENV = 'CIDE_TESTS_NORMAL_PRIORITY'  # =1: test processes keep normal priority (a CI box that is all theirs)
+# TESTS_NORMAL_PRIORITY=1 (a setting, read through env_value): test processes keep normal priority (a CI box that is all theirs)
 POSIX_NICE = 10
 
 
@@ -810,7 +826,7 @@ def test_popen_kwargs(env: Mapping[str, str]) -> dict[str, Any]:
     """tree_popen_kwargs for a test command, one step below normal priority (children inherit it): a run takes the
     CPU other sessions leave idle instead of competing with them equally. It runs longer, never fails."""
     kwargs = tree_popen_kwargs()
-    if env.get(NORMAL_PRIORITY_ENV) == '1':
+    if env_value(env, 'TESTS_NORMAL_PRIORITY') == '1':
         return kwargs
     if WINDOWS:
         kwargs['creationflags'] |= subprocess.BELOW_NORMAL_PRIORITY_CLASS

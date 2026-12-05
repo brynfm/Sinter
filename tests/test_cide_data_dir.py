@@ -3,9 +3,12 @@
 import ast
 import functools
 import importlib.util
+import json
 import os
+import re
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -16,6 +19,19 @@ SCRIPTS = (ROOT / 'skills' / 'testing' / 'skill' / 'testing.py',
            ROOT / 'skills' / 'backup' / 'skill' / 'backup.py',
            ROOT / 'skills' / 'sessions' / 'skill' / 'sessions_accounts.py')
 
+# The state folder resolver and the env reader are copied into every script that runs alone; the copies stay equal.
+SESSIONS_STATE = ROOT / 'skills' / 'sessions' / 'skill' / 'sessions_state.py'
+STATE_COPIES = (SCRIPTS[0], SCRIPTS[1], SCRIPTS[2], SESSIONS_STATE,
+                ROOT / 'hooks' / 'compact-handoff.py', ROOT / 'hooks' / 'knowledge-nudge.py',
+                ROOT / 'skills' / 'token-audit' / 'skill' / 'audit.py',
+                ROOT / 'skills' / 'design-systems' / 'skill' / 'design_system_core.py',
+                ROOT / 'harness' / 'antigravity' / 'ag_hook.py', ROOT / 'harness' / 'antigravity' / 'guard.py')
+ENV_COPIES = (ROOT / 'skills' / 'testing' / 'skill' / 'testing_argv.py', SCRIPTS[1], SCRIPTS[2], SESSIONS_STATE,
+              ROOT / 'hooks' / 'compact-handoff.py', ROOT / 'hooks' / 'cide-notice.py',
+              ROOT / 'harness' / 'antigravity' / 'ag_hook.py')
+STATE_PIECES = ('STATE_NAME', 'OLD_STATE_NAME', 'MIGRATED_MARK', 'state_dir')
+ENV_PIECES = ('ENV_PREFIX', 'OLD_ENV_PREFIX', '_NOTED_OLD_ENV', 'env_value')
+
 
 def helper_source(path: Path) -> str:
     text = path.read_text(encoding='utf-8')
@@ -23,6 +39,34 @@ def helper_source(path: Path) -> str:
         if isinstance(node, ast.FunctionDef) and node.name == 'antigravity_data_dir':
             return ast.get_source_segment(text, node)
     raise AssertionError(f'{path.name} has no antigravity_data_dir')
+
+
+def pieces(path: Path, wanted: tuple[str, ...]) -> dict[str, str]:
+    """Source of each wanted module-level constant or function in `path`: what the copies must hold alike."""
+    text = path.read_text(encoding='utf-8')
+    found: dict[str, str] = {}
+    for node in ast.parse(text).body:
+        if isinstance(node, ast.FunctionDef) and node.name in wanted:
+            found[node.name] = ast.get_source_segment(text, node)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+            if isinstance(target, ast.Name) and target.id in wanted:
+                found[target.id] = ast.get_source_segment(text, node)
+    missing = [name for name in wanted if name not in found]
+    assert not missing, f'{path.name} lacks {missing}'
+    return found
+
+
+def helper_namespace(path: Path, wanted: tuple[str, ...]) -> dict:
+    """The copied pieces of `path`, run alone: a script's helper must work without the rest of its file."""
+    namespace = {'Path': Path, 'Mapping': Mapping, 'sys': sys, '__name__': 'copied_pieces'}
+    for source in pieces(path, wanted).values():
+        exec(source, namespace)
+    return namespace
+
+
+def ids(paths) -> list[str]:
+    return [path.name for path in paths]
 
 
 def load_from(path: Path, name: str):
@@ -57,6 +101,108 @@ def test_copies_equal():
     first = helper_source(SCRIPTS[0])
     for path in SCRIPTS[1:]:
         assert helper_source(path) == first, path.name
+    first_state = pieces(STATE_COPIES[0], STATE_PIECES)
+    for path in STATE_COPIES[1:]:
+        assert pieces(path, STATE_PIECES) == first_state, path.name
+    first_env = pieces(ENV_COPIES[0], ENV_PIECES)
+    for path in ENV_COPIES[1:]:
+        assert pieces(path, ENV_PIECES) == first_env, path.name
+
+
+@pytest.mark.parametrize('path', STATE_COPIES, ids=ids(STATE_COPIES))
+def test_state_dir_old_wins_until_marker(path, tmp_path):
+    state_dir = helper_namespace(path, STATE_PIECES)['state_dir']
+    old, new = tmp_path / 'oldname', tmp_path / 'newname'
+    old.mkdir()
+    assert state_dir(tmp_path, 'newname', 'oldname') == old
+    new.mkdir()  # a folder some code made, nothing marking it: the old one still holds the state
+    assert state_dir(tmp_path, 'newname', 'oldname') == old
+    (new / '.migrated').write_text('', encoding='utf-8')
+    assert state_dir(tmp_path, 'newname', 'oldname') == new
+    old.rmdir()
+    old.mkdir()  # an old install's code re-creating its folder beside the marked one: the marked one wins
+    assert state_dir(tmp_path, 'newname', 'oldname') == new
+
+
+@pytest.mark.parametrize('path', STATE_COPIES, ids=ids(STATE_COPIES))
+def test_state_dir_record_in_new_folder_wins(path, tmp_path):
+    state_dir = helper_namespace(path, STATE_PIECES)['state_dir']
+    (tmp_path / 'oldname').mkdir()
+    (tmp_path / 'newname').mkdir()
+    (tmp_path / 'newname' / 'installed.json').write_text('{}', encoding='utf-8')
+    assert state_dir(tmp_path, 'newname', 'oldname') == tmp_path / 'newname'
+
+
+@pytest.mark.parametrize('path', STATE_COPIES, ids=ids(STATE_COPIES))
+def test_state_dir_fresh_machine_new(path, tmp_path):
+    state_dir = helper_namespace(path, STATE_PIECES)['state_dir']
+    assert state_dir(tmp_path, 'newname', 'oldname') == tmp_path / 'newname'
+    (tmp_path / 'oldname').write_text('a file, not a folder', encoding='utf-8')
+    assert state_dir(tmp_path, 'newname', 'oldname') == tmp_path / 'newname'
+
+
+@pytest.mark.parametrize('path', ENV_COPIES, ids=ids(ENV_COPIES))
+def test_env_value_prefers_new_and_notes_old_once(path, capsys):
+    env_value = helper_namespace(path, ENV_PIECES)['env_value']
+    assert env_value({'OLDP_THING': 'o'}, 'THING', 'NEWP_', 'OLDP_') == 'o'
+    assert env_value({'OLDP_THING': 'o'}, 'THING', 'NEWP_', 'OLDP_') == 'o'
+    assert env_value({'OLDP_OTHER': 'p'}, 'OTHER', 'NEWP_', 'OLDP_') == 'p'
+    noted = capsys.readouterr().err.splitlines()
+    assert len(noted) == 2 and 'OLDP_THING' in noted[0] and 'NEWP_THING' in noted[0] and 'OLDP_OTHER' in noted[1]
+    assert env_value({'OLDP_THING': 'o', 'NEWP_THING': 'n'}, 'THING', 'NEWP_', 'OLDP_') == 'n'
+    assert env_value({}, 'THING', 'NEWP_', 'OLDP_') is None
+    assert capsys.readouterr().err == ''  # the new name wins silently; nothing set says nothing
+
+
+@pytest.mark.parametrize('path', ENV_COPIES, ids=ids(ENV_COPIES))
+def test_env_value_same_prefix_is_a_plain_read(path, capsys):
+    env_value = helper_namespace(path, ENV_PIECES)['env_value']
+    assert env_value({'SAMEP_A': '1'}, 'A', 'SAMEP_', 'SAMEP_') == '1'
+    assert env_value({}, 'A', 'SAMEP_', 'SAMEP_') is None
+    assert capsys.readouterr().err == ''
+
+
+def map_env_census() -> list[list[str]]:
+    return json.loads((ROOT / 'scripts' / 'sinter_rename_map.json').read_text(encoding='utf-8'))['env_convenience']
+
+
+def tracked_text(skip: tuple[str, ...] = ('docs/', 'temp/')):
+    """(path, text) of every tracked file that reads as text, outside `skip`."""
+    listed = subprocess.run(['git', 'ls-files', '-z'], cwd=ROOT, capture_output=True, check=True).stdout
+    for name in listed.decode('utf-8').split('\0'):
+        if not name or name.startswith(skip) or not (ROOT / name).is_file():
+            continue
+        try:
+            yield name, (ROOT / name).read_text(encoding='utf-8')
+        except (UnicodeDecodeError, OSError):
+            continue
+
+
+def test_env_census_names_every_product_variable():
+    from cidelib.old_names import OLD_ENV_PREFIX
+    found = re.compile(re.escape(OLD_ENV_PREFIX) + r'[A-Z][A-Z0-9_]*')
+    listed = {entry[0] for entry in map_env_census()}
+    seen = {name for _path, text in tracked_text() for name in found.findall(text)}
+    assert seen <= listed, f'unclassified in the MAP env_convenience census: {sorted(seen - listed)}'
+    assert all(len(entry) == 3 and entry[1] in ('convenience', 'runner', 'test', 'identifier') for entry in map_env_census())
+
+
+def test_runner_internal_names_have_no_fallback():
+    """Only a name a person sets by hand reads through env_value / envValue; runner and test names are read directly."""
+    from cidelib.old_names import OLD_ENV_PREFIX
+    by_suffix = {entry[0][len(OLD_ENV_PREFIX):]: entry[1] for entry in map_env_census()
+                 if entry[0].startswith(OLD_ENV_PREFIX)}
+    call = re.compile(r"""\b(?:env_value|envValue)\([^()]*?,\s*['"]([A-Z][A-Z0-9_]*)['"]""")
+    used: set[str] = set()
+    for path, text in tracked_text():
+        if path.startswith(('tests/', 'scripts/')) or '/tests/' in path or path.endswith(('.test.js', '.test.ts')):
+            continue
+        for suffix in call.findall(text):
+            used.add(suffix)
+            assert by_suffix.get(suffix) == 'convenience', f'{path} reads {suffix} through the old-name fallback'
+    wanted = {suffix for suffix, kind in by_suffix.items() if kind == 'convenience'
+              and not any(entry[0] == OLD_ENV_PREFIX + suffix and entry[2].startswith('shell') for entry in map_env_census())}
+    assert wanted <= used, f'convenience names no reader falls back for: {sorted(wanted - used)}'
 
 
 def test_antigravity_layout(tmp_path):
@@ -85,3 +231,12 @@ def test_a_linked_skill_folder_keeps_the_layout(tmp_path):
     folder_link(real, linked)
     module = load_from(linked / 'testing.py', 'testing_through_a_link')
     assert module.antigravity_data_dir() == tmp_path / '.gemini' / 'cide'
+
+
+def test_state_sites_name_a_real_line():
+    """MAP state_sites: each entry's pattern still matches a line of its file (a moved site must be re-listed)."""
+    sites = json.loads((ROOT / 'scripts' / 'sinter_rename_map.json').read_text(encoding='utf-8'))['state_sites']
+    assert sites and all(len(site) == 3 and site[2] for site in sites)
+    for name, pattern, _how in sites:
+        text = (ROOT / name).read_text(encoding='utf-8')
+        assert re.search(pattern, text), f'{name}: no line matches {pattern}'

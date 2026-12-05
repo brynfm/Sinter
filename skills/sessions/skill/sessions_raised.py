@@ -23,6 +23,7 @@ from pathlib import Path
 import prepush_scan  # stdlib only: the names file's format and the key patterns, one source
 from sessions_base import DETACHED_PROCESS, is_scratch_file, NO_WINDOW, _one_line, read_text_file, Refusal, _stamp
 from sessions_files import write_atomic
+from sessions_state import state_dir
 
 ISSUES = 'issues'
 CACHE = '.github-open.json'
@@ -44,13 +45,17 @@ REPORT_NAME = re.compile(r'\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md')  # as `_new_path` 
 LEGACY = re.compile(r'^Raised from: ', re.MULTILINE)
 NO_NAMES = "No private-names list here: checked for keys and this machine's name only."
 
+RECORD_KEY = 'cide'  # installed.json: the checkout path (cidelib.plan.Record.cide)
+OLD_RECORD_KEY = 'cide'  # reader: the key an old install wrote
+
 Run = Callable[..., subprocess.CompletedProcess]
 
 
 def cide_folder(claude: Path) -> Path | None:
     """The folder this machine's CIDE was installed from, as the install recorded it."""
     try:
-        return Path(json.loads((claude / 'cide' / 'installed.json').read_text(encoding='utf-8'))['cide'])
+        record = json.loads((state_dir(claude) / 'installed.json').read_text(encoding='utf-8'))
+        return Path(record[RECORD_KEY] if RECORD_KEY in record else record[OLD_RECORD_KEY])
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -71,7 +76,7 @@ def gh_path(env: Mapping[str, str] = os.environ) -> str | None:
 def machine_label(claude: Path) -> str:
     """This machine's generic label on a report (F22, owner's ruling d35): random once, then kept in
     `<config>/cide/`, so the host name never leaves the machine. Unwritable: a fresh label each time."""
-    path = claude / 'cide' / MACHINE_LABEL
+    path = state_dir(claude) / MACHINE_LABEL
     try:
         kept = path.read_text(encoding='utf-8').strip()
     except OSError:

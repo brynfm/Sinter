@@ -50,13 +50,29 @@ def python_name(token: str) -> str:
     return token.removeprefix('--').replace('-', '_').upper()
 
 
+STATE_NAME = 'cide'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
+OLD_STATE_NAME = 'cide'  # reader: an old install's folder, used until its state is moved
+MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the old folder is no longer read
+
+
+def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -> Path:
+    """The state folder under `parent`: `name` once it holds installed.json or MIGRATED_MARK (an install or the state
+    move wrote it), else an old install's `old` while that folder exists, else `name` (a fresh machine). Copied into
+    every script that needs it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    current = parent / name
+    if (current / 'installed.json').is_file() or (current / MIGRATED_MARK).exists():
+        return current
+    previous = parent / old
+    return previous if previous.is_dir() else current
+
+
 def config_dir(env: Mapping[str, str]) -> Path:
     value = env.get('CLAUDE_CONFIG_DIR')
     return Path(value) if value else Path.home() / '.claude'
 
 
 def machine_list_path(env: Mapping[str, str]) -> Path:
-    return config_dir(env) / 'cide' / 'design-systems.json'
+    return state_dir(config_dir(env)) / 'design-systems.json'
 
 
 def read_machine_list(env: Mapping[str, str]) -> dict[str, str]:
