@@ -74,6 +74,8 @@ def confine(tmp_path, monkeypatch):
     monkeypatch.setattr(sw, 'ASK', lambda prompt: pytest.fail(f'unexpected question: {prompt}'))
     monkeypatch.setattr(sw, 'SPAWN', lambda *args, **kwargs: pytest.fail('unexpected spawn'))
     monkeypatch.setattr(sw, 'NOW', lambda: FIXED_NOW)
+    # the account's real home (OS, not env): a sibling of tmp_path, outside every rehearsal DIR here
+    monkeypatch.setattr(sw, 'REAL_HOME', lambda: tmp_path.parent / f'{tmp_path.name}-real', raising=False)
     return home
 
 
@@ -666,11 +668,11 @@ class Killed(BaseException):
     """The window process dying: a BaseException, so no `except` in the window catches it."""
 
 
-def at_f1_done(fake, answer: str = 'y') -> None:
+def at_f1_done(fake, answer: str = 'y', rehearse: Path | None = None) -> None:
     """window.json as F1 leaves it: step tests start at F2 (F1's own tests are above; its checks cost git calls)."""
     when = FIXED_NOW.isoformat(timespec='seconds')
     record = {'stamp': STAMP, 'checkout': str(fake.checkout), 'new_checkout': str(fake.roots.new_checkout),
-              'answer': answer, 'machine': MACHINE, 'rehearse': None, 'data': {},
+              'answer': answer, 'machine': MACHINE, 'rehearse': str(rehearse) if rehearse else None, 'data': {},
               'marks': {step: {'before': when, 'after': when} for step in ('F0', 'F1')}}
     folder = fake.roots.stamp_folder(STAMP)
     folder.mkdir(parents=True, exist_ok=True)
@@ -1594,3 +1596,346 @@ def test_f8_moves_take_the_tests_dir_env(fake, tmp_path):
 
     assert moves == [[str(base / sw.record_key(fake.checkout)), str(base / sw.record_key(fake.roots.new_checkout))]]
     assert sw.f8_moves(fake.roots, 'n', fake.env)[0][0].startswith(str(fake.claude / 'sinter' / 'tests'))
+
+
+def _held_forward(fake, monkeypatch, failure: BaseException, after: bool) -> None:
+    """MOVE of F8's last recorded move forward (old -> new, `_drop_undo` only) raises `failure`: before the move, or
+    once it is made (`after`)."""
+    old, new = record_of(fake)['data']['F8']['moves'][-1]
+    real = sw.MOVE
+
+    def move(source, target):
+        if [str(source), str(target)] == [old, new]:
+            monkeypatch.setattr(sw, 'MOVE', real)
+            if after:
+                real(source, target)
+            raise failure
+        return real(source, target)
+
+    monkeypatch.setattr(sw, 'MOVE', move)
+
+
+@pytest.mark.parametrize('failure', ['killed', 'held'])
+def test_refused_undo_saves_f8_marks_before_moving_forward(failure, fake, monkeypatch, capsys):
+    """W2-r1: a kill once F8's moves went forward again leaves no f8_back mark over them; W2-r2: a held folder (the
+    OSError branch of `_refuse`) keeps the undo open, its f8_back and migrate steps to redo. Both then finish."""
+    with_history(fake)
+    at_f1_done(fake)
+    before = state(fake)
+    assert run_window(fake, capsys)[0] == 0
+    spawn_runs(monkeypatch)
+    fail_at(fake, 'rollback_accept 1')
+    if failure == 'killed':
+        _held_forward(fake, monkeypatch, Killed('after the last forward move'), after=True)
+        killed(fake, '--rollback', '--accept-loss')
+    else:
+        _held_forward(fake, monkeypatch, PermissionError(13, 'in use by another process'), after=False)
+        code, out = run_window(fake, capsys, '--rollback', '--accept-loss')
+        assert code == 1 and "F8's moves cannot go forward again" in out and 'Free them' in out, out
+
+    record = record_of(fake)
+    assert 'undo' in record['data'], record
+    assert not {'U:f8_back', 'U:migrate_rollback'} & set(record['marks']), record['marks']
+    fail_at(fake)
+    code, out = run_window(fake, capsys, '--rollback', '--accept-loss')
+    assert code == 0 and 'Undone' in out, out
+    assert_original(fake, before)
+
+
+# -- W3: --check and --rehearse DIR ------------------------------------------------------------------------------------
+
+ABSENT = object()
+
+
+def rehearsal(fake, tmp_path: Path, **fields) -> Path:
+    """DIR = tmp_path (every fake root lies under it); the old record names root and projects folder under DIR
+    (`ABSENT` drops a field); git's global file pins autocrlf (a rehearsal's children read HOME's file and the
+    system one: GIT_CONFIG_* dropped)."""
+    projects = str(tmp_path / 'projects')
+    record = {'machine': MACHINE, 'root': projects, 'projects_folder': projects, **fields}
+    (fake.claude / 'cide' / 'installed.json').write_text(
+        json.dumps({key: value for key, value in record.items() if value is not ABSENT}), encoding='utf-8')
+    (fake.home / '.gitconfig').write_text('[core]\n\tautocrlf = false\n', encoding='utf-8')
+    return tmp_path
+
+
+def check_sections(out: str) -> dict[str, list[str]]:
+    """`--check` output: the listed lines under each heading (`To fix:`, `Running ...:`)."""
+    sections: dict[str, list[str]] = {}
+    heading = ''
+    for line in out.splitlines():
+        if line.startswith('  - '):
+            sections.setdefault(heading, []).append(line[4:])
+        else:
+            heading = line.split(' ')[0].rstrip(':')
+    return sections
+
+
+def run_check(fake, capsys, *extra: str, env: dict | None = None) -> tuple[int, str]:
+    code = sw.main(['--check', '--checkout', str(fake.checkout), *extra], env or fake.env)
+    return code, capsys.readouterr().out
+
+
+def no_window(fake) -> bool:
+    return not (fake.claude / 'sinter-migration').exists() and stub_log(fake) == []
+
+
+def test_check_lists_f1_blockers_writes_nothing(fake, monkeypatch, capsys):
+    _break_held(fake, monkeypatch)
+    _break_dirty(fake, monkeypatch)
+    before = _listing(fake.checkout.parent, fake.home, fake.remote)
+
+    code, out = run_check(fake, capsys)
+
+    assert code == 1, out
+    assert check_sections(out) == {'To': [blocker.text for blocker in sw.preconditions(fake.roots, fake.env)]}
+    assert len(check_sections(out)['To']) == 2 and 'Nothing changed' in out
+    assert _listing(fake.checkout.parent, fake.home, fake.remote) == before and no_window(fake)
+
+
+def test_check_prints_process_blockers_apart(fake, monkeypatch, capsys):
+    _break_procs('claude.exe')(fake, monkeypatch)
+    _break_dirty(fake, monkeypatch)
+
+    code, out = run_check(fake, capsys)
+
+    sections = check_sections(out)
+    assert code == 1, out
+    assert [text.split(':')[0] for text in sections['To']] == ['the tree is not clean']
+    assert sections['Running'] == [f'Claude Code is running: pid {OTHER_PID} (claude.exe)']
+    assert out.index('To fix:') < out.index('Running')
+
+
+@pytest.mark.parametrize('running', [True, False])
+def test_check_exit_zero_with_process_blockers_only(running, fake, monkeypatch, capsys):
+    if running:
+        _break_procs('Code.exe')(fake, monkeypatch)
+
+    code, out = run_check(fake, capsys)
+
+    assert code == 0, out
+    assert check_sections(out) == ({'Running': [f'VS Code is running: pid {OTHER_PID} (Code.exe)']} if running else {})
+    assert no_window(fake)
+
+
+@pytest.mark.parametrize('entry', ['first_run', 'stamp_run', 'check'])
+def test_rehearse_refuses_root_outside_dir(entry, fake, tmp_path, monkeypatch, capsys):
+    rehearsal(fake, tmp_path)
+    folder = tmp_path / 'Dev'  # holds the checkout, not the home, config dir or local folder
+    flags = ['--rehearse', str(folder)]
+    if entry == 'first_run':
+        code = sw.main(['--checkout', str(fake.checkout), *flags], fake.env)
+        out = capsys.readouterr().out
+    elif entry == 'stamp_run':
+        code, out = run_window(fake, capsys, *flags)
+        shutil.rmtree(fake.claude / 'sinter-migration')  # the test's own copy: the window wrote nothing there
+    else:
+        code, out = run_check(fake, capsys, *flags)
+
+    assert code == 1 and 'Refused' in out, out
+    assert f'the home {fake.home} is outside' in out and f'the config dir {fake.claude} is outside' in out
+    assert 'the checkout' not in out and no_window(fake)
+
+
+@pytest.mark.parametrize('key', ['projects_folder', 'root'])
+def test_rehearse_refuses_record_root_outside_dir(key, fake, tmp_path, capsys):
+    elsewhere = tmp_path.parent / f'{tmp_path.name}-projects'
+    folder = rehearsal(fake, tmp_path, **{key: str(elsewhere)})
+
+    code, out = run_window(fake, capsys, '--rehearse', str(folder))
+
+    listed = [line for line in out.splitlines() if line.startswith('  - ')]
+    assert code == 1 and listed == [f'  - rehearsal: {fake.claude / "cide" / "installed.json"} {key} {elsewhere} is '
+                                    f'outside {folder}'], out
+    assert stub_log(fake) == [] and 'F2' not in record_of(fake)['marks']
+
+
+def test_rehearse_refuses_without_old_record(fake, tmp_path, capsys):
+    folder = rehearsal(fake, tmp_path)
+    (fake.claude / 'cide' / 'installed.json').unlink()
+
+    code, out = run_window(fake, capsys, '--rehearse', str(folder))
+
+    assert code == 1 and 'rehearsal: no readable old install record' in out, out
+    assert stub_log(fake) == [] and 'F2' not in record_of(fake)['marks']
+
+
+@pytest.mark.parametrize('value', [ABSENT, ''])
+def test_rehearse_refuses_record_without_projects_folder(value, fake, tmp_path, capsys):
+    """R3 M-1: no fall back to the default projects folder: refused at F1."""
+    folder = rehearsal(fake, tmp_path, projects_folder=value)
+
+    code, out = run_window(fake, capsys, '--rehearse', str(folder))
+
+    listed = [line for line in out.splitlines() if line.startswith('  - ')]
+    assert code == 1 and listed == [f'  - rehearsal: {fake.claude / "cide" / "installed.json"} names no '
+                                    'projects_folder'], out
+    assert stub_log(fake) == [] and 'F2' not in record_of(fake)['marks']
+
+
+@pytest.mark.parametrize('entry', ['first_run', 'check'])
+def test_rehearse_refuses_dir_drive_root(entry, fake, tmp_path, capsys):
+    rehearsal(fake, tmp_path)
+    flags = ['--checkout', str(fake.checkout), '--rehearse', tmp_path.anchor]
+
+    code = sw.main([*(['--check'] if entry == 'check' else []), *flags], fake.env)
+
+    out = capsys.readouterr().out
+    assert code == 1 and 'is a drive or filesystem root' in out and 'problem' not in out, out
+    assert no_window(fake)
+
+
+@pytest.mark.parametrize('real', ['home', 'config dir', 'projects root cide', 'projects root sinter'])
+def test_rehearse_refuses_dir_ancestor_of_real_roots(real, fake, tmp_path, monkeypatch, capsys):
+    """R3 M-2: DIR never holds (nor is) the account's real home, config dir or projects root."""
+    real_home = tmp_path / 'account'
+    monkeypatch.setattr(sw, 'REAL_HOME', lambda: real_home)
+    monkeypatch.setattr(Path, 'home', classmethod(lambda cls: real_home))
+    folder = {'home': tmp_path, 'config dir': real_home / '.claude'}.get(real, tmp_path / 'scratch')
+    if real.startswith('projects root'):
+        state = real.split()[-1]
+        record = real_home / '.claude' / state / 'installed.json'
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({'projects_folder': str(folder / 'projects')}), encoding='utf-8')
+
+    code = sw.main(['--checkout', str(fake.checkout), '--rehearse', str(folder)], fake.env)
+
+    out = capsys.readouterr().out
+    assert code == 1 and f'holds the real {real.removesuffix(" cide").removesuffix(" sinter")}' in out, out
+    assert no_window(fake)
+
+
+def rehearsed_argvs(fake, folder: Path) -> list[tuple[str, bool]]:
+    """Each logged argv as (key, carries `--rehearse DIR`); the key from the real-run form."""
+    found = []
+    for argv in stub_log(fake):
+        carried = argv[-2:] == ['--rehearse', str(folder)]
+        found.append((argv[:-2] if carried else argv, carried))
+    values = {'stamp': STAMP, 'old': str(fake.checkout), 'new': str(fake.roots.new_checkout), 'machine': MACHINE,
+              'rehearse': None}
+    table = {tuple(sw.fill(template, values)): key
+             for key, template in {**sw.BRANCH_COMMANDS, **sw.OLD_COMMANDS}.items()}
+    table[(*sw.fill(sw.BRANCH_COMMANDS['rename_project'], values), '--history')] = 'rename_project'
+    return [(table.get(tuple(argv), f'unknown {argv}'), carried) for argv, carried in found]
+
+
+@pytest.mark.parametrize('ending', ['rollback_after_f9', 'abort_at_f6'])
+def test_rehearse_fills_every_migrate_command(ending, fake, tmp_path, monkeypatch, capsys):
+    folder = rehearsal(fake, tmp_path)
+    with_history(fake)
+    before = state(fake)
+    if ending == 'rollback_after_f9':  # F1 in a rehearsal too
+        monkeypatch.setattr(sw, 'ASK', lambda prompt: 'y')
+        assert run_window(fake, capsys, '--rehearse', str(folder))[0] == 0
+        code, out = run_window(fake, capsys, '--rehearse', str(folder), '--rollback')
+        assert code == 0, out
+    else:
+        at_f1_done(fake, rehearse=folder)
+        fail_at(fake, 'install_ag 1')
+        code, out = run_window(fake, capsys, '--rehearse', str(folder))
+        assert code == 1 and 'Undone' in out, out
+
+    logged = rehearsed_argvs(fake, folder)
+    migrate = {key for key, template in sw.BRANCH_COMMANDS.items() if template[1] == 'migrate'}
+    assert not [key for key, _ in logged if key.startswith('unknown')], logged
+    assert all(carried == (key in migrate) for key, carried in logged), logged
+    expected = {'rollback_after_f9': {'plan', 'apply', 'verify', 'restamp', 'rollback_check', 'rollback'},
+                'abort_at_f6': {'plan', 'apply', 'rollback_in_run'}}[ending]
+    assert {key for key, _ in logged if key in migrate} == expected
+    assert {'install', 'old_plan'} <= {key for key, _ in logged}
+    assert_original(fake, before)
+
+
+def test_rehearse_recorded_and_printed_lines_carry_it(fake, tmp_path, monkeypatch, capsys):
+    folder = rehearsal(fake, tmp_path)
+    spawned = []
+    monkeypatch.setattr(sw, 'SPAWN', lambda args, cwd, env: spawned.append((args, env)) or 0)
+
+    assert sw.main(['--checkout', str(fake.checkout), '--rehearse', str(folder)], fake.env) == 0
+
+    out = capsys.readouterr().out
+    (args, env), = spawned
+    assert args[-2:] == ['--rehearse', str(folder)] and env['CLAUDE_CONFIG_DIR'] == str(fake.claude)
+    assert record_of(fake)['rehearse'] == str(folder)
+    assert f'--rehearse "{folder}" [--rollback]' in out, out
+    _break_dirty(fake, monkeypatch)  # the copy's F1 refuses: its rerun line carries DIR
+    code, out = run_window(fake, capsys, '--rehearse', str(folder))
+    assert code == 1 and out.rstrip().endswith(f'--rehearse "{folder}"'), out
+    code, out = run_window(fake, capsys)  # the same window without --rehearse: refused, the line names it
+    assert code == 1 and f'with --rehearse {folder}' in out and out.rstrip().endswith(f'--rehearse "{folder}"'), out
+    assert 'F2' not in record_of(fake)['marks'] and stub_log(fake) == []
+
+
+def test_rehearse_stops_when_plan_names_path_outside_dir(fake, tmp_path, capsys):
+    folder = rehearsal(fake, tmp_path)
+    at_f1_done(fake, rehearse=folder)
+    before = state(fake)
+    outside = Path(tmp_path.anchor) / 'elsewhere' / '.claude' / 'settings.json'
+    inside = folder / 'home' / 'with space' / 'x.json'
+    plan = f'  write {inside}\n  write "{outside}"\n  stamp {folder}\n'
+    (fake.stub / 'plan.txt').write_text(plan, encoding='utf-8')
+
+    code, out = run_window(fake, capsys, '--rehearse', str(folder))
+
+    assert sw.plan_outside(plan, folder) == [str(outside)]
+    assert code == 1 and f'Stopped at F4: the migrate plan names paths outside {folder}: {outside}' in out, out
+    assert [key for key, _ in rehearsed_argvs(fake, folder)] == ['plan']
+    assert 'after' not in record_of(fake)['marks']['F4']
+    assert_original(fake, before)
+
+
+def test_rehearse_quiet_check_scoped_to_dir(fake, tmp_path, monkeypatch, capsys):
+    folder = rehearsal(fake, tmp_path)
+    inside = _proc('claude.exe', 'claude', pid=OTHER_PID, cwd=str(folder / 'Dev'))
+    elsewhere = _proc('claude.exe', 'claude --resume', pid=OTHER_PID + 1, cwd=str(tmp_path.parent))
+    monkeypatch.setattr(sw, 'LIST_PROCESSES', lambda: [inside, elsewhere])
+
+    rehearsed = check_sections(run_check(fake, capsys, '--rehearse', str(folder))[1])
+    real = check_sections(run_check(fake, capsys)[1])
+
+    assert rehearsed['Running'] == [f'Claude Code is running: pid {OTHER_PID} (claude.exe)']
+    assert len(real['Running']) == 2
+
+
+def logged_envs(fake) -> list[dict[str, str]]:
+    path = fake.stub / 'env.jsonl'
+    return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
+
+
+ROOT_NAMES = ('CLAUDE_CONFIG_DIR', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA')
+
+
+def test_rehearse_children_env_under_dir(fake, tmp_path, capsys):
+    folder = rehearsal(fake, tmp_path)
+    at_f1_done(fake, rehearse=folder)
+    (fake.stub / 'log_env').write_text('', encoding='utf-8')
+
+    code, out = run_window(fake, capsys, '--rehearse', str(folder))
+
+    envs = logged_envs(fake)
+    assert code == 0 and len(envs) == len(stub_log(fake)) == 7, out
+    for env in envs:
+        upper = {name.upper(): value for name, value in env.items()}
+        assert all(sw._within(upper[name], folder) for name in ROOT_NAMES), env
+        assert upper['CLAUDE_CONFIG_DIR'] == str(fake.claude) and upper['USERPROFILE'] == str(fake.home)
+
+
+def test_rehearse_children_env_drops_inherited_cide_and_claude_vars(fake, tmp_path, monkeypatch, capsys):
+    """R3 M-3: only REHEARSE_CHILD_ENV_KEEP names and the five roots reach a child."""
+    folder = rehearsal(fake, tmp_path)
+    at_f1_done(fake, rehearse=folder)
+    (fake.stub / 'log_env').write_text('', encoding='utf-8')
+    fail_at(fake, 'plan 1')  # one child is enough: F4 stops, the undo runs git only
+    inherited = {'CIDE_ACCOUNTS': 'a,b', 'CIDE_TESTS_DIR': str(folder / 'records'), 'CLAUDE_CODE_SESSION_ID': 's1',
+                 'CLAUDE_PID': '4242'}
+    monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path.parent / f'{tmp_path.name}-real' / '.claude'))
+    fake.env = {**fake.env, **inherited}
+
+    code, out = run_window(fake, capsys, '--rehearse', str(folder))
+
+    (env,) = logged_envs(fake)
+    upper = {name.upper(): value for name, value in env.items()}
+    assert code == 1 and 'Stopped at F4' in out, out
+    assert not set(upper) & set(inherited) and upper['CLAUDE_CONFIG_DIR'] == str(fake.claude)
+    assert set(upper) <= {name.upper() for name in (*sw.REHEARSE_CHILD_ENV_KEEP, *ROOT_NAMES)}, sorted(upper)
+    assert 'PATH' in upper and STUB_ENV not in upper

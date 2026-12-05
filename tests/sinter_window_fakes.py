@@ -1,12 +1,13 @@
 """Fakes for tests/test_sinter_window.py (loaded by pytest only): the fake checkout's template with stub programs on
 `pre-sinter` (`cide.py`) and `sinter-rename` (`sinter.py`, `skills/sessions/skill/sessions.py`), and the stub source.
 
-Stub: logs `[script, *argv]` to `<SINTER_STUB_DIR>/log.jsonl`; exit 2 when no command template of its script fits the
+Stub: logs `[script, *argv]` to `<SINTER_STUB_DIR>/log.jsonl` (var unset, as in a rehearsal's child env:
+`<HOME>/../stub`), its env to `env.jsonl` when `log_env` exists; exit 2 when no command template of its script fits the
 argv (placeholders wildcard, `{rehearse}` either form); `fail_at.txt` lines `<key> <exit> [<output line>]` fail that
 command before any effect. Effects: `apply` moves `<claude>/cide` -> `sinter`, a non-check rollback moves it back,
 `install` adds the new extension to `editor.txt`, `rename_project` moves the test-record folder in `<claude>/sinter/tests`
-(as testing.py names it), `--history` also the history folder, `old_plan`
-prints `old_plan.txt` (else items computed from `editor.txt`), `old_apply*` edit `editor.txt`."""
+(as testing.py names it), `--history` also the history folder, `plan` prints `plan.txt` when
+present, `old_plan` prints `old_plan.txt` (else items computed from `editor.txt`), `old_apply*` edit `editor.txt`."""
 
 from __future__ import annotations
 
@@ -30,7 +31,7 @@ from pathlib import Path
 
 MINE = @MINE@
 COMMANDS = @COMMANDS@
-stub = Path(os.environ['SINTER_STUB_DIR'])
+stub = Path(os.environ.get('SINTER_STUB_DIR') or Path(os.environ['HOME']).parent / 'stub')
 claude = Path(os.environ['CLAUDE_CONFIG_DIR'])
 args = sys.argv[1:]
 
@@ -70,6 +71,9 @@ given = args[:-1] if history else args
 key = next((key for key, template in COMMANDS.items() if template[0] == MINE and fits(template, given)), None)
 with open(stub / 'log.jsonl', 'a', encoding='utf-8') as handle:
     handle.write(json.dumps([MINE, *args]) + '\n')
+if (stub / 'log_env').exists():
+    with open(stub / 'env.jsonl', 'a', encoding='utf-8') as handle:
+        handle.write(json.dumps(dict(os.environ)) + '\n')
 if key is None:
     print('stub: no command fits', args)
     sys.exit(2)
@@ -91,7 +95,8 @@ elif key == 'rename_project':
     if history:
         move(claude / 'projects' / slug(old), claude / 'projects' / slug(new))
 elif key == 'plan':
-    print('plan: nothing refused')
+    planned = stub / 'plan.txt'
+    print(planned.read_text(encoding='utf-8') if planned.exists() else 'plan: nothing refused')
 elif key == 'old_plan':  # lines as cidelib/extensions.py format_lines prints them (its 226-233)
     planned = stub / 'old_plan.txt'
     have = (stub / 'editor.txt').read_text().split()

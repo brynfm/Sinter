@@ -1,7 +1,8 @@
 """The rename window (spec F): one command, run from a terminal outside the checkout, every Claude Code window, VS
 Code and Antigravity closed. F0 (copy itself into the stamp folder, run the copy there, wait); F1 (every precondition
 checked, the full list refused, nothing changed; then the one question); F2-F9 with the S abort table's undo, each
-step and undo step marked in the window record before its act; a rerun resumes from the record.
+step and undo step marked in the window record before its act; a rerun resumes from the record. `--check`: F1's list
+only, nothing written. `--rehearse DIR`: a rehearsal, every root, record path, plan path and child env under DIR.
 
 Stdlib only, never imports cidelib: the checkout moves under it. Old names (`cide`, `CIDE`) are literal by design.
 Never kills, never pushes. Every git call carries GIT_ENV and GIT_FLAGS (no prompt, no background maintenance)."""
@@ -61,6 +62,10 @@ SESSION_PREFIX = 'cide '  # a session named `cide <title>` restarts as `/rename 
 CLAUDE_START = ('claude', '--resume')  # F9 prints it for the person, never runs it; joined from words, as the
 # model-call scan (tests/test_no_headless_model_call.py) reads a quoted claude with a flag as a start
 UNDO_MARK = 'U:'  # window.json marks of undo steps: `U:<step>`
+# A rehearsal's child env (R3 M-3): these names from the parent, the five roots set under DIR, every other name dropped.
+REHEARSE_CHILD_ENV_KEEP = ('PATH', 'PATHEXT', 'SystemRoot', 'SYSTEMROOT', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'LANG',
+                           'LC_ALL', 'PYTHON_BASIC_REPL', 'PYTHONIOENCODING', 'GIT_ASK_YESNO', 'GIT_TERMINAL_PROMPT')
+PROFILE_FOLDER_ID = '5E6C858F-0E22-4760-9AFE-EA3317B67173'  # Windows FOLDERID_Profile
 
 # Argv templates (spec F4-F9, M). `{rehearse}` alone -> nothing, or `--rehearse DIR` in a rehearsal (`fill`).
 BRANCH_COMMANDS: dict[str, tuple[str, ...]] = {
@@ -210,7 +215,30 @@ def _run_editor(*args: str) -> subprocess.CompletedProcess[str]:
     return RUN([exe, *args]) if exe else subprocess.CompletedProcess(['code', *args], 127, '', 'code not found')
 
 
+def _real_home() -> Path:
+    """The account's home from the OS, never the env: a rehearsal's env points USERPROFILE and HOME under DIR, so
+    `Path.home()` would name DIR's fake home (R3 M-2). Path.home() only when the OS cannot say."""
+    try:
+        if sys.platform == 'win32':
+            import ctypes
+            import uuid
+            folder = ctypes.create_string_buffer(uuid.UUID(PROFILE_FOLDER_ID).bytes_le, 16)
+            found = ctypes.c_wchar_p()
+            if ctypes.windll.shell32.SHGetKnownFolderPath(folder, 0, None, ctypes.byref(found)) == 0:
+                try:
+                    return Path(found.value) if found.value else Path.home()
+                finally:
+                    ctypes.windll.ole32.CoTaskMemFree(found)
+        else:
+            import pwd
+            return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except (OSError, ImportError, KeyError, AttributeError, ValueError):
+        pass
+    return Path.home()
+
+
 RUN: Callable[..., subprocess.CompletedProcess[str]] = _run
+REAL_HOME: Callable[[], Path] = _real_home
 SPAWN: Callable[..., int] = _spawn
 ASK: Callable[[str], str] = _ask
 DISK_FREE: Callable[[Path], int] = _disk_free
@@ -369,16 +397,21 @@ def _label(proc: Proc) -> str:
     return f'pid {proc.pid} ({proc.name or "unnamed"})'
 
 
+def _in_scope(proc: Proc, scope: Path | None) -> bool:
+    """A rehearsal counts only processes whose command line or cwd names DIR (live sessions elsewhere run on)."""
+    return scope is None or _names(proc.command, scope) or (proc.cwd is not None and _under(proc.cwd, scope))
+
+
 def quiet_blockers(roots: Roots, procs: Sequence[Proc], own_pids: set[int], *,
-                   env: Mapping[str, str] | None = None) -> list[str]:
+                   env: Mapping[str, str] | None = None, scope: Path | None = None) -> list[str]:
     """M1 plus F1's checkout rule: a process blocks when it is Claude Code, VS Code or Antigravity, or its command line
     or cwd names a state folder, the model server folder or the checkout. Own tree (`own_pids`) exempt; `env` (None =
-    this process's) locates the Pi state, hence the model server."""
+    this process's) locates the Pi state, hence the model server; `scope` = a rehearsal's DIR (ruling P8)."""
     model_server = roots.model_server(os.environ if env is None else env)
     folders = [*roots.state_folders(), *([model_server] if model_server is not None else [])]
     blockers: list[str] = []
     for proc in procs:
-        if proc.pid in own_pids:
+        if proc.pid in own_pids or not _in_scope(proc, scope):
             continue
         kind = _app_kind(proc)
         if kind is not None:
@@ -393,12 +426,12 @@ def quiet_blockers(roots: Roots, procs: Sequence[Proc], own_pids: set[int], *,
     return blockers
 
 
-def ancestor_apps(procs: Sequence[Proc], pid: int) -> list[str]:
+def ancestor_apps(procs: Sequence[Proc], pid: int, scope: Path | None = None) -> list[str]:
     """The own-tree exemption never covers the window running inside Claude Code, VS Code or Antigravity (spec F: a
-    terminal, every one of them closed)."""
+    terminal, every one of them closed); a rehearsal only those naming DIR (`scope`)."""
     above = _ancestors(procs, pid)
     return [f'this window runs inside {kind}: {_label(proc)}; close it and use a plain terminal'
-            for proc in procs if proc.pid in above and (kind := _app_kind(proc)) is not None]
+            for proc in procs if proc.pid in above and _in_scope(proc, scope) and (kind := _app_kind(proc)) is not None]
 
 
 # -- git -------------------------------------------------------------------------------------------------------------
@@ -590,16 +623,19 @@ def snapshot_estimate(roots: Roots, env: Mapping[str, str]) -> int:
 # -- F1 --------------------------------------------------------------------------------------------------------------
 
 
-def preconditions(roots: Roots, env: Mapping[str, str]) -> list[Blocker]:
-    """F1: every check runs, the full list comes back; reads only (git status without optional locks)."""
+def preconditions(roots: Roots, env: Mapping[str, str], rehearse: Path | None = None) -> list[Blocker]:
+    """F1: every check runs, the full list comes back; reads only (git status without optional locks). A rehearsal
+    (`rehearse` = DIR): process checks scoped to DIR, the old record's roots under DIR."""
     blockers: list[Blocker] = []
     procs = LIST_PROCESSES()
     if procs is None:
         blockers.append(Blocker('cannot list running processes', True))
     else:
         own = own_pids(procs, os.getpid())
-        blockers += [Blocker(text, True) for text in ancestor_apps(procs, os.getpid())]
-        blockers += [Blocker(text, True) for text in quiet_blockers(roots, procs, own, env=env)]
+        blockers += [Blocker(text, True) for text in ancestor_apps(procs, os.getpid(), rehearse)]
+        blockers += [Blocker(text, True) for text in quiet_blockers(roots, procs, own, env=env, scope=rehearse)]
+    if rehearse is not None:
+        blockers += [Blocker(text, False) for text in record_outside(roots.claude, rehearse)]
     # the shell is an exempt ancestor and Windows lists no cwd: this is the only cwd check
     blockers += [Blocker(text, False) for text in cwd_blockers(roots)]
     python = Path(sys.executable).resolve()
@@ -627,6 +663,96 @@ def preconditions(roots: Roots, env: Mapping[str, str]) -> list[Blocker]:
         blockers.append(Blocker(f'not enough free disk for the snapshot: {free >> 20} MB free, '
                                 f'{need >> 20} MB needed', False))
     return blockers
+
+
+# -- rehearsal (`--rehearse DIR`) --------------------------------------------------------------------------------------
+
+
+def _within(path: str | Path, folder: Path) -> bool:
+    """`path` resolves under `folder` (or is it), symlinks followed on both sides."""
+    return _under(Path(path).resolve(), folder.resolve())
+
+
+def real_roots() -> list[tuple[str, Path]]:
+    """The real home, config dir and projects root (`projects_folder` of the real record, either state name;
+    unreadable = skipped): from the OS, never from the env a rehearsal redirects (R3 M-2)."""
+    home = REAL_HOME()
+    found = [('home', home), ('config dir', home / '.claude')]
+    for state in (OLD_STATE, NEW_STATE):
+        try:
+            value = json.loads((home / '.claude' / state / 'installed.json').read_text(encoding='utf-8'))
+            value = value.get('projects_folder')
+        except (OSError, ValueError, AttributeError):
+            continue
+        found += [('projects root', Path(value))] if isinstance(value, str) and value else []
+    return found
+
+
+def dir_refusals(rehearse: Path) -> list[str]:
+    """DIR itself, before anything is read: never a drive or filesystem root, never holding a real root."""
+    if len(rehearse.parts) < 2:
+        return [f'--rehearse {rehearse} is a drive or filesystem root: name a scratch folder']
+    return [f'--rehearse {rehearse} holds the real {name} {path}: name a scratch folder outside it'
+            for name, path in real_roots() if _within(path, rehearse)]
+
+
+def roots_outside(roots: Roots, rehearse: Path) -> list[str]:
+    named = {'checkout': roots.checkout, 'config dir': roots.claude, 'home': roots.home, 'local folder': roots.local}
+    return [f'the {name} {path or "(unset)"} is outside {rehearse}' for name, path in named.items()
+            if path is None or not _within(path, rehearse)]
+
+
+def record_outside(claude: Path, rehearse: Path) -> list[str]:
+    """F1 in a rehearsal (R2-C1 b, R3 M-1): the old record `<claude>/cide/installed.json` read as JSON; its `root` and
+    `projects_folder` under DIR; absent, or no `projects_folder`, refused: never a fall back to the default folder."""
+    path = claude / OLD_STATE / 'installed.json'
+    try:
+        record = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return [f'rehearsal: no readable old install record at {path}']
+    if not isinstance(record, dict):
+        return [f'rehearsal: {path} holds no object']
+    wrong = [] if record.get('projects_folder') else [f'rehearsal: {path} names no projects_folder']
+    return wrong + [f'rehearsal: {path} {key} {record[key]} is outside {rehearse}'
+                    for key in ('root', 'projects_folder')
+                    if record.get(key) and not (isinstance(record[key], str) and _within(record[key], rehearse))]
+
+
+def rehearse_env(env: Mapping[str, str], roots: Roots, rehearse: Path) -> dict[str, str]:
+    """Every child's env in a rehearsal (R3 M-3): REHEARSE_CHILD_ENV_KEEP from `env`, the five roots under DIR."""
+    kept = {name: value for name, value in env.items() if name in REHEARSE_CHILD_ENV_KEEP}
+    appdata = env.get('APPDATA')
+    return {**kept, 'CLAUDE_CONFIG_DIR': str(roots.claude), 'HOME': str(roots.home), 'USERPROFILE': str(roots.home),
+            'LOCALAPPDATA': str(roots.local),
+            'APPDATA': appdata if appdata and _within(appdata, rehearse) else str(roots.home / 'AppData' / 'Roaming')}
+
+
+def _rehearsal(roots: Roots, env: Mapping[str, str], rehearse: Path | None) -> Mapping[str, str] | None:
+    """The env every child gets: as given in a real run; a rehearsal's (every root under DIR, else refused: None)."""
+    if rehearse is None:
+        return env
+    outside = roots_outside(roots, rehearse)
+    if outside:
+        print(f'Refused: a rehearsal keeps every root under {rehearse}. Nothing changed. Outside it:')
+        print(''.join(f'  - {text}\n' for text in outside), end='')
+        return None
+    return rehearse_env(env, roots, rehearse)
+
+
+ABSOLUTE_PATH = re.compile(r'(?<![\w/\\:])(?:[A-Za-z]:[\\/]|[\\/]{2}(?=[^\s\\/]))' if sys.platform == 'win32'
+                           else r'(?<![^\s"\'=(\[,])/(?=[^\s/])')  # where an absolute path starts in plan text
+
+
+def plan_outside(text: str, rehearse: Path) -> list[str]:
+    """The third line (after F4): absolute paths in the migrate plan outside DIR (T14 pins the plan naming each write
+    path absolute). DIR matched as a prefix, so a space in a path under it never splits it."""
+    inside = [re.escape(_folded(folder)) + r'(?=$|[/"\'\s,;)\]])' for folder in (rehearse, rehearse.resolve())]
+    outside: dict[str, None] = {}
+    for match in ABSOLUTE_PATH.finditer(text):
+        rest = text[match.start():]
+        if not any(re.match(pattern, rest.replace('\\', '/').casefold()) for pattern in inside):
+            outside[re.match(r'[^\s"\']+', rest).group()] = None
+    return list(outside)
 
 
 def recorded_machine(claude: Path) -> str | None:
@@ -859,6 +985,11 @@ class Run:
     def stamp(self) -> str:
         return self.window.record['stamp']
 
+    @property
+    def rehearse(self) -> Path | None:
+        recorded = self.window.record.get('rehearse')
+        return Path(recorded) if recorded else None
+
     def here(self) -> Path:
         """The checkout where it is now: the new folder once F2 moved it."""
         return self.roots.new_checkout if self.roots.new_checkout.exists() else self.roots.checkout
@@ -942,8 +1073,8 @@ def quiet_now(run: Run, held_only: bool = False) -> list[str]:
     roots, procs = replace(run.roots, checkout=run.here()), LIST_PROCESSES()
     if procs is None:
         return [] if held_only else ['cannot list running processes']
-    held = quiet_blockers(roots, procs, own_pids(procs, os.getpid()), env=run.env)
-    return held if held_only else [*ancestor_apps(procs, os.getpid()), *held, *cwd_blockers(roots)]
+    held = quiet_blockers(roots, procs, own_pids(procs, os.getpid()), env=run.env, scope=run.rehearse)
+    return held if held_only else [*ancestor_apps(procs, os.getpid(), run.rehearse), *held, *cwd_blockers(roots)]
 
 
 def _holders(run: Run) -> str:
@@ -1029,6 +1160,9 @@ def step_f4(run: Run) -> None:
     _write_text(run.roots.stamp_folder(run.stamp) / PLAN_FILE, ran.stdout)
     if ran.returncode != 0:
         raise StepFailed(f'the migrate plan refused (exit {ran.returncode})')
+    outside = plan_outside(ran.stdout, run.rehearse) if run.rehearse is not None else []
+    if outside:  # the third line; migrate's own refusals are the first two (T9, T10)
+        raise StepFailed(f'the migrate plan names paths outside {run.rehearse}: {_listed(outside)}')
     run.window.mark('F4', 'after')
 
 
@@ -1354,10 +1488,14 @@ def undo(run: Run, from_step: str, migrate: str = 'rollback_in_run', asked: bool
 
 def _drop_undo(run: Run) -> None:
     """The undo record and its `U:` marks go; the F8 moves it reversed go forward again first (I3: a refused undo
-    leaves nothing reversed; F8 as it was)."""
+    leaves nothing reversed; F8 as it was). The f8_back and migrate marks go, saved, before the first move: a kill or
+    a held folder mid-way leaves the undo open with both to redo, never f8_back done over moved folders (W2-r1)."""
+    marks = run.window.record['marks']
+    for name in (UNDO_MARK + 'f8_back', UNDO_MARK + 'migrate_rollback'):
+        marks.pop(name, None)
+    run.window.save()
     for old, new in run.data.get('undo', {}).get('f8_moved', []):
         _folder_move(Path(old), Path(new))
-    marks = run.window.record['marks']
     for name in [name for name in marks if name.startswith(UNDO_MARK)]:
         del marks[name]
     run.data.pop('undo', None)
@@ -1387,9 +1525,6 @@ def _refuse(run: Run, listed: list[str], abort: bool) -> int:
     try:
         _drop_undo(run)
     except OSError as error:  # F8's moves held: the undo stays open, f8_back and the refused migrate step to redo
-        for name in (UNDO_MARK + 'f8_back', UNDO_MARK + 'migrate_rollback'):
-            run.window.record['marks'].pop(name, None)
-        run.window.save()
         print(f"Refused, and F8's moves cannot go forward again ({error}). Free them, then rerun: {run.line()}")
         return 1
     if abort:
@@ -1596,11 +1731,38 @@ def _rerun_line(roots: Roots, stamp: str, *extra: str, rehearse: str | None = No
     return f'python "{copy}" --stamp {stamp} --checkout "{roots.checkout}"{tail}'
 
 
-def _first_run(args: argparse.Namespace, env: Mapping[str, str]) -> int:
+def _checkout_roots(args: argparse.Namespace, env: Mapping[str, str]) -> Roots | None:
     checkout = Path(args.checkout) if args.checkout else Path(__file__).resolve().parent.parent
     roots = Roots.from_env(env, checkout)
     if not (roots.checkout / '.git').exists():
         print(f'Refused: {roots.checkout} is not a git checkout. Nothing changed.')
+        return None
+    return roots
+
+
+def check(args: argparse.Namespace, env: Mapping[str, str], rehearse: Path | None) -> int:
+    """`--check`: F1's list only (no copy, no question, writes nothing); running processes apart, as they may end by
+    themselves: exit 0 when only they block, 1 when anything else does."""
+    roots = _checkout_roots(args, env)
+    child_env = _rehearsal(roots, env, rehearse) if roots is not None else None
+    if roots is None or child_env is None:
+        return 1
+    blockers = preconditions(roots, child_env, rehearse)
+    fixes = [blocker.text for blocker in blockers if not blocker.process]
+    running = [blocker.text for blocker in blockers if blocker.process]
+    print(f'Check: {len(fixes)} problem(s) to fix, {len(running)} running process(es) to close. Nothing changed.')
+    if fixes:
+        print('To fix:\n' + ''.join(f'  - {text}\n' for text in fixes), end='')
+    if running:
+        print('Running (close each before the window; some end by themselves):\n'
+              + ''.join(f'  - {text}\n' for text in running), end='')
+    return 1 if fixes else 0
+
+
+def _first_run(args: argparse.Namespace, env: Mapping[str, str], rehearse: Path | None) -> int:
+    roots = _checkout_roots(args, env)
+    child_env = _rehearsal(roots, env, rehearse) if roots is not None else None
+    if roots is None or child_env is None:
         return 1
     held = cwd_blockers(roots)
     if held:
@@ -1608,17 +1770,20 @@ def _first_run(args: argparse.Namespace, env: Mapping[str, str]) -> int:
         return 1
     stamp = _new_stamp(roots)
     window = Window.at(roots, stamp)
+    window.record['rehearse'] = str(rehearse) if rehearse is not None else None
     target = roots.stamp_folder(stamp) / Path(SELF_PATH).name
     window.mark('F0', 'before', copy=str(target))
     copy = copy_self(roots, stamp)
     window.mark('F0', 'after')
     print(f'Window copy: {copy}')
-    print(f'Rerun or roll back from there: {_rerun_line(roots, stamp)} [--rollback]')
-    return SPAWN([sys.executable, str(copy), '--stamp', stamp, '--checkout', str(roots.checkout)],
-                 cwd=copy.parent, env=dict(env))
+    print(f'Rerun or roll back from there: {_rerun_line(roots, stamp, rehearse=window.record["rehearse"])} '
+          '[--rollback]')
+    flag = ['--rehearse', str(rehearse)] if rehearse is not None else []
+    return SPAWN([sys.executable, str(copy), '--stamp', stamp, '--checkout', str(roots.checkout), *flag],
+                 cwd=copy.parent, env=dict(child_env))
 
 
-def _stamp_run(args: argparse.Namespace, env: Mapping[str, str]) -> int:
+def _stamp_run(args: argparse.Namespace, env: Mapping[str, str], rehearse: Path | None) -> int:
     probe = Roots.from_env(env, Path(args.checkout or '.'))
     path = probe.stamp_folder(args.stamp) / WINDOW_FILE
     try:
@@ -1632,6 +1797,16 @@ def _stamp_run(args: argparse.Namespace, env: Mapping[str, str]) -> int:
         return 1
     roots = Roots.from_env(env, Path(args.checkout or recorded))
     window = window if path.is_file() else Window.at(roots, args.stamp)  # read once: checked above
+    child_env = _rehearsal(roots, env, rehearse)
+    if child_env is None:
+        return 1
+    env, given, ran = child_env, (str(rehearse) if rehearse is not None else None), window.record.get('rehearse')
+    if path.is_file() and (_folded(given) if given else None) != (_folded(ran) if ran else None):
+        print(f'Refused: this window ran {f"with --rehearse {ran}" if ran else "without --rehearse"}; run it the '
+              'same way. Nothing changed:')
+        print(f'  {_rerun_line(roots, args.stamp, rehearse=ran)}')
+        return 1
+    window.record['rehearse'] = given
     if Path(__file__).resolve().parent != roots.stamp_folder(args.stamp).resolve():
         print(f'Refused: a rerun or rollback runs the copy in the stamp folder, not {Path(__file__)}. Nothing '
               'changed. Run:')
@@ -1644,7 +1819,7 @@ def _stamp_run(args: argparse.Namespace, env: Mapping[str, str]) -> int:
     if window.done('F1'):
         return rerun(window, roots, env)
     window.mark('F1', 'before')
-    blockers = preconditions(roots, env)
+    blockers = preconditions(roots, env, rehearse)
     if blockers:
         print(f'Refused: {len(blockers)} problem(s). Nothing changed. Fix each, then run again:')
         for blocker in blockers:
@@ -1670,6 +1845,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument('--rollback', action='store_true', help="undo this stamp's window")
     parser.add_argument('--accept-loss', action='store_true', help='with --rollback: passed on to migrate (M6)')
     parser.add_argument('--forward', action='store_true', help='after a refused undo: the remaining steps forward')
+    parser.add_argument('--check', action='store_true', help="F1's list only: no copy, no question, writes nothing")
+    parser.add_argument('--rehearse', metavar='DIR', help='a rehearsal: every root, record and path under DIR')
     return parser
 
 
@@ -1678,12 +1855,22 @@ def main(argv: Sequence[str], env: Mapping[str, str]) -> int:
     if (args.accept_loss and not args.rollback) or (args.forward and args.rollback):
         print('--accept-loss goes with --rollback; --forward goes alone.')
         return 2
+    if args.check and (args.stamp or args.rollback or args.forward):
+        print('--check goes alone (with --checkout, --rehearse).')
+        return 2
+    rehearse = Path(os.path.abspath(args.rehearse)) if args.rehearse else None
+    refused = dir_refusals(rehearse) if rehearse is not None else []
+    if refused:
+        print(f'Refused: {"; ".join(refused)}. Nothing changed.')
+        return 1
+    if args.check:
+        return check(args, env, rehearse)
     if args.stamp is None:
         if args.rollback or args.forward:
             print('--rollback and --forward need --stamp: run them from the stamp folder copy.')
             return 2
-        return _first_run(args, env)
-    return _stamp_run(args, env)
+        return _first_run(args, env, rehearse)
+    return _stamp_run(args, env, rehearse)
 
 
 if __name__ == '__main__':
