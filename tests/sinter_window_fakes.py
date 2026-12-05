@@ -92,11 +92,13 @@ elif key == 'rename_project':
         move(claude / 'projects' / slug(old), claude / 'projects' / slug(new))
 elif key == 'plan':
     print('plan: nothing refused')
-elif key == 'old_plan':
+elif key == 'old_plan':  # lines as cidelib/extensions.py format_lines prints them (its 226-233)
     planned = stub / 'old_plan.txt'
     have = (stub / 'editor.txt').read_text().split()
-    computed = (('  install cide.cide\n' if 'cide.cide' not in have else '')
-                + ('  extra sinter.sinter\n' if 'sinter.sinter' in have else '') + 'Reminder: restart the editor.')
+    computed = (('  install  VS Code cide.cide\n' if 'cide.cide' not in have else '')
+                + ('  extra    VS Code sinter.sinter: not needed here; remove it on your yes: --apply '
+                   '--remove-extension sinter.sinter\n' if 'sinter.sinter' in have else '')
+                + '  same     3 of 4 VS Code extensions needed here\nReminder: restart the editor.')
     print(planned.read_text() if planned.exists() else computed)
 elif key == 'old_apply':
     extensions(add=['cide.cide'])
@@ -115,17 +117,18 @@ def stub_source(mine: str, commands: dict) -> str:
     return STUB.replace('@MINE@', repr(mine)).replace('@COMMANDS@', repr(commands))
 
 
-def write(root: Path, files: dict[str, str]) -> None:
+def write(root: Path, files: dict[str, str], newline: str = '\n') -> None:
     for name, text in files.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding='utf-8', newline='\n')
+        path.write_text(text, encoding='utf-8', newline=newline)
 
 
 def build_template(base: Path, crlf: bool, env: dict, script: bytes, commands: dict) -> None:
     """`Dev/CIDE` (main = `pre-sinter`, pushed to bare `remote.git`) with the window script, stub `cide.py`, and the
     old-name git state F3 moves; `sinter-rename` (Sinter identity) drops `cidelib`/`cide.py`, adds the new stubs."""
     remote, checkout = base / 'remote.git', base / 'Dev' / 'CIDE'
+    ending = '\r\n' if crlf else '\n'  # a crlf checkout holds crlf files, as checkout writes them
     checkout.mkdir(parents=True)
     git(base, 'init', '-q', '--bare', '-b', 'main', str(remote), env=env)
     git(checkout, 'init', '-q', '-b', 'main', env=env)
@@ -135,7 +138,7 @@ def build_template(base: Path, crlf: bool, env: dict, script: bytes, commands: d
     data = script.replace(b'\r\n', b'\n')
     (checkout / 'scripts' / 'sinter_window.py').write_bytes(data.replace(b'\n', b'\r\n') if crlf else data)
     write(checkout, {'README.md': 'fake checkout\n', '.gitignore': '__pycache__/\n', 'cidelib/__init__.py': '',
-                     'cide.py': stub_source('cide.py', commands)})
+                     'cide.py': stub_source('cide.py', commands)}, ending)
     git(checkout, 'add', '-A', env=env)
     git(checkout, 'commit', '-q', '-m', 'base', env=env, identity=DEV)
     git(checkout, 'tag', 'pre-sinter', env=env)
@@ -148,7 +151,8 @@ def build_template(base: Path, crlf: bool, env: dict, script: bytes, commands: d
     git(checkout, 'rm', '-q', '-r', 'cidelib', 'cide.py', env=env)
     sessions = 'skills/sessions/skill/sessions.py'
     write(checkout, {'README.md': 'fake checkout, new names\n', 'sinterlib/__init__.py': '',
-                     'sinter.py': stub_source('sinter.py', commands), sessions: stub_source(sessions, commands)})
+                     'sinter.py': stub_source('sinter.py', commands), sessions: stub_source(sessions, commands)},
+          ending)
     git(checkout, 'add', '-A', env=env)
     git(checkout, 'commit', '-q', '-m', 'rename', env=env, identity=SINTER)
     git(checkout, 'checkout', '-q', 'main', env=env)

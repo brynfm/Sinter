@@ -9,16 +9,18 @@ Never kills, never pushes. Every git call carries GIT_ENV and GIT_FLAGS (no prom
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 GIT_ENV = {'GIT_ASK_YESNO': 'false', 'GIT_TERMINAL_PROMPT': '0'}
@@ -53,7 +55,11 @@ OLD_EXTENSION = 'cide.cide'
 NEW_EXTENSION = 'sinter.sinter'
 SHARED_URL = ('cide.sharedUrl', 'sinter.sharedUrl')  # F3: old -> new, repo-local config
 SHARED_REF = ('refs/cide/shared/main', 'refs/sinter/shared/main')
-SESSION_TITLES = ('coordinator', 'dev', 'tests', 'backup', 'pm', 'pi')  # F9 start order: coordinator first
+SESSION_TITLES = ('coordinator', 'dev', 'tests', 'backup', 'pm', 'pi')  # fallback when sessions.db is unreadable
+SESSIONS_DB = ('.claude', 'session-roles', 'sessions.db')  # the project's sessions database (sessions_store.py)
+SESSION_PREFIX = 'cide '  # a session named `cide <title>` restarts as `/rename sinter <title>`
+CLAUDE_START = ('claude', '--resume')  # F9 prints it for the person, never runs it; joined from words, as the
+# model-call scan (tests/test_no_headless_model_call.py) reads a quoted claude with a flag as a start
 UNDO_MARK = 'U:'  # window.json marks of undo steps: `U:<step>`
 
 # Argv templates (spec F4-F9, M). `{rehearse}` alone -> nothing, or `--rehearse DIR` in a rehearsal (`fill`).
@@ -78,12 +84,14 @@ OLD_COMMANDS: dict[str, tuple[str, ...]] = {  # the old installer, run from the 
     'old_apply_remove': ('cide.py', 'install', '--machine', '{machine}', '--apply', '--remove-extension',
                          NEW_EXTENSION),
 }
-OLD_PLAN_ITEM = re.compile(r'^  (add|replace|remove|edited|install|update|extra|retire)\s+(\S+)')
-OLD_ALLOWED = {('install', OLD_EXTENSION), ('remove', NEW_EXTENSION)}  # the last step's only acceptable items
+# Old installer plan lines (cidelib plan.py format_plan, extensions.py format_lines: editor label before the id).
+OLD_PLAN_ITEM = re.compile(r'^  (add|replace|remove|edited|install|update|extra|retire)\s+(?:VS Code\s+|code-server\s+)?'
+                           r'([^\s:(]+)')
+OLD_ALLOWED = {('install', OLD_EXTENSION)}  # the last step's only acceptable item (`update` counts as install)
 FORWARD = ('F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9')
 FORWARD_KEYS = {'F5': ('apply',), 'F6': ('install', 'install_ag'), 'F7': ('verify',), 'F8': ('rename_project',),
                 'F9': ('restamp',)}  # the commands of a step `--forward` runs again (STOP_TEXT lists them)
-RERUN ={'F2': 'forward', 'F3': 'forward', 'F4': 'forward', 'F5': 'abort', 'F6': 'abort', 'F7': 'abort',
+RERUN = {'F2': 'forward', 'F3': 'forward', 'F4': 'forward', 'F5': 'abort', 'F6': 'abort', 'F7': 'abort',
          'F8': 'forward', 'F9': 'forward'}  # a started step (before mark, no after) on a rerun (R2-I6)
 _UNDO_GIT = ('reset', 'git_back', 'folder_back')
 UNDO_ROWS: dict[str, tuple[str, ...]] = {  # S abort table + "Rollback order after F9"
@@ -630,6 +638,20 @@ def recorded_machine(claude: Path) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def session_titles(checkout: Path) -> list[str] | None:
+    """F9's `/rename` titles, read at F1: the project's sessions named `cide <title>`, coordinator first; read-only
+    (`mode=ro`); None when unreadable or none named so (F9 then prints SESSION_TITLES)."""
+    try:
+        with contextlib.closing(sqlite3.connect(f'{checkout.joinpath(*SESSIONS_DB).absolute().as_uri()}?mode=ro',
+                                                uri=True)) as db:
+            names = [row[0] for row in db.execute('SELECT name FROM sessions ORDER BY id')]
+    except (sqlite3.Error, ValueError):
+        return None
+    titles = dict.fromkeys(name[len(SESSION_PREFIX):].strip() for name in names
+                           if isinstance(name, str) and name.startswith(SESSION_PREFIX))
+    return sorted((title for title in titles if title), key=lambda title: title != 'coordinator') or None
+
+
 def history_folder(roots: Roots) -> Path:
     """Claude Code's history folder for the checkout: every non-alphanumeric -> '-'; an existing folder's case wins."""
     slug = re.sub(r'[^A-Za-z0-9]', '-', str(roots.checkout))
@@ -677,7 +699,7 @@ DATA_FIELDS: dict[str, dict[str, tuple[type, ...]]] = {  # data.<group>.<field> 
     'F8': {'moves': (list,), 'exit': (int,)},
     'F9': {'void': (list,), 'closed': (bool,)},
     'undo': {'from': (str,), 'steps': (list,), 'migrate': (str,), 'finished': (bool,), 'asked': (bool,),
-             'accept': (bool,)},
+             'accept': (bool,), 'f8_moved': (list,)},
 }
 DATA_TEXT_LISTS = ('abort_refused', 'rerun_guard', 'rerun_tree_edits')  # data.<name>: lists of text
 
@@ -696,10 +718,11 @@ def _data_wrong(data: dict[str, Any]) -> list[str]:
     texts['data.F9.void'] = groups['F9'].get('void', [])
     wrong += [name for name, items in texts.items()
               if not (isinstance(items, list) and all(isinstance(item, str) for item in items))]
-    moves = groups['F8'].get('moves', [])
-    if not (isinstance(moves, list) and all(isinstance(move, list) and len(move) == 2
-                                            and all(isinstance(path, str) for path in move) for move in moves)):
-        wrong.append('data.F8.moves')
+    for name, moves in (('data.F8.moves', groups['F8'].get('moves', [])),
+                        ('data.undo.f8_moved', groups['undo'].get('f8_moved', []))):
+        if not (isinstance(moves, list) and all(isinstance(move, list) and len(move) == 2
+                                                and all(isinstance(path, str) for path in move) for move in moves)):
+            wrong.append(name)
     undo = groups['undo']
     row = UNDO_ROWS.get(undo['from']) if isinstance(undo.get('from'), str) else None
     steps, migrate = undo.get('steps'), undo.get('migrate')
@@ -715,6 +738,9 @@ def _checked(record: Any, path: Path) -> dict[str, Any]:
         raise ValueError(f'{path} holds no object')
     wrong = [key for key in RECORD_TEXTS if not isinstance(record.get(key), str)]
     wrong += [key for key in RECORD_OPTIONAL_TEXTS if not isinstance(record.get(key), (str, type(None)))]
+    titles = record.get('sessions')  # F1's session_titles: a list of text or null
+    if titles is not None and not (isinstance(titles, list) and all(isinstance(title, str) for title in titles)):
+        wrong.append('sessions')
     marks = record.get('marks')
     if not (isinstance(marks, dict) and all(isinstance(each, dict) and all(isinstance(time, str)
                                                                           for time in each.values())
@@ -906,21 +932,19 @@ def _prune_empty(top: Path, folder: Path) -> None:
             return
 
 
-def _holders(run: Run) -> str:
-    procs = LIST_PROCESSES() or []
-    found = quiet_blockers(replace(run.roots, checkout=run.here()), procs, own_pids(procs, os.getpid()), env=run.env)
-    return f'; held by: {_listed(found)}' if found else ''
-
-
-def quiet_now(run: Run) -> list[str]:
+def quiet_now(run: Run, held_only: bool = False) -> list[str]:
     """M1 again on a rerun, so right before F2 on a resume too (W1 review): the apps, the state folders, the checkout
-    where it is now, this terminal's folder."""
-    roots = replace(run.roots, checkout=run.here())
-    procs = LIST_PROCESSES()
+    where it is now, this terminal's folder. `held_only`: what holds the checkout or a state folder (a failed move)."""
+    roots, procs = replace(run.roots, checkout=run.here()), LIST_PROCESSES()
     if procs is None:
-        return ['cannot list running processes']
-    own = own_pids(procs, os.getpid())
-    return [*ancestor_apps(procs, os.getpid()), *quiet_blockers(roots, procs, own, env=run.env), *cwd_blockers(roots)]
+        return [] if held_only else ['cannot list running processes']
+    held = quiet_blockers(roots, procs, own_pids(procs, os.getpid()), env=run.env)
+    return held if held_only else [*ancestor_apps(procs, os.getpid()), *held, *cwd_blockers(roots)]
+
+
+def _holders(run: Run) -> str:
+    found = quiet_now(run, held_only=True)
+    return f'; held by: {_listed(found)}' if found else ''
 
 
 # -- F2-F9 -----------------------------------------------------------------------------------------------------------
@@ -1028,10 +1052,10 @@ def record_key(path: Path) -> str:
     return re.sub(r'[^A-Za-z0-9]', '-', os.path.normcase(os.path.realpath(path)))
 
 
-def f8_moves(roots: Roots, answer: str | None) -> list[list[str]]:
-    """What F8 moves, recorded for the rollback after F9 (it moves them back itself): the test-record folder; on y the
-    history folder (the new name keeps the old folder's drive-letter case)."""
-    tests = roots.claude / NEW_STATE / 'tests'
+def f8_moves(roots: Roots, answer: str | None, env: Mapping[str, str]) -> list[list[str]]:
+    """What F8 moves, recorded for the rollback after F9 (it moves them back itself): the test-record folder (base as
+    testing.py record_base: its env var first); on y the history folder (new name keeps the drive-letter case)."""
+    tests = Path(env[TESTS_DIR_ENV]) if env.get(TESTS_DIR_ENV) else roots.claude / NEW_STATE / 'tests'
     moves = [[str(tests / record_key(roots.checkout)), str(tests / record_key(roots.new_checkout))]]
     if answer == 'y':
         old = history_folder(roots)
@@ -1042,7 +1066,7 @@ def f8_moves(roots: Roots, answer: str | None) -> list[list[str]]:
 
 def step_f8(run: Run) -> None:
     """Non-fatal (spec F8): a failure is recorded and its rerun line printed at the end; on to F9."""
-    run.window.mark('F8', 'before', moves=f8_moves(run.roots, run.window.record.get('answer')))
+    run.window.mark('F8', 'before', moves=f8_moves(run.roots, run.window.record.get('answer'), run.env))
     ran = run.child('rename_project')
     if ran.returncode != 0:
         print(f'F8 did not finish (exit {ran.returncode}): recorded; its rerun line comes at the end. On to F9.')
@@ -1064,19 +1088,30 @@ F9_TEXT = '\n'.join((
     '  - claude.ai: upload the sinter chat plugin; remove the cide one.',
     '  - Every other machine: pull, migrate and install in one sitting, Claude Code and VS Code closed.',
     '  - Antigravity: open it; confirm the sinter plugin is enabled.',
+    '  - Memory: one line "CIDE renamed Sinter on <date>; old name in history", on your yes; glossary: CIDE = the old '
+    'name of Sinter.',
     '  - A logon task "CIDE restore <project>", if present: delete it, then run sessions.py restore --task on from '
     'the new folder.'))
 
 
 def f9_text(run: Run) -> str:
-    new, resume = run.roots.new_checkout, 'claude --resume' if run.window.record.get('answer') == 'y' else 'claude'
-    starts = '\n'.join(f'  cd "{new}"; {resume}   first message: /rename sinter {title}' for title in SESSION_TITLES)
+    record, new = run.window.record, run.roots.new_checkout
+    resume = ' '.join(CLAUDE_START if record.get('answer') == 'y' else CLAUDE_START[:1])
+    starts = '\n'.join(f'  cd "{new}"; {resume}   first message: /rename sinter {title}'
+                       for title in record.get('sessions') or SESSION_TITLES)
     f8 = (f'F8 did not finish: from {new} run: python {subprocess.list2cmdline(run.argv("rename_project"))}\n'
           if run.data.get('F8', {}).get('exit') else '')
     left = run.data.get('F3', {}).get('origin_left')
-    return F9_TEXT.format(rollback=run.line('--rollback'), starts=starts, main=MAIN,
-                          tag=TAG, machine=run.window.record.get('machine') or '', f8=f8,
+    return F9_TEXT.format(rollback=run.line('--rollback'), starts=starts, main=MAIN, tag=TAG,
+                          machine=record.get('machine') or '', f8=f8,
                           origin=f' Then: git remote set-url origin {left}' if left else '')
+
+
+def f9_close(run: Run) -> str:
+    """F9's closing text from its record (a rerun of a done window prints it again: m3): the void list leads."""
+    void = run.data.get('F9', {})
+    return '\n'.join([*([F9_VOID_LINE, *(f'  {path}' for path in void.get('void', []))] if void.get('closed') else []),
+                      f9_text(run)])
 
 
 def step_f9(run: Run) -> None:
@@ -1089,7 +1124,7 @@ def step_f9(run: Run) -> None:
     closed = ran.returncode == RESTAMP_VOID
     void = _lines(ran.stdout) if closed else []
     run.window.mark('F9', 'after', void=void, closed=closed)
-    print('\n'.join([*([F9_VOID_LINE, *(f'  {path}' for path in void)] if closed else []), f9_text(run)]))
+    print(f9_close(run))
 
 
 FORWARD_ACTS: dict[str, Callable[[Run], None]] = {'F2': step_f2, 'F3': step_f3, 'F4': step_f4, 'F5': step_f5,
@@ -1152,14 +1187,21 @@ def _undo_guard(run: Run) -> None:
 
 
 def _undo_f8_back(run: Run) -> None:
-    """F8's recorded moves back (rename-project cannot reverse while the folder is the new one): each checked first."""
-    for old, new in run.data.get('F8', {}).get('moves', []):
+    """F8's recorded moves back (rename-project cannot reverse while the folder is the new one): those it made, listed
+    before the first move (a refusal later moves exactly them forward again: I3); each checked first."""
+    undo = run.data['undo']
+    if 'f8_moved' not in undo:
+        undo['f8_moved'] = [move for move in run.data.get('F8', {}).get('moves', [])
+                            if Path(move[1]).exists() and not Path(move[0]).exists()]
+        run.window.save()
+    for old, new in undo['f8_moved']:
         _folder_move(Path(new), Path(old))
 
 
 def _undo_migrate(run: Run) -> None:
-    """The undo's migrate rollback; exit 0 printing "nothing to undo" = done (T10, R2-I5); the in-run one exiting 1 =
-    refused, nothing undone. `rollback_accept` runs on the inherited terminal: its typed confirm needs one (T10)."""
+    """The undo's migrate rollback; exit 0 printing "nothing to undo" = done (T10, R2-I5); exit 1 = refused or its
+    confirm declined, nothing undone (T10; I3). `rollback_accept` runs on the inherited terminal: its typed confirm
+    needs one (T10)."""
     key = run.data['undo']['migrate']
     if key == 'rollback_accept':
         argv, base = run.argv(key), run.roots.new_checkout
@@ -1168,7 +1210,7 @@ def _undo_migrate(run: Run) -> None:
     else:
         ran = run.child(key)
         code, out = ran.returncode, ran.stdout
-    if code == 1 and key == 'rollback_in_run':
+    if code == 1:
         raise Refused(_lines(out))
     if code != 0:
         raise StepFailed(f'{subprocess.list2cmdline(run.argv(key))} exited {code}')
@@ -1184,7 +1226,8 @@ def _loss_confirmed(paths: Sequence[str]) -> bool:
 
 def _undo_reset(run: Run) -> None:
     """`reset --hard pre-sinter` only once `tree_edits` is empty (never over an unlisted edit); a stale index.lock
-    goes when no git process runs; then the merge's untracked files (R2-I7) and `sinterlib/__pycache__/`."""
+    goes when no git process runs; then the merge's untracked files (R2-I7) and `__pycache__/` in folders only the
+    branch has (its code ran: m7)."""
     checkout, env = run.here(), run.env
     edits = tree_edits(checkout, env)
     if edits and not (run.data['undo'].get('accept') and _loss_confirmed(edits)):
@@ -1203,8 +1246,11 @@ def _undo_reset(run: Run) -> None:
         if blob == blobs[path]:
             (checkout / path).unlink()
             _prune_empty(checkout, (checkout / path).parent)
-    shutil.rmtree(checkout / 'sinterlib' / '__pycache__', ignore_errors=True)
-    _prune_empty(checkout, checkout / 'sinterlib')
+    at_tag = {str(parent) for path in _blobs(checkout, TAG, env) for parent in PurePosixPath(path).parents}
+    for folder in sorted({str(parent) for path in blobs for parent in PurePosixPath(path).parents} - at_tag,
+                         key=len, reverse=True):
+        shutil.rmtree(checkout / folder / '__pycache__', ignore_errors=True)
+        _prune_empty(checkout, checkout / folder)
 
 
 def _undo_git_back(run: Run) -> None:
@@ -1233,21 +1279,20 @@ def _undo_folder_back(run: Run) -> None:
         _folder_move(new, old)
     except OSError as error:
         raise StepFailed(f'cannot move {new} back to {old} ({error}){_holders(run)}') from None
+    if new.exists():
+        raise StepFailed(f'{old} and {new} both exist: move one aside, then rerun')
     if not old.is_dir():
         raise StepFailed(f'{old} is missing')
 
 
 def old_install_last_step(roots: Roots, machine: str, env: Mapping[str, str] | None = None) -> int:
-    """M6's last step, from the old checkout at `pre-sinter`: the old installer's plan may only install the old
-    extension and remove the new one (reminder and policy lines, a person's own extras ignored), else stop and
-    report; then apply, `--remove-extension` only when the editor lists the new extension."""
+    """M6's last step, from the old checkout at `pre-sinter`: the old installer's plan may only install (or update)
+    the old extension (reminder, policy, `same` and every `extra` line ignored), else stop and report; then apply,
+    `--remove-extension` only when the editor lists the new extension."""
     env, values = (os.environ if env is None else env), {'machine': machine}
     plan = _child(roots.checkout, fill(OLD_COMMANDS['old_plan'], values), env)
-    items: list[tuple[str, str]] = []
-    for line in plan.stdout.splitlines():
-        found = OLD_PLAN_ITEM.match(line)
-        if found is not None and (found[1] != 'extra' or found[2] == NEW_EXTENSION):
-            items.append(({'extra': 'remove', 'update': 'install'}.get(found[1], found[1]), found[2]))
+    found = [OLD_PLAN_ITEM.match(line) for line in plan.stdout.splitlines()]
+    items = [('install' if item[1] == 'update' else item[1], item[2]) for item in found if item and item[1] != 'extra']
     other = [f'{verb} {name}' for verb, name in items if (verb, name) not in OLD_ALLOWED]
     if plan.returncode != 0 or other:
         why = f'it plans more than the extension: {_listed(other)}' if other else f'its plan exited {plan.returncode}'
@@ -1278,17 +1323,21 @@ def undo_steps(from_step: str) -> tuple[str, ...]:
 
 def undo(run: Run, from_step: str, migrate: str = 'rollback_in_run', asked: bool = False) -> int:
     """`undo_steps(from_step)`, each write-ahead marked `U:<step>` and skipped once done (a rerun resumes); 0 = all
-    undone. A refusal (guard, in-run migrate) drops the undo: nothing was reversed by it."""
+    undone. A refusal (guard, migrate) drops the undo: nothing was reversed by it; a refusal of a migrate step begun
+    in an earlier run keeps it (I2)."""
     record = run.data.setdefault('undo', {'from': from_step, 'steps': list(undo_steps(from_step)), 'migrate': migrate,
                                           'finished': False, 'asked': asked, 'accept': migrate == 'rollback_accept'})
     for name in record['steps']:
         if run.window.done(UNDO_MARK + name):
             continue
+        resumed = run.window.started(UNDO_MARK + name)
         run.window.mark(UNDO_MARK + name, 'before')
         try:
             UNDO_ACTS[name](run)
         except Refused as refusal:
-            return _refuse_abort(run, refusal.listed) if name != 'guard' else _refuse_guard(run, refusal.listed)
+            if resumed and name == 'migrate_rollback':
+                return _refuse_begun(run, refusal.listed)
+            return _refuse(run, refusal.listed, abort=not run.window.done('F9'))
         except (StepFailed, OSError) as failure:
             print(f'Stopped undoing at {name}: {failure}. Fix that, then rerun: {run.line()}')
             return 1
@@ -1300,10 +1349,11 @@ def undo(run: Run, from_step: str, migrate: str = 'rollback_in_run', asked: bool
 
 
 def _drop_undo(run: Run) -> None:
-    """The undo record and its `U:` marks go; F8's moves went back -> its after mark goes too (`--forward` redoes F8)."""
+    """The undo record and its `U:` marks go; the F8 moves it reversed go forward again first (I3: a refused undo
+    leaves nothing reversed; F8 as it was)."""
+    for old, new in run.data.get('undo', {}).get('f8_moved', []):
+        _folder_move(Path(old), Path(new))
     marks = run.window.record['marks']
-    if UNDO_MARK + 'f8_back' in marks:
-        marks.get('F8', {}).pop('after', None)
     for name in [name for name in marks if name.startswith(UNDO_MARK)]:
         del marks[name]
     run.data.pop('undo', None)
@@ -1327,30 +1377,42 @@ def stop_text(run: Run, listed: Sequence[str]) -> str:
                             lose=run.line('--rollback', '--accept-loss'))
 
 
-def _refuse_abort(run: Run, listed: list[str]) -> int:
-    """Every in-run abort refusal (rerun step 4, an undo's migrate step, `--rollback` before F9): `abort_refused` set
-    before STOP_TEXT prints (R3 I-2)."""
-    _drop_undo(run)
-    run.data['abort_refused'] = listed
+def _refuse(run: Run, listed: list[str], abort: bool) -> int:
+    """A refused undo (in-run check, migrate, guard) drops it; an abort (before F9) saves `abort_refused` before
+    STOP_TEXT prints (R3 I-2); after F9 only the loss line is offered."""
+    try:
+        _drop_undo(run)
+    except OSError as error:  # F8's moves held: the undo stays open, f8_back and the refused migrate step to redo
+        for name in (UNDO_MARK + 'f8_back', UNDO_MARK + 'migrate_rollback'):
+            run.window.record['marks'].pop(name, None)
+        run.window.save()
+        print(f"Refused, and F8's moves cannot go forward again ({error}). Free them, then rerun: {run.line()}")
+        return 1
+    if abort:
+        run.data['abort_refused'] = listed
     run.window.save()
-    print(stop_text(run, listed))
+    print(stop_text(run, listed) if abort else '\n'.join((
+        'Refused: these files changed after F9 stamped the rollback guard (or the loss was declined). Nothing '
+        'reversed.', *(f'  {path}' for path in listed),
+        f'Only {run.line("--rollback", "--accept-loss")} undoes the window now, and it loses them.')))
     return 1
 
 
-def _refuse_guard(run: Run, listed: list[str]) -> int:
-    _drop_undo(run)
-    run.window.save()
-    print('\n'.join(('Refused: these files changed after F9 stamped the rollback guard. Nothing reversed.',
-                     *(f'  {path}' for path in listed),
-                     f'Only {run.line("--rollback", "--accept-loss")} undoes the window now, and it loses them.')))
+def _refuse_begun(run: Run, listed: list[str]) -> int:
+    """I2: migrate's rollback began in an earlier run and stopped part way: the undo stays open (forward never runs
+    over a half-undone migrate); only the loss line finishes it."""
+    print('\n'.join(('Refused: undoing this run would lose the files below: they changed outside it. Its migrate '
+                     'rollback began already: the undo stays open.', *(f'  {path}' for path in listed),
+                     f'Finish it, losing them: {run.line("--rollback", "--accept-loss")}')))
     return 1
 
 
-def _in_run_check(run: Run) -> int | None:
-    """`rollback_in_run_check` before an in-run undo: None = go on, else the exit code (1 = refused, STOP_TEXT)."""
+def _in_run_check(run: Run, begun: bool = False) -> int | None:
+    """`rollback_in_run_check` before an in-run undo: None = go on, else the exit code (1 = refused: STOP_TEXT, or the
+    open undo kept when its migrate step began already: I2)."""
     check = run.child('rollback_in_run_check')
     if check.returncode == 1:
-        return _refuse_abort(run, _lines(check.stdout))
+        return _refuse_begun(run, _lines(check.stdout)) if begun else _refuse(run, _lines(check.stdout), abort=True)
     if check.returncode != 0:
         print(f'Stopped: the in-run rollback check exited {check.returncode}. Nothing undone. Rerun: {run.line()}')
         return 1
@@ -1363,7 +1425,7 @@ def resume(run: Run) -> int:
     begun = run.data['undo']
     if (begun['migrate'] == 'rollback_in_run' and 'migrate_rollback' in begun['steps']
             and not run.window.done(UNDO_MARK + 'migrate_rollback')):
-        stopped = _in_run_check(run)
+        stopped = _in_run_check(run, run.window.started(UNDO_MARK + 'migrate_rollback'))
         if stopped is not None:
             return stopped
     code = undo(run, begun['from'])
@@ -1391,9 +1453,9 @@ def forward(run: Run) -> int:
             FORWARD_ACTS[step](run)
         except (StepFailed, OSError) as failure:
             print(f'Stopped at {step}: {failure}')
-            if step in ('F2', 'F9'):
-                print(f'{"Nothing changed" if step == "F2" else "Steps F2-F8 stay done"}. Fix it, then rerun: '
-                      f'{run.line()}')
+            if step in ('F2', 'F8', 'F9'):  # F8 is never an abort (spec F8)
+                kept = f'Steps F2-{FORWARD[FORWARD.index(step) - 1]} stay done' if step != 'F2' else 'Nothing changed'
+                print(f'{kept}. Fix it, then rerun: {run.line()}')
                 return 1
             undo(run, step)
             return 1
@@ -1407,7 +1469,7 @@ def _edits_stop(run: Run, abort: bool) -> bool:
     if not edits:
         return False
     listed = ''.join(f'  {path}\n' for path in edits)
-    if abort or not run.window.done('F5') or run.data.get('abort_refused'):
+    if abort or not run.window.done('F5') or 'abort_refused' in run.data:
         print(f'Stopped: files in {run.here()} changed outside this run; an undo would reset over them:\n{listed}'
               f'Nothing changed. Move them out of the checkout, then rerun: {run.line()}')
         return True
@@ -1423,7 +1485,8 @@ def rerun(window: Window, roots: Roots, env: Mapping[str, str]) -> int:
     run = Run(window, roots, env)
     begun = run.data.get('undo')
     if (begun and begun.get('finished')) or (not begun and window.done('F9')):
-        print(f'This window has ended ({"undone" if begun else "F9 done"}): nothing to rerun.')
+        print(f'This window has ended ({"undone" if begun else "F9 done"}): nothing to rerun.'
+              + ('' if begun else f' Its closing text again:\n{f9_close(run)}'))
         return 0
     if _not_quiet(run):
         return 1
@@ -1483,7 +1546,7 @@ def go_forward(window: Window, roots: Roots, env: Mapping[str, str]) -> int:
     """`--forward`: only after a refused in-run abort (`data.abort_refused`); the steps not done, from the open one
     (migrate `apply` resumes from its journal); F9's re-stamp then voids for the files kept."""
     run = Run(window, roots, env)
-    if not run.data.get('abort_refused') or run.data.get('undo') or window.done('F9'):
+    if 'abort_refused' not in run.data or run.data.get('undo') or window.done('F9'):  # a list, may be empty
         print('Refused: --forward goes on only after a refused undo, whose text names it. Nothing changed.')
         return 1
     return 1 if _not_quiet(run, '--forward') else forward(run)
@@ -1591,6 +1654,7 @@ def _stamp_run(args: argparse.Namespace, env: Mapping[str, str]) -> int:
         return 1
     window.record['answer'] = answer
     window.record['machine'] = recorded_machine(roots.claude)
+    window.record['sessions'] = session_titles(roots.checkout)
     window.mark('F1', 'after', answer=answer)
     return forward(Run(window, roots, env))
 

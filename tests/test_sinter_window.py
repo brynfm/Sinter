@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -17,6 +18,8 @@ from types import SimpleNamespace
 
 import pytest
 from sinter_window_fakes import DEV, MACHINE, SHARED_URL, SINTER, STUB_ENV, build_template, git
+
+from cidelib import extensions
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts' / 'sinter_window.py'
@@ -128,12 +131,16 @@ def _editor(stub: Path):
     return run_editor
 
 
-@pytest.fixture
-def fake(tmp_path, templates, confine, monkeypatch):
-    made = make_fake(tmp_path, templates)
+def faked(tmp_path, templates, monkeypatch, crlf: bool = False) -> SimpleNamespace:
+    made = make_fake(tmp_path, templates, crlf)
     made.monkeypatch, made.copy_bytes = monkeypatch, SCRIPT.read_bytes()
     monkeypatch.setattr(sw, 'RUN_EDITOR', _editor(made.stub), raising=False)
     return made
+
+
+@pytest.fixture
+def fake(tmp_path, templates, confine, monkeypatch):
+    return faked(tmp_path, templates, monkeypatch)
 
 
 def as_stamp_copy(fake) -> Path:
@@ -337,7 +344,38 @@ def test_f1_writes_nothing(fake, monkeypatch):
     assert not (fake.checkout / '.git' / 'FETCH_HEAD').exists()
 
 
+def sessions_db(checkout: Path, *names: str | None) -> Path:
+    """The project's sessions database (sessions_store.py: `sessions` rows with a `name`), git-excluded as in a real
+    project."""
+    path = checkout / '.claude' / 'session-roles' / 'sessions.db'
+    path.parent.mkdir(parents=True)
+    with open(checkout / '.git' / 'info' / 'exclude', 'a', encoding='utf-8') as handle:
+        handle.write('/.claude/session-roles/\n')
+    db = sqlite3.connect(path)
+    db.execute('CREATE TABLE sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)')
+    db.executemany('INSERT INTO sessions (name) VALUES (?)', [(name,) for name in names])
+    db.commit()
+    db.close()
+    return path
+
+
+def test_session_titles_from_the_project_db(tmp_path, fake):
+    assert sw.session_titles(tmp_path) is None  # no database: F9 falls back to SESSION_TITLES
+    (tmp_path / '.claude' / 'session-roles').mkdir(parents=True)
+    (tmp_path / '.claude' / 'session-roles' / 'sessions.db').write_text('not a database', encoding='utf-8')
+    assert sw.session_titles(tmp_path) is None
+    path = sessions_db(fake.checkout, 'cide dev', None, 'other x', 'cide security', 'cide coordinator', 'cide dev')
+    before = path.read_bytes()
+    assert sw.session_titles(fake.checkout) == ['coordinator', 'dev', 'security']
+    assert path.read_bytes() == before
+    window = sw.Window.at(fake.roots, STAMP)
+    window.record['sessions'] = ['coordinator', 'security']
+    text = sw.f9_text(sw.Run(window, fake.roots, fake.env))
+    assert '/rename sinter security' in text and '/rename sinter dev' not in text
+
+
 def test_f1_asks_one_question_after_checks(fake, monkeypatch, capsys):
+    sessions_db(fake.checkout, 'cide dev', 'cide coordinator')
     events = []
     real_run = sw._run
     monkeypatch.setattr(sw, 'RUN', lambda args, **kwargs: events.append(('run', args)) or real_run(args, **kwargs))
@@ -355,6 +393,7 @@ def test_f1_asks_one_question_after_checks(fake, monkeypatch, capsys):
     assert {'procs', 'disk', 'run'} <= {event[0] for event in events[:-1]}
     record = json.loads((fake.claude / 'sinter-migration' / STAMP / 'window.json').read_text(encoding='utf-8'))
     assert record['answer'] == 'y' and 'after' in record['marks']['F1']
+    assert record['sessions'] == ['coordinator', 'dev']
 
 
 def test_f1_refuses_without_a_y_or_n(fake, monkeypatch, capsys):
@@ -946,28 +985,43 @@ def write_old_plan(fake, text: str) -> None:
     (fake.stub / 'old_plan.txt').write_text(text, encoding='utf-8')
 
 
-def test_last_step_plan_then_apply(fake, capsys):
-    write_old_plan(fake, '  install cide.cide\nReminder: restart the editor.\n')
+def old_plan_text(fake, missing=(), extras=(), retiring=(), files: str = '') -> str:
+    """The old installer's plan as it prints it: file lines (`cidelib/plan.py` format_plan), then the extension lines
+    from `cidelib/extensions.py` format_lines itself (I1: a hand-written format hid the editor label)."""
+    editor = extensions.EDITORS[0]
+    plan = extensions.EditorPlan(editor, {}, [extensions.Step(*step) for step in missing], list(extras),
+                                 list(retiring), None)
+    ctx = SimpleNamespace(values={'home': str(fake.home)}, machine={})
+    lines = extensions.format_lines(ctx, extensions.Extensions(('a', 'b', 'c', 'd'), [plan]))
+    return files + '\n'.join(lines) + '\nReminder: restart the editor.\n'
 
-    assert sw.old_install_last_step(fake.roots, MACHINE, fake.env) == 0
+
+@pytest.mark.parametrize('action', [('install',), ('update', '0.1 here; CIDE has 0.2')])
+def test_last_step_plan_then_apply(action, fake, capsys):
+    write_old_plan(fake, old_plan_text(fake, missing=[('cide.cide', *action)]))
+
+    assert sw.old_install_last_step(fake.roots, MACHINE, fake.env) == 0, capsys.readouterr().out
 
     assert stub_log(fake) == [['cide.py', 'install', '--machine', MACHINE],
                               ['cide.py', 'install', '--machine', MACHINE, '--apply']]
 
 
-def test_last_step_other_item_stops_and_reports(fake, capsys):
-    write_old_plan(fake, '  install cide.cide\n  add rules/extra.md\n')
+@pytest.mark.parametrize('other', ['file', 'retire'])
+def test_last_step_other_item_stops_and_reports(other, fake, capsys):
+    named = {'file': 'add rules/extra.md', 'retire': 'retire x.y'}[other]
+    write_old_plan(fake, old_plan_text(fake, [('cide.cide', 'install')], retiring=['x.y'] * (other == 'retire'),
+                                       files='  add      rules/extra.md\n' * (other == 'file')))
 
     assert sw.old_install_last_step(fake.roots, MACHINE, fake.env) == 1
 
-    assert 'add rules/extra.md' in capsys.readouterr().out
+    assert named in capsys.readouterr().out
     assert stub_log(fake) == [['cide.py', 'install', '--machine', MACHINE]]
 
 
 @pytest.mark.parametrize('listed', [True, False])
 def test_last_step_flag_only_when_editor_lists_new_extension(listed, fake):
     (fake.stub / 'editor.txt').write_text('cide.cide\n' + ('sinter.sinter\n' if listed else ''), encoding='utf-8')
-    write_old_plan(fake, '  extra sinter.sinter\n  extra someone.theirs\n')  # a person's own extra never blocks
+    write_old_plan(fake, old_plan_text(fake, extras=['sinter.sinter', 'someone.theirs']))  # a person's own: no block
 
     assert sw.old_install_last_step(fake.roots, MACHINE, fake.env) == 0
 
@@ -1189,7 +1243,9 @@ def test_rerun_with_foreign_tracked_edit_lists_and_stops(step, fake, monkeypatch
     assert record_of(fake)['marks'] == marks
 
 
-def test_interrupted_merge_tree_not_listed(fake, monkeypatch, capsys):
+@pytest.mark.parametrize('crlf', [False, True])
+def test_interrupted_merge_tree_not_listed(crlf, tmp_path, templates, monkeypatch, capsys):
+    fake = faked(tmp_path, templates, monkeypatch, crlf)
     at_f1_done(fake)
     before = state(fake)
     kill_at(monkeypatch, 'F3', 'before')
@@ -1200,6 +1256,9 @@ def test_interrupted_merge_tree_not_listed(fake, monkeypatch, capsys):
         (new / name).parent.mkdir(exist_ok=True)
         (new / name).write_bytes(blob.stdout)
     (new / 'cide.py').unlink()
+    cache = new / 'skills' / 'sessions' / 'skill' / '__pycache__' / 'sessions.pyc'  # branch code ran (m7): ignored
+    cache.parent.mkdir(parents=True)
+    cache.write_bytes(b'cache')
     assert sw.tree_edits(new, env) == []
 
     code, out = run_window(fake, capsys, '--rollback')
@@ -1313,8 +1372,9 @@ def test_forward_after_refused_abort_reaches_f9_void(entry, fake, monkeypatch, c
     assert code == 1 and FOREIGN in out and '--forward' in out and '--accept-loss' in out, out
     assert record['data']['abort_refused'] == [FOREIGN] and 'undo' not in record['data']
     assert undo_marks(record) == [] and fake.roots.new_checkout.is_dir()
-    if entry == 'rollback':
-        assert 'after' not in record['marks']['F8'] and 'rename-project' in out.split('--forward')[1]
+    if entry == 'rollback':  # F8's moves went back, then forward again (I3): F8 stays done
+        assert 'after' in record['marks']['F8'] and 'rename-project' not in out.split('--forward')[1]
+        assert all(Path(new).is_dir() and not Path(old).exists() for old, new in record['data']['F8']['moves'])
     fail_at(fake, f'restamp 4 {FOREIGN}')
 
     code, out = run_window(fake, capsys, '--forward')
@@ -1418,3 +1478,113 @@ def test_rollback_after_f9_interrupted_resumes(fake, monkeypatch, capsys):
     assert code == 0, out
     assert logged_keys(fake) == ['old_plan', 'old_apply_remove']  # guard, F8's moves and migrate: done, not again
     assert_original(fake, before)
+
+
+# -- review W2 fixes ---------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('refuses', ['rollback_in_run_check', 'rollback_in_run'])
+def test_refused_resume_of_a_begun_migrate_rollback_keeps_the_undo(refuses, fake, monkeypatch, capsys):
+    """I2: migrate's rollback began (killed after its act); a refusal on the resume never offers --forward."""
+    at_f1_done(fake)
+    before = state(fake)
+    fail_at(fake, 'install_ag 1')
+    kill_at(monkeypatch, 'U:migrate_rollback', 'after')
+    killed(fake)
+    fail_at(fake, f'{refuses} 1 {FOREIGN}')
+    fresh_log(fake, capsys)
+
+    code, out = run_window(fake, capsys)
+
+    record = record_of(fake)
+    assert code == 1 and FOREIGN in out and '--accept-loss' in out and '--forward' not in out, out
+    assert 'undo' in record['data'] and 'abort_refused' not in record['data']
+    assert run_window(fake, capsys, '--forward')[0] == 1
+    spawn_runs(monkeypatch)
+    code, out = run_window(fake, capsys, '--rollback', '--accept-loss')
+    assert code == 0 and 'Undone' in out, out
+    assert_original(fake, before)
+
+
+@pytest.mark.parametrize('when', ['after_f9', 'at_f6'])
+def test_declined_accept_loss_rollback_reverses_nothing(when, fake, monkeypatch, capsys):
+    """I3: `rollback_accept` refused or declined after F8's moves went back: they go forward again, the undo goes."""
+    with_history(fake)
+    at_f1_done(fake)
+    before = state(fake)
+    if when == 'after_f9':
+        assert run_window(fake, capsys)[0] == 0
+    else:
+        kill_at(monkeypatch, 'F6', 'after')
+        window_killed(fake)
+    spawn_runs(monkeypatch)
+    fail_at(fake, 'rollback_accept 1')
+
+    code, out = run_window(fake, capsys, '--rollback', '--accept-loss')
+
+    record = record_of(fake)
+    assert code == 1 and 'Refused' in out, out
+    assert 'undo' not in record['data'] and undo_marks(record) == []
+    fail_at(fake)
+    if when == 'after_f9':
+        assert all(Path(new).is_dir() and not Path(old).exists() for old, new in record['data']['F8']['moves'])
+        code, out = run_window(fake, capsys, '--rollback', '--accept-loss')
+        assert code == 0, out
+        assert_original(fake, before)
+    else:
+        code, out = run_window(fake, capsys, '--forward')
+        assert code == 0 and 'after' in record_of(fake)['marks']['F9'], out
+
+
+def test_folder_back_with_both_folders_stops(fake, monkeypatch, capsys):
+    """m1: the old folder exists again beside the moved one: the undo stops, never claims the checkout is back."""
+    at_f1_done(fake)
+    kill_at(monkeypatch, 'F3', 'before')
+    window_killed(fake)
+    fake.checkout.mkdir()
+
+    code, out = run_window(fake, capsys, '--rollback')
+
+    assert code == 1 and 'both exist' in out and 'Undone' not in out, out
+    assert not record_of(fake)['data']['undo']['finished'] and fake.roots.new_checkout.is_dir()
+
+
+def test_os_error_in_f8_never_aborts(fake, monkeypatch, capsys):
+    """m2: F8 is never an abort: an OSError there stops with F2-F7 kept."""
+    at_f1_done(fake)
+
+    def broken(*args):
+        raise PermissionError(13, 'held', 'projects')
+
+    monkeypatch.setattr(sw, 'f8_moves', broken)
+
+    code, out = run_window(fake, capsys)
+
+    record = record_of(fake)
+    assert code == 1 and 'Stopped at F8' in out and 'F2-F7 stay done' in out, out
+    assert 'undo' not in record['data'] and 'after' in record['marks']['F7'] and fake.roots.new_checkout.is_dir()
+    assert not [key for key in logged_keys(fake) if key.startswith('rollback')]
+
+
+def test_rerun_of_a_done_window_prints_the_closing_text_again(fake, capsys):
+    """m3: the closing text (rename lines, push order, by-hand list) is never lost with the terminal."""
+    at_f1_done(fake)
+    fail_at(fake, f'restamp 4 {FOREIGN}')
+    assert run_window(fake, capsys)[0] == 0
+    fresh_log(fake, capsys)
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 0 and stub_log(fake) == [], out
+    assert out.index(sw.F9_VOID_LINE) < out.index(FOREIGN) < out.index(f9_first_line())
+    assert '/rename sinter coordinator' in out and 'Memory' in out.split(f9_first_line())[1]
+
+
+def test_f8_moves_take_the_tests_dir_env(fake, tmp_path):
+    """m5: the test-record base as testing.py record_base reads it: its env var first."""
+    base = tmp_path / 'records'
+
+    moves = sw.f8_moves(fake.roots, 'n', {**fake.env, sw.TESTS_DIR_ENV: str(base)})
+
+    assert moves == [[str(base / sw.record_key(fake.checkout)), str(base / sw.record_key(fake.roots.new_checkout))]]
+    assert sw.f8_moves(fake.roots, 'n', fake.env)[0][0].startswith(str(fake.claude / 'sinter' / 'tests'))
