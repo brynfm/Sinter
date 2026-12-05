@@ -121,7 +121,7 @@ Write `<cide>/machine.local.json` (gitignored; the working folder is writable ev
 `base` (the template's kind), `system`, `python`, `remote` if true, `skills`, `third_party`, `vscode_extensions`,
 `rules`, `profile` (h), `settings`, `settings_remove` if any. Then run the plan (writes nothing):
 
-`<py> "<cide>/cide.py" install --machine-file "<cide>/machine.local.json" --root "<root>"`
+`<py> "<cide>/cide.py" install --harness claude --machine-file "<cide>/machine.local.json" --root "<root>"`
 
 Show its `Machine "` line (machine, CIDE folder, projects folder; find it by that prefix, never by position: a sandbox
 or policy line may come first) and a count of adds. `extra` VS Code lines = their own extensions, left
@@ -140,10 +140,10 @@ Existing config: each `edited ... (no record)` line = theirs differs from CIDE's
   become `keep-local "<path>"` (step 6).
 
 Run, once the plan shows no unanswered `edited` line:
-- Not sandboxed: on yes, `<py> "<cide>/cide.py" install --machine-file "<cide>/machine.local.json" --root "<root>" --apply`
+- Not sandboxed: on yes, `<py> "<cide>/cide.py" install --harness claude --machine-file "<cide>/machine.local.json" --root "<root>" --apply`
   plus each `--discard <id>`.
 - Sandboxed (`~/.claude` is read-only to this Bash): give ONE command for their own terminal:
-  `<py> "<cide>/cide.py" install --machine-file "<cide>/machine.local.json" --root "<root>" --apply --discard <id>`.
+  `<py> "<cide>/cide.py" install --harness claude --machine-file "<cide>/machine.local.json" --root "<root>" --apply --discard <id>`.
   Wait for them to say it ran; ask for its last lines.
 
 ## 6. After
@@ -177,7 +177,7 @@ commands it printed; hand those to the user), then step 6. Anything left unexpla
 ## 7. End
 
 One paragraph to the user: what was installed (rules kept, mods or copies, skills); projects go in `"<root>"`; update:
-- a clone: `git -C "<cide>" pull`, then `<py> "<cide>/cide.py" install`, read it, then `--apply`;
+- a clone: `git -C "<cide>" pull`, then `<py> "<cide>/cide.py" install --harness claude`, read it, then `--apply`;
 - a zip: rename the old folder away, unpack the new zip at the same path (the install records that path), then the
   same two install commands;
 and that in a project folder, the `new-project` skill sets the project up.

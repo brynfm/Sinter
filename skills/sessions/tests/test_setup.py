@@ -330,10 +330,26 @@ def test_refresh_keeps_the_coordinator_section_and_no_coordinator_removes_it(tmp
     assert agreement.read_text(encoding='utf-8') == text
 
 
-def test_changing_the_coordinator_section_needs_an_agreement(tmp_path, monkeypatch, capsys):
+def test_removing_the_coordinator_section_needs_an_agreement(tmp_path, monkeypatch, capsys):
     fresh_repo(tmp_path, monkeypatch)
-    assert setup(tmp_path, coordinator='add') == 2
+    assert setup(tmp_path, coordinator='remove') == 2
     assert 'is not set up for /sessions: nothing to change.' in capsys.readouterr().out
+
+
+def test_a_first_setup_takes_the_coordinator_section_in_one_call(tmp_path, monkeypatch, capsys):
+    # j268: new-project step 6 runs `setup --user <name> --coordinator` on a folder not set up yet
+    repo = fresh_repo(tmp_path, monkeypatch)
+    assert setup(tmp_path, coordinator='add') == 2  # still needs the user's name
+    assert '--user NAME' in capsys.readouterr().out
+    assert setup(tmp_path, 'Robin', coordinator='add', dry_run=True) == 0
+    assert '## With a coordinator' in capsys.readouterr().out
+    assert setup(tmp_path, 'Robin', coordinator='add', style='workspace') == 0
+    out = capsys.readouterr().out
+    assert 'with the coordinator section' in out, out
+    text = (repo / '.claude' / 'rules' / 'sessions.md').read_text(encoding='utf-8')
+    assert 'Ask the coordinator, not Robin:' in text and 'Style: workspace' in text
+    assert setup(tmp_path, refresh=True) == 0  # the section is kept like one added later
+    assert '## With a coordinator' in (repo / '.claude' / 'rules' / 'sessions.md').read_text(encoding='utf-8')
 
 
 def test_the_same_words_inside_the_project_part_are_not_a_coordinator_section():
