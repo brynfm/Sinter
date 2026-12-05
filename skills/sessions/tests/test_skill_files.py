@@ -501,3 +501,18 @@ def test_suggest_md_gives_a_new_repo_the_core_set_and_the_coordinator_first():
     assert 'The coordinator comes first in every project and is never trimmed' in suggest
     assert 'new-project: always' in suggest
     assert 'one session, no coordinator' not in suggest and 'about 3 or more sessions' not in suggest
+
+
+def test_suggest_md_sizes_a_new_repo_from_the_design_documents_first_build():
+    suggest = ' '.join(text('suggest.md').split())
+    assert "a building session per feature area in the design document's first build" in suggest
+    assert 'a new repo has no commits to size them by' in suggest
+    assert "the project manager's starter prompt names `docs/design/design.md` under Read first" in suggest
+    assert 'when the document is theirs' in suggest
+    assert 'A new or young repo: the core set from the start (coordinator, project manager, tests, security, backup)' in suggest
+
+
+def test_suggested_session_names_use_the_code_name():
+    suggest = ' '.join(text('suggest.md').split())
+    assert "the coordinator is the project's short name, then `coordinator`" in suggest
+    assert 'the short name = the code name' in suggest

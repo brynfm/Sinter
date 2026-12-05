@@ -19,7 +19,10 @@ the script in this folder, as in SKILL.md.
    more in 90 days, an open plan, or a distinct system) gets one; quiet neighbours share one. No cap: give each a
    reason and let the user trim. The coordinator comes first in every project and is never trimmed: it writes the
    board. A new or young repo: the core set from the start (coordinator, project manager, tests, security,
-   backup) plus the stack's roles with work now. Workspace: one coordinator serves the whole folder, also acting
+   backup) plus the stack's roles with work now, plus a building session per feature area in the design document's
+   first build (`docs/design/design.md`: Features by area, Scope; a new repo has no commits to size them by); the
+   project manager's starter prompt names `docs/design/design.md` under Read first (and the companion
+   `docs/design/companion.md`, when the document is theirs). Workspace: one coordinator serves the whole folder, also acting
    as project manager until there is a lot to plan; a project with little work is one session in its space (its
    building session; the core set is the folder's).
    **A part is what changes together:** a folder, or a vertical feature slice (its types, logic, UI and tests) where
@@ -82,7 +85,8 @@ the script in this folder, as in SKILL.md.
    words.
 4. **Name what no one covers:** the survey's uncovered folders, with their commit counts.
 5. **One space at a time.** For each session: a name, short (Claude's tabs are narrow: one or two words, an area
-   prefix allowed, `radar` or `job-radar`; the coordinator is the project's short name, then `coordinator`, as
+   prefix allowed, `radar` or `job-radar`; the coordinator is the project's short name, then `coordinator`
+   (the short name = the code name, from the project's CLAUDE.md `## Names`, where it has one), as
    `web coordinator`); its space; what it owns, and what it does not (naming the owners); why now; and a starter
    prompt:
 
