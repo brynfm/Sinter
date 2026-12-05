@@ -6,7 +6,7 @@ theme: space, font size, radius), `design-system` (name, version, description, `
 token -> role or role + alpha).
 A role without a #rrggbb colour for a theme, or one nothing reads, is refused (exit 2, nothing written).
 theme-template.json: the VS Code theme, each colour `{role}` or `{role}aa` (aa = alpha).
-Writes cide-look/themes/*.json and, in coordinator/dashboard/style.css, coordinator/roadmap/style.css and
+Writes cide-extension/themes/*.json and, in coordinator/dashboard/style.css, coordinator/roadmap/style.css and
 cide-extension/extension.ts (its waiting page's style), the text from the begin marker to the end marker.
 Also writes the design system under design-system/cide/: build/tokens.css, build/design_tokens.py and the manifest
 design-system.json (hashes of both build files and the fonts, the guidance file names). Version rule: a changed build
@@ -18,7 +18,7 @@ output (guidance/*.md is hand-written, the one exception).
     python make_themes.py --check   write nothing; exit 1 when a file differs from what a run would write
     --root <folder>                 another mods folder (the tests' copy)
 
-cide-look/test/contrast.test.js judges the themes, tokens.test.js the page tokens and the drift."""
+cide-extension/test/contrast.test.js judges the themes, tokens.test.js the page tokens and the drift."""
 import argparse
 import hashlib
 import json
@@ -237,7 +237,7 @@ def outputs(root: Path) -> dict[str, str]:
     if not isinstance(template, dict):
         raise Refused('theme-template.json: needs an object')
     check_palette(palette)
-    made = {f'cide-look/themes/{file}': theme_text(template, palette['roles'], theme, name, kind)
+    made = {f'cide-extension/themes/{file}': theme_text(template, palette['roles'], theme, name, kind)
             for theme, file, name, kind, _selector in THEMES}
     block = token_block(palette)
     made.update({page: with_block(css, block, page) for page, css in pages.items()})

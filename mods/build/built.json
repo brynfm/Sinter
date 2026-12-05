@@ -3,11 +3,13 @@
     "cide-extension/board.js": {
       "sha256": "a404a13887edd5d9a22e55c92c4f707d64f4a9762e8b4ae2f4f9c3893db5fd21",
       "inputs": {
-        "build/build.mts": "5f2462fea0c80f6a420c06a623cfe5966275b7920e927d9d6ee2fa0e4b2c7e47",
+        "build/build.mts": "e1d7cb13b860124c617351b403aac783aeeaba2f6deb2632ba42b2468b308f1d",
         "build/lib.mts": "031b126bc1219d51ed26c6eb4e3e52e9fe4317107620b4e43d16b1ad44075953",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "cide-extension/board.ts": "b305c41ad8f89c7b1bbdc8e5c2a93b76fd72bcd6ef1fb28aded9e0fac41a8713",
         "cide-extension/extension.ts": "17ffc6e9574a1f9dd5918128e93159a63e95b61017950ddb0761c70c6d256dfb",
+        "cide-extension/look.ts": "5ca03478e2f84114572315f1604a0d1f991134efef4425b6c0a6ae33b7d516ec",
+        "cide-extension/main.ts": "184a5415e6d4f4d6bff36a45710d54d7122eab5d48c975abe314e6d4317d8ac6",
         "cide-extension/messages.ts": "b3c9cd4757090a578b111957e154e3c13b26a32200a2244209e26180988a2614",
         "cide-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "coordinator/hooks/board.ts": "c327abf91582eb3cea72d4dc079f5933a1eedd0d6c4b2ba2d25186ab8286a29b"
@@ -16,30 +18,52 @@
     "cide-extension/extension.js": {
       "sha256": "8d8ac558cf77336066307099033162808618dd3f409d6ff15047d568ac1c309e",
       "inputs": {
-        "build/build.mts": "5f2462fea0c80f6a420c06a623cfe5966275b7920e927d9d6ee2fa0e4b2c7e47",
+        "build/build.mts": "e1d7cb13b860124c617351b403aac783aeeaba2f6deb2632ba42b2468b308f1d",
         "build/lib.mts": "031b126bc1219d51ed26c6eb4e3e52e9fe4317107620b4e43d16b1ad44075953",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "cide-extension/board.ts": "b305c41ad8f89c7b1bbdc8e5c2a93b76fd72bcd6ef1fb28aded9e0fac41a8713",
         "cide-extension/extension.ts": "17ffc6e9574a1f9dd5918128e93159a63e95b61017950ddb0761c70c6d256dfb",
+        "cide-extension/look.ts": "5ca03478e2f84114572315f1604a0d1f991134efef4425b6c0a6ae33b7d516ec",
+        "cide-extension/main.ts": "184a5415e6d4f4d6bff36a45710d54d7122eab5d48c975abe314e6d4317d8ac6",
         "cide-extension/messages.ts": "b3c9cd4757090a578b111957e154e3c13b26a32200a2244209e26180988a2614",
         "cide-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "coordinator/hooks/board.ts": "c327abf91582eb3cea72d4dc079f5933a1eedd0d6c4b2ba2d25186ab8286a29b"
       }
     },
-    "cide-look/extension.js": {
-      "sha256": "1c02b40bec91c4e3c7545525bf876c3cca542fbd041b84330b73bc29d1f00e29",
+    "cide-extension/look.js": {
+      "sha256": "4200c9966f63f122f647ba0a3e22a100c4f8cec4824ddbdfe8f8514aef3294e6",
       "inputs": {
-        "build/build.mts": "5f2462fea0c80f6a420c06a623cfe5966275b7920e927d9d6ee2fa0e4b2c7e47",
+        "build/build.mts": "e1d7cb13b860124c617351b403aac783aeeaba2f6deb2632ba42b2468b308f1d",
         "build/lib.mts": "031b126bc1219d51ed26c6eb4e3e52e9fe4317107620b4e43d16b1ad44075953",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
-        "cide-look/extension.ts": "b906d301fd80559922da3671b0d4f32b435da23e79a1efa1bc0f76935c28d812",
-        "cide-look/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9"
+        "cide-extension/board.ts": "b305c41ad8f89c7b1bbdc8e5c2a93b76fd72bcd6ef1fb28aded9e0fac41a8713",
+        "cide-extension/extension.ts": "17ffc6e9574a1f9dd5918128e93159a63e95b61017950ddb0761c70c6d256dfb",
+        "cide-extension/look.ts": "5ca03478e2f84114572315f1604a0d1f991134efef4425b6c0a6ae33b7d516ec",
+        "cide-extension/main.ts": "184a5415e6d4f4d6bff36a45710d54d7122eab5d48c975abe314e6d4317d8ac6",
+        "cide-extension/messages.ts": "b3c9cd4757090a578b111957e154e3c13b26a32200a2244209e26180988a2614",
+        "cide-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
+        "coordinator/hooks/board.ts": "c327abf91582eb3cea72d4dc079f5933a1eedd0d6c4b2ba2d25186ab8286a29b"
+      }
+    },
+    "cide-extension/main.js": {
+      "sha256": "2fefd7b4d4b0702e30749efeeee3bc3c7ba76c3d9694bf330d468f979b71b8a1",
+      "inputs": {
+        "build/build.mts": "e1d7cb13b860124c617351b403aac783aeeaba2f6deb2632ba42b2468b308f1d",
+        "build/lib.mts": "031b126bc1219d51ed26c6eb4e3e52e9fe4317107620b4e43d16b1ad44075953",
+        "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
+        "cide-extension/board.ts": "b305c41ad8f89c7b1bbdc8e5c2a93b76fd72bcd6ef1fb28aded9e0fac41a8713",
+        "cide-extension/extension.ts": "17ffc6e9574a1f9dd5918128e93159a63e95b61017950ddb0761c70c6d256dfb",
+        "cide-extension/look.ts": "5ca03478e2f84114572315f1604a0d1f991134efef4425b6c0a6ae33b7d516ec",
+        "cide-extension/main.ts": "184a5415e6d4f4d6bff36a45710d54d7122eab5d48c975abe314e6d4317d8ac6",
+        "cide-extension/messages.ts": "b3c9cd4757090a578b111957e154e3c13b26a32200a2244209e26180988a2614",
+        "cide-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
+        "coordinator/hooks/board.ts": "c327abf91582eb3cea72d4dc079f5933a1eedd0d6c4b2ba2d25186ab8286a29b"
       }
     },
     "coordinator/dashboard/app.js": {
       "sha256": "e3ef5b022a74445498b9db59474f4bae0df2d5411758391b8ccb4b83c86340ae",
       "inputs": {
-        "build/build.mts": "5f2462fea0c80f6a420c06a623cfe5966275b7920e927d9d6ee2fa0e4b2c7e47",
+        "build/build.mts": "e1d7cb13b860124c617351b403aac783aeeaba2f6deb2632ba42b2468b308f1d",
         "build/lib.mts": "031b126bc1219d51ed26c6eb4e3e52e9fe4317107620b4e43d16b1ad44075953",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "cide-extension/messages.ts": "b3c9cd4757090a578b111957e154e3c13b26a32200a2244209e26180988a2614",
@@ -60,7 +84,7 @@
     "coordinator/roadmap/app.js": {
       "sha256": "5ae3a6d5a733d2b8b821e0dab1463d84cc7ac289449aae2f798df8ca217b56e2",
       "inputs": {
-        "build/build.mts": "5f2462fea0c80f6a420c06a623cfe5966275b7920e927d9d6ee2fa0e4b2c7e47",
+        "build/build.mts": "e1d7cb13b860124c617351b403aac783aeeaba2f6deb2632ba42b2468b308f1d",
         "build/lib.mts": "031b126bc1219d51ed26c6eb4e3e52e9fe4317107620b4e43d16b1ad44075953",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "coordinator/roadmap/app.ts": "ef860f7b9b1e58c75ee6b9fb83253b2c3c190cd48819374f454bff72a811f09f",

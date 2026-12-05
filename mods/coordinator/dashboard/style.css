@@ -8,7 +8,7 @@
 @font-face { font-family: "JetBrains Mono"; src: local("JetBrains Mono Bold"), local("JetBrainsMono-Bold"), url("../roadmap/fonts/JetBrainsMono-Bold.ttf"); font-weight: 700; }
 
 /* Colours, font and bold weight per theme: mods/build/palette.json by role, written here by make_themes.py. Never
-   edit between the markers; no colour is written anywhere else in this file (cide-look/test/tokens.test.js). */
+   edit between the markers; no colour is written anywhere else in this file (cide-extension/test/tokens.test.js). */
 /* tokens:begin (generated: make_themes.py) */
 :root {
   --scrim: #0d1012;

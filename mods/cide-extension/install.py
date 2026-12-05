@@ -1,15 +1,13 @@
-"""Install CIDE's two VS Code parts: pack each as a .vsix, then hand it to VS Code's own command line
-(`code --install-extension`), which registers it as any extension.
+"""Install CIDE's one VS Code package, cide.cide (this folder: the session board side bar and the CIDE themes): pack
+it as a .vsix, then hand it to VS Code's own command line (`code --install-extension`), which registers it as any
+extension. It runs where Claude Code runs; a remote host without it still gets the themes from this machine's copy.
+On this machine JetBrains Mono (SIL Open Font License 1.1, fonts/OFL.txt) installs for this user too. A remote host:
+run `--part board` there, in a VS Code terminal connected to it (its `code` installs there): the package, no fonts.
 
-- The look (../cide-look): CIDE, a UI extension, and JetBrains Mono (SIL Open Font License 1.1,
-  fonts/OFL.txt) for this user. Goes where VS Code runs: the machine whose window you look at.
-- The board (this folder): the session board side bar, a workspace extension. Goes where Claude Code runs: this
-  machine, or a remote host from a VS Code terminal connected to it (its `code` installs there).
-
-    python install.py                       both: VS Code and Claude Code on this machine
-    python install.py --part look           the look alone: VS Code here, Claude Code on a remote host
-    python install.py --part board          the board alone: run on the remote host, in a VS Code terminal
-    python install.py [--part look] --vsix PATH   pack only, to PATH (the board's unless --part look)
+    python install.py                       the package and the fonts: this machine
+    python install.py --part board          the package alone: run on a remote host, in a VS Code terminal
+    python install.py --part look           the same as the default
+    python install.py --vsix PATH           pack only, to PATH
     python install.py --code PATH           use this VS Code command line; default `code` on PATH, else where VS
                                             Code installs it on this system
 
@@ -27,7 +25,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
 HERE = Path(__file__).resolve().parent
-LOOK_DIR = HERE.parent / 'cide-look'
+PACKAGE = 'cide.vsix'  # the package's file name while it is handed to `code`
 LEFT_OUT_FOLDERS = {'test', '__pycache__', 'node_modules', 'fonts'}  # fonts install to the system, not the vsix
 LEFT_OUT_FILES = {'install.py', 'tsconfig.json'}
 LEFT_OUT_SUFFIXES = {'.vsix', '.ts'}  # the TypeScript sources: the generated .js beside each ships
@@ -159,48 +157,40 @@ def install_fonts(platform=sys.platform, env=os.environ, home=None, register=_re
     return added
 
 
-# Each part: its folder, its package's file name, and what it is called in a message. The look first: a window
-# reloaded after the board alone would still show the old theme.
-PARTS = {'look': (LOOK_DIR, 'cide-look.vsix', 'the look'), 'board': (HERE, 'claude-board.vsix', 'the side bar')}
-
-
 def main(argv, run=subprocess.run, which=shutil.which, platform=sys.platform, env=os.environ, exists=os.path.isfile):
-    parser = argparse.ArgumentParser(description="Install CIDE's VS Code parts: the look and the session board.")
+    parser = argparse.ArgumentParser(description="Install CIDE's VS Code package: the session board and the themes.")
     parser.add_argument('--part', choices=['both', 'look', 'board'], default='both',
-                        help='look: where VS Code runs; board: where Claude Code runs; both (default): one machine')
-    parser.add_argument('--vsix', help="write the package here and stop (the board's unless --part look)")
+                        help='board: a remote host (no fonts); look or both (default): this machine, with JetBrains Mono')
+    parser.add_argument('--vsix', help='write the package here and stop')
     parser.add_argument('--code', help="VS Code's command line")
     args = parser.parse_args(argv)
     if args.vsix:
-        build_vsix(PARTS['look' if args.part == 'look' else 'board'][0], args.vsix)
+        build_vsix(HERE, args.vsix)
         print(f'Wrote {args.vsix}. Install it with: code --install-extension {args.vsix}')
         return 0
     code = args.code or find_code(platform, which=which, exists=exists, env=env)
     if code is None:
         print("VS Code's command line (`code`) was not found. Name it with --code PATH.", file=sys.stderr)
         return 1
-    parts = ['look', 'board'] if args.part == 'both' else [args.part]
-    for part in parts:
-        folder, name, said = PARTS[part]
-        with tempfile.TemporaryDirectory() as temp:
-            vsix = str(Path(temp) / name)
-            build_vsix(folder, vsix)
-            done = run([code, '--install-extension', vsix, '--force'])
-        if done.returncode != 0:
-            print(f'VS Code could not install {said} (exit {done.returncode}).', file=sys.stderr)
-            return 1
+    with tempfile.TemporaryDirectory() as temp:
+        vsix = str(Path(temp) / PACKAGE)
+        build_vsix(HERE, vsix)
+        done = run([code, '--install-extension', vsix, '--force'])
+    if done.returncode != 0:
+        print(f'VS Code could not install the package (exit {done.returncode}).', file=sys.stderr)
+        return 1
+    fonts = args.part != 'board'  # a remote host draws no text: no fonts there
     added = []
-    if 'look' in parts:
+    if fonts:
         try:
             added = install_fonts(platform=platform, env=env)
         except OSError as error:
-            print(f'The look is installed, but JetBrains Mono could not be: {error}', file=sys.stderr)
+            print(f'The package is installed, but JetBrains Mono could not be: {error}', file=sys.stderr)
             return 1
-    print('Installed. Reload the VS Code window (Developer: Reload Window)'
-          + ('; the board is in the secondary side bar.' if 'board' in parts else '.'))
+    print('Installed. Reload the VS Code window (Developer: Reload Window); the board is in the secondary side bar.')
     if added:
         print(f"Fonts installed for this user: {', '.join(added)}.")
-    if 'look' in parts:
+    if fonts:
         print(LOOK)
     return 0
 
