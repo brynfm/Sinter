@@ -1013,7 +1013,8 @@ def test_origin_left_when_new_url_does_not_answer(remote, fake, capsys):
 
 @pytest.mark.parametrize('data', [{'F3': {'origin': 5}}, {'F3': []}, {'undo': {'steps': ['nope']}},
                                   {'undo': {'from': 'F5', 'steps': 'reset'}}, {'F8': {'moves': [['a']]}},
-                                  {'F9': {'void': [3]}}, {'abort_refused': 'x'}])
+                                  {'F9': {'void': [3]}}, {'abort_refused': 'x'},
+                                  {'undo': {'from': 'F5', 'steps': [], 'migrate': 'rollback_in_run', 'asked': 'x'}}])
 def test_window_data_with_a_wrong_type_is_refused(data, fake, capsys):
     at_f1_done(fake)
     path = fake.roots.stamp_folder(STAMP) / 'window.json'
@@ -1023,3 +1024,397 @@ def test_window_data_with_a_wrong_type_is_refused(data, fake, capsys):
 
     assert code == 1 and 'window record unreadable' in out, out
     assert fake.checkout.is_dir() and stub_log(fake) == []
+
+
+# -- rerun, --forward, --rollback, undo kills ----------------------------------------------------------------------------
+
+
+FOREIGN = 'C:/elsewhere/newer.txt'  # a path migrate's checks list (the stub prints it)
+
+
+def killed(fake, *extra: str) -> None:
+    as_stamp_copy(fake)
+    with pytest.raises(Killed):
+        sw.main(['--stamp', STAMP, '--checkout', str(fake.checkout), *extra], fake.env)
+
+
+def fresh_log(fake, capsys) -> None:
+    (fake.stub / 'log.jsonl').unlink(missing_ok=True)
+    capsys.readouterr()
+
+
+def with_history(fake) -> None:
+    """A history folder (F1 y) and the checkout's test-record folder: F8 moves both, a rollback moves them back."""
+    for path in (sw.history_folder(fake.roots) / 'chat.jsonl',
+                 fake.claude / 'cide' / 'tests' / sw.record_key(fake.checkout) / 'runs.jsonl'):
+        path.parent.mkdir(parents=True)
+        path.write_text('{}\n', encoding='utf-8')
+
+
+def undo_marks(record: dict) -> list[str]:
+    return [name for name in record['marks'] if name.startswith(sw.UNDO_MARK)]
+
+
+def spawn_runs(monkeypatch) -> None:
+    """`rollback_accept` runs on the inherited terminal (SPAWN): here a plain child."""
+    monkeypatch.setattr(sw, 'SPAWN', lambda args, cwd, env: subprocess.call(args, cwd=cwd, env=env))
+
+
+def test_rerun_after_kill_with_newer_file_lists_and_stops(fake, monkeypatch, capsys):
+    at_f1_done(fake)
+    kill_at(monkeypatch, 'F6', 'before')
+    window_killed(fake)
+    newer = fake.claude / 'sinter' / 'newer.txt'
+    newer.write_text('written after the last mark', encoding='utf-8')
+    fail_at(fake, f'rollback_in_run_check 1 {FOREIGN}')
+    fresh_log(fake, capsys)
+
+    code, out = run_window(fake, capsys)
+
+    record = record_of(fake)
+    assert code == 1 and FOREIGN in out and '--forward' in out, out
+    assert logged_keys(fake) == ['rollback_in_run_check']
+    assert record['data']['abort_refused'] == [FOREIGN] and 'undo' not in record['data']
+    assert fake.roots.new_checkout.is_dir() and newer.is_file()
+
+
+@pytest.mark.parametrize('extra', [(), ('--rollback',), ('--forward',)])
+def test_rerun_refused_while_process_open(extra, fake, monkeypatch, capsys):
+    at_f1_done(fake)
+    kill_at(monkeypatch, 'F5', 'after')
+    window_killed(fake)
+    if extra == ('--forward',):
+        record = record_of(fake)
+        record['data']['abort_refused'] = [FOREIGN]
+        (fake.roots.stamp_folder(STAMP) / 'window.json').write_text(json.dumps(record), encoding='utf-8')
+    before = (record_of(fake), state(fake))
+    fresh_log(fake, capsys)
+    monkeypatch.setattr(sw, 'LIST_PROCESSES', lambda: [_proc('Code.exe')])
+
+    code, out = run_window(fake, capsys, *extra)
+
+    assert code == 1 and 'Refused' in out, out
+    assert stub_log(fake) == [] and (record_of(fake), state(fake)) == before
+
+
+@pytest.mark.parametrize('row', ['F5', 'F6', 'after', 'accept'])
+def test_undo_killed_at_each_step_rerun_completes(row, fake, monkeypatch, capsys):
+    """Every undo step of the row killed in turn, before its act and again after it (one window per row: each kill
+    point is resumed by the next run, which redoes the act); the last rerun ends at the original."""
+    with_history(fake)
+    at_f1_done(fake)
+    before = state(fake)
+    spawn_runs(monkeypatch)
+    extra: tuple[str, ...] = ()
+    if row in ('F5', 'F6'):
+        fail_at(fake, {'F5': 'apply 1', 'F6': 'install_ag 1'}[row])
+        steps = sw.undo_steps(row)
+    elif row == 'after':
+        assert run_window(fake, capsys)[0] == 0
+        steps, extra = sw.undo_steps('after'), ('--rollback',)
+    else:
+        kill_at(monkeypatch, 'F9', 'before')
+        window_killed(fake)
+        steps, extra = sw.undo_steps('F9'), ('--rollback', '--accept-loss')
+    for number, (step, phase) in enumerate((step, phase) for step in steps for phase in sw.PHASES):
+        kill_at(monkeypatch, sw.UNDO_MARK + step, phase)
+        killed(fake, *(extra if number == 0 else ()))
+    capsys.readouterr()
+
+    code, out = run_window(fake, capsys)
+
+    assert code == (1 if row in ('F5', 'F6') else 0), out
+    assert 'Undone' in out and record_of(fake)['data']['undo']['finished']
+    assert_original(fake, before)
+    if row == 'accept':  # the typed-confirm rollback only, never the in-run one
+        keys = logged_keys(fake)
+        assert 'rollback_accept' in keys and not [key for key in keys if key.startswith('rollback_in_run')], keys
+
+
+@pytest.mark.parametrize('phase', ['before', 'after'])
+@pytest.mark.parametrize('step', ['F8', 'F9'])
+def test_rerun_at_f8_f9_foreign_write_voids_stamp(step, phase, fake, monkeypatch, capsys):
+    at_f1_done(fake)
+    kill_at(monkeypatch, step, phase)
+    window_killed(fake)
+    foreign = fake.claude / 'sinter' / 'foreign.txt'
+    foreign.write_text('written by another program', encoding='utf-8')
+    fail_at(fake, f'rollback_check 1 {foreign}', f'restamp 4 {foreign}')
+    fresh_log(fake, capsys)
+
+    code, out = run_window(fake, capsys)
+
+    record, keys = record_of(fake), logged_keys(fake)
+    assert code == 0, out
+    assert keys[0] == 'rollback_check' and keys[-1] == 'restamp', keys
+    assert record['data']['rerun_guard'] == [str(foreign)]
+    assert record['data']['F9'] == {'void': [str(foreign)], 'closed': True}
+    assert out.index(sw.F9_VOID_LINE) < out.index(f9_first_line()) and foreign.is_file()
+
+
+def test_rerun_between_steps_after_stamp_checks_guard(fake, monkeypatch, capsys):
+    at_f1_done(fake)
+    real = sw.FORWARD_ACTS['F7']
+
+    def die(run):
+        raise Killed('after F6, before F7')
+
+    monkeypatch.setitem(sw.FORWARD_ACTS, 'F7', die)
+    window_killed(fake)
+    monkeypatch.setitem(sw.FORWARD_ACTS, 'F7', real)
+    record = record_of(fake)
+    assert 'after' in record['marks']['F6'] and 'F7' not in record['marks']
+    fresh_log(fake, capsys)
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 0, out
+    assert logged_keys(fake)[:2] == ['rollback_check', 'verify']
+
+
+@pytest.mark.parametrize('step', ['F3', 'F4', 'F5', 'F6', 'F7'])
+def test_rerun_with_foreign_tracked_edit_lists_and_stops(step, fake, monkeypatch, capsys):
+    at_f1_done(fake)
+    kill_at(monkeypatch, step, 'before')
+    window_killed(fake)
+    edited = fake.roots.new_checkout / 'README.md'
+    edited.write_bytes(b'edited by hand\n')
+    marks = record_of(fake)['marks']
+    fresh_log(fake, capsys)
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 1 and 'README.md' in out, out
+    assert edited.read_bytes() == b'edited by hand\n' and stub_log(fake) == []
+    assert record_of(fake)['marks'] == marks
+
+
+def test_interrupted_merge_tree_not_listed(fake, monkeypatch, capsys):
+    at_f1_done(fake)
+    before = state(fake)
+    kill_at(monkeypatch, 'F3', 'before')
+    window_killed(fake)
+    new, env = fake.roots.new_checkout, fake.env
+    for name in ('README.md', 'sinter.py', 'sinterlib/__init__.py'):  # as a merge stopped part way leaves them
+        blob = subprocess.run(['git', 'show', f'{sw.BRANCH}:{name}'], cwd=new, env=env, capture_output=True, check=True)
+        (new / name).parent.mkdir(exist_ok=True)
+        (new / name).write_bytes(blob.stdout)
+    (new / 'cide.py').unlink()
+    assert sw.tree_edits(new, env) == []
+
+    code, out = run_window(fake, capsys, '--rollback')
+
+    assert code == 0, out
+    assert git(fake.checkout, 'status', '--porcelain', '--untracked-files=all', env=env) == ''
+    assert_original(fake, before)
+
+
+def test_reset_over_edits_only_with_accept_loss_and_typed_word(fake, monkeypatch, capsys):
+    at_f1_done(fake)
+    before = state(fake)
+    kill_at(monkeypatch, 'F3', 'before')
+    window_killed(fake)
+    edited = fake.roots.new_checkout / 'README.md'
+    edited.write_bytes(b'edited by hand\n')
+
+    code, out = run_window(fake, capsys, '--rollback')
+    assert code == 1 and 'README.md' in out and '--accept-loss' in out, out
+    monkeypatch.setattr(sw, 'ASK', lambda prompt: 'no')
+    code, out = run_window(fake, capsys, '--rollback', '--accept-loss')
+    assert code == 1 and edited.read_bytes() == b'edited by hand\n', out
+    monkeypatch.setattr(sw, 'ASK', lambda prompt: sw.LOSS_WORD)
+
+    code, out = run_window(fake, capsys, '--rollback', '--accept-loss')
+
+    assert code == 0 and 'README.md' in out, out
+    assert_original(fake, before)
+
+
+def test_f3_killed_after_switch_rerun_then_abort_restores_first_values(fake, monkeypatch, capsys):
+    folder = remotes(fake, 'CIDE.git', 'Sinter.git')
+    old_url = str(folder / 'CIDE.git')
+    git(fake.checkout, 'remote', 'set-url', 'origin', old_url, env=fake.env)
+    at_f1_done(fake)
+    before = state(fake)
+    kill_at(monkeypatch, 'F3', 'after')
+    window_killed(fake)
+    assert git(fake.roots.new_checkout, 'config', 'remote.origin.url', env=fake.env) == str(folder / 'Sinter.git')
+    fail_at(fake, 'plan 1')
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 1 and 'Stopped at F4' in out, out
+    assert record_of(fake)['data']['F3']['origin'] == old_url
+    assert_original(fake, before)
+
+
+def test_rerun_with_open_undo_runs_m1_then_resumes(fake, monkeypatch, capsys):
+    at_f1_done(fake)
+    before = state(fake)
+    fail_at(fake, 'install_ag 1')
+    kill_at(monkeypatch, 'U:migrate_rollback', 'before')
+    killed(fake)
+    marks = record_of(fake)['marks']
+    fresh_log(fake, capsys)
+    monkeypatch.setattr(sw, 'LIST_PROCESSES', lambda: [_proc('claude.exe')])
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 1 and 'Refused' in out and stub_log(fake) == [] and record_of(fake)['marks'] == marks, out
+    monkeypatch.setattr(sw, 'LIST_PROCESSES', lambda: [])
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 1 and 'Undone' in out, out
+    assert logged_keys(fake)[:2] == ['rollback_in_run_check', 'rollback_in_run']
+    assert_original(fake, before)
+
+
+@pytest.mark.parametrize('rehearse', [False, True])
+@pytest.mark.parametrize('started', ['F5', 'F6'])
+def test_in_run_refusal_prints_forward_commands_in_order(started, rehearse, fake, tmp_path):
+    at_f1_done(fake)
+    window = sw.Window.at(fake.roots, STAMP)
+    window.record['rehearse'] = str(tmp_path / 'rehearsal') if rehearse else None
+    for step in sw.FORWARD[:sw.FORWARD.index(started)]:
+        window.mark(step, 'before')
+        window.mark(step, 'after')
+    window.mark(started, 'before')
+    run = sw.Run(window, fake.roots, fake.env)
+
+    lines = sw.stop_text(run, [FOREIGN]).splitlines()
+
+    go = next(at for at, line in enumerate(lines) if line.rstrip().endswith('--forward') or ' --forward ' in line)
+    lose = next(at for at, line in enumerate(lines) if '--accept-loss' in line)
+    keys = ['apply'] * (started == 'F5') + ['install', 'install_ag', 'verify', 'rename_project', 'restamp']
+    commands = [line.strip() for line in lines[go + 1:lose] if line.strip().startswith('python ')]
+    assert commands == [f'python {subprocess.list2cmdline(run.argv(key))}' for key in keys]
+    assert all('{' not in command for command in commands)
+    for key, command in zip(keys, commands):
+        assert ('--rehearse' in command) == (rehearse and '{rehearse}' in sw.BRANCH_COMMANDS[key]), key
+    assert FOREIGN in '\n'.join(lines[:go]) and f'--stamp {STAMP}' in lines[go] and '--rollback' in lines[lose]
+    assert all(('--rehearse' in lines[at]) == rehearse for at in (go, lose))
+
+
+@pytest.mark.parametrize('entry', ['first_run', 'rerun', 'rollback'])
+def test_forward_after_refused_abort_reaches_f9_void(entry, fake, monkeypatch, capsys):
+    with_history(fake)
+    at_f1_done(fake)
+    if entry == 'first_run':  # F6 fails; the undo's migrate step is refused in the same process
+        fail_at(fake, 'install_ag 1', f'rollback_in_run 1 {FOREIGN}')
+        code, out = run_window(fake, capsys)
+    else:  # killed at F6: rerun step 4 refuses; killed at F9: --rollback refused after F8's moves went back
+        kill_at(monkeypatch, *{'rerun': ('F6', 'after'), 'rollback': ('F9', 'before')}[entry])
+        window_killed(fake)
+        capsys.readouterr()
+        fail_at(fake, f'rollback_in_run{"" if entry == "rollback" else "_check"} 1 {FOREIGN}')
+        code, out = run_window(fake, capsys, *(('--rollback',) if entry == 'rollback' else ()))
+    record = record_of(fake)
+    assert code == 1 and FOREIGN in out and '--forward' in out and '--accept-loss' in out, out
+    assert record['data']['abort_refused'] == [FOREIGN] and 'undo' not in record['data']
+    assert undo_marks(record) == [] and fake.roots.new_checkout.is_dir()
+    if entry == 'rollback':
+        assert 'after' not in record['marks']['F8'] and 'rename-project' in out.split('--forward')[1]
+    fail_at(fake, f'restamp 4 {FOREIGN}')
+
+    code, out = run_window(fake, capsys, '--forward')
+
+    record = record_of(fake)
+    assert code == 0, out
+    assert record['data']['F9'] == {'void': [FOREIGN], 'closed': True}
+    assert out.index(sw.F9_VOID_LINE) < out.index(f9_first_line())
+    assert all(Path(new).is_dir() and not Path(old).exists() for old, new in record['data']['F8']['moves'])
+
+
+def test_forward_refused_without_abort_refused(fake, capsys):
+    at_f1_done(fake)
+
+    code, out = run_window(fake, capsys, '--forward')
+
+    assert code == 1 and 'Refused' in out, out
+    assert stub_log(fake) == [] and 'F2' not in record_of(fake)['marks']
+
+
+@pytest.mark.parametrize('case', ['f8', 'f6', 'refused'])
+def test_rerun_forward_after_f5_with_tracked_edit_lists_and_goes_on(case, fake, monkeypatch, capsys):
+    at_f1_done(fake)
+    kill_at(monkeypatch, 'F6' if case == 'f6' else 'F8', 'before')
+    window_killed(fake)
+    if case == 'refused':
+        record = record_of(fake)
+        record['data']['abort_refused'] = [FOREIGN]
+        (fake.roots.stamp_folder(STAMP) / 'window.json').write_text(json.dumps(record), encoding='utf-8')
+    edited = fake.roots.new_checkout / 'README.md'
+    edited.write_bytes(b'edited by hand\n')
+    fresh_log(fake, capsys)
+
+    code, out = run_window(fake, capsys)
+
+    record = record_of(fake)
+    assert 'README.md' in out and edited.read_bytes() == b'edited by hand\n', out
+    if case != 'f8':
+        assert code == 1 and stub_log(fake) == [] and 'rerun_tree_edits' not in record['data'], out
+        return
+    assert code == 0 and record['data']['rerun_tree_edits'] == ['README.md'] and 'after' in record['marks']['F9']
+    new = fake.roots.new_checkout
+    assert git(new, 'rev-parse', 'HEAD', env=fake.env) == git(new, 'rev-parse', sw.BRANCH, env=fake.env)
+
+
+def test_nothing_to_undo_counts_done(fake, capsys):
+    at_f1_done(fake)
+    before = state(fake)
+    fail_at(fake, 'apply 1', 'rollback_in_run 0 nothing to undo')
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 1 and 'nothing to undo' in out and 'Undone' in out, out
+    assert_original(fake, before)
+    assert git(fake.checkout, 'rev-parse', 'HEAD', env=fake.env) == git(fake.checkout, 'rev-parse', sw.TAG,
+                                                                        env=fake.env)
+
+
+def test_rollback_after_f9_checks_guard_first(fake, capsys):
+    at_f1_done(fake)
+    assert run_window(fake, capsys)[0] == 0
+    fail_at(fake, f'rollback_check 1 {FOREIGN}')
+    fresh_log(fake, capsys)
+    before = state(fake)
+
+    code, out = run_window(fake, capsys, '--rollback')
+
+    record = record_of(fake)
+    assert code == 1 and FOREIGN in out and '--accept-loss' in out, out
+    assert logged_keys(fake) == ['rollback_check']
+    assert 'undo' not in record['data'] and undo_marks(record) == [] and state(fake) == before
+
+
+def test_rollback_after_f9_restores_original_with_f8(fake, capsys):
+    with_history(fake)
+    at_f1_done(fake)
+    before = state(fake)
+    assert run_window(fake, capsys)[0] == 0
+    moves = record_of(fake)['data']['F8']['moves']
+    assert len(moves) == 2 and all(Path(new).is_dir() and not Path(old).exists() for old, new in moves)
+    fresh_log(fake, capsys)
+
+    code, out = run_window(fake, capsys, '--rollback')
+
+    assert code == 0, out
+    assert logged_keys(fake) == ['rollback_check', 'rollback', 'old_plan', 'old_apply_remove']
+    assert_original(fake, before)
+
+
+def test_rollback_after_f9_interrupted_resumes(fake, monkeypatch, capsys):
+    with_history(fake)
+    at_f1_done(fake)
+    before = state(fake)
+    assert run_window(fake, capsys)[0] == 0
+    kill_at(monkeypatch, 'U:git_back', 'before')
+    killed(fake, '--rollback')
+    fresh_log(fake, capsys)
+
+    code, out = run_window(fake, capsys, '--rollback')
+
+    assert code == 0, out
+    assert logged_keys(fake) == ['old_plan', 'old_apply_remove']  # guard, F8's moves and migrate: done, not again
+    assert_original(fake, before)

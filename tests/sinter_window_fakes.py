@@ -4,7 +4,8 @@
 Stub: logs `[script, *argv]` to `<SINTER_STUB_DIR>/log.jsonl`; exit 2 when no command template of its script fits the
 argv (placeholders wildcard, `{rehearse}` either form); `fail_at.txt` lines `<key> <exit> [<output line>]` fail that
 command before any effect. Effects: `apply` moves `<claude>/cide` -> `sinter`, a non-check rollback moves it back,
-`install` adds the new extension to `editor.txt`, `rename_project --history` moves the history folder, `old_plan`
+`install` adds the new extension to `editor.txt`, `rename_project` moves the test-record folder in `<claude>/sinter/tests`
+(as testing.py names it), `--history` also the history folder, `old_plan`
 prints `old_plan.txt` (else items computed from `editor.txt`), `old_apply*` edit `editor.txt`."""
 
 from __future__ import annotations
@@ -60,6 +61,10 @@ def slug(path):
     return re.sub('[^A-Za-z0-9]', '-', path)
 
 
+def record(path):
+    return slug(os.path.normcase(os.path.realpath(path)))
+
+
 history = MINE.endswith('sessions.py') and args[-1:] == ['--history']
 given = args[:-1] if history else args
 key = next((key for key, template in COMMANDS.items() if template[0] == MINE and fits(template, given)), None)
@@ -80,9 +85,11 @@ elif key in ('rollback_in_run', 'rollback', 'rollback_accept'):
     move(claude / 'sinter', claude / 'cide')
 elif key == 'install':
     extensions(add=['sinter.sinter'])
-elif key == 'rename_project' and history:
-    projects = claude / 'projects'
-    move(projects / slug(args[args.index('--from') + 1]), projects / slug(args[args.index('--to') + 1]))
+elif key == 'rename_project':
+    old, new = args[args.index('--from') + 1], args[args.index('--to') + 1]
+    move(claude / 'sinter' / 'tests' / record(old), claude / 'sinter' / 'tests' / record(new))
+    if history:
+        move(claude / 'projects' / slug(old), claude / 'projects' / slug(new))
 elif key == 'plan':
     print('plan: nothing refused')
 elif key == 'old_plan':
