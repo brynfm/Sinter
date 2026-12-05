@@ -391,7 +391,9 @@ def test_a_junit_report_with_no_test_cases_is_a_failure_never_reused(project):
 
 def test_each_target_gets_its_own_basetemp_under_the_record_folder(project):
     # j304: pytest's shared temp cleanup was billed to whichever target ran next; each target now owns one folder.
-    body = "open(os.environ['RAN_LOG'] + '.' + sys.argv[1], 'w', encoding='utf-8').write(sys.argv[2])"
+    # pytest makes --basetemp without parents: the runner must have made <folder>/tmp before the command starts.
+    body = ("open(os.environ['RAN_LOG'] + '.' + sys.argv[1], 'w', encoding='utf-8')"
+            ".write(sys.argv[2] + ' ' + str(os.path.isdir(os.path.dirname(sys.argv[2]))))")
     for name in ('a', 'b'):
         project.repo.write(f'{name}/t.py', script(name, body=body))
     for target in project.data['targets']:
@@ -400,7 +402,7 @@ def test_each_target_gets_its_own_basetemp_under_the_record_folder(project):
     result = project.run('--full')
     assert result.code == 0, result.out + result.err
     seen = {name: (project.tmp / f'ran.txt.{name}').read_text(encoding='utf-8') for name in ('a', 'b')}
-    assert seen == {name: str(project.folder / 'tmp' / name) for name in ('a', 'b')}
+    assert seen == {name: f"{project.folder / 'tmp' / name} True" for name in ('a', 'b')}
 
 
 @pytest.mark.skipif(not testing.WINDOWS, reason='a .sh script runs directly elsewhere')

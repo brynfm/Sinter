@@ -989,7 +989,10 @@ def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout:
     started = now_utc()
     stem = f'{name}-{os.getpid()}-{int(time.time() * 1000)}'  # one file per run: parallel runs never share one
     junit_path = work / 'junit' / f'{stem}.xml' if junit else None
-    resolved = resolve_argv(argv, os.environ, junit_path, root, work / 'tmp' / name)
+    basetemp = work / 'tmp' / name
+    if any('{basetemp}' in element for element in argv):
+        basetemp.parent.mkdir(parents=True, exist_ok=True)  # pytest makes --basetemp without parents
+    resolved = resolve_argv(argv, os.environ, junit_path, root, basetemp)
     if resolved is None:
         return Outcome(name, 'CANNOT RUN', None, 0.0, started, _cannot_start_reason(argv, os.environ))
     command, extra_env = resolved

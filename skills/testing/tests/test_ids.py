@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import testing
+import testing_argv
 
 POINTER_FILTER = '''import hashlib, sys
 data = sys.stdin.buffer.read()
@@ -327,6 +328,7 @@ def test_env_keys_read_like_every_env_read(repo, simple_map, monkeypatch):
     config = testing.load_config(repo.path)
     with monkeypatch.context() as patch:  # undone before pytest reads the environment again
         patch.setattr(testing, 'WINDOWS', True)
+        patch.setattr(testing_argv, 'WINDOWS', True)  # _env_get lives in testing_argv (j304 split)
         patch.setattr(testing.os, 'environ', {'Path': 'C:/tools'})
         text = testing.extras_text(config, repo.path)
     assert text == 'PATH=C:/tools'
