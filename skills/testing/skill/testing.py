@@ -39,6 +39,7 @@ if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 sys.modules.setdefault('testing', sys.modules[__name__])
 import testing_sizes
+from testing_peak import wait_with_peak
 from testing_records import (LOAD_CPU_PERCENT, SLOWER_HISTORY, STATUS_FILE, _append_lines, _flag_texts, _number,
                              _remove_old_files, _reuse_text, _seconds_text, _spike_text, _status_from, _status_lines,
                              _who, full_reuse, now_utc, pass_time, read_records, rebuild_status, stamp, target_reuse)
@@ -1057,6 +1058,7 @@ class Outcome:
     log: Path | None = None
     timeout: float | None = None  # the limit it was killed at (output only)
     cpu_percent: float | None = None  # machine CPU as it started: a slow run under load explains itself
+    peak_rss_bytes: int | None = None  # peak resident memory of the command (testing_peak): None when unknown
 
 
 def junit_times(path: Path) -> tuple[float | None, list[list[Any]]]:
@@ -1121,8 +1123,10 @@ def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout:
                                     env={**os.environ, **extra_env}, **test_popen_kwargs(os.environ))
         except OSError as err:
             return Outcome(name, 'CANNOT RUN', None, 0.0, started, f'cannot start {command[0]}: {err}')
+        peak: int | None = None
         try:
-            code: int | None = proc.wait(timeout=timeout)
+            code: int | None
+            code, peak = wait_with_peak(proc, timeout)
         except subprocess.TimeoutExpired:
             kill_tree(proc)  # taskkill /T or killpg, then reaps it
             code = None
@@ -1135,7 +1139,7 @@ def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout:
         if word == 'PASS' and junit_path is not None and junit_ran_nothing(junit_path):
             word, reason = 'FAIL', 'no tests'  # exit 0 with nothing run proves nothing, and is never reused
     return Outcome(name, word, code, seconds, started, reason, test_seconds, slowest, log_path,
-                   timeout if code is None else None)
+                   timeout if code is None else None, peak_rss_bytes=peak)
 
 
 def _log_lines(path: Path | None) -> list[str]:
@@ -1189,6 +1193,26 @@ def _busy_reason(env: Mapping[str, str]) -> str | None:
         output.seek(0)
         lines = output.read().decode('utf-8', 'replace').strip().splitlines()
     return lines[0] if lines else 'sessions.py busy'
+
+
+def _busy_load(env: Mapping[str, str]) -> dict[str, Any]:
+    """`sessions.py busy --json` now (the reading a pause rests on); {} when that skill is absent or does not answer."""
+    script = _sessions_script(env)
+    if not script.is_file():
+        return {}
+    try:
+        done = subprocess.run([sys.executable, str(script), 'busy', '--json'], stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=BUSY_TIMEOUT_SECONDS)
+        found = json.loads(done.stdout.decode('utf-8', 'replace'))
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _paused_line(unit: str, reason: str) -> dict[str, Any]:
+    """The run record's pause line: which unit waited, why (the busy text), and the load reading then."""
+    return {'kind': 'paused', 'time': stamp(now_utc()), 'unit': unit, 'reason': reason, 'load': _busy_load(os.environ),
+            'who': _who()}
 
 
 LOCK_GRACE_SECONDS = 60
@@ -1651,6 +1675,8 @@ def _run(args: argparse.Namespace) -> int:
         busy = _busy_reason(os.environ)
         if busy is not None:
             report.note(f'PAUSED: the machine is busy ({busy}): the full tier waits for a free machine')
+            if not args.no_record:
+                _append_lines(folder, [_paused_line('full', busy)])
             return report.finish(PAUSED_EXIT)
     cannot: dict[str, str] = {}
     for unit in to_run:
@@ -1713,13 +1739,14 @@ def _run(args: argparse.Namespace) -> int:
                 (work / sub).mkdir(exist_ok=True)
         outcomes: dict[str, Outcome] = {}
 
-        def paused(note: str) -> int:
+        def paused(note: str, unit: str, reason: str) -> int:
             """Stop for a busy machine; a targeted run keeps the targets that already ran (the rerun reuses them)."""
             report.note(note)
             if recordable:
                 done = [u for u in to_run if u in outcomes and outcomes[u].word in ('PASS', 'FAIL')]
-                lines = _record_lines(config, root, plan, done, outcomes, report, tier_line=False)
-                if lines and _append_lines(folder, lines):
+                lines = [*_record_lines(config, root, plan, done, outcomes, report, tier_line=False),
+                         _paused_line(unit, reason)]
+                if _append_lines(folder, lines):
                     rebuild_status(folder, config, main_root(root), now)
             return report.finish(PAUSED_EXIT)
 
@@ -1730,12 +1757,13 @@ def _run(args: argparse.Namespace) -> int:
                 if _is_heavy(config, records, unit, plan.full) and not (plan.full and index == 0):  # full asked above
                     busy = _busy_reason(os.environ)
                     if busy is not None:
-                        return paused(f'PAUSED: the machine is busy ({busy}): {unit} waits for a free machine')
+                        return paused(f'PAUSED: the machine is busy ({busy}): {unit} waits for a free machine', unit, busy)
                 argv, junit = _unit_command(config, unit)
                 locked = work == folder  # no record folder, no machine-wide lock
                 holder = _take_lock(folder, unit, _timeout(config, unit)) if locked else None
                 if holder is not None:
-                    return paused(f'PAUSED: {unit} is already running ({holder}): rerun when that run ends')
+                    return paused(f'PAUSED: {unit} is already running ({holder}): rerun when that run ends', unit,
+                                  f'already running ({holder})')
                 probe = _start_cpu_probe(os.environ) if recordable else None
                 try:
                     outcome = run_command(unit, argv, root, work, _timeout(config, unit), junit)
@@ -1748,7 +1776,7 @@ def _run(args: argparse.Namespace) -> int:
             outcomes[unit] = outcome
             report.result(outcome, keep_log=work == folder)
             if outcome.word == 'PAUSED':  # the machine asked to wait: stop at once
-                return paused(f'PAUSED: {unit} exited {PAUSED_EXIT}; later targets not run')
+                return paused(f'PAUSED: {unit} exited {PAUSED_EXIT}; later targets not run', unit, f'exited {PAUSED_EXIT}')
             if outcome.word == 'FAIL' and outcome.reason == 'timeout':  # a hang or a starved machine: more runs add load
                 skipped = [u for u in to_run[index + 1:] if u not in cannot]
                 if skipped:
@@ -1840,7 +1868,8 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
                 'covers_ids': covers, 'exit': outcome.exit, 'passed': passed, 'seconds': outcome.seconds,
                 'test_seconds': outcome.test_seconds, 'slowest': outcome.slowest[:config.slowest],
                 'forced_full_by': forced, 'reason': outcome.reason, 'who': who,
-                'cpu_percent': outcome.cpu_percent, 'sizeFlags': plan.size_flags}
+                'cpu_percent': outcome.cpu_percent, 'peak_rss_bytes': outcome.peak_rss_bytes,
+                'sizeFlags': plan.size_flags}
 
     lines = [line(o.name, config.target(o.name).command, config.hashes[o.name], tids.get(o.name), None, o,
                   o.word == 'PASS') for o in executed if o.name != 'full']
