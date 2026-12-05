@@ -51,6 +51,8 @@ def bare_origin(folder: Path, good: str | None = None, source: Path = ROOT) -> s
     # bytes: text mode on Windows would send CRLF, and update-ref takes the CR as part of the name
     subprocess.run(['git', '-C', str(folder), 'update-ref', '--stdin'], input=deletes.encode('utf-8'), check=True)
     git('-C', folder, 'update-ref', 'refs/heads/main', HEAD)
+    # source on another branch (a worktree): HEAD named that deleted branch -> clones checked out nothing
+    git('-C', folder, 'symbolic-ref', 'HEAD', 'refs/heads/main')
     git('-C', folder, 'update-ref', 'refs/heads/old', PARENT)
     if good is not None:
         git('-C', folder, 'update-ref', 'refs/heads/good', good)
