@@ -521,7 +521,8 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
                       'changes the style).')
                 return 2
             return _relocate(root, caller, top, state_dir, dry_run)
-    if refresh or coordinator:
+    first_with_coordinator = coordinator == 'add' and not refresh and not target.exists()  # j268: one call
+    if (refresh or coordinator) and not first_with_coordinator:
         if user or project_part_file:
             print("setup --refresh, --coordinator and --no-coordinator keep the agreement's user and project part: "
                   'leave out --user and --project-part, or change those by hand with the user\'s OK.')
@@ -552,7 +553,8 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
     except OSError as error:
         raise Refusal(f'Could not read the project part from {project_part_file} ({error}).') from error
     chosen, style_line = _first_style(top, style)
-    text = render_agreement(_template(), name, script, project_part, style=chosen)
+    section = render_coordinator_part(name, script) if first_with_coordinator else ''
+    text = render_agreement(_template(), name, script, project_part, section, style=chosen)
     plan = plan_state_dir(root, caller, top, state_dir) if state_dir is not None else None
     if dry_run:
         print(f'Would set up {top.as_posix()}: this agreement goes in {AGREEMENT.as_posix()} there, and '
@@ -575,7 +577,8 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
         raise WriteFailed(f'Could not set up {top.as_posix()} ({error}). Run setup again once that is fixed: it '
                           'finishes what this one started.') from error
     print(f'Set up {top.as_posix()}:')
-    print(f'  wrote {AGREEMENT.as_posix()} ({len(text.split())} words): every session started here loads it')
+    print(f'  wrote {AGREEMENT.as_posix()} ({len(text.split())} words): every session started here loads it'
+          + (', with the coordinator section' if section else ''))
     print(f'  made {FILES_DIR.as_posix()}/ for the sessions\' own files')
     print(f'  {style_line}')
     if plan is not None:
