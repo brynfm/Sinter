@@ -2,6 +2,9 @@
 machines/<name>.json) against VS Code's list, installs what is missing, updates CIDE's own, and lists extras, removing
 one only when the user names it (`--remove-extension`)."""
 import json
+import os
+import shlex
+import subprocess
 
 import pytest
 
@@ -122,7 +125,7 @@ def test_apply_installs_from_the_marketplace_and_cides_own_through_its_installer
     installer = str(world.cide / 'mods' / 'cide-extension' / 'install.py')
     assert code == 0
     assert calls.commands == [['code', '--install-extension', 'anthropic.claude-code'],
-                              ['python', installer, '--part', 'both', '--code', 'code']]  # this machine: the fonts too
+                              ['python', installer, '--part', 'both', '--retired-done', '--code', 'code']]  # fonts too
     assert 'Installed VS Code anthropic.claude-code' in out and 'Reload each VS Code window' in out
 
 
@@ -351,7 +354,7 @@ def test_code_server_list_installs_through_code_server(tmp_path, monkeypatch):
     installer = str(world.cide / 'mods' / 'cide-extension' / 'install.py')
     assert code == 0
     assert calls.commands == [['code-server', '--install-extension', 'mechatroner.rainbow-csv'],
-                              ['python', installer, '--part', 'board', '--code', 'code-server']]
+                              ['python', installer, '--part', 'board', '--retired-done', '--code', 'code-server']]
     assert 'Installed code-server mechatroner.rainbow-csv' in out and 'Installed code-server cide.cide' in out
     assert 'Reload each code-server window to start or stop them.' in out
 
@@ -577,7 +580,7 @@ def test_apply_retires_the_old_ids_before_installing_cide(tmp_path, monkeypatch)
     assert code == 0
     assert calls.commands == [['code', '--uninstall-extension', 'cide.claude-board'],
                               ['code', '--uninstall-extension', 'cide.cide-look'],
-                              ['python', installer, '--part', 'both', '--code', 'code']]
+                              ['python', installer, '--part', 'both', '--retired-done', '--code', 'code']]
     assert 'Removed VS Code cide.claude-board (replaced by cide.cide)' in out
 
 
@@ -617,6 +620,56 @@ def test_a_failed_look_retirement_still_installs_cide(tmp_path, monkeypatch):
     code, out = world.run('install', '--machine', 'home', '--apply')
     assert code == 1 and [command for command in calls.commands if '--part' in command]
     assert 'code --uninstall-extension cide.cide-look' in out
+
+
+class Installer(Calls):
+    """As the real path: install.py without --retired-done lists again and fails on a cide.cide-look still there."""
+    def __call__(self, command, timeout=None):
+        if '--part' in command:
+            self.commands.append(command)
+            self.timeouts.append(timeout)
+            return 0 if '--retired-done' in command else 1
+        return super().__call__(command, timeout)
+
+
+def test_a_failed_look_retirement_installs_cide_once_and_keeps_the_reload_line(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code', 'cide.cide'))
+    board(world, '1.0.0')
+    vscode(world, **INSTALLED_OLD)
+    calls = Installer(codes={'cide.cide-look': 3})
+    fake(monkeypatch, calls)
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 1 and 'Installed VS Code cide.cide' in out and 'could not install cide.cide' not in out
+    assert 'Reload each VS Code window' in out
+
+
+def test_near_miss_ids_are_never_retired(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code', 'cide.cide'))
+    board(world, '1.0.0')
+    vscode(world, **{'cide.claude-board-dev': '1.0', 'acme.cide-look': '1.0', 'cide.cide': '1.0.0',
+                     'anthropic.claude-code': '2.1.301'})
+    calls = Calls()
+    fake(monkeypatch, calls)
+    out = world.run('install', '--machine', 'home')[1]
+    assert 'retire' not in out
+    assert '  extra    VS Code cide.claude-board-dev' in out and '  extra    VS Code acme.cide-look' in out
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 0 and calls.commands == []
+
+
+def test_a_failed_retirement_quotes_a_command_line_with_spaces(tmp_path, monkeypatch):
+    cli = 'C:/Apps/Microsoft VS Code/bin/code.cmd'
+    shown = subprocess.list2cmdline([cli]) if os.name == 'nt' else shlex.quote(cli)
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code', 'cide.cide'))
+    board(world, '1.0.0')
+    vscode(world, **INSTALLED_OLD)
+    monkeypatch.setattr(extensions, 'run_command', Calls(codes={'cide.cide-look': 3}))
+    monkeypatch.setattr(extensions, 'code_command', lambda ctx: cli)
+    out = world.run('install', '--machine', 'home', '--apply')[1]
+    assert f'remove it by hand: {shown} --uninstall-extension cide.cide-look' in out
 
 
 def test_without_a_command_line_the_retirements_come_first(tmp_path, monkeypatch):
