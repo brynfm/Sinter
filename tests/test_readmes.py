@@ -42,7 +42,7 @@ def section(text: str, heading: str) -> str:
 def test_the_readme_names_every_surface_and_how_each_installs():
     # Review A-F3: the front door said "for Claude Code" only; a colleague with the zip never learned of the chat pack.
     readme = (ROOT / 'README.md').read_text(encoding='utf-8')
-    opening = ' '.join(readme.split('\n## ', 1)[0].split())
+    opening = ' '.join(readme.split('\n## Where it runs\n', 1)[0].split())  # j271: named before the table
     for surface in SURFACES:
         assert surface in opening, surface
     table = section(readme, 'Where it runs')
@@ -59,7 +59,7 @@ def test_the_readme_names_every_surface_and_how_each_installs():
 def test_the_benchmarks_line_says_the_zip_leaves_them_out():
     # Review A-F3: .gitattributes export-ignores /benchmark, so a zip has none of what the line promised.
     assert '/benchmark export-ignore' in (ROOT / '.gitattributes').read_text(encoding='utf-8')
-    items = ' '.join(section((ROOT / 'README.md').read_text(encoding='utf-8'), 'What you get').split()).split('- ')
+    items = ' '.join(section((ROOT / 'README.md').read_text(encoding='utf-8'), 'What is in it').split()).split('- ')
     [line] = [item for item in items if item.startswith('Benchmarks')]
     assert '`benchmark/`' in line and 'zip' in line, line
 
