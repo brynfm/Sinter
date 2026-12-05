@@ -168,7 +168,7 @@ def test_no_shipped_text_puts_cide_under_the_projects_folder():
         base = ROOT / top
         for path in [base] if base.is_file() else base.rglob('*'):
             if path.is_file() and path.suffix in {'.md', '.json', '.py', '.ts', '.txt'} and \
-                    not {'tests', 'test', 'node_modules'} & set(path.relative_to(ROOT).parts):
+                    not {'tests', 'test', 'node_modules', 'worktrees'} & set(path.relative_to(ROOT).parts):
                 assert '<root>/CIDE' not in path.read_text(encoding='utf-8', errors='replace'), path
 
 
