@@ -191,3 +191,50 @@ def test_every_setup_gets_the_board_and_the_core_session_set():
     assert '`ok no coordinator`, or a section line missing or saying it differs, = not ready' in text
     assert 'run once, in this folder' in text
     assert 'one session.' not in text and '~3+' not in text and 'sessions (step 6), backup' not in text
+
+
+def flat(text: str) -> str:
+    return ' '.join(text.split())
+
+
+def test_the_survey_asks_once_for_a_design_document_and_copies_nothing():
+    # j262 (spec j257 §1): the user's own design document is the starting input
+    text = skill_text()
+    survey = flat(text[text.index('**Survey**'):text.index('**Empty or near-empty**')])
+    assert 'Ask once: "Do you have a design document, brief or notes?"' in survey
+    for candidate in ('`*.pdf`', '`*.docx`', '`*.md`', 'GDD', 'top two levels'):
+        assert candidate in survey, candidate
+    assert 'Nothing is copied yet' in survey
+
+
+def test_the_design_document_is_copied_after_git_init_and_committed_by_default():
+    # owner call 1 (2026-12-05): committed by default; out only if confidential or very large
+    text = skill_text()
+    scaffold = flat(text[text.index('1. **Scaffold**'):text.index('2. **What it is:**')])
+    assert 'after `git init` to `docs/design/source/<name>` and committed' in scaffold
+    assert 'confidential, or very large: gitignored, its path recorded in CLAUDE.md' in scaffold
+
+
+def test_knowledge_setup_runs_before_brainstorming_when_a_document_is_given():
+    text = flat(skill_text())
+    rule = 'With a design document, step 5 runs before step 2, so the answers to its gaps record as decisions.'
+    assert rule in text and text.index(rule) < text.index('1. **Scaffold**')
+
+
+def test_brainstorming_reads_the_document_plays_it_back_and_asks_only_gaps():
+    text = skill_text()
+    step = flat(text[text.index('2. **What it is:**'):text.index('3. **Stack:**')])
+    for mark in ('at most 20 pages a call', '`python "${CLAUDE_SKILL_DIR}/docx_text.py" <file>`', 'MD or TXT whole',
+                 'part by part', 'one screen', 'ranked by build impact', 'one at a time',
+                 'never ask what the document answers', "cites the document's section for each requirement",
+                 'authority on intent'):
+        assert mark in step, mark
+
+
+def test_without_the_mod_the_board_is_published_and_prompts_are_kept_in_files():
+    # spec j257 §2: a surface without the coordinator mod or CIDE extension still gets the board page
+    text = skill_text()
+    step = flat(text[text.index('6. **Sessions and board:**'):text.index('7. **Backup:**')])
+    assert '`docs/sessions/<name>.md`' in step
+    assert 'Without the coordinator mod or CIDE extension' in step and '`sessions.py board --publish` once' in step
+    assert '`--loop`' in step and 'never a ready condition' in step

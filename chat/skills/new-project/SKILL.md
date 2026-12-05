@@ -4,12 +4,18 @@ The user reviews no code, so a project starts with the checks that prove work do
 made, moved, renamed or deleted before the user's yes.
 
 Order, whatever the surface:
-1. **What it is:** the brainstorming skill: what it is, who uses it, the smallest thing the user can try.
+1. **What it is:** the brainstorming skill: what it is, who uses it, the smallest thing the user can try. Ask once
+   for a design document, brief or notes (a path or an attachment). Given one: read it (DOCX as text:
+   `python <skill folder>/docx_text.py <file>`; long: part by part), play it back on one screen (what it is, who it
+   is for, core loop or features, scope, platform; what it decides on stack and look), then ask its gaps and
+   contradictions one at a time, each with its section, never what it answers. The design cites its sections; the
+   document is the authority on intent.
 2. **Stack:** the stacks skill: a starter stack for this kind of app, or the design says why not.
 3. **Scaffold** from the templates (`<skill folder>/templates/`, `<skill folder>` = the folder this file was read
    from): `.gitignore` from `gitignore-<kind>.txt` (web, python, desktop, unreal; combine when the project mixes
    them); `README.md` and `CLAUDE.md` from their templates, placeholders filled from step 1. An existing README or
-   CLAUDE.md is never overwritten: show which template sections it lacks, ask.
+   CLAUDE.md is never overwritten: show which template sections it lacks, ask. The design document goes in
+   `docs/design/source/<name>`, unless the user calls it confidential or it is very large.
 4. **First plan = walking skeleton + gates:** the thinnest end-to-end path plus gate scripts (build, test, run check)
    that exit non-zero on failure, print only failures and a summary naming their log, and pass. The test gate keeps
    every test off the project's real data: a temp folder as each test's working directory and a suite-wide guard
