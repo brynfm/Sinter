@@ -1,25 +1,31 @@
 # CIDE
 
-CIDE is a working setup for Claude. The full setup runs in Claude Code, in a terminal or VS Code, on Windows, macOS and
-Linux, Coder workspaces included. You install it on each of your machines, and a team of Claude sessions then works
-the same way on all of them. Claude chat (claude.ai and the desktop app) and Claude Code on the web get its skills as a
-pack, and Google Antigravity gets its skills and rules. "Where it runs" below shows what each one gets.
+CIDE turns Claude Code into a small team that works the same way on every machine you use. Each part of a project gets
+its own Claude session with a clear role, a coordinator session keeps them in step, and nothing counts as done until a
+check proves it.
 
-It suits one person directing the work who does not review code or long documents. Claude runs the checks, and work
-counts as done only when those checks prove it.
+It suits anyone directing a project with Claude, on their own or in a small team, who wants the work organised and
+checked.
 
-## How it works
+## What it gives you
 
-Each part of a project has its own session, which keeps its context for that part. Sessions hand each other work, and
-a coordinator session paces them.
+- A team of sessions. A new project starts with a coordinator, a project manager and sessions for tests, security and
+  backup, plus sessions for the parts its stack needs. Each keeps its own context, and they hand work to each other.
+  A session board in VS Code shows what each one is doing and what needs you.
+- Checks that prove work done. Builds, tests and gates run before anything is called finished. Tests run when a change
+  could affect them, and the full suite runs at milestones such as a merge or a release.
+- Review gates. Specs, plans and finished work get independent reviews, and the effort scales with the risk: history,
+  data, deployments and security get a spec, reviews and a plan, while smaller work is built, shown and improved from
+  use.
+- Guards. A guard refuses unsafe commands and caps how much each helper agent can load, and setup never reads or copies
+  login or credential files.
+- Sensible spending. Usage is spread evenly across the week, using the cheapest method that does each job well.
+- One setup everywhere. Install it on each machine and every session follows the same rules, skills and settings.
 
-Process grows with risk. History, data, deployments and security get a spec, reviews and a plan; other work gets built,
-shown and improved from use. Tests run when a change could affect them, and the full suite waits for milestones such as
-a merge or a release. Usage is spent evenly across the week, on the cheapest method that does the job well.
+## What is in it
 
-## What you get
-
-- Skills: written instructions for a kind of work, such as testing, backups, new projects and project reports.
+- Skills: written instructions for a kind of work, such as new projects, testing, backups, security audits and
+  project reports.
 - Sessions: the skill and script that find each session, carry handovers, and track jobs and projects.
 - Mods: changes to Claude Code itself. Guard refuses unsafe commands and caps each agent's context. The coordinator
   keeps the session board. It moves work off Fable once the week's Fable use passes its share (`CIDE_FABLE_SHARE`).
@@ -30,6 +36,10 @@ a merge or a release. Usage is spent evenly across the week, on the cheapest met
 - Rules and settings: the shared instructions, agent types, hooks and settings each machine gets.
 - Benchmarks: the owner's kit in `benchmark/` for measuring what CIDE costs and whether a change improved it. A clone
   has it; a zip leaves it out.
+
+The full setup runs in Claude Code, in a terminal or VS Code, on Windows, macOS and Linux, Coder workspaces included.
+Claude chat (claude.ai and the desktop app) and Claude Code on the web get its skills as a pack, and Google Antigravity
+gets its skills and rules.
 
 ## Where it runs
 
@@ -54,7 +64,8 @@ its toolbar open the board in a browser and open the roadmap page. That page sho
 active and what comes next, by project. `sessions.py roadmap` writes it, and a project manager session groups the tasks
 and sets their order.
 
-For a new project, say so in an empty folder: the `new-project` skill sets it up with its checks first.
+For a new project, say so in an empty folder: the `new-project` skill sets it up with its checks first, then the
+session board and the sessions the project needs.
 
 ## Install
 
