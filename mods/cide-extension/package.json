@@ -1,17 +1,22 @@
 {
-  "name": "claude-board",
-  "displayName": "Claude session board",
-  "description": "The coordinator mod's session board, in the secondary side bar. A workspace extension: it runs where Claude Code does (on a remote host, there).",
+  "name": "cide",
+  "displayName": "CIDE",
+  "description": "The coordinator mod's session board in the secondary side bar and the CIDE colour themes; it runs where Claude Code runs, and on a remote host without CIDE gives the themes only.",
   "publisher": "cide",
-  "version": "0.10.0",
+  "version": "1.0.0",
   "private": true,
   "license": "UNLICENSED",
   "engines": { "vscode": "^1.94.0" },
-  "categories": ["Other"],
-  "main": "./extension.js",
-  "extensionKind": ["workspace"],
+  "categories": ["Themes", "Other"],
+  "main": "./main.js",
+  "extensionKind": ["workspace", "ui"],
   "activationEvents": ["onView:claudeBoard.view", "onStartupFinished"],
   "contributes": {
+    "themes": [
+      { "label": "CIDE", "uiTheme": "vs-dark", "path": "./themes/cide-color-theme.json" },
+      { "label": "CIDE Light", "uiTheme": "vs", "path": "./themes/cide-light-color-theme.json" },
+      { "label": "CIDE Dark", "uiTheme": "vs-dark", "path": "./themes/cide-dark-color-theme.json" }
+    ],
     "viewsContainers": {
       "secondarySidebar": [
         { "id": "claudeBoard", "title": "Session board", "icon": "resources/board.svg" }
@@ -19,7 +24,7 @@
     },
     "views": {
       "claudeBoard": [
-        { "type": "webview", "id": "claudeBoard.view", "name": "Board" }
+        { "type": "webview", "id": "claudeBoard.view", "name": "Board", "when": "!cide.boardElsewhere" }
       ]
     },
     "commands": [
@@ -40,6 +45,10 @@
       "view/title": [
         { "command": "claudeBoard.openInBrowser", "when": "view == claudeBoard.view", "group": "navigation" },
         { "command": "claudeBoard.openRoadmap", "when": "view == claudeBoard.view", "group": "navigation" }
+      ],
+      "commandPalette": [
+        { "command": "claudeBoard.openInBrowser", "when": "!cide.boardElsewhere" },
+        { "command": "claudeBoard.openRoadmap", "when": "!cide.boardElsewhere" }
       ]
     },
     "configuration": {

@@ -1,4 +1,4 @@
-"""install.py: packs the side bar and the look as .vsix files and hands them to VS Code's own command line.
+"""install.py: packs the one CIDE extension (board and look) as a .vsix and hands it to VS Code's own command line.
 
     python -m pytest cide-extension/test/test_install.py
 """
@@ -14,7 +14,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BOARD = HERE.parent
-LOOK = BOARD.parent / 'cide-look'  # j101: the theme and fonts, installed where VS Code runs
 sys.path.insert(0, str(BOARD))
 
 import install  # noqa: E402
@@ -39,10 +38,9 @@ def names(vsix):
 
 
 def test_packs_the_extension_and_nothing_else():
-    assert install.packed_files(BOARD) == ['board.js', 'extension.js', 'package.json', 'resources/board.svg']
-    assert install.packed_files(LOOK) == ['extension.js', 'package.json', 'themes/cide-color-theme.json',
-                                          'themes/cide-dark-color-theme.json',
-                                          'themes/cide-light-color-theme.json']  # fonts: the system's
+    assert install.packed_files(BOARD) == [
+        'board.js', 'extension.js', 'look.js', 'main.js', 'package.json', 'resources/board.svg',
+        'themes/cide-color-theme.json', 'themes/cide-dark-color-theme.json', 'themes/cide-light-color-theme.json']  # fonts: the system's
 
 
 def test_leaves_out_tests_caches_packages_dot_files_and_itself(tmp_path):
@@ -50,7 +48,7 @@ def test_leaves_out_tests_caches_packages_dot_files_and_itself(tmp_path):
     shutil.copytree(BOARD, folder, ignore=shutil.ignore_patterns('__pycache__'))
     (folder / '__pycache__').mkdir()
     (folder / '__pycache__' / 'install.cpython-313.pyc').write_bytes(b'')
-    (folder / 'claude-board.vsix').write_bytes(b'')
+    (folder / 'cide.vsix').write_bytes(b'')
     (folder / '.DS_Store').write_bytes(b'')
     assert install.packed_files(folder) == install.packed_files(BOARD)
 
@@ -60,7 +58,9 @@ def test_the_vsix_holds_the_extension_under_extension(tmp_path):
     install.build_vsix(BOARD, vsix)
     assert names(vsix) == sorted([
         '[Content_Types].xml', 'extension.vsixmanifest', 'extension/board.js', 'extension/extension.js',
-        'extension/package.json', 'extension/resources/board.svg'])
+        'extension/look.js', 'extension/main.js', 'extension/package.json', 'extension/resources/board.svg',
+        'extension/themes/cide-color-theme.json', 'extension/themes/cide-dark-color-theme.json',
+        'extension/themes/cide-light-color-theme.json'])
     with zipfile.ZipFile(vsix) as archive:
         assert archive.read('extension/package.json') == (BOARD / 'package.json').read_bytes()
 
@@ -72,7 +72,7 @@ def test_the_manifest_names_the_extension_from_package_json(tmp_path):
         root = ElementTree.fromstring(archive.read('extension.vsixmanifest'))
     identity = root.find(f'{VSIX}Metadata/{VSIX}Identity')
     package = json.loads((BOARD / 'package.json').read_text(encoding='utf-8'))
-    assert (identity.get('Publisher'), identity.get('Id'), identity.get('Version')) == ('cide', 'claude-board', package['version'])
+    assert (identity.get('Publisher'), identity.get('Id'), identity.get('Version')) == ('cide', 'cide', package['version'])
     engine = root.find(f"{VSIX}Metadata/{VSIX}Properties/{VSIX}Property[@Id='Microsoft.VisualStudio.Code.Engine']")
     assert engine.get('Value') == '^1.94.0'
 
@@ -122,27 +122,27 @@ class Packs(Runs):
         return done
 
 
-def test_installs_through_code_the_look_then_the_board(capsys):
+def test_installs_one_package_and_the_fonts(capsys, fonts_installed):
     run = Packs()
     assert install.main([], run=run, which=lambda name: '/usr/bin/code', platform='linux', env={}) == 0
-    assert len(run.argv) == 2
-    for argv in run.argv:
-        assert argv[0] == '/usr/bin/code' and argv[1] == '--install-extension' and argv[3] == '--force'
-        assert argv[2].endswith('.vsix') and not Path(argv[2]).exists()  # the package was temporary
-    look, board = run.all
-    assert 'extension/themes/cide-color-theme.json' in look and 'extension/extension.js' in board
+    assert len(run.argv) == 1
+    argv = run.argv[0]
+    assert argv[0] == '/usr/bin/code' and argv[1] == '--install-extension' and argv[3] == '--force' and len(argv) == 4
+    assert argv[2].endswith('.vsix') and not Path(argv[2]).exists()  # the package was temporary
+    assert 'extension/main.js' in run.packed and 'extension/themes/cide-color-theme.json' in run.packed
+    assert len(fonts_installed) == 1
     assert 'Reload' in capsys.readouterr().out
 
 
-def test_a_part_alone(capsys, fonts_installed):
-    # The machine VS Code runs on takes the look; a remote host, from a VS Code terminal connected to it, the board.
+def test_every_part_installs_the_one_package(capsys, fonts_installed):
+    # This machine takes the fonts too; a remote host, from a VS Code terminal connected to it, the package alone.
     look = Packs()
     assert install.main(['--part', 'look'], run=look, which=lambda name: '/usr/bin/code', platform='linux', env={}) == 0
-    assert len(look.all) == 1 and 'extension/themes/cide-color-theme.json' in look.all[0]
+    assert len(look.all) == 1 and 'extension/main.js' in look.all[0]
     assert len(fonts_installed) == 1 and 'CIDE' in capsys.readouterr().out
     board = Packs()
     assert install.main(['--part', 'board'], run=board, which=lambda name: '/usr/bin/code', platform='linux', env={}) == 0
-    assert len(board.all) == 1 and 'extension/extension.js' in board.all[0]
+    assert len(board.all) == 1 and 'extension/main.js' in board.all[0]
     assert len(fonts_installed) == 1  # no fonts on a remote host: nothing there draws text
     assert 'CIDE' not in capsys.readouterr().out
 
@@ -160,13 +160,11 @@ def test_without_code_it_says_so_and_installs_nothing(capsys):
 
 def test_vsix_only_writes_the_package_and_runs_nothing(tmp_path):
     run = Runs()
-    out = tmp_path / 'claude-board.vsix'
-    assert install.main(['--vsix', str(out)], run=run, which=lambda name: None, platform='linux', env={}) == 0
-    assert run.argv == [] and 'extension/extension.js' in names(out)  # the board's, unless --part look
-    look = tmp_path / 'cide-look.vsix'
-    assert install.main(['--part', 'look', '--vsix', str(look)], run=run, which=lambda name: None, platform='linux',
-                        env={}) == 0
-    assert run.argv == [] and 'extension/themes/cide-color-theme.json' in names(look)
+    for argv in (['--vsix'], ['--part', 'look', '--vsix']):
+        out = tmp_path / f'{len(argv)}.vsix'
+        assert install.main([*argv, str(out)], run=run, which=lambda name: None, platform='linux', env={}) == 0
+        assert run.argv == [], argv
+        assert {'extension/main.js', 'extension/themes/cide-color-theme.json'} <= set(names(out)), argv
 
 
 def test_code_named_on_the_command_line_wins():
@@ -183,22 +181,28 @@ def board_tokens():
 
 
 def theme():
-    return json.loads((LOOK / 'themes' / 'cide-color-theme.json').read_text(encoding='utf-8'))
+    return json.loads((BOARD / 'themes' / 'cide-color-theme.json').read_text(encoding='utf-8'))
 
 
-def test_the_look_extension_contributes_cide_dark_and_runs_where_vs_code_does():
-    # j101: a UI extension, so a remote window draws it from the local machine, and its one-time apply (j397) writes
-    # that machine's user settings; the board, a workspace extension, runs on the remote host beside Claude Code and
-    # contributes no theme.
-    package = json.loads((LOOK / 'package.json').read_text(encoding='utf-8'))
-    assert package['contributes']['themes'] == [
-        {'label': 'CIDE', 'uiTheme': 'vs-dark', 'path': './themes/cide-color-theme.json'},
-        {'label': 'CIDE Light', 'uiTheme': 'vs', 'path': './themes/cide-light-color-theme.json'},
-        {'label': 'CIDE Dark', 'uiTheme': 'vs-dark', 'path': './themes/cide-dark-color-theme.json'}]
-    assert package['extensionKind'] == ['ui'] and package['main'] == './extension.js' and 'browser' not in package
+def test_the_package_is_cide_cide_with_the_board_and_the_themes():
+    # Runs where Claude Code runs (workspace); a remote host without CIDE: runs here as UI, the themes only, the board
+    # view hidden by main.js's cide.boardElsewhere (spec D6).
+    package = json.loads((BOARD / 'package.json').read_text(encoding='utf-8'))
+    assert (package['publisher'], package['name']) == ('cide', 'cide')
+    assert package['main'] == './main.js' and package['extensionKind'] == ['workspace', 'ui']
+    assert package['activationEvents'] == ['onView:claudeBoard.view', 'onStartupFinished'] and 'browser' not in package
+    contributes = package['contributes']
+    assert [(each['label'], each['uiTheme']) for each in contributes['themes']] == [
+        ('CIDE', 'vs-dark'), ('CIDE Light', 'vs'), ('CIDE Dark', 'vs-dark')]
+    assert all((BOARD / each['path']).is_file() for each in contributes['themes'])
     assert theme()['name'] == 'CIDE' and theme()['type'] == 'dark'
-    board = json.loads((BOARD / 'package.json').read_text(encoding='utf-8'))
-    assert 'themes' not in board['contributes'] and board['extensionKind'] == ['workspace']
+    assert contributes['views']['claudeBoard'][0] == {
+        'type': 'webview', 'id': 'claudeBoard.view', 'name': 'Board', 'when': '!cide.boardElsewhere'}
+    assert contributes['menus']['commandPalette'] == [
+        {'command': 'claudeBoard.openInBrowser', 'when': '!cide.boardElsewhere'},
+        {'command': 'claudeBoard.openRoadmap', 'when': '!cide.boardElsewhere'}]
+    assert list(contributes['configuration']['properties']) == ['claudeBoard.dashboardFolder', 'claudeBoard.notify']
+    assert package['categories'] == ['Themes', 'Other']
 
 
 def test_cide_dark_takes_the_boards_palette():
