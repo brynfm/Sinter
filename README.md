@@ -59,7 +59,7 @@ For a new project, say so in an empty folder: the `new-project` skill sets it up
 ## Install
 
 1. Install Git and Claude Code. The setup tells you if Python 3.10 or later is missing, and how to get it.
-2. Get CIDE. Either clone it (the owner first adds you as a collaborator on the private repository):
+2. Get CIDE. Either clone it (the owner first adds you as a collaborator on the shared repository):
    `git clone <the URL the owner gives you>`, or unpack a zip the owner made with `cide.py pack`. Any folder works, a
    path with a space too. Keep the folder: Claude Code reads the mods from it every time.
 3. Open Claude Code in the folder that holds `cide.py`: in a terminal, `cd` into that folder and run `claude`; or open
