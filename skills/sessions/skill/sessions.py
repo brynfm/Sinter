@@ -152,6 +152,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_merge_apply        merge --apply: snapshot, one transaction, commit, then the files (j219)
     sessions_pi_state           pi: Pi workers' machine state: {pi_state}, models.json, ledger, start lock, run
                                 claims and liveness, provider spend, reconcile (j240)
+    sessions_pi_local           pi local: local-model provider records, URL and key rules, checksum, drift check (j272)
     sessions_pi_identity        pi: a worker's env allowlist; the kernel-state worker mark (runner mutex, ancestors,
                                 own Job Object; POSIX session leader) every verb but busy refuses (j240)
     sessions_pi_models          pi models: the list, month spend, track record, TIER_UP; add, set, remove, budget,

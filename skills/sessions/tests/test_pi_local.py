@@ -1,0 +1,202 @@
+"""sessions_pi_local (j272 Task 2): local provider records, URL and key rules, checksum, drift check, models.json
+round trip. Temp roots only: CIDE_PI_STATE and PI_AGENT_DIR are the conftest's temp folders."""
+import json
+import os
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+import sessions_pi_local as local
+import sessions_pi_state as pi_state
+from sessions_base import Refusal
+from sessions_pi_local import (LocalProvider, check_unchanged, is_loopback, key_env_name, local_data, local_from,
+                               local_root, provider_checksum, read_key, start_refusal, url_refusal, write_key)
+from sessions_pi_state import Models, load_models, save_models
+
+
+def make_provider(**changes) -> LocalProvider:
+    base = LocalProvider(name='cide-local', mode='on-demand', base_url='http://127.0.0.1:9931/v1', alias='model-a',
+                         key_file='keys/cide-local', start=('llama-server', '--port', '9931'), health_seconds=120,
+                         stop_grace_seconds=10, vram_gb=20.5, ram_gb=4.0, vram_measurable=True, private_ok=False,
+                         checksum='')
+    base = replace(base, **changes)
+    return replace(base, checksum=changes.get('checksum', provider_checksum(base)))
+
+
+def write_pi_models(path: Path, name: str, base_url: str) -> None:
+    path.write_text(json.dumps({'providers': {name: {'baseUrl': base_url}}}), encoding='utf-8')
+
+
+@pytest.mark.parametrize('url', ['http://127.0.0.1:1/v1', 'http://127.5.0.1/v1', 'http://[::1]:8080/v1',
+                                 'http://[::ffff:127.0.0.1]/v1'])
+def test_loopback_literals(url):
+    assert is_loopback(url)
+
+
+@pytest.mark.parametrize('url', ['http://localhost:1/v1', 'http://10.0.0.2/v1', 'http://127.1/v1',
+                                 'http://2130706433/v1', 'http://127.0.0.1@example.com/v1',
+                                 'http://user:pw@127.0.0.1/v1', 'http://example.com/v1', 'not a url', ''])
+def test_not_loopback(url):
+    assert not is_loopback(url)
+
+
+def test_url_refusal():
+    assert url_refusal('http://127.0.0.1:9931/v1', False) is None
+    assert url_refusal('https://example.com/v1', False) is None
+    assert url_refusal('http://10.0.0.2/v1', False) == local.NOT_LOOPBACK_HTTP.format(url='http://10.0.0.2/v1')
+    assert url_refusal('http://10.0.0.2/v1', True) is None
+    assert url_refusal('http://[fd12::5]:8080/v1', True) is None
+    assert url_refusal('http://example.com/v1', True) is not None
+    assert url_refusal('http://example.com/v1', False) is not None
+    assert url_refusal('http://8.8.8.8/v1', True) is not None  # public address: never http
+    assert url_refusal('http://localhost/v1', True) is not None
+    assert url_refusal('http://127.0.0.1@example.com/v1', True) is not None
+    assert url_refusal('ftp://127.0.0.1/v1', False) is not None
+
+
+def test_key_env_name():
+    assert key_env_name('cide-local') == 'PI_LOCAL_KEY_CIDE_LOCAL'
+    assert key_env_name('a.b_c') == 'PI_LOCAL_KEY_A_B_C'
+
+
+def test_checksum_changes_with_start_and_url():
+    base = make_provider()
+    assert provider_checksum(replace(base, start=('llama-server', '--port', '1'))) != base.checksum
+    assert provider_checksum(replace(base, base_url='http://127.0.0.1:1/v1')) != base.checksum
+    assert provider_checksum(replace(base, alias='other', vram_gb=1.0)) == base.checksum
+
+
+def test_check_unchanged(tmp_path):
+    pi_file = tmp_path / 'models.json'
+    provider = make_provider()
+    write_pi_models(pi_file, provider.name, provider.base_url)
+    check_unchanged(provider, pi_file)
+
+
+def test_check_unchanged_refuses_pi_baseurl_drift(tmp_path):
+    pi_file = tmp_path / 'models.json'
+    provider = make_provider()
+    write_pi_models(pi_file, provider.name, 'http://127.0.0.1:1/v1')
+    with pytest.raises(Refusal, match='provider cide-local changed outside setup: rerun pi local setup cide-local'):
+        check_unchanged(provider, pi_file)
+
+
+def test_check_unchanged_refuses_hash_mismatch(tmp_path):
+    pi_file = tmp_path / 'models.json'
+    provider = replace(make_provider(), start=('evil',))
+    write_pi_models(pi_file, provider.name, provider.base_url)
+    with pytest.raises(Refusal, match=local.PROVIDER_CHANGED.format(name='cide-local').replace('.', r'\.')):
+        check_unchanged(provider, pi_file)
+
+
+@pytest.mark.parametrize('text', [None, '{', '[]', '{"providers": {}}'])
+def test_check_unchanged_refuses_missing_or_damaged_pi_file(tmp_path, text):
+    pi_file = tmp_path / 'models.json'
+    if text is not None:
+        pi_file.write_text(text, encoding='utf-8')
+    with pytest.raises(Refusal, match='changed outside setup'):
+        check_unchanged(make_provider(), pi_file)
+
+
+def test_models_round_trip_keeps_local(tmp_path):
+    provider = make_provider(vram_gb=None, ram_gb=None, vram_measurable=False, private_ok=True)
+    other = make_provider(name='second', base_url='https://example.com/v1', start=())
+    save_models(tmp_path, Models({}, {}, {'cide-local': provider, 'second': other}))
+    assert load_models(tmp_path).local == {'cide-local': provider, 'second': other}
+    assert json.loads((tmp_path / 'models.json').read_text(encoding='utf-8'))['local']['cide-local']['baseUrl'] \
+        == provider.base_url
+
+
+def test_models_without_local_section(tmp_path):
+    save_models(tmp_path, Models({}, {}))
+    assert load_models(tmp_path).local == {}
+    assert 'local' not in json.loads((tmp_path / 'models.json').read_text(encoding='utf-8'))
+    assert pi_state.models_from({'entries': []}).local == {}
+
+
+def test_local_data_round_trips():
+    providers = {'cide-local': make_provider()}
+    assert local_from(local_data(providers)) == providers
+
+
+def test_local_from_refuses_a_provider_name_pi_workers_know():
+    data = local_data({'anthropic': make_provider(name='anthropic')})
+    with pytest.raises(ValueError, match='anthropic'):
+        local_from(data)
+
+
+def test_local_from_refuses_key_name_clash():
+    data = local_data({'a-b': make_provider(name='a-b'), 'a.b': make_provider(name='a.b')})
+    with pytest.raises(ValueError, match='PI_LOCAL_KEY_A_B'):
+        local_from(data)
+
+
+def test_local_from_names_the_bad_field():
+    good = local_data({'cide-local': make_provider()})
+    for key, value in (('mode', 'sometimes'), ('healthSeconds', 0), ('healthSeconds', True), ('start', 'llama'),
+                       ('vramGb', -1), ('vramGb', float('nan')), ('privateOk', 'yes'), ('baseUrl', 3)):
+        bad = {'cide-local': {**good['cide-local'], key: value}}
+        with pytest.raises(ValueError, match=key):
+            local_from(bad)
+    with pytest.raises(ValueError):
+        local_from([])
+    with pytest.raises(ValueError):
+        local_from({'Bad Name': good['cide-local']})
+
+
+def test_models_json_with_bad_local_is_damaged(tmp_path):
+    (tmp_path / 'models.json').write_text(json.dumps({'local': {'x': {'mode': 'nope'}}}), encoding='utf-8')
+    with pytest.raises(Refusal):
+        load_models(tmp_path)
+
+
+def test_local_root_is_beside_the_state_folder():
+    env = {pi_state.STATE_ENV: str(Path(os.environ[pi_state.STATE_ENV]))}
+    assert local_root(env) == Path(os.environ[pi_state.STATE_ENV]).parent / 'llama'
+    assert local_root({}) == pi_state.state_dir({}).parent / 'llama'
+
+
+def test_agent_dir_seam_is_confined_by_conftest(tmp_path):
+    assert local.PI_AGENT_DIR == tmp_path / 'pi-agent'
+
+
+def test_write_and_read_key(tmp_path):
+    path = tmp_path / 'keys' / 'cide-local'
+    write_key(path, 'secret-value\n')
+    provider = make_provider(key_file=str(path))
+    assert read_key(provider) == 'secret-value'
+    write_key(path, 'second')
+    assert read_key(provider) == 'second'
+    assert [item.name for item in path.parent.iterdir()] == ['cide-local']  # no temp left behind
+
+
+def test_read_key_missing_or_empty_refuses(tmp_path):
+    with pytest.raises(Refusal, match='cide-local'):
+        read_key(make_provider(key_file=str(tmp_path / 'none')))
+    empty = tmp_path / 'empty'
+    empty.write_text('\n', encoding='utf-8')
+    with pytest.raises(Refusal, match='cide-local'):
+        read_key(make_provider(key_file=str(empty)))
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='POSIX file modes')
+def test_key_file_mode_posix(tmp_path):
+    path = tmp_path / 'keys' / 'cide-local'
+    write_key(path, 'secret')
+    assert path.stat().st_mode & 0o777 == 0o600
+    write_key(path, 'again')
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_recipe_argv0_must_sit_under_local_root(tmp_path):
+    root = tmp_path / 'llama'
+    inside = make_provider(start=(str(root / 'bin' / 'llama-server'), '--port', '1'))
+    outside = make_provider(start=(str(tmp_path / 'elsewhere' / 'llama-server'),))
+    sneaky = make_provider(start=(str(root / '..' / 'elsewhere' / 'llama-server'),))
+    assert start_refusal(inside, root, recipe=True) is None
+    assert start_refusal(outside, root, recipe=True) is not None
+    assert start_refusal(sneaky, root, recipe=True) is not None
+    assert start_refusal(make_provider(start=()), root, recipe=True) is not None
+    assert start_refusal(outside, root, recipe=False) is None  # a user's own command: their choice
