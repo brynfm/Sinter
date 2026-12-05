@@ -192,8 +192,9 @@ def test_the_preferences_are_one_message_and_the_compact_window_is_read_from_its
     assert 'one rule per message' not in preferences
     shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))
     windows = {model['autoCompactWindow'] for model in shared['modelSettings'].values()}
-    assert windows == {'auto'} and 'autoCompactWindow' not in shared  # j255: top-level takes numbers only
-    assert '400k' not in preferences and '400000' not in preferences
+    assert len(windows) == 1 and 'autoCompactWindow' not in shared  # j255: one window, per alias
+    window = windows.pop()
+    assert f'{window // 1000}k' not in preferences and str(window) not in preferences
     assert '`autoCompactWindow`' in preferences and '`settings/shared.json`' in preferences
 
 

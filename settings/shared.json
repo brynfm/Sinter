@@ -148,10 +148,10 @@
     "grill-with-docs": "off"
   },
   "modelSettings": {
-    "opus": {"autoCompactWindow": "auto"},
-    "fable": {"autoCompactWindow": "auto"},
-    "sonnet": {"autoCompactWindow": "auto"},
-    "haiku": {"autoCompactWindow": "auto"}
+    "opus": {"autoCompactWindow": 400000},
+    "fable": {"autoCompactWindow": 400000},
+    "sonnet": {"autoCompactWindow": 400000},
+    "haiku": {"autoCompactWindow": 400000}
   },
   "outputStyle": "Concise",
   "cide:retire": {

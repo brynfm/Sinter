@@ -1020,7 +1020,7 @@ AUTO_WINDOW_TOKENS = 400_000
 
 def _context_cap(root: Path) -> int | None:
     """The context size a session compacts at (j382): `modelSettings.opus.autoCompactWindow` (sessions run opus; j255:
-    CIDE sets `"auto"` there) over the top-level one, as Claude Code reads them. None when unset, unreadable or odd."""
+    CIDE sets its window there) over the top-level one, as Claude Code reads them. None when unset, unreadable or odd."""
     _, settings, _ = read_settings(root)
     if not isinstance(settings, dict):
         return None

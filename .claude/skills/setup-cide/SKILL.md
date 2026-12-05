@@ -86,9 +86,9 @@ e. Preferences: ONE message, the seven below as a list, each with its line and a
    - `budget`: spend usage evenly over the week.
    - `attribution`: no AI credit in commits or PRs. Drop also puts `attribution` in `settings_remove`.
    - `values`: a changeable value lives in one source; docs name it.
-   - `compacting`: sessions compact at the size Claude Code tunes per model (`autoCompactWindow` `"auto"` per
-     model in `settings/shared.json`). Drop also puts `modelSettings` in `settings_remove` (CIDE sets only the
-     window there).
+   - `compacting`: sessions compact when the conversation reaches a set size (`autoCompactWindow` tokens per
+     model: read the value from `settings/shared.json` now, never from memory). Drop also puts `modelSettings` in
+     `settings_remove` (CIDE sets only the window there).
    Kept without asking (how CIDE runs): `profile` (h), `agents` (h's tier picks its rows), `heavy-work`,
    `testing`, `python`, `compact-instructions`. Per system: `.sandbox` when sandboxed.
 f. Fields the template fixes; name each and its answer in one message:
