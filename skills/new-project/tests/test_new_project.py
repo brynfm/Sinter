@@ -265,7 +265,7 @@ def test_existing_repo_branch_points_to_adopt():
 
 def test_adopt_sections_and_rules():
     text = (SKILL / 'adopt.md').read_text(encoding='utf-8')
-    headings = ['## When', '## Who runs it', '## Detect', '## Sessions already here', '## Apply', '## Never']
+    headings = ['## When', '## Who runs it', '## Detect', '## Design phase', '## Sessions already here', '## Apply', '## Never']
     positions = [text.index(heading + '\n') for heading in headings]
     assert positions == sorted(positions)
     flat_text = flat(text)
@@ -276,6 +276,20 @@ def test_adopt_sections_and_rules():
     for word in ('delete', 'reformat'):
         assert word not in before_never, word
         assert word in text[positions[-1]:], word
+
+
+def test_adopt_offers_the_design_phase_before_apply_and_renames_nothing():
+    text = (SKILL / 'adopt.md').read_text(encoding='utf-8')
+    phase = flat(text[text.index('## Design phase\n'):text.index('## Sessions already here\n')])
+    for mark in ('Offered after Detect, before Apply: one line, skippable.',
+                 "Knowledge core first, on that yes (`knowledge.py setup`); Apply's knowledge item then does the project part only.",
+                 "the companion goes to `docs/design/companion.md`", 'the name the code uses now', 'what users see now',
+                 "join Apply's one shown diff, never written alone", 'Nothing renamed.',
+                 'Folder of repos: no folder-level design document', '`design-phase.md` beside this file'):
+        assert mark in phase, mark
+    apply = flat(text[text.index('## Apply\n'):text.index('## Never\n')])
+    assert '(`## Names` among them)' in apply and 'the core ran before the design phase' in apply
+    assert 'step 0' not in text
 
 
 def test_adopt_names_no_job_id():
