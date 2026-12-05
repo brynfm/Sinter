@@ -27,7 +27,7 @@ These apply whether or not you install the kit.
 | `allowManagedMcpServersOnly` | Not tested with CIDE. The coordinator registers a `sessions` tool; if it is refused, sessions call the same script through the shell. |
 | `strictKnownMarketplaces: []` | The user's other plugins are blocked, and the mods too until the kit's entry is listed. Skill copies shipped with CIDE stand in for most plugin skills. |
 
-If you refuse `coordinator`, the session board stops updating by itself, and the user can publish it from a background command. CIDE's VS Code extensions (`cide.claude-board`, `cide.cide-look`) are separate from these policies and follow your VS Code extension rules. Without them the board side bar and the CIDE themes are gone.
+If you refuse `coordinator`, the session board stops updating by itself, and the user can publish it from a background command. CIDE's VS Code extension (`cide.cide`) is separate from these policies and follows your VS Code extension rules; if you keep an allow-list of extensions, name `cide.cide` in it (the old `cide.claude-board` and `cide.cide-look` are replaced by it). Without it the board side bar and the CIDE themes are gone.
 
 ## Permission rules under `allowManagedPermissionRulesOnly`
 

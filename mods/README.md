@@ -29,10 +29,9 @@ handing each other work).
 - **screen-share**: screen-share mode, for every project, off by default. `/screen-share` (or `on`, `off`) hides
   personal and secret text in what Claude Code draws, in every session on the computer; the model still reads
   everything. See "Screen share" below.
-- **cide-extension**: a VS Code extension that shows the session board in the secondary side bar. It runs where
-  Claude Code runs (on a remote host, there).
-- **cide-look**: CIDE, a colour theme in the board's palette, with JetBrains Mono. It goes where VS Code
-  runs: the machine whose window you look at.
+- **cide-extension**: one VS Code extension, `cide.cide`: the session board in the secondary side bar, and CIDE, a
+  colour theme in the board's palette, with JetBrains Mono. It runs where Claude Code runs (on a remote host,
+  there); the fonts go where VS Code runs.
 
 ## Needs
 
@@ -65,9 +64,9 @@ Installing the guard says `1 userConfig option not yet set`: its context cap. No
 `agentContextCap`'s default in `guard/.claude-plugin/plugin.json`. To change it, `/plugin configure guard@cide-mods`.
 
 VS Code on one machine and Claude Code on another (Remote-SSH; Windows, Linux or macOS on either side): the
-machine running VS Code takes the look, `python "<cide>/mods/cide-extension/install.py" --part look`; the remote
-host takes everything else, the last line as `--part board`, run in a VS Code terminal connected to it (its
-`code` installs there). A machine used both ways takes both (no `--part`).
+remote host first, everything there, the last line as `--part board`, run in a VS Code terminal connected to it
+(its `code` installs there); then the machine running VS Code, `python "<cide>/mods/cide-extension/install.py"`:
+the extension and the fonts. A machine used both ways takes both in one go (no `--part`).
 
 Each mod installs once per computer and acts in every project /sessions has set up there; a project needs
 nothing of its own.
@@ -190,18 +189,21 @@ again.
 
 ## The look
 
-**cide-look** brings **CIDE**, a colour theme in the board's palette, and the installer puts JetBrains Mono
+The extension brings **CIDE**, a colour theme in the board's palette, and the installer puts JetBrains Mono
 (SIL Open Font License 1.1, `cide-extension/fonts/OFL.txt`) in your user font folder. VS Code hands its
 theme colours to the Claude chat too, so the sessions take the board's look; Claude's own orange accents, spacing and
 code colours stay. The first time it runs on a machine it sets itself in VS Code's user settings there (`LOOK` in
-`cide-look/extension.ts`): the theme, and the two `chat.*` font settings, since the Claude chat reads its fonts only
-from those, not `editor.fontFamily`. Once only: change either as usual after that. It is a UI extension, so in a
-remote window it runs, and writes, on the machine whose window you look at. Restart VS Code
-after a first font install. Preferences: Color Theme also offers **CIDE Light** and **CIDE Dark**, in standard
+`cide-extension/look.ts`): the theme, and the two `chat.*` font settings, since the Claude chat reads its fonts only
+from those, not `editor.fontFamily`. Once only, and only where you have chosen neither a theme nor a chat font;
+otherwise pick CIDE in Preferences: Color Theme. In a remote window the extension runs on the remote host when it
+is installed there, else on the machine whose window you look at (the theme only). Read from VS Code's source,
+not yet tried in a remote window: the theme is offered either way, and the colour theme is written to the user
+settings of the machine whose window you look at, unless the remote host's own `settings.json` already sets one
+(then there). Restart VS Code after a first font install. Preferences: Color Theme also offers **CIDE Light** and **CIDE Dark**, in standard
 fonts: the chat goes to VS Code's font and the side bar's board follows. All three share one steel-blue accent, so a
 state colour means the same in each.
-A board or roadmap page in a browser shows the theme chosen in VS Code; its switch overrides that until VS Code's changes. Dim text stays readable on a poor screen: `cide-look/test/contrast.test.js` holds every
-text and icon colour to a contrast floor against the ground it sits on, and `cide-look/test/tokens.test.js` does the
+A board or roadmap page in a browser shows the theme chosen in VS Code; its switch overrides that until VS Code's changes. Dim text stays readable on a poor screen: `cide-extension/test/contrast.test.js` holds every
+text and icon colour to a contrast floor against the ground it sits on, and `cide-extension/test/tokens.test.js` does the
 same for the two pages (a disabled control is the one exception). To change a colour, edit `build/palette.json` and run `python build/make_themes.py`: it writes
 the three theme files, the colour block at the top of each page's `style.css`, and the same block in the board view's
 waiting note (`cide-extension/extension.ts`: build after it).
@@ -209,9 +211,9 @@ waiting note (`cide-extension/extension.ts`: build after it).
 ## Updating
 
 A marketplace added from a folder is read from the folder itself: replace or edit the folder, then
-`/reload-plugins`. For the side bar, run `python cide-extension/install.py` again; for /sessions, its `install.py`.
+`/reload-plugins`. For the extension, run `python cide-extension/install.py` again; for /sessions, its `install.py`.
 
-The side bar (`cide-extension/*.ts`), the look (`cide-look/extension.ts`) and the board page
+The extension (`cide-extension/*.ts`, the look in `look.ts`) and the board page
 (`coordinator/dashboard/*.ts`) are TypeScript; the `.js` beside each is generated and committed, so installing needs
 no build tools. The board page's parts become one `app.js`, joined in the order its `tsconfig.json` lists them.
 After editing any of those `.ts` files, or `coordinator/hooks/board.ts` (their shared types), run the
@@ -223,8 +225,8 @@ build from the CIDE folder before committing:
 ## Tests
 
 - `claude plugin test .` in `guard/`, `coordinator/` and `screen-share/`.
-- The page, side bar and look: `node --test` on the files in `cide-extension/test/` and `cide-look/test/` (with no
+- The page, side bar and look: `node --test` on the files in `cide-extension/test/` (with no
   Node installed, VS Code's own: `ELECTRON_RUN_AS_NODE=1 <VS Code>/Code --test <files>`).
-- The side bar's installer: `python -m pytest cide-extension/test/test_install.py`.
+- The extension's installer: `python -m pytest cide-extension/test/test_install.py`.
 - The build: `--test build/lib.test.mts` the same way. `tests/test_built.py` in the CIDE root fails when a generated
   `.js` is stale or was edited by hand.

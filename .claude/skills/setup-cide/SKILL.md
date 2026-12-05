@@ -71,8 +71,8 @@ b. Projects folder `<root>`. List doctor's `.folders[].path` with `.folders[].wh
    Downloads or on the Desktop). Existing folder: used as it is, nothing made
    inside. New folder: made on yes, before the plan (`--root` must exist). Not sandboxed: `mkdir` it now.
    Sandboxed: hand them `mkdir -p "<root>"` as its own command for their terminal; wait until they say it ran.
-c. VS Code: "Is VS Code on this machine, or on another (Remote-SSH)?" Another = `"remote": true` (look installs
-   where the window is: INSTALL.md step 6). Extensions: the template's `vscode_extensions` (CIDE's board and look,
+c. VS Code: "Is VS Code on this machine, or on another (Remote-SSH)?" Another = `"remote": true` (fonts install
+   where the window is: INSTALL.md step 6). Extensions: the template's `vscode_extensions` (CIDE's extension `cide.cide`,
    `anthropic.claude-code`); any other id in the template: ask.
 d. Mods (plugins path only; copies path: none run, skip), one question: `guard` yes (agent context cap);
    `coordinator` when they will run several sessions on one project; `screen-share` when they present. With

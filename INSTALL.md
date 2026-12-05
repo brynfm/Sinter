@@ -36,7 +36,7 @@ first"); leave it out everywhere else. An example, placeholders in angle bracket
   "base": "windows",
   "root": "<your projects folder>",
   "profile": {"reviews_code": false, "tier": "full", "languages": ["<language>", "<language>"]},
-  "vscode_extensions": ["anthropic.claude-code", "cide.claude-board", "cide.cide-look", "<extension id>"],
+  "vscode_extensions": ["anthropic.claude-code", "cide.cide", "<extension id>"],
   "settings": {"permissions": {"additionalDirectories": ["{claude}", "<a scratch folder>"]}}
 }
 ```
@@ -95,14 +95,15 @@ first"); leave it out everywhere else. An example, placeholders in angle bracket
    Mods already registered from another folder: install does not move them (the settings path alone changes
    nothing). Note `pluginConfigs` in settings.json first: `claude plugin marketplace remove cide-mods` deletes the
    mods' options. Then add and install as above, put `pluginConfigs` back, and `/reload-plugins` in open sessions.
-6. VS Code: step 4 installs CIDE's two parts with the other extensions, the look (CIDE + JetBrains Mono)
-   and the side bar; reload each VS Code window. The look sets itself once, the theme and the Claude chat's font
-   (`mods/README.md`, "The look"). VS Code on one machine, Claude Code on another (Remote-SSH, any OS either side):
-   on the VS Code machine `python "<cide>/mods/cide-extension/install.py" --part look`; on the remote host, steps
-   1-5 and 7 there, then `--part board` from a VS Code terminal connected to it. A remote host's machine list says
-   `"remote": true` and leaves the look out (`machines/linux.json`); install there says where the look goes.
-   An install on the remote host alone never shows the look: it is drawn, and its fonts installed, where the window
-   is.
+6. VS Code: step 4 installs CIDE's one extension, `cide.cide` (the side bar and the CIDE themes, with JetBrains
+   Mono), with the other extensions, and removes the two old ones it replaces (`cide.claude-board`,
+   `cide.cide-look`); reload each VS Code window. The look sets itself once, only where no theme or chat font was
+   chosen, else pick CIDE in Preferences: Color Theme (`mods/README.md`, "The look"). VS Code on one machine, Claude
+   Code on another (Remote-SSH, any OS either side): the remote host first, steps 1-5 and 7 there, then
+   `--part board` from a VS Code terminal connected to it; then the VS Code machine,
+   `python "<cide>/mods/cide-extension/install.py"`: the extension and the fonts. A remote host's machine list says
+   `"remote": true` and leaves the fonts out (`machines/linux.json`); install there says where they go. An install
+   on the remote host alone installs no fonts: they are drawn, and installed, where the window is.
 7. `python "<cide>/cide.py" status` reads clean: done. `recorded but missing here: settings:...` after step 5:
    that Claude Code rewrote settings.json without a key it does not know (2.1.146 dropped `attribution.sessionUrl`,
    2.1.296 keeps it). Run step 4 again; a later `claude plugin` command can do it again, so check status
