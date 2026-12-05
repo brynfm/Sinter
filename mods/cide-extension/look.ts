@@ -1,7 +1,10 @@
-// CIDE and the chat's font, set once in the user's settings the first time the look runs. A theme alone waits
-// for the user to pick it, and `cide.py install` captures the installer's "pick CIDE" line (CIDE j397). Started
-// by main.ts, wherever cide.cide runs. Once only: a later choice of the user's stands.
-// globalState is empty after the merge into cide.cide: a user value in any look key = already applied (spec D6).
+// The look, started by main.ts wherever cide.cide runs (UI in a remote window included). Three jobs:
+// - once: CIDE and JetBrains Mono in the Claude chat, written to the user's settings (a theme alone waits for the user
+//   to pick it; `cide.py install` captures the installer's "pick CIDE" line, CIDE j397). A user value in any look key
+//   counts as applied: cide.cide's globalState starts empty, even where cide.cide-look ran before (spec D6).
+// - once: old theme names to the current ones (j33).
+// - always: the chat font follows the theme (j23).
+// A later choice of the user's stands.
 'use strict'
 
 import type * as vs from 'vscode'
@@ -56,7 +59,7 @@ async function activate(context: vs.ExtensionContext): Promise<void> {
       if (renamed) await config.update('workbench.colorTheme', renamed, vscode.ConfigurationTarget.Global)
       await context.globalState.update(RENAME_DONE, true)
     } catch {
-      // Not remembered: the next start tries again.
+      // Not remembered: the next start renames again while the old name is set.
     }
   }
   const updates = lookUpdates(context.globalState.get<boolean>(APPLIED) === true,
@@ -64,7 +67,9 @@ async function activate(context: vs.ExtensionContext): Promise<void> {
   try {
     for (const setting of updates) await config.update(setting.key, setting.value, vscode.ConfigurationTarget.Global)
   } catch (error) {
-    // Not remembered: the next start tries again.
+    // Not remembered. The first write failed: the next start tries again. A later one failed (the theme written, the
+    // chat font not): never retried, as the next start reads that theme as the user's own. The font comes back by
+    // the warning's by-hand step, or by picking CIDE in Preferences: Color Theme from another theme (followTheme).
     void vscode.window.showWarningMessage(`CIDE look: the user settings could not be written (${
       error instanceof Error ? error.message : String(error)}). Pick "CIDE" (Preferences: Color Theme) and set `
       + `chat.fontFamily and chat.editor.fontFamily to "${CHAT_FONT}" by hand.`)

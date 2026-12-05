@@ -162,7 +162,7 @@ def test_a_failed_install_of_cides_own_says_so_and_exits_1(tmp_path, monkeypatch
     vscode(world)
     fake(monkeypatch, Calls(codes={'code': 3}))  # the installer's command ends `--code code`
     code, out = world.run('install', '--machine', 'home', '--apply')
-    assert code == 1 and 'VS Code could not install cide.cide (exit 3)' in out
+    assert code == 1 and 'VS Code could not install cide.cide (exit 3).' in out and 'removed' not in out
     # j172 review M3: an unattended caller reads the last line, so the failed step is a cause of Check: FAIL
     assert out.splitlines()[-2:] == ['Extensions: a step above failed (its line says which).', 'Check: FAIL']
 
@@ -659,9 +659,34 @@ def test_near_miss_ids_are_never_retired(tmp_path, monkeypatch):
     assert code == 0 and calls.commands == []
 
 
+def test_retirements_done_then_a_failed_install_says_to_run_it_again(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code', 'cide.cide'))
+    board(world, '1.0.0')
+    vscode(world, **INSTALLED_OLD)
+    fake(monkeypatch, Calls(codes={'code': 3}))  # the installer's command ends `--code code`
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 1
+    assert ('VS Code could not install cide.cide (exit 3); the old extensions are removed; run the install again.'
+            in out)
+
+
+@pytest.mark.parametrize('cli, found, windows, expected', [
+    ('code', None, True, 'code'),  # the bare name ran: PATH finds it
+    ('/usr/bin/code', '/usr/bin/code', False, 'code'),  # the one on PATH, found by its full path
+    ('/home/u/.local/bin/code-server', '/home/u/.local/bin/code-server', False, 'code-server'),
+    ('/home/u/.local/bin/code-server', None, False, '/home/u/.local/bin/code-server'),
+    ('/opt/VS Code/bin/code', None, False, "'/opt/VS Code/bin/code'"),
+    ('C:/Apps/Microsoft VS Code/bin/code.cmd', None, True, '& "C:/Apps/Microsoft VS Code/bin/code.cmd"'),
+    ('C:/Apps/Microsoft VS Code/bin/code.cmd', 'C:/Apps/Microsoft VS Code/bin/code.cmd', True, 'code'),
+])
+def test_a_hand_run_command_line_pastes_into_this_systems_shell(cli, found, windows, expected):
+    assert extensions._shown(cli, which=lambda name: found, windows=windows) == expected
+
+
 def test_a_failed_retirement_quotes_a_command_line_with_spaces(tmp_path, monkeypatch):
     cli = 'C:/Apps/Microsoft VS Code/bin/code.cmd'
-    shown = subprocess.list2cmdline([cli]) if os.name == 'nt' else shlex.quote(cli)
+    shown = f'& "{cli}"' if os.name == 'nt' else shlex.quote(cli)  # PowerShell runs a quoted path only after `&`
     world = World(tmp_path)
     machine(world, needed=('anthropic.claude-code', 'cide.cide'))
     board(world, '1.0.0')
@@ -718,6 +743,7 @@ def test_install_py_and_cidelib_retire_the_same_ids():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.RETIRED == extensions.RETIRED and module.CLASHING == extensions.CLASHING
+    assert module.CODE_TIMEOUT_SECONDS == extensions.INSTALL_TIMEOUT_SECONDS
 
 
 HOLDER = ('import subprocess, sys, time\n'

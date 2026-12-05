@@ -99,8 +99,8 @@ first"); leave it out everywhere else. An example, placeholders in angle bracket
    Mono), with the other extensions, and removes the two old ones it replaces (`cide.claude-board`,
    `cide.cide-look`); reload each VS Code window. The look sets itself once, only where no theme or chat font was
    chosen, else pick CIDE in Preferences: Color Theme (`mods/README.md`, "The look"). VS Code on one machine, Claude
-   Code on another (Remote-SSH, any OS either side): the remote host first, steps 1-5 and 7 there, then
-   `--part board` from a VS Code terminal connected to it; then the VS Code machine,
+   Code on another (Remote-SSH, any OS either side): the remote host first, steps 1-5 and 7 there, then, when
+   step 4 found no `code` there, `--part board` from a VS Code terminal connected to it; then the VS Code machine,
    `python "<cide>/mods/cide-extension/install.py"`: the extension and the fonts. A remote host's machine list says
    `"remote": true` and leaves the fonts out (`machines/linux.json`); install there says where they go. An install
    on the remote host alone installs no fonts: they are drawn, and installed, where the window is.

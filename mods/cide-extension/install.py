@@ -25,7 +25,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from xml.sax.saxutils import escape, quoteattr
 
 HERE = Path(__file__).resolve().parent
@@ -33,6 +33,8 @@ PACKAGE = 'cide.vsix'  # the package's file name while it is handed to `code`
 RETIRED = ('cide.claude-board', 'cide.cide-look')  # the two packages cide.cide replaces: removed before it installs
 CLASHING = 'cide.claude-board'  # same view container and view ids as cide.cide: never both installed
 # cidelib/extensions.py holds the same two (a test keeps them equal)
+CODE_TIMEOUT_SECONDS = 600  # each hand-run list or removal: cidelib/extensions.py INSTALL_TIMEOUT_SECONDS (a test keeps
+# them equal); a hung `code` must not hold the install
 LEFT_OUT_FOLDERS = {'test', '__pycache__', 'node_modules', 'fonts'}  # fonts install to the system, not the vsix
 LEFT_OUT_FILES = {'install.py', 'tsconfig.json'}
 LEFT_OUT_SUFFIXES = {'.vsix', '.ts'}  # the TypeScript sources: the generated .js beside each ships
@@ -164,29 +166,52 @@ def install_fonts(platform=sys.platform, env=os.environ, home=None, register=_re
     return added
 
 
-def shown(command: str) -> str:
-    """A command line as pasted into this system's shell: quoted when it holds a space."""
-    return subprocess.list2cmdline([command]) if os.name == 'nt' else shlex.quote(command)
+BARE_NAMES = ('code', 'code-server')  # VS Code's and code-server's command lines, as PATH finds them
 
 
-def remove_retired(code: str, run) -> tuple[list, list, bool]:
+def shown(command: str, which=shutil.which, windows=os.name == 'nt') -> str:
+    """A command line as pasted into this system's shell: its bare name when that ran or PATH finds this same file;
+    else on Windows `& "<path>"` (PowerShell runs a quoted path only after `&`), elsewhere shell-quoted."""
+    name = (PureWindowsPath if windows else PurePosixPath)(command).name
+    stem = name.rsplit('.', 1)[0] if windows and '.' in name else name
+    if stem.casefold() in BARE_NAMES:
+        found = command if name == command else which(stem)
+        if found and os.path.normcase(os.path.abspath(found)) == os.path.normcase(os.path.abspath(command)):
+            return stem
+    return f'& "{command}"' if windows else shlex.quote(command)
+
+
+def _ran(run, argv, **kwargs):
+    """run's result, or one with exit -1 when it cannot start or outlasts CODE_TIMEOUT_SECONDS."""
+    try:
+        return run(argv, timeout=CODE_TIMEOUT_SECONDS, **kwargs)
+    except (subprocess.TimeoutExpired, OSError):
+        return subprocess.CompletedProcess(argv, -1, '', '')
+
+
+LIST_FAILED = ('cide.cide was not installed: without that list, an old cide.claude-board (the same views) cannot be '
+               'ruled out. Run the install again.')
+CLASHING_STAYED = 'cide.cide was not installed: the old cide.claude-board, which holds the same views, must be gone first.'
+
+
+def remove_retired(code: str, run, which=shutil.which) -> tuple[list, list, str]:
     """Uninstall each RETIRED id VS Code lists (as listed: its case), in RETIRED's order (CLASHING first). (done
-    lines, problem lines, blocked): blocked = the list failed or CLASHING stayed, so cide.cide must not install; a
-    cide.cide-look left behind is only a problem."""
-    listed = run([code, '--list-extensions'], capture_output=True, text=True)
+    lines, problem lines, stop line): a stop line = the list failed or CLASHING stayed, so cide.cide must not install;
+    a cide.cide-look left behind is only a problem."""
+    listed = _ran(run, [code, '--list-extensions'], capture_output=True, text=True)
     if listed.returncode != 0:
-        return [], [f'VS Code could not list its extensions (exit {listed.returncode}).'], True
+        return [], [f'VS Code could not list its extensions (exit {listed.returncode}).'], LIST_FAILED
     names = (listed.stdout or '').split()
-    done, problems, blocked = [], [], False
+    done, problems, stop = [], [], ''
     for name in [name for old in RETIRED for name in names if name.casefold() == old]:
-        removed = run([code, '--uninstall-extension', name])
+        removed = _ran(run, [code, '--uninstall-extension', name])
         if removed.returncode == 0:
             done.append(f'Removed the old {name} (replaced by cide.cide).')
         else:
             problems.append(f'VS Code could not remove the old {name} (exit {removed.returncode}); remove it by '
-                            f'hand: {shown(code)} --uninstall-extension {name}')
-            blocked = blocked or name.casefold() == CLASHING
-    return done, problems, blocked
+                            f'hand: {shown(code, which=which)} --uninstall-extension {name}')
+            stop = stop or (CLASHING_STAYED if name.casefold() == CLASHING else '')
+    return done, problems, stop
 
 
 def main(argv, run=subprocess.run, which=shutil.which, platform=sys.platform, env=os.environ, exists=os.path.isfile):
@@ -206,22 +231,21 @@ def main(argv, run=subprocess.run, which=shutil.which, platform=sys.platform, en
     if code is None:
         print("VS Code's command line (`code`) was not found. Name it with --code PATH.", file=sys.stderr)
         return 1
-    removed, problems, blocked = ([], [], False) if args.retired_done else remove_retired(code, run)
+    removed, problems, stop = ([], [], '') if args.retired_done else remove_retired(code, run, which=which)
     for line in removed:
         print(line)
     for line in problems:
         print(line, file=sys.stderr)
-    if blocked:
-        print('cide.cide was not installed: the old cide.claude-board, which holds the same views, must be gone '
-              'first.',
-              file=sys.stderr)
+    if stop:
+        print(stop, file=sys.stderr)
         return 1
     with tempfile.TemporaryDirectory() as temp:
         vsix = str(Path(temp) / PACKAGE)
         build_vsix(HERE, vsix)
         done = run([code, '--install-extension', vsix, '--force'])
     if done.returncode != 0:
-        print(f'VS Code could not install the package (exit {done.returncode}).', file=sys.stderr)
+        again = '; the old extensions are removed; run the install again' if removed else ''
+        print(f'VS Code could not install the package (exit {done.returncode}){again}.', file=sys.stderr)
         return 1
     fonts = args.part != 'board'  # a remote host draws no text: no fonts there
     added = []

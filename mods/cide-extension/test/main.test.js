@@ -8,12 +8,13 @@ const Module = require('node:module')
 
 const UI = 1 // vscode.ExtensionKind.UI
 const WORKSPACE = 2 // vscode.ExtensionKind.Workspace
-const fake = { remoteName: undefined }
+const fake = { remoteName: undefined, installed: [], boardThrows: false }
 const calls = []
 const contextKeys = []
 const vscode = {
   env: { get remoteName() { return fake.remoteName } },
   commands: { executeCommand: (...args) => { contextKeys.push(args); return Promise.resolve() } },
+  extensions: { getExtension: (id) => (fake.installed.includes(id) ? { id } : undefined) },
 }
 const resolve = Module._resolveFilename
 Module._resolveFilename = function (request, ...rest) {
@@ -24,12 +25,20 @@ const stub = (file, exports) => {
   const filename = require.resolve(file)
   require.cache[filename] = { id: filename, filename, loaded: true, exports }
 }
-stub('../extension.js', { activate: () => { calls.push('board') }, deactivate() {} })
+stub('../extension.js', {
+  activate: () => {
+    calls.push('board')
+    if (fake.boardThrows) throw new Error('board failed')
+  },
+  deactivate() {},
+})
 stub('../look.js', { activate: () => { calls.push('look'); return Promise.resolve() }, deactivate() {} })
 const main = require('../main.js')
 
 beforeEach(() => {
   fake.remoteName = undefined
+  fake.installed = []
+  fake.boardThrows = false
   calls.length = 0
   contextKeys.length = 0
 })
@@ -59,4 +68,30 @@ test('as UI in a remote window: the look only, and the board view hidden', async
   await main.activate({ extension: { extensionKind: UI }, subscriptions: [] })
   assert.deepEqual(calls, ['look'])
   assert.deepEqual(contextKeys, [['setContext', 'cide.boardElsewhere', true]])
+})
+
+test('the old cide.claude-board still present (no reload yet, or a remote host): no board, no context key, the look', async () => {
+  fake.installed = ['cide.claude-board']
+  await main.activate({ extension: { extensionKind: UI }, subscriptions: [] })
+  assert.deepEqual(calls, ['look'])
+  assert.deepEqual(contextKeys, [])
+  fake.remoteName = 'ssh-remote'
+  calls.length = 0
+  await main.activate({ extension: { extensionKind: UI }, subscriptions: [] })
+  assert.deepEqual(calls, ['look'])
+  assert.deepEqual(contextKeys, [])
+})
+
+test('the board failing to start still runs the look', async () => {
+  fake.boardThrows = true
+  const logged = []
+  const error = console.error
+  console.error = (...args) => { logged.push(args) }
+  try {
+    await main.activate({ extension: { extensionKind: UI }, subscriptions: [] })
+  } finally {
+    console.error = error
+  }
+  assert.deepEqual(calls, ['board', 'look'])
+  assert.equal(logged.length, 1)
 })

@@ -1,5 +1,5 @@
 // Run with VS Code's own Node (no Node on this machine):
-//   ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" --test vscode-board/test/board.test.js vscode-board/test/extension.test.js
+//   ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" --test cide-extension/test/board.test.js cide-extension/test/extension.test.js
 // (name the files: this runner does not take a folder)
 const { test } = require('node:test')
 const assert = require('node:assert/strict')

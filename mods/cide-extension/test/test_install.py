@@ -111,15 +111,18 @@ class Runs:
     text), each verb with its code in `codes` (a `('--uninstall-extension', id)` key wins); records every argv; packs
     only on `--install-extension`."""
     def __init__(self, listed=(), codes=None):
-        self.argv, self.listed, self.packed = [], list(listed), None
+        self.argv, self.listed, self.packed, self.timeouts = [], list(listed), None, []
         self.codes = {'--list-extensions': 0, '--uninstall-extension': 0, '--install-extension': 0, **(codes or {})}
 
     def __call__(self, argv, **kwargs):
         self.argv.append(argv)
+        self.timeouts.append(kwargs.get('timeout'))
         verb = argv[1]
         if verb == '--install-extension':
             self.packed = names(argv[2])
         code = self.codes.get((verb, argv[2]) if len(argv) > 2 else verb, self.codes[verb])
+        if isinstance(code, BaseException):
+            raise code
         asked = kwargs.get('capture_output') and kwargs.get('text')
         stdout = '\n'.join(self.listed) + '\n' if verb == '--list-extensions' and asked else None
         return type('Done', (), {'returncode': code, 'stdout': stdout})()
@@ -228,7 +231,7 @@ def test_retired_done_neither_lists_nor_removes():
 
 def test_a_hand_run_command_quotes_a_path_with_spaces(capsys):
     code = 'C:/Apps/Microsoft VS Code/bin/code.cmd'
-    shown = subprocess.list2cmdline([code]) if os.name == 'nt' else shlex.quote(code)
+    shown = f'& "{code}"' if os.name == 'nt' else shlex.quote(code)  # PowerShell runs a quoted path only after `&`
     run = Runs(listed=['cide.cide-look'], codes={('--uninstall-extension', 'cide.cide-look'): 1})
     assert install.main(['--code', code], run=run, which=CODE, platform='linux', env={}) == 1
     assert f'remove it by hand: {shown} --uninstall-extension cide.cide-look' in capsys.readouterr().err
@@ -237,7 +240,64 @@ def test_a_hand_run_command_quotes_a_path_with_spaces(capsys):
 def test_a_failed_list_stops_before_installing(capsys):
     run = Runs(codes={'--list-extensions': 1})
     assert install.main([], run=run, which=CODE, platform='linux', env={}) == 1
-    assert run.installs() == [] and 'could not list' in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert run.installs() == [] and 'VS Code could not list its extensions (exit 1).' in err
+    assert 'must be gone first' not in err  # never installed, maybe: the stop line claims nothing about it
+
+
+def test_the_hand_run_list_and_removals_have_a_timeout():
+    run = Runs(listed=['cide.claude-board'])
+    assert install.main([], run=run, which=CODE, platform='linux', env={}) == 0
+    assert run.timeouts[:2] == [install.CODE_TIMEOUT_SECONDS] * 2
+
+
+def test_a_list_that_times_out_is_a_failed_list(capsys):
+    run = Runs(codes={'--list-extensions': subprocess.TimeoutExpired(['code'], 1)})
+    assert install.main([], run=run, which=CODE, platform='linux', env={}) == 1
+    err = capsys.readouterr().err
+    assert run.installs() == [] and 'VS Code could not list its extensions (exit -1).' in err
+
+
+def test_a_removal_that_times_out_is_a_failed_removal(capsys):
+    run = Runs(listed=['cide.claude-board'],
+               codes={('--uninstall-extension', 'cide.claude-board'): subprocess.TimeoutExpired(['code'], 1)})
+    assert install.main([], run=run, which=CODE, platform='linux', env={}) == 1
+    err = capsys.readouterr().err
+    assert run.installs() == []
+    assert 'could not remove the old cide.claude-board (exit -1); remove it by hand: code --uninstall-extension' in err
+
+
+def test_removals_done_then_a_failed_install_says_to_run_it_again(capsys):
+    run = Runs(listed=['cide.claude-board'], codes={'--install-extension': 1})
+    assert install.main([], run=run, which=CODE, platform='linux', env={}) == 1
+    assert ('VS Code could not install the package (exit 1); the old extensions are removed; run the install again.'
+            in capsys.readouterr().err)
+
+
+def test_a_failed_install_with_nothing_removed_says_only_that(capsys):
+    run = Runs(codes={'--install-extension': 1})
+    assert install.main([], run=run, which=CODE, platform='linux', env={}) == 1
+    err = capsys.readouterr().err
+    assert 'VS Code could not install the package (exit 1).' in err and 'removed' not in err
+
+
+@pytest.mark.parametrize('command, found, windows, expected', [
+    ('code', None, True, 'code'),  # the bare name ran: PATH finds it
+    ('code-server', None, False, 'code-server'),
+    ('/usr/bin/code', '/usr/bin/code', False, 'code'),  # the one on PATH, found by its full path
+    ('/opt/bin/code-server', '/opt/bin/code-server', False, 'code-server'),
+    ('/opt/vscode/bin/code', '/usr/bin/code', False, '/opt/vscode/bin/code'),  # another than PATH's: its path
+    ('/opt/VS Code/bin/code', None, False, "'/opt/VS Code/bin/code'"),
+    ('C:/Apps/Microsoft VS Code/bin/code.cmd', None, True, '& "C:/Apps/Microsoft VS Code/bin/code.cmd"'),
+    ('C:/Apps/VSCode/bin/code.cmd', 'D:/Other/code.cmd', True, '& "C:/Apps/VSCode/bin/code.cmd"'),
+])
+def test_a_hand_run_command_line_pastes_into_this_systems_shell(command, found, windows, expected):
+    assert install.shown(command, which=lambda name: found, windows=windows) == expected
+
+
+def test_the_one_on_path_prints_as_code_on_windows_too():
+    path = 'C:/Users/u/AppData/Local/Programs/Microsoft VS Code/bin/code.cmd'
+    assert install.shown(path, which=lambda name: path if name == 'code' else None, windows=True) == 'code'
 
 
 def test_without_code_it_says_so_and_installs_nothing(capsys):
@@ -281,8 +341,10 @@ def test_the_package_is_cide_cide_with_the_board_and_the_themes():
     assert package['main'] == './main.js' and package['extensionKind'] == ['workspace', 'ui']
     assert package['activationEvents'] == ['onView:claudeBoard.view', 'onStartupFinished'] and 'browser' not in package
     contributes = package['contributes']
-    assert [(each['label'], each['uiTheme']) for each in contributes['themes']] == [
-        ('CIDE', 'vs-dark'), ('CIDE Light', 'vs'), ('CIDE Dark', 'vs-dark')]
+    assert [(each['label'], each['uiTheme'], each['path']) for each in contributes['themes']] == [
+        ('CIDE', 'vs-dark', './themes/cide-color-theme.json'),
+        ('CIDE Light', 'vs', './themes/cide-light-color-theme.json'),
+        ('CIDE Dark', 'vs-dark', './themes/cide-dark-color-theme.json')]
     assert all((BOARD / each['path']).is_file() for each in contributes['themes'])
     assert theme()['name'] == 'CIDE' and theme()['type'] == 'dark'
     assert contributes['views']['claudeBoard'][0] == {

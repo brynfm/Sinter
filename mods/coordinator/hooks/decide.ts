@@ -796,7 +796,7 @@ export const decide = (inputs: Inputs): Decision => {
   return { toasts, wake, nudges, memory, wakeNews }
 }
 
-// j161 Part 2 (reopen on grant, ruling R11): which closed session the coordinator's tick asks the claude-board extension
+// j161 Part 2 (reopen on grant, ruling R11): which closed session the coordinator's tick asks the CIDE extension (cide.cide)
 // to open (reopen.json), and which asks failed. Pure; the caller runs `sessions.py busy` (exit 75: hold) before it
 // writes, then records the write with reopenWritten. Every number is the board's (no copy of a sessions.py constant):
 // reopenWaitMinutes, day.room/shareSpent (advance's _room), day.working/atOnceNow, planNotRunning, closedBars.

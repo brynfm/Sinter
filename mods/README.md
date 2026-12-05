@@ -199,14 +199,15 @@ otherwise pick CIDE in Preferences: Color Theme. In a remote window the extensio
 is installed there, else on the machine whose window you look at (the theme only). Read from VS Code's source,
 not yet tried in a remote window: the theme is offered either way, and the colour theme is written to the user
 settings of the machine whose window you look at, unless the remote host's own `settings.json` already sets one
-(then there). Restart VS Code after a first font install. Preferences: Color Theme also offers **CIDE Light** and **CIDE Dark**, in standard
-fonts: the chat goes to VS Code's font and the side bar's board follows. All three share one steel-blue accent, so a
-state colour means the same in each.
-A board or roadmap page in a browser shows the theme chosen in VS Code; its switch overrides that until VS Code's changes. Dim text stays readable on a poor screen: `cide-extension/test/contrast.test.js` holds every
-text and icon colour to a contrast floor against the ground it sits on, and `cide-extension/test/tokens.test.js` does the
-same for the two pages (a disabled control is the one exception). To change a colour, edit `build/palette.json` and run `python build/make_themes.py`: it writes
-the three theme files, the colour block at the top of each page's `style.css`, and the same block in the board view's
-waiting note (`cide-extension/extension.ts`: build after it).
+(then there). Restart VS Code after a first font install. Preferences: Color Theme also offers **CIDE Light** and
+**CIDE Dark**, in standard fonts: the chat goes to VS Code's font and the side bar's board follows. All three share
+one steel-blue accent, so a state colour means the same in each.
+A board or roadmap page in a browser shows the theme chosen in VS Code; its switch overrides that until VS Code's
+changes. Dim text stays readable on a poor screen: `cide-extension/test/contrast.test.js` holds every text and icon
+colour to a contrast floor against the ground it sits on, and `cide-extension/test/tokens.test.js` does the same for
+the two pages (a disabled control is the one exception). To change a colour, edit `build/palette.json` and run
+`python build/make_themes.py`: it writes the three theme files, the colour block at the top of each page's
+`style.css`, and the same block in the board view's waiting note (`cide-extension/extension.ts`: build after it).
 
 ## Updating
 
