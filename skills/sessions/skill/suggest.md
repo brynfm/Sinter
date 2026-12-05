@@ -17,10 +17,10 @@ the script in this folder, as in SKILL.md.
    drop. Then the commits below decide the rest.
    **Then sessions in each space,** sized by the content: an area with steady work of its own (about 10 commits or
    more in 90 days, an open plan, or a distinct system) gets one; quiet neighbours share one. No cap: give each a
-   reason and let the user trim. An empty or young repo (no area with steady work yet): one session, no
-   coordinator. The coordinator is the first suggestion once about 3 or more sessions have steady work. Workspace:
-   one coordinator serves the whole folder, suggested on the same trigger (about 3 or more sessions with steady
-   work), also acting as project manager until there is a lot to plan; a project with little work is one session
+   reason and let the user trim. A new or young repo: the core set from the start (coordinator, project manager,
+   tests, security, backup) plus the stack's roles with work now; the coordinator writes the board, so it comes
+   first and is never trimmed. Workspace: one coordinator serves the whole folder, suggested first as in any
+   project, also acting as project manager until there is a lot to plan; a project with little work is one session
    in its space.
    **A part is what changes together:** a folder, or a vertical feature slice (its types, logic, UI and tests) where
    features cut across folders, so one session builds a feature end to end, never handing a few lines to another.
