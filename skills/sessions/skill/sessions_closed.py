@@ -7,10 +7,9 @@ import dataclasses
 import json
 import os
 import re
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-
-from collections.abc import Mapping
 
 from sessions_base import read_title, record_state, State, SESSION_ID, SID_SHAPE
 from sessions_directory import find_caller
@@ -30,6 +29,7 @@ class ClosedSession:
     last_active: datetime
     size_bytes: int
     folder: str  # project_root(cwd) relative to the project, '/' separators; '' = the project itself
+    run_in: str  # the cwd it started in, relative to the project: Claude Code resumes it only from there
 
 
 def transcript_folder_name(folder: Path) -> str:
@@ -121,10 +121,11 @@ def closed_sessions(claude_root: Path, project: Path, skip_ids: frozenset[str], 
                     continue
                 title = read_title(path, path.stem)
                 folder_below = _relative(project_root(Path(cwd)), project)
+                started_in = _relative(Path(cwd), project)
             except (OSError, ValueError):  # ValueError: a path op refused a malformed cwd
                 continue
             found.append(ClosedSession(path.stem, title, datetime.fromtimestamp(stat.st_mtime, timezone.utc),
-                                       stat.st_size, folder_below))
+                                       stat.st_size, folder_below, started_in))
     found.sort(key=lambda session: session.last_active, reverse=True)
     return found
 
@@ -142,7 +143,7 @@ def format_closed(project: Path, sessions: list[ClosedSession], running_known: b
                 name = ' '.join((session.title or '').split()) or '(no title)'
                 size = f'{session.size_bytes / BYTES_PER_MB:.1f} MB'
                 lines.append(f'{name}  last {session.last_active:%Y-%m-%d}  {size}  {session.session_id}')
-                lines.append(f'    resume: claude --resume {session.session_id}  (run in {folder or "this folder"})')
+                lines.append(f'    resume: claude --resume {session.session_id}  (run in {session.run_in or "this folder"})')
     if not running_known:
         lines.append('Running sessions could not be read: some listed may still be open.')
     return '\n'.join(lines)
@@ -155,5 +156,8 @@ def run_closed(root: Path, env: Mapping[str, str], now: datetime) -> int:
     caller = find_caller(root, env, need_records=False)
     skip_ids = {record.session_id for record in caller.records if record_state(record) is not State.GONE}
     skip_ids |= set(load_session_files(caller.root))
-    print(format_closed(caller.root, closed_sessions(root, caller.root, frozenset(skip_ids), now), caller.records_read))
+    if caller.session_id:
+        skip_ids.add(caller.session_id)  # the asking session is open, whatever the records say
+    running_known = caller.records_read and not caller.unreadable  # a record read mid-write may be a running session's
+    print(format_closed(caller.root, closed_sessions(root, caller.root, frozenset(skip_ids), now), running_known))
     return 0
