@@ -31,7 +31,9 @@ PRIVATE_NETWORKS = tuple(ipaddress.ip_network(text) for text in ('10.0.0.0/8', '
 PROVIDER_CHANGED = 'provider {name} changed outside setup: rerun pi local setup {name}.'
 NOT_LOOPBACK_HTTP = ('{url} is not a loopback address and not https: plain http goes only to 127.0.0.0/8, ::1, or a '
                      'private address (10.x, 172.16-31.x, 192.168.x, fc00::/7) confirmed with --private-ok.')
-BAD_URL = '{url} is not a usable base URL: http or https, a host, no user or password in it.'
+BAD_URL = '{url} is not a usable base URL: http or https, a host, no user or password or control character in it.'
+KEY_PATH_CHANGED = ('The key file recorded for {name} is not {expected}: rerun pi local setup {name}. Only that file '
+                    'is ever read.')
 KEY_NAME_CLASH = ('{name} and {other} both map to the key variable {variable}: rename one (a provider name keeps '
                   'letters and digits apart).')
 LOCAL_NAME_TAKEN = '{name} is a provider Pi workers already know (PROVIDER_ENV): name the local provider otherwise.'
@@ -67,9 +69,25 @@ def key_env_name(provider: str) -> str:
     return KEY_ENV_PREFIX + re.sub(r'[^A-Z0-9]', '_', provider.upper())
 
 
+def key_path(env: Mapping[str, str], provider: str) -> Path:
+    """The one place a provider's key lives: <localRoot>/keys/<provider>."""
+    return local_root(env) / 'keys' / provider
+
+
+def _has_control(text: str) -> bool:
+    return any(ord(char) < 0x20 or ord(char) == 0x7F for char in text)
+
+
+def _without_userinfo(url: str) -> str:
+    """The URL as a refusal text may show it: no user or password."""
+    return re.sub(r'(?<=//)[^/?#]*@', '', url)
+
+
 def _host_address(url: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     """The URL's host as an IP literal (an IPv4-mapped IPv6 one unwrapped); None for a name, a short or decimal form,
     a URL with userinfo, or one that does not parse."""
+    if _has_control(url):  # urlsplit drops tab, CR and LF: the judged URL would differ from the stored one
+        return None
     try:
         parts = urlsplit(url)
         host = parts.hostname
@@ -106,16 +124,19 @@ def _is_private(url: str) -> bool:
 def url_refusal(url: str, private_ok: bool) -> str | None:
     """None when the base URL may be used: https anywhere, http to loopback, http to a private address once the user
     confirmed it at setup (private_ok). A URL with userinfo is never usable."""
+    shown = _without_userinfo(url)
+    if _has_control(url):
+        return BAD_URL.format(url=repr(shown))
     try:
         parts = urlsplit(url)
         parts.port  # noqa: B018
     except ValueError:
-        return BAD_URL.format(url=url)
+        return BAD_URL.format(url=shown)
     if parts.scheme not in ('http', 'https') or not parts.hostname or '@' in parts.netloc:
-        return BAD_URL.format(url=url)
+        return BAD_URL.format(url=shown)
     if parts.scheme == 'https' or is_loopback(url) or (private_ok and _is_private(url)):
         return None
-    return NOT_LOOPBACK_HTTP.format(url=url)
+    return NOT_LOOPBACK_HTTP.format(url=shown)
 
 
 def start_refusal(provider: LocalProvider, root: Path, recipe: bool = False) -> str | None:
@@ -159,22 +180,28 @@ def check_unchanged(provider: LocalProvider, pi_models_json: Path) -> None:
         raise changed
 
 
-def read_key(provider: LocalProvider) -> str:
+def read_key(provider: LocalProvider, env: Mapping[str, str]) -> str:
+    """The provider's key from <localRoot>/keys/<provider>, the path derived from its name. A stored keyFile that is
+    any other file is refused, never read (a hand-edited record cannot point Pi's key at another secret)."""
+    path = key_path(env, provider.name)
+    if os.path.normcase(os.path.realpath(provider.key_file)) != os.path.normcase(os.path.realpath(path)):
+        raise Refusal(KEY_PATH_CHANGED.format(name=provider.name, expected=path))
     try:
-        value = Path(provider.key_file).read_text(encoding='utf-8').strip()
+        value = path.read_text(encoding='utf-8').strip()
     except OSError:
         value = ''
     if not value:
-        raise Refusal(KEY_MISSING.format(name=provider.name, path=provider.key_file))
+        raise Refusal(KEY_MISSING.format(name=provider.name, path=path))
     return value
 
 
 def write_key(path: Path, value: str) -> None:
     """The key file, owner-only: created 0600 (POSIX) before any text goes in, then moved over the old one. Windows
     keeps the folder's own access list (the user's profile)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)  # mode counts on POSIX only
     temp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
-    descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    temp.unlink(missing_ok=True)  # a leftover of a crashed run; O_EXCL below still refuses a file planted after this
+    descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(descriptor, 'w', encoding='utf-8', newline='\n') as handle:
             handle.write(value)
@@ -189,8 +216,8 @@ def write_key(path: Path, value: str) -> None:
 
 def _text(data: dict[str, Any], key: str, name: str) -> str:
     value = data.get(key)
-    if not isinstance(value, str) or not value:
-        raise ValueError(f'local {name}: {key} {value!r}: text')
+    if not isinstance(value, str) or not value:  # never echo the value: a URL or argument may hold a secret
+        raise ValueError(f'local {name}: {key}: non-empty text')
     return value
 
 
@@ -227,7 +254,7 @@ def provider_from(name: object, data: object) -> LocalProvider:
         raise ValueError(f'local {name}: mode {mode!r}: one of {", ".join(MODES)}')
     start = data.get('start')
     if not isinstance(start, list) or not all(isinstance(item, str) and item for item in start):
-        raise ValueError(f'local {name}: start {start!r}: a list of arguments, the program first')
+        raise ValueError(f'local {name}: start: a list of non-empty arguments, the program first (values not shown)')
     return LocalProvider(
         name=name, mode=mode, base_url=_text(data, 'baseUrl', name), alias=_text(data, 'alias', name),
         key_file=_text(data, 'keyFile', name), start=tuple(start),

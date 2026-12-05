@@ -250,7 +250,7 @@ def _apply(state: Path, env: Mapping[str, str], models: Models, path: Path) -> i
                for name, entry in given.entries.items()}
     for entry in entries.values():
         check_entry(entry, env)
-    save_models(state, Models({**models.entries, **entries}, {**models.budgets, **given.budgets}))
+    save_models(state, replace(models, entries={**models.entries, **entries}, budgets={**models.budgets, **given.budgets}))
     print(f'Applied {len(entries)} model(s) and {len(given.budgets)} budget(s): '
           + (', '.join(sorted(entries) + sorted(given.budgets)) or 'nothing'))
     return 0

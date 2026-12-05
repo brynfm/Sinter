@@ -208,3 +208,16 @@ def test_usd_shows_small_values_exactly():
     assert usd(100) == '100.00'
     assert usd(0.001) == '0.001'
     assert usd(0.00194598) == '0.001946'
+
+
+def test_models_apply_keeps_local_provider_records(state, probe, tmp_path):
+    from sessions_pi_local import LocalProvider, provider_checksum
+    provider = LocalProvider('cide-local', 'on-demand', 'http://127.0.0.1:9931/v1', 'model-a', 'k', ('llama-server',),
+                             120, 10, None, None, False, False, '')
+    provider = LocalProvider(**{**provider.__dict__, 'checksum': provider_checksum(provider)})
+    save_models(state, Models({}, {}, {'cide-local': provider}))
+    haiku = {'name': 'haiku', 'model': 'anthropic/claude-haiku-4-5', 'thinking': 'off', 'tiers': ['mechanical'],
+             'atOnce': 1, 'projects': [], 'notes': ''}
+    assert pi('apply', str(_apply_file(tmp_path, [haiku], {}))) == 0
+    loaded = load_models(state)
+    assert sorted(loaded.entries) == ['haiku'] and loaded.local == {'cide-local': provider}
