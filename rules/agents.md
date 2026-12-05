@@ -93,5 +93,6 @@ every few tool calls; a report for an intelligent reader who has not seen its to
 
 Name a model by alias only (`fable`, `opus`, `sonnet`, `haiku`), never a version or dated id, in an agent call, setting,
 skill or script: a version stays behind. Settings for every model go top-level, never under `modelSettings.<model>`.
-Exception: session effort = `modelSettings.opus.effortLevel`, alias key; top-level `effortLevel` alone ran medium (2026-10-31; check: `CLAUDE_EFFORT`).
+Exceptions, alias keys: session effort = `modelSettings.opus.effortLevel`; top-level `effortLevel` alone ran medium (2026-10-31; check: `CLAUDE_EFFORT`).
+`modelSettings.<alias>.autoCompactWindow` = `"auto"`: top-level takes numbers only (Claude Code 2.1.336, 2026-12-05).
 

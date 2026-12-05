@@ -190,8 +190,10 @@ def test_the_preferences_are_one_message_and_the_compact_window_is_read_from_its
     preferences = ' '.join(step(4)[step(4).index('e. Preferences'):step(4).index('\nf. ')].split())
     assert 'ONE message' in preferences and 'ones to drop' in preferences, preferences
     assert 'one rule per message' not in preferences
-    window = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))['autoCompactWindow']
-    assert f'{window // 1000}k' not in preferences and str(window) not in preferences
+    shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))
+    windows = {model['autoCompactWindow'] for model in shared['modelSettings'].values()}
+    assert windows == {'auto'} and 'autoCompactWindow' not in shared  # j255: top-level takes numbers only
+    assert '400k' not in preferences and '400000' not in preferences
     assert '`autoCompactWindow`' in preferences and '`settings/shared.json`' in preferences
 
 

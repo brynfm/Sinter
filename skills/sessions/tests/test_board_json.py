@@ -7,6 +7,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import sessions
+import sessions_board
 import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, cli, coordinated, coordinator_file, crew, jsonl, me,
                      project, put_file, request, title, wait_on, with_spaces, write_record, write_transcript)
@@ -557,6 +558,19 @@ def test_the_board_carries_the_context_size_a_session_compacts_at(tmp_path):
         assert board_json(tmp_path)['contextCap'] == cap, value
     (tmp_path / 'settings.json').write_text('{not json', encoding='utf-8')
     assert board_json(tmp_path)['contextCap'] is None
+
+
+def test_the_sessions_models_auto_window_beats_the_top_level_one(tmp_path):
+    """j255: CIDE sets `\"auto\"` per alias (top-level takes numbers only); sessions run opus, so its entry wins and
+    `auto` reads as Claude Code's tuned window."""
+    crew(tmp_path)
+    for settings, cap in (({'modelSettings': {'opus': {'autoCompactWindow': 'auto'}}}, sessions_board.AUTO_WINDOW_TOKENS),
+                          ({'autoCompactWindow': 200000, 'modelSettings': {'opus': {'autoCompactWindow': 300000}}}, 300000),
+                          ({'autoCompactWindow': 200000, 'modelSettings': {'sonnet': {'autoCompactWindow': 'auto'}}}, 200000),
+                          ({'modelSettings': {'opus': {'autoCompactWindow': 'big'}}}, None),
+                          ({'modelSettings': ['opus']}, None)):
+        (tmp_path / 'settings.json').write_text(json.dumps(settings), encoding='utf-8')
+        assert board_json(tmp_path)['contextCap'] == cap, settings
 
 
 def test_the_board_carries_how_long_a_cache_stays_warm(tmp_path):
