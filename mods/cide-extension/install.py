@@ -3,6 +3,7 @@ it as a .vsix, then hand it to VS Code's own command line (`code --install-exten
 extension. It runs where Claude Code runs; a remote host without it still gets the themes from this machine's copy.
 On this machine JetBrains Mono (SIL Open Font License 1.1, fonts/OFL.txt) installs for this user too. A remote host:
 run `--part board` there, in a VS Code terminal connected to it (its `code` installs there): the package, no fonts.
+First it removes the two packages cide.cide replaces (RETIRED, spec D6), when VS Code lists them.
 
     python install.py                       the package and the fonts: this machine
     python install.py --part board          the package alone: run on a remote host, in a VS Code terminal
@@ -26,6 +27,9 @@ from xml.sax.saxutils import escape, quoteattr
 
 HERE = Path(__file__).resolve().parent
 PACKAGE = 'cide.vsix'  # the package's file name while it is handed to `code`
+RETIRED = ('cide.claude-board', 'cide.cide-look')  # the two packages cide.cide replaces: removed before it installs
+CLASHING = 'cide.claude-board'  # same view container and view ids as cide.cide: never both installed
+# cidelib/extensions.py holds the same two (a test keeps them equal)
 LEFT_OUT_FOLDERS = {'test', '__pycache__', 'node_modules', 'fonts'}  # fonts install to the system, not the vsix
 LEFT_OUT_FILES = {'install.py', 'tsconfig.json'}
 LEFT_OUT_SUFFIXES = {'.vsix', '.ts'}  # the TypeScript sources: the generated .js beside each ships
@@ -157,6 +161,27 @@ def install_fonts(platform=sys.platform, env=os.environ, home=None, register=_re
     return added
 
 
+def remove_retired(code: str, run) -> tuple[list, list, bool]:
+    """Uninstall each RETIRED id VS Code lists (as listed: its case). (done lines, problem lines, blocked): blocked
+    = the list failed or CLASHING stayed, so cide.cide must not install; a cide.cide-look left behind is only a
+    problem."""
+    listed = run([code, '--list-extensions'], capture_output=True, text=True)
+    if listed.returncode != 0:
+        return [], [f'VS Code could not list its extensions (exit {listed.returncode}).'], True
+    done, problems, blocked = [], [], False
+    for name in (listed.stdout or '').split():
+        if name.casefold() not in RETIRED:
+            continue
+        removed = run([code, '--uninstall-extension', name])
+        if removed.returncode == 0:
+            done.append(f'Removed the old {name} (replaced by cide.cide).')
+        else:
+            problems.append(f'VS Code could not remove the old {name} (exit {removed.returncode}); remove it by '
+                            f'hand: {code} --uninstall-extension {name}')
+            blocked = blocked or name.casefold() == CLASHING
+    return done, problems, blocked
+
+
 def main(argv, run=subprocess.run, which=shutil.which, platform=sys.platform, env=os.environ, exists=os.path.isfile):
     parser = argparse.ArgumentParser(description="Install CIDE's VS Code package: the session board and the themes.")
     parser.add_argument('--part', choices=['both', 'look', 'board'], default='both',
@@ -171,6 +196,16 @@ def main(argv, run=subprocess.run, which=shutil.which, platform=sys.platform, en
     code = args.code or find_code(platform, which=which, exists=exists, env=env)
     if code is None:
         print("VS Code's command line (`code`) was not found. Name it with --code PATH.", file=sys.stderr)
+        return 1
+    removed, problems, blocked = remove_retired(code, run)
+    for line in removed:
+        print(line)
+    for line in problems:
+        print(line, file=sys.stderr)
+    if blocked:
+        print('cide.cide was not installed: the old cide.claude-board, which holds the same views, must be gone '
+              'first.',
+              file=sys.stderr)
         return 1
     with tempfile.TemporaryDirectory() as temp:
         vsix = str(Path(temp) / PACKAGE)
@@ -192,7 +227,7 @@ def main(argv, run=subprocess.run, which=shutil.which, platform=sys.platform, en
         print(f"Fonts installed for this user: {', '.join(added)}.")
     if fonts:
         print(LOOK)
-    return 0
+    return 1 if problems else 0
 
 
 if __name__ == '__main__':

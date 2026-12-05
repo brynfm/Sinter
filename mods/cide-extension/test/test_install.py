@@ -104,29 +104,46 @@ def test_no_code_anywhere_is_none():
 
 
 class Runs:
-    def __init__(self, returncode=0):
-        self.argv = []
-        self.returncode = returncode
-        self.packed = None
+    """Stands in for VS Code's command line: answers `--list-extensions` with `listed` (stdout only when asked for as
+    text), each verb with its code in `codes` (a `('--uninstall-extension', id)` key wins); records every argv; packs
+    only on `--install-extension`."""
+    def __init__(self, listed=(), codes=None):
+        self.argv, self.listed, self.packed = [], list(listed), None
+        self.codes = {'--list-extensions': 0, '--uninstall-extension': 0, '--install-extension': 0, **(codes or {})}
 
     def __call__(self, argv, **kwargs):
         self.argv.append(argv)
-        self.packed = names(argv[2])
-        return type('Done', (), {'returncode': self.returncode})()
+        verb = argv[1]
+        if verb == '--install-extension':
+            self.packed = names(argv[2])
+        code = self.codes.get((verb, argv[2]) if len(argv) > 2 else verb, self.codes[verb])
+        asked = kwargs.get('capture_output') and kwargs.get('text')
+        stdout = '\n'.join(self.listed) + '\n' if verb == '--list-extensions' and asked else None
+        return type('Done', (), {'returncode': code, 'stdout': stdout})()
+
+    def kinds(self):
+        return [f'{argv[1]} {argv[2]}' if argv[1] == '--uninstall-extension' else argv[1] for argv in self.argv]
+
+    def installs(self):
+        return [argv for argv in self.argv if argv[1] == '--install-extension']
 
 
 class Packs(Runs):
     def __call__(self, argv, **kwargs):
         done = super().__call__(argv, **kwargs)
-        self.all = getattr(self, 'all', []) + [self.packed]
+        if argv[1] == '--install-extension':
+            self.all = getattr(self, 'all', []) + [self.packed]
         return done
+
+
+CODE = lambda name: '/usr/bin/code'  # noqa: E731
 
 
 def test_installs_one_package_and_the_fonts(capsys, fonts_installed):
     run = Packs()
-    assert install.main([], run=run, which=lambda name: '/usr/bin/code', platform='linux', env={}) == 0
-    assert len(run.argv) == 1
-    argv = run.argv[0]
+    assert install.main([], run=run, which=CODE, platform='linux', env={}) == 0
+    assert run.argv[0] == ['/usr/bin/code', '--list-extensions'] and len(run.installs()) == 1
+    argv = run.installs()[0]
     assert argv[0] == '/usr/bin/code' and argv[1] == '--install-extension' and argv[3] == '--force' and len(argv) == 4
     assert argv[2].endswith('.vsix') and not Path(argv[2]).exists()  # the package was temporary
     assert 'extension/main.js' in run.packed and 'extension/themes/cide-color-theme.json' in run.packed
@@ -148,7 +165,48 @@ def test_every_part_installs_the_one_package(capsys, fonts_installed):
 
 
 def test_a_failed_install_fails():
-    assert install.main([], run=Runs(returncode=1), which=lambda name: '/usr/bin/code', platform='linux', env={}) == 1
+    run = Runs(codes={'--install-extension': 1})
+    assert install.main([], run=run, which=CODE, platform='linux', env={}) == 1
+    assert len(run.installs()) == 1
+
+
+# -- spec D6: cide.cide replaces cide.claude-board and cide.cide-look; the installer removes them once, first
+
+def test_install_removes_the_retired_ids_first(capsys):
+    run = Runs(listed=['cide.claude-board', 'Cide.Cide-Look', 'ms-python.python'])
+    assert install.main([], run=run, which=CODE, platform='linux', env={}) == 0
+    assert run.kinds() == ['--list-extensions', '--uninstall-extension cide.claude-board',
+                           '--uninstall-extension Cide.Cide-Look', '--install-extension']
+    out = capsys.readouterr().out
+    assert 'Removed the old cide.claude-board' in out and 'Removed the old Cide.Cide-Look' in out
+
+
+def test_nothing_retired_goes_straight_to_the_install():
+    run = Runs(listed=['ms-python.python'])
+    assert install.main([], run=run, which=CODE, platform='linux', env={}) == 0
+    assert run.kinds() == ['--list-extensions', '--install-extension']
+
+
+def test_a_failed_board_removal_stops_before_installing(capsys):
+    # cide.claude-board holds the same view ids as cide.cide: never both installed.
+    run = Runs(listed=['cide.claude-board'], codes={('--uninstall-extension', 'cide.claude-board'): 1})
+    assert install.main(['--code', 'code-server'], run=run, which=CODE, platform='linux', env={}) == 1
+    assert run.installs() == []
+    assert 'code-server --uninstall-extension cide.claude-board' in capsys.readouterr().err
+
+
+def test_a_failed_look_removal_still_installs_cide(capsys):
+    run = Runs(listed=['cide.cide-look'], codes={('--uninstall-extension', 'cide.cide-look'): 1})
+    assert install.main([], run=run, which=CODE, platform='linux', env={}) == 1
+    assert len(run.installs()) == 1
+    captured = capsys.readouterr()
+    assert 'code --uninstall-extension cide.cide-look' in captured.err and 'Reload' in captured.out
+
+
+def test_a_failed_list_stops_before_installing(capsys):
+    run = Runs(codes={'--list-extensions': 1})
+    assert install.main([], run=run, which=CODE, platform='linux', env={}) == 1
+    assert run.installs() == [] and 'could not list' in capsys.readouterr().err
 
 
 def test_without_code_it_says_so_and_installs_nothing(capsys):

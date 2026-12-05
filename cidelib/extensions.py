@@ -1,10 +1,11 @@
 """Editor extensions (j293, j48): those a machine needs (`vscode_extensions` in machines/<name>.json) against each
 editor's own list of installed ones, each editor with its own command line: VS Code (`~/.vscode`, or VS Code Server's
 `~/.vscode-server` on a remote host) through `code`, code-server through `code-server`. `install` shows the step;
-`--apply` installs what is missing (a marketplace id through `<cli> --install-extension`, CIDE's own through the board's
-installer) and updates CIDE's own when CIDE's is newer. One installed but not needed is listed and removed only when the
-user names it (`--remove-extension ID`, from every editor holding it): another project of theirs may use it. A machine
-with no list has no step."""
+`--apply` installs what is missing (a marketplace id through `<cli> --install-extension`, CIDE's own, cide.cide, through
+its installer) and updates CIDE's own when CIDE's is newer. One installed but not needed is listed and removed only when
+the user names it (`--remove-extension ID`, from every editor holding it): another project of theirs may use it. The
+exception (spec D6): RETIRED, the two packages cide.cide replaces, are removed once without being named, before cide.cide
+installs, in every editor that needs it. A machine with no list has no step."""
 import importlib.util
 import os
 import posixpath
@@ -20,7 +21,11 @@ from cidelib.process import run_bounded, which_outside_start
 
 INSTALL, UPDATE, EXTRA = 'install', 'update', 'extra'
 INSTALLER = 'mods/cide-extension/install.py'
-OWN = {'cide.claude-board': ('mods/cide-extension', 'board'), 'cide.cide-look': ('mods/cide-look', 'look')}
+CIDE_EXTENSION = 'cide.cide'
+OWN = {CIDE_EXTENSION: 'mods/cide-extension'}  # CIDE's own: id -> its folder (package.json there gives the version)
+RETIRED = ('cide.claude-board', 'cide.cide-look')  # replaced by cide.cide; a list naming one means cide.cide
+CLASHING = 'cide.claude-board'  # same view container and view ids as cide.cide: its failed removal skips cide.cide
+# mods/cide-extension/install.py holds the same two (a test keeps them equal)
 KEPT = ('google.google-antigravity',)  # j215 spec D1 [22]: never offered for removal, never removed (casefold)
 INSTALL_TIMEOUT_SECONDS = 600  # CIDE's own: builds its .vsix, then installs it
 MARKETPLACE_TIMEOUT_SECONDS = 120  # a marketplace id: blocked egress must not hold an unattended install (j48 2b)
@@ -31,11 +36,11 @@ CLAUDE_CODE_OPEN_VSX_VERSION = '2.1.319'  # bumped at each Claude Code updates c
 # Coder's code-server module installs here; /tmp is anyone's, so only trusted by safe_tmp_binary (security I3).
 TMP_CODE_SERVER_ROOT = '/tmp/code-server'
 TMP_CODE_SERVER = TMP_CODE_SERVER_ROOT + '/bin/code-server'
-# A remote host's install: the look is a ui extension and its fonts are the system's, so both go on the computer that
-# draws the window (CIDE j397: installed only on the host, the theme never showed). Said by install and --apply.
-LOOK_ELSEWHERE = ('This is a remote host (VS Code Remote): the look (CIDE, JetBrains Mono) goes on the computer '
-                  'whose VS Code window you look at. There, in its CIDE clone: python mods/cide-extension/install.py '
-                  '--part look, then Developer: Reload Window; the look sets itself once.')
+# A remote host's install: fonts are the system's, so the chat's font goes on the computer that draws the window
+# (CIDE j397). Said by install and --apply.
+LOOK_ELSEWHERE = ("This is a remote host (VS Code Remote): JetBrains Mono, the chat's font, goes on the computer whose "
+                  'VS Code window you look at. There, in its CIDE clone: python mods/cide-extension/install.py, then '
+                  'Developer: Reload Window.')
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 _OWN_UID = object()  # safe_tmp_binary's default: this process's uid, None where there is none (Windows)
 
@@ -66,6 +71,7 @@ class EditorPlan:
     installed: dict  # {id: version} from its list; {} for a code-server with no list yet
     missing: list  # Steps, INSTALL or UPDATE, in the machine list's order
     extras: list  # ids installed here but not needed
+    retiring: list  # RETIRED ids installed here, only when cide.cide is needed (else they stay extras)
     cli: str | None  # code-server's, found by plan (it decides presence); VS Code's is looked up by apply, on work only
 
 
@@ -101,7 +107,7 @@ def _version(text: str) -> tuple:
 
 
 def _own_version(ctx, key: str) -> str | None:
-    path = ctx.cide / OWN[key][0] / 'package.json'
+    path = ctx.cide / OWN[key] / 'package.json'
     return str(read_json(path, f'{posix(path)}').get('version', '')) if path.is_file() else None
 
 
@@ -159,9 +165,11 @@ def _editor_plan(ctx, editor: Editor, live: dict, needed: list, cli: str | None)
         elif key in OWN and (cide := _own_version(ctx, key)) and _version(cide) > _version(here[key]):
             missing.append(Step(name, UPDATE, f'{here[key]} here; CIDE has {cide}'))
     wanted = {name.lower() for name in needed}
+    retiring = [name for old in RETIRED for name in sorted(live, key=str.lower)
+                if name.casefold() == old] if CIDE_EXTENSION in wanted else []  # RETIRED's order: CLASHING first
     extras = [name for name in sorted(live, key=str.lower)
-              if name.lower() not in wanted and name.casefold() not in KEPT]
-    return EditorPlan(editor, live, missing, extras, cli)
+              if name.lower() not in wanted and name.casefold() not in KEPT and name not in retiring]
+    return EditorPlan(editor, live, missing, extras, retiring, cli)
 
 
 def plan(ctx) -> Extensions | None:
@@ -170,6 +178,7 @@ def plan(ctx) -> Extensions | None:
         return None
     if not isinstance(needed, list) or not all(isinstance(name, str) and name for name in needed):
         raise Refusal(f'"vscode_extensions" in {context_list_label(ctx)} must be a list of extension ids.')
+    needed = list(dict.fromkeys(CIDE_EXTENSION if name.casefold() in RETIRED else name for name in needed))
     home = Path(ctx.values['home'])
     editors, vscode_counted = [], False
     for editor in EDITORS:
@@ -195,7 +204,7 @@ def _remote(ctx, extensions: Extensions) -> bool:
 
 
 def pending(extensions: Extensions | None) -> bool:
-    return extensions is not None and any(each.missing for each in extensions.editors)
+    return extensions is not None and any(each.missing or each.retiring for each in extensions.editors)
 
 
 def format_lines(ctx, extensions: Extensions | None) -> list:
@@ -212,6 +221,8 @@ def format_lines(ctx, extensions: Extensions | None) -> list:
         if not _list_path(home, each.editor).is_file():
             lines.append(f'  {label}: no list of installed extensions yet at {posix(_list_path(home, each.editor))} '
                          f'(a fresh one, or its extensions folder is set elsewhere): all needed ones install.')
+        for name in each.retiring:
+            lines.append(f'  retire   {label} {name}: replaced by {CIDE_EXTENSION}')
         for step in each.missing:
             lines.append(f'  {step.action:<8} {label} {step.id}' + (f' ({step.why})' if step.why else ''))
         for name in each.extras:
@@ -258,8 +269,8 @@ def _marketplace_id(editor: Editor, name: str) -> str:
     return f'{name}@{CLAUDE_CODE_OPEN_VSX_VERSION}' if editor is CODE_SERVER and name.lower() == CLAUDE_CODE else name
 
 
-def _no_cli_line(each: EditorPlan, removing: list) -> str:
-    """The commands to run by hand where the editor's command line is (j48 spec 2a)."""
+def _no_cli_line(each: EditorPlan, removing: list, part: str) -> str:
+    """The commands to run by hand where the editor's command line is (j48 spec 2a): retirements first."""
     if each.editor is CODE_SERVER:
         head = (f"code-server's command line was not found (looked: code-server on PATH, ~/.local/bin/code-server, "
                 f'{TMP_CODE_SERVER} inside a Coder workspace when only you can write it)')
@@ -267,10 +278,10 @@ def _no_cli_line(each: EditorPlan, removing: list) -> str:
     else:
         head, cli, code = "VS Code's command line (`code`) was not found", 'code', ''
     return head + '; run these where it is: ' + '; '.join(
-        [f'{cli} --install-extension {_marketplace_id(each.editor, step.id)}' for step in each.missing
-         if step.id.lower() not in OWN]
-        + [f'python {INSTALLER} --part {OWN[step.id.lower()][1]}{code}' for step in each.missing
-           if step.id.lower() in OWN]
+        [f'{cli} --uninstall-extension {name}' for name in each.retiring]
+        + [f'{cli} --install-extension {_marketplace_id(each.editor, step.id)}' for step in each.missing
+           if step.id.lower() not in OWN]
+        + [f'python {INSTALLER} --part {part}{code}' for step in each.missing if step.id.lower() in OWN]
         + [f'{cli} --uninstall-extension {name}' for name in removing])
 
 
@@ -284,20 +295,35 @@ def apply(ctx, extensions: Extensions | None, remove: list) -> tuple:
         return ['No VS Code or code-server here: extensions skipped.'], True
     names = {name.lower() for name in remove}
     lines, ok, reload, added = [], True, [], False
+    remote = _remote(ctx, extensions)
     for each in extensions.editors:
         label = each.editor.label
         removing = [name for name in each.extras if name.lower() in names]
-        if not each.missing and not removing:
+        if not each.missing and not removing and not each.retiring:
             continue
+        part = 'board' if each.editor is CODE_SERVER or remote else 'both'  # board: no fonts, nothing here draws text
         cli = each.cli if each.editor is CODE_SERVER else code_command(ctx)
         if cli is None:
-            lines.append(_no_cli_line(each, removing))
+            lines.append(_no_cli_line(each, removing, part))
             continue
         changed = False  # the Reload line names only an editor where one install, update or removal took
+        clashing = False  # CLASHING still here: cide.cide would bring the same views twice
+        for name in each.retiring:
+            result = run_command([cli, '--uninstall-extension', name])
+            if result == 0:
+                lines.append(f'Removed {label} {name} (replaced by {CIDE_EXTENSION})')
+                changed = True
+            else:
+                lines.append(f'{label} could not remove {name} (exit {result}); remove it by hand: {cli} '
+                             f'--uninstall-extension {name}')
+                ok = False
+                clashing = clashing or name.casefold() == CLASHING
         for step in each.missing:
-            own = OWN.get(step.id.lower())
-            if own:
-                command = ctx.values['python'].split() + [str(ctx.cide / INSTALLER), '--part', own[1], '--code', cli]
+            if step.id.lower() in OWN:
+                if clashing:
+                    lines.append(f'{label}: {step.id} not installed while {CLASHING} is there (the same views).')
+                    continue
+                command = ctx.values['python'].split() + [str(ctx.cide / INSTALLER), '--part', part, '--code', cli]
                 result = run_command(command, INSTALL_TIMEOUT_SECONDS)
                 ok = ok and result == 0
                 lines.append(f'Installed {label} {step.id}' if result == 0 else
