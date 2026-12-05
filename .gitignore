@@ -8,11 +8,6 @@ issues/
 temp/
 private-names.local.txt
 # Owner-only, on this machine alone: a clone holds no private name, person or work detail.
-/docs/*
-!/docs/macos-clone.md
-!/docs/linux-team-sandbox.md
-/skills/*/docs/
-/mods/docs/
 
 # agent worktrees (Agent isolation: worktree): never part of a change
 .claude/worktrees/
