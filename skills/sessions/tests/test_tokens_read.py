@@ -128,6 +128,13 @@ def test_unexplained_under_one_percent_on_real_shapes(tmp_path):
     assert total(after).categories['compaction summary'] > 0 and total(after).categories['output kept'] > 0
 
 
+def test_real_shapes_fixture_holds_no_real_dates():
+    # Timestamps moved by one constant to 2000-01: gaps kept, the real session days gone (j282 privacy read M1).
+    with gzip.open(FIXTURES / 'tokens_real_shapes.jsonl.gz', 'rt', encoding='utf-8') as handle:
+        stamps = [json.loads(line)['timestamp'] for line in handle if '"timestamp"' in line]
+    assert stamps and all(stamp.startswith('2000-01-') for stamp in stamps)
+
+
 def test_a_response_over_three_entries_counts_once_with_its_largest_output(tmp_path):
     merged = total(read(tmp_path, response('m1', at(0), 3, 1_000, 2_000, [8, 8, 500])))
     assert (merged.calls, merged.output) == (1, 500)

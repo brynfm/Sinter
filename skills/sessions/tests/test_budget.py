@@ -1,5 +1,5 @@
 """Tests for the day's pause (`day pause`, `day resume`) and the daily usage budget (`budget`): stage B of the
-planned-work design (docs/2026-10-14-planned-work-and-board-controls-design.md §B3, §B4)."""
+planned-work design."""
 import json
 from datetime import date, datetime, timedelta, timezone
 

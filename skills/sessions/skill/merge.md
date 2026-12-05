@@ -97,8 +97,4 @@ Snapshots never pruned. Commit restored files.
 - No live merge: sources closed first.
 - Never on another project's sessions.
 
-Evidence, owner machine only (gitignored `docs/`; `knowledge.py find --decisions session count`):
-`docs/knowledge/decisions/2026-11-29-project-session-default-five-core-roles-plus-stack-roles.md`,
-`2026-11-29-one-folder-style-one-core-session-set-per-folder-new-project.md`,
-`2026-11-29-session-default-depends-on-work-style-per-project-vs-one.md` (amended by
-`2026-11-29-cide-supports-both-work-styles-pin-down-how.md`).
+Evidence: the owner's decision notes on session counts (`knowledge.py find --decisions session count`).

@@ -341,11 +341,11 @@ def test_board_matcher_takes_every_write_tool():
 
 
 @pytest.mark.parametrize('interpreter, guard, command', [
-    ('C:/Py/python.exe', 'C:/Users/b/.gemini/config/plugins/cide/scripts/guard.py',
-     'C:/Py/python.exe C:/Users/b/.gemini/config/plugins/cide/scripts/guard.py'),
-    ('C:/Program Files/Py/python.exe', 'C:/Users/b/g.py', '"C:/Program Files/Py/python.exe" C:/Users/b/g.py'),
-    ('C:/Py/python.exe', 'C:/Users/B C/g.py', 'C:/Py/python.exe "C:/Users/B C/g.py"'),
-    ('C:/P P/python.exe', 'C:/B C/g.py', '"C:/P P/python.exe" "C:/B C/g.py"')])
+    ('C:/Py/python.exe', 'C:/Users/robin/.gemini/config/plugins/cide/scripts/guard.py',
+     'C:/Py/python.exe C:/Users/robin/.gemini/config/plugins/cide/scripts/guard.py'),
+    ('C:/Program Files/Py/python.exe', 'C:/Users/robin/g.py', '"C:/Program Files/Py/python.exe" C:/Users/robin/g.py'),
+    ('C:/Py/python.exe', 'C:/Users/Robin Lee/g.py', 'C:/Py/python.exe "C:/Users/Robin Lee/g.py"'),
+    ('C:/P P/python.exe', 'C:/Some Dir/g.py', '"C:/P P/python.exe" "C:/Some Dir/g.py"')])
 def test_hook_command_quotes_only_a_path_with_whitespace(interpreter, guard, command):
     assert antigravity.hook_command(interpreter, guard) == command
 

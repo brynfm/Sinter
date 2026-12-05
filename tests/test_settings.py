@@ -80,7 +80,7 @@ def test_a_working_language_in_the_machine_list_becomes_the_language_setting(tmp
 
 
 SCRATCHPADS = ['/tmp/claude-1000/-home-robin-p/0b1c2d/scratchpad',
-               'C:/Users/B/AppData/Local/Temp/claude/c--Dev-P/0b1c2d/scratchpad']
+               'C:/Users/robin/AppData/Local/Temp/claude/c--Dev-P/0b1c2d/scratchpad']
 
 
 def test_session_scratchpads_in_additional_directories_are_neither_read_nor_dropped():

@@ -389,11 +389,11 @@ test("tmuxName: project and session name in plain characters, so `tmux ls` reads
 
 test("terminalOptions: with tmux, attach to the session's tmux session or make it in the project folder; else a plain shell", () => {
   const s = { name: 'flight', shortId: 'b14be18e' }
-  assert.deepEqual(terminalOptions(s, 'Acme', '/home/b/dev/acme', true), {
-    name: 'flight [b14be18e]', cwd: '/home/b/dev/acme', shellPath: 'tmux',
-    shellArgs: ['new-session', '-A', '-s', 'acme-flight', '-c', '/home/b/dev/acme'],
+  assert.deepEqual(terminalOptions(s, 'Acme', '/home/robin/dev/acme', true), {
+    name: 'flight [b14be18e]', cwd: '/home/robin/dev/acme', shellPath: 'tmux',
+    shellArgs: ['new-session', '-A', '-s', 'acme-flight', '-c', '/home/robin/dev/acme'],
   })
-  assert.deepEqual(terminalOptions(s, 'Acme', '/home/b/dev/acme', false), { name: 'flight [b14be18e]', cwd: '/home/b/dev/acme' })
+  assert.deepEqual(terminalOptions(s, 'Acme', '/home/robin/dev/acme', false), { name: 'flight [b14be18e]', cwd: '/home/robin/dev/acme' })
   assert.deepEqual(terminalOptions(s, 'Acme', undefined, true).shellArgs, ['new-session', '-A', '-s', 'acme-flight'])
 })
 

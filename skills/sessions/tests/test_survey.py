@@ -61,20 +61,20 @@ def relative(here, found):
 
 def test_finds_side_by_side_repos_group_folders_and_a_clone_in_an_ignored_folder(tmp_path, capsys):
     here = project(tmp_path)
-    for path in ('infra/vm-iac', 'infra/network', 'security/docs'):
+    for path in ('infra/platform', 'infra/network', 'security/docs'):
         commit(repo(here / path), 'README.md')
     zeta = repo(here / 'zeta')
     (zeta / '.gitignore').write_text('external_repos/\n', encoding='utf-8')
     commit(zeta, 'README.md')
     commit(repo(zeta / 'external_repos' / 'k8s'), 'charts/a.yaml')
     found, unreadable = sessions.find_repositories(here)
-    assert relative(here, found) == ['infra/network', 'infra/vm-iac', 'security/docs', 'zeta', 'zeta/external_repos/k8s']
+    assert relative(here, found) == ['infra/network', 'infra/platform', 'security/docs', 'zeta', 'zeta/external_repos/k8s']
     assert unreadable == 0
     out = survey(tmp_path, capsys)
     assert out.splitlines()[0] == f'Survey of {here.as_posix()}: 5 repositories; commits in the last 90 days.'
     assert out.count('Group infra/ (2 repositories)') == 1 and 'Group security/ (1 repository)' in out
     assert 'Group zeta' not in out  # a repository, and a folder inside one, are no group
-    assert out.index('Group infra/') < out.index('infra/network (') < out.index('infra/vm-iac (')
+    assert out.index('Group infra/') < out.index('infra/network (') < out.index('infra/platform (')
 
 
 def test_the_walk_stops_at_depth_four_and_skips_hidden_and_tool_folders(tmp_path):
@@ -146,23 +146,23 @@ def test_a_remote_survey_cannot_read_is_named_and_the_rest_goes_on(tmp_path, cap
 
 def test_counts_files_and_recent_commits_by_folder_with_busiest_subfolders(tmp_path, capsys):
     here = project(tmp_path)
-    vm = repo(here / 'infra' / 'vm-iac', remote='git@gitlab.example.com:infra/vm-iac.git')
-    commit(vm, 'terraform/pbs/main.tf', days_ago=100)  # outside the window
+    vm = repo(here / 'infra' / 'platform', remote='git@gitlab.example.com:infra/platform.git')
+    commit(vm, 'terraform/backup/main.tf', days_ago=100)  # outside the window
     for _ in range(6):
-        commit(vm, 'terraform/vault/main.tf')
+        commit(vm, 'terraform/secrets/main.tf')
     for _ in range(2):
-        commit(vm, 'terraform/keycloak/main.tf')
+        commit(vm, 'terraform/login/main.tf')
     commit(vm, 'ansible/site.yml', 'ansible/roles/x.yml')
     result = sessions.survey_repository(here, vm, 90)
-    assert (result.path, result.problem) == ('infra/vm-iac', '')
-    assert result.remote == 'git@gitlab.example.com:infra/vm-iac.git'
+    assert (result.path, result.problem) == ('infra/platform', '')
+    assert result.remote == 'git@gitlab.example.com:infra/platform.git'
     assert result.commits == {'terraform': 8, 'ansible': 1}
-    assert result.sub_commits == {'terraform/vault': 6, 'terraform/keycloak': 2, 'ansible/roles': 1}
+    assert result.sub_commits == {'terraform/secrets': 6, 'terraform/login': 2, 'ansible/roles': 1}
     assert result.files == {'terraform': 3, 'ansible': 2}
     assert result.last == datetime.now(timezone.utc).strftime('%Y-%m-%d')  # HEAD's date, its zone UTC
     out = survey(tmp_path, capsys)
-    assert f'infra/vm-iac (git@gitlab.example.com:infra/vm-iac.git, last commit {result.last})' in out
-    assert '  terraform: 3 files, 8 commits (vault 6, keycloak 2)\n  ansible: 2 files, 1 commit (roles 1)\n' in out
+    assert f'infra/platform (git@gitlab.example.com:infra/platform.git, last commit {result.last})' in out
+    assert '  terraform: 3 files, 8 commits (secrets 6, login 2)\n  ansible: 2 files, 1 commit (roles 1)\n' in out
 
 
 def test_a_repository_with_no_commits_or_remote_says_so(tmp_path, capsys):
@@ -186,17 +186,17 @@ def test_reads_the_readme_line_and_recent_plans(tmp_path):
 
 def test_not_covered_compares_project_relative_paths(tmp_path, capsys):
     here = project(tmp_path)
-    vm = repo(here / 'infra' / 'vm-iac')
+    vm = repo(here / 'infra' / 'platform')
     for _ in range(6):
-        commit(vm, 'terraform/vault/main.tf')
+        commit(vm, 'terraform/secrets/main.tf')
     for _ in range(5):
         commit(vm, 'ansible/roles/web/x.yml')
     assert 'No spaces yet.' in survey(tmp_path, capsys)
-    covering = 'INFRA/VM-IAC/TERRAFORM' if sys.platform == 'win32' else 'infra/vm-iac/terraform'
+    covering = 'INFRA/PLATFORM/TERRAFORM' if sys.platform == 'win32' else 'infra/platform/terraform'
     with_spaces(tmp_path, Space('Infrastructure', 'VMs.', (), (covering,)))
     out = survey(tmp_path, capsys)
-    assert out.endswith('Not covered by any space:\n  infra/vm-iac/ansible (5 commits; roles 5)\n')
-    with_spaces(tmp_path, Space('Infrastructure', 'VMs.', (), (covering, 'infra/vm-iac/ansible')))
+    assert out.endswith('Not covered by any space:\n  infra/platform/ansible (5 commits; roles 5)\n')
+    with_spaces(tmp_path, Space('Infrastructure', 'VMs.', (), (covering, 'infra/platform/ansible')))
     assert survey(tmp_path, capsys).endswith('Every busy folder is in a space.\n')
 
 
