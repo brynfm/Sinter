@@ -14,7 +14,7 @@ tests, the test lines in its CLAUDE.md, CI test rules. Hands another session's f
 **Commands:**
 - `testing.py run`: changed paths -> targets -> run or REUSED. Pick one: `--since REF`, `--files P...` (folder =
   its files), `--full`, `--target NAME...` (exactly these), `--one TARGET TEST` (unrecorded); bare `run`: error.
-  Low priority (`CIDE_TESTS_NORMAL_PRIORITY=1`: normal); a 30 s+ target waits for a free machine; one run per target. `--full` reuses passes on identical code. `--fresh` reuses nothing; `--plan`; `--json`; `--no-record`.
+  Low priority (`CIDE_TESTS_NORMAL_PRIORITY=1`: normal); a 30 s+ target waits for a free machine; one run per target. `--fresh` reuses nothing; `--plan`; `--json`; `--no-record`.
 - `testing.py status`: runs, times, slowest, flags (`--json`; `--all`).
 - `testing.py check-map`: every file's category; exit 1 while any is unmatched (`--tracked`).
 - `testing.py checked`: records a check (clears CHECK DUE).
@@ -30,9 +30,9 @@ paths, argv `command`, `one`, `tier: full`, `inputs`, budgets, `junit`), `no_tes
 `tier: full`: `inputs` wait for the full tier, `paths` still select. Placeholders: `{python}` = the running Python; `{junit}` = the report file
 (`junit: true`); `{node}` = `CIDE_NODE`, else `node` on PATH, else VS Code's runtime (`ELECTRON_RUN_AS_NODE=1`); none found -> CANNOT RUN.
 
-**Record** (per machine, uncommitted): `{claude}/cide/tests/<repo>/` (`CIDE_TESTS_DIR`). Reuse = same content id, within `reuse_max_age_hours`. `CIDE_TESTS_NOW`: test clock, never in a real run.
+**Record** (per machine, uncommitted): `{claude}/cide/tests/<repo>/` (`CIDE_TESTS_DIR`). Reuse = same content id, within `reuse_max_age_hours`. `CIDE_TESTS_NOW`: test clock, never in a real run. A pause adds a `kind: paused` line; runs add `peak_rss_bytes`.
 
-**Flags** -> check mode: OVER BUDGET (past a budget), SLOWER (1.5x
+**Flags** -> check mode: OVER BUDGET, SLOWER (1.5x
 its recent median), FELL BACK (full_on forced full runs), CHECK DUE (30 days since `checked`, or a raised flag).
 
 **Modes** (read only the job's file):
