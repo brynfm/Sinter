@@ -8,7 +8,7 @@ the folder holding `cide.py`, wherever it is; keep the quotes.
    so the side bar's `term` keeps each session's shell alive between visits. macOS: Git comes with Apple's
    developer tools (`xcode-select --install`); install Python from python.org (the tools' `python3` is 3.9, too old).
 2. Clone or unpack CIDE, as the README says. macOS without a GitHub sign-in on that machine: docs/macos-clone.md. The first
-   clone of the private repository opens a GitHub sign-in window.
+   clone of the shared repository (private on GitHub) opens a GitHub sign-in window.
 
 `python` below is `python3` on Ubuntu and macOS (neither has `python`; Ubuntu gets one from `python-is-python3`).
 The machine list's `"python"` is what the hooks run. A machine whose policy sandboxes Bash (a Team plan on Linux):
