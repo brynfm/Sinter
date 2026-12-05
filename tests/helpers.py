@@ -1,12 +1,31 @@
 """A fake CIDE folder and a fake home with its Claude config dir, for every cide test."""
 import contextlib
+import importlib.util
 import io
 import json
 import sys
+import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+INSTALLER_FILE = 'cide.py'  # the installer at the checkout root; the rename makes it sinter.py
+INSTALLER_MODULE = 'installer_by_path'  # its module name here: never the file's stem (R2-I9)
+
+
+def load_installer(root: Path = ROOT) -> types.ModuleType:
+    """The installer loaded from its file, never `import`ed: files in the rename map's `import_only` globs reach it
+    only through here, so they hold no installer module name (R2-I9)."""
+    spec = importlib.util.spec_from_file_location(INSTALLER_MODULE, root / INSTALLER_FILE)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[INSTALLER_MODULE] = module  # dataclasses and pickling look a module up by name
+    spec.loader.exec_module(module)
+    return module
+
+
+def installer_kwargs(checkout: Path) -> dict[str, Path]:
+    """The installer main()'s checkout keyword, for `import_only` files (R2-I9; the rename renames the key)."""
+    return {'cide_dir': checkout}
 
 
 def working_python3(folder: Path) -> None:
