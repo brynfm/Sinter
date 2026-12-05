@@ -46,7 +46,7 @@ def test_each_mode_file_exists_and_skill_names_it():
 
 
 # pytest, git ls-files, git add, cargo, a Rust test binary: not the runner's
-FOREIGN_FLAGS = {'--junitxml', '--eol', '--renormalize', '--workspace', '--report-time'}
+FOREIGN_FLAGS = {'--junitxml', '--basetemp', '--eol', '--renormalize', '--workspace', '--report-time'}
 
 
 def named_words(texts) -> tuple[set, set]:
