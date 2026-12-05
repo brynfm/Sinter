@@ -54,7 +54,8 @@ No repository here: build the scaffold in the sandbox and hand it over as one zi
 In a cloud session the folder is a git clone already: no `git init`. A local folder that is not a repo yet: `git init` on the user's yes.
 
 - Look first: an empty or near-empty repo (a README, a `.gitignore`) takes every step; an existing one gets no
-  scaffold: read its README and CLAUDE.md, then propose only the missing parts, each on yes.
+  scaffold: read its README and CLAUDE.md, then propose only the missing parts, each on yes. Either way, a design
+  document still goes in `docs/design/source/<name>` (step 3's rule).
 - After the scaffold: the knowledge skill's setup mode (its `setup` command, then the project part).
 - Once the first plan's test gate passes: the testing skill's adopt mode writes `.claude/tests.json` (targets, the full
   command, a budget) and records the first full run. From then on: targeted tests while working (the testing skill's

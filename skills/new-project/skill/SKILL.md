@@ -27,6 +27,7 @@ Then the branch the survey found:
 - **An existing repo**: no scaffold. Read its README and CLAUDE.md, then propose only the missing parts, each on
   yes: look (step 4, a repo with screens), backup (step 7), test map (step 9, once it has a test command).
   Sessions (step 6) always, not on yes: only the session count is the user's to trim.
+  A design document: step 1's copy rule (`docs/design/source/<name>`, committed by default).
 - **A folder of repos**, not itself a repo: list the repos and ask which style, one message, no default and no
   recommendation. One plain line each: Per project, for development that needs its own context and parallel
   builders. Workspace, for many small or configuration repos run by one person, or for a colleague new to AI.
