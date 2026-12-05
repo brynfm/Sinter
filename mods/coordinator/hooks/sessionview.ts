@@ -118,7 +118,7 @@ async function lookAtScreenShare($: EngineInterface, chain: number) {
   }
 }
 
-// The pane's Open terminal (user, 2026-10-16): an ask beside the board's data, which the claude-board extension takes
+// The pane's Open terminal (user, 2026-10-16): an ask beside the board's data, which the CIDE extension takes
 // and opens the session's terminal as the board's term does. A pane cannot reach VS Code itself (a Link draws only
 // https:). Still there 10 s on: no window took it, and the pane says so.
 export async function askTerminal($: EngineInterface, id: string) {
@@ -132,7 +132,7 @@ export async function askTerminal($: EngineInterface, id: string) {
   await $.clock.sleep(TERMINAL_ASK_WAIT_MS)
   const left = await $.fs.read(file).catch(() => null)
   if (left !== ask) return // taken, or a later press's
-  live.terminalNote = 'Terminal not opened: no VS Code window took the ask. Reload the VS Code window (claude-board 0.8.0 or later).'
+  live.terminalNote = 'Terminal not opened: no VS Code window took the ask. Reload the VS Code window (the CIDE extension, cide.cide).'
   $.ui.invalidate('ui.render')
 }
 

@@ -18,7 +18,7 @@
 /skills/*/tests/** export-ignore
 /mods/*/tests export-ignore
 /mods/*/tests/** export-ignore
-# The mods' node tests use test/ (cide-look, vscode-board).
+# The mods' node tests use test/ (cide-extension).
 /mods/*/test export-ignore
 /mods/*/test/** export-ignore
 # A machine's own list: gitignored; if ever force-added, still never shipped.
@@ -38,8 +38,9 @@
 /.claude/rules/areas export-ignore
 /.claude/rules/areas/** export-ignore
 # Committed build output of the mods' TypeScript (mods/build/built.json lists it): `testing.py sizes` skips it.
-/mods/cide-look/extension.js linguist-generated
 /mods/coordinator/dashboard/app.js linguist-generated
 /mods/coordinator/roadmap/app.js linguist-generated
-/mods/vscode-board/board.js linguist-generated
-/mods/vscode-board/extension.js linguist-generated
+/mods/cide-extension/board.js linguist-generated
+/mods/cide-extension/extension.js linguist-generated
+/mods/cide-extension/look.js linguist-generated
+/mods/cide-extension/main.js linguist-generated
