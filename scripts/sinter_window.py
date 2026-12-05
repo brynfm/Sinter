@@ -55,7 +55,7 @@ OLD_EXTENSION = 'cide.cide'
 NEW_EXTENSION = 'sinter.sinter'
 SHARED_URL = ('cide.sharedUrl', 'sinter.sharedUrl')  # F3: old -> new, repo-local config
 SHARED_REF = ('refs/cide/shared/main', 'refs/sinter/shared/main')
-SESSION_TITLES = ('coordinator', 'dev', 'tests', 'backup', 'pm', 'pi')  # fallback when sessions.db is unreadable
+SESSION_TITLES = ('coordinator', 'dev', 'tests', 'backup', 'pm', 'pi', 'security')  # always printed; sessions.db adds
 SESSIONS_DB = ('.claude', 'session-roles', 'sessions.db')  # the project's sessions database (sessions_store.py)
 SESSION_PREFIX = 'cide '  # a session named `cide <title>` restarts as `/rename sinter <title>`
 CLAUDE_START = ('claude', '--resume')  # F9 prints it for the person, never runs it; joined from words, as the
@@ -640,7 +640,8 @@ def recorded_machine(claude: Path) -> str | None:
 
 def session_titles(checkout: Path) -> list[str] | None:
     """F9's `/rename` titles, read at F1: the project's sessions named `cide <title>`, coordinator first; read-only
-    (`mode=ro`); None when unreadable or none named so (F9 then prints SESSION_TITLES)."""
+    (`mode=ro`), joined with SESSION_TITLES (a live session can be registered in another store); None when unreadable or
+    none named so (F9 then prints SESSION_TITLES)."""
     try:
         with contextlib.closing(sqlite3.connect(f'{checkout.joinpath(*SESSIONS_DB).absolute().as_uri()}?mode=ro',
                                                 uri=True)) as db:
@@ -649,7 +650,10 @@ def session_titles(checkout: Path) -> list[str] | None:
         return None
     titles = dict.fromkeys(name[len(SESSION_PREFIX):].strip() for name in names
                            if isinstance(name, str) and name.startswith(SESSION_PREFIX))
-    return sorted((title for title in titles if title), key=lambda title: title != 'coordinator') or None
+    if not any(titles):
+        return None
+    joined = dict.fromkeys([title for title in titles if title] + list(SESSION_TITLES))
+    return sorted(joined, key=lambda title: title != 'coordinator')
 
 
 def history_folder(roots: Roots) -> Path:

@@ -366,8 +366,14 @@ def test_session_titles_from_the_project_db(tmp_path, fake):
     assert sw.session_titles(tmp_path) is None
     path = sessions_db(fake.checkout, 'cide dev', None, 'other x', 'cide security', 'cide coordinator', 'cide dev')
     before = path.read_bytes()
-    assert sw.session_titles(fake.checkout) == ['coordinator', 'dev', 'security']
+    assert sw.session_titles(fake.checkout) == ['coordinator', 'dev', 'security', 'tests', 'backup', 'pm', 'pi']
     assert path.read_bytes() == before
+    # a db without security still prints it: a live session may be registered in another store
+    db = sqlite3.connect(path)
+    db.execute("DELETE FROM sessions WHERE name = 'cide security'")
+    db.commit()
+    db.close()
+    assert 'security' in sw.session_titles(fake.checkout)
     window = sw.Window.at(fake.roots, STAMP)
     window.record['sessions'] = ['coordinator', 'security']
     text = sw.f9_text(sw.Run(window, fake.roots, fake.env))
@@ -393,7 +399,7 @@ def test_f1_asks_one_question_after_checks(fake, monkeypatch, capsys):
     assert {'procs', 'disk', 'run'} <= {event[0] for event in events[:-1]}
     record = json.loads((fake.claude / 'sinter-migration' / STAMP / 'window.json').read_text(encoding='utf-8'))
     assert record['answer'] == 'y' and 'after' in record['marks']['F1']
-    assert record['sessions'] == ['coordinator', 'dev']
+    assert record['sessions'] == ['coordinator', 'dev', *[t for t in sw.SESSION_TITLES if t not in ('coordinator', 'dev')]]
 
 
 def test_f1_refuses_without_a_y_or_n(fake, monkeypatch, capsys):
@@ -803,7 +809,7 @@ def test_full_run_reaches_f9(fake, monkeypatch, capsys):
     assert (fake.roots.stamp_folder(STAMP) / 'plan.txt').read_text(encoding='utf-8').startswith('plan:')
     tail = out.split(f9_first_line())[1]
     assert tail.index('/rename sinter coordinator') < tail.index('/rename sinter dev')
-    assert tail.count('claude --resume') == 6 and '--rollback' in tail
+    assert tail.count('claude --resume') == len(sw.SESSION_TITLES) and '--rollback' in tail
 
 
 def test_stub_rejects_unexpected_argv_and_window_aborts(fake, monkeypatch, capsys):
