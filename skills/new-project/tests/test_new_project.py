@@ -20,11 +20,82 @@ def test_skill_frontmatter():
     assert all(case in fields['description'] for case in ('empty', 'an existing repo', 'a folder of repos'))
 
 
+DESIGN_OUTLINES = {
+    'full': ['## Names', '## In one line', '## What it is', '## Who it is for', '## Features by area',
+             '## Look and feel', '## Scope', '## Not doing', '## How', '## Open questions'],
+    'one page': ['## Names', '## In one line', '## What and who', '## Must-do features', '## First build',
+                 '## Not doing', '## How', '## Open questions'],
+    'companion': ['## Names', '## Source map', '## Playback summary', '## Gap answers', '## How',
+                  '## Changes since', '## Open questions']}
+HOW_LABELS = ['- Where it runs:', '- Stack:', '- Data kept and where:', '- Outside services and accounts:',
+              '- How it reaches people:', '- How we know it works:']
+CHAT_CLAUDE_TEMPLATE = SKILL.parent.parent.parent / 'chat' / 'skills' / 'new-project' / 'templates' / 'CLAUDE.md'
+
+
+def design_outlines() -> dict[str, str]:
+    parts = re.split(r'^<!-- outline: (full|one page|companion) -->$',
+                     (TEMPLATES / 'design.md').read_text(encoding='utf-8'), flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def test_design_template_opens_with_the_product_name_and_the_status_line():
+    text = (TEMPLATES / 'design.md').read_text(encoding='utf-8')
+    lines = text.splitlines()
+    assert lines[0] == '# <Product name>'
+    assert lines[2] == 'Status: draft (<depth>), section <k> of <n>'
+    comment = text.split('<!--', 1)[1].split('-->', 1)[0]
+    assert 'status line' in comment
+    assert '`v1 agreed <date>`' in text
+
+
+def test_design_template_holds_the_full_one_page_and_companion_outlines():
+    outlines = design_outlines()
+    assert list(outlines) == list(DESIGN_OUTLINES)
+    for depth, headings in DESIGN_OUTLINES.items():
+        assert re.findall(r'^## .*$', outlines[depth], flags=re.M) == headings, depth
+
+
+def test_design_template_how_lists_where_stack_data_services_reach_checks():
+    for depth in ('full', 'one page'):
+        how = design_outlines()[depth].split('## How', 1)[1].split('\n## ', 1)[0]
+        bullets = [line for line in how.splitlines() if line.startswith('- ')]
+        assert [next(label for label in HOW_LABELS if bullet.startswith(label)) for bullet in bullets] == HOW_LABELS, depth
+        lines = how.splitlines()
+        reach = next(i for i, line in enumerate(lines) if line.startswith('- How it reaches people:'))
+        assert lines[reach + 1].startswith('- How we know it works:'), depth
+
+
+def test_design_template_companion_cites_sections_and_fills_only_silences():
+    companion = design_outlines()['companion']
+    assert 'each citing its source section' in companion
+    assert 'where the source is silent' in companion
+
+
 def test_claude_template_sections():
     text = (TEMPLATES / 'CLAUDE.md').read_text(encoding='utf-8')
     headings = re.findall(r'^#{1,2} .*$', text, re.MULTILINE)
-    assert headings == ['# <Project>', '## What it is', '## How work is checked', '## Done means',
+    assert headings == ['# <code name>', '## What it is', '## Names', '## How work is checked', '## Done means',
                         '## Architecture rules', '## Areas']
+
+
+def test_claude_template_names_hold_a_pointer_and_never_the_product_name():
+    for path in (TEMPLATES / 'CLAUDE.md', CHAT_CLAUDE_TEMPLATE):
+        text = path.read_text(encoding='utf-8')
+        names = text.split('## Names', 1)[1].split('\n## ', 1)[0]
+        assert '`<code name>`' in names, path
+        assert 'never copied here' in names, path
+        assert '`docs/design/design.md` Names' in names, path
+        assert 'Never: the product name in a file, folder, module, identifier, env var or config key name' in names, path
+        assert 'a rename changes that source' in names, path
+        bullets = [line for line in names.strip().splitlines()]
+        assert len(bullets) == 3 and all(line.startswith('- ') for line in bullets), path  # one file line each
+        assert '<Product name>' not in names, path
+
+
+def test_readme_template_title_is_the_product_name():
+    lines = (TEMPLATES / 'README.md').read_text(encoding='utf-8').splitlines()
+    assert lines[0] == '# <Product name>'
+    assert '"In one line"' in lines[2]
 
 
 def test_each_kind_of_project_has_a_paragraph():

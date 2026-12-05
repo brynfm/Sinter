@@ -1,10 +1,16 @@
-# <Project>
+# <code name>
 
 <!-- From the new-project skill. Terse, for Claude: rules first. Replace every <...>. -->
 
 ## What it is
 
-<One paragraph: what it does, who uses it, the smallest thing the user can try.>
+<One paragraph: what it does, who uses it, the smallest thing the user can try. Source: `docs/design/design.md`.>
+
+## Names
+
+- Code name: `<code name>`. Used for the folder, repo, packages, modules, file names, env vars `<CODE>_...`, config keys, data folders.
+- Product name: one source, never copied here: `docs/design/design.md` Names until the first plan, then <its code source>; a rename changes that source, the README and the design document's Names and title; nothing else is renamed.
+- Never: the product name in a file, folder, module, identifier, env var or config key name, or typed in code outside its source.
 
 ## How work is checked
 

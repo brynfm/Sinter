@@ -659,7 +659,8 @@ def test_the_testing_skill_says_what_each_flag_means(real):
 def test_new_project_ships_a_small_claude_md_with_compact_instructions(real):
     text = real[0]['skills/new-project/templates/CLAUDE.md'].decode('utf-8')
     lines = text.splitlines()
-    assert '## Compact Instructions' in lines and len(lines) <= 30
+    # spec j257 rev 4 M12 adds `## Names`; the cap holds because each Names bullet is one line
+    assert '## Compact Instructions' in lines and '## Names' in lines and len(lines) <= 35
     assert DONE_LINE not in text and NO_CREDIT_LINE not in text
     assert not re.search(r'(?i)\bbackup\b|\bsession|done means', text)
     assert 'run --since <BASE>' in text and 'testing' in text

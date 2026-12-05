@@ -1,6 +1,6 @@
-# <Project>
+# <Product name>
 
-<One line: what it is.>
+<One line: the design document's "In one line".>
 
 ## Run
 
