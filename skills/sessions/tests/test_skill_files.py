@@ -164,7 +164,7 @@ def test_suggest_md_gives_a_workspace_one_core_session_set_and_one_coordinator()
     suggest = ' '.join(text('suggest.md').split())
     assert '`Style: workspace` = one session of each for the whole folder, covering every repository' in suggest
     assert '`docs/security/audit-plan.md`, `docs/backup.md`)' in suggest and 'from inside each repository' in suggest
-    assert 'the machine record stays per machine' in suggest and 'suggested first as in any project' in suggest
+    assert 'the machine record stays per machine' in suggest and 'the core set is the folder' in suggest
     assert 'one coordinator serves the whole folder' in suggest and 'also acting as project manager' in suggest
     assert 'a project with little work is one session in its space' in suggest
 
@@ -498,5 +498,6 @@ def test_suggest_md_gives_a_new_repo_the_core_set_and_the_coordinator_first():
     # j259: a young repo gets the core five from the start; no "one session, no coordinator" threshold.
     suggest = ' '.join(text('suggest.md').split())
     assert 'A new or young repo: the core set from the start (coordinator, project manager, tests, security, backup)' in suggest
-    assert 'so it comes first and is never trimmed' in suggest
+    assert 'The coordinator comes first in every project and is never trimmed' in suggest
+    assert 'new-project: always' in suggest
     assert 'one session, no coordinator' not in suggest and 'about 3 or more sessions' not in suggest

@@ -1,6 +1,6 @@
 # Suggesting spaces and sessions
 
-Read this when the user asks you to suggest sessions (`/sessions suggest`), right after setup (offer once), and,
+Read this when the user asks you to suggest sessions (`/sessions suggest`), right after setup (offer once; new-project: always), and,
 as the coordinator, when commits, plans or requests land where no session's note covers them. `sessions.py` means
 the script in this folder, as in SKILL.md.
 
@@ -17,11 +17,11 @@ the script in this folder, as in SKILL.md.
    drop. Then the commits below decide the rest.
    **Then sessions in each space,** sized by the content: an area with steady work of its own (about 10 commits or
    more in 90 days, an open plan, or a distinct system) gets one; quiet neighbours share one. No cap: give each a
-   reason and let the user trim. A new or young repo: the core set from the start (coordinator, project manager,
-   tests, security, backup) plus the stack's roles with work now; the coordinator writes the board, so it comes
-   first and is never trimmed. Workspace: one coordinator serves the whole folder, suggested first as in any
-   project, also acting as project manager until there is a lot to plan; a project with little work is one session
-   in its space.
+   reason and let the user trim. The coordinator comes first in every project and is never trimmed: it writes the
+   board. A new or young repo: the core set from the start (coordinator, project manager, tests, security,
+   backup) plus the stack's roles with work now. Workspace: one coordinator serves the whole folder, also acting
+   as project manager until there is a lot to plan; a project with little work is one session in its space (its
+   building session; the core set is the folder's).
    **A part is what changes together:** a folder, or a vertical feature slice (its types, logic, UI and tests) where
    features cut across folders, so one session builds a feature end to end, never handing a few lines to another.
    Files every slice touches (a shared types file, the app shell): list them in the project's CLAUDE.md as

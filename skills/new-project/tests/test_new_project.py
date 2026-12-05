@@ -184,8 +184,10 @@ def test_every_setup_gets_the_board_and_the_core_session_set():
     # j259 (owner decision 2026-11-29, core five from the start): the coordinator writes the board, so setup always
     # adds it; the existing-repo branch no longer asks; the last step refuses "ready" without a coordinator.
     text = ' '.join(skill_text().split())
-    assert '`/sessions setup --user <name> --coordinator`' in text and '`sessions.py register --coordinator`' in text
+    assert '`/sessions setup --user <name> --coordinator`' in text and '`sessions.py register --note "<what it handles>" --coordinator`' in text
     assert '(coordinator, project manager, tests, security, backup;' in text and 'never the coordinator' in text
     assert "Sessions (step 6) always, not on yes: only the session count is the user's to trim." in text
-    assert 'never report the project ready while it prints `no coordinator` or no `coordinator section` line' in text
+    assert 'ready only when it prints `its coordinator section matches` and `coordinator: <name>, running`' in text
+    assert '`ok no coordinator`, or a section line missing or saying it differs, = not ready' in text
+    assert 'run once, in this folder' in text
     assert 'one session.' not in text and '~3+' not in text and 'sessions (step 6), backup' not in text

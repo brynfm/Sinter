@@ -29,8 +29,8 @@ Then the branch the survey found:
   - Per project: a session in each repo, each set up as an existing repo (or an empty one).
   - Workspace: one coordinator (also project manager until there is a lot to plan) and one tests, security and
     backup session for the whole folder; the three keep their files in each repo. Sessions set up in this folder write
-    `Style: workspace` (`sessions.py setup --coordinator --style workspace`; without the flag a first setup is per
-    project).
+    `Style: workspace` (`sessions.py setup --coordinator --style workspace`, run once, in this folder; without the flag a
+    first setup is per project).
     `git init` here; `.gitignore` lists each inner repo folder; CLAUDE.md names the repos and what each
     is. Sessions open here, and `claudeBoard.dashboardFolder` (VS Code setting) names this folder when VS Code holds
     several. Costs, said before the yes: the workspace repo tracks no code, so agent worktrees,
@@ -56,12 +56,13 @@ Steps for an empty folder, in order (no code: its branch below changes steps 1, 
 5. **Knowledge:** the knowledge skill's setup mode (`knowledge.py setup`, then the project part).
 6. **Sessions and board:** `/sessions setup --user <name> --coordinator` (needs the git repo from step 1;
    `--style workspace` on that branch), its project part drafted from CLAUDE.md and README. This session registers
-   as the coordinator (`sessions.py register --coordinator`): the coordinator writes the board. Then `/sessions
+   as the coordinator (`sessions.py register --note "<what it handles>" --coordinator`): the coordinator writes
+   the board. Then `/sessions
    suggest`, in one message: the core sessions (coordinator, project manager, tests, security, backup; workspace
    style: one set for the folder) plus the stack's `## Sessions` roles with work now, each with its name and
-   starter prompt; the user trims the count, never the coordinator. Then `sessions.py check`: in a sandboxed Bash
-   it says whether CIDE's sandbox rules are installed, and gives the user's command when not. Sandboxed: `.cache/`
-   in `.gitignore` (the rules' scratch folder).
+   starter prompt; the user trims the count, never the coordinator. In a sandboxed Bash, step 10's `sessions.py
+   check` also says whether CIDE's sandbox rules are installed, and gives the user's command when not. Sandboxed:
+   `.cache/` in `.gitignore` (the rules' scratch folder).
 7. **Backup:** the backup skill: machine mode when this machine has no record yet, then project and plan modes
    (`docs/backup.md`), run by the project's session.
 8. **First plan = walking skeleton + gates:** the thinnest end-to-end path plus gate scripts (build, test, run
@@ -74,9 +75,10 @@ Steps for an empty folder, in order (no code: its branch below changes steps 1, 
 9. **Test map:** once the first plan's test gate passes, the testing skill's adopt mode: it writes
    `.claude/tests.json` (targets with their paths, the full command, a budget) and records the first full run. From
    then on: targeted tests while working, the full suite at key gates (CIDE rule `testing`).
-10. Commit by pathspec. Then list what was set up, one line each, and run `sessions.py check`: never report the
-    project ready while it prints `no coordinator` or no `coordinator section` line (no session registered as
-    coordinator, or setup ran without `--coordinator`).
+10. Commit by pathspec. Then list what was set up, one line each, and run `sessions.py check`: ready only when it
+    prints `its coordinator section matches` and `coordinator: <name>, running`. `ok    no coordinator`, or a
+    section line missing or saying it differs, = not ready: setup with `--coordinator`, register with
+    `--coordinator`, check again.
 
 Kind of project (mix where it spans two):
 
