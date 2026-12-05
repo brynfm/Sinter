@@ -51,17 +51,20 @@ first"); leave it out everywhere else. An example, placeholders in angle bracket
    to the kind still reach you. They work only for lists the kind has, and an item named in both ends up removed.
    Your own skills, hooks and agents are never touched; after the
    apply, run `keep-local "<path>"` for each. The apply also installs the VS Code extensions the machine needs
-   (`vscode_extensions`) and lists the others as `extra`. `--remove-extension <id>` uninstalls one; check first that
-   no other project uses it. The settings set `CIDE_FABLE_SHARE`, the share of the week's Fable allowance after
+   (`vscode_extensions`) and lists the others as `extra`: those are yours, never removed for CIDE. `--remove-extension
+   <id>` is for an old CIDE extension the plan names; check first that no other project uses it. The settings set `CIDE_FABLE_SHARE`, the share of the week's Fable allowance after
    which CIDE moves work off Fable; set your own value in the list's `settings` `env`.
-   The apply checks itself and ends with `Check: pass` or `Check: FAIL`. `install` then `--apply` again after a fix, or
+   The apply checks itself and ends with `Check: pass` or `Check: FAIL`. Its "Reload Window" line can wait: reload once,
+   after step 5. `install` then `--apply` again after a fix, or
    `cide.py rollback` then `--apply` to undo the install (it refuses an item you edited since and names it). On a
    machine other than the canary, `--apply` refuses a commit the canary has not installed cleanly, and the plan says
    so. Once the canary has installed it and shared `good`, `git fetch origin good` lets it through; `--unproven`
    installs it anyway, only when you mean to.
-5. `claude plugin marketplace add "<cide>/mods"`; `claude plugin install guard@cide-mods`;
+5. `claude plugin marketplace add anthropics/claude-plugins-official` (a fresh Claude Code may not know it yet; added
+   already: it says so); `claude plugin marketplace add "<cide>/mods"`; `claude plugin install guard@cide-mods`;
    `claude plugin install coordinator@cide-mods`; `claude plugin install <each third-party plugin>` the machine
    enables (`settings/shared.json` `enabledPlugins`). Coordinator with no heavy programs: leave out `--config`.
+   `N userConfig options not yet set` after an install: nothing to do, the plugin's defaults hold.
    Then VS Code's "Developer: Reload Window" (or restart open sessions): `/reload-plugins` can miss a new mod.
    No `claude` command (Claude Code only from the VS Code extension, as on a Mac or a Remote-SSH host): use the
    extension's own, the newest under `~/.vscode/extensions` (a remote host: `~/.vscode-server/extensions`),
@@ -145,6 +148,7 @@ python3 cide.py install --harness antigravity --machine-file harness/antigravity
 Applying writes the plugin to `~/.gemini/config/plugins/cide/` and CIDE's record to `~/.gemini/cide/`. Keep
 `--harness antigravity` on every command: on a machine that also has CIDE for Claude Code, a command without it works
 on the Claude install. Another machine list works the same way, and can say `"harness": "antigravity"` itself.
+With only the Antigravity install here, a plan without the flag says so and an apply without it refuses.
 
 To check the install:
 

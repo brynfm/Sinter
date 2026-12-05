@@ -118,6 +118,18 @@ def test_select_no_record_list_key_decides(tmp_path):
     assert out.splitlines()[0].count('.gemini/config/plugins/cide') == 1
 
 
+def test_bare_install_with_only_an_antigravity_record_plans_with_a_note_and_never_applies(tmp_path):
+    # j264 item 2: a friend with Antigravity runs the README's bare install: it must not land in ~/.gemini unasked.
+    world = World(tmp_path)
+    ag(world)
+    assert world.run('install', '--machine', 'home', '--harness', 'antigravity', '--apply', now=NOW)[0] == 0
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 0 and out.splitlines()[0] == config.ONLY_ANTIGRAVITY, out
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 1 and 'pass --harness claude' in out and 'Nothing was written.' in out, out
+    assert not (world.claude / 'cide').exists()
+
+
 def test_select_default_claude(tmp_path):
     world = World(tmp_path)
     assert config.select_harness(None, world.env) == config.HarnessChoice(config.CLAUDE, False)
@@ -214,7 +226,7 @@ def test_recorded_file_under_linked_folder_refused(tmp_path):
     shutil.rmtree(plugin(world) / 'skills' / 's')
     link(clone, plugin(world) / 'skills' / 's')
     world.machine({'root': 'C:/Dev', 'skills': [], 'rules': ['one'], 'harness': 'antigravity'})
-    code, out = world.run('install', '--apply', now=NOW)
+    code, out = world.run('install', '--harness', 'antigravity', '--apply', now=NOW)
     assert code == 1 and 'symbolic link or junction' in out, out
     assert (clone / 'SKILL.md').read_bytes() == b'S'
 
@@ -555,7 +567,7 @@ def test_second_run_writes_nothing(tmp_path):
     world = World(tmp_path)
     ag(world)
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
-    code, out = world.run('install', '--apply', now=NOW)
+    code, out = world.run('install', '--harness', 'antigravity', '--apply', now=NOW)
     assert code == 0 and 'Nothing to write' in out, out
     claude_list(world)  # j215 T7: beside a Claude install holding the prefix copy, each second run still writes nothing
     assert claude_install(world, '--apply')[0] == 0 and (world.claude / CLAUDE_COPY).is_file()
@@ -571,7 +583,7 @@ def test_removed_skill_removed_through_record(tmp_path):
     world.machine({'root': 'C:/Dev', 'skills': [], 'rules': ['one'], 'harness': 'antigravity'})
     code, out = world.run('install')
     assert code == 0 and 'remove   skills/s/SKILL.md' in out, out
-    assert world.run('install', '--apply', now=NOW)[0] == 0
+    assert world.run('install', '--harness', 'antigravity', '--apply', now=NOW)[0] == 0
     assert not (plugin(world) / 'skills' / 's' / 'SKILL.md').exists()
 
 
@@ -580,7 +592,7 @@ def test_edited_plugin_file_blocks(tmp_path):
     ag(world)
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     (plugin(world) / 'rules' / 'AGENTS.md').write_bytes(b'mine\n')
-    code, out = world.run('install', '--apply', now=NOW)
+    code, out = world.run('install', '--harness', 'antigravity', '--apply', now=NOW)
     assert code == 1 and 'edited here' in out, out
     assert "install --apply --discard <id> --harness antigravity takes CIDE's" in out, out
     code, out = world.run('install')
