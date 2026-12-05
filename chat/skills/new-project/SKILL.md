@@ -27,7 +27,7 @@ Order, whatever the surface:
      document is plain text for people. Steps 2-4 read the document, never the conversation.
 2. **Stack:** reads the design document's How (where it runs, stack leaning, data, how it reaches people) and writes
    the pick back into How; a section the outline lacks: one page -> How; companion -> the source section its Source
-   map names. The stacks skill: a starter stack for this kind of app, or the design says why not.
+   map names. The stacks skill: a starter stack for this kind of app, or the document's How says why not.
 3. **Scaffold** from the templates (`<skill folder>/templates/`, `<skill folder>` = the folder this file was read
    from): `.gitignore` from `gitignore-<kind>.txt` (web, python, desktop, unreal; combine when the project mixes
    them); `README.md` and `CLAUDE.md` from their templates, placeholders filled from step 1 (README title = the

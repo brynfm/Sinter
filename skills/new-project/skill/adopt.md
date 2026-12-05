@@ -20,7 +20,7 @@ Read only. Report in plain lines:
 - Offered after Detect, before Apply: one line, skippable.
 - Knowledge core first, on that yes (`knowledge.py setup`); Apply's knowledge item then does the project part only.
 - Short form drafted from what exists (README, their docs and design documents, build files, top-level layout): one page, or a companion when a design document is found. `design-phase.md` beside this file holds the steps; the draft is played back, gaps asked.
-- An existing `docs/design/design.md` is theirs: the brought-document path; the companion goes to `docs/design/companion.md`.
+- An existing `docs/design/design.md` is theirs: the brought-document path; the companion goes to `docs/design/companion.md`, and CLAUDE.md's What it is and `## Names` point there.
 - Names: code name = the name the code uses now; product name = what users see now. One word today is fine; they part at the first product rename.
 - The phase's CLAUDE.md and README changes join Apply's one shown diff, never written alone.
 - Nothing renamed.
@@ -40,7 +40,7 @@ Runs after step 6: `register` is refused before setup.
 ## Apply
 One list shown; each item on yes, except sessions (step 6) always, not on yes: only the session count is the user's to trim.
 - CLAUDE.md: theirs kept; missing template sections appended (`## Names` among them); diff shown. One pointer line to the other agents' rule files when present.
-- Knowledge: the project part (the core ran before the design phase); existing docs indexed in place.
+- Knowledge: the project part (the core ran before the design phase, or runs now when the phase was skipped); existing docs indexed in place.
 - Tests: adopt mode of the test map on the existing test command. Step 8's gates only where none exist.
 - Look (screens): design-systems `check` report; adopt only on yes.
 - Backup, security audit plan, sessions: as for a new project.

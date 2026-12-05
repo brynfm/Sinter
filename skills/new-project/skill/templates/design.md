@@ -2,7 +2,7 @@
 
 Status: draft (<depth>), section <k> of <n>
 
-<!-- For Claude. Keep the chosen outline below, delete the other two and every comment. <depth> is full, one page or companion; the chosen depth lives in the status line, never only in a comment. Update the status line after each section. After the user's yes it reads `v1 agreed <date>`. Write for people: plain words, no jargon, nothing the reader must decode. -->
+<!-- For Claude. Keep the chosen outline below, delete the other two and every comment. <depth> is full, one page or companion; the chosen depth lives in the status line, never only in a comment. Update the status line after each section. After the user's yes it reads `Status: v1 agreed <date>`. Write for people: plain words, no jargon, nothing the reader must decode. -->
 
 <!-- outline: full -->
 ## Names
@@ -19,7 +19,7 @@ Status: draft (<depth>), section <k> of <n>
 
 ## Who it is for
 
-<Who uses it, what they want to get done, and what they use today.>
+<Who uses it, what they want to get done, what they use today, and who it is not for.>
 
 ## Features by area
 
@@ -33,8 +33,8 @@ Status: draft (<depth>), section <k> of <n>
 
 <What the first build holds and what waits for later, one line each.>
 
-First build: <what the first usable version holds>
-Later: <what waits for after the first build; no dates, no effort>
+- First build: <what the first usable version holds>
+- Later: <what waits for after the first build; no dates, no effort>
 
 ## Not doing
 

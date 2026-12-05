@@ -45,7 +45,8 @@ def test_design_template_opens_with_the_product_name_and_the_status_line():
     assert lines[2] == 'Status: draft (<depth>), section <k> of <n>'
     comment = text.split('<!--', 1)[1].split('-->', 1)[0]
     assert 'status line' in comment
-    assert '`v1 agreed <date>`' in text
+    assert '`Status: v1 agreed <date>`' in text
+    assert "who it is not for" in design_outlines()['full'].split('## Who it is for', 1)[1].split('\n## ', 1)[0]
 
 
 def test_design_template_holds_the_full_one_page_and_companion_outlines():
@@ -285,6 +286,7 @@ def test_the_design_document_is_copied_after_git_init_and_committed_by_default()
     assert 'after `git init` to `docs/design/source/<name>` and committed' in scaffold
     assert 'confidential, or very large: gitignored, its path recorded in CLAUDE.md' in scaffold
     assert '`docs/design/design.md` and `docs/design/design.html` gitignored too' in scaffold
+    assert '`docs/design/companion.md`' in scaffold and "tracked only on the user's yes" in scaffold
     assert 'README title = the product name, CLAUDE.md title = the code name' in scaffold
     assert 'kind unknown at step 1 -> step 3 completes it' in scaffold
 
@@ -338,8 +340,12 @@ def test_the_survey_offers_to_resume_an_unfinished_setup_before_the_branches():
     survey = survey_text()
     for mark in ('a line starting `Status: draft (` or `Status: v1 agreed`', 'no `.claude/rules/sessions.md`', 'an unfinished setup',
                  'done ones checked, not redone',
-                 '`draft` -> step 2 at the first open section, at the depth in the status line', '`v1 agreed` -> step 3 on'):
+                 '`draft` -> step 2 at the first open section, at the depth in the status line', '`v1 agreed` -> step 3 on',
+                 '(or `docs/design/companion.md`)', '`${CLAUDE_SKILL_DIR}/adopt.md` instead, at its Design phase or Apply',
+                 'A resume skips the two questions below'):
         assert mark in survey, mark
+    assert survey.index('A resume skips the two questions below') < survey.index('Ask once:')
+    assert survey.index('an unfinished setup') < survey.index('Ask once:')
     assert 'Status: approved' not in text
     assert text.index('an unfinished setup') < text.index('**An existing repo**')
     assert text.index('an unfinished setup') < text.index('Then the branch the survey found:')
@@ -412,10 +418,12 @@ def test_adopt_offers_the_design_phase_before_apply_and_renames_nothing():
                  "Knowledge core first, on that yes (`knowledge.py setup`); Apply's knowledge item then does the project part only.",
                  "the companion goes to `docs/design/companion.md`", 'the name the code uses now', 'what users see now',
                  "join Apply's one shown diff, never written alone", 'Nothing renamed.',
+                 'Short form drafted from what exists', 'one page, or a companion when a design document is found',
+                 "CLAUDE.md's What it is and `## Names` point there",
                  'Folder of repos: no folder-level design document', '`design-phase.md` beside this file'):
         assert mark in phase, mark
     apply = flat(text[text.index('## Apply\n'):text.index('## Never\n')])
-    assert '(`## Names` among them)' in apply and 'the core ran before the design phase' in apply
+    assert '(`## Names` among them)' in apply and 'the core ran before the design phase, or runs now when the phase was skipped' in apply
     assert 'step 0' not in text
 
 
@@ -443,11 +451,11 @@ def test_setup_steps_read_the_design_document_never_the_chat():
     steps = {3: ('3. **Stack:**', '4. **Look:**'), 4: ('4. **Look:**', '5. **Knowledge:**'),
              5: ('5. **Knowledge:**', '6. **Sessions and board:**'), 6: ('6. **Sessions and board:**', '7. **Backup:**'),
              7: ('7. **Backup:**', '8. **First plan'), 8: ('8. **First plan', '9. **Test map:**')}
-    marks = {3: ("the document's How", 'writes the pick back into How', 'the source section its Source map names', 'companion -> Changes since',
+    marks = {3: ('Steps 3-8 read the document, never the chat', "the document's How",'writes the pick back into How', 'the source section its Source map names', 'companion -> Changes since',
                  "not a well-known package name in the stack's registry", 'completes the `.gitignore`'),
              4: ('Look and feel', 'writes the adopted design system back into Look and feel'),
              5: ('`docs/design/`', 'will NOT answer: current behaviour'),
-             6: ('drafted from the design document', 'Features by area in the first build',
+             6: ('drafted from the design document', 'come from Features by area in the first build',
                  "the project manager's starter prompt names the design document (`docs/design/design.md`", 'when the document is theirs'),
              7: ('How: data kept',),
              8: ('Scope: first build', 'how we know it works', 'the product name moves into one code source', '`## Names`')}

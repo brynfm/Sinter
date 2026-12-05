@@ -2,7 +2,7 @@
 
 Step 2 of new-project, read when the phase starts and again after any compaction or in a new session (SKILL.md is re-attached, this file is not). Output: one design document, `docs/design/design.md`, built to the outline in `templates/design.md` beside this file. Steps 3-10 start only after the user's yes on it.
 
-Do not invoke the brainstorming skill: its gate ends in a plan and its spec path is its own. Brainstorming and grilling are sources of the method (Method), never run as skills here.
+Do not invoke the brainstorming skill: its gate ends in a plan and its spec path is its own. Brainstorming and grilling are sources of the method (Method); grilling runs as a skill only for rounds the user asks for.
 
 Place: the survey settled the code name; step 1 made the scaffold and copied any brought document; the knowledge core ran; then this phase.
 
@@ -11,7 +11,7 @@ Place: the survey settled the code name; step 1 made the scaffold and copied any
 One mechanism for every input: the user's idea in their words, a brought document, or notes and a brief.
 - Pick the outline for the chosen depth (Depth). Sections the input covers: played back, one screen, for the user to confirm or correct. Sections it does not cover and contradictions: gaps.
 - The input covers a section = it answers it, not only mentions it. Treat the input's silence as open, never as agreement.
-- Gaps: ranked by build impact, asked one at a time, never re-ask what the input answers. Gaps are measured against the chosen depth's outline: uncovered sections are gaps; sections of a deeper outline are not.
+- Gaps: ranked by build impact, asked one at a time, never re-ask what the input answers. Gaps are measured against the chosen depth's outline (a companion: the full or one-page outline its kind gets, Depth): uncovered sections are gaps; sections of a deeper outline are not.
 - User says "enough": the remaining sections go to Open questions.
 - A brought document: Brought document. Reading it (PDF by page ranges, DOCX via `docx_text.py` beside this file, text whole; part by part when long) is SKILL.md step 2.
 
@@ -20,14 +20,14 @@ One mechanism for every input: the user's idea in their words, a brought documen
 - Claude recommends a depth by kind in one line, for an idea and a brought document alike. A document's length is evidence, never the rule. The user picks and may switch at any time.
 - full: a game; a product others use; several feature areas.
 - one page: a tool for the user or a small team; a script; a document or media job.
-- companion: the user brought a design document (Brought document). Its depth is the companion outline; the user may still ask for the full outline or the one page.
+- companion: the file's outline when the user brought a design document (Brought document); the status line says `companion`. Depth by kind still applies: gaps are the full or one-page outline's sections the source leaves open (adopt's short form: one page), answered in Gap answers; full adds the independent review (End of phase). After a compaction, take the kind's depth again. The user may ask for the full or one-page outline instead of a companion.
 - Floor: one page. No skip for a new project: setup reads names, scope and How from the document.
 - Existing repo or adopt: offered, skippable.
 - Depth lives in the status line under the title, `Status: draft (<depth>), section <k> of <n>`, with `<depth>` = `full`, `one page` or `companion`. Update it after each section. Resume reads it there; no separate depth comment.
 
 ## Size and pace
 
-- At the start, say the chosen depth's expected size: full about 30 questions, about 60 minutes; one page: one draft and one correcting reply, about 10 minutes (estimate 2026-12-05, unmeasured: the dry run replaces it). Replace the estimate with the dated measurement when the dry run has one.
+- At the start, say the chosen depth's expected size: full about 30 questions, about 60 minutes; one page: one draft and one correcting reply, about 10 minutes; companion: one playback, then the gaps, their count said once the source is read (estimate 2026-12-05, unmeasured: the dry run replaces it). Replace the estimate with the dated measurement when the dry run has one.
 - Each question carries "section k of n".
 - The user may answer "Take your recommendations for this section": that one reply settles every open point of that section with Claude's recommended answers, marked as such in the document.
 - one page = draft then confirm: draft the whole page from the user's first message and any brought document, recommended answers marked; the user corrects in one reply; ask more only where a correction leaves a contradiction.
@@ -44,7 +44,13 @@ Full depth:
 - Work system or deployment: project-analysis is this phase (need, options, decision). `design.md` is the one-page outline, each section citing the analysis's section; setup reads `design.md` as for any project.
 - Features by area: an area is a part one building session owns. Per feature: what the user does and sees; must or later.
 - Scope: the first build is the smallest thing the user can try (step 8's walking skeleton). Later work as groups; no dates, no effort.
-- How: where it runs (decides the language), stack leaning or "the stacks skill picks", data kept and where, outside services and accounts, how it reaches people, how we know it works (checks the user can see).
+- How, one bullet per template label:
+  - Where it runs: decides the language.
+  - Stack: a leaning, or "the stacks skill picks".
+  - Data kept and where.
+  - Outside services and accounts.
+  - How it reaches people.
+  - How we know it works: checks the user can see.
 
 one page: the draft-then-confirm flow (Size and pace). companion: Brought document.
 
@@ -67,7 +73,7 @@ Every new project has a code name and a product name, two separate words, both s
 - Where each is used: the code name in the project folder, repo, packages, modules, namespaces, executables, file names, env vars, config keys, data, cache and log folders, session names and board label, CLAUDE.md title and Names, doc file names. The product name in one source (the document's Names until step 8, then one source in the code: the stack's display-name setting, else one constant or string resource) read by the UI, window title, installer display name and about box; plus the README title and first line, the document title, `docs/project-overview.md` first line, site, store pages and release notes.
 - Never: the product name in a file, folder, module, identifier, env var or config key name, or typed in code outside its source. The design document's file name is fixed: `docs/design/design.md`.
 - CLAUDE.md `## Names` holds the code name and a pointer to the product name's source; never a copy of the product name.
-- Product rename: a rename changes the code source, the README, and the design document's Names and title; nothing else is renamed. Also the `docs/project-overview.md` first line and people pages (site, store); grep living people docs for the old name; one `knowledge.py decide` note. No file, folder, module, env var, session or repo is renamed.
+- Product rename: change the code source, the README, the design document's Names and title, the `docs/project-overview.md` first line and people pages (site, store); grep living people docs for the old name; one `knowledge.py decide` note. No file, folder, module, env var, session or repo is renamed.
 - Adopt: code name = the name the code uses now; product name = what users see now; one word today is fine. Nothing renamed.
 
 ## Brought document
@@ -82,7 +88,7 @@ Every new project has a code name and a product name, two separate words, both s
 
 When step 1's source is gitignored, or the user calls the idea confidential:
 - `design.md` (and the companion, and `design.html` once rendered) are gitignored beside the source by default, before any commit; their paths recorded in CLAUDE.md.
-- Committed only on the user's yes. Setup reads them locally.
+- Tracked only on the user's yes (its `.gitignore` line removed, then committed). Setup reads them locally.
 - CLAUDE.md and README lines drawn from the document are shown to the user before their commit.
 - The v1 decision note names the path only, never the content.
 - Data the product keeps and that is confidential: the private-data skill, named at step 3.
@@ -98,9 +104,10 @@ When step 1's source is gitignored, or the user calls the idea confidential:
 
 ## Resume
 
-- Trigger: `docs/design/design.md` holds a line starting exactly `Status: draft (` or `Status: v1 agreed`, and `.claude/rules/sessions.md` is absent. Any other `Status:` line (an adopted repo's own document) is not a setup draft: no resume.
+- Trigger: `docs/design/design.md` or `docs/design/companion.md` holds a line starting exactly `Status: draft (` or `Status: v1 agreed`. Any other `Status:` line (an adopted repo's own document) is not a setup draft: no resume.
+- `.claude/rules/sessions.md` absent: an unfinished setup (the SKILL.md survey offers it); code older than the document = an adopt that stopped: `adopt.md` beside this file, at its Design phase (`draft`) or Apply (`v1 agreed`). Present (an existing CIDE repo offered the phase): a `draft` line = the phase stopped: resume the document only.
 - `Status: draft (...)`: read `<depth>` and `<k>` from the line, re-read this file and the document, and continue at the first open section. Do not re-ask what the document answers.
-- `Status: v1 agreed`: setup from step 3. Each step checks its own output first and skips what is done.
+- `Status: v1 agreed`: setup from step 3 (an adopt: Apply). Each step checks its own output first and skips what is done.
 - Done steps are checked, not redone: never overwrite an existing `docs/design/design.md`, nor any other file that exists.
 
 ## Setup reads the document

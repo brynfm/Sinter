@@ -32,8 +32,15 @@ def test_the_brainstorming_skill_is_not_invoked():
 
 
 def test_depth_is_the_users_choice_floored_and_kept_in_the_status_line():
-    assert_marks('## Depth', ('Floor: one page', 'Existing repo or adopt: offered, skippable',
+    assert_marks('## Depth', ('Claude recommends a depth by kind', 'Floor: one page', 'Existing repo or adopt: offered, skippable',
                               'Status: draft (<depth>), section <k> of <n>'))
+
+
+def test_a_companion_still_gets_the_depth_of_its_kind():
+    # final review I1: gaps for a brought document come from the full or one-page outline, never the companion's own
+    assert_marks('## Depth', ('Depth by kind still applies', "the full or one-page outline's sections the source leaves open",
+                              'full adds the independent review', 'After a compaction, take the kind\'s depth again'))
+    assert_marks('## Inputs', ('a companion: the full or one-page outline its kind gets',))
 
 
 def test_inputs_are_played_back_and_uncovered_sections_asked():
@@ -41,15 +48,19 @@ def test_inputs_are_played_back_and_uncovered_sections_asked():
 
 
 def test_size_and_pace_keep_the_phase_short():
-    assert_marks('## Size and pace', ('"Take your recommendations for this section"', 'unmeasured'))
+    assert_marks('## Size and pace', ('"Take your recommendations for this section"', 'unmeasured',
+                                      'Each question carries "section k of n"', 'one page = draft then confirm',
+                                      'companion: one playback, then the gaps'))
 
 
 def test_method_asks_with_recommended_answers_and_never_invents():
-    assert_marks('## Method', ('one question at a time', 'Never invent', 'project-analysis is this phase'))
+    assert_marks('## Method', ('one question at a time', 'Never invent', 'project-analysis is this phase',
+                               'How, one bullet per template label:', '- Where it runs: decides the language.',
+                               '- How we know it works: checks the user can see.'))
 
 
 def test_output_is_plain_text_for_people_with_no_second_copy():
-    assert_marks('## Output', ('for people', 'humanizer', 'no terse copy'))
+    assert_marks('## Output', ('for people', 'humanizer', 'no terse copy', 'Never: "not X but Y" contrasts'))
 
 
 def test_names_rule_keeps_the_product_name_out_of_files():
@@ -63,7 +74,8 @@ def test_a_brought_document_gets_a_companion_and_is_never_edited():
 
 
 def test_confidential_design_documents_stay_out_of_git():
-    assert_marks('## Confidential', ('gitignored beside the source', 'before any commit'))
+    assert_marks('## Confidential', ('gitignored beside the source', 'the companion', 'before any commit',
+                                     "Tracked only on the user's yes (its `.gitignore` line removed, then committed)"))
 
 
 def test_end_of_phase_is_playback_yes_decision_note_and_later_changes():
@@ -73,12 +85,13 @@ def test_end_of_phase_is_playback_yes_decision_note_and_later_changes():
 
 def test_resume_matches_only_the_templates_status_forms_and_never_overwrites():
     assert_marks('## Resume', ('first open section', 'never overwrite an existing `docs/design/design.md`',
-                               'Status: draft (', 'Status: v1 agreed'))
+                               'Status: draft (', 'Status: v1 agreed', '`docs/design/companion.md`',
+                               'code older than the document = an adopt that stopped', 'resume the document only'))
 
 
 def test_setup_reads_the_document_never_the_chat_and_maps_the_other_outlines():
     assert_marks('## Setup reads the document', ('never the chat', 'the source section its Source map names',
-                                                 'never the source'))
+                                                 'never the source', '| 8 First plan | Scope: first build'))
 
 
 def test_shipped_text_holds_no_job_id_url_machine_path_or_skill_dir():

@@ -20,21 +20,22 @@ Nothing is made, moved, renamed or deleted before the survey and the user's yes.
    - candidate design documents (top two levels: `*.pdf`, `*.docx`, `*.md` with design, GDD, brief or spec in the
      name).
 
+   Resume check: `docs/design/design.md` (or `docs/design/companion.md`) with a line starting `Status: draft (` or
+   `Status: v1 agreed` and no `.claude/rules/sessions.md` = an unfinished setup (any other `Status:` line: an adopted
+   repo's own document, no resume). Offer to resume: the empty-folder steps, done ones checked, not redone (existing
+   files never overwritten); `draft` -> step 2 at the first open section, at the depth in the status line; `v1 agreed`
+   -> step 3 on; each step checks its own output first. Code older than the document (an adopt that stopped):
+   `${CLAUDE_SKILL_DIR}/adopt.md` instead, at its Design phase or Apply. A resume skips the two questions below.
+
    Ask once: "Do you have a design document, brief or notes?" (a path or an attachment). Nothing is copied yet.
 
    Code name, empty or near-empty folder: ask "Will people see `<folder>` as the product's name?" No, and the folder
    name fits `lowercase ASCII letters and digits, starting with a letter`: the folder name is the code name. Yes, or no
    fit: one plain line why a project has two names (the code name in files and systems, neutral and fixed; the product
    name people see, free to change), a few neutral candidates, then `the user makes a new empty folder named with the
-   chosen code name`, opens a session there and `runs new-project again` (Windows refuses renaming a folder open as a
-   session's working folder; the old empty folder is theirs to delete). Keeping the product-name folder: only as the
+   chosen code name`, opens a session there and `runs new-project again` (Windows cannot rename a folder a session has
+   open; the old one is theirs to delete). Keeping the product-name folder: only as the
    user's explicit choice, recorded by `knowledge.py decide` once the knowledge core exists (before step 2).
-
-   Resume check: `docs/design/design.md` with a line starting `Status: draft (` or `Status: v1 agreed` and no
-   `.claude/rules/sessions.md` = an unfinished setup (only the template's two forms match; any other `Status:` line is
-   an adopted repo's own document and goes to the existing-repo branch). Offer to resume: the empty-folder steps, done
-   ones checked, not redone (existing files never overwritten); `draft` -> step 2 at the first open section, at the
-   depth in the status line; `v1 agreed` -> step 3 on; each step checks its own output first.
 
 Then the branch the survey found:
 - **Empty or near-empty** (nothing, or only leftovers, a README, a `.gitignore`): the steps below.
@@ -70,11 +71,12 @@ Steps 3-10 only after the user's yes on the design document.
 1. **Scaffold** (templates in `${CLAUDE_SKILL_DIR}/templates/`): `git init` unless already a repo; `.gitignore` from
    `gitignore-<kind>.txt` (web, python, desktop, unreal; combine when the project mixes them; kind unknown at step 1
    -> step 3 completes it); `README.md` and `CLAUDE.md` from their templates, placeholders left for step 2 (README
-   title = the product name, CLAUDE.md title = the code name (step 2 fills both)). An existing README or CLAUDE.md is
+   title = the product name, CLAUDE.md title = the code name). An existing README or CLAUDE.md is
    never overwritten: show which template sections it lacks, ask. A design document the user gave: copied after
    `git init` to `docs/design/source/<name>` and committed; one the user calls confidential, or very large:
    gitignored, its path recorded in CLAUDE.md. Confidential (that source, or an idea the user calls confidential):
-   `docs/design/design.md` and `docs/design/design.html` gitignored too; committed only on the user's yes.
+   `docs/design/design.md` and `docs/design/design.html` gitignored too (and `docs/design/companion.md` when made),
+   before any commit; tracked only on the user's yes.
 2. **Project design document:** `${CLAUDE_SKILL_DIR}/design-phase.md` runs the phase (read it first). Do not invoke
    the brainstorming skill. Input = the user's idea, a brief, notes or a document; output = `docs/design/design.md`
    from `templates/design.md` (an existing one is resumed, never overwritten). Depth by kind, the user picks; no skip
@@ -93,12 +95,11 @@ Steps 3-10 only after the user's yes on the design document.
      never edited.
 
    Ends with the user's yes on the one-screen playback, then `knowledge.py decide` (the document at v1), commit by
-   pathspec, and a markdown link to `docs/design/design.md` for the user. CLAUDE.md "What it is" and `## Names`, the
-   README title and first line come from the document.
-3. **Stack:** A section the chosen outline lacks: one page -> First build / Must-do features / How; companion -> the
-   source section its Source map names. Picks written back: one page -> How; companion -> Changes since (the source
-   never edited). Reads the document's How (where it runs, stack leaning, data, how it reaches people) and writes the
-   pick back into How. The stacks skill: a starter stack for this kind of app, or the document's How says why not.
+   pathspec, and a markdown link to `docs/design/design.md` for the user.
+3. **Stack:** Steps 3-8 read the document, never the chat. A section the chosen outline lacks: one page -> First
+   build / Must-do features / How; companion -> the source section its Source map names. Picks written back: one page
+   -> How; companion -> Changes since (the source never edited). Reads the document's How and writes the pick back
+   into How. The stacks skill: a starter stack for this kind of app, or the document's How says why not.
    Language by the Languages rule (CIDE `rules/languages.md`): where the code runs decides. Code name: not a
    well-known package name in the stack's registry, re-asked only on a clash. Kind unknown at step 1: completes the
    `.gitignore`.
@@ -107,7 +108,7 @@ Steps 3-10 only after the user's yes on the design document.
    without UI. `python "$HOME/.claude/skills/design-systems/design_system.py" list`, then `adopt <name>` (plan),
    then `--apply` (`python3` where `python` is absent); `--to` where the stack's app loads assets (Dash under gui/:
    `--to web=gui/assets --to python=gui`); writes the adopted design system back into Look and feel.
-5. **Knowledge:** the knowledge skill's setup mode (core ran before step 2: `knowledge.py setup`), then the project
+5. **Knowledge:** the knowledge skill's setup mode, then the project
    part: one row `docs/design/` (what, who, scope, names; will NOT answer: current behaviour).
 6. **Sessions and board:** `/sessions setup --user <name> --coordinator` (needs the git repo from step 1;
    `--style workspace` on that branch), its project part drafted from the design document. This session registers
@@ -115,9 +116,9 @@ Steps 3-10 only after the user's yes on the design document.
    the board. Then `/sessions
    suggest`, in one message: the core sessions (coordinator, project manager, tests, security, backup; workspace
    style: one set for the folder) plus the stack's `## Sessions` roles with work now, each with its name and
-   starter prompt; the user trims the count, never the coordinator. Building parts from Features by area in the first build; starter
-   prompts cite sections; the project manager's starter prompt names the design document (`docs/design/design.md`, or
-   the companion `docs/design/companion.md` when the document is theirs). Each starter prompt also goes in
+   starter prompt; the user trims the count, never the coordinator. Building parts come from Features by area in the first build;
+   starter prompts cite sections; the project manager's starter prompt names the design document
+   (`docs/design/design.md`, and the companion `docs/design/companion.md` when the document is theirs). Each starter prompt also goes in
    `docs/sessions/<name>.md`: the user pastes it from the file. Without the coordinator mod or CIDE extension (plain
    CLI, sandbox, web: no board in a side bar): run `sessions.py board --publish` once, tell the user to open
    `.claude/session-roles/dashboard/index.html` in a browser, and that `--loop` (a background command in this
