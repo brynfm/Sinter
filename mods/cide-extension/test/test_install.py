@@ -3,7 +3,10 @@
     python -m pytest cide-extension/test/test_install.py
 """
 import json
+import os
 import re
+import shlex
+import subprocess
 
 import pytest
 import shutil
@@ -201,6 +204,34 @@ def test_a_failed_look_removal_still_installs_cide(capsys):
     assert len(run.installs()) == 1
     captured = capsys.readouterr()
     assert 'code --uninstall-extension cide.cide-look' in captured.err and 'Reload' in captured.out
+
+
+def test_removals_follow_retired_order_not_the_listed_order():
+    run = Runs(listed=['Cide.Cide-Look', 'cide.claude-board'])
+    assert install.main([], run=run, which=CODE, platform='linux', env={}) == 0
+    assert run.kinds() == ['--list-extensions', '--uninstall-extension cide.claude-board',
+                           '--uninstall-extension Cide.Cide-Look', '--install-extension']
+
+
+def test_near_miss_ids_are_never_removed():
+    run = Runs(listed=['cide.claude-board-dev', 'acme.cide-look', 'acme.claude-board', 'cide.cide'])
+    assert install.main([], run=run, which=CODE, platform='linux', env={}) == 0
+    assert run.kinds() == ['--list-extensions', '--install-extension']
+
+
+def test_retired_done_neither_lists_nor_removes():
+    # cide.py install --apply has removed them already, its own failures said once.
+    run = Runs(listed=['cide.claude-board', 'cide.cide-look'])
+    assert install.main(['--retired-done'], run=run, which=CODE, platform='linux', env={}) == 0
+    assert run.kinds() == ['--install-extension']
+
+
+def test_a_hand_run_command_quotes_a_path_with_spaces(capsys):
+    code = 'C:/Apps/Microsoft VS Code/bin/code.cmd'
+    shown = subprocess.list2cmdline([code]) if os.name == 'nt' else shlex.quote(code)
+    run = Runs(listed=['cide.cide-look'], codes={('--uninstall-extension', 'cide.cide-look'): 1})
+    assert install.main(['--code', code], run=run, which=CODE, platform='linux', env={}) == 1
+    assert f'remove it by hand: {shown} --uninstall-extension cide.cide-look' in capsys.readouterr().err
 
 
 def test_a_failed_list_stops_before_installing(capsys):

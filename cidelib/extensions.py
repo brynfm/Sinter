@@ -9,6 +9,7 @@ installs, in every editor that needs it. A machine with no list has no step."""
 import importlib.util
 import os
 import posixpath
+import shlex
 import shutil
 import stat as stat_module
 import subprocess
@@ -265,6 +266,11 @@ def code_command(ctx) -> str | None:
     return module.find_code(sys.platform)
 
 
+def _shown(cli: str) -> str:
+    """A command line as pasted into this system's shell: quoted when it holds a space (a found code.cmd path)."""
+    return subprocess.list2cmdline([cli]) if os.name == 'nt' else shlex.quote(cli)
+
+
 def _marketplace_id(editor: Editor, name: str) -> str:
     return f'{name}@{CLAUDE_CODE_OPEN_VSX_VERSION}' if editor is CODE_SERVER and name.lower() == CLAUDE_CODE else name
 
@@ -314,7 +320,7 @@ def apply(ctx, extensions: Extensions | None, remove: list) -> tuple:
                 lines.append(f'Removed {label} {name} (replaced by {CIDE_EXTENSION})')
                 changed = True
             else:
-                lines.append(f'{label} could not remove {name} (exit {result}); remove it by hand: {cli} '
+                lines.append(f'{label} could not remove {name} (exit {result}); remove it by hand: {_shown(cli)} '
                              f'--uninstall-extension {name}')
                 ok = False
                 clashing = clashing or name.casefold() == CLASHING
@@ -323,7 +329,9 @@ def apply(ctx, extensions: Extensions | None, remove: list) -> tuple:
                 if clashing:
                     lines.append(f'{label}: {step.id} not installed while {CLASHING} is there (the same views).')
                     continue
-                command = ctx.values['python'].split() + [str(ctx.cide / INSTALLER), '--part', part, '--code', cli]
+                # --retired-done: install.py must not redo the removals above (a failure would be said twice)
+                command = ctx.values['python'].split() + [str(ctx.cide / INSTALLER), '--part', part, '--retired-done',
+                                                          '--code', cli]
                 result = run_command(command, INSTALL_TIMEOUT_SECONDS)
                 ok = ok and result == 0
                 lines.append(f'Installed {label} {step.id}' if result == 0 else

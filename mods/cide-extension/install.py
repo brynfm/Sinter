@@ -3,7 +3,8 @@ it as a .vsix, then hand it to VS Code's own command line (`code --install-exten
 extension. It runs where Claude Code runs; a remote host without it still gets the themes from this machine's copy.
 On this machine JetBrains Mono (SIL Open Font License 1.1, fonts/OFL.txt) installs for this user too. A remote host:
 run `--part board` there, in a VS Code terminal connected to it (its `code` installs there): the package, no fonts.
-First it removes the two packages cide.cide replaces (RETIRED, spec D6), when VS Code lists them.
+First it removes the two packages cide.cide replaces (RETIRED, spec D6), when VS Code lists them; `cide.py install
+--apply` has done that itself and passes --retired-done.
 
     python install.py                       the package and the fonts: this machine
     python install.py --part board          the package alone: run on a remote host, in a VS Code terminal
@@ -11,12 +12,14 @@ First it removes the two packages cide.cide replaces (RETIRED, spec D6), when VS
     python install.py --vsix PATH           pack only, to PATH
     python install.py --code PATH           use this VS Code command line; default `code` on PATH, else where VS
                                             Code installs it on this system
+    python install.py --retired-done        skip removing the old packages (cide.py install --apply did)
 
 Python 3 alone, any system. Reload the VS Code window after installing.
 """
 import argparse
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -161,23 +164,27 @@ def install_fonts(platform=sys.platform, env=os.environ, home=None, register=_re
     return added
 
 
+def shown(command: str) -> str:
+    """A command line as pasted into this system's shell: quoted when it holds a space."""
+    return subprocess.list2cmdline([command]) if os.name == 'nt' else shlex.quote(command)
+
+
 def remove_retired(code: str, run) -> tuple[list, list, bool]:
-    """Uninstall each RETIRED id VS Code lists (as listed: its case). (done lines, problem lines, blocked): blocked
-    = the list failed or CLASHING stayed, so cide.cide must not install; a cide.cide-look left behind is only a
-    problem."""
+    """Uninstall each RETIRED id VS Code lists (as listed: its case), in RETIRED's order (CLASHING first). (done
+    lines, problem lines, blocked): blocked = the list failed or CLASHING stayed, so cide.cide must not install; a
+    cide.cide-look left behind is only a problem."""
     listed = run([code, '--list-extensions'], capture_output=True, text=True)
     if listed.returncode != 0:
         return [], [f'VS Code could not list its extensions (exit {listed.returncode}).'], True
+    names = (listed.stdout or '').split()
     done, problems, blocked = [], [], False
-    for name in (listed.stdout or '').split():
-        if name.casefold() not in RETIRED:
-            continue
+    for name in [name for old in RETIRED for name in names if name.casefold() == old]:
         removed = run([code, '--uninstall-extension', name])
         if removed.returncode == 0:
             done.append(f'Removed the old {name} (replaced by cide.cide).')
         else:
             problems.append(f'VS Code could not remove the old {name} (exit {removed.returncode}); remove it by '
-                            f'hand: {code} --uninstall-extension {name}')
+                            f'hand: {shown(code)} --uninstall-extension {name}')
             blocked = blocked or name.casefold() == CLASHING
     return done, problems, blocked
 
@@ -188,6 +195,8 @@ def main(argv, run=subprocess.run, which=shutil.which, platform=sys.platform, en
                         help='board: a remote host (no fonts); look or both (default): this machine, with JetBrains Mono')
     parser.add_argument('--vsix', help='write the package here and stop')
     parser.add_argument('--code', help="VS Code's command line")
+    parser.add_argument('--retired-done', action='store_true',
+                        help='skip removing the old cide.claude-board, cide.cide-look: cide.py install --apply did')
     args = parser.parse_args(argv)
     if args.vsix:
         build_vsix(HERE, args.vsix)
@@ -197,7 +206,7 @@ def main(argv, run=subprocess.run, which=shutil.which, platform=sys.platform, en
     if code is None:
         print("VS Code's command line (`code`) was not found. Name it with --code PATH.", file=sys.stderr)
         return 1
-    removed, problems, blocked = remove_retired(code, run)
+    removed, problems, blocked = ([], [], False) if args.retired_done else remove_retired(code, run)
     for line in removed:
         print(line)
     for line in problems:
