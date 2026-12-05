@@ -167,6 +167,8 @@
         "skills/stacks/skill/pieces/gate-scripts.md": "4414558b1cfc60a0f25574cc29b6ab12f97d60c0a279f77f419f1c3bbfcf09a9",
         "skills/stacks/skill/pieces/test-selection.md": "be27b77081689b65d3b1166b752941a5b838c76658c3ec0690c46ec05046f898",
         "skills/stacks/skill/pieces/vercel.md": "bdfe9dc906436d78fa5850ef08ed397bdd01af108e76894e34a9152080e162ca",
+        "skills/stacks/skill/pieces/pwa.md": "90a5643e967c55da4f140ec5db52ca2a191356dee1a230d23fc5c27afa4a75f0",
+        "skills/stacks/skill/pieces/electron.md": "062904031c998dfce3e73b0c2eeb87dbf07d23b2526f2dffd65e36883cd997b5",
         "skills/stacks/skill/pieces/nextjs.md": "ec62e58fb9bdfae6f8c8d317dc0ac6607ae1867e3e8db4d5fbdf23b894f4acb4",
         "skills/stacks/skill/stacks/media-production.md": "49a742cea31f39e790cee1be7aca6f421bf58f8bc4a233729de7eac7146f49bd"
       },
@@ -290,6 +292,37 @@
         {
           "path": "pieces/egui-eframe-tray.md",
           "source": "skills/stacks/skill/pieces/egui-eframe-tray.md",
+          "action": "copy"
+        },
+        {
+          "path": "pieces/electron.md",
+          "source": "skills/stacks/skill/pieces/electron.md",
+          "action": "copy",
+          "why": "names dash, a Dash-only piece not packed",
+          "replace": [
+            {
+              "old": "- One user on own machine, data app -> dash in the browser (proven).",
+              "new": "- One user on own machine, data app -> a local stack (not in this pack).",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "path": "pieces/pwa.md",
+          "source": "skills/stacks/skill/pieces/pwa.md",
+          "action": "copy",
+          "why": "names dash, a Dash-only piece not packed",
+          "replace": [
+            {
+              "old": "- One user on own machine, data and charts -> dash (proven), served locally.",
+              "new": "- One user on own machine, data and charts -> a local stack (not in this pack).",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "path": "pieces/tauri.md",
+          "source": "skills/stacks/skill/pieces/tauri.md",
           "action": "copy"
         },
         {
@@ -2122,6 +2155,11 @@
     "schedule": "built-in Claude Code command: routines never use it"
   },
   "allow": [
+    {
+      "file": "skills/stacks/pieces/pwa.md",
+      "term": "sw.js",
+      "why": "the service worker file every PWA serves, named in a lesson, not a packed script"
+    },
     {
       "file": "skills/stacks/pieces/decision-records.md",
       "term": "CONTEXT.md",
