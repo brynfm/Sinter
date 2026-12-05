@@ -12,7 +12,8 @@ import sessions_pi_local as local
 import sessions_pi_state as pi_state
 from sessions_base import Refusal
 from sessions_pi_local import (LocalProvider, check_unchanged, is_loopback, key_env_name, local_data, local_from,
-                               local_root, provider_checksum, read_key, start_refusal, url_refusal, write_key)
+                               key_path, local_root, provider_checksum, read_key, start_refusal, url_refusal,
+                               write_key)
 from sessions_pi_state import Models, load_models, save_models
 
 
@@ -54,6 +55,22 @@ def test_url_refusal():
     assert url_refusal('http://localhost/v1', True) is not None
     assert url_refusal('http://127.0.0.1@example.com/v1', True) is not None
     assert url_refusal('ftp://127.0.0.1/v1', False) is not None
+
+
+def test_refusal_texts_never_echo_userinfo():
+    for url in ('http://user:hunter2@example.com/v1', 'https://user:hunter2@example.com/v1',
+                'http://hunter2@127.0.0.1/v1', 'http://10.0.0.2:80@evil.example/v1'):
+        for private_ok in (False, True):
+            text = url_refusal(url, private_ok)
+            assert text is not None and 'hunter2' not in text and 'user:' not in text and '10.0.0.2:80@' not in text
+
+
+@pytest.mark.parametrize('url', ['http://127.0.0.1/v1', 'https://example.com/v1'])
+@pytest.mark.parametrize('char', ['\t', '\r', '\n', '\x00', '\x1f', '\x7f'])
+def test_control_characters_refuse_the_url(url, char):
+    for bad in (url.replace('//', '//' + char, 1), url + char, url.replace('/v1', char + '/v1')):
+        assert not is_loopback(bad)
+        assert url_refusal(bad, True) is not None
 
 
 def test_key_env_name():
@@ -146,6 +163,17 @@ def test_local_from_names_the_bad_field():
         local_from({'Bad Name': good['cide-local']})
 
 
+def test_bad_start_message_never_prints_the_argument_list():
+    good = local_data({'cide-local': make_provider()})['cide-local']
+    for start in (['llama-server', '--api-key', 'sk-secret-123', 7], 'sk-secret-123', ['', 'sk-secret-123']):
+        with pytest.raises(ValueError, match='start') as error:
+            local_from({'cide-local': {**good, 'start': start}})
+        assert 'sk-secret-123' not in str(error.value)
+    with pytest.raises(ValueError, match='baseUrl') as error:
+        local_from({'cide-local': {**good, 'baseUrl': ['http://u:sk-secret-123@h']}})
+    assert 'sk-secret-123' not in str(error.value)
+
+
 def test_models_json_with_bad_local_is_damaged(tmp_path):
     (tmp_path / 'models.json').write_text(json.dumps({'local': {'x': {'mode': 'nope'}}}), encoding='utf-8')
     with pytest.raises(Refusal):
@@ -163,22 +191,53 @@ def test_agent_dir_seam_is_confined_by_conftest(tmp_path):
 
 
 def test_write_and_read_key(tmp_path):
-    path = tmp_path / 'keys' / 'cide-local'
+    path = key_path({}, 'cide-local')
+    assert path == local_root({}) / 'keys' / 'cide-local'
     write_key(path, 'secret-value\n')
     provider = make_provider(key_file=str(path))
-    assert read_key(provider) == 'secret-value'
+    assert read_key(provider, {}) == 'secret-value'
     write_key(path, 'second')
-    assert read_key(provider) == 'second'
+    assert read_key(provider, {}) == 'second'
     assert [item.name for item in path.parent.iterdir()] == ['cide-local']  # no temp left behind
 
 
-def test_read_key_missing_or_empty_refuses(tmp_path):
+def test_read_key_missing_or_empty_refuses():
+    provider = make_provider(key_file=str(key_path({}, 'cide-local')))
     with pytest.raises(Refusal, match='cide-local'):
-        read_key(make_provider(key_file=str(tmp_path / 'none')))
-    empty = tmp_path / 'empty'
-    empty.write_text('\n', encoding='utf-8')
+        read_key(provider, {})
+    write_key(key_path({}, 'cide-local'), '\n')
     with pytest.raises(Refusal, match='cide-local'):
-        read_key(make_provider(key_file=str(empty)))
+        read_key(provider, {})
+
+
+def test_read_key_never_follows_a_stored_path(tmp_path):
+    """A record's keyFile that is not <localRoot>/keys/<provider> is refused: the file is never read."""
+    stray = tmp_path / 'stray-secret'
+    stray.write_text('not-for-pi', encoding='utf-8')
+    with pytest.raises(Refusal, match='cide-local') as error:
+        read_key(make_provider(key_file=str(stray)), {})
+    assert 'not-for-pi' not in str(error.value)
+    with pytest.raises(Refusal, match='cide-local'):
+        read_key(make_provider(name='cide-local', key_file=str(key_path({}, 'other'))), {})
+
+
+def test_write_key_creates_exclusively(tmp_path, monkeypatch):
+    seen = []
+    real_open = os.open
+
+    def spy(path, flags, mode=0o777, **kwargs):
+        seen.append((flags, mode))
+        return real_open(path, flags, mode, **kwargs)
+
+    monkeypatch.setattr(os, 'open', spy)
+    write_key(tmp_path / 'keys' / 'p', 'secret')
+    assert seen and all(flags & os.O_EXCL and flags & os.O_CREAT and mode == 0o600 for flags, mode in seen)
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='POSIX file modes')
+def test_keys_folder_is_owner_only_posix(tmp_path):
+    write_key(tmp_path / 'keys' / 'p', 'secret')
+    assert (tmp_path / 'keys').stat().st_mode & 0o777 == 0o700
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='POSIX file modes')
