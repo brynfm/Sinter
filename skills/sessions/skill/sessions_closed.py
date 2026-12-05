@@ -10,8 +10,11 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sessions_base import read_title, SESSION_ID, SID_SHAPE
-from sessions_files import project_root
+from collections.abc import Mapping
+
+from sessions_base import read_title, record_state, State, SESSION_ID, SID_SHAPE
+from sessions_directory import find_caller
+from sessions_files import load_session_files, project_root
 
 CLOSED_DAYS = 30  # fixed window, no flag
 CWD_READ_BYTES = 262_144  # the first user line carries "cwd"; a line can be huge (pasted content), so bound the scan
@@ -77,6 +80,11 @@ def _relative(root: Path, project: Path) -> str:
     return '/'.join(real[len(project_parts):])
 
 
+def _usable_cwd(cwd: str) -> bool:
+    """Absolute and free of NUL: an empty or relative cwd would resolve against this process's folder."""
+    return bool(cwd) and chr(0) not in cwd and os.path.isabs(cwd)
+
+
 def _whole_id(text: str) -> bool:
     return SESSION_ID.fullmatch(text) is not None and len(text) == len(SID_SHAPE)
 
@@ -109,13 +117,14 @@ def closed_sessions(claude_root: Path, project: Path, skip_ids: frozenset[str], 
                 if (now.timestamp() - stat.st_mtime) / SECONDS_PER_DAY > CLOSED_DAYS:
                     continue
                 cwd = transcript_cwd(path)
-                if cwd is None or not _within(cwd, project_parts):
+                if cwd is None or not _usable_cwd(cwd) or not _within(cwd, project_parts):
                     continue
                 title = read_title(path, path.stem)
-            except OSError:
+                folder_below = _relative(project_root(Path(cwd)), project)
+            except (OSError, ValueError):  # ValueError: a path op refused a malformed cwd
                 continue
             found.append(ClosedSession(path.stem, title, datetime.fromtimestamp(stat.st_mtime, timezone.utc),
-                                       stat.st_size, _relative(project_root(Path(cwd)), project)))
+                                       stat.st_size, folder_below))
     found.sort(key=lambda session: session.last_active, reverse=True)
     return found
 
@@ -137,3 +146,14 @@ def format_closed(project: Path, sessions: list[ClosedSession], running_known: b
     if not running_known:
         lines.append('Running sessions could not be read: some listed may still be open.')
     return '\n'.join(lines)
+
+
+def run_closed(root: Path, env: Mapping[str, str], now: datetime) -> int:
+    """`closed`: this folder's closed conversations, printed. Reads only: no database is made, nothing is written.
+    Skipped as running: every project's live record (an inner repository's session is another project's row) and
+    every conversation this project's database holds. Records that cannot be read: listed anyway, with a warning."""
+    caller = find_caller(root, env, need_records=False)
+    skip_ids = {record.session_id for record in caller.records if record_state(record) is not State.GONE}
+    skip_ids |= set(load_session_files(caller.root))
+    print(format_closed(caller.root, closed_sessions(root, caller.root, frozenset(skip_ids), now), caller.records_read))
+    return 0
