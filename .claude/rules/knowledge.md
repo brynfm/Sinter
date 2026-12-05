@@ -15,7 +15,7 @@
 | How CIDE is changed: principles, traps | `CLAUDE.md`, `.claude/rules/areas/` | how to install or use CIDE |
 | What CIDE does, daily use, install | README.md, INSTALL.md, mods/README.md | why a design was chosen |
 | What a machine gets | `rules/`, `skills/*/skill/`, `hooks/`, `agents/`, `settings/`, `mods/` | rules for developing CIDE |
-| Why: designs, plans, reviews, evidence | `docs/` (gitignored, owner-only; a clone has only the two colleague docs) | current behaviour: read the code |
+| Why: designs, plans, reviews, evidence | `docs/` (private repo; never published; a clone of shared has only the two colleague docs) | current behaviour: read the code |
 | Open work, handovers | `sessions.py jobs`, `temp/` (gitignored) | settled rules |
 
-`docs/knowledge/` sits under gitignored `docs/`: owner-only. A fact a clone needs -> `CLAUDE.md` or an area file.
+`docs/knowledge/` sits under `docs/`: private repo only, never published. A fact a clone needs -> `CLAUDE.md` or an area file.
