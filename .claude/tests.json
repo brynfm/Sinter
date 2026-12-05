@@ -240,6 +240,7 @@
       "name": "private-names",
       "budget_seconds": 20,
       "paths": ["**"],
+      "inputs": ["tests/conftest.py", "tests/helpers.py"],
       "command": ["{python}", "-m", "pytest", "tests/test_capture.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}", "-k",
                   "private_name", "--junitxml={junit}"],
       "junit": true,

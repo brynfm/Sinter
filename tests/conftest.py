@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -21,8 +22,13 @@ import pytest
 CONFINED_PREFIXES = ('test_migrate', 'test_rename_map', 'test_old_names', 'test_stub', 'test_window_')
 ROOT_VARIABLES = ('CLAUDE_CONFIG_DIR', 'USERPROFILE', 'HOME', 'LOCALAPPDATA', 'APPDATA')
 REFUSED_PROGRAMS = frozenset({'claude', 'code', 'code-insiders', 'agy', 'antigravity', 'schtasks'})
-SHELLS = frozenset({'cmd', 'powershell', 'pwsh', 'sh', 'bash'})  # their command argument is checked too
-SHELL_COMMAND_FLAGS = frozenset({'/c', '/k', '-c', '-command'})
+SHELLS = frozenset({'cmd', 'powershell', 'pwsh', 'sh', 'bash', 'zsh', 'dash'})  # their arguments are command text
+TOOL_WORDS = re.compile(r'(?<![\w.-])(?:' + '|'.join(sorted(map(re.escape, REFUSED_PROGRAMS), key=len, reverse=True))
+                        + r')(?=\.(?:exe|cmd|bat|com|ps1)\b|[^\w./\\-]|$)')
+# After a product env prefix (helpers.env_prefixes(), old and new): each names a state file or folder in the shipped
+# code, so a developer shell's value would point confined code at the real place. XDG_* too, off Windows.
+ROOT_MOVING_NAMES = ('ACCOUNTS', 'AG_STATE', 'BACKUP_MACHINE', 'DESIGN_SYSTEMS_SHIPPED', 'PI_GUARD_CONFIG', 'PI_STATE',
+                     'TESTS_DIR')
 FONT_KEY = r'Software\Microsoft\Windows NT\CurrentVersion\Fonts'
 
 
@@ -114,33 +120,52 @@ def _stem(program: str) -> str:
     return os.path.splitext(name)[0].casefold()
 
 
-def program_stems(args, executable=None) -> list[str]:
-    """The program a Popen call starts, case-folded stems: the executable, the first argument, and for a shell the
-    command after its /c, -c or -Command flag."""
+def command_words(text: str) -> list[str]:
+    """Listed programs named as a word in command text, case-folded: `code`, `Code.exe`, `C:/x/claude.exe`; never a
+    folder (`.claude/`, `/code/`) or a longer word (`claude-notes`)."""
+    return TOOL_WORDS.findall(text.casefold())
+
+
+def refused_programs(args, executable=None) -> list[str]:
+    """The listed programs a Popen call would reach: the executable's and first argument's stems; every word of a
+    command string (shell=True, a Windows command line); a shell's arguments (bash -lc, cmd /c start, -Command)."""
     if isinstance(args, (str, bytes, os.PathLike)):
-        parts = _split(os.fsdecode(args))
+        text = os.fsdecode(args)
+        parts, commands = _split(text), [text]
     else:
         parts = [os.fsdecode(part) for part in args]
-    stems = [_stem(os.fsdecode(executable))] if executable else []
-    if parts:
-        stems.append(_stem(parts[0]))
-        if _stem(parts[0]) in SHELLS:
-            for position, part in enumerate(parts[1:-1], start=1):
-                if part.casefold() in SHELL_COMMAND_FLAGS:
-                    inner = _split(' '.join(parts[position + 1:]))
-                    if inner:
-                        stems.append(_stem(inner[0]))
-                    break
-    return stems
+        commands = [' '.join(parts[1:])] if parts and _stem(parts[0]) in SHELLS else []
+    stems = ([_stem(os.fsdecode(executable))] if executable else []) + ([_stem(parts[0])] if parts else [])
+    return [stem for stem in stems if stem in REFUSED_PROGRAMS] + [word for text in commands
+                                                                    for word in command_words(text)]
+
+
+def _refuse(refused: list[str], what) -> None:
+    if refused:
+        raise RefusedProgram(f'confined test: {refused[0]} refused (fake its seam): {what!r}')
 
 
 def _guarded(original):
     def execute_child(self, args, executable, *rest, **named):
-        refused = [stem for stem in program_stems(args, executable) if stem in REFUSED_PROGRAMS]
-        if refused:
-            raise RefusedProgram(f'confined test: {refused[0]} refused (fake its seam): {args!r}')
+        _refuse(refused_programs(args, executable), args)
         return original(self, args, executable, *rest, **named)
     return execute_child
+
+
+def _guarded_system(original):
+    def system(command):
+        _refuse(command_words(os.fsdecode(command)), command)
+        return original(command)
+    return system
+
+
+def _guarded_startfile(original):
+    def startfile(*args, **named):
+        text = ' '.join(os.fsdecode(value) for value in (*args, *named.values())
+                        if isinstance(value, (str, bytes, os.PathLike)))
+        _refuse(command_words(text), text)
+        return original(*args, **named)
+    return startfile
 
 
 @dataclass
@@ -148,28 +173,51 @@ class ConfinedRoots:
     base: Path  # the temp folder every root sits under
     home: Path
     env: dict[str, str] = field(default_factory=dict)  # each ROOT_VARIABLES name -> its temp path
+    cleared: tuple[str, ...] = ()  # root-moving variables removed (or made sure absent)
 
 
-@pytest.fixture(autouse=True)
-def confine_roots(request, monkeypatch, tmp_path_factory):
-    """Confined modules only (CONFINED_PREFIXES); every other test sees None and runs as before."""
-    if not request.path.name.startswith(CONFINED_PREFIXES):
-        yield None
-        return
-    base = tmp_path_factory.mktemp('confined')
+@contextlib.contextmanager
+def confined(monkeypatch, base: Path, registry, env_prefixes: tuple[str, ...],
+             platform: str = sys.platform) -> Iterator[ConfinedRoots]:
+    """Every root under `base`, root-moving variables cleared, the programs guard on, `registry` kept exactly."""
     home = base / 'home'
     paths = {'CLAUDE_CONFIG_DIR': home / '.claude', 'USERPROFILE': home, 'HOME': home,
              'LOCALAPPDATA': base / 'local', 'APPDATA': base / 'appdata'}
     for name, path in paths.items():
         path.mkdir(parents=True, exist_ok=True)
         monkeypatch.setenv(name, str(path))
+    cleared = [prefix + name for prefix in env_prefixes for name in ROOT_MOVING_NAMES]
+    if platform != 'win32':
+        cleared += [name for name in os.environ if name.startswith('XDG_')]
+    for name in cleared:
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(Path, 'home', classmethod(lambda cls: home))
     monkeypatch.setattr(subprocess.Popen, '_execute_child', _guarded(subprocess.Popen._execute_child))
-    with font_registry_kept(FONT_REGISTRY):
-        yield ConfinedRoots(base, home, {name: str(path) for name, path in paths.items()})
+    monkeypatch.setattr(os, 'system', _guarded_system(os.system))
+    if hasattr(os, 'startfile'):
+        monkeypatch.setattr(os, 'startfile', _guarded_startfile(os.startfile))
+    with font_registry_kept(registry):
+        yield ConfinedRoots(base, home, {name: str(path) for name, path in paths.items()}, tuple(cleared))
 
 
 @pytest.fixture
-def fonts_kept():
-    """The confinement's font guard, for a test that hands it a fake registry."""
-    return font_registry_kept
+def font_registry():
+    """The registry confine_roots keeps: HKCU's font list (a test module may override this fixture with a fake)."""
+    return FONT_REGISTRY
+
+
+@pytest.fixture(autouse=True)
+def confine_roots(request, monkeypatch, tmp_path_factory, font_registry):
+    """Confined modules only (CONFINED_PREFIXES); every other test sees None and runs as before."""
+    if not request.path.name.startswith(CONFINED_PREFIXES):
+        yield None
+        return
+    from helpers import env_prefixes  # here: only confined modules read the product's prefixes
+    with confined(monkeypatch, tmp_path_factory.mktemp('confined'), font_registry, env_prefixes()) as roots:
+        yield roots
+
+
+@pytest.fixture
+def confinement():
+    """`confined` itself, for a test that drives it with planted variables or a fake registry."""
+    return confined

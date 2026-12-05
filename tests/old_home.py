@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sqlite3
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -61,21 +63,25 @@ class OldHome:
             state / 'backup' / BACKUP_STAMP / OLD_FIRST_BACKUP_MARK, self.claude / 'hooks' / OLD_NOTICE_HOOK,
             self.local / OLD_STATE / 'pi', self.appdata / 'Code' / 'User' / 'settings.json',
             self.project / '.claude' / 'session-roles' / 'sessions.db') if not path.exists()]
-        wal = state / (TOKENS_DB + '-wal')
-        if not (wal.is_file() and wal.stat().st_size):
-            gaps.append(f'{wal}: the write-ahead log holding a row')
+        gaps += _wal_row_gaps(state)
         record = _json(state / 'installed.json')
         gaps += [f'installed.json: {key}' for key in (OLD_RECORD_KEY, OLD_BEFORE_FIELD) if key not in record]
-        machine = _text(state / 'machine.json')
-        gaps += [f'machine.json: {token}' for token in OLD_MACHINE_TOKENS if token not in machine]
+        values = _strings(_json(state / 'machine.json'))
+        gaps += [f'machine.json: {token}' for token in OLD_MACHINE_TOKENS
+                 if not any(_names_token(value, token) for value in values)]
         settings = _json(self.claude / 'settings.json')
+        hook = f'python "{(self.claude / "hooks" / OLD_NOTICE_HOOK).as_posix()}"'
+        commands = [entry.get('command') for group in settings.get('hooks', {}).get('SessionStart', [])
+                    for entry in group.get('hooks', [])]
+        if hook not in commands:
+            gaps.append('settings.json: SessionStart hook ' + hook)
         if OLD_ENV_PREFIX + 'FABLE_SHARE' not in settings.get('env', {}):
             gaps.append('settings.json: env ' + OLD_ENV_PREFIX + 'FABLE_SHARE')
         if OLD_HANDOFF_ALLOW not in settings.get('permissions', {}).get('allow', []):
             gaps.append('settings.json: ' + OLD_HANDOFF_ALLOW)
-        gaps += _plugin_gaps(self.claude, self.plugins, self.marketplace)
+        gaps += _plugin_gaps(self.claude, self)
         for account in self.account_dirs:
-            gaps += _plugin_gaps(account, self.plugins, self.marketplace)
+            gaps += _plugin_gaps(account, self)
         if self.antigravity:
             gaps += [str(path) for path in (self.gemini / 'config' / 'plugins' / OLD_AG_PLUGIN / 'plugin.json',
                                             self.gemini / 'antigravity' / 'plugin_data' / OLD_AG_PLUGIN,
@@ -88,6 +94,7 @@ class OldHome:
         new = self.claude / NEW_STATE
         if new.exists():
             gaps += [f'new state: {child}' for child in sorted(new.iterdir()) if child.name != 'tests']
+        gaps += [f'new state: {path}' for path in (self.gemini / NEW_STATE, self.local / NEW_STATE) if path.exists()]
         return gaps
 
     def assert_old(self) -> None:
@@ -262,21 +269,74 @@ def _sessions_db(project: Path) -> None:
         'cwd': str(project), 'updatedAt': '2026-11-01T10:00:00Z'})
 
 
-def _plugin_gaps(claude: Path, plugins: dict[str, bool], marketplace: bool) -> list[str]:
-    """The old marketplace's plugin state in one config folder: settings keys, registry files, cache, store, data."""
+def _plugin_gaps(claude: Path, built: OldHome) -> list[str]:
+    """The old marketplace's plugin state in one config folder: settings keys and options, registry files, cache,
+    store (its notices:/backup: keys for the checkout), data."""
     settings, folder = _json(claude / 'settings.json'), claude / 'plugins'
     installed = _json(folder / 'installed_plugins.json').get('plugins', {})
     gaps = []
-    if marketplace and (OLD_MARKETPLACE not in settings.get('extraKnownMarketplaces', {})
-                        or OLD_MARKETPLACE not in _json(folder / 'known_marketplaces.json')):
+    if built.marketplace and (OLD_MARKETPLACE not in settings.get('extraKnownMarketplaces', {})
+                              or OLD_MARKETPLACE not in _json(folder / 'known_marketplaces.json')):
         gaps.append(f'{claude}: marketplace {OLD_MARKETPLACE}')
-    for name, enabled in plugins.items():
+    place = built.checkout.as_posix()
+    for name, enabled in built.plugins.items():
         key = f'{name}@{OLD_MARKETPLACE}'
         if settings.get('enabledPlugins', {}).get(key) is not enabled or key not in installed:
             gaps.append(f'{claude}: plugin {key}')
-        gaps += [str(path) for path in (folder / 'cache' / OLD_MARKETPLACE / name,
-                                        folder / 'store' / store_file(name, OLD_MARKETPLACE),
+        if settings.get('pluginConfigs', {}).get(key, {}).get('options') != PLUGIN_OPTIONS.get(name, {'option': 1}):
+            gaps.append(f'{claude}: pluginConfigs {key} options')
+        store = folder / 'store' / store_file(name, OLD_MARKETPLACE)
+        gaps += [f'{store}: key {kind}:{place}' for kind in ('notices', 'backup')
+                 if f'{kind}:{place}' not in _json(store)]
+        gaps += [str(path) for path in (folder / 'cache' / OLD_MARKETPLACE / name, store,
                                         folder / 'data' / f'{name}-{OLD_MARKETPLACE}') if not path.exists()]
+    return gaps
+
+
+def _strings(data) -> list[str]:
+    """Every string value in a JSON document, at any depth."""
+    if isinstance(data, str):
+        return [data]
+    if isinstance(data, dict):
+        return [text for value in data.values() for text in _strings(value)]
+    if isinstance(data, list):
+        return [text for value in data for text in _strings(value)]
+    return []
+
+
+def _names_token(value: str, token: str) -> bool:
+    """A machine-list value holds `token` as a whole: an id equal to it, a plugin id ending in it (an `@` token), or a
+    placeholder path starting with it."""
+    return value == token or (token.startswith('@') and value.endswith(token)) or value.startswith(token + '/')
+
+
+def _meta_names(database: Path) -> list[str]:
+    connection = sqlite3.connect(database)
+    try:
+        return [row[0] for row in connection.execute('SELECT name FROM meta')]
+    except sqlite3.Error:
+        return []
+    finally:
+        connection.close()
+
+
+def _wal_row_gaps(state: Path) -> list[str]:
+    """The token store's WAL-only row: absent from a copy of the main file alone, present with its -wal. Copies in a
+    scratch folder: opening the real files would checkpoint them."""
+    database, wal = state / TOKENS_DB, state / (TOKENS_DB + '-wal')
+    if not (database.is_file() and wal.is_file()):
+        return [f'{database}: the main file and its write-ahead log']
+    gaps = []
+    with tempfile.TemporaryDirectory() as scratch:
+        alone, both = Path(scratch) / 'alone', Path(scratch) / 'both'
+        for folder, names in ((alone, (database,)), (both, (database, wal))):
+            folder.mkdir()
+            for path in names:
+                shutil.copy2(path, folder / path.name)
+        if WAL_ONLY_ROW[0] in _meta_names(alone / TOKENS_DB):
+            gaps.append(f'{TOKENS_DB}: the main file alone holds {WAL_ONLY_ROW[0]}: not only in the write-ahead log')
+        if WAL_ONLY_ROW[0] not in _meta_names(both / TOKENS_DB):
+            gaps.append(f'{TOKENS_DB}: the write-ahead log does not hold {WAL_ONLY_ROW[0]}')
     return gaps
 
 

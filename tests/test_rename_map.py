@@ -2,6 +2,7 @@
 Excluded from the rename itself: it holds old-name fixtures on purpose."""
 import importlib.util
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -251,3 +252,131 @@ def test_shipped_map_paths_are_token_rewrites():
 def test_malformed_token_refused(tmp_path, entry):
     with pytest.raises(rename.MapError):
         make_map(tmp_path, tokens=[entry])
+
+
+READER_FILES = {
+    'a.py': 'import re\nOLD_RE = re.compile(r"cide[(]")\nSTATE = "cide"\n',
+    'b.ts': "export const OLD_RE = /cide[(]/u\nconst OLD_LABEL = 'cide (old' // note [\nconst STATE = `cide ${(1)}`\n",
+    'c.json': '{\n  "OLD_KEY": "cide [",\n  "state": "cide"\n}\n',
+}
+
+
+def test_reader_span_ignores_brackets_inside_strings(tmp_path):
+    rules = make_map(tmp_path, readers=[['a.py', 'OLD_RE', None], ['b.ts', 'OLD_RE', None],
+                                        ['b.ts', 'OLD_LABEL', None], ['c.json', 'OLD_KEY', None]])
+    for name, text in READER_FILES.items():
+        expected = '\n'.join(line if 'OLD_' in line else line.replace('cide', 'sinter') for line in text.split('\n'))
+        assert rename.rewrite_text(text, rules, name)[0] == expected, name
+    repo = make_repo(tmp_path, READER_FILES)
+    assert rename.gate(repo, rules) == ['a.py:3: STATE = "cide"', 'b.ts:3: const STATE = `cide ${(1)}`',
+                                        'c.json:3: "state": "cide"']
+
+
+def test_reader_span_to_end_of_file_refused(tmp_path):
+    rules = make_map(tmp_path, readers=[['b.ts', 'OLD_LIST', None], ['a.py', 'OLD_LIST', None]])
+    files = {'b.ts': "const OLD_LIST = [\n  'cide',\nconst STATE = 'cide'\n",
+             'a.py': "OLD_LIST = ('cide',\nSTATE = 'cide'\n"}
+    repo = make_repo(tmp_path, files)
+    assert rename.apply(repo, rules) == 1
+    assert {name: read(repo, name) for name in files} == files
+    unreadable = rename.plan(repo, rules).unreadable
+    assert [line.split(':')[0] for line in unreadable] == ['a.py', 'b.ts']
+    assert 'b.ts:1: reader OLD_LIST: its definition never closes' in unreadable[1]
+    assert [line.split(':')[0] for line in rename.gate(repo, rules)] == ['a.py', 'b.ts']
+
+
+def test_python_that_does_not_tokenize_refused(tmp_path):
+    rules = make_map(tmp_path)
+    broken = 'CIDE = (1,\n'
+    repo = make_repo(tmp_path, {'broken.py': broken, 'prose.py': 'x = (\n# cide note\n'})
+    assert rename.apply(repo, rules) == 1
+    assert read(repo, 'broken.py') == broken
+    result = rename.plan(repo, rules)
+    assert [line.split(':')[0] for line in result.unreadable] == ['broken.py']
+    assert result.texts == {'prose.py': 'x = (\n# sinter note\n'}
+
+
+def test_main_refuses_old_python(tmp_path, monkeypatch, capsys):
+    make_map(tmp_path)
+    repo = make_repo(tmp_path, {'a.md': 'cide\n'})
+    monkeypatch.setattr(rename, 'MIN_PYTHON', (99, 0), raising=False)
+    assert rename.main(['--plan', '--root', str(repo), '--map', str(tmp_path / 'map.json')]) == 2
+    assert 'Python 99.0' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('phase', ['write', 'move'])
+def test_apply_stopped_part_way_names_recovery(tmp_path, monkeypatch, capsys, phase):
+    rules = make_map(tmp_path, paths=[['cidelib/a.py', 'sinterlib/a.py'], ['cidelib/b.py', 'sinterlib/b.py']])
+    files = {'README.md': 'CIDE\n', 'cidelib/a.py': "A = 'cide'\n", 'cidelib/b.py': "B = 'cide'\n"}
+    repo = make_repo(tmp_path, files)
+    head = git(repo, 'rev-parse', 'HEAD').strip()
+    calls = []
+    if phase == 'write':
+        write = rename._write_whole
+
+        def failing_write(path, text):
+            calls.append(path)
+            if len(calls) == 2:
+                raise PermissionError(13, 'in use by another program', str(path))
+            write(path, text)
+        monkeypatch.setattr(rename, '_write_whole', failing_write)
+    else:
+        run_git = rename._git
+
+        def failing_git(root, *args):
+            if args[0] == 'mv':
+                calls.append(args)
+                if len(calls) == 2:
+                    raise RuntimeError('git mv: in use by another program')
+            return run_git(root, *args)
+        monkeypatch.setattr(rename, '_git', failing_git)
+    assert rename.apply(repo, rules) == 2
+    line = next(line for line in capsys.readouterr().err.splitlines() if 'reset --hard' in line)
+    command = shlex.split(line.split(': ', 1)[1])
+    assert command[-1] == head
+    git(repo, 'config', 'core.autocrlf', 'false')  # the printed command runs without this file's -c flags
+    subprocess.run(command, check=True, capture_output=True)
+    assert git(repo, 'status', '--porcelain') == ''
+    assert {name: read(repo, name) for name in files} == files
+
+
+def test_apply_clears_caches_from_moved_folders(tmp_path):
+    rules = make_map(tmp_path, paths=[['cidelib/a.py', 'sinterlib/a.py']])
+    repo = make_repo(tmp_path, {'.gitignore': '__pycache__/\n', 'cidelib/a.py': 'x = 1\n', 'cidelib/sub/b.py': 'y = 2\n',
+                                'tools/t.py': 'z = 3\n'})
+    for folder in ('cidelib/__pycache__', 'cidelib/sub/__pycache__', 'tools/__pycache__'):
+        (repo / folder).mkdir()
+        (repo / folder / 'm.cpython-313.pyc').write_bytes(b'\0')
+    assert rename.apply(repo, rules) == 0
+    assert not (repo / 'cidelib').exists()
+    assert (repo / 'sinterlib' / 'sub' / 'b.py').is_file()
+    assert (repo / 'tools' / '__pycache__' / 'm.cpython-313.pyc').is_file()
+
+
+def test_frozen_path_entry_after_move(tmp_path):
+    frozen = json.loads(MAP_FILE.read_text(encoding='utf-8'))['frozen'] + [['cidelib/x.py', 'cide.old']]
+    rules = make_map(tmp_path, paths=[['cidelib/x.py', 'sinterlib/x.py']], frozen=frozen)
+    repo = make_repo(tmp_path, {'cidelib/x.py': "ID = 'cide.old'\nNAME = 'cide'\n", 'notes.md': 'cide.old\n'})
+    assert rename.apply(repo, rules) == 0
+    assert read(repo, 'sinterlib/x.py') == "ID = 'cide.old'\nNAME = 'sinter'\n"
+    assert read(repo, 'notes.md') == 'sinter.old\n'
+    commit_all(repo)
+    assert rename.gate(repo, rules) == []
+    assert rename.apply(repo, rules) == 0
+    assert git(repo, 'status', '--porcelain') == ''
+    assert read(repo, 'sinterlib/x.py') == "ID = 'cide.old'\nNAME = 'sinter'\n"
+
+
+def test_import_only_glob_after_move(tmp_path):
+    rules = make_map(tmp_path, paths=[['cidelib/a.py', 'sinterlib/a.py']])
+    repo = make_repo(tmp_path, {'cidelib/a.py': 'x = 1\n',
+                                'cidelib/migrate_state.py': 'from cidelib import old_names\nKEY = "cide_dir"\n'})
+    assert rename.plan(repo, rules).violations == ['cidelib/migrate_state.py: import_only, would change cide x1']
+    (repo / 'cidelib' / 'migrate_state.py').write_bytes(b'from cidelib import old_names\n')
+    commit_all(repo)
+    assert rename.apply(repo, rules) == 0
+    assert read(repo, 'sinterlib/migrate_state.py') == 'from sinterlib import old_names\n'
+    (repo / 'sinterlib' / 'migrate_state.py').write_bytes(b'from sinterlib import old_names\nKEY = "cide_dir"\n')
+    commit_all(repo)
+    assert rename.plan(repo, rules).violations == ['sinterlib/migrate_state.py: import_only, would change cide x1']
+    assert rename.apply(repo, rules) == 1

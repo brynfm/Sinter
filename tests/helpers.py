@@ -28,6 +28,12 @@ def installer_kwargs(checkout: Path) -> dict[str, Path]:
     return {'cide_dir': checkout}
 
 
+def env_prefixes() -> tuple[str, str]:
+    """The product's env-variable prefixes, old then new: test confinement clears root-moving variables under both."""
+    from cidelib.old_names import NEW_ENV_PREFIX, OLD_ENV_PREFIX  # here: only confined test modules need them
+    return OLD_ENV_PREFIX, NEW_ENV_PREFIX
+
+
 def working_python3(folder: Path) -> None:
     """A `python3` that runs, in `folder` (a PATH of only it; j172 D1 checks it). Windows: a copy of the base
     interpreter (a venv's python.exe is a launcher) with its folder's DLLs; POSIX: a link. Probed once: a copy that
