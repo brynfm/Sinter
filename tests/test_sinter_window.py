@@ -146,12 +146,24 @@ def make_fake(tmp_path: Path, templates, crlf: bool = False, record: bool = True
 
 
 @pytest.fixture
-def fake(tmp_path, templates, confine):
-    return make_fake(tmp_path, templates)
+def fake(tmp_path, templates, confine, monkeypatch):
+    made = make_fake(tmp_path, templates)
+    made.monkeypatch, made.copy_bytes = monkeypatch, SCRIPT.read_bytes()
+    return made
 
 
-def run_window(fake, capsys) -> tuple[int, str]:
-    code = sw.main(['--stamp', STAMP, '--checkout', str(fake.checkout)], fake.env)
+def as_stamp_copy(fake) -> Path:
+    """The module runs as F0's child does: from the copy in the stamp folder (`fake.copy_bytes`)."""
+    copy = fake.roots.stamp_folder(STAMP) / 'sinter_window.py'
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    copy.write_bytes(fake.copy_bytes)
+    fake.monkeypatch.setattr(sw, '__file__', str(copy))
+    return copy
+
+
+def run_window(fake, capsys, *extra: str) -> tuple[int, str]:
+    as_stamp_copy(fake)
+    code = sw.main(['--stamp', STAMP, '--checkout', str(fake.checkout), *extra], fake.env)
     return code, capsys.readouterr().out
 
 
@@ -186,15 +198,19 @@ def test_f0_refuses_a_terminal_in_the_checkout(fake, monkeypatch, capsys):
 
 
 def test_rollback_before_f2_changes_nothing(fake, capsys):
-    assert sw.main(['--stamp', STAMP, '--checkout', str(fake.checkout), '--rollback'], fake.env) == 0
-    assert 'Nothing to roll back' in capsys.readouterr().out
+    code, out = run_window(fake, capsys, '--rollback')
+    assert code == 0 and 'Nothing to roll back' in out
 
 
 # -- F1 ----------------------------------------------------------------------------------------------------------------
 
 
-def _proc(name: str, command: str = '', pid: int = 99001, parent: int = 1, cwd: str | None = None):
-    return sw.Proc(pid, parent, name, command or name, cwd)
+OTHER_PID = os.getpid() + 1_000_000  # never this process: an own-tree exemption cannot hide the fake
+
+
+def _proc(name: str, command: str = '', pid: int = OTHER_PID, parent: int = 1, cwd: str | None = None,
+          created: float | None = None):
+    return sw.Proc(pid, parent, name, command or name, cwd, created)
 
 
 def _break_procs(name):
@@ -249,9 +265,7 @@ def _break_record(fake, monkeypatch):
 
 
 def _break_copy(fake, monkeypatch):
-    other = fake.home / 'other_copy.py'
-    other.write_bytes(SCRIPT.read_bytes() + b'# edited\n')
-    monkeypatch.setattr(sw, '__file__', str(other))
+    fake.copy_bytes = SCRIPT.read_bytes() + b'# edited\n'
 
 
 def _break_dirty(fake, monkeypatch):
@@ -481,3 +495,77 @@ def test_mark_before_twice_keeps_first_data(fake, monkeypatch):
     assert again.last_after_time() == later.isoformat(timespec='seconds')
     with pytest.raises(ValueError):
         again.mark('F10', 'before')
+
+
+# -- review round 1 ----------------------------------------------------------------------------------------------------
+
+
+def test_stamp_rerun_from_inside_checkout_is_refused(fake, monkeypatch, capsys):
+    monkeypatch.chdir(fake.checkout)
+    code, out = run_window(fake, capsys)
+    listed = [line for line in out.splitlines() if line.startswith('  - ')]
+    assert code == 1
+    assert len(listed) == 1 and 'this terminal works in' in listed[0] and str(fake.checkout) in listed[0], out
+
+
+def test_stamp_run_outside_stamp_folder_is_refused(fake, capsys):
+    code = sw.main(['--stamp', STAMP, '--checkout', str(fake.checkout)], fake.env)
+    out = capsys.readouterr().out
+    assert code == 1 and 'Refused' in out and '--stamp ' + STAMP in out
+    assert not (fake.roots.stamp_folder(STAMP) / 'window.json').exists()
+
+
+def test_corrupt_window_record_is_refused(fake, capsys):
+    record = fake.roots.stamp_folder(STAMP) / 'window.json'
+    record.parent.mkdir(parents=True)
+    record.write_text('{not json', encoding='utf-8')
+    code, out = run_window(fake, capsys)
+    assert code == 1 and f'Refused: window record unreadable: {record}. Nothing changed.' in out
+    assert record.read_text(encoding='utf-8') == '{not json'
+
+
+def test_names_needs_a_boundary_after_the_folder():
+    folder = Path('C:/Dev/CIDE')
+    assert not sw._names('git bundle create C:/Dev/CIDE-history-x.bundle', folder)
+    assert not sw._names('python C:\\Dev\\CIDE2\\x.py', folder)
+    for command in ('cd C:/Dev/CIDE', 'python C:\\Dev\\CIDE\\x.py', 'git -C "C:/Dev/CIDE" log', "x 'c:/dev/cide'",
+                    'x C:/Dev/CIDE --flag'):
+        assert sw._names(command, folder), command
+
+
+def test_quiet_blockers_take_the_model_server_from_env(fake, tmp_path):
+    pi = tmp_path / 'pi-state' / 'pi'
+    server = [_proc('llama-server.exe', f'llama-server --model {pi.parent / "llama"}/m.gguf')]
+    assert sw.quiet_blockers(fake.roots, server, set()) == []
+    said = sw.quiet_blockers(fake.roots, server, set(), env={'CIDE_PI_STATE': str(pi)})
+    assert len(said) == 1 and 'uses a state folder' in said[0]
+
+
+def test_a_parent_younger_than_its_child_is_a_reused_pid():
+    procs = [
+        _proc('Code.exe', pid=10, parent=1, created=500.0),  # took the pid of the terminal that started 20
+        _proc('python.exe', pid=20, parent=10, created=100.0),
+        _proc('git.exe', pid=30, parent=20, created=200.0),
+        _proc('claude.exe', pid=40, parent=20, created=50.0),  # older than 20: its parent pid was reused by 20
+    ]
+    assert sw.own_pids(procs, 20) == {20, 30}
+    assert sw.ancestor_apps(procs, 20) == []
+    procs[0] = _proc('Code.exe', pid=10, parent=1, created=90.0)
+    assert sw.own_pids(procs, 20) == {10, 20, 30}
+    assert len(sw.ancestor_apps(procs, 20)) == 1
+
+
+def test_python_inside_the_checkout_blocks(fake, monkeypatch):
+    monkeypatch.setattr(sys, 'executable', str(fake.checkout / '.venv' / 'Scripts' / 'python.exe'))
+    blockers = sw.preconditions(fake.roots, fake.env)
+    assert len(blockers) == 1 and 'Python runs from inside the checkout' in blockers[0].text
+
+
+def test_full_tier_reads_the_tests_dir_env(tmp_path):
+    claude, elsewhere = tmp_path / 'claude', tmp_path / 'records'
+    folder = elsewhere / 'C--Dev-CIDE'
+    folder.mkdir(parents=True)
+    line = {'kind': 'run', 'target': 'full', 'passed': True, 'head': 'abc', 'fresh': True}
+    (folder / 'runs.jsonl').write_text(json.dumps(line) + '\n', encoding='utf-8')
+    assert not sw.full_tier_passed(claude, 'abc', env={})
+    assert sw.full_tier_passed(claude, 'abc', env={'CIDE_TESTS_DIR': str(elsewhere)})

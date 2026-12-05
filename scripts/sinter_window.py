@@ -39,6 +39,7 @@ NEW_STATE = 'sinter'
 HELD_DONES_PREFIX = 'heldDones:'  # coordinator mod store key (mods/coordinator/hooks/routinedone.ts)
 STORE_GLOB = 'coordinator_cide-mods-*.json'
 PI_STATE_ENV = 'CIDE_PI_STATE'
+TESTS_DIR_ENV = 'CIDE_TESTS_DIR'
 PI_ENDED = ('done', 'failed', 'stopped', 'over-budget')
 DISK_MARGIN_BYTES = 1 << 30  # free disk asked beyond the snapshot estimate (M3)
 LISTED_MAX = 10  # a blocker names at most this many items, then a count
@@ -60,6 +61,7 @@ class Proc:
     name: str
     command: str
     cwd: str | None
+    created: float | None = None  # start, epoch seconds: a parent younger than its child = a reused pid
 
 
 @dataclass(frozen=True)
@@ -161,7 +163,8 @@ def _iso() -> str:
 
 WINDOWS_LIST = (
     "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object "
-    "{ @{ pid = $_.ProcessId; parent = $_.ParentProcessId; name = $_.Name; command = $_.CommandLine } } | "
+    "{ @{ pid = $_.ProcessId; parent = $_.ParentProcessId; name = $_.Name; command = $_.CommandLine; created = "
+    "if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { $null } } } | "
     "ConvertTo-Json -Compress")
 
 
@@ -176,7 +179,8 @@ def _list_windows() -> list[Proc] | None:
     except ValueError:
         return None
     rows = rows if isinstance(rows, list) else [rows]
-    return [Proc(int(row['pid']), int(row['parent'] or 0), row.get('name') or '', row.get('command') or '', None)
+    return [Proc(int(row['pid']), int(row['parent'] or 0), row.get('name') or '', row.get('command') or '', None,
+                 row['created'] / 1000 if isinstance(row.get('created'), (int, float)) else None)
             for row in rows if isinstance(row, dict) and row.get('pid') is not None]
 
 
@@ -229,12 +233,24 @@ def _list_processes() -> list[Proc] | None:
 LIST_PROCESSES: Callable[[], list[Proc] | None] = _list_processes
 
 
+def _parent_of(by_pid: Mapping[int, Proc], proc: Proc) -> Proc | None:
+    """The listed parent, unless it started after `proc`: then its pid was reused (Windows keeps dead parents' ids)."""
+    parent = by_pid.get(proc.parent)
+    if parent is None or parent.pid == proc.pid:
+        return None
+    if parent.created is not None and proc.created is not None and parent.created > proc.created:
+        return None
+    return parent
+
+
 def own_pids(procs: Iterable[Proc], pid: int) -> set[int]:
     """This process, its ancestors and its descendants (M1: own tree exempt)."""
     by_pid = {proc.pid: proc for proc in procs}
     children: dict[int, list[int]] = {}
     for proc in by_pid.values():
-        children.setdefault(proc.parent, []).append(proc.pid)
+        parent = _parent_of(by_pid, proc)
+        if parent is not None:
+            children.setdefault(parent.pid, []).append(proc.pid)
     own = {pid} | _ancestors(by_pid.values(), pid)
     queue = [pid]
     while queue:
@@ -249,10 +265,11 @@ def _ancestors(procs: Iterable[Proc], pid: int) -> set[int]:
     by_pid = {proc.pid: proc for proc in procs}
     found: set[int] = set()
     current = by_pid.get(pid)
-    while current is not None and current.parent not in found and current.parent not in (pid, current.pid):
-        current = by_pid.get(current.parent)
-        if current is not None:  # a parent gone (or never listed) is no process
-            found.add(current.pid)
+    while current is not None:
+        current = _parent_of(by_pid, current)  # a parent gone, never listed or reused ends the chain
+        if current is None or current.pid in found or current.pid == pid:
+            break
+        found.add(current.pid)
     return found
 
 
@@ -279,17 +296,21 @@ def _under(path: str | Path, folder: str | Path) -> bool:
 
 
 def _names(command: str, folder: Path) -> bool:
-    return _folded(folder) in command.replace('\\', '/').casefold()
+    """The command line names `folder` or a path under it: a boundary must follow (`C:/Dev/CIDE2` is not it)."""
+    pattern = re.escape(_folded(folder)) + r'(?=$|[/"\'\s])'
+    return re.search(pattern, command.replace('\\', '/').casefold()) is not None
 
 
 def _label(proc: Proc) -> str:
     return f'pid {proc.pid} ({proc.name or "unnamed"})'
 
 
-def quiet_blockers(roots: Roots, procs: Sequence[Proc], own_pids: set[int]) -> list[str]:
+def quiet_blockers(roots: Roots, procs: Sequence[Proc], own_pids: set[int], *,
+                   env: Mapping[str, str] | None = None) -> list[str]:
     """M1 plus F1's checkout rule: a process blocks when it is Claude Code, VS Code or Antigravity, or its command line
-    or cwd names a state folder, the model server folder or the checkout. Own tree (`own_pids`) exempt."""
-    model_server = roots.model_server(os.environ)
+    or cwd names a state folder, the model server folder or the checkout. Own tree (`own_pids`) exempt; `env` (None =
+    this process's) locates the Pi state, hence the model server."""
+    model_server = roots.model_server(os.environ if env is None else env)
     folders = [*roots.state_folders(), *([model_server] if model_server is not None else [])]
     blockers: list[str] = []
     for proc in procs:
@@ -396,7 +417,7 @@ def _git_blockers(roots: Roots, env: Mapping[str, str]) -> list[str]:
             elif wrong:
                 blockers.append(f'commits in {TAG}..{BRANCH} whose author or committer is not {SINTER_NAME}: '
                                 f'{_listed(wrong)}')
-    if branch is not None and not full_tier_passed(roots.claude, branch):
+    if branch is not None and not full_tier_passed(roots.claude, branch, env):
         blockers.append(f'no passing full fresh test record (--full --fresh) on {BRANCH} head {_short(branch)}')
     return blockers
 
@@ -420,11 +441,13 @@ def _jsonl(path: Path) -> list[dict[str, Any]]:
     return lines
 
 
-def full_tier_passed(claude: Path, head: str) -> bool:
+def full_tier_passed(claude: Path, head: str, env: Mapping[str, str] | None = None) -> bool:
     """A passing `run --full --fresh` record on `head`, in any slug dir of either state folder's tests/ (records key on
-    the main repo; both state names read: m17). `fresh` must be exactly True."""
-    for state in (OLD_STATE, NEW_STATE):
-        base = claude / state / 'tests'
+    the main repo; both state names read: m17), or of `CIDE_TESTS_DIR` when set (testing.py record_base). `fresh` must
+    be exactly True."""
+    tests_dir = (os.environ if env is None else env).get(TESTS_DIR_ENV)
+    bases = [claude / OLD_STATE / 'tests', claude / NEW_STATE / 'tests', *([Path(tests_dir)] if tests_dir else [])]
+    for base in bases:
         slugs = sorted(base.iterdir()) if base.is_dir() else []
         for slug in slugs:
             for line in _jsonl(slug / 'runs.jsonl'):
@@ -512,7 +535,14 @@ def preconditions(roots: Roots, env: Mapping[str, str]) -> list[Blocker]:
     else:
         own = own_pids(procs, os.getpid())
         blockers += [Blocker(text, True) for text in ancestor_apps(procs, os.getpid())]
-        blockers += [Blocker(text, True) for text in quiet_blockers(roots, procs, own)]
+        blockers += [Blocker(text, True) for text in quiet_blockers(roots, procs, own, env=env)]
+    held = _holding(roots, Path.cwd())
+    if held is not None:  # the shell is an exempt ancestor and Windows lists no cwd: this is the only check
+        blockers.append(Blocker(f'this terminal works in {held}: run from a folder outside the checkout and the state '
+                                'folders', False))
+    if _under(Path(sys.executable).resolve(), roots.checkout):
+        blockers.append(Blocker(f'Python runs from inside the checkout ({sys.executable}): use one installed '
+                                'outside it', False))
     blockers += [Blocker(text, False) for text in held_dones(roots.claude)]
     blockers += [Blocker(text, False) for text in _pi_blockers(roots, env)]
     blockers += [Blocker(text, False) for text in _git_blockers(roots, env)]
@@ -578,7 +608,10 @@ class Window:
         """The stamp's record, read when present, else a new one (written at its first mark)."""
         path = roots.stamp_folder(stamp) / WINDOW_FILE
         if path.is_file():
-            return cls(path, json.loads(path.read_text(encoding='utf-8')))
+            record = json.loads(path.read_text(encoding='utf-8'))
+            if not isinstance(record, dict):
+                raise ValueError(f'{path} holds no object')
+            return cls(path, record)
         return cls(path, {'stamp': stamp, 'checkout': str(roots.checkout), 'new_checkout': str(roots.new_checkout),
                           'answer': None, 'marks': {}, 'data': {}})
 
@@ -633,6 +666,11 @@ def _new_stamp(roots: Roots) -> str:
     return stamp
 
 
+def _holding(roots: Roots, here: Path) -> Path | None:
+    """The checkout or state folder `here` lies in, if any: a cwd there holds it (Windows cannot move it)."""
+    return next((folder for folder in (roots.checkout, *roots.state_folders()) if _under(here, folder)), None)
+
+
 def _rerun_line(roots: Roots, stamp: str) -> str:
     copy = roots.stamp_folder(stamp) / Path(SELF_PATH).name
     return f'python "{copy}" --stamp {stamp} --checkout "{roots.checkout}"'
@@ -644,10 +682,9 @@ def _first_run(args: argparse.Namespace, env: Mapping[str, str]) -> int:
     if not (roots.checkout / '.git').exists():
         print(f'Refused: {roots.checkout} is not a git checkout. Nothing changed.')
         return 1
-    here = Path.cwd()
-    held = [folder for folder in (roots.checkout, *roots.state_folders()) if _under(here, folder)]
-    if held:
-        print(f'Refused: this terminal works in {held[0]}; run from a folder outside the checkout and the state '
+    held = _holding(roots, Path.cwd())
+    if held is not None:
+        print(f'Refused: this terminal works in {held}; run from a folder outside the checkout and the state '
               'folders. Nothing changed.')
         return 1
     stamp = _new_stamp(roots)
@@ -674,12 +711,22 @@ def _rollback(window: Window) -> int:
 def _stamp_run(args: argparse.Namespace, env: Mapping[str, str]) -> int:
     probe = Roots.from_env(env, Path(args.checkout or '.'))
     path = probe.stamp_folder(args.stamp) / WINDOW_FILE
-    recorded = json.loads(path.read_text(encoding='utf-8')).get('checkout') if path.is_file() else None
+    try:
+        window = Window.at(probe, args.stamp)
+    except (OSError, ValueError):
+        print(f'Refused: window record unreadable: {path}. Nothing changed.')
+        return 1
+    recorded = window.record.get('checkout') if path.is_file() else None
     if not args.checkout and not recorded:
         print(f'Refused: no window record at {path} and no --checkout. Nothing changed.')
         return 1
     roots = Roots.from_env(env, Path(args.checkout or recorded))
     window = Window.at(roots, args.stamp)
+    if Path(__file__).resolve().parent != roots.stamp_folder(args.stamp).resolve():
+        print(f'Refused: a rerun or rollback runs the copy in the stamp folder, not {Path(__file__)}. Nothing '
+              'changed. Run:')
+        print(f'  {_rerun_line(roots, args.stamp)}')
+        return 1
     if args.rollback:
         return _rollback(window)
     if window.done('F1'):
