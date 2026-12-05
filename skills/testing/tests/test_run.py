@@ -322,13 +322,20 @@ def test_timeout_records_fail_reason_timeout(project, tmp_path):
     assert beats.stat().st_size == size  # the grandchild died with the tree
 
 
-def test_paused_exit_75_records_nothing(project):
+def run_lines(project) -> list[dict]:
+    return [line for line in project.lines() if line['kind'] == 'run']
+
+
+def test_paused_exit_75_records_no_run(project):
     project.repo.write('a/t.py', script('a', code=75))
     project.repo.write('b/y.py', 'changed\n')
     result = project.run('--since', 'HEAD')
     assert result.code == 75 and 'PAUSED' in result.out, result.out
     assert project.ran() == ['a']  # b, after a in map order, never started
-    assert not (project.folder / 'runs.jsonl').exists()
+    assert run_lines(project) == []  # a pause is no run: only its own line
+    [paused] = project.lines()
+    assert paused['kind'] == 'paused' and paused['unit'] == 'a' and paused['reason'] == 'exited 75'
+    assert isinstance(paused['load'], dict)
 
 
 def test_cannot_run_exit_3(project, monkeypatch):
@@ -489,7 +496,7 @@ def test_busy_pauses_full(project, tmp_path):
     stub.write_text("import sys\nsys.exit(75 if sys.argv[1:] == ['busy'] else 0)\n")
     full = project.run('--full')
     assert full.code == 75 and 'PAUSED' in full.out, full.out
-    assert project.ran() == [] and not (project.folder / 'runs.jsonl').exists()
+    assert project.ran() == [] and run_lines(project) == []
     project.repo.write('a/x.py', 'changed\n')
     targeted = project.run('--since', 'HEAD')
     assert targeted.code == 0 and project.ran() == ['a']
@@ -514,7 +521,7 @@ def test_busy_pauses_a_fallback_full_tier(project, tmp_path):
     bad = project.run('--since', 'no-such-ref')
     assert bad.code == 2 and 'no-such-ref' in bad.err and project.ran() == [], bad.err
     assert project.run('--plan', '--since', 'HEAD').code == 0
-    assert project.ran() == [] and not (project.folder / 'runs.jsonl').exists()
+    assert project.ran() == [] and run_lines(project) == []
 
 
 def test_json_output(project):
@@ -824,7 +831,7 @@ def test_a_pause_keeps_the_targets_that_passed_so_a_rerun_reuses_them(project, t
     project.repo.write('a/x.py', 'changed\n')
     project.repo.write('b/y.py', 'changed\n')
     assert project.run('--since', 'HEAD').code == 75
-    [line] = project.lines()
+    [line] = run_lines(project)
     assert line['target'] == 'a' and line['passed'] is True
     again = project.run('--since', 'HEAD')
     assert again.code == 0 and line_of('REUSED', 'a', again.out), again.out
