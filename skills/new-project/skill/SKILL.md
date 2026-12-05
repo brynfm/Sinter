@@ -16,7 +16,11 @@ Nothing is made, moved, renamed or deleted before the survey and the user's yes.
    - leftovers of an earlier setup: recently made empty folders, and every CIDE-made path
      (`.claude/rules/sessions.md`, `.claude/session-roles/`, `.cide/`, `docs/backup.md`), each with its date, code
      beside it or not. Say which look like an earlier setup (made in one burst, nothing since). Removal per item,
-     only on yes. Unremoved, they make the folder read as an existing project.
+     only on yes. Unremoved, they make the folder read as an existing project;
+   - candidate design documents (top two levels: `*.pdf`, `*.docx`, `*.md` with design, GDD, brief or spec in the
+     name).
+
+   Ask once: "Do you have a design document, brief or notes?" (a path or an attachment). Nothing is copied yet.
 
 Then the branch the survey found:
 - **Empty or near-empty** (nothing, or only leftovers, a README, a `.gitignore`): the steps below.
@@ -39,13 +43,25 @@ Then the branch the survey found:
     one CLAUDE.md over repos that each still get their own building sessions.
 - Inner repos are never moved, renamed or edited by the setup.
 
-Steps for an empty folder, in order (no code: its branch below changes steps 1, 3, 8 and 9):
+Steps for an empty folder, in order (no code: its branch below changes steps 1, 3, 8 and 9). With a design document,
+step 5 runs before step 2, so the answers to its gaps record as decisions.
 1. **Scaffold** (templates in `${CLAUDE_SKILL_DIR}/templates/`): `git init` unless already a repo; `.gitignore` from
    `gitignore-<kind>.txt` (web, python, desktop, unreal; combine when the project mixes them); `README.md` and
    `CLAUDE.md` from their templates, placeholders left for step 2. An existing README or CLAUDE.md is never
-   overwritten: show which template sections it lacks, ask.
+   overwritten: show which template sections it lacks, ask. A design document the user gave: copied after `git init`
+   to `docs/design/source/<name>` and committed; one the user calls confidential, or very large: gitignored, its path
+   recorded in CLAUDE.md.
 2. **What it is:** superpowers:brainstorming: what it is, who uses it, the smallest thing the user can try. Its
-   spec lands in this repo's `docs/`. Fill CLAUDE.md "What it is" and the README from it.
+   spec lands in this repo's `docs/`. Fill CLAUDE.md "What it is" and the README from it. With a design document:
+   - read it: PDF by page ranges (Read tool, at most 20 pages a call); DOCX as text,
+     `python "${CLAUDE_SKILL_DIR}/docx_text.py" <file>` (`python3` where `python` is absent); MD or TXT whole. Over
+     about 30 pages: read and play back part by part;
+   - play it back on one screen: what it is, who it is for, core loop or features, scope, platform; what it already
+     decides on stack and look;
+   - its gaps and contradictions, each with its section, ranked by build impact, asked one at a time; never ask what
+     the document answers;
+   - the spec cites the document's section for each requirement. The document is the authority on intent; the spec
+     holds the first build and the gap decisions.
 3. **Stack:** the stacks skill: a starter stack for this kind of app, or the spec says why not. Language by the
    Languages rule (CIDE `rules/languages.md`): where the code runs decides.
 4. **Look:** a project with screens: adopt a design system: a family one (registered on this machine), CIDE's
@@ -60,9 +76,13 @@ Steps for an empty folder, in order (no code: its branch below changes steps 1, 
    the board. Then `/sessions
    suggest`, in one message: the core sessions (coordinator, project manager, tests, security, backup; workspace
    style: one set for the folder) plus the stack's `## Sessions` roles with work now, each with its name and
-   starter prompt; the user trims the count, never the coordinator. In a sandboxed Bash, step 10's `sessions.py
-   check` also says whether CIDE's sandbox rules are installed, and gives the user's command when not. Sandboxed:
-   `.cache/` in `.gitignore` (the rules' scratch folder).
+   starter prompt; the user trims the count, never the coordinator. Each starter prompt also goes in
+   `docs/sessions/<name>.md`: the user pastes it from the file. Without the coordinator mod or CIDE extension (plain
+   CLI, sandbox, web: no board in a side bar): run `sessions.py board --publish` once, tell the user to open
+   `.claude/session-roles/dashboard/index.html` in a browser, and that `--loop` (a background command in this
+   session) keeps it fresh. The page is display only, never a ready condition. In a sandboxed Bash, step 10's
+   `sessions.py check` also says whether CIDE's sandbox rules are installed, and gives the user's command when not.
+   Sandboxed: `.cache/` in `.gitignore` (the rules' scratch folder).
 7. **Backup:** the backup skill: machine mode when this machine has no record yet, then project and plan modes
    (`docs/backup.md`), run by the project's session.
 8. **First plan = walking skeleton + gates:** the thinnest end-to-end path plus gate scripts (build, test, run
