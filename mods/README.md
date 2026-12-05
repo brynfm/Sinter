@@ -29,7 +29,7 @@ handing each other work).
 - **screen-share**: screen-share mode, for every project, off by default. `/screen-share` (or `on`, `off`) hides
   personal and secret text in what Claude Code draws, in every session on the computer; the model still reads
   everything. See "Screen share" below.
-- **vscode-board**: a VS Code extension that shows the session board in the secondary side bar. It runs where
+- **cide-extension**: a VS Code extension that shows the session board in the secondary side bar. It runs where
   Claude Code runs (on a remote host, there).
 - **cide-look**: CIDE, a colour theme in the board's palette, with JetBrains Mono. It goes where VS Code
   runs: the machine whose window you look at.
@@ -53,7 +53,7 @@ claude plugin marketplace add "<cide>/mods"
 claude plugin install guard@cide-mods --scope user
 claude plugin install coordinator@cide-mods --scope user --config "heavyPrograms=<programs>"
 claude plugin install screen-share@cide-mods --scope user
-python "<cide>/mods/vscode-board/install.py"
+python "<cide>/mods/cide-extension/install.py"
 ```
 
 3. Reload each VS Code window, and run `/reload-plugins` in sessions already running.
@@ -65,7 +65,7 @@ Installing the guard says `1 userConfig option not yet set`: its context cap. No
 `agentContextCap`'s default in `guard/.claude-plugin/plugin.json`. To change it, `/plugin configure guard@cide-mods`.
 
 VS Code on one machine and Claude Code on another (Remote-SSH; Windows, Linux or macOS on either side): the
-machine running VS Code takes the look, `python "<cide>/mods/vscode-board/install.py" --part look`; the remote
+machine running VS Code takes the look, `python "<cide>/mods/cide-extension/install.py" --part look`; the remote
 host takes everything else, the last line as `--part board`, run in a VS Code terminal connected to it (its
 `code` installs there). A machine used both ways takes both (no `--part`).
 
@@ -204,14 +204,14 @@ A board or roadmap page in a browser shows the theme chosen in VS Code; its swit
 text and icon colour to a contrast floor against the ground it sits on, and `cide-look/test/tokens.test.js` does the
 same for the two pages (a disabled control is the one exception). To change a colour, edit `build/palette.json` and run `python build/make_themes.py`: it writes
 the three theme files, the colour block at the top of each page's `style.css`, and the same block in the board view's
-waiting note (`vscode-board/extension.ts`: build after it).
+waiting note (`cide-extension/extension.ts`: build after it).
 
 ## Updating
 
 A marketplace added from a folder is read from the folder itself: replace or edit the folder, then
-`/reload-plugins`. For the side bar, run `python vscode-board/install.py` again; for /sessions, its `install.py`.
+`/reload-plugins`. For the side bar, run `python cide-extension/install.py` again; for /sessions, its `install.py`.
 
-The side bar (`vscode-board/*.ts`), the look (`cide-look/extension.ts`) and the board page
+The side bar (`cide-extension/*.ts`), the look (`cide-look/extension.ts`) and the board page
 (`coordinator/dashboard/*.ts`) are TypeScript; the `.js` beside each is generated and committed, so installing needs
 no build tools. The board page's parts become one `app.js`, joined in the order its `tsconfig.json` lists them.
 After editing any of those `.ts` files, or `coordinator/hooks/board.ts` (their shared types), run the
@@ -223,8 +223,8 @@ build from the CIDE folder before committing:
 ## Tests
 
 - `claude plugin test .` in `guard/`, `coordinator/` and `screen-share/`.
-- The page, side bar and look: `node --test` on the files in `vscode-board/test/` and `cide-look/test/` (with no
+- The page, side bar and look: `node --test` on the files in `cide-extension/test/` and `cide-look/test/` (with no
   Node installed, VS Code's own: `ELECTRON_RUN_AS_NODE=1 <VS Code>/Code --test <files>`).
-- The side bar's installer: `python -m pytest vscode-board/test/test_install.py`.
+- The side bar's installer: `python -m pytest cide-extension/test/test_install.py`.
 - The build: `--test build/lib.test.mts` the same way. `tests/test_built.py` in the CIDE root fails when a generated
   `.js` is stale or was edited by hand.

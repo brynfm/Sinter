@@ -69,7 +69,7 @@ Start a new session. `/plugin` must show `cide-mods` at the admin-only folder, b
 The sandbox makes `~/.claude` read-only to shell commands where it is on. Run these outside Claude:
 
 - `python3 cide.py install --machine <name> --apply`, after a plan without `--apply`
-- `python3 mods/vscode-board/install.py --part board`
+- `python3 mods/cide-extension/install.py --part board`
 - `python3 ~/.claude/skills/sessions/sessions.py setup --state-dir .cide/session-roles`, once per project. It moves the sessions database, board and page files out of `.claude`; no settings, hooks or code that Claude Code loads move.
 - `python3 ~/.claude/skills/sessions/sessions.py updates`, since it needs hosts the sandbox may not allow
 - `git pull` of CIDE, if your policy does not exclude it from the sandbox

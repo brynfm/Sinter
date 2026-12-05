@@ -94,7 +94,7 @@ first"); leave it out everywhere else. An example, placeholders in angle bracket
 6. VS Code: step 4 installs CIDE's two parts with the other extensions, the look (CIDE + JetBrains Mono)
    and the side bar; reload each VS Code window. The look sets itself once, the theme and the Claude chat's font
    (`mods/README.md`, "The look"). VS Code on one machine, Claude Code on another (Remote-SSH, any OS either side):
-   on the VS Code machine `python "<cide>/mods/vscode-board/install.py" --part look`; on the remote host, steps
+   on the VS Code machine `python "<cide>/mods/cide-extension/install.py" --part look`; on the remote host, steps
    1-5 and 7 there, then `--part board` from a VS Code terminal connected to it. A remote host's machine list says
    `"remote": true` and leaves the look out (`machines/linux.json`); install there says where the look goes.
    An install on the remote host alone never shows the look: it is drawn, and its fonts installed, where the window
