@@ -2,6 +2,8 @@
 `heavyPrograms` option), or CPU, memory or GPU loaded, says busy (exit 75)."""
 import json
 
+import pytest
+
 import sessions
 import sessions_busy
 
@@ -134,3 +136,85 @@ def test_a_long_heavy_name_matches_its_cut_name_where_ps_cuts_it(tmp_path, monke
     assert busy(tmp_path, running=['UnrealEditor-C']) == 0  # under 15: not cut, so not this program
     monkeypatch.setattr(sessions_busy, 'NAMES_CUT', False)
     assert busy(tmp_path, running=['UnrealEditor-Cm']) == 0  # tasklist cuts nothing
+
+
+# -- j272: VRAM and RAM readers for local-model scheduling. `real_machine_readers` switches the conftest stub off; every
+# test here injects its fake, so none touches the machine.
+
+@pytest.mark.real_machine_readers
+def test_free_vram_parses_nvidia_smi():
+    seen = []
+
+    def run(command, **options):
+        seen.append((command, options))
+        return type('Done', (), {'returncode': 0, 'stdout': '24564, 1362\n'})()
+
+    free = sessions_busy.free_vram_gb(run=run, which=lambda name: '/bin/nvidia-smi')
+    assert free is not None and abs(free - 22.6) < 0.1
+    assert '--query-gpu=memory.total,memory.used' in seen[0][0]
+    assert seen[0][1]['timeout'] > 0
+
+
+@pytest.mark.real_machine_readers
+def test_free_vram_takes_the_gpu_with_most_free():
+    def run(command, **options):
+        return type('Done', (), {'returncode': 0, 'stdout': '8192, 8000\n24564, 1362\n'})()
+
+    free = sessions_busy.free_vram_gb(run=run, which=lambda name: 'nvidia-smi')
+    assert free is not None and abs(free - 22.6) < 0.1
+
+
+@pytest.mark.real_machine_readers
+def test_free_vram_none_without_tool():
+    assert sessions_busy.free_vram_gb(run=None, which=lambda name: None) is None
+
+    def broken(command, **options):
+        raise OSError('gone')
+
+    assert sessions_busy.free_vram_gb(run=broken, which=lambda name: 'nvidia-smi') is None
+
+    def junk(command, **options):
+        return type('Done', (), {'returncode': 0, 'stdout': 'N/A, N/A\n'})()
+
+    assert sessions_busy.free_vram_gb(run=junk, which=lambda name: 'nvidia-smi') is None
+
+
+@pytest.mark.real_machine_readers
+def test_available_ram_linux_meminfo():
+    text = 'MemTotal: 33554432 kB\nMemFree: 1 kB\nMemAvailable: 16777216 kB\n'
+    assert sessions_busy.available_ram_gb(platform='linux', source=lambda: text) == 16.0
+    swapped = text + 'SwapFree: 2097152 kB\n'
+    assert sessions_busy.available_ram_gb(platform='linux', source=lambda: swapped) == 18.0
+    assert sessions_busy.available_ram_gb(platform='linux', source=lambda: 'nothing') is None
+
+
+@pytest.mark.real_machine_readers
+def test_available_ram_windows_uses_commit():
+    # ramGb is the commit delta: free commit (ullAvailPageFile), not free physical memory.
+    status = type('Status', (), {'free': 2 * 1024 ** 3, 'page_free': 20 * 1024 ** 3})()
+    assert sessions_busy.available_ram_gb(platform='win32', source=lambda: status) == 20.0
+    assert sessions_busy.available_ram_gb(platform='win32', source=lambda: None) is None
+
+
+@pytest.mark.real_machine_readers
+def test_available_ram_macos_vm_stat_free_plus_inactive():
+    text = ('Mach Virtual Memory Statistics: (page size of 16384 bytes)\n'
+            'Pages free:                               65536.\n'
+            'Pages active:                            100000.\n'
+            'Pages inactive:                           65536.\n')
+    assert sessions_busy.available_ram_gb(platform='darwin', source=lambda: text) == 2.0
+
+
+@pytest.mark.real_machine_readers
+def test_available_ram_unreadable_source_is_none():
+    def boom():
+        raise OSError('no')
+
+    assert sessions_busy.available_ram_gb(platform='linux', source=boom) is None
+    assert sessions_busy.available_ram_gb(platform='plan9', source=lambda: 'x') is None
+
+
+def test_the_stubs_refuse_the_real_readers_by_default():
+    for reader in (sessions_busy.free_vram_gb, sessions_busy.available_ram_gb):
+        with pytest.raises(AssertionError, match='test touched the real'):
+            reader()
