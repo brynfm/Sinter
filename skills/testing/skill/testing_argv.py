@@ -97,7 +97,7 @@ def resolve_argv(argv: Sequence[str], env: Mapping[str, str], junit: Path | None
             if junit is None:
                 return None
             element = element.replace('{junit}', str(junit))
-        if '{basetemp}' in element:  # the target's own pytest temp folder: <record folder>/tmp/<target>
+        if '{basetemp}' in element:  # the target's own pytest temp folder: <temp>/cide-tests/<project>/<target>
             if basetemp is None:
                 return None
             element = element.replace('{basetemp}', str(basetemp))

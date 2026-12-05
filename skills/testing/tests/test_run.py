@@ -6,8 +6,10 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -389,7 +391,7 @@ def test_a_junit_report_with_no_test_cases_is_a_failure_never_reused(project):
     assert ok.code == 0 and line_of('PASS', 'a', ok.out), ok.out
 
 
-def test_each_target_gets_its_own_basetemp_under_the_record_folder(project):
+def test_each_target_gets_its_own_basetemp_in_the_temp_folder(project):
     # j304: pytest's shared temp cleanup was billed to whichever target ran next; each target now owns one folder.
     # pytest makes --basetemp without parents: the runner must have made <folder>/tmp before the command starts.
     body = ("open(os.environ['RAN_LOG'] + '.' + sys.argv[1], 'w', encoding='utf-8')"
@@ -402,7 +404,9 @@ def test_each_target_gets_its_own_basetemp_under_the_record_folder(project):
     result = project.run('--full')
     assert result.code == 0, result.out + result.err
     seen = {name: (project.tmp / f'ran.txt.{name}').read_text(encoding='utf-8') for name in ('a', 'b')}
-    assert seen == {name: f"{project.folder / 'tmp' / name} True" for name in ('a', 'b')}
+    # Under the system temp folder: tests that guard real data (sessions_files) accept only temp paths.
+    base = Path(tempfile.gettempdir()) / 'cide-tests' / project.folder.name
+    assert seen == {name: f'{base / name} True' for name in ('a', 'b')}
 
 
 @pytest.mark.skipif(not testing.WINDOWS, reason='a .sh script runs directly elsewhere')

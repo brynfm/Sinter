@@ -989,7 +989,8 @@ def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout:
     started = now_utc()
     stem = f'{name}-{os.getpid()}-{int(time.time() * 1000)}'  # one file per run: parallel runs never share one
     junit_path = work / 'junit' / f'{stem}.xml' if junit else None
-    basetemp = work / 'tmp' / name
+    # Per target, under the system temp folder: tests guarding real data accept only temp paths (sessions_files).
+    basetemp = Path(tempfile.gettempdir()) / 'cide-tests' / work.name / name
     if any('{basetemp}' in element for element in argv):
         basetemp.parent.mkdir(parents=True, exist_ok=True)  # pytest makes --basetemp without parents
     resolved = resolve_argv(argv, os.environ, junit_path, root, basetemp)
