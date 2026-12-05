@@ -42,6 +42,9 @@ Then the branch the survey found:
   yes: look (step 4, a repo with screens), backup (step 7), test map (step 9, once it has a test command).
   Sessions (step 6) always, not on yes: only the session count is the user's to trim.
   A design document: step 1's copy rule (`docs/design/source/<name>`, committed by default).
+  Design phase: offered, one line, skippable: the short form (one page, or a companion for a found design document;
+  `design-phase.md`). Names: the code name is the name the code uses now, the product name what users see now;
+  nothing renamed.
   A repo not made with CIDE (no `.claude/rules/sessions.md`): `${CLAUDE_SKILL_DIR}/adopt.md` has the detect, existing-session and apply steps.
 - **A folder of repos**, not itself a repo: list the repos and ask which style, one message, no default and no
   recommendation. One plain line each: Per project, for development that needs its own context and parallel
@@ -58,6 +61,7 @@ Then the branch the survey found:
     (`git -C <repo>`), as one session working across two repos does today. Gain: one board and
     one CLAUDE.md over repos that each still get their own building sessions.
   - Repos without CIDE: `${CLAUDE_SKILL_DIR}/adopt.md`, once at the folder (workspace) or per repo (per project).
+  - Design phase: no folder-level design document; per repo, on the user's word only.
 - Inner repos are never moved, renamed or edited by the setup.
 
 Steps for an empty folder, in order (no code: its branch below changes steps 1, 3, 8 and 9). Order: the survey (code
@@ -91,21 +95,29 @@ Steps 3-10 only after the user's yes on the design document.
    Ends with the user's yes on the one-screen playback, then `knowledge.py decide` (the document at v1), commit by
    pathspec, and a markdown link to `docs/design/design.md` for the user. CLAUDE.md "What it is" and `## Names`, the
    README title and first line come from the document.
-3. **Stack:** the stacks skill: a starter stack for this kind of app, or the spec says why not. Language by the
-   Languages rule (CIDE `rules/languages.md`): where the code runs decides.
-4. **Look:** a project with screens: adopt a design system: a family one (registered on this machine), CIDE's
+3. **Stack:** A section the chosen outline lacks: one page -> First build / Must-do features / How; companion -> the
+   source section its Source map names. Picks written back: one page -> How; companion -> Changes since (the source
+   never edited). Reads the document's How (where it runs, stack leaning, data, how it reaches people) and writes the
+   pick back into How. The stacks skill: a starter stack for this kind of app, or the document's How says why not.
+   Language by the Languages rule (CIDE `rules/languages.md`): where the code runs decides. Code name: not a
+   well-known package name in the stack's registry, re-asked only on a clash. Kind unknown at step 1: completes the
+   `.gitignore`.
+4. **Look:** reads Look and feel; a project with screens: adopt a design system: a family one (registered on this machine), CIDE's
    (`cide`), or its own started from CIDE's (`design_system.py new <name> --to <folder>`); none for a project
    without UI. `python "$HOME/.claude/skills/design-systems/design_system.py" list`, then `adopt <name>` (plan),
    then `--apply` (`python3` where `python` is absent); `--to` where the stack's app loads assets (Dash under gui/:
-   `--to web=gui/assets --to python=gui`).
-5. **Knowledge:** the knowledge skill's setup mode (`knowledge.py setup`, then the project part).
+   `--to web=gui/assets --to python=gui`); writes the adopted design system back into Look and feel.
+5. **Knowledge:** the knowledge skill's setup mode (core ran before step 2: `knowledge.py setup`), then the project
+   part: one row `docs/design/` (what, who, scope, names; will NOT answer: current behaviour).
 6. **Sessions and board:** `/sessions setup --user <name> --coordinator` (needs the git repo from step 1;
-   `--style workspace` on that branch), its project part drafted from CLAUDE.md and README. This session registers
+   `--style workspace` on that branch), its project part drafted from the design document. This session registers
    as the coordinator (`sessions.py register --note "<what it handles>" --coordinator`): the coordinator writes
    the board. Then `/sessions
    suggest`, in one message: the core sessions (coordinator, project manager, tests, security, backup; workspace
    style: one set for the folder) plus the stack's `## Sessions` roles with work now, each with its name and
-   starter prompt; the user trims the count, never the coordinator. Each starter prompt also goes in
+   starter prompt; the user trims the count, never the coordinator. Building parts from Features by area in the first build; starter
+   prompts cite sections; the project manager's starter prompt names the design document (`docs/design/design.md`, or
+   the companion `docs/design/companion.md` when the document is theirs). Each starter prompt also goes in
    `docs/sessions/<name>.md`: the user pastes it from the file. Without the coordinator mod or CIDE extension (plain
    CLI, sandbox, web: no board in a side bar): run `sessions.py board --publish` once, tell the user to open
    `.claude/session-roles/dashboard/index.html` in a browser, and that `--loop` (a background command in this
@@ -113,14 +125,15 @@ Steps 3-10 only after the user's yes on the design document.
    `sessions.py check` also says whether CIDE's sandbox rules are installed, and gives the user's command when not.
    Sandboxed: `.cache/` in `.gitignore` (the rules' scratch folder).
 7. **Backup:** the backup skill: machine mode when this machine has no record yet, then project and plan modes
-   (`docs/backup.md`), run by the project's session.
-8. **First plan = walking skeleton + gates:** the thinnest end-to-end path plus gate scripts (build, test, run
-   check) that exit non-zero on failure, print only failures and a summary naming their log, and pass. The test
+   (`docs/backup.md`), run by the project's session. What it covers: How: data kept.
+8. **First plan = walking skeleton + gates:** the thinnest end-to-end path (the target = the document's Scope: first
+   build) plus gate scripts (build, test, run check; from How: how we know it works) that exit non-zero on failure, print only failures and a summary naming their log, and pass. The test
    gate keeps every test off the project's real data: a temp folder as each test's working directory and a
    suite-wide guard (pytest: a conftest fixture) failing any test that deletes or overwrites under the project's
    folders (a red run executes the bug). The temp folder is the run's own and a passing run fails on anything
    left in it (testing skill, adopt step 6). CLAUDE.md "How work is checked" names each gate's one command. Then
-   the smallest feature the user can try.
+   the smallest feature the user can try; the product name moves into one code source (the stack's display-name
+   setting, else one constant or string resource); CLAUDE.md `## Names` then points there.
 9. **Test map:** once the first plan's test gate passes, the testing skill's adopt mode: it writes
    `.claude/tests.json` (targets with their paths, the full command, a budget) and records the first full run. From
    then on: targeted tests while working, the full suite at key gates (CIDE rule `testing`).
@@ -136,12 +149,13 @@ entry holds its pieces (gates and layout among them), sessions and tools. `.giti
 package it ships (installer, bundle): building it and starting the result is a gate.
 Split code by area from the start, one reason to change per file; `testing.py sizes` checks file length.
 
-**Work system / deployment**: start at project-analysis (need, options, the user's decision), then project-design,
-then production-change for each rollout. Gates are the deployment's own checks: config lint, a test-environment
+**Work system / deployment**: project-analysis is the design phase there (need, options, the user's decision):
+`docs/design/design.md` = the one-page outline, each section citing the analysis; then project-design, then
+production-change for each rollout. Gates are the deployment's own checks: config lint, a test-environment
 run, a health check after rollout.
 
 **No code** (documents, records, office outputs, media): git, knowledge, sessions and backup as usual (steps 1, 5-7;
-`.gitignore` only for what the work makes). Step 3: the stack from the INDEX's office or media realm. Confidential
+`.gitignore` only for what the work makes). The design document: one page usually. Step 3: the stack from the INDEX's office or media realm. Confidential
 data: the private-data skill (a stand-in to build on; the real rows stay on the user's PC). Step 8's gates = the
 checker each deliverable's skill names (`check_record.py` for a change record, the website skill's `check.py`, a
 stack's review step); no walking skeleton and no test map until a script exists.

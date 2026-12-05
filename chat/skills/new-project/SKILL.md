@@ -25,13 +25,18 @@ Order, whatever the surface:
    - End: your own pass for contradictions, then your own separate review pass (no agents here; say so), a
      one-screen playback and the user's yes; the status line then reads `Status: v1 agreed <date>`. The design
      document is plain text for people. Steps 2-4 read the document, never the conversation.
-2. **Stack:** the stacks skill: a starter stack for this kind of app, or the design says why not.
+2. **Stack:** reads the design document's How (where it runs, stack leaning, data, how it reaches people) and writes
+   the pick back into How; a section the outline lacks: one page -> How; companion -> the source section its Source
+   map names. The stacks skill: a starter stack for this kind of app, or the design says why not.
 3. **Scaffold** from the templates (`<skill folder>/templates/`, `<skill folder>` = the folder this file was read
    from): `.gitignore` from `gitignore-<kind>.txt` (web, python, desktop, unreal; combine when the project mixes
-   them); `README.md` and `CLAUDE.md` from their templates, placeholders filled from step 1. An existing README or
+   them); `README.md` and `CLAUDE.md` from their templates, placeholders filled from step 1 (README title = the
+   product name, CLAUDE.md title = the code name). An existing README or
    CLAUDE.md is never overwritten: show which template sections it lacks, ask. The design document goes in
-   `docs/design/source/<name>`, unless the user calls it confidential or it is very large.
-4. **First plan = walking skeleton + gates:** the thinnest end-to-end path plus gate scripts (build, test, run check)
+   `docs/design/source/<name>`, unless the user calls it confidential or it is very large; confidential ->
+   `docs/design/design.md` stays out of git too.
+4. **First plan = walking skeleton + gates:** the thinnest end-to-end path (the target = the document's Scope: first
+   build) plus gate scripts (build, test, run check)
    that exit non-zero on failure, print only failures and a summary naming their log, and pass. The test gate keeps
    every test off the project's real data: a temp folder as each test's working directory and a suite-wide guard
    (pytest: a conftest fixture) failing any test that deletes or overwrites under the project's folders (a red run
@@ -44,10 +49,11 @@ Kind of project (mix where it spans two):
   entry holds its pieces (gates and layout among them), sessions and tools. `.gitignore` per its kind (step 3's list). A
   package it ships (installer, bundle): building it and starting the result is a gate.
   Split code by area from the start, one reason to change per file (the testing skill's `sizes` checks length).
-- **Work system / deployment:** start at the project-analysis skill (need, options, the user's decision), then the
-  project-design skill, then the production-change skill for each rollout. Gates are the deployment's own checks:
+- **Work system / deployment:** the project-analysis skill is the design phase there (need, options, the user's
+  decision; its output is `docs/design/design.md`, one page); then the project-design skill, then the
+  production-change skill for each rollout. Gates are the deployment's own checks:
   config lint, a test-environment run, a health check after rollout.
-- **No code** (documents, records, office outputs, media): step 2's stack from the INDEX's office or media realm;
+- **No code** (documents, records, office outputs, media): the design document: one page usually; step 2's stack from the INDEX's office or media realm;
   confidential data: the private-data skill (a stand-in to build on; the real rows stay on the user's PC). Step 4's
   gates = the checker each deliverable's skill names (the production-change skill's check_record.py for a change
   record, the website skill's checker, a stack's review step); no walking skeleton and

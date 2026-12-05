@@ -436,3 +436,49 @@ def test_adopt_never_reads_transcript_messages_and_names_merge_md_by_skill():
     never = flat(text[text.index('## Never'):])
     assert "Read a transcript's messages: title, date, size and folder only" in never
     assert "the sessions skill's `merge.md`" in flat(text)
+
+
+def test_setup_steps_read_the_design_document_never_the_chat():
+    text = skill_text()
+    steps = {3: ('3. **Stack:**', '4. **Look:**'), 4: ('4. **Look:**', '5. **Knowledge:**'),
+             5: ('5. **Knowledge:**', '6. **Sessions and board:**'), 6: ('6. **Sessions and board:**', '7. **Backup:**'),
+             7: ('7. **Backup:**', '8. **First plan'), 8: ('8. **First plan', '9. **Test map:**')}
+    marks = {3: ("the document's How", 'writes the pick back into How', 'the source section its Source map names', 'companion -> Changes since',
+                 "not a well-known package name in the stack's registry", 'completes the `.gitignore`'),
+             4: ('Look and feel', 'writes the adopted design system back into Look and feel'),
+             5: ('`docs/design/`', 'will NOT answer: current behaviour'),
+             6: ('drafted from the design document', 'Features by area in the first build',
+                 "the project manager's starter prompt names the design document (`docs/design/design.md`", 'when the document is theirs'),
+             7: ('How: data kept',),
+             8: ('Scope: first build', 'how we know it works', 'the product name moves into one code source', '`## Names`')}
+    for number, (start, end) in steps.items():
+        step = flat(text[text.index(start):text.index(end)])
+        for mark in marks[number]:
+            assert mark in step, (number, mark)
+        assert not re.search(r'\bspec\b', step), number
+
+
+def test_an_existing_repo_is_offered_the_design_phase_and_nothing_is_renamed():
+    text = flat(skill_text())
+    existing = text[text.index('**An existing repo**'):text.index('**A folder of repos**')]
+    for mark in ('Design phase: offered, one line, skippable: the short form', 'Names: the code name is the name the code uses now',
+                 'nothing renamed', '`design-phase.md`', ADOPT_POINTER, 'no scaffold'):
+        assert mark in existing, mark
+    folder = text[text.index('**A folder of repos**'):text.index('Inner repos are never moved')]
+    assert 'no folder-level design document; per repo, on the user\'s word only' in folder
+
+
+def test_kind_paragraphs_scale_the_design_document():
+    text = flat(skill_text())
+    work = text[text.index('**Work system / deployment**'):text.index('**No code**')]
+    for mark in ('project-analysis is the design phase there', 'the one-page outline, each section citing the analysis'):
+        assert mark in work, mark
+    assert 'design document: one page usually' in text[text.index('**No code**'):]
+
+
+def test_chat_steps_read_the_design_document():
+    chat = flat(CHAT_VARIANT.read_text(encoding='utf-8'))
+    for mark in ("reads the design document's How", 'the source section its Source map names',
+                 'README title = the product name, CLAUDE.md title = the code name', 'Scope: first build',
+                 'project-analysis skill is the design phase there', 'one page usually'):
+        assert mark in chat, mark
