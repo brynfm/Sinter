@@ -15,7 +15,7 @@ description: Desktop app for the user: proven only as a local web app in the bro
 
 ## Not for
 
-- Needs native OS integration (file associations, offline installer, OS widgets): nothing proven; research. Windows tray: tried, egui-eframe-tray.
+- Needs native OS integration (file associations, offline installer, OS widgets): nothing proven; researched candidates tauri, electron (suggested). Windows tray: tried, egui-eframe-tray.
 - Public or multi-user -> public-web-site.
 
 ## Pieces
@@ -41,6 +41,6 @@ app used as a desktop app (2026-08; 123 commits 2026-08-11..14).
 
 ## Gaps
 
-- No native toolkit proven: egui-eframe-tray tried, unknown for a large forms-heavy app. Other candidates, not tried: a Qt binding, a web-view shell. Say so.
+- No native toolkit proven: egui-eframe-tray tried, unknown for a large forms-heavy app. Other candidates, not tried: a Qt binding; web-view shells tauri and electron researched 2026-12. Say so.
 - No packaging into an installer proven.
 - A pure core behind a thin GUI layer keeps a later GUI swap cheap.

@@ -37,7 +37,7 @@ Researched traps (electronjs.org security, code-signing, timelines):
 
 ## Proven by
 
-Not yet used by a project of the user's as an app. (CIDE runs tests on VS Code's own Electron: electron-node-tests, a different use.) Researched 2026-12 (j275): electronjs.org docs (packaging, updates, code signing, security, timelines, automated testing), releases.electronjs.org, electron.build, Apple Developer Program page.
+Not yet used by a project of the user's as an app. (CIDE runs tests on VS Code's own Electron: electron-node-tests, a different use.) Researched 2026-12: electronjs.org docs (packaging, updates, code signing, security, timelines, automated testing), releases.electronjs.org, electron.build, Apple Developer Program page.
 
 ## Instead
 

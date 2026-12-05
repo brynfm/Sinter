@@ -39,7 +39,7 @@ Researched traps (web.dev service worker lifecycle; WebKit blog):
 
 ## Proven by
 
-Not yet used by a project of the user's. Researched 2026-12 (j275): MDN PWA guides, web.dev service worker lifecycle, WebKit blog (web push, storage), developer.chrome.com install criteria, Playwright service worker docs.
+Not yet used by a project of the user's. Researched 2026-12: MDN PWA guides, web.dev service worker lifecycle, WebKit blog (web push, storage), developer.chrome.com install criteria, Playwright service worker docs.
 
 ## Instead
 

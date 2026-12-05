@@ -39,7 +39,7 @@ Researched traps (v2.tauri.app):
 
 ## Proven by
 
-Not yet used by a project of the user's. Researched 2026-12 (j275): v2.tauri.app (architecture, web view versions, capabilities, distribute, updater, Windows signing, size, WebDriver tests).
+Not yet used by a project of the user's. Researched 2026-12: v2.tauri.app (architecture, web view versions, capabilities, distribute, updater, Windows signing, size, WebDriver tests).
 
 ## Instead
 
