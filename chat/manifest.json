@@ -744,7 +744,7 @@
       "variant": "chat/skills/new-project/SKILL.md",
       "variant_of": "skills/new-project/skill/SKILL.md",
       "pins": {
-        "skills/new-project/skill/SKILL.md": "b93a618feef460fa68decddf5d202f10716d095e357d3861d08c481e4b6fc0d2",
+        "skills/new-project/skill/SKILL.md": "09f817158e92230d10cc7c59429069de29901e7b93f1b4f84625ee0e58162540",
         "skills/new-project/skill/templates/CLAUDE.md": "ed6f69b70a98aaa3f23ad62173c1a82ed776685e41030af08e67122be315ffed",
         "rules/compact-instructions.md": "c716bfb1d4b4978b4487e49843bf3d73d79cfed9d553526e7875d530f27993d1"
       },
@@ -770,6 +770,11 @@
           "action": "chat",
           "why": "small for a cloud repo: what it is, the gates table (the testing skill's run --since), architecture rules and the Compact Instructions block (rules/compact-instructions.md, its hand-off sentence cut: no hook feeds a note back there); no habits, no runner path under the home folder",
           "surface": "both"
+        },
+        {
+          "source": "skills/new-project/skill/adopt.md",
+          "action": "drop",
+          "why": "adopting a project made without CIDE needs the sessions script and repo access: chat has neither"
         }
       ],
       "project_files": {

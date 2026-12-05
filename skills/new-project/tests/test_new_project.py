@@ -249,3 +249,30 @@ def test_an_existing_repo_keeps_the_design_document_as_step_1_says():
     chat = flat(CHAT_VARIANT.read_text(encoding='utf-8'))
     look_first = chat[chat.index('Look first:'):chat.index('After the scaffold:')]
     assert "a design document still goes in `docs/design/source/<name>` (step 3's rule)" in look_first
+
+
+ADOPT_POINTER = '`${CLAUDE_SKILL_DIR}/adopt.md`'
+
+
+def test_existing_repo_branch_points_to_adopt():
+    # j257 step 2: a project not made with CIDE is adopted by adopt.md, from both branches
+    text = flat(skill_text())
+    existing = text[text.index('**An existing repo**'):text.index('**A folder of repos**')]
+    assert ADOPT_POINTER in existing
+    folder = text[text.index('**A folder of repos**'):text.index('Inner repos are never moved')]
+    assert ADOPT_POINTER in folder
+
+
+def test_adopt_sections_and_rules():
+    text = (SKILL / 'adopt.md').read_text(encoding='utf-8')
+    headings = ['## When', '## Who runs it', '## Detect', '## Sessions already here', '## Apply', '## Never']
+    positions = [text.index(heading + '\n') for heading in headings]
+    assert positions == sorted(positions)
+    flat_text = flat(text)
+    for mark in ('sessions.py closed', 'title only', 'a fresh session', 'after step 6', 'dry run first',
+                 'CLAUDE.md', 'AGENTS.md', '.cursor/rules', 'leave it closed'):
+        assert mark in flat_text, mark
+    before_never = text[:positions[-1]]
+    for word in ('delete', 'reformat'):
+        assert word not in before_never, word
+        assert word in text[positions[-1]:], word
