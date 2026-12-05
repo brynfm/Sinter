@@ -1,5 +1,5 @@
 {
-  "about": "j440: the week's pace, the windows and combined lists are TS only: the side bar's pace() and combinedPace() (mods/vscode-board/test/page.test.js; the Python copy went, review C-F16). The forward list is Python only (sessions_pace.py): rho and the places per base. The days list is TS only (the side bar's daysText): days of even pace from used, gone and weekDays. Instants are UTC; a five-day case keeps every instant at noon UTC, so the local day is the same in every time zone from UTC-11 to UTC+11.",
+  "about": "j440: the week's pace, the windows and combined lists are TS only: the side bar's pace() and combinedPace() (mods/cide-extension/test/page.test.js; the Python copy went, review C-F16). The forward list is Python only (sessions_pace.py): rho and the places per base. The days list is TS only (the side bar's daysText): days of even pace from used, gone and weekDays. Instants are UTC; a five-day case keeps every instant at noon UTC, so the local day is the same in every time zone from UTC-11 to UTC+11.",
   "windows": [
     {"name": "seven-day week half gone", "sevenDay": {"percentUsed": 38, "resetsAt": "2026-10-10T08:00:00Z"},
      "now": "2026-10-06T20:00:00Z", "weekDays": 7, "used": 38, "gone": 50},

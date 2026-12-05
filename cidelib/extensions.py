@@ -15,7 +15,7 @@ import stat as stat_module
 import subprocess
 import sys
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from cidelib.config import Refusal, context_list_label, posix, read_json
 from cidelib.process import run_bounded, which_outside_start
@@ -266,9 +266,20 @@ def code_command(ctx) -> str | None:
     return module.find_code(sys.platform)
 
 
-def _shown(cli: str) -> str:
-    """A command line as pasted into this system's shell: quoted when it holds a space (a found code.cmd path)."""
-    return subprocess.list2cmdline([cli]) if os.name == 'nt' else shlex.quote(cli)
+BARE_NAMES = ('code', 'code-server')  # VS Code's and code-server's command lines, as PATH finds them
+
+
+def _shown(command: str, which=shutil.which, windows=os.name == 'nt') -> str:
+    """A command line as pasted into this system's shell: its bare name when that ran or PATH finds this same file;
+    else on Windows `& "<path>"` (PowerShell runs a quoted path only after `&`), elsewhere shell-quoted. install.py's
+    shown() does the same."""
+    name = (PureWindowsPath if windows else PurePosixPath)(command).name
+    stem = name.rsplit('.', 1)[0] if windows and '.' in name else name
+    if stem.casefold() in BARE_NAMES:
+        found = command if name == command else which(stem)
+        if found and os.path.normcase(os.path.abspath(found)) == os.path.normcase(os.path.abspath(command)):
+            return stem
+    return f'& "{command}"' if windows else shlex.quote(command)
 
 
 def _marketplace_id(editor: Editor, name: str) -> str:
@@ -314,11 +325,12 @@ def apply(ctx, extensions: Extensions | None, remove: list) -> tuple:
             continue
         changed = False  # the Reload line names only an editor where one install, update or removal took
         clashing = False  # CLASHING still here: cide.cide would bring the same views twice
+        retired = False  # one old package removed here: a failed install then says to run it again
         for name in each.retiring:
             result = run_command([cli, '--uninstall-extension', name])
             if result == 0:
                 lines.append(f'Removed {label} {name} (replaced by {CIDE_EXTENSION})')
-                changed = True
+                changed = retired = True
             else:
                 lines.append(f'{label} could not remove {name} (exit {result}); remove it by hand: {_shown(cli)} '
                              f'--uninstall-extension {name}')
@@ -334,8 +346,9 @@ def apply(ctx, extensions: Extensions | None, remove: list) -> tuple:
                                                           '--code', cli]
                 result = run_command(command, INSTALL_TIMEOUT_SECONDS)
                 ok = ok and result == 0
+                again = '; the old extensions are removed; run the install again' if retired else ''
                 lines.append(f'Installed {label} {step.id}' if result == 0 else
-                             f'{label} could not install {step.id} (exit {result}).')
+                             f'{label} could not install {step.id} (exit {result}){again}.')
             else:
                 result = run_command([cli, '--install-extension', _marketplace_id(each.editor, step.id)],
                                      MARKETPLACE_TIMEOUT_SECONDS)

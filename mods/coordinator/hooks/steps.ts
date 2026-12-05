@@ -470,7 +470,7 @@ async function reopen($: EngineInterface, tick: Tick) {
     return
   }
   if (await placesMoved()) return note($, heldByAdvance)
-  // M-a: clock read again after the waits: the extension drops an ask older than ASK_FRESH_MS (vscode-board board.ts).
+  // M-a: clock read again after the waits: the extension drops an ask older than ASK_FRESH_MS (cide-extension board.ts).
   const written = await $.clock.now()
   await $.fs.write(`${folder}/${REOPEN_ASK}`, JSON.stringify({ id: choice.target.id, at: iso(written) }))
   memory.reopens = reopenWritten(memory.reopens, choice.target.id, board.today.date, written)
@@ -480,7 +480,7 @@ async function reopen($: EngineInterface, tick: Tick) {
 // j169 D6 (close when idle): the coordinator's own tick, after reopen, before its memory is kept. First the sessions an
 // earlier close-ask took: gone from the board -> news for the next wake (closedNews). Then decide.ts's closeChoice
 // picks at most one running row the board marks autoClose; `sessions.py close-ask` re-checks it and writes close.json
-// for the claude-board extension. Exit 0: counted, remembered by name; exit 2: the board moved, refusal noted, not
+// for the CIDE extension (cide.cide). Exit 0: counted, remembered by name; exit 2: the board moved, refusal noted, not
 // counted; any other exit, or a run that throws (timeout, denial: t2m3): noted, counted (a run that keeps failing
 // stops at CLOSE_ATTEMPTS). No busy hold: a close frees memory.
 async function closeStep($: EngineInterface, tick: Tick) {

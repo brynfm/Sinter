@@ -21,9 +21,25 @@ const UI = 1 // vscode.ExtensionKind.UI, as a number: the tests run without the 
 const boardRunsHere = (kind                    , remoteName                    )          =>
   !(remoteName && kind === UI)
 
+// Old board package still here (window not reloaded since the swap, or a remote host still holding it): it owns the
+// same view container and view ids, so this one starts no board and sets no context key; the look still runs.
+const OLD_BOARD = 'cide.claude-board'
+
+function startBoard(context                     )       {
+  if (vscode.extensions.getExtension(OLD_BOARD)) return
+  if (!boardRunsHere(context.extension?.extensionKind, vscode.env.remoteName)) {
+    void vscode.commands.executeCommand('setContext', 'cide.boardElsewhere', true)
+    return
+  }
+  try {
+    board.activate(context)
+  } catch (error) {
+    console.error('CIDE: the session board did not start', error) // the look runs anyway
+  }
+}
+
 async function activate(context                     )                {
-  if (boardRunsHere(context.extension?.extensionKind, vscode.env.remoteName)) board.activate(context)
-  else void vscode.commands.executeCommand('setContext', 'cide.boardElsewhere', true)
+  startBoard(context)
   await look.activate(context)
 }
 

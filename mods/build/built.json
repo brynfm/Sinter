@@ -8,8 +8,8 @@
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "cide-extension/board.ts": "b305c41ad8f89c7b1bbdc8e5c2a93b76fd72bcd6ef1fb28aded9e0fac41a8713",
         "cide-extension/extension.ts": "17ffc6e9574a1f9dd5918128e93159a63e95b61017950ddb0761c70c6d256dfb",
-        "cide-extension/look.ts": "5ca03478e2f84114572315f1604a0d1f991134efef4425b6c0a6ae33b7d516ec",
-        "cide-extension/main.ts": "184a5415e6d4f4d6bff36a45710d54d7122eab5d48c975abe314e6d4317d8ac6",
+        "cide-extension/look.ts": "0e6635b36eb7cb9d379b6939b5bc5a2772de0040394f421965f76d07fdd2f9f9",
+        "cide-extension/main.ts": "cc50ba95d7dc8fc159defee80e5a4ea03a19b25f25bbd9349008f0d653e7621d",
         "cide-extension/messages.ts": "b3c9cd4757090a578b111957e154e3c13b26a32200a2244209e26180988a2614",
         "cide-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "coordinator/hooks/board.ts": "c327abf91582eb3cea72d4dc079f5933a1eedd0d6c4b2ba2d25186ab8286a29b"
@@ -23,38 +23,38 @@
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "cide-extension/board.ts": "b305c41ad8f89c7b1bbdc8e5c2a93b76fd72bcd6ef1fb28aded9e0fac41a8713",
         "cide-extension/extension.ts": "17ffc6e9574a1f9dd5918128e93159a63e95b61017950ddb0761c70c6d256dfb",
-        "cide-extension/look.ts": "5ca03478e2f84114572315f1604a0d1f991134efef4425b6c0a6ae33b7d516ec",
-        "cide-extension/main.ts": "184a5415e6d4f4d6bff36a45710d54d7122eab5d48c975abe314e6d4317d8ac6",
+        "cide-extension/look.ts": "0e6635b36eb7cb9d379b6939b5bc5a2772de0040394f421965f76d07fdd2f9f9",
+        "cide-extension/main.ts": "cc50ba95d7dc8fc159defee80e5a4ea03a19b25f25bbd9349008f0d653e7621d",
         "cide-extension/messages.ts": "b3c9cd4757090a578b111957e154e3c13b26a32200a2244209e26180988a2614",
         "cide-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "coordinator/hooks/board.ts": "c327abf91582eb3cea72d4dc079f5933a1eedd0d6c4b2ba2d25186ab8286a29b"
       }
     },
     "cide-extension/look.js": {
-      "sha256": "4200c9966f63f122f647ba0a3e22a100c4f8cec4824ddbdfe8f8514aef3294e6",
+      "sha256": "12bbfc606b187c90ec1d97b5a92e495d21f9634d7b1bf5ca0bcf84510a1f4211",
       "inputs": {
         "build/build.mts": "e1d7cb13b860124c617351b403aac783aeeaba2f6deb2632ba42b2468b308f1d",
         "build/lib.mts": "031b126bc1219d51ed26c6eb4e3e52e9fe4317107620b4e43d16b1ad44075953",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "cide-extension/board.ts": "b305c41ad8f89c7b1bbdc8e5c2a93b76fd72bcd6ef1fb28aded9e0fac41a8713",
         "cide-extension/extension.ts": "17ffc6e9574a1f9dd5918128e93159a63e95b61017950ddb0761c70c6d256dfb",
-        "cide-extension/look.ts": "5ca03478e2f84114572315f1604a0d1f991134efef4425b6c0a6ae33b7d516ec",
-        "cide-extension/main.ts": "184a5415e6d4f4d6bff36a45710d54d7122eab5d48c975abe314e6d4317d8ac6",
+        "cide-extension/look.ts": "0e6635b36eb7cb9d379b6939b5bc5a2772de0040394f421965f76d07fdd2f9f9",
+        "cide-extension/main.ts": "cc50ba95d7dc8fc159defee80e5a4ea03a19b25f25bbd9349008f0d653e7621d",
         "cide-extension/messages.ts": "b3c9cd4757090a578b111957e154e3c13b26a32200a2244209e26180988a2614",
         "cide-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "coordinator/hooks/board.ts": "c327abf91582eb3cea72d4dc079f5933a1eedd0d6c4b2ba2d25186ab8286a29b"
       }
     },
     "cide-extension/main.js": {
-      "sha256": "2fefd7b4d4b0702e30749efeeee3bc3c7ba76c3d9694bf330d468f979b71b8a1",
+      "sha256": "99ec42c378460a0b08872633c9b5a9bb50ce520247ccc7a4446079d18b9d93eb",
       "inputs": {
         "build/build.mts": "e1d7cb13b860124c617351b403aac783aeeaba2f6deb2632ba42b2468b308f1d",
         "build/lib.mts": "031b126bc1219d51ed26c6eb4e3e52e9fe4317107620b4e43d16b1ad44075953",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "cide-extension/board.ts": "b305c41ad8f89c7b1bbdc8e5c2a93b76fd72bcd6ef1fb28aded9e0fac41a8713",
         "cide-extension/extension.ts": "17ffc6e9574a1f9dd5918128e93159a63e95b61017950ddb0761c70c6d256dfb",
-        "cide-extension/look.ts": "5ca03478e2f84114572315f1604a0d1f991134efef4425b6c0a6ae33b7d516ec",
-        "cide-extension/main.ts": "184a5415e6d4f4d6bff36a45710d54d7122eab5d48c975abe314e6d4317d8ac6",
+        "cide-extension/look.ts": "0e6635b36eb7cb9d379b6939b5bc5a2772de0040394f421965f76d07fdd2f9f9",
+        "cide-extension/main.ts": "cc50ba95d7dc8fc159defee80e5a4ea03a19b25f25bbd9349008f0d653e7621d",
         "cide-extension/messages.ts": "b3c9cd4757090a578b111957e154e3c13b26a32200a2244209e26180988a2614",
         "cide-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "coordinator/hooks/board.ts": "c327abf91582eb3cea72d4dc079f5933a1eedd0d6c4b2ba2d25186ab8286a29b"
