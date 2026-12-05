@@ -22,6 +22,20 @@ Nothing is made, moved, renamed or deleted before the survey and the user's yes.
 
    Ask once: "Do you have a design document, brief or notes?" (a path or an attachment). Nothing is copied yet.
 
+   Code name, empty or near-empty folder: ask "Will people see `<folder>` as the product's name?" No, and the folder
+   name fits `lowercase ASCII letters and digits, starting with a letter`: the folder name is the code name. Yes, or no
+   fit: one plain line why a project has two names (the code name in files and systems, neutral and fixed; the product
+   name people see, free to change), a few neutral candidates, then `the user makes a new empty folder named with the
+   chosen code name`, opens a session there and `runs new-project again` (Windows refuses renaming a folder open as a
+   session's working folder; the old empty folder is theirs to delete). Keeping the product-name folder: only as the
+   user's explicit choice, recorded by `knowledge.py decide` once the knowledge core exists (before step 2).
+
+   Resume check: `docs/design/design.md` with a line starting `Status: draft (` or `Status: v1 agreed` and no
+   `.claude/rules/sessions.md` = an unfinished setup (only the template's two forms match; any other `Status:` line is
+   an adopted repo's own document and goes to the existing-repo branch). Offer to resume: the empty-folder steps, done
+   ones checked, not redone (existing files never overwritten); `draft` -> step 2 at the first open section, at the
+   depth in the status line; `v1 agreed` -> step 3 on; each step checks its own output first.
+
 Then the branch the survey found:
 - **Empty or near-empty** (nothing, or only leftovers, a README, a `.gitignore`): the steps below.
 - **An existing repo**: no scaffold. Read its README and CLAUDE.md, then propose only the missing parts, each on
@@ -46,16 +60,24 @@ Then the branch the survey found:
   - Repos without CIDE: `${CLAUDE_SKILL_DIR}/adopt.md`, once at the folder (workspace) or per repo (per project).
 - Inner repos are never moved, renamed or edited by the setup.
 
-Steps for an empty folder, in order (no code: its branch below changes steps 1, 3, 8 and 9). With a design document,
-step 5 runs before step 2, so the answers to its gaps record as decisions.
+Steps for an empty folder, in order (no code: its branch below changes steps 1, 3, 8 and 9). Order: the survey (code
+name settled there), step 1, step 5's knowledge core (`knowledge.py setup`), step 2; the project part after step 2.
+Steps 3-10 only after the user's yes on the design document.
 1. **Scaffold** (templates in `${CLAUDE_SKILL_DIR}/templates/`): `git init` unless already a repo; `.gitignore` from
-   `gitignore-<kind>.txt` (web, python, desktop, unreal; combine when the project mixes them); `README.md` and
-   `CLAUDE.md` from their templates, placeholders left for step 2. An existing README or CLAUDE.md is never
-   overwritten: show which template sections it lacks, ask. A design document the user gave: copied after `git init`
-   to `docs/design/source/<name>` and committed; one the user calls confidential, or very large: gitignored, its path
-   recorded in CLAUDE.md.
-2. **What it is:** superpowers:brainstorming: what it is, who uses it, the smallest thing the user can try. Its
-   spec lands in this repo's `docs/`. Fill CLAUDE.md "What it is" and the README from it. With a design document:
+   `gitignore-<kind>.txt` (web, python, desktop, unreal; combine when the project mixes them; kind unknown at step 1
+   -> step 3 completes it); `README.md` and `CLAUDE.md` from their templates, placeholders left for step 2 (README
+   title = the product name, CLAUDE.md title = the code name (step 2 fills both)). An existing README or CLAUDE.md is
+   never overwritten: show which template sections it lacks, ask. A design document the user gave: copied after
+   `git init` to `docs/design/source/<name>` and committed; one the user calls confidential, or very large:
+   gitignored, its path recorded in CLAUDE.md. Confidential (that source, or an idea the user calls confidential):
+   `docs/design/design.md` and `docs/design/design.html` gitignored too; committed only on the user's yes.
+2. **Project design document:** `${CLAUDE_SKILL_DIR}/design-phase.md` runs the phase (read it first). Do not invoke
+   the brainstorming skill. Input = the user's idea, a brief, notes or a document; output = `docs/design/design.md`
+   from `templates/design.md` (an existing one is resumed, never overwritten). Depth by kind, the user picks; no skip
+   for a new project. After a compaction or in a new session: re-read `${CLAUDE_SKILL_DIR}/design-phase.md` and
+   `docs/design/design.md`, resume at the first open section. Names: the code name in files and systems, the product
+   name where people read it; never a product name in a file, folder, module, identifier, env var or config key name.
+   With a brought document:
    - read it: PDF by page ranges (Read tool, at most 20 pages a call); DOCX as text,
      `python "${CLAUDE_SKILL_DIR}/docx_text.py" <file>` (`python3` where `python` is absent); MD or TXT whole. Over
      about 30 pages: read and play back part by part;
@@ -63,8 +85,12 @@ step 5 runs before step 2, so the answers to its gaps record as decisions.
      decides on stack and look;
    - its gaps and contradictions, each with its section, ranked by build impact, asked one at a time; never ask what
      the document answers;
-   - the spec cites the document's section for each requirement. The document is the authority on intent; the spec
-     holds the first build and the gap decisions.
+   - the companion holds the gap answers, each citing its source section; the document is the authority on intent,
+     never edited.
+
+   Ends with the user's yes on the one-screen playback, then `knowledge.py decide` (the document at v1), commit by
+   pathspec, and a markdown link to `docs/design/design.md` for the user. CLAUDE.md "What it is" and `## Names`, the
+   README title and first line come from the document.
 3. **Stack:** the stacks skill: a starter stack for this kind of app, or the spec says why not. Language by the
    Languages rule (CIDE `rules/languages.md`): where the code runs decides.
 4. **Look:** a project with screens: adopt a design system: a family one (registered on this machine), CIDE's

@@ -4,12 +4,27 @@ The user reviews no code, so a project starts with the checks that prove work do
 made, moved, renamed or deleted before the user's yes.
 
 Order, whatever the surface:
-1. **What it is:** the brainstorming skill: what it is, who uses it, the smallest thing the user can try. Ask once
-   for a design document, brief or notes (a path or an attachment). Given one: read it (DOCX as text:
+1. **Design document:** every new project starts with `docs/design/design.md`, made from `templates/design.md` at a
+   depth the user picks; recommend one in one line by kind (full: a game, a product others use, several feature
+   areas; one page: a tool, a script, a document or media job); floor one page, no skip. Ask once for a design
+   document, brief or notes (a path or an attachment). Given one: read it (DOCX as text:
    `python <skill folder>/docx_text.py <file>`; long: part by part), play it back on one screen (what it is, who it
    is for, core loop or features, scope, platform; what it decides on stack and look), then ask its gaps and
-   contradictions one at a time, each with its section, never what it answers. The design cites its sections; the
-   document is the authority on intent.
+   contradictions one at a time, each with its section, never what it answers; the template's companion outline
+   holds the gap answers, each citing its source section, and the document stays the authority on intent, never
+   edited.
+   - Full depth: one question at a time, each with your recommended answer and its reason in one line and marked
+     `section <k> of <n>`; the user may reply "take your recommendations for this section"; ask a section's open
+     points as one numbered round when the user wants rounds. After each section the status line under the title
+     reads `Status: draft (<depth>), section <k> of <n>`.
+   - One page: draft the whole page from the first message, recommended answers marked; the user corrects in one
+     reply.
+   - Names: a `code name` (lowercase letters and digits; folder, repo, modules, file names) and a `product name`
+     (asked after what and who); never the product name in a file, folder or identifier name.
+   - Never invent: no answer goes to Open questions.
+   - End: your own pass for contradictions, then your own separate review pass (no agents here; say so), a
+     one-screen playback and the user's yes; the status line then reads `Status: v1 agreed <date>`. The design
+     document is plain text for people. Steps 2-4 read the document, never the conversation.
 2. **Stack:** the stacks skill: a starter stack for this kind of app, or the design says why not.
 3. **Scaffold** from the templates (`<skill folder>/templates/`, `<skill folder>` = the folder this file was read
    from): `.gitignore` from `gitignore-<kind>.txt` (web, python, desktop, unreal; combine when the project mixes
@@ -42,7 +57,7 @@ Kind of project (mix where it spans two):
 
 No repository here: build the scaffold in the sandbox and hand it over as one zip in the outputs folder.
 
-- Steps 1 and 2 as above, in the conversation.
+- Steps 1 and 2 as above, in the conversation; `docs/design/design.md` goes in the zip.
 - Make the project folder in the sandbox: every template filled (step 3), and for a code project the walking
   skeleton's files with their gate scripts (no code: the checkers its branch names). Run what the sandbox can run (the gate scripts, the tests) and report each result; what it
   cannot run is unverified.
@@ -56,7 +71,8 @@ In a cloud session the folder is a git clone already: no `git init`. A local fol
 - Look first: an empty or near-empty repo (a README, a `.gitignore`) takes every step; an existing one gets no
   scaffold: read its README and CLAUDE.md, then propose only the missing parts, each on yes. Either way, a design
   document still goes in `docs/design/source/<name>` (step 3's rule).
-- After the scaffold: the knowledge skill's setup mode (its `setup` command, then the project part).
+- After the scaffold: the knowledge skill's setup mode (its `setup` command, then the project part), then one decision
+  note: the design document v1 at its path.
 - Once the first plan's test gate passes: the testing skill's adopt mode writes `.claude/tests.json` (targets, the full
   command, a budget) and records the first full run. From then on: targeted tests while working (the testing skill's
   `run --since <BASE>`), the full suite at key gates.

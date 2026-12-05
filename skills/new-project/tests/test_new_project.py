@@ -163,7 +163,7 @@ def test_each_gitignore_exists():
 
 def test_steps_in_spec_order():
     text = skill_text()
-    marks = ['**Survey**', '**Empty or near-empty**', '**Scaffold**', 'superpowers:brainstorming', 'stacks skill', 'languages.md', '**Look:**', 'knowledge skill',
+    marks = ['**Survey**', '**Empty or near-empty**', '**Scaffold**', '2. **Project design document:**', 'stacks skill', 'languages.md', '**Look:**', 'knowledge skill',
              '/sessions setup', 'walking skeleton', 'testing skill']  # j446: the stack before the language rule
     places = [text.index(mark) for mark in marks]
     assert places == sorted(places)
@@ -281,25 +281,81 @@ def test_the_survey_asks_once_for_a_design_document_and_copies_nothing():
 def test_the_design_document_is_copied_after_git_init_and_committed_by_default():
     # owner call 1 (2026-12-05): committed by default; out only if confidential or very large
     text = skill_text()
-    scaffold = flat(text[text.index('1. **Scaffold**'):text.index('2. **What it is:**')])
+    scaffold = flat(text[text.index('1. **Scaffold**'):text.index('2. **Project design document:**')])
     assert 'after `git init` to `docs/design/source/<name>` and committed' in scaffold
     assert 'confidential, or very large: gitignored, its path recorded in CLAUDE.md' in scaffold
+    assert '`docs/design/design.md` and `docs/design/design.html` gitignored too' in scaffold
+    assert 'README title = the product name, CLAUDE.md title = the code name' in scaffold
+    assert 'kind unknown at step 1 -> step 3 completes it' in scaffold
 
 
-def test_knowledge_setup_runs_before_brainstorming_when_a_document_is_given():
+def test_knowledge_core_runs_before_step_2_always():
     text = flat(skill_text())
-    rule = 'With a design document, step 5 runs before step 2, so the answers to its gaps record as decisions.'
+    rule = ("Order: the survey (code name settled there), step 1, step 5's knowledge core (`knowledge.py setup`), step 2; "
+            "the project part after step 2. Steps 3-10 only after the user's yes on the design document.")
     assert rule in text and text.index(rule) < text.index('1. **Scaffold**')
+    assert 'With a design document, step 5 runs before step 2' not in text
 
 
-def test_brainstorming_reads_the_document_plays_it_back_and_asks_only_gaps():
+def test_step_2_reads_a_brought_document_plays_it_back_and_asks_only_gaps():
     text = skill_text()
-    step = flat(text[text.index('2. **What it is:**'):text.index('3. **Stack:**')])
+    step = flat(text[text.index('2. **Project design document:**'):text.index('3. **Stack:**')])
     for mark in ('at most 20 pages a call', '`python "${CLAUDE_SKILL_DIR}/docx_text.py" <file>`', 'MD or TXT whole',
                  'part by part', 'one screen', 'ranked by build impact', 'one at a time',
-                 'never ask what the document answers', "cites the document's section for each requirement",
+                 'never ask what the document answers', 'each citing its source section', 'never edited',
                  'authority on intent'):
         assert mark in step, mark
+    assert "cites the document's section for each requirement" not in step
+
+
+def test_step_2_points_to_the_design_phase_and_never_invokes_brainstorming():
+    text = skill_text()
+    step = flat(text[text.index('2. **Project design document:**'):text.index('3. **Stack:**')])
+    for mark in ('`${CLAUDE_SKILL_DIR}/design-phase.md`', 'Do not invoke the brainstorming skill',
+                 'After a compaction or in a new session: re-read `${CLAUDE_SKILL_DIR}/design-phase.md` and `docs/design/design.md`, resume at the first open section',
+                 'an existing one is resumed, never overwritten',
+                 'no skip for a new project', 'never a product name in a file, folder, module, identifier, env var or config key name',
+                 "the user's yes", '`knowledge.py decide`', 'commit by pathspec', 'markdown link to `docs/design/design.md`'):
+        assert mark in step, mark
+    assert 'superpowers:brainstorming' not in text and 'Its spec lands' not in text
+
+
+def survey_text() -> str:
+    text = skill_text()
+    return flat(text[text.index('**Survey**'):text.index('**Empty or near-empty**')])
+
+
+def test_the_survey_settles_the_code_name_and_offers_a_new_folder():
+    survey = survey_text()
+    for mark in ("Will people see `<folder>` as the product's name?", 'lowercase ASCII letters and digits, starting with a letter',
+                 'a new empty folder named with the chosen code name', 'runs new-project again',
+                 "Keeping the product-name folder: only as the user's explicit choice, recorded by `knowledge.py decide`"):
+        assert mark in survey, mark
+
+
+def test_the_survey_offers_to_resume_an_unfinished_setup_before_the_branches():
+    text = skill_text()
+    survey = survey_text()
+    for mark in ('a line starting `Status: draft (` or `Status: v1 agreed`', 'no `.claude/rules/sessions.md`', 'an unfinished setup',
+                 'done ones checked, not redone',
+                 '`draft` -> step 2 at the first open section, at the depth in the status line', '`v1 agreed` -> step 3 on'):
+        assert mark in survey, mark
+    assert 'Status: approved' not in text
+    assert text.index('an unfinished setup') < text.index('**An existing repo**')
+    assert text.index('an unfinished setup') < text.index('Then the branch the survey found:')
+
+
+def test_chat_step_1_runs_the_design_phase_in_chat_form():
+    chat = flat(CHAT_VARIANT.read_text(encoding='utf-8'))
+    step = chat[chat.index('1. **Design document:**'):chat.index('2. **Stack:**')]
+    for mark in ('`docs/design/design.md`', '`templates/design.md`', 'Status: draft (<depth>), section <k> of <n>',
+                 'one numbered round', 'plain text for people', 'your own separate review pass',
+                 'never the product name in a file, folder or identifier name', 'Never invent', 'never the conversation'):
+        assert mark in step, mark
+    in_chat = chat[chat.index('## In chat'):chat.index('## In Claude Code')]
+    assert '`docs/design/design.md` goes in the zip' in in_chat
+    assert 'decide' not in in_chat
+    assert 'brainstorming' not in chat and '/grilling' not in chat
 
 
 def test_without_the_mod_the_board_is_published_and_prompts_are_kept_in_files():
