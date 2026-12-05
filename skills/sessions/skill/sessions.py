@@ -16,6 +16,7 @@ Design: docs/ in the source folder.
 
     sessions.py                                       this project's sessions
     sessions.py all                                   every project's sessions on this machine
+    sessions.py closed                                conversations closed in this folder, title only (adopting a project)
     sessions.py setup --user NAME [--project-part FILE] [--style workspace|per-project] [--own-board] [--dry-run]
     sessions.py setup --refresh [--style workspace|per-project] [--dry-run]
     sessions.py setup --coordinator | --no-coordinator [--dry-run]
@@ -222,6 +223,7 @@ import sessions_spaces
 import sessions_merge_files
 import sessions_style
 import sessions_busy
+import sessions_closed
 import sessions_worktrees
 import sessions_tokens_read
 import sessions_raised
@@ -250,6 +252,7 @@ import sessions_pi_land
 import sessions_pi_board
 import sessions_pi
 from sessions_busy import run_busy
+from sessions_closed import run_closed
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
 from sessions_strays import run_strays
 from sessions_updates import run_updates
@@ -669,6 +672,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_backup(root, env, now)
     if args.command == 'busy':
         return run_busy(env, args.json)
+    if args.command == 'closed':
+        return run_closed(root, env, now)
     if args.command == 'strays':
         return run_strays(args.json, args.stop)
     if args.command == 'raise':
@@ -714,6 +719,7 @@ def build_parser() -> argparse.ArgumentParser:
         description='The Claude sessions on this project, by name, with the address to message each at today.')
     commands = parser.add_subparsers(dest='command')
     commands.add_parser('all', help="every project's sessions on this machine")
+    commands.add_parser('closed', help='conversations closed in this folder, title only (adopting a project)')
     setup = commands.add_parser('setup', help='set this project up, refresh its agreement, or add or remove its '
                                               'coordinator section')
     setup.add_argument('--user', help="the user's name, as the sessions should call them")
@@ -1289,7 +1295,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
 _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_ag_rows, sessions_directory, sessions_resolve,
           sessions_mode,
           sessions_claude_md, sessions_autonomous, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
-          sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy,
+          sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_closed,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_merge_proof, sessions_merge_suggest, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
           sessions_rename, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,

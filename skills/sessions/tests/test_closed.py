@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import sessions_closed
-from helpers import SID_A, SID_B, SID_C, jsonl, title, write_transcript
+from helpers import SID_A, SID_B, SID_C, cli, jsonl, live_record, project, put_file, title, write_record, write_transcript
 
 NOW = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
 SECRET = 'SECRET-TOKEN-123'
@@ -152,3 +152,105 @@ def test_format_none_and_unknown_running(app):
     text = sessions_closed.format_closed(app, [], running_known=False)
     assert 'No closed sessions here in the last 30 days.' in text
     assert 'Running sessions could not be read: some listed may still be open.' in text
+
+
+def test_empty_or_relative_cwd_never_resolves_against_the_process_folder(claude, app, monkeypatch):
+    monkeypatch.chdir(app)
+    (app / 'src').mkdir()
+    for sid, cwd in ((SID_A, ''), (SID_B, 'src'), (SID_C, '.')):
+        write_transcript(claude, sid, jsonl({'type': 'user', 'cwd': cwd}),
+                         folder=sessions_closed.transcript_folder_name(app))
+    assert listed(claude, app) == []
+
+
+def test_cwd_with_nul_skips_that_file_only(claude, app):
+    folder = sessions_closed.transcript_folder_name(app)
+    write_transcript(claude, SID_A, jsonl({'type': 'user', 'cwd': str(app / 'sub') + '\x00x'}), folder=folder)
+    transcript(claude, SID_B, app)
+    assert [s.session_id for s in listed(claude, app)] == [SID_B]
+
+
+def test_cwd_quoted_inside_message_text_is_not_matched(claude, app):
+    # Quoted text is JSON-escaped (\"cwd\":\"...), which the raw needle "cwd":" cannot match.
+    body = jsonl({'type': 'user', 'message': {'content': f'the field "cwd":"{app}" was wrong'}})
+    path = write_transcript(claude, SID_A, body, folder=sessions_closed.transcript_folder_name(app))
+    assert sessions_closed.transcript_cwd(path) is None
+    assert listed(claude, app) == []
+
+
+def test_missing_projects_folder_is_an_empty_list(claude, app):
+    assert not claude.exists()
+    assert listed(claude, app) == []
+
+
+# -- the command: sessions.py closed ------------------------------------------------------------------
+
+UNKNOWN = 'Running sessions could not be read: some listed may still be open.'
+
+
+def run_closed(claude, capsys, *argv):
+    code = cli(claude, 'closed', *argv)
+    return code, capsys.readouterr().out
+
+
+def test_closed_runs_in_a_folder_not_set_up(claude, tmp_path, capsys, monkeypatch):
+    plain = tmp_path / 'plain'
+    plain.mkdir()
+    monkeypatch.chdir(plain)
+    transcript(claude, SID_A, plain)
+    code, out = run_closed(claude, capsys)
+    assert code == 0
+    assert 'Plan the thing' in out and SID_A in out
+    assert not (plain / '.claude').exists()
+
+
+def test_closed_skips_running_session(claude, tmp_path, capsys, monkeypatch):
+    folder = project(tmp_path)
+    monkeypatch.chdir(folder)
+    transcript(claude, SID_A, folder)
+    transcript(claude, SID_B, folder)
+    live_record(claude, SID_A, cwd=str(folder))
+    code, out = run_closed(claude, capsys)
+    assert code == 0
+    assert SID_B in out and SID_A not in out
+    assert UNKNOWN not in out
+
+
+def test_closed_skips_running_inner_repo_session(claude, tmp_path, capsys, monkeypatch):
+    folder = project(tmp_path)
+    inner = folder / 'infra' / 'vm'
+    (inner / '.git').mkdir(parents=True)
+    monkeypatch.chdir(folder)
+    transcript(claude, SID_A, folder, cwd=inner, folder=sessions_closed.transcript_folder_name(folder))
+    transcript(claude, SID_B, folder, cwd=inner, folder=sessions_closed.transcript_folder_name(folder))
+    live_record(claude, SID_A, cwd=str(inner))
+    code, out = run_closed(claude, capsys)
+    assert code == 0
+    assert SID_B in out and SID_A not in out and '[infra/vm]' in out
+
+
+def test_closed_skips_a_session_the_project_database_holds(claude, tmp_path, capsys, monkeypatch):
+    folder = project(tmp_path)
+    monkeypatch.chdir(folder)
+    transcript(claude, SID_A, folder)
+    put_file(claude, SID_A, 'held', folder=folder)
+    code, out = run_closed(claude, capsys)
+    assert code == 0 and SID_A not in out
+
+
+def test_closed_without_records_says_running_unknown(claude, tmp_path, capsys, monkeypatch):
+    folder = project(tmp_path)
+    monkeypatch.chdir(folder)
+    transcript(claude, SID_A, folder)
+    assert not (claude / 'sessions').exists()
+    code, out = run_closed(claude, capsys)
+    assert code == 0 and SID_A in out and UNKNOWN in out
+
+
+def test_closed_with_foreign_records_says_running_unknown(claude, tmp_path, capsys, monkeypatch):
+    folder = project(tmp_path)
+    monkeypatch.chdir(folder)
+    transcript(claude, SID_A, folder)
+    write_record(claude, 100, SID_B, pidDomain='win32:some-other-pc', cwd=str(folder))
+    code, out = run_closed(claude, capsys)
+    assert code == 0 and SID_A in out and UNKNOWN in out
