@@ -1,4 +1,5 @@
 """Shared setup: the skill and the helpers on the import path, and every test run inside a set-up project."""
+import importlib.util
 import os
 import sys
 
@@ -9,6 +10,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 import board_contract  # noqa: E402
 import sessions  # noqa: E402
+import sessions_busy  # noqa: E402
 import sessions_directory  # noqa: E402
 import sessions_pi_identity  # noqa: E402
 import sessions_pi_models  # noqa: E402
@@ -69,6 +71,34 @@ def _pi_probe(argv):
     if argv[:2] == ['auth', 'check']:
         return 0, '{"status": "ready", "authType": "api_key"}'
     return 1, 'no real Pi in tests'
+
+
+def pytest_configure(config):
+    config.addinivalue_line('markers', 'real_machine_readers: the VRAM/RAM reader tests; they call the real reader '
+                                       'with an injected fake, so the conftest stub is left off')
+
+
+def _refuse(seam):
+    def refuse(*args, **kwargs):
+        raise AssertionError(f'test touched the real {seam}')
+    return refuse
+
+
+@pytest.fixture(autouse=True)
+def no_real_gpu_or_server(request, tmp_path, monkeypatch):
+    """j272: no test reaches the real GPU, RAM, a local-model server or Pi's agent folder: each seam raises. A test that
+    needs one sets its own. Modules a later task creates are patched only once importlib finds them. Tests marked
+    `real_machine_readers` call the real VRAM/RAM readers with injected fakes: only those two stay unstubbed."""
+    if request.node.get_closest_marker('real_machine_readers') is None:
+        monkeypatch.setattr(sessions_busy, 'free_vram_gb', _refuse('sessions_busy.free_vram_gb'))
+        monkeypatch.setattr(sessions_busy, 'available_ram_gb', _refuse('sessions_busy.available_ram_gb'))
+    if importlib.util.find_spec('sessions_pi_server') is not None:
+        import sessions_pi_server
+        for seam in ('SPAWN', 'HTTP_GET', 'KILL_TREE'):
+            monkeypatch.setattr(sessions_pi_server, seam, _refuse(f'sessions_pi_server.{seam}'))
+    if importlib.util.find_spec('sessions_pi_local') is not None:
+        import sessions_pi_local
+        monkeypatch.setattr(sessions_pi_local, 'PI_AGENT_DIR', tmp_path / 'pi-agent')
 
 
 @pytest.fixture(autouse=True)

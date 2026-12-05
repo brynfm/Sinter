@@ -12,6 +12,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 from sessions_base import config_root, NO_WINDOW
 from sessions_setup import read_settings
@@ -56,8 +57,8 @@ def running_programs() -> list[str] | None:
     return [Path(line.strip()).name for line in ran.stdout.splitlines() if line.strip()]
 
 
-def _windows_load() -> tuple[float | None, float | None]:
-    """(CPU, memory) percent in use: GetSystemTimes over SAMPLE_SECONDS, GlobalMemoryStatusEx."""
+def _windows_status() -> Any:
+    """GlobalMemoryStatusEx's struct (load, free = ullAvailPhys, page_free = ullAvailPageFile, ...); None if unreadable."""
     import ctypes
     from ctypes import wintypes
 
@@ -66,10 +67,20 @@ def _windows_load() -> tuple[float | None, float | None]:
             (name, ctypes.c_ulonglong) for name in ('total', 'free', 'page_total', 'page_free', 'virtual_total',
                                                     'virtual_free', 'extended_free')]
 
-    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
     status = MemoryStatus()
     status.length = ctypes.sizeof(MemoryStatus)
-    memory = float(status.load) if kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    return status if kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
+
+
+def _windows_load() -> tuple[float | None, float | None]:
+    """(CPU, memory) percent in use: GetSystemTimes over SAMPLE_SECONDS, GlobalMemoryStatusEx."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    status = _windows_status()
+    memory = float(status.load) if status is not None else None
 
     def times() -> tuple[int, int] | None:
         idle, kernel, user = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
@@ -146,6 +157,75 @@ def _gpu_load() -> float | None:
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     return max(values) if ran.returncode == 0 and values else None
+
+
+GIB = 1024 ** 3
+
+
+def free_vram_gb(run: Callable[..., Any] | None = subprocess.run,
+                 which: Callable[[str], str | None] = shutil.which) -> float | None:
+    """Free video memory in GiB of the NVIDIA GPU with most free (nvidia-smi memory.total - memory.used, MiB); None
+    without nvidia-smi or when it answers nothing readable. `run` and `which` are test seams."""
+    tool = which('nvidia-smi')
+    if tool is None or run is None:
+        return None
+    try:
+        ran = run([tool, '--query-gpu=memory.total,memory.used', '--format=csv,noheader,nounits'],
+                  capture_output=True, text=True, timeout=10, creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+        if ran.returncode != 0:
+            return None
+        free = []
+        for line in ran.stdout.splitlines():
+            if line.strip():
+                total, used = (float(part) for part in line.split(','))
+                free.append(total - used)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return round(max(free) / 1024, 2) if free else None
+
+
+def _linux_available_gb(text: str) -> float | None:
+    """MemAvailable + SwapFree (kB) of /proc/meminfo text, in GiB."""
+    info = {key: parts[0] for key, rest in (line.split(':', 1) for line in text.splitlines() if ':' in line)
+            if (parts := rest.split()) and parts[0].isdigit()}
+    if 'MemAvailable' not in info:
+        return None
+    return round((int(info['MemAvailable']) + int(info.get('SwapFree', 0))) / 1024 ** 2, 2)
+
+
+def _darwin_available_gb(text: str) -> float | None:
+    """(free + inactive pages) x page size of `vm_stat` text, in GiB."""
+    size = re.search(r'page size of (\d+) bytes', text)
+    pages = [re.search(rf'Pages {name}:\s*(\d+)', text) for name in ('free', 'inactive')]
+    if size is None or not all(pages):
+        return None
+    return round(sum(int(found.group(1)) for found in pages if found) * int(size.group(1)) / GIB, 2)
+
+
+def _available_source(platform: str) -> Any:
+    if platform == 'win32':
+        return _windows_status()
+    if platform == 'darwin':
+        return subprocess.run(['vm_stat'], capture_output=True, text=True, timeout=10).stdout
+    return Path('/proc/meminfo').read_text()
+
+
+def available_ram_gb(platform: str | None = None, source: Callable[[], Any] | None = None) -> float | None:
+    """Memory a local model can still claim, in GiB. Windows: free commit (ullAvailPageFile; `ramGb` is the commit
+    delta, a model's working set is far below its commit); Linux: MemAvailable + SwapFree; macOS: vm_stat free +
+    inactive. None if unreadable. `platform` and `source` (text, or the Windows struct) are test seams."""
+    platform = platform or sys.platform
+    try:
+        data = (source or (lambda: _available_source(platform)))()
+        if platform == 'win32':
+            return round(data.page_free / GIB, 2) if data is not None else None
+        if platform == 'darwin':
+            return _darwin_available_gb(data)
+        if platform.startswith('linux'):
+            return _linux_available_gb(data)
+    except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
+        return None
+    return None
 
 
 def machine_load() -> dict[str, float | None]:
