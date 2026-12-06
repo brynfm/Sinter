@@ -161,6 +161,30 @@ def test_zip_routes_stay():
     assert 'Download ZIP' in readme and 'sinter.py pack' in readme
 
 
+REHEARSAL_PATH_RE = re.compile(r'(?<![\w-])rehearsal[/\\]')  # the dev-only kit folder; `sinter-rehearsal/` is the seam's
+
+
+def install_sources() -> list[Path]:
+    return [ROOT / 'sinter.py', *sorted((ROOT / 'sinterlib').rglob('*.py')), *sorted((ROOT / 'machines').glob('*.json')),
+            *sorted(path for path in (ROOT / 'settings').rglob('*') if path.is_file())]
+
+
+def test_rehearsal_path_pattern():
+    assert REHEARSAL_PATH_RE.search('python rehearsal/guard.py') and REHEARSAL_PATH_RE.search(r'"rehearsal\guard.py"')
+    assert not REHEARSAL_PATH_RE.search('<parent>/sinter-rehearsal/x') and not REHEARSAL_PATH_RE.search('rehearsal: x')
+    assert not REHEARSAL_PATH_RE.search('pre_rehearsal/x')
+
+
+def test_no_install_source_names_rehearsal():
+    """The kit never ships (export-ignore): nothing an install runs may reach into `rehearsal/` (T7)."""
+    sources = install_sources()
+    assert ROOT / 'sinterlib' / 'rehearsal_seam.py' in sources  # the shipped seam is scanned, and passes
+    hits = [f'{path.relative_to(ROOT).as_posix()}:{number}' for path in sources
+            for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1)
+            if REHEARSAL_PATH_RE.search(line)]
+    assert hits == []
+
+
 def test_pack_is_built_from_a_clone_not_handed_over():
     for path in (README, INSTALL):
         text = one_line(path.read_text(encoding='utf-8'))

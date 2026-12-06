@@ -23,7 +23,8 @@ SHIPPED = ['sinter.py', 'sinterlib/pack.py', 'skills/alpha/SKILL.md', 'skills/al
 LEFT_OUT = ['docs/2026-10-01-notes.md', 'docs/scan/data.json', 'skills/alpha/docs/design.md',
             'skills/alpha/tests/test_tool.py', 'mods/docs/guide.md', 'mods/guard/tests/test_hook.py',
             'tests/test_sinter.py', 'mods/look/test/look.test.js', 'machine.local.json',
-            'benchmark/run.py', 'benchmark/tasks/hidden/test_task.py', '.github/workflows/linux.yml']
+            'benchmark/run.py', 'benchmark/tasks/hidden/test_task.py', '.github/workflows/linux.yml',
+            'rehearsal/guard.py', 'rehearsal/tests/test_guard.py']
 
 
 def git(cwd: Path, *args: str) -> str:
