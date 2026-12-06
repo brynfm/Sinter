@@ -243,8 +243,14 @@ class _PathSet:
         return self.holds(path) or any(root.startswith(prefix) for root in self.roots)
 
 
+def _bytecode(path: Path) -> bool:
+    """Carry 9: a *.pyc right in a BYTECODE_DIR; Python writes it again (the notice hook runs without -B)."""
+    return path.parent.name == BYTECODE_DIR and path.name.endswith(BYTECODE_SUFFIX)
+
+
 def _not_hashed(path: Path, skipped: _PathSet) -> bool:
-    return (skipped.holds(path) or path.name.endswith(SQLITE_SIDECARS)
+    """T13c-m3: _bytecode too, so new state gaining it after the first session never asks a typed yes."""
+    return (skipped.holds(path) or path.name.endswith(SQLITE_SIDECARS) or _bytecode(path)
             or (path.name in CLI_VOLATILE and path.parent.name == 'plugins'))
 
 
@@ -440,8 +446,7 @@ def _drop_bytecode(folder: Path) -> list[str]:
         entries = sorted(folder.iterdir())
     except OSError:
         return []
-    if not all(entry.name.endswith(BYTECODE_SUFFIX) and not config.is_link(entry) and entry.is_file()
-               for entry in entries):
+    if not all(_bytecode(entry) and not config.is_link(entry) and entry.is_file() for entry in entries):
         return []
     for entry in entries:
         entry.unlink()

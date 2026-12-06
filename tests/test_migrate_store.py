@@ -606,6 +606,22 @@ def test_listing_empty_without_end(tmp_path):
     assert listing(world.saved, world.created, world.new_dirs, None, []) == []
 
 
+def test_listing_and_end_skip_bytecode_caches(tmp_path):
+    """T13c-m3: a `__pycache__`'s *.pyc (the notice hook runs without -B: new state gains them after the first
+    session) never in end.json nor listed: no spurious typed yes. A .pyc outside one, or another file in one, is."""
+    world = World(tmp_path)
+    cache = world.state / 'hooks' / '__pycache__'
+    early = _write(cache / 'a.cpython-313.pyc', 'bytecode')
+    assert str(early) not in world.write_end().hashes
+    _write(cache / 'b.cpython-313.pyc', 'bytecode')
+    _write(early, 'bytecode again')
+    loose, own = _write(world.state / 'hooks' / 'loose.pyc', 'x'), _write(cache / 'notes.txt', 'the user')
+    assert world.listing() == sorted(str(path) for path in (loose, own))
+    hashed = update_end(world.stamp, [world.state], NOW).hashes
+    assert str(loose) in hashed and str(own) in hashed and not [key for key in hashed if '__pycache__' in key
+                                                                    and key.endswith('.pyc')]
+
+
 def test_format_listed():
     assert format_listed(['C:/a', 'C:/b']) == 'LISTED 2\n  - C:/a\n  - C:/b'
     assert format_listed([]) == 'LISTED 0'
