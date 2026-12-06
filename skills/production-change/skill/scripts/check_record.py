@@ -14,7 +14,7 @@ WARN lines never fail the run; they are prompts to re-read a passage.
 Record gates, and the baseline that motivated each (seven records, 2026-06 to 2026-09; approvers 2026-11):
 
   budget        record <= 1000 words         six of seven records ran 1092-1770
-  sections      required, in contract order  STAC drifted in as a mid-document restatement
+  sections      required, in contract order  the risk summary drifted in as a mid-document restatement
   summary       first, <= 3 sentences        approvers could not tell what changes and why from the opening
   verdict       header carries the one-liner  risk/abort-safety sat 50+ lines down
   em-dash       <= 0.4 per 100 words         measured 1.4-1.8, one every ~60 words
@@ -47,24 +47,34 @@ SHINGLE = 4
 REQUIRED_SECTIONS = [
     SUMMARY,
     "Description and Justification",
-    "Risk and Impact (STAC)",
-    "Identity",
+    "Risk and Impact",
+    "Summary and Services",
     "Schedule",
     "Classification",
-    "Implementation Shape",
-    "Validation",
-    "Backout",
+    "Implementation Plan",
+    "Test Plan",
+    "Backout Plan",
 ]
+
+# Headings of the earlier record shape (j355): a draft still using one is told its new name. Risk and Impact once
+# carried a parenthesised label, matched by pattern so the label itself never sits in this file.
+RENAMED_SECTIONS = {
+    "Summary and Services": "Identity",
+    "Implementation Plan": "Implementation Shape",
+    "Test Plan": "Validation",
+    "Backout Plan": "Backout",
+}
+OLD_RISK_HEADING = re.compile(r"^Risk and Impact \(.+\)$")
 
 # Sections whose word budget is checked individually.
 SECTION_BUDGETS = {
     SUMMARY: 70,
     "Description and Justification": 200,
-    "Risk and Impact (STAC)": 250,
-    "Identity": 50,
-    "Implementation Shape": 80,
-    "Validation": 110,
-    "Backout": 90,
+    "Risk and Impact": 250,
+    "Summary and Services": 50,
+    "Implementation Plan": 80,
+    "Test Plan": 110,
+    "Backout Plan": 90,
 }
 
 # Everything after this heading is an after-the-fact append (gate logs,
@@ -171,7 +181,11 @@ def check_sections(body: str, rep: Report) -> None:
     found = [h for h, _ in split_sections(body)]
     missing = [s for s in REQUIRED_SECTIONS if s not in found]
     if missing:
-        rep.fail("sections", "missing: " + ", ".join(missing))
+        renames = [f"`## {old}` is now `## {new}`" for new, old in RENAMED_SECTIONS.items()
+                   if new in missing and old in found]
+        renames += [f"`## {old}` is now `## Risk and Impact`" for old in found
+                    if "Risk and Impact" in missing and OLD_RISK_HEADING.match(old)]
+        rep.fail("sections", "; ".join(renames + ["missing: " + ", ".join(missing)]))
         return
     order = [found.index(s) for s in REQUIRED_SECTIONS]
     if order != sorted(order):
@@ -245,7 +259,7 @@ def label_blocks(section_body: str) -> "list[tuple[str, str]]":
     """Split a section into (label, body) for each **Label.** item.
 
     A block runs from its label line to the next label line or blank line, so
-    consecutive one-line labels (the STAC and Identity shape) are counted
+    consecutive one-line labels (the Risk and Impact shape) are counted
     separately rather than collapsing into a single paragraph.
     """
     blocks = []

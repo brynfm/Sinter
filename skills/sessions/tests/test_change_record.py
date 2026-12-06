@@ -13,7 +13,7 @@ GATE = Path(__file__).resolve().parents[3] / 'skills' / 'production-change' / 's
 PASSING = """# Patch vault cluster firmware to 4.2.1
 
 Drafted 2026-10-17 · Ticket: none · Task: j7 · Project: none · Status: draft
-**Verdict:** risk=Low · impact=transparent · abort-safe=yes · window 2026-10-20 18:00→19:00 (out-of-hours)
+**Verdict:** risk=Low · impact=Low · abort-safe=yes · window 2026-10-20 18:00→19:00 (out-of-hours)
 Sources: docs/runbooks/vault-firmware.md; vendor release notes 4.2.1
 Runbook: 2026-10-20-patch-vault-runbook.md
 
@@ -29,74 +29,71 @@ defect. The work runs on 2026-10-20 from 18:00 to 19:00, and users notice nothin
 **Material changes.** Audit log format gains a node field.
 **Known issues.** The web console caches the old version string until a reload.
 
-## Risk and Impact (STAC)
+## Risk and Impact
 
-**Scope.** Firmware on the two vault nodes, one node at a time.
-**Technical impact and blast radius.** Each node reboots once; the peer serves during the reboot.
-**Worst case.** A node fails to boot on the new image.
-**Abort-safe and contingency.** Yes. The console reflash restores the old image in ten minutes.
-**Working hours.** Out of hours from 18:00.
+**Affected services and users.** Firmware on the two vault nodes, one node at a time.
+**Impact during the change.** Each node reboots once; the peer serves during the reboot.
+**Risk.** A node fails to boot on the new image.
+**Backout readiness.** Yes. The console reflash restores the old image in ten minutes.
+**Change window.** Out of hours from 18:00.
 **Approvals.** Peer reviewer plus team lead.
 **Communication.** Monitoring on-call before and after.
 
-## Identity
+## Summary and Services
 
-**Related services.** Vault cluster.
-**Category.** Infrastructure.
 **Summary.** Patch vault cluster firmware to 4.2.1.
+**Affected services.** Vault cluster.
+**Category.** Infrastructure.
 
 ## Schedule
 
 **Start.** 2026-10-20 18:00
 **End.** 2026-10-20 19:00
-**Change type.** _(pending)_
 
 ## Classification
 
-**Environment.** Production.
-**Internet-facing.** No.
-**Reason.** Maintenance.
+**Change type.** Normal.
 **Risk.** Low.
-**Impact.** Transparent, not degradation.
+**Impact.** Low, not Medium.
 
-## Implementation Shape
+## Implementation Plan
 
 **Stages.** Two, one per node; each takes twenty minutes.
 **Service.** Reads continue through the peer during each reboot.
 Full steps: [runbook](2026-10-20-patch-vault-runbook.md)
 
-## Validation
+## Test Plan
 
 **Proven.** Rehearsed on the lab pair last week.
 **Success.** Both nodes report 4.2.1 and the health check is green.
 **Backout trigger.** A health check red for five minutes.
 
-## Backout
+## Backout Plan
 
 **Path.** Reflash the previous image from the console, one node at a time.
 **Abort-safe.** Yes; fifteen minutes per node.
 Full steps: [runbook](2026-10-20-patch-vault-runbook.md)
 """
 
-THREE_SENTENCE_SCOPE = '**Scope.** Firmware on the two vault nodes. One node at a time. The peer serves.'
+THREE_SENTENCE_AFFECTED = '**Affected services and users.** Firmware on the two vault nodes. One node at a time. The peer serves.'
 RESTATED = ' Certificate rotation defect fixed now.'
 SUMMARY_END = 'users notice nothing because the peer node serves.'
 SUMMARY_SECTION = PASSING[PASSING.index('## Executive Summary'):PASSING.index('## Description and Justification')]
 FAULTS = {
     'budget': PASSING.replace('**Driver.** The vendor',
                               '**Driver.** ' + ' '.join(f'filler{i}' for i in range(700)) + ' The vendor'),
-    'sections': PASSING.replace('## Backout\n\n', ''),
+    'sections': PASSING.replace('## Backout Plan\n\n', ''),
     'verdict': '\n'.join(line for line in PASSING.splitlines() if not line.startswith('**Verdict:**')) + '\n',
-    'em-dash': PASSING.replace('**Worst case.** A node', '**Worst case.** A node — one — of — two — nodes — maybe —'),
-    'paragraphs': PASSING.replace('**Scope.** Firmware on the two vault nodes, one node at a time.',
-                                  THREE_SENTENCE_SCOPE),
+    'em-dash': PASSING.replace('**Risk.** A node', '**Risk.** A node — one — of — two — nodes — maybe —'),
+    'paragraphs': PASSING.replace('**Affected services and users.** Firmware on the two vault nodes, one node at a time.',
+                                  THREE_SENTENCE_AFFECTED),
     'repetition': PASSING.replace('**Approvals.** Peer reviewer plus team lead.', '**Approvals.** Peer reviewer.' + RESTATED)
                          .replace('**Category.** Infrastructure.', '**Category.** Infrastructure.' + RESTATED)
                          .replace('**Proven.** Rehearsed on the lab pair last week.', '**Proven.** Lab pair.' + RESTATED),
-    'contrastive': PASSING.replace('**Reason.** Maintenance.', '**Reason.** Maintenance, not incident.'),
-    # Identity over its 50 words while the record stays under its whole budget: only the per-section budget trips.
-    'section-size': PASSING.replace('**Related services.** Vault cluster.',
-                                    '**Related services.** ' + ' '.join(f'service{i}' for i in range(60)) + '.'),
+    'contrastive': PASSING.replace('**Change type.** Normal.', '**Change type.** Normal, not emergency.'),
+    # Summary and Services over its 50 words while the record stays under its whole budget: only the per-section budget trips.
+    'section-size': PASSING.replace('**Affected services.** Vault cluster.',
+                                    '**Affected services.** ' + ' '.join(f'service{i}' for i in range(60)) + '.'),
     # j183 (issue #44): the summary is at most three sentences, and the first section after the header.
     'summary': PASSING.replace(SUMMARY_END, SUMMARY_END + ' A fourth sentence restates the window.'),
 }
@@ -204,8 +201,9 @@ def test_a_runbook_whose_script_steps_say_what_they_do_passes(tmp_path):
 
 def test_a_failing_detail_with_an_arrow_still_reports(tmp_path):
     # A FAIL line echoes record text; on Windows a cp1252 stdout once crashed on `→` (plan review 3).
-    text = PASSING.replace('**Scope.** Firmware on the two vault nodes, one node at a time.',
-                           THREE_SENTENCE_SCOPE.replace('**Scope.**', '**Scope →.**'))
+    text = PASSING.replace('**Affected services and users.** Firmware on the two vault nodes, one node at a time.',
+                           THREE_SENTENCE_AFFECTED.replace('**Affected services and users.**',
+                                                           '**Affected services →.**'))
     code, out, _ = gate(tmp_path, text)
     assert code == 1, out
     assert 'FAIL  paragraphs' in out and 'RESULT: FAIL' in out, out
@@ -260,3 +258,14 @@ def test_a_summary_over_its_words_fails_section_size(tmp_path):
     long = PASSING.replace(SUMMARY_END, SUMMARY_END[:-1] + ' ' + ' '.join(f'word{i}' for i in range(40)) + '.')
     code, out, _ = gate(tmp_path, long)
     assert code == 1 and 'FAIL  section-size' in out and 'Executive Summary' in out, out
+
+
+# j355 (R7): a draft written to the old shape is told which heading replaced each old one.
+@pytest.mark.parametrize('old, new', [('Risk and Impact (old label)', 'Risk and Impact'),
+                                      ('Identity', 'Summary and Services'),
+                                      ('Implementation Shape', 'Implementation Plan'), ('Validation', 'Test Plan'),
+                                      ('Backout', 'Backout Plan')])
+def test_an_old_heading_is_named_with_its_replacement(tmp_path, old, new):
+    code, out, _ = gate(tmp_path, PASSING.replace(f'## {new}\n', f'## {old}\n'))
+    assert code == 1 and 'FAIL  sections' in out, out
+    assert f'`## {old}` is now `## {new}`' in out, out
