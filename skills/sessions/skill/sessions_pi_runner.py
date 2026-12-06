@@ -35,6 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import IO, Any, Callable, NoReturn
 
+import outside_hook_core as core
 import sessions_pi_models
 from sessions_base import DETACHED_PROCESS, NO_WINDOW, TEXT_MAX, Refusal, process_creation_time
 from sessions_land_state import pid_view
@@ -197,13 +198,8 @@ class Tally:
     guard_failures_in_row: int = 0
 
 
-def _usd(value: object) -> float:
-    """A cost: Pi's {total, ...} or a subagent's plain number; anything else, negative or not finite -> 0."""
-    if isinstance(value, dict):
-        value = value.get('total')
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
-        return 0.0
-    return float(value)
+_usd = core.usd  # R8: one cost parser, the shared core's
+_subagent_usages = core.subagent_usages
 
 
 def _add_usage(tally: Tally, usage: object) -> None:
@@ -214,13 +210,6 @@ def _add_usage(tally: Tally, usage: object) -> None:
         count = usage.get(key)
         if isinstance(count, int) and not isinstance(count, bool) and count > 0:
             tally.tokens[key] = tally.tokens.get(key, 0) + count
-
-
-def _subagent_usages(message: dict[str, Any]) -> list[object]:
-    """Usage of each subagent result a tool reports (Pi's subagent example: details.results[].usage)."""
-    details = message.get('details')
-    results = details.get('results') if isinstance(details, dict) else None
-    return [result.get('usage') for result in results if isinstance(result, dict)] if isinstance(results, list) else []
 
 
 def _texts(message: dict[str, Any]) -> list[str]:
@@ -304,8 +293,8 @@ def cap_hit(tally: Tally, budget: Budget, provider_other: float, started: float,
 
 
 def session_total(session_file: Path) -> float:
-    """USD in a Pi session JSONL: every assistant message's usage cost, plus subagent usage in tool results (as `feed`
-    counts). Missing file -> 0; torn or foreign lines skipped."""
+    """USD in a Pi session JSONL: core.entry_cost over every line (R8: one cost parser; as `feed` counts). Missing
+    file -> 0; torn or foreign lines skipped."""
     try:
         raw = session_file.read_bytes()
     except FileNotFoundError:
@@ -316,15 +305,7 @@ def session_total(session_file: Path) -> float:
             entry = json.loads(chunk.decode('utf-8'))
         except ValueError:
             continue
-        message = entry.get('message') if isinstance(entry, dict) and entry.get('type') == 'message' else None
-        if not isinstance(message, dict):
-            continue
-        if message.get('role') == 'assistant':
-            usage = message.get('usage')
-            total += _usd(usage.get('cost')) if isinstance(usage, dict) else 0.0
-        elif message.get('role') == 'toolResult':
-            total += sum(_usd(usage.get('cost')) for usage in [message.get('usage'), *_subagent_usages(message)]
-                         if isinstance(usage, dict))
+        total += core.entry_cost(entry)
     return total
 
 

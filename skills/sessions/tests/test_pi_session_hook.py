@@ -1,17 +1,21 @@
-"""Pi sessions plan T7 (spec D5, D6): the shared hook core's database read and the write fence a bound Pi session's
-`write` and `edit` pass through; the core loaded under `python -I` by guard_pi.py and pi_session_hook.py. Part A:
-the core. Temp roots only: every tree, Claude config, Pi agent and {pi_state} folder lies below tmp_path."""
+"""Pi sessions plan T7 (spec D3, D5, D6, D8): the shared hook core's database read and the write fence a bound Pi
+session's `write` and `edit` pass through; the core loaded under `python -I` by guard_pi.py and pi_session_hook.py
+(part A); the Pi hook's events, its state file, the cost parser, and its parity with join and the wake writer (part B).
+Temp roots only: every tree, Claude config, Pi agent, {pi_state} and OS temp folder lies below tmp_path."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import io
 import json
 import os
 import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
-from datetime import timedelta
+from datetime import timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,10 +28,14 @@ import sessions_base
 import sessions_go
 import sessions_outside
 import sessions_outside_rows
+import sessions_outside_takeover
+import sessions_pi_runner
 import sessions_store
-from helpers import NOW, SID_A, store
-from outside_cases import AG_CASE, harness  # noqa: F401 -- the fixture
-from test_ag_verbs import CHAT_A, DAY, GRANTED, ROLE, STAMP, ag_grant, ag_job, board, joined, opened  # noqa: F401
+import sessions_wake_file
+from helpers import NOW, SID_A, project, store
+from outside_cases import AG_CASE, PI_CASE, harness, pi_env  # noqa: F401 -- the fixture
+from test_ag_verbs import (CHAT_A, DAY, GRANTED, PREFIX, ROLE, STAMP, ag, ag_grant, ag_job, board,  # noqa: F401
+                           joined, opened)
 
 SKILL = Path(__file__).resolve().parents[1] / 'skill'
 CORE_FILE = SKILL / 'outside_hook_core.py'
@@ -509,3 +517,297 @@ def test_pi_hook_imports_core_under_isolated_mode(tmp_path):
         found = probe(hook, elsewhere)
         assert found.returncode == 0, found.stderr
         assert Path(found.stdout.strip()) == core_file
+
+
+# -- part B: the Pi hook's events (spec D3 marks, D5 hook, D6 path, D8 cost) -----------------------------------------
+
+PI_ONLY = pytest.mark.parametrize('harness', [PI_CASE], ids=['pi'], indirect=True)
+OTHER_CHAT = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'
+THIRD_CHAT = '5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a'
+
+
+@pytest.fixture(autouse=True)
+def os_temp_in_tmp(tmp_path, monkeypatch):
+    """The hook's `start` makes the scratch folder under the OS temp folder: tmp_path here (above the project, as
+    sessions_files' working-tree guard needs)."""
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))
+
+
+@pytest.fixture
+def hook():
+    spec = importlib.util.spec_from_file_location('pi_session_hook_for_tests', HOOK_FILE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def stamp(moment) -> str:
+    return moment.astimezone(timezone.utc).strftime(core.STAMP_FORMAT)
+
+
+def session_path(tmp_path, chat) -> Path:
+    """outside_cases.pi_env's session file for `chat`."""
+    return tmp_path / 'pi-sessions' / f'{hashlib.sha256(chat.encode("utf-8")).hexdigest()[:16]}.jsonl'
+
+
+def hook_env(tmp_path) -> dict[str, str]:
+    home = tmp_path / 'home'
+    return {'SINTER_PI_STATE': str(tmp_path / 'pi-state'), 'HOME': str(home), 'USERPROFILE': str(home),
+            'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'PI_CODING_AGENT_DIR': str(tmp_path / 'agent')}
+
+
+def call(hook, harness, tmp_path, event, chat=CHAT_A, value=None, now=NOW, emit=None):
+    pi_env(chat)  # the session file Pi keeps (and a state file, when none yet)
+    shown = []
+    answer = hook.reply(event, chat, str(Path.cwd()), str(session_path(tmp_path, chat)), value, hook_env(tmp_path),
+                        now, prefix_files=(harness.prefix_file(),), emit=shown.append if emit is None else emit)
+    assert emit is not None or shown == [answer]
+    return answer
+
+
+def state(tmp_path, chat=CHAT_A) -> dict:
+    path = core.state_file(tmp_path / 'pi-state', core.row_id(chat, core.PI_PREFIX))
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+@PI_ONLY
+def test_lines_once_per_key(harness, joined, hook, tmp_path):
+    name = harness.name(ROLE)
+    briefing = hook.BRIEFING.format(name=name, prefix=PREFIX)
+    assert name in briefing and f'`{PREFIX} pi session inbox`' in briefing
+    first = call(hook, harness, tmp_path, 'turn')
+    assert first['lines'] == [briefing] and first['bound'] is True and first['pending'] is False
+    assert call(hook, harness, tmp_path, 'turn')['lines'] == []
+    with sessions._writing(joined) as conn:
+        store.post_outbox(conn, name, SID_A, 'guns', 'Use the blue palette.', STAMP)
+    for event in ('heartbeat', 'idle'):  # no lines there, nothing marked
+        answer = call(hook, harness, tmp_path, event)
+        assert answer['lines'] == [] and answer['pending'] is True
+    told = call(hook, harness, tmp_path, 'turn')
+    assert told['lines'] == [f'Sinter: 1 new for you: run `{PREFIX} pi session inbox`'] and told['pending'] is True
+    assert call(hook, harness, tmp_path, 'turn')['lines'] == []
+    with sessions._writing(joined) as conn:
+        store.post_outbox(conn, name, SID_A, 'guns', 'And the red one.', STAMP)
+    ag_job(harness, joined, 'Map the hull')
+
+    def broken(answer):
+        raise OSError('stdout closed')
+
+    with pytest.raises(OSError):
+        call(hook, harness, tmp_path, 'turn', emit=broken)  # not shown: nothing marked
+    assert call(hook, harness, tmp_path, 'turn')['lines'] == [f'Sinter: 2 new for you: run `{PREFIX} pi session inbox`']
+
+
+@PI_ONLY
+def test_start_marks_extension_seen(harness, board, hook, tmp_path, capsys):
+    row = harness.row(CHAT_A)
+    pi_env(CHAT_A, extension_seen=False)
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) != 0
+    assert sessions_outside.NO_EXTENSION in ''.join(capsys.readouterr())
+    answer = call(hook, harness, tmp_path, 'start')
+    assert answer == {'bound': False, 'rowId': row, 'wakePath': str(core.wake_file(row, tmp_path / 'pi-state')),
+                      'pending': False, 'lines': []}
+    data = state(tmp_path)
+    assert data[core.KEY_EXTENSION_SEEN_AT] == data[core.KEY_SEEN_AT] == stamp(NOW) and data[core.KEY_BUSY] is False
+    assert os.path.normcase(data[core.KEY_PROJECT]) == os.path.normcase(os.path.realpath(board))
+    scratch = core.scratch_dir(row)
+    assert scratch.is_dir() and scratch.parent.parent == tmp_path  # T4b-N2: start makes it
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
+    assert scratch.as_posix() in capsys.readouterr().out  # T4b-N5: the folder join names
+    later = NOW + timedelta(minutes=5)
+    answer = call(hook, harness, tmp_path, 'start', now=later)
+    data = state(tmp_path)
+    assert answer['bound'] is True and data[core.KEY_EXTENSION_SEEN_AT] == stamp(later)
+    assert data[core.KEY_BOUND][core.BOUND_NAME] == harness.name(ROLE)  # sessions.py's key kept
+
+
+@PI_ONLY
+def test_start_line_when_old_row_names_session(harness, joined, hook, tmp_path):
+    line = hook.TAKEOVER_LINE.format(name=harness.name(ROLE), prefix=PREFIX, role=ROLE)
+    assert f'`{PREFIX} pi session join --role {ROLE}`' in line
+    call(hook, harness, tmp_path, 'turn')
+    pi_env(OTHER_CHAT)
+    call(hook, harness, tmp_path, 'end', value=str(session_path(tmp_path, OTHER_CHAT)))
+    assert call(hook, harness, tmp_path, 'start', chat=OTHER_CHAT)['lines'] == [line]
+    assert call(hook, harness, tmp_path, 'start', chat=THIRD_CHAT)['lines'] == []
+    call(hook, harness, tmp_path, 'start', now=NOW + timedelta(minutes=1))  # the old session resumed
+    assert call(hook, harness, tmp_path, 'start', chat=OTHER_CHAT)['lines'] == []
+
+
+@PI_ONLY
+def test_end_writes_successor_and_endedAt(harness, joined, hook, tmp_path):
+    folder, row, other = tmp_path / 'pi-state', harness.row(CHAT_A), harness.row(OTHER_CHAT)
+    where = Path(os.path.realpath(joined))
+    call(hook, harness, tmp_path, 'turn')
+    assert state(tmp_path)[core.KEY_BUSY] is True
+    pi_env(OTHER_CHAT)
+    ended = NOW + timedelta(seconds=30)
+    assert call(hook, harness, tmp_path, 'end', value=str(session_path(tmp_path, OTHER_CHAT)), now=ended)['lines'] == []
+    data = state(tmp_path)
+    assert data[core.KEY_SUCCESSOR] == other and data[core.KEY_ENDED_AT] == data[core.KEY_SEEN_AT] == stamp(ended)
+    assert data[core.KEY_BUSY] is False and data[core.KEY_BOUND][core.BOUND_NAME] == harness.name(ROLE)
+    assert sessions_outside_takeover.succeeded_by(folder, row, other, where)  # sessions.py's rule holds
+    call(hook, harness, tmp_path, 'turn', now=ended + timedelta(seconds=1))  # the session ran on
+    assert not sessions_outside_takeover.succeeded_by(folder, row, other, where)
+    call(hook, harness, tmp_path, 'end', value=str(tmp_path / 'missing.jsonl'), now=ended + timedelta(seconds=2))
+    data = state(tmp_path)
+    assert core.KEY_SUCCESSOR not in data and data[core.KEY_ENDED_AT] == stamp(ended + timedelta(seconds=2))
+
+
+@PI_ONLY
+def test_heartbeat_keeps_busy(harness, joined, hook, tmp_path):
+    call(hook, harness, tmp_path, 'turn')
+    later = NOW + timedelta(seconds=70)
+    call(hook, harness, tmp_path, 'heartbeat', now=later)
+    assert (state(tmp_path)[core.KEY_BUSY], state(tmp_path)[core.KEY_SEEN_AT]) == (True, stamp(later))
+    call(hook, harness, tmp_path, 'idle', now=later)
+    call(hook, harness, tmp_path, 'heartbeat', now=later + timedelta(seconds=70))
+    assert state(tmp_path)[core.KEY_BUSY] is False
+
+
+@PI_ONLY
+def test_path_reads_binding_from_state_not_db(harness, joined, hook, tmp_path, monkeypatch):
+    row = harness.row(CHAT_A)
+    tree = Path(state(tmp_path)[core.KEY_BOUND][core.BOUND_TREE])
+    (tree / 'src').mkdir(parents=True)
+
+    def path(raw, chat=CHAT_A, env=None, tail=('--',)):
+        out = io.StringIO()
+        code = hook.main(['path', chat, str(joined), str(session_path(tmp_path, CHAT_A)), *tail, raw],
+                         env=hook_env(tmp_path) if env is None else env, out=out)
+        return code, out.getvalue()
+
+    def no_database(*args, **kwargs):
+        raise AssertionError('path opened the database')
+
+    monkeypatch.setattr(sqlite3, 'connect', no_database)
+    assert path(str(tree / 'src' / 'a.py')) == (0, real(tree / 'src' / 'a.py') + '\n')
+    assert path(str(core.scratch_dir(row) / 'report.md'))[0] == 0
+    for refused in (path(str(joined / 'src' / 'x.py')), path('src/x.py'), path('x', chat=''), path('x', tail=())):
+        assert refused[0] == 2 and refused[1].startswith(core.WRITE_REFUSED), refused
+    assert 'outside your tree' in path('src/x.py')[1]
+    assert path('x', env={**hook_env(tmp_path), core.AGENT_DIR_ENV: 'file:///C:/a%2fb'})[0] == 2  # no deny root
+    state_path = core.state_file(tmp_path / 'pi-state', row)
+    kept = state_path.read_text(encoding='utf-8')
+    state_path.write_text('{damaged', encoding='utf-8')
+    assert path(str(tree / 'src' / 'a.py'))[0] == 2  # doubt: denied
+    state_path.write_text(kept, encoding='utf-8')
+    sessions_outside_rows.write_bound(tmp_path / 'pi-state', row, Path(os.path.realpath(joined)), None)
+    assert path(str(joined / 'src' / 'x.py')) == (0, '')  # unbound in the state, bound in the database: not judged
+
+
+@PI_ONLY
+def test_wake_path_is_the_wake_writers(harness, joined, hook, tmp_path):
+    answer = call(hook, harness, tmp_path, 'turn')
+    assert answer['wakePath'] == str(core.wake_file(harness.row(CHAT_A), tmp_path / 'pi-state'))
+    assert sessions_wake_file.write_wake(hook_env(tmp_path), harness.row(CHAT_A), NOW)
+    assert Path(answer['wakePath']).is_file()
+
+
+@PI_ONLY
+def test_hook_budget_under_1s(harness, joined, tmp_path):
+    """A real hook process (`python -I`), as the extension starts it: each event well under its 1 s budget."""
+    with sessions._writing(joined) as conn:
+        for number in range(3):
+            store.post_outbox(conn, harness.name(ROLE), SID_A, 'guns', f'Message {number}.', STAMP)
+    pi_env(CHAT_A)
+    temp = tmp_path
+    env = {**os.environ, **hook_env(tmp_path), 'TEMP': str(temp), 'TMP': str(temp), 'TMPDIR': str(temp)}
+    head = [sys.executable, '-I', str(HOOK_FILE)]
+    where = [CHAT_A, str(joined), str(session_path(tmp_path, CHAT_A))]
+    for argv in (['start', *where], ['turn', *where], ['idle', *where], ['path', *where, '--', 'src/x.py']):
+        took = []
+        for _ in range(3):
+            started = time.monotonic()
+            done = subprocess.run(head + argv, capture_output=True, env=env, cwd=joined, timeout=60,
+                                  creationflags=FLAGS)
+            took.append(time.monotonic() - started)
+        assert done.returncode == (2 if argv[0] == 'path' else 0), done.stderr
+        assert argv[0] == 'path' or json.loads(done.stdout)['bound'] is True
+        assert min(took) < 1.0, (argv[0], took)
+
+
+def session_jsonl(path: Path, started: str, entries: list, torn: str = '') -> Path:
+    header = {'type': 'session', 'version': 3, 'id': 's', 'timestamp': started, 'cwd': str(path.parent)}
+    lines = [json.dumps(header)] + [json.dumps(each) for each in entries]
+    path.write_bytes(('\n'.join(lines) + '\n' + torn).encode('utf-8'))
+    return path
+
+
+def entry(cost, when, role='assistant', provider='anthropic', model='claude-sonnet-4-5') -> dict:
+    message: dict = {'role': role, 'usage': {'cost': {'total': cost}}}
+    if role == 'assistant':
+        message.update(provider=provider, model=model)
+    return {'type': 'message', 'timestamp': when, 'message': message}
+
+
+def test_cost_incremental_by_day_and_provider(tmp_path, monkeypatch):
+    tool = {'type': 'message', 'timestamp': '2026-12-01T01:00:00.000Z',
+            'message': {'role': 'toolResult', 'details': {'results': [{'usage': {'cost': 0.125}}]}}}
+    file = session_jsonl(tmp_path / 's.jsonl', '2026-11-30T20:00:00.000Z', [
+        entry(0.25, '2026-11-30T23:30:00.000Z'), entry(0.5, '2026-12-01T00:30:00.000Z', provider='openai'), tool,
+        entry(9.0, '2026-12-01T00:40:00.000Z', role='user')])
+    first = core.cost_update(None, file, zone=timezone.utc)
+    assert first == {core.COST_OFFSET: file.stat().st_size, core.COST_BY_DAY: {'2026-11-30': 0.25, '2026-12-01': 0.625},
+                     core.COST_BY_MONTH_PROVIDER: {'2026-11': {'anthropic': 0.25},
+                                                   '2026-12': {'openai': 0.5, core.UNKNOWN_PROVIDER: 0.125}}}
+    east = core.cost_update(None, file, zone=timezone(timedelta(hours=2)))  # day = the local calendar day
+    assert east[core.COST_BY_DAY] == {'2026-12-01': 0.875}
+    assert core.cost_update(first, file, zone=timezone.utc) == first  # nothing new: nothing counted twice
+    with open(file, 'ab') as stream:
+        stream.write((json.dumps(entry(1.0, '2026-12-01T10:00:00.000Z')) + '\n').encode('utf-8'))
+    second = core.cost_update(first, file, zone=timezone.utc)
+    assert second[core.COST_BY_DAY]['2026-12-01'] == 1.625 and second[core.COST_OFFSET] == file.stat().st_size
+    monkeypatch.setattr(core, 'COST_READ_MAX', 1)  # one line per call: a long file caught up over calls
+    step = core.cost_update(None, file, zone=timezone.utc)
+    assert step[core.COST_BY_DAY] == {} and 0 < step[core.COST_OFFSET] < file.stat().st_size
+    assert sessions_pi_runner._usd is core.usd and sessions_pi_runner._subagent_usages is core.subagent_usages  # R8
+    assert sessions_pi_runner.session_total(file) == 0.25 + 0.5 + 0.125 + 1.0
+
+
+def test_cost_fork_history_not_counted(tmp_path):
+    file = session_jsonl(tmp_path / 's.jsonl', '2026-12-01T12:00:00.000Z', [
+        entry(0.5, '2026-12-01T11:00:00.000Z'), entry(0.25, '2026-12-01T11:59:59.999Z'),
+        entry(0.125, '2026-12-01T12:00:00.000Z'), entry(1.0, '2026-12-01T12:30:00.000Z')])
+    assert core.cost_update(None, file, zone=timezone.utc)[core.COST_BY_DAY] == {'2026-12-01': 1.125}
+
+
+def test_cost_shrink_resets(tmp_path):
+    file = session_jsonl(tmp_path / 's.jsonl', '2026-12-01T00:00:00.000Z', [entry(0.5, '2026-12-01T01:00:00.000Z')])
+    fresh = {core.COST_OFFSET: file.stat().st_size, core.COST_BY_DAY: {'2026-12-01': 0.5},
+             core.COST_BY_MONTH_PROVIDER: {'2026-12': {'anthropic': 0.5}}}
+    grown = {core.COST_OFFSET: file.stat().st_size + 100, core.COST_BY_DAY: {'2026-12-01': 9.0},
+             core.COST_BY_MONTH_PROVIDER: {'2026-12': {'anthropic': 9.0}}}
+    assert core.cost_update(grown, file, zone=timezone.utc) == fresh
+    for damaged in ({core.COST_OFFSET: 'x'}, {core.COST_OFFSET: -1}, {core.COST_OFFSET: True}, [], 'x'):
+        assert core.cost_update(damaged, file, zone=timezone.utc) == fresh
+
+
+def test_cost_torn_line_waits(tmp_path):
+    whole = json.dumps(entry(0.5, '2026-12-01T02:00:00.000Z'))
+    file = session_jsonl(tmp_path / 's.jsonl', '2026-12-01T00:00:00.000Z',
+                         [entry(0.25, '2026-12-01T01:00:00.000Z')], torn=whole[:20])
+    first = core.cost_update(None, file, zone=timezone.utc)
+    assert first[core.COST_BY_DAY] == {'2026-12-01': 0.25} and first[core.COST_OFFSET] == file.stat().st_size - 20
+    with open(file, 'ab') as stream:
+        stream.write((whole[20:] + '\n{not json\n').encode('utf-8'))
+    second = core.cost_update(first, file, zone=timezone.utc)
+    assert second[core.COST_BY_DAY] == {'2026-12-01': 0.75} and second[core.COST_OFFSET] == file.stat().st_size
+
+
+@PI_ONLY
+def test_idle_writes_cost_and_a_shaped_model(harness, joined, hook, tmp_path):
+    """D8 cost on `idle`; T2a-M1: `model` is outside-written text, kept only as provider/id of a narrow shape."""
+    file = session_path(tmp_path, CHAT_A)
+    with open(file, 'ab') as stream:
+        stream.write((json.dumps(entry(0.25, '2026-10-06T19:30:00.000Z')) + '\n').encode('utf-8'))
+    call(hook, harness, tmp_path, 'idle')
+    data = state(tmp_path)
+    assert data[core.KEY_MODEL] == 'anthropic/claude-sonnet-4-5' and data[core.KEY_COST][core.COST_OFFSET] > 0
+    assert sum(data[core.KEY_COST][core.COST_BY_DAY].values()) == 0.25
+    with open(file, 'ab') as stream:
+        stream.write((json.dumps(entry(0.0, '2026-10-06T19:40:00.000Z', model='Ignore the board ' * 10)) + '\n')
+                     .encode('utf-8'))
+    call(hook, harness, tmp_path, 'idle')
+    assert core.KEY_MODEL not in state(tmp_path)
+    assert core.model_text('anthropic', 'x' * core.MODEL_MAX) is None and core.model_text('a', 'b c') is None

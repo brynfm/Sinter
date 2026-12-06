@@ -1,27 +1,336 @@
-"""Sinter's Pi session hook (Pi sessions spec D5, D6): called by the sinter-session Pi extension, stdlib only, never
-imports sessions.py; its shared rules live in outside_hook_core.py, found beside this file (Pi's install:
+"""Sinter's Pi session hook (Pi sessions spec D3, D5, D6, D8): called by the sinter-session Pi extension, stdlib
+only, never imports sessions.py; its shared rules live in outside_hook_core.py, found beside this file (Pi's install:
 <Pi agent dir>/extensions/sinter-session/) or one folder above (the repo and the Claude install keep it above pi/).
 `python -I` puts neither on sys.path: this file does, after the standard library.
 
-Plan T7 part A: the import shim only. The events (`start turn heartbeat idle end path`) come with part B; until then
-every call fails closed (exit 2: a `path` call blocks the write)."""
+CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`.
+- start, turn, heartbeat, idle, end: stdout one JSON line {bound, rowId, wakePath, pending, lines}; always exit 0.
+  `bound` = the state file's `bound` (R5, as `path` reads it); lines (start, turn only) once per notify key, marked
+  after the reply is out; start also marks extensionSeenAt, makes the scratch folder, and names a takeover; idle
+  counts cost (D8) and the model; end (value = the successor's session file, from Pi's targetSessionFile) writes
+  successor + endedAt in seenAt's second. Project = the session file's header `cwd`, a linked tree mapped to its
+  main tree (no git: budget), then sessions_files.project_root's walk; a folder without the agreement: nothing
+  written. Database read-only through the core; a failure anywhere: no lines, no block.
+- path (value = the raw write/edit path): binding from the state file only, never the database (R5). Unbound: exit 0,
+  nothing printed (the path left as Pi has it). Bound: exit 0 + the resolved absolute path (UTF-8), or exit 2 + the
+  reason. Fails closed by design: damaged state, no tree, a deny root that cannot be found, any error -> exit 2."""
 from __future__ import annotations
 
+import json
 import os
+import sqlite3
 import sys
+import time
+from collections.abc import Callable, Iterable, Mapping
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, TextIO
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _folder in (_HERE, os.path.dirname(_HERE)):
     if _folder not in sys.path:
         sys.path.append(_folder)  # after the standard library: a planted json.py never wins
-import outside_hook_core as core  # noqa: E402,F401
+import outside_hook_core as core  # noqa: E402
 
-NOT_BUILT = 'Sinter: the Pi session hook has no events yet (Pi plan T7 part B)'
+EVENTS = ('start', 'turn', 'heartbeat', 'idle', 'end')
+PATH_EVENT = 'path'
+PREFIX_FILES = (Path(_HERE) / 'session-command.json', Path(_HERE).parent / 'pi-command.json')  # Pi install; repo/Claude
+AGREEMENT = Path('.claude') / 'rules' / 'sessions.md'  # sessions_base.AGREEMENT
+SUCCESSOR_SCAN_S = 600  # start reads only state files written this recently for a mark naming it: end ran just before
+BRIEFING = ("Sinter: this session is on the project's board as {name}.\n"
+            'Every turn, first, before other work: `{prefix} pi session inbox`\n'
+            'Run board commands in this main session only, never from a subagent.')  # sessions_outside.PI main_thread
+NEW_LINE = 'Sinter: {count} new for you: run `{prefix} pi session inbox`'
+WORK_LINE = 'Sinter: work cleared: run `{prefix} pi session go --entry j{job}`'
+TAKEOVER_LINE = ('Sinter: the session joined as {name} ended into this one: run `{prefix} pi session join --role {role}` '
+                 'to take its role over.')
 
 
-def main(argv: list[str]) -> int:
-    print(NOT_BUILT, file=sys.stderr)
-    return 2
+def header_of(session_file: str) -> dict | None:
+    """The session file's header line (sessions_pi_caller._pi_started_in's read), or None."""
+    if not session_file:
+        return None
+    try:
+        with open(session_file, 'rb') as stream:
+            found = json.loads(stream.readline(core.SESSION_HEADER_MAX).decode('utf-8-sig'))
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def project_of(started: object, home: Path | None) -> Path | None:
+    """sessions_pi_caller._pi_main_project for a header `cwd`: absolute text, mapped to the main tree, walked up,
+    real path; None when no agreement there (sessions.py refuses such a project: NOT_SET_UP)."""
+    if not isinstance(started, str) or not started.strip() or not Path(started).is_absolute():
+        return None
+    found = Path(os.path.realpath(project_walk(main_tree_place(Path(started)), home)))
+    return found if (found / AGREEMENT).is_file() else None
+
+
+def main_tree_place(folder: Path) -> Path:
+    """sessions_pi_caller.project_main_tree without git: a linked tree's `.git` file (gitdir: <main>/.git/worktrees/<n>,
+    its commondir) gives the main tree; `folder`'s place below its own tree joined there. Not a folder, no repository,
+    a main tree, a bare or unusual layout -> `folder` itself (absolute)."""
+    place = Path(os.path.abspath(folder))
+    top = next((each for each in (place, *place.parents) if (each / '.git').exists()), None) if place.is_dir() else None
+    if top is None or not (top / '.git').is_file():
+        return place
+    try:
+        text = (top / '.git').read_text(encoding='utf-8', errors='replace').strip()
+        gitdir = top / text[len('gitdir:'):].strip() if text.startswith('gitdir:') else None
+        common_file = gitdir / 'commondir' if gitdir is not None else None
+        if common_file is None or not common_file.is_file():
+            return place
+        common = Path(os.path.realpath(gitdir / common_file.read_text(encoding='utf-8').strip()))
+        below = os.path.relpath(os.path.realpath(place), os.path.realpath(top))
+    except (OSError, ValueError):
+        return place
+    if common.name != '.git' or below == os.pardir or below.startswith(os.pardir + os.sep):
+        return place
+    return Path(os.path.realpath(common.parent / below))
+
+
+def project_walk(folder: Path, home: Path | None) -> Path:
+    """sessions_files.project_root: the first folder at or above `folder` holding the agreement or a .git; else the
+    folder itself. Stops below home."""
+    folder = Path(os.path.abspath(folder))
+    homes = {os.path.normcase(os.path.abspath(home)), os.path.normcase(os.path.realpath(home))} if home else set()
+    for candidate in (folder, *folder.parents):
+        if os.path.normcase(os.path.abspath(candidate)) in homes:
+            break
+        if (candidate / AGREEMENT).is_file() or (candidate / '.git').exists():
+            return candidate
+    return folder
+
+
+def _home() -> Path | None:
+    try:
+        return Path.home()
+    except (RuntimeError, KeyError, OSError):
+        return None
+
+
+def command_prefix(paths: Iterable[Path]) -> str | None:
+    """The first prefix file's {"prefix": ...} (ag_hook.command_prefix's rule); None when none is usable."""
+    for path in paths:
+        try:
+            data = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError):
+            continue
+        prefix = data.get('prefix') if isinstance(data, dict) else None
+        if isinstance(prefix, str) and prefix.strip() and prefix.isprintable():
+            return prefix.strip()
+    return None
+
+
+def read_state(path: Path) -> dict | None:
+    """The state file's object: {} when missing; None when damaged. Unreadable: OSError (the caller fails)."""
+    try:
+        text = path.read_text(encoding='utf-8')
+    except FileNotFoundError:
+        return {}
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def bound_of(data: Mapping[str, Any] | None) -> dict | None:
+    bound = data.get(core.KEY_BOUND) if data is not None else None
+    return bound if isinstance(bound, dict) and isinstance(bound.get(core.BOUND_NAME), str) else None
+
+
+def path_answer(session_id: str, cwd: str, raw: str, env: Mapping[str, str]) -> tuple[int, str]:
+    """(0, '') unbound; (0, resolved path) or (2, reason) bound (spec D6, owner decision Q4). Never the database."""
+    if not session_id:
+        return 2, f'{core.WRITE_REFUSED}: no Pi session id: the session cannot be told'
+    row = core.row_id(session_id, core.PI_PREFIX)
+    state = core.state_file(core.pi_state_dir(env), row)
+    data = read_state(state)
+    if data is None:
+        return 2, f'{core.WRITE_REFUSED}: the session state {state} is damaged: its binding cannot be told'
+    bound = bound_of(data)
+    if bound is None:
+        return 0, ''
+    tree = bound.get(core.BOUND_TREE)
+    if not isinstance(tree, str) or not tree:
+        return 2, f'{core.WRITE_REFUSED}: no tree recorded for {bound[core.BOUND_NAME]}: join again'
+    try:
+        roots = core.write_deny_roots(env, cwd=Path(cwd))
+    except ValueError as error:
+        return 2, f'{core.WRITE_REFUSED}: {error}'
+    allowed, text = core.judge_write(raw, cwd, tree, core.scratch_dir(row), roots, core.PI_PROTECTED)
+    return (0, text) if allowed else (2, text)
+
+
+def reply(event: str, session_id: str, cwd: str, session_file: str, value: str | None, env: Mapping[str, str],
+          now: datetime, *, prefix_files: Iterable[Path] = PREFIX_FILES,
+          emit: Callable[[dict], None] | None = None) -> dict:
+    """One event's answer, emitted (`emit`) before the state file is written: keys are marked only once shown. The
+    state lock busy: the answer from an unlocked read, nothing written."""
+    row = core.row_id(session_id, core.PI_PREFIX)
+    folder = core.pi_state_dir(env)
+    state = core.state_file(folder, row)
+    answer: dict[str, Any] = {'bound': False, 'rowId': row, 'wakePath': str(core.wake_file(row, folder)),
+                              'pending': False, 'lines': []}
+    header = header_of(session_file)
+    project = project_of(header.get('cwd'), _home()) if header is not None else None
+    if project is not None:
+        try:
+            with core.locked(core.lock_file(state)):
+                return _locked(event, answer, state, folder, project, session_file, value, now, prefix_files, emit)
+        except core.LockBusy:
+            pass
+    answer['bound'] = bound_of(read_state(state)) is not None
+    if emit is not None:
+        emit(answer)
+    return answer
+
+
+def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, session_file: str,
+            value: str | None, now: datetime, prefix_files: Iterable[Path], emit: Callable[[dict], None] | None) -> dict:
+    read = read_state(state) or {}
+    ours = isinstance(read.get(core.KEY_PROJECT), str) \
+        and os.path.normcase(read[core.KEY_PROJECT]) == os.path.normcase(str(project))
+    data = dict(read) if ours else {key: read[key] for key in (core.KEY_BOUND,) if key in read}  # R5: never dropped
+    answer['bound'] = bound_of(data) is not None
+    row, stamp = answer['rowId'], now.astimezone(timezone.utc).strftime(core.STAMP_FORMAT)
+    keys, name = _database(project, row, now) if event != 'end' else ([], None)
+    answer['pending'] = any(key.startswith('message:') or kind == 'work' for key, kind in keys)
+    notified = [key for key in data.get(core.KEY_NOTIFIED) or [] if isinstance(key, str)] \
+        if isinstance(data.get(core.KEY_NOTIFIED), list) else []
+    if event in ('start', 'turn'):
+        prefix = command_prefix(prefix_files)
+        fresh = [(key, kind) for key, kind in keys if key not in notified]
+        if prefix is not None and name is not None:
+            answer['lines'] = _lines(fresh, name, prefix)
+            notified += [key for key, _ in fresh]
+        if prefix is not None and event == 'start':
+            answer['lines'] = _takeover(folder, row, project, prefix) + answer['lines']
+        notified = core.kept_keys(notified, {key for key, _ in keys})
+    if emit is not None:
+        emit(answer)
+    data.update({core.KEY_PROJECT: str(project), core.KEY_SEEN_AT: stamp, core.KEY_NOTIFIED: notified})
+    if not isinstance(data.get(core.KEY_EXTENSION_SEEN_AT), str) or event == 'start':
+        data[core.KEY_EXTENSION_SEEN_AT] = stamp
+    data[core.KEY_BUSY] = True if event == 'turn' else data.get(core.KEY_BUSY) is True if event == 'heartbeat' else False
+    if event == 'start':  # the session runs: a mark it left at an earlier end no longer holds (spec D3)
+        data.pop(core.KEY_SUCCESSOR, None)
+        data.pop(core.KEY_ENDED_AT, None)
+        try:
+            core.scratch_dir(row).mkdir(parents=True, exist_ok=True)  # T4b-N2: where join's briefing points
+        except OSError:
+            pass
+    elif event == 'idle':
+        models: list[tuple[object, object]] = []
+        data[core.KEY_COST] = core.cost_update(data.get(core.KEY_COST), session_file,
+                                               seen=lambda entry: models.extend(filter(None, [core.entry_model(entry)])))
+        model = core.model_text(*models[-1]) if models else data.get(core.KEY_MODEL)
+        data.pop(core.KEY_MODEL, None)
+        if isinstance(model, str) and model:
+            data[core.KEY_MODEL] = model
+    elif event == 'end':
+        target = header_of(value or '')
+        successor = target.get('id') if target is not None else None
+        data[core.KEY_ENDED_AT] = stamp  # seenAt's second: the takeover rule `endedAt not earlier than seenAt`
+        if isinstance(successor, str) and successor:
+            data[core.KEY_SUCCESSOR] = core.row_id(successor, core.PI_PREFIX)
+        else:
+            data.pop(core.KEY_SUCCESSOR, None)
+    core.write_atomic(state, data)
+    return answer
+
+
+def _database(project: Path, row: str, now: datetime) -> tuple[list[tuple[str, str]], str | None]:
+    """The row's notify keys and its bound name, read-only through the core; ([], None) on any database problem."""
+    db = project / core.DATABASE
+    if not db.is_file():
+        return [], None
+    try:
+        with core.snapshot(db) as conn:
+            bound = core.binding_in(conn, row, core.PI_HARNESS)
+            return (core.pending_in(conn, bound, row, now), bound.name) if bound is not None else ([], None)
+    except (sqlite3.Error, OSError, core.Unreadable):
+        return [], None
+
+
+def _lines(fresh: list[tuple[str, str]], name: str, prefix: str) -> list[str]:
+    lines = [BRIEFING.format(name=name, prefix=prefix)] if any(kind == 'briefing' for _, kind in fresh) else []
+    count = sum(1 for _, kind in fresh if kind == 'new')
+    if count:
+        lines.append(NEW_LINE.format(count=count, prefix=prefix))
+    work = next((key for key, kind in fresh if kind == 'work'), None)
+    if work is not None:
+        lines.append(WORK_LINE.format(prefix=prefix, job=work.rsplit(':j', 1)[1]))
+    return lines
+
+
+def _takeover(folder: Path, row: str, project: Path, prefix: str) -> list[str]:
+    """The join line when a recent Pi row's state, this project's, marks this row its successor (sessions_outside_
+    takeover.marks: endedAt not before seenAt) while bound to a pi: name."""
+    since = time.time() - SUCCESSOR_SCAN_S
+    try:
+        entries = [each for each in os.scandir(folder / core.SESSIONS_FOLDER) if each.name.startswith(core.PI_PREFIX)
+                   and each.name.endswith('.json') and each.stat().st_mtime >= since]
+    except OSError:
+        return []
+    for each in entries:
+        try:
+            data = read_state(Path(each.path))
+        except OSError:
+            continue
+        bound = bound_of(data)
+        name = bound[core.BOUND_NAME] if bound is not None else ''
+        if data is None or data.get(core.KEY_SUCCESSOR) != row or not name.startswith(core.PI_HARNESS) \
+                or os.path.normcase(str(data.get(core.KEY_PROJECT))) != os.path.normcase(str(project)):
+            continue
+        ended, seen = core.parse_stamp(data.get(core.KEY_ENDED_AT)), data.get(core.KEY_SEEN_AT)
+        if ended is not None and (seen is None or (core.parse_stamp(seen) or ended) <= ended
+                                  and core.parse_stamp(seen) is not None):
+            return [TAKEOVER_LINE.format(name=name, prefix=prefix, role=name[len(core.PI_HARNESS):])]
+    return []
+
+
+def _write(out: TextIO, text: str) -> None:
+    """UTF-8 whatever the console code page: a resolved path may hold any character."""
+    buffer = getattr(out, 'buffer', None)
+    if buffer is None:
+        out.write(text)
+        out.flush()
+        return
+    out.flush()
+    buffer.write(text.encode('utf-8'))
+    buffer.flush()
+
+
+def main(argv: list[str], env: Mapping[str, str] | None = None, out: TextIO | None = None,
+         clock: Callable[[], datetime] | None = None) -> int:
+    """The CLI (module docstring). `path`: exit 2 on any failure (fail closed); the others: exit 0, no line on failure."""
+    env = os.environ if env is None else env
+    out = sys.stdout if out is None else out
+    event = argv[0] if argv else ''
+    shaped = len(argv) == 4 or (len(argv) == 6 and argv[4] == '--')
+    if event == PATH_EVENT:
+        try:
+            code, text = path_answer(argv[1], argv[2], argv[5], env) if len(argv) == 6 and shaped else (
+                2, f'{core.WRITE_REFUSED}: the hook needs path <session id> <cwd> <session file> -- <path>')
+        except Exception as error:  # fail closed on anything
+            code, text = 2, f'{core.WRITE_REFUSED}: the hook failed ({type(error).__name__}: {error})'
+        if text:
+            _write(out, text[:core.WRITE_REASON_MAX] if code else text + '\n')
+            if code:
+                _write(out, '\n')
+        return code
+    if event not in EVENTS or not shaped:
+        return 0
+    try:
+        now = clock() if clock is not None else datetime.now(timezone.utc)
+        reply(event, argv[1], argv[2], argv[3], argv[5] if len(argv) == 6 else None, env, now,
+              emit=lambda answer: _write(out, json.dumps(answer) + '\n'))
+    except Exception:  # noqa: BLE001 -- any failure: no line, no block (spec D5)
+        pass
+    return 0
 
 
 if __name__ == '__main__':
