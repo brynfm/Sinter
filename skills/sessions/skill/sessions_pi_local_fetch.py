@@ -119,9 +119,9 @@ def disk_floor_gb() -> float:
 
 
 def to_folder(to: str) -> Path:
-    """--to: a drive (D:) -> <drive>/sinter/models (never the drive's root); else a full folder path, used as is."""
+    """--to: a drive (D:) -> <drive>/sinter-models (never the drive's root); else a full folder path, used as is."""
     if DRIVE.fullmatch(to):
-        return Path(to[:2] + os.sep) / 'sinter' / 'models'
+        return Path(to[:2] + os.sep) / 'sinter-models'
     if not os.path.isabs(to):
         raise Refusal(TO_NOT_ABSOLUTE.format(to=to))
     return Path(to)
