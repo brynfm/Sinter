@@ -21,7 +21,7 @@ import sessions_busy
 import sessions_pi_local
 from sessions_base import Refusal
 from sessions_directory import _terminal_only
-from sessions_gpu import Waiter, job_open, wake_lines
+from sessions_gpu import Waiter, job_not_closed, job_open, wake_lines
 from sessions_pi_job import KILL_SECONDS, kill_tree
 from sessions_pi_local import (KEY_NAME_CLASH, MODES, PI_MODELS_FILE, LocalProvider, _without_userinfo, is_loopback,
                                key_env_name, key_path, name_refusal, provider_checksum, start_refusal, url_refusal,
@@ -106,7 +106,7 @@ def run_local(root: Path, env: Mapping[str, str], now: datetime, args: argparse.
             raise Refusal(NO_SUCH.format(name=args.name))
         caller = stopper_ids(root, env)  # I1: None = the user's terminal
     project = project_of(root, env)  # ruling T6-a: wake lines name a same-project waiter by it
-    _wake(reconcile_local(env, now, job_open), project)
+    _wake(reconcile_local(env, now, job_not_closed), project)
     if verb == 'setup':
         return _setup(project, env, now, args)
     if verb == 'start':
@@ -327,7 +327,7 @@ def _stop(project: Path, env: Mapping[str, str], now: datetime, name: str | None
     code = 0
     for each in names:
         try:
-            woken = stop_server(env, each, now, _end_run(state_dir(env), now), caller, job_open)
+            woken = stop_server(env, each, now, _end_run(state_dir(env), now), caller, job_not_closed)
         except (MachineBusy, Refusal) as error:  # NotOurs too: its record went; never killed
             _wake(woken_of(error), project)
             print(error)

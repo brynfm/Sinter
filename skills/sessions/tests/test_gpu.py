@@ -267,6 +267,23 @@ def test_job_open_unknown_keeps_the_hold(tmp_path):
     assert gpu.job_open(gpu.root_key(alpha), f'j{number}') and gpu.job_open(gpu.root_key(alpha), 'j999')
 
 
+def test_job_not_closed_ends_only_on_close(tmp_path):
+    """j352 T10 F4 (spec D2c): keep-up liveness; aside, waiting and unknown stay live, only a closed job ends it."""
+    alpha, _ = roots(tmp_path)
+    key = gpu.root_key(alpha)
+    assert gpu.job_not_closed(key, 'j7')  # no database
+    owner, number = job_in(alpha)
+    with _writing(alpha) as conn:
+        other = store.new_job(conn, owner, 'Another', 'build', STAMP, 'command', True)  # sets `number` aside
+        conn.execute('INSERT INTO waits (session, on_session, on_id, on_name, job, then_text, since) '
+                     'VALUES (?, NULL, ?, ?, ?, ?, ?)', (owner, SID_B, 'ships', 'Fit the gun', '', STAMP))
+    assert (gpu.job_state(key, f'j{number}'), gpu.job_state(key, f'j{other}')) == ('aside', 'waiting')
+    assert gpu.job_not_closed(key, f'j{number}') and gpu.job_not_closed(key, f'j{other}')
+    with _writing(alpha) as conn:
+        store.close_job(conn, number, 'done', STAMP, 'command')
+    assert not gpu.job_not_closed(key, f'j{number}')
+
+
 # -- what else holds the card --------------------------------------------------------------------------
 
 

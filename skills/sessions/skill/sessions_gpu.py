@@ -610,6 +610,10 @@ def job_open(root: str, job: str) -> bool:
     return job_state(root, job) not in ('closed', 'aside', 'waiting')
 
 
+def job_not_closed(root: str, job: str) -> bool:  # keep-up lease liveness (D2c): aside, waiting, unknown stay live
+    return job_state(root, job) != 'closed'
+
+
 def set_need(env: Mapping[str, str], root: str | os.PathLike[str], job: str, kind: str | None,
              now: datetime | None = None) -> None:
     """R1: a job's GPU need, which go checks (`gpu need`); None clears it. Needs of closed jobs are pruned in this

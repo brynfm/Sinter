@@ -33,7 +33,7 @@ import sessions_busy
 import sessions_pi_server_os
 from sessions_base import Refusal, process_creation_time
 from sessions_gpu import (STAMP_FORMAT, GpuBusy, GpuUnreachable, Holder, Waiter, gpu_wait, holder_process, holder_text,
-                          job_open, refused_text, root_key, take)
+                          job_not_closed, refused_text, root_key, take)
 from sessions_land_state import pid_view
 from sessions_pi_local import (PROVIDER_CHANGED, LocalProvider, is_local_name, is_loopback, local_root,
                                provider_checksum, read_key, url_refusal)
@@ -185,17 +185,17 @@ def _run_live(state: Path, lease: dict[str, Any]) -> bool:
     return pid is not None and _alive(pid, lease.get('start'), lease.get('view'))
 
 
-def _kept_up(lease: dict[str, Any], job_open_of: Callable[[str, str], bool] | None) -> bool:
+def _kept_up(lease: dict[str, Any], job_live_of: Callable[[str, str], bool] | None) -> bool:
     if lease.get('keepUp') is not True:
         return False
     pid = _server_int(lease.get('sessionPid'))
     if pid is not None and not _alive(pid, lease.get('sessionStart'), lease.get('view')):
         return False
-    return job_open_of is None or job_open_of(*_key_of(lease))
+    return job_live_of is None or job_live_of(*_key_of(lease))
 
 
-def _lease_live(state: Path, lease: dict[str, Any], job_open_of: Callable[[str, str], bool] | None) -> bool:
-    return _run_live(state, lease) or _kept_up(lease, job_open_of)
+def _lease_live(state: Path, lease: dict[str, Any], job_live_of: Callable[[str, str], bool] | None) -> bool:
+    return _run_live(state, lease) or _kept_up(lease, job_live_of)
 
 
 def _lease_data(lease: Lease, env: Mapping[str, str]) -> dict[str, Any]:
@@ -545,7 +545,7 @@ def update_lease(env: Mapping[str, str], provider: str, lease_key: tuple[str, st
 
 
 def drop_lease(env: Mapping[str, str], provider: str, lease_key: tuple[str, str], now: datetime,
-               job_open_of: Callable[[str, str], bool] = job_open, whole: bool = False) -> list[Waiter]:
+               job_live_of: Callable[[str, str], bool] = job_not_closed, whole: bool = False) -> list[Waiter]:
     """A run ended: its lease goes (a keep-up one keeps its keep-up part; `whole`, a run that never started, M2: not
     even that); a run-started server with no live lease left stops, after its exit the waiters are freed and returned.
     server.lock busy past its wait: the lease stays for reconcile_local (its run record has ended) and [] returns; a
@@ -558,7 +558,7 @@ def drop_lease(env: Mapping[str, str], provider: str, lease_key: tuple[str, str]
         except Refusal:
             return []
         try:
-            return _drop_locked(env, provider, p, wanted, now, job_open_of, answering, whole)
+            return _drop_locked(env, provider, p, wanted, now, job_live_of, answering, whole)
         except Refusal as failure:  # record unreadable, a stop that cannot end or check the process, or NotOurs
             print(failure, file=sys.stderr)
             return woken_of(failure)
@@ -570,7 +570,7 @@ def _released(lease: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _drop_locked(env: Mapping[str, str], provider: str, p: LocalProvider | None, wanted: tuple[str, str],
-                 now: datetime, job_open_of: Callable[[str, str], bool], answering: bool | None,
+                 now: datetime, job_live_of: Callable[[str, str], bool], answering: bool | None,
                  whole: bool = False) -> list[Waiter]:
     record = _read_file(server_json(env, provider), locked=True)
     if not record or _starting(record):
@@ -581,12 +581,12 @@ def _drop_locked(env: Mapping[str, str], provider: str, p: LocalProvider | None,
     _write(server_json(env, provider), record)
     state = state_dir(env)
     if _server_live(record) and (record.get('startedBy') != 'run'
-                                 or any(_lease_live(state, lease, job_open_of) for lease in kept)):
+                                 or any(_lease_live(state, lease, job_live_of) for lease in kept)):
         return []
     return _stop_locked(env, provider, record, p, now, answering)
 
 
-def _settle(env: Mapping[str, str], name: str, now: datetime, job_open_of: Callable[[str, str], bool],
+def _settle(env: Mapping[str, str], name: str, now: datetime, job_live_of: Callable[[str, str], bool],
             answering: bool | None) -> list[Waiter]:
     record, p = _read_file(server_json(env, name), locked=True), _provider(env, name)
     if record is None:
@@ -595,7 +595,7 @@ def _settle(env: Mapping[str, str], name: str, now: datetime, job_open_of: Calla
             return []
     elif not _starting(record) and _server_live(record):
         state = state_dir(env)
-        live = [lease for lease in _leases(record) if _lease_live(state, lease, job_open_of)]
+        live = [lease for lease in _leases(record) if _lease_live(state, lease, job_live_of)]
         if len(live) != len(_leases(record)):
             record = {**record, 'leases': live}
             _write(server_json(env, name), record)
@@ -604,7 +604,7 @@ def _settle(env: Mapping[str, str], name: str, now: datetime, job_open_of: Calla
     return _stop_locked(env, name, record, p, now, answering)  # orphan, leftover start, or one that ended
 
 
-def reconcile_local(env: Mapping[str, str], now: datetime, job_open_of: Callable[[str, str], bool]) -> list[Waiter]:
+def reconcile_local(env: Mapping[str, str], now: datetime, job_live_of: Callable[[str, str], bool]) -> list[Waiter]:
     """Pi verbs only (D2c): dead leases dropped (a keep-up one when its session ended or its job closed), orphans,
     leftover starts and ended servers stopped and cleared. A server.lock held by a live process is skipped."""
     woken: list[Waiter] = []
@@ -616,7 +616,7 @@ def reconcile_local(env: Mapping[str, str], now: datetime, job_open_of: Callable
             except Refusal:
                 continue
             try:
-                woken += _settle(env, name, now, job_open_of, answering)
+                woken += _settle(env, name, now, job_live_of, answering)
             except Refusal as failure:
                 print(failure, file=sys.stderr)
                 woken += woken_of(failure)
@@ -637,7 +637,7 @@ def _dispatcher(state: Path, lease: dict[str, Any]) -> object:
 
 
 def _refuse_others(state: Path, provider: str, record: dict[str, Any], caller: frozenset[str] | None,
-                   job_open_of: Callable[[str, str], bool]) -> None:
+                   job_live_of: Callable[[str, str], bool]) -> None:
     """I1, ruling T5-d: a session (`caller` = its ids; None = the user's terminal, never refused) stops a server only
     when every live lease on it is its own: its runs, its keep-up. Else Refusal(NOT_YOURS) naming the others' uses."""
     if caller is None:
@@ -647,7 +647,7 @@ def _refuse_others(state: Path, provider: str, record: dict[str, Any], caller: f
         dispatcher, session = _dispatcher(state, lease), lease.get('session')
         if _run_live(state, lease) and not (isinstance(dispatcher, str) and dispatcher in caller):
             uses.append(f'run {lease.get("run") or "starting for " + str(lease.get("job"))}')
-        if _kept_up(lease, job_open_of) and not (isinstance(session, str) and session in caller):
+        if _kept_up(lease, job_live_of) and not (isinstance(session, str) and session in caller):
             uses.append(f'kept up by {str(session)[:8]} {lease.get("job")}')
     if uses:
         raise Refusal(NOT_YOURS.format(provider=provider, uses=', '.join(uses)))
@@ -655,7 +655,7 @@ def _refuse_others(state: Path, provider: str, record: dict[str, Any], caller: f
 
 def stop_server(env: Mapping[str, str], provider: str, now: datetime, end_run: Callable[[str], None],
                 caller: frozenset[str] | None = None,
-                job_open_of: Callable[[str, str], bool] = job_open) -> list[Waiter]:
+                job_live_of: Callable[[str, str], bool] = job_not_closed) -> list[Waiter]:
     """`pi local stop`: live runs on it end first through `end_run` (the existing stop path, outside server.lock),
     then the server stops; returns the waiters freed. Refusal(NOT_UP) with none. NotOurs when the recorded pid is
     another program (its record went, never killed): it carries the waiters freed (woken_of); the caller prints
@@ -666,7 +666,7 @@ def stop_server(env: Mapping[str, str], provider: str, now: datetime, end_run: C
     if record is None and not _pidfile(env, provider).exists():
         raise Refusal(NOT_UP.format(provider=provider))
     state = state_dir(env)
-    _refuse_others(state, provider, record or {}, caller, job_open_of)
+    _refuse_others(state, provider, record or {}, caller, job_live_of)
     for lease in _leases(record or {}):
         if isinstance(lease.get('run'), str) and lease['run'] and _run_live(state, lease):
             end_run(lease['run'])
@@ -676,7 +676,7 @@ def stop_server(env: Mapping[str, str], provider: str, now: datetime, end_run: C
         record = _read_file(server_json(env, provider), locked=True)
         if record is None and not _pidfile(env, provider).exists():
             return []  # its last run's end stopped it meanwhile
-        _refuse_others(state, provider, record or {}, caller, job_open_of)  # another session's run joined meanwhile
+        _refuse_others(state, provider, record or {}, caller, job_live_of)  # another session's run joined meanwhile
         return _stop_locked(env, provider, record or {}, p, now, answering)
 
 

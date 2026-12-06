@@ -19,7 +19,7 @@ from typing import Any
 import sessions_busy
 from sessions_base import Refusal, process_creation_time
 from sessions_directory import find_caller
-from sessions_gpu import GpuUnreachable, Waiter, freed_waiters, job_open, root_key, wake_lines
+from sessions_gpu import GpuUnreachable, Waiter, freed_waiters, job_not_closed, job_open, root_key, wake_lines
 from sessions_handover import run_status
 from sessions_land_state import pid_view
 from sessions_pi_local import LocalProvider, is_loopback, key_env_name, read_key
@@ -215,7 +215,7 @@ def release(env: Mapping[str, str], now: datetime, provider: str, project: str |
     dropped (a run-started server with no live lease left stops). The waiters freed are printed to `wake_to`'s output
     when the end has a caller (R2). The GPU record unreachable (M9): said, [] returned."""
     try:
-        woken = drop_lease(env, provider, lease_key(project, job), now, job_open, whole)
+        woken = drop_lease(env, provider, lease_key(project, job), now, job_not_closed, whole)
     except GpuUnreachable as error:
         print(error)
         return []
@@ -256,7 +256,7 @@ def settle(project: str | os.PathLike[str], env: Mapping[str, str], now: datetim
             reconcile(state, now)
     found = list(woken)
     with contextlib.suppress(Refusal, GpuUnreachable):
-        found += reconcile_local(env, now, job_open)
+        found += reconcile_local(env, now, job_not_closed)
     with contextlib.suppress(Refusal, GpuUnreachable, OSError):
         found += freed_waiters(env, now)  # M6: within KEEP_HOURS
     _wake(found, project)

@@ -18,10 +18,11 @@ import sessions_pi_run_local as run_local
 import sessions_pi_runner as runner
 import sessions_pi_server as server
 import sessions_pi_state as pi_state
-from helpers import NOW, SID_B, cli
+import sessions_store as store
+from helpers import NOW, SID_A, SID_B, cli
 from sessions_base import Refusal, process_creation_time
 from sessions_busy import MACHINE_BUSY
-from sessions_files import load_session_files
+from sessions_files import _writing, load_session_files
 from sessions_land_state import pid_view
 from sessions_pi_land import stopper_ids
 from sessions_pi_local import key_env_name, key_path, write_key
@@ -36,6 +37,7 @@ COUNTS = {'monthly_usd': None, 'max_run_usd': None, 'max_turns': 50, 'max_minute
           'fix_rounds': 1}
 TERMINAL = {}  # no CLAUDE_CODE_SESSION_ID: the user's terminal
 REMOTE = 'https://models.example.org/v1'
+STAMP = '2026-10-06T19:00:00Z'
 
 
 def local_provider(mode='on-demand', **changes):
@@ -310,6 +312,53 @@ def test_keep_up_flag_keeps_server(rig, capsys):
     assert lease['keepUp'] is True and lease['run'] == ''
     assert lease['session'] in stopper_ids(rig.root, ME)  # T5-N5: the id space pi local stop compares
     assert cli(rig.root, 'pi', 'local', 'stop', LOCAL, **ME) == 0, capsys.readouterr().out
+    assert len(exits(rig.machine)) == 1 and server_record() is None
+
+
+JOB_MOVES = {  # j7 in the rig's project database moved on by its owner (guns, SID_A)
+    'aside': lambda conn, owner: store.new_job(conn, owner, 'Another', 'build', STAMP, 'command', True),
+    'waiting': lambda conn, owner: conn.execute(
+        'INSERT INTO waits (session, on_session, on_id, on_name, job, then_text, since) '
+        'VALUES (?, NULL, ?, ?, ?, ?, ?)', (owner, SID_B, 'ships', 'Fit the gun', '', STAMP)),
+    'closed': lambda conn, owner: store.close_job(conn, 7, 'done', STAMP, 'command'),
+}
+
+
+def move_job(rig, state):
+    with _writing(rig.project) as conn:
+        JOB_MOVES[state](conn, store.party(conn, SID_A, 'guns'))
+    assert gpu.job_state(gpu.root_key(rig.project), 'j7') == state
+
+
+@pytest.mark.parametrize('state', ['aside', 'waiting'])
+def test_keep_up_outlives_job_aside_or_waiting(rig, state):
+    """j352 T10 F4 (spec D2c): a keep-up lease ends on its job's close, not on set aside or a wait: the run's end and
+    a later reconcile leave the server up."""
+    install(rig.state, local_provider())
+    assert run(rig, extra=('--keep-up',)) == 0
+    move_job(rig, state)
+    end_runner(rig)
+    run_local.settle(rig.project, ME, NOW)
+    assert exits(rig.machine) == []
+    [lease] = server_record()['leases']
+    assert lease['keepUp'] is True
+
+
+def test_keep_up_ends_on_job_close(rig):
+    install(rig.state, local_provider())
+    assert run(rig, extra=('--keep-up',)) == 0
+    end_runner(rig)
+    move_job(rig, 'closed')
+    run_local.settle(rig.project, ME, NOW)
+    assert len(exits(rig.machine)) == 1 and server_record() is None
+
+
+def test_keep_up_ends_on_dead_dispatching_session(rig):
+    install(rig.state, local_provider())
+    assert run(rig, extra=('--keep-up',)) == 0
+    end_runner(rig)
+    rig.machine.running.discard((100, 1000))  # guns (CLAUDE_PID 100) ended
+    run_local.settle(rig.project, ME, NOW)
     assert len(exits(rig.machine)) == 1 and server_record() is None
 
 
