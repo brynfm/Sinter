@@ -6,6 +6,7 @@ Part of sessions.py, one module per area (j203)."""
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -345,7 +346,7 @@ def write_record(common: Path, record: BatchRecord | None) -> None:
     folder = _state_folder(common)
     path = folder / RECORD_NAME
     for earlier in _record_paths(common)[1:]:  # an earlier name's record would come back to life once this one goes
-        _retried(lambda earlier=earlier: _remove(earlier), earlier, 'remove')
+        _retried(functools.partial(_remove, earlier), earlier, 'remove')
     if record is None:
         _retried(lambda: _remove(path), path, 'remove')
         return

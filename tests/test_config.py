@@ -224,20 +224,65 @@ def test_the_global_rule_names_the_autonomous_project_override():
             'choices, taste calls and spec/plan approval; the user keeps what that section lists.') in ' '.join(text.split())
 
 
-def test_machine_list_old_tokens_map_with_notice(tmp_path, monkeypatch):
-    """A list written under an earlier product name loads with the new tokens, one note naming its file (neutral)."""
+def neutral_tokens(monkeypatch, old, today):
+    """machine_tokens' old and today's (placeholder, marketplace, extension) set to neutral names."""
     from cidelib import machine_tokens
-    monkeypatch.setattr(machine_tokens, 'OLD_MACHINE_TOKENS', {
-        '{oldname}': '{newname}', '@oldp-mods': '@newp-mods', 'oldp.oldp': 'newp.newp', 'oldp.gone': 'newp.newp'})
+    for name, value in zip(('OLD_PLACEHOLDER', 'OLD_MARKETPLACE', 'OLD_EXTENSION'), old):
+        monkeypatch.setattr(machine_tokens, name, value)
+    for name, value in zip(('PLACEHOLDER', 'MARKETPLACE', 'EXTENSION'), today):
+        monkeypatch.setattr(machine_tokens, name, value)
+    return machine_tokens
+
+
+def test_machine_list_old_tokens_read_as_todays_with_notice(tmp_path, monkeypatch):
+    """A list written under an earlier product name loads with today's tokens, one note naming its file (neutral)."""
+    machine_tokens = neutral_tokens(monkeypatch, ('oldname', 'oldp-mods', 'oldp.oldp'),
+                                    ('newname', 'newp-mods', 'newp.newp'))
     world = World(tmp_path)
-    world.machine({'root': 'C:/Dev', 'plugins': ['guard@oldp-mods'], 'vscode_extensions': ['oldp.oldp', 'oldp.gone'],
+    world.machine({'root': 'C:/Dev', 'plugins': ['guard@oldp-mods'], 'vscode_extensions': ['oldp.oldp', 'oldp.oldp-x'],
                    'settings': {'mods': {'path': '{oldname}/mods'}}})
     context = ctx(world)
     assert context.machine['plugins'] == ['guard@newp-mods']
-    assert context.machine['vscode_extensions'] == ['newp.newp', 'newp.newp']
+    assert context.machine['vscode_extensions'] == ['newp.newp', 'oldp.oldp-x']
     assert context.machine['settings']['mods']['path'] == '{newname}/mods'
     assert config.tokens_note(context) == machine_tokens.MACHINE_TOKENS_NOTE.format(file=context.tokens_mapped)
     assert context.tokens_mapped.endswith('home.json')
+
+
+def test_old_tokens_equal_to_todays_load_as_is_without_a_note(tmp_path, monkeypatch):
+    """Before the rename old == today's: the reader changes nothing and says nothing (neutral)."""
+    same = ('oldname', 'oldp-mods', 'oldp.oldp')
+    neutral_tokens(monkeypatch, same, same)
+    world = World(tmp_path)
+    world.machine({'root': 'C:/Dev', 'plugins': ['guard@oldp-mods'], 'vscode_extensions': ['oldp.oldp'],
+                   'settings': {'mods': {'path': '{oldname}/mods'}}})
+    context = ctx(world)
+    assert (context.machine['plugins'], context.machine['vscode_extensions']) == (['guard@oldp-mods'], ['oldp.oldp'])
+    assert context.machine['settings']['mods']['path'] == '{oldname}/mods'
+    assert context.tokens_mapped == '' and config.tokens_note(context) is None
+
+
+def test_a_list_naming_todays_names_loads_as_is_and_retired_ids_stay_for_extensions(tmp_path):
+    """Today's placeholder, marketplace and extension (from their owners) are never read as other names, before or
+    after the rename; retired ids reach extensions.RETIRED unchanged, which reads them as today's extension."""
+    import json
+    from cidelib import extensions, machine_tokens
+    from cidelib.old_names import OLD_RETIRED_EXTENSIONS
+    manifest = Path(__file__).resolve().parents[1] / 'mods' / '.claude-plugin' / 'marketplace.json'
+    marketplace = json.loads(manifest.read_text(encoding='utf-8'))['name']
+    world = World(tmp_path)
+    own = [name for name, value in ctx(world).values.items() if value == config.posix(world.cide)]
+    assert len(own) == 1
+    needed = [extensions.CIDE_EXTENSION, *OLD_RETIRED_EXTENSIONS]
+    world.machine({'root': 'C:/Dev', 'plugins': ['guard@' + marketplace], 'vscode_extensions': needed,
+                   'settings': {'mods': {'path': '{' + own[0] + '}/mods'}}})
+    context = ctx(world)
+    assert (context.machine['plugins'], context.machine['vscode_extensions']) == (['guard@' + marketplace], needed)
+    assert context.machine['settings']['mods']['path'] == '{' + own[0] + '}/mods'
+    assert context.tokens_mapped == '' and config.tokens_note(context) is None
+    assert (machine_tokens.PLACEHOLDER, machine_tokens.MARKETPLACE, machine_tokens.EXTENSION) == (
+        own[0], marketplace, extensions.CIDE_EXTENSION)
+    assert extensions.RETIRED == OLD_RETIRED_EXTENSIONS
 
 
 def test_a_list_without_old_tokens_has_no_note(tmp_path):
