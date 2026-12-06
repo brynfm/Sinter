@@ -125,11 +125,11 @@ A machine that pulled and did not migrate keeps running the old install.
 Undo: `migrate --rollback` (the last migration; `--rollback <id>` another). `--rollback --check` lists what it would
 lose and changes nothing; `--rollback --accept-loss` skips the typed yes.
 
-Rollback holds until a later install writes outside the saved set, or Claude Code prunes the orphaned `sinter-mods`
+Rollback holds until a later install writes outside the saved set, or Claude Code prunes the orphaned `cide-mods`
 plugin cache. After that, rollback is refused and the fix goes forward on the new install.
 
 `migrate --end` takes the files as they are now as the end state, with `--check` and `--accept-loss` as for rollback.
-The old `sinter` folders stay until `migrate --clean`, which removes them once a set number of days have passed
+The old `cide` folders stay until `migrate --clean`, which removes them once a set number of days have passed
 since the end state was taken (`CLEAN_AFTER_DAYS` in `sinterlib/migrate_end.py`); after a clean, rollback is refused. `--rehearse <folder>` runs any of these against a copy.
 
 ## Claude chat

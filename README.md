@@ -85,7 +85,7 @@ session board and the sessions the project needs.
 The same install step by step, for a machine with no session to run it or an AI session asked to follow it:
 [INSTALL.md](INSTALL.md).
 
-A machine that already has an older Sinter installed (the state folders and settings carry the old name): after the
+A machine that already has an install under the old name, CIDE (its state folders and settings carry it): after the
 pull, run `python sinter.py migrate` (it shows a plan and changes nothing), then `python sinter.py migrate --apply`, then the
 install, in one sitting. Close every Claude window first, VS Code and Antigravity too. A machine that pulled and did
 not migrate keeps working on the old install until it does. [INSTALL.md](INSTALL.md) has the rollback.

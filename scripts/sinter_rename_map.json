@@ -111,7 +111,10 @@
   ["scripts/coder-start.sh", "CIDE_REF"],
   ["scripts/coder-start.sh", "CIDE_FOLLOW"],
   ["scripts/coder-start.sh", "CIDE_DIR"],
-  ["scripts/coder-start.sh", "CIDE_MACHINE"]
+  ["scripts/coder-start.sh", "CIDE_MACHINE"],
+    ["README.md", "the old name, CIDE"],
+    ["INSTALL.md", "orphaned `cide-mods`"],
+    ["INSTALL.md", "old `cide` folders"]
  ],
  "readers": [
   ["skills/testing/skill/testing.py", "OLD_STATE_NAME", "STATE_NAME"],
