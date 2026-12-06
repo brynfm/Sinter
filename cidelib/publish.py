@@ -242,13 +242,15 @@ def shared_ref(cide: Path) -> str:
 
 
 def shared_url(cide: Path) -> str | None:
-    """The shared repo's URL: the scanner's key (git config --local), else an earlier product name's
-    OLD_SHARED_URL_KEY. None when neither holds a value; Refusal for a value git would misread."""
+    """The shared repo's URL: the scanner's key (git config --local), else, only while that key is unset, an earlier
+    product name's OLD_SHARED_URL_KEY. None when the key read holds no value (blank = none, as before); Refusal for a
+    value git would misread."""
     for key in dict.fromkeys((checks._scanner().SHARED_URL_KEY, OLD_SHARED_URL_KEY)):
-        values = checks.run_git(cide, 'config', '--local', '--get-all', key, ok=(0, 1)).decode('utf-8').splitlines()
-        values = [value.strip() for value in values if value.strip()]
-        if values:
-            return _checked_url(cide, key, values)
+        lines = checks.run_git(cide, 'config', '--local', '--get-all', key, ok=(0, 1)).decode('utf-8').splitlines()
+        if not lines:  # unset (a blank value still prints its line)
+            continue
+        values = [value.strip() for value in lines if value.strip()]
+        return _checked_url(cide, key, values) if values else None
     return None
 
 

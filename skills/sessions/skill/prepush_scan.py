@@ -214,9 +214,9 @@ def _names_roots() -> list[Path]:
 
 
 def names_apply(push_url: str) -> bool:
-    """Names count only on a push to the shared repo (the private repo may hold them). Key SHARED_URL_KEY (else
-    OLD_SHARED_URL_KEY) unset, or only blank values -> every push, as before; set -> the push URL must normalise to
-    one of its values.
+    """Names count only on a push to the shared repo (the private repo may hold them). Key SHARED_URL_KEY (else, only
+    while it is unset, OLD_SHARED_URL_KEY) unset, or only blank values -> every push, as before; set -> the push URL
+    must normalise to one of its values.
     Match is by normalised URL spelling only: an ssh host alias, an `ssh://host:port` form or a local path to the
     shared repo counts as not shared. Any other git failure raises: the push is refused, never waved through."""
     values: list[str] = []
@@ -227,8 +227,7 @@ def names_apply(push_url: str) -> bool:
         if done.returncode != 0:
             raise GitFailed(f'git config {key} failed: {done.stderr.decode("utf-8", "replace").strip()}')
         values = [value for value in done.stdout.decode('utf-8', 'replace').splitlines() if value.strip()]
-        if values:
-            break
+        break  # set, even blank: the old key is never read past it
     if not values:  # unset, or a blank value = misconfigured: fail closed
         return True
     target = normalise_url(push_url)

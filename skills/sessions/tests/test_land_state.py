@@ -695,7 +695,7 @@ def test_old_land_record_read_when_the_new_folder_has_none(tmp_path, monkeypatch
     assert land_state.read_record(tmp_path) == sample()
 
 
-def test_the_new_land_record_wins_and_the_next_write_retires_the_old_one(tmp_path, monkeypatch):
+def test_the_next_write_retires_the_old_land_record(tmp_path, monkeypatch):
     old = _old_record(tmp_path, monkeypatch)
     changed = sample(number=7)
     land_state.write_record(tmp_path, changed)
@@ -707,3 +707,28 @@ def test_deleting_the_land_record_deletes_the_old_one_too(tmp_path, monkeypatch)
     old = _old_record(tmp_path, monkeypatch)
     land_state.write_record(tmp_path, None)
     assert not old.exists() and land_state.read_record(tmp_path) is None
+
+
+def _write_record(path, record):
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes((json.dumps({'version': 1, **json.loads(json.dumps(record, default=vars))}) + NL).encode('utf-8'))
+
+
+def test_both_land_records_the_new_one_wins(tmp_path, monkeypatch):
+    _old_record(tmp_path, monkeypatch)
+    _write_record(tmp_path / 'newname' / land_state.RECORD_NAME, sample(number=7))
+    assert land_state.read_record(tmp_path) == sample(number=7)
+
+
+def test_a_failed_write_keeps_the_old_land_record(tmp_path, monkeypatch):
+    """The new record is written before the old one goes: a failed write leaves the open batch readable."""
+    old = _old_record(tmp_path, monkeypatch)
+
+    def full(_descriptor):
+        raise OSError(28, 'No space left on device')
+
+    with monkeypatch.context() as patched:
+        patched.setattr(land_state.os, 'fsync', full)
+        with pytest.raises(LandError):
+            land_state.write_record(tmp_path, sample(number=7))
+    assert old.is_file() and land_state.read_record(tmp_path) == sample()

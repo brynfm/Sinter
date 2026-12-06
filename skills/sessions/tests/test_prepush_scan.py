@@ -621,3 +621,16 @@ def test_prepush_old_key_alone_with_blank_value_counts_names_on_every_push(repo,
     base, head = named_commit(folder)
     git(folder, 'config', '--local', 'oldname.sharedUrl', '  ')
     assert run_main(monkeypatch, f'refs/heads/main {head} refs/heads/main {base}\n', url='https://x.test/any') == 1
+
+
+def test_prepush_a_blank_new_key_counts_names_on_every_push_never_the_old_key(repo, monkeypatch):
+    """A blank value under the new key is misconfigured: fail closed there, never fall through to the old key
+    (neutral keys)."""
+    monkeypatch.setattr(prepush_scan, 'SHARED_URL_KEY', 'newname.sharedUrl')
+    monkeypatch.setattr(prepush_scan, 'OLD_SHARED_URL_KEY', 'oldname.sharedUrl')
+    _, folder = repo
+    base, head = named_commit(folder)
+    git(folder, 'config', '--local', 'oldname.sharedUrl', 'https://github.com/org/shared-repo.git')
+    git(folder, 'config', '--local', 'newname.sharedUrl', '  ')
+    entry = f'refs/heads/main {head} refs/heads/main {base}\n'
+    assert run_main(monkeypatch, entry, url='git@github.com:Org/other-repo.git') == 1

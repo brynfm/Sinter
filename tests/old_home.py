@@ -30,6 +30,7 @@ TEST_SLUG = 'c--dev-oldname'
 TEST_SLUG_EXTRA = 'c--dev-othername'
 PI_RUN = 'run1'
 LLAMA_MODEL = 'm.gguf'
+LLAMA_BUILD = 'build-x'  # spec BULK_PATHS: every folder under llama/, not only models/
 LLAMA_BYTES = b'GGUF' + bytes(range(64))  # a stand-in: any bytes, small
 PROJECT = 'proj'
 SESSION_ROLE = 'dev'
@@ -67,6 +68,7 @@ class OldHome:
             state / 'backup' / BACKUP_STAMP / OLD_FIRST_BACKUP_MARK, self.claude / 'hooks' / OLD_NOTICE_HOOK,
             self.local / OLD_STATE / 'pi', self.local / OLD_STATE / 'pi' / 'work' / PI_RUN / 'out.txt',
             self.local / OLD_STATE / 'llama' / 'models' / LLAMA_MODEL, self.local / OLD_STATE / 'llama' / 'key',
+            self.local / OLD_STATE / 'llama' / LLAMA_BUILD / 'tool.txt',
             state / 'tests' / TEST_SLUG_EXTRA / 'record.jsonl', self.appdata / 'Code' / 'User' / 'settings.json',
             self.project / '.claude' / 'session-roles' / 'sessions.db') if not path.exists()]
         gaps += _wal_row_gaps(state)
@@ -138,6 +140,7 @@ def build_old_home(root: Path, *, plugins: dict[str, bool] = DEFAULT_PLUGINS, ma
     models.mkdir(parents=True)
     (models / LLAMA_MODEL).write_bytes(LLAMA_BYTES)
     _write(built.local / OLD_STATE / 'llama' / 'key', 'a stand-in server key\n')
+    _write(built.local / OLD_STATE / 'llama' / LLAMA_BUILD / 'tool.txt', 'a stand-in build file\n')
     _write(built.appdata / 'Code' / 'User' / 'settings.json',
            json.dumps({'workbench.colorTheme': OLD_THEMES[0]}, indent=2))
     _sessions_db(built.project)

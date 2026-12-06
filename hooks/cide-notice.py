@@ -22,14 +22,18 @@ BUDGET_SECONDS = 1.0
 NUDGE = 'No CIDE project here: the new-project skill sets one up.'
 PROJECT_MARKER = '.cide'  # a project folder this product set up (new-project skill)
 OLD_PROJECT_MARKER = '.cide'  # reader: a project set up under the old product name still counts
-MARKERS = tuple(dict.fromkeys(('.claude/rules/sessions.md', '.claude/session-roles', PROJECT_MARKER,
-                               OLD_PROJECT_MARKER)))  # at the git top
 WALK_LEVELS = 32  # cwd and this many parents
 ROOT_DEFAULT = '{home}/dev'  # = cidelib/config.py ROOT_DEFAULT (a test pins it): this hook imports nothing from <cide>
 MACHINE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*')
 LIST_READ_BYTES = 64 * 1024
 FABLE_SECONDS = 2.0  # `sessions.py fable --json`: a Python start and a registry read; the entry's timeout is 5 s
 FABLE_ALIAS, FABLE_ID = 'fable', 'claude-fable'  # = sessions_fable.py is_fable (this hook imports nothing)
+
+
+def markers() -> tuple[str, ...]:
+    """What marks a project at the git top; built at each call so a test can set the two marker names."""
+    return tuple(dict.fromkeys(('.claude/rules/sessions.md', '.claude/session-roles', PROJECT_MARKER,
+                                OLD_PROJECT_MARKER)))
 
 
 def _real(path: Path) -> str:
@@ -56,7 +60,7 @@ def project_nudge(cwd: Path, home: Path, root: Path | None) -> str | None:
         if top is not None:
             if (top / '.git').is_file():
                 return None
-            return None if any((top / marker).exists() for marker in MARKERS) else NUDGE
+            return None if any((top / marker).exists() for marker in markers()) else NUDGE
         with os.scandir(cwd) as entries:
             return NUDGE if next(entries, None) is None else None
     except Exception:

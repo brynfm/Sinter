@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-from cidelib.machine_tokens import MACHINE_TOKENS_NOTE, map_old_tokens
+from cidelib.machine_tokens import map_old_tokens
 
 UNMANAGED_SKILLS = ('synced', '.trash')  # claude.ai's sync and Claude Code's bin: never listed, never touched
 IGNORED_DIRS = ('__pycache__', '.mypy_cache', '.pytest_cache')  # tool caches beside the code: never shipped
@@ -642,11 +642,6 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
                     'settings': list(retire.get('settings', []))}, values, sandbox,
                    path, root_source, root is not None, selected, data, profile_added, renamed_from,
                    overlay[0] if overlay is not None else None, ', '.join(mapped))
-
-
-def tokens_note(ctx: Context) -> str | None:
-    """The one line saying old tokens in a list file were read as the new ones; None when none were."""
-    return MACHINE_TOKENS_NOTE.format(file=ctx.tokens_mapped) if ctx.tokens_mapped else None
 
 
 def _without(node: dict, dotted: str) -> dict:

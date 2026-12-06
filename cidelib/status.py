@@ -5,7 +5,8 @@ from cidelib import apply as applying
 from cidelib import plan as planning
 from cidelib.antigravity import short_commit
 from cidelib.config import (ANTIGRAVITY, HOOK_SCRIPT_SUFFIXES, LOCAL, NO_GIT, RENAMED, UNMANAGED_SKILLS, Refusal,
-                            context_list_label, harness_flag, ignored, list_line, only_caches, posix, tokens_note)
+                            context_list_label, harness_flag, ignored, list_line, only_caches, posix)
+from cidelib.machine_tokens import tokens_note
 
 GIT_COMMIT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')  # sha-1 or sha-256 object name
 

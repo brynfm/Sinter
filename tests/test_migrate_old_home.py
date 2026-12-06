@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from helpers import env_prefixes
-from old_home import (LLAMA_MODEL, OldHome, PI_RUN, TEST_SLUG_EXTRA, TOKENS_DB, WAL_ONLY_ROW, build_old_home,
+from old_home import (LLAMA_BUILD, LLAMA_MODEL, OldHome, PI_RUN, TEST_SLUG_EXTRA, TOKENS_DB, WAL_ONLY_ROW, build_old_home,
                       store_file)
 from cidelib.old_names import NEW_STATE, OLD_EXTENSION, OLD_MARKETPLACE, OLD_STATE
 
@@ -38,7 +38,8 @@ def test_old_home_holds_every_old_thing(tmp_path):
     built.assert_old()
     state = built.claude / OLD_STATE
     bulk = [built.local / OLD_STATE / 'pi' / 'work' / PI_RUN, built.local / OLD_STATE / 'llama' / 'models' / LLAMA_MODEL,
-            built.local / OLD_STATE / 'llama' / 'key', state / 'tests' / TEST_SLUG_EXTRA]
+            built.local / OLD_STATE / 'llama' / 'key', state / 'tests' / TEST_SLUG_EXTRA,
+            built.local / OLD_STATE / 'llama' / LLAMA_BUILD]
     assert all(path.exists() for path in bulk)
     assert any(path.is_file() for path in bulk[0].iterdir())
     assert (built.local / OLD_STATE / 'llama' / 'models' / LLAMA_MODEL).stat().st_size > 0
@@ -136,8 +137,9 @@ def _new_local_state(built):
     (_drop_path('pi', 'work', PI_RUN), 'work'),
     (_drop_path('llama', 'models', LLAMA_MODEL), 'models'),
     (_drop_path('llama', 'key'), 'key'),
+    (_drop_path('llama', LLAMA_BUILD), LLAMA_BUILD),
     (_drop_test_records, TEST_SLUG_EXTRA),
-], ids=['extension', 'plugin-options', 'store-key', 'hook-entry', 'log-blank', 'row-in-main', 'new-local-state', 'pi-work', 'llama-model', 'llama-key',
+], ids=['extension', 'plugin-options', 'store-key', 'hook-entry', 'log-blank', 'row-in-main', 'new-local-state', 'pi-work', 'llama-model', 'llama-key', 'llama-build',
                                                    'test-records'])
 def test_assert_old_checks_each_thing_exactly(tmp_path, change, gap):
     built = build_old_home(tmp_path / 'machine')

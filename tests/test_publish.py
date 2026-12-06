@@ -869,3 +869,11 @@ def test_a_publish_moves_the_old_ref_while_the_new_is_absent(world, monkeypatch)
     assert git(world.home, 'rev-parse', publish.OLD_SHARED_REF) == new != old_tip
     assert subprocess.run(['git', 'rev-parse', '--verify', '--quiet', NEWR], cwd=world.home,
                           capture_output=True).returncode == 1
+
+
+def test_a_blank_new_shared_url_stops_there_never_the_old_key(world, monkeypatch):
+    """A blank new key is misconfigured: no shared URL, as before; the old key is not read past it."""
+    _renamed_keys(monkeypatch)
+    git(world.home, 'config', '--local', 'oldname.sharedUrl', str(world.shared))
+    git(world.home, 'config', '--local', 'newname.sharedUrl', '  ')
+    assert publish.shared_url(world.home) is None

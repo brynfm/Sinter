@@ -342,14 +342,19 @@ def _record(data: dict[str, Any]) -> BatchRecord:
 def write_record(common: Path, record: BatchRecord | None) -> None:
     """Write the record, or delete it (None), so a reader sees the old file or the new, never half: a temp file in the
     same folder, then os.replace. A Windows reader holding it -> REPLACE_TRIES tries, then LandError 75; a folder or
-    temp file this process may not write (sandbox) -> 2 naming it."""
+    temp file this process may not write (sandbox) -> 2 naming it. An earlier product name's record goes only after
+    (it would come back to life once this one goes; a failed write must leave it, the open batch, readable)."""
     folder = _state_folder(common)
     path = folder / RECORD_NAME
-    for earlier in _record_paths(common)[1:]:  # an earlier name's record would come back to life once this one goes
-        _retried(functools.partial(_remove, earlier), earlier, 'remove')
     if record is None:
         _retried(lambda: _remove(path), path, 'remove')
-        return
+    else:
+        _write_new(folder, path, record)
+    for earlier in _record_paths(common)[1:]:
+        _retried(functools.partial(_remove, earlier), earlier, 'remove')
+
+
+def _write_new(folder: Path, path: Path, record: BatchRecord) -> None:
     temp = folder / f'{RECORD_NAME}.{os.getpid()}.tmp'
     text = json.dumps({'version': RECORD_VERSION, **asdict(record)}, indent=2) + NL
     try:

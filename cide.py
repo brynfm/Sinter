@@ -56,6 +56,7 @@ from cidelib import clear_allow  # noqa: E402
 from cidelib import config  # noqa: E402
 from cidelib import doctor  # noqa: E402
 from cidelib import extensions  # noqa: E402
+from cidelib import machine_tokens  # noqa: E402
 from cidelib import notice  # noqa: E402
 from cidelib import pack as packing  # noqa: E402
 from cidelib import packs  # noqa: E402
@@ -309,6 +310,9 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
             worktree = config.worktree_text(cide_dir, applying=False)
             if worktree:  # an apply refused before this point
                 lines.insert(0, worktree)
+            note = machine_tokens.tokens_note(context)
+            if note:  # after RENAMED, as status shows them
+                lines.insert(0, note)
             if context.renamed_from:
                 lines.insert(0, config.RENAMED.format(old=context.renamed_from, new=context.machine_name))
             if args.apply:  # D1: the record from disk, plan and lists anew; LAST line Check: pass / Check: FAIL
