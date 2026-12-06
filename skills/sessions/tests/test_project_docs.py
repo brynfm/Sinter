@@ -58,13 +58,13 @@ def test_a_note_is_one_history_row_written_last(tmp_path, capsys):
     crew(tmp_path)
     new_project(tmp_path, capsys)
     out = run(tmp_path, capsys, 'project', 'p1', '--name', 'Secrets', '--note',
-              'analysis decided: OpenBao (Robin, 2026-10-20)')
+              'analysis decided: Example Tool (Robin, 2026-01-15)')
     assert out.splitlines() == ['p1: name Secrets management -> Secrets.',
-                                'p1: analysis decided: OpenBao (Robin, 2026-10-20).']
+                                'p1: analysis decided: Example Tool (Robin, 2026-01-15).']
     assert run(tmp_path, capsys, 'project', 'p1', '--note', 'design closed') == 'p1: design closed.'  # alone (review 4)
     conn = stored(tmp_path)
     assert [row['change'] for row in store.project_history(conn, 1)][-2:] == [
-        'analysis decided: OpenBao (Robin, 2026-10-20)', 'design closed']
+        'analysis decided: Example Tool (Robin, 2026-01-15)', 'design closed']
     assert store.project(conn, 1)['name'] == 'Secrets'  # a note alone changes no field
     conn.close()
 

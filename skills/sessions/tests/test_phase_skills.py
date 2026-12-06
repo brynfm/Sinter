@@ -147,7 +147,29 @@ def test_project_notes_only_in_the_leads_steps():
     assert named == {'lead-rollout.md'}
 
 
-def test_change_keeps_the_specs_rules():
+GENERIC_TENANT_WORDS = ('data/docs/', 'Contoso')  # not private: a tenant-style doc path, the stock example company
+
+
+def assert_no_tenant_values(skill: str, monkeypatch) -> None:
+    """No tenant's values in the skill's files. A real tenant's values are private: they live in the owner's gitignored
+    names list (sinterlib/pack.py finds and reads it, matches as publish does), never in this tracked file. No list
+    -> skip, after the generic words are checked; a failure names file and line, never the private name."""
+    for file in files(skill):
+        text = skill_text(skill, file)
+        for word in GENERIC_TENANT_WORDS:
+            assert word not in text, (file, word)
+    monkeypatch.syspath_prepend(str(SKILLS.parent))
+    from sinterlib import pack
+    names = pack._names(SKILLS.parent)
+    if not names:
+        pytest.skip('no private names list in this checkout: tenant values not checked')
+    private = pack.private_pattern(names)
+    hits = [(file, number) for file in files(skill)
+            for number, line in enumerate(skill_text(skill, file).splitlines(), 1) if private.search(line)]
+    assert hits == [], f'private names at {hits}'
+
+
+def test_change_keeps_the_specs_rules(monkeypatch):
     text = '\n'.join(skill_text('production-change', file) for file in files('production-change'))
     for words in ('Task: j', 'reads `none`', '.claude/templates/change.md', 'template: <path>', 'check_record.py',
                   '${CLAUDE_SKILL_DIR}', 'abort-safe', 'irreversible', 'at most 80 characters', 'job j<task> done',
@@ -159,9 +181,7 @@ def test_change_keeps_the_specs_rules():
                   'backlog add --from <id> --job j<id> --text-file <file>', 'backlog done j<entry>',
                   'Registered, not running', 'job j<rollout task> current'):
         assert words in text, words
-    for tenant in ('data/docs/', 'ExampleName', 'ExampleName', 'ExampleName', 'ExampleName', 'ExampleName', 'ExampleName', 'ExampleName', 'Contoso', 'ExampleName',
-                   'ExampleName'):
-        assert tenant not in text, tenant  # one framework: no tenant's values in the skill
+    assert_no_tenant_values('production-change', monkeypatch)  # one framework: no tenant's values in the skill
 
 
 def test_record_contract_names_every_gate_section():
@@ -213,7 +233,7 @@ def test_only_the_tracker_and_the_rollout_write_project_notes_among_the_new_skil
         assert named == allowed, (skill, named)
 
 
-def test_tracker_keeps_the_specs_rules():
+def test_tracker_keeps_the_specs_rules(monkeypatch):
     text = joined('project-tracker')
     for words in ('Lead check, first', 'before any connector call', '(j<id>)', 'adopted',
                   'the moment its create returns', 'never closed as done', "Won't Do", 'not planned', '`dropped: `',
@@ -224,10 +244,8 @@ def test_tracker_keeps_the_specs_rules():
                   'lead.id', 'CLAUDE_CODE_SESSION_ID',  # M2: the lead compared by id, not by a name that changes
                   'lead is null'):  # M1: a lead-less project
         assert words in text, words
-    for tenant in ('data/docs/', 'ExampleName', 'ExampleName', 'ExampleName', 'ExampleName', 'ExampleName', 'ExampleName', 'ExampleName', 'Contoso', 'ExampleName',
-                   'ExampleName'):
-        assert tenant not in text, tenant
     only_negated(text, lambda line: 'estimat' in line.lower() or ('task' in line.lower() and 'due' in line.lower()))
+    assert_no_tenant_values('project-tracker', monkeypatch)
 
 
 EXPORT_PAGE = SKILLS / 'sessions' / 'skill' / 'export.md'
