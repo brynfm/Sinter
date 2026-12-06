@@ -5,6 +5,7 @@ import json
 import os
 import stat
 import sys
+from dataclasses import replace
 from datetime import timezone
 
 import pytest
@@ -565,3 +566,53 @@ def test_setup_over_a_usd_budget_refused(tmp_path, capsys):
     assert 'monthlyUsd' in capsys.readouterr().out
     assert (state / 'models.json').read_bytes() == before
     assert not pi_models_path().exists() and not key_path(ENV, 'sinter-local').exists()
+
+
+def test_setup_again_keeps_the_measure_of_the_same_server(tmp_path, capsys):
+    """Final review M5: setup again without --measure keeps vramGb / ramGb while start and baseUrl stay the same; a
+    changed start drops them and says the memory check is off."""
+    assert pi_local(*setup_args(tmp_path)) == 0
+    state = state_dir(ENV)
+    models = load_models(state)
+    measured = replace(models.local['sinter-local'], vram_gb=18.0, ram_gb=4.5, vram_measurable=True)
+    save_models(state, replace(models, local={'sinter-local': measured}))
+    capsys.readouterr()
+    assert pi_local(*setup_args(tmp_path)) == 0
+    p = load_models(state).local['sinter-local']
+    assert (p.vram_gb, p.ram_gb, p.vram_measurable) == (18.0, 4.5, True)
+    assert 'vramGb' not in capsys.readouterr().out
+    changed = start_file(tmp_path, [str(program()), '--api-key-file', '{keyFile}', '--port', '9931', '-c', '8192'])
+    assert pi_local('setup', 'sinter-local', '--mode', 'on-demand', '--alias', 'model-a', '--base-url', URL,
+                    '--start-file', str(changed)) == 0
+    p = load_models(state).local['sinter-local']
+    assert (p.vram_gb, p.ram_gb, p.vram_measurable) == (None, None, False)
+    assert local_cli.MEASURE_DROPPED.format(name='sinter-local') in capsys.readouterr().out
+
+
+def test_stop_from_a_session_fails_closed_on_an_unreadable_run_record(tmp_path, machine, capsys, monkeypatch):
+    """Ledger T5-N5 (ruling T5-d): a run record that cannot be read now names no dispatcher, so even the dispatcher's
+    own session is refused; nothing killed."""
+    p = set_up(provider())
+    run_on_server(tmp_path, p, dispatcher=SID_A)
+    runner_killer(machine, monkeypatch)
+
+    def unreadable(state, run):
+        raise OSError('a scanner holds it')
+
+    monkeypatch.setattr(server, 'read_run', unreadable)
+    capsys.readouterr()
+    assert session_stop(tmp_path, p.name, sid=SID_A) == 2
+    assert "only the user's terminal" in capsys.readouterr().out and machine.events == [] and is_up(p)
+
+
+def test_stop_from_a_session_reads_a_starting_lease_by_its_session(tmp_path, machine, capsys, monkeypatch):
+    """Ledger T5-N5 (ruling T5-d): a lease with no run id yet (its pi run still starting) belongs to the lease's
+    session: another session is refused, that session may stop it."""
+    p = set_up(provider())
+    server.acquire(ENV, p, lease(tmp_path, session=SID_A), 'run', NOW, lambda root, job: True)
+    runner_killer(machine, monkeypatch)
+    capsys.readouterr()
+    assert session_stop(tmp_path, p.name, sid=SID_B) == 2
+    assert 'starting for j7' in capsys.readouterr().out and is_up(p)
+    assert session_stop(tmp_path, p.name, sid=SID_A) == 0, capsys.readouterr().out
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)

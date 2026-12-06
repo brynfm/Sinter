@@ -57,6 +57,8 @@ SERVER_UP = 'The local model server of {name} is up or starting: run pi local st
 NO_SUCH = 'No local provider {name} (pi local status lists them).'
 RUN_NOT_ENDED = 'Pi run {run} on this server did not end after its kill: the server stays up.'
 NONE_UP = 'No local model server is up.'
+MEASURE_DROPPED = ('{name}: its start command or baseUrl changed, so its vramGb and ramGb went: the memory check is off '
+                   'until setup runs again with --measure.')
 
 
 def add_local_parser(verbs: argparse._SubParsersAction) -> None:
@@ -231,6 +233,10 @@ def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.
                       stop_grace_seconds=max(0, args.stop_grace_seconds), vram_gb=None, ram_gb=None,
                       vram_measurable=False, private_ok=args.private_ok, checksum='')
     p = replace(p, checksum=provider_checksum(p))
+    earlier = models.local.get(name)
+    measured = earlier is not None and (earlier.vram_gb is not None or earlier.ram_gb is not None)
+    if measured and earlier is not None and earlier.checksum == p.checksum:  # final review M5: same server, same load
+        p = replace(p, vram_gb=earlier.vram_gb, ram_gb=earlier.ram_gb, vram_measurable=earlier.vram_measurable)
     models = replace(models, local={**models.local, name: p})
     models_text(state, models)  # I1: refused (an existing USD budget for `name`) before any write
     write_key(key, secret)
@@ -239,7 +245,11 @@ def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.
     save_models(state, models)
     print(f'Local provider {name} set up: {p.mode}, {p.base_url}, serves {p.alias}. Key: {key} (Pi reads it as '
           f'${key_env_name(name)}). Pi provider written to {pi_path}.')
-    return _measure(project, env, now, p) if args.measure else 0
+    if args.measure:
+        return _measure(project, env, now, p)
+    if measured and p.vram_gb is None and p.ram_gb is None:
+        print(MEASURE_DROPPED.format(name=name))
+    return 0
 
 
 def _measure(project: Path, env: Mapping[str, str], now: datetime, p: LocalProvider) -> int:

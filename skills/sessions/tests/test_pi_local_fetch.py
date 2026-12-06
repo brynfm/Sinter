@@ -527,3 +527,41 @@ def test_fetch_on_a_missing_drive_refuses(net, monkeypatch, capsys):
     monkeypatch.setattr(fetch, 'FREE_BYTES', missing)
     assert pi_fetch('--url', MODEL_URL, '--sha256', sha(MODEL), '--yes') == 2
     assert len(capsys.readouterr().out.strip().splitlines()) == 1 and net.opened() == []
+
+
+# -- final fix pass (j352: ledger T5-N1, T5-N2) -----------------------------------------------------------------------
+
+
+def test_unzip_stopped_by_a_local_error_keeps_the_zip(net, monkeypatch, capsys):
+    """Ledger T5-N1: an OSError mid-unzip (disk full) is local, the zip whole: it stays for the next call, which
+    unzips it without fetching again."""
+    net.files[RUNNER_URL] = zipped({'llama-server.exe': b'MZ', 'lib/ggml.dll': b'DLL'})
+    real = fetch.shutil.copyfileobj
+
+    def full(source, sink, size):
+        raise OSError(28, 'No space left on device')
+
+    monkeypatch.setattr(fetch.shutil, 'copyfileobj', full)
+    assert pi_fetch('--url', RUNNER_URL, '--sha256', sha(net.files[RUNNER_URL]), '--unzip-to', 'b1', '--yes') == 2
+    out = capsys.readouterr().out
+    assert 'stays' in out and len(out.strip().splitlines()) == 1
+    assert files_under(local_root({})) == ['downloads/llama-bin.zip']
+    monkeypatch.setattr(fetch.shutil, 'copyfileobj', real)
+    assert pi_fetch('--url', RUNNER_URL, '--sha256', sha(net.files[RUNNER_URL]), '--unzip-to', 'b1', '--yes') == 0
+    assert files_under(local_root({})) == ['b1/lib/ggml.dll', 'b1/llama-server.exe'] and len(net.opened()) == 1
+
+
+def test_fetch_stream_value_error_keeps_the_part(net, monkeypatch, capsys):
+    """Ledger T5-N2: a ValueError from the body read (a closed file) is a stopped download with its .part kept for
+    the resume; only a body longer than announced is TOO_LONG."""
+    def open_broken(url, offset):
+        def chunks():
+            yield MODEL[:64]
+            raise ValueError('read of closed file')
+        return 200, 0, chunks()
+
+    monkeypatch.setattr(fetch, 'URL_OPEN', open_broken)
+    assert pi_fetch('--url', MODEL_URL, '--sha256', sha(MODEL), '--yes') == 2
+    out = capsys.readouterr().out
+    assert 'run the same' in out and 'more than' not in out
+    assert (models_dir() / 'Model-Q4.gguf.part').stat().st_size == 64

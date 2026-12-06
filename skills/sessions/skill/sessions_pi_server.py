@@ -660,7 +660,8 @@ def stop_server(env: Mapping[str, str], provider: str, now: datetime, end_run: C
     then the server stops; returns the waiters freed. Refusal(NOT_UP) with none. NotOurs when the recorded pid is
     another program (its record went, never killed): it carries the waiters freed (woken_of); the caller prints
     their wake lines and the refusal, and exits non-zero (M5, N3). `caller`: a session's ids is refused before any
-    kill, and again under server.lock, while another session's live lease is on it (_refuse_others)."""
+    kill, and again under server.lock, while another session's live lease is on it (_refuse_others); None (default)
+    = the user's terminal, never refused: a session-facing caller passes its ids (ledger T5-N5)."""
     record = _read_file(server_json(env, provider))
     if record is None and not _pidfile(env, provider).exists():
         raise Refusal(NOT_UP.format(provider=provider))

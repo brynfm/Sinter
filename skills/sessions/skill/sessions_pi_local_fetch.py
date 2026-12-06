@@ -66,6 +66,7 @@ FETCH_BUSY = 'Another pi local fetch fetches this file ({holder}): run again whe
 ZIP_UNSAFE = ('The zip {name} holds {member!r}, a path outside {folder} or one Windows cannot write (.., a full path, '
               'a drive, :, a device name): nothing unzipped, the zip deleted.')
 ZIP_BAD = 'The zip {name} cannot be unzipped ({detail}): nothing unzipped, the zip deleted.'
+ZIP_STOPPED = 'Unzipping {name} stopped ({detail}): nothing unzipped.'  # + ZIP_KEPT: a local cause, the zip whole
 REDIRECT_NOT_HTTPS = 'redirected to a URL that is not https'
 REDIRECTED = 'The server of {name} redirected to a URL that is not https: not fetched (https only).'
 SIZE_FAILED = 'The size of {name} could not be read ({detail}): not fetched; run again later.'
@@ -209,6 +210,10 @@ def _network_refusal(name: str, error: BaseException, text: str, **fields: objec
     return Refusal(text.format(name=name, detail=_line(error), **fields))
 
 
+class _TooLong(Exception):
+    """The body ran past its announced size (ledger T5-N2: never a stray ValueError of the read)."""
+
+
 def _download(url: str, name: str, part: Path, size: int) -> None:
     have = part.stat().st_size if part.exists() else 0
     if have > size:
@@ -230,12 +235,12 @@ def _download(url: str, name: str, part: Path, size: int) -> None:
             for block in chunks:
                 done += len(block)
                 if done > size:
-                    raise ValueError(name)
+                    raise _TooLong(name)
                 handle.write(block)
-    except ValueError:
+    except _TooLong:
         part.unlink(missing_ok=True)
         raise Refusal(TOO_LONG.format(size=size, name=name)) from None
-    except (OSError, http.client.HTTPException) as error:
+    except NETWORK as error:  # the .part stays: the same fetch resumes it
         raise _network_refusal(name, error, STOPPED, done=done, size=size) from None
     if done != size:
         raise Refusal(STOPPED.format(name=name, done=done, size=size, detail='the connection ended early'))
@@ -254,7 +259,7 @@ def _member_path(folder: Path, member: str) -> Path | None:
 def _unzip(archive: Path, name: str, folder: Path, floor: float) -> int:
     """Into `.<folder>.partial` beside it (FILE_NAME starts alphanumeric: only Sinter names it), renamed to `folder`
     once whole (M4): a stopped unzip leaves no half runner. The zip goes once unzipped or when unsafe or unreadable;
-    no room keeps it for the next call."""
+    no room, or an OSError (disk full: a local cause, ledger T5-N1), keeps it for the next call."""
     partial, keep = folder.with_name(f'.{folder.name}.partial'), False
     try:
         with zipfile.ZipFile(archive) as opened:
@@ -281,7 +286,10 @@ def _unzip(archive: Path, name: str, folder: Path, floor: float) -> int:
         with contextlib.suppress(FileNotFoundError):
             folder.rmdir()  # empty (run_fetch refused one with files)
         os.replace(partial, folder)
-    except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, ValueError, EOFError, zlib.error) as error:
+    except OSError as error:
+        keep = True
+        raise Refusal(ZIP_STOPPED.format(name=name, detail=_line(error)) + ZIP_KEPT.format(path=archive)) from None
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, ValueError, EOFError, zlib.error) as error:
         raise Refusal(ZIP_BAD.format(name=name, detail=_line(error))) from None
     finally:
         shutil.rmtree(partial, ignore_errors=True)
