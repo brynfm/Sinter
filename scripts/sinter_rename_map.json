@@ -214,7 +214,7 @@
   ["hooks/compact-handoff.py", "HANDOFFS = \\('cide', 'handoffs'\\)", "pins settings/shared.json's allow rule (a test); the path itself resolves through state_dir"],
   ["skills/design-systems/skill/design_system_owner.py", "default=core\\.SHIPPED_DESIGN_SYSTEM", "the shipped system's name, not a state folder: core accepts its old name too"],
   ["project_backup.py", "OLD_ARCHIVE_PREFIX = ", "backup archive names, not a state folder: the prune reads both prefixes"],
-  ["hooks/cide-notice.py", "PROJECT_MARKER = '.cide'", "a project marker, not a state folder: MARKERS holds the old marker too"],
+  ["hooks/cide-notice.py", "PROJECT_MARKER = '.cide'", "a project marker, not a state folder: markers() returns the old marker too"],
   ["hooks/cide-notice.py", "claude / 'cide' / 'notice'", "runs only as the installed copy"],
   ["skills/sessions/skill/prepush_scan.py", "SHARED_URL_KEY = 'cide.sharedUrl'", "a git config key, not a state folder: the old key is read too"],
   ["cidelib/publish.py", "SHARED_REF = 'refs/cide/shared/main'", "a git ref, not a state folder: shared_ref reads the old ref while the new is absent"],
