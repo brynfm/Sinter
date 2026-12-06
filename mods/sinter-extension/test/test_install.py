@@ -178,13 +178,15 @@ def test_a_failed_install_fails():
 
 # -- spec D6: sinter.sinter replaces cide.claude-board and cide.cide-look; the installer removes them once, first
 
+LISTED_LOOK = install.RETIRED[1].upper()  # code may list an id in other casing: matched case-folded
+
 def test_install_removes_the_retired_ids_first(capsys):
-    run = Runs(listed=['cide.claude-board', 'Sinter.Sinter-Look', 'ms-python.python'])
+    run = Runs(listed=['cide.claude-board', LISTED_LOOK, 'ms-python.python'])
     assert install.main([], run=run, which=CODE, platform='linux', env={}) == 0
     assert run.kinds() == ['--list-extensions', '--uninstall-extension cide.claude-board',
-                           '--uninstall-extension Sinter.Sinter-Look', '--install-extension']
+                           f'--uninstall-extension {LISTED_LOOK}', '--install-extension']
     out = capsys.readouterr().out
-    assert 'Removed the old cide.claude-board' in out and 'Removed the old Sinter.Sinter-Look' in out
+    assert 'Removed the old cide.claude-board' in out and f'Removed the old {LISTED_LOOK}' in out
 
 
 def test_nothing_retired_goes_straight_to_the_install():
@@ -210,10 +212,10 @@ def test_a_failed_look_removal_still_installs_sinter(capsys):
 
 
 def test_removals_follow_retired_order_not_the_listed_order():
-    run = Runs(listed=['Sinter.Sinter-Look', 'cide.claude-board'])
+    run = Runs(listed=[LISTED_LOOK, 'cide.claude-board'])
     assert install.main([], run=run, which=CODE, platform='linux', env={}) == 0
     assert run.kinds() == ['--list-extensions', '--uninstall-extension cide.claude-board',
-                           '--uninstall-extension Sinter.Sinter-Look', '--install-extension']
+                           f'--uninstall-extension {LISTED_LOOK}', '--install-extension']
 
 
 def test_near_miss_ids_are_never_removed():

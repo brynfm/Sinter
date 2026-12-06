@@ -385,13 +385,14 @@ test('a build-file change with an unchanged design-system version is refused: ex
     assert.ok(run.stderr.includes('design-system') && run.stderr.includes('version') && !run.stderr.includes('Traceback'), output(run))
   }
   for (const file of DS_FILES) assert.equal(copy.text(file), before[file], file)
-  palette['design-system'].version = '1.0.1'
+  const raised = palette['design-system'].version.replace(/[0-9]+$/, patch => String(Number(patch) + 1))
+  palette['design-system'].version = raised
   fs.writeFileSync(copy.at('build/palette.json'), JSON.stringify(palette))
   const run = generator('--root', copy.root)
   assert.equal(run.status, 0, output(run))
   assert.ok(copy.text(`${DS}/build/tokens.css`).includes('--space-1: 5px;'))
   const manifest = JSON.parse(copy.text(`${DS}/design-system.json`))
-  assert.deepEqual([manifest.version, manifest.released], ['1.0.1', '1.0.1'])
+  assert.deepEqual([manifest.version, manifest.released], [raised, raised])
   assert.equal(generator('--root', copy.root, '--check').status, 0)
 })
 

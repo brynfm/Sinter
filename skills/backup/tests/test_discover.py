@@ -191,8 +191,9 @@ def test_report_first_line_counts_and_every_machine_is_asked_about_its_own_backu
     assert 'UNREADABLE\tTime Machine\trefused' in report
 
 
-def test_the_machine_record_path_follows_the_environment(machine_record):
+def test_the_machine_record_path_follows_the_environment(machine_record, tmp_path, monkeypatch):
     assert backup.machine_record_path() == machine_record
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path / 'home')  # fresh home: the real one may hold an old install's folder
     assert backup.machine_record_path({}) == Path.home() / '.claude' / 'sinter' / 'backup-machine.md'
 
 

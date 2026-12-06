@@ -49,7 +49,7 @@ def test_plan_writes_nothing(env, shipped, cli, project):
     assert 'plan only' in out
 
 
-def test_apply_copies_records_and_writes_the_line(tmp_path, env, shipped, project):
+def test_apply_copies_records_and_writes_the_line(tmp_path, env, shipped, shipped_version, project):
     plan = plan_adopt(project, 'sinter', None, {}, False, env, '2026-12-03')
     apply_adopt(project, plan)
     source = shipped / 'sinter'
@@ -61,7 +61,7 @@ def test_apply_copies_records_and_writes_the_line(tmp_path, env, shipped, projec
         assert (project / path).read_bytes() == (source / origin).read_bytes(), path
     record = record_of(project)
     assert (record['name'], record['version'], record['source'], record['adopted']) == (
-        'sinter', '1.0.0', 'shipped', '2026-12-03')
+        'sinter', shipped_version, 'shipped', '2026-12-03')
     assert len(record['files']) == 5
     assert [entry['path'] for entry in record['files']] == sorted(expected)
     assert {entry['path']: entry['from'] for entry in record['files']} == expected

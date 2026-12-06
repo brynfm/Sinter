@@ -45,6 +45,12 @@ def shipped(env) -> Path:
 
 
 @pytest.fixture
+def shipped_version(shipped) -> str:
+    """The shipped system's version as its manifest holds it (raised whenever its build files change)."""
+    return json.loads((shipped / 'sinter' / 'design-system.json').read_text(encoding='utf-8'))['version']
+
+
+@pytest.fixture
 def sample(tmp_path, shipped) -> Path:
     """A private system: the shipped sinter folder copied, renamed `sample`, not shipped, version 0.1.0."""
     folder = tmp_path / 'own' / 'sample'

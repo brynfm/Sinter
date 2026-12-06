@@ -299,16 +299,30 @@ def test_a_pinned_commit_ahead_of_good_installs(workspace, tmp_path):
     assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == HEAD
 
 
-def test_a_pin_from_before_the_gate_gets_no_unproven_flag(workspace, origin):
-    added = git('-C', ROOT, 'log', '--diff-filter=A', '--format=%H', '--', 'sinterlib/proven.py').split()
-    if not added:
-        pytest.skip('no history of sinterlib/proven.py here (a shallow clone)')
-    before = git('-C', ROOT, 'rev-parse', f'{added[-1]}~1')
+def test_a_pin_from_before_the_gate_gets_no_unproven_flag(workspace, tmp_path):
+    """A pinned commit without sinterlib/proven.py (from before the gate) installs without --unproven. Every real such
+    commit also predates sinter.py (the rename came later), so the test makes one: HEAD less that file."""
+    folder = tmp_path / 'gate.git'
+    url = bare_origin(folder)
+    env = {**os.environ, 'GIT_INDEX_FILE': str(tmp_path / 'gate-index'), 'GIT_AUTHOR_NAME': 'test',
+           'GIT_AUTHOR_EMAIL': 'test@example.invalid', 'GIT_COMMITTER_NAME': 'test',
+           'GIT_COMMITTER_EMAIL': 'test@example.invalid'}
+
+    empty = tmp_path / 'gate-work'  # update-index wants a work tree; --force-remove never reads it
+    empty.mkdir()
+
+    def bare(*args) -> str:
+        return subprocess.run(['git', '-C', str(folder), f'--work-tree={empty}', *args], env=env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+    bare('read-tree', HEAD)
+    bare('update-index', '--force-remove', 'sinterlib/proven.py')
+    before = bare('commit-tree', bare('write-tree'), '-p', HEAD, '-m', 'before the gate')
+    bare('update-ref', 'refs/heads/main', before)  # reachable: a fetch by id needs it
     log = log_install(workspace)
-    run = workspace.start(SINTER_REF=before)
+    run = workspace.start(SINTER_URL=url, SINTER_REF=before)
     assert run.returncode == 0, said(run)
     assert log.read_text(encoding='utf-8').split() == ['sinter.py', 'install', '--machine', 'linux', '--apply']
-    assert workspace.start(SINTER_REF=HEAD).returncode == 0
+    assert workspace.start(SINTER_URL=url, SINTER_REF=HEAD).returncode == 0
     assert log.read_text(encoding='utf-8').split()[-1] == '--unproven'
 
 

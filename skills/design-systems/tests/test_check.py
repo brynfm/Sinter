@@ -20,12 +20,12 @@ def test_no_record(env, cli, project):
     assert check(cli, env, project) == (0, 'no design system adopted\n', '')
 
 
-def test_same_then_edited_then_missing(env, shipped, cli, project):
+def test_same_then_edited_then_missing(env, shipped, shipped_version, cli, project):
     assert cli(env, 'adopt', 'sinter', '--project', str(project), '--apply')[0] == 0
     code, out, err = check(cli, env, project)
     lines = out.splitlines()
     assert (code, err) == (0, '')
-    assert lines[0] == 'sinter 1.0.0 (shipped)'
+    assert lines[0] == f'sinter {shipped_version} (shipped)'
     assert 'same: assets/tokens.css' in lines and 'same: design_tokens.py' in lines
     assert lines[-1] == 'source: current'
     target = project / 'assets' / 'tokens.css'

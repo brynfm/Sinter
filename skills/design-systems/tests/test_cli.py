@@ -7,10 +7,10 @@ import pytest
 from design_system_core import machine_list_path, read_machine_list
 
 
-def test_list_shows_sinter_shipped_ok(env, shipped, cli):
+def test_list_shows_sinter_shipped_ok(env, shipped, shipped_version, cli):
     code, out, err = cli(env, 'list')
     assert (code, err) == (0, '')
-    assert out.splitlines() == ['sinter 1.0.0 shipped web,python ok']
+    assert out.splitlines() == [f'sinter {shipped_version} shipped web,python ok']
 
 
 def test_list_with_nothing_says_so(env, cli):
@@ -22,11 +22,11 @@ def test_usage_error_returns_2(env, cli):
     assert code == 2 and err
 
 
-def test_show_lists_guidance_paths_that_exist(env, shipped, cli):
+def test_show_lists_guidance_paths_that_exist(env, shipped, shipped_version, cli):
     code, out, _ = cli(env, 'show', 'sinter')
     assert code == 0
     lines = out.splitlines()
-    assert lines[0] == 'sinter 1.0.0 (shipped)'
+    assert lines[0] == f'sinter {shipped_version} (shipped)'
     assert 'platforms: web build/tokens.css, python build/design_tokens.py' in lines
     start = lines.index('Read first:') + 1
     paths = [Path(line) for line in lines[start:start + 3]]
@@ -37,13 +37,14 @@ def test_show_lists_guidance_paths_that_exist(env, shipped, cli):
     assert any(line.startswith('fonts: ') and line.endswith('OFL.txt') for line in lines)
 
 
-def test_register_then_list_then_forget(env, shipped, sample, cli):
+def test_register_then_list_then_forget(env, shipped, shipped_version, sample, cli):
     code, _, err = cli(env, 'register', 'sample', str(sample))
     assert (code, err) == (0, '')
     assert read_machine_list(env) == {'sample': str(sample.resolve())}
     code, out, _ = cli(env, 'list')
     assert code == 0
-    assert out.splitlines() == ['sinter 1.0.0 shipped web,python ok', 'sample 0.1.0 registered web,python ok']
+    assert out.splitlines() == [f'sinter {shipped_version} shipped web,python ok',
+                                'sample 0.1.0 registered web,python ok']
     assert cli(env, 'forget', 'sample')[0] == 0
     assert read_machine_list(env) == {}
 

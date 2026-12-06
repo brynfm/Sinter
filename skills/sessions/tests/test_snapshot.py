@@ -87,7 +87,8 @@ def test_stored_folder_gone_refused(tmp_path, capsys):
     reports = project(tmp_path) / 'reports'
     reports.mkdir()
     run(tmp_path, capsys, 'snapshot', '--folder', 'reports')
-    (reports / 'sinter-export.json').unlink()
+    for name in {sessions_export.SNAPSHOT_NAME, sessions_export.OLD_SNAPSHOT_NAME}:  # the old name too, once they differ
+        (reports / name).unlink()
     reports.rmdir()
     out = run(tmp_path, capsys, 'snapshot', code=2)
     assert 'missing' in out and '--folder none' in out
