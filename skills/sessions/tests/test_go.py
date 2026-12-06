@@ -833,19 +833,6 @@ def test_go_keeps_a_stuck_line_that_is_not_its_gpu_one(tmp_path, capsys):
     assert stuck(tmp_path) == ('waits for the review', 'user', None)
 
 
-def test_gpu_stuck_write_failure_still_stops(tmp_path, capsys, monkeypatch):
-    crew(tmp_path)
-    gpu_holder(tmp_path, 'engine')
-
-    def refused(*args, **kwargs):
-        raise WriteFailed('Could not set the stuck line (disk full). Nothing changed; try again in a moment.')
-
-    monkeypatch.setattr(sessions_go, '_write_own', refused)
-    assert go(tmp_path, 'run the Pi review', needs='local') == sessions.STOP
-    assert capsys.readouterr().out == held_by('engine') + ('(No stuck line set: Could not set the stuck line (disk '
-                                                           'full). Nothing changed; try again in a moment.)\n')
-
-
 def test_gpu_lock_busy_is_a_wait(tmp_path, capsys, monkeypatch):
     crew(tmp_path)
     held, done = threading.Event(), threading.Event()
@@ -965,3 +952,59 @@ def test_same_kind_beside_same_kind_goes(tmp_path):
     crew(tmp_path)
     gpu_holder(tmp_path, 'local')
     assert go(tmp_path, 'run the Pi review', needs='local') == 0
+
+
+# -- final fix pass (j352: final review I1, ledger T7-N1, T7-N3) -----------------------------------------------------
+
+
+def test_gpu_take_stop_sets_the_stuck_line_the_next_go_clears(tmp_path, capsys):
+    """Final review I1 (spec D2b): gpu take's exit 75 from a session sets the stuck line go's stop writes, tied to
+    its job; the next Go clears it."""
+    crew(tmp_path)
+    assert sessions.run_job(tmp_path, me(tmp_path), NOW, ['new', 'Render']) == 0
+    gpu_holder(tmp_path, 'local')
+    assert cli(tmp_path, 'gpu', 'take', '--kind', 'engine', '--job', 'j1', **session_env()) == MACHINE_BUSY
+    assert stuck(tmp_path) == (gpu_stuck('local', 'engine step j1'), 'blocked', 1)
+    release_holder(tmp_path)
+    assert go(tmp_path, 'render the hangar', needs='engine') == 0
+    assert stuck(tmp_path) == ('', None, None)
+
+
+def test_terminal_gpu_take_stop_sets_no_stuck_line(tmp_path, capsys):
+    crew(tmp_path)
+    gpu_holder(tmp_path, 'local')
+    before = set(sessions.load_session_files(project(tmp_path)))
+    assert cli(tmp_path, 'gpu', 'take', '--kind', 'engine') == MACHINE_BUSY
+    assert set(sessions.load_session_files(project(tmp_path))) == before and no_record(tmp_path)
+
+
+def test_gpu_stuck_write_failure_says_it_once(tmp_path, capsys, monkeypatch):
+    """Ledger T7-N3: the failed write's own sentence, not wrapped in a second one saying the same."""
+    crew(tmp_path)
+    gpu_holder(tmp_path, 'engine')
+
+    def refused(*args, **kwargs):
+        raise WriteFailed('Could not set the stuck line (disk full). Nothing changed; try again in a moment.')
+
+    monkeypatch.setattr(sessions_go, '_write_own', refused)
+    assert go(tmp_path, 'run the Pi review', needs='local') == sessions.STOP
+    assert capsys.readouterr().out == held_by('engine') + ('Could not set the stuck line (disk full). Nothing '
+                                                           'changed; try again in a moment.\n')
+
+
+def test_failed_stuck_clear_still_goes(tmp_path, capsys, monkeypatch):
+    """Ledger T7-N1: a Go whose GPU stuck line cannot be cleared still goes, and says the line stayed."""
+    crew(tmp_path)
+    gpu_holder(tmp_path, 'engine')
+    assert go(tmp_path, 'run the Pi review', needs='local') == sessions.STOP
+    release_holder(tmp_path)
+
+    def refused(caller, payload, previous, what, *args, **kwargs):
+        raise WriteFailed(f'Could not {what} (disk full). Nothing changed; try again in a moment.')
+
+    monkeypatch.setattr(sessions_go, '_write_own', refused)
+    capsys.readouterr()
+    assert go(tmp_path, 'run the Pi review', needs='local') == 0
+    assert capsys.readouterr().out == ('Go (no coordinator here).\n'
+                                       'Could not clear the stuck line (disk full). Nothing changed; try again in a '
+                                       'moment.\n')

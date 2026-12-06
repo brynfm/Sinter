@@ -714,9 +714,13 @@ def run_gpu(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Na
             servers, probed = _gathered(env)
             taken, holder = take(env, args.kind, project, session, job or '', f'{args.kind} step', now, servers,
                                  probed, job_open, Waiter(root_key(project), session, job or '', args.kind))
-            print(TAKEN.format(kind=holder.kind, holder=holder_text(holder)) if taken
-                  else refused_text(holder, project, session))
-            return 0 if taken else MACHINE_BUSY
+            if taken:
+                print(TAKEN.format(kind=holder.kind, holder=holder_text(holder)))
+                return 0
+            print(refused_text(holder, project, session))
+            from sessions_go import take_stuck  # imports this module
+            take_stuck(root, env, now, holder, args.kind, job or '')
+            return MACHINE_BUSY
         if verb == 'release':
             count, woken = _release(env, project, session, job, now)
             print('\n'.join([RELEASED.format(count=count), *wake_lines(woken, project)]))

@@ -1148,6 +1148,32 @@ def test_record_not_utf8_reads_as_no_record(tmp_path, machine):
     assert engine_take(tmp_path)[0]
 
 
+# -- final fix pass (j352: final review I2) ------------------------------------------------------------------------
+
+
+def test_own_engine_step_blocking_a_run_names_its_release(tmp_path, machine):
+    """Final review I2: a run blocked by its own session's engine step records no waiter (only its release frees
+    it), so its text names the release, never a wake."""
+    p = set_up(provider())
+    assert engine_take(tmp_path, env=ENV, session=SID_A, job='j3')[0]
+    with pytest.raises(server.MachineBusy) as busy:
+        start(p, lease(tmp_path))
+    assert str(busy.value) == ('GPU held by your own engine step (j3): run sessions.py gpu release --job j3, then run '
+                               'again.')
+    assert waiters() == [] and machine.spawned == []
+
+
+def test_hand_start_blocked_by_an_engine_step_names_force(tmp_path, machine):
+    """Final review I2 (spec D2): a hand start records no waiter, so no wake comes: its text names --force."""
+    p = set_up(provider())
+    assert engine_take(tmp_path)[0]
+    with pytest.raises(server.MachineBusy) as busy:
+        server.acquire(ENV, p, None, 'hand', NOW, opened)
+    text = str(busy.value)
+    assert text.startswith(f'GPU held by engine: {SID_B[:8]} j9 (') and 'you will be told' not in text
+    assert 'pi local start sinter-local --force' in text and waiters() == []
+
+
 # -- the real kill -------------------------------------------------------------------------------------------------
 
 

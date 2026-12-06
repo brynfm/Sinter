@@ -13,8 +13,8 @@ import sessions_gpu as gpu  # beside this script: the machine-wide GPU record (j
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_store import Connection
-from sessions_base import (AGREEMENT, _clock, _line, NO_DAY_STARTS_MAX, process_state, Queued, _stamp, State, STOP,
-                           _unstuck, LINE_MAX, WriteFailed)
+from sessions_base import (AGREEMENT, _clock, _line, NO_DAY_STARTS_MAX, process_state, Queued, Refusal, _stamp, State,
+                           STOP, _unstuck, LINE_MAX, WriteFailed)
 from sessions_files import load_session_files, once_saved, _own_key, _payload, _reading, SessionFile, Start, _writing
 from sessions_agreement import _agreement_owner, agreement_style, parse_spaces, space_of, _spaces_part, WORKSPACE
 from sessions_coordination import (
@@ -33,8 +33,7 @@ from sessions_park import Park, park_of
 # new start; the session alone decides which fit, none included (never the coordinator). A resumed task was told once.
 SKILLS_NUDGE = 'Think which of your skills fit it, then start.'
 GPU_ENGINE_GO = 'Take the GPU with sessions.py gpu take --kind engine before each engine run; gpu release after.'
-GPU_STUCK = 'GPU wait: '  # go's GPU stop as the stuck line (D2b); a later Go clears only a line so marked
-GPU_NO_STUCK = '(No stuck line set: {why})'
+GPU_STUCK = 'GPU wait: '  # go's and gpu take's GPU stop as the stuck line (D2b); a later Go clears only that line
 
 
 def _record_start(caller: Caller, mine: SessionFile | None, previous: Path | None, now: datetime, day: str,
@@ -282,11 +281,32 @@ def _gpu_facts(env: Mapping[str, str], now: datetime, caller: Caller, facts: GoF
         return facts, ' '.join(gpu.NOT_CHECKED.format(error=error).splitlines())
     if blocker is None:
         return facts, None
-    stuck = f'{GPU_STUCK}{gpu.held_line(blocker)}; task: {line}'
     own = gpu.own_hold(blocker, caller.root, caller.session_id)  # review M3: only its release frees it
     return dataclasses.replace(facts, gpu_holder=gpu.refused_text(blocker, caller.root, caller.session_id),
-                               gpu_stuck=None if own else stuck if len(stuck) <= LINE_MAX
-                               else stuck[:LINE_MAX - 1] + '…'), None
+                               gpu_stuck=None if own else _stuck_text(blocker, line)), None
+
+
+def _stuck_text(blocker: gpu.Holder, task: str) -> str:
+    stuck = f'{GPU_STUCK}{gpu.held_line(blocker)}; task: {task}'
+    return stuck if len(stuck) <= LINE_MAX else stuck[:LINE_MAX - 1] + '…'
+
+
+def take_stuck(root: Path, env: Mapping[str, str], now: datetime, blocker: gpu.Holder, kind: str, job: str) -> None:
+    """D2b (final review I1): `gpu take`'s exit 75 as the stuck line go's stop writes (GPU_STUCK: the next Go clears
+    it), tied to its job. None from a terminal, a project not set up, a merged tab, or for the caller's own engine
+    step (only its release frees it, as go)."""
+    try:
+        caller = _session_caller(root, env, need_records=False)
+    except Refusal:
+        return
+    if gpu.own_hold(blocker, caller.root, caller.session_id):
+        return
+    mine, previous = _mine(caller, load_session_files(caller.root))
+    try:
+        _set_gpu_stuck(caller, mine, previous, now, _stuck_text(blocker, f'{kind} step' + (f' {job}' if job else '')),
+                       int(job[1:]) if job else None)
+    except WriteFailed as failed:  # the stop stands without its stuck line
+        print(failed)
 
 
 def _set_gpu_stuck(caller: Caller, mine: SessionFile | None, previous: Path | None, now: datetime, text: str,
@@ -365,9 +385,12 @@ def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previou
         return _holder_name(root, coordinator, caller.records)
 
     if kind in PLAIN:
-        if decision.code == 0:
-            _clear_gpu_stuck(caller, mine, previous, now)
         print(PLAIN[kind])
+        if decision.code == 0:
+            try:
+                _clear_gpu_stuck(caller, mine, previous, now)
+            except WriteFailed as failed:  # ledger T7-N1: the Go stands; the line stays until a later Go
+                print(failed)
     elif kind == 'dropped':
         print(f'STOP: j{number} is in p{facts.project}, dropped. Ask the user: drop it (job j{number} drop) or unlink '
               f'it (job j{number} --project none).')
@@ -380,8 +403,8 @@ def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previou
         try:
             if facts.gpu_stuck is not None:
                 _set_gpu_stuck(caller, mine, previous, now, facts.gpu_stuck, number)
-        except WriteFailed as failed:  # the stop stands without its stuck line
-            print(GPU_NO_STUCK.format(why=failed))
+        except WriteFailed as failed:  # the stop stands without its stuck line; its sentence says so (T7-N3)
+            print(failed)
     elif kind == 'started':
         if mine is not None and mine.status is not None and mine.status.stuck:  # resumed: no longer stuck (§2)
             payload = _payload(mine, caller.session_id)

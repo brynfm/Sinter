@@ -32,8 +32,8 @@ from urllib.parse import urlsplit
 import sessions_busy
 import sessions_pi_server_os
 from sessions_base import Refusal, process_creation_time
-from sessions_gpu import (STAMP_FORMAT, GpuUnreachable, Holder, Waiter, blocked_text, gpu_wait, holder_process,
-                          job_open, root_key, take)
+from sessions_gpu import (STAMP_FORMAT, GpuUnreachable, Holder, Waiter, gpu_wait, holder_process, holder_text,
+                          job_open, refused_text, root_key, take)
 from sessions_land_state import pid_view
 from sessions_pi_local import (PROVIDER_CHANGED, LocalProvider, is_local_name, is_loopback, local_root,
                                provider_checksum, read_key, url_refusal)
@@ -67,6 +67,8 @@ PORT_FOREIGN = ('Port {port} ({url}) answers, but no server Sinter started for {
                 'it. Stop that program, or set {provider} up on another port.')
 OTHER_SERVER_UP = ('Another local model server is up ({other}): one on-demand server per machine. Wait for its runs '
                    'to end, or pi local stop {other}.')
+HAND_HELD = ('GPU held by engine: {holder}. A hand start waits on no wake: run it again once that step ends '
+             "(sessions.py gpu shows the holds), or pi local start {provider} --force from the user's terminal.")
 NOT_ON_DEMAND = '{provider} is not an on-demand provider: Sinter never starts its server.'
 START_NOT_ABSOLUTE = ('The start command of {provider} does not begin with a full path to its program (never looked '
                       'up on PATH): rerun pi local setup {provider}.')
@@ -356,10 +358,14 @@ def _other_holder(env: Mapping[str, str], name: str) -> Holder | None:
     return None
 
 
-def _busy(holder: Holder) -> MachineBusy:
+def _busy(holder: Holder, lease: Lease | None, provider: str) -> MachineBusy:
+    """Why a start waits (final review I2): another server; for a hand start (no waiter) an engine holder and
+    --force; for a run refused_text (its own engine step: only its release frees it, so no wake is promised)."""
     if holder.kind == 'local':  # a local take's only local blocker: another on-demand server
         return MachineBusy(OTHER_SERVER_UP.format(other=holder.what.removeprefix(SERVER_WHAT)))
-    return MachineBusy(blocked_text(holder))
+    if lease is None:
+        return MachineBusy(HAND_HELD.format(holder=holder_text(holder), provider=provider))
+    return MachineBusy(refused_text(holder, lease.root, lease.session))
 
 
 def _wait_or_free(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, now: datetime,
@@ -369,7 +375,7 @@ def _wait_or_free(env: Mapping[str, str], p: LocalProvider, lease: Lease | None,
     if lease is None:
         other = _other_holder(env, p.name)
         if other is not None:
-            raise _busy(other)
+            raise _busy(other, lease, p.name)
         return
     waiter = Waiter(root_key(lease.root), lease.session, lease.job, 'local')
     try:
@@ -377,7 +383,7 @@ def _wait_or_free(env: Mapping[str, str], p: LocalProvider, lease: Lease | None,
     except GpuUnreachable as error:
         raise Refusal(str(error)) from None
     if blocker is not None:
-        raise _busy(blocker)
+        raise _busy(blocker, lease, p.name)
 
 
 def _rotate(log: Path) -> None:
@@ -445,7 +451,7 @@ def _start(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, starte
         taken, holder = take(env, 'local', root, session, job, what, now, servers, [], job_open_of, waiter,
                              lambda: _other_holder(env, p.name), force=force)
         if not taken:
-            raise _busy(holder)
+            raise _busy(holder, lease, p.name)
         try:
             pid, start = SPAWN(list(p.start), log, pidfile)
         except OSError as error:
