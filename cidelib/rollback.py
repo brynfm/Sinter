@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from cidelib import apply as applying
+from cidelib import migrate_end
 from cidelib import plan as planning
 from cidelib import proven
 from cidelib import settings as owned_settings
@@ -248,7 +249,9 @@ def _changed(step: Step) -> dict:
 
 
 def main(claude: Path, data: Path, cide: Path, apply: bool, discard: list, now, canary: bool = False) -> list:
+    migrate_end.refuse_open_rollback(claude)  # M6, review T10a: before the record the resolver now reads
     folder, manifest, skipped = _target(data)
+    migrate_end.refuse_migration_install(claude, data, manifest)  # M6: the migration's own install
     planned = _plan(claude, data, folder, manifest)
     steps = planned['steps']
     unknown = [each for each in discard if each not in {step.item['id'] for step in steps}]

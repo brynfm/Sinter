@@ -30,8 +30,8 @@ from cidelib.old_names import (
 PENDING_FILE = 'pending.json'  # stamp folder: {"harnesses": [...]}, install pending per recorded harness (T13 reads
 # and clears it); outside every state folder, so never hashed
 AG_MANIFEST = 'plugin.json'  # the Antigravity plugin's manifest; its `name` is the plugin's name
-LATER_MODES = ('end', 'clean', 'verify')  # args attributes T10b builds (rollback: cidelib.migrate_rollback)
-LATER_TEXT = 'not built yet (T10)'
+LATER_MODES = ('verify',)  # args attributes T13 builds (rollback: migrate_rollback; end, clean: migrate_end)
+LATER_TEXT = 'not built yet (T13)'
 STOP_LINE = 'stopped at {step}: run `migrate --rollback {stamp}`, then start over'
 SETTINGS_FILES = ('settings.json', 'settings.local.json')
 RECORD_SETTINGS_FILE = 'settings.json'  # the file the install record's settings entries track
@@ -335,11 +335,14 @@ def migrate_apply(env: Mapping[str, str], checkout: Path, now, stamp: str | None
 
 
 def run_cli(args, env: Mapping[str, str], checkout: Path, now) -> int:
-    """Every `migrate` mode but the plan (migrate_plan.run_cli calls here). --apply runs; T10's modes are not built."""
+    """Every `migrate` mode but the plan (migrate_plan.run_cli calls here). --verify is not built (T13)."""
     later = [mode for mode in LATER_MODES if getattr(args, mode, None) not in (None, False)]
     if later:
         print(f'migrate --{later[0].replace("_", "-")}: {LATER_TEXT}')
         return 2
+    if args.end or args.clean:
+        from cidelib import migrate_end as end_side  # imports this module: loaded when called
+        return end_side.run_cli(args, env, checkout, now)
     if args.rollback is not None:
         if args.apply or args.moved_from:
             print('migrate: --rollback goes alone (with --check or --accept-loss); nothing done')

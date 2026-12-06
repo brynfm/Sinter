@@ -270,16 +270,17 @@ def _rolled_back(stamp_dir: Path) -> bool:
 
 
 def half_runs(env: Mapping[str, str]) -> list[Path]:
-    """Stamp folders whose record lacks the end mark and whose rollback has not finished."""
+    """Stamp folders whose record lacks the end mark or whose rollback is open (R2-I5); rollback not finished."""
     folder = config_dir(env) / MIGRATION_DIR
     if not folder.is_dir():
         return []
-    return [stamp for stamp in sorted(folder.iterdir())
-            if stamp.is_dir() and Record(stamp).half_run() and not _rolled_back(stamp)]
+    return [stamp for stamp in sorted(folder.iterdir()) if stamp.is_dir() and not _rolled_back(stamp)
+            and (Record(stamp).half_run() or (stamp / ROLLBACK_FILE).exists())]
 
 
 def _half_run_line(stamp_dir: Path) -> str:
-    return f'{stamp_dir}: a migration stopped half way: run `migrate --rollback {stamp_dir.name}`, then start over'
+    what = 'a rollback' if (stamp_dir / ROLLBACK_FILE).exists() else 'a migration'
+    return f'{stamp_dir}: {what} stopped half way: run `migrate --rollback {stamp_dir.name}`, then start over'
 
 
 def old_install(env: Mapping[str, str]) -> list[str]:
