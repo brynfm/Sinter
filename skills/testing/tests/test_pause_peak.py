@@ -40,6 +40,16 @@ def test_a_pause_without_a_sessions_skill_records_an_empty_load(project):
     assert line['kind'] == 'paused' and line['unit'] == 'a' and line['load'] == {}
 
 
+def test_a_paused_fresh_run_marks_its_finished_targets_fresh(project):
+    """W0-m1: a `--fresh` run that pauses keeps `fresh` on the run lines of the targets it finished."""
+    project.repo.write('a/x.py', 'changed\n')
+    project.repo.write('b/t.py', script('b', code=75))
+    assert project.run('--since', 'HEAD', '--fresh').code == 75
+    [line] = run_lines(project)
+    assert line['target'] == 'a' and line['passed'] is True and line['fresh'] is True, line
+    assert project.lines()[-1]['kind'] == 'paused'
+
+
 def test_a_no_record_pause_writes_nothing(project, tmp_path):
     busy_json_stub(tmp_path, '{"busy": true}')
     assert project.run('--full', '--no-record').code == 75
