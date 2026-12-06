@@ -18,9 +18,12 @@ ASK_PHRASES = ('ask the user where', 'before cloning', 'never pick')
 HEADLESS_PHRASE = 'stop before cloning'
 CREDENTIALS_RE = re.compile(r'never reads?\b[^.\n]*\bcredential', re.I)
 REMEDY_PHRASES = ('never move', 'clone again')
-REFUSE_WORDS = ('another project', 'git repo', 'Claude config folder', '~/.gemini')
-WARN_WORDS = ('OneDrive', 'iCloud', 'Dropbox', 'temp', 'Downloads', 'Desktop')
+REFUSE_WORDS = ('inside another project or git repo', 'Claude config folder', '~/.gemini')
+WARN_WORDS = ('OneDrive', 'iCloud', 'Dropbox', 'temp or scratch', 'Downloads', 'Desktop')
 PLACES = ('projects folder', 'Documents')
+DOCUMENTS_WARN = 'Documents is often synced'  # option 3: iCloud (macOS), OneDrive (Windows) may sync it
+HOME_REPO_PHRASE = 'never offer the default again'  # home itself a git repo: default refused as inside_repo
+DEFAULT_CLONE_RE = re.compile(r'clone\b[^.]*(\bdefault\b|~/sinter)')  # \b before ~ never matches after a space
 AGENTS_LIMIT = 3500  # characters: every agent opening the clone loads it whole
 WINDOWS_CLONES = (f'git clone <url> "$env:USERPROFILE\\{DEFAULT_FOLDER}"',  # PowerShell
                   f'git clone <url> "$USERPROFILE/{DEFAULT_FOLDER}"')  # Git Bash
@@ -54,7 +57,7 @@ def test_agents_block_and_agents_md_hold_the_location_rule():
     for name, text in (('README block', agents_block()), ('AGENTS.md', agents_body())):
         joined = one_line(text).casefold()
         for phrase in ('~/' + DEFAULT_FOLDER, *ASK_PHRASES, *PLACES, *REFUSE_WORDS, *WARN_WORDS, HEADLESS_PHRASE,
-                       *REMEDY_PHRASES):
+                       *REMEDY_PHRASES, DOCUMENTS_WARN, HOME_REPO_PHRASE):
             assert phrase.casefold() in joined, (name, phrase)
         assert CREDENTIALS_RE.search(text), name
 
@@ -73,16 +76,28 @@ def test_agents_md_asks_before_any_clone_command():
 
 
 def sentences(text: str) -> list[str]:
-    """Each paragraph's lines joined, split at sentence ends: a wrapped sentence is one item."""
-    return [sentence for paragraph in re.split(r'\n\s*\n', text)
-            for sentence in re.split(r'(?<=[.!?])\s+', one_line(paragraph))]
+    """Each paragraph or list item with its wrapped lines joined, code spans dropped, split at sentence ends. Code
+    spans are the clone commands themselves: the ask before them is pinned by the asks-before tests."""
+    items = [item for paragraph in re.split(r'\n\s*\n', text)
+             for item in re.split(r'\n(?=\s*(?:[-*]|\d+\.) )', paragraph)]
+    return [sentence for item in items
+            for sentence in re.split(r'(?<=[.!?])\s+', one_line(re.sub(r'`[^`]*`', '', item)))]
+
+
+def clones_to_the_default_without_the_ask(text: str) -> list[str]:
+    return [sentence for sentence in sentences(text)
+            if DEFAULT_CLONE_RE.search(sentence.casefold()) and 'ask' not in sentence.casefold()]
+
+
+def test_the_default_clone_check_flags_a_bare_instruction():
+    assert clones_to_the_default_without_the_ask('Clone to the default.') == ['Clone to the default.']
+    assert clones_to_the_default_without_the_ask('Then clone it into ~/sinter.\nDone.') != []
+    assert clones_to_the_default_without_the_ask('Ask the user where, then clone to the default.') == []
 
 
 def test_no_line_clones_to_the_default_without_the_ask():
     for path in (README, AGENTS):
-        for sentence in sentences(path.read_text(encoding='utf-8')):
-            if re.search(r'clone[^.\n]*to the default', sentence.casefold()):
-                assert 'ask' in sentence.casefold(), (path.name, sentence)
+        assert clones_to_the_default_without_the_ask(path.read_text(encoding='utf-8')) == [], path.name
 
 
 def test_windows_form_is_userprofile():

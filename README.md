@@ -23,11 +23,11 @@ folder named `sinter`:
 1. Their home folder, `~/sinter`. This is the default; recommend it.
 2. Their projects folder, as a folder of its own, such as `C:\Dev\sinter` or `~/dev/sinter`. The user names the
    projects folder; never guess it. If they have none, offer the other two places.
-3. Documents, or any other place the user names.
+3. Documents, or any other place the user names. Documents is often synced (iCloud, OneDrive): warn, as below.
 
 Refuse a place inside another project or git repo (a folder above it holds `.git`), inside the Claude config folder, or
 inside `~/.gemini`: say why in one line and ask again. If the home folder is itself a git repo, as some people keep
-their dotfiles, the default is refused too: offer the projects folder or Documents, and don't offer the default again.
+their dotfiles, the default is refused too: offer the projects folder or Documents, and never offer the default again.
 
 Warn in one plain line when the place is synced (OneDrive, iCloud, Dropbox, Google Drive), a temp or scratch folder,
 Downloads, the Desktop, or a network or WSL-bridge disk. Claude Code reads Sinter's mods from this folder in every
