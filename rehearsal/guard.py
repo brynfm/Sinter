@@ -95,7 +95,10 @@ PROGRAM_SUFFIXES = ('.exe', '.cmd', '.bat', '.com')
 GIT_READ_COMMANDS = frozenset({'log', 'show', 'cat-file', 'rev-parse', 'for-each-ref'})
 GIT_FETCH_COMMANDS = frozenset({'clone', 'fetch', 'ls-remote'})
 GIT_SAFE_GLOBALS = frozenset({'-C', '--no-pager', '-P'})
-GIT_PROGRAM_CONFIG = ('alias.', 'core.')  # T8 fix3 G1: `-c` keys that run a program (lower case)
+GIT_SAFE_CONFIG = ('color.', 'user.', 'advice.', 'init.defaultbranch', 'core.autocrlf', 'core.quotepath')  # C1: lower
+GIT_CONFIG_READS = frozenset({'--get', '--get-all', '--get-regexp', '--list', '-l', '--show-origin'})
+GIT_CONFIG_WRITES = frozenset({'--unset', '--unset-all', '--remove-section', '--rename-section', '--add',
+                               '--replace-all', '--edit', '-e'})
 GIT_VALUE_GLOBALS = frozenset({'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env'})
 GIT_UNSAFE_OPTIONS = ('--output', '--separate-git-dir', '--upload-pack', '--receive-pack', '--template', '--exec')
 GIT_CLONE_VALUE_OPTIONS = frozenset({'-b', '--branch', '-o', '--origin', '--depth', '-c', '--config', '--reference',
@@ -1047,19 +1050,29 @@ def _find_starts(effective: list[str]) -> list[str] | None:
 
 
 def _git_findings(effective: list[str], running: str | None, policy: Policy, targets: list[str]) -> list:
-    """T8 fix3 G1: `-c`/`--config-env` key in GIT_PROGRAM_CONFIG -> review. G2: `git clean` but a dry run -> tamper
-    in an unknown folder, one holding a target, or one under a folder holding `.claude` (`:/` reaches the repo root)."""
+    """T8 fix3 C1: a `-c`/`--config-env` key (`git clone -c`/`--config` too) off GIT_SAFE_CONFIG -> review; `git config`
+    but a read -> review. G2: `git clean` but a dry run -> tamper in an unknown folder, one holding a target, or one
+    under a folder holding `.claude` (`:/` reaches the repo root)."""
     if not effective or _program_name(effective[0]) != 'git':
         return []
-    findings, index = [], 1
+    findings, index, keys = [], 1, []
     while index < len(effective) and effective[index].startswith('-'):
         word = effective[index]
-        value = (effective[index + 1] if index + 1 < len(effective) else '') if word in ('-c', '--config-env') \
-            else word.split('=', 1)[1] if word.startswith('--config-env=') else ''
-        if value.lower().startswith(GIT_PROGRAM_CONFIG):
-            findings.append((REVIEW, f'git config {value.split("=", 1)[0]} can run a program'))
+        keys.append((effective[index + 1] if index + 1 < len(effective) else '') if word in ('-c', '--config-env')
+                    else word.split('=', 1)[1] if word.startswith('--config-env=') else None)
         index += 2 if word in GIT_VALUE_GLOBALS else 1
     subcommand, arguments, folders, flags = _git_parts(effective)
+    if subcommand == 'clone':
+        for position, word in enumerate(arguments):
+            if word in ('-c', '--config'):
+                keys.append(arguments[position + 1] if position + 1 < len(arguments) else '')
+            elif word.startswith('--config=') or word.startswith('-c') and len(word) > 2:
+                keys.append(word.split('=', 1)[1] if word.startswith('--config=') else word[2:])
+    findings.extend((REVIEW, f'git config {key.split("=", 1)[0]} may run a program or change git')
+                    for key in keys if key is not None and not key.lower().startswith(GIT_SAFE_CONFIG))
+    if subcommand == 'config' and (GIT_CONFIG_WRITES.intersection(arguments) or not GIT_CONFIG_READS.intersection(
+            arguments) and sum(not word.startswith('-') for word in arguments) != 1):
+        findings.append((REVIEW, 'git config writes a setting'))
     shorts = ''.join(word[1:].split('e', 1)[0] for word in arguments if word.startswith('-') and word[1:2] != '-')
     if subcommand != 'clean' or 'n' in shorts or any(len(word) > 2 and '--dry-run'.startswith(word) for word in arguments):
         return findings
@@ -1156,7 +1169,7 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
         remote_ok = _git_reads_remote(unit, effective, running, policy)
         changes_folder = _changes_folder(effective)  # T8 fix M4, R3, R4: `cd x` writes nothing; its redirections do
         tree_write = _tree_write(effective)
-        findings.extend(_git_findings(effective, running, policy, targets))  # T8 fix3 G1, G2
+        findings.extend(_git_findings(effective, running, policy, targets))  # T8 fix3 G1, G2, C1
         if any(_program_name(word) == 'xargs' for word in words[:start]) and effective \
                 and _program_name(effective[0]) not in CHAIN_READ_ONLY_COMMANDS:  # T8 fix2 N2, fix3 X1
             findings.append((REVIEW, f'xargs runs {_program_name(effective[0])} on input the guard cannot see'))

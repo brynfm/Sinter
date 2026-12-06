@@ -488,6 +488,13 @@ SHELL_FORM_ROWS = [
     ('git -c Core.sshCommand=x log', guard.REVIEW),
     ('git --config-env=core.fsmonitor=X status', guard.REVIEW),
     ('git -c color.ui=never log', guard.ALLOW),
+    # T8 fix3 C1: config keys on an allowlist; any other `-c` key, `git clone -c`, a `git config` write -> review.
+    ('git -c credential.helper=x fetch', guard.REVIEW),
+    ('git clone -c core.hooksPath=x R d', guard.REVIEW),
+    ('git config core.hooksPath x', guard.REVIEW),
+    ('git -c core.autocrlf=false status', guard.ALLOW),
+    ('git config --get user.name', guard.ALLOW),
+    ('git config user.name', guard.ALLOW),
     ('git clean -f', guard.TAMPER),
     ('git clean --force -d', guard.TAMPER),
     ('git clean -f -enode', guard.TAMPER),
