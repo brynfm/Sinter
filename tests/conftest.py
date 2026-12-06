@@ -19,7 +19,8 @@ from pathlib import Path
 
 import pytest
 
-CONFINED_PREFIXES = ('test_migrate', 'test_rename_map', 'test_old_names', 'test_stub', 'test_window_')
+CONFINED_PREFIXES = ('test_migrate', 'test_rename_map', 'test_old_names', 'test_stub', 'test_window_',
+                     'test_rehearsal_seam')
 ROOT_VARIABLES = ('CLAUDE_CONFIG_DIR', 'USERPROFILE', 'HOME', 'LOCALAPPDATA', 'APPDATA')
 REFUSED_PROGRAMS = frozenset({'claude', 'code', 'code-insiders', 'agy', 'antigravity', 'schtasks'})
 SHELLS = frozenset({'cmd', 'powershell', 'pwsh', 'sh', 'bash', 'zsh', 'dash'})  # their arguments are command text

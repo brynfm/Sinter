@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from sinterlib import antigravity, config, doctor_memory, location
+from sinterlib import antigravity, config, doctor_memory, location, rehearsal_seam
 from sinterlib.config import HOOK_SCRIPT_SUFFIXES, UNMANAGED_SKILLS, posix
 from sinterlib import old_install
 from sinterlib.old_install import old_record_file, reading, translated_record
@@ -69,7 +69,11 @@ class Probes:
 
 
 def default_probes(env: Mapping[str, str]) -> Probes:
-    return Probes(env=env, home=config.home_dir(env))
+    home = config.home_dir(env)
+    stage = rehearsal_seam.stage_root(env, home)
+    if stage is None:
+        return Probes(env=env, home=home)
+    return Probes(env=env, home=home, drives=lambda: rehearsal_seam.fake_drives(stage))
 
 
 def _first_line(text: str) -> str:
