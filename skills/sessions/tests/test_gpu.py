@@ -16,7 +16,7 @@ import sessions_store as store
 from helpers import NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, coordinator_file, crew, project
 from sessions_base import Refusal
 from sessions_files import _writing
-from sessions_pi_state import file_lock
+from sessions_pi_state import pi_file_lock as file_lock
 
 ALIVE = {100, 101, 102}
 STAMP = '2026-10-06T19:00:00Z'
@@ -24,10 +24,9 @@ STAMP = '2026-10-06T19:00:00Z'
 
 @pytest.fixture(autouse=True)
 def fake_processes(monkeypatch):
-    """Sessions 100-102 run (start = pid * 10); a gpu take from a terminal has no parent to name."""
+    """Sessions 100-102 run (start = pid * 10)."""
     monkeypatch.setattr(gpu, '_alive', lambda pid, start, view: pid in ALIVE)
     monkeypatch.setattr(gpu, 'process_creation_time', lambda pid: pid * 10)
-    monkeypatch.setattr(gpu, '_parent_pid', lambda: 0)
 
 
 def env(pid=100):
@@ -221,7 +220,7 @@ def test_release_on_stale_step(tmp_path):
     data = record()
     assert data['stale'] == [{'kind': 'engine', 'root': gpu.root_key(alpha), 'session': SID_A, 'job': 'j7',
                               'what': 'engine step', 'since': '2026-10-06T20:00:00Z', 'at': '2026-10-06T22:01:00Z'}]
-    assert gpu.freed_waiters(env()) == [waiter(beta, 'local')]
+    assert gpu.freed_waiters(env()) == [] and record()['waiters'] == []  # its own entries go with its take
 
 
 def job_in(folder, sid=SID_A, current=True):
@@ -277,8 +276,13 @@ def test_probe_counts_foreign_server(tmp_path):
     blocker, _ = blocking('engine', probed=[url])
     assert blocker.kind == 'local' and blocker.what == f'local model at {url}'
     assert blocking('local', probed=[url]) == (None, [])
+    take('engine', alpha, session=SID_B, job='j9', pid=101)
     taken, held = take('engine', alpha, probed=[url])
-    assert not taken and held.what == f'local model at {url}' and len(record()['waiters']) == 1
+    assert not taken and held.what == f'local model at {url}' and record()['waiters'] == []  # no release will come
+    assert gpu.gpu_wait(env(), 'engine', NOW, [], [url], opened, waiter(alpha, 'engine')) == held
+    assert record()['waiters'] == []
+    assert gpu.blocked_text(held) == (f'GPU used by a local model loaded outside Sinter at {url}: unload it, then run '
+                                      'again. No wake will come.')
 
 
 def test_server_entries_count_as_local(tmp_path):
@@ -421,10 +425,62 @@ def test_hold_survives_taking_process(tmp_path, monkeypatch):
     assert blocker is not None and blocker.pid == 4242  # the gpu take process ended; its session runs on
 
 
-def test_terminal_take_holds_its_parent(tmp_path, monkeypatch):
-    monkeypatch.setattr(gpu, '_parent_pid', lambda: 102)
+def test_terminal_take_holds_without_a_process(tmp_path):
+    """No CLAUDE_PID: the parent may be a launcher ending with the command (py, a venv shim), so no process."""
     assert cli(tmp_path, 'gpu', 'take', '--kind', 'engine') == 0
-    assert record()['holders'][0]['pid'] == 102 and record()['holders'][0]['session'] == ''
+    held = record()['holders'][0]
+    assert held['pid'] is None and held['start'] is None and held['session'] == ''
+
+
+def test_hold_without_process_goes_stale(tmp_path):
+    alpha, _ = roots(tmp_path)
+    _, local = take('local', alpha, job='', pid=None)
+    assert blocking('engine', now=NOW + timedelta(minutes=120)) == (local, [])
+    assert blocking('engine', now=NOW + timedelta(minutes=121)) == (None, [])
+
+
+def test_release_of_nothing_wakes_nobody(tmp_path):
+    alpha, beta = roots(tmp_path)
+    take('local', alpha)
+    take('engine', beta, session=SID_B, job='j9', pid=101)
+    assert gpu.release(env(), alpha, SID_C, None, NOW) == []  # SID_C held nothing here
+    assert len(record()['waiters']) == 1 and gpu.freed_waiters(env()) == []
+
+
+def test_take_clears_its_own_waiter(tmp_path):
+    alpha, beta = roots(tmp_path)
+    server = gpu.Holder('local', gpu.root_key(alpha), '', 4000, 1, 'host', '', '', 'server llama')
+    take('engine', beta, session=SID_B, job='j9', pid=101, servers=[server])
+    assert len(record()['waiters']) == 1
+    assert take('engine', beta, session=SID_B, job='j9', pid=101)[0]  # the server went: no release, no wake
+    assert record()['waiters'] == []
+
+
+def test_needs_of_closed_jobs_pruned_on_every_write(tmp_path):
+    alpha, _ = roots(tmp_path)
+    _, number = job_in(alpha)
+    gpu.set_need(env(), alpha, f'j{number}', 'local', NOW)
+    with _writing(alpha) as conn:
+        store.close_job(conn, number, 'done', STAMP, 'command')
+    take('engine', alpha)
+    assert record()['needs'] == {}
+
+
+def test_corrupt_record_says_how_to_repair(tmp_path):
+    gpu.gpu_path(env()).write_text('{not json', encoding='utf-8')
+    with pytest.raises(gpu.GpuUnreachable, match='move it aside'):
+        gpu.need_of(env(), tmp_path, 'j7')
+
+
+def test_command_with_unreachable_record(tmp_path, monkeypatch, capsys):
+    blocker = tmp_path / 'blocker'
+    blocker.write_text('a file where the gpu folder should be', encoding='utf-8')
+    monkeypatch.setenv('SINTER_PI_STATE', str(blocker / 'pi-state'))
+    assert cli(tmp_path, 'gpu', 'take', '--kind', 'engine', **session_env(SID_A, 100)) == 0
+    said = capsys.readouterr().out
+    assert said.startswith('GPU record unreachable: ') and said.endswith(': not checked.\n')
+    assert cli(tmp_path, 'gpu', 'need', 'j7', 'engine', **session_env(SID_A, 100)) != 0
+    assert 'GPU record unreachable: ' in capsys.readouterr().out
 
 
 def gpu_args(*words):

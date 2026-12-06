@@ -407,7 +407,7 @@ def _holds(path: Path, mine: dict[str, Any]) -> bool:
 
 
 @contextlib.contextmanager
-def file_lock(path: Path, now: datetime, busy_text: str, wait_seconds: float) -> Iterator[None]:
+def pi_file_lock(path: Path, now: datetime, busy_text: str, wait_seconds: float) -> Iterator[None]:
     """A lock file held for the body: created exclusive, holding pid, process start, pid view, thread and time. Held
     by a live process (or another thread of this one) -> waited `wait_seconds`, then Refusal(busy_text, formatted with
     holder and path); left by one that ended (a reused pid has another start) -> taken over. Nested in the same thread
@@ -435,9 +435,9 @@ def file_lock(path: Path, now: datetime, busy_text: str, wait_seconds: float) ->
 
 @contextlib.contextmanager
 def start_lock(state: Path, now: datetime) -> Iterator[None]:
-    """{pi_state}/start.lock held for the body (spec D2 p-I2), a file_lock: waited START_WAIT_SECONDS, then
+    """{pi_state}/start.lock held for the body (spec D2 p-I2), a pi_file_lock: waited START_WAIT_SECONDS, then
     Refusal(START_BUSY)."""
-    with file_lock(state / LOCK_FILE, now, START_BUSY, START_WAIT_SECONDS):
+    with pi_file_lock(state / LOCK_FILE, now, START_BUSY, START_WAIT_SECONDS):
         yield
 
 
