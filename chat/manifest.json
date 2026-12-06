@@ -4,8 +4,8 @@
     "pins": {
       "rules/testing.md": "453bc4a6bc774a3072830b485a890e59300c2e7dcb33404fb71801d5d55de6ce",
       "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-      "rules/working-with-the-user.md": "6060b4e9f3928276219999bbfb817a97ec9879080192f35de8b5db5d50311279",
-      "rules/writing.md": "8185f86194eee07df7718b7c6599c01031c004c0f5511a0ad01c877a5791290f"
+      "rules/working-with-the-user.md": "f89004fdc3c1a6b19241bdf6b3fc10b690eb26562c0812d94575f267093c148c",
+      "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77"
     }
   },
   "skills": {
@@ -135,7 +135,7 @@
       "variant_of": "skills/project-analysis/skill/SKILL.md",
       "pins": {
         "skills/project-analysis/skill/SKILL.md": "ec64a3bf06893e1b5d3347fb010685937c6a22e745df797f41823261664315d3",
-        "skills/project-analysis/skill/analysis-template.md": "45f4f29f57ccff60774640ee50e140617e8bd43506c2568e33673f418acdae93"
+        "skills/project-analysis/skill/analysis-template.md": "cc65356986523f2cbaef7d2003877b231b6a484286d9dcfd5887abbf6bddbac8"
       },
       "files": [
         {
@@ -155,20 +155,20 @@
       "variant": "chat/skills/stacks/SKILL.md",
       "variant_of": "skills/stacks/skill/SKILL.md",
       "pins": {
-        "skills/stacks/skill/SKILL.md": "536b71ae41e27c1411b5d99960229649991626426f2280c4fe1958b0f5635a40",
+        "skills/stacks/skill/SKILL.md": "4e28689fcfd279c2622956889d2f35e62cc11b45e40f8c1bd714a5a2a4735264",
         "skills/stacks/skill/choose.md": "5530fa5499f90ade36bfef96bae925065948db8a435ad3ce5756e5a8f6d0e1db",
-        "skills/stacks/skill/pieces/ci-pipelines.md": "3666805206883c2b3ed61e1e8d75cbcc5a41f464fb1e0ed5a9d327a2954de428",
-        "skills/stacks/skill/pieces/python.md": "546efac0584f65826a0fe903e322701359be464f87038723200e0ad5c0f962c2",
+        "skills/stacks/skill/pieces/ci-pipelines.md": "a1e6a99d83b91b91212c5497f39535f975cf998267f3bd071602002fb8ea09b4",
+        "skills/stacks/skill/pieces/python.md": "d08e251980334bf342339178d61d38716a7bc680a95a907089e6d79c623a29e1",
         "skills/stacks/skill/stacks/public-web-site.md": "93815d0d868f0465e43b1856533734034766cbad5d2d969b2304353cec0ae9ef",
-        "skills/stacks/skill/pieces/typescript-web.md": "bb7224124fe35a68319681c12295bad929d459b8b696435dec8ac00157c90346",
+        "skills/stacks/skill/pieces/typescript-web.md": "47eaaaa85b590803931f606dddce35cc1da9b0ab7c6b3c509ec31fe6ca5b8a36",
         "skills/stacks/skill/stacks/local-desktop-app.md": "12bc1db9e9c79dcfcbcd3f2b1c88db922f68e4f04703a594c35209a3bf8ce927",
         "skills/stacks/skill/stacks/unreal-multiplayer-game.md": "67ed3d34ee458c3ab2cd897d0bee0b8d689d25ea8317f4eabce3bfab65ee7200",
         "skills/stacks/skill/pieces/encrypted-archive-backup.md": "c8534d0cd56b28138087870fccce59661527aec79434f0d912fe4f2f322b171d",
-        "skills/stacks/skill/pieces/gate-scripts.md": "4414558b1cfc60a0f25574cc29b6ab12f97d60c0a279f77f419f1c3bbfcf09a9",
-        "skills/stacks/skill/pieces/test-selection.md": "be27b77081689b65d3b1166b752941a5b838c76658c3ec0690c46ec05046f898",
+        "skills/stacks/skill/pieces/gate-scripts.md": "e9338fb1e53ca3448d85e9da9d21c70e9b7f1fc5923cf7ae576ffa8016891d1d",
+        "skills/stacks/skill/pieces/test-selection.md": "09cc745c3a16bd1ff771a1724856b64668807fd7ccf99c582144ac88ea7c27b4",
         "skills/stacks/skill/pieces/vercel.md": "bdfe9dc906436d78fa5850ef08ed397bdd01af108e76894e34a9152080e162ca",
         "skills/stacks/skill/pieces/pwa.md": "90a5643e967c55da4f140ec5db52ca2a191356dee1a230d23fc5c27afa4a75f0",
-        "skills/stacks/skill/pieces/electron.md": "062904031c998dfce3e73b0c2eeb87dbf07d23b2526f2dffd65e36883cd997b5",
+        "skills/stacks/skill/pieces/electron.md": "8c6befb62eb009840525253cb74fbdf69b5a1577c11d4d03bee80245aff7feba",
         "skills/stacks/skill/pieces/nextjs.md": "ec62e58fb9bdfae6f8c8d317dc0ac6607ae1867e3e8db4d5fbdf23b894f4acb4",
         "skills/stacks/skill/stacks/media-production.md": "49a742cea31f39e790cee1be7aca6f421bf58f8bc4a233729de7eac7146f49bd"
       },
@@ -611,7 +611,7 @@
       },
       "origin": "humanizer",
       "pins": {
-        "third-party/humanizer/humanizer/SKILL.md": "c41c8345a7363f5727e775f092b336145aba7b555951e9de3896e89dd4edeee8",
+        "third-party/humanizer/humanizer/SKILL.md": "80e4d15f98a8433b61c2c1305851664494ec3509010eea42d26682c68f8ea5d0",
         "third-party/humanizer/humanizer/more-patterns.md": "9c45a49178c425dc300a08cc1b3ddeb2961b79119852d55920279391182a8687"
       },
       "files": [
@@ -700,7 +700,7 @@
       "variant": "chat/skills/testing/SKILL.md",
       "variant_of": "skills/testing/skill/SKILL.md",
       "pins": {
-        "skills/testing/skill/SKILL.md": "3433fb3a1cccfd4d59a3f5b09cb50115b4e6e798f88a75edaee159ca805f7161",
+        "skills/testing/skill/SKILL.md": "0aa438355f075bfa7fcb22c87390100e8612105266147e303f4fd50222c8a32c",
         "skills/testing/skill/adopt.md": "c4d8761116552a61c4196862265ce0a70cc133cfa1957350b3eef2d6690f2e59"
       },
       "files": [
@@ -754,7 +754,7 @@
       "variant": "chat/skills/new-project/SKILL.md",
       "variant_of": "skills/new-project/skill/SKILL.md",
       "pins": {
-        "skills/new-project/skill/SKILL.md": "85da8f22f3f9a72b2453681f2fde88b9f93b850ffdf6d31b9221b83538e750a3",
+        "skills/new-project/skill/SKILL.md": "f02c0f0882b79dcc213619cfda99952e97dfe185e179d29f4b5022e354a85c79",
         "skills/new-project/skill/templates/CLAUDE.md": "72c3b599a3e19c57283e06fcc3947d9904003f721b0923571bb919a9af1c9b55",
         "rules/compact-instructions.md": "c716bfb1d4b4978b4487e49843bf3d73d79cfed9d553526e7875d530f27993d1"
       },
@@ -811,7 +811,7 @@
       "variant_of": "skills/project-design/skill/SKILL.md",
       "pins": {
         "skills/project-design/skill/SKILL.md": "f0e4abea437960fedb09d3fc2c85937a3f10453f17b7e488284c1aebc94d3a69",
-        "skills/project-design/skill/design-template.md": "cc9967b18182a236b4ade0f3195220cbc3b86b0866f4cc31a4bddd6c49b952c6",
+        "skills/project-design/skill/design-template.md": "cab42f7c448365beeb3436016f211bf1b6d98e1a7b1668dc46075e1361af2fa7",
         "skills/project-design/skill/handovers.md": "202c54d26c8e33d588d4aa28e8187716199abacc6e66805ec4277bb6d2503921"
       },
       "files": [
@@ -837,8 +837,8 @@
       "variant": "chat/skills/project-report/SKILL.md",
       "variant_of": "skills/project-report/skill/SKILL.md",
       "pins": {
-        "skills/project-report/skill/SKILL.md": "e46d8507e759a071472c7552911aced0335b4c459add95c7f5fa87f1a80a374b",
-        "skills/project-report/skill/report-template.md": "027c9dc099c0b8aa6b3155159e6f4f7e8207eab4d1293ee043f66f5a5e24baae"
+        "skills/project-report/skill/SKILL.md": "bbdb9f3febdc092712481217633d9d46016f5f3b2f7fb792994375e211001d50",
+        "skills/project-report/skill/report-template.md": "2d97d800d9131a727eccc5fe211205949f5ab5c3cd30aebfdb9df028101e4823"
       },
       "files": [
         {
@@ -856,7 +856,7 @@
         "description": "Find deepening opportunities in a codebase, informed by its domain glossary and recorded decisions. Use to improve architecture, find refactoring opportunities or make code more testable."
       },
       "pins": {
-        "skills/improve-codebase-architecture-sinter/skill/SKILL.md": "5afbd6d8c695e949dafdfe8627f4121455c69b8f56c6d7f4b33ee764f495822d",
+        "skills/improve-codebase-architecture-sinter/skill/SKILL.md": "2fe1b0dd52260c6037c997ea9f825c9ee60756dfb4a8b36c8454ac20e2b9ad76",
         "skills/improve-codebase-architecture-sinter/skill/HTML-REPORT.md": "ebe38693cf0c9476a59dbdb1aa5e899ec7a9a17db22f60942301d969bf17c1b0",
         "skills/improve-codebase-architecture-sinter/skill/INTERFACE-DESIGN.md": "678c3e34f1339015053212b3316bf0b676c70aa251050a0613667d4e755fb35e",
         "skills/improve-codebase-architecture-sinter/skill/LANGUAGE.md": "6feca2140439c54a774749e8367f18350899ff69c777144ed2248cd4407949fa",
@@ -961,8 +961,8 @@
       "variant_of": "rules/working-with-the-user.md",
       "pins": {
         "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-        "rules/working-with-the-user.md": "6060b4e9f3928276219999bbfb817a97ec9879080192f35de8b5db5d50311279",
-        "rules/writing.md": "8185f86194eee07df7718b7c6599c01031c004c0f5511a0ad01c877a5791290f",
+        "rules/working-with-the-user.md": "f89004fdc3c1a6b19241bdf6b3fc10b690eb26562c0812d94575f267093c148c",
+        "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77",
         "rules/testing.md": "453bc4a6bc774a3072830b485a890e59300c2e7dcb33404fb71801d5d55de6ce",
         "rules/budget.md": "e9ce86d68f2189cf1f6f6dc3090aa85dcfc8a58ba1163e9c9b1a4277e283ad99",
         "rules/attribution.md": "f0aa7dd1647743e34546a41e227b27806f3d5ca438bd255dd5ed82ea05a5345d"
@@ -1207,7 +1207,7 @@
         "description": "Use when implementing a feature or bugfix, before writing its code: write a failing test, watch it fail, write the least code that passes, then refactor."
       },
       "pins": {
-        "third-party/superpowers/test-driven-development/SKILL.md": "a65de830d944bf97cd8f549297a3dc04b50bfcf27eda0f9994fe963e6d1e2389",
+        "third-party/superpowers/test-driven-development/SKILL.md": "e82f8649e7c7e5619946d62d9f58309a42a3d682d05b1fe7fe7e755ec69e4e43",
         "third-party/superpowers/test-driven-development/writing-good-tests.md": "d041f4a65ac5e8ccfb26834bddef32c0443c12482a36af8214123be46e39341a"
       },
       "origin": "superpowers",
@@ -1750,9 +1750,9 @@
         "description": "Security audit and vulnerability review of code, APIs, services, CLIs and daemons. Use only when the user explicitly asks for an audit, pen test or security report, not for a passing question."
       },
       "pins": {
-        "third-party/cloudflare/security-audit/SKILL.md": "b56e4bf1cc7be3baa78cdffb06038b20281d3fcef156159bb8f0d62b73ca9247",
-        "third-party/cloudflare/security-audit/RECONNAISSANCE.md": "da86dc49b70d411527c37a087e70ab4638d56c5365b306b218e003940ef2b68d",
-        "third-party/cloudflare/security-audit/VALIDATION-AND-REPORTING.md": "6d0594eef072715785183eb372210385b791ee298dd56b84088bc427cf6fa40c"
+        "third-party/cloudflare/security-audit/SKILL.md": "51cb8ae4789c94dd0b2a975e2aa0ed1f598a291a77e5c6e7313f62f7a7f86fcc",
+        "third-party/cloudflare/security-audit/RECONNAISSANCE.md": "0fa0e711c91337f554c3e6f66003697f4cc1b773d29b36d10c30e35fcec7f955",
+        "third-party/cloudflare/security-audit/VALIDATION-AND-REPORTING.md": "777294d811bb7edc0ec866d114787c777564312eb79a1859cdf74cf433065f9e"
       },
       "origin": "cloudflare",
       "surfaces": {
@@ -2250,11 +2250,6 @@
       "file": "skills/knowledge/knowledge_search.py",
       "term": "j194",
       "why": "the module docstring names the job that made it; scripts are copied unchanged"
-    },
-    {
-      "file": "skills/knowledge/knowledge.py",
-      "term": "sinter.py",
-      "why": "the module docstring names the sibling script knowledge_decide.py, which holds the term as a substring; scripts are copied unchanged"
     },
     {
       "file": "skills/knowledge/knowledge.py",
