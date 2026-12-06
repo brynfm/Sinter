@@ -556,6 +556,30 @@ def test_update_end_maps_case_swapped_path_onto_its_key(tmp_path):
     assert world.listing() == []
 
 
+def _respelled(world, path: Path, how: str) -> Path:
+    """`path` spelled another way that names the same file: through `x/..` (everywhere) or its drive swapcased."""
+    if how == 'case':
+        return Path(str(path)[0].swapcase() + str(path)[1:])
+    (world.state / 'x').mkdir(exist_ok=True)
+    return world.state / 'x' / '..' / path.relative_to(world.state)
+
+
+@pytest.mark.parametrize('how', ['dotdot', pytest.param('case', marks=pytest.mark.skipif(
+    os.name != 'nt', reason='a drive letter in either case names one file on Windows only'))])
+def test_listing_matches_end_keys_by_norm(tmp_path, how):
+    """T6-N2: a file update_end first hashed under another spelling of its folder is the walk's file: never listed
+    (no spurious typed yes at F9); the walk lists one file once however many spellings reach it."""
+    world = World(tmp_path)
+    world.write_end()
+    _write(world.state / 'backup' / 'b1' / 'apply.json', '{}')
+    update_end(world.stamp, [_respelled(world, world.state / 'backup', how)], NOW)
+    assert world.listing() == []
+    one = write_end(world.stamp, world.saved, world.created, world.new_dirs, [], NOW)
+    both = write_end(world.stamp, world.saved, world.created, [*world.new_dirs, _respelled(world, world.state, how)],
+                     [], NOW)
+    assert sorted(both.hashes) == sorted(one.hashes)
+
+
 def test_listing_skips_verb_restored_db(tmp_path):
     world = World(tmp_path)
     database = _wal_db(tmp_path / 'live' / 'sessions' / 'names.db')

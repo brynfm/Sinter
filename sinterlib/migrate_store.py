@@ -658,13 +658,14 @@ def _skipped(stamp_dir: Path, skip) -> _PathSet:
 def _walk(saved: SavedSet, created: CreatedList, new_dirs: list[Path], skip) -> tuple[list[Path], _PathSet]:
     """The listing's one set: each saved path's live file, each created path (files under created folders), every
     file under the new state folders and the folders absent at save (a file made there since the end shows, though
-    rollback keeps it); minus skip, bulk.json new places, CLI_VOLATILE and SQLite sidecars."""
+    rollback keeps it); minus skip, bulk.json new places, CLI_VOLATILE and SQLite sidecars. One file once, however
+    many spellings reach it (_norm; T6-N2)."""
     skipped = _skipped(created.folder, skip)
     found: dict[str, Path] = {}
     for root in [*(Path(key) for key in saved.files), *created.paths(), *new_dirs,
                  *(Path(key) for key in saved.absent_dirs)]:
         for path in _hash_paths(root, skipped):
-            found.setdefault(str(path), path)
+            found.setdefault(_norm(path), path)
     return list(found.values()), skipped
 
 
@@ -712,16 +713,18 @@ def listing(saved: SavedSet, created: CreatedList, new_dirs: list[Path], end: En
             skip: list[Path]) -> list[str]:
     """M6: the files rollback would lose. One hash walk (_walk); listed = hash differs from end.json, absent from
     end.hashes, or hashed there and gone now; no mtime rule. No end.json = []. Sorted, absolute. `skip` required:
-    verb_restored(saved) at least (the verb keeps those rows)."""
+    verb_restored(saved) at least (the verb keeps those rows). end.hashes looked up by _norm: a key update_end wrote
+    in another spelling is the same file (T6-N2)."""
     if end is None:
         return []
     paths, skipped = _walk(saved, created, new_dirs, skip)
-    current = {str(path): _hash_or_none(path) for path in paths}
-    for key in end.hashes:
-        if key not in current and not _not_hashed(Path(key), skipped):
-            current[key] = _hash_or_none(Path(key))
-    listed = [key for key, now_hash in current.items()
-              if (end.hashes[key] != now_hash if key in end.hashes else now_hash is not None)]
+    ends = {_norm(key): key for key in end.hashes}
+    current = {_norm(path): (str(path), _hash_or_none(path)) for path in paths}  # norm -> (shown path, hash now)
+    for norm, key in ends.items():
+        if norm not in current and not _not_hashed(Path(key), skipped):
+            current[norm] = (key, _hash_or_none(Path(key)))
+    listed = [shown for norm, (shown, now_hash) in current.items()
+              if (end.hashes[ends[norm]] != now_hash if norm in ends else now_hash is not None)]
     return sorted(listed)
 
 
