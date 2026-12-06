@@ -45,7 +45,9 @@ const OPENED_KEEP_MS = 7 * 24 * 3_600_000 // older entries are pruned on each wr
 const CLOSE_ASK = 'close.json' // {id, at}: sessions.py close-ask asks a coordinator-opened idle session's tab closed
 const CLOSE_CLAIMED = 'close.claimed.json' // the close ask, renamed by the window that took it
 const FOCUS_ASK = 'focus.json' // {id, folder, at} (j348): Open on a session another window holds; FocusAsks takes it
-const FOCUS_CLAIMED = 'focus.claimed.json' // the focus ask, renamed by the window that took it
+const FOCUS_CLAIMED = 'focus.claimed.json' // the focus ask, renamed by the window that took it, read back, removed
+const FOCUS_CLAIM_DEFER_MS = 1000 // j348 F3: a window without the session's tab waits this long, so one with it wins
+const FOCUS_CLAIM_RETRY_MS = 500 // j348 F4: a refused rename (a lock, a scanner; not gone) is tried once more after this
 const MOST_RAISED = 3 // at once; the mod already sums a crowd into one
 const STATE_TIMEOUT_MS = 15_000 // sessions.py state reads the records and the files: seconds at most
 // Close's fresh sessions.py board --json (final review M-d): 0.3 s, 84 kB measured 2026-11-24; can take seconds (git
@@ -159,9 +161,11 @@ class BoardView                                   {
 
 
                                                            // j348 D4: this window's focus ask, until taken or lapsed
+                            // j348 F1: the walk-up for a board stops below this folder (home)
 
-  constructor() {
+  constructor(stopAbove        ) {
     this.route = new OpenRoute()
+    this.stopAbove = stopAbove
     this.view = null
     this.folder = null
     this.watched = []
@@ -181,7 +185,7 @@ class BoardView                                   {
   // The board shown here, and where focus asks are taken: held, else above a workspace folder (j348 C1).
   locate()                {
     const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
-    return this.locateHeld() || findFolderAbove(roots, p => fs.existsSync(p))
+    return this.locateHeld() || findFolderAbove(roots, p => fs.existsSync(p), this.stopAbove)
   }
 
   // The board this window holds: in a workspace folder or by the setting. Only such a window takes the terminal,
@@ -632,6 +636,10 @@ class BoardView                                   {
       this.openSession(id, name)
       return
     }
+    if (!fs.existsSync(target)) { // F5: VS Code would open a window on nothing
+      vscode.window.setStatusBarMessage(`${target} is gone: open ${name} by hand.`, 5000)
+      return
+    }
     clearTimeout(this.focusTimer ?? undefined)
     this.focusTimer = null
     const file = path.join(folder, FOCUS_ASK)
@@ -641,24 +649,38 @@ class BoardView                                   {
       return
     }
     // D4: still there, this click's, after FOCUS_ASK_SECONDS: no window took it.
-    this.focusTimer = setTimeout(() => {
-      this.focusTimer = null
+    // This click's ask removed: true when it was still there, untaken and not replaced.
+    const withdraw = ()          => {
       try {
-        if (fs.readFileSync(file, 'utf8') !== text) return
+        if (fs.readFileSync(file, 'utf8') !== text) return false
         fs.unlinkSync(file)
+        return true
       } catch {
-        return // taken, or replaced and gone
+        return false // taken, or replaced and gone
       }
-      vscode.window.setStatusBarMessage(`No window took ${name}: open it in ${target}.`, 5000)
+    }
+    const timer = setTimeout(() => {
+      this.focusTimer = null
+      if (withdraw()) vscode.window.setStatusBarMessage(`No window took ${name}: open it in ${target}.`, 5000)
     }, FOCUS_ASK_SECONDS * 1000)
+    this.focusTimer = timer
     void new Promise(resolve => resolve(vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(target),
-      { forceNewWindow: true }))).catch(() => vscode.window.setStatusBarMessage(`Could not open ${target}.`, 5000))
+      { forceNewWindow: true }))).catch(() => {
+      // F5: no window comes for it: this click's timer and ask go, a newer click's stay.
+      if (this.focusTimer === timer) {
+        clearTimeout(timer)
+        this.focusTimer = null
+      }
+      withdraw()
+      vscode.window.setStatusBarMessage(`Could not open ${target}.`, 5000)
+    })
     vscode.window.setStatusBarMessage(`Opening ${name} in its window (${path.basename(target)}).`, 5000)
   }
 
   // VS Code's theme, for the pages a browser opens: beside the board and any roadmap. A failed write: that tab keeps its own.
+  // Only a window holding the board (j348 F6): one that found it above its folder writes nothing there.
   writeTheme()       {
-    const folder = this.folder || this.locate()
+    const folder = this.locateHeld()
     if (!folder) return
     const kind = vscode.window.activeColorTheme?.kind
     const text = themeScript(vscode.workspace.getConfiguration().get('workbench.colorTheme'), kind === 1 || kind === 4) // Light, HighContrastLight
@@ -944,24 +966,46 @@ class CloseAsks extends BoardAsk {
 
 // j348 D3: Open on another window's board (focus.json, BoardView.openClicked): taken only by a window with the ask's
 // folder among its workspace folders (sameFolder), while fresh (FOCUS_ASK_SECONDS: a window just opened for it is still
-// starting). Claim = rename to focus.claimed.json. That window comes forward, then brings the session's tab forward, or
-// with none here reopens it as a Reopen click does (state first; never recorded as the coordinator's). A stale ask:
-// removed by any window, acted on by none.
+// starting). A window holding the session's tab claims at once; one without waits FOCUS_CLAIM_DEFER_MS and looks again,
+// so the tab's window wins (F3). Claim = rename to focus.claimed.json, read back, removed (F2). That window comes
+// forward, then brings the session's tab forward, or with none here reopens it as a Reopen click does (state first;
+// never recorded as the coordinator's). A stale ask: removed by any window, acted on by none.
 class FocusAsks extends BoardAsk {
+                                                    // a deferred look or a claim retry, cleared on stop
+
   constructor(locate                     , board           ) {
     super(locate, FOCUS_ASK, board)
+    this.waits = new Set()
   }
 
+  // Renamed: true; gone (another window took it): false; any other refusal is thrown, for one retry (F4).
   claim(file        )          {
     try {
       fs.renameSync(file, path.join(path.dirname(file), FOCUS_CLAIMED))
       return true
-    } catch {
-      return false
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return false
+      throw error
     }
   }
 
-  check()       {
+  later(run            , ms        )       {
+    const wait = setTimeout(() => {
+      this.waits.delete(wait)
+      run()
+    }, ms)
+    this.waits.add(wait)
+  }
+
+  stop()       {
+    super.stop()
+    for (const wait of this.waits) clearTimeout(wait)
+    this.waits.clear()
+  }
+
+  // `waited`: the ask this window deferred on or failed to rename; the same ask still there and fresh is claimed now.
+  // `retried`: its rename was refused once already.
+  check(waited         , retried = false)       {
     const file = this.file
     if (!file) return
     let text
@@ -982,7 +1026,42 @@ class FocusAsks extends BoardAsk {
     }
     const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
     if (!roots.some(root => sameFolder(root, ask.folder, process.platform))) return // another window's
-    if (this.claim(file) && SESSION_ID.test(ask.id)) this.open(ask.id, path.dirname(file), true)
+    if (waited !== text && !this.tabHere(ask.id, path.dirname(file))) {
+      this.later(() => this.check(text), FOCUS_CLAIM_DEFER_MS)
+      return
+    }
+    try {
+      if (!this.claim(file)) return
+    } catch {
+      if (!retried) this.later(() => this.check(text, true), FOCUS_CLAIM_RETRY_MS)
+      return
+    }
+    // F2: acted on only when the ask renamed is the one read: not one written between the read and the rename.
+    const claimed = path.join(path.dirname(file), FOCUS_CLAIMED)
+    let taken = null
+    try {
+      taken = fs.readFileSync(claimed, 'utf8')
+    } catch {
+      // gone: nothing to compare
+    }
+    try {
+      fs.unlinkSync(claimed) // nothing reads it
+    } catch {
+      // already gone
+    }
+    if (taken === text && SESSION_ID.test(ask.id)) this.open(ask.id, path.dirname(file), true)
+  }
+
+  // Whether this window holds the session's Claude tab, by its name in the board data; data unreadable: no.
+  tabHere(id        , folder        )          {
+    let data = null
+    try {
+      data = parseData(fs.readFileSync(path.join(folder, 'board-data.js'), 'utf8'))
+    } catch {
+      return false
+    }
+    const name = data ? sessionOf(data, id)?.name : undefined
+    return !!name && claudeTabs().some(tab => tabNames(tab.label, name))
   }
 
   act(id        , data               , folder        )       {
@@ -1176,8 +1255,9 @@ function followClaudeCode(context                     , route           )       
   }
 }
 
-function activate(context                     )       {
-  const board = new BoardView()
+// `stopAbove`: VS Code passes none (home); a test passes its own temp folder.
+function activate(context                     , stopAbove         = os.homedir())       {
+  const board = new BoardView(stopAbove)
   followClaudeCode(context, board.route)
   const notices = new Notices(() => board.locateHeld())
   const asks = new TerminalAsks(() => board.locateHeld(), board)

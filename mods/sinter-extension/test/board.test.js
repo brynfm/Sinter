@@ -535,14 +535,38 @@ test('findFolder never looks above a workspace folder; findFolderAbove finds the
   const board = root => path.join(root, '.claude', 'session-roles', 'dashboard')
   const has = new Set([path.join(board('C:/p'), 'index.html')])
   const exists = p => has.has(p)
+  const home = path.resolve('C:/home/me')
   assert.equal(findFolder([path.join('C:/p', 'ships')], '', exists), null)
-  assert.equal(findFolderAbove([path.join('C:/p', 'ships')], exists), board('C:/p'))
-  assert.equal(findFolderAbove([path.join('C:/p', 'a', 'b')], exists), board('C:/p'))
-  assert.equal(findFolderAbove(['C:/q'], exists), null)
-  assert.equal(findFolderAbove([path.join('C:/p', '.claude', 'worktrees', 'agent-1')], exists), null)
-  assert.equal(findFolderAbove([path.join('C:/p', '.claude', 'worktrees', 'agent-1', 'sub')], exists), null)
-  assert.equal(findFolderAbove([path.join('C:/p', '.Claude', 'Worktrees', 'agent-1')], exists), null)
-  assert.equal(findFolderAbove([path.join('C:/p', '.claude', 'worktrees', 'agent-1'), path.join('C:/p', 'ships')], exists), board('C:/p'))
+  assert.equal(findFolderAbove([path.join('C:/p', 'ships')], exists, home), board('C:/p'))
+  assert.equal(findFolderAbove([path.join('C:/p', 'a', 'b')], exists, home), board('C:/p'))
+  assert.equal(findFolderAbove(['C:/q'], exists, home), null)
+  assert.equal(findFolderAbove([path.join('C:/p', '.claude', 'worktrees', 'agent-1')], exists, home), null)
+  assert.equal(findFolderAbove([path.join('C:/p', '.claude', 'worktrees', 'agent-1', 'sub')], exists, home), null)
+  assert.equal(findFolderAbove([path.join('C:/p', '.Claude', 'Worktrees', 'agent-1')], exists, home), null)
+  assert.equal(findFolderAbove([path.join('C:/p', '.claude', 'worktrees', 'agent-1'), path.join('C:/p', 'ships')], exists, home), board('C:/p'))
+})
+
+test('findFolderAbove stops below the stop folder (home) and never looks in it, above it or in a drive root', () => {
+  const board = root => path.join(root, '.claude', 'session-roles', 'dashboard')
+  const home = path.resolve('C:/home/me')
+  const probed = []
+  const at = folders => p => {
+    probed.push(p)
+    return folders.some(f => p === path.join(board(f), 'index.html'))
+  }
+  const ships = path.join(home, 'proj', 'ships')
+  assert.equal(findFolderAbove([ships], at([path.join(home, 'proj')]), home), board(path.join(home, 'proj')))
+  probed.length = 0
+  assert.equal(findFolderAbove([ships], at([home]), home), null)
+  assert.equal(findFolderAbove([ships], at([path.resolve('C:/home')]), home), null)
+  assert.equal(findFolderAbove([ships], at([path.resolve('C:/')]), home), null)
+  for (const p of probed) assert.ok(p.startsWith(path.join(home, 'proj')), p) // nothing at or above the stop looked at
+  assert.equal(findFolderAbove([home], at([path.resolve('C:/home')]), home), null) // a window on the stop itself
+  assert.equal(findFolderAbove([path.resolve('C:/home/MY/proj')], at([path.resolve('C:/home/MY')]), path.resolve('C:/home/my'), 'win32'), null)
+  probed.length = 0
+  assert.equal(findFolderAbove([path.resolve('D:/x/y')], at([path.resolve('D:/')]), home), null) // outside home: drive root never
+  assert.equal(probed.some(p => p === path.join(board(path.resolve('D:/')), 'index.html')), false)
+  assert.equal(findFolderAbove([path.resolve('D:/x/y')], at([path.resolve('D:/x')]), home), board(path.resolve('D:/x')))
 })
 
 const SHIPS_ID = '5061669f-b8b8-4b80-be10-20554cbb8a6c'
@@ -572,11 +596,12 @@ test('targetFolder: no space, an unknown space, no folders, no session or no dat
   assert.equal(targetFolder(null, SHIPS_ID, BOARD_AT), null)
 })
 
-test('sameFolder: one folder however written; case counts only off Windows', () => {
+test('sameFolder: one folder however written; case counts only off Windows and macOS', () => {
   assert.equal(sameFolder(path.join('C:/p', 'ships'), path.join('C:/p', 'x', '..', 'ships'), process.platform), true)
   assert.equal(sameFolder(path.resolve('C:/p/ships'), path.resolve('C:/p/ships') + path.sep, process.platform), true)
   assert.equal(sameFolder(path.resolve('C:/p/Ships'), path.resolve('C:/p/ships'), 'win32'), true)
   assert.equal(sameFolder(path.resolve('C:/p/Ships'), path.resolve('C:/p/ships'), 'linux'), false)
+  assert.equal(sameFolder(path.resolve('C:/p/Ships'), path.resolve('C:/p/ships'), 'darwin'), true) // macOS disks: case-blind
   assert.equal(sameFolder(path.resolve('C:/p/ships'), path.resolve('C:/p/docks'), 'win32'), false)
 })
 

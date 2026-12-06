@@ -1,5 +1,5 @@
 // The extension against a stand-in for the `vscode` module: what it shows, what it posts, what it watches.
-const { test, beforeEach, afterEach, mock } = require('node:test')
+const { test, beforeEach, afterEach, after, mock } = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -158,6 +158,7 @@ const vscode = {
     executeCommand: (...args) => {
       fake.ran.push(args)
       if (args[0] === 'claude-vscode.editor.open' && fake.openFails) return Promise.reject(new Error('no such session'))
+      if (args[0] === 'vscode.openFolder' && fake.openFolderFails) return Promise.reject(new Error('cannot open'))
       if (args[0] === 'claude-vscode.editor.open' && fake.openThrows) throw new Error('command failed')
       if (args[0] === 'claude-vscode.editor.open' && fake.openHold) return new Promise(r => { fake.openHeld = r })
       if (args[0] === 'claude-vscode.editor.open' && fake.openShows && fake.openFirst) showOpened()
@@ -192,6 +193,10 @@ Module._resolveFilename = function (request, ...rest) {
 require.cache.vscode = { id: 'vscode', filename: 'vscode', loaded: true, exports: vscode }
 const extension = require('../extension.js')
 const { clearLineKeys } = require('../board.js')
+// j348 F1: every test's project sits in tempRoot, the stop the board walk-up never reaches: no test looks outside it.
+const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-board-run-'))
+after(() => fs.rmSync(tempRoot, { recursive: true, force: true }))
+const activate = ctx => extension.activate(ctx, tempRoot)
 
 // An extension context as VS Code hands one over: globalState kept across windows when one is passed.
 const memento = () => {
@@ -227,7 +232,7 @@ const PAGE = '<html><head></head><body><link rel="stylesheet" href="style.css">'
 let root
 let context
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-board-'))
+  root = fs.mkdtempSync(path.join(tempRoot, 'claude-board-'))
   fake.setting = ''
   fake.roots = [root]
   fake.providers.clear()
@@ -259,6 +264,7 @@ beforeEach(() => {
   fake.openFirst = false
   fake.groupFront = {}
   fake.openFails = false
+  fake.openFolderFails = false
   fake.openThrows = false
   fake.openHold = false
   fake.openHeld = null
@@ -273,7 +279,7 @@ beforeEach(() => {
   fake.extensionsChanged = () => {}
   fake.terminalThrows = false
   context = makeContext()
-  extension.activate(context)
+  activate(context)
 })
 afterEach(() => {
   for (const s of context.subscriptions) s.dispose()
@@ -285,7 +291,7 @@ const mockTimeouts = () => {
   for (const s of context.subscriptions) s.dispose()
   mock.timers.enable({ apis: ['setTimeout'] })
   context = makeContext()
-  extension.activate(context)
+  activate(context)
 }
 
 const dashboard = () => path.join(root, '.claude', 'session-roles', 'dashboard')
@@ -908,7 +914,7 @@ test('an old claimed file from an earlier ask is replaced: the new ask still ope
 test('two windows see one reopen ask: the one whose rename fails lost the race and opens nothing', () => {
   const first = fake.foldersChanged
   const otherContext = makeContext()
-  extension.activate(otherContext)
+  activate(otherContext)
   const second = fake.foldersChanged
   const realRename = fs.renameSync
   try {
@@ -1075,7 +1081,7 @@ const boardView = () => fake.providers.get('claudeBoard.view')
 // A second window on the same board: its board view and folder-change listener, taken before another activate.
 const otherWindow = () => {
   const ctx = makeContext()
-  extension.activate(ctx)
+  activate(ctx)
   return { view: boardView(), changed: fake.foldersChanged, dispose: () => { for (const s of ctx.subscriptions) s.dispose() } }
 }
 // weapons (LOST) running, idle, marked closeByCoordinator by sessions.py (rev 3 R3).
@@ -1995,7 +2001,7 @@ test('a Claude Code version not seen before runs sessions.py routes once, hidden
   const first = makeContext(state)
   const second = makeContext(state)
   try {
-    extension.activate(first)
+    activate(first)
     assert.equal(fake.execs.length, 1)
     const [file, args, options] = fake.execs[0]
     assert.equal(file, process.platform === 'win32' ? 'python' : 'python3')
@@ -2003,7 +2009,7 @@ test('a Claude Code version not seen before runs sessions.py routes once, hidden
     assert.deepEqual(args.slice(1), ['routes'])
     assert.equal(options.windowsHide, true)
     assert.equal(options.timeout, 15000)
-    extension.activate(second)
+    activate(second)
     assert.equal(fake.execs.length, 1)
     fake.claudeCode.version = '2.9.1'
     fake.extensionsChanged()
@@ -2019,12 +2025,15 @@ const focusFile = () => path.join(dashboard(), 'focus.json')
 const focusClaimed = () => path.join(dashboard(), 'focus.claimed.json')
 const shipsFolder = () => path.resolve(root, 'ships')
 const FLEET = [{ name: 'Fleet', purpose: '', sessions: ['guns', 'weapons'], folders: ['ships'] }]
-// guns (GUNS) running, weapons (LOST) closed, both in the Fleet space, whose folder is <root>/ships.
-const fleetBoard = () => ({
-  ...DATA,
-  board: { projectName: 'Acme', coordinator: null, sessions: [{ id: GUNS, name: 'guns', space: 'Fleet' }],
-    notRunning: [{ id: LOST, name: 'weapons', open: 1, queued: 0, doing: null, space: 'Fleet' }], closedBars: [], spaces: FLEET },
-})
+// guns (GUNS) running, weapons (LOST) closed, both in the Fleet space, whose folder is <root>/ships (made on disk).
+const fleetBoard = () => {
+  fs.mkdirSync(shipsFolder(), { recursive: true })
+  return {
+    ...DATA,
+    board: { projectName: 'Acme', coordinator: null, sessions: [{ id: GUNS, name: 'guns', space: 'Fleet' }],
+      notRunning: [{ id: LOST, name: 'weapons', open: 1, queued: 0, doing: null, space: 'Fleet' }], closedBars: [], spaces: FLEET },
+  }
+}
 const writeFocus = (id, at = new Date().toISOString(), folder = shipsFolder()) => {
   const text = JSON.stringify({ id, folder, at })
   fs.writeFileSync(focusFile(), text)
@@ -2071,23 +2080,30 @@ test('Open as before: its tab here, its folder this window, no space, or a name-
   assert.equal(fs.existsSync(focusFile()), false)
 })
 
-test('a window on the space folder claims a fresh focus ask: focusWindow, then its tab forward; no state, no opened.json', () => {
+test('a window on the space folder holding the tab claims a fresh focus ask at once: focusWindow, then its tab forward; no state', () => {
   writeBoard(fleetBoard())
   fake.tabs = [['guns', CLAUDE_TAB]]
-  const text = writeFocus(GUNS)
+  writeFocus(GUNS)
   fake.roots = [shipsFolder()]
   fake.foldersChanged()
   assert.equal(fs.existsSync(focusFile()), false)
-  assert.equal(fs.readFileSync(focusClaimed(), 'utf8'), text)
+  assert.equal(fs.existsSync(focusClaimed()), false) // F2: read back, then removed: nothing reads it
   assert.deepEqual(fake.ran, [['workbench.action.focusWindow'], ['claude-vscode.editor.open', GUNS]])
   assert.deepEqual(fake.execs, [])
 })
 
-test("a claimed focus ask with no tab here: state first, then the conversation opens, never recorded as the coordinator's", async () => {
+test("a focus ask with no tab here: claimed after FOCUS_CLAIM_DEFER_MS, state first, then the conversation opens, never recorded as the coordinator's", async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
   writeBoard(fleetBoard())
   writeFocus(LOST)
   fake.roots = [shipsFolder()]
   fake.foldersChanged()
+  mock.timers.tick(999)
+  assert.equal(fs.existsSync(focusFile()), true) // a window holding the tab may take it first
+  assert.deepEqual(fake.ran, [])
+  mock.timers.tick(1)
+  assert.equal(fs.existsSync(focusFile()), false)
   await tick()
   assert.equal(fake.execs.length, 1)
   assert.deepEqual(fake.execs[0][1].slice(1), ['state', LOST])
@@ -2114,8 +2130,13 @@ test('a focus ask for another folder is left alone; a late one is taken by no wi
   assert.deepEqual(fake.ran, [])
 })
 
-test('a window that found the board above its folder shows it and takes focus asks only: reopen, close and terminal asks stay', () => {
-  writeBoard(fleetBoard())
+test('a window that found the board above its folder shows it and takes focus asks only: no other ask, notice, seen stamp or theme', (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  const data = fleetBoard()
+  data.mod = { ...data.mod, notices: [fresh(1)] }
+  writeBoard(data)
+  fake.notify = 'always'
   const at = new Date().toISOString()
   const others = ['reopen.json', 'close.json', 'open-terminal.json'].map(name => {
     const text = JSON.stringify({ id: LOST, at })
@@ -2124,11 +2145,20 @@ test('a window that found the board above its folder shows it and takes focus as
   })
   writeFocus(LOST)
   fake.roots = [shipsFolder()]
+  fake.tabs = [['guns', CLAUDE_TAB]]
+  fake.front = 'guns'
+  fake.focused = true
   fake.foldersChanged()
+  fake.windowStateChanged({ focused: true, active: true })
+  mock.timers.tick(1000)
   for (const [name, text] of others) assert.equal(fs.readFileSync(path.join(dashboard(), name), 'utf8'), text)
-  assert.equal(fs.existsSync(focusClaimed()), true)
+  assert.equal(fs.existsSync(focusFile()), false)
   assert.deepEqual(fake.execs.map(e => e[1].slice(1)), [['state', LOST]])
   assert.deepEqual(fake.created, [])
+  assert.deepEqual(fake.told, [])
+  assert.equal(fs.existsSync(notified()), false)
+  assert.equal(fs.existsSync(seenFile()), false)
+  assert.equal(fs.existsSync(path.join(dashboard(), 'theme.js')), false)
   const v = open()
   assert.equal(v.view.webview.options.enableScripts, true)
   assert.equal(v.view.webview.options.localResourceRoots[0].fsPath, dashboard())
@@ -2174,4 +2204,131 @@ test('a taken focus ask brings no timeout line; a new click replaces an unclaime
   assert.equal(fake.status.some(s => s.startsWith('No window took')), false)
   mock.timers.tick(30_000)
   assert.deepEqual(fake.status.filter(s => s.startsWith('No window took')), [`No window took weapons: open it in ${shipsFolder()}.`])
+})
+
+test('the walk-up looks only below the stop folder: a board in it is never found, and no board probe leaves the project', (t) => {
+  const probed = []
+  const exists = fs.existsSync
+  mock.method(fs, 'existsSync', p => { probed.push(String(p)); return exists(p) })
+  t.after(() => mock.restoreAll())
+  const above = path.join(tempRoot, '.claude', 'session-roles', 'dashboard')
+  fs.mkdirSync(above, { recursive: true })
+  fs.writeFileSync(path.join(above, 'index.html'), PAGE)
+  t.after(() => fs.rmSync(path.join(tempRoot, '.claude'), { recursive: true, force: true }))
+  fake.roots = [path.join(root, 'ships')]
+  fake.foldersChanged()
+  const v = open()
+  assert.equal(v.view.webview.options.enableScripts, false)
+  const boards = probed.filter(p => p.includes('session-roles'))
+  assert.ok(boards.length > 0)
+  for (const p of boards) assert.ok(p.startsWith(root + path.sep), p)
+})
+
+test('a focus ask replaced between its read and its claim is not acted on; the claimed file is removed', (t) => {
+  writeBoard(fleetBoard())
+  fake.tabs = [['guns', CLAUDE_TAB]]
+  writeFocus(GUNS)
+  const rename = fs.renameSync
+  mock.method(fs, 'renameSync', (from, to) => {
+    if (path.basename(String(from)) === 'focus.json') writeFocus(GUNS, new Date(Date.now() + 1000).toISOString())
+    return rename(from, to)
+  })
+  t.after(() => mock.restoreAll())
+  fake.roots = [shipsFolder()]
+  fake.foldersChanged()
+  assert.equal(fs.existsSync(focusFile()), false)
+  assert.equal(fs.existsSync(focusClaimed()), false)
+  assert.deepEqual(fake.ran, [])
+})
+
+test('a window with no tab of the session leaves the ask while it waits: taken by the tab window, or gone stale, it does nothing', (t) => {
+  for (const s of context.subscriptions) s.dispose()
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  t.after(() => mock.timers.reset())
+  context = makeContext()
+  activate(context)
+  writeBoard(fleetBoard())
+  writeFocus(LOST)
+  fake.roots = [shipsFolder()]
+  fake.foldersChanged()
+  fs.renameSync(focusFile(), focusClaimed()) // the window holding the tab took it meanwhile
+  mock.timers.tick(1000)
+  assert.deepEqual(fake.ran, [])
+  fs.rmSync(focusClaimed())
+  writeFocus(LOST, new Date(Date.now() - 59_500).toISOString())
+  fake.foldersChanged()
+  mock.timers.tick(1000) // no longer fresh when it looks again
+  assert.equal(fs.existsSync(focusFile()), true)
+  assert.deepEqual(fake.ran, [])
+  assert.deepEqual(fake.execs, [])
+})
+
+test('a claim refused (not gone) is tried once more after 500 ms; never a third time', (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  writeBoard(fleetBoard())
+  fake.tabs = [['guns', CLAUDE_TAB]]
+  writeFocus(GUNS)
+  const rename = fs.renameSync
+  let refusals = 1
+  let tries = 0
+  mock.method(fs, 'renameSync', (from, to) => {
+    if (path.basename(String(from)) === 'focus.json') {
+      tries++
+      if (refusals-- > 0) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+    }
+    return rename(from, to)
+  })
+  t.after(() => mock.restoreAll())
+  fake.roots = [shipsFolder()]
+  fake.foldersChanged()
+  assert.equal(fs.existsSync(focusFile()), true)
+  assert.deepEqual(fake.ran, [])
+  mock.timers.tick(500)
+  assert.equal(fs.existsSync(focusFile()), false)
+  assert.deepEqual(fake.ran, [['workbench.action.focusWindow'], ['claude-vscode.editor.open', GUNS]])
+  fake.ran = []
+  writeFocus(GUNS)
+  refusals = 99
+  tries = 0
+  fake.foldersChanged()
+  mock.timers.tick(5000)
+  assert.equal(tries, 2)
+  assert.deepEqual(fake.ran, [])
+})
+
+test('Open on a session whose space folder is gone: no ask, open it by hand', () => {
+  const v = ready(fleetBoard())
+  fs.rmSync(shipsFolder(), { recursive: true })
+  v.say({ type: 'open', id: GUNS, name: 'guns' })
+  assert.equal(fs.existsSync(focusFile()), false)
+  assert.deepEqual(fake.ran, [])
+  assert.deepEqual(fake.status, [`${shipsFolder()} is gone: open guns by hand.`])
+})
+
+test('VS Code refuses to open the folder: this click removes its own ask and its timer, then says so', async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  const v = ready(fleetBoard())
+  fake.openFolderFails = true
+  v.say({ type: 'open', id: GUNS, name: 'guns' })
+  await tick()
+  assert.equal(fs.existsSync(focusFile()), false)
+  assert.equal(fake.status.at(-1), `Could not open ${shipsFolder()}.`)
+  mock.timers.tick(60_000)
+  assert.equal(fake.status.some(s => s.startsWith('No window took')), false)
+})
+
+test('a window that found the board above its folder writes no theme.js beside it; Open in browser still opens it', () => {
+  writeBoard(fleetBoard())
+  fake.roots = [shipsFolder()]
+  const ctx = makeContext()
+  activate(ctx)
+  try {
+    fake.commands.get('claudeBoard.openInBrowser')()
+    assert.deepEqual(fake.opened, [path.join(dashboard(), 'index.html')])
+    assert.equal(fs.existsSync(path.join(dashboard(), 'theme.js')), false)
+  } finally {
+    for (const s of ctx.subscriptions) s.dispose()
+  }
 })

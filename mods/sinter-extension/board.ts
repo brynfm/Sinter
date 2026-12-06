@@ -6,6 +6,7 @@ import type { AccountRequest, RequestPayload } from './messages'
 
 const crypto: typeof import('node:crypto') = require('node:crypto')
 const path: typeof import('node:path') = require('node:path')
+const os: typeof import('node:os') = require('node:os')
 
 // A session as a terminal names it.
 export type SessionRef = { id: string; name: string | null; shortId: string }
@@ -60,6 +61,9 @@ const themeScript = (name: unknown, light: boolean): string => {
 // Where the board is: the setting, else `.claude/session-roles/dashboard` in the first workspace folder that has
 // one, else null.
 const boardIn = (folder: string): string => path.join(folder, '.claude', 'session-roles', 'dashboard')
+// A folder as compared: resolved, lower case where disks are case-blind by default (Windows, macOS).
+const folderKey = (folder: string, platform: string): string =>
+  (platform === 'win32' || platform === 'darwin' ? path.resolve(folder).toLowerCase() : path.resolve(folder))
 const findFolder = (workspacePaths: string[], setting: string | undefined, exists: (file: string) => boolean): string | null => {
   if (setting && setting.trim()) return setting.trim()
   for (const root of workspacePaths)
@@ -69,15 +73,21 @@ const findFolder = (workspacePaths: string[], setting: string | undefined, exist
 
 // j348 C1: the board in the nearest folder above a workspace folder: a window on a space folder inside the project
 // shows the project's one board and takes its focus asks, nothing else. None from an agent worktree
-// (`.claude/worktrees/`): it would see the main board.
+// (`.claude/worktrees/`): it would see the main board. F1: the climb stops below `stop` (home): never home, a folder
+// above it, nor a drive root. F8: a nearer board (one inside a space folder) hides the project's from that window: its
+// focus asks go untaken and time out.
 const IN_WORKTREE = /(^|[\\/])\.claude[\\/]worktrees([\\/]|$)/i
-const findFolderAbove = (workspacePaths: string[], exists: (file: string) => boolean): string | null => {
+const findFolderAbove = (workspacePaths: string[], exists: (file: string) => boolean, stop: string = os.homedir(),
+  platform: string = process.platform): string | null => {
+  const stopKey = folderKey(stop, platform)
+  const atOrAboveStop = (folder: string): boolean => {
+    const key = folderKey(folder, platform)
+    return stopKey === key || stopKey.startsWith(key.endsWith(path.sep) ? key : key + path.sep)
+  }
   for (const root of workspacePaths) {
     if (IN_WORKTREE.test(root)) continue
-    for (let up = path.dirname(root); ; up = path.dirname(up)) {
+    for (let up = path.dirname(root); path.dirname(up) !== up && !atOrAboveStop(up); up = path.dirname(up))
       if (exists(path.join(boardIn(up), 'index.html'))) return boardIn(up)
-      if (path.dirname(up) === up) break
-    }
   }
   return null
 }
@@ -95,12 +105,9 @@ const targetFolder = (data: DashboardData | null | undefined, id: string, board:
   return typeof first === 'string' && first.trim() ? path.resolve(path.join(board, '..', '..', '..'), first.trim()) : null
 }
 
-// j348 D2/D3: two paths name one folder: normalised, case ignored on Windows. A multi-root window matches by its
-// folders one at a time; VS Code's openFolder never picks it (D5).
-const sameFolder = (a: string, b: string, platform: string): boolean => {
-  const norm = (p: string): string => (platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p))
-  return norm(a) === norm(b)
-}
+// j348 D2/D3: two paths name one folder: normalised, case ignored on Windows and macOS (F7: disks case-blind by
+// default there). A multi-root window matches by its folders one at a time; VS Code's openFolder never picks it (D5).
+const sameFolder = (a: string, b: string, platform: string): boolean => folderKey(a, platform) === folderKey(b, platform)
 
 // j348 focus.json, {id, folder, at}: its id and folder while younger than FOCUS_ASK_SECONDS (a new window's start fits;
 // 5 s of clock skew allowed); 'expired' when not an ask or past twice that (C5: any window removes it; the asking
