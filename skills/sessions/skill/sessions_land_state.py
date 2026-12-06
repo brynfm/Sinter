@@ -351,7 +351,7 @@ def write_record(common: Path, record: BatchRecord | None) -> None:
     if record is None:
         _remove_each([*earlier, path])
     else:
-        _write_new(folder, path, record)
+        _write_new(path, record)
         _remove_each(earlier)
 
 
@@ -360,9 +360,15 @@ def _remove_each(paths: list[Path]) -> None:
         _retried(functools.partial(_remove, path), path, 'remove')
 
 
-def _write_new(folder: Path, path: Path, record: BatchRecord) -> None:
-    temp = folder / f'{RECORD_NAME}.{os.getpid()}.tmp'
-    text = json.dumps({'version': RECORD_VERSION, **asdict(record)}, indent=2) + NL
+def _write_new(path: Path, record: BatchRecord) -> None:
+    write_whole(path, json.dumps({'version': RECORD_VERSION, **asdict(record)}, indent=2) + NL)
+
+
+def write_whole(path: Path, text: str) -> None:
+    """`text` to `path`, a reader seeing the old file or the new, never half: temp `<name>.<pid>.tmp` beside it, fsync,
+    os.replace; the temp gone after either way. Callers write under land_lock, whose holder removes killed runs'
+    temps."""
+    temp = path.parent / f'{path.name}.{os.getpid()}.tmp'
     try:
         with open(temp, 'wb') as handle:
             handle.write(text.encode('utf-8'))
@@ -397,7 +403,7 @@ def _retried(step: Callable[[], None], path: Path, verb: str) -> None:
                 time.sleep(REPLACE_PAUSE_SECONDS)
         except OSError as error:
             raise LandError(2, f'Cannot {verb} {path}: {error}') from None
-    raise LandError(75, f'{RECORD_NAME} held by another process: {path}; run again.')
+    raise LandError(75, f'{path.name} held by another process: {path}; run again.')
 
 
 def no_pending(main: Path, plan: Path, record: BatchRecord, but: str | None = None) -> None:

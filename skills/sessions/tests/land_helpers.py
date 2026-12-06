@@ -46,6 +46,7 @@ def land_stays_in_tmp(tmp_path, monkeypatch):
     monkeypatch.delenv('SANDBOX_RUNTIME', raising=False)
     real_git = sessions_land_state.run_git
     real_write = sessions_land_state.write_record
+    real_whole = sessions_land_state.write_whole
     real_lock = sessions_land_state.land_lock
     real_main = sessions_land_state.main_tree
     real_names = sessions_external.private_names
@@ -58,6 +59,10 @@ def land_stays_in_tmp(tmp_path, monkeypatch):
     def write_record(common, record):
         _inside(common, root)
         return real_write(common, record)
+
+    def write_whole(path, text):  # land --branch's role record (j353 T6)
+        _inside(path, root)
+        return real_whole(path, text)
 
     def land_lock(common, command, now):
         _inside(common, root)
@@ -80,6 +85,7 @@ def land_stays_in_tmp(tmp_path, monkeypatch):
 
     patch_all(monkeypatch, 'run_git', run_git)
     patch_all(monkeypatch, 'write_record', write_record)
+    patch_all(monkeypatch, 'write_whole', write_whole)
     patch_all(monkeypatch, 'land_lock', land_lock)
     patch_all(monkeypatch, 'main_tree', main_tree)
     patch_all(monkeypatch, 'private_names', private_names)

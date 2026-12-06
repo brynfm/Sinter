@@ -1,6 +1,7 @@
 """land: the command `sessions.py land` (landing-gate spec G5, j208): the usage checks per mode, the exit table, and
 `--open` (a batch's record), `--agents` (its lanes' agent ids), `--accept` (main's foreign changes, ruling Q3),
-`--close` (the batch's end), `--status`, `--snapshot`; `land <plan> <task>` runs sessions_land_run.land_lane. Record
+`--close` (the batch's end), `--status`, `--snapshot`; `land <plan> <task>` runs sessions_land_run.land_lane, `--branch`
+sessions_land_branch.land_branch (a Pi session's commit, j353 T6). Record
 writes run under the landing lock; --status and --snapshot take none and never write.
 Part of sessions.py, one module per area (j203)."""
 
@@ -27,7 +28,8 @@ LAND_USAGE = NL.join([
     '       sessions.py land --accept <plan.md> <n>',
     '       sessions.py land --close <plan.md> <n> [--given-up <task id>]...',
     '       sessions.py land --snapshot <plan.md> <n>',
-    '       sessions.py land --status'])
+    '       sessions.py land --status',
+    '       sessions.py land --branch pi/<role> --commit <sha> [--protected-ok]'])
 MODES = ('open', 'agents', 'accept', 'close', 'snapshot', 'status')
 NUMBER = re.compile('[0-9]+')
 
@@ -36,6 +38,8 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
     """`land`: check the words for the mode, then run it in the main tree. Prints one result or one refusal; exit per
     the plan's table: 0 ok, 1 refused, 2 usage or environment, 3 tests could not prove it, 75 hold."""
     mode = next((name for name in MODES if getattr(args, name)), 'lane')
+    if args.branch is not None or args.commit is not None or args.protected_ok:  # land --branch (j353 T6)
+        mode = 'branch' if mode == 'lane' else 'mixed'  # mixed: no form takes both
     number = _usage(mode, args)
     if number is None:
         print(LAND_USAGE)
@@ -44,6 +48,10 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
         main = main_tree(folder)
         if mode == 'status':
             print(status_text(main))
+            return 0
+        if mode == 'branch':
+            import sessions_land_branch as branch_land  # call time: it sits above this part
+            print(NL.join(branch_land.land_branch(main, args.branch, args.commit, env, now, args.protected_ok)))
             return 0
         plan = Path(args.plan)
         plan = (plan if plan.is_absolute() else folder / plan).resolve()  # else read against cwd; printed resolved
@@ -71,8 +79,11 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
 def _usage(mode: str, args: argparse.Namespace) -> int | None:
     """The batch number the words give (0 where the form has none); None = words the mode does not take."""
     pairs, given_up = list(args.pairs), list(args.given_up)
-    if mode == 'status':
-        return 0 if args.plan is None and args.item is None and not pairs and not given_up else None
+    if mode in ('status', 'branch'):
+        words = args.plan is None and args.item is None and not pairs and not given_up
+        return 0 if words and (mode == 'status' or (args.branch is not None and args.commit is not None)) else None
+    if mode == 'mixed':
+        return None
     if args.plan is None or args.item is None:
         return None
     if bool(pairs) != (mode == 'agents') or (given_up and mode != 'close'):

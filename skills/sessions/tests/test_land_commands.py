@@ -404,7 +404,7 @@ def test_usage_exit_2(repo, capsys, words):
     assert main_state(repo) == state
 
 
-def test_usage_lists_the_seven_forms():
+def test_usage_lists_the_eight_forms():
     assert sessions.LAND_USAGE.split(NL) == [
         'Usage: sessions.py land --open <plan.md> <n>',
         '       sessions.py land --agents <plan.md> <n> <task id>=<agent id> ...',
@@ -412,7 +412,8 @@ def test_usage_lists_the_seven_forms():
         '       sessions.py land --accept <plan.md> <n>',
         '       sessions.py land --close <plan.md> <n> [--given-up <task id>]...',
         '       sessions.py land --snapshot <plan.md> <n>',
-        '       sessions.py land --status']
+        '       sessions.py land --status',
+        '       sessions.py land --branch pi/<role> --commit <sha> [--protected-ok]']  # j353 T6
 
 
 def test_mutating_commands_hold_the_lock(repo, capsys):

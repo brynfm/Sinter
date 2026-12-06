@@ -300,15 +300,17 @@ def _folded(part: str) -> str:
     return part.rstrip(' .').casefold()
 
 
-def protected_paths(paths: Iterable[str]) -> list[str]:
-    """The paths land refuses without --protected-ok (spec D6), in order: under a PROTECTED_LAND folder at the top
-    (or a .claude folder anywhere), a PROTECTED_LAND file name anywhere, any part starting .git, the test map."""
-    folders = tuple(_folded(item.rstrip('/')) for item in PROTECTED_LAND if item.endswith('/'))
-    names = {_folded(item) for item in PROTECTED_LAND if not item.endswith('/')}
+def protected_paths(paths: Iterable[str], protected: Collection[str] = PROTECTED_LAND) -> list[str]:
+    """The paths land refuses without --protected-ok (spec D6), in order: under a `protected` folder (`/` at the end)
+    from the top, `*` matching any one part (or a .claude folder anywhere), a `protected` file name anywhere, any part
+    starting .git, the test map. land --branch passes a larger set (sessions_land_branch)."""
+    folders = [tuple(_folded(part) for part in item.rstrip('/').split('/')) for item in protected if item.endswith('/')]
+    names = {_folded(item) for item in protected if not item.endswith('/')}
     found = []
     for path in paths:
         parts = [_folded(part) for part in path.replace('\\', '/').split('/')]
-        if ((len(parts) > 1 and parts[0] in folders) or '.claude' in parts[:-1] or parts[-1] in names
+        if (any(len(parts) > len(folder) and all(want in ('*', part) for want, part in zip(folder, parts))
+                for folder in folders) or '.claude' in parts[:-1] or parts[-1] in names
                 or any(part.startswith(GIT_PREFIX) for part in parts)
                 or '/'.join(parts) == '/'.join(_folded(part) for part in TEST_MAP.split('/'))):
             found.append(path)

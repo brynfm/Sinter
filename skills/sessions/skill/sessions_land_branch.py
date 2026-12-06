@@ -1,26 +1,306 @@
-"""`land --branch pi/<role> --commit <sha>` (Pi sessions spec D3 Landing, j353 T6): one commit of a joined Pi
-session's branch landed on main from a temporary landing tree, under the batch landing lock; the Pi branch and its live
-tree never touched. Per-role record <git common dir>/sinter-land/pi-<role>.json: `landed` shas, `pending` landing
-written ahead of the merge. Part of sessions.py, one module per area (j203)."""
+"""`land --branch pi/<role> --commit <sha>` (Pi sessions spec D3 Landing, j353 T6): a joined Pi session's branch up to
+one commit landed on main from a temporary landing tree, under the batch landing lock; the Pi branch and its live tree
+never touched. Per-role record <git common dir>/sinter-land/pi-<role>.json: `landed` branch-side shas, `pending`
+landing written ahead of the merge. land_lane's steps reused (sessions_land_run): rebase, private-name scan, tests;
+batch snapshot and owned files skipped (no batch: refused while one is open). Part of sessions.py, one module per area
+(j203)."""
 
 from __future__ import annotations
 
+import json
+import shutil
 from collections.abc import Mapping
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
-from sessions_land_run import Runner
+import sessions_store as store
+from sessions_external import valid_name
+from sessions_files import _reading
+from sessions_land_run import (Prepared, Runner, _dirty, _git_line, _listed_at, _messages_checked, _rebase, _tested,
+                               _tip, read_names, run_tests)
+from sessions_land_state import (NL, LandError, _discard, _retried, _text, common_dir, land_lock, read_record, run_git,
+                                 write_whole)
+from sessions_outside import PI_BRANCH
+from sessions_outside_rows import PI_HARNESS
+from sessions_pi_land import HEX_COMMIT, NO_AUTOSTASH, PROTECTED_LAND, _changed, _name, protected_paths
+from sessions_store import sanitize
 
 RECORD_FOLDER = 'sinter-land'  # under the git common dir: every worktree of the repo sees one record per Pi role
 RECORD_FILE = 'pi-{role}.json'
+TREE_FOLDER = 'tree-pi-{role}'  # the landing tree, beside the records: outside main's status (ruling 8)
+PENDING_KEYS = ('sha', 'head', 'base', 'at')
+PROTECTED_BRANCH = (*PROTECTED_LAND, 'settings/', 'rules/', 'mods/*/hooks/', '.agents/', '.gemini/', '.pi/',
+                    'AGENTS.md')  # dev note 2: each needs the owner's typed yes in dev's window
+OUTPUT = 'temp/land-pi-{role}.txt'  # the tests' output, in the main tree as land_lane's
+
+NOT_PI_BRANCH = ('{branch} is not a Pi session branch: land --branch takes pi/<role>, a Pi role on the externals list '
+                 '(sessions.py external).')
+BAD_COMMIT = '--commit takes a full commit id (40 or 64 hex digits), not {commit}.'
+NO_BRANCH = '{branch} does not exist in {main}.'
+NOT_ON_BRANCH = 'Commit {commit} is not on {branch}.'
+BATCH_OPEN = ('Batch {number} of {plan} is open: land --branch waits for its close (sessions.py land --status); a '
+              'landing now would refuse its next lane.')
+DETACHED = 'Main has no branch checked out (detached HEAD): stop for the owner.'
+PENDING_ELSEWHERE = ('{branch}: pending landing of {sha} ({base}..{head}) in {path}, main at {now}: neither landed nor '
+                     'at its base: stop for the owner (git log; never guessed).')
+ALREADY = '{commit} from {branch} is landed already ({path}): land a later commit.'
+ON_MAIN = '{commit} is on {target} already: nothing to land.'
+NO_COMMON = '{commit} and {target} share no history: nothing to rebase onto.'
+PROTECTED = ('{branch} up to {commit} changes protected paths: land again with --protected-ok only after the owner '
+             'says yes to each (paths:')
+NOTHING_LEFT = '{commit} rebased onto {head} leaves nothing to land: its changes are on {target} already.'
+MAIN_MOVED = 'Main moved during the landing ({head} -> {now}): land again.'
+MERGE_MOVED = 'Main moved during the merge to {head}: stop for the owner (pending kept in {path}).'
+MERGE_REFUSED = '{branch}: merge into {target} refused: {why}'
+MERGE_LEFT = 'Main tree left changed by a failed merge: stop for the owner.'
+TREE_LEFT = ('Landing tree {tree} from an earlier run could not be removed: git worktree remove --force {tree}, then '
+             'land again.')
+LANDED = '{branch}: landed {commit} on {target} as {base}..{head}; tests: {tests}'
+FINISHED = '{branch}: landed {commit} on {target} as {base}..{head} (a killed run finished from {path})'
+
+
+@dataclass
+class Pending:
+    sha: str  # the branch-side commit
+    head: str  # the rebased tip the merge moves main to
+    base: str  # main's head when written (ruling 2)
+    at: str  # now.isoformat(timespec='seconds')
+
+
+@dataclass
+class BranchRecord:
+    landed: list[str]  # branch-side shas, oldest first (dev note 1)
+    pending: Pending | None
 
 
 def branch_record_path(common: Path, role: str) -> Path:
-    """The role's landing record: {`landed`: [sha], `pending`: {sha, head, at} | null}."""
+    """The role's landing record: {`landed`: [sha], `pending`: {sha, head, base, at} | null}."""
     return common / RECORD_FOLDER / RECORD_FILE.format(role=role)
+
+
+def landing_tree_path(common: Path, role: str) -> Path:
+    return common / RECORD_FOLDER / TREE_FOLDER.format(role=role)
 
 
 def land_branch(main: Path, branch: str, commit: str, env: Mapping[str, str], now: datetime, protected_ok: bool,
                 runner: Runner | None = None) -> list[str]:
-    """The lines to print; each refusal one LandError (sessions_land's exit table). Phase 2 (j353 T6) builds it."""
-    raise NotImplementedError('land --branch: j353 T6 phase 2')
+    """The lines to print; each refusal one LandError (sessions_land's exit table), and a refusal changes nothing (dev
+    note 4). The lock held for the whole landing; the landing written ahead as `pending` before the merge, so a rerun
+    after a kill finishes it once. runner None -> run_tests (patch_all reaches this module's name)."""
+    if not HEX_COMMIT.fullmatch(commit):
+        raise LandError(2, BAD_COMMIT.format(commit=sanitize(commit)))
+    role = _role(main, branch)
+    if _tip(main, branch) is None:
+        raise LandError(1, NO_BRANCH.format(branch=branch, main=main))
+    if not _is_ancestor(main, commit, 'refs/heads/' + branch):
+        raise LandError(1, NOT_ON_BRANCH.format(commit=commit, branch=branch))
+    common = common_dir(main)
+    with land_lock(common, f'land --branch {branch} {commit}', now):
+        batch = read_record(common)
+        if batch is not None:
+            raise LandError(1, BATCH_OPEN.format(number=batch.number, plan=batch.plan))
+        for stray in (common / RECORD_FOLDER).glob(RECORD_FILE.format(role='*') + '.*.tmp'):
+            _discard(stray)  # a killed writer's (ruling 1): every writer runs under this lock
+        record, existed = read_branch_record(common, role)
+        target, head = _main_at(main)
+        if record.pending is not None:
+            finished = _recovered(main, common, role, branch, target, record, record.pending, head)
+            if finished is not None and record.landed[-1] == commit:
+                _drop_tree(main, landing_tree_path(common, role))
+                return [finished]
+            existed = True
+        return _landed(main, common, role, branch, commit, (target, head), record, existed, env, now, protected_ok,
+                       run_tests if runner is None else runner)
+
+
+def _landed(main: Path, common: Path, role: str, branch: str, commit: str, at: tuple[str, str], record: BranchRecord,
+            existed: bool, env: Mapping[str, str], now: datetime, protected_ok: bool, runner: Runner) -> list[str]:
+    """The checks before any tree (landed already, on main, protected paths, private names), then the landing tree:
+    rebase, tests, pending written, merge. The tree removed after, whatever happened."""
+    target, head = at
+    path = branch_record_path(common, role)
+    if commit in record.landed or any(_is_ancestor(main, commit, done) for done in record.landed):
+        raise LandError(1, ALREADY.format(commit=commit, branch=branch, path=path))  # ruling 3
+    if _is_ancestor(main, commit, head):
+        raise LandError(1, ON_MAIN.format(commit=commit, target=target))
+    since = _last_landed(main, record.landed, commit)  # ruling 4: only the commits after it replayed
+    base = since or _merge_base(main, head, commit, target)
+    touched = protected_paths((_name(changed) for changed in _changed(main, base, commit)), PROTECTED_BRANCH)
+    if touched and not protected_ok:
+        raise LandError(1, NL.join([PROTECTED.format(branch=branch, commit=commit), *('  ' + sanitize(item)
+                                                                                     for item in touched)]))
+    names = read_names(main)
+    notes = _messages_checked(main, branch, f'{since or head}..{commit}', names)
+    tree = landing_tree_path(common, role)
+    if not _drop_tree(main, tree):  # a killed run's (ruling 8)
+        raise LandError(2, TREE_LEFT.format(tree=tree))
+    _add_tree(main, tree, commit)
+    try:
+        _rebase(tree, Path(_git_line(tree, 'rev-parse', '--absolute-git-dir')), branch, None, commit, head, names,
+                since)
+        tip = _git_line(tree, 'rev-parse', '--verify', 'HEAD')
+        if tip == head:
+            raise LandError(1, NOTHING_LEFT.format(commit=commit, head=head, target=target))
+        prepared = Prepared(head, commit, tip, tree.resolve(), notes)
+        tests = _tested(main / OUTPUT.format(role=role), branch, None, prepared, env, runner)
+        moved = _main_at(main)
+        if moved != at:
+            raise LandError(1, MAIN_MOVED.format(head=head, now=moved[1]))
+        pending = record.pending = Pending(commit, tip, head, now.isoformat(timespec='seconds'))
+        write_branch_record(common, role, record)
+        line = _merged(main, common, role, branch, target, record, pending, existed)
+        return [*notes, LANDED.format(branch=branch, commit=commit, target=target, base=head, head=tip, tests=tests)
+                if line is None else line]
+    finally:
+        _drop_tree(main, tree)
+
+
+def _merged(main: Path, common: Path, role: str, branch: str, target: str, record: BranchRecord, pending: Pending,
+            existed: bool) -> str | None:
+    """The merge, its pending written. Main's HEAD afterwards decides, whatever git's exit: at the tip -> landed
+    (None: the caller's line); at the base -> refused, the record as before; elsewhere -> pending kept, stop."""
+    before = _dirty(main)
+    merged = run_git(main, *NO_AUTOSTASH, 'merge', '--ff-only', pending.head, mutating=True)
+    head = _git_line(main, 'rev-parse', '--verify', 'HEAD')
+    if head == pending.head:
+        record.landed.append(pending.sha)
+        record.pending = None
+        write_branch_record(common, role, record)
+        return None
+    if head != pending.base:
+        raise LandError(2, MERGE_MOVED.format(head=head, path=branch_record_path(common, role)))
+    record.pending = None
+    if existed:
+        write_branch_record(common, role, record)
+    else:  # no record before this run: none after its refusal
+        path = branch_record_path(common, role)
+        _retried(lambda: path.unlink(missing_ok=True), path, 'remove')
+    if _dirty(main) != before:
+        raise LandError(2, NL.join([MERGE_LEFT, *_dirty(main)]))
+    why = _text(merged.stderr) or 'no reason given'
+    raise LandError(1, MERGE_REFUSED.format(branch=branch, target=target, why=why))
+
+
+def _recovered(main: Path, common: Path, role: str, branch: str, target: str, record: BranchRecord, pending: Pending,
+               head: str) -> str | None:
+    """Ruling 2, dev note 3: a killed run's pending landing settled before anything else. Main holds its result ->
+    landed, the line; main at its base -> it never merged: cleared, None; else refused naming the record."""
+    path = branch_record_path(common, role)
+    if head == pending.head or _is_ancestor(main, pending.head, head):
+        record.landed.append(pending.sha)
+        record.pending = None
+        write_branch_record(common, role, record)
+        return FINISHED.format(branch=branch, commit=pending.sha, target=target, base=pending.base, head=pending.head,
+                               path=path)
+    if head != pending.base:
+        raise LandError(1, PENDING_ELSEWHERE.format(branch=branch, sha=pending.sha, base=pending.base,
+                                                    head=pending.head, path=path, now=head))
+    record.pending = None
+    write_branch_record(common, role, record)
+    return None
+
+
+def _role(main: Path, branch: str) -> str:
+    """pi/<role> for a pi:<role> on the externals list; anything else (main, another harness's, a ref) -> 1."""
+    prefix = PI_BRANCH.format(role='')
+    role = branch[len(prefix):] if branch.startswith(prefix) else ''
+    with _reading(main) as conn:
+        listed = store.externals(conn) if conn is not None else []
+    if not role or not valid_name(PI_HARNESS + role) or PI_HARNESS + role not in listed:
+        raise LandError(1, NOT_PI_BRANCH.format(branch=sanitize(branch)))
+    return role
+
+
+def _main_at(main: Path) -> tuple[str, str]:
+    """(the branch main has checked out: the target, as land_lane's batch ref; its head)."""
+    symbolic = run_git(main, 'symbolic-ref', '-q', 'HEAD')
+    target = _text(symbolic.stdout)
+    if symbolic.returncode != 0 or not target:
+        raise LandError(1, DETACHED)
+    return target, _git_line(main, 'rev-parse', '--verify', 'HEAD')
+
+
+def _is_ancestor(main: Path, older: str, newer: str) -> bool:
+    """git's yes; a missing object (a landed sha gc'd away) is a no."""
+    return run_git(main, 'merge-base', '--is-ancestor', older, newer).returncode == 0
+
+
+def _last_landed(main: Path, landed: list[str], commit: str) -> str | None:
+    """The newest landed sha that is an ancestor of `commit`: the rebase replays only what follows it."""
+    best = None
+    for done in reversed(landed):
+        if _is_ancestor(main, done, commit) and (best is None or _is_ancestor(main, best, done)):
+            best = done
+    return best
+
+
+def _merge_base(main: Path, head: str, commit: str, target: str) -> str:
+    found = run_git(main, 'merge-base', head, commit)
+    if found.returncode != 0 or not _text(found.stdout):
+        raise LandError(1, NO_COMMON.format(commit=commit, target=target))
+    return _text(found.stdout)
+
+
+def _add_tree(main: Path, tree: Path, commit: str) -> None:
+    """The landing tree, detached at the branch-side commit: the Pi branch never checked out, never moved."""
+    try:
+        tree.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise LandError(2, f'Cannot create {tree.parent}: {error}') from None
+    added = run_git(main, 'worktree', 'add', '--detach', str(tree), commit, mutating=True)
+    if added.returncode != 0:
+        _drop_tree(main, tree)
+        raise LandError(2, f'git worktree add {tree} failed: {_text(added.stderr)}')
+
+
+def _drop_tree(main: Path, tree: Path) -> bool:
+    """The landing tree gone, its folder and git's entry (its folder gone too: remove --force twice drops the entry);
+    True when neither is left. Never `worktree prune`: other trees' entries stay as they are."""
+    if _listed_at(main, tree) is not None:
+        run_git(main, 'worktree', 'remove', '--force', '--force', str(tree), mutating=True)
+    if tree.exists():
+        shutil.rmtree(tree, ignore_errors=True)
+    return not tree.exists() and _listed_at(main, tree) is None
+
+
+def read_branch_record(common: Path, role: str) -> tuple[BranchRecord, bool]:
+    """(the role's record, whether its file exists); none yet -> empty. Unreadable or malformed -> 2."""
+    path = branch_record_path(common, role)
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return BranchRecord([], None), False
+    except OSError as error:
+        raise LandError(2, f'Cannot read {path}: {error}') from None
+    try:
+        return _parsed(json.loads(raw.decode('utf-8-sig'))), True
+    except ValueError as error:  # UnicodeDecodeError and JSONDecodeError are ValueErrors
+        raise LandError(2, f'{path} is not a landing record: {error}') from None
+
+
+def _parsed(data: Any) -> BranchRecord:
+    """Every sha a full commit id: they go to git as arguments, never an option."""
+    if not isinstance(data, dict):
+        raise ValueError('not a JSON object')
+    landed, pending = data.get('landed'), data.get('pending')
+    if not isinstance(landed, list) or not all(isinstance(sha, str) and HEX_COMMIT.fullmatch(sha) for sha in landed):
+        raise ValueError('"landed" is not a list of commit ids')
+    if pending is None:
+        return BranchRecord(landed, None)
+    if not isinstance(pending, dict) or not all(isinstance(pending.get(key), str) for key in PENDING_KEYS):
+        raise ValueError('"pending" is not {' + ', '.join(PENDING_KEYS) + '} or null')
+    if not all(HEX_COMMIT.fullmatch(pending[key]) for key in PENDING_KEYS[:3]):
+        raise ValueError('"pending" holds a sha that is not a commit id')
+    return BranchRecord(landed, Pending(*(pending[key] for key in PENDING_KEYS)))
+
+
+def write_branch_record(common: Path, role: str, record: BranchRecord) -> None:
+    """Under land_lock only (its holder removes a killed writer's temps), whole or not at all."""
+    path = branch_record_path(common, role)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise LandError(2, f'Cannot create {path.parent}: {error}') from None
+    write_whole(path, json.dumps(asdict(record), indent=2) + NL)

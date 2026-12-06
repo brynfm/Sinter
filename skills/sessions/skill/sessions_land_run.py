@@ -125,11 +125,12 @@ def land_lane(main: Path, plan: Path, task: str, env: Mapping[str, str], now: da
         return _merged(common, main, plan, record, lane, landing, rules, prepared.notes)
 
 
-def _tested(output: Path, task: str, branch: str, prepared: Prepared, env: Mapping[str, str], runner: Runner) -> str:
+def _tested(output: Path, task: str, branch: str | None, prepared: Prepared, env: Mapping[str, str],
+            runner: Runner) -> str:
     """Step 8: the lane's tests on its tip, the lane unchanged before and after. The runner's exit decides; its line
     only feeds the landing. The runner gets the whole environment, built here once, env's keys winning: its process
     needs the machine's (PATH, SYSTEMROOT) beside a caller's own (a test's config dir); production's env is
-    os.environ already."""
+    os.environ already. branch None: a detached tree (land --branch), its HEAD alone checked."""
     _unchanged(prepared.tree, branch, prepared.tip, task)
     code, result = runner(prepared.tree, prepared.head, output, {**os.environ, **env})
     _unchanged(prepared.tree, branch, prepared.tip, task)
@@ -142,9 +143,10 @@ def _tested(output: Path, task: str, branch: str, prepared: Prepared, env: Mappi
     raise LandError(3, f'Task {task}: tests could not prove it: {result} (output {output}).')
 
 
-def _unchanged(tree: Path, branch: str, tip: str, task: str) -> None:
+def _unchanged(tree: Path, branch: str | None, tip: str, task: str) -> None:
     at = run_git(tree, 'rev-parse', '--verify', 'HEAD')
-    if at.returncode != 0 or _text(at.stdout) != tip or _tip(tree, branch) != tip or not _clean(tree):
+    if (at.returncode != 0 or _text(at.stdout) != tip or (branch is not None and _tip(tree, branch) != tip)
+            or not _clean(tree)):
         raise LandError(1, LANE_CHANGED.format(task=task))
 
 
@@ -294,11 +296,14 @@ def _dirty(tree: Path) -> list[str]:
     return entries
 
 
-def _rebase(tree: Path, git_dir: Path, task: str, branch: str, old: str, head: str, names: Names) -> None:
+def _rebase(tree: Path, git_dir: Path, task: str, branch: str | None, old: str, head: str, names: Names,
+            upstream: str | None = None) -> None:
     """Step 4: the lane branch rebased onto the batch head in its own tree (mutating: no timeout, auto gc off). A
     conflict is aborted (this run's own rebase only) and the branch proved back at `old`, the tree clean -> 1; any
-    other failure, or an abort that fails or does not restore -> 2 with git's words, scrubbed of listed names."""
-    ran = run_git(tree, 'rebase', head, mutating=True)
+    other failure, or an abort that fails or does not restore -> 2 with git's words, scrubbed of listed names.
+    land --branch: branch None = a detached tree (HEAD proved back); upstream = only the commits after it replayed
+    (`rebase --onto head upstream`)."""
+    ran = run_git(tree, 'rebase', *(('--onto', head, upstream) if upstream else (head,)), mutating=True)
     if ran.returncode == 0:
         return
     unmerged = run_git(tree, 'ls-files', '-u', '-z')
@@ -310,10 +315,10 @@ def _rebase(tree: Path, git_dir: Path, task: str, branch: str, old: str, head: s
     aborted = run_git(tree, 'rebase', '--abort', mutating=True)
     if aborted.returncode != 0:
         raise LandError(2, f'Task {task}: rebase --abort failed in {tree}: {scrubbed(aborted.stderr, names)}')
-    now = _git_line(tree, 'rev-parse', '--verify', 'refs/heads/' + branch)
+    now = _git_line(tree, 'rev-parse', '--verify', 'HEAD' if branch is None else 'refs/heads/' + branch)
     if now != old or _in_progress(git_dir) or not _clean(tree):
-        raise LandError(2, f'Task {task}: rebase --abort left {branch} at {now} (was {old}) or the tree not clean in '
-                           f'{tree}: {scrubbed(aborted.stderr, names) or scrubbed(ran.stderr, names)}')
+        raise LandError(2, f'Task {task}: rebase --abort left {branch or "HEAD"} at {now} (was {old}) or the tree not '
+                           f'clean in {tree}: {scrubbed(aborted.stderr, names) or scrubbed(ran.stderr, names)}')
     raise LandError(1, f'Task {task}: conflict rebasing onto {head} ({", ".join(paths)}): resume the builder to repair '
                        'in its tree.')
 

@@ -1051,7 +1051,8 @@ def build_parser() -> argparse.ArgumentParser:
     batching.add_argument('range', nargs='?', help='with --lane-paths: <base>..<head>')
     batching.add_argument('--repo', help='with --lane-paths: the repo (default: the current one)')
     landing = commands.add_parser('land', help="land a batch's lanes on main one by one, tests run on each: --open, "
-                                               '--agents, <plan> <task>, --accept, --close; --snapshot, --status')
+                                               '--agents, <plan> <task>, --accept, --close; --snapshot, --status; '
+                                               "--branch: a Pi session's commit")
     modes = landing.add_mutually_exclusive_group()
     for flag, what in (('open', 'store the batch record: <plan> <n>'), ('agents', 'name lane agents: <task>=<id> ...'),
                        ('accept', 'take main as it is now'), ('close', 'remove the record'),
@@ -1062,6 +1063,10 @@ def build_parser() -> argparse.ArgumentParser:
     landing.add_argument('pairs', nargs='*', help='with --agents: <task id>=<agent id>')
     landing.add_argument('--given-up', action='append', dest='given_up', default=[], metavar='TASK',
                          help='with --close: a lane given up, not landed')
+    landing.add_argument('--branch', help="land a Pi session's branch pi/<role> up to --commit (no batch open)")
+    landing.add_argument('--commit', help='with --branch: the full sha of the last commit to land')
+    landing.add_argument('--protected-ok', action='store_true', dest='protected_ok',
+                         help='with --branch: protected paths allowed, after the owner said yes to each')
     projecting = commands.add_parser('project', help='a delivery date and its tasks: new "<name>", or p<id> to show, '
                                                      'change, close or reopen it')
     projecting.add_argument('words', nargs='*', help='new "<name>" | p<id> [done | drop | reopen]')
