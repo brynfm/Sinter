@@ -114,7 +114,10 @@ _EMBEDDED_PATH = re.compile(r'[A-Za-z]:[\\/]|[\\/~$%]')
 _SHORT_NAME = re.compile(r'[^~\\]{1,6}~\d+(\.[^.\\]{0,3})?')  # 8.3 alias: cannot be placed by text
 _BASH_OPERATOR = re.compile(r'>\||&>>?|[<>]+&?|\|\||&&|\|&|;;|[;&|\n()]')
 _CMD_OPERATOR = re.compile(r'[<>]+&?|\|\||&&|[&|()\n]')
-_HEREDOC = re.compile(r'(?<!<)<<(?!<)(-?)[ \t]*(?:\'([^\'\n]*)\'|"([^"\n]*)"|(\\?)([A-Za-z_][\w.-]*))')
+_HEREDOC = re.compile(r'(?<!<)<<(?!<)(-?)[ \t]*(?:\'([^\'\n]*)\'|"([^"\n]*)"|(\\?)([A-Za-z_][\w.-]*))'
+                      r'(?=[\s;&|<>()]|$)')  # T8 fix3 H1: bash's delimiter word ends here too (`<<EOF$x`: no match)
+DATA_CONSUMERS = frozenset({'cat', 'tee', 'read', 'wc', 'head', 'tail', 'grep', 'sort', 'jq'})  # heredoc body = data
+_NEST_OPENERS = (('$((', None), ('$(', ')'), ('<(', ')'), ('>(', ')'), ('${', '}'), ('$[', ']'), ('`', '`'))
 _WILDCARD = re.compile(r'[*?[]')
 _PIP_PROGRAM = re.compile(r'pip\d*(\.\d+)?')
 _PYTHON_PROGRAM = re.compile(r'(python|pythonw)\d*(\.\d+)?|py')
@@ -362,16 +365,45 @@ def _lex(text: str, cmd: bool = False) -> list[tuple[str, str]]:
     return tokens
 
 
-def _strip_heredocs(text: str) -> tuple[str, bool, list[str]]:
-    """(text without heredoc bodies, unsafe, bodies). Unquoted delimiter + `$(` or backtick in a body -> unsafe (it
+def _heredoc_reader(before: str, after: str) -> tuple[str, str]:
+    """T8 fix3 H1: (kind, program) reading a heredoc, from its simple command's text before and after the operator:
+    'data' (DATA_CONSUMERS, no xargs turning the body into arguments), 'shell' (a shell reading its input:
+    _shell_input judges it), 'run' (anything else, '' = no program found: body judged as commands, plus review)."""
+    try:
+        head, tail = _lex(before), _lex(after)
+    except ValueError:
+        return 'run', ''
+    head = head[max((index for index, (kind, _) in enumerate(head) if kind == 's'), default=-1) + 1:]
+    tokens = head + [('r', '<<'), ('w', '')] + tail[:next((i for i, (kind, _) in enumerate(tail) if kind == 's'),
+                                                          len(tail))]
+    words = [text for index, (kind, text) in enumerate(tokens)
+             if kind == 'w' and not (index and tokens[index - 1][0] == 'r')]
+    start = _wrappers(words)[0]
+    if start >= len(words) or any(_program_name(word) == 'xargs' for word in words[:start]):
+        return 'run', ''
+    program, arguments = _program_name(words[start]), words[start + 1:]
+    if program in DATA_CONSUMERS:
+        return 'data', program
+    if program == 'cmd' and not any(_CMD_RUN_SWITCH.fullmatch(word) for word in arguments) \
+            or program in SHELL_PROGRAMS and not any(_SHELL_RUN_FLAG.fullmatch(word) for word in arguments):
+        return 'shell', program
+    return 'run', program
+
+
+def _strip_heredocs(text: str) -> tuple[str, bool, list[str], list[str]]:
+    """(text without heredoc bodies, unsafe, bodies, programs whose bodies stay inline). T8 fix3 H1: a body is cut
+    out only for a 'data' or 'shell' reader (_heredoc_reader); any other stays in the text, judged as commands. `<<`
+    inside `$(`, `<(`, `>(`, `${`, `$[`, backticks, after `$'`, or no readable delimiter -> nothing cut (the lexer
+    judges it all). Unquoted delimiter + `$(` or backtick in a body -> unsafe (it
     runs). Bodies are data unless a shell reads them as commands (_judge_bash judges them then).
     One pass with bash quoting (T8 fix I1): `<<` counts only outside quotes and comments; bodies start at the next
     newline outside quotes. A missing delimiter -> text unchanged (the lexer judges it all).
     T8 fix2 N1: no heredoc inside `((`/`$((` (a shift), `[[ ]]`, a `$(...)` or backtick inside "...", nor later on a
     line that opened `((` (stricter where the paren count could close early)."""
-    kept, bodies, pending, unsafe = [], [], [], False
+    kept, bodies, pending, unsafe, inline, unchanged = [], [], [], False, [], (text, False, [], [])
     index, start, state = 0, 0, ''  # state: '' code, "'", '"' or '`' (inside `((`) quoted, '#' comment
     parens, testing, arithmetic_line = 0, False, False  # open parens of a `((`; inside `[[ ]]`; line opened `((`
+    nest: list[str] = []  # closers of open substitutions and expansions (_NEST_OPENERS)
     while index < len(text):
         char = text[index]
         if state == '#' and char == '\n':
@@ -387,13 +419,29 @@ def _strip_heredocs(text: str) -> tuple[str, bool, list[str]]:
                 try:
                     index = _closing(text, index + 1, '(', ')') if char == '$' else text.index('`', index + 1)
                 except ValueError:
-                    return text, False, []
+                    return unchanged
         elif state == '#':
             pass
         elif char == '\\':
             index += 1
+        elif text.startswith("$'", index):
+            return unchanged  # ANSI-C quoting: its `\'` keeps the quote open, the scanner cannot follow it
         elif char in '\'"' or char == '`' and parens:
             state = char
+        elif char == '<' and text.startswith('<<<', index):
+            index += 3
+            continue
+        elif not parens and nest and char == nest[-1]:
+            nest.pop()
+        elif not parens and (opener := next((pair for pair in _NEST_OPENERS if text.startswith(pair[0], index)), None)):
+            if opener[1] is None:  # `$((`: the `((` below reads it
+                index += 1
+                continue
+            nest.append(opener[1])
+            index += len(opener[0])
+            continue
+        elif not parens and nest and char == {')': '(', ']': '[', '}': '{'}.get(nest[-1]):
+            nest.append(nest[-1])
         elif char == '(' and text.startswith('((', index) and not parens:
             parens, arithmetic_line, index = 2, True, index + 2
             continue
@@ -405,18 +453,21 @@ def _strip_heredocs(text: str) -> tuple[str, bool, list[str]]:
             testing = False
         elif char == '#' and not parens and (index == 0 or text[index - 1] in ' \t\n;&|()<>'):
             state = '#'
-        elif char == '<' and not (parens or testing or arithmetic_line) and (hit := _HEREDOC.match(text, index)):
+        elif char == '<' and text.startswith('<<', index) and not (parens or testing or arithmetic_line):
+            hit = _HEREDOC.match(text, index)
+            if nest or hit is None:
+                return unchanged  # inside a substitution, or a delimiter bash reads otherwise: the lexer judges all
             pending.append(hit)
             index = hit.end()
             continue
         elif char == '\n' and pending:
-            if parens or testing:
-                return text, False, []  # bodies inside an open `((` or `[[`: the lexer judges it all
+            if parens or testing or nest:
+                return unchanged  # bodies inside an open `((`, `[[` or substitution: the lexer judges it all
             kept.append(text[start:index + 1])
             position = index + 1
             for hit in pending:
                 delimiter = hit.group(2) if hit.group(2) is not None else hit.group(3) or hit.group(5)
-                body, found = [], False
+                body, found, body_start = [], False, position
                 while position <= len(text) and not found:
                     end = text.find('\n', position)
                     end = len(text) if end < 0 else end
@@ -425,18 +476,23 @@ def _strip_heredocs(text: str) -> tuple[str, bool, list[str]]:
                     found = row == delimiter or bool(hit.group(1)) and row.lstrip('\t') == delimiter
                     if not found:
                         body.append(row)
-                if not found:
-                    return text, False, []
                 expands = hit.group(5) is not None and not hit.group(4)
+                if not found or expands and any(row.endswith('\\') for row in body):
+                    return unchanged  # bash joins `\` newline in such a body: its delimiter line may differ
+                kind, program = _heredoc_reader(text[start:hit.start()], text[hit.end():index])
+                if kind == 'run':  # T8 fix3 H1: a reader that may run it: the body stays, judged as commands
+                    kept.append(text[body_start:position])
+                    inline.append(program)
+                    continue
                 unsafe = unsafe or expands and any('$(' in line or '`' in line for line in body)
                 bodies.append('\n'.join(body))
             pending, index, start = [], position, position
             continue
         index += 1
     if pending:
-        return text, False, []
+        return unchanged
     kept.append(text[start:])
-    return ''.join(kept), unsafe, bodies
+    return ''.join(kept), unsafe, bodies, inline
 
 
 @dataclass(frozen=True)
@@ -636,8 +692,9 @@ def _unit_path_words(unit: _Unit) -> list[tuple[str, bool, bool]]:
             continue
         if redirection is not None:
             operator, redirection = redirection, None
-            if operator.startswith('<<') or (operator.endswith('&') and re.fullmatch(r'\d+|-', text)):
-                continue  # heredoc delimiter, here-string data, fd duplication
+            if operator.startswith('<<') and '$(' not in text and '`' not in text \
+                    or operator.endswith('&') and re.fullmatch(r'\d+|-', text):
+                continue  # heredoc delimiter, here-string data (a substitution in it runs: T8 fix3), fd duplication
             found.append((text, False, True))
         elif not (switches and _CMD_SWITCH.fullmatch(text)):
             found.extend((part, index == program_index and part == text, False) for part in _candidates(text))
@@ -1052,9 +1109,10 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
     targets = _guarded_targets(policy, cwd) if targets is None else targets  # once per call: nested text shares them
     findings: list[tuple[str, str] | None] = []
     paths: list[str | None] = []
-    text, unsafe_body, bodies = (command, False, []) if cmd else _strip_heredocs(command)
+    text, unsafe_body, bodies, inline = (command, False, [], []) if cmd else _strip_heredocs(command)
     if unsafe_body:
         findings.append((REVIEW, 'heredoc body runs a command'))
+    findings.extend((REVIEW, f'heredoc fed to {name or "an unnamed program"}, which may run it') for name in inline)
     try:
         if depth > MAX_NESTING:
             raise ValueError('commands nested too deep')

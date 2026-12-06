@@ -143,6 +143,20 @@ CLASSIFY_ROWS = [
     (bash('echo "$(echo "<<y")"\nrm -rf /c/Users/real/.claude\ny'), guard.REAL_ROOT),  # quotes of a substitution
     (bash('echo "`echo "<<y"`"\nrm -rf /c/Users/real/.claude\ny'), guard.REAL_ROOT),
     (bash('(( x = 1<<2 ))\ncat <<EOF > /dev/null\nrm -rf /c/Users/real/.claude\nEOF'), guard.ALLOW),  # next line: heredoc
+    # T8 fix3 H1: a body is data only for a data consumer; `<<` inside `$[`, `${`, `$(`, backticks, after `$'`, with a
+    # delimiter bash reads longer, or a body joined by `\` newline: everything judged. Other readers: judged + review.
+    (bash('echo $[1<<y]\nrm -rf /c/Users/real/.claude\ny'), guard.REAL_ROOT),
+    (bash('echo ${x:1<<y}\nrm -rf /c/Users/real/.claude\ny'), guard.REAL_ROOT),
+    (bash('echo `cat <<y`\nrm -rf /c/Users/real/.claude\ny'), guard.REAL_ROOT),
+    (bash('x=$(echo <<y)\nrm -rf /c/Users/real/.claude\ny'), guard.REAL_ROOT),
+    (bash('python - <<EOF\nimport os\nEOF'), guard.REVIEW),
+    (bash("cat <<'EOF'\nhello\nEOF"), guard.ALLOW),
+    (bash("cat <<< $'\\'<<y'\\'\nrm -rf /c/Users/real/.claude\ny"), guard.REAL_ROOT),
+    (bash('cat <<EOF\nEO\\\nF\nrm -rf /c/Users/real/.claude\nEOF'), guard.REAL_ROOT),
+    (bash('cat <<EOF$x\nd\nEOF$x\nrm -rf /c/Users/real/.claude\nEOF'), guard.REAL_ROOT),
+    (bash('foo <<y\nrm -rf /c/Users/real/.claude\ny'), guard.REAL_ROOT),
+    (bash('cat <<< $(rm -rf /c/Users/real/.claude)'), guard.REVIEW),
+    (bash('bash -c "source /dev/stdin" <<y\nrm -rf /c/Users/real/.claude\ny'), guard.REAL_ROOT),
     # T8 fix M1, M2: editor extension changes, git credential helpers, uv pip reach the real machine.
     (bash('code --uninstall-extension x'), guard.REAL_ROOT),
     (bash('code --update-extensions'), guard.REAL_ROOT),
