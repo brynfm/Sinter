@@ -128,7 +128,7 @@ def test_window_and_migrate_quiet_rules_agree(tmp_path):
         (212, 1, 'claude.exe', f'claude --add-dir {built.root.as_posix()}/projects', None),  # names the scope
         (213, 1, 'electron', '/usr/share/visual studio code/electron --type=main', None),  # window rule, T14b
         (214, 1, 'node.exe', 'node C:/npm/node_modules/@anthropic-ai/sdk/x.js', None),  # window rule, T14b
-        # migrate only: the window's F1 lets these pass (main fix reported by T14b); migrate refuses them itself
+        # main ff1e997 closed these window gaps (T14b): both sides block them
         (301, 1, 'Code Helper (Renderer).exe', 'code helper', None),
         (302, 1, 'Antigravity Helper.exe', 'antigravity helper', None),
         (303, 1, 'python.exe', f'python {claude}/{NEW_STATE}/x.py', None),  # the new state folder
@@ -136,7 +136,7 @@ def test_window_and_migrate_quiet_rules_agree(tmp_path):
     ]
     own = {100, 101}
     roots = window.Roots.from_env(built.env, checkout)
-    checkout_rule, window_gaps = {211}, {301, 302, 303, 304}
+    checkout_rule, window_gaps = {211}, set()
     for scope in (None, built.root):
         window_lines = window.quiet_blockers(roots, [window.Proc(*row) for row in rows], own, env=built.env,
                                              scope=scope)
@@ -150,8 +150,8 @@ def test_window_and_migrate_quiet_rules_agree(tmp_path):
         assert window_blocks <= migrate_blocks | checkout_rule, (scope, window_lines, migrate_lines)
         assert window_blocks >= checkout_rule | {206, 207, 208}, (scope, window_lines)
         assert not window_blocks & {100, 101, 209, 210}, (scope, window_lines)
-        assert migrate_blocks >= ({303, 304} if scope else window_gaps), (scope, migrate_lines)
-    assert window_blocks == {206, 207, 208, 211, 212}  # scoped: only processes naming the scope
+        assert migrate_blocks >= {303, 304}, (scope, migrate_lines)
+    assert window_blocks == {206, 207, 208, 211, 212, 303, 304}  # scoped: only processes naming the scope
 
 
 # --- the window's own code reading real migrate runs (R2-I5, W4-I2, W4-I3) ---
