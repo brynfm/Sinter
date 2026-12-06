@@ -106,7 +106,7 @@ class _Record:
     holders: list[Holder]
     waiters: list[Waiter]
     freed: list[tuple[Waiter, str]]  # with the moment its release freed it
-    stale: list[dict[str, Any]]  # engine steps read as stale: the coordinator's board shows each once
+    stale: list[dict[str, Any]]  # holds read as stale: every board shows each distinct note for KEEP_HOURS
 
 
 # -- keys, paths, the lock ------------------------------------------------------------------------------------------
@@ -130,7 +130,8 @@ def gpu_path(env: Mapping[str, str]) -> Path:
 
 @contextlib.contextmanager
 def gpu_lock(env: Mapping[str, str], now: datetime) -> Iterator[None]:
-    """gpu.lock beside gpu.json (pi_file_lock): re-entrant in one thread; a lock that cannot be made -> GpuUnreachable."""
+    """gpu.lock beside gpu.json (pi_file_lock): re-entrant in one thread; a lock that cannot be made ->
+    GpuUnreachable."""
     path = gpu_path(env).with_name(LOCK_FILE)
     with contextlib.ExitStack() as stack:
         try:
@@ -735,14 +736,8 @@ def add_gpu_parser(commands: argparse._SubParsersAction) -> None:
 
 
 def _gathered(env: Mapping[str, str]) -> tuple[list[Holder], list[str]]:
-    """Live server.json servers and the loopback endpoints answering, read before any lock (D2d). sessions_pi_server
-    (j272 Task 4) brings both; before it exists there are none. Imported here: it imports this module."""
-    try:
-        import sessions_pi_server
-    except ModuleNotFoundError as error:
-        if error.name != 'sessions_pi_server':
-            raise
-        return [], []
+    """Live server.json servers and the loopback endpoints answering, read before any lock (D2d)."""
+    import sessions_pi_server  # lazy: it imports this module
     return sessions_pi_server.live_servers(env), sessions_pi_server.probe_endpoints(env)
 
 

@@ -86,8 +86,8 @@ NOT_LOCAL = '{provider} is on-demand, so its server runs on this machine: its ba
 LOG_FAILED = 'The server log {path} cannot be rotated ({detail}): close what holds it open, then run again.'
 NOT_UP = 'No local model server of {provider} is up.'
 LEASE_GONE = 'The local model server of {provider} holds no lease for {job} now (stopped meanwhile): run again.'
-JOB_HELD = ('{job} already holds the local model server of {provider}: another pi run of {job} is starting. Wait '
-            'for it (pi status).')
+JOB_HELD = ('{job} already holds the local model server of {provider}: another pi run of {job} is starting. Run '
+            'again once it ends (pi status shows it).')
 NOT_YOURS = "Not stopped: other sessions use {provider} ({uses}): only the user's terminal stops it."
 
 

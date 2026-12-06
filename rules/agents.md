@@ -63,7 +63,8 @@ Local models: the user sets a provider up in their own terminal (`sessions.py pi
 on-demand one starts its server, `--keep-up` keeps it up after the run; `pi local status|stop`. GPU: an engine step on the
 GPU runs between `sessions.py gpu take --kind engine --job j<id>` and `gpu release` (exit 75 = held, wait); `gpu need
 j<id> engine|local|none` records a job's need (a `--task` line: `go --needs gpu:engine|gpu:local`); `go` then may
-answer GPU held: wait. A `GPU free: ... - send it one line` line: send that session one line.
+answer GPU held: wait. A hold left after its step: the coordinator's `sessions.py gpu free j<id>`.
+A `GPU free: ... - send it one line` line: send that session one line.
 
 Worktrees (each holds its own build output; only an unchanged one is removed by itself):
 - Sequential builders: main tree, no `isolation`. `isolation: "worktree"` only for agents running at once.

@@ -32,7 +32,7 @@ from sessions_pi_state import (ENDED_STATES, RUNS_FOLDER, RunView, _write_atomic
 
 DOWN_SUFFIX = '.down'  # <localRoot>/servers/<provider>.down: the jobs an always-on endpoint was found down for (M3)
 
-KEEP_UP_ON_DEMAND = '--keep-up keeps an on-demand local model server up: {model} runs on {provider}, not one.'
+KEEP_UP_ON_DEMAND = '--keep-up keeps an on-demand local model server up: {model} runs on {provider}, which has none.'
 AT_ONCE_PROVIDER = ('{provider} is an on-demand local provider: one run on it at once ({runs} runs on it now): wait '
                     'for it to end (pi status).')
 DISPATCHER_KEY = ("{variable} is in this session's environment: a local provider's key goes to Pi's process only. "
