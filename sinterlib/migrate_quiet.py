@@ -29,6 +29,9 @@ VSCODE_NAMES = frozenset({'code', 'codeinsiders'})
 ANTIGRAVITY_NAMES = frozenset({'antigravity', 'agy'})
 HELPER_PREFIXES = {'VS Code': ('codehelper', 'codeinsidershelper'), 'Antigravity': ('antigravityhelper',)}
 CLAUDE_MARKERS = ('@anthropic-ai/claude-code', 'anthropic.claude-code')  # a node-run or extension-hosted Claude Code
+# The window's F1 rules (scripts/sinter_window.py CLAUDE_NODE_MARKS, VSCODE_ELECTRON_MARK): M1 blocks all F1 does
+NODE_CLAUDE_MARKS = ('claude-code', '@anthropic-ai')  # a `node` process naming either is Claude Code
+ELECTRON_VSCODE_MARK = 'visual studio code'  # an `electron` process naming it is VS Code
 PI_CLEAR_HINT = ('`sessions.py pi status` ends a run whose runner is gone; `sessions.py pi stop {run}` stops a live one')
 PI_ENDED_STATES = ('done', 'failed', 'stopped', 'over-budget')  # sessions_pi_state.ENDED_STATES: kept in step by hand
 PI_FOLDER = 'pi'
@@ -229,8 +232,11 @@ def _kind(each: Proc) -> str | None:
     kind = _kind_of(_stem(each.name)) or _kind_of(_stem(_first_token(each.command)))
     if kind:
         return kind
-    text = _norm(each.command)
-    return 'Claude Code' if any(marker in text for marker in CLAUDE_MARKERS) else None
+    text, stem = _norm(each.command), _stem(each.name)
+    if any(marker in text for marker in CLAUDE_MARKERS) or (stem == 'node' and any(
+            mark in text for mark in NODE_CLAUDE_MARKS)):
+        return 'Claude Code'
+    return 'VS Code' if stem == 'electron' and ELECTRON_VSCODE_MARK in text else None
 
 
 def quiet_blockers(procs: list[Proc] | None, own: set[int], folders: list[Path], pi_runs_open: list[str],
