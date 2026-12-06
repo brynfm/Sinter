@@ -512,3 +512,62 @@ def test_free_is_coordinator_only(tmp_path, capsys):
 def test_bad_job_handle_refused(tmp_path):
     with pytest.raises(Refusal, match='not a job handle'):
         gpu.run_gpu(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path)}, NOW, gpu_args('need', 'seven', 'engine'))
+
+
+# -- final fix pass (j352: final review M6, ledger T3-N2, T7-R1, T8-M1, T9-M1, T9-M2) ---------------------------------
+
+
+def test_busy_lock_is_a_wait_for_release_and_need(tmp_path, capsys, monkeypatch):
+    """Ledger T7-R1 (plan: 75 for every wait): gpu release and gpu need exit 75 on a busy gpu.lock, as take does."""
+    held, done = threading.Event(), threading.Event()
+
+    def holder():
+        with gpu.gpu_lock(env(), NOW):
+            held.set()
+            done.wait(30)
+
+    monkeypatch.setattr(gpu, 'LOCK_WAIT_SECONDS', 0.1)
+    thread = threading.Thread(target=holder)
+    thread.start()
+    try:
+        assert held.wait(30)
+        for verb in (('release',), ('need', 'j7', 'engine')):
+            assert cli(tmp_path, 'gpu', *verb, **session_env(SID_A, 100)) == 75
+            assert capsys.readouterr().out.startswith('Another command is changing the GPU record (')
+    finally:
+        done.set()
+        thread.join(30)
+
+
+def test_take_keeps_its_waiter_for_the_other_kind(tmp_path):
+    """Ledger T3-N2: a take clears only its own kind's waiting entry."""
+    alpha, beta = roots(tmp_path)
+    take('local', alpha)
+    take('engine', beta, session=SID_B, job='j9', pid=101)  # waits for engine
+    assert take('local', beta, session=SID_B, job='j9', pid=101)[0]  # same kind as the holder: taken
+    assert record()['waiters'] == [{'root': gpu.root_key(beta), 'session': SID_B, 'job': 'j9', 'kind': 'engine'}]
+
+
+def old_record(tmp_path):
+    """gpu.json: a freed waiter and a stale note past KEEP_HOURS, and a freed waiter whose stamp cannot be read."""
+    old = gpu._stamp(NOW - timedelta(hours=gpu.KEEP_HOURS + 1))
+    here = gpu.root_key(project(tmp_path))
+    gpu.gpu_path(env()).write_text(json.dumps({
+        'holders': [],
+        'freed': [{'root': here, 'session': SID_B, 'job': 'j9', 'kind': 'local', 'at': old},
+                  {'root': here, 'session': SID_C, 'job': 'j8', 'kind': 'local', 'at': 'yesterday'}],
+        'stale': [{'kind': 'engine', 'root': here, 'session': SID_A, 'job': 'j7', 'what': 'engine step',
+                   'since': old, 'at': old}]}), encoding='utf-8')
+
+
+def test_freed_waiters_past_keep_hours_hidden_from_every_reader(tmp_path):
+    """Final review M6: the reader settle uses cuts at KEEP_HOURS, as freed_lines does; an unreadable stamp too."""
+    old_record(tmp_path)
+    assert gpu.freed_waiters(env(), NOW) == []
+
+
+def test_bare_gpu_hides_old_and_unreadable_entries(tmp_path, capsys):
+    """Ledger T8-M1 (stale note cut on read), T9-M1 (unreadable stamp hidden), T9-M2 (freed past KEEP_HOURS)."""
+    old_record(tmp_path)
+    assert cli(tmp_path, 'gpu', **session_env(SID_A, 100)) == 0
+    assert capsys.readouterr().out == 'GPU: free\n'

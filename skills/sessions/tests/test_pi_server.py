@@ -1194,3 +1194,19 @@ def test_kill_skips_reused_pid():
         if child.poll() is None:
             child.kill()
             child.wait(timeout=15)
+
+
+def test_gpu_lock_busy_is_a_wait_for_a_run(tmp_path, machine, monkeypatch):
+    """Final review M3 (plan: 75 for every wait): gpu.lock busy past its wait, at the check or at the take, is
+    MachineBusy (exit 75), with nothing left behind."""
+    p = set_up(provider())
+
+    def busy(*args, **kwargs):
+        raise gpu.GpuBusy('Another command is changing the GPU record (pid 1).')
+
+    for name in ('gpu_wait', 'take'):
+        with monkeypatch.context() as patch:
+            patch.setattr(server, name, busy)
+            with pytest.raises(server.MachineBusy, match='changing the GPU record'):
+                start(p, lease(tmp_path))
+        assert machine.spawned == [] and not is_up(p)

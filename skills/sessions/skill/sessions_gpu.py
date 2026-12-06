@@ -403,9 +403,11 @@ def take(env: Mapping[str, str], kind: str, root: str | os.PathLike[str], sessio
         record.holders = [held for held in record.holders
                           if (held.kind, held.root, held.session, held.job) != (kind, holder.root, session, job)]
         record.holders.append(holder)
-        mine = (holder.root, session, job)
-        record.waiters = [waiter for waiter in record.waiters if (waiter.root, waiter.session, waiter.job) != mine]
-        record.freed = [(waiter, at) for waiter, at in record.freed if (waiter.root, waiter.session, waiter.job) != mine]
+        mine = (holder.root, session, job, kind)  # T3-N2: its waiter for the other kind still waits
+        record.waiters = [waiter for waiter in record.waiters
+                          if (waiter.root, waiter.session, waiter.job, waiter.kind) != mine]
+        record.freed = [(waiter, at) for waiter, at in record.freed
+                        if (waiter.root, waiter.session, waiter.job, waiter.kind) != mine]
         _save(path, record, now, closed)
         return True, holder
 
@@ -514,16 +516,20 @@ def consume_freed(env: Mapping[str, str], root: str | os.PathLike[str], session:
         return mine
 
 
-def freed_waiters(env: Mapping[str, str]) -> list[Waiter]:
-    """Waiters a release freed that have not run go or gpu take since (boards and `sessions.py gpu` show them)."""
-    return [waiter for waiter, _ in _load(gpu_path(env)).freed]
+def freed_waiters(env: Mapping[str, str], now: datetime | None = None) -> list[Waiter]:
+    """Waiters a release freed that have not run go or gpu take since; with `now`, only those within KEEP_HOURS
+    (M6: the one reader settle, boards and `sessions.py gpu` use). One read, no lock, nothing written."""
+    freed = _load(gpu_path(env)).freed
+    if now is None:
+        return [waiter for waiter, _ in freed]
+    cutoff = now - timedelta(hours=KEEP_HOURS)
+    return [waiter for waiter, at in freed if (_moment(at) or cutoff) > cutoff]
 
 
 def freed_lines(env: Mapping[str, str], root: str | os.PathLike[str], now: datetime) -> list[str]:
     """R2: wake_lines of the freed waiters still within KEEP_HOURS. One read of the record; no lock, nothing written
     (`gpu` and every project's board show them)."""
-    cutoff = now - timedelta(hours=KEEP_HOURS)
-    return wake_lines([waiter for waiter, at in _load(gpu_path(env)).freed if (_moment(at) or cutoff) > cutoff], root)
+    return wake_lines(freed_waiters(env, now), root)
 
 
 # -- needs ----------------------------------------------------------------------------------------------------------
@@ -649,10 +655,11 @@ def _stale_text(note: Mapping[str, Any]) -> str:
 
 
 def gpu_lines(env: Mapping[str, str], now: datetime) -> list[str]:
-    """`gpu` and the board: gpu_line, then one line per stale note (an engine step released as too old; gpu.json
-    keeps a note KEEP_HOURS). One read of the record; nothing written."""
-    record = _load(gpu_path(env))
-    return [_line(record, now), *dict.fromkeys(_stale_text(note) for note in record.stale)]  # a repeat shows once
+    """`gpu` and the board: gpu_line, then one line per stale note (an engine step released as too old) within
+    KEEP_HOURS (T8-M1: cut on read too). One read of the record; nothing written."""
+    record, cutoff = _load(gpu_path(env)), now - timedelta(hours=KEEP_HOURS)
+    notes = [note for note in record.stale if (_moment(note['at']) or cutoff) > cutoff]
+    return [_line(record, now), *dict.fromkeys(_stale_text(note) for note in notes)]  # a repeat shows once
 
 
 def wake_lines(waiters: list[Waiter], root: str | os.PathLike[str]) -> list[str]:
@@ -737,9 +744,7 @@ def run_gpu(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Na
             return 0
         print('\n'.join([*gpu_lines(env, now), *freed_lines(env, project, now)]))
         return 0
-    except GpuBusy as busy:
-        if verb != 'take':
-            raise
+    except GpuBusy as busy:  # T7-R1: a wait for every verb (plan: 75)
         print(busy)
         return MACHINE_BUSY
     except GpuUnreachable as error:

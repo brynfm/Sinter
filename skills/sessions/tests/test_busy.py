@@ -218,3 +218,13 @@ def test_the_stubs_refuse_the_real_readers_by_default():
     for reader in (sessions_busy.free_vram_gb, sessions_busy.available_ram_gb):
         with pytest.raises(AssertionError, match='test touched the real'):
             reader()
+
+
+@pytest.mark.real_machine_readers
+def test_free_vram_skips_an_unreadable_gpu_row():
+    """Ledger T1-M4: one GPU answering N/A no longer hides the others: its row is skipped."""
+    def run(command, **options):
+        return type('Done', (), {'returncode': 0, 'stdout': 'N/A, N/A\n24564, 1362\n'})()
+
+    free = sessions_busy.free_vram_gb(run=run, which=lambda name: 'nvidia-smi')
+    assert free is not None and abs(free - 22.6) < 0.1

@@ -258,7 +258,7 @@ def settle(project: str | os.PathLike[str], env: Mapping[str, str], now: datetim
     with contextlib.suppress(Refusal, GpuUnreachable):
         found += reconcile_local(env, now, job_open)
     with contextlib.suppress(Refusal, GpuUnreachable, OSError):
-        found += freed_waiters(env)
+        found += freed_waiters(env, now)  # M6: within KEEP_HOURS
     _wake(found, project)
 
 

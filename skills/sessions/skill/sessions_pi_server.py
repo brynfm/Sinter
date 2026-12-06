@@ -32,7 +32,7 @@ from urllib.parse import urlsplit
 import sessions_busy
 import sessions_pi_server_os
 from sessions_base import Refusal, process_creation_time
-from sessions_gpu import (STAMP_FORMAT, GpuUnreachable, Holder, Waiter, gpu_wait, holder_process, holder_text,
+from sessions_gpu import (STAMP_FORMAT, GpuBusy, GpuUnreachable, Holder, Waiter, gpu_wait, holder_process, holder_text,
                           job_open, refused_text, root_key, take)
 from sessions_land_state import pid_view
 from sessions_pi_local import (PROVIDER_CHANGED, LocalProvider, is_local_name, is_loopback, local_root,
@@ -382,6 +382,8 @@ def _wait_or_free(env: Mapping[str, str], p: LocalProvider, lease: Lease | None,
         blocker = gpu_wait(env, 'local', now, [], [], job_open_of, waiter, lambda: _other_holder(env, p.name))
     except GpuUnreachable as error:
         raise Refusal(str(error)) from None
+    except GpuBusy as busy:  # final review M3: gpu.lock busy past its wait is a wait (75)
+        raise MachineBusy(str(busy)) from None
     if blocker is not None:
         raise _busy(blocker, lease, p.name)
 
@@ -458,6 +460,8 @@ def _start(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, starte
             raise Refusal(SPAWN_FAILED.format(provider=p.name, detail=error)) from None
     except GpuUnreachable as error:  # the waiters its record's removal freed ride on the refusal (N1)
         raise carrying(Refusal(str(error)), _clear(env, p.name, record, now, waiter)) from None
+    except GpuBusy as busy:  # M3: a wait (75), as at the check
+        raise carrying(MachineBusy(str(busy)), _clear(env, p.name, record, now, waiter)) from None
     except Exception as error:
         raise carrying(error, _clear(env, p.name, record, now, waiter))
     record = {**{name: value for name, value in record.items() if name not in INTENT_KEYS}, 'pid': pid,

@@ -176,9 +176,11 @@ def free_vram_gb(run: Callable[..., Any] | None = subprocess.run,
             return None
         free = []
         for line in ran.stdout.splitlines():
-            if line.strip():
+            try:  # T1-M4: one card answering N/A skips its row, never the others
                 total, used = (float(part) for part in line.split(','))
-                free.append(total - used)
+            except ValueError:
+                continue
+            free.append(total - used)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     return round(max(free) / 1024, 2) if free else None
