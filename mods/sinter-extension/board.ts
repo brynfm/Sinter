@@ -58,14 +58,22 @@ const themeScript = (name: unknown, light: boolean): string => {
 }
 
 // Where the board is: the setting, else `.claude/session-roles/dashboard` in the first workspace folder that has
-// one, else in the nearest folder above one (j348 D3: a window on a space folder inside the project sees the project's
-// one board, and so its focus asks), else null.
+// one, else null.
+const boardIn = (folder: string): string => path.join(folder, '.claude', 'session-roles', 'dashboard')
 const findFolder = (workspacePaths: string[], setting: string | undefined, exists: (file: string) => boolean): string | null => {
   if (setting && setting.trim()) return setting.trim()
-  const boardIn = (folder: string): string => path.join(folder, '.claude', 'session-roles', 'dashboard')
   for (const root of workspacePaths)
     if (exists(path.join(boardIn(root), 'index.html'))) return boardIn(root)
+  return null
+}
+
+// j348 C1: the board in the nearest folder above a workspace folder: a window on a space folder inside the project
+// shows the project's one board and takes its focus asks, nothing else. None from an agent worktree
+// (`.claude/worktrees/`): it would see the main board.
+const IN_WORKTREE = /(^|[\\/])\.claude[\\/]worktrees([\\/]|$)/i
+const findFolderAbove = (workspacePaths: string[], exists: (file: string) => boolean): string | null => {
   for (const root of workspacePaths) {
+    if (IN_WORKTREE.test(root)) continue
     for (let up = path.dirname(root); ; up = path.dirname(up)) {
       if (exists(path.join(boardIn(up), 'index.html'))) return boardIn(up)
       if (path.dirname(up) === up) break
@@ -95,19 +103,21 @@ const sameFolder = (a: string, b: string, platform: string): boolean => {
 }
 
 // j348 focus.json, {id, folder, at}: its id and folder while younger than FOCUS_ASK_SECONDS (a new window's start fits;
-// 5 s of clock skew allowed); null when stale or not an ask; undefined when not JSON (caught mid-write).
+// 5 s of clock skew allowed); 'expired' when not an ask or past twice that (C5: any window removes it; the asking
+// window's own timer removes it at FOCUS_ASK_SECONDS); else null; undefined when not JSON (caught mid-write).
 const FOCUS_ASK_SECONDS = 60
-const focusAsk = (text: string, now: number): { id: string; folder: string } | null | undefined => {
+const focusAsk = (text: string, now: number): { id: string; folder: string } | 'expired' | null | undefined => {
   let ask: unknown
   try {
     ask = JSON.parse(text)
   } catch {
     return undefined
   }
-  if (!ask || typeof ask !== 'object') return null
+  if (!ask || typeof ask !== 'object') return 'expired'
   const { id, folder, at } = ask as Record<string, unknown>
-  if (typeof id !== 'string' || typeof folder !== 'string' || !folder || typeof at !== 'string') return null
+  if (typeof id !== 'string' || typeof folder !== 'string' || !folder || typeof at !== 'string') return 'expired'
   const when = Date.parse(at)
+  if (!(when > now - 2 * FOCUS_ASK_SECONDS * 1000)) return 'expired'
   return when > now - FOCUS_ASK_SECONDS * 1000 && when < now + 5_000 ? { id, folder } : null
 }
 
@@ -432,7 +442,7 @@ const api = {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalName, terminalFor, sessionOf,
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, tmuxName, terminalOptions,
   terminalAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
-  noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS,
+  noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove,
 }
 module.exports = api
 export type BoardApi = typeof api

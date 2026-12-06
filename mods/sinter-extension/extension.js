@@ -22,7 +22,7 @@ const {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalFor, sessionOf,
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, terminalOptions, terminalAsk,
   openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
-  contributesCommand, noOpenCommandAll, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS,
+  contributesCommand, noOpenCommandAll, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove,
 }           = require('./board.js')
 const { beforeOpen, putBackAfterOpen }               = require('./focusback.js')
 
@@ -178,7 +178,15 @@ class BoardView                                   {
     this.focusTimer = null
   }
 
+  // The board shown here, and where focus asks are taken: held, else above a workspace folder (j348 C1).
   locate()                {
+    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
+    return this.locateHeld() || findFolderAbove(roots, p => fs.existsSync(p))
+  }
+
+  // The board this window holds: in a workspace folder or by the setting. Only such a window takes the terminal,
+  // reopen and close asks, raises notices and stamps seen (j348 C1: as before the walk-up).
+  locateHeld()                {
     const setting = vscode.workspace.getConfiguration('claudeBoard').get('dashboardFolder', '')
     const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
     return findFolder(roots, setting, p => fs.existsSync(p))
@@ -963,8 +971,8 @@ class FocusAsks extends BoardAsk {
       return // none waiting
     }
     const ask = focusAsk(text, Date.now())
-    if (ask === undefined) return // caught mid-write: left for its next change
-    if (ask === null) {
+    if (ask === undefined || ask === null) return // caught mid-write, or late: the asking window's timer removes it
+    if (ask === 'expired') {
       try {
         fs.unlinkSync(file)
       } catch {
@@ -1171,12 +1179,12 @@ function followClaudeCode(context                     , route           )       
 function activate(context                     )       {
   const board = new BoardView()
   followClaudeCode(context, board.route)
-  const notices = new Notices(() => board.locate())
-  const asks = new TerminalAsks(() => board.locate(), board)
-  const reopens = new ReopenAsks(() => board.locate(), board)
-  const closes = new CloseAsks(() => board.locate(), board)
+  const notices = new Notices(() => board.locateHeld())
+  const asks = new TerminalAsks(() => board.locateHeld(), board)
+  const reopens = new ReopenAsks(() => board.locateHeld(), board)
+  const closes = new CloseAsks(() => board.locateHeld(), board)
   const focuses = new FocusAsks(() => board.locate(), board)
-  const seen = new SeenStamp(() => board.locate(), () => board.latest, id => board.frontPending.has(id))
+  const seen = new SeenStamp(() => board.locateHeld(), () => board.latest, id => board.frontPending.has(id))
   notices.start()
   asks.start()
   reopens.start()

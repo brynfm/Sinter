@@ -2096,17 +2096,53 @@ test("a claimed focus ask with no tab here: state first, then the conversation o
   assert.equal(boardView().openedHere.has(LOST), false)
 })
 
-test('a focus ask for another folder is left alone; a stale one is removed and acted on by no window', () => {
+test('a focus ask for another folder is left alone; a late one is taken by no window and removed only past twice its time', () => {
   writeBoard(fleetBoard())
   const text = writeFocus(GUNS)
   fake.tabs = [['guns', CLAUDE_TAB]]
   fake.foldersChanged() // this window holds the project root only
   assert.equal(fs.readFileSync(focusFile(), 'utf8'), text)
   assert.deepEqual(fake.ran, [])
-  writeFocus(GUNS, new Date(Date.now() - 61_000).toISOString())
+  fake.roots = [shipsFolder()]
+  const late = writeFocus(GUNS, new Date(Date.now() - 61_000).toISOString())
+  fake.foldersChanged()
+  assert.equal(fs.readFileSync(focusFile(), 'utf8'), late) // the asking window's own timer removes it
+  writeFocus(GUNS, new Date(Date.now() - 121_000).toISOString())
   fake.foldersChanged()
   assert.equal(fs.existsSync(focusFile()), false)
   assert.equal(fs.existsSync(focusClaimed()), false)
+  assert.deepEqual(fake.ran, [])
+})
+
+test('a window that found the board above its folder shows it and takes focus asks only: reopen, close and terminal asks stay', () => {
+  writeBoard(fleetBoard())
+  const at = new Date().toISOString()
+  const others = ['reopen.json', 'close.json', 'open-terminal.json'].map(name => {
+    const text = JSON.stringify({ id: LOST, at })
+    fs.writeFileSync(path.join(dashboard(), name), text)
+    return [name, text]
+  })
+  writeFocus(LOST)
+  fake.roots = [shipsFolder()]
+  fake.foldersChanged()
+  for (const [name, text] of others) assert.equal(fs.readFileSync(path.join(dashboard(), name), 'utf8'), text)
+  assert.equal(fs.existsSync(focusClaimed()), true)
+  assert.deepEqual(fake.execs.map(e => e[1].slice(1)), [['state', LOST]])
+  assert.deepEqual(fake.created, [])
+  const v = open()
+  assert.equal(v.view.webview.options.enableScripts, true)
+  assert.equal(v.view.webview.options.localResourceRoots[0].fsPath, dashboard())
+})
+
+test('a window on an agent worktree looks for no board above it: none shown, a focus ask for its folder left alone', () => {
+  writeBoard(fleetBoard())
+  const worktree = path.join(root, '.claude', 'worktrees', 'agent-1')
+  const text = writeFocus(GUNS, undefined, worktree)
+  fake.roots = [worktree]
+  fake.foldersChanged()
+  const v = open()
+  assert.equal(v.view.webview.options.enableScripts, false)
+  assert.equal(fs.readFileSync(focusFile(), 'utf8'), text)
   assert.deepEqual(fake.ran, [])
 })
 

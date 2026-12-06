@@ -9,7 +9,7 @@ const {
   tmuxName, terminalOptions, terminalAsk, openAllTargets, tabOwner, seenMerge,
   askMatches, printable, projectFolder, sessionsScript, reopenAllowed, closeAllowed, tabNames, clearLineKeys,
   resumeTerminalName, openGoneWarning, noOpenCommand, noOpenCommandAll, contributesCommand,
-  targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS,
+  targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove,
 } = require('../board.js')
 
 const data = { board: { projectName: 'Acme', sessions: [] }, error: null, mod: { writtenAt: '2026-10-13T20:00:00.000Z' } }
@@ -531,15 +531,18 @@ test('contributesCommand (j347 I1): package.json lists the command among its con
 
 // ---- j348: a session whose tab lives in another window: its space's folder, the focus ask -----------------------------
 
-test('findFolder: a window on a folder inside the project finds the board above it; its own board comes first', () => {
+test('findFolder never looks above a workspace folder; findFolderAbove finds the nearest board above one, none from an agent worktree', () => {
   const board = root => path.join(root, '.claude', 'session-roles', 'dashboard')
   const has = new Set([path.join(board('C:/p'), 'index.html')])
   const exists = p => has.has(p)
-  assert.equal(findFolder([path.join('C:/p', 'ships')], '', exists), board('C:/p'))
-  assert.equal(findFolder([path.join('C:/p', 'a', 'b')], '', exists), board('C:/p'))
-  has.add(path.join(board(path.join('C:/p', 'ships')), 'index.html'))
-  assert.equal(findFolder([path.join('C:/p', 'ships')], '', exists), board(path.join('C:/p', 'ships')))
-  assert.equal(findFolder(['C:/q'], '', exists), null)
+  assert.equal(findFolder([path.join('C:/p', 'ships')], '', exists), null)
+  assert.equal(findFolderAbove([path.join('C:/p', 'ships')], exists), board('C:/p'))
+  assert.equal(findFolderAbove([path.join('C:/p', 'a', 'b')], exists), board('C:/p'))
+  assert.equal(findFolderAbove(['C:/q'], exists), null)
+  assert.equal(findFolderAbove([path.join('C:/p', '.claude', 'worktrees', 'agent-1')], exists), null)
+  assert.equal(findFolderAbove([path.join('C:/p', '.claude', 'worktrees', 'agent-1', 'sub')], exists), null)
+  assert.equal(findFolderAbove([path.join('C:/p', '.Claude', 'Worktrees', 'agent-1')], exists), null)
+  assert.equal(findFolderAbove([path.join('C:/p', '.claude', 'worktrees', 'agent-1'), path.join('C:/p', 'ships')], exists), board('C:/p'))
 })
 
 const SHIPS_ID = '5061669f-b8b8-4b80-be10-20554cbb8a6c'
@@ -577,16 +580,18 @@ test('sameFolder: one folder however written; case counts only off Windows', () 
   assert.equal(sameFolder(path.resolve('C:/p/ships'), path.resolve('C:/p/docks'), 'win32'), false)
 })
 
-test('focusAsk: id and folder while younger than FOCUS_ASK_SECONDS; null when stale or not an ask; undefined mid-write', () => {
+test('focusAsk: id and folder while younger than FOCUS_ASK_SECONDS; expired past twice that or not an ask; else null; undefined mid-write', () => {
   const now = Date.parse('2026-12-06T12:00:00.000Z')
   const ask = (at, extra = {}) => JSON.stringify({ id: SHIPS_ID, folder: 'C:/p/ships', at: new Date(at).toISOString(), ...extra })
   assert.equal(FOCUS_ASK_SECONDS, 60)
   assert.deepEqual(focusAsk(ask(now - 59_000), now), { id: SHIPS_ID, folder: 'C:/p/ships' })
   assert.equal(focusAsk(ask(now - 61_000), now), null)
+  assert.equal(focusAsk(ask(now - 119_000), now), null)
+  assert.equal(focusAsk(ask(now - 121_000), now), 'expired')
   assert.equal(focusAsk(ask(now + 60_000), now), null)
-  assert.equal(focusAsk(ask(now, { folder: '' }), now), null)
-  assert.equal(focusAsk(ask(now, { folder: 7 }), now), null)
-  assert.equal(focusAsk(JSON.stringify({ id: SHIPS_ID, folder: 'C:/p' }), now), null)
-  assert.equal(focusAsk('null', now), null)
+  assert.equal(focusAsk(ask(now, { folder: '' }), now), 'expired')
+  assert.equal(focusAsk(ask(now, { folder: 7 }), now), 'expired')
+  assert.equal(focusAsk(JSON.stringify({ id: SHIPS_ID, folder: 'C:/p' }), now), 'expired')
+  assert.equal(focusAsk('null', now), 'expired')
   assert.equal(focusAsk('{"id": "', now), undefined)
 })
