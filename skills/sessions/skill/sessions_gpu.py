@@ -519,6 +519,13 @@ def freed_waiters(env: Mapping[str, str]) -> list[Waiter]:
     return [waiter for waiter, _ in _load(gpu_path(env)).freed]
 
 
+def freed_lines(env: Mapping[str, str], root: str | os.PathLike[str], now: datetime) -> list[str]:
+    """R2: wake_lines of the freed waiters still within KEEP_HOURS. One read of the record; no lock, nothing written
+    (`gpu` and every project's board show them)."""
+    cutoff = now - timedelta(hours=KEEP_HOURS)
+    return wake_lines([waiter for waiter, at in _load(gpu_path(env)).freed if (_moment(at) or cutoff) > cutoff], root)
+
+
 # -- needs ----------------------------------------------------------------------------------------------------------
 
 
@@ -724,7 +731,7 @@ def run_gpu(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Na
             set_need(env, project, job or '', kind, now)
             print(NEED_SET.format(job=job, kind=kind) if kind else NEED_CLEARED.format(job=job))
             return 0
-        print('\n'.join([*gpu_lines(env, now), *wake_lines(freed_waiters(env), project)]))
+        print('\n'.join([*gpu_lines(env, now), *freed_lines(env, project, now)]))
         return 0
     except GpuBusy as busy:
         if verb != 'take':

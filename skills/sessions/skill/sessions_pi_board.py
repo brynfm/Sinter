@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from sessions_gpu import BOARD_UNREACHABLE, gpu_lines
+from sessions_gpu import BOARD_UNREACHABLE, freed_lines, gpu_lines
 from sessions_pi_state import (ENDED_STATES, MODELS_FILE, RUN, RUNS_FOLDER, STATE_ENV, RunView, _run_order,
                                load_models, provider_spend, read_ledger, read_run, state_dir)
 
@@ -123,18 +123,20 @@ class PiSnapshot:
                 'failedToday': sum(1 for view in ended if view.record.get('state') != 'done'),
                 'spend': spend}
 
-    def board_lines(self, session_id: str, now: datetime) -> list[str]:
-        """The board's Pi lines: the summary line, and the caller's unreviewed runs. Empty without models.json."""
+    def board_lines(self, session_id: str, now: datetime, root: str | os.PathLike[str] | None = None) -> list[str]:
+        """The board's Pi lines: the summary line, and the caller's unreviewed runs. Empty without models.json.
+        `root` = the board's project: freed GPU waiters show for it (no root: none shown)."""
         summary = self.summary(now)
         if summary is None:
             return []
         waiting = self.unreviewed(session_id) if session_id else []
-        return [pi_line(summary), *self.machine_lines(now)] + (
+        return [pi_line(summary), *self.machine_lines(now, root)] + (
             [UNREVIEWED.format(runs=', '.join(waiting))] if waiting else [])
 
-    def machine_lines(self, now: datetime) -> list[str]:
-        """The GPU's lines (record unreachable: one short line) and each local model server's. Read only: no lock
-        taken, gpu.json and server.json never written. sessions.py gpu and pi local status say the same."""
+    def machine_lines(self, now: datetime, root: str | os.PathLike[str] | None = None) -> list[str]:
+        """The GPU's lines (record unreachable: one short line), the waiters a release freed (R2: on every project's
+        board) and each local model server's. Read only: no lock taken, gpu.json and server.json never written.
+        sessions.py gpu and pi local status say the same."""
         if self.state is None:
             return []
         env = {STATE_ENV: str(self.state)}
@@ -142,6 +144,11 @@ class PiSnapshot:
             lines = gpu_lines(env, now)
         except Exception:  # GpuUnreachable or worse: the board always answers
             lines = [BOARD_UNREACHABLE]
+        if root is not None:
+            try:
+                lines += freed_lines(env, root, now)
+            except Exception:  # same record, same answer: the line above already says it
+                pass
         try:
             import sessions_pi_server  # lazy: it imports the GPU module and the process seams
             return lines + sessions_pi_server.status_lines(env, now)

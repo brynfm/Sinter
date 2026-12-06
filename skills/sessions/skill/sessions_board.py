@@ -489,7 +489,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
             idle = int((now - record.status_updated_at).total_seconds() // 60)
             lines.append(f'can close: {row.name or row.short_id} (nothing queued, idle {idle} min)')
     lines += _triage_lines(coordinator, directory, rows, works, now)
-    lines += pi.board_lines(caller.session_id, now)  # j240: the pi line, the caller's unreviewed runs
+    lines += pi.board_lines(caller.session_id, now, caller.root)  # j240: the pi line, the caller's unreviewed runs
     stale = len(stale_jobs(caller.root, directory, files, now, commits=False))  # j161 4c: brief too
     if stale:
         lines.append(f'{_plural(stale, "job")} look{"s" if stale == 1 else ""} finished: jobs --stale')

@@ -273,9 +273,9 @@ def test_ledger_unreadable_shows_no_unreviewed_and_no_summary(tmp_path, monkeypa
 # -- the GPU and the local model server (j272 Task 8) ----------------------------------------------------------------
 
 
-def lines_of(state, session=SID_A):
+def lines_of(state, session=SID_A, root=None):
     models(state)  # idempotent: written before a test's snapshot of the files
-    return pi_board.pi_snapshot(state=state).board_lines(session, NOW)
+    return pi_board.pi_snapshot(state=state).board_lines(session, NOW, root)
 
 
 def files_under(state):
@@ -336,3 +336,62 @@ def test_board_gpu_record_unreachable_is_one_short_line(tmp_path, state):
     gpu.gpu_path({}).write_text('{not json', encoding='utf-8')
     lines = lines_of(state)
     assert lines[1] == gpu.BOARD_UNREACHABLE and len(lines) == 2 and 'Traceback' not in ' '.join(lines)
+
+
+def freed_record(*entries):
+    """gpu.json holding freed waiters: (project root, session, job, at)."""
+    freed = [{'root': gpu.root_key(root), 'session': session, 'job': job, 'kind': 'local', 'at': at}
+             for root, session, job, at in entries]
+    gpu.gpu_path({}).write_text(json.dumps({'holders': [], 'freed': freed}), encoding='utf-8')
+
+
+def test_board_shows_freed_waiter_of_this_project_with_send_line(tmp_path, state):
+    """R2: a waiter a release freed shows on the board; one of the board's own project asks for one line."""
+    alpha = project(tmp_path, 'alpha')
+    freed_record((alpha, SID_B, 'j9', gpu._stamp(NOW)))
+    models(state)
+    before = files_under(state)
+    lines = lines_of(state, root=alpha)
+    assert lines[2] == f'GPU free: {SID_B[:8]} j9 ({short_name(alpha)}) waits - send it one line'
+    assert files_under(state) == before  # read only: gpu.json untouched, no lock file
+
+
+def test_board_shows_freed_waiter_of_another_project_without_send_line(tmp_path, state):
+    alpha, beta = project(tmp_path, 'alpha'), project(tmp_path, 'beta')
+    freed_record((beta, SID_B, 'j9', gpu._stamp(NOW)))
+    lines = lines_of(state, root=alpha)
+    assert lines[2] == f'GPU free: {SID_B[:8]} j9 ({short_name(beta)}) waits'
+
+
+def test_board_freed_lines_follow_gpu_line_and_precede_servers(tmp_path, state):
+    alpha = project(tmp_path, 'alpha')
+    freed_record((alpha, SID_B, 'j9', gpu._stamp(NOW)))
+    own = os.getpid()
+    servers = local_root({}) / 'servers'
+    servers.mkdir(parents=True)
+    (servers / 'sinter-local.json').write_text(json.dumps({
+        'pid': own, 'start': process_creation_time(own), 'view': pid_view(), 'startedBy': 'hand',
+        'leases': [{'root': 'x', 'job': 'j7', 'run': '', 'keepUp': True, 'session': SID_A, 'sessionPid': None}]}),
+        encoding='utf-8')
+    lines = lines_of(state, root=alpha)
+    assert lines[1] == 'GPU: free' and lines[2].startswith('GPU free: ') and lines[3].startswith('Local model: ')
+
+
+def test_board_no_freed_waiter_adds_no_line(tmp_path, state):
+    alpha = project(tmp_path, 'alpha')
+    freed_record()
+    assert lines_of(state, root=alpha) == lines_of(state)[:2] and len(lines_of(state, root=alpha)) == 2
+
+
+def test_board_ignores_freed_waiter_past_keep_hours(tmp_path, state):
+    alpha = project(tmp_path, 'alpha')
+    old = gpu._stamp(NOW - timedelta(hours=gpu.KEEP_HOURS + 1))
+    freed_record((alpha, SID_B, 'j9', old))
+    assert not any(line.startswith('GPU free') for line in lines_of(state, root=alpha))
+
+
+def test_board_text_shows_freed_waiter(tmp_path, state):
+    crew(tmp_path)
+    freed_record((tmp_path, SID_B, 'j9', gpu._stamp(NOW)))
+    models(state)
+    assert f'GPU free: {SID_B[:8]} j9 ({short_name(tmp_path)}) waits' in text_board(tmp_path)  # the whole board path
