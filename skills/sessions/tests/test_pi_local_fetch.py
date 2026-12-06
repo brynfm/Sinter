@@ -168,8 +168,8 @@ def test_fetch_to_places_model_only(net, tmp_path, capsys):
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows drive letters')
 def test_fetch_to_a_drive_uses_a_sinter_folder():
-    assert fetch.to_folder('D:') == Path('D:/sinter/models')
-    assert fetch.to_folder('d:\\') == Path('d:/sinter/models')
+    assert fetch.to_folder('D:') == Path('D:/sinter-models')
+    assert fetch.to_folder('d:\\') == Path('d:/sinter-models')
     assert fetch.to_folder('D:\\models') == Path('D:/models')
 
 
