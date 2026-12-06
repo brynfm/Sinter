@@ -47,8 +47,9 @@ BRIEFING = ("Sinter: this session is on the project's board as {name}.\n"
             'Run board commands in this main session only, never from a subagent.')  # sessions_outside.PI main_thread
 NEW_LINE = 'Sinter: {count} new for you: run `{prefix} pi session inbox`'
 WORK_LINE = 'Sinter: work cleared: run `{prefix} pi session go --entry j{job}`'
-TAKEOVER_LINE = ('Sinter: the session joined as {name} ended into this one: run `{prefix} pi session join --role {role}` '
-                 'to take its role over.')
+TAKEOVER_LINE = ('Sinter: the session joined as {name} ended into this one: run '
+                 '`{prefix} pi session join --role {role}` to take its role over.')
+END_LOCK_WAIT_S = 0.5  # M2: `end`'s mark is once only, so it outwaits a sessions.py writer longer (1 s hook budget)
 # Pi's session file name `${fileTimestamp}_${sessionId}.jsonl` (session-manager.js newSession, createBranchedSession:
 # toISOString with ':' and '.' as '-'); the id in assertValidSessionId's shape
 SESSION_FILE_NAME = re.compile('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}Z_'
@@ -206,19 +207,22 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
     project = project_of(header.get('cwd') if header is not None else cwd, _home())  # no file yet: ctx.cwd (T7-d)
     if project is not None:
         try:
-            with core.locked(core.lock_file(state)):
+            with core.locked(core.lock_file(state), END_LOCK_WAIT_S if event == 'end' else None):
                 return _locked(event, answer, state, folder, project, session_file, value, now, prefix_files, emit)
         except core.LockBusy:
             pass
     read = read_state(state)
     answer['bound'] = binding_unknown(read) or bound_of(read) is not None
+    found = _database(project, answer['rowId'], now) if project is not None and event != 'end' else None
+    answer['pending'] = found is not None and _pending(found[0])  # M3: the database needs no state lock
     if emit is not None:
         emit(answer)
     return answer
 
 
 def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, session_file: str,
-            value: str | None, now: datetime, prefix_files: Iterable[Path], emit: Callable[[dict], None] | None) -> dict:
+            value: str | None, now: datetime, prefix_files: Iterable[Path],
+            emit: Callable[[dict], None] | None) -> dict:
     """reply's work under the state lock. Binding unknown (ruling T7-c): replied bound; the database settles the
     rewrite: the row bound there -> a `bound` without a tree (path refuses: join again), unbound -> none, the
     database unreadable -> nothing written."""
@@ -236,7 +240,7 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
         data.pop(core.KEY_BOUND, None)
         if name is not None:
             data[core.KEY_BOUND] = {core.BOUND_NAME: name, core.BOUND_TREE: ''}
-    answer['pending'] = any(key.startswith('message:') or kind == 'work' for key, kind in keys)
+    answer['pending'] = _pending(keys)
     notified = [key for key in data.get(core.KEY_NOTIFIED) or [] if isinstance(key, str)] \
         if isinstance(data.get(core.KEY_NOTIFIED), list) else []
     if event in ('start', 'turn'):
@@ -253,7 +257,7 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
     data.update({core.KEY_PROJECT: str(project), core.KEY_SEEN_AT: stamp, core.KEY_NOTIFIED: notified})
     if not isinstance(data.get(core.KEY_EXTENSION_SEEN_AT), str) or event == 'start':
         data[core.KEY_EXTENSION_SEEN_AT] = stamp
-    data[core.KEY_BUSY] = True if event == 'turn' else data.get(core.KEY_BUSY) is True if event == 'heartbeat' else False
+    data[core.KEY_BUSY] = event == 'turn' or (event == 'heartbeat' and data.get(core.KEY_BUSY) is True)
     if event == 'start':  # the session runs: a mark it left at an earlier end no longer holds (spec D3)
         data.pop(core.KEY_SUCCESSOR, None)
         data.pop(core.KEY_ENDED_AT, None)
@@ -263,8 +267,13 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
             pass
     elif event == 'idle':
         models: list[tuple[object, object]] = []
-        data[core.KEY_COST] = core.cost_update(data.get(core.KEY_COST), session_file,
-                                               seen=lambda entry: models.extend(filter(None, [core.entry_model(entry)])))
+
+        def seen(entry: object) -> None:
+            found = core.entry_model(entry)
+            if found is not None:
+                models.append(found)
+
+        data[core.KEY_COST] = core.cost_update(data.get(core.KEY_COST), session_file, seen=seen)
         model = core.model_text(*models[-1]) if models else data.get(core.KEY_MODEL)
         data.pop(core.KEY_MODEL, None)
         if isinstance(model, str) and model:
@@ -293,6 +302,11 @@ def _database(project: Path, row: str, now: datetime) -> tuple[list[tuple[str, s
             return (core.pending_in(conn, bound, row, now), bound.name) if bound is not None else ([], None)
     except (sqlite3.Error, OSError, core.Unreadable):
         return None
+
+
+def _pending(keys: list[tuple[str, str]]) -> bool:
+    """An unread message or a cleared unstarted job: the wake's settle check (spec D5 R2-m6)."""
+    return any(key.startswith('message:') or kind == 'work' for key, kind in keys)
 
 
 def _lines(fresh: list[tuple[str, str]], name: str, prefix: str) -> list[str]:
@@ -346,7 +360,8 @@ def _write(out: TextIO, text: str) -> None:
 
 def main(argv: list[str], env: Mapping[str, str] | None = None, out: TextIO | None = None,
          clock: Callable[[], datetime] | None = None) -> int:
-    """The CLI (module docstring). `path`: exit 2 on any failure (fail closed); the others: exit 0, no line on failure."""
+    """The CLI (module docstring). `path`: exit 2 on any failure (fail closed); the others: exit 0, no line on
+    failure."""
     env = os.environ if env is None else env
     out = sys.stdout if out is None else out
     event = argv[0] if argv else ''

@@ -1,7 +1,8 @@
 """Outside sessions' hook core (Pi sessions spec D1, D5; plan R1, R2, R5): what sessions.py code and the Pi hook share
 about a bound outside row's state file. Part 1 (j362 T1b): row id, the {pi_state} and Pi agent folders, the state
 file's path and keys, its lock and atomic write, the notify keys it keeps. Part 2 (T7a): the database read (ag_hook's,
-copied), the path resolver (moved from pi/guard_pi.py, which imports it), the write fence (spec D6). T7b: the cost parser (spec D8).
+copied), the path resolver (moved from pi/guard_pi.py, which imports it), the write fence (spec D6). T7b: the cost
+parser (spec D8).
 
 Stdlib only, never imports a sessions module: the Pi hook loads this file alone from Pi's agent folder
 (`python -I`); not a sessions.py part (`sessions._PARTS`), sessions modules import it like any module beside them.
@@ -425,10 +426,10 @@ def cost_update(state: object, file: str | os.PathLike[str], *, zone: tzinfo | N
     kept = state if isinstance(state, dict) else {}
     offset = kept.get(COST_OFFSET)
     by_day, by_month = kept.get(COST_BY_DAY), kept.get(COST_BY_MONTH_PROVIDER)
-    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0 or not isinstance(by_day, dict) \
-            or not isinstance(by_month, dict):
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0 or not _amounts(by_day) \
+            or not isinstance(by_month, dict) or not all(_amounts(spent) for spent in by_month.values()):
         offset, by_day, by_month = 0, {}, {}
-    days, months = dict(by_day), {month: dict(spent) for month, spent in by_month.items() if isinstance(spent, dict)}
+    days, months = dict(by_day), {month: dict(spent) for month, spent in by_month.items()}
     try:
         with open(file, 'rb') as stream:
             if os.fstat(stream.fileno()).st_size < offset:
@@ -458,6 +459,12 @@ def cost_update(state: object, file: str | os.PathLike[str], *, zone: tzinfo | N
     except OSError:
         pass
     return {COST_OFFSET: offset, COST_BY_DAY: days, COST_BY_MONTH_PROVIDER: months}
+
+
+def _amounts(found: object) -> bool:
+    """A kept total: {key: finite number not below 0}; else damaged (M1: one bad value froze every later idle)."""
+    return isinstance(found, dict) and all(not isinstance(value, bool) and isinstance(value, (int, float))
+                                           and math.isfinite(value) and value >= 0 for value in found.values())
 
 
 def _json_line(line: bytes) -> object:

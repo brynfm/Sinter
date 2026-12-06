@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import timedelta, timezone
 from pathlib import Path
@@ -28,6 +29,7 @@ import sessions_go
 import sessions_outside
 import sessions_outside_rows
 import sessions_outside_takeover
+import sessions_pi_caller
 import sessions_pi_runner
 import sessions_store
 import sessions_wake_file
@@ -575,8 +577,9 @@ def state(tmp_path, chat=CHAT_A) -> dict:
 @PI_ONLY
 def test_lines_once_per_key(harness, joined, hook, tmp_path):
     name = harness.name(ROLE)
-    briefing = hook.BRIEFING.format(name=name, prefix=PREFIX)
-    assert name in briefing and f'`{PREFIX} pi session inbox`' in briefing
+    briefing = chr(10).join([f"Sinter: this session is on the project's board as {name}.",
+                             f'Every turn, first, before other work: `{PREFIX} pi session inbox`',
+                             'Run board commands in this main session only, never from a subagent.'])  # M4: literal
     first = call(hook, harness, tmp_path, 'turn')
     assert first['lines'] == [briefing] and first['bound'] is True and first['pending'] is False
     assert call(hook, harness, tmp_path, 'turn')['lines'] == []
@@ -733,6 +736,52 @@ def test_heartbeat_keeps_busy(harness, joined, hook, tmp_path):
     call(hook, harness, tmp_path, 'idle', now=later)
     call(hook, harness, tmp_path, 'heartbeat', now=later + timedelta(seconds=70))
     assert state(tmp_path)[core.KEY_BUSY] is False
+
+
+def test_copied_values_equal_their_source(hook):
+    """M4 (values from their source): what the stdlib-only hook copies from sessions.py stays equal to it."""
+    assert hook.AGREEMENT == sessions_base.AGREEMENT
+    assert core.SESSION_HEADER_MAX == sessions_pi_caller.PI_HEADER_MAX
+    assert hook.BRIEFING.split(chr(10))[-1] == sessions_outside.PI.texts.main_thread
+    for line in (hook.BRIEFING, hook.NEW_LINE, hook.WORK_LINE, hook.TAKEOVER_LINE):
+        assert f'`{{prefix}} {sessions_outside.PI.verb} ' in line, line
+
+
+@PI_ONLY
+def test_end_waits_longer_for_the_lock(harness, joined, hook, tmp_path):
+    """M2: `end`'s successor mark is once only: it waits for a held state lock longer than the other events (inside
+    the hook's 1 s budget); a turn under the same hold writes nothing."""
+    lock = core.lock_file(core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A)))
+    before = state(tmp_path)
+    assert core.lock(lock)
+    try:
+        call(hook, harness, tmp_path, 'turn')
+    finally:
+        core.unlock(lock)
+    assert state(tmp_path) == before
+    assert core.LOCK_WAIT_S + 0.2 <= hook.END_LOCK_WAIT_S <= 0.6
+    assert core.lock(lock)
+    release = threading.Timer(core.LOCK_WAIT_S + 0.1, core.unlock, (lock,))
+    release.start()
+    try:
+        call(hook, harness, tmp_path, 'end', value=str(session_path(tmp_path, OTHER_CHAT)))
+    finally:
+        release.join()
+    assert state(tmp_path)[core.KEY_SUCCESSOR] == harness.row(OTHER_CHAT)
+
+
+@PI_ONLY
+def test_lock_busy_reply_reads_pending_from_the_database(harness, joined, hook, tmp_path):
+    """M3: the state lock busy: the reply still reads the database (no state lock needed), so `idle`'s `pending` (the
+    wake's settle check, spec D5 R2-m6) holds; no lines, nothing written."""
+    with sessions._writing(joined) as conn:
+        store.post_outbox(conn, harness.name(ROLE), SID_A, 'guns', 'Use the blue palette.', STAMP)
+    state_path = core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A))
+    before = state_path.read_text(encoding='utf-8')
+    with core.locked(core.lock_file(state_path)):
+        idle, turn = call(hook, harness, tmp_path, 'idle'), call(hook, harness, tmp_path, 'turn')
+    assert idle['pending'] is True and idle['bound'] is True and turn['lines'] == []
+    assert state_path.read_text(encoding='utf-8') == before
 
 
 @PI_ONLY
@@ -922,6 +971,14 @@ def test_cost_shrink_resets(tmp_path):
     assert core.cost_update(grown, file, zone=timezone.utc) == fresh
     for damaged in ({core.COST_OFFSET: 'x'}, {core.COST_OFFSET: -1}, {core.COST_OFFSET: True}, [], 'x'):
         assert core.cost_update(damaged, file, zone=timezone.utc) == fresh
+    month = fresh[core.COST_BY_MONTH_PROVIDER]
+    for days, months in (({'2026-12-01': 'x'}, month), ({'2026-12-01': float('nan')}, month),  # M1: a value no sum
+                         ({'2026-12-01': True}, month), ({'2026-12-01': -0.5}, month),
+                         (fresh[core.COST_BY_DAY], {'2026-12': {'anthropic': 'x'}}),
+                         (fresh[core.COST_BY_DAY], {'2026-12': {'anthropic': float('inf')}}),
+                         (fresh[core.COST_BY_DAY], {'2026-12': 'x'})):
+        damaged = {core.COST_OFFSET: file.stat().st_size, core.COST_BY_DAY: days, core.COST_BY_MONTH_PROVIDER: months}
+        assert core.cost_update(damaged, file, zone=timezone.utc) == fresh, (days, months)
 
 
 def test_cost_torn_line_waits(tmp_path):
