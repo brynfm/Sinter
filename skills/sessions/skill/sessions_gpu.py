@@ -681,8 +681,8 @@ def _line(env: Mapping[str, str], record: _Record, now: datetime) -> str:
     import sessions_pi_server  # lazy: it imports this module
     server_up = _server_up(env)
     live = [holder for holder in record.holders if _ended(holder, now, _max_minutes(record), None, server_up) is None]
-    held = {_server_of(holder) for holder in live}
-    live += [server for server in sessions_pi_server.live_servers(env) if _server_of(server) not in held]
+    with_hold = {_server_of(holder) for holder in live}
+    live += [server for server in sessions_pi_server.live_servers(env) if _server_of(server) not in with_hold]
     held = '; '.join(f'{kind}, ' + ', '.join(holder_text(holder) for holder in live if holder.kind == kind)
                      for kind in KINDS if any(holder.kind == kind for holder in live))
     line = f'GPU: {held or "free"}'
