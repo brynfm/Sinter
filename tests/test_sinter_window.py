@@ -571,6 +571,46 @@ def test_names_needs_a_boundary_after_the_folder():
         assert sw._names(command, folder), command
 
 
+def test_names_a_folder_followed_by_a_comma():
+    """migrate's boundary (`(?![\\w.-])`): a list `<folder>,x` names the folder."""
+    assert sw._names('robocopy /xd C:/Dev/CIDE,C:/Other', Path('C:/Dev/CIDE'))
+
+
+def test_quiet_blocks_a_vscode_helper(fake):
+    said = sw.quiet_blockers(fake.roots, [_proc('Code Helper (Renderer).exe', pid=60)], set())
+    assert said == ['VS Code is running: pid 60 (Code Helper (Renderer).exe)']
+    said = sw.quiet_blockers(fake.roots, [_proc('Code - Insiders Helper (GPU)', pid=61)], set())
+    assert said == ['VS Code is running: pid 61 (Code - Insiders Helper (GPU))']
+
+
+def test_quiet_blocks_an_antigravity_helper(fake):
+    said = sw.quiet_blockers(fake.roots, [_proc('Antigravity Helper (Plugin).exe', pid=62)], set())
+    assert said == ['Antigravity is running: pid 62 (Antigravity Helper (Plugin).exe)']
+
+
+def test_quiet_blocks_a_process_naming_the_new_state_folder(fake):
+    new_state = fake.claude / 'sinter'
+    said = sw.quiet_blockers(fake.roots, [_proc('python.exe', f'python {new_state}/x.py', pid=63)], set())
+    assert said == [f'pid 63 (python.exe) uses a state folder: {new_state}']
+
+
+def test_quiet_blocks_a_state_folder_followed_by_a_comma(fake):
+    state = fake.claude / 'cide'
+    said = sw.quiet_blockers(fake.roots, [_proc('robocopy.exe', f'robocopy /xd {state},C:/elsewhere', pid=64)], set())
+    assert said == [f'pid 64 (robocopy.exe) uses a state folder: {state}']
+
+
+@pytest.mark.parametrize('key', ['rollback_check', 'end_check'])
+@pytest.mark.parametrize('stdout', ['', 'REHEARSAL: every root under C:/rehearse\n'])
+def test_listing_refusal_reason_comes_from_stderr(key, stdout):
+    """migrate under `--check` writes its refusal to stderr (I-9); a rehearsal's stdout holds only REHEARSAL_LINE."""
+    ran = subprocess.CompletedProcess([], 1, stdout=stdout, stderr='Claude Code runs: pid 77 claude.exe\n')
+    run = SimpleNamespace(child=lambda name, echo=True: ran, argv=lambda name: [name])
+    with pytest.raises(sw.Refused) as refused:
+        sw._listing(run, key)
+    assert str(refused.value) == 'migrate refused: Claude Code runs: pid 77 claude.exe'
+
+
 def test_quiet_blockers_take_the_model_server_from_env(fake, tmp_path):
     pi = tmp_path / 'pi-state' / 'pi'
     server = [_proc('llama-server.exe', f'llama-server --model {pi.parent / "llama"}/m.gguf')]

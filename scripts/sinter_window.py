@@ -119,6 +119,9 @@ CLAUDE_NODE_MARKS = ('claude-code', '@anthropic-ai')
 VSCODE_NAMES = ('code', 'code - insiders', 'code-insiders')
 VSCODE_ELECTRON_MARK = 'visual studio code'
 ANTIGRAVITY_NAMES = ('antigravity', 'agy')
+# Electron helpers (`Code Helper (Renderer).exe`), name compacted (no spaces, hyphens): migrate_quiet HELPER_PREFIXES
+HELPER_PREFIXES = {'VS Code': ('codehelper', 'codeinsidershelper'), 'Antigravity': ('antigravityhelper',)}
+REHEARSAL_MARK = 'REHEARSAL: '  # migrate's REHEARSAL_LINE start: never a refusal reason
 
 
 @dataclass(frozen=True)
@@ -388,7 +391,8 @@ def _app_kind(proc: Proc) -> str | None:
         return 'VS Code'
     if stem in ANTIGRAVITY_NAMES:
         return 'Antigravity'
-    return None
+    compact = stem.replace(' ', '').replace('-', '')
+    return next((kind for kind, prefixes in HELPER_PREFIXES.items() if compact.startswith(prefixes)), None)
 
 
 def _folded(path: str | Path) -> str:
@@ -403,8 +407,9 @@ def _under(path: str | Path, folder: str | Path) -> bool:
 
 
 def _names(command: str, folder: Path) -> bool:
-    """The command line names `folder` or a path under it: a boundary must follow (`C:/Dev/CIDE2` is not it)."""
-    pattern = re.escape(_folded(folder)) + r'(?=$|[/"\'\s])'
+    """The command line names `folder` or a path under it; migrate's boundary follows (`C:/Dev/CIDE2`, `-x`, `.x` are
+    not it; `,x` is)."""
+    pattern = re.escape(_folded(folder)) + r'(?![\w.-])'
     return re.search(pattern, command.replace('\\', '/').casefold()) is not None
 
 
@@ -423,7 +428,8 @@ def quiet_blockers(roots: Roots, procs: Sequence[Proc], own_pids: set[int], *,
     or cwd names a state folder, the model server folder or the checkout. Own tree (`own_pids`) exempt; `env` (None =
     this process's) locates the Pi state, hence the model server; `scope` = a rehearsal's DIR (ruling P8)."""
     model_server = roots.model_server(os.environ if env is None else env)
-    folders = [*roots.state_folders(), *([model_server] if model_server is not None else [])]
+    olds = roots.state_folders()  # and each one's new name: migrate's M1 blocks both
+    folders = [*olds, *(old.with_name(NEW_STATE) for old in olds), *([model_server] if model_server else [])]
     blockers: list[str] = []
     for proc in procs:
         if proc.pid in own_pids or not _in_scope(proc, scope):
@@ -1066,7 +1072,9 @@ class Run:
 
 
 def _refused(ran: subprocess.CompletedProcess[str]) -> Refused:
-    return Refused(f'migrate refused: {"; ".join(_lines(ran.stdout)) or "no reason printed"}')
+    """Reason from stdout and stderr (`--check` refuses on stderr: I-9), rehearsal line dropped."""
+    reasons = [line for line in _lines(ran.stdout + '\n' + ran.stderr) if not line.startswith(REHEARSAL_MARK)]
+    return Refused(f'migrate refused: {"; ".join(reasons) or "no reason printed"}')
 
 
 def _listing(run: Run, key: str) -> list[str]:
