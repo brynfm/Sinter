@@ -1,8 +1,9 @@
 """A joined outside session's working verbs (spec D3, D9): `ag status`, `ag inbox`, `ag go`, `ag done`, each case
-over outside_cases' harness fixture (AG and Pi; the hook test AG only until Pi plan T7). Go answers by Claude go's own decision
-(sessions_go.go_decision) on database facts; nothing here reads Claude's records."""
+over outside_cases' harness fixture (AG and Pi; the hook test each harness's own hook). Go answers by Claude go's own
+decision (sessions_go.go_decision) on database facts; nothing here reads Claude's records."""
 import importlib.util
 import json
+import os
 from datetime import timedelta
 from pathlib import Path
 
@@ -589,17 +590,37 @@ def _hook():
     return hook
 
 
-@pytest.mark.parametrize('harness', [AG_CASE], ids=['antigravity'], indirect=True)
-def test_hook_reads_the_real_grant_and_go(harness, joined, tmp_path, capsys):
-    """B5-M7: the hook's work line from a grant the real grant verb wrote; none once the real ag go spends it. AG only:
-    Pi's hook comes with Pi plan T7, its form of this test with it."""
-    hook = _hook()
+def _pi_hook():
+    """Pi's session hook (Pi plan T7) as the extension runs it, loaded by path (it never imports sessions.py)."""
+    source = Path(__file__).resolve().parents[1] / 'skill' / 'pi' / 'pi_session_hook.py'
+    spec = importlib.util.spec_from_file_location('pi_session_hook_for_verbs', source)
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    return hook
 
-    def told():
-        given = {'conversationId': CHAT_A, 'workspacePaths': [str(joined)], 'cwd': str(joined)}
-        out = hook.reply('PreInvocation', given, ag_env(harness, tmp_path), tmp_path / 'home', NOW,
-                         harness.prefix_file())
-        return json.loads(out)['injectSteps'][0]['systemMessage']['systemMessage'] if out else ''
+
+def test_hook_reads_the_real_grant_and_go(harness, joined, tmp_path, capsys):
+    """B5-M7, T7b review I4: the hook's work line from a grant the real grant verb wrote; none once the real go spends
+    it. Pi: pi_session_hook's `turn`, its lines as one text; its `pending` (the wake's settle check, spec D5 R2-m6)
+    true only while the cleared job waits."""
+    pending: list[bool] = []
+    if harness is AG_CASE:
+        hook = _hook()
+
+        def told():
+            given = {'conversationId': CHAT_A, 'workspacePaths': [str(joined)], 'cwd': str(joined)}
+            out = hook.reply('PreInvocation', given, ag_env(harness, tmp_path), tmp_path / 'home', NOW,
+                             harness.prefix_file())
+            return json.loads(out)['injectSteps'][0]['systemMessage']['systemMessage'] if out else ''
+    else:
+        pi_hook, session_file = _pi_hook(), harness.env(CHAT_A)['PI_SESSION_FILE']
+
+        def told():
+            answer = pi_hook.reply('turn', CHAT_A, str(joined), session_file, None,
+                                   {'SINTER_PI_STATE': os.environ['SINTER_PI_STATE']}, NOW,
+                                   prefix_files=(harness.prefix_file(),))
+            pending.append(answer['pending'])
+            return chr(10).join(answer['lines'])
 
     first, second = ag_job(harness, joined, 'Map the hull'), ag_job(harness, joined, 'Paint the hull')
     assert harness.name(ROLE) in told()
@@ -608,3 +629,4 @@ def test_hook_reads_the_real_grant_and_go(harness, joined, tmp_path, capsys):
     assert told() == f'Sinter: work cleared: run `{PREFIX} {harness.verb} go --entry j{first}`'
     assert ag(harness, tmp_path, 'go', '--entry', f'j{first}') == 0
     assert told() == ''
+    assert pending == ([] if harness is AG_CASE else [False, True, False])
