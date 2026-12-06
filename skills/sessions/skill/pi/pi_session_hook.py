@@ -9,16 +9,20 @@ CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`
   ruling T7-c, rewritten from the database's binding); lines (start, turn only) once per notify key, marked
   after the reply is out; start also marks extensionSeenAt, makes the scratch folder, and names a takeover; idle
   counts cost (D8) and the model; end (value = the successor's session file, from Pi's targetSessionFile) writes
-  successor + endedAt in seenAt's second. Project = the session file's header `cwd`, a linked tree mapped to its
-  main tree (no git: budget), then sessions_files.project_root's walk; a folder without the agreement: nothing
-  written. Database read-only through the core; a failure anywhere: no lines, no block.
+  successor (the file's header `id`, else the id in Pi's file name) + endedAt in seenAt's second. Project = the
+  session file's header `cwd` (no header yet: the argv cwd, Pi's ctx.cwd; Pi writes the file only with the first
+  message, ruling T7-d), a linked tree mapped to its main tree (no git: budget), then sessions_files.project_root's
+  walk; a folder without the agreement: nothing written. Database read-only through the core; a failure anywhere:
+  no lines, no block.
 - path (value = the raw write/edit path): binding from the state file only, never the database (R5). Unbound: exit 0,
   nothing printed (the path left as Pi has it). Bound: exit 0 + the resolved absolute path (UTF-8), or exit 2 + the
-  reason. Fails closed by design: damaged state, no tree, a deny root that cannot be found, any error -> exit 2."""
+  reason. Fails closed by design: damaged state, malformed `bound`, no tree, a deny root that cannot be found, any
+  error -> exit 2."""
 from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -45,6 +49,10 @@ NEW_LINE = 'Sinter: {count} new for you: run `{prefix} pi session inbox`'
 WORK_LINE = 'Sinter: work cleared: run `{prefix} pi session go --entry j{job}`'
 TAKEOVER_LINE = ('Sinter: the session joined as {name} ended into this one: run `{prefix} pi session join --role {role}` '
                  'to take its role over.')
+# Pi's session file name `${fileTimestamp}_${sessionId}.jsonl` (session-manager.js newSession, createBranchedSession:
+# toISOString with ':' and '.' as '-'); the id in assertValidSessionId's shape
+SESSION_FILE_NAME = re.compile('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}Z_'
+                               '([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)[.]jsonl')
 
 
 def header_of(session_file: str) -> dict | None:
@@ -57,6 +65,17 @@ def header_of(session_file: str) -> dict | None:
     except (OSError, ValueError):
         return None
     return found if isinstance(found, dict) else None
+
+
+def session_id_of(session_file: str) -> str | None:
+    """A session file's id: its header's `id`; no header (Pi writes the file only with the session's first message,
+    ruling T7-d) -> the id in Pi's file name; else None."""
+    header = header_of(session_file)
+    if header is not None:
+        found = header.get('id')
+        return found if isinstance(found, str) and found else None
+    named = SESSION_FILE_NAME.fullmatch(os.path.basename(session_file)) if session_file else None
+    return named.group(1) if named is not None else None
 
 
 def project_of(started: object, home: Path | None) -> Path | None:
@@ -184,7 +203,7 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
     answer: dict[str, Any] = {'bound': False, 'rowId': row, 'wakePath': str(core.wake_file(row, folder)),
                               'pending': False, 'lines': []}
     header = header_of(session_file)
-    project = project_of(header.get('cwd'), _home()) if header is not None else None
+    project = project_of(header.get('cwd') if header is not None else cwd, _home())  # no file yet: ctx.cwd (T7-d)
     if project is not None:
         try:
             with core.locked(core.lock_file(state)):
@@ -251,10 +270,9 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
         if isinstance(model, str) and model:
             data[core.KEY_MODEL] = model
     elif event == 'end':
-        target = header_of(value or '')
-        successor = target.get('id') if target is not None else None
+        successor = session_id_of(value or '')
         data[core.KEY_ENDED_AT] = stamp  # seenAt's second: the takeover rule `endedAt not earlier than seenAt`
-        if isinstance(successor, str) and successor:
+        if successor is not None:
             data[core.KEY_SUCCESSOR] = core.row_id(successor, core.PI_PREFIX)
         else:
             data.pop(core.KEY_SUCCESSOR, None)

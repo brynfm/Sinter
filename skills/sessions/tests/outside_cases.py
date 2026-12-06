@@ -1,12 +1,11 @@
 """The outside verb tests' harness fixture (Pi plan T4a, T4b): each case one sessions_outside.Harness and how a test
 reaches it (CLI words, env, row id, prefix file seam), with literal expected values (T4a-M3: never read from the record
-under test). Pi's env writes the session file (header `cwd` = the current folder) and the state file (project +
-extensionSeenAt, as the extension's hook would) once, under the temp folder conftest gives {pi_state}; Pi's tree is a
-fake path (no git): the git forms live in test_pi_session_verbs.py."""
+under test). Pi's env writes the session file (Pi's file name; header `cwd` = the current folder) and the state file
+(project + extensionSeenAt, as the extension's hook would) once, under the temp folder conftest gives {pi_state};
+Pi's tree is a fake path (no git): the git forms live in test_pi_session_verbs.py."""
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import json
 import os
 from collections.abc import Callable
@@ -24,21 +23,30 @@ import sessions_pi_session
 
 ROW_ID = outside_hook_core.row_id  # taken before any test spies it: the env's own lookups stay out of its calls
 EXTENSION_SEEN = '2026-10-06T19:00:00Z'
+PI_STARTED = '2026-10-06T19:00:00.000Z'  # a Pi header's timestamp (new Date().toISOString())
 
 
 def ag_env(chat: str) -> dict[str, str]:
     return {'ANTIGRAVITY_CONVERSATION_ID': chat}
 
 
+def pi_session_file(chat: str) -> Path:
+    """Where Pi keeps session `chat`'s file: `<timestamp, ':' and '.' as '-'>_<session id>.jsonl` (Pi's
+    SessionManager naming), under conftest's temp folder. Pi writes it only once the session holds a message."""
+    name = PI_STARTED.replace(':', '-').replace('.', '-') + f'_{chat}.jsonl'
+    return Path(os.environ['SINTER_PI_STATE']).parent / 'pi-sessions' / name
+
+
 def pi_env(chat: str, cwd: Path | None = None, extension_seen: bool = True) -> dict[str, str]:
-    """A Pi bash shell's env for session `chat` started in `cwd` (default: here). Its session file and state file are
-    written only when absent (a verb's later writes stay)."""
+    """A Pi bash shell's env for session `chat` started in `cwd` (default: here): a tool's shell runs after the first
+    message, so Pi has written its session file (header line). Session file and state file written only when absent
+    (a verb's later writes stay). The hook's tests call the hook without it: Pi writes the file lazily."""
     state_root = Path(os.environ['SINTER_PI_STATE'])  # conftest: <tmp_path>/pi-state
     started = os.path.realpath(Path.cwd() if cwd is None else cwd)
-    file = state_root.parent / 'pi-sessions' / f'{hashlib.sha256(chat.encode("utf-8")).hexdigest()[:16]}.jsonl'
+    file = pi_session_file(chat)
     if not file.exists():
         file.parent.mkdir(parents=True, exist_ok=True)
-        header = {'type': 'session', 'version': 3, 'id': chat, 'timestamp': EXTENSION_SEEN, 'cwd': started}
+        header = {'type': 'session', 'version': 3, 'id': chat, 'timestamp': PI_STARTED, 'cwd': started}
         file.write_text(json.dumps(header) + '\n', encoding='utf-8')
     state = outside_hook_core.state_file(state_root, ROW_ID(chat, 'pi-'))
     if not state.exists():

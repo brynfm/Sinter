@@ -4,7 +4,6 @@ session's `write` and `edit` pass through; the core loaded under `python -I` by 
 Temp roots only: every tree, Claude config, Pi agent, {pi_state} and OS temp folder lies below tmp_path."""
 from __future__ import annotations
 
-import hashlib
 import importlib.util
 import io
 import json
@@ -33,7 +32,7 @@ import sessions_pi_runner
 import sessions_store
 import sessions_wake_file
 from helpers import NOW, SID_A, project, store
-from outside_cases import AG_CASE, PI_CASE, harness, pi_env  # noqa: F401 -- the fixture
+from outside_cases import AG_CASE, PI_CASE, harness, pi_env, pi_session_file  # noqa: F401 -- the fixture
 from test_ag_verbs import (CHAT_A, DAY, GRANTED, PREFIX, ROLE, STAMP, ag, ag_grant, ag_job, board,  # noqa: F401
                            joined, opened)
 
@@ -546,8 +545,10 @@ def stamp(moment) -> str:
 
 
 def session_path(tmp_path, chat) -> Path:
-    """outside_cases.pi_env's session file for `chat`."""
-    return tmp_path / 'pi-sessions' / f'{hashlib.sha256(chat.encode("utf-8")).hexdigest()[:16]}.jsonl'
+    """Where Pi keeps `chat`'s session file (outside_cases.pi_session_file): written by pi_env, never by the hook."""
+    path = pi_session_file(chat)
+    assert path.parent.parent == tmp_path
+    return path
 
 
 def hook_env(tmp_path) -> dict[str, str]:
@@ -557,7 +558,8 @@ def hook_env(tmp_path) -> dict[str, str]:
 
 
 def call(hook, harness, tmp_path, event, chat=CHAT_A, value=None, now=NOW, emit=None):
-    pi_env(chat)  # the session file Pi keeps (and a state file, when none yet)
+    """The hook's event as the extension calls it, from the project folder. Nothing written first: Pi writes the
+    session file only with the first message (ruling T7-d); a test that needs it calls pi_env."""
     shown = []
     answer = hook.reply(event, chat, str(Path.cwd()), str(session_path(tmp_path, chat)), value, hook_env(tmp_path),
                         now, prefix_files=(harness.prefix_file(),), emit=shown.append if emit is None else emit)
@@ -626,8 +628,7 @@ def test_start_line_when_old_row_names_session(harness, joined, hook, tmp_path):
     line = hook.TAKEOVER_LINE.format(name=harness.name(ROLE), prefix=PREFIX, role=ROLE)
     assert f'`{PREFIX} pi session join --role {ROLE}`' in line
     call(hook, harness, tmp_path, 'turn')
-    pi_env(OTHER_CHAT)
-    call(hook, harness, tmp_path, 'end', value=str(session_path(tmp_path, OTHER_CHAT)))
+    call(hook, harness, tmp_path, 'end', value=str(session_path(tmp_path, OTHER_CHAT)))  # `/new`: no file yet
     assert call(hook, harness, tmp_path, 'start', chat=OTHER_CHAT)['lines'] == [line]
     assert call(hook, harness, tmp_path, 'start', chat=THIRD_CHAT)['lines'] == []
     call(hook, harness, tmp_path, 'start', now=NOW + timedelta(minutes=1))  # the old session resumed
@@ -640,9 +641,9 @@ def test_end_writes_successor_and_endedAt(harness, joined, hook, tmp_path):
     where = Path(os.path.realpath(joined))
     call(hook, harness, tmp_path, 'turn')
     assert state(tmp_path)[core.KEY_BUSY] is True
-    pi_env(OTHER_CHAT)
-    ended = NOW + timedelta(seconds=30)
-    assert call(hook, harness, tmp_path, 'end', value=str(session_path(tmp_path, OTHER_CHAT)), now=ended)['lines'] == []
+    ended, target = NOW + timedelta(seconds=30), session_path(tmp_path, OTHER_CHAT)
+    assert not target.exists()  # `/new`: Pi writes the successor's file only with its first message (ruling T7-d)
+    assert call(hook, harness, tmp_path, 'end', value=str(target), now=ended)['lines'] == []
     data = state(tmp_path)
     assert data[core.KEY_SUCCESSOR] == other and data[core.KEY_ENDED_AT] == data[core.KEY_SEEN_AT] == stamp(ended)
     assert data[core.KEY_BUSY] is False and data[core.KEY_BOUND][core.BOUND_NAME] == harness.name(ROLE)
@@ -652,6 +653,48 @@ def test_end_writes_successor_and_endedAt(harness, joined, hook, tmp_path):
     call(hook, harness, tmp_path, 'end', value=str(tmp_path / 'missing.jsonl'), now=ended + timedelta(seconds=2))
     data = state(tmp_path)
     assert core.KEY_SUCCESSOR not in data and data[core.KEY_ENDED_AT] == stamp(ended + timedelta(seconds=2))
+
+
+@PI_ONLY
+def test_end_successor_from_header_else_pi_file_name(harness, joined, hook, tmp_path):
+    """Ruling T7-d: the successor's id = its file's header `id` (a fork's file is written at once), else the id in
+    Pi's file name `<timestamp>_<id>.jsonl`, shape-checked as Pi's assertValidSessionId; anything else: no mark."""
+    folder = tmp_path / 'pi-sessions'
+    stamp_part = '2026-10-06T19-00-00-000Z'
+
+    def successor(name, header=None):
+        target = folder / name
+        if header is not None:
+            target.write_text(json.dumps(header), encoding='utf-8')  # the header line alone
+        call(hook, harness, tmp_path, 'end', value=str(target))
+        return state(tmp_path).get(core.KEY_SUCCESSOR)
+
+    header_named = {'type': 'session', 'id': THIRD_CHAT}
+    assert successor(f'{stamp_part}_{OTHER_CHAT}.jsonl', header_named) == harness.row(THIRD_CHAT)
+    assert successor(f'{stamp_part}_my_id.v2.jsonl') == core.row_id('my_id.v2', core.PI_PREFIX)
+    for bad in (f'{stamp_part}_bad id.jsonl', f'{stamp_part}_.jsonl', f'{stamp_part}_-x.jsonl',
+                f'{stamp_part}_x-.jsonl', f'x_{OTHER_CHAT}.jsonl', f'{stamp_part}_{OTHER_CHAT}.json',
+                f'2026-10-06T19-00-00Z_{OTHER_CHAT}.jsonl'):
+        assert successor(f'{stamp_part}_{OTHER_CHAT}x.jsonl') is not None  # a mark first: the bad name removes it
+        assert successor(bad) is None, bad
+    assert successor(f'{stamp_part}_{THIRD_CHAT}.jsonl', {'type': 'session'}) is None  # a header without an id
+
+
+@PI_ONLY
+def test_fresh_session_without_its_file_is_seen(harness, board, hook, tmp_path, capsys):
+    """I2 (ruling T7-d): before the first message Pi has no session file; the project is then the hook's cwd (Pi's
+    ctx.cwd, the header's cwd to be). start and turn mark extensionSeenAt, start makes the scratch folder: the
+    model's turn-1 join is not refused NO_EXTENSION."""
+    for chat, event in ((CHAT_A, 'start'), (THIRD_CHAT, 'turn')):
+        assert not session_path(tmp_path, chat).exists()
+        call(hook, harness, tmp_path, event, chat=chat)
+        data = state(tmp_path, chat)
+        assert data[core.KEY_EXTENSION_SEEN_AT] == data[core.KEY_SEEN_AT] == stamp(NOW)
+        assert os.path.normcase(data[core.KEY_PROJECT]) == os.path.normcase(os.path.realpath(board))
+    scratch = core.scratch_dir(harness.row(CHAT_A))
+    assert scratch.is_dir()
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0  # a tool's shell: Pi has written the file by then
+    assert scratch.as_posix() in capsys.readouterr().out
 
 
 @PI_ONLY
