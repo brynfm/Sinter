@@ -50,7 +50,6 @@ LISTED_MAX = 10  # a blocker names at most this many items, then a count
 GIT_TIMEOUT = 60
 REMOTE_TIMEOUT = 30
 CHILD_TIMEOUT = 3600  # one migrate or install run
-RESTAMP_VOID = 4  # `migrate --restamp`: files changed outside this run, rollback closed (T10)
 PLAN_FILE = 'plan.txt'  # F4's plan output, in the stamp folder
 OLD_EXTENSION = 'cide.cide'
 NEW_EXTENSION = 'sinter.sinter'
@@ -71,12 +70,11 @@ PROFILE_FOLDER_ID = '5E6C858F-0E22-4760-9AFE-EA3317B67173'  # Windows FOLDERID_P
 BRANCH_COMMANDS: dict[str, tuple[str, ...]] = {
     'plan': ('sinter.py', 'migrate', '--stamp', '{stamp}', '{rehearse}'),
     'apply': ('sinter.py', 'migrate', '--stamp', '{stamp}', '--moved-from', '{old}', '--apply', '{rehearse}'),
-    'rollback_in_run': ('sinter.py', 'migrate', '--rollback', '{stamp}', '--in-run', '{rehearse}'),
-    'rollback_in_run_check': ('sinter.py', 'migrate', '--rollback', '{stamp}', '--in-run', '--check', '{rehearse}'),
-    'rollback_check': ('sinter.py', 'migrate', '--rollback', '{stamp}', '--check', '{rehearse}'),
+    'rollback_check': ('sinter.py', 'migrate', '--rollback', '{stamp}', '--check', '{rehearse}'),  # the listing
     'rollback': ('sinter.py', 'migrate', '--rollback', '{stamp}', '{rehearse}'),
     'rollback_accept': ('sinter.py', 'migrate', '--rollback', '{stamp}', '--accept-loss', '{rehearse}'),
-    'restamp': ('sinter.py', 'migrate', '--stamp', '{stamp}', '--restamp', '{rehearse}'),
+    'end_check': ('sinter.py', 'migrate', '--stamp', '{stamp}', '--end', '--check', '{rehearse}'),  # the listing
+    'end': ('sinter.py', 'migrate', '--stamp', '{stamp}', '--end', '--accept-loss', '{rehearse}'),
     'verify': ('sinter.py', 'migrate', '--verify', '{rehearse}'),
     'install': ('sinter.py', 'install', '--machine', '{machine}', '--apply'),
     'install_ag': ('sinter.py', 'install', '--harness', 'antigravity', '--apply'),
@@ -88,24 +86,28 @@ OLD_COMMANDS: dict[str, tuple[str, ...]] = {  # the old installer, run from the 
     'old_apply': ('cide.py', 'install', '--machine', '{machine}', '--apply'),
     'old_apply_remove': ('cide.py', 'install', '--machine', '{machine}', '--apply', '--remove-extension',
                          NEW_EXTENSION),
+    'old_plan_ag': ('cide.py', 'install', '--harness', 'antigravity'),  # when the record lists Antigravity (I-4)
+    'old_apply_ag': ('cide.py', 'install', '--harness', 'antigravity', '--apply'),
 }
 # Old installer plan lines (cidelib plan.py format_plan, extensions.py format_lines: editor label before the id).
 OLD_PLAN_ITEM = re.compile(r'^  (add|replace|remove|edited|install|update|extra|retire)\s+(?:VS Code\s+|code-server\s+)?'
                            r'([^\s:(]+)')
 OLD_ALLOWED = {('install', OLD_EXTENSION)}  # the last step's only acceptable item (`update` counts as install)
 FORWARD = ('F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9')
-FORWARD_KEYS = {'F5': ('apply',), 'F6': ('install', 'install_ag'), 'F7': ('verify',), 'F8': ('rename_project',),
-                'F9': ('restamp',)}  # the commands of a step `--forward` runs again (STOP_TEXT lists them)
+# A declined typed yes (I-10): the commands printed to go forward by hand, for the steps not done (`end` without
+# `--accept-loss`: it asks its own yes); `install_ag` only when the record lists Antigravity.
+BY_HAND = (('F6', 'install'), ('F6', 'install_ag'), ('F7', 'verify'), ('F8', 'rename_project'), ('F9', 'end'))
 RERUN = {'F2': 'forward', 'F3': 'forward', 'F4': 'forward', 'F5': 'abort', 'F6': 'abort', 'F7': 'abort',
          'F8': 'forward', 'F9': 'forward'}  # a started step (before mark, no after) on a rerun (R2-I6)
 _UNDO_GIT = ('reset', 'git_back', 'folder_back')
-UNDO_ROWS: dict[str, tuple[str, ...]] = {  # S abort table + "Rollback order after F9"
+UNDO_ROWS: dict[str, tuple[str, ...]] = {  # S abort table + "Rollback order after F9"; `listing` writes nothing
     'F2': _UNDO_GIT, 'F3': _UNDO_GIT, 'F4': _UNDO_GIT,
-    'F5': ('migrate_rollback', *_UNDO_GIT),
-    'F6': ('migrate_rollback', *_UNDO_GIT, 'old_install'), 'F7': ('migrate_rollback', *_UNDO_GIT, 'old_install'),
-    'F8': ('f8_back', 'migrate_rollback', *_UNDO_GIT, 'old_install'),
-    'F9': ('f8_back', 'migrate_rollback', *_UNDO_GIT, 'old_install'),
-    'after': ('guard', 'f8_back', 'migrate_rollback', 'folder_back', 'git_back', 'reset', 'old_install'),
+    'F5': ('listing', 'migrate_rollback', *_UNDO_GIT),
+    'F6': ('listing', 'migrate_rollback', *_UNDO_GIT, 'old_install'),
+    'F7': ('listing', 'migrate_rollback', *_UNDO_GIT, 'old_install'),
+    'F8': ('listing', 'f8_back', 'migrate_rollback', *_UNDO_GIT, 'old_install'),
+    'F9': ('listing', 'f8_back', 'migrate_rollback', *_UNDO_GIT, 'old_install'),
+    'after': ('listing', 'f8_back', 'migrate_rollback', 'folder_back', 'git_back', 'reset', 'old_install'),
 }
 
 # Process kinds (plan: process names), case-folded, `.exe` dropped.
@@ -199,6 +201,11 @@ def _ask(prompt: str) -> str:
         return ''
 
 
+def _tty() -> bool:
+    """A person can answer a typed yes: stdin is a terminal."""
+    return sys.stdin is not None and sys.stdin.isatty()
+
+
 def _disk_free(path: Path) -> int:
     for candidate in (path, *path.parents):
         if candidate.exists():
@@ -243,6 +250,7 @@ RUN: Callable[..., subprocess.CompletedProcess[str]] = _run
 REAL_HOME: Callable[[], Path] = _real_home
 SPAWN: Callable[..., int] = _spawn
 ASK: Callable[[str], str] = _ask
+TTY: Callable[[], bool] = _tty
 DISK_FREE: Callable[[Path], int] = _disk_free
 NOW: Callable[[], datetime] = _now
 MOVE: Callable[[Path, Path], None] = os.rename  # folder moves: F2, F3's common-dir folder, their undo
@@ -837,13 +845,12 @@ _TEXT_OR_NONE = (str, type(None))
 DATA_FIELDS: dict[str, dict[str, tuple[type, ...]]] = {  # data.<group>.<field> the window reads -> its types
     'F3': {'origin': _TEXT_OR_NONE, 'user_name': _TEXT_OR_NONE, 'user_email': _TEXT_OR_NONE,
            'shared_url': _TEXT_OR_NONE, 'shared_ref': _TEXT_OR_NONE, 'common_folder': (bool,),
-           'origin_set': _TEXT_OR_NONE, 'origin_left': _TEXT_OR_NONE},
+           'origin_set': _TEXT_OR_NONE, 'origin_left': _TEXT_OR_NONE, 'merged': _TEXT_OR_NONE},
     'F8': {'moves': (list,), 'exit': (int,)},
-    'F9': {'void': (list,), 'closed': (bool,)},
-    'undo': {'from': (str,), 'steps': (list,), 'migrate': (str,), 'finished': (bool,), 'asked': (bool,),
-             'accept': (bool,), 'f8_moved': (list,)},
+    'undo': {'from': (str,), 'steps': (list,), 'finished': (bool,), 'asked': (bool,), 'accept': (bool,),
+             'f8_moved': (list,)},
 }
-DATA_TEXT_LISTS = ('abort_refused', 'rerun_guard', 'rerun_tree_edits')  # data.<name>: lists of text
+DATA_TEXT_LISTS = ('rerun_tree_edits',)  # data.<name>: lists of text
 
 
 def _data_wrong(data: dict[str, Any]) -> list[str]:
@@ -857,8 +864,7 @@ def _data_wrong(data: dict[str, Any]) -> list[str]:
         wrong += [f'data.{name}.{field}' for field, types in DATA_FIELDS[name].items()
                   if field in group and not isinstance(group[field], types)]
     texts = {f'data.{name}': data.get(name, []) for name in DATA_TEXT_LISTS}
-    texts['data.F9.void'] = groups['F9'].get('void', [])
-    wrong += [name for name, items in texts.items()
+    wrong +=[name for name, items in texts.items()
               if not (isinstance(items, list) and all(isinstance(item, str) for item in items))]
     for name, moves in (('data.F8.moves', groups['F8'].get('moves', [])),
                         ('data.undo.f8_moved', groups['undo'].get('f8_moved', []))):
@@ -867,9 +873,8 @@ def _data_wrong(data: dict[str, Any]) -> list[str]:
             wrong.append(name)
     undo = groups['undo']
     row = UNDO_ROWS.get(undo['from']) if isinstance(undo.get('from'), str) else None
-    steps, migrate = undo.get('steps'), undo.get('migrate')
-    if undo and (row is None or not isinstance(steps, list) or not all(step in row for step in steps)
-                 or not isinstance(migrate, str) or migrate not in BRANCH_COMMANDS):
+    steps = undo.get('steps')
+    if undo and (row is None or not isinstance(steps, list) or not all(step in row for step in steps)):
         wrong.append('data.undo')
     return wrong
 
@@ -949,11 +954,21 @@ class StepFailed(Exception):
 
 
 class Refused(Exception):
-    """migrate refused an undo (exit 1) before changing anything: `listed` = the files it names."""
+    """Nothing reversed: a typed yes declined or not askable, or migrate refused its rollback (exit 1); the text says
+    why."""
 
-    def __init__(self, listed: list[str]) -> None:
-        super().__init__(', '.join(listed))
-        self.listed = listed
+
+YES_WORD = 'yes'  # the one typed yes over a non-empty listing (I-10)
+
+
+def typed_yes(listed: Sequence[str], header: str, no_tty: str) -> None:
+    """`header`, the paths, then one typed yes naming the count; no terminal -> Refused(no_tty) (m3); any answer but
+    `yes` -> Refused."""
+    print(header + '\n' + ''.join(f'  {path}\n' for path in listed), end='')
+    if not TTY():
+        raise Refused(f'no terminal to answer the typed yes; {no_tty}')
+    if ASK(f'Type {YES_WORD} to go on over these {len(listed)} file(s): ').strip() != YES_WORD:
+        raise Refused(f'the typed yes over {len(listed)} file(s) was not given')
 
 
 def fill(template: Sequence[str], values: Mapping[str, Any]) -> list[str]:
@@ -1007,6 +1022,7 @@ class Run:
     window: Window
     roots: Roots
     env: Mapping[str, str]
+    f8_here: bool = False  # F8's after mark set in this process: F9's listing drops F8's own writes (I-3)
 
     @property
     def data(self) -> dict[str, Any]:
@@ -1043,6 +1059,20 @@ class Run:
         ran = self.child(key)
         if ran.returncode != 0:
             raise StepFailed(f'{subprocess.list2cmdline(self.argv(key))} exited {ran.returncode}')
+
+
+def _listing(run: Run, key: str) -> list[str]:
+    """A migrate `--check` listing (writes nothing): exit 0 -> its paths (I-9); else its output shown, StepFailed."""
+    ran = run.child(key, echo=False)
+    if ran.returncode != 0:
+        print(''.join(f'  | {line}\n' for line in _lines(ran.stdout + '\n' + ran.stderr)), end='')
+        raise StepFailed(f'{subprocess.list2cmdline(run.argv(key))} exited {ran.returncode}')
+    return parse_listed(ran.stdout)
+
+
+def _antigravity_recorded(roots: Roots) -> bool:
+    """The old installer record lists Antigravity: its install record exists (the old folder stays: copy, not move)."""
+    return (roots.home / '.gemini' / OLD_STATE / 'installed.json').is_file()
 
 
 def _git_ok(cwd: Path, *args: str, env: Mapping[str, str] | None = None) -> str:
@@ -1182,7 +1212,8 @@ def step_f3(run: Run) -> None:
         common = _common_dir(new, env)
         _folder_move(common / OLD_STATE, common / NEW_STATE)
     origin_set, origin_left = _switch_origin(new, first.get('origin'), env)
-    run.window.mark('F3', 'after', origin_set=origin_set, origin_left=origin_left)
+    # merged = the sinter-rename head main holds now: main past it after F9 = sessions ran (rollback refused)
+    run.window.mark('F3', 'after', origin_set=origin_set, origin_left=origin_left, merged=_commit(new, 'HEAD', env))
 
 
 def step_f4(run: Run) -> None:
@@ -1240,14 +1271,16 @@ def step_f8(run: Run) -> None:
     if ran.returncode != 0:
         print(f'F8 did not finish (exit {ran.returncode}): recorded; its rerun line comes at the end. On to F9.')
     run.window.mark('F8', 'after', exit=ran.returncode)
+    run.f8_here = True
 
 
-F9_VOID_LINE = ('Rollback is closed: the files below changed outside this run. Only --rollback --accept-loss undoes '
-                'the window now, and it loses them.')
+F8_OWN = re.compile(r'tokens\.db(\.bak-.+)?')  # names F8's rename-project writes (sessions_rename.py:243-246)
 F9_TEXT = '\n'.join((
     'Rollback ends at the first Claude Code, VS Code or Antigravity window opened: every check you can see comes '
     'after it.',
     'Roll back (before opening any of them): {rollback}',
+    'After that: fix forward. The old cide folders stay as a by-hand backup until `sinter.py migrate --clean` removes '
+    'them.',
     "Start the sessions again, coordinator first; each one's first message is its /rename line:",
     '{starts}',
     'First session: run the checks, then git push origin {main} and git push origin {tag}; install again (the tree '
@@ -1276,24 +1309,20 @@ def f9_text(run: Run) -> str:
                           origin=f' Then: git remote set-url origin {left}' if left else '')
 
 
-def f9_close(run: Run) -> str:
-    """F9's closing text from its record (a rerun of a done window prints it again: m3): the void list leads."""
-    void = run.data.get('F9', {})
-    return '\n'.join([*([F9_VOID_LINE, *(f'  {path}' for path in void.get('void', []))] if void.get('closed') else []),
-                      f9_text(run)])
-
-
 def step_f9(run: Run) -> None:
-    """Re-stamp the guard, then the closing text; exit RESTAMP_VOID = rollback closed: the text led by its line."""
+    """`end.json` again, never silent (S F9, I-3): `end_check`'s listing, minus F8's own writes when F8 finished in
+    this process (after a kill nothing is exempt); non-empty -> one typed yes (declined: Refused, F9 stays open);
+    then `end`, the after mark, the closing text."""
     run.window.mark('F9', 'before')
-    ran = run.child('restamp', echo=False)
-    if ran.returncode not in (0, RESTAMP_VOID):
-        print(''.join(f'  | {line}\n' for line in _lines(ran.stdout + '\n' + ran.stderr)), end='')
-        raise StepFailed(f'the re-stamp exited {ran.returncode}')
-    closed = ran.returncode == RESTAMP_VOID
-    void = _lines(ran.stdout) if closed else []
-    run.window.mark('F9', 'after', void=void, closed=closed)
-    print(f9_close(run))
+    listed = _listing(run, 'end_check')
+    if run.f8_here:
+        listed = [path for path in listed if not F8_OWN.fullmatch(re.split(r'[\\/]', path)[-1])]
+    if listed:
+        typed_yes(listed, f'These {len(listed)} file(s) changed outside this run; after the end mark a rollback '
+                          'loses them unlisted:', 'run the end line below from a terminal')
+    run.require('end')
+    run.window.mark('F9', 'after')
+    print(f9_text(run))
 
 
 FORWARD_ACTS: dict[str, Callable[[Run], None]] = {'F2': step_f2, 'F3': step_f3, 'F4': step_f4, 'F5': step_f5,
@@ -1343,16 +1372,16 @@ def tree_edits(checkout: Path, env: Mapping[str, str] | None = None) -> list[str
     return [path for path in candidates if not any(each.get(path) == hashes.get(path) for each in blobs)]
 
 
-def _undo_guard(run: Run) -> None:
-    """After F9, before anything is reversed: `migrate --rollback --check` (writes nothing); `--accept-loss` skips it
-    (migrate's typed confirm names what is lost)."""
+def _undo_listing(run: Run) -> None:
+    """Before anything is reversed: `rollback_check` lists the files the rollback would lose (writes nothing); non-empty
+    -> one typed yes, else Refused. Skipped under `--accept-loss` and a first run's own abort (the listing would be
+    this run's own install writes)."""
     if run.data['undo'].get('accept'):
         return
-    ran = run.child('rollback_check')
-    if ran.returncode == 1:
-        raise Refused(_lines(ran.stdout))
-    if ran.returncode != 0:
-        raise StepFailed(f'the rollback guard check exited {ran.returncode}')
+    listed = _listing(run, 'rollback_check')
+    if listed:
+        typed_yes(listed, f'The rollback loses these {len(listed)} file(s), changed outside this run:',
+                  f'to roll back losing them: {run.line("--rollback", "--accept-loss")}')
 
 
 def _undo_f8_back(run: Run) -> None:
@@ -1368,35 +1397,45 @@ def _undo_f8_back(run: Run) -> None:
 
 
 def _undo_migrate(run: Run) -> None:
-    """The undo's migrate rollback; exit 0 printing "nothing to undo" = done (T10, R2-I5); exit 1 = refused or its
-    confirm declined, nothing undone (T10; I3). `rollback_accept` runs on the inherited terminal: its typed confirm
-    needs one (T10)."""
-    key = run.data['undo']['migrate']
-    if key == 'rollback_accept':
-        argv, base = run.argv(key), run.roots.new_checkout
-        print(f'> {subprocess.list2cmdline(argv)}', flush=True)
-        code, out = SPAWN([sys.executable, str(base / argv[0]), *argv[1:]], cwd=base, env=dict(run.env)), ''
-    else:
-        ran = run.child(key)
-        code, out = ran.returncode, ran.stdout
-    if code == 1:
-        raise Refused(_lines(out))
-    if code != 0:
-        raise StepFailed(f'{subprocess.list2cmdline(run.argv(key))} exited {code}')
+    """`rollback_accept` always (the listing step asked already; migrate never prompts under the window); exit 0
+    printing "nothing to undo" = done (R2-I5); exit 1 = refused, nothing undone (I3)."""
+    ran = run.child('rollback_accept')
+    if ran.returncode == 1:
+        raise Refused(f'migrate refused the rollback: {"; ".join(_lines(ran.stdout)) or "no reason printed"}')
+    if ran.returncode != 0:
+        raise StepFailed(f'{subprocess.list2cmdline(run.argv("rollback_accept"))} exited {ran.returncode}')
 
 
 LOSS_WORD = 'lose'  # typed to reset over files changed outside the run (`--rollback --accept-loss`)
 
 
 def _loss_confirmed(paths: Sequence[str]) -> bool:
+    """Asked under `--accept-loss` and a first run's own abort (W4-c); no terminal -> not confirmed."""
     print('The reset loses these files, changed outside this run:\n' + ''.join(f'  {path}\n' for path in paths), end='')
+    if not TTY():
+        print('No terminal to answer on: not reset.')
+        return False
     return ASK(f'Type {LOSS_WORD} to reset over them: ').strip() == LOSS_WORD
+
+
+def _main_check(run: Run) -> None:
+    """M-3, before every reset: HEAD is `main` and `origin/main` is still `pre-sinter` (nothing pushed), else
+    StepFailed naming which."""
+    checkout, env = run.here(), run.env
+    head = _git(checkout, 'symbolic-ref', '-q', 'HEAD', env=env).stdout.strip()
+    if head != f'refs/heads/{MAIN}':
+        raise StepFailed(f'HEAD in {checkout} is {head or "detached"}, not {MAIN}. Nothing reset')
+    tag, pushed = _commit(checkout, TAG, env), _commit(checkout, f'refs/remotes/origin/{MAIN}', env)
+    if tag is None or pushed != tag:
+        raise StepFailed(f'origin/{MAIN} is at {_short(pushed)}, not {TAG} ({_short(tag)}): pushed already; fix '
+                         'forward. Nothing reset')
 
 
 def _undo_reset(run: Run) -> None:
     """`reset --hard pre-sinter` only once `tree_edits` is empty (never over an unlisted edit); a stale index.lock
     goes when no git process runs; then the merge's untracked files (R2-I7) and `__pycache__/` in folders only the
     branch has (its code ran: m7)."""
+    _main_check(run)
     checkout, env = run.here(), run.env
     edits = tree_edits(checkout, env)
     if edits and not (run.data['undo'].get('accept') and _loss_confirmed(edits)):
@@ -1457,7 +1496,8 @@ def _undo_folder_back(run: Run) -> None:
 def old_install_last_step(roots: Roots, machine: str, env: Mapping[str, str] | None = None) -> int:
     """M6's last step, from the old checkout at `pre-sinter`: the old installer's plan may only install (or update)
     the old extension (reminder, policy, `same` and every `extra` line ignored), else stop and report; then apply,
-    `--remove-extension` only when the editor lists the new extension."""
+    `--remove-extension` only when the editor lists the new extension. Then, when the record lists Antigravity, its
+    plan must be empty (`extra` ignored), else stop and report; then its apply (I-4)."""
     env, values = (os.environ if env is None else env), {'machine': machine}
     plan = _child(roots.checkout, fill(OLD_COMMANDS['old_plan'], values), env)
     found = [OLD_PLAN_ITEM.match(line) for line in plan.stdout.splitlines()]
@@ -1471,7 +1511,20 @@ def old_install_last_step(roots: Roots, machine: str, env: Mapping[str, str] | N
     listed = RUN_EDITOR('--list-extensions', env=env)
     names = {line.strip().casefold() for line in listed.stdout.splitlines()} if listed.returncode == 0 else set()
     key = 'old_apply_remove' if NEW_EXTENSION in names else 'old_apply'
-    return 0 if _child(roots.checkout, fill(OLD_COMMANDS[key], values), env).returncode == 0 else 1
+    if _child(roots.checkout, fill(OLD_COMMANDS[key], values), env).returncode != 0:
+        return 1
+    if not _antigravity_recorded(roots):
+        return 0
+    plan = _child(roots.checkout, fill(OLD_COMMANDS['old_plan_ag'], values), env)  # I-4: its plan must be empty
+    other = [f'{match[1]} {match[2]}' for match in map(OLD_PLAN_ITEM.match, plan.stdout.splitlines())
+             if match and match[1] != 'extra']
+    if plan.returncode != 0 or other:
+        why = f'it plans changes: {_listed(other)}' if other else f'its plan exited {plan.returncode}'
+        by_hand = subprocess.list2cmdline(fill(OLD_COMMANDS['old_apply_ag'], values))
+        print(f'Stopped at the old installer last step for Antigravity: {why}. Nothing applied there; check, then run '
+              f'it by hand from {roots.checkout}: python {by_hand}')
+        return 1
+    return 0 if _child(roots.checkout, fill(OLD_COMMANDS['old_apply_ag'], values), env).returncode == 0 else 1
 
 
 def _undo_old_install(run: Run) -> None:
@@ -1479,7 +1532,7 @@ def _undo_old_install(run: Run) -> None:
         raise StepFailed('the old installer last step stopped (above)')
 
 
-UNDO_ACTS: dict[str, Callable[[Run], None]] = {'guard': _undo_guard, 'f8_back': _undo_f8_back,
+UNDO_ACTS: dict[str, Callable[[Run], None]] = {'listing': _undo_listing, 'f8_back': _undo_f8_back,
                                                'migrate_rollback': _undo_migrate, 'reset': _undo_reset,
                                                'git_back': _undo_git_back, 'folder_back': _undo_folder_back,
                                                'old_install': _undo_old_install}
@@ -1490,12 +1543,13 @@ def undo_steps(from_step: str) -> tuple[str, ...]:
     return UNDO_ROWS[from_step]
 
 
-def undo(run: Run, from_step: str, migrate: str = 'rollback_in_run', asked: bool = False) -> int:
+def undo(run: Run, from_step: str, accept: bool = False, asked: bool = False) -> int:
     """`undo_steps(from_step)`, each write-ahead marked `U:<step>` and skipped once done (a rerun resumes); 0 = all
-    undone. A refusal (guard, migrate) drops the undo: nothing was reversed by it; a refusal of a migrate step begun
-    in an earlier run keeps it (I2)."""
-    record = run.data.setdefault('undo', {'from': from_step, 'steps': list(undo_steps(from_step)), 'migrate': migrate,
-                                          'finished': False, 'asked': asked, 'accept': migrate == 'rollback_accept'})
+    undone. `accept` (`--accept-loss`, a first run's own abort) skips the listing's typed yes. A refusal (typed yes,
+    migrate) drops the undo: nothing was reversed by it; a refusal of a migrate step begun in an earlier run keeps
+    it (I2: nothing goes forward over a half-undone migrate)."""
+    record = run.data.setdefault('undo', {'from': from_step, 'steps': list(undo_steps(from_step)), 'finished': False,
+                                          'asked': asked, 'accept': accept})
     for name in record['steps']:
         if run.window.done(UNDO_MARK + name):
             continue
@@ -1505,8 +1559,10 @@ def undo(run: Run, from_step: str, migrate: str = 'rollback_in_run', asked: bool
             UNDO_ACTS[name](run)
         except Refused as refusal:
             if resumed and name == 'migrate_rollback':
-                return _refuse_begun(run, refusal.listed)
-            return _refuse(run, refusal.listed, abort=not run.window.done('F9'))
+                print(f'Refused: {refusal}. Its rollback began in an earlier run: the undo stays open. Rerun: '
+                      f'{run.line()}')
+                return 1
+            return _refuse(run, str(refusal))
         except (StepFailed, OSError) as failure:
             print(f'Stopped undoing at {name}: {failure}. Fix that, then rerun: {run.line()}')
             return 1
@@ -1532,72 +1588,36 @@ def _drop_undo(run: Run) -> None:
     run.data.pop('undo', None)
 
 
-STOP_TEXT = '\n'.join((
-    'Refused: undoing this run would lose the files below: they changed outside it. Nothing undone.',
-    '{listed}',
-    'Go forward (keeps them): {forward}',
-    '  It runs, in order, from {new}:',
-    '{commands}',
-    'Or lose them: {lose}'))
+def _by_hand(run: Run) -> list[str]:
+    """I-10: the commands to go forward by hand, for the BY_HAND steps not done; `end` without `--accept-loss` (its
+    own typed yes asks: W4-b)."""
+    agy = _antigravity_recorded(run.roots)
+    return [f'  python {subprocess.list2cmdline([item for item in run.argv(key) if item != "--accept-loss"])}'
+            for step, key in BY_HAND if not run.window.done(step) and (key != 'install_ag' or agy)]
 
 
-def stop_text(run: Run, listed: Sequence[str]) -> str:
-    """R2-I8: the unexplained files, the forward line and the commands it runs (the steps not done), the loss line."""
-    commands = [f'  python {subprocess.list2cmdline(run.argv(key))}'
-                for step, keys in FORWARD_KEYS.items() if not run.window.done(step) for key in keys]
-    return STOP_TEXT.format(listed='\n'.join(f'  {path}' for path in listed) or '  (none named)',
-                            forward=run.line('--forward'), new=run.roots.new_checkout, commands='\n'.join(commands),
-                            lose=run.line('--rollback', '--accept-loss'))
-
-
-def _refuse(run: Run, listed: list[str], abort: bool) -> int:
-    """A refused undo (in-run check, migrate, guard) drops it; an abort (before F9) saves `abort_refused` before
-    STOP_TEXT prints (R3 I-2); after F9 only the loss line is offered."""
+def _refuse(run: Run, why: str) -> int:
+    """A refusal (typed yes declined or not askable, migrate refused) reverses nothing (I-10): the undo record drops
+    (F8's moves go forward again), then, in order: why, the by-hand forward commands (or "complete"), the rollback
+    line, which asks again; exit 1."""
     try:
         _drop_undo(run)
-    except OSError as error:  # F8's moves held: the undo stays open, f8_back and the refused migrate step to redo
+    except OSError as error:  # F8's moves held: the undo stays open, f8_back and the migrate step to redo
         print(f"Refused, and F8's moves cannot go forward again ({error}). Free them, then rerun: {run.line()}")
         return 1
-    if abort:
-        run.data['abort_refused'] = listed
     run.window.save()
-    print(stop_text(run, listed) if abort else '\n'.join((
-        'Refused: these files changed after F9 stamped the rollback guard (or the loss was declined). Nothing '
-        'reversed.', *(f'  {path}' for path in listed),
-        f'Only {run.line("--rollback", "--accept-loss")} undoes the window now, and it loses them.')))
+    commands = _by_hand(run)
+    print(f'Refused: {why}.')
+    print('\n'.join([f'Nothing undone. To go forward by hand, from {run.roots.new_checkout}:', *commands])
+          if commands else 'Nothing undone. The window is complete.')
+    print(f'Or roll back later: {run.line("--rollback")} (asks again)')
     return 1
-
-
-def _refuse_begun(run: Run, listed: list[str]) -> int:
-    """I2: migrate's rollback began in an earlier run and stopped part way: the undo stays open (forward never runs
-    over a half-undone migrate); only the loss line finishes it."""
-    print('\n'.join(('Refused: undoing this run would lose the files below: they changed outside it. Its migrate '
-                     'rollback began already: the undo stays open.', *(f'  {path}' for path in listed),
-                     f'Finish it, losing them: {run.line("--rollback", "--accept-loss")}')))
-    return 1
-
-
-def _in_run_check(run: Run, begun: bool = False) -> int | None:
-    """`rollback_in_run_check` before an in-run undo: None = go on, else the exit code (1 = refused: STOP_TEXT, or the
-    open undo kept when its migrate step began already: I2)."""
-    check = run.child('rollback_in_run_check')
-    if check.returncode == 1:
-        return _refuse_begun(run, _lines(check.stdout)) if begun else _refuse(run, _lines(check.stdout), abort=True)
-    if check.returncode != 0:
-        print(f'Stopped: the in-run rollback check exited {check.returncode}. Nothing undone. Rerun: {run.line()}')
-        return 1
-    return None
 
 
 def resume(run: Run) -> int:
-    """An open undo goes on; the in-run check first while its migrate step lacks its after mark (m7). An abort's undo
-    exits 1 even when complete; an asked rollback 0."""
+    """An open undo goes on from its first step not done. An abort's undo exits 1 even when complete; an asked
+    rollback 0."""
     begun = run.data['undo']
-    if (begun['migrate'] == 'rollback_in_run' and 'migrate_rollback' in begun['steps']
-            and not run.window.done(UNDO_MARK + 'migrate_rollback')):
-        stopped = _in_run_check(run, run.window.started(UNDO_MARK + 'migrate_rollback'))
-        if stopped is not None:
-            return stopped
     code = undo(run, begun['from'])
     return code if begun.get('asked') else 1
 
@@ -1615,31 +1635,35 @@ def _not_quiet(run: Run, *again: str) -> bool:
 
 
 def forward(run: Run) -> int:
-    """F2-F9 from the first step without an after mark. A failure stops; at F3-F7 the S abort table's undo runs."""
+    """F2-F9 from the first step without an after mark. A failure stops; at F3-F7 the S abort table's undo runs, its
+    listing skipped (`accept`: the listing would be this run's own writes). F9's typed yes declined: I-10 lines."""
     for step in FORWARD:
         if run.window.done(step):
             continue
         try:
             FORWARD_ACTS[step](run)
+        except Refused as refusal:
+            print(f'Stopped at {step}.')
+            return _refuse(run, str(refusal))
         except (StepFailed, OSError) as failure:
             print(f'Stopped at {step}: {failure}')
             if step in ('F2', 'F8', 'F9'):  # F8 is never an abort (spec F8)
                 kept = f'Steps F2-{FORWARD[FORWARD.index(step) - 1]} stay done' if step != 'F2' else 'Nothing changed'
                 print(f'{kept}. Fix it, then rerun: {run.line()}')
                 return 1
-            undo(run, step)
+            undo(run, step, accept=True)
             return 1
     return 0
 
 
 def _edits_stop(run: Run, abort: bool) -> bool:
     """Rerun step 3 (R2-I7, R3 M-8): files changed in the tree outside this run are listed; stop (True) while an abort
-    or undo could come next (F5 not done, an abort started or refused), else recorded and kept (nothing resets)."""
+    or undo could come next (F5 not done, or an abort started), else recorded and kept (nothing resets)."""
     edits = tree_edits(run.here(), run.env)
     if not edits:
         return False
     listed = ''.join(f'  {path}\n' for path in edits)
-    if abort or not run.window.done('F5') or 'abort_refused' in run.data:
+    if abort or not run.window.done('F5'):
         print(f'Stopped: files in {run.here()} changed outside this run; an undo would reset over them:\n{listed}'
               f'Nothing changed. Move them out of the checkout, then rerun: {run.line()}')
         return True
@@ -1651,12 +1675,12 @@ def _edits_stop(run: Run, abort: bool) -> bool:
 
 def rerun(window: Window, roots: Roots, env: Mapping[str, str]) -> int:
     """A stamp past F1, in order (R2-I6): M1; an open undo resumes; tree edits listed (step 3); a started F5-F7 aborts
-    once the in-run rollback check passes; else forward, the rollback guard checked first once F5 is done."""
+    (its listing and typed yes first); else forward."""
     run = Run(window, roots, env)
     begun = run.data.get('undo')
     if (begun and begun.get('finished')) or (not begun and window.done('F9')):
         print(f'This window has ended ({"undone" if begun else "F9 done"}): nothing to rerun.'
-              + ('' if begun else f' Its closing text again:\n{f9_close(run)}'))
+              + ('' if begun else f' Its closing text again:\n{f9_text(run)}'))
         return 0
     if _not_quiet(run):
         return 1
@@ -1671,55 +1695,44 @@ def rerun(window: Window, roots: Roots, env: Mapping[str, str]) -> int:
         print(f'Stopped: {failure}. Nothing changed.')
         return 1
     if started is not None and abort:
-        stopped = _in_run_check(run)
-        if stopped is None:
-            undo(run, started)
+        undo(run, started)
         return 1
-    if window.done('F5'):
-        guard = run.child('rollback_check')
-        if guard.returncode == 1:
-            run.data['rerun_guard'] = _lines(guard.stdout)
-            window.save()
-            print('The files above changed outside this run: going forward; F9 closes the rollback for them.')
-        elif guard.returncode != 0:
-            print(f'Stopped: the rollback guard check exited {guard.returncode}. Nothing changed.')
-            return 1
     return forward(run)
 
 
+def _moved_on(run: Run) -> str | None:
+    """After F9, before a rollback's first step: why it is refused (S abort table), else None. `main` past the merged
+    sinter-rename head = sessions ran; then M-3 (HEAD on `main`, `origin/main` at `pre-sinter`)."""
+    if _commit(run.here(), f'refs/heads/{MAIN}', run.env) != run.data.get('F3', {}).get('merged'):
+        return 'main moved past the merged sinter-rename head: sessions ran; fix forward'
+    try:
+        _main_check(run)
+    except StepFailed as failure:
+        return str(failure)
+    return None
+
+
 def rollback(window: Window, roots: Roots, env: Mapping[str, str], accept: bool) -> int:
-    """`--rollback [--accept-loss]`: an open undo resumes; before F9 the last started step's undo row, in-run and
-    checked first (`--accept-loss` -> `rollback_accept`); after F9 the 'after' row, guard first. M1 first."""
+    """`--rollback [--accept-loss]`: an open undo resumes; before F9 the last started step's undo row; after F9 the
+    'after' row, refused first when `main` moved on (`_moved_on`). Each row lists first, one typed yes;
+    `--accept-loss` skips it. M1 first."""
     run = Run(window, roots, env)
     begun = run.data.get('undo')
     if not any(window.started(step) for step in FORWARD) or (begun and begun.get('finished')):
         print('Nothing to roll back: ' + ('this window is undone already.' if begun else
                                           'the window changed nothing (F2 never started).'))
         return 0
+    why = _moved_on(run) if window.done('F9') and not begun else None
+    if why:
+        print(f'Refused: {why}. Nothing changed.')
+        return 1
     if _not_quiet(run, '--rollback', *(('--accept-loss',) if accept else ())):
         return 1
-    migrate = 'rollback_accept' if accept else 'rollback' if window.done('F9') else 'rollback_in_run'
     if begun:
         begun['asked'], begun['accept'] = True, accept or begun.get('accept', False)
-        if accept and not window.done(UNDO_MARK + 'migrate_rollback'):
-            begun['migrate'] = migrate
         return resume(run)
     from_step = 'after' if window.done('F9') else [step for step in FORWARD if window.started(step)][-1]
-    if migrate == 'rollback_in_run' and 'migrate_rollback' in undo_steps(from_step):
-        stopped = _in_run_check(run)
-        if stopped is not None:
-            return stopped
-    return undo(run, from_step, migrate, asked=True)
-
-
-def go_forward(window: Window, roots: Roots, env: Mapping[str, str]) -> int:
-    """`--forward`: only after a refused in-run abort (`data.abort_refused`); the steps not done, from the open one
-    (migrate `apply` resumes from its journal); F9's re-stamp then voids for the files kept."""
-    run = Run(window, roots, env)
-    if 'abort_refused' not in run.data or run.data.get('undo') or window.done('F9'):  # a list, may be empty
-        print('Refused: --forward goes on only after a refused undo, whose text names it. Nothing changed.')
-        return 1
-    return 1 if _not_quiet(run, '--forward') else forward(run)
+    return undo(run, from_step, accept, asked=True)
 
 
 # -- F0 and main -----------------------------------------------------------------------------------------------------
@@ -1845,8 +1858,6 @@ def _stamp_run(args: argparse.Namespace, env: Mapping[str, str], rehearse: Path 
         return 1
     if args.rollback:
         return rollback(window, roots, env, args.accept_loss)
-    if args.forward:
-        return go_forward(window, roots, env)
     if window.done('F1'):
         return rerun(window, roots, env)
     window.mark('F1', 'before')
@@ -1875,7 +1886,6 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument('--checkout', help='the checkout to move (default: the one holding this script)')
     parser.add_argument('--rollback', action='store_true', help="undo this stamp's window")
     parser.add_argument('--accept-loss', action='store_true', help='with --rollback: passed on to migrate (M6)')
-    parser.add_argument('--forward', action='store_true', help='after a refused undo: the remaining steps forward')
     parser.add_argument('--check', action='store_true', help="F1's list only: no copy, no question, writes nothing")
     parser.add_argument('--rehearse', metavar='DIR', help='a rehearsal: every root, record and path under DIR')
     return parser
@@ -1883,10 +1893,10 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str], env: Mapping[str, str]) -> int:
     args = _parser().parse_args(list(argv))
-    if (args.accept_loss and not args.rollback) or (args.forward and args.rollback):
-        print('--accept-loss goes with --rollback; --forward goes alone.')
+    if args.accept_loss and not args.rollback:
+        print('--accept-loss goes with --rollback.')
         return 2
-    if args.check and (args.stamp or args.rollback or args.forward):
+    if args.check and (args.stamp or args.rollback):
         print('--check goes alone (with --checkout, --rehearse).')
         return 2
     rehearse = Path(os.path.abspath(args.rehearse)) if args.rehearse else None
@@ -1897,8 +1907,8 @@ def main(argv: Sequence[str], env: Mapping[str, str]) -> int:
     if args.check:
         return check(args, env, rehearse)
     if args.stamp is None:
-        if args.rollback or args.forward:
-            print('--rollback and --forward need --stamp: run them from the stamp folder copy.')
+        if args.rollback:
+            print('--rollback needs --stamp: run it from the stamp folder copy.')
             return 2
         return _first_run(args, env, rehearse)
     return _stamp_run(args, env, rehearse)

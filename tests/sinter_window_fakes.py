@@ -90,7 +90,7 @@ for line in fail_at.read_text().splitlines() if fail_at.exists() else ():
 store = claude / 'sinter' / 'store'
 if key == 'apply':
     move(claude / 'cide', claude / 'sinter')
-elif key in ('rollback_in_run', 'rollback', 'rollback_accept'):  # rollback_in_run: until W4 drops it
+elif key in ('rollback', 'rollback_accept'):
     move(claude / 'sinter', claude / 'cide')
 elif key in ('rollback_check', 'end_check'):
     raw = stub / (key + '.raw')

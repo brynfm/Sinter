@@ -72,6 +72,7 @@ def confine(tmp_path, monkeypatch):
     monkeypatch.setattr(sw, 'LIST_PROCESSES', lambda: [])
     monkeypatch.setattr(sw, 'DISK_FREE', lambda path: 1 << 40)
     monkeypatch.setattr(sw, 'ASK', lambda prompt: pytest.fail(f'unexpected question: {prompt}'))
+    monkeypatch.setattr(sw, 'TTY', lambda: True, raising=False)  # a terminal to type on; the no-TTY tests set False
     monkeypatch.setattr(sw, 'SPAWN', lambda *args, **kwargs: pytest.fail('unexpected spawn'))
     monkeypatch.setattr(sw, 'NOW', lambda: FIXED_NOW)
     # the account's real home (OS, not env): a sibling of tmp_path, outside every rehearsal DIR here
@@ -799,7 +800,8 @@ def test_full_run_reaches_f9(fake, monkeypatch, capsys):
         ['sinter.py', 'migrate', '--verify'],
         ['skills/sessions/skill/sessions.py', 'rename-project', '--from', old, '--to', str(new), '--apply',
          '--history'],
-        ['sinter.py', 'migrate', '--stamp', STAMP, '--restamp']]
+        ['sinter.py', 'migrate', '--stamp', STAMP, '--end', '--check'],
+        ['sinter.py', 'migrate', '--stamp', STAMP, '--end', '--accept-loss']]
     assert new.name == 'Sinter' and new.is_dir() and not fake.checkout.exists()
     config = git(new, 'config', '--local', '--list', env=fake.env).splitlines()
     assert f'sinter.sharedurl={SHARED_URL}' in config and not any(line.startswith('cide.') for line in config)
@@ -847,7 +849,7 @@ def test_failure_at_each_step_restores_original(step, fake, monkeypatch, capsys)
     assert code == 1 and f'Stopped at {step}' in out, out
     assert_original(fake, before)
     if step in ('F6', 'F7'):
-        assert logged_keys(fake)[-3:] == ['rollback_in_run', 'old_plan', 'old_apply_remove']
+        assert logged_keys(fake)[-3:] == ['rollback_accept', 'old_plan', 'old_apply_remove']
 
 
 @pytest.mark.parametrize('point', ['prune', 'email', 'ref', 'common'])
@@ -882,28 +884,6 @@ def test_f3_origin_switched_then_abort_puts_url_back(fake, capsys):
     assert_original(fake, before)
 
 
-def test_f6_killed_mid_install_uses_in_run_rollback(fake, monkeypatch, capsys):
-    at_f1_done(fake)
-    before = state(fake)
-    real = sw.RUN
-
-    def run(args, **kwargs):
-        if 'antigravity' in args:
-            raise Killed('mid install')
-        return real(args, **kwargs)
-
-    monkeypatch.setattr(sw, 'RUN', run)
-    window_killed(fake)
-    monkeypatch.setattr(sw, 'RUN', real)
-    (fake.stub / 'log.jsonl').unlink()
-
-    code, out = run_window(fake, capsys)
-
-    assert code == 1, out
-    assert logged_keys(fake) == ['rollback_in_run_check', 'rollback_in_run', 'old_plan', 'old_apply_remove']
-    assert_original(fake, before)
-
-
 def test_f8_failure_completes_with_rerun_line(fake, capsys):
     at_f1_done(fake)
     fail_at(fake, 'rename_project 2 a file is held')
@@ -932,15 +912,15 @@ def test_killed_at_each_step_rerun(step, phase, fake, monkeypatch, capsys):
     keys = logged_keys(fake)
     if step in ('F5', 'F6', 'F7'):  # RERUN: abort
         assert code == 1, out
-        assert keys[:2] == ['rollback_in_run_check', 'rollback_in_run'], keys
+        assert keys[:2] == ['rollback_check', 'rollback_accept'], keys
         assert_original(fake, before)
         return
     new = fake.roots.new_checkout
     assert code == 0, out
     assert 'after' in record_of(fake)['marks']['F9'] and new.is_dir() and not fake.checkout.exists()
     assert git(new, 'rev-parse', 'HEAD', env=fake.env) == git(new, 'rev-parse', 'sinter-rename', env=fake.env)
-    assert keys[0] == ('rollback_check' if step in ('F8', 'F9') else 'plan'), keys
-    assert keys[-1] == 'restamp' and 'rollback_in_run' not in keys
+    assert keys[0] == {'F8': 'rename_project', 'F9': 'end_check'}.get(step, 'plan'), keys
+    assert keys[-1] == 'end' and 'rollback_accept' not in keys
 
 
 @pytest.mark.parametrize('blocker', ['claude', 'cwd'])
@@ -960,15 +940,16 @@ def test_resume_before_f2_runs_the_quiet_check_again(blocker, fake, monkeypatch,
 
 BRIEF_COMMANDS = {
     'plan': 'sinter.py migrate --stamp S', 'apply': 'sinter.py migrate --stamp S --moved-from O --apply',
-    'rollback_in_run': 'sinter.py migrate --rollback S --in-run',
-    'rollback_in_run_check': 'sinter.py migrate --rollback S --in-run --check',
     'rollback_check': 'sinter.py migrate --rollback S --check', 'rollback': 'sinter.py migrate --rollback S',
     'rollback_accept': 'sinter.py migrate --rollback S --accept-loss',
-    'restamp': 'sinter.py migrate --stamp S --restamp', 'verify': 'sinter.py migrate --verify',
+    'end_check': 'sinter.py migrate --stamp S --end --check', 'end': 'sinter.py migrate --stamp S --end --accept-loss',
+    'verify': 'sinter.py migrate --verify',
     'install': 'sinter.py install --machine M --apply', 'install_ag': 'sinter.py install --harness antigravity --apply',
     'rename_project': 'skills/sessions/skill/sessions.py rename-project --from O --to N --apply'}
 BRIEF_OLD_COMMANDS = {'old_plan': 'cide.py install --machine M', 'old_apply': 'cide.py install --machine M --apply',
-                      'old_apply_remove': 'cide.py install --machine M --apply --remove-extension sinter.sinter'}
+                      'old_apply_remove': 'cide.py install --machine M --apply --remove-extension sinter.sinter',
+                      'old_plan_ag': 'cide.py install --harness antigravity',
+                      'old_apply_ag': 'cide.py install --harness antigravity --apply'}
 
 
 def test_commands_fill_rehearse_both_forms():
@@ -985,9 +966,10 @@ def test_commands_fill_rehearse_both_forms():
     assert sw.RERUN == {'F2': 'forward', 'F3': 'forward', 'F4': 'forward', 'F5': 'abort', 'F6': 'abort',
                         'F7': 'abort', 'F8': 'forward', 'F9': 'forward'}
     assert sw.undo_steps('F3') == sw.undo_steps('F4') == ('reset', 'git_back', 'folder_back')
-    assert sw.undo_steps('F5') == ('migrate_rollback', 'reset', 'git_back', 'folder_back')
+    assert sw.undo_steps('F5') == ('listing', 'migrate_rollback', 'reset', 'git_back', 'folder_back')
     assert sw.undo_steps('F6') == sw.undo_steps('F7') == (*sw.undo_steps('F5'), 'old_install')
-    assert sw.undo_steps('after') == ('guard', 'f8_back', 'migrate_rollback', 'folder_back', 'git_back', 'reset',
+    assert sw.undo_steps('F8') == sw.undo_steps('F9') == ('listing', 'f8_back', *sw.undo_steps('F6')[1:])
+    assert sw.undo_steps('after') == ('listing', 'f8_back', 'migrate_rollback', 'folder_back', 'git_back', 'reset',
                                       'old_install')
 
 
@@ -1077,8 +1059,8 @@ def test_origin_left_when_new_url_does_not_answer(remote, fake, capsys):
 
 @pytest.mark.parametrize('data', [{'F3': {'origin': 5}}, {'F3': []}, {'undo': {'steps': ['nope']}},
                                   {'undo': {'from': 'F5', 'steps': 'reset'}}, {'F8': {'moves': [['a']]}},
-                                  {'F9': {'void': [3]}}, {'abort_refused': 'x'},
-                                  {'undo': {'from': 'F5', 'steps': [], 'migrate': 'rollback_in_run', 'asked': 'x'}}])
+                                  {'F3': {'merged': 5}}, {'rerun_tree_edits': 'x'},
+                                  {'undo': {'from': 'F5', 'steps': [], 'asked': 'x'}}])
 def test_window_data_with_a_wrong_type_is_refused(data, fake, capsys):
     at_f1_done(fake)
     path = fake.roots.stamp_folder(STAMP) / 'window.json'
@@ -1090,10 +1072,11 @@ def test_window_data_with_a_wrong_type_is_refused(data, fake, capsys):
     assert fake.checkout.is_dir() and stub_log(fake) == []
 
 
-# -- rerun, --forward, --rollback, undo kills ----------------------------------------------------------------------------
+# -- rerun, --rollback, undo kills -------------------------------------------------------------------------------------
 
 
 FOREIGN = 'C:/elsewhere/newer.txt'  # a path migrate's checks list (the stub prints it)
+OTHER_FOREIGN = 'C:/elsewhere/other.txt'
 
 
 def killed(fake, *extra: str) -> None:
@@ -1119,38 +1102,49 @@ def undo_marks(record: dict) -> list[str]:
     return [name for name in record['marks'] if name.startswith(sw.UNDO_MARK)]
 
 
-def spawn_runs(monkeypatch) -> None:
-    """`rollback_accept` runs on the inherited terminal (SPAWN): here a plain child."""
-    monkeypatch.setattr(sw, 'SPAWN', lambda args, cwd, env: subprocess.call(args, cwd=cwd, env=env))
+def answers(monkeypatch, *given: str) -> list[str]:
+    """ASK answers `given` in turn (one more question fails the test); returns the prompts it got."""
+    prompts: list[str] = []
+    left = list(given)
+
+    def ask(prompt: str) -> str:
+        prompts.append(prompt)
+        if not left:
+            pytest.fail(f'unexpected question: {prompt}')
+        return left.pop(0)
+
+    monkeypatch.setattr(sw, 'ASK', ask)
+    return prompts
 
 
-def test_rerun_after_kill_with_newer_file_lists_and_stops(fake, monkeypatch, capsys):
+def listing(fake, key: str, *paths: str) -> None:
+    """The stub's `rollback_check` or `end_check` lists `paths` (M6 stdout protocol)."""
+    (fake.stub / f'{key}.txt').write_text(''.join(path + '\n' for path in paths), encoding='utf-8')
+
+
+@pytest.mark.parametrize('step', ['F6', 'F7'])
+def test_rerun_abort_lists_and_asks_one_yes(step, fake, monkeypatch, capsys):
     at_f1_done(fake)
-    kill_at(monkeypatch, 'F6', 'before')
+    before = state(fake)
+    kill_at(monkeypatch, step, 'before')
     window_killed(fake)
-    newer = fake.claude / 'sinter' / 'newer.txt'
-    newer.write_text('written after the last mark', encoding='utf-8')
-    fail_at(fake, f'rollback_in_run_check 1 {FOREIGN}')
+    listing(fake, 'rollback_check', FOREIGN, OTHER_FOREIGN)
     fresh_log(fake, capsys)
+    prompts = answers(monkeypatch, 'yes')
 
     code, out = run_window(fake, capsys)
 
-    record = record_of(fake)
-    assert code == 1 and FOREIGN in out and '--forward' in out, out
-    assert logged_keys(fake) == ['rollback_in_run_check']
-    assert record['data']['abort_refused'] == [FOREIGN] and 'undo' not in record['data']
-    assert fake.roots.new_checkout.is_dir() and newer.is_file()
+    assert code == 1 and len(prompts) == 1 and '2 file' in prompts[0], out
+    assert out.index(FOREIGN) < out.index(OTHER_FOREIGN)
+    assert logged_keys(fake)[:2] == ['rollback_check', 'rollback_accept']
+    assert_original(fake, before)
 
 
-@pytest.mark.parametrize('extra', [(), ('--rollback',), ('--forward',)])
+@pytest.mark.parametrize('extra', [(), ('--rollback',)])
 def test_rerun_refused_while_process_open(extra, fake, monkeypatch, capsys):
     at_f1_done(fake)
     kill_at(monkeypatch, 'F5', 'after')
     window_killed(fake)
-    if extra == ('--forward',):
-        record = record_of(fake)
-        record['data']['abort_refused'] = [FOREIGN]
-        (fake.roots.stamp_folder(STAMP) / 'window.json').write_text(json.dumps(record), encoding='utf-8')
     before = (record_of(fake), state(fake))
     fresh_log(fake, capsys)
     monkeypatch.setattr(sw, 'LIST_PROCESSES', lambda: [_proc('Code.exe')])
@@ -1168,7 +1162,6 @@ def test_undo_killed_at_each_step_rerun_completes(row, fake, monkeypatch, capsys
     with_history(fake)
     at_f1_done(fake)
     before = state(fake)
-    spawn_runs(monkeypatch)
     extra: tuple[str, ...] = ()
     if row in ('F5', 'F6'):
         fail_at(fake, {'F5': 'apply 1', 'F6': 'install_ag 1'}[row])
@@ -1190,50 +1183,9 @@ def test_undo_killed_at_each_step_rerun_completes(row, fake, monkeypatch, capsys
     assert code == (1 if row in ('F5', 'F6') else 0), out
     assert 'Undone' in out and record_of(fake)['data']['undo']['finished']
     assert_original(fake, before)
-    if row == 'accept':  # the typed-confirm rollback only, never the in-run one
+    if row == 'accept':  # --accept-loss before F9 (R2-I4): no listing, migrate's rollback only
         keys = logged_keys(fake)
-        assert 'rollback_accept' in keys and not [key for key in keys if key.startswith('rollback_in_run')], keys
-
-
-@pytest.mark.parametrize('phase', ['before', 'after'])
-@pytest.mark.parametrize('step', ['F8', 'F9'])
-def test_rerun_at_f8_f9_foreign_write_voids_stamp(step, phase, fake, monkeypatch, capsys):
-    at_f1_done(fake)
-    kill_at(monkeypatch, step, phase)
-    window_killed(fake)
-    foreign = fake.claude / 'sinter' / 'foreign.txt'
-    foreign.write_text('written by another program', encoding='utf-8')
-    fail_at(fake, f'rollback_check 1 {foreign}', f'restamp 4 {foreign}')
-    fresh_log(fake, capsys)
-
-    code, out = run_window(fake, capsys)
-
-    record, keys = record_of(fake), logged_keys(fake)
-    assert code == 0, out
-    assert keys[0] == 'rollback_check' and keys[-1] == 'restamp', keys
-    assert record['data']['rerun_guard'] == [str(foreign)]
-    assert record['data']['F9'] == {'void': [str(foreign)], 'closed': True}
-    assert out.index(sw.F9_VOID_LINE) < out.index(f9_first_line()) and foreign.is_file()
-
-
-def test_rerun_between_steps_after_stamp_checks_guard(fake, monkeypatch, capsys):
-    at_f1_done(fake)
-    real = sw.FORWARD_ACTS['F7']
-
-    def die(run):
-        raise Killed('after F6, before F7')
-
-    monkeypatch.setitem(sw.FORWARD_ACTS, 'F7', die)
-    window_killed(fake)
-    monkeypatch.setitem(sw.FORWARD_ACTS, 'F7', real)
-    record = record_of(fake)
-    assert 'after' in record['marks']['F6'] and 'F7' not in record['marks']
-    fresh_log(fake, capsys)
-
-    code, out = run_window(fake, capsys)
-
-    assert code == 0, out
-    assert logged_keys(fake)[:2] == ['rollback_check', 'verify']
+        assert 'rollback_accept' in keys and 'rollback_check' not in keys, keys
 
 
 @pytest.mark.parametrize('step', ['F3', 'F4', 'F5', 'F6', 'F7'])
@@ -1335,85 +1287,15 @@ def test_rerun_with_open_undo_runs_m1_then_resumes(fake, monkeypatch, capsys):
     code, out = run_window(fake, capsys)
 
     assert code == 1 and 'Undone' in out, out
-    assert logged_keys(fake)[:2] == ['rollback_in_run_check', 'rollback_in_run']
+    assert logged_keys(fake)[:2] == ['rollback_accept', 'old_plan']
     assert_original(fake, before)
 
 
-@pytest.mark.parametrize('rehearse', [False, True])
-@pytest.mark.parametrize('started', ['F5', 'F6'])
-def test_in_run_refusal_prints_forward_commands_in_order(started, rehearse, fake, tmp_path):
-    at_f1_done(fake)
-    window = sw.Window.at(fake.roots, STAMP)
-    window.record['rehearse'] = str(tmp_path / 'rehearsal') if rehearse else None
-    for step in sw.FORWARD[:sw.FORWARD.index(started)]:
-        window.mark(step, 'before')
-        window.mark(step, 'after')
-    window.mark(started, 'before')
-    run = sw.Run(window, fake.roots, fake.env)
-
-    lines = sw.stop_text(run, [FOREIGN]).splitlines()
-
-    go = next(at for at, line in enumerate(lines) if line.rstrip().endswith('--forward') or ' --forward ' in line)
-    lose = next(at for at, line in enumerate(lines) if '--accept-loss' in line)
-    keys = ['apply'] * (started == 'F5') + ['install', 'install_ag', 'verify', 'rename_project', 'restamp']
-    commands = [line.strip() for line in lines[go + 1:lose] if line.strip().startswith('python ')]
-    assert commands == [f'python {subprocess.list2cmdline(run.argv(key))}' for key in keys]
-    assert all('{' not in command for command in commands)
-    for key, command in zip(keys, commands):
-        assert ('--rehearse' in command) == (rehearse and '{rehearse}' in sw.BRANCH_COMMANDS[key]), key
-    assert FOREIGN in '\n'.join(lines[:go]) and f'--stamp {STAMP}' in lines[go] and '--rollback' in lines[lose]
-    assert all(('--rehearse' in lines[at]) == rehearse for at in (go, lose))
-
-
-@pytest.mark.parametrize('entry', ['first_run', 'rerun', 'rollback'])
-def test_forward_after_refused_abort_reaches_f9_void(entry, fake, monkeypatch, capsys):
-    with_history(fake)
-    at_f1_done(fake)
-    if entry == 'first_run':  # F6 fails; the undo's migrate step is refused in the same process
-        fail_at(fake, 'install_ag 1', f'rollback_in_run 1 {FOREIGN}')
-        code, out = run_window(fake, capsys)
-    else:  # killed at F6: rerun step 4 refuses; killed at F9: --rollback refused after F8's moves went back
-        kill_at(monkeypatch, *{'rerun': ('F6', 'after'), 'rollback': ('F9', 'before')}[entry])
-        window_killed(fake)
-        capsys.readouterr()
-        fail_at(fake, f'rollback_in_run{"" if entry == "rollback" else "_check"} 1 {FOREIGN}')
-        code, out = run_window(fake, capsys, *(('--rollback',) if entry == 'rollback' else ()))
-    record = record_of(fake)
-    assert code == 1 and FOREIGN in out and '--forward' in out and '--accept-loss' in out, out
-    assert record['data']['abort_refused'] == [FOREIGN] and 'undo' not in record['data']
-    assert undo_marks(record) == [] and fake.roots.new_checkout.is_dir()
-    if entry == 'rollback':  # F8's moves went back, then forward again (I3): F8 stays done
-        assert 'after' in record['marks']['F8'] and 'rename-project' not in out.split('--forward')[1]
-        assert all(Path(new).is_dir() and not Path(old).exists() for old, new in record['data']['F8']['moves'])
-    fail_at(fake, f'restamp 4 {FOREIGN}')
-
-    code, out = run_window(fake, capsys, '--forward')
-
-    record = record_of(fake)
-    assert code == 0, out
-    assert record['data']['F9'] == {'void': [FOREIGN], 'closed': True}
-    assert out.index(sw.F9_VOID_LINE) < out.index(f9_first_line())
-    assert all(Path(new).is_dir() and not Path(old).exists() for old, new in record['data']['F8']['moves'])
-
-
-def test_forward_refused_without_abort_refused(fake, capsys):
-    at_f1_done(fake)
-
-    code, out = run_window(fake, capsys, '--forward')
-
-    assert code == 1 and 'Refused' in out, out
-    assert stub_log(fake) == [] and 'F2' not in record_of(fake)['marks']
-
-
-@pytest.mark.parametrize('case', ['f8', 'f6', 'refused'])
+@pytest.mark.parametrize('case', ['f8', 'f6'])
 def test_rerun_forward_after_f5_with_tracked_edit_lists_and_goes_on(case, fake, monkeypatch, capsys):
     at_f1_done(fake)
     kill_at(monkeypatch, 'F6' if case == 'f6' else 'F8', 'before')
     window_killed(fake)
-    if case == 'refused':
-        record = record_of(fake)
-        record['data']['abort_refused'] = [FOREIGN]
-        (fake.roots.stamp_folder(STAMP) / 'window.json').write_text(json.dumps(record), encoding='utf-8')
     edited = fake.roots.new_checkout / 'README.md'
     edited.write_bytes(b'edited by hand\n')
     fresh_log(fake, capsys)
@@ -1433,7 +1315,7 @@ def test_rerun_forward_after_f5_with_tracked_edit_lists_and_goes_on(case, fake, 
 def test_nothing_to_undo_counts_done(fake, capsys):
     at_f1_done(fake)
     before = state(fake)
-    fail_at(fake, 'apply 1', 'rollback_in_run 0 nothing to undo')
+    fail_at(fake, 'apply 1', 'rollback_accept 0 nothing to undo')
 
     code, out = run_window(fake, capsys)
 
@@ -1443,19 +1325,32 @@ def test_nothing_to_undo_counts_done(fake, capsys):
                                                                         env=fake.env)
 
 
-def test_rollback_after_f9_checks_guard_first(fake, capsys):
+@pytest.mark.parametrize('listed', [True, False])
+def test_rollback_after_f9_lists_then_one_yes(listed, fake, monkeypatch, capsys):
+    with_history(fake)
     at_f1_done(fake)
-    assert run_window(fake, capsys)[0] == 0
-    fail_at(fake, f'rollback_check 1 {FOREIGN}')
-    fresh_log(fake, capsys)
     before = state(fake)
+    assert run_window(fake, capsys)[0] == 0
+    moves = record_of(fake)['data']['F8']['moves']
+    if listed:
+        listing(fake, 'rollback_check', FOREIGN)
+    prompts: list[str] = []
+
+    def ask(prompt: str) -> str:  # nothing reversed yet: F8's moves and the folder as F9 left them
+        assert not prompts and fake.roots.new_checkout.is_dir(), prompt
+        assert all(Path(new).is_dir() and not Path(old).exists() for old, new in moves), prompt
+        prompts.append(prompt)
+        return 'yes'
+
+    monkeypatch.setattr(sw, 'ASK', ask)
+    fresh_log(fake, capsys)
 
     code, out = run_window(fake, capsys, '--rollback')
 
-    record = record_of(fake)
-    assert code == 1 and FOREIGN in out and '--accept-loss' in out, out
-    assert logged_keys(fake) == ['rollback_check']
-    assert 'undo' not in record['data'] and undo_marks(record) == [] and state(fake) == before
+    assert code == 0 and len(prompts) == int(listed), out
+    assert logged_keys(fake)[:2] == ['rollback_check', 'rollback_accept']
+    assert (FOREIGN in out) == listed
+    assert_original(fake, before)
 
 
 def test_rollback_after_f9_restores_original_with_f8(fake, capsys):
@@ -1470,7 +1365,7 @@ def test_rollback_after_f9_restores_original_with_f8(fake, capsys):
     code, out = run_window(fake, capsys, '--rollback')
 
     assert code == 0, out
-    assert logged_keys(fake) == ['rollback_check', 'rollback', 'old_plan', 'old_apply_remove']
+    assert logged_keys(fake) == ['rollback_check', 'rollback_accept', 'old_plan', 'old_apply_remove']
     assert_original(fake, before)
 
 
@@ -1486,31 +1381,30 @@ def test_rollback_after_f9_interrupted_resumes(fake, monkeypatch, capsys):
     code, out = run_window(fake, capsys, '--rollback')
 
     assert code == 0, out
-    assert logged_keys(fake) == ['old_plan', 'old_apply_remove']  # guard, F8's moves and migrate: done, not again
+    assert logged_keys(fake) == ['old_plan', 'old_apply_remove']  # listing, F8's moves and migrate: done, not again
     assert_original(fake, before)
 
 
 # -- review W2 fixes ---------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize('refuses', ['rollback_in_run_check', 'rollback_in_run'])
-def test_refused_resume_of_a_begun_migrate_rollback_keeps_the_undo(refuses, fake, monkeypatch, capsys):
-    """I2: migrate's rollback began (killed after its act); a refusal on the resume never offers --forward."""
+def test_refused_resume_of_a_begun_migrate_rollback_keeps_the_undo(fake, monkeypatch, capsys):
+    """I2 (W4-a): migrate's rollback began (killed after its act); a refusal on the resume keeps the undo open and
+    prints no forward commands (never forward over a half-undone migrate)."""
     at_f1_done(fake)
     before = state(fake)
     fail_at(fake, 'install_ag 1')
     kill_at(monkeypatch, 'U:migrate_rollback', 'after')
     killed(fake)
-    fail_at(fake, f'{refuses} 1 {FOREIGN}')
+    fail_at(fake, f'rollback_accept 1 {FOREIGN}')
     fresh_log(fake, capsys)
 
     code, out = run_window(fake, capsys)
 
     record = record_of(fake)
-    assert code == 1 and FOREIGN in out and '--accept-loss' in out and '--forward' not in out, out
-    assert 'undo' in record['data'] and 'abort_refused' not in record['data']
-    assert run_window(fake, capsys, '--forward')[0] == 1
-    spawn_runs(monkeypatch)
+    assert code == 1 and FOREIGN in out and 'undo stays open' in out and 'by hand' not in out, out
+    assert 'undo' in record['data'] and logged_keys(fake) == ['rollback_accept']
+    fail_at(fake)
     code, out = run_window(fake, capsys, '--rollback', '--accept-loss')
     assert code == 0 and 'Undone' in out, out
     assert_original(fake, before)
@@ -1518,7 +1412,8 @@ def test_refused_resume_of_a_begun_migrate_rollback_keeps_the_undo(refuses, fake
 
 @pytest.mark.parametrize('when', ['after_f9', 'at_f6'])
 def test_declined_accept_loss_rollback_reverses_nothing(when, fake, monkeypatch, capsys):
-    """I3: `rollback_accept` refused or declined after F8's moves went back: they go forward again, the undo goes."""
+    """I3, I-10: `rollback_accept` refused after F8's moves went back: they go forward again, the undo goes; the
+    by-hand forward lines for the steps not done (none after F9: complete), then the rollback line."""
     with_history(fake)
     at_f1_done(fake)
     before = state(fake)
@@ -1527,23 +1422,29 @@ def test_declined_accept_loss_rollback_reverses_nothing(when, fake, monkeypatch,
     else:
         kill_at(monkeypatch, 'F6', 'after')
         window_killed(fake)
-    spawn_runs(monkeypatch)
     fail_at(fake, 'rollback_accept 1')
+    capsys.readouterr()
 
     code, out = run_window(fake, capsys, '--rollback', '--accept-loss')
 
     record = record_of(fake)
     assert code == 1 and 'Refused' in out, out
     assert 'undo' not in record['data'] and undo_marks(record) == []
+    lines = out.splitlines()
+    last = lines.index(next(line for line in lines if line.startswith('Or roll back later: ')))
+    assert '--rollback' in lines[last] and '--accept-loss' not in lines[last]
     fail_at(fake)
     if when == 'after_f9':
+        assert lines[last - 1] == 'Nothing undone. The window is complete.'
         assert all(Path(new).is_dir() and not Path(old).exists() for old, new in record['data']['F8']['moves'])
         code, out = run_window(fake, capsys, '--rollback', '--accept-loss')
         assert code == 0, out
         assert_original(fake, before)
-    else:
-        code, out = run_window(fake, capsys, '--forward')
-        assert code == 0 and 'after' in record_of(fake)['marks']['F9'], out
+    else:  # install_ag: no Antigravity record here; `end` without --accept-loss (W4-b)
+        commands = [line.split('python ', 1)[1].split()[:2] for line in lines[:last] if line.startswith('  python ')]
+        assert commands == [['sinter.py', 'install'], ['sinter.py', 'migrate'],
+                            ['skills/sessions/skill/sessions.py', 'rename-project'], ['sinter.py', 'migrate']], out
+        assert lines[last - 1].endswith(f'--stamp {STAMP} --end') and 'install --harness' not in out
 
 
 def test_folder_back_with_both_folders_stops(fake, monkeypatch, capsys):
@@ -1579,14 +1480,12 @@ def test_os_error_in_f8_never_aborts(fake, monkeypatch, capsys):
 def test_rerun_of_a_done_window_prints_the_closing_text_again(fake, capsys):
     """m3: the closing text (rename lines, push order, by-hand list) is never lost with the terminal."""
     at_f1_done(fake)
-    fail_at(fake, f'restamp 4 {FOREIGN}')
     assert run_window(fake, capsys)[0] == 0
     fresh_log(fake, capsys)
 
     code, out = run_window(fake, capsys)
 
-    assert code == 0 and stub_log(fake) == [], out
-    assert out.index(sw.F9_VOID_LINE) < out.index(FOREIGN) < out.index(f9_first_line())
+    assert code == 0 and stub_log(fake) == [] and 'F9 done' in out, out
     assert '/rename sinter coordinator' in out and 'Memory' in out.split(f9_first_line())[1]
 
 
@@ -1625,8 +1524,7 @@ def test_refused_undo_saves_f8_marks_before_moving_forward(failure, fake, monkey
     at_f1_done(fake)
     before = state(fake)
     assert run_window(fake, capsys)[0] == 0
-    spawn_runs(monkeypatch)
-    fail_at(fake, 'rollback_accept 1')
+    fail_at(fake, 'rollback_accept 1')  # the one refusal after f8_back: the typed yes comes before it
     if failure == 'killed':
         _held_forward(fake, monkeypatch, Killed('after the last forward move'), after=True)
         killed(fake, '--rollback', '--accept-loss')
@@ -1857,8 +1755,9 @@ def test_rehearse_fills_every_migrate_command(ending, fake, tmp_path, monkeypatc
     migrate = {key for key, template in sw.BRANCH_COMMANDS.items() if template[1] == 'migrate'}
     assert not [key for key, _ in logged if key.startswith('unknown')], logged
     assert all(carried == (key in migrate) for key, carried in logged), logged
-    expected = {'rollback_after_f9': {'plan', 'apply', 'verify', 'restamp', 'rollback_check', 'rollback'},
-                'abort_at_f6': {'plan', 'apply', 'rollback_in_run'}}[ending]
+    expected = {'rollback_after_f9': {'plan', 'apply', 'verify', 'end_check', 'end', 'rollback_check',
+                                      'rollback_accept'},
+                'abort_at_f6': {'plan', 'apply', 'rollback_accept'}}[ending]
     assert {key for key, _ in logged if key in migrate} == expected
     assert {'install', 'old_plan'} <= {key for key, _ in logged}
     assert_original(fake, before)
@@ -1931,7 +1830,7 @@ def test_rehearse_children_env_under_dir(fake, tmp_path, capsys):
     code, out = run_window(fake, capsys, '--rehearse', str(folder))
 
     envs = logged_envs(fake)
-    assert code == 0 and len(envs) == len(stub_log(fake)) == 7, out
+    assert code == 0 and len(envs) == len(stub_log(fake)) == 8, out  # F4-F9: plan .. end_check, end
     for env in envs:
         upper = {name.upper(): value for name, value in env.items()}
         assert all(sw._within(upper[name], folder) for name in ROOT_NAMES), env
