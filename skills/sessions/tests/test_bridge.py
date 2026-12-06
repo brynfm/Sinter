@@ -12,7 +12,7 @@ import sessions_ag
 import sessions_ag_text
 import sessions_bridge
 from helpers import NOW, sessions
-from test_ag_join import ROLE, ag, board  # noqa: F401  (board: the fixture)
+from test_ag_join import ROLE, ag, board, harness  # noqa: F401  (board, harness: the fixtures)
 
 ROOT = Path(__file__).resolve().parents[3]
 RULES = Path('.agents') / 'rules'
@@ -393,9 +393,9 @@ def test_bridge_state_missing_stale_and_current(tmp_path, capsys):
     assert sessions_bridge.bridge_state(folder) == 'stale'  # a source with no output
 
 
-def test_join_prints_the_missing_then_stale_line(board, tmp_path, capsys):
+def test_join_prints_the_missing_then_stale_line(harness, board, tmp_path, capsys):
     put(board, 'CLAUDE.md', 'Acme rules.\n')
-    assert ag(tmp_path, 'join', '--role', ROLE) == 0
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
     out = capsys.readouterr().out
     assert (f'rules bridge missing: a Claude session runs sessions.py bridge --apply in {board.as_posix()}'
             in out.splitlines())
@@ -403,21 +403,22 @@ def test_join_prints_the_missing_then_stale_line(board, tmp_path, capsys):
     assert bridge(tmp_path, '--apply') == 0
     put(board, 'CLAUDE.md', 'Acme rules, edited.\n')
     capsys.readouterr()
-    assert ag(tmp_path, 'join', '--role', ROLE) == 0
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
     out = capsys.readouterr().out
     assert (f'rules bridge stale: a Claude session runs sessions.py bridge --apply in {board.as_posix()}'
             in out.splitlines())
 
 
-def test_join_prints_no_line_when_current_and_never_fails_on_a_read_error(board, tmp_path, capsys, monkeypatch):
-    assert ag(tmp_path, 'join', '--role', ROLE) == 0
+def test_join_prints_no_line_when_current_and_never_fails_on_a_read_error(harness, board, tmp_path, capsys,
+                                                                          monkeypatch):
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
     assert 'rules bridge' not in capsys.readouterr().out  # nothing to bridge
 
     def broken(project):
         raise OSError('unreadable')
     monkeypatch.setattr(sessions_bridge, 'bridge_state', broken)
     put(board, 'CLAUDE.md', 'Acme rules.\n')
-    assert ag(tmp_path, 'join', '--role', ROLE) == 0
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
     out = capsys.readouterr().out
     assert 'rules bridge' not in out and sessions_ag.MAIN_THREAD_ONLY in out
 

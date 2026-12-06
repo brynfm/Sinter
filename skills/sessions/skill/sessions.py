@@ -141,6 +141,8 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_key                key: the key sessions of an autonomous project, their flag (j108)
     sessions_fable              fable: the Fable spend guard's verdict, its hook, the board's fableGuard (j116)
     sessions_external           external, send, inbox: outside work in, replies out; text made safe to print (j58)
+    sessions_outside            an outside harness's verbs, harness-neutral (Harness record, AG): caller check, row id,
+                                join, leave, status, inbox, go, done (Pi plan I10)
     sessions_ag                 ag: an Antigravity chat's row on the board: caller check, row id, join, leave,
                                 status, inbox, go (Claude go's go_decision), done
     sessions_ag_text            Antigravity text: the rewrite table, the leftover check, the size cap (install and bridge)
@@ -228,6 +230,7 @@ import sessions_usage
 import sessions_key
 import sessions_fable
 import sessions_external
+import sessions_outside
 import sessions_ag
 import sessions_bridge
 import sessions_seen
@@ -1345,7 +1348,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
 _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_outside_rows, sessions_ag_rows, sessions_pi_caller, sessions_directory, sessions_resolve,
           sessions_mode,
           sessions_claude_md, sessions_autonomous, sessions_routes, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
-          sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_closed,
+          sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_outside, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_closed,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
           sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,

@@ -1,5 +1,6 @@
 """An Antigravity chat's row on the board (spec D2, D3, D9): the caller check, the row id, `ag join`, `ag leave`, and
-the paste-once text `external add antigravity:<role>` prints. Every run on a temp project; no process walk."""
+the paste-once text `external add antigravity:<role>` prints. Every run on a temp project; no process walk. Each case
+over outside_cases' harness fixture (AG only until Pi plan T4b)."""
 import hashlib
 import json
 import os
@@ -10,17 +11,17 @@ from pathlib import Path
 
 import pytest
 
-import sessions_ag
+import outside_hook_core
 import sessions_directory
 import sessions_external as external
+import sessions_outside
 from helpers import (NOW, SID_A, SID_C, START, alive, coordinated, coordinator_file, crewed, me, project,  # noqa: F401
                      sessions, store, use_home)
+from outside_cases import harness  # noqa: F401 -- the fixture
 
 SKILL = str(Path(__file__).resolve().parent.parent / 'skill')
 STAMP = '2026-10-06T20:00:00Z'
 ROLE = 'orchestrator'
-NAME = 'antigravity:orchestrator'
-OTHER = 'antigravity:builder'
 CHAT_A = '3f9c2b1e-7d4a-4e8b-9a6c-1b2d3e4f5a6b'
 CHAT_B = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'
 PREFIX = 'python "C:/cfg/skills/sessions/sessions.py"'
@@ -28,26 +29,28 @@ BACKSLASH = chr(92)
 
 
 @pytest.fixture
-def board(tmp_path, monkeypatch):
-    """Acme with the coordinator section, a coordinator record and two Antigravity names; the prefix file a temp one."""
+def board(tmp_path, monkeypatch, harness):
+    """Acme with the coordinator section, a coordinator record and two of the harness's names; the prefix file a temp
+    one."""
     folder = project(tmp_path)
     coordinated(tmp_path)
     coordinator_file(tmp_path, SID_C, 102, START + 102)
     with sessions._writing(folder) as conn:
-        for name in (NAME, OTHER):
+        for name in (harness.name(ROLE), harness.name('builder')):
             store.add_external(conn, name, STAMP)
-    prefix = tmp_path / 'skill' / 'ag-command.json'
+    prefix = tmp_path / 'skill' / harness.harness.prefix_file.name
     prefix.parent.mkdir()
     prefix.write_text(json.dumps({'prefix': PREFIX}), encoding='utf-8')
-    monkeypatch.setattr(sessions_ag, 'PREFIX_FILE', prefix)
+    harness.use_prefix(monkeypatch, prefix)
     return folder
 
 
-def ag(tmp_path, *argv, chat=CHAT_A, **env):
+def ag(harness, tmp_path, *argv, chat=CHAT_A, **env):
+    """One verb run as the harness's session `chat` (None: no id in the env)."""
     given = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), **env}
     if chat is not None:
-        given['ANTIGRAVITY_CONVERSATION_ID'] = chat
-    return sessions.main(['ag', *argv], given, NOW)
+        given.update(harness.env(chat))
+    return sessions.main(harness.argv(*argv), given, NOW)
 
 
 def row(folder, conversation):
@@ -64,28 +67,28 @@ def jobs_for(folder, conversation, *titles):
 
 # -- the caller ------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize('chat', [None, 'a b', '', 'x' * (sessions_ag.CONVERSATION_MAX + 1), 'a\tb', 'a\x07b',
+@pytest.mark.parametrize('chat', [None, 'a b', '', 'x' * (sessions_outside.CONVERSATION_MAX + 1), 'a\tb', 'a\x07b',
                                   'a\u202eb'])
-def test_join_needs_conversation_id(board, tmp_path, capsys, chat):
-    assert ag(tmp_path, 'join', '--role', ROLE, chat=chat) == 2
-    assert sessions_ag.NO_CONVERSATION in capsys.readouterr().out
+def test_join_needs_conversation_id(harness, board, tmp_path, capsys, chat):
+    assert ag(harness, tmp_path, 'join', '--role', ROLE, chat=chat) == 2
+    assert harness.texts.no_id in capsys.readouterr().out
     if chat is not None:
-        assert not sessions_ag.valid_conversation(chat)
+        assert not sessions_outside.valid_conversation(chat)
 
 
 def test_valid_conversation_takes_a_uuid_and_the_cap():
-    assert sessions_ag.valid_conversation(CHAT_A)
-    assert sessions_ag.valid_conversation('x' * sessions_ag.CONVERSATION_MAX)
+    assert sessions_outside.valid_conversation(CHAT_A)
+    assert sessions_outside.valid_conversation('x' * sessions_outside.CONVERSATION_MAX)
 
 
-def test_join_refused_for_claude(board, tmp_path, capsys, monkeypatch):
-    assert ag(tmp_path, 'join', '--role', ROLE, CLAUDE_CODE_SESSION_ID=SID_A) == 2
-    assert sessions_ag.AG_ONLY in capsys.readouterr().out
+def test_join_refused_for_claude(harness, board, tmp_path, capsys, monkeypatch):
+    assert ag(harness, tmp_path, 'join', '--role', ROLE, CLAUDE_CODE_SESSION_ID=SID_A) == 2
+    assert harness.texts.only in capsys.readouterr().out
     monkeypatch.setattr(sessions_directory, '_markers_above', lambda: {'claude'})
-    assert ag(tmp_path, 'join', '--role', ROLE) == 2
-    assert sessions_ag.AG_ONLY in capsys.readouterr().out
-    assert row(board, 'ag-' + CHAT_A) is None
-    env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'ANTIGRAVITY_CONVERSATION_ID': CHAT_A}
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 2
+    assert harness.texts.only in capsys.readouterr().out
+    assert row(board, harness.row(CHAT_A)) is None
+    env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), **harness.env(CHAT_A)}
     sessions.main(['status', '--doing', 'x'], env, NOW)
     assert sessions_directory.OUTSIDE_VERBS not in capsys.readouterr().out  # B2-M2: a Claude process is no AG chat
     monkeypatch.setattr(sessions_directory, '_markers_above', lambda: set())
@@ -93,162 +96,181 @@ def test_join_refused_for_claude(board, tmp_path, capsys, monkeypatch):
     assert sessions_directory.OUTSIDE_VERBS in capsys.readouterr().out  # the same call from the chat: refused
 
 
-def test_join_unknown_role(board, tmp_path, capsys):
-    assert ag(tmp_path, 'join', '--role', 'nobody') == 2
+def test_join_unknown_role(harness, board, tmp_path, capsys):
+    assert ag(harness, tmp_path, 'join', '--role', 'nobody') == 2
     out = capsys.readouterr().out
-    assert 'external add' in out and 'antigravity:nobody' in out
-    assert row(board, 'ag-' + CHAT_A) is None
+    assert 'external add' in out and harness.name('nobody') in out
+    assert row(board, harness.row(CHAT_A)) is None
 
 
-def test_no_coordinator_refused(tmp_path, capsys):
+def test_no_coordinator_refused(harness, tmp_path, capsys):
     folder = project(tmp_path)  # set up, no coordinator section
-    assert ag(tmp_path, 'join', '--role', ROLE) == 2
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 2
     assert external.NO_COORDINATOR in capsys.readouterr().out
     assert not (folder / sessions.DATABASE).exists()
 
 
-def test_not_set_up_refused(tmp_path, capsys, monkeypatch):
+def test_not_set_up_refused(harness, tmp_path, capsys, monkeypatch):
     loose = tmp_path / 'loose'
     loose.mkdir()
     monkeypatch.chdir(loose)
-    assert ag(tmp_path, 'join', '--role', ROLE) == 2
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 2
     assert sessions.NOT_SET_UP in capsys.readouterr().out
 
 
 # -- the row id ------------------------------------------------------------------------------------------------------
 
-def test_row_id_rule():
-    assert sessions_ag.AG_PREFIX == 'ag-'
-    assert sessions_ag.row_id(CHAT_A) == 'ag-' + CHAT_A
-    assert sessions_ag.row_id('y' * 61) == 'ag-' + 'y' * 61
+def test_row_id_rule(harness):
+    prefix = harness.harness.row_prefix
+    assert prefix in outside_hook_core.ROW_PREFIXES
+    assert harness.row(CHAT_A) == prefix + CHAT_A
+    assert harness.row('y' * 61) == prefix + 'y' * 61
     for value in ('a/b/../c', 'x' * 300, '..' + BACKSLASH + 'x', 'y' * 62, ''):
-        made = sessions_ag.row_id(value)
-        assert made == 'ag-' + hashlib.sha256(value.encode('utf-8')).hexdigest()[:61], value
+        made = harness.row(value)
+        assert made == prefix + hashlib.sha256(value.encode('utf-8')).hexdigest()[:61], value
     for value in (CHAT_A, 'a/b/../c', 'x' * 300, '..' + BACKSLASH + 'x', 'caf\u00e9'):
-        assert re.fullmatch(r'ag-[0-9A-Za-z-]{1,61}', sessions_ag.row_id(value))
+        assert re.fullmatch(re.escape(prefix) + '[0-9A-Za-z-]{1,61}', harness.row(value))
+
+
+def test_row_id_is_the_hook_cores(board, harness, tmp_path, monkeypatch):
+    """Pi plan N4: sessions_outside asks outside_hook_core.row_id (one rule with the hooks) under the harness's
+    prefix, for the row id and for the caller a verb runs as."""
+    calls = []
+    real = outside_hook_core.row_id
+
+    def spied(conversation, prefix):
+        calls.append((conversation, prefix))
+        return real(conversation, prefix)
+    monkeypatch.setattr(outside_hook_core, 'row_id', spied)
+    assert sessions_outside.row_id(CHAT_A, harness.harness) == harness.harness.row_prefix + CHAT_A
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
+    assert calls == [(CHAT_A, harness.harness.row_prefix)] * 2
+    assert row(board, harness.harness.row_prefix + CHAT_A) is not None
 
 
 # -- join ------------------------------------------------------------------------------------------------------------
 
-def test_join_writes_row_and_briefing(board, tmp_path, capsys):
-    assert ag(tmp_path, 'join', '--role', ROLE) == 0
-    found = row(board, 'ag-' + CHAT_A)
-    assert found['name'] == NAME and found['has_file'] == 1 and found['pid'] is None
+def test_join_writes_row_and_briefing(harness, board, tmp_path, capsys):
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
+    found = row(board, harness.row(CHAT_A))
+    assert found['name'] == harness.name(ROLE) and found['has_file'] == 1 and found['pid'] is None
     assert Path(found['cwd']).resolve() == board.resolve()
     out = capsys.readouterr().out
-    for item in sessions_ag.PROTECTED:
+    for item in harness.harness.protected:
         assert item in out
-    assert f'{PREFIX} ag inbox' in out
-    assert 'ag status --stuck' in out and '--on user' in out
-    for line in ('ag go --entry j<id>', 'ag done j<id> --note-file', 'ag leave', 'ag status --doing'):
-        assert f'{PREFIX} {line}' in out
-    assert sessions_ag.MAIN_THREAD_ONLY in out
-    assert NAME in out
+    assert f'{PREFIX} {harness.verb} inbox' in out
+    assert f'{harness.verb} status --stuck' in out and '--on user' in out
+    for line in ('go --entry j<id>', 'done j<id> --note-file', 'leave', 'status --doing'):
+        assert f'{PREFIX} {harness.verb} {line}' in out
+    assert harness.texts.main_thread in out
+    assert harness.name(ROLE) in out
     assert 'send --external' not in out
-    assert sessions_ag.NO_PREFIX not in out
+    assert harness.texts.no_prefix not in out
 
 
-def test_briefing_without_prefix_file(board, tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(sessions_ag, 'PREFIX_FILE', tmp_path / 'missing' / 'ag-command.json')
-    assert ag(tmp_path, 'join', '--role', ROLE) == 0
+def test_briefing_without_prefix_file(harness, board, tmp_path, capsys, monkeypatch):
+    harness.use_prefix(monkeypatch, tmp_path / 'missing' / harness.harness.prefix_file.name)
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
     out = capsys.readouterr().out
-    assert 'sessions.py ag inbox' in out and sessions_ag.NO_PREFIX in out
-    assert 'plugin' in sessions_ag.NO_PREFIX
+    assert f'sessions.py {harness.verb} inbox' in out and harness.texts.no_prefix in out
+    assert 'plugin' in harness.texts.no_prefix
 
 
 @pytest.mark.parametrize('text', ['{"prefix"', '[]', '{"prefix": 3}', '{"prefix": ""}', '{"prefix": "a\\nb"}'])
 def test_damaged_prefix_file_reads_none(tmp_path, text):
     path = tmp_path / 'ag-command.json'
     path.write_text(text, encoding='utf-8')
-    assert sessions_ag.command_prefix(path) is None
-    assert sessions_ag.command_prefix(tmp_path / 'none.json') is None
+    assert sessions_outside.command_prefix(path) is None
+    assert sessions_outside.command_prefix(tmp_path / 'none.json') is None
 
 
-def test_join_same_chat_same_name_idempotent(board, tmp_path, capsys):
-    assert ag(tmp_path, 'join', '--role', ROLE) == 0
-    first = row(board, 'ag-' + CHAT_A)
+def test_join_same_chat_same_name_idempotent(harness, board, tmp_path, capsys):
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
+    first = row(board, harness.row(CHAT_A))
     capsys.readouterr()
-    assert ag(tmp_path, 'join', '--role', ROLE) == 0
-    assert row(board, 'ag-' + CHAT_A) == first
-    assert sessions_ag.MAIN_THREAD_ONLY in capsys.readouterr().out
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
+    assert row(board, harness.row(CHAT_A)) == first
+    assert harness.texts.main_thread in capsys.readouterr().out
 
 
-def test_join_same_chat_other_name_refused(board, tmp_path, capsys):
-    assert ag(tmp_path, 'join', '--role', ROLE) == 0
+def test_join_same_chat_other_name_refused(harness, board, tmp_path, capsys):
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
     capsys.readouterr()
-    assert ag(tmp_path, 'join', '--role', 'builder') == 2
+    assert ag(harness, tmp_path, 'join', '--role', 'builder') == 2
     out = capsys.readouterr().out
-    assert NAME in out and 'ag leave' in out
-    assert row(board, 'ag-' + CHAT_A)['name'] == NAME
+    assert harness.name(ROLE) in out and f'{harness.verb} leave' in out
+    assert row(board, harness.row(CHAT_A))['name'] == harness.name(ROLE)
 
 
-def test_bound_name_refuses_second_chat(board, tmp_path, capsys):
-    assert ag(tmp_path, 'join', '--role', ROLE) == 0
+def test_bound_name_refuses_second_chat(harness, board, tmp_path, capsys):
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
     capsys.readouterr()
-    assert ag(tmp_path, 'join', '--role', ROLE, chat=CHAT_B) == 2
+    assert ag(harness, tmp_path, 'join', '--role', ROLE, chat=CHAT_B) == 2
     out = capsys.readouterr().out
-    assert NAME in out and 'ag leave' in out and 'external release' in out
-    assert row(board, 'ag-' + CHAT_B) is None
-    assert row(board, 'ag-' + CHAT_A)['name'] == NAME
+    assert harness.name(ROLE) in out and f'{harness.verb} leave' in out and 'external release' in out
+    assert row(board, harness.row(CHAT_B)) is None
+    assert row(board, harness.row(CHAT_A))['name'] == harness.name(ROLE)
 
 
 RUNNER = '''
+import importlib
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import sessions_directory
 sessions_directory._markers_above = lambda: set()
-import sessions_ag
-sessions_ag.PREFIX_FILE = Path(sys.argv[2])
+setattr(importlib.import_module(sys.argv[2]), sys.argv[3], Path(sys.argv[4]))
 import sessions
-sys.exit(sessions.main(sys.argv[3:]))
+sys.exit(sessions.main(sys.argv[5:]))
 '''
 
 
-def test_two_processes_join_one_name(board, tmp_path):
+def test_two_processes_join_one_name(harness, board, tmp_path):
     script = tmp_path / 'join.py'
     script.write_text(RUNNER, encoding='utf-8')
     base = {key: value for key, value in os.environ.items() if not key.upper().startswith(('CLAUDE', 'ANTIGRAVITY_'))}
     base.update(CLAUDE_CONFIG_DIR=str(tmp_path / 'config'), HOME=str(tmp_path), USERPROFILE=str(tmp_path),
                 PYTHONDONTWRITEBYTECODE='1')
-    runs = [subprocess.Popen([sys.executable, str(script), SKILL, str(sessions_ag.PREFIX_FILE), 'ag', 'join', '--role',
-                              ROLE], cwd=board, env={**base, 'ANTIGRAVITY_CONVERSATION_ID': chat},
+    module, attribute = harness.prefix_seam
+    runs = [subprocess.Popen([sys.executable, str(script), SKILL, module.__name__, attribute,
+                              str(harness.prefix_file()), *harness.argv('join', '--role', ROLE)],
+                             cwd=board, env={**base, **harness.env(chat)},
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding='utf-8', errors='replace')
             for chat in (CHAT_A, CHAT_B)]
     results = [(*run.communicate(timeout=120), run.returncode) for run in runs]
     assert sorted(code for _, _, code in results) == [0, 2], results
     loser = next(out for out, _, code in results if code == 2)  # B2-M3: refused as bound, no other exit 2
-    assert sessions_ag.BOUND.split('{name}')[1].split('.')[0] in loser, results
-    named = [found['name'] for found in (row(board, 'ag-' + chat) for chat in (CHAT_A, CHAT_B)) if found]
-    assert named == [NAME]
+    assert harness.texts.bound.split('{name}')[1].split('.')[0] in loser, results
+    named = [found['name'] for found in (row(board, harness.row(chat)) for chat in (CHAT_A, CHAT_B)) if found]
+    assert named == [harness.name(ROLE)]
 
 
 # -- leave -----------------------------------------------------------------------------------------------------------
 
-def test_leave_refused_with_open_jobs(board, tmp_path, capsys):
-    assert ag(tmp_path, 'join', '--role', ROLE) == 0
-    numbers = jobs_for(board, 'ag-' + CHAT_A, 'Draw the map', 'Test the map')
+def test_leave_refused_with_open_jobs(harness, board, tmp_path, capsys):
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
+    numbers = jobs_for(board, harness.row(CHAT_A), 'Draw the map', 'Test the map')
     capsys.readouterr()
-    assert ag(tmp_path, 'leave') == 2
+    assert ag(harness, tmp_path, 'leave') == 2
     out = capsys.readouterr().out
     assert all(f'j{number}' in out for number in numbers)
-    assert row(board, 'ag-' + CHAT_A)['name'] == NAME
+    assert row(board, harness.row(CHAT_A))['name'] == harness.name(ROLE)
 
 
-def test_leave_clears_name_keeps_row(board, tmp_path, capsys):
-    assert ag(tmp_path, 'join', '--role', ROLE) == 0
-    [number] = jobs_for(board, 'ag-' + CHAT_A, 'Draw the map')
+def test_leave_clears_name_keeps_row(harness, board, tmp_path, capsys):
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
+    [number] = jobs_for(board, harness.row(CHAT_A), 'Draw the map')
     with sessions._writing(board) as conn:
         store.close_job(conn, number, 'done', STAMP, 'command')
-    assert ag(tmp_path, 'leave') == 0
-    found = row(board, 'ag-' + CHAT_A)
+    assert ag(harness, tmp_path, 'leave') == 0
+    found = row(board, harness.row(CHAT_A))
     assert found is not None and found['name'] is None
     with sessions._reading(board) as conn:
-        assert store.job_list(conn, store.key_of(conn, 'ag-' + CHAT_A), closed=True)
-    assert ag(tmp_path, 'join', '--role', ROLE, chat=CHAT_B) == 0  # the name is free again
-    assert ag(tmp_path, 'leave', chat=CHAT_B) == 0
-    assert ag(tmp_path, 'leave', chat=CHAT_B) == 2  # nothing left to leave
-    assert sessions_ag.NOT_JOINED in capsys.readouterr().out
+        assert store.job_list(conn, store.key_of(conn, harness.row(CHAT_A)), closed=True)
+    assert ag(harness, tmp_path, 'join', '--role', ROLE, chat=CHAT_B) == 0  # the name is free again
+    assert ag(harness, tmp_path, 'leave', chat=CHAT_B) == 0
+    assert ag(harness, tmp_path, 'leave', chat=CHAT_B) == 2  # nothing left to leave
+    assert harness.texts.not_joined in capsys.readouterr().out
 
 
 # -- what the verbs touch (D9) ---------------------------------------------------------------------------------------
@@ -259,7 +281,7 @@ def snapshot(top):
             for path in top.rglob('*')}
 
 
-def test_join_leave_touch_only_the_project(board, tmp_path, monkeypatch):
+def test_join_leave_touch_only_the_project(harness, board, tmp_path, monkeypatch):
     home, config, state = (tmp_path / name for name in ('home', 'config', 'ag-state'))
     for folder in (home, config, state):
         folder.mkdir()
@@ -268,36 +290,36 @@ def test_join_leave_touch_only_the_project(board, tmp_path, monkeypatch):
     monkeypatch.setenv('SINTER_AG_STATE', str(state))
     env = {'CLAUDE_CONFIG_DIR': str(config), 'SINTER_AG_STATE': str(state), 'HOME': str(home), 'USERPROFILE': str(home)}
     before = snapshot(tmp_path)
-    assert ag(tmp_path, 'join', '--role', ROLE, **env) == 0
-    assert ag(tmp_path, 'leave', **env) == 0
+    assert ag(harness, tmp_path, 'join', '--role', ROLE, **env) == 0
+    assert ag(harness, tmp_path, 'leave', **env) == 0
     after = snapshot(tmp_path)
     roles = board / '.claude' / 'session-roles'
     changed = sorted(str(path) for path in before.keys() | after.keys()
                      if before.get(path) != after.get(path) and roles not in path.parents)
     assert changed == []
-    assert row(board, 'ag-' + CHAT_A)['name'] is None
+    assert row(board, harness.row(CHAT_A))['name'] is None
     assert not (config / 'sessions').exists()
 
 
 # -- the paste-once text ---------------------------------------------------------------------------------------------
 
-def test_external_add_prints_paste_text(crewed, capsys, monkeypatch):
-    prefix = crewed / 'skill' / 'ag-command.json'
+def test_external_add_prints_paste_text(harness, crewed, capsys, monkeypatch):
+    prefix = crewed / 'skill' / harness.harness.prefix_file.name
     prefix.parent.mkdir()
     prefix.write_text(json.dumps({'prefix': PREFIX}), encoding='utf-8')
-    monkeypatch.setattr(sessions_ag, 'PREFIX_FILE', prefix)
+    harness.use_prefix(monkeypatch, prefix)
 
     def add(name):
         return external.run_external(crewed, me(crewed, sid=SID_C, pid=102), NOW, 'add', name, state_of=alive,
                                      in_chain=lambda pid: pid == 102)
-    assert add(NAME) == 0
+    assert add(harness.name(ROLE)) == 0
     out = capsys.readouterr().out
-    assert sessions_ag.PASTE_TEXT.format(prefix=PREFIX, role=ROLE) in out
-    assert f'{PREFIX} ag join --role {ROLE}' in out and 'sinter-inbox' in out
+    assert harness.texts.paste_text.format(prefix=PREFIX, role=ROLE) in out
+    assert f'{PREFIX} {harness.verb} join --role {ROLE}' in out and 'sinter-inbox' in out
     assert 'send --external' not in out
-    monkeypatch.setattr(sessions_ag, 'PREFIX_FILE', crewed / 'missing.json')
-    assert add('antigravity:mapper') == 0
+    harness.use_prefix(monkeypatch, crewed / 'missing.json')
+    assert add(harness.name('mapper')) == 0
     out = capsys.readouterr().out
-    assert sessions_ag.NO_PREFIX in out and 'send --external' not in out
+    assert harness.texts.no_prefix in out and 'send --external' not in out
     assert add('other-harness:role') == 0
     assert 'send --external other-harness:role' in capsys.readouterr().out  # j58's names keep their line
