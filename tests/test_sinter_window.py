@@ -19,7 +19,10 @@ from types import SimpleNamespace
 import pytest
 from sinter_window_fakes import DEV, MACHINE, SHARED_URL, SINTER, STUB_ENV, build_template, git
 
-from cidelib import extensions
+try:  # installer package under either name: this file is kept out of the rename
+    from sinterlib import extensions
+except ImportError:
+    from cidelib import extensions
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts' / 'sinter_window.py'
