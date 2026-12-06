@@ -129,6 +129,7 @@
   ["mods/screen-share/hooks/screenshareflag.ts", "OLD_STATE_NAME", "STATE_NAME"],
   ["mods/coordinator/hooks/screenshareflag.ts", "OLD_STATE_NAME", "STATE_NAME"],
   ["skills/sessions/skill/sessions_export.py", "OLD_SNAPSHOT_NAME", "SNAPSHOT_NAME"],
+  ["skills/sessions/skill/sessions_resolve.py", "OLD_NAME_PREFIX", "NAME_PREFIX"],
   ["skills/sessions/skill/sessions_bridge.py", "OLD_OWNED_PREFIX", "OWNED_PREFIX"],
   ["skills/sessions/skill/sessions_bridge.py", "OLD_MARKER_FOUND", "MARKER_FOUND"],
   ["hooks/cide-notice.py", "OLD_PROJECT_MARKER", "PROJECT_MARKER"],

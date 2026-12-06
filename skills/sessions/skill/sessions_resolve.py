@@ -16,8 +16,21 @@ class UnknownSession(Refusal):
     """resolve_session found no session by that name or id: a caller may answer it in its own words (send)."""
 
 
+NAME_PREFIX = 'cide '  # a session's name starts so (the project's word, then the part)
+OLD_NAME_PREFIX = 'cide '  # reader: the prefix names carried before the rename; this skill never imports cidelib
 MERGED_INTO = '{old} was merged into {target}: name {target}'  # a structural caller (adopt, key, park...) refuses
 MERGED_NOTE = '{old} was merged into {target}'  # a routing caller (grant, queue, wait...) follows, saying so
+
+
+def name_alias(text: str, new: str = NAME_PREFIX, old: str = OLD_NAME_PREFIX) -> str | None:
+    """`text` with its prefix swapped to the other one (old -> new, new -> old; case-folded match, the rest kept as
+    typed); None when it starts with neither, has nothing after the prefix, or the swap changes nothing."""
+    fold = text.casefold()
+    for have, want in ((old, new), (new, old)):
+        if have and fold.startswith(have.casefold()) and len(text) > len(have):
+            swapped = want + text[len(have):]
+            return swapped if swapped.casefold() != fold else None
+    return None
 
 
 def resolve_session(directory: Directory, text: str, include_closed: bool = False,
@@ -32,7 +45,7 @@ def resolve_session(directory: Directory, text: str, include_closed: bool = Fals
 
 
 def _resolve_any(directory: Directory, text: str, include_closed: bool,
-                 files: Mapping[str, SessionFile] | None, follow_merged: bool = False) -> Who:
+                 files: Mapping[str, SessionFile] | None, follow_merged: bool = False, aliased: bool = False) -> Who:
     """A session named as the listing names it, or by the start of its conversation id (at least eight
     characters). Never by address: addresses change at every restart. With `files`, also any closed session with a
     file, past the listing's two weeks (queue, adopt, forget: review S10). An unbound AG row: no one. A merged
@@ -75,6 +88,16 @@ def _resolve_any(directory: Directory, text: str, include_closed: bool,
         ids = ', '.join(c[1][:8] for c in by_former)
         raise Refusal(f'{len(by_former)} sessions were called {key}: name one by its name now or the start of its '
                       f'id ({ids}).')
+    alias = None if aliased else name_alias(key, NAME_PREFIX, OLD_NAME_PREFIX)
+    if alias is not None:  # a name from before the rename reaches its session, and says what it is called now
+        try:
+            by_alias = _resolve_any(directory, alias, include_closed, files, follow_merged, aliased=True)
+        except UnknownSession:
+            pass
+        else:
+            if key.casefold().startswith(OLD_NAME_PREFIX.casefold()):
+                print(f'{key} is now {by_alias.name}', file=sys.stderr)
+            return by_alias
     retired = _retired(directory, key, files)
     if retired is not None:
         old, target = retired

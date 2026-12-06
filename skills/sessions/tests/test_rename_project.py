@@ -6,7 +6,7 @@ import pytest
 
 import sessions
 import sessions_tokens as tokens
-from helpers import NOW, live_record
+from helpers import NOW, SID_A, SID_B, SID_C, SID_D, live_record, put_file
 from sessions_tokens_jobs import project_key_of
 from test_tokens_store import agent_text, main_text, write
 
@@ -323,3 +323,33 @@ def test_apply_repairs_the_linked_worktrees_after_the_rename(place, capsys, tmp_
     moved = new / '.claude' / 'worktrees' / 'agent-x'
     assert 'Grove' in (moved / '.git').read_text(encoding='utf-8')
     assert git('rev-parse', '--abbrev-ref', 'HEAD', cwd=moved).strip() == 'agent-x'
+
+
+def test_rename_project_moves_cwd_rows(place, capsys, tmp_path):
+    """sessions.cwd equal to the old folder (case and slash style aside) follows the move, in the project's own
+    database; a row below it or elsewhere stays; the dry run only says so."""
+    config, old, new = place
+    put_file(tmp_path, SID_A, 'Plain.', folder=new, cwd=str(old))
+    put_file(tmp_path, SID_B, 'Slashes.', folder=new, cwd=old.as_posix().upper().replace('/', '\\') + '\\')
+    put_file(tmp_path, SID_C, 'Below.', folder=new, cwd=str(old / 'sub'))
+    put_file(tmp_path, SID_D, 'Elsewhere.', folder=new, cwd=str(tmp_path / 'else'))
+
+    def cwds():
+        connection = sqlite3.connect(new / sessions.DATABASE)
+        try:
+            return dict(connection.execute('SELECT conversation_id, cwd FROM sessions'))
+        finally:
+            connection.close()
+
+    before = cwds()
+    assert run(place) == 0
+    assert 'Session rows: would move cwd of 2 row(s)' in capsys.readouterr().out
+    assert cwds() == before
+    assert run(place, '--apply') == 0
+    assert 'Session rows: moved cwd of 2 row(s)' in capsys.readouterr().out
+    after = cwds()
+    assert after[SID_A] == str(new)
+    assert after[SID_B].replace('/', '\\').casefold() == str(new).replace('/', '\\').casefold()
+    assert after[SID_C] == before[SID_C] and after[SID_D] == before[SID_D]
+    assert run(place, '--apply') == 0  # idempotent
+    assert 'Session rows: none with cwd' in capsys.readouterr().out

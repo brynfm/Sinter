@@ -14,8 +14,9 @@ from pathlib import Path
 from types import ModuleType
 from typing import NamedTuple
 
+import sessions_store as store
 import sessions_tokens
-from sessions_base import RecordsUnavailable, Refusal, State, load_records, record_state, this_machine_stamp
+from sessions_base import DATABASE, RecordsUnavailable, Refusal, State, load_records, record_state, this_machine_stamp
 from sessions_tokens_jobs import project_key_of
 
 ORDER = ('Order: 1 rename the folder (yours, done)  2 this command  3 restart every Claude session in the project.')
@@ -256,6 +257,46 @@ def _tokens_step(root: Path, old: Path, new: Path, apply: bool, now: datetime, h
     return Step(f'Tokens: rewrote {plan.counts} (copy first: {backup}){plan.again}.', True, True)
 
 
+def _folder_key(text: str) -> str:
+    """A folder path as a comparison key: both slashes one, no trailing one, case-folded (Windows)."""
+    return text.replace('\\', '/').rstrip('/').casefold()
+
+
+def _cwd_step(new: Path, old: Path, apply: bool) -> Step:
+    """sessions.cwd rows equal to the old folder take the new one, in the project's own database (it moved with the
+    folder), each row's slash style kept. Sessions started below the folder keep their row: a restart registers them."""
+    path = new / DATABASE
+    if not path.is_file():
+        return Step('Session rows: no sessions database yet: nothing to rewrite.', True)
+    conn = store.connect(path, read_only=not apply)
+    try:
+        if store.version(conn) == 0:
+            return Step('Session rows: no sessions database yet: nothing to rewrite.', True)
+        if not apply:
+            rows = conn.execute('SELECT id, cwd FROM sessions').fetchall()
+        else:
+            store.begin_write(conn)
+            rows = conn.execute('SELECT id, cwd FROM sessions').fetchall()
+        moved = [(row[0], row[1]) for row in rows if _folder_key(row[1] or '') == _folder_key(str(old))]
+        if not moved:
+            if apply:
+                store.rollback(conn)
+            return Step(f'Session rows: none with cwd {old}: nothing to rewrite.', True)
+        if not apply:
+            return Step(f'Session rows: would move cwd of {len(moved)} row(s) to {new}.', True, True)
+        for key, cwd in moved:
+            conn.execute('UPDATE sessions SET cwd = ? WHERE id = ?',
+                         (str(new).replace('/', '\\') if '\\' in cwd else new.as_posix(), key))
+        store.commit(conn)
+    except BaseException:
+        if apply:
+            store.rollback(conn)
+        raise
+    finally:
+        conn.close()
+    return Step(f'Session rows: moved cwd of {len(moved)} row(s) to {new}.', True, True)
+
+
 def _worktrees_step(old: Path, new: Path, apply: bool) -> Step:
     admin = new / '.git' / 'worktrees'
     if not admin.is_dir() or not any(admin.iterdir()):
@@ -320,9 +361,10 @@ def run_rename_project(root: Path, env: Mapping[str, str], now: datetime, old_te
     testing = done('Testing record', lambda: _testing_step(env, old, new, apply))
     moved = done('History', lambda: _history_step(root, env, old, new, apply, history))
     tokens = done('Tokens', lambda: _tokens_step(root, old, new, apply, now, moved.acted))
+    rows = done('Session rows', lambda: _cwd_step(new, old, apply))
     worktrees = done('Worktrees', lambda: _worktrees_step(old, new, apply))
     for line in _left_lines(old, new):
         print(line)
     if tokens.acted:
         print(DOUBLE)
-    return 0 if all(step.ok for step in (testing, moved, tokens, worktrees)) else 2
+    return 0 if all(step.ok for step in (testing, moved, tokens, rows, worktrees)) else 2

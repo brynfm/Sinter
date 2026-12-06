@@ -60,6 +60,7 @@ Design: docs/ in the source folder.
                                                       clean ones: NAME (its agent done), else those idle a day
     sessions.py updates                               Anthropic's changes that touch CIDE, new since the last look (j18)
     sessions.py strays [--json] [--stop PID ...]      Tool calls running long, anything holding many handles; --stop ends one (CIDE #23)
+    sessions.py rename-names --from-prefix P --to-prefix Q [--apply] [--json] [--projects-folder DIR]   session names, see -h
     sessions.py raise --title "<line>" --text-file F  CIDE work noticed here: a report in <cide>/issues/
     sessions.py raised [--post FILE] [--refresh]      what was raised; --post makes a file a GitHub issue (the user runs it)
     sessions.py busy [--json]                         free for costly work? exit 75 while a heavy program runs or load
@@ -127,6 +128,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_strays             strays: tool calls running long, anything holding many handles (CIDE #23)
     sessions_worktrees          worktrees: agent worktrees, cleaned once merged (CIDE #22)
     sessions_rename             rename-project: CIDE's stores follow a project folder rename (j187)
+    sessions_rename_names       rename-names: session names in each project's sessions.db take a new prefix (j285)
     sessions_tokens_read        tokens: transcript lines -> input token sums per category (j743)
     sessions_tokens             tokens: the store, cide/tokens.db, its update, the weekly summary, the view (j743)
     sessions_tokens_jobs        tokens --jobs: tokens per finished job, its kind, look: flags (j71)
@@ -233,6 +235,7 @@ import sessions_gh_closed
 import sessions_tokens
 import sessions_tokens_jobs
 import sessions_rename
+import sessions_rename_names
 import sessions_export
 import sessions_lanes
 import sessions_batch
@@ -261,6 +264,7 @@ from sessions_updates import run_updates
 from sessions_tokens import run_tokens
 from sessions_worktrees import run_worktrees
 from sessions_rename import run_rename_project
+from sessions_rename_names import run_rename_names
 from sessions_base import (
     AGREEMENT, BUSY, CLAUDE_DEFAULT_CLEANUP_DAYS, config_root, COORDINATOR_PART, DEFAULT_AT_ONCE, FALLBACK,
     FILES_DIR, find_transcript, GRANT_MAX, _int_or_none, load_records, NEWER, NO_SANDBOX_RULE, process_state,
@@ -692,6 +696,9 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_worktrees(Path.cwd(), now, args.clean, args.brief, args.into, args.names)
     if args.command == 'rename-project':
         return run_rename_project(root, env, now, args.old, args.new, args.apply, args.history)
+    if args.command == 'rename-names':
+        return run_rename_names(project_root(Path.cwd()), args.projects_folder, args.from_prefix, args.to_prefix,
+                                args.apply, args.json)
     if args.command == 'updates':
         return run_updates(root, now)
     if args.command == 'tokens':
@@ -1186,6 +1193,23 @@ def build_parser() -> argparse.ArgumentParser:
     rename.add_argument('--to', dest='new', required=True, help='the new folder, absolute (there)')
     rename.add_argument('--apply', action='store_true', help='do the steps, not only print them')
     rename.add_argument('--history', action='store_true', help="also move Claude Code's history folder; close every Claude session of the old folder first")
+    names = commands.add_parser('rename-names', help="session names in each project's sessions.db: prefix P becomes Q "
+                                                     '(whole values only; dry run unless --apply; j285)',
+                                description='Rewrites the session name columns (sessions.name, jobs.owner_name, '
+                                            'jobs.origin_name, waits.on_name, outbox.from_name, merges.new_name, '
+                                            'merged_sessions.name and name_key) whose whole value starts with P, and '
+                                            'coordinator.data strings exactly equal to a name so renamed. One '
+                                            'transaction per database; a newer schema refuses the run. --json prints '
+                                            'a list, one object per database: {"db": path, "counts": {"table.column": '
+                                            'n}, "renamed": [[old, new]], "skipped": [old]}. The migration and its '
+                                            'rollback call: rename-names --from-prefix P --to-prefix Q --apply --json '
+                                            '--projects-folder DIR.')
+    names.add_argument('--from-prefix', required=True, metavar='P', help='the prefix names carry now, with its space')
+    names.add_argument('--to-prefix', required=True, metavar='Q', help='the prefix they take')
+    names.add_argument('--apply', action='store_true', help='write (default: read only, print what would change)')
+    names.add_argument('--json', action='store_true', help='one JSON list, an object per database')
+    names.add_argument('--projects-folder', metavar='DIR', help='every project database in DIR and one level below '
+                                                                '(default: this project)')
     tokens = commands.add_parser('tokens', help='where input tokens go: the store of every transcript on this machine '
                                                 '(j743)')
     tokens.add_argument('--update', action='store_true', help='read what the transcripts gained since the last scan')
@@ -1300,7 +1324,7 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_closed,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_merge_proof, sessions_merge_suggest, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
-          sessions_rename, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
+          sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
           sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_pi_land, sessions_pi_board, sessions_pi)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
