@@ -18,6 +18,7 @@ from sessions_state import state_dir
 OPEN_COMMAND = 'claude-vscode.editor.open'  # route A: package.json contributes.commands (2.1.337)
 OPEN_PATH_MARKER = 'case"/open":'  # route B: extension.js URI handler's /open path (2.1.337, minified)
 SESSION_PARAM_MARKER = '.get("session")'  # route B: /open reads the session query param (2.1.337, minified)
+SESSION_PARAM_REACH = 300  # chars after OPEN_PATH_MARKER the session read must start in (2.1.337: well inside)
 RECORD_NAME = 'claude-routes.json'  # in the Sinter state folder: {version, editorOpen, openLink, checkedAt}
 _FOLDER = re.compile(r'anthropic\.claude-code-(\d+)\.(\d+)\.(\d+)(?:-[A-Za-z0-9_.-]+)?')
 _LABELS = (('editorOpen', 'open command'), ('openLink', 'open link'))
@@ -83,7 +84,7 @@ def _handles_open_link(place: Path) -> bool:
     except OSError:
         return False
     start = text.find(OPEN_PATH_MARKER)
-    return start >= 0 and text.find(SESSION_PARAM_MARKER, start) >= 0
+    return start >= 0 and text.find(SESSION_PARAM_MARKER, start, start + SESSION_PARAM_REACH + len(SESSION_PARAM_MARKER)) >= 0
 
 
 def check_folder(version: str, place: Path, now: datetime) -> Routes:

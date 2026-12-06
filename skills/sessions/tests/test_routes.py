@@ -79,7 +79,8 @@ def test_no_open_command_is_gone_and_exit_1(home, folder, capsys):
     assert out == 'Claude Code 2.1.337: open command GONE, open link ok\n'
 
 
-@pytest.mark.parametrize('handler', [None, 'case"/open":{let O=x.get("prompt")}', 'x.get("session");case"/close":{}'])
+@pytest.mark.parametrize('handler', [None, 'case"/open":{let O=x.get("prompt")}', 'x.get("session");case"/close":{}',
+                                     'case"/open":{let O=x.get("prompt")}' + ' ' * 400 + 'y.get("session")'])
 def test_no_open_link_handler_is_gone_and_exit_1(home, folder, capsys, handler):
     extension(folder, 'anthropic.claude-code-2.1.337-win32-x64', handler=handler)
     code, out = routes(home, capsys)
