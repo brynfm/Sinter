@@ -22,6 +22,7 @@ const {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalFor, sessionOf,
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, terminalOptions, terminalAsk,
   openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
+  contributesCommand, noOpenCommandAll,
 }           = require('./board.js')
 const { beforeOpen, putBackAfterOpen }               = require('./focusback.js')
 
@@ -55,9 +56,9 @@ const OPEN_COMMAND = 'claude-vscode.editor.open' // Claude Code's undocumented o
 const CLAUDE_CODE = 'anthropic.claude-code'
 const ROUTES_SEEN = 'sinter.routesCheckedFor' // globalState: the Claude Code version sessions.py routes last ran for
 
-// j347 D3: whether Claude Code still has the open command, asked once per version. getCommands lists registered
-// commands only, so Claude Code not yet running (it starts onStartupFinished) is not asked. Unknown = has it (today's
-// behaviour; the open then says if not). Synchronous answer: reopen opens right after its state check.
+// j347 D3: whether Claude Code still has the open command, per version. getCommands (registered commands) asked once
+// Claude Code runs (it starts onStartupFinished); until that answer lands, its package.json's contributed commands say
+// (sessions_routes reads the same). No Claude Code = has it (today's behaviour). Synchronous: reopen opens right after state.
 class OpenRoute {
 
 
@@ -93,17 +94,25 @@ class OpenRoute {
       if (this.asking === version) this.asking = null
       if (this.version !== version) return
       this.available = list.includes(OPEN_COMMAND)
-      if (this.available || this.warned.has(version)) return
-      this.warned.add(version)
-      void vscode.window.showWarningMessage(openGoneWarning(version))
+      if (!this.available) this.warn(version)
     }, () => {
       if (this.asking === version) this.asking = null
     })
   }
 
+  warn(version        )       {
+    if (this.warned.has(version)) return
+    this.warned.add(version)
+    void vscode.window.showWarningMessage(openGoneWarning(version))
+  }
+
   ok()          {
     this.refresh()
-    return this.available !== false
+    if (this.available !== null) return this.available
+    const found = this.installed()
+    if (!found || !this.version || contributesCommand(found.packageJSON, OPEN_COMMAND)) return true
+    this.warn(this.version)
+    return false
   }
 }
 
@@ -411,23 +420,14 @@ class BoardView                                   {
     this.forgetOpened(id, folder)
     const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
     const session = { id, name, shortId: id.slice(0, 8) }
-    const terminal = vscode.window.createTerminal({ name: resumeTerminalName(session), cwd: projectFolder(folder, roots) })
-    terminal.show()
-    terminal.sendText('claude --resume ' + id)
-  }
-
-  // `sessions.py state <id>`'s answer, trimmed; null when it failed or could not start.
-  stateOf(id        , folder        )                         {
-    const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
-    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
-    const options = { cwd: projectFolder(folder, roots), timeout: STATE_TIMEOUT_MS, windowsHide: true }
-    return new Promise(resolve => {
-      try {
-        childProcess.execFile(python, [script, 'state', id], options, (error, stdout) => resolve(error ? null : String(stdout || '').trim()))
-      } catch {
-        resolve(null)
-      }
-    })
+    try {
+      const terminal = vscode.window.createTerminal({ name: resumeTerminalName(session), cwd: projectFolder(folder, roots) })
+      terminal.show()
+      terminal.sendText('claude --resume ' + id)
+    } catch {
+      this.reopening.delete(id) // as a failed tab open: the next click tries again
+      vscode.window.setStatusBarMessage(`Could not open ${name || session.shortId}.`, 5000)
+    }
   }
 
   // A coordinator-asked open that resolved (j169 D3): this window's set, and `opened.json` for Python's closeByCoordinator rule.
@@ -568,16 +568,17 @@ class BoardView                                   {
     const front = active && tabs.some(tab => tab.label === active.label) ? active.label : null
     const targets = openAllTargets(this.latest, tabs.map(tab => tab.label), front).filter(t => SESSION_ID.test(t.id))
     const say = (done        )       => this.post({ type: 'openAll', done, total: targets.length })
-    const byCommand = this.route.ok() // j347 D3: else each resumes in a terminal, only when state says not running
-    const folder = this.folder
+    if (targets.length && !this.route.ok()) { // j347 M3: a terminal resume beside an unloaded tab = a second copy
+      vscode.window.setStatusBarMessage(noOpenCommandAll(this.route.version || ''), 5000)
+      this.post({ type: 'openAll', done: 0, total: 0 })
+      return
+    }
     this.openingAll = true
     try {
       for (let done = 0; done < targets.length; done++) {
         if (done > 0) await new Promise(resolve => setTimeout(resolve, OPEN_ALL_GAP_MS))
         say(done)
-        const { id, name } = targets[done]
-        if (byCommand) await Promise.resolve(vscode.commands.executeCommand(OPEN_COMMAND, id)).catch(() => {})
-        else if (folder && await this.stateOf(id, folder) === 'not running') this.resumeInTerminal(id, name, folder)
+        await Promise.resolve(vscode.commands.executeCommand(OPEN_COMMAND, targets[done].id)).catch(() => {})
       }
     } finally {
       this.openingAll = false

@@ -8,7 +8,7 @@ const {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalName, terminalFor, sessionOf,
   tmuxName, terminalOptions, terminalAsk, openAllTargets, tabOwner, seenMerge,
   askMatches, printable, projectFolder, sessionsScript, reopenAllowed, closeAllowed, tabNames, clearLineKeys,
-  resumeTerminalName, openGoneWarning, noOpenCommand,
+  resumeTerminalName, openGoneWarning, noOpenCommand, noOpenCommandAll, contributesCommand,
 } = require('../board.js')
 
 const data = { board: { projectName: 'Acme', sessions: [] }, error: null, mod: { writtenAt: '2026-10-13T20:00:00.000Z' } }
@@ -517,4 +517,13 @@ test('the dropped open command texts name the Claude Code version (j347 D3)', ()
   assert.equal(openGoneWarning('2.9.0'),
     'Claude Code 2.9.0 dropped the command Sinter opens sessions with: sessions open in a terminal instead.')
   assert.equal(noOpenCommand('2.9.0', 'weapons'), 'Claude Code 2.9.0 has no open command: weapons cannot be brought forward.')
+})
+
+test('contributesCommand (j347 I1): package.json lists the command among its contributed commands', () => {
+  const pkg = { contributes: { commands: [{ command: 'a.b' }, { command: 'claude-vscode.editor.open' }] } }
+  assert.equal(contributesCommand(pkg, 'claude-vscode.editor.open'), true)
+  assert.equal(contributesCommand(pkg, 'x.y'), false)
+  for (const odd of [null, undefined, {}, { contributes: null }, { contributes: { commands: 'x' } }, { contributes: { commands: [null] } }])
+    assert.equal(contributesCommand(odd, 'claude-vscode.editor.open'), false)
+  assert.equal(noOpenCommandAll('2.9.0'), 'Claude Code 2.9.0 has no open command: open the tabs by hand.')
 })

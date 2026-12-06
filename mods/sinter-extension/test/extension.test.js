@@ -54,6 +54,7 @@ const fake = {
   commandAsks: 0, // how many times getCommands was called
   warnings: [], // showWarningMessage texts
   extensionsChanged: () => {}, // extensions.onDidChange's listener (the latest window's)
+  terminalThrows: false, // set: createTerminal throws
 }
 // The opened tab arrives after editor.open resolved, present and in front in one tab event (VS Code rebuilding the
 // whole model: a group new to the extension host).
@@ -139,6 +140,7 @@ const vscode = {
     showWarningMessage: text => { fake.warnings.push(text); return Promise.resolve() },
     get terminals() { return fake.terminals },
     createTerminal: options => {
+      if (fake.terminalThrows) throw new Error('no terminal')
       fake.created.push(options)
       const made = terminal(options.name)
       fake.terminals.push(made)
@@ -174,7 +176,8 @@ const vscode = {
   },
   extensions: {
     getExtension: id => (id === 'anthropic.claude-code' && fake.claudeCode
-      ? { packageJSON: { version: fake.claudeCode.version }, isActive: fake.claudeCode.isActive } : undefined),
+      ? { packageJSON: { version: fake.claudeCode.version, contributes: { commands: fake.claudeCode.contributes.map(command => ({ command })) } },
+          isActive: fake.claudeCode.isActive } : undefined),
     onDidChange: f => { fake.extensionsChanged = f; return { dispose() {} } },
   },
   env: {
@@ -268,6 +271,7 @@ beforeEach(() => {
   fake.commandAsks = 0
   fake.warnings = []
   fake.extensionsChanged = () => {}
+  fake.terminalThrows = false
   context = makeContext()
   extension.activate(context)
 })
@@ -1840,9 +1844,10 @@ test('a Close click on a session the coordinator opened closes it as before and 
 // ---- j347 D3: Claude Code without its open command: sessions resume in a terminal, never a second copy ----------------
 
 const OPEN = 'claude-vscode.editor.open'
-// Claude Code installed at `version`, running or not, its command list with or without the open command.
-const claudeCode = (version, hasOpen, isActive = true) => {
-  fake.claudeCode = { version, isActive }
+// Claude Code installed at `version`, running or not, its command list with or without the open command; its
+// package.json contributes it when `contributes` (default: as the list).
+const claudeCode = (version, hasOpen, isActive = true, contributes = hasOpen) => {
+  fake.claudeCode = { version, isActive, contributes: contributes ? ['claude-vscode.newConversation', OPEN] : ['claude-vscode.newConversation'] }
   fake.commandList = hasOpen ? ['workbench.action.files.save', OPEN] : ['workbench.action.files.save']
 }
 // The same seen by the window (an install or update fires extensions.onDidChange), its command list read; the routes
@@ -1908,13 +1913,13 @@ test('the dropped-command warning comes once per Claude Code version in a window
   assert.ok(fake.warnings[1].startsWith('Claude Code 2.9.1 dropped'))
 })
 
-test('open command listed: reopen opens the tab as before; Claude Code not running yet counts as listed until it runs', async () => {
+test('open command listed: reopen opens the tab as before; Claude Code not running yet: its package.json says until its list lands', async () => {
   await withClaudeCode('2.9.0', true)
   const v = ready(closedBoard())
   v.say({ type: 'reopen', id: LOST })
   assert.deepEqual(opens(), [[OPEN, LOST]])
-  // Not active: its commands are not registered yet, so its list proves nothing and is not asked.
-  claudeCode('3.0.0', false, false)
+  // Not active: its commands are not registered yet, so its list proves nothing and is not asked; package.json lists it.
+  claudeCode('3.0.0', false, false, true)
   fake.extensionsChanged()
   await tick()
   const asked = fake.commandAsks
@@ -1944,21 +1949,43 @@ test('no open command: a click on a session open here says it cannot be brought 
   assert.deepEqual(fake.status, ['Claude Code 2.9.0 has no open command: guns cannot be brought forward.'])
 })
 
-test('no open command: open all asks state for each session, and only a not-running one resumes in a terminal', async () => {
+test('not running yet and its package.json lacks the open command: the first reopen resumes in a terminal and warns', async () => {
+  claudeCode('3.0.0', false, false, false)
+  fake.extensionsChanged()
+  await tick()
+  const v = ready(closedBoard())
+  v.say({ type: 'reopen', id: LOST })
+  assert.deepEqual(opens(), [])
+  assert.deepEqual(fake.created, [{ name: 'Claude: weapons (resumed)', cwd: root }])
+  assert.deepEqual(fake.warnings, ['Claude Code 3.0.0 dropped the command Sinter opens sessions with: sessions open in a terminal instead.'])
+  assert.equal(fake.commandAsks, 0)
+})
+
+test('no open command, the terminal cannot be made: the status line says so and the next click tries again', async () => {
+  await withClaudeCode('2.9.0', false)
+  const v = ready(closedBoard())
+  fake.terminalThrows = true
+  v.say({ type: 'reopen', id: LOST })
+  assert.deepEqual(fake.status, ['Could not open weapons.'])
+  assert.equal(boardView().reopening.has(LOST), false)
+  fake.terminalThrows = false
+  v.say({ type: 'reopen', id: LOST })
+  assert.equal(fake.created.length, 1)
+})
+
+test('no open command: open all opens nothing, runs nothing, and the status line says to open the tabs by hand', async () => {
   await withClaudeCode('2.9.0', false)
   fake.tabs = [['guns', CLAUDE], ['guns two', CLAUDE]]
   fake.front = 'guns'
   const v = ready(crew())
   fake.execs = []
-  fake.answers = [{ error: Object.assign(new Error('exit 1'), { code: 1 }), stdout: 'running\n' },
-    { error: null, stdout: 'not running\n' }]
   v.say({ type: 'openAll' })
-  await settle()
-  assert.deepEqual(fake.execs.map(e => e[1].slice(1)), [['state', SHIPS], ['state', GUNS]])
+  await tick()
+  assert.deepEqual(fake.execs, [])
   assert.deepEqual(opens(), [])
-  assert.deepEqual(fake.created, [{ name: 'Claude: guns (resumed)', cwd: root }])
-  assert.deepEqual(fake.terminals.at(-1).typed, [['claude --resume ' + GUNS, undefined]])
-  assert.deepEqual(v.posted.filter(m => m.type === 'openAll').at(-1), { type: 'openAll', done: 2, total: 2 })
+  assert.deepEqual(fake.created, [])
+  assert.deepEqual(fake.status, ['Claude Code 2.9.0 has no open command: open the tabs by hand.'])
+  assert.deepEqual(v.posted.filter(m => m.type === 'openAll'), [{ type: 'openAll', done: 0, total: 0 }])
 })
 
 test('a Claude Code version not seen before runs sessions.py routes once, hidden, in the background; none installed runs nothing', () => {

@@ -187,6 +187,13 @@ const openGoneWarning = (version        )         =>
   `Claude Code ${version} dropped the command Sinter opens sessions with: sessions open in a terminal instead.`
 const noOpenCommand = (version        , name        )         =>
   `Claude Code ${version} has no open command: ${name} cannot be brought forward.`
+const noOpenCommandAll = (version        )         => `Claude Code ${version} has no open command: open the tabs by hand.`
+// An extension's package.json lists `command` among its contributed commands (j347 I1: known before it runs).
+const contributesCommand = (packageJSON         , command        )          => {
+  const contributes = packageJSON && typeof packageJSON === 'object' ? (packageJSON                             ).contributes : null
+  const commands = contributes && typeof contributes === 'object' ? (contributes                          ).commands : null
+  return Array.isArray(commands) && commands.some(c => Boolean(c) && typeof c === 'object' && (c                         ).command === command)
+}
 
 // A session's tmux session (Linux, user 2026-10-15): project and session name, so `tmux ls` reads plainly; keyed on the
 // name, which a /clear keeps and the id does not. Letters, digits, _ and - only: tmux turns . and : into _, and a space
@@ -383,6 +390,7 @@ const api = {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalName, terminalFor, sessionOf,
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, tmuxName, terminalOptions,
   terminalAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
+  noOpenCommandAll, contributesCommand,
 }
 module.exports = api
 
