@@ -255,16 +255,22 @@ def _not_hashed(path: Path, skipped: _PathSet) -> bool:
 
 
 def _hash_paths(root: Path, skipped: _PathSet) -> list[Path]:
-    """The files under `root` (itself when a file or absent), minus skipped ones; skipped folders never entered."""
+    """The files under `root` (itself when a file or absent), minus skipped ones; skipped folders never entered.
+    T13c-m5: never into a foreign tree: a link or junction folder (root too) never walked, a link file under `root`
+    never hashed (config.is_link; os.walk enters a junction). A root file link stays: copy_back writes through it."""
     if _not_hashed(root, skipped):
         return []
     if not root.is_dir():
         return [root]
+    if config.is_link(root):
+        return []
     found = []
     for directory, folders, files in os.walk(root):
         here = Path(directory)
-        folders[:] = sorted(name for name in folders if not skipped.holds(here / name))
-        found += [here / name for name in sorted(files) if not _not_hashed(here / name, skipped)]
+        folders[:] = sorted(name for name in folders
+                            if not skipped.holds(here / name) and not config.is_link(here / name))
+        found += [here / name for name in sorted(files)
+                  if not _not_hashed(here / name, skipped) and not config.is_link(here / name)]
     return found
 
 
@@ -341,15 +347,19 @@ def _absent_dirs(paths: Iterable[Path], roots: list[Path]) -> list[str]:
 def save_copies(stamp_dir: Path, sources: SavedSources) -> SavedSet:
     """Each source copied under <stamp_dir>/saved/ by a flat name `<n><suffix>` (rev 5.1 M-6: long paths, drive
     letters), the live-path map in saved.json; a path absent now recorded absent, its absent folders below a write
-    root in `absent_dirs`; -wal/-shm never copied."""
+    root in `absent_dirs`; -wal/-shm never copied. T13c-m5: a link or junction folder (a source too) never walked, a
+    link file in a walked folder never saved: the listing never hashes, copy_back never writes, a foreign tree."""
     paths: dict[str, Path] = {}
     for path in [*sources.files, *sources.sqlite, *sources.dirs]:
         if path.is_dir():
+            if config.is_link(path):
+                continue
             for directory, folders, files in os.walk(path):
-                folders.sort()
+                here = Path(directory)
+                folders[:] = sorted(name for name in folders if not config.is_link(here / name))
                 for name in sorted(files):
-                    if not name.endswith(COPY_SKIPPED):
-                        paths.setdefault(str(Path(directory) / name), Path(directory) / name)
+                    if not name.endswith(COPY_SKIPPED) and not config.is_link(here / name):
+                        paths.setdefault(str(here / name), here / name)
         else:
             paths.setdefault(str(path), path)
     copies = stamp_dir / SAVED_DIR

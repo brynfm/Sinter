@@ -622,6 +622,73 @@ def test_listing_and_end_skip_bytecode_caches(tmp_path):
                                                                     and key.endswith('.pyc')]
 
 
+def _link_folder(target: Path, link: Path) -> None:
+    """A junction on Windows (no privilege needed), else a symlink folder; the test skips when neither can be made."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if sys.platform == 'win32':
+            import _winapi
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            os.symlink(target, link, target_is_directory=True)
+    except OSError as error:
+        pytest.skip(f'no link folder can be made here: {error}')
+    assert config.is_link(link)
+
+
+@pytest.mark.parametrize('where', ['inside', 'itself'])
+def test_hash_walk_never_enters_a_link(tmp_path, where):
+    """T13c-m5: a junction (symlink folder off Windows) under a walked new folder, or a created folder itself one:
+    end.json, update_end and the listing never walk the foreign tree behind it (os.walk enters a junction)."""
+    world = World(tmp_path)
+    foreign = _write(tmp_path / 'clone' / 'skills' / 'SKILL.md', 'tracked')
+    if where == 'inside':
+        link = world.state / 'skills'
+    else:
+        link = tmp_path / 'live' / 'gemini' / 'plugin_data' / 'linked'
+        world.created.add(link)
+    _link_folder(foreign.parent, link)
+    assert (link / 'SKILL.md').is_file()
+    assert not [key for key in world.write_end().hashes if key.endswith('SKILL.md')]
+    _write(foreign, 'changed in the clone')
+    _write(foreign.parent / 'new.md', 'new in the clone')
+    assert world.listing() == []
+    hashed = update_end(world.stamp, [world.state, link], NOW).hashes
+    assert not [key for key in hashed if key.endswith(('SKILL.md', 'new.md'))]
+
+
+@pytest.mark.parametrize('where', ['inside', 'itself'])
+def test_save_copies_never_enters_a_link(tmp_path, where):
+    """T13c-m5: a saved folder's junction (a hand-built setup links into a clone), or a saved folder itself one, never
+    walked: nothing behind it saved, so the listing never hashes it and copy_back never writes through it."""
+    folder = tmp_path / 'live' / 'plugin' / 'oldp'
+    own = _write(folder / 'plugin.json', '{}')
+    foreign = _write(tmp_path / 'clone' / 'skills' / 'SKILL.md', 'tracked')
+    link = folder / 'skills' if where == 'inside' else tmp_path / 'live' / 'plugin' / 'linked'
+    _link_folder(foreign.parent, link)
+    saved = save_copies(tmp_path / 'stamp' / STAMP, SavedSources(dirs=[folder, *([link] if where == 'itself' else [])]))
+    assert list(saved.files) == [str(own)]
+    _write(foreign, 'changed in the clone')
+    copy_back(saved, [])
+    assert foreign.read_text(encoding='utf-8') == 'changed in the clone' and config.is_link(link)
+
+
+def test_walks_never_hash_nor_save_a_link_file(tmp_path, monkeypatch):
+    """T13c-m5: a link file under a walked folder is never hashed nor saved (its target is another tree). A seam marks
+    it: a real file symlink needs a privilege on Windows."""
+    world = World(tmp_path)
+    linked = _write(world.state / 'linked.md', 'behind a link')
+    saved_folder = tmp_path / 'live' / 'plugin' / 'oldp'
+    own = _write(saved_folder / 'plugin.json', '{}')
+    _write(saved_folder / 'linked.md', 'behind a link')
+    real = config.is_link
+    monkeypatch.setattr(config, 'is_link', lambda path: Path(path).name == 'linked.md' or real(path))
+    assert str(linked) not in world.write_end().hashes
+    _write(linked, 'changed behind the link')
+    assert world.listing() == []
+    assert list(save_copies(tmp_path / 'stamp2' / STAMP, SavedSources(dirs=[saved_folder])).files) == [str(own)]
+
+
 def test_format_listed():
     assert format_listed(['C:/a', 'C:/b']) == 'LISTED 2\n  - C:/a\n  - C:/b'
     assert format_listed([]) == 'LISTED 0'
