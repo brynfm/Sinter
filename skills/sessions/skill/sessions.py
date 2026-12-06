@@ -174,6 +174,8 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_pi_server          pi local: the on-demand local model server: server.lock, server.json, leases, start,
                                 verify, stop, orphans, live servers and probes for the GPU record (j272)
     sessions_pi_server_os       pi local: the server's OS side: detached launcher, HTTP probe, tree kill, argv (j272)
+    sessions_pi_run_local       pi run on a local provider: local refusals, always-on endpoint check, the lease from
+                                acquire to the runner to every end, the key in Pi's env only, wake lines (j272)
     sessions_pi_server_stop     pi local: the server's record files, ownership check, the stop and the clear that frees
                                 its GPU hold and waiters; a failed start or stop carries the waiters it woke (j272)
 """

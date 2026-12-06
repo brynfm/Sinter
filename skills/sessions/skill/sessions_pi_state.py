@@ -171,8 +171,9 @@ def entry_data(entry: ModelEntry) -> dict[str, Any]:
             'atOnce': entry.at_once, 'projects': list(entry.projects), 'notes': entry.notes}
 
 
-def budget_from(provider: object, data: object) -> Budget:
-    """One provider's budget; a missing cap is none, fixRounds is required. ValueError names the bad field."""
+def budget_from(provider: object, data: object, local: bool = False) -> Budget:
+    """One provider's budget; a missing cap is none, fixRounds is required. ValueError names the bad field. `local`
+    (j272 D5, a local provider): no USD cap (no spend), and maxTurns, maxMinutes, idleMinutes required."""
     if not isinstance(provider, str) or not PROVIDER.fullmatch(provider):
         raise ValueError(f'budget {provider!r}: a provider name, lowercase')
     if not isinstance(data, dict):
@@ -180,12 +181,16 @@ def budget_from(provider: object, data: object) -> Budget:
     values: dict[str, Any] = {}
     for key, field in USD_KEYS:
         value = data.get(key)
+        if local and value is not None:
+            raise ValueError(f'budget {provider}: {key}: a local provider has no spend, so no USD cap: leave it out')
         if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
                                   or not math.isfinite(value) or value < 0):  # NaN passes every comparison (M2.2)
             raise ValueError(f'budget {provider}: {key} {value!r}: a number of USD, 0 or more, or none')
         values[field] = None if value is None else float(value)
     for key, field in COUNT_KEYS:
         value = data.get(key)
+        if local and value is None:
+            raise ValueError(f'budget {provider}: {key}: a local provider needs it (its only caps are counts)')
         values[field] = None if value is None else _count(value, 1, f'budget {provider}: {key}')
     return Budget(fix_rounds=_count(data.get('fixRounds'), 0, f'budget {provider}: fixRounds'), **values)
 
@@ -212,7 +217,8 @@ def models_from(data: object) -> Models:
         if entry.name in entries:
             raise ValueError(f'{entry.name}: listed twice')
         entries[entry.name] = entry
-    return Models(entries, {provider: budget_from(provider, value) for provider, value in budgets.items()}, local)
+    return Models(entries, {provider: budget_from(provider, value, provider in local)
+                            for provider, value in budgets.items()}, local)
 
 
 def load_models(state: Path) -> Models:

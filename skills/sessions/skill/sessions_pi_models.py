@@ -17,13 +17,16 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import sessions_directory
 from sessions_base import NO_WINDOW, Refusal
 from sessions_pi_state import (TIERS, Budget, ModelEntry, Models, budget_data, budget_from, entry_data,
                                entry_from, load_models, models_from, provider_spend, read_ledger, save_models)
 from sessions_store import sanitize
+
+if TYPE_CHECKING:
+    from sessions_pi_local import LocalProvider
 
 PROVIDER_ENV = {'anthropic': ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_OAUTH_TOKEN'),
                 'google': ('GEMINI_API_KEY', 'GOOGLE_API_KEY'), 'openai': ('OPENAI_API_KEY',)}
@@ -33,6 +36,7 @@ PROBE_SECONDS = 60
 PI_PACKAGE = ('node_modules', '@earendil-works', 'pi-coding-agent')
 DETAIL_MOST = 200
 
+NOT_LISTED_LOCAL = '{model}: Pi lists no model {id} under its provider in {path}: rerun pi local setup.'
 NOT_LISTED = '{model} is not in `pi --list-models {id}`{detail}: name it as provider/id, as that list prints it.'
 NOT_READY = ('{provider} is not ready in Pi (`pi auth check --provider {provider}`: {status}): log in with an API key '
              'first (pi, then /login).')
@@ -127,9 +131,13 @@ def _auth_answer(out: str) -> dict[str, Any]:
     return {}
 
 
-def check_entry(entry: ModelEntry, env: Mapping[str, str]) -> None:
+def check_entry(entry: ModelEntry, env: Mapping[str, str], local: LocalProvider | None = None) -> None:
     """Spec D1: projects named for a provider outside Anthropic; no key for the provider in the environment; Pi lists
-    the id; Pi's login for the provider is ready and an API key. Refusal on the first that fails."""
+    the id; Pi's login for the provider is ready and an API key. Refusal on the first that fails. `local` (j272): the
+    entry's local provider: projects only off this machine, its key not in the env, Pi's models.json lists the id."""
+    if local is not None:
+        _check_local_entry(entry, env, local)
+        return
     if entry.provider not in PROVIDER_ENV:  # fail closed (M2.5)
         raise Refusal(UNKNOWN_PROVIDER.format(provider=entry.provider, known=', '.join(sorted(PROVIDER_ENV))))
     if entry.provider != HOME_PROVIDER and not entry.projects:
@@ -145,9 +153,32 @@ def check_entry(entry: ModelEntry, env: Mapping[str, str]) -> None:
     auth_check(entry.provider)
 
 
-def auth_check(provider: str) -> None:
+def _check_local_entry(entry: ModelEntry, env: Mapping[str, str], local: LocalProvider) -> None:
+    from sessions_pi_local import PI_AGENT_DIR, PI_MODELS_FILE, is_loopback, key_env_name  # lazy: not a part
+    if not is_loopback(local.base_url) and not entry.projects:
+        raise Refusal(PROJECTS_NEEDED.format(model=entry.model, provider=entry.provider))
+    variable = key_env_name(local.name)
+    if env.get(variable):
+        raise Refusal(ENV_KEY.format(provider=entry.provider, names=variable))
+    auth_check(entry.provider, local)
+    model_id = entry.model.split('/', 1)[1]
+    pi_file = PI_AGENT_DIR / PI_MODELS_FILE  # auth_check read it whole: its provider entry is there
+    models = json.loads(pi_file.read_text(encoding='utf-8'))['providers'][local.name].get('models')
+    if not any(isinstance(model, dict) and model.get('id') == model_id for model in models or []):
+        raise Refusal(NOT_LISTED_LOCAL.format(model=entry.model, id=model_id, path=pi_file))
+
+
+def auth_check(provider: str, local: LocalProvider | None = None) -> None:
     """Pi's login for `provider` is ready and an API key (spec D1), else Refusal: at `add` and `set`, and again at
-    every `pi run` (N8: a subscription login made in Pi later would bill the subscription)."""
+    every `pi run` (N8: a subscription login made in Pi later would bill the subscription). `local` (j272 D5): no
+    `pi auth check`: the provider's URL rule, its checksum and Pi's models.json baseUrl against Sinter's record."""
+    if local is not None:
+        from sessions_pi_local import PI_AGENT_DIR, PI_MODELS_FILE, check_unchanged, url_refusal  # lazy: not a part
+        refusal = url_refusal(local.base_url, local.private_ok)
+        if refusal is not None:
+            raise Refusal(refusal)
+        check_unchanged(local, PI_AGENT_DIR / PI_MODELS_FILE)
+        return
     code, out = PI_PROBE(['auth', 'check', '--provider', provider, '--json'])
     answer = _auth_answer(out)
     if answer.get('status') != 'ready':
@@ -195,7 +226,7 @@ def _add(state: Path, env: Mapping[str, str], models: Models, args: argparse.Nam
                     'notes': args.notes or ''})
     if entry.name in models.entries:
         raise Refusal(MODEL_EXISTS.format(name=entry.name))
-    check_entry(entry, env)
+    check_entry(entry, env, models.local.get(entry.provider))
     save_models(state, replace(models, entries={**models.entries, entry.name: entry}))
     print(f'Added {entry.name}: {entry.model}, no tiers yet (pi models set {entry.name} --tiers TIER,...).')
     return 0
@@ -216,7 +247,7 @@ def _set(state: Path, env: Mapping[str, str], models: Models, args: argparse.Nam
     if args.no_projects:
         data['projects'] = []
     entry = _entry(data)
-    check_entry(entry, env)
+    check_entry(entry, env, models.local.get(entry.provider))
     save_models(state, replace(models, entries={**models.entries, entry.name: entry}))
     print(f'Set {entry.name}: {_entry_line(entry)}')
     return 0
@@ -232,7 +263,7 @@ def _budget(state: Path, models: Models, args: argparse.Namespace) -> int:
     if data.get('fixRounds') is None:
         raise Refusal(FIX_ROUNDS_NEEDED.format(provider=sanitize(str(provider))))
     try:
-        budget = budget_from(provider, data)
+        budget = budget_from(provider, data, provider in models.local)
     except ValueError as error:
         raise Refusal(BUDGET_REFUSED.format(detail=error)) from None
     save_models(state, replace(models, budgets={**models.budgets, provider: budget}))
@@ -249,7 +280,7 @@ def _apply(state: Path, env: Mapping[str, str], models: Models, path: Path) -> i
     entries = {name: replace(entry, projects=tuple(project_path(root) for root in entry.projects))
                for name, entry in given.entries.items()}
     for entry in entries.values():
-        check_entry(entry, env)
+        check_entry(entry, env, models.local.get(entry.provider))
     save_models(state, replace(models, entries={**models.entries, **entries}, budgets={**models.budgets, **given.budgets}))
     print(f'Applied {len(entries)} model(s) and {len(given.budgets)} budget(s): '
           + (', '.join(sorted(entries) + sorted(given.budgets)) or 'nothing'))
@@ -304,7 +335,8 @@ def _list(state: Path, now: datetime) -> int:
     record = track_record(read_ledger(state))
     print(f'Pi models ({state}):' if models.entries else NO_MODELS)
     for entry in models.entries.values():
-        print(f'  {entry.name}: {_entry_line(entry)}')
+        local = models.local.get(entry.provider)
+        print(f'  {entry.name}: {_entry_line(entry)}' + (f' (local, no spend, {local.mode})' if local else ''))
         if entry.notes:
             print(f'    {sanitize(entry.notes)}')
     providers = sorted({entry.provider for entry in models.entries.values()} | set(models.budgets))
@@ -312,7 +344,10 @@ def _list(state: Path, now: datetime) -> int:
         print('Spend this local calendar month, by provider:')
     for provider in providers:
         spent, budget = provider_spend(state, provider, now), models.budgets.get(provider)
-        if budget is None:
+        if provider in models.local:
+            print(f'  {provider}: local, no spend ({models.local[provider].mode})'
+                  + (f'; {_budget_text(budget)}' if budget is not None else ', no budget'))
+        elif budget is None:
             print(f'  {provider}: spent {spent:.2f} USD this month, no budget')
         else:
             cap = f' of {_usd(budget.monthly_usd)}' if budget.monthly_usd is not None else ', no monthly cap'
