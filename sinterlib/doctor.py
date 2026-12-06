@@ -16,6 +16,7 @@ from typing import Any, Callable, Mapping
 
 from sinterlib import antigravity, config, doctor_memory
 from sinterlib.config import HOOK_SCRIPT_SUFFIXES, UNMANAGED_SKILLS, posix
+from sinterlib.old_install import OLD_INSTALL_LINE, old_record_file, translated_record
 from sinterlib.plan import record_path, sha
 from sinterlib.process import NO_PROMPT_ENV, Ran, run_bounded, which_outside_start
 
@@ -178,8 +179,10 @@ def _sinter(probes: Probes, sinter: Path) -> dict:
 
 
 def _record(claude: Path) -> dict:
-    data = _read_json(record_path(claude))
-    return data if isinstance(data, dict) else {}
+    """The record, tolerantly; an unmigrated old install's translated (spec R4, I-6)."""
+    old = old_record_file(claude)
+    data = _read_json(old or record_path(claude))
+    return (translated_record(data) if old else data) if isinstance(data, dict) else {}
 
 
 def _plugin_names(claude: Path) -> list | None:
@@ -381,7 +384,10 @@ def survey(sinter: Path, probes: Probes) -> dict:
     claude = config.config_dir(probes.env)
     record = _record(claude)
     system = SYSTEMS.get(probes.platform, 'linux' if probes.platform.startswith('linux') else probes.platform)
+    gemini = config.harness_dirs(probes.env, config.ANTIGRAVITY)[1]
+    old = any(old_record_file(parent) for parent in (claude, gemini))  # first key: JSON is the only output
     return {
+        **({'old_install': OLD_INSTALL_LINE} if old else {}),
         'os': {'system': system, 'detail': probes.os_detail},
         'python': {'version': probes.python[0], 'command': probes.python[1]},
         'git': _git(probes),

@@ -6,7 +6,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from sinterlib import extensions
+from sinterlib import extensions, old_install
 from sinterlib import settings as owned_settings
 from sinterlib.config import (ANTIGRAVITY, CLAUDE_MD, LOCAL, Refusal, context_list_label, desired, desired_settings,
                             expand, files_only, harness_flag, list_line, local_list, posix, read_json,
@@ -45,10 +45,23 @@ FORMER_RECORD_FIELDS = {OLD_BEFORE_FIELD: 'before_sinter'}  # reader: a record f
 
 
 def load_record(claude: Path) -> Record:
+    """The install record under `claude`; else an unmigrated old install's (old_record); else an empty one."""
     path = record_path(claude)
     if not path.exists():
-        return Record()
-    data = read_json(path, 'The install record')
+        return old_record(claude) or Record()
+    return _record_from(read_json(path, 'The install record'))
+
+
+def old_record(data_parent: Path) -> Record | None:
+    """An unmigrated old install's record, key and field translated in memory (spec R4); None = none here. The rule:
+    old_install.old_record_file, the one migrate's plan uses (rev 4.2 I-1)."""
+    path = old_install.old_record_file(data_parent)
+    if path is None:
+        return None
+    return _record_from(old_install.translated_record(read_json(path, 'The old install record')))
+
+
+def _record_from(data: dict) -> Record:
     for former, current in FORMER_RECORD_FIELDS.items():
         if former in data and current not in data:
             data[current] = data[former]

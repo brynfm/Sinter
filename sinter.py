@@ -61,6 +61,7 @@ from sinterlib import extensions  # noqa: E402
 from sinterlib import machine_tokens  # noqa: E402
 from sinterlib import migrate_plan  # noqa: E402
 from sinterlib import notice  # noqa: E402
+from sinterlib import old_install  # noqa: E402
 from sinterlib import pack as packing  # noqa: E402
 from sinterlib import packs  # noqa: E402
 from sinterlib import plan as planning  # noqa: E402
@@ -242,8 +243,13 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
 
     failed = False  # install --apply whose self-check says Check: FAIL (D1): its lines print, exit 1
     made, more = None, []  # install --apply: its backup folder; cause lines of its steps past the files (M2, M3)
+    old_line = False  # status, uninstall's plan on an old install: OLD_INSTALL_LINE first
     try:
         choice = config.select_harness(getattr(args, 'harness', None), env)
+        old = old_install.old_record_file(config.harness_dirs(env, choice.name)[1])  # I-6: not migrated
+        if old is not None and old_install.refuses(args.command, getattr(args, 'apply', False)):
+            raise config.Refusal(old_install.refusal(args.command, old))
+        old_line = old is not None and args.command in ('status', 'uninstall')  # read translated (load_record)
         if args.command == 'install' and not args.harness and choice.name == config.ANTIGRAVITY:
             # j264 item 2: a record alone never sends a bare install to ~/.gemini: a plan says so, an apply refuses
             if args.apply:
@@ -392,7 +398,11 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
             lines = applying.keep_local(context, record, args.path)
         if choice.note and args.command in ('install', 'status', 'adopt', 'keep-local'):
             lines.insert(0, choice.note)
+        if old_line:
+            lines.insert(0, old_install.OLD_INSTALL_LINE)
     except (config.Refusal, OSError) as error:
+        if old_line:
+            print(old_install.OLD_INSTALL_LINE)
         print(error)
         return 1
     print('\n'.join(lines))

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Iterable
 
 from sinterlib.machine_tokens import map_old_tokens
+from sinterlib.old_install import old_record_file
 
 UNMANAGED_SKILLS = ('synced', '.trash')  # claude.ai's sync and Claude Code's bin: never listed, never touched
 IGNORED_DIRS = ('__pycache__', '.mypy_cache', '.pytest_cache')  # tool caches beside the code: never shipped
@@ -148,7 +149,8 @@ def select_harness(flag: str | None, env) -> HarnessChoice:
     if flag:
         return HarnessChoice(flag, True)
     recorded = [(name, harness_dirs(env, name)[1] / 'sinter' / 'installed.json') for name in HARNESSES]
-    present = [(name, path) for name, path in recorded if path.is_file()]
+    present = [(name, old_record_file(path.parents[1]) or path) for name, path in recorded  # I-6: an old install
+               if path.is_file() or old_record_file(path.parents[1])]
     if len(present) == 1:
         return HarnessChoice(present[0][0], True)
     if present:

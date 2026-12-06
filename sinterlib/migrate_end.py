@@ -282,21 +282,29 @@ def refuse_open_rollback(root: Path) -> None:
 
 
 def refuse_migration_install(root: Path, data: Path, manifest: dict, harness: str) -> None:
-    """Plain `rollback` for `harness` (state under `data`): raises Refusal naming `migrate --rollback` while the
-    migration the new state folder's marker names can be undone (its stamp folder under migrate's own `root` holds its
-    record) and that harness's install is pending or is the newest manifest (it starts from the old record's commit).
-    Else returns."""
+    """Plain `rollback` for `harness` (state under `data`): raises Refusal naming `migrate --rollback` while
+    migration_install finds one. Else returns."""
+    found = migration_install(root, data, manifest, harness)
+    if found is not None:
+        stamp_dir, what = found
+        raise Refusal(f'A migration made the last change here ({stamp_dir}; {what}): undo it with '
+                      f'{NEW_INSTALLER} migrate --rollback {stamp_dir.name}. Nothing was written.')
+
+
+def migration_install(root: Path, data: Path, manifest: dict, harness: str) -> tuple[Path, str] | None:
+    """(stamp folder, why) when only `migrate --rollback` undoes `manifest`'s install: the migration the new state
+    folder's marker names can be undone (its stamp folder under migrate's own `root` holds its record) and that
+    harness's install is pending or is the newest manifest (it starts from the old record's commit). Else None."""
     stamp = _marker_stamp(data / NEW_STATE)
     stamp_dir = root / MIGRATION_DIR / stamp if stamp else None
     if stamp_dir is None or not (stamp_dir / RECORD_FILE).is_file():
-        return
+        return None
     harnesses = (_json(stamp_dir / PENDING_FILE) or {}).get('harnesses')
     pending = isinstance(harnesses, list) and harness in harnesses
     old_commit = (_json(data / OLD_STATE / INSTALLED_FILE) or {}).get('commit')
     if pending or (old_commit and manifest.get('from_commit') == old_commit):
-        what = 'its install has not run yet' if pending else 'the newest install here is its install'
-        raise Refusal(f'A migration made the last change here ({stamp_dir}; {what}): undo it with '
-                      f'{NEW_INSTALLER} migrate --rollback {stamp}. Nothing was written.')
+        return stamp_dir, 'its install has not run yet' if pending else 'the newest install here is its install'
+    return None
 
 
 # --- the command line ---

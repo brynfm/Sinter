@@ -146,6 +146,15 @@ def rollback_ready(ctx, made) -> bool:
     return manifest is not None and manifest.get('record_before') is not None
 
 
+def undo_command(ctx, made) -> str:
+    """What lines name to undo this apply ('' = none): a migration's own install only `migrate --rollback` (M6)."""
+    if not rollback_ready(ctx, made):
+        return ''
+    from sinterlib import migrate_end  # here: the session-start notice imports this module, never migrate's
+    found = migrate_end.migration_install(ctx.claude, ctx.data, read_manifest(made), ctx.harness)
+    return f'sinter.py migrate --rollback {found[0].name}' if found else 'sinter.py rollback'
+
+
 def stopped_rollback(data: Path):
     """Final M1: the newest backup folder when it is a rollback stopped part way (its manifest, no done mark); else
     None. An install over it would call the half-reverted files edited and offer adopt (old bytes into Sinter)."""
@@ -494,7 +503,7 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> 
             if folder is not None:
                 shutil.rmtree(folder, ignore_errors=True)
             raise Stopped(f'Check: FAIL: stopped at {at}: {reason}. Nothing was written. Run the same install again.')
-        undo = ', or sinter.py rollback' if rollback_ready(ctx, folder) else ''
+        undo = f', or {undo_command(ctx, folder)}' if undo_command(ctx, folder) else ''
         raise Stopped('\n'.join(out + [f'Check: FAIL: stopped at {at}: {reason}. Run the same install again{undo}.']))
     counts = {action: sum(1 for item in written if item.action == action) for action in planning.CHANGES}
     out.append('Written: ' + ', '.join(f'{count} {action}' for action, count in counts.items() if count)

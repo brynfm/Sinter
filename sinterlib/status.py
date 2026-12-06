@@ -147,8 +147,9 @@ def check_lines(ctx, python_ok, made=None, more=()) -> list:
     this apply (`made`, its folder) and a cause of the check's is past Python (D5, review I2), then LAST `Check: pass`
     or `Check: FAIL`."""
     causes, notes, undoable = _check(ctx, python_ok)
-    undo = (['Undo this install: sinter.py rollback, then --apply.']
-            if causes and undoable and applying.rollback_ready(ctx, made) else [])
+    command = applying.undo_command(ctx, made) if causes and undoable else ''
+    undo = [f'Undo this install: {command}' + (', then --apply.' if command.endswith(' rollback') else '.')
+            ] if command else []
     causes += list(more)
     if not causes:
         return notes + [CHECK_PASS]

@@ -106,13 +106,22 @@ def is_own_file(info: os.stat_result) -> bool:
     return stat.S_ISREG(info.st_mode) and (not hasattr(os, 'geteuid') or info.st_uid == os.geteuid())
 
 
+def migrated(env) -> bool:
+    """I-7: the state move finished (MIGRATED_MARK in the new folder): the old folder's note is a stale copy then."""
+    try:
+        return (config_root(env) / STATE_NAME / MIGRATED_MARK).exists()
+    except OSError:
+        return False
+
+
 def find_note(session: str, env):
-    """This session's handoff.md: the permanent file, else the same file in an old install's state folder, else
+    """This session's handoff.md: the permanent file, else the same file in an old install's state folder (not once
+    migrated), else
     (written before j143) the scratchpad one under any temp root;
     a folder this user cannot read is skipped, not fatal (before Python 3.13 Path.is_file raises PermissionError for
     another user's folder under a shared /tmp/claude)."""
     old_permanent = config_root(env) / OLD_STATE_NAME / HANDOFFS[-1] / session / 'handoff.md'  # the state move copies
-    for permanent in (handoff_file(session, env), old_permanent):
+    for permanent in (handoff_file(session, env), *([] if migrated(env) else [old_permanent])):
         try:
             if permanent.is_file() and is_own_file(permanent.lstat()):
                 return permanent

@@ -706,3 +706,20 @@ def test_handoff_old_path_found_by_fallback(tmp_path, monkeypatch):
     new.unlink()
     old.unlink()
     assert module.find_note(SESSION, env) is None
+
+
+def test_handoff_fallback_skipped_when_migrated(tmp_path, monkeypatch):
+    """I-7: once the state move finished (MIGRATED_MARK in the new folder) the old folder's note is a stale copy (a fed
+    note was renamed in the new folder): no fallback to it. Without the marker the fallback stands."""
+    _, _, env = scene(tmp_path, where=None)
+    module = hook_module()
+    monkeypatch.setattr(module, 'state_dir', lambda parent: parent / 'newname')
+    monkeypatch.setattr(module, 'STATE_NAME', 'newname')
+    monkeypatch.setattr(module, 'OLD_STATE_NAME', 'oldname')
+    old = write_note(tmp_path / 'config' / 'oldname' / 'handoffs' / SESSION / 'handoff.md', 5)
+    mark = tmp_path / 'config' / 'newname' / module.MIGRATED_MARK
+    mark.parent.mkdir(parents=True)
+    mark.write_text('20261206-120000', encoding='utf-8')
+    assert module.find_note(SESSION, env) is None
+    mark.unlink()
+    assert module.find_note(SESSION, env) == old

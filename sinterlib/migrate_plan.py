@@ -19,6 +19,7 @@ from pathlib import Path
 
 from sinterlib import config, migrate_plugins, migrate_quiet
 from sinterlib.config import config_dir, home_dir
+from sinterlib.old_install import old_record_file
 from sinterlib.migrate_store import (
     CLI_VOLATILE, COPY_SKIPPED, END_FILE, INSTALLED_FILE, RECORD_FILE, SAVED_DIR, SAVED_FILE, Record, SavedSources,
     bulk_in, not_copied_in, stamp_folders, write_atomic)
@@ -285,8 +286,8 @@ def old_install(env: Mapping[str, str]) -> list[str]:
     half run. Empty = nothing old. Status, doctor, install and migrate all use this rule (I-6)."""
     lines = []
     for _, parent in _record_parents(env):
-        record, new = parent / OLD_STATE / INSTALLED_FILE, parent / NEW_STATE
-        if record.is_file() and not (new / INSTALLED_FILE).exists() and not (new / MIGRATED_MARK).exists():
+        record = old_record_file(parent)  # the one rule (rev 4.2 I-1): the installer reads through it too
+        if record is not None:
             lines.append(f'{record}: an old install, not migrated')
     return lines + [_half_run_line(stamp) for stamp in half_runs(env)]
 
