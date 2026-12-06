@@ -802,8 +802,9 @@ export const decide = (inputs: Inputs): Decision => {
 // reopenWaitMinutes, day.room/shareSpent (advance's _room), day.working/atOnceNow, planNotRunning, closedBars.
 // target: the first pending plan item whose session is not running and is openMe in closedBars (never the coordinator,
 // never held-only: openMe false), while the coordinator's own board, the day open and not paused, room, a place
-// free, no ask pending (board.reopening, or one of ours still inside the wait and not registered), the project
-// autonomous or reopenAttended, under REOPEN_ATTEMPTS since it last ran and REOPEN_ATTEMPTS_TOTAL today.
+// free, no ask pending (board.reopening, or one of ours still inside the wait and not registered), under
+// REOPEN_ATTEMPTS since it last ran and REOPEN_ATTEMPTS_TOTAL today. Every project, autonomous or attended (j169 rev 3
+// R1: the same at the PC and away).
 // failed: {id: day} for sessions whose last of REOPEN_ATTEMPTS today passed the wait unregistered: sessions.py reads it
 // (reopen-failed.json) and shows `opened NAME, it did not start` in Needs you, no mod needed to read it.
 // reopens: memory with today's entries only.
@@ -839,8 +840,7 @@ export const reopenChoice = (board: Board, reopens: ReopenMemory, now: number): 
   const pending = board.reopening != null ||
     Object.entries(kept).some(([id, r]) => r.attempts > 0 && now - r.at < waitMs && !registered(id))
   const allowed = board.caller.isCoordinator && day != null && day.open && !day.pausedUntil && day.room === true &&
-    day.shareSpent == null && day.working < (day.atOnceNow ?? day.atOnce) && !pending &&
-    (board.projectMode?.mode === 'autonomous' || board.reopenAttended === true)
+    day.shareSpent == null && day.working < (day.atOnceNow ?? day.atOnce) && !pending
   if (!allowed) return { ...none, failed }
   for (const item of board.planNotRunning ?? []) {
     const bar = closed.find(c => c.id === item.id)
@@ -862,8 +862,9 @@ export const reopenWritten = (reopens: ReopenMemory, id: string, day: string, no
 }
 
 // j169 D6 (close when idle): which running session the coordinator's tick asks `sessions.py close-ask` to close. Pure;
-// the rule is the board's (`autoClose`: sessions_board.auto_close), never copied here. target: the first running row
-// (board order) marked autoClose, never the coordinator, under CLOSE_ATTEMPTS for its process run; only on the
+// the rule is the board's (`closeByCoordinator`: sessions_board.close_by_coordinator, the same at the PC and away),
+// never copied here; an older board's `autoClose` is never read (j169 rev 3 R3). target: the first running row
+// (board order) marked closeByCoordinator, never the coordinator, under CLOSE_ATTEMPTS for its process run; only on the
 // coordinator's own board. closes: memory without entries whose row is gone or whose startedAt changed (review I5: a
 // new process run starts fresh), and without `justAsked` (closedNews read it first). `now` unused: the board carries
 // every time rule.
@@ -878,7 +879,7 @@ export const closeChoice = (board: Board, closes: CloseMemory | undefined, _now:
   }
   if (!board.caller.isCoordinator) return { target: null, closes: kept }
   for (const s of board.sessions) {
-    if (s.autoClose !== true || s.id === board.coordinator?.id) continue
+    if (s.closeByCoordinator !== true || s.id === board.coordinator?.id) continue
     if ((kept[s.id]?.attempts ?? 0) >= CLOSE_ATTEMPTS) continue
     return { target: { id: s.id, name: s.name, startedAt: s.startedAt ?? null }, closes: kept }
   }
@@ -894,8 +895,9 @@ export const closeAsked = (closes: CloseMemory, id: string, startedAt: number | 
 
 // j169 m6: sessions a close-ask took (`asked`, id -> name), checked against this board. Gone from the running rows ->
 // a news line for the coordinator's next wake (the phone) and forgotten. Kept while its row runs the same process run
-// marked autoClose under CLOSE_ATTEMPTS, or the tick after an ask (`justAsked`: a close landing late, t2m1); else
-// forgotten silently: no longer autoClose (the user is back; a later close is theirs), attempts spent, a new run.
+// marked closeByCoordinator under CLOSE_ATTEMPTS, or the tick after an ask (`justAsked`: a close landing late, t2m1);
+// else forgotten silently: no longer marked (used again or work queued; a later close is the user's), attempts
+// spent, a new run.
 // Read `closes` before closeChoice prunes it.
 export const closedNews = (board: Board, asked: Record<string, string> | undefined, closes: CloseMemory | undefined,
   news: Reason[]): { asked: Record<string, string>; news: Reason[] } => {
@@ -910,7 +912,7 @@ export const closedNews = (board: Board, asked: Record<string, string> | undefin
     }
     const counted = closes?.[id]
     if (!counted || counted.startedAt !== (row.startedAt ?? null)) continue
-    if (counted.justAsked || (row.autoClose === true && counted.attempts < CLOSE_ATTEMPTS)) kept[id] = name
+    if (counted.justAsked || (row.closeByCoordinator === true && counted.attempts < CLOSE_ATTEMPTS)) kept[id] = name
   }
   return { asked: kept, news: told }
 }

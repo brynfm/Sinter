@@ -93,12 +93,10 @@ export type BoardSession = {
   work?: number
   ready?: number
   canClose?: boolean
-  // j169 D3, D4: its process start (ms since 1970; null when unknown), and whether the coordinator may close its tab
-  // now (sessions_board.auto_close: user away, reopened by the coordinator, canClose, no stuck line, no question).
-  // Absent in older data.
+  // j169: its process start (ms since 1970; null when unknown), and whether the coordinator may close its tab now
+  // (rev 3 R3, sessions_board.close_by_coordinator: reopened by the coordinator, canClose, no stuck line, no question,
+  // not used lately; the same at the PC and away). Absent in older data.
   startedAt?: number | null
-  autoClose?: boolean
-  // j169 rev 3 (R3): sessions_board.close_by_coordinator, the same at the PC and away; replaces autoClose (T5 drops it)
   closeByCoordinator?: boolean
   // j209: went idle after the user last looked at it (sessions_board.finished_unseen; seen.json). Absent in older data.
   finishedUnseen?: boolean
@@ -313,17 +311,11 @@ export type Board = {
   roadmapAt?: string | null
   // Pi worker runs (sessions.py pi, j240 D7): null without models.json or on any read error. Absent in older data.
   pi?: PiSummary | null
-  // j161 Part 2 (reopen on grant): sessions.py REOPEN_WAIT_MINUTES; whether an attended project reopens too (j169: while
-  // the user is away); the fresh reopen.json ask holding a place (its session not running yet);
-  // pending plan items whose session is not running, in plan order. Absent in older data.
+  // j161 Part 2 (reopen on grant): sessions.py REOPEN_WAIT_MINUTES; the fresh reopen.json ask holding a place (its
+  // session not running yet); pending plan items whose session is not running, in plan order. Absent in older data.
   reopenWaitMinutes?: number
-  reopenAttended?: boolean
   reopening?: { id: string; at: string } | null
   planNotRunning?: { item: string; id: string }[]
-  // j169 D1: away = remote on and not present; present = a VS Code window of the project focused within
-  // sessions.py PRESENT_MINUTES (presence.json). reopenAttended = away. Absent in older data.
-  away?: boolean
-  present?: boolean
 }
 
 // sessions_pi_board.pi_summary: live runs, runs ended today, this month's spend per provider (budget null = none set).

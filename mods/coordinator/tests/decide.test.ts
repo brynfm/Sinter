@@ -2158,7 +2158,6 @@ describe('reopen on grant', () => {
     closedBars: [bar('ui'), bar('map')],
     planNotRunning: [{ item: 'p1', id: 'ui-0000' }, { item: 'p2', id: 'map-0000' }],
     reopenWaitMinutes: WAIT,
-    reopenAttended: false,
     reopening: null,
     today: { date: '2026-10-13', endsAt: '2026-10-13T23:00:00Z' },
     projectMode: { mode: 'autonomous', dayStart: '08:00', label: 'autonomous' },
@@ -2247,10 +2246,15 @@ describe('reopen on grant', () => {
     expect(target(reopenBoard({ day: null }))).toBe(null)
   })
 
-  test('attended: only with reopenAttended true', () => {
-    const attended = { projectMode: { mode: 'attended', dayStart: '08:00', label: 'attended' } }
-    expect(target(reopenBoard(attended))).toBe(null)
-    expect(target(reopenBoard({ ...attended, reopenAttended: true }))).toBe('ui-0000')
+  // j169 rev 3 R1: every project reopens as autonomous did; remote off and nobody away changes nothing.
+  test('attended, remote off: a planned ready session not running -> reopen ask, under the same caps', () => {
+    const attended = reopenBoard({ projectMode: { mode: 'attended', dayStart: '08:00', label: 'attended' } })
+    expect(target(attended)).toBe('ui-0000')
+    const spent = reopenWritten(reopenWritten({}, 'ui-0000', '2026-10-13', NOW - 2 * WAIT * MIN), 'ui-0000', '2026-10-13', NOW - WAIT * MIN)
+    expect(target(attended, spent)).toBe('map-0000') // REOPEN_ATTEMPTS spent for ui
+    const total: ReopenMemory = { 'ui-0000': { day: '2026-10-13', attempts: 0, at: NOW - DAY / 2, total: REOPEN_ATTEMPTS_TOTAL } }
+    expect(target(attended, total)).toBe('map-0000') // REOPEN_ATTEMPTS_TOTAL spent today
+    expect(target(reopenBoard({ projectMode: { mode: 'attended', dayStart: '08:00', label: 'attended' } }, { room: false }))).toBe(null)
   })
 
   test('only the coordinator chooses; an older sessions.py (no reopenWaitMinutes) never', () => {
@@ -2306,20 +2310,20 @@ describe('reopen on grant', () => {
   })
 })
 
-// j169 D6: the coordinator's tick asks `sessions.py close-ask` for the first running row the board marks autoClose,
+// j169 D6: the coordinator's tick asks `sessions.py close-ask` for the first running row the board marks closeByCoordinator,
 // at most CLOSE_ATTEMPTS per (id, startedAt); the board alone says which rows may close.
 describe('close of an idle reopened session', () => {
   const STARTED = NOW - 30 * MIN
-  const closing = (name: string, over: Partial<BoardSession> = {}) => session(name, { startedAt: STARTED, autoClose: true, ...over })
-  const closeBoard = (sessions: BoardSession[], over: Partial<Board> = {}): Board => ({ ...board(sessions), away: true, ...over })
+  const closing = (name: string, over: Partial<BoardSession> = {}) => session(name, { startedAt: STARTED, closeByCoordinator: true, ...over })
+  const closeBoard = (sessions: BoardSession[], over: Partial<Board> = {}): Board => ({ ...board(sessions), ...over })
   const chosen = (b: Board, closes: CloseMemory = {}) => closeChoice(b, closes, NOW).target?.id ?? null
 
-  test('none when no running row is autoClose', () => {
-    expect(chosen(closeBoard([session('guns', { startedAt: STARTED, autoClose: false }), session('ui', { startedAt: STARTED })]))).toBe(null)
+  test('none when no running row is closeByCoordinator', () => {
+    expect(chosen(closeBoard([session('guns', { startedAt: STARTED, closeByCoordinator: false }), session('ui', { startedAt: STARTED })]))).toBe(null)
   })
 
-  test('the first autoClose row in board order is the target, with its name and startedAt', () => {
-    const b = closeBoard([session('guns', { startedAt: STARTED, autoClose: false }), closing('ui'), closing('map')])
+  test('the first closeByCoordinator row in board order is the target, with its name and startedAt', () => {
+    const b = closeBoard([session('guns', { startedAt: STARTED, closeByCoordinator: false }), closing('ui'), closing('map')])
     expect(closeChoice(b, {}, NOW).target).toEqual({ id: 'ui-0000', name: 'ui', startedAt: STARTED })
   })
 
@@ -2328,7 +2332,7 @@ describe('close of an idle reopened session', () => {
     expect(chosen(b)).toBe(null)
   })
 
-  test('attempts spent for a row -> the next autoClose row; all spent -> none', () => {
+  test('attempts spent for a row -> the next closeByCoordinator row; all spent -> none', () => {
     const b = closeBoard([closing('ui'), closing('map')])
     const spent: CloseMemory = { 'ui-0000': { startedAt: STARTED, attempts: CLOSE_ATTEMPTS } }
     expect(chosen(b, spent)).toBe('map-0000')
@@ -2336,8 +2340,14 @@ describe('close of an idle reopened session', () => {
     expect(chosen(b, { 'ui-0000': { startedAt: STARTED, attempts: CLOSE_ATTEMPTS - 1 } })).toBe('ui-0000')
   })
 
-  test('the coordinator is never the target, even marked autoClose', () => {
-    expect(chosen(closeBoard([session('coordinator', { id: 'co', startedAt: STARTED, autoClose: true })]))).toBe(null)
+  // j169 rev 3 R3: the field was renamed; a row with only the old `autoClose` (an older sessions.py) never closes.
+  test('a row with only the old autoClose is never the target', () => {
+    const old = { ...session('ui', { startedAt: STARTED }), autoClose: true } as BoardSession
+    expect(chosen(closeBoard([old]))).toBe(null)
+  })
+
+  test('the coordinator is never the target, even marked closeByCoordinator', () => {
+    expect(chosen(closeBoard([session('coordinator', { id: 'co', startedAt: STARTED, closeByCoordinator: true })]))).toBe(null)
   })
 
   test('prune: an entry whose row is gone or whose startedAt changed is dropped; the new run starts over', () => {
@@ -2381,10 +2391,10 @@ describe('close of an idle reopened session', () => {
     expect(anew).toEqual({ asked: {}, news: [] })
   })
 
-  // T2 t2m1: kept only while the row is autoClose, plus one tick of grace after the last ask.
-  test('news: an asked row no longer autoClose is dropped after one tick of grace; the user closing it later says nothing', () => {
+  // T2 t2m1: kept only while the row is closeByCoordinator, plus one tick of grace after the last ask.
+  test('news: an asked row no longer closeByCoordinator is dropped after one tick of grace; the user closing it later says nothing', () => {
     const closes = closeAsked({}, 'ui-0000', STARTED) // tick N: asked
-    const back = closeBoard([closing('ui', { autoClose: false })]) // the user came back and works in it
+    const back = closeBoard([closing('ui', { closeByCoordinator: false })]) // the user came back and works in it
     let told = closedNews(back, { 'ui-0000': 'ui' }, closes, [])
     expect(told.asked).toEqual({ 'ui-0000': 'ui' }) // tick N+1: grace
     const after = closeChoice(back, closes, NOW).closes
@@ -2392,6 +2402,14 @@ describe('close of an idle reopened session', () => {
     expect(told).toEqual({ asked: {}, news: [] }) // tick N+2: dropped silently
     told = closedNews(closeBoard([]), told.asked, closeChoice(closeBoard([]), after, NOW).closes, told.news)
     expect(told.news).toEqual([]) // closed by the user later: no line
+  })
+
+  test('news: an asked row with only the old autoClose is dropped after the grace tick', () => {
+    const closes = closeAsked({}, 'ui-0000', STARTED)
+    const old = closeBoard([{ ...session('ui', { startedAt: STARTED }), autoClose: true } as BoardSession])
+    const graced = closedNews(old, { 'ui-0000': 'ui' }, closes, [])
+    expect(graced.asked).toEqual({ 'ui-0000': 'ui' })
+    expect(closedNews(old, graced.asked, closeChoice(old, closes, NOW).closes, graced.news)).toEqual({ asked: {}, news: [] })
   })
 
   test('news: a close landing one tick after the last ask still makes its line', () => {
