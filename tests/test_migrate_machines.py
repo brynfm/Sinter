@@ -184,9 +184,10 @@ def _git(*args: str) -> str:
 
 
 def uncommitted_inputs(root: Path) -> list[str]:
-    """M6: files outside tests/ whose working copy differs from HEAD, or new and not ignored. The clone checks out HEAD,
-    so these would never reach it while the runner's record covers them. End-of-line-only changes do not count."""
-    outside_tests = ['--', '.', ':(exclude)tests']
+    """M6: files whose working copy differs from HEAD, or new and not ignored. The clone checks out HEAD, so these would
+    never reach it while the runner's record covers them. Not counted: tests (run from this tree), docs/ (never
+    shipped; other sessions edit it), end-of-line-only changes."""
+    outside_tests = ['--', '.', ':(exclude)tests', ':(exclude)docs', ':(exclude,glob)**/tests/**']
     changed = [line.split('\t', 2)[2] for line in _git('-C', str(root), 'diff', '--numstat', 'HEAD', *outside_tests)
                .splitlines() if line and not line.startswith('0\t0\t')]
     new = _git('-C', str(root), 'ls-files', '--others', '--exclude-standard', *outside_tests).splitlines()
@@ -563,9 +564,10 @@ def test_clone_holds_no_object_copies(old_machine):
 
 def test_uncommitted_inputs_listed(tmp_path):
     """M6: the clone holds committed files only: a changed or new file outside tests/ is listed (old_machine then
-    refuses); tests/ (run from this tree) and an end-of-line-only change are not."""
+    refuses); tests (run from this tree), docs/ and an end-of-line-only change are not."""
     repo = tmp_path / 'repo'
-    for path, text in (('skills/a.py', 'a\n'), ('skills/eol.py', 'e\n'), ('tests/t.py', 't\n')):
+    for path, text in (('skills/a.py', 'a\n'), ('skills/eol.py', 'e\n'), ('tests/t.py', 't\n'), ('docs/d.md', 'd\n'),
+                       ('skills/s/tests/t.py', 's\n')):
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
         (repo / path).write_bytes(text.encode())
     identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'core.autocrlf=true']
@@ -578,6 +580,8 @@ def test_uncommitted_inputs_listed(tmp_path):
     (repo / 'skills' / 'a.py').write_text('changed\n', encoding='utf-8')
     (repo / 'skills' / 'new.py').write_text('new\n', encoding='utf-8')
     (repo / 'tests' / 't.py').write_text('changed\n', encoding='utf-8')
+    (repo / 'docs' / 'd.md').write_text('changed\n', encoding='utf-8')
+    (repo / 'skills' / 's' / 'tests' / 't.py').write_text('changed\n', encoding='utf-8')
     assert uncommitted_inputs(repo) == ['skills/a.py', 'skills/new.py']
 
 
