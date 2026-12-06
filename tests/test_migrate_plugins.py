@@ -46,12 +46,21 @@ class FakeClaude:
         self.calls: list[tuple[list[str], dict, str | None]] = []
         self.created: CreatedList | None = None
         self.keep_residue = False
+        self.add_registers_nothing = False  # PROBE2 B.2: a same-path re-add answers 0, registers nothing
+        self.configure_options: dict | None = None  # set: configure writes these, not stdin's
+        self.first_listed: list[str] | None = None  # created.json at the first call
 
     def __call__(self, args, env, stdin):
         self.calls.append((list(args), dict(env), stdin))
         self.log.append(('call', *args[1:3]))
         claude = Path(env['CLAUDE_CONFIG_DIR'])
         assert args[0] == 'plugin'
+        if self.first_listed is None and self.created is not None:
+            self.first_listed = [_norm(item) for item in self.created.paths()]
+        for made in (claude / '.claude.json', claude / 'backups'):  # the CLI's own config under CLAUDE_CONFIG_DIR
+            if not made.exists():
+                self._check_listed(made)
+                made.write_text('{}', encoding='utf-8') if made.suffix else made.mkdir(parents=True)
         if args[1] == 'marketplace':
             return getattr(self, '_' + args[2])(claude, args[3])
         return getattr(self, '_' + args[1])(claude, args[2], stdin)
@@ -91,7 +100,8 @@ class FakeClaude:
     def _add(self, claude: Path, source: str):
         known_path, _, settings_path = self._files(claude)
         known, settings = _read(known_path), _read(settings_path)
-        if any(_norm(entry['source']['path']) == _norm(source) for entry in known.values()):
+        if self.add_registers_nothing or any(_norm(entry['source']['path']) == _norm(source)
+                                             for entry in known.values()):
             return 0, 'already on disk: registered nothing'
         name = _read(Path(source) / '.claude-plugin' / 'marketplace.json')['name']
         known[name] = {'source': {'source': 'directory', 'path': source}, 'installLocation': source}
@@ -132,7 +142,8 @@ class FakeClaude:
         if not self._installed(claude, plugin_id):
             return 1, f'No installed plugin has the id {plugin_id}'
         settings = _read(claude / 'settings.json')
-        settings.setdefault('pluginConfigs', {})[plugin_id] = {'options': json.loads(stdin)}
+        options = self.configure_options if self.configure_options is not None else json.loads(stdin)
+        settings.setdefault('pluginConfigs', {})[plugin_id] = {'options': options}
         _write(claude / 'settings.json', settings)
         return 0, 'configured'
 
@@ -361,3 +372,98 @@ def test_neither_key_nor_plugins_skips(tmp_path, fake):
     assert plugin_trigger(registered.claude)
     installed_only = build_old_home(tmp_path / 'installed', marketplace=False)
     assert plugin_trigger(installed_only.claude)
+
+
+def test_present_new_data_dir_stops_before_install(tmp_path, fake):
+    built, checkout = _home(tmp_path)
+    data = built.claude / 'plugins' / 'data' / f'coordinator-{NEW_MARKETPLACE}'
+    data.mkdir(parents=True)
+    problems, saved, created = _run(built, checkout, fake)
+    assert problems and str(data) in problems[0] and f'--rollback {saved.folder.name}' in problems[-1]
+    assert ('call', 'install', f'coordinator@{NEW_MARKETPLACE}') not in fake.log
+    assert list(data.iterdir()) == [] and _norm(data) not in [_norm(path) for path in created.paths()]
+
+
+@pytest.mark.parametrize('present', [False, True])
+def test_cli_config_files_listed_before_first_call(tmp_path, fake, present):
+    built, checkout = _home(tmp_path)
+    config, backups = built.claude / '.claude.json', built.claude / 'backups'
+    if present:
+        config.write_text('{"kept": true}', encoding='utf-8')
+    problems, _, created = _run(built, checkout, fake)
+    assert problems == []
+    listed = [_norm(path) for path in created.paths()]
+    assert _norm(backups) in fake.first_listed and _norm(backups) in listed
+    assert (_norm(config) in fake.first_listed) is not present and (_norm(config) in listed) is not present
+    if present:
+        assert config.read_text(encoding='utf-8') == '{"kept": true}'
+
+
+@pytest.mark.parametrize('refusal', ['scope', 'options'])
+def test_saved_refusals_stop_before_any_call(tmp_path, fake, refusal):
+    built, checkout = _home(tmp_path, scope='project' if refusal == 'scope' else 'user')
+    settings_path = built.claude / 'settings.json'
+    if refusal == 'options':
+        settings = _read(settings_path)
+        settings['pluginConfigs'][f'coordinator@{OLD_MARKETPLACE}']['secret'] = 1
+        _write(settings_path, settings)
+    saved, created = _save(built.claude)
+    if refusal == 'scope':  # live fixed after save: the saved copy still refuses
+        installed_path = built.claude / 'plugins' / 'installed_plugins.json'
+        installed = _read(installed_path)
+        for entries in installed['plugins'].values():
+            for entry in entries:
+                entry['scope'] = 'user'
+        _write(installed_path, installed)
+    else:
+        settings = _read(settings_path)
+        del settings['pluginConfigs'][f'coordinator@{OLD_MARKETPLACE}']['secret']
+        _write(settings_path, settings)
+    problems = run_plugin_step(built.claude, checkout, saved, created, None, None, env=built.env)
+    assert fake.calls == [] and created.paths() == []
+    assert any(('project' if refusal == 'scope' else 'secret') in line for line in problems)
+    assert f'--rollback {saved.folder.name}' in problems[-1]
+
+
+def test_env_required(tmp_path):
+    built, checkout = _home(tmp_path)
+    saved, created = _save(built.claude)
+    with pytest.raises(TypeError):
+        run_plugin_step(built.claude, checkout, saved, created, None, None)
+
+
+def test_two_old_keys_onto_one_new_key(tmp_path, fake):
+    clash = {'notices:C:/Dev/OldName/': 'A', 'notices:C:/Dev/OldName': 'B'}
+    with pytest.raises(ValueError) as error:
+        rewrite_store_keys(clash, OLD_FOLDER, NEW_FOLDER)
+    assert 'notices:C:/Dev/OldName/' in str(error.value) and 'notices:C:/Dev/OldName' in str(error.value)
+    same = {'notices:C:/Dev/OldName/': 'A', 'notices:C:/Dev/OldName': 'A', 'other': 1}
+    assert rewrite_store_keys(same, OLD_FOLDER, NEW_FOLDER) == {'notices:C:/Dev/NewName': 'A', 'other': 1}
+    built = build_old_home(tmp_path, moved_from=OLD_FOLDER)
+    built.assert_old()
+    checkout = _checkout(tmp_path / 'newname', built.plugins)
+    store = built.claude / 'plugins' / 'store' / store_file('coordinator', OLD_MARKETPLACE)
+    data = _read(store)
+    data['notices:C:/Dev/OldName/'] = {'seen': ['other']}
+    _write(store, data)
+    problems, _, _ = _run(built, checkout, fake, moved=(OLD_FOLDER, NEW_FOLDER))
+    assert 'notices:C:/Dev/OldName/' in problems[0] and 'plugins:store' in problems[-1]
+    assert not (built.claude / 'plugins' / 'store' / store_file('coordinator', NEW_MARKETPLACE)).exists()
+
+
+def test_add_registering_nothing_stops(tmp_path, fake):
+    built, checkout = _home(tmp_path)
+    fake.add_registers_nothing = True
+    problems, saved, _ = _run(built, checkout, fake)
+    assert problems and 'plugins:add' in problems[-1] and f'--rollback {saved.folder.name}' in problems[-1]
+    assert [entry[1:] for entry in fake.log if entry[0] == 'call'] == [('marketplace', 'remove'), ('marketplace', 'add')]
+
+
+def test_verify_mismatch_stops_before_copy(tmp_path, fake):
+    built, checkout = _home(tmp_path)
+    fake.configure_options = {'other': 2}
+    problems, saved, _ = _run(built, checkout, fake)
+    assert problems and 'plugins:verify' in problems[-1] and f'--rollback {saved.folder.name}' in problems[-1]
+    assert any('pluginConfigs' in line for line in problems)
+    assert ('crash', 'plugins:store', 'before') not in fake.log
+    assert not (built.claude / 'plugins' / 'store' / store_file('coordinator', NEW_MARKETPLACE)).exists()
