@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 import sessions
+import sessions_gpu as gpu
 import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, project,
                      put_file, request, wait_on)
@@ -29,10 +30,10 @@ def paced(root, day=DAY, grants=None, **fields):
     coordinator_file(root, SID_C, 102, START + 102, day=day, grants=grants or {}, **fields)
 
 
-def go(root, task=None, entry=None, sid=SID_A, pid=100, states=None):
+def go(root, task=None, entry=None, sid=SID_A, pid=100, states=None, needs=None):
     states = states or {}
     return sessions.run_go(root, me(root, sid=sid, pid=pid), NOW, task, entry,
-                           state_of=lambda p, start: states.get(p, State.RUNNING))
+                           state_of=lambda p, start: states.get(p, State.RUNNING), needs=needs)
 
 
 def next_jobs(root, *titles):
@@ -85,6 +86,19 @@ def held_job(root):
     assert sessions.run_job(root, me(root), NOW, ['new', 'Vault VM']) == 0
     assert sessions.run_job(root, me(root), NOW, ['j2'], after=['j1']) == 0
     return [go(root, entry='j2')]
+
+
+def gpu_held(root):  # j272 D5b: ships holds the GPU for a local model in render-farm
+    paced(root, grants={SID_A: GRANT})
+    other = root / 'render-farm'
+    other.mkdir()
+    assert gpu.take({}, 'local', other, SID_B, 'j9', 'local step', NOW, [], [], gpu.job_open, None)[0]
+    return [go(root, 'render the hangar', needs='engine')]
+
+
+def gpu_engine_go(root):  # cleared, then already started: each reminds to take the GPU per engine run
+    paced(root, grants={SID_A: GRANT})
+    return [go(root, 'render the hangar', needs='engine'), go(root, 'render the hangar', needs='engine')]
 
 
 def sender_waits(root):
@@ -160,7 +174,8 @@ def no_grant(root):
 
 
 STATES = {state.__name__: state for state in (
-    no_coordinator, coordinator_itself, already_started, parked, paused, dropped_project, held_job, sender_waits,
+    no_coordinator, coordinator_itself, already_started, parked, paused, dropped_project, held_job, gpu_held,
+    gpu_engine_go, sender_waits,
     share_spent, grant_names_another_job, clearance_left_with_next, clearance_left_count_only, last_one_cleared,
     coordinator_not_running, day_not_open, day_closed, used_up, used_up_current_started, no_grant)}
 

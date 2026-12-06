@@ -1,4 +1,5 @@
 """Tests for `go`: whether a session may start other work now, answered in the design's order (spec §4.7)."""
+import json
 import shutil
 
 import pytest
@@ -6,9 +7,10 @@ import pytest
 import sessions
 import sessions_decisions
 import sessions_files
+import sessions_gpu as gpu
 import sessions_store as store
-from helpers import (DECISION_HEADER, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file,
-                     crew, decision_note, drop_coordinator, me, no_record, project, put_file, read_file,
+from helpers import (DECISION_HEADER, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated,
+                     coordinator_file, crew, decision_note, drop_coordinator, me, no_record, project, put_file, read_file,
                      refuse_database, request, wait_on, write_record)
 from sessions import State
 
@@ -24,10 +26,10 @@ def paced(root, day=DAY, grants=None):
     coordinator_file(root, SID_C, 102, START + 102, day=day, grants=grants or {})
 
 
-def go(root, task=None, entry=None, sid=SID_A, pid=100, states=None):
+def go(root, task=None, entry=None, sid=SID_A, pid=100, states=None, needs=None):
     states = states or {}
     return sessions.run_go(root, me(root, sid=sid, pid=pid), NOW, task, entry,
-                           state_of=lambda p, start: states.get(p, State.RUNNING))
+                           state_of=lambda p, start: states.get(p, State.RUNNING), needs=needs)
 
 
 def test_go_without_a_coordinator_says_go_and_writes_nothing(tmp_path, capsys):
@@ -624,3 +626,115 @@ def test_a_per_project_session_in_a_space_with_folders_hears_no_repository(tmp_p
     with_spaces(tmp_path, sessions.Space('Game', 'the play.', ('guns',), ('alpha',)))
     assert go(tmp_path, 'attachments task 5') == 0
     assert capsys.readouterr().out == 'Go (no coordinator here).\n'
+
+
+# -- the GPU (j272 Task 7, spec D5b): a task needing it stops while the other kind holds it --------------------------
+
+REMIND = 'Take the GPU with sessions.py gpu take --kind engine before each engine run; gpu release after.\n'
+
+
+def gpu_holder(root, kind, job='j9'):
+    """ships (SID_B) holds the GPU for `kind` in another project, render-farm; no process: it holds until released."""
+    other = root / 'render-farm'
+    other.mkdir(exist_ok=True)
+    taken, _ = gpu.take({}, kind, other, SID_B, job, f'{kind} step', NOW, [], [], gpu.job_open, None)
+    assert taken
+    return other
+
+
+def held_by(kind, job='j9'):
+    return f'GPU held by {kind}: {SID_B[:8]} {job} (render-farm). Wait: you will be told when it is free.\n'
+
+
+def gpu_record():
+    return json.loads(gpu.gpu_path({}).read_text(encoding='utf-8'))
+
+
+def test_engine_task_stopped_while_local_holder(tmp_path, capsys):
+    paced(tmp_path, grants={SID_A: GRANT})
+    gpu_holder(tmp_path, 'local')
+    assert go(tmp_path, 'render the hangar', needs='engine') == sessions.STOP
+    assert capsys.readouterr().out == held_by('local')
+    assert no_record(tmp_path)  # no start written, no clearance spent
+
+
+def test_local_task_stopped_while_engine_holder(tmp_path, capsys):
+    crew(tmp_path)
+    assert sessions.run_job(tmp_path, me(tmp_path), NOW, ['new', 'Pi review']) == 0
+    gpu.set_need({}, project(tmp_path), 'j1', 'local', NOW)  # the job's recorded need: no --needs
+    gpu_holder(tmp_path, 'engine')
+    capsys.readouterr()
+    assert go(tmp_path, entry='j1') == sessions.STOP
+    assert capsys.readouterr().out == held_by('engine')
+
+
+def test_untagged_task_unaffected(tmp_path, capsys):
+    crew(tmp_path)
+    assert sessions.run_job(tmp_path, me(tmp_path), NOW, ['new', 'Paint it']) == 0
+    gpu_holder(tmp_path, 'local')
+    before = gpu_record()
+    capsys.readouterr()
+    assert go(tmp_path, entry='j1') == 0
+    assert go(tmp_path, 'attachments task 5') == 0
+    assert capsys.readouterr().out == 'Go (no coordinator here).\n' * 2
+    assert gpu_record() == before  # no waiter, no write
+
+
+def test_gpu_check_before_no_coordinator(tmp_path, capsys):
+    crew(tmp_path)
+    gpu_holder(tmp_path, 'engine')
+    assert go(tmp_path, 'run the Pi review', needs='local') == sessions.STOP
+    assert capsys.readouterr().out == held_by('engine') and no_record(tmp_path)
+
+
+def test_gpu_check_before_coordinator_answer(tmp_path, capsys):
+    paced(tmp_path, day=None)
+    gpu_holder(tmp_path, 'engine')
+    assert go(tmp_path, 'run the Pi review', sid=SID_C, pid=102, needs='local') == sessions.STOP
+    assert capsys.readouterr().out == held_by('engine')
+
+
+def test_started_task_rechecked(tmp_path, capsys):
+    paced(tmp_path, grants={SID_A: GRANT})
+    assert go(tmp_path, 'render the hangar', needs='engine') == 0
+    gpu_holder(tmp_path, 'local')  # came after the start
+    assert go(tmp_path, 'render the hangar', needs='engine') == sessions.STOP
+    assert capsys.readouterr().out == ('Go: 2 more cleared after this one. Think which of your skills fit it, then '
+                                       'start.\n' + REMIND + held_by('local'))
+    assert len(read_file(tmp_path)['starts']) == 1
+
+
+def test_gpu_stop_records_waiter(tmp_path, capsys):
+    crew(tmp_path)
+    other = gpu_holder(tmp_path, 'engine')
+    assert go(tmp_path, 'run the Pi review', needs='local') == sessions.STOP
+    assert go(tmp_path, 'run the Pi review', needs='local') == sessions.STOP  # recorded once
+    mine = gpu.Waiter(gpu.root_key(project(tmp_path)), SID_A, '', 'local')
+    assert gpu_record()['waiters'] == [{'root': mine.root, 'session': SID_A, 'job': '', 'kind': 'local'}]
+    assert gpu.release({}, other, SID_B, None, NOW) == [mine]
+    assert gpu.freed_waiters({}) == [mine]
+    capsys.readouterr()
+    assert go(tmp_path, 'run the Pi review', needs='local') == 0  # freed: its next go takes the entry off
+    assert capsys.readouterr().out == 'Go (no coordinator here).\n'
+    assert gpu.freed_waiters({}) == [] and gpu_record()['waiters'] == []
+
+
+def test_engine_go_text_reminds_take(tmp_path, capsys):
+    crew(tmp_path)
+    assert cli(tmp_path, 'go', '--task', 'render the hangar', '--needs', 'gpu:engine',
+               **{key: value for key, value in me(tmp_path).items() if key != 'CLAUDE_CONFIG_DIR'}) == 0
+    assert capsys.readouterr().out == 'Go (no coordinator here).\n' + REMIND
+    assert go(tmp_path, 'run the Pi review', needs='local') == 0  # a local run takes its own hold: no reminder
+    assert capsys.readouterr().out == 'Go (no coordinator here).\n'
+
+
+def test_unreachable_store_not_checked_line(tmp_path, capsys, monkeypatch):
+    blocker = tmp_path / 'blocker'
+    blocker.write_text('a file where the GPU record folder should be', encoding='utf-8')
+    monkeypatch.setenv('SINTER_PI_STATE', str(blocker / 'pi-state'))
+    crew(tmp_path)
+    assert sessions.run_job(tmp_path, me(tmp_path), NOW, ['new', 'Paint it']) == 0
+    capsys.readouterr()
+    assert go(tmp_path, 'run the Pi review', needs='local') == 0
+    assert go(tmp_path, entry='j1') == 0  # its need cannot be read either
+    assert capsys.readouterr().out == 'Go (no coordinator here).\nGPU record unreachable: not checked\n' * 2

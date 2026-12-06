@@ -587,7 +587,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'roadmap':
         return run_roadmap(root, env, now)
     if args.command == 'go':
-        return run_go(root, env, now, args.task, args.entry)
+        return run_go(root, env, now, args.task, args.entry, needs=args.needs and args.needs.removeprefix('gpu:'))
     if args.command == 'mode':
         return run_mode(root, env, now, args.action, args.share, args.start, args.rewrite)
     if args.command == 'decided':
@@ -920,6 +920,8 @@ def build_parser() -> argparse.ArgumentParser:
     work = go.add_mutually_exclusive_group(required=True)
     work.add_argument('--task', help='the task, one line, as your status line names it')
     work.add_argument('--entry', help='one of your jobs by its handle, j7 (sessions.py jobs)')
+    go.add_argument('--needs', choices=('gpu:engine', 'gpu:local'),
+                    help="the task's GPU need (a job's own: gpu need); stops while the other kind holds it")
     moding = commands.add_parser('mode', help="show the project mode; switching it is the user's own terminal only "
                                               '(a session: sessions.py ask --run "<command>")')
     moding.add_argument('action', nargs='?', choices=('autonomous', 'attended'), help='switch to it (terminal only)')

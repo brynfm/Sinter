@@ -55,6 +55,22 @@
    "out": "STOP: j1 is in p1, dropped. Ask the user: drop it (job j1 drop) or unlink it (job j1 --project none).\n"
   }
  ],
+ "gpu_engine_go": [
+  {
+   "code": 0,
+   "out": "Go: 2 more cleared after this one. Think which of your skills fit it, then start.\nTake the GPU with sessions.py gpu take --kind engine before each engine run; gpu release after.\n"
+  },
+  {
+   "code": 0,
+   "out": "Go (already started: render the hangar).\nTake the GPU with sessions.py gpu take --kind engine before each engine run; gpu release after.\n"
+  }
+ ],
+ "gpu_held": [
+  {
+   "code": 3,
+   "out": "GPU held by local: 73239255 j9 (render-farm). Wait: you will be told when it is free.\n"
+  }
+ ],
  "grant_names_another_job": [
   {
    "code": 3,

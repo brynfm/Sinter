@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
+import sessions_gpu as gpu  # beside this script: the machine-wide GPU record (j272, spec D5b)
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_store import Connection
@@ -31,6 +32,8 @@ from sessions_park import Park, park_of
 # j438 (the user, 2026-10-21): every session at least thinks about the skills it has, for repeatable work. Told at each
 # new start; the session alone decides which fit, none included (never the coordinator). A resumed task was told once.
 SKILLS_NUDGE = 'Think which of your skills fit it, then start.'
+GPU_ENGINE_GO = 'Take the GPU with sessions.py gpu take --kind engine before each engine run; gpu release after.'
+GPU_UNCHECKED = 'GPU record unreachable: not checked'  # spec D5b: the answer as without the GPU, plus this
 
 
 def _record_start(caller: Caller, mine: SessionFile | None, previous: Path | None, now: datetime, day: str,
@@ -49,15 +52,16 @@ def _record_start(caller: Caller, mine: SessionFile | None, previous: Path | Non
 
 
 def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None = None,
-           entry: int | str | None = None, state_of: Callable[[int, int | None], State] = process_state) -> int:
-    """`go`: may this session start this task now? 0 and a line starting `Go` when it may; STOP and what to do
-    instead when it may not. The first that applies answers: no coordinator; the coordinator itself; the task
-    already started; a paused day; a running sender waiting on this session; clearance left; the coordinator not
-    running; no day open; a grant used up; no grant. A start that goes is written into the session's own file; go
-    run again for a task already started today spends nothing, whatever the status line says now (j150: a reload, a
-    reworded line). A grant used up with the current job started today and open names it (j168). A start that goes
-    keeps the session's jobs (spec stage 2, R23): a named job becomes current; a task with no current job resumes a
-    set-aside job of that title, else starts one at intake."""
+           entry: int | str | None = None, state_of: Callable[[int, int | None], State] = process_state,
+           needs: str | None = None) -> int:
+    """`go`: may this session start this task now? 0 and a line starting `Go` when it may; STOP and what to do instead
+    when it may not. The first that applies answers: the GPU held by the other kind (`needs`, else the job's recorded
+    need: engine or local); no coordinator; the coordinator itself; the task already started; a paused day; a running
+    sender waiting on this session; clearance left; the coordinator not running; no day open; a grant used up; no grant.
+    A start that goes is written into the session's own file; go run again for a task already started today spends
+    nothing, whatever the status line says now (j150: a reload, a reworded line). A grant used up with the current job
+    started today and open names it (j168). A start that goes keeps the session's jobs (spec stage 2, R23): a named job
+    becomes current; a task with no current job resumes a set-aside job of that title, else starts one at intake."""
     caller = _session_caller(root, env, unreadable="Could not read Claude Code's session records, so go cannot say "
                                                    'whether this task may start: tell the user in one line, and stop.')
     mine, previous = _mine(caller, load_session_files(caller.root))
@@ -82,7 +86,8 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
             sender = held.from_id if held is not None else sender  # a handover: its sender may wait on it
             filed = next((item for item in _my_queued(caller, mine) if item.id == number), None)
             sender = filed.sender.session_id if filed is not None and filed.sender is not None else sender  # as filed
-    facts = _claude_facts(root, env, now, caller, mine, number, state_of)
+    facts, unchecked = _gpu_facts(env, now, caller, _claude_facts(root, env, now, caller, mine, number, state_of),
+                                  line, needs)
     decision = go_decision(facts, line, now)
     waiter = ''
     if sender and decision.kind in AFTER_SENDER:  # the one rule needing the directory: built only when it can answer
@@ -92,6 +97,8 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
             waiter = directory.display.get(directory.aliases.get(sender, sender), sender[:8])
     code = _claude_answer(root, caller, mine, previous, now, line, facts, decision, waiter,
                           lambda: _repository(root, env, now, caller))
+    if unchecked:
+        print(GPU_UNCHECKED)
     if code == 0:
         _go_job(caller, mine, now, line, number)
         once_saved(lambda: print_decisions(caller.root, env, line))  # after the start is saved; never changes `code`
@@ -100,9 +107,9 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
 
 # -- the decision both callers share (spec D3 [I5]): Claude go here, an Antigravity chat's in sessions_ag -------------
 
-GO_KINDS = ('dropped', 'held', 'no_coordinator', 'coordinator', 'started', 'parked', 'paused', 'sender_waits',
-            'share_spent', 'other_job', 'cleared', 'coordinator_gone', 'day_not_open', 'used_up_current', 'used_up',
-            'no_grant')  # go's rules, in the order they answer
+GO_KINDS = ('dropped', 'held', 'gpu_held', 'no_coordinator', 'coordinator', 'started', 'parked', 'paused',
+            'sender_waits', 'share_spent', 'other_job', 'cleared', 'coordinator_gone', 'day_not_open',
+            'used_up_current', 'used_up', 'no_grant')  # go's rules, in the order they answer
 AFTER_SENDER = GO_KINDS[GO_KINDS.index('sender_waits') + 1:]  # answers a waiting sender overrides
 
 
@@ -124,6 +131,8 @@ class GoFacts:
     is_coordinator: bool = False  # record facts
     sender_waits: bool = False
     coordinator_running: bool = True
+    gpu_holder: str | None = None  # the stop text naming the other kind's holder (blocked_text); Claude go only
+    gpu_kind: str | None = None  # the task's GPU need: engine or local
 
 
 @dataclasses.dataclass(frozen=True)
@@ -137,7 +146,8 @@ class GoDecision:
 
 def go_decision(facts: GoFacts, line: str, now: datetime) -> GoDecision:
     """go's rules in order, on facts alone; the first that applies answers. A project's order (dropped, held) comes
-    before every pacing rule, no coordinator too (P1); a task started today spends nothing; a park before the pause
+    before every pacing rule, no coordinator too (P1), then the GPU (j272 D5b: the coordinator and a task started
+    earlier are checked too); a task started today spends nothing; a park before the pause
     (j55), the pause before a waiting sender; a grant's clearance before the coordinator running, the day open and
     the grant used up (j168: naming the open current job started today)."""
     number = facts.number
@@ -145,6 +155,8 @@ def go_decision(facts: GoFacts, line: str, now: datetime) -> GoDecision:
         return GoDecision('dropped', STOP)
     if number is not None and facts.holds:
         return GoDecision('held', STOP)
+    if facts.gpu_holder is not None:
+        return GoDecision('gpu_held', STOP)
     coordinator = facts.coordinator
     if coordinator is None:
         return GoDecision('no_coordinator', 0)
@@ -195,7 +207,8 @@ def _following(facts: GoFacts, named: tuple[int, ...], day_id: str) -> int | Non
 
 def go_facts(conn: Connection | None, coordinator: Coordinator | None, starts: tuple[Start, ...],
              grant: Grant | None, number: int | None, key: int | None, share_spent: int | None, park: Park | None,
-             owner_of: Callable[[str], str], **record: bool) -> GoFacts:
+             owner_of: Callable[[str], str], is_coordinator: bool = False,
+             coordinator_running: bool = True) -> GoFacts:
     """The database facts both callers read alike; `key`, the row's own (its current job); `owner_of` names a hold's
     owner by conversation id, called only for a job held and not dropped (Claude go builds its directory then)."""
     found = store.job(conn, number) if conn is not None and number is not None else None
@@ -212,7 +225,8 @@ def go_facts(conn: Connection | None, coordinator: Coordinator | None, starts: t
     return GoFacts(coordinator, starts, grant, number, project['id'] if project is not None else None,
                    project['closed_how'] if project is not None else None, holds, share_spent, park,
                    {job['id']: job['title'] for job in jobs if job is not None and job['closed_at'] is None},
-                   (current['id'], current['title']) if current is not None else None, **record)
+                   (current['id'], current['title']) if current is not None else None,
+                   is_coordinator=is_coordinator, coordinator_running=coordinator_running)
 
 
 def _claude_facts(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, mine: SessionFile | None,
@@ -236,6 +250,29 @@ def _claude_facts(root: Path, env: Mapping[str, str], now: datetime, caller: Cal
                         park_of(coordinator, caller.session_id, mine, now) if coordinator is not None else None,
                         owner_of, is_coordinator=holder is not None and caller.own is not None
                         and holder.pid == caller.own.pid, coordinator_running=holder is not None)
+
+
+def _gpu_facts(env: Mapping[str, str], now: datetime, caller: Caller, facts: GoFacts, line: str,
+               needs: str | None) -> tuple[GoFacts, bool]:
+    """j272 D5b: the task's GPU need (`needs`, else its job's recorded one) and the other kind's holder. Untagged:
+    facts unchanged, nothing written. A rule before the GPU's answering (dropped, held): no check, no waiter.
+    Else this session's freed entries are taken off, then one check-and-set (gpu_wait) records the waiter when
+    held. Reads server.json without its lock, never writes it (D2d). True: the record unreachable, not checked."""
+    job = f'j{facts.number}' if facts.number is not None else ''
+    try:
+        kind = needs or (gpu.need_of(env, caller.root, job) if job else None)
+        if kind is None:
+            return facts, False
+        facts = dataclasses.replace(facts, gpu_kind=kind)
+        if GO_KINDS.index(go_decision(facts, line, now).kind) < GO_KINDS.index('gpu_held'):
+            return facts, False
+        gpu.consume_freed(env, caller.root, caller.session_id, now)
+        servers, probed = gpu._gathered(env) if kind == 'engine' else ([], [])  # local: only engine holds block
+        blocker = gpu.gpu_wait(env, kind, now, servers, probed, gpu.job_open,
+                               gpu.Waiter(gpu.root_key(caller.root), caller.session_id, job, kind))
+    except gpu.GpuUnreachable:
+        return facts, True
+    return dataclasses.replace(facts, gpu_holder=gpu.blocked_text(blocker) if blocker is not None else None), False
 
 
 def _repository(root: Path, env: Mapping[str, str], now: datetime, caller: Caller) -> str | None:
@@ -297,6 +334,8 @@ def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previou
         targets = ', '.join(f'j{after} ({owner}, {stage})' for after, owner, stage in facts.holds)
         print(f'STOP: j{number} comes after {targets}, still open. Start another task; to start it anyway, the user '
               f'says so and you run job j{number} current.')
+    elif kind == 'gpu_held':
+        print(facts.gpu_holder)
     elif kind == 'started':
         if mine is not None and mine.status is not None and mine.status.stuck:  # resumed: no longer stuck (§2)
             payload = _payload(mine, caller.session_id)
@@ -331,6 +370,8 @@ def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previou
     else:  # used_up
         print(f'Batch used up: send {boss()} one line (done, next, more?) and '
               'stop.')
+    if decision.code == 0 and facts.gpu_kind == 'engine':
+        print(GPU_ENGINE_GO)
     said = repository() if decision.code == 0 and kind != 'coordinator' and repository is not None else None
     if said is not None:  # j225: every answer that lets work start, in a workspace
         print(said)
