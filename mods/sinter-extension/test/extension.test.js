@@ -232,6 +232,14 @@ afterEach(() => {
   for (const s of context.subscriptions) s.dispose()
   fs.rmSync(root, { recursive: true, force: true })
 })
+// Mocked setTimeout, the extension started again under it: the mocked clearTimeout cannot clear the real timers the
+// beforeEach start armed (no board yet: look again in 30 s, re-armed), which would then hold the test process open.
+const mockTimeouts = () => {
+  for (const s of context.subscriptions) s.dispose()
+  mock.timers.enable({ apis: ['setTimeout'] })
+  context = { subscriptions: [] }
+  extension.activate(context)
+}
 
 const dashboard = () => path.join(root, '.claude', 'session-roles', 'dashboard')
 const writeBoard = (data = DATA) => {
@@ -1195,9 +1203,9 @@ test("a window's first Claude group: the tab is in front before the open resolve
 })
 
 test('no tab of the open within the bound: nothing put back, the waiter gone', async () => {
-  writeBoard(closedBoard())
-  mock.timers.enable({ apis: ['setTimeout'] })
+  mockTimeouts()
   try {
+    writeBoard(closedBoard())
     fake.tabs = [['notes', NOTES]]
     fake.front = 'notes'
     fake.openShows = 'weapons'
@@ -1266,9 +1274,9 @@ test('a coordinator open in another group: that group left, the previous group a
 })
 
 test('a coordinator open that left the front alone, or with no tab in front before, puts nothing back', async (t) => {
-  writeBoard(closedBoard())
-  mock.timers.enable({ apis: ['setTimeout'] })
+  mockTimeouts()
   t.after(() => mock.timers.reset())
+  writeBoard(closedBoard())
   fake.tabs = [['notes', NOTES]]
   fake.front = 'notes'
   writeReopen(LOST)
