@@ -697,6 +697,33 @@ def test_fresh_session_without_its_file_is_seen(harness, board, hook, tmp_path, 
     assert scratch.as_posix() in capsys.readouterr().out
 
 
+def same(path) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
+@pytest.mark.parametrize('relative', [False, True], ids=['absolute gitdir', 'relative gitdir'])
+def test_linked_tree_maps_to_main_without_git(hook, tmp_path, relative):
+    """I3 (T7b review): the hook's own mapping (no git: budget) of a linked tree as `git worktree add` lays it out:
+    its `.git` file names <main>/.git/worktrees/<n> (absolute, or relative to the tree: --relative-paths), whose
+    commondir names the main .git. test_pi_caller_git.py holds it equal to sessions.py's git answer."""
+    main = project(tmp_path, 'Linked')
+    admin = main / '.git' / 'worktrees' / 'pi-x'
+    admin.mkdir(parents=True)
+    (admin / 'commondir').write_text('../..' + chr(10), encoding='utf-8')
+    tree = main / '.claude' / 'worktrees' / 'pi-x'
+    (tree / 'src' / 'deep').mkdir(parents=True)
+    gitdir = Path(os.path.relpath(admin, tree)) if relative else admin
+    (tree / '.git').write_text(f'gitdir: {gitdir.as_posix()}' + chr(10), encoding='utf-8')
+    for folder, expected in ((tree, main), (tree / 'src' / 'deep', main / 'src' / 'deep'), (main, main)):
+        assert same(hook.main_tree_place(folder)) == same(expected), folder
+    assert same(hook.project_of(str(tree / 'src'), None)) == same(main)
+    assert hook.project_of('src', None) is None and hook.project_of(str(tmp_path / 'work'), tmp_path) is None
+    (admin / 'commondir').unlink()  # not a linked tree's layout: the folder as given
+    assert same(hook.main_tree_place(tree / 'src')) == same(tree / 'src')
+    (tree / '.git').write_text('not a gitdir line', encoding='utf-8')
+    assert same(hook.main_tree_place(tree / 'src')) == same(tree / 'src')
+
+
 @PI_ONLY
 def test_heartbeat_keeps_busy(harness, joined, hook, tmp_path):
     call(hook, harness, tmp_path, 'turn')
