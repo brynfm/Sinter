@@ -8,7 +8,7 @@ description: Plan a production change as a gated change request and runbook, for
 Not for organisational change (training, adoption) or a code change's pull request.
 
 Run by the session owning the changed system. Side files:
-`interview.md` (asking), `record.md` (the record), `runbook.md`, `profile-halo.md` (the ITSM profile; Halo example),
+`interview.md` (asking), `record.md` (the record), `runbook.md`, `profile.md` (the ITSM profile; a stock-form example),
 `lead-rollout.md` (a project's rollout, by its lead). Paste only: never push to an ITSM. Never invent an ITSM value,
 a computed field, a vendor URL, a ticket or a defect. No effort, hours or task dates: the window lives in the record.
 
@@ -25,7 +25,7 @@ a computed field, a vendor URL, a ticket or a defect. No effort, hours or task d
    your status names it (`--next` replaces the whole list: list every open item).
 3. **Profile.** `<workspace>/.claude/templates/change.md`: the profile, or a pointer file `template: <path>`.
    Absent: ask once which ITSM takes the change, or none. None: built-in fields (`record.md`). An ITSM and no
-   profile: draft one (`profile-halo.md`), show it, write it on the user's word.
+   profile: draft one (`profile.md`), show it, write it on the user's word.
 4. **Anchors.** Before asking: the docs that describe the changed systems (project docs folder and design, owner
    sessions' records, repo docs, runbooks, ADRs), each by path or house id. A version or vendor patch: the vendor's
    release documents for the target version. A system another session owns: ask that session for its procedure or
