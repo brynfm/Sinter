@@ -1,18 +1,24 @@
 """Tests for `go`: whether a session may start other work now, answered in the design's order (spec §4.7)."""
 import json
 import shutil
+import threading
+from datetime import timedelta
 
 import pytest
 
 import sessions
 import sessions_decisions
 import sessions_files
+import sessions_go
 import sessions_gpu as gpu
+import sessions_pi_server
 import sessions_store as store
 from helpers import (DECISION_HEADER, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated,
                      coordinator_file, crew, decision_note, drop_coordinator, me, no_record, project, put_file, read_file,
                      refuse_database, request, wait_on, write_record)
 from sessions import State
+from sessions_base import WriteFailed
+from sessions_busy import MACHINE_BUSY
 
 DAY = {'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None}
 GRANT = {'name': 'guns', 'count': 3, 'tasks': 'attachments tasks 5-7', 'granted': '2026-10-06T13:00:00Z', 'pid': 100,
@@ -650,12 +656,26 @@ def gpu_record():
     return json.loads(gpu.gpu_path({}).read_text(encoding='utf-8'))
 
 
+def gpu_stuck(kind, line, job='j9'):
+    return f'GPU wait: GPU held by {kind}: {SID_B[:8]} {job} (render-farm); task: {line}'
+
+
+def stuck(root, sid=SID_A):
+    """The session's stuck line, what it is stuck on and its tied job."""
+    try:
+        status = read_file(root, sid)['status'] or {}
+    except FileNotFoundError:  # no record: no stuck line
+        status = {}
+    return status.get('stuck', ''), status.get('stuckOn'), status.get('stuckJob')
+
+
 def test_engine_task_stopped_while_local_holder(tmp_path, capsys):
     paced(tmp_path, grants={SID_A: GRANT})
     gpu_holder(tmp_path, 'local')
     assert go(tmp_path, 'render the hangar', needs='engine') == sessions.STOP
     assert capsys.readouterr().out == held_by('local')
-    assert no_record(tmp_path)  # no start written, no clearance spent
+    assert read_file(tmp_path)['starts'] == []  # no start written, no clearance spent
+    assert stuck(tmp_path) == (gpu_stuck('local', 'render the hangar'), 'blocked', None)  # spec D2b
 
 
 def test_local_task_stopped_while_engine_holder(tmp_path, capsys):
@@ -666,6 +686,7 @@ def test_local_task_stopped_while_engine_holder(tmp_path, capsys):
     capsys.readouterr()
     assert go(tmp_path, entry='j1') == sessions.STOP
     assert capsys.readouterr().out == held_by('engine')
+    assert stuck(tmp_path) == (gpu_stuck('engine', 'Pi review'), 'blocked', 1)  # tied to its own open job
 
 
 def test_untagged_task_unaffected(tmp_path, capsys):
@@ -684,7 +705,8 @@ def test_gpu_check_before_no_coordinator(tmp_path, capsys):
     crew(tmp_path)
     gpu_holder(tmp_path, 'engine')
     assert go(tmp_path, 'run the Pi review', needs='local') == sessions.STOP
-    assert capsys.readouterr().out == held_by('engine') and no_record(tmp_path)
+    assert capsys.readouterr().out == held_by('engine') and read_file(tmp_path)['starts'] == []
+    assert stuck(tmp_path) == (gpu_stuck('engine', 'run the Pi review'), 'blocked', None)
 
 
 def test_gpu_check_before_coordinator_answer(tmp_path, capsys):
@@ -737,4 +759,209 @@ def test_unreachable_store_not_checked_line(tmp_path, capsys, monkeypatch):
     capsys.readouterr()
     assert go(tmp_path, 'run the Pi review', needs='local') == 0
     assert go(tmp_path, entry='j1') == 0  # its need cannot be read either
-    assert capsys.readouterr().out == 'Go (no coordinator here).\nGPU record unreachable: not checked\n' * 2
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0::2] == ['Go (no coordinator here).'] * 2 and len(lines) == 4
+    for line in lines[1::2]:  # review M5: one line naming the file and why, as `sessions.py gpu` says it
+        assert line.startswith(f'GPU record unreachable: {gpu.gpu_path({})} (') and line.endswith('): not checked.')
+
+
+# -- fix round 1 (review I1, M1-M3, M6) ---------------------------------------------------------------------------------
+
+
+def release_holder(root):
+    assert gpu.release({}, root / 'render-farm', SID_B, None, NOW)
+
+
+def stopped_then_freed_no_coordinator(root):
+    crew(root)
+    gpu_holder(root, 'engine')
+    assert go(root, 'run the Pi review', needs='local') == sessions.STOP
+    release_holder(root)
+    return lambda: go(root, 'run the Pi review', needs='local'), SID_A
+
+
+def stopped_then_freed_coordinator(root):
+    paced(root, day=None)
+    gpu_holder(root, 'engine')
+    assert go(root, 'run the Pi review', sid=SID_C, pid=102, needs='local') == sessions.STOP
+    release_holder(root)
+    return lambda: go(root, 'run the Pi review', sid=SID_C, pid=102, needs='local'), SID_C
+
+
+def stopped_then_freed_started(root):
+    paced(root, grants={SID_A: GRANT})
+    assert go(root, 'render the hangar', needs='engine') == 0
+    gpu_holder(root, 'local')
+    assert go(root, 'render the hangar', needs='engine') == sessions.STOP
+    release_holder(root)
+    return lambda: go(root, 'render the hangar', needs='engine'), SID_A
+
+
+def stopped_then_freed_new_start(root):
+    paced(root, grants={SID_A: GRANT})
+    gpu_holder(root, 'local')
+    assert go(root, 'render the hangar', needs='engine') == sessions.STOP
+    release_holder(root)
+    return lambda: go(root, 'render the hangar', needs='engine'), SID_A
+
+
+@pytest.mark.parametrize('setting', [stopped_then_freed_no_coordinator, stopped_then_freed_coordinator,
+                                     stopped_then_freed_started, stopped_then_freed_new_start])
+def test_gpu_stuck_line_cleared_by_the_next_go(tmp_path, setting):
+    again, sid = setting(tmp_path)
+    assert stuck(tmp_path, sid)[1] == 'blocked'
+    assert again() == 0
+    assert stuck(tmp_path, sid) == ('', None, None)
+
+
+def test_gpu_stuck_line_written_once(tmp_path):
+    crew(tmp_path)
+    gpu_holder(tmp_path, 'engine')
+    assert go(tmp_path, 'run the Pi review', needs='local') == sessions.STOP
+    at = read_file(tmp_path)['status']['at']
+    assert sessions.run_go(tmp_path, me(tmp_path), NOW + timedelta(minutes=5), 'run the Pi review', None,
+                           state_of=alive, needs='local') == sessions.STOP
+    assert read_file(tmp_path)['status']['at'] == at  # the same line: not rewritten, the board keeps its since
+
+
+def test_go_keeps_a_stuck_line_that_is_not_its_gpu_one(tmp_path, capsys):
+    crew(tmp_path)
+    assert sessions.run_status(tmp_path, me(tmp_path), NOW, None, None, 'waits for the review', 'user',
+                               state_of=alive) == 0
+    assert go(tmp_path, 'attachments task 5') == 0
+    assert go(tmp_path, 'run the Pi review', needs='local') == 0
+    assert stuck(tmp_path) == ('waits for the review', 'user', None)
+
+
+def test_gpu_stuck_write_failure_still_stops(tmp_path, capsys, monkeypatch):
+    crew(tmp_path)
+    gpu_holder(tmp_path, 'engine')
+
+    def refused(*args, **kwargs):
+        raise WriteFailed('Could not set the stuck line (disk full). Nothing changed; try again in a moment.')
+
+    monkeypatch.setattr(sessions_go, '_write_own', refused)
+    assert go(tmp_path, 'run the Pi review', needs='local') == sessions.STOP
+    assert capsys.readouterr().out == held_by('engine') + ('(No stuck line set: Could not set the stuck line (disk '
+                                                           'full). Nothing changed; try again in a moment.)\n')
+
+
+def test_gpu_lock_busy_is_a_wait(tmp_path, capsys, monkeypatch):
+    crew(tmp_path)
+    held, done = threading.Event(), threading.Event()
+
+    def holder():
+        with gpu.gpu_lock({}, NOW):
+            held.set()
+            done.wait(30)
+
+    monkeypatch.setattr(gpu, 'LOCK_WAIT_SECONDS', 0.1)
+    thread = threading.Thread(target=holder)
+    thread.start()
+    try:
+        assert held.wait(30)
+        assert go(tmp_path, 'run the Pi review', needs='local') == MACHINE_BUSY
+        assert capsys.readouterr().out.startswith('Another command is changing the GPU record (')
+        assert cli(tmp_path, 'gpu', 'take', '--kind', 'engine', **session_env()) == MACHINE_BUSY
+        assert capsys.readouterr().out.startswith('Another command is changing the GPU record (')
+    finally:
+        done.set()
+        thread.join(30)
+    assert no_record(tmp_path)
+
+
+def session_env(sid=SID_A, pid=100):
+    return {key: value for key, value in me(None, sid=sid, pid=pid).items() if key != 'CLAUDE_CONFIG_DIR'}
+
+
+def test_own_waiter_dropped_when_its_server_vanished(tmp_path, capsys, monkeypatch):
+    crew(tmp_path)
+    server = gpu.Holder('local', '', '', None, None, '', '', '', 'server sinter-local')
+    monkeypatch.setattr(sessions_pi_server, 'live_servers', lambda env: [server])
+    monkeypatch.setattr(sessions_pi_server, 'probe_endpoints', lambda env: [])
+    assert go(tmp_path, 'render the hangar', needs='engine') == sessions.STOP
+    assert capsys.readouterr().out == ('GPU held by local: server sinter-local. Wait: you will be told when it is '
+                                       'free.\n')  # spec D5b: engine stopped while a server is up
+    assert len(gpu_record()['waiters']) == 1
+    monkeypatch.setattr(sessions_pi_server, 'live_servers', lambda env: [])  # it ended; no pi verb saw it
+    assert go(tmp_path, 'render the hangar', needs='engine') == 0
+    assert gpu_record()['waiters'] == [] and gpu.freed_waiters({}) == []
+
+
+def test_own_waiter_not_freed_by_its_own_read(tmp_path, monkeypatch):
+    crew(tmp_path)
+    other = tmp_path / 'render-farm'
+    other.mkdir()
+    monkeypatch.setattr(gpu, '_alive', lambda pid, start, view: True)
+    assert gpu.take({'CLAUDE_PID': '4242'}, 'local', other, SID_B, 'j9', 'local step', NOW, [], [], gpu.job_open,
+                    None)[0]
+    assert go(tmp_path, 'render the hangar', needs='engine') == sessions.STOP
+    monkeypatch.setattr(gpu, '_alive', lambda pid, start, view: False)  # its session ended: go's read releases it
+    assert go(tmp_path, 'render the hangar', needs='engine') == 0
+    assert gpu_record()['waiters'] == [] and gpu.freed_waiters({}) == []
+
+
+def test_own_engine_step_names_the_release(tmp_path, capsys):
+    crew(tmp_path)
+    assert gpu.take({}, 'engine', project(tmp_path), SID_A, 'j3', 'engine step', NOW, [], [], gpu.job_open, None)[0]
+    own = 'GPU held by your own engine step (j3): run sessions.py gpu release --job j3, then run again.\n'
+    assert go(tmp_path, 'run the Pi review', needs='local') == sessions.STOP
+    assert capsys.readouterr().out == own
+    assert cli(tmp_path, 'gpu', 'take', '--kind', 'local', **session_env()) == MACHINE_BUSY
+    assert capsys.readouterr().out == own
+    assert gpu_record()['waiters'] == [] and no_record(tmp_path)  # no waiter, no stuck line: only it can free it
+
+
+def test_held_job_with_gpu_need_reads_no_gpu_record(tmp_path, capsys):
+    held_setting(tmp_path, coordinator=False)
+    gpu.set_need({}, project(tmp_path), 'j2', 'engine', NOW)
+    gpu_holder(tmp_path, 'local')
+    before = gpu_record()
+    capsys.readouterr()
+    assert go(tmp_path, entry='j2') == sessions.STOP
+    assert capsys.readouterr().out == HELD_STOP
+    assert gpu_record() == before and stuck(tmp_path)[0] == ''
+
+
+def test_foreign_loaded_model_stops_engine_go_without_a_waiter(tmp_path, capsys, monkeypatch):
+    crew(tmp_path)
+    monkeypatch.setattr(sessions_pi_server, 'live_servers', lambda env: [])
+    monkeypatch.setattr(sessions_pi_server, 'probe_endpoints', lambda env: ['http://127.0.0.1:9931'])
+    assert go(tmp_path, 'render the hangar', needs='engine') == sessions.STOP
+    assert capsys.readouterr().out == gpu.FOREIGN_MODEL.format(url='http://127.0.0.1:9931') + '\n'
+    assert not gpu.gpu_path({}).exists()  # no waiter: no release event will come
+    assert stuck(tmp_path) == ('GPU wait: GPU used by a local model loaded outside Sinter at http://127.0.0.1:9931; '
+                               'task: render the hangar', 'blocked', None)
+
+
+def test_local_go_gathers_no_servers(tmp_path, capsys, monkeypatch):
+    crew(tmp_path)
+
+    def gathered(env):
+        raise AssertionError('a local task is blocked only by engine holds')
+
+    monkeypatch.setattr(sessions_pi_server, 'live_servers', gathered)
+    monkeypatch.setattr(sessions_pi_server, 'probe_endpoints', gathered)
+    assert go(tmp_path, 'run the Pi review', needs='local') == 0
+
+
+def test_engine_go_takes_no_hold(tmp_path):
+    crew(tmp_path)
+    assert go(tmp_path, 'render the hangar', needs='engine') == 0
+    assert not gpu.gpu_path({}).exists()  # spec D5b: the hold is per GPU step (gpu take)
+
+
+def test_a_holder_whose_job_closed_does_not_stop_go(tmp_path, capsys):
+    crew(tmp_path)
+    ships = me(tmp_path, sid=SID_B, pid=101)
+    assert sessions.run_job(tmp_path, ships, NOW, ['new', 'Local run']) == 0
+    assert gpu.take({}, 'local', project(tmp_path), SID_B, 'j1', 'local step', NOW, [], [], gpu.job_open, None)[0]
+    assert sessions.run_job(tmp_path, ships, NOW, ['j1', 'done']) == 0
+    assert go(tmp_path, 'render the hangar', needs='engine') == 0  # job_open read from the holder's project
+    assert gpu_record()['holders'] == []
+
+
+def test_same_kind_beside_same_kind_goes(tmp_path):
+    crew(tmp_path)
+    gpu_holder(tmp_path, 'local')
+    assert go(tmp_path, 'run the Pi review', needs='local') == 0

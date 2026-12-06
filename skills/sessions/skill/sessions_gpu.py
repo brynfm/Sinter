@@ -44,6 +44,7 @@ GPU_BUSY = 'Another command is changing the GPU record ({holder}): run again in 
 UNREACHABLE = 'GPU record unreachable: {path} ({detail})'
 NOT_CHECKED = '{error}: not checked.'
 HELD_BY = 'GPU held by {kind}: {holder}. Wait: you will be told when it is free.'
+OWN_HOLD = 'GPU held by your own engine step{job}: run sessions.py gpu release{flag}, then run again.'
 FOREIGN_MODEL = ('GPU used by a local model loaded outside Sinter at {url}: unload it, then run again. No wake will '
                  'come.')  # no release event exists for it (D2b): no waiter recorded
 PROBED_WHAT = 'local model at '
@@ -55,6 +56,11 @@ NEED_SET = '{job} needs gpu:{kind}: go checks the GPU for it.'
 NEED_CLEARED = '{job} has no GPU need now.'
 BAD_JOB = '{job} is not a job handle: j<id>.'
 BLOCKED_FOLDER = 'a file stands where its folder should be'
+
+
+class GpuBusy(Refusal):
+    """gpu.lock held by another command past LOCK_WAIT_SECONDS: a wait (go and gpu take exit 75), not a broken
+    command."""
 
 
 class GpuUnreachable(Exception):
@@ -126,6 +132,8 @@ def gpu_lock(env: Mapping[str, str], now: datetime) -> Iterator[None]:
             stack.enter_context(pi_file_lock(path, now, GPU_BUSY, LOCK_WAIT_SECONDS))
         except OSError as error:
             raise GpuUnreachable(path, _detail(error)) from error
+        except Refusal as busy:  # pi_file_lock's only refusal: held past the wait
+            raise GpuBusy(str(busy)) from busy
         yield
 
 
@@ -331,6 +339,13 @@ def _kind(kind: str) -> Kind:
     return cast(Kind, kind)
 
 
+def own_hold(holder: Holder, root: str | os.PathLike[str], session: str) -> bool:
+    """The caller's own engine step (gpu take, same session and project): only its gpu release frees it, so no
+    waiter. A local hold of its own (its pi run) is waited on as any other: the run's end wakes it."""
+    return holder.kind == 'engine' and bool(session) and holder.session == session and \
+        holder.root == root_key(root)
+
+
 def _add_waiter(record: _Record, waiter: Waiter) -> bool:
     """Internal (rev 2): recorded only inside the check that refused it, so no release falls between."""
     waiter = Waiter(root_key(waiter.root), waiter.session, waiter.job, waiter.kind)
@@ -375,7 +390,8 @@ def take(env: Mapping[str, str], kind: str, root: str | os.PathLike[str], sessio
         else:
             blocker = _blocker(record, kind, servers, probed, same_kind)
         if blocker is not None:
-            if waiter is not None and _releasable(blocker) and _add_waiter(record, waiter):
+            if waiter is not None and _releasable(blocker) and not own_hold(blocker, root, session) \
+                    and _add_waiter(record, waiter):
                 changed = True
             if changed or closed:
                 _save(path, record, now, closed)
@@ -396,14 +412,23 @@ def gpu_wait(env: Mapping[str, str], kind: str, now: datetime, servers: list[Hol
              job_open_of: Callable[[str, str], bool], waiter: Waiter,
              same_kind: SameKind | None = None) -> Holder | None:
     """go's check (rev 2): the blocker, with `waiter` recorded in the same critical section; None when free. Writes
-    no holder, and nothing at all when free and nothing was released or pruned. A probe's find records no waiter."""
+    no holder, and nothing at all when free and nothing was released, pruned or left of the waiter's own. A probe's
+    find, or the waiter's own engine step (own_hold), records no waiter. Free: the waiter's own waiting and freed
+    entries go (a blocker gone unseen, or released by this very read)."""
     path = gpu_path(env)
     closed = _closed_needs(path)
     with gpu_lock(env, now):
         record = _load(path)
         _, changed = _prune(record, now, job_open_of)
         blocker = _blocker(record, kind, servers, probed, same_kind)
-        if blocker is not None and _releasable(blocker) and _add_waiter(record, waiter):
+        if blocker is None:
+            mine = (root_key(waiter.root), waiter.session, waiter.job)
+            waiting = [entry for entry in record.waiters if (entry.root, entry.session, entry.job) != mine]
+            freed = [(entry, at) for entry, at in record.freed if (entry.root, entry.session, entry.job) != mine]
+            if len(waiting) != len(record.waiters) or len(freed) != len(record.freed):
+                record.waiters, record.freed, changed = waiting, freed, True
+        elif _releasable(blocker) and not own_hold(blocker, waiter.root, waiter.session) \
+                and _add_waiter(record, waiter):
             changed = True
         if changed or closed:
             _save(path, record, now, closed)
@@ -574,6 +599,21 @@ def blocked_text(holder: Holder) -> str:
     return HELD_BY.format(kind=holder.kind, holder=holder_text(holder))
 
 
+def held_line(holder: Holder) -> str:
+    """The blocker in one clause, for a stuck line: `GPU held by <kind>: <holder>`, or the foreign model's."""
+    if not _releasable(holder):
+        return f'GPU used by a local model loaded outside Sinter at {holder.what.removeprefix(PROBED_WHAT)}'
+    return f'GPU held by {holder.kind}: {holder_text(holder)}'
+
+
+def refused_text(holder: Holder, root: str | os.PathLike[str], session: str) -> str:
+    """go's and gpu take's refusal: OWN_HOLD for the caller's own engine step, else blocked_text."""
+    if own_hold(holder, root, session):
+        return OWN_HOLD.format(job=f' ({holder.job})' if holder.job else '',
+                               flag=f' --job {holder.job}' if holder.job else '')
+    return blocked_text(holder)
+
+
 def gpu_line(env: Mapping[str, str], now: datetime) -> str:
     """The board's line (D5b): `GPU: free` | `GPU: <kind>, <session> <job> (<project>)`, then `; waiting: ...`.
     Read only: a holder a lock-holding read would release is left out, never removed here."""
@@ -647,7 +687,8 @@ def run_gpu(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Na
             servers, probed = _gathered(env)
             taken, holder = take(env, args.kind, project, session, job or '', f'{args.kind} step', now, servers,
                                  probed, job_open, Waiter(root_key(project), session, job or '', args.kind))
-            print(TAKEN.format(kind=holder.kind, holder=holder_text(holder)) if taken else blocked_text(holder))
+            print(TAKEN.format(kind=holder.kind, holder=holder_text(holder)) if taken
+                  else refused_text(holder, project, session))
             return 0 if taken else MACHINE_BUSY
         if verb == 'release':
             count, woken = _release(env, project, session, job, now)
@@ -665,6 +706,11 @@ def run_gpu(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Na
             return 0
         print('\n'.join([gpu_line(env, now), *wake_lines(freed_waiters(env), project)]))
         return 0
+    except GpuBusy as busy:
+        if verb != 'take':
+            raise
+        print(busy)
+        return MACHINE_BUSY
     except GpuUnreachable as error:
         if verb in ('free', 'need'):
             raise Refusal(str(error)) from error

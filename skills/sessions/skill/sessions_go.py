@@ -14,7 +14,7 @@ import sessions_projects  # beside this script: projects' counting, date check a
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_store import Connection
 from sessions_base import (AGREEMENT, _clock, _line, NO_DAY_STARTS_MAX, process_state, Queued, _stamp, State, STOP,
-                           _unstuck)
+                           _unstuck, LINE_MAX, WriteFailed)
 from sessions_files import load_session_files, once_saved, _own_key, _payload, _reading, SessionFile, Start, _writing
 from sessions_agreement import _agreement_owner, agreement_style, parse_spaces, space_of, _spaces_part, WORKSPACE
 from sessions_coordination import (
@@ -33,7 +33,8 @@ from sessions_park import Park, park_of
 # new start; the session alone decides which fit, none included (never the coordinator). A resumed task was told once.
 SKILLS_NUDGE = 'Think which of your skills fit it, then start.'
 GPU_ENGINE_GO = 'Take the GPU with sessions.py gpu take --kind engine before each engine run; gpu release after.'
-GPU_UNCHECKED = 'GPU record unreachable: not checked'  # spec D5b: the answer as without the GPU, plus this
+GPU_STUCK = 'GPU wait: '  # go's GPU stop as the stuck line (D2b); a later Go clears only a line so marked
+GPU_NO_STUCK = '(No stuck line set: {why})'
 
 
 def _record_start(caller: Caller, mine: SessionFile | None, previous: Path | None, now: datetime, day: str,
@@ -86,8 +87,13 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
             sender = held.from_id if held is not None else sender  # a handover: its sender may wait on it
             filed = next((item for item in _my_queued(caller, mine) if item.id == number), None)
             sender = filed.sender.session_id if filed is not None and filed.sender is not None else sender  # as filed
-    facts, unchecked = _gpu_facts(env, now, caller, _claude_facts(root, env, now, caller, mine, number, state_of),
-                                  line, needs)
+    try:
+        facts, unchecked = _gpu_facts(env, now, caller, _claude_facts(root, env, now, caller, mine, number,
+                                                                      state_of), line, needs)
+    except gpu.GpuBusy as busy:  # review M1: a wait, never a broken command
+        from sessions_busy import MACHINE_BUSY  # the command's own import, as run_gpu's
+        print(busy)
+        return MACHINE_BUSY
     decision = go_decision(facts, line, now)
     waiter = ''
     if sender and decision.kind in AFTER_SENDER:  # the one rule needing the directory: built only when it can answer
@@ -97,8 +103,8 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
             waiter = directory.display.get(directory.aliases.get(sender, sender), sender[:8])
     code = _claude_answer(root, caller, mine, previous, now, line, facts, decision, waiter,
                           lambda: _repository(root, env, now, caller))
-    if unchecked:
-        print(GPU_UNCHECKED)
+    if unchecked is not None:
+        print(unchecked)
     if code == 0:
         _go_job(caller, mine, now, line, number)
         once_saved(lambda: print_decisions(caller.root, env, line))  # after the start is saved; never changes `code`
@@ -133,6 +139,7 @@ class GoFacts:
     coordinator_running: bool = True
     gpu_holder: str | None = None  # the stop text naming the other kind's holder (blocked_text); Claude go only
     gpu_kind: str | None = None  # the task's GPU need: engine or local
+    gpu_stuck: str | None = None  # the stuck line a GPU stop writes; None: the caller's own engine step
 
 
 @dataclasses.dataclass(frozen=True)
@@ -253,26 +260,58 @@ def _claude_facts(root: Path, env: Mapping[str, str], now: datetime, caller: Cal
 
 
 def _gpu_facts(env: Mapping[str, str], now: datetime, caller: Caller, facts: GoFacts, line: str,
-               needs: str | None) -> tuple[GoFacts, bool]:
+               needs: str | None) -> tuple[GoFacts, str | None]:
     """j272 D5b: the task's GPU need (`needs`, else its job's recorded one) and the other kind's holder. Untagged:
     facts unchanged, nothing written. A rule before the GPU's answering (dropped, held): no check, no waiter.
     Else this session's freed entries are taken off, then one check-and-set (gpu_wait) records the waiter when
-    held. Reads server.json without its lock, never writes it (D2d). True: the record unreachable, not checked."""
+    held. Reads server.json without its lock, never writes it (D2d). With a line: the record unreachable, not
+    checked; the line says where and why (review M5). gpu.lock busy past its wait: GpuBusy."""
     job = f'j{facts.number}' if facts.number is not None else ''
     try:
         kind = needs or (gpu.need_of(env, caller.root, job) if job else None)
         if kind is None:
-            return facts, False
+            return facts, None
         facts = dataclasses.replace(facts, gpu_kind=kind)
         if GO_KINDS.index(go_decision(facts, line, now).kind) < GO_KINDS.index('gpu_held'):
-            return facts, False
+            return facts, None
         gpu.consume_freed(env, caller.root, caller.session_id, now)
         servers, probed = gpu._gathered(env) if kind == 'engine' else ([], [])  # local: only engine holds block
         blocker = gpu.gpu_wait(env, kind, now, servers, probed, gpu.job_open,
                                gpu.Waiter(gpu.root_key(caller.root), caller.session_id, job, kind))
-    except gpu.GpuUnreachable:
-        return facts, True
-    return dataclasses.replace(facts, gpu_holder=gpu.blocked_text(blocker) if blocker is not None else None), False
+    except gpu.GpuUnreachable as error:
+        return facts, ' '.join(gpu.NOT_CHECKED.format(error=error).splitlines())
+    if blocker is None:
+        return facts, None
+    stuck = f'{GPU_STUCK}{gpu.held_line(blocker)}; task: {line}'
+    own = gpu.own_hold(blocker, caller.root, caller.session_id)  # review M3: only its release frees it
+    return dataclasses.replace(facts, gpu_holder=gpu.refused_text(blocker, caller.root, caller.session_id),
+                               gpu_stuck=None if own else stuck if len(stuck) <= LINE_MAX
+                               else stuck[:LINE_MAX - 1] + '…'), None
+
+
+def _set_gpu_stuck(caller: Caller, mine: SessionFile | None, previous: Path | None, now: datetime, text: str,
+                   number: int | None) -> None:
+    """D2b (review I1): go's GPU stop as the caller's stuck line on `blocked`, tied to its own open job; written
+    straight into its own file (run_status would print). The same line already there: no write (keeps its since)."""
+    status = mine.status if mine is not None else None
+    if status is not None and status.stuck == text and status.stuck_on == 'blocked':
+        return
+    payload = _payload(mine, caller.session_id)
+    old = payload['status'] or {'doing': '', 'next': [], 'stuck': '', 'at': ''}
+    tied = number is not None and any(job['id'] == number for job in _own_jobs(caller, mine))
+    payload['status'] = {**_unstuck(old), 'stuck': text, 'stuckOn': 'blocked',
+                         **({'stuckJob': number} if tied else {}), 'at': _stamp(now)}
+    _write_own(caller, payload, previous, 'set the stuck line')
+
+
+def _clear_gpu_stuck(caller: Caller, mine: SessionFile | None, previous: Path | None, now: datetime) -> None:
+    """A Go that records no start (no coordinator, the coordinator) clears go's own GPU stuck line, only that one."""
+    status = mine.status if mine is not None else None
+    if status is None or status.stuck_on != 'blocked' or not status.stuck.startswith(GPU_STUCK):
+        return
+    payload = _payload(mine, caller.session_id)
+    payload['status'] = {**_unstuck(payload['status']), 'at': _stamp(now)}
+    _write_own(caller, payload, previous, 'clear the stuck line')
 
 
 def _repository(root: Path, env: Mapping[str, str], now: datetime, caller: Caller) -> str | None:
@@ -326,6 +365,8 @@ def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previou
         return _holder_name(root, coordinator, caller.records)
 
     if kind in PLAIN:
+        if decision.code == 0:
+            _clear_gpu_stuck(caller, mine, previous, now)
         print(PLAIN[kind])
     elif kind == 'dropped':
         print(f'STOP: j{number} is in p{facts.project}, dropped. Ask the user: drop it (job j{number} drop) or unlink '
@@ -336,6 +377,11 @@ def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previou
               f'says so and you run job j{number} current.')
     elif kind == 'gpu_held':
         print(facts.gpu_holder)
+        try:
+            if facts.gpu_stuck is not None:
+                _set_gpu_stuck(caller, mine, previous, now, facts.gpu_stuck, number)
+        except WriteFailed as failed:  # the stop stands without its stuck line
+            print(GPU_NO_STUCK.format(why=failed))
     elif kind == 'started':
         if mine is not None and mine.status is not None and mine.status.stuck:  # resumed: no longer stuck (§2)
             payload = _payload(mine, caller.session_id)
