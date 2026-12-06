@@ -9,6 +9,7 @@ const {
   tmuxName, terminalOptions, terminalAsk, openAllTargets, tabOwner, seenMerge,
   askMatches, printable, projectFolder, sessionsScript, reopenAllowed, closeAllowed, tabNames, clearLineKeys,
   resumeTerminalName, openGoneWarning, noOpenCommand, noOpenCommandAll, contributesCommand,
+  targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS,
 } = require('../board.js')
 
 const data = { board: { projectName: 'Acme', sessions: [] }, error: null, mod: { writtenAt: '2026-10-13T20:00:00.000Z' } }
@@ -526,4 +527,66 @@ test('contributesCommand (j347 I1): package.json lists the command among its con
   for (const odd of [null, undefined, {}, { contributes: null }, { contributes: { commands: 'x' } }, { contributes: { commands: [null] } }])
     assert.equal(contributesCommand(odd, 'claude-vscode.editor.open'), false)
   assert.equal(noOpenCommandAll('2.9.0'), 'Claude Code 2.9.0 has no open command: open the tabs by hand.')
+})
+
+// ---- j348: a session whose tab lives in another window: its space's folder, the focus ask -----------------------------
+
+test('findFolder: a window on a folder inside the project finds the board above it; its own board comes first', () => {
+  const board = root => path.join(root, '.claude', 'session-roles', 'dashboard')
+  const has = new Set([path.join(board('C:/p'), 'index.html')])
+  const exists = p => has.has(p)
+  assert.equal(findFolder([path.join('C:/p', 'ships')], '', exists), board('C:/p'))
+  assert.equal(findFolder([path.join('C:/p', 'a', 'b')], '', exists), board('C:/p'))
+  has.add(path.join(board(path.join('C:/p', 'ships')), 'index.html'))
+  assert.equal(findFolder([path.join('C:/p', 'ships')], '', exists), board(path.join('C:/p', 'ships')))
+  assert.equal(findFolder(['C:/q'], '', exists), null)
+})
+
+const SHIPS_ID = '5061669f-b8b8-4b80-be10-20554cbb8a6c'
+const spaced = (row, spaces) => ({ ...data, board: { projectName: 'Acme', sessions: [], notRunning: [], closedBars: [], ...row, spaces } })
+const BOARD_AT = path.join('C:/p', '.claude', 'session-roles', 'dashboard')
+
+test('targetFolder: the first folder of the session space, against the project the board sits in', () => {
+  const spaces = [{ name: 'Fleet', purpose: '', sessions: ['guns'], folders: ['ships', 'docks'] }]
+  const running = spaced({ sessions: [{ id: SHIPS_ID, name: 'guns', space: 'Fleet' }] }, spaces)
+  assert.equal(targetFolder(running, SHIPS_ID, BOARD_AT), path.resolve('C:/p', 'ships'))
+  const closed = spaced({ notRunning: [{ id: SHIPS_ID, name: 'guns', open: 0, doing: null, space: 'Fleet' }] }, spaces)
+  assert.equal(targetFolder(closed, SHIPS_ID, BOARD_AT), path.resolve('C:/p', 'ships'))
+  const bar = spaced({ closedBars: [{ id: SHIPS_ID, name: 'guns', space: 'Fleet', work: 0, ready: 0, openMe: false }] }, spaces)
+  assert.equal(targetFolder(bar, SHIPS_ID, BOARD_AT), path.resolve('C:/p', 'ships'))
+  const absolute = spaced({ sessions: [{ id: SHIPS_ID, name: 'guns', space: 'Fleet' }] },
+    [{ name: 'Fleet', purpose: '', sessions: [], folders: [path.resolve('D:/elsewhere')] }])
+  assert.equal(targetFolder(absolute, SHIPS_ID, BOARD_AT), path.resolve('D:/elsewhere'))
+})
+
+test('targetFolder: no space, an unknown space, no folders, no session or no data: none', () => {
+  const spaces = [{ name: 'Fleet', purpose: '', sessions: [], folders: [] }]
+  assert.equal(targetFolder(spaced({ sessions: [{ id: SHIPS_ID, name: 'guns', space: null }] }, spaces), SHIPS_ID, BOARD_AT), null)
+  assert.equal(targetFolder(spaced({ sessions: [{ id: SHIPS_ID, name: 'guns', space: 'Fleet' }] }, spaces), SHIPS_ID, BOARD_AT), null)
+  assert.equal(targetFolder(spaced({ sessions: [{ id: SHIPS_ID, name: 'guns', space: 'Other' }] }, spaces), SHIPS_ID, BOARD_AT), null)
+  assert.equal(targetFolder(spaced({ sessions: [{ id: SHIPS_ID, name: 'guns', space: 'Fleet' }] }, undefined), SHIPS_ID, BOARD_AT), null)
+  assert.equal(targetFolder(spaced({}, spaces), SHIPS_ID, BOARD_AT), null)
+  assert.equal(targetFolder(null, SHIPS_ID, BOARD_AT), null)
+})
+
+test('sameFolder: one folder however written; case counts only off Windows', () => {
+  assert.equal(sameFolder(path.join('C:/p', 'ships'), path.join('C:/p', 'x', '..', 'ships'), process.platform), true)
+  assert.equal(sameFolder(path.resolve('C:/p/ships'), path.resolve('C:/p/ships') + path.sep, process.platform), true)
+  assert.equal(sameFolder(path.resolve('C:/p/Ships'), path.resolve('C:/p/ships'), 'win32'), true)
+  assert.equal(sameFolder(path.resolve('C:/p/Ships'), path.resolve('C:/p/ships'), 'linux'), false)
+  assert.equal(sameFolder(path.resolve('C:/p/ships'), path.resolve('C:/p/docks'), 'win32'), false)
+})
+
+test('focusAsk: id and folder while younger than FOCUS_ASK_SECONDS; null when stale or not an ask; undefined mid-write', () => {
+  const now = Date.parse('2026-12-06T12:00:00.000Z')
+  const ask = (at, extra = {}) => JSON.stringify({ id: SHIPS_ID, folder: 'C:/p/ships', at: new Date(at).toISOString(), ...extra })
+  assert.equal(FOCUS_ASK_SECONDS, 60)
+  assert.deepEqual(focusAsk(ask(now - 59_000), now), { id: SHIPS_ID, folder: 'C:/p/ships' })
+  assert.equal(focusAsk(ask(now - 61_000), now), null)
+  assert.equal(focusAsk(ask(now + 60_000), now), null)
+  assert.equal(focusAsk(ask(now, { folder: '' }), now), null)
+  assert.equal(focusAsk(ask(now, { folder: 7 }), now), null)
+  assert.equal(focusAsk(JSON.stringify({ id: SHIPS_ID, folder: 'C:/p' }), now), null)
+  assert.equal(focusAsk('null', now), null)
+  assert.equal(focusAsk('{"id": "', now), undefined)
 })

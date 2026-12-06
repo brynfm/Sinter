@@ -21,7 +21,7 @@ const {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalFor, sessionOf,
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, terminalOptions, terminalAsk,
   openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
-  contributesCommand, noOpenCommandAll,
+  contributesCommand, noOpenCommandAll, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS,
 }: BoardApi = require('./board.js')
 const { beforeOpen, putBackAfterOpen }: FocusBackApi = require('./focusback.js')
 
@@ -43,6 +43,8 @@ const OPENED = 'opened.json' // {id: openedAt ms}: sessions the coordinator's re
 const OPENED_KEEP_MS = 7 * 24 * 3_600_000 // older entries are pruned on each write
 const CLOSE_ASK = 'close.json' // {id, at}: sessions.py close-ask asks a coordinator-opened idle session's tab closed
 const CLOSE_CLAIMED = 'close.claimed.json' // the close ask, renamed by the window that took it
+const FOCUS_ASK = 'focus.json' // {id, folder, at} (j348): Open on a session another window holds; FocusAsks takes it
+const FOCUS_CLAIMED = 'focus.claimed.json' // the focus ask, renamed by the window that took it
 const MOST_RAISED = 3 // at once; the mod already sums a crowd into one
 const STATE_TIMEOUT_MS = 15_000 // sessions.py state reads the records and the files: seconds at most
 // Close's fresh sessions.py board --json (final review M-d): 0.3 s, 84 kB measured 2026-11-24; can take seconds (git
@@ -155,6 +157,7 @@ class BoardView implements vs.WebviewViewProvider {
   declare focusBacks: Set<() => void> // those waits' end functions (focusback.ts), run on deactivate
   declare openingAll: boolean
   declare route: OpenRoute
+  declare focusTimer: ReturnType<typeof setTimeout> | null // j348 D4: this window's focus ask, until taken or lapsed
 
   constructor() {
     this.route = new OpenRoute()
@@ -171,6 +174,7 @@ class BoardView implements vs.WebviewViewProvider {
     this.frontPending = new Set()
     this.focusBacks = new Set()
     this.openingAll = false // open all is going through the tabs
+    this.focusTimer = null
   }
 
   locate(): string | null {
@@ -194,7 +198,7 @@ class BoardView implements vs.WebviewViewProvider {
     view.webview.onDidReceiveMessage((received: unknown) => {
       const message = received as PageMessage | null | undefined // webview content: each handler checks what it uses
       if (message && message.type === 'ready') this.send(true)
-      if (message && message.type === 'open') this.openSession(message.id, message.name)
+      if (message && message.type === 'open') this.openClicked(message.id, message.name)
       if (message && message.type === 'request') this.request(message)
       if (message && message.type === 'terminal') this.terminal(message.id)
       if (message && message.type === 'run') this.run(message.session, message.ask)
@@ -606,6 +610,43 @@ class BoardView implements vs.WebviewViewProvider {
       vscode.window.setStatusBarMessage(`Could not bring ${name} forward.`, 5000))
   }
 
+  // j348 D2: Open on a session with no Claude tab here whose space's first folder (targetFolder) is no folder of this
+  // window: a focus ask for the window on that folder (FocusAsks), and VS Code asked to bring that window forward or open
+  // one (forceNewWindow: without it this window would be replaced). Else as openSession. One ask at a time: a new click
+  // replaces one not yet taken.
+  openClicked(id: string, name: string | null): void {
+    const folder = this.folder || this.locate()
+    const target = folder && typeof id === 'string' && SESSION_ID.test(id) ? targetFolder(this.latest, id, folder) : null
+    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
+    if (!folder || !target || typeof name !== 'string' || !name || claudeTabs().some(tab => tabNames(tab.label, name)) ||
+      roots.some(root => sameFolder(root, target, process.platform))) {
+      this.openSession(id, name)
+      return
+    }
+    clearTimeout(this.focusTimer ?? undefined)
+    this.focusTimer = null
+    const file = path.join(folder, FOCUS_ASK)
+    const text = JSON.stringify({ id, folder: target, at: new Date().toISOString() })
+    if (!writeAtomic(file, text)) {
+      vscode.window.setStatusBarMessage(`Could not ask for ${name}'s window: open it in ${target}.`, 5000)
+      return
+    }
+    // D4: still there, this click's, after FOCUS_ASK_SECONDS: no window took it.
+    this.focusTimer = setTimeout(() => {
+      this.focusTimer = null
+      try {
+        if (fs.readFileSync(file, 'utf8') !== text) return
+        fs.unlinkSync(file)
+      } catch {
+        return // taken, or replaced and gone
+      }
+      vscode.window.setStatusBarMessage(`No window took ${name}: open it in ${target}.`, 5000)
+    }, FOCUS_ASK_SECONDS * 1000)
+    void new Promise(resolve => resolve(vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(target),
+      { forceNewWindow: true }))).catch(() => vscode.window.setStatusBarMessage(`Could not open ${target}.`, 5000))
+    vscode.window.setStatusBarMessage(`Opening ${name} in its window (${path.basename(target)}).`, 5000)
+  }
+
   // VS Code's theme, for the pages a browser opens: beside the board and any roadmap. A failed write: that tab keeps its own.
   writeTheme(): void {
     const folder = this.folder || this.locate()
@@ -892,6 +933,61 @@ class CloseAsks extends BoardAsk {
   }
 }
 
+// j348 D3: Open on another window's board (focus.json, BoardView.openClicked): taken only by a window with the ask's
+// folder among its workspace folders (sameFolder), while fresh (FOCUS_ASK_SECONDS: a window just opened for it is still
+// starting). Claim = rename to focus.claimed.json. That window comes forward, then brings the session's tab forward, or
+// with none here reopens it as a Reopen click does (state first; never recorded as the coordinator's). A stale ask:
+// removed by any window, acted on by none.
+class FocusAsks extends BoardAsk {
+  constructor(locate: () => string | null, board: BoardView) {
+    super(locate, FOCUS_ASK, board)
+  }
+
+  claim(file: string): boolean {
+    try {
+      fs.renameSync(file, path.join(path.dirname(file), FOCUS_CLAIMED))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  check(): void {
+    const file = this.file
+    if (!file) return
+    let text
+    try {
+      text = fs.readFileSync(file, 'utf8')
+    } catch {
+      return // none waiting
+    }
+    const ask = focusAsk(text, Date.now())
+    if (ask === undefined) return // caught mid-write: left for its next change
+    if (ask === null) {
+      try {
+        fs.unlinkSync(file)
+      } catch {
+        // another window removed it first
+      }
+      return
+    }
+    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
+    if (!roots.some(root => sameFolder(root, ask.folder, process.platform))) return // another window's
+    if (this.claim(file) && SESSION_ID.test(ask.id)) this.open(ask.id, path.dirname(file), true)
+  }
+
+  act(id: string, data: DashboardData, folder: string): void {
+    try {
+      void Promise.resolve(vscode.commands.executeCommand('workbench.action.focusWindow')).catch(() => {})
+    } catch {
+      // coming forward is a nicety: the tab still opens
+    }
+    const name = sessionOf(data, id)?.name
+    if (name && claudeTabs().some(tab => tabNames(tab.label, name))) this.board.openSession(id, name)
+    else this.board.reopen(id, data, folder, false)
+  }
+}
+
 // j209 U2: the Claude tab in front is stamped seen (`seen.json`) on a start, on each window state change, on a tab
 // change, and every SEEN_STAMP_MS, only while focused AND active (`focused` = OS foreground only: a window left in front
 // is not in use, final review I1; `active` = interacted with lately: VS Code drops it after a short idle). Stamped for
@@ -1078,11 +1174,13 @@ function activate(context: vs.ExtensionContext): void {
   const asks = new TerminalAsks(() => board.locate(), board)
   const reopens = new ReopenAsks(() => board.locate(), board)
   const closes = new CloseAsks(() => board.locate(), board)
+  const focuses = new FocusAsks(() => board.locate(), board)
   const seen = new SeenStamp(() => board.locate(), () => board.latest, id => board.frontPending.has(id))
   notices.start()
   asks.start()
   reopens.start()
   closes.start()
+  focuses.start()
   seen.start()
   board.writeTheme()
   context.subscriptions.push(
@@ -1097,6 +1195,7 @@ function activate(context: vs.ExtensionContext): void {
       asks.start()
       reopens.start()
       closes.start()
+      focuses.start()
       seen.start()
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
@@ -1105,6 +1204,7 @@ function activate(context: vs.ExtensionContext): void {
       asks.start()
       reopens.start()
       closes.start()
+      focuses.start()
       seen.start()
     }),
     vscode.window.onDidChangeWindowState(state => seen.write(state)),
@@ -1119,6 +1219,8 @@ function activate(context: vs.ExtensionContext): void {
     { dispose: () => asks.stop() },
     { dispose: () => reopens.stop() },
     { dispose: () => closes.stop() },
+    { dispose: () => focuses.stop() },
+    { dispose: () => clearTimeout(board.focusTimer ?? undefined) },
     { dispose: () => seen.stop() },
   )
 }

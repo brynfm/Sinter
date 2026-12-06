@@ -2012,3 +2012,130 @@ test('a Claude Code version not seen before runs sessions.py routes once, hidden
     for (const s of [...first.subscriptions, ...second.subscriptions]) s.dispose()
   }
 })
+
+// ---- j348: Open on a session whose tab lives in another window: focus.json, claimed by that window --------------------
+
+const focusFile = () => path.join(dashboard(), 'focus.json')
+const focusClaimed = () => path.join(dashboard(), 'focus.claimed.json')
+const shipsFolder = () => path.resolve(root, 'ships')
+const FLEET = [{ name: 'Fleet', purpose: '', sessions: ['guns', 'weapons'], folders: ['ships'] }]
+// guns (GUNS) running, weapons (LOST) closed, both in the Fleet space, whose folder is <root>/ships.
+const fleetBoard = () => ({
+  ...DATA,
+  board: { projectName: 'Acme', coordinator: null, sessions: [{ id: GUNS, name: 'guns', space: 'Fleet' }],
+    notRunning: [{ id: LOST, name: 'weapons', open: 1, queued: 0, doing: null, space: 'Fleet' }], closedBars: [], spaces: FLEET },
+})
+const writeFocus = (id, at = new Date().toISOString(), folder = shipsFolder()) => {
+  const text = JSON.stringify({ id, folder, at })
+  fs.writeFileSync(focusFile(), text)
+  return text
+}
+
+test('Open on a session in another window: focus.json beside the asks, then openFolder on its folder in a new window', () => {
+  const v = ready(fleetBoard())
+  const before = Date.now()
+  v.say({ type: 'open', id: GUNS, name: 'guns' })
+  const ask = JSON.parse(fs.readFileSync(focusFile(), 'utf8'))
+  assert.equal(ask.id, GUNS)
+  assert.equal(ask.folder, shipsFolder())
+  assert.ok(Date.parse(ask.at) >= before - 1000 && Date.parse(ask.at) <= Date.now())
+  assert.equal(fake.ran.length, 1)
+  const [command, target, options] = fake.ran[0]
+  assert.equal(command, 'vscode.openFolder')
+  assert.equal(target.fsPath, shipsFolder())
+  assert.deepEqual(options, { forceNewWindow: true })
+  assert.deepEqual(fake.status, ['Opening guns in its window (ships).'])
+})
+
+test('Open as before: its tab here, its folder this window, no space, or a name-less session: no focus ask', () => {
+  const v = ready(fleetBoard())
+  fake.tabs = [['guns', CLAUDE_TAB]]
+  v.say({ type: 'open', id: GUNS, name: 'guns' })
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', GUNS]])
+  fake.tabs = []
+  fake.ran = []
+  fake.roots = [root, path.join(shipsFolder(), '.')]
+  v.say({ type: 'open', id: GUNS, name: 'guns' })
+  assert.deepEqual(fake.ran, [])
+  assert.match(fake.status.join(' | '), /guns is not open in this window/)
+  fake.roots = [root]
+  const noSpace = fleetBoard()
+  noSpace.board.sessions[0].space = null
+  const w = ready(noSpace)
+  fake.status = []
+  w.say({ type: 'open', id: GUNS, name: 'guns' })
+  w.say({ type: 'open', id: GUNS, name: null })
+  assert.deepEqual(fake.ran, [])
+  assert.match(fake.status.join(' | '), /guns is not open in this window/)
+  assert.match(fake.status.join(' | '), /has no name yet/)
+  assert.equal(fs.existsSync(focusFile()), false)
+})
+
+test('a window on the space folder claims a fresh focus ask: focusWindow, then its tab forward; no state, no opened.json', () => {
+  writeBoard(fleetBoard())
+  fake.tabs = [['guns', CLAUDE_TAB]]
+  const text = writeFocus(GUNS)
+  fake.roots = [shipsFolder()]
+  fake.foldersChanged()
+  assert.equal(fs.existsSync(focusFile()), false)
+  assert.equal(fs.readFileSync(focusClaimed(), 'utf8'), text)
+  assert.deepEqual(fake.ran, [['workbench.action.focusWindow'], ['claude-vscode.editor.open', GUNS]])
+  assert.deepEqual(fake.execs, [])
+})
+
+test("a claimed focus ask with no tab here: state first, then the conversation opens, never recorded as the coordinator's", async () => {
+  writeBoard(fleetBoard())
+  writeFocus(LOST)
+  fake.roots = [shipsFolder()]
+  fake.foldersChanged()
+  await tick()
+  assert.equal(fake.execs.length, 1)
+  assert.deepEqual(fake.execs[0][1].slice(1), ['state', LOST])
+  assert.deepEqual(fake.ran, [['workbench.action.focusWindow'], ['claude-vscode.editor.open', LOST]])
+  assert.equal(fs.existsSync(path.join(dashboard(), 'opened.json')), false)
+  assert.equal(boardView().openedHere.has(LOST), false)
+})
+
+test('a focus ask for another folder is left alone; a stale one is removed and acted on by no window', () => {
+  writeBoard(fleetBoard())
+  const text = writeFocus(GUNS)
+  fake.tabs = [['guns', CLAUDE_TAB]]
+  fake.foldersChanged() // this window holds the project root only
+  assert.equal(fs.readFileSync(focusFile(), 'utf8'), text)
+  assert.deepEqual(fake.ran, [])
+  writeFocus(GUNS, new Date(Date.now() - 61_000).toISOString())
+  fake.foldersChanged()
+  assert.equal(fs.existsSync(focusFile()), false)
+  assert.equal(fs.existsSync(focusClaimed()), false)
+  assert.deepEqual(fake.ran, [])
+})
+
+test('no window takes the focus ask in FOCUS_ASK_SECONDS: the asking window says so and removes it', (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  const v = ready(fleetBoard())
+  v.say({ type: 'open', id: GUNS, name: 'guns' })
+  mock.timers.tick(59_999)
+  assert.equal(fs.existsSync(focusFile()), true)
+  mock.timers.tick(1)
+  assert.equal(fs.existsSync(focusFile()), false)
+  assert.equal(fake.status.at(-1), `No window took guns: open it in ${shipsFolder()}.`)
+})
+
+test('a taken focus ask brings no timeout line; a new click replaces an unclaimed one and only it times out', (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  const v = ready(fleetBoard())
+  v.say({ type: 'open', id: GUNS, name: 'guns' })
+  fs.renameSync(focusFile(), focusClaimed()) // the other window took it
+  mock.timers.tick(60_000)
+  assert.equal(fake.status.some(s => s.startsWith('No window took')), false)
+  v.say({ type: 'open', id: GUNS, name: 'guns' })
+  mock.timers.tick(30_000)
+  v.say({ type: 'open', id: LOST, name: 'weapons' })
+  assert.equal(JSON.parse(fs.readFileSync(focusFile(), 'utf8')).id, LOST)
+  mock.timers.tick(30_000)
+  assert.equal(fake.status.some(s => s.startsWith('No window took')), false)
+  mock.timers.tick(30_000)
+  assert.deepEqual(fake.status.filter(s => s.startsWith('No window took')), [`No window took weapons: open it in ${shipsFolder()}.`])
+})

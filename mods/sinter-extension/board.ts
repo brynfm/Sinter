@@ -58,14 +58,57 @@ const themeScript = (name: unknown, light: boolean): string => {
 }
 
 // Where the board is: the setting, else `.claude/session-roles/dashboard` in the first workspace folder that has
-// one, else null.
+// one, else in the nearest folder above one (j348 D3: a window on a space folder inside the project sees the project's
+// one board, and so its focus asks), else null.
 const findFolder = (workspacePaths: string[], setting: string | undefined, exists: (file: string) => boolean): string | null => {
   if (setting && setting.trim()) return setting.trim()
+  const boardIn = (folder: string): string => path.join(folder, '.claude', 'session-roles', 'dashboard')
+  for (const root of workspacePaths)
+    if (exists(path.join(boardIn(root), 'index.html'))) return boardIn(root)
   for (const root of workspacePaths) {
-    const folder = path.join(root, '.claude', 'session-roles', 'dashboard')
-    if (exists(path.join(folder, 'index.html'))) return folder
+    for (let up = path.dirname(root); ; up = path.dirname(up)) {
+      if (exists(path.join(boardIn(up), 'index.html'))) return boardIn(up)
+      if (path.dirname(up) === up) break
+    }
   }
   return null
+}
+
+// j348 D1: the folder a session's tab lives in: the first folder of its space (board `spaces`, the row's `space`),
+// resolved against the project three up from the board (sessions.py reads `project / folder`); null when it has no
+// space or its space no folders.
+const targetFolder = (data: DashboardData | null | undefined, id: string, board: string): string | null => {
+  const b = data && data.board
+  if (!b) return null
+  const rows: { id: string; space?: string | null }[] = [...(b.sessions || []), ...(b.notRunning || []), ...(b.closedBars || [])]
+  const row = rows.find(r => r && r.id === id)
+  const space = row && row.space ? (b.spaces || []).find(s => s && s.name === row.space) : undefined
+  const first = space && Array.isArray(space.folders) ? space.folders[0] : undefined
+  return typeof first === 'string' && first.trim() ? path.resolve(path.join(board, '..', '..', '..'), first.trim()) : null
+}
+
+// j348 D2/D3: two paths name one folder: normalised, case ignored on Windows. A multi-root window matches by its
+// folders one at a time; VS Code's openFolder never picks it (D5).
+const sameFolder = (a: string, b: string, platform: string): boolean => {
+  const norm = (p: string): string => (platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p))
+  return norm(a) === norm(b)
+}
+
+// j348 focus.json, {id, folder, at}: its id and folder while younger than FOCUS_ASK_SECONDS (a new window's start fits;
+// 5 s of clock skew allowed); null when stale or not an ask; undefined when not JSON (caught mid-write).
+const FOCUS_ASK_SECONDS = 60
+const focusAsk = (text: string, now: number): { id: string; folder: string } | null | undefined => {
+  let ask: unknown
+  try {
+    ask = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  if (!ask || typeof ask !== 'object') return null
+  const { id, folder, at } = ask as Record<string, unknown>
+  if (typeof id !== 'string' || typeof folder !== 'string' || !folder || typeof at !== 'string') return null
+  const when = Date.parse(at)
+  return when > now - FOCUS_ASK_SECONDS * 1000 && when < now + 5_000 ? { id, folder } : null
 }
 
 // The mod's notices this window has not raised: numbered after the last raised here or in another window (`shown`),
@@ -389,7 +432,7 @@ const api = {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalName, terminalFor, sessionOf,
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, tmuxName, terminalOptions,
   terminalAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
-  noOpenCommandAll, contributesCommand,
+  noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS,
 }
 module.exports = api
 export type BoardApi = typeof api
