@@ -2,7 +2,7 @@
 
 Reader: the change manager and approvers; it decides approval. It answers what we are doing, what happens if it
 goes wrong, and why that is acceptable. An approver who reads only the header and the Executive Summary knows what
-changes, why and when; Risk and Impact (STAC) lets them decide; every section below it is the evidence. Execution
+changes, why and when; Risk and Impact lets them decide; every section below it is the evidence. Execution
 detail lives in the runbook (format: runbook.md), named in the header.
 
 ## Shape
@@ -14,24 +14,24 @@ In this order, within these budgets; the whole record under 1000 words. A gap re
 | 1 | Header | title; drafted line; verdict line; sources; runbook link | 6 lines |
 | 2 | Executive Summary | at most three sentences: what changes (system, action); why (the driver); when, and the service impact | 70 words |
 | 3 | Description and Justification | what changes in detail; the driver (incident, advisory, vulnerability, milestone, capacity, end of support); material changes; known issues inherited at the target version | 200 words |
-| 4 | Risk and Impact (STAC) | Scope; Technical impact and blast radius; Worst case; Abort-safe and contingency; Working hours; Approvals; Communication | 250 words |
-| 5 | Identity | related services, category, summary | 50 words |
+| 4 | Risk and Impact | Affected services and users; Impact during the change; Risk; Backout readiness; Change window; Approvals; Communication | 250 words |
+| 5 | Summary and Services | the summary line; affected services or configuration items; category when the profile has one | 50 words |
 | 6 | Schedule | start, end, computed fields as `_(computed by <ITSM>)_` | 4 lines |
-| 7 | Classification | one line per field: the profile's, else built-in | one line each |
-| 8 | Implementation Shape | stages, what each does to the service, elapsed time, then `Full steps: <runbook link>` | 80 words |
-| 9 | Validation | where proven before production; what proves success; what triggers backout | 110 words |
-| 10 | Backout | the revert path in outline; abort-safe or not; how long; then `Full steps: <runbook link>` | 90 words |
+| 7 | Classification | one line per field: the profile's, else change type, risk, impact (below) | one line each |
+| 8 | Implementation Plan | stages, what each does to the service, elapsed time, then `Full steps: <runbook link>` | 80 words |
+| 9 | Test Plan | where proven before production; what proves success; what triggers backout | 110 words |
+| 10 | Backout Plan | the revert path in outline; abort-safe or not; how long; then `Full steps: <runbook link>` | 90 words |
 
 The gate needs these headings exactly, in this order, the first right after the header: `## Executive Summary`,
-`## Description and Justification`, `## Risk and Impact (STAC)`, `## Identity`, `## Schedule`, `## Classification`,
-`## Implementation Shape`, `## Validation`, `## Backout`. `## Outcome` (step 12) and any gate log come after the
-approved body and are not budgeted.
+`## Description and Justification`, `## Risk and Impact`, `## Summary and Services`, `## Schedule`, `## Classification`,
+`## Implementation Plan`, `## Test Plan`, `## Backout Plan`. `## Outcome` (step 12) and any gate log come after the
+approved body and are not budgeted. A draft still on an earlier heading gets a gate message naming its new one.
 
 Header. No em-dash anywhere in the record (the gate counts it): an empty field reads `none`.
 
     # Patch vault cluster firmware to 4.2.1
     Drafted 2026-10-17 · Ticket: none · Status: draft
-    **Verdict:** risk=Low · impact=transparent · abort-safe=yes · window 2026-10-20 18:00→19:00 (out-of-hours)
+    **Verdict:** risk=Low · impact=Low · abort-safe=yes · window 2026-10-20 18:00→19:00 (out-of-hours)
     Sources: <doc ids or paths>; <vendor release notes>
     Runbook: 2026-10-20-patch-vault-cluster-firmware-runbook.md
 
@@ -45,25 +45,31 @@ Executive Summary: three sentences, in this order, plain words an approver outsi
     certificate rotation defect that stops secret reads at renewal. The work runs on 2026-10-20 from 18:00 to 19:00,
     and users notice nothing because the peer node serves throughout.
 
-Risk and Impact (STAC): seven labels, each a conclusion the approver can act on.
+Risk and Impact: seven labels, each a conclusion the approver can act on.
 
-    **Scope.** Two 100 G optical links between core01/02 and dist03/04. Physical only; no switch configuration is written.
-    **Technical impact and blast radius.** Po10 reaching forwarding flushes the MAC tables on dist03/04, flooding unicast
+    **Affected services and users.** Two 100 G optical links between core01/02 and dist03/04, and the users behind
+    dist03/04. Physical only; no switch configuration is written.
+    **Impact during the change.** Po10 reaching forwarding flushes the MAC tables on dist03/04, flooding unicast
     on every VLAN including 602 (storage) until relearn. Sub-second, no packet loss.
-    **Worst case.** A link flaps during the patch and the flush repeats until it is unplugged.
-    **Abort-safe and contingency.** Yes: unplug the fibre; nothing to revert.
-    **Working hours.** Out-of-hours from 18:00, putting the MAC flush outside business hours.
+    **Risk.** Low. Worst case: a link flaps during the patch and the flush repeats until it is unplugged.
+    **Backout readiness.** Abort-safe: unplug the fibre; nothing to revert.
+    **Change window.** Out-of-hours from 18:00, putting the MAC flush outside business hours.
     **Approvals.** Peer reviewer plus team lead, change board notified.
     **Communication.** Network owner and monitoring on-call before; both again at close.
 
 ## Built-in fields (no profile)
 
-Related services; category (free text); summary; description and justification; start; end; environment (free
-text); internet-facing (yes or no: reachable from the public internet); reason (enhancement, incident, maintenance,
-project, other); risk (Low, Medium, High, from the risk evaluation); impact (transparent, degradation, outage);
-implementation; pre-implementation testing; post-implementation testing (each test re-runnable, its pass criterion,
-who runs it, which failures trigger backout); backout (trigger, steps, post-backout check; irreversible: say so and
-give the forward-recovery path).
+The common core of stock ITSM change forms: summary; description; justification; change type (Standard, Normal,
+Emergency); risk (Low, Medium, High, from the risk evaluation); impact (Low, Medium, High); affected services or
+configuration items; planned start; planned end; implementation plan; test plan (before and after implementation:
+each test re-runnable, its pass criterion, who runs it, which failures trigger backout); backout plan (trigger, steps,
+post-backout check; irreversible: say so and give the forward-recovery path); approvals. A profile's fields and values
+override these; its computed fields read `_(computed by <ITSM>)_`.
+
+Impact: Low = users notice nothing; Medium = reduced capability in the window; High = the service unavailable to some
+users in the window. Change type with no ITSM to decide it: Standard only when the profile or the user names it a
+pre-approved routine change; Emergency when it restores or prevents an active incident and cannot wait for normal
+approval; else Normal.
 
 ## One fact, one home
 
@@ -74,9 +80,9 @@ other section is the only home of its material:
 |---|---|
 | What physically changes, and why now | Description and Justification |
 | Version-level behaviour changes, inherited defects | Description and Justification |
-| The mechanism that reaches production | Risk and Impact, Technical impact and blast radius |
-| Whether a failed attempt reverts cleanly | Risk and Impact, Abort-safe and contingency |
-| Why the window sits where it does | Risk and Impact, Working hours |
+| The mechanism that reaches production | Risk and Impact, Impact during the change |
+| Whether a failed attempt reverts cleanly | Risk and Impact, Backout readiness |
+| Why the window sits where it does | Risk and Impact, Change window |
 | What the operator types, and in what order | Runbook |
 | The revert steps themselves | Runbook |
 
@@ -92,25 +98,25 @@ could have been.
 
 A labelled essay becomes label plus finding:
 
-    **Technical impact and blast radius.** One real mechanism: when Po10 transitions to forwarding the CIST registers
+    **Impact during the change.** One real mechanism: when Po10 transitions to forwarding the CIST registers
     a topology change, and dist03/04 flush their MAC tables, briefly flooding unicast until relearn. Frames still
     deliver. No MST instance mapping exists on either pair, so every VLAN sits in MST0 and the flush covers all of
     them, including 602, which fronts the storage array. Sub-second and lossless, but not zero.
 
 becomes
 
-    **Technical impact and blast radius.** Po10 reaching forwarding flushes the MAC tables on dist03/04, flooding
+    **Impact during the change.** Po10 reaching forwarding flushes the MAC tables on dist03/04, flooding
     unicast on every VLAN including 602 (storage) until relearn. Sub-second, no packet loss.
 
 An argued counterfactual becomes the decision:
 
-    **Working hours.** Out-of-hours, from 18:00. The evaluation above would have supported an in-hours window. It was
+    **Change window.** Out-of-hours, from 18:00. The evaluation above would have supported an in-hours window. It was
     moved anyway: doing so removes the working-hours question from the approval, and takes the MAC flush outside
     business hours at no cost beyond the evening.
 
 becomes
 
-    **Working hours.** Out-of-hours from 18:00, putting the MAC flush outside business hours.
+    **Change window.** Out-of-hours from 18:00, putting the MAC flush outside business hours.
 
 ## The gate
 

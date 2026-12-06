@@ -30,8 +30,8 @@
 ## Both surfaces
 
 `<skill folder>` = the folder this file was read from; every path below is relative to it. Side files:
-`interview.md` (asking), `record.md` (the record), `runbook.md`, `profile-halo.md` (the ITSM profile; Halo example).
-Any ITSM (Halo, ServiceNow, Jira Service Management) or none. Paste only: never push to an ITSM. Never invent an ITSM
+`interview.md` (asking), `record.md` (the record), `runbook.md`, `profile.md` (the ITSM profile; a stock-form example).
+Any ITSM (ServiceNow, Jira Service Management, Freshservice, Halo) or none. Paste only: never push to an ITSM. Never invent an ITSM
 value, a computed field, a vendor URL, a ticket or a defect. No effort, hours or task dates: the window lives in the
 record. Not for organisational change (training, adoption) or a code change's pull request.
 
@@ -46,9 +46,9 @@ from the user (that team's doc, an upload or a repo file); never write another a
    final; a window end passed with `Status: submitted` or `approved`: ask the outcome first (step 12); every record
    final and the change still wanted: the retry, a new record from step 4, its Sources line naming the earlier
    record. None: a new record.
-3. **Profile.** The house's ITSM profile (its lines: `profile-halo.md`; where it lives: your part above). Absent:
+3. **Profile.** The house's ITSM profile (its lines: `profile.md`; where it lives: your part above). Absent:
    ask, in step 2's round, which ITSM takes the change, or none. None: built-in fields (`record.md`). An ITSM and no
-   profile: draft one (`profile-halo.md`), show it, and keep it on the user's word (your part above).
+   profile: draft one (`profile.md`), show it, and keep it on the user's word (your part above).
 4. **Anchors.** Before asking: the documents that describe the changed systems (design docs, runbooks, procedures,
    ADRs), each by name, path or house id. A version or vendor patch: the vendor's release documents for the target
    version. Several systems in one window: the system that carries the risk owns the record; the others' steps come

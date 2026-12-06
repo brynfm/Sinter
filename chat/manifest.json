@@ -79,9 +79,9 @@
       "variant": "chat/skills/production-change/SKILL.md",
       "variant_of": "skills/production-change/skill/SKILL.md",
       "pins": {
-        "skills/production-change/skill/SKILL.md": "186b65bf6863082327d348bdad71bc7b7f1977d3dac08f7193665f48b7b3bf81",
-        "skills/production-change/skill/profile-halo.md": "3a21e455e1d304489285036e623b79a3dac29d5f06c18b7b8e15372b9a90ceb9",
-        "skills/production-change/skill/record.md": "eb6ccf57b5bb60855af5b4a379ba541f3fc3761c45d1d3249c918eddf2367fcd",
+        "skills/production-change/skill/SKILL.md": "0b7f95d95335363d29224b78f7073697647cf70a5ae015386fe79d99d61d8f21",
+        "skills/production-change/skill/profile.md": "c02c07c7c584349fb8558967991a1a355b8a81bcd4973511017e0caa78a360a5",
+        "skills/production-change/skill/record.md": "b02cd1597dd9c63e2419c95dc5d4949608767c2080d3ede8598beaa96858d5cd",
         "skills/production-change/skill/runbook.md": "2606e43ec9489ba2171d45917cdaea84d7aa6590a0406d0fcf95fb65c83f0389"
       },
       "files": [
@@ -105,8 +105,8 @@
           "surface": "both"
         },
         {
-          "path": "profile-halo.md",
-          "source": "skills/production-change/skill/profile-halo.md",
+          "path": "profile.md",
+          "source": "skills/production-change/skill/profile.md",
           "action": "chat",
           "why": "the profile comes from Project knowledge or an upload (chat) or a repo file (Claude Code), not .claude/templates",
           "surface": "both"
