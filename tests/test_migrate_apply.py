@@ -31,8 +31,9 @@ import sessions_base  # noqa: E402
 import sessions_rename_names  # noqa: E402
 
 STAMP = '20261206-120000'
-SIZES = re.compile(r'^sizes: copy (\d+) bytes, saved set (\d+) bytes, free disk (\d+) bytes$')
+SIZES = re.compile(r'^sizes on the volume of (.+): copy (\d+) bytes, saved set (\d+) bytes, free disk (\d+) bytes$')
 OUTSIDE_PID = 4242
+ONE_VOLUME = 'one volume'
 
 
 class FakeSessions:
@@ -61,19 +62,27 @@ class FakeSessions:
         return code, '\n'.join(said)
 
 
+def _disk(faked, path) -> tuple[str, int]:
+    """FREE_DISK keyed by path: (volume, free) of the first `disks` folder holding it, else one volume with `free`."""
+    for folder, disk in faked.disks.items():
+        if _norm(path) == _norm(folder) or _norm(path).startswith(_norm(folder) + os.sep):
+            return disk
+    return ONE_VOLUME, faked.free
+
+
 @pytest.fixture(autouse=True)
 def seams(monkeypatch, tmp_path):
     """Every seam migrate calls out through, faked: names verb, claude, process list, real home, free disk, claude
     lookup, install's predicted writes, managed folders."""
     faked = SimpleNamespace(sessions=FakeSessions(), claude=FakeClaude(), procs=[Proc(os.getpid(), 0, 'python.exe',
                                                                                        'python', None)],
-                            real_home=tmp_path / 'real' / 'home', free=1 << 50, claude_exe=tmp_path / 'bin' / 'claude',
-                            predicted=[], managed=[])
+                            real_home=tmp_path / 'real' / 'home', free=1 << 50, disks={},
+                            claude_exe=tmp_path / 'bin' / 'claude', predicted=[], managed=[])
     monkeypatch.setattr(migrate_plan, 'RUN_SESSIONS', faked.sessions)
     monkeypatch.setattr(migrate_plugins, 'RUN_CLAUDE', faked.claude)
     monkeypatch.setattr(migrate_quiet, 'LIST_PROCESSES', lambda: list(faked.procs))
     monkeypatch.setattr(migrate_plan, 'REAL_HOME', lambda: faked.real_home)
-    monkeypatch.setattr(migrate_plan, 'FREE_DISK', lambda path: faked.free)
+    monkeypatch.setattr(migrate_plan, 'FREE_DISK', lambda path: _disk(faked, path))
     monkeypatch.setattr(migrate_plan, 'FIND_CLAUDE', lambda env: faked.claude_exe)
     monkeypatch.setattr(migrate_plan, 'INSTALL_PREDICTED', lambda env, checkout: list(faked.predicted))
     monkeypatch.setattr(config, 'managed_folders', lambda: list(faked.managed))
@@ -117,10 +126,31 @@ def _norm(path) -> str:
     return os.path.normcase(os.path.abspath(path))
 
 
+def _volume_sizes(lines: list[str]) -> dict[str, tuple[int, int, int]]:
+    """Each sizes line: the path naming its volume -> (copy, saved, free)."""
+    found = [SIZES.match(line) for line in lines]
+    return {match.group(1): tuple(int(value) for value in match.groups()[1:]) for match in found if match}
+
+
 def _sizes(lines: list[str]) -> tuple[int, int, int]:
-    found = [SIZES.match(line) for line in lines if SIZES.match(line)]
+    found = _volume_sizes(lines)
     assert len(found) == 1, lines
-    return tuple(int(value) for value in found[0].groups())
+    return next(iter(found.values()))
+
+
+def _link_folder(link: Path, target: Path) -> None:
+    """A directory junction (Windows) or symlink at `link` to `target`; skips the test when the OS allows neither."""
+    if sys.platform == 'win32':
+        import _winapi
+        try:
+            _winapi.CreateJunction(str(target), str(link))
+            return
+        except OSError:
+            pass
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except (OSError, NotImplementedError) as error:
+        pytest.skip(f'no junction nor symlink can be made here: {error}')
 
 
 def _rehearsal(tmp_path: Path):
@@ -200,12 +230,19 @@ def test_plan_refuses_used_stamp_naming_a_new_one(tmp_path, name):
     assert re.search(r'--stamp (\S+)', refusals[0]).group(1) != STAMP
 
 
-@pytest.mark.parametrize('stamp', ['.', '..', 'a/b', 'a b', ''])
+@pytest.mark.parametrize('stamp', ['.', '..', 'a/b', 'a b', '', 'x.', '-x', '.x', 'NUL', 'con.txt', 'Com1', 'lpt9.log',
+                                   'aux.tar.gz'])
 def test_plan_refuses_stamp_text_outside_its_letters(tmp_path, stamp):
+    """T9a M5: a letter or digit first, no dot last (Windows drops it), no device name with or without extension."""
     built, checkout = _home(tmp_path)
     before = _files(tmp_path)
     refusals = _plan(built, checkout, stamp)[1]
     assert len(refusals) == 1 and 'stamp' in refusals[0] and _files(tmp_path) == before
+
+
+@pytest.mark.parametrize('stamp', [STAMP, 'console', 'nul1', 'com10', 'a.b-c_d', '9'])
+def test_stamp_text_accepts_folder_names(tmp_path, stamp):
+    assert migrate_plan.stamp_refusals(stamp, tmp_path / stamp) == []
 
 
 def test_plan_refuses_half_run_naming_rollback(tmp_path, seams):
@@ -302,6 +339,46 @@ def test_plan_refuses_low_disk(tmp_path, seams):
     seams.free -= 1
     refusals = _plan(built, checkout)[1]
     assert len(refusals) == 1 and 'free disk' in refusals[0]
+
+
+def test_plan_refuses_low_disk_per_volume(tmp_path, seams):
+    """T9a M2: the saved set lands on the stamp folder's volume, each state copy on its new folder's: each volume
+    holds its own share + margin."""
+    built, checkout = _home(tmp_path)
+    copy, saved, _ = _sizes(_plan(built, checkout, STAMP)[0])
+    local_new = built.local / NEW_STATE
+    seams.disks = {built.local: ('L', 1 << 50)}
+    found = _volume_sizes(_plan(built, checkout, STAMP)[0])
+    stamp_dir = str(built.claude / MIGRATION_DIR / STAMP)
+    assert set(found) == {stamp_dir, str(local_new)}
+    local_copy, local_saved, _ = found[str(local_new)]
+    stamp_copy, stamp_saved, _ = found[stamp_dir]
+    assert local_copy > 0 and local_saved == 0 and stamp_saved == saved and local_copy + stamp_copy == copy
+    seams.free = stamp_copy + saved + DISK_MARGIN
+    seams.disks = {built.local: ('L', local_copy + DISK_MARGIN - 1)}
+    refusals = _plan(built, checkout, STAMP)[1]
+    assert len(refusals) == 1 and 'free disk' in refusals[0] and str(local_new) in refusals[0]
+    seams.disks = {built.local: ('L', local_copy + DISK_MARGIN)}
+    assert _plan(built, checkout, STAMP)[1] == []
+
+
+def test_free_disk_reads_the_nearest_existing_parent(tmp_path):
+    volume, free = migrate_plan._free_disk(tmp_path / 'not' / 'yet')
+    assert volume == str(tmp_path.stat().st_dev) and free > 0
+
+
+@pytest.mark.parametrize('case', ['write_set_outside', 'nothing_old'])
+def test_plan_txt_only_when_write_set_passed_and_something_old(tmp_path, seams, case):
+    """T9a M1: a rehearsal write-set refusal writes nothing (plan.txt included); a no-op makes no stamp folder."""
+    built, checkout, folder = _rehearsal(tmp_path)
+    if case == 'write_set_outside':
+        seams.predicted = [tmp_path / 'outside' / 'settings.json']
+    else:
+        _migrated(built)
+    before = _files(tmp_path)
+    refusals = _plan(built, checkout, STAMP, rehearse=folder)[1]
+    assert bool(refusals) == (case == 'write_set_outside'), refusals
+    assert _files(tmp_path) == before and not (built.claude / MIGRATION_DIR).exists()
 
 
 @pytest.mark.parametrize('where', ['main', 'drop_in'])
@@ -565,8 +642,31 @@ def test_old_record_roots_fallback_order(tmp_path, seams):
     assert any('projects_folder' in line for line in refusals) and seams.sessions.calls == []
     (built.claude / NEW_STATE / 'installed.json').unlink()
     assert migrate_plan.old_record_roots(built.claude) is None
+    (built.gemini / OLD_STATE / 'installed.json').unlink()  # the Antigravity record is the last fallback (T9a M3)
+    assert migrate_plan.record_roots(built.env) is None
     refusals = _plan(built, checkout, rehearse=folder)[1]
     assert any('install record' in line for line in refusals) and seams.sessions.calls == []
+
+
+def test_antigravity_only_record_bounds_names_and_rehearsal(tmp_path, seams):
+    """T9a M3: a machine with only the Antigravity install: its record's projects_folder bounds the names step (one
+    helper for the rehearsal guard and the verb)."""
+    built, checkout, folder = _rehearsal(tmp_path)
+    (built.claude / OLD_STATE / 'installed.json').unlink()
+    ag_projects = folder / 'ag-projects'
+    shutil.copytree(built.projects, ag_projects)
+    _edit_record(built.gemini, projects_folder=ag_projects.as_posix())
+    assert migrate_plan.record_roots(built.env).projects_folder == ag_projects.as_posix()
+    assert _plan(built, checkout, rehearse=folder)[1] == []
+    args = seams.sessions.calls[-1][0]
+    assert args[args.index('--projects-folder') + 1] == ag_projects.as_posix()
+    outside = tmp_path / 'outside'
+    _edit_record(built.gemini, projects_folder=outside.as_posix())
+    seams.sessions.calls.clear()
+    seams.sessions.forbidden = True
+    refusals = _plan(built, checkout, rehearse=folder)[1]
+    assert any('projects_folder' in line and str(outside.resolve()) in line for line in refusals), refusals
+    assert seams.sessions.calls == []
 
 
 @pytest.mark.parametrize('case', ['empty', 'missing'])
@@ -590,6 +690,60 @@ def test_rehearse_refuses_dir_drive_root_or_real_ancestor(tmp_path, seams, case)
     refusals = _plan(built, checkout, rehearse=folder)[1]
     assert any(line.startswith(f'rehearsal: {folder.resolve()} ') for line in refusals), refusals
     assert seams.sessions.calls == []
+
+
+def test_rehearse_refuses_old_state_folder_linked_outside_dir(tmp_path, seams):
+    """T9a I1: the bulk moves take files out of each old state folder: a link there to a folder outside DIR would move
+    real bulk into DIR, so the write set holds the old folders too (resolved)."""
+    built, checkout, folder = _rehearsal(tmp_path)
+    old = built.local / OLD_STATE
+    outside = tmp_path / 'outside' / OLD_STATE
+    outside.parent.mkdir()
+    shutil.move(old, outside)
+    _link_folder(old, outside)
+    before = _files(tmp_path)
+    refusals = _plan(built, checkout, STAMP, rehearse=folder)[1]
+    assert len(refusals) == 1 and str(old) in refusals[0] and str(outside.resolve()) in refusals[0], refusals
+    assert _files(tmp_path) == before and not (built.claude / MIGRATION_DIR).exists()
+
+
+@pytest.mark.parametrize('mode', [[], ['--apply'], ['--rollback', STAMP]])
+@pytest.mark.parametrize('value', ['', ' '])
+def test_rehearse_empty_value_refused(tmp_path, seams, capsys, mode, value):
+    """T9a I2: `--rehearse ""` (an unset shell variable) is given, not absent: refused in every mode, nothing read."""
+    built, checkout = _home(tmp_path)
+    parser = load_installer().build_parser(**installer_kwargs(tmp_path))
+    args = parser.parse_args(['migrate', '--stamp', STAMP, *mode, '--rehearse', value])
+    before = _files(tmp_path)
+    assert migrate_plan.run_cli(args, built.env, checkout, None) == 1
+    assert '--rehearse needs a folder' in capsys.readouterr().out
+    assert seams.sessions.calls == [] and _files(tmp_path) == before and not (built.claude / MIGRATION_DIR).exists()
+
+
+@pytest.mark.parametrize('case', ['vscode_appdata_windows', 'vscode_appdata_linux', 'xdg_linux'])
+def test_vscode_folder_follows_vscode_order(tmp_path, seams, monkeypatch, case):
+    """T9a M4: VS Code's own order: VSCODE_APPDATA, then the platform's (Linux: XDG_CONFIG_HOME before ~/.config);
+    the variable used is a rehearsal root."""
+    built, checkout, folder = _rehearsal(tmp_path)
+    monkeypatch.setattr(migrate_plan, 'PLATFORM', 'win32' if case.endswith('windows') else 'linux')
+    variable = 'XDG_CONFIG_HOME' if case == 'xdg_linux' else 'VSCODE_APPDATA'
+    for name in ('VSCODE_APPDATA', 'XDG_CONFIG_HOME'):
+        if name == variable or case == 'vscode_appdata_linux':  # both set: VSCODE_APPDATA wins
+            built.env[name] = str(folder / name.lower())
+    settings = _write_json(folder / variable.lower() / 'Code' / 'User' / 'settings.json', {})
+    assert _norm(settings) in {_norm(path) for path in migrate_plan.saved_sources(built.env, checkout, []).files}
+    outside = tmp_path / 'outside' / 'x'
+    built.env[variable] = str(outside)
+    seams.sessions.forbidden = True
+    refusals = _plan(built, checkout, rehearse=folder)[1]
+    assert any(variable in line and str(outside.resolve()) in line for line in refusals), refusals
+
+
+@pytest.mark.parametrize('platform, folded', [('darwin', True), ('linux', False)])
+def test_under_folds_case_where_the_file_system_does(tmp_path, monkeypatch, platform, folded):
+    """T9a M6: macOS volumes ignore case: DIR typed `/users` holds `/Users/me`; Linux keeps case."""
+    monkeypatch.setattr(migrate_plan, 'PLATFORM', platform)
+    assert migrate_plan._under(tmp_path / 'Dir' / 'me', (tmp_path / 'dir').resolve()) is folded
 
 
 def test_rehearse_dir_holding_confined_home_not_refused(confine_roots, seams):

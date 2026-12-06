@@ -3,7 +3,7 @@
 
 Roots come from the `env` argument only; the rehearsal guard's real roots come from the OS (REAL_HOME), never `env`
 nor Path.home() (a rehearsal points USERPROFILE and HOME under DIR). Outside calls go through module seams
-(RUN_SESSIONS, REAL_HOME, FREE_DISK, FIND_CLAUDE, INSTALL_PREDICTED, INSTALL_REFUSALS): tests replace them."""
+(RUN_SESSIONS, REAL_HOME, FREE_DISK, FIND_CLAUDE, INSTALL_PREDICTED, INSTALL_REFUSALS, PLATFORM): tests replace them."""
 from __future__ import annotations
 
 import json
@@ -35,8 +35,11 @@ PLAN_FILE = 'plan.txt'
 ROLLBACK_FILE = 'rollback.json'  # T10 writes it; a truthy `finished` closes its stamp (no half run any more)
 USED_STAMP_FILES = (RECORD_FILE, SAVED_FILE, ROLLBACK_FILE)  # any present = a used stamp: a new one needed (I-8)
 STAMP_FORMAT = '%Y%m%d-%H%M%S'  # the window's stamp, UTC
-STAMP_TEXT = re.compile(r'[A-Za-z0-9._-]+')  # a folder name: no separator, never `.` or `..`
-ROOT_VARIABLES = ('CLAUDE_CONFIG_DIR', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA')  # each under DIR when set
+STAMP_TEXT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')  # a folder name: letter or digit first, no separator
+DEVICE_NAMES = re.compile(r'(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\..*)?', re.IGNORECASE)  # Windows devices, any ext
+ROOT_VARIABLES = ('CLAUDE_CONFIG_DIR', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'VSCODE_APPDATA')  # under DIR
+XDG_CONFIG = 'XDG_CONFIG_HOME'  # Linux: VS Code's folder when set (a rehearsal root then)
+REHEARSE_EMPTY = 'migrate: --rehearse needs a folder; nothing done'  # given empty (unset shell variable): every mode
 PI_STATE_SETTING = 'PI_STATE'  # <prefix>PI_STATE: the Pi state override (sessions_pi_state.state_dir)
 PI_FOLDER = 'pi'
 NEW_TESTS_ALLOWED = ('tests',)  # <claude>/<new state>/ may already hold these (test records written since the pull)
@@ -81,10 +84,11 @@ def _real_home() -> Path:
     return Path.home()
 
 
-def _free_disk(path: Path) -> int:
+def _free_disk(path: Path) -> tuple[str, int]:
+    """(volume, free bytes) of the volume that holds `path`: its nearest existing parent's (st_dev names it)."""
     while not path.exists() and path.parent != path:
         path = path.parent
-    return shutil.disk_usage(path).free
+    return str(path.stat().st_dev), shutil.disk_usage(path).free
 
 
 def _nothing_predicted(env: Mapping[str, str], checkout: Path) -> list[Path]:
@@ -97,7 +101,8 @@ def _no_install_refusals(env: Mapping[str, str], checkout: Path) -> list[str]:
 
 RUN_SESSIONS: Callable[[list[str], Mapping[str, str]], tuple[int, str]] = _run_sessions
 REAL_HOME: Callable[[], Path] = _real_home
-FREE_DISK: Callable[[Path], int] = _free_disk
+FREE_DISK: Callable[[Path], tuple[str, int]] = _free_disk
+PLATFORM = sys.platform  # vscode_base and _under follow it; tests name another OS
 FIND_CLAUDE: Callable[[Mapping[str, str]], Path | None] = migrate_quiet.find_claude
 INSTALL_PREDICTED: Callable[[Mapping[str, str], Path], list[Path]] = _nothing_predicted  # M3 I-11: T13 sets it
 INSTALL_REFUSALS: Callable[[Mapping[str, str], Path], list[str]] = _no_install_refusals  # M2a: T13 sets it
@@ -148,7 +153,8 @@ class Plan:
     sources: SavedSources = field(default_factory=SavedSources)
     harnesses: list[str] = field(default_factory=list)
     early: bool = False  # refused before the plan was built (rehearsal, half run, stamp): no plan.txt
-    nothing_old: bool = False
+    nothing_old: bool = False  # no-op: no plan.txt, no stamp folder
+    outside_dir: bool = False  # a rehearsal write-set refusal: nothing written, plan.txt included
 
 
 # --- roots ---
@@ -228,15 +234,25 @@ def _text(value) -> str:
     return value if isinstance(value, str) else ''
 
 
-def old_record_roots(claude: Path) -> RecordRoots | None:
+def old_record_roots(claude: Path, gemini: Path | None = None) -> RecordRoots | None:
     """`root` and `projects_folder` of the first record present: the old folder's, else the new one's (R3 I-1: after
-    a clean removed the old folder). None = no record in either."""
-    for state in (OLD_STATE, NEW_STATE):
-        path = claude / state / INSTALLED_FILE
-        if path.is_file():
-            data = _json_object(path) or {}
-            return RecordRoots(_text(data.get('root')), _text(data.get('projects_folder')))
+    a clean removed the old folder); `<claude>` first, then `gemini` (an Antigravity-only machine). None = none."""
+    for parent in (claude, *([gemini] if gemini is not None else [])):
+        for state in (OLD_STATE, NEW_STATE):
+            path = parent / state / INSTALLED_FILE
+            if path.is_file():
+                data = _json_object(path) or {}
+                return RecordRoots(_text(data.get('root')), _text(data.get('projects_folder')))
     return None
+
+
+def record_roots(env: Mapping[str, str]) -> RecordRoots | None:
+    """The record bounding the names step: one helper for the rehearsal guard and the verb (they see one folder)."""
+    return old_record_roots(config_dir(env), gemini_root(env))
+
+
+def _record_places(env: Mapping[str, str]) -> str:
+    return f'{config_dir(env)} or {gemini_root(env)}'
 
 
 # --- old install, half runs, stamps (M7, I-6, I-8) ---
@@ -285,8 +301,10 @@ def new_stamp() -> str:
 
 
 def stamp_refusals(stamp: str, stamp_dir: Path) -> list[str]:
-    if not STAMP_TEXT.fullmatch(stamp) or stamp in ('.', '..'):
-        return [f'stamp {stamp!r}: letters, digits, dot, dash and underscore only: run again with --stamp {new_stamp()}']
+    """Text Windows keeps as typed (a trailing dot is dropped: `x.` = `x`; device names are no folders), then unused."""
+    if not STAMP_TEXT.fullmatch(stamp) or stamp.endswith('.') or DEVICE_NAMES.fullmatch(stamp):
+        return [f'stamp {stamp!r}: a letter or digit first, then letters, digits, dot, dash and underscore; '
+                f'no dot last, no device name (CON, NUL, COM1...): run again with --stamp {new_stamp()}']
     used = [name for name in USED_STAMP_FILES if (stamp_dir / name).exists()]
     if used:
         return [f'stamp {stamp} is used ({", ".join(used)} in {stamp_dir}): run again with a new stamp, '
@@ -296,8 +314,15 @@ def stamp_refusals(stamp: str, stamp_dir: Path) -> list[str]:
 
 # --- rehearsal guards (R2-C1, R3 M-1, M-2) ---
 
+def _case_key(text: str) -> str:
+    """Windows and macOS volumes ignore case by default (NTFS; APFS, HFS+); Linux keeps it."""
+    if PLATFORM == 'darwin':
+        return text.casefold()
+    return os.path.normcase(text) if PLATFORM == 'win32' else text
+
+
 def _under(path: Path | str, folder: Path) -> bool:
-    inner, outer = os.path.normcase(str(Path(path).resolve())), os.path.normcase(str(folder))
+    inner, outer = _case_key(str(Path(path).resolve())), _case_key(str(folder))
     return inner == outer or inner.startswith(outer.rstrip('\\/') + os.sep)
 
 
@@ -305,7 +330,7 @@ def real_roots() -> list[Path]:
     """The real home, its `.claude`, and its record's projects folder when readable: from the process, never env."""
     home = REAL_HOME()
     roots = [home, home / '.claude']
-    record = old_record_roots(home / '.claude')
+    record = old_record_roots(home / '.claude', home / '.gemini')
     if record is not None and record.projects_folder:
         roots.append(Path(record.projects_folder))
     return roots
@@ -322,6 +347,8 @@ def rehearse_refusals(env: Mapping[str, str], checkout: Path, record: RecordRoot
     refusals += [f'rehearsal: {folder} holds the real {real}: name a folder made for the rehearsal'
                  for real in real_roots if _under(real, folder)]
     roots = [(name, Path(env[name])) for name in ROOT_VARIABLES if env.get(name)]
+    if PLATFORM.startswith('linux') and env.get(XDG_CONFIG):
+        roots.append((XDG_CONFIG, Path(env[XDG_CONFIG])))
     roots += [('config folder', config_dir(env)), ('home', home_dir(env)), ('local state root', local_root(env))]
     roots += [('account folder', path) for path in migrate_quiet.account_dirs(env)]
     roots.append(('checkout', checkout))
@@ -330,8 +357,8 @@ def rehearse_refusals(env: Mapping[str, str], checkout: Path, record: RecordRoot
         if value:
             roots.append((prefix + PI_STATE_SETTING, Path(value)))
     if record is None:
-        refusals.append(f'rehearsal: no install record under {config_dir(env)}: its projects_folder bounds the names '
-                        'step')
+        refusals.append(f'rehearsal: no install record under {_record_places(env)}: its projects_folder bounds the '
+                        'names step')
     else:
         if record.root:
             roots.append(('record root', Path(record.root)))
@@ -345,13 +372,19 @@ def rehearse_refusals(env: Mapping[str, str], checkout: Path, record: RecordRoot
     return refusals
 
 
-def write_set_refusals(sources: SavedSources, names: list[NamesResult], stamp_dir: Path, new_dirs: list[Path],
+def write_set_refusals(sources: SavedSources, names: list[NamesResult], stamp_dir: Path, state_dirs: list[Path],
                        rehearse: Path) -> list[str]:
-    """Every path apply would write: saved set, each names database, the stamp folder, each new state folder."""
+    """Every path apply would write: saved set, each names database, the stamp folder, each state folder: new and old
+    (the bulk moves take files out of it), resolved: a link at one to outside DIR is refused (T9a I1)."""
     folder = rehearse.resolve()
-    paths = [*sources.files, *sources.dirs, *sources.sqlite, *(result.db for result in names), stamp_dir, *new_dirs]
-    return [f'rehearsal: {path} (written by apply) is not under {folder}' for path in _dedupe(paths)
-            if not _under(path, folder)]
+    paths = [*sources.files, *sources.dirs, *sources.sqlite, *(result.db for result in names), stamp_dir, *state_dirs]
+    refusals = []
+    for path in _dedupe(paths):
+        if not _under(path, folder):
+            resolved = Path(path).resolve()
+            linked = f', resolves to {resolved}' if _key(resolved) != _key(path) else ''
+            refusals.append(f'rehearsal: {path} (written by apply{linked}) is not under {folder}')
+    return refusals
 
 
 # --- refusals (M1, M2) ---
@@ -444,10 +477,10 @@ def run_names(env: Mapping[str, str], checkout: Path, apply: bool) -> list[Names
     """The sessions skill's verb on every project database in the record's projects_folder (always passed, never the
     verb's default: R3 M-1). Raises Refused on an empty or missing folder (before the call), any non-zero exit, or any
     result's `error` (a dry run exits 0 with a collision there)."""
-    record = old_record_roots(config_dir(env))
+    record = record_roots(env)
     if record is None or not record.projects_folder:
-        raise Refused([f'names: the install record under {config_dir(env)} names no projects_folder: the names step '
-                       'takes it, never a default folder'])
+        raise Refused([f'names: the install record under {_record_places(env)} names no projects_folder: the names '
+                       'step takes it, never a default folder'])
     args = [str(checkout.joinpath(*SESSIONS_SCRIPT)), NAMES_VERB, '--from-prefix', OLD_SESSION_PREFIX, '--to-prefix',
             NEW_SESSION_PREFIX, *(['--apply'] if apply else []), '--json', '--projects-folder', record.projects_folder]
     code, text = RUN_SESSIONS(args, env)
@@ -475,13 +508,18 @@ def names_plan(env: Mapping[str, str], checkout: Path) -> list[NamesResult]:
 # --- saved set and sizes (M3, M2f) ---
 
 def vscode_base(env: Mapping[str, str]) -> Path:
-    """Where VS Code keeps `<flavour>/User/`: %APPDATA%, ~/Library/Application Support, ~/.config."""
-    if os.name == 'nt':
+    """Where VS Code keeps `<flavour>/User/`, in its own order: VSCODE_APPDATA, then %APPDATA% (Windows),
+    ~/Library/Application Support (macOS), XDG_CONFIG_HOME then ~/.config (Linux)."""
+    value = _env_value(env, 'VSCODE_APPDATA')
+    if value:
+        return Path(value)
+    if PLATFORM == 'win32':
         value = env.get('APPDATA')
         return Path(value) if value else home_dir(env) / 'AppData' / 'Roaming'
-    if sys.platform == 'darwin':
+    if PLATFORM == 'darwin':
         return home_dir(env) / 'Library' / 'Application Support'
-    return home_dir(env) / '.config'
+    value = env.get(XDG_CONFIG) if PLATFORM.startswith('linux') else None
+    return Path(value) if value else home_dir(env) / '.config'
 
 
 def _vscode_settings(env: Mapping[str, str]) -> list[Path]:
@@ -531,13 +569,39 @@ def _size(path: Path, skip: Iterable[Path] = (), skip_endings: tuple[str, ...] =
     return total
 
 
+def _copy_size(state: StateFolder) -> int:
+    """One state folder minus its bulk and its not-copied parts."""
+    return _size(state.old, [*bulk_in(state.kind, state.old), *not_copied_in(state.kind, state.old)])
+
+
+def _saved_size(sources: SavedSources) -> int:
+    """The saved set as save_copies takes it."""
+    return sum(_size(path, skip_endings=COPY_SKIPPED) if path.is_dir() else _size(path)
+               for path in _dedupe([*sources.files, *sources.dirs, *sources.sqlite]) if path.exists())
+
+
 def copy_sizes(env: Mapping[str, str], sources: SavedSources) -> tuple[int, int]:
-    """(copy, saved): the state folders minus bulk and the not-copied parts; the saved set as save_copies takes it."""
-    copy = sum(_size(state.old, [*bulk_in(state.kind, state.old), *not_copied_in(state.kind, state.old)])
-               for state in state_folders(env))
-    saved = sum(_size(path, skip_endings=COPY_SKIPPED) if path.is_dir() else _size(path)
-                for path in _dedupe([*sources.files, *sources.dirs, *sources.sqlite]) if path.exists())
-    return copy, saved
+    """(copy, saved): every state copy, the saved set."""
+    return sum(_copy_size(state) for state in state_folders(env)), _saved_size(sources)
+
+
+def disk_checks(plan: Plan) -> tuple[list[str], list[str]]:
+    """M2f per volume (lines, refusals): the saved set lands in the stamp folder, each state copy in its new folder;
+    each volume must hold its share + DISK_MARGIN."""
+    volumes: dict[str, tuple[Path, int, int, int]] = {}  # volume -> (first path on it, copy, saved, free)
+    for path, copy, saved in [(plan.stamp_dir, 0, _saved_size(plan.sources)),
+                              *((state.new, _copy_size(state), 0) for state in plan.states)]:
+        volume, free = FREE_DISK(path)
+        first, had_copy, had_saved, free = volumes.get(volume, (path, 0, 0, free))
+        volumes[volume] = (first, had_copy + copy, had_saved + saved, free)
+    lines, refusals = [], []
+    for path, copy, saved, free in volumes.values():
+        lines.append(f'sizes on the volume of {path}: copy {copy} bytes, saved set {saved} bytes, '
+                     f'free disk {free} bytes')
+        if free < copy + saved + DISK_MARGIN:
+            refusals.append(f'free disk {free} bytes on the volume of {path} is below copy + saved set + margin '
+                            f'({copy + saved + DISK_MARGIN} bytes): free some space first')
+    return lines, refusals
 
 
 # --- the plan ---
@@ -626,12 +690,12 @@ def _step_lines(env: Mapping[str, str], checkout: Path, plan: Plan) -> list[str]
 
 def build_plan(env: Mapping[str, str], checkout: Path, stamp: str | None, rehearse: Path | None = None) -> Plan:
     """Every refusal before a write, in order: rehearsal guards, half runs, the stamp; then nothing old = no-op; then
-    M1, M2a-g, the names dry run, the saved set, the rehearsal write set, free disk."""
+    M1, M2a-g, the names dry run, the saved set, the rehearsal write set, free disk per volume."""
     stamp_dir = config_dir(env) / MIGRATION_DIR / (stamp if stamp else new_stamp())
     plan = Plan([], [], stamp_dir)
     if rehearse is not None:
         plan.lines.append(REHEARSAL_LINE.format(dir=rehearse.resolve()))
-        plan.refusals += rehearse_refusals(env, checkout, old_record_roots(config_dir(env)), rehearse, real_roots())
+        plan.refusals += rehearse_refusals(env, checkout, record_roots(env), rehearse, real_roots())
     if not plan.refusals:
         plan.refusals += [_half_run_line(half) for half in half_runs(env)]
         if stamp is not None:
@@ -653,15 +717,13 @@ def build_plan(env: Mapping[str, str], checkout: Path, stamp: str | None, rehear
         plan.refusals += refused.lines
     plan.sources = saved_sources(env, checkout, plan.names)
     if rehearse is not None:
-        plan.refusals += write_set_refusals(plan.sources, plan.names, stamp_dir, [state.new for state in plan.states],
-                                            rehearse)
-    copy, saved = copy_sizes(env, plan.sources)
-    free = FREE_DISK(stamp_dir)
-    plan.lines += _step_lines(env, checkout, plan)
-    plan.lines.append(f'sizes: copy {copy} bytes, saved set {saved} bytes, free disk {free} bytes')
-    if free < copy + saved + DISK_MARGIN:
-        plan.refusals.append(f'free disk {free} bytes is below copy + saved set + margin '
-                             f'({copy + saved + DISK_MARGIN} bytes): free some space first')
+        outside = write_set_refusals(plan.sources, plan.names, stamp_dir,
+                                     [path for state in plan.states for path in (state.old, state.new)], rehearse)
+        plan.refusals += outside
+        plan.outside_dir = bool(outside)
+    sizes, low = disk_checks(plan)
+    plan.lines += _step_lines(env, checkout, plan) + sizes
+    plan.refusals += low
     return plan
 
 
@@ -671,9 +733,10 @@ def plan_text(plan: Plan) -> str:
 
 def migrate_plan(env: Mapping[str, str], checkout: Path, stamp: str | None,
                  rehearse: Path | None = None) -> tuple[list[str], list[str]]:
-    """(lines, refusals). Writes `<stamp>/plan.txt` only with a stamp and no early refusal; nothing else."""
+    """(lines, refusals). Writes `<stamp>/plan.txt` only with a stamp, no early refusal, something old and a rehearsal
+    write set inside DIR (T9a M1); nothing else."""
     plan = build_plan(env, checkout, stamp, rehearse)
-    if stamp is not None and not plan.early:
+    if stamp is not None and not (plan.early or plan.nothing_old or plan.outside_dir):
         plan.stamp_dir.mkdir(parents=True, exist_ok=True)
         write_atomic(plan.stamp_dir / PLAN_FILE, plan_text(plan).encode('utf-8'))
     return plan.lines, plan.refusals
@@ -688,10 +751,13 @@ def run_cli(args, env: Mapping[str, str], checkout: Path, now) -> int:
     """`migrate` from the installer. The plan here (exit 1 = refused); every other mode in cidelib.migrate, imported
     when called (T9b: --apply; T10: --rollback, --end, --clean, --verify)."""
     env = dict(env)  # the env migrate validates is the env every child gets
+    if args.rehearse is not None and not args.rehearse.strip():
+        print(REHEARSE_EMPTY)  # given, not absent: never a real run (T9a I2)
+        return 1
     if not _plan_only(args):
         from cidelib import migrate
         return migrate.run_cli(args, env, checkout, now)
-    lines, refusals = migrate_plan(env, checkout, args.stamp, Path(args.rehearse) if args.rehearse else None)
+    lines, refusals = migrate_plan(env, checkout, args.stamp, None if args.rehearse is None else Path(args.rehearse))
     for line in lines:
         print(line)
     if refusals:
