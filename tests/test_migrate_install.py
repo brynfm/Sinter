@@ -11,7 +11,7 @@ import io
 import json
 import os
 import shutil
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,7 +24,7 @@ from test_migrate_plugins import FakeClaude, _checkout
 from test_rename_after import MAP, rename
 from sinterlib import antigravity, config, doctor, extensions, migrate, migrate_plan, migrate_plugins, migrate_quiet
 from sinterlib import apply as applying
-from sinterlib import migrate_rollback, migrate_store, migrate_view, old_install, packs
+from sinterlib import migrate_end, migrate_rollback, migrate_store, migrate_view, old_install, packs
 from sinterlib import plan as planning
 from sinterlib import rollback as rolling
 from sinterlib import status as statusing
@@ -645,3 +645,153 @@ def test_uninstall_after_migrate_keeps_state_until_clean(tmp_path):
     shutil.rmtree(claude / OLD_STATE)  # clean ran: plain advice again
     kept = [line for line in uninstalling.format_plan(claude, claude, record, [], '') if line.startswith('Kept:')]
     assert len(kept) == 1 and 'migrate --clean' not in kept[0] and 'by hand' in kept[0], kept
+
+
+# --- T13c1: the install after migrate (M9 (b), M5, R5) ---
+
+def _migrated(root: Path):
+    """_view_home after migrate --apply: both harnesses' installs pending."""
+    built, checkout = _view_home(root)
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert migrate.migrate_apply(built.env, checkout, NOW, STAMP, None) == 0
+    assert sorted(_pending(built)) == sorted(config.HARNESSES)
+    return built, checkout
+
+
+def _stamp_dir(built) -> Path:
+    return built.claude / MIGRATION_DIR / STAMP
+
+
+def _pending(built) -> list[str]:
+    return json.loads((_stamp_dir(built) / PENDING_FILE).read_text(encoding='utf-8'))['harnesses']
+
+
+def _listed(built) -> list[str]:
+    """What a migrate rollback would lose now (M6), against the current end.json."""
+    stamp_dir = _stamp_dir(built)
+    saved = migrate_store.read_saved(stamp_dir)
+    return migrate_store.listing(saved, migrate_store.CreatedList(stamp_dir), migrate_store.NewDirs(stamp_dir).paths(),
+                                 migrate_store.read_end(stamp_dir), migrate_store.verb_restored(saved))
+
+
+def _install(built, checkout, *flags, now=NOW) -> tuple[int, str]:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = load_installer().main(['install', '--machine', 'home', *flags, '--apply'], env=built.env, now=now,
+                                     python_ok=lambda command: True, **installer_kwargs(checkout))
+    return code, out.getvalue()
+
+
+def test_install_success_rewrites_end_then_clears_pending(tmp_path, plan_seams):
+    """M9 (b): the Claude install while pending: end.json takes its writes (none listed after it) and the commit its
+    record holds (M-8), then Claude's flag clears; Antigravity's stays."""
+    built, checkout = _migrated(tmp_path / 'machine')
+    record_file = built.claude / NEW_STATE / 'installed.json'
+    before = record_file.read_bytes()
+    code, out = _install(built, checkout)
+    assert code == 0 and out.splitlines()[-1] == statusing.CHECK_PASS, out
+    made = applying.backup_folders(built.claude)[-1]
+    assert record_file.read_bytes() != before and (made / applying.MANIFEST).is_file()  # install wrote
+    assert _listed(built) == []  # none of it listed
+    end = migrate_store.read_end(_stamp_dir(built))
+    assert end.install_commit == json.loads(record_file.read_text(encoding='utf-8'))['commit']
+    assert _pending(built) == [config.ANTIGRAVITY]
+
+
+def test_end_rewrite_carries_foreign_writes(tmp_path, plan_seams):
+    """I-3 b: writes after migrate that install did not make (a changed handoff, a new file) stay listed after the
+    install's end rewrite; only install's own entries changed."""
+    built, checkout = _migrated(tmp_path / 'machine')
+    handoff = next((built.claude / NEW_STATE / 'handoffs').rglob('handoff.md'))
+    _write(handoff, b'# Handoff\n\nNext: written after migrate.\n')
+    foreign = _write(built.claude / NEW_STATE / 'foreign.txt', b'written after migrate\n')
+    assert _listed(built) == sorted([str(handoff), str(foreign)])
+    code, out = _install(built, checkout)
+    assert code == 0, out
+    assert _listed(built) == sorted([str(handoff), str(foreign)]) and _pending(built) == [config.ANTIGRAVITY]
+
+
+def test_pending_per_harness(tmp_path, plan_seams):
+    """I-5: the Claude install clears Claude's flag only; the Antigravity install then clears its own, and its writes
+    (plugin folder, record under ~/.gemini) are not listed either."""
+    built, checkout = _migrated(tmp_path / 'machine')
+    assert _install(built, checkout)[0] == 0
+    assert _pending(built) == [config.ANTIGRAVITY]
+    record_file = built.gemini / NEW_STATE / 'installed.json'
+    before = record_file.read_bytes()
+    code, out = _install(built, checkout, '--harness', config.ANTIGRAVITY)
+    assert code == 0 and out.splitlines()[-1] == statusing.CHECK_PASS, out
+    assert record_file.read_bytes() != before
+    assert _pending(built) == [] and _listed(built) == []
+
+
+@pytest.mark.parametrize('how', ['check', 'stop', 'verify'])
+def test_install_failure_keeps_pending_and_end(tmp_path, plan_seams, monkeypatch, how):
+    """Check: FAIL (its own cause, or migrate --verify's: M5) or a stop part way: the flag stays, end.json unchanged."""
+    built, checkout = _migrated(tmp_path / 'machine')
+    end_file = _stamp_dir(built) / migrate_store.END_FILE
+    end_before = end_file.read_bytes()
+    if how == 'check':
+        monkeypatch.setattr(statusing, '_check', lambda ctx, python_ok: (['a cause'], [], False))
+    elif how == 'stop':
+        real = applying.write_bytes
+
+        def stop(path, data):
+            if path.name == 'installed.json':
+                raise OSError('disk full')
+            real(path, data)
+        monkeypatch.setattr(applying, 'write_bytes', stop)
+    else:
+        _write(built.claude / f'{OLD_STATE}-notes.md', b'an old name at the top of the config folder\n')
+    code, out = _install(built, checkout)
+    assert code == 1 and statusing.CHECK_FAIL in out, out
+    if how == 'verify':
+        assert f'{OLD_STATE}-notes.md' in out, out
+    assert sorted(_pending(built)) == sorted(config.HARNESSES) and end_file.read_bytes() == end_before
+
+
+def test_install_clears_pending_and_cleans(tmp_path, plan_seams):
+    """R5: install calls migrate --clean on every run: the migration's install says when the old folders go (the
+    window counts from its end rewrite); a later install, the window passed, removes them and the stamp folder."""
+    built, checkout = _migrated(tmp_path / 'machine')
+    stamp_dir = _stamp_dir(built)
+    code, out = _install(built, checkout)
+    assert code == 0 and _pending(built) == [config.ANTIGRAVITY], out
+    assert f'kept {stamp_dir} and the old state folders it replaced until' in out, out
+    assert out.splitlines()[-1] == statusing.CHECK_PASS
+    code, out = _install(built, checkout, now=NOW + timedelta(days=migrate_end.CLEAN_AFTER_DAYS))
+    assert code == 0 and out.splitlines()[-1] == statusing.CHECK_PASS, out
+    assert not stamp_dir.exists() and not (built.claude / OLD_STATE).exists(), out
+    assert f'removed {built.claude / OLD_STATE}' in out
+
+
+def test_old_setup_skill_removed_by_install_after_migrate(tmp_path, plan_seams):
+    """The old install's setup skill (recorded) goes with the install after migrate, the new one lands, the user's
+    own skill stays; neither write is listed."""
+    built, checkout, folder = _skill_home(tmp_path / 'machine')
+    old_skill = _write(built.claude / 'skills' / f'setup-{OLD_STATE}' / 'SKILL.md', b'# Old setup\n')
+    record_file = built.claude / OLD_STATE / 'installed.json'
+    record = json.loads(record_file.read_text(encoding='utf-8'))
+    record['files'][old_skill.relative_to(built.claude).as_posix()] = _sha(old_skill.read_bytes())
+    _write(record_file, record)
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert migrate.migrate_apply(built.env, checkout, NOW, STAMP, None) == 0
+    code, out = _install(built, checkout)
+    assert code == 0 and out.splitlines()[-1] == statusing.CHECK_PASS, out
+    assert not old_skill.parent.exists() and (folder / 'SKILL.md').is_file()
+    assert (built.claude / 'skills' / 'own' / 'SKILL.md').is_file()
+    assert _listed(built) == []
+
+
+def test_uninstall_then_install_after_migrate_is_fresh(tmp_path, plan_seams):
+    """Carry 3 (I-6): after migrate and an uninstall (the new records gone, the markers kept) install acts as a fresh
+    install: no old-install line, a first backup (marked), a new record. Its writes take the end state; the Antigravity
+    record's removal, not install's, stays listed."""
+    built, checkout = _migrated(tmp_path / 'machine')
+    for parent in (built.claude, built.gemini):
+        (parent / NEW_STATE / 'installed.json').unlink()
+    code, out = _install(built, checkout)
+    assert code == 0 and LINE not in out and out.splitlines()[-1] == statusing.CHECK_PASS, out
+    assert applying.has_first_mark(applying.backup_folders(built.claude)[-1])
+    assert (built.claude / NEW_STATE / 'installed.json').is_file()
+    assert _listed(built) == [str(built.gemini / NEW_STATE / 'installed.json')]

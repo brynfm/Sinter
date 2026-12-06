@@ -59,6 +59,7 @@ from sinterlib import config  # noqa: E402
 from sinterlib import doctor  # noqa: E402
 from sinterlib import extensions  # noqa: E402
 from sinterlib import machine_tokens  # noqa: E402
+from sinterlib import migrate_install  # noqa: E402
 from sinterlib import migrate_plan  # noqa: E402
 from sinterlib import notice  # noqa: E402
 from sinterlib import old_install  # noqa: E402
@@ -344,7 +345,7 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
             if context.renamed_from:
                 lines.insert(0, config.RENAMED.format(old=context.renamed_from, new=context.machine_name))
             if args.apply:  # D1: the record from disk, plan and lists anew; LAST line Check: pass / Check: FAIL
-                checked = statusing.check_lines(context, python_ok(context.values['python']), made, more)
+                checked = migrate_install.check_lines(env, context, python_ok(context.values['python']), made, more, now)
                 failed = checked[-1] == statusing.CHECK_FAIL
                 if not failed:  # D3 after Check: pass; D1 order: proven lines, then the check's
                     checked[:0] = proven.prove(sinter_dir, canary, context.harness, dirty,
