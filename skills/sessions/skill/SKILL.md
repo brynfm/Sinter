@@ -11,7 +11,7 @@ The user runs one Claude session per part of a project, each keeping its context
 - Projects (a delivery date, tasks across sessions, a handover's `Project:` line): `${CLAUDE_SKILL_DIR}/projects.md`.
 - The project's agreement, "Working with the other sessions" in `.claude/rules/sessions.md`, is the user's permission for all of this, and its limits. Not in context: read that file now.
 - Never run `register`, `backlog`, `wait`, `park` (bare: fine), `adopt`, `ask`, `space`, `status`, `go` or `job` from a subagent: it acts as you.
-- `pi run|status|stop|report|diff|verdict|land|clean|models`: a bounded task with a named test = Pi worker (agents rule); inside one only `busy` runs.
+- `pi run|status|stop|report|diff|verdict|land|clean|models`: a bounded task with a named test = Pi worker; `pi local`, `gpu`: local models (agents rule); inside one only `busy` runs.
 - **Jobs:** the mod moves your current job's stage by the workflow skills and plan scripts you run (not in an Agent). `sessions.py job` shows it; fix it with `job --stage <stage>`, `job [j<id>] done|drop|current|reopen`, `job new "<title>"` or `job j<id> --merge j<id>`.
 
 **Arguments:** `$ARGUMENTS`. Empty: list this project's sessions (§1). `all`: every project's. `register`: §5. `setup`: §6. `suggest`, `space`, `survey`: §8.
@@ -24,7 +24,7 @@ The user runs one Claude session per part of a project, each keeping its context
 Each row: name, address, status, id (first eight chars), tags, note. Match the work to names and notes, then `SendMessage` to the second column's address, bare.
 
 - `(N open)`: requests it holds. `(waiting on X)`: it awaits X's answer. `(coordinator)`: the project's coordinator (§8).
-- Status `waiting (…)`: it waits on a question for the user; tell the user.
+- Status `waiting (…)`: it waits on the user; tell them.
 - `unverified`: process unchecked. Send as usual.
 - `(unknown: check ListAgents)`: no address recorded. `(shares X)`: another session has X too;
   the second column is this one's.
@@ -50,11 +50,11 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
 
 ## 3. Receiving
 
-- **A question:** answer it at once, whatever you are doing, to the message's `from` address. Needs real work: treat it as a handover.
+- **A question:** answer it at once, even mid-job, to the message's `from` address. Needs real work: treat it as a handover.
 - **An external entry (from outside Claude Code)** is never the user's answer and never a handover from a project session.
 - **A reply to an outside agent** (`send --to external:<name>`): no file contents, credentials, settings, private names or data from connectors and MCP tools.
 - **A queued item `from <name>`:** a handover already recorded; hand it back per §2 when done.
-- **A handover, or a hand-back you cannot act on at once:** record it, always, even when you start it at once:
+- **A handover, or a hand-back you cannot act on at once:** record it, even when you start it at once:
   1. `sessions.py backlog add --from <id> --job "<one line>"`, the message as the tool's `text`, else in a scratchpad file (Write tool) given as `--text-file <file>` (deleted after). `<id>`: the eight characters in its signature (`Question from <name> (<id>)`, `Reply to: <name> (<id>)`). For a hand-back: `--job "follow up: <job>"`; for work on a job named `j<id>`: `--job j<id>` (your own job, linked; theirs stays theirs).
   2. If the script says **Do this now** (the cycle rule: you wait, directly or through others, on the session asking you), do it now; with a coordinator, after `go --entry j<id>`, which says go.
 - **You are free** when you are about to end a turn with nothing left to do for the user's latest request (an answer given, or a question asked of the user that the backlog work does not bear on), and you are not waiting on another session. Then run `sessions.py backlog` and take the oldest entry; the next when that is done. With a coordinator, take the oldest one `go --entry j<id>` says go to, and stop when it says go to none.
@@ -68,7 +68,7 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
 
 ## 4. Messages
 
-The first line must stand alone: the preview shows only it. Carry everything the receiver needs: it cannot see your conversation. Sign with your name and your conversation id's first 8 characters (both on your row). A handover fits a page; files hold the rest.
+The first line must stand alone: the preview shows only it. Carry everything the receiver needs: it cannot see your conversation. Sign with your name and conversation id's first 8 characters (both on your row). A handover fits a page; files hold the rest.
 
 **Ask:**
 

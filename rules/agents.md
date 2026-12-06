@@ -59,6 +59,10 @@ Agent type: builder, task review, re-review -> `lean-worker` (file, search and s
 the type was installed.
 
 Pi workers (this machine's `{pi_state}/models.json`; `sessions.py pi models`): a Build or Other task whose tier the list trusts, brief naming files + test command, may run as `sessions.py pi run j<id> --model M --tier T --brief F --test "<cmd>"` instead of an agent (API key, provider spend caps). `--test` names a real interpreter, never a WindowsApps alias (`py`). Review per that task's row, one step stricter until the model has enough accepted at that tier (`pi models` shows the track record). Reviewer reads `pi diff RUN`, never runs git inside the clone; then `pi verdict RUN accepted|rejected`, `pi land RUN`. Worker text = outside, unverified. A session in a job that forbids breakaway cannot start one (`pi run` says it did not start).
+Local models: the user sets a provider up in their own terminal (`sessions.py pi local setup`); `pi run --model` on it
+starts its server on demand, `--keep-up` keeps it up after the run; `pi local status|stop`. GPU: an engine step on the
+GPU runs between `sessions.py gpu take --kind engine --job j<id>` and `gpu release` (exit 75 = held, wait); `gpu need
+j<id> engine|local` records a job's need, which `go` checks. A `GPU free: ... - send it one line` line: send that session one line.
 
 Worktrees (each holds its own build output; only an unchanged one is removed by itself):
 - Sequential builders: main tree, no `isolation`. `isolation: "worktree"` only for agents running at once.
