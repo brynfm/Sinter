@@ -482,7 +482,7 @@ async function reopen($: EngineInterface, tick: Tick) {
 // picks at most one running row the board marks closeByCoordinator; `sessions.py close-ask` re-checks it and writes close.json
 // for the Sinter extension (sinter.sinter). Exit 0: counted, remembered by name; exit 2: the board moved, refusal noted, not
 // counted; any other exit, or a run that throws (timeout, denial: t2m3): noted, counted (a run that keeps failing
-// stops at CLOSE_ATTEMPTS). No busy hold: a close frees memory.
+// stops at CLOSE_ATTEMPTS until the board's userQuietMinutes pass: closeChoice). No busy hold: a close frees memory.
 async function closeStep($: EngineInterface, tick: Tick) {
   const board = tick.board
   const memory = tick.decision?.memory
@@ -490,7 +490,8 @@ async function closeStep($: EngineInterface, tick: Tick) {
   const told = closedNews(board, memory.closeAsked, memory.closes, memory.news)
   memory.closeAsked = told.asked
   memory.news = told.news
-  const choice = closeChoice(board, memory.closes, await $.clock.now())
+  const now = await $.clock.now()
+  const choice = closeChoice(board, memory.closes, now)
   memory.closes = choice.closes
   const target = choice.target
   if (!target) return
@@ -498,12 +499,12 @@ async function closeStep($: EngineInterface, tick: Tick) {
   try {
     ran = await runSessions($, ['close-ask', target.id], 30_000)
   } catch (error) {
-    memory.closes = closeAsked(memory.closes, target.id, target.startedAt)
+    memory.closes = closeAsked(memory.closes, target.id, target.startedAt, now)
     return note($, `close of ${target.name} failed: ${String(error).slice(0, 160)}`)
   }
   const said = (ran.stdout + ran.stderr).trim().split('\n')[0].slice(0, 160)
   if (ran.exitCode === 2) return note($, `close of ${target.name} refused: ${said}`)
-  memory.closes = closeAsked(memory.closes, target.id, target.startedAt)
+  memory.closes = closeAsked(memory.closes, target.id, target.startedAt, now)
   if (ran.exitCode !== 0) return note($, `close of ${target.name} failed (exit ${ran.exitCode})${said ? `: ${said}` : ''}`)
   memory.closeAsked = { ...memory.closeAsked, [target.id]: target.name }
   await note($, `close asked: ${target.name}`)

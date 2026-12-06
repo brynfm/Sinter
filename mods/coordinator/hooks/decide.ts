@@ -45,9 +45,10 @@ export type Memory = {
 // older memory (= attempts).
 export type ReopenMemory = Record<string, { day: string; attempts: number; at: number; total?: number }>
 
-// j169 D6: per running session, close-ask runs counted for its process run (`startedAt`, the board's ms). `justAsked`:
-// counted on the last tick: closedNews keeps the id one check more (t2m1 grace); closeChoice drops the flag.
-export type CloseMemory = Record<string, { startedAt: number | null; attempts: number; justAsked?: true }>
+// j169 D6: per running session, close-ask runs counted for its process run (`startedAt`, the board's ms). `at`: the
+// last ask (ms; absent in older memory). `justAsked`: counted on the last tick: closedNews keeps the id one check more
+// (t2m1 grace); closeChoice drops the flag.
+export type CloseMemory = Record<string, { startedAt: number | null; attempts: number; at?: number; justAsked?: true }>
 
 // What `sessions.py day roll --json` did when it opened a new day (j68, autonomous projects).
 export type DayRoll = { day: string; dropped: string[] }
@@ -865,16 +866,22 @@ export const reopenWritten = (reopens: ReopenMemory, id: string, day: string, no
 // board's `autoClose` is never read (j169 rev 3 R3). target: the first running row (board order) marked
 // closeByCoordinator, never the coordinator, under CLOSE_ATTEMPTS for its process run; only on the
 // coordinator's own board. closes: memory without entries whose row is gone or whose startedAt changed (review I5: a
-// new process run starts fresh), and without `justAsked` (closedNews read it first). `now` unused: the board carries
-// every time rule.
+// new process run starts fresh), and without `justAsked` (closedNews read it first). Final review I1: an exit-0 ask
+// the extension refuses (tab on screen in the window in use) still counts, so spent asks drop once the board's
+// userQuietMinutes pass since the last (`at`; older memory: from `now`): the run gets CLOSE_ATTEMPTS again. No field
+// (older board): never dropped.
 export const CLOSE_ATTEMPTS = 2
 export type CloseChoice = { target: { id: string; name: string; startedAt: number | null } | null; closes: CloseMemory }
 
-export const closeChoice = (board: Board, closes: CloseMemory | undefined, _now: number): CloseChoice => {
+export const closeChoice = (board: Board, closes: CloseMemory | undefined, now: number): CloseChoice => {
   const kept: CloseMemory = {}
+  const quiet = board.userQuietMinutes
   for (const [id, c] of Object.entries(closes ?? {})) {
     const row = board.sessions.find(s => s.id === id)
-    if (row && (row.startedAt ?? null) === c.startedAt) kept[id] = { startedAt: c.startedAt, attempts: c.attempts }
+    if (!row || (row.startedAt ?? null) !== c.startedAt) continue
+    const at = c.at ?? now
+    if (c.attempts >= CLOSE_ATTEMPTS && typeof quiet === 'number' && now - at >= quiet * 60_000) continue
+    kept[id] = { startedAt: c.startedAt, attempts: c.attempts, at }
   }
   if (!board.caller.isCoordinator) return { target: null, closes: kept }
   for (const s of board.sessions) {
@@ -885,11 +892,12 @@ export const closeChoice = (board: Board, closes: CloseMemory | undefined, _now:
   return { target: null, closes: kept }
 }
 
-// The memory after a close-ask run counted for `id`: one more for that process run; a new startedAt starts at one.
-export const closeAsked = (closes: CloseMemory, id: string, startedAt: number | null): CloseMemory => {
+// The memory after a close-ask run counted for `id` at `now`: one more for that process run; a new startedAt starts
+// at one.
+export const closeAsked = (closes: CloseMemory, id: string, startedAt: number | null, now: number): CloseMemory => {
   const before = closes[id]
   return { ...closes, [id]: { startedAt, attempts: before && before.startedAt === startedAt ? before.attempts + 1 : 1,
-    justAsked: true } }
+    at: now, justAsked: true } }
 }
 
 // j169 m6: sessions a close-ask took (`asked`, id -> name), checked against this board. Gone from the running rows ->

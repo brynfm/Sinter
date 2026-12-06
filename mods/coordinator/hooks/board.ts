@@ -288,6 +288,9 @@ export type Board = {
   // many look so now (`sessions.py jobs --stale` lists them). Absent in older data.
   closeIdleMinutes?: number
   staleJobs?: number
+  // j169 final review I1: seen this recently = in use (sessions.py USER_QUIET_MINUTES); the mod's close asks for a
+  // run come again this long after the last. Absent in older data: never again for that run.
+  userQuietMinutes?: number
   // j219 M10: orphans merges left (`sessions.py merge --check` names them); absent when none.
   mergeOrphans?: number
   // The project's remote switch (sessions.py remote, j631): questions go to the board, not a dialog, while the
