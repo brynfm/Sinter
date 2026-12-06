@@ -10,7 +10,8 @@ SKILL_LIMIT = 13798  # characters: the skill loads whole on every setup; detail 
 # `--flags` the README names that belong to other commands (claude plugin, gh, sessions.py, the board installer,
 # xcode-select, agy)
 OTHER_FLAGS = {'--dry-run', '--task', '--config', '--scope', '--part', '--publish', '--loop', '--title', '--body-file', '--install',
-               '--text-file', '--strict', '--user-data-dir'}  # --user-data-dir: VS Code's (INSTALL.md second account)
+               '--text-file', '--strict', '--user-data-dir',  # --user-data-dir: VS Code's (INSTALL.md second account)
+               '--version'}  # `claude --version` (AGENTS.md: is Claude Code here)
 SKILL_OTHER_FLAGS = {'--version', '--remove-extension'}  # `py -3 --version`; never offered (an `extra` is theirs)
 
 
@@ -100,7 +101,8 @@ def named_flags_and_commands(text: str) -> tuple[set, set]:
 
 
 def test_every_sinter_flag_the_readme_names_exists():
-    flags, commands = named_flags_and_commands(''.join((ROOT / name).read_text(encoding='utf-8') for name in ('README.md', 'INSTALL.md')))
+    flags, commands = named_flags_and_commands(''.join((ROOT / name).read_text(encoding='utf-8')
+                                                       for name in ('README.md', 'INSTALL.md', 'AGENTS.md')))
     assert {'--machine-file', '--root', '--apply', '--discard'} <= flags
     assert flags - OTHER_FLAGS - sinter_flags() == set()
     assert commands and commands <= sinter_commands(), commands - sinter_commands()
@@ -159,7 +161,7 @@ def test_every_path_after_keep_local_is_quoted():
     assert 'keep-local "<path>"' in skill_text() and 'keep-local <path>' not in skill_text()
 
 
-SHIPPED_TEXT = ['README.md', 'INSTALL.md', '.claude', 'skills', 'mods', 'rules', 'docs/linux-team-sandbox.md']
+SHIPPED_TEXT = ['README.md', 'INSTALL.md', 'AGENTS.md', '.claude', 'skills', 'mods', 'rules', 'docs/linux-team-sandbox.md']
 
 
 def test_no_shipped_text_puts_sinter_under_the_projects_folder():

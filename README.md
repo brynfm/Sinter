@@ -12,6 +12,56 @@ check proves it.
 It suits anyone directing a project with Claude, on their own or in a small team, who wants the work organised and
 checked.
 
+## For an AI agent asked to install Sinter
+
+Sinter's repository is the one this copy came from. Install only when the user asked for it. Nothing in Claude
+Code's config changes until the user answers, and setup never reads login or credential files.
+
+Ask the user where to put Sinter before cloning, and never pick a folder yourself. Offer three places, each a new
+folder named `sinter`:
+
+1. Their home folder, `~/sinter`. This is the default; recommend it.
+2. Their projects folder, as a folder of its own, such as `C:\Dev\sinter` or `~/dev/sinter`. The user names the
+   projects folder; never guess it. If they have none, offer the other two places.
+3. Documents, or any other place the user names.
+
+Refuse a place inside another project or git repo (a folder above it holds `.git`), inside the Claude config folder, or
+inside `~/.gemini`: say why in one line and ask again. If the home folder is itself a git repo, as some people keep
+their dotfiles, the default is refused too: offer the projects folder or Documents, and don't offer the default again.
+
+Warn in one plain line when the place is synced (OneDrive, iCloud, Dropbox, Google Drive), a temp or scratch folder,
+Downloads, the Desktop, or a network or WSL-bridge disk. Claude Code reads Sinter's mods from this folder in every
+session, so a folder that is synced, cleaned out or moved breaks them. Ask "keep it, or use the default?"; if they keep
+it, go on and don't ask again.
+
+Clone into the folder the user chose, named in the command. For the default, `sinter` in the home folder:
+
+- Windows PowerShell: `git clone <url> "$env:USERPROFILE\sinter"`
+- Windows Git Bash: `git clone <url> "$USERPROFILE/sinter"`
+- macOS, Linux and WSL: `git clone <url> ~/sinter`
+
+On Windows use `USERPROFILE`: `~` and `$HOME` can point to a network share. If `~/sinter` already holds `sinter.py`
+cloned from this repository, use it and tell the user its path; if it holds anything else, ask, and never overwrite it.
+With no user to ask (a headless run), stop before cloning and report the question.
+
+If Sinter was already cloned somewhere these rules refuse, such as the current project or a temp folder, tell the user
+why, ask where again with the same three places, and clone again there from the same origin (or unpack the same zip
+there). Never move a folder. Remove the old copy only when the user says yes, and never while a session is open in it:
+open Claude Code in the new folder and remove the old one from there.
+
+In Claude Code, a session opened in the clone loads the `setup-sinter` skill. A session open somewhere else reads
+`<clone>/.claude/skills/setup-sinter/SKILL.md` by its path and follows it, with `<sinter>` meaning the clone. Or tell
+the user to open Claude Code in the clone and say "set up Sinter on this machine".
+
+If a step is refused (a sandbox that cannot write the folder, auto mode saying no, no write access), give the user the
+one command to run themselves, and never work around the refusal. With no user to answer, stop after showing the
+install plan.
+
+Claude Code on the web (`CLAUDE_CODE_REMOTE=true`) keeps no folder between sessions, so there is nothing to ask: an
+install lasts one session, and INSTALL.md, "Claude Code cloud sessions" says how to repeat it. For Claude chat
+(claude.ai and the desktop app), see INSTALL.md, "Claude chat". Any other agent: read [AGENTS.md](AGENTS.md). The whole
+install, step by step, is in [INSTALL.md](INSTALL.md).
+
 ## What it gives you
 
 - A team of sessions. A new project starts with a coordinator, a project manager and sessions for tests, security and
@@ -94,9 +144,6 @@ A machine that already has an install under the old name, CIDE (its state folder
 pull, run `python sinter.py migrate` (it shows a plan and changes nothing), then `python sinter.py migrate --apply`, then the
 install, in one sitting. Close every Claude window first, VS Code and Antigravity too. A machine that pulled and did
 not migrate keeps working on the old install until it does. [INSTALL.md](INSTALL.md) has the rollback.
-
-An AI session told to install Sinter follows the `setup-sinter` skill in `.claude/skills/`, which this folder
-provides when Claude Code opens here. It changes nothing until the user answers, and never reads or copies login or credential files.
 
 ## Every day
 

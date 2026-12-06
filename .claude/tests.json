@@ -18,7 +18,7 @@
       "budget_seconds": 120,
       "paths": ["tests/**", "sinter.py", "project_backup.py", "sinterlib/**", "harness/**", "rules/**", "machines/**",
                 "settings/**", "hooks/**", "agents/**", "third-party/**", "README.md", "INSTALL.md", ".gitignore", ".claude/skills/**", ".claude/rules/**",
-                "scripts/sinter_*"],
+                "scripts/sinter_*", "AGENTS.md", "scripts/coder-start.sh", ".gitattributes"],
       "inputs": ["skills/*/*", "skills/*/skill/**", "skills/**/*.md", "mods/*", "mods/.claude-plugin/**",
                  "mods/build/**",
                  "mods/coordinator/**", "mods/guard/**", "mods/screen-share/**", "mods/tools/**", "mods/sinter-extension/**"],
