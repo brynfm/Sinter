@@ -5,7 +5,8 @@ only, never imports sessions.py; its shared rules live in outside_hook_core.py, 
 
 CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`.
 - start, turn, heartbeat, idle, end: stdout one JSON line {bound, rowId, wakePath, pending, lines}; always exit 0.
-  `bound` = the state file's `bound` (R5, as `path` reads it); lines (start, turn only) once per notify key, marked
+  `bound` = the state file's `bound` (R5, as `path` reads it), true while unknown (damaged state, malformed `bound`:
+  ruling T7-c, rewritten from the database's binding); lines (start, turn only) once per notify key, marked
   after the reply is out; start also marks extensionSeenAt, makes the scratch folder, and names a takeover; idle
   counts cost (D8) and the model; end (value = the successor's session file, from Pi's targetSessionFile) writes
   successor + endedAt in seenAt's second. Project = the session file's header `cwd`, a linked tree mapped to its
@@ -141,6 +142,12 @@ def bound_of(data: Mapping[str, Any] | None) -> dict | None:
     return bound if isinstance(bound, dict) and isinstance(bound.get(core.BOUND_NAME), str) else None
 
 
+def binding_unknown(data: Mapping[str, Any] | None) -> bool:
+    """Ruling T7-c: a damaged state, or a `bound` of a shape sessions.py never writes: read as bound and refusing until
+    join or leave settles it (spec D6 fails closed; D5's binding cache never skips `path` after a bound reply)."""
+    return data is None or (core.KEY_BOUND in data and bound_of(data) is None)
+
+
 def path_answer(session_id: str, cwd: str, raw: str, env: Mapping[str, str]) -> tuple[int, str]:
     """(0, '') unbound; (0, resolved path) or (2, reason) bound (spec D6, owner decision Q4). Never the database."""
     if not session_id:
@@ -150,6 +157,8 @@ def path_answer(session_id: str, cwd: str, raw: str, env: Mapping[str, str]) -> 
     data = read_state(state)
     if data is None:
         return 2, f'{core.WRITE_REFUSED}: the session state {state} is damaged: its binding cannot be told'
+    if binding_unknown(data):
+        return 2, f'{core.WRITE_REFUSED}: the session state {state} holds a binding of unknown shape: join again'
     bound = bound_of(data)
     if bound is None:
         return 0, ''
@@ -182,7 +191,8 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
                 return _locked(event, answer, state, folder, project, session_file, value, now, prefix_files, emit)
         except core.LockBusy:
             pass
-    answer['bound'] = bound_of(read_state(state)) is not None
+    read = read_state(state)
+    answer['bound'] = binding_unknown(read) or bound_of(read) is not None
     if emit is not None:
         emit(answer)
     return answer
@@ -190,13 +200,23 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
 
 def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, session_file: str,
             value: str | None, now: datetime, prefix_files: Iterable[Path], emit: Callable[[dict], None] | None) -> dict:
-    read = read_state(state) or {}
-    ours = isinstance(read.get(core.KEY_PROJECT), str) \
-        and os.path.normcase(read[core.KEY_PROJECT]) == os.path.normcase(str(project))
-    data = dict(read) if ours else {key: read[key] for key in (core.KEY_BOUND,) if key in read}  # R5: never dropped
-    answer['bound'] = bound_of(data) is not None
+    """reply's work under the state lock. Binding unknown (ruling T7-c): replied bound; the database settles the
+    rewrite: the row bound there -> a `bound` without a tree (path refuses: join again), unbound -> none, the
+    database unreadable -> nothing written."""
+    read = read_state(state)
+    unknown = binding_unknown(read)
+    kept = read if read is not None else {}
+    ours = isinstance(kept.get(core.KEY_PROJECT), str) \
+        and os.path.normcase(kept[core.KEY_PROJECT]) == os.path.normcase(str(project))
+    data = dict(kept) if ours else {key: kept[key] for key in (core.KEY_BOUND,) if key in kept}  # R5: never dropped
+    answer['bound'] = unknown or bound_of(data) is not None
     row, stamp = answer['rowId'], now.astimezone(timezone.utc).strftime(core.STAMP_FORMAT)
-    keys, name = _database(project, row, now) if event != 'end' else ([], None)
+    found = _database(project, row, now) if event != 'end' or unknown else ([], None)
+    keys, name = found if found is not None else ([], None)
+    if unknown:
+        data.pop(core.KEY_BOUND, None)
+        if name is not None:
+            data[core.KEY_BOUND] = {core.BOUND_NAME: name, core.BOUND_TREE: ''}
     answer['pending'] = any(key.startswith('message:') or kind == 'work' for key, kind in keys)
     notified = [key for key in data.get(core.KEY_NOTIFIED) or [] if isinstance(key, str)] \
         if isinstance(data.get(core.KEY_NOTIFIED), list) else []
@@ -238,12 +258,14 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
             data[core.KEY_SUCCESSOR] = core.row_id(successor, core.PI_PREFIX)
         else:
             data.pop(core.KEY_SUCCESSOR, None)
-    core.write_atomic(state, data)
+    if not (unknown and found is None):  # the binding still unknown: the next event tries again
+        core.write_atomic(state, data)
     return answer
 
 
-def _database(project: Path, row: str, now: datetime) -> tuple[list[tuple[str, str]], str | None]:
-    """The row's notify keys and its bound name, read-only through the core; ([], None) on any database problem."""
+def _database(project: Path, row: str, now: datetime) -> tuple[list[tuple[str, str]], str | None] | None:
+    """The row's notify keys and its bound name, read-only through the core: ([], None) when the row is not bound or
+    the project has no database; None when the database cannot be read."""
     db = project / core.DATABASE
     if not db.is_file():
         return [], None
@@ -252,7 +274,7 @@ def _database(project: Path, row: str, now: datetime) -> tuple[list[tuple[str, s
             bound = core.binding_in(conn, row, core.PI_HARNESS)
             return (core.pending_in(conn, bound, row, now), bound.name) if bound is not None else ([], None)
     except (sqlite3.Error, OSError, core.Unreadable):
-        return [], None
+        return None
 
 
 def _lines(fresh: list[tuple[str, str]], name: str, prefix: str) -> list[str]:

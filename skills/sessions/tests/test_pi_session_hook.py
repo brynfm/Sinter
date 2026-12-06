@@ -704,6 +704,77 @@ def test_wake_path_is_the_wake_writers(harness, joined, hook, tmp_path):
     assert Path(answer['wakePath']).is_file()
 
 
+def path_call(hook, tmp_path, raw: str, where: Path) -> tuple[int, str]:
+    """The hook's `path` for CHAT_A, as the extension calls it on a write or edit."""
+    out = io.StringIO()
+    code = hook.main(['path', CHAT_A, str(where), str(session_path(tmp_path, CHAT_A)), '--', raw],
+                     env=hook_env(tmp_path), out=out)
+    return code, out.getvalue()
+
+
+UNKNOWN_BINDINGS = {'not json': '{damaged', 'not an object': '[1]', 'bound not an object': {'bound': 'pi:x'},
+                    'bound null': {'bound': None}, 'bound name not text': {'bound': {'name': 7, 'tree': 'x'}}}
+
+
+def broken_state(tmp_path, broken: str | dict) -> str:
+    """CHAT_A's state file damaged (text) or its `bound` malformed (keys over the state as it is); the text written."""
+    path = core.state_file(tmp_path / 'pi-state', core.row_id(CHAT_A, core.PI_PREFIX))
+    text = broken if isinstance(broken, str) else json.dumps({**state(tmp_path), **broken})
+    path.write_text(text, encoding='utf-8')
+    return text
+
+
+@PI_ONLY
+@pytest.mark.parametrize('broken', UNKNOWN_BINDINGS.values(), ids=UNKNOWN_BINDINGS.keys())
+def test_unknown_binding_reads_bound_until_join(harness, joined, hook, tmp_path, broken):
+    """Ruling T7-c (spec D5 binding cache, D6): a damaged state or a malformed `bound` = bound and refusing. Every reply
+    says bound (the extension never skips `path`), `path` refuses, and the event's rewrite keeps a placeholder
+    `bound` from the database (no tree: join again) until join writes the real one."""
+    tree = Path(state(tmp_path)[core.KEY_BOUND][core.BOUND_TREE])
+    (tree / 'src').mkdir(parents=True)
+    inside = str(tree / 'src' / 'a.py')
+    text = broken_state(tmp_path, broken)
+    state_path = core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A))
+    assert path_call(hook, tmp_path, inside, joined)[0] == 2
+    with core.locked(core.lock_file(state_path)):  # the lock busy: an unlocked read, nothing written
+        assert call(hook, harness, tmp_path, 'turn')['bound'] is True
+    assert state_path.read_text(encoding='utf-8') == text
+    assert call(hook, harness, tmp_path, 'turn')['bound'] is True
+    assert state(tmp_path)[core.KEY_BOUND] == {core.BOUND_NAME: harness.name(ROLE), core.BOUND_TREE: ''}
+    refused = path_call(hook, tmp_path, inside, joined)
+    assert refused[0] == 2 and 'join again' in refused[1]
+    assert call(hook, harness, tmp_path, 'turn')['bound'] is True
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
+    assert path_call(hook, tmp_path, inside, joined) == (0, real(inside) + '\n')
+
+
+@PI_ONLY
+def test_unknown_binding_rewritten_by_the_database(harness, board, hook, tmp_path, monkeypatch):
+    """Ruling T7-c: the database unreadable -> nothing written (the next event tries again); it says the row is
+    unbound -> the state rewritten without `bound`, the rest of an own state kept."""
+    pi_env(CHAT_A)
+    state_path = core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A))
+    text = broken_state(tmp_path, '{damaged')
+
+    def unreadable(*args, **kwargs):
+        raise sqlite3.OperationalError('database is locked')
+
+    with monkeypatch.context() as patched:
+        patched.setattr(core, 'snapshot', unreadable)
+        for event in ('turn', 'end'):
+            assert call(hook, harness, tmp_path, event)['bound'] is True
+            assert state_path.read_text(encoding='utf-8') == text
+    assert call(hook, harness, tmp_path, 'turn')['bound'] is True  # the reply that found it unknown
+    assert core.KEY_BOUND not in state(tmp_path)
+    assert call(hook, harness, tmp_path, 'turn')['bound'] is False
+    assert path_call(hook, tmp_path, 'src/x.py', board) == (0, '')
+    wakes = {core.WAKES_DATE: '2026-10-06', core.WAKES_COUNT: 2}
+    broken_state(tmp_path, {'bound': None, core.KEY_WAKES: wakes})
+    assert call(hook, harness, tmp_path, 'idle')['bound'] is True
+    data = state(tmp_path)
+    assert core.KEY_BOUND not in data and data[core.KEY_WAKES] == wakes  # the rest of an own state kept
+
+
 @PI_ONLY
 def test_hook_budget_under_1s(harness, joined, tmp_path):
     """A real hook process (`python -I`), as the extension starts it: each event well under its 1 s budget."""
