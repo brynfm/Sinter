@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -33,7 +33,7 @@ TREE_FOLDER = 'tree-pi-{role}'  # the landing tree, beside the records: outside 
 PENDING_KEYS = ('sha', 'head', 'base', 'at')
 PROTECTED_BRANCH = (*PROTECTED_LAND, 'settings/', 'rules/', 'mods/*/hooks/', '.agents/', '.gemini/', '.pi/',
                     'AGENTS.md')  # dev note 2: each needs the owner's typed yes in dev's window
-OUTPUT = 'temp/land-pi-{role}.txt'  # the tests' output, in the main tree as land_lane's
+OUTPUT = 'land-pi-{role}.txt'  # the tests' output, beside the records: never a file in main's tree (review M9)
 
 NOT_PI_BRANCH = ('{branch} is not a Pi session branch: land --branch takes pi/<role>, a Pi role on the externals list '
                  '(sessions.py external).')
@@ -63,6 +63,8 @@ MERGE_REFUSED = '{branch}: merge into {target} refused: {why}'
 MERGE_LEFT = 'Main tree left changed by a failed merge: stop for the owner.'
 TREE_LEFT = ('Landing tree {tree} from an earlier run could not be removed: git worktree remove --force {tree}, then '
              'land again.')
+TREE_KEPT = ('Landing tree {tree} could not be removed after this landing: the next landing removes it (else git '
+             'worktree remove --force {tree}).')
 LANDED = '{branch}: landed {commit} on {target} as {base}..{head}; tests: {tests}'
 REBASE_AGAIN = 'rebase {branch} onto {target} in its own clone and land again.'  # dev change 1: no builder to resume
 TREE_CHANGED = 'the landing tree changed while its tests ran (a commit, or a file they left): stop for the owner.'
@@ -114,14 +116,21 @@ def land_branch(main: Path, branch: str, commit: str, env: Mapping[str, str], no
             _discard(stray)  # a killed writer's (ruling 1): every writer runs under this lock
         record, existed = read_branch_record(common, role)
         target, head = _main_at(main)
+        finished = None
         if record.pending is not None:
+            asked = record.pending.sha == commit
             finished = _recovered(main, common, role, (branch, target), record, record.pending, head)
-            if finished is not None and record.landed[-1] == commit:
-                _drop_tree(main, landing_tree_path(common, role))
-                return [finished]
+            if finished is not None and asked:
+                return _tree_removed_after(main, landing_tree_path(common, role), lambda: [finished])
             existed = True
-        return _landed(main, common, role, branch, commit, (target, head), record, existed, env, now, protected_ok,
-                       run_tests if runner is None else runner)
+        try:
+            lines = _landed(main, common, role, branch, commit, (target, head), record, existed, env, now,
+                            protected_ok, run_tests if runner is None else runner)
+        except LandError as error:  # review M5: the finished landing's line never lost
+            if finished is None:
+                raise
+            raise LandError(error.code, NL.join([finished, str(error)])) from None
+        return lines if finished is None else [finished, *lines]
 
 
 def _landed(main: Path, common: Path, role: str, branch: str, commit: str, at: tuple[str, str], record: BranchRecord,
@@ -144,7 +153,8 @@ def _landed(main: Path, common: Path, role: str, branch: str, commit: str, at: t
         raise LandError(2, TREE_LEFT.format(tree=tree))
     before = _dirty(main)  # ruling 5, as land_lane's snapshot: compared again after the tests (review M8)
     _add_tree(main, tree, commit)
-    try:
+
+    def in_tree() -> list[str]:
         _rebase(tree, Path(_git_line(tree, 'rev-parse', '--absolute-git-dir')), branch, None, commit, head, names,
                 since, wording)
         tip = _git_line(tree, 'rev-parse', '--verify', 'HEAD')
@@ -152,7 +162,8 @@ def _landed(main: Path, common: Path, role: str, branch: str, commit: str, at: t
             raise LandError(1, NOTHING_LEFT.format(commit=commit, head=head, target=target))
         _protected_checked(main, branch, commit, (head, tip), protected_ok)  # I1: the rebase follows main's renames
         prepared = Prepared(head, commit, tip, tree.resolve(), notes)
-        tests = _tested(main / OUTPUT.format(role=role), branch, None, prepared, env, runner, wording)
+        tests = _tested(common / RECORD_FOLDER / OUTPUT.format(role=role), branch, None, prepared, env, runner,
+                        wording)
         moved = _main_at(main)
         if moved != at:
             raise LandError(1, MAIN_MOVED.format(head=head, now=moved[1]))
@@ -163,8 +174,33 @@ def _landed(main: Path, common: Path, role: str, branch: str, commit: str, at: t
         line = _merged(main, common, (role, branch, target), record, pending, existed, before)
         return [*notes, LANDED.format(branch=branch, commit=commit, target=target, base=head, head=tip, tests=tests)
                 if line is None else line]
-    finally:
-        _drop_tree(main, tree)
+    return _tree_removed_after(main, tree, in_tree)
+
+
+def _tree_removed_after(main: Path, tree: Path, landing: Callable[[], list[str]]) -> list[str]:
+    """`landing`'s lines or refusal, the landing tree removed after whatever happened. A tree that cannot be removed
+    adds one line naming it, never a refusal of its own: the landing's result stands (review M6)."""
+    try:
+        lines = landing()
+    except LandError as error:
+        kept = _kept(main, tree)
+        if kept is None:
+            raise
+        raise LandError(error.code, NL.join([str(error), kept])) from None
+    except BaseException:
+        _kept(main, tree)
+        raise
+    kept = _kept(main, tree)
+    return lines if kept is None else [*lines, kept]
+
+
+def _kept(main: Path, tree: Path) -> str | None:
+    try:
+        if _drop_tree(main, tree):
+            return None
+    except LandError:  # git worktree list failed
+        pass
+    return TREE_KEPT.format(tree=tree)
 
 
 def _merged(main: Path, common: Path, who: tuple[str, str, str], record: BranchRecord, pending: Pending, existed: bool,

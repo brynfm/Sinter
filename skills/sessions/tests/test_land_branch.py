@@ -496,6 +496,70 @@ def test_main_moved_and_changed_during_merge_keeps_pending(repo, monkeypatch):
     assert stored(repo)['pending']['sha'] == sha
 
 
+@pytest.mark.parametrize('then', ['lands', 'refused'])
+def test_finished_line_kept_when_another_commit_asked(repo, monkeypatch, then):
+    """Review M5: a killed run's landing of X finished by a run asked for Y: X's line comes first, before Y's landing
+    or Y's refusal."""
+    sha = pi_commit(repo)
+    _, real = spy_merge(monkeypatch, after=killed)
+    with pytest.raises(Killed):
+        landed(repo, sha)
+    patch_all(monkeypatch, 'run_git', real)
+    later = pi_commit(repo, 'AGENTS.md' if then == 'refused' else 'tools/tests/test_alpha.py', 'later', 'later work')
+    if then == 'lands':
+        lines = landed(repo, later)
+        assert sha in lines[0] and 'killed run' in lines[0] and later in lines[-1]
+    else:
+        with pytest.raises(LandError) as caught:
+            landed(repo, later)
+        first = str(caught.value).splitlines()[0]
+        assert caught.value.code == 1 and sha in first and 'killed run' in first and 'AGENTS.md' in str(caught.value)
+    assert stored(repo)['pending'] is None and subjects(repo).count('pi work') == 1
+
+
+@pytest.mark.parametrize('code', [0, 1])
+def test_tree_left_after_landing_named_never_masking(repo, monkeypatch, code):
+    """Review M6: removing the landing tree after the landing fails (git worktree list fails then): the landing's own
+    result stands (its lines and record; a refusal keeps its exit), one more line names the tree left."""
+    sha = pi_commit(repo)
+    real = land_state.run_git
+    done = []
+
+    def run_git(folder, *args, **options):
+        if done and args[:2] == ('worktree', 'list'):
+            return subprocess.CompletedProcess(args, 128, b'', b'fatal: worktrees unreadable')
+        ran = real(folder, *args, **options)
+        if 'merge' in args:
+            done.append(args)
+        return ran
+    patch_all(monkeypatch, 'run_git', run_git)
+
+    def runner(tree, since, output, env):
+        if code:
+            done.append(tree)
+        return code, PASSED
+    tree = str(branch_land.landing_tree_path(common(repo), ROLE))
+    if code == 0:
+        lines = landed(repo, sha, runner=runner)
+        assert sha in lines[-2] and tree in lines[-1] and stored(repo)['landed'] == [sha]
+    else:
+        with pytest.raises(LandError) as caught:
+            landed(repo, sha, runner=runner)
+        assert caught.value.code == 1 and 'tests failed' in str(caught.value) and tree in str(caught.value)
+
+
+def test_test_output_beside_the_record(repo):
+    """Review M9: the tests' output goes beside the role's record (git common dir), never into main's tree."""
+    sha = pi_commit(repo)
+    seen = []
+
+    def runner(tree, since, output, env):
+        seen.append(Path(output).resolve())
+        return 0, PASSED
+    landed(repo, sha, runner=runner)
+    assert seen == [(record_file(repo).parent / 'land-pi-builder.txt').resolve()]
+
+
 def test_ancestor_of_landed_refused(repo):
     """Ruling 3: a commit whose change arrived with a landed child counts as landed."""
     first = pi_commit(repo)
