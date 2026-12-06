@@ -364,8 +364,8 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
                     statusing.hints(context))
         elif args.command == 'uninstall':  # the record alone: the list may be gone
             claude_dir, data = config.harness_dirs(env, choice.name)
-            if old_line:  # M1: an old install's before-Sinter backup sits in its old folder: migrate first
-                lines = [old_install.UNINSTALL_WAITS]
+            if old_line:  # M1: a live old record's before-Sinter backup sits in its old folder: migrate first;
+                lines = [old_install.UNINSTALL_WAITS] if old.record is not None else []  # a half run: its line only
             else:
                 lines = uninstalling.main(claude_dir, data, record, args.apply, now)
         elif args.command == 'rollback':  # D5: the newest backup's manifest alone; the list may be gone

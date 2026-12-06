@@ -574,6 +574,17 @@ def test_half_run_migrate_is_an_old_install(tmp_path, plan_seams, monkeypatch):
     assert _tree(built.root) == before
 
 
+def test_uninstall_plan_on_a_half_run_says_its_line_only(tmp_path, plan_seams, monkeypatch):
+    """Review T13a-N1: UNINSTALL_WAITS only with a live old record (test_uninstall_plan_on_old_install_waits_for_migrate:
+    its before-Sinter backup sits in the old folder). A half run alone prints migrate's half-run line only."""
+    built, checkout = _half_run(tmp_path / 'machine', monkeypatch)
+    assert old_install.find(built.env, config.CLAUDE).record is None
+    half = [migrate_plan.half_run_line(stamp) for stamp in migrate_plan.half_runs(built.env)]
+    assert len(half) == 1 and f'migrate --rollback {STAMP}' in half[0]
+    code, out = _run(built, checkout, 'uninstall')
+    assert code == 0 and out.splitlines() == half, out
+
+
 def test_finished_rollback_and_finished_migrate_are_no_half_run(tmp_path, plan_seams, monkeypatch):
     """A finished rollback closes its stamp: the machine is the old install again (its record alone says so, the
     line names migrate); a finished migrate is no old install at all: status, doctor and install's plan go ahead."""
