@@ -193,7 +193,34 @@ def test_record_contract_names_every_gate_section():
     record = skill_text('production-change', 'record.md')
     for section in gate.REQUIRED_SECTIONS:  # whole heading: `## Backout` inside `## Backout Plan` passes no leftover
         assert f'`## {section}`' in record, section
+    named = [record.index(f'`## {section}`') for section in gate.REQUIRED_SECTIONS]
+    assert named == sorted(named), 'record.md lists the gate sections out of gate order'
     assert f'under {gate.WORD_BUDGET} words' in record
+
+
+# j355 (R2, R3): the record's risk labels and impact meanings, in the skill and its chat copy; the old shape's
+# terms gone from both. Step 1's **Scope.** label is a workflow step, not a record label: not swept.
+CHAT_CHANGE = SKILLS.parent / 'chat' / 'skills' / 'production-change'
+RISK_LABELS = ('Affected services and users', 'Impact during the change', 'Risk', 'Backout readiness',
+               'Change window', 'Approvals', 'Communication')
+IMPACT_MEANINGS = ('Low = users notice nothing', 'Medium = reduced capability in the window',
+                   'High = the service unavailable to some users in the window')
+OLD_RECORD_TERMS = re.compile(r'STAC|profile-halo|\bIdentity\b|Implementation Shape|transparent|degradation|'
+                              r'level_of_impact|reason_for_change|internet_facing|change_category|change-plan|'
+                              r'Technical impact|Abort-safe and contingency')
+
+
+@pytest.mark.parametrize('folder', [SKILLS / 'production-change' / 'skill', CHAT_CHANGE], ids=['skill', 'chat'])
+def test_the_record_keeps_the_common_risk_labels_and_impact_meanings(folder):
+    record = ' '.join((folder / 'record.md').read_text(encoding='utf-8').split())
+    assert '; '.join(RISK_LABELS) in record  # the shape table, in order
+    for label in RISK_LABELS:
+        assert f'**{label}.**' in record, label
+    for meaning in IMPACT_MEANINGS:
+        assert meaning in record, meaning
+    for path in sorted(folder.glob('*.md')):
+        hits = OLD_RECORD_TERMS.findall(path.read_text(encoding='utf-8'))
+        assert hits == [], f'{path.name}: {hits}'
 
 
 def test_the_stock_form_example_shows_no_values_as_every_forms():

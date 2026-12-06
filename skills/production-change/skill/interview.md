@@ -2,9 +2,9 @@
 
 Grounds the talk in the anchors from step 4 and the profile's values. Rules:
 
-- **One section at a time**: summary and services, schedule, classification, execution. Per field a recommended default; the user
-  answers `default`, a value, `skip` or `stop`. Batch only mechanical fields (the window's four date and time inputs,
-  yes/no fields); one question at a time for anything that sets classification or execution detail.
+- **One section at a time**: summary and services, schedule, classification, execution. Per field a recommended default;
+  the user answers `default`, a value, `skip` or `stop`. Batch only mechanical fields (the window's four date and time
+  inputs, yes/no fields); one question at a time for anything that sets classification or execution detail.
 - **Cross-reference the anchors.** A step that contradicts a documented procedure: name the doc and section ("your
   firmware procedure, section 5.3, patches through per-node maintenance mode; your steps skip it"), reconcile.
 - **Challenge fuzzy terms**, ask for the profile's value: "production": which service or configuration item; "low
@@ -15,6 +15,7 @@ Grounds the talk in the anchors from step 4 and the profile's values. Rules:
      applied or with no clean revert (exposure-leaving)?
   3. Blast radius if the backout also fails: who is affected, for how long, and is there a forward-recovery path.
   4. Reachable from the public internet: is any system the change touches exposed to it during or after the change?
+     Its answer goes in Risk and Impact, Risk; exposed widens the blast radius the anchors below weigh.
   Anchors: Low = rehearsed, reversible, a narrow blast radius and abort-safe. Medium = touches production with a
   proven backout, or any change that is not abort-safe. High = irreversible, or affects several production services.
   Exposure-leaving is at least Medium: push back on Low.

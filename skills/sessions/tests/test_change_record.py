@@ -261,11 +261,27 @@ def test_a_summary_over_its_words_fails_section_size(tmp_path):
 
 
 # j355 (R7): a draft written to the old shape is told which heading replaced each old one.
-@pytest.mark.parametrize('old, new', [('Risk and Impact (old label)', 'Risk and Impact'),
-                                      ('Identity', 'Summary and Services'),
-                                      ('Implementation Shape', 'Implementation Plan'), ('Validation', 'Test Plan'),
-                                      ('Backout', 'Backout Plan')])
-def test_an_old_heading_is_named_with_its_replacement(tmp_path, old, new):
-    code, out, _ = gate(tmp_path, PASSING.replace(f'## {new}\n', f'## {old}\n'))
+OLD_SHAPE = {'Risk and Impact': 'Risk and Impact (old label)', 'Summary and Services': 'Identity',
+             'Implementation Plan': 'Implementation Shape', 'Test Plan': 'Validation', 'Backout Plan': 'Backout'}
+
+
+@pytest.mark.parametrize('new', sorted(OLD_SHAPE))
+def test_an_old_heading_is_named_with_its_replacement_before_what_is_missing(tmp_path, new):
+    old = OLD_SHAPE[new]
+    draft = PASSING.replace(f'## {new}\n', f'## {old}\n').replace('## Schedule\n', '')
+    code, out, _ = gate(tmp_path, draft)
     assert code == 1 and 'FAIL  sections' in out, out
-    assert f'`## {old}` is now `## {new}`' in out, out
+    message = f'`## {old}` is now `## {new}`'
+    assert message in out and 'missing: Schedule\n' in out, out  # a renamed heading is not listed as missing too
+    assert out.index(message) < out.index('missing:'), out
+
+
+def test_a_draft_wholly_in_the_old_shape_names_each_rename_once(tmp_path):
+    draft = PASSING
+    for new, old in OLD_SHAPE.items():
+        draft = draft.replace(f'## {new}\n', f'## {old}\n')
+    code, out, _ = gate(tmp_path, draft)
+    line = next(line for line in out.splitlines() if 'FAIL  sections' in line)
+    for new, old in OLD_SHAPE.items():
+        assert line.count(f'`## {old}` is now `## {new}`') == 1, line
+    assert 'missing:' not in line and line.count('Summary and Services') == 1, line

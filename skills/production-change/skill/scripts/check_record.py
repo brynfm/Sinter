@@ -64,6 +64,7 @@ RENAMED_SECTIONS = {
     "Test Plan": "Validation",
     "Backout Plan": "Backout",
 }
+OLD_NAMES = {old: new for new, old in RENAMED_SECTIONS.items()}
 OLD_RISK_HEADING = re.compile(r"^Risk and Impact \(.+\)$")
 
 # Sections whose word budget is checked individually.
@@ -181,11 +182,16 @@ def check_sections(body: str, rep: Report) -> None:
     found = [h for h, _ in split_sections(body)]
     missing = [s for s in REQUIRED_SECTIONS if s not in found]
     if missing:
-        renames = [f"`## {old}` is now `## {new}`" for new, old in RENAMED_SECTIONS.items()
-                   if new in missing and old in found]
-        renames += [f"`## {old}` is now `## Risk and Impact`" for old in found
-                    if "Risk and Impact" in missing and OLD_RISK_HEADING.match(old)]
-        rep.fail("sections", "; ".join(renames + ["missing: " + ", ".join(missing)]))
+        renamed: "dict[str, str]" = {}  # new heading -> the old one this draft uses instead; each named once
+        for old in found:
+            new = "Risk and Impact" if OLD_RISK_HEADING.match(old) else OLD_NAMES.get(old)
+            if new in missing:
+                renamed.setdefault(new, old)
+        parts = [f"`## {renamed[new]}` is now `## {new}`" for new in missing if new in renamed]
+        still_missing = [s for s in missing if s not in renamed]
+        if still_missing:
+            parts.append("missing: " + ", ".join(still_missing))
+        rep.fail("sections", "; ".join(parts))
         return
     order = [found.index(s) for s in REQUIRED_SECTIONS]
     if order != sorted(order):

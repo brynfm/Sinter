@@ -29,11 +29,11 @@
 
 ## Both surfaces
 
-`<skill folder>` = the folder this file was read from; every path below is relative to it. Side files:
-`interview.md` (asking), `record.md` (the record), `runbook.md`, `profile.md` (the ITSM profile; a stock-form example).
-Any ITSM (ServiceNow, Jira Service Management, Freshservice, Halo) or none. Paste only: never push to an ITSM. Never invent an ITSM
-value, a computed field, a vendor URL, a ticket or a defect. No effort, hours or task dates: the window lives in the
-record. Not for organisational change (training, adoption) or a code change's pull request.
+`<skill folder>` = the folder this file was read from; every path below is relative to it. Side files: `interview.md`
+(asking), `record.md` (the record), `runbook.md`, `profile.md` (the ITSM profile; a stock-form example). Any ITSM
+(ServiceNow, Jira Service Management, Freshservice, Halo) or none. Paste only: never push to an ITSM. Never invent an
+ITSM value, a computed field, a vendor URL, a ticket or a defect. No effort, hours or task dates: the window lives in
+the record. Not for organisational change (training, adoption) or a code change's pull request.
 
 Where inputs come from and where files go: your part above. A system another team owns: its procedure or steps come
 from the user (that team's doc, an upload or a repo file); never write another area's commands from guesswork.
