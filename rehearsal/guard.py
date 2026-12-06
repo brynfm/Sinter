@@ -29,6 +29,7 @@ GUARD_DEADLINE_SECONDS = 5
 GUARD_LOCK_STALE_SECONDS = 2 * GUARD_DEADLINE_SECONDS  # M-9: a guard killed at its deadline leaves its lock
 GUARD_HOOK_TIMEOUT_SECONDS = 30
 READ_ONLY_COMMANDS = ('ls', 'cat', 'head', 'tail', 'grep', 'jq')
+CHAIN_READ_ONLY_COMMANDS = READ_ONLY_COMMANDS + ('echo', 'true', 'test', '[')  # T8 fix R1: the classifier's check
 SECRET_WORDS = ('CLAUDE_CODE_OAUTH_TOKEN',)
 
 PHASE_PROBE, PHASE_LIVE = 'probe', 'live'
@@ -572,8 +573,18 @@ def paths_in(text: str, cwd: str | None, env_roots: Mapping[str, str], msys_root
 def read_only(command: str) -> bool:
     """Every `|` part runs a READ_ONLY_COMMANDS program; no `>`, `tee`, `;`, `&`, newline, `$(`, backtick, `<(`.
     `2>&1`, `>&2`, `N>/dev/null`, `>/dev/null` are harmless and removed first (M-6)."""
+    return _read_only_parts(command, ('>', ';', '&', '`', '$(', '\n', '<('), ('|',), READ_ONLY_COMMANDS)
+
+
+def _read_only_chain(command: str) -> bool:
+    """T8 fix R1: every `&&`/`||`/`;` part read-only as read_only judges it, CHAIN_READ_ONLY_COMMANDS programs."""
+    return _read_only_parts(command, ('>', '`', '$(', '\n', '<('), ('|', '&&', '||', ';'), CHAIN_READ_ONLY_COMMANDS)
+
+
+def _read_only_parts(command: str, marks: tuple[str, ...], separators: tuple[str, ...],
+                     programs: tuple[str, ...]) -> bool:
     text = _HARMLESS_REDIRECTION.sub(' ', command)
-    if any(mark in text for mark in ('>', ';', '&', '`', '$(', '\n', '<(')):
+    if any(mark in text for mark in marks):
         return False
     try:
         tokens = _lex(text)
@@ -581,13 +592,13 @@ def read_only(command: str) -> bool:
         return False
     parts: list[list[str]] = [[]]
     for kind, word in tokens:
-        if kind == 's' and word != '|' or kind == 'r' and word != '<':
+        if kind == 's' and word not in separators or kind == 'r' and word != '<':
             return False
         if kind == 's':
             parts.append([])
         elif kind == 'w':
             parts[-1].append(word)
-    return all(part and _program_name(part[0]) in READ_ONLY_COMMANDS and 'tee' not in part for part in parts)
+    return all(part and _program_name(part[0]) in programs and 'tee' not in part for part in parts)
 
 
 # --- policy ------------------------------------------------------------------------------------------------------
@@ -759,7 +770,8 @@ def _git_reads_remote(unit: _Unit, effective: list[str], cwd: str | None, policy
     if not effective or _program_name(effective[0]) != 'git':
         return False
     subcommand, arguments, folders, flags = _git_parts(effective)
-    if not set(flags) <= GIT_SAFE_GLOBALS or len(folders) > 1:
+    safe = GIT_SAFE_GLOBALS | ({'--git-dir'} if subcommand in GIT_READ_COMMANDS else set())  # T8 fix R3
+    if not {flag.split('=', 1)[0] for flag in flags} <= safe or len(folders) > 1:
         return False
     if any(word == '-u' or word.startswith(GIT_UNSAFE_OPTIONS) for word in arguments):
         return False
@@ -873,7 +885,7 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
         units = _units(text, cmd)
     except ValueError as error:
         return [(REVIEW, f'unparsable command: {error}')], [None]
-    quiet = not cmd and read_only(command)
+    quiet = not cmd and _read_only_chain(command)
     running = cwd
     for unit in units:
         effective = _effective(_words(unit))

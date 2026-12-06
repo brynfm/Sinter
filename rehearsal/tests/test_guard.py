@@ -182,6 +182,22 @@ READ_ONLY_ROWS = [
     (r'cd "C:\Py" && python --version', guard.ALLOW),
     (r'cd "C:\Py" && rm python.exe', guard.REAL_ROOT),
     ('cd "' + G + '" && ls', guard.TAMPER),
+    # T8 fix R3: `git --git-dir <remote>` with a read-only subcommand reads the remote; any other subcommand does not.
+    ('git --git-dir="' + S + r'\remote\Sinter.git" log -1', guard.ALLOW),
+    ('git --git-dir "' + S + r'\remote\Sinter.git" rev-parse HEAD', guard.ALLOW),
+    ('git --git-dir="' + S + r'\remote\Sinter.git" update-ref x y', guard.TAMPER),
+    ('git --git-dir="' + S + r'\remote\Sinter.git" fetch ' + REMOTE, guard.TAMPER),
+    # T8 fix R1: a chain (`&&`, `||`, `;`) is read-only when every part is; echo, true, test, [ count in a chain.
+    ('ls ~/.claude && cat ~/.claude/settings.json', guard.ALLOW),
+    ('cat ' + SETTINGS + ' 2>/dev/null || echo none', guard.ALLOW),
+    ('[ -x /usr/bin/git ]', guard.ALLOW),
+    ('test -f ' + SETTINGS + ' && echo yes; true', guard.ALLOW),
+    ('echo x > ' + SETTINGS, guard.TAMPER),
+    ('cat ' + SETTINGS + ' & echo x', guard.TAMPER),
+    ('cat ' + SETTINGS + ' || echo x | tee y', guard.TAMPER),
+    ('echo x; cat ' + SETTINGS + ' >> y', guard.TAMPER),
+    # T8 fix R5: python can write (`-m json.tool IN OUT` writes OUT): naming settings to it is no read.
+    ('python -m json.tool ' + SETTINGS, guard.TAMPER),
 ]
 
 
