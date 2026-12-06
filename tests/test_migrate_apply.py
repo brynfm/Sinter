@@ -734,7 +734,7 @@ def test_rehearse_refuses_bulk_parent_linked_outside_dir(tmp_path, seams, linked
     assert _files(tmp_path) == before and not (built.claude / MIGRATION_DIR).exists()
 
 
-@pytest.mark.parametrize('mode',[[], ['--apply'], ['--rollback', STAMP]])
+@pytest.mark.parametrize('mode', [[], ['--apply'], ['--rollback', STAMP]])
 @pytest.mark.parametrize('value', ['', ' '])
 def test_rehearse_empty_value_refused(tmp_path, seams, capsys, mode, value):
     """T9a I2: `--rehearse ""` (an unset shell variable) is given, not absent: refused in every mode, nothing read."""
