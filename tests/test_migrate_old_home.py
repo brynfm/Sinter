@@ -13,7 +13,7 @@ import pytest
 from helpers import env_prefixes
 from old_home import (LLAMA_BUILD, LLAMA_MODEL, OldHome, PI_RUN, TEST_SLUG_EXTRA, TOKENS_DB, WAL_ONLY_ROW, build_old_home,
                       store_file)
-from sinterlib.old_names import NEW_STATE, OLD_EXTENSION, OLD_MARKETPLACE, OLD_STATE
+from sinterlib.old_names import NEW_MARKETPLACE, NEW_STATE, OLD_EXTENSION, OLD_MARKETPLACE, OLD_STATE
 
 TEMP_AT_IMPORT = {name: os.environ.get(name) for name in ('TEMP', 'TMP', 'TMPDIR')}
 ROOT_MOVERS = ('ACCOUNTS', 'AG_STATE', 'BACKUP_MACHINE', 'DESIGN_SYSTEMS_SHIPPED', 'PI_GUARD_CONFIG', 'PI_STATE',
@@ -126,6 +126,20 @@ def _new_local_state(built):
     (built.local / NEW_STATE).mkdir(parents=True)
 
 
+def _new_marketplace_key(file, *keys):
+    """T1-N3: a new-marketplace entry added beside the old ones, at `keys` in the config file `file`."""
+    def change(built):
+        def add(data):
+            inner = data
+            for key in keys[:-1]:
+                inner = inner.setdefault(key, {})
+            name = keys[-1]
+            inner[name if name == NEW_MARKETPLACE else f'{name}@{NEW_MARKETPLACE}'] = True
+            return data
+        _edit_json(built.claude.joinpath(*file), add)
+    return change
+
+
 @pytest.mark.parametrize('change, gap', [
     (_drop_old_extension, f'(?m)^machine\\.json: {re.escape(OLD_EXTENSION)}$'),
     (_drop_settings_key('pluginConfigs'), 'pluginConfigs'),
@@ -139,8 +153,13 @@ def _new_local_state(built):
     (_drop_path('llama', 'key'), 'key'),
     (_drop_path('llama', LLAMA_BUILD), LLAMA_BUILD),
     (_drop_test_records, TEST_SLUG_EXTRA),
+    (_new_marketplace_key(('settings.json',), 'enabledPlugins', 'coordinator'), 'new marketplace key'),
+    (_new_marketplace_key(('settings.json',), 'extraKnownMarketplaces', NEW_MARKETPLACE), 'new marketplace key'),
+    (_new_marketplace_key(('plugins', 'installed_plugins.json'), 'plugins', 'coordinator'), 'new marketplace key'),
+    (_new_marketplace_key(('plugins', 'known_marketplaces.json'), NEW_MARKETPLACE), 'new marketplace key'),
 ], ids=['extension', 'plugin-options', 'store-key', 'hook-entry', 'log-blank', 'row-in-main', 'new-local-state', 'pi-work', 'llama-model', 'llama-key', 'llama-build',
-                                                   'test-records'])
+                                                   'test-records', 'new-enabled-plugin', 'new-known-in-settings',
+                                                   'new-installed-plugin', 'new-known-marketplace'])
 def test_assert_old_checks_each_thing_exactly(tmp_path, change, gap):
     built = build_old_home(tmp_path / 'machine')
     built.assert_old()

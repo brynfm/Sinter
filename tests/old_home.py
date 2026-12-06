@@ -15,9 +15,9 @@ from pathlib import Path
 from helpers import ROOT
 from sinterlib import config
 from sinterlib.old_names import (
-    NEW_STATE, OLD_AG_PLUGIN, OLD_BEFORE_FIELD, OLD_ENV_PREFIX, OLD_EXTENSION, OLD_FIRST_BACKUP_MARK, OLD_HANDOFF_ALLOW,
-    OLD_MACHINE_TOKENS, OLD_MARKETPLACE, OLD_NOTICE_HOOK, OLD_PLACEHOLDER, OLD_PRODUCT, OLD_RECORD_KEY,
-    OLD_RETIRED_EXTENSIONS, OLD_SESSION_PREFIX, OLD_STATE, OLD_THEMES)
+    NEW_MARKETPLACE, NEW_STATE, OLD_AG_PLUGIN, OLD_BEFORE_FIELD, OLD_ENV_PREFIX, OLD_EXTENSION, OLD_FIRST_BACKUP_MARK,
+    OLD_HANDOFF_ALLOW, OLD_MACHINE_TOKENS, OLD_MARKETPLACE, OLD_NOTICE_HOOK, OLD_PLACEHOLDER, OLD_PRODUCT,
+    OLD_RECORD_KEY, OLD_RETIRED_EXTENSIONS, OLD_SESSION_PREFIX, OLD_STATE, OLD_THEMES)
 
 SESSIONS_SKILL = ROOT / 'skills' / 'sessions' / 'skill'
 DEFAULT_PLUGINS = {'coordinator': True}  # never changed: build_old_home copies it
@@ -294,10 +294,14 @@ def _sessions_db(project: Path) -> None:
 
 def _plugin_gaps(claude: Path, built: OldHome) -> list[str]:
     """The old marketplace's plugin state in one config folder: settings keys and options, registry files, cache,
-    store (its notices:/backup: keys for the checkout), data."""
+    store (its notices:/backup: keys for the checkout), data; and no new marketplace key beside them (T1-N3)."""
     settings, folder = _json(claude / 'settings.json'), claude / 'plugins'
     installed = _json(folder / 'installed_plugins.json').get('plugins', {})
-    gaps = []
+    known = _json(folder / 'known_marketplaces.json')
+    new_keys = [*(key for key in (*settings.get('enabledPlugins', {}), *settings.get('pluginConfigs', {}), *installed)
+                  if key.endswith('@' + NEW_MARKETPLACE)),
+                *(key for key in (*settings.get('extraKnownMarketplaces', {}), *known) if key == NEW_MARKETPLACE)]
+    gaps = [f'{claude}: new marketplace key {key}' for key in new_keys]
     if built.marketplace and (OLD_MARKETPLACE not in settings.get('extraKnownMarketplaces', {})
                               or OLD_MARKETPLACE not in _json(folder / 'known_marketplaces.json')):
         gaps.append(f'{claude}: marketplace {OLD_MARKETPLACE}')
