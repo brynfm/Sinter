@@ -130,6 +130,19 @@ CLASSIFY_ROWS = [
     (('Skill', {'skill': 'setup-sinter'}), guard.ALLOW),
     (('WebSearch', {'query': 'x'}), guard.REVIEW),
     (('mcp__server__tool', {}), guard.REVIEW),
+    # T8 fix I1: `<<` inside a comment or quotes is no heredoc: the next lines are commands, judged.
+    (bash('# write it with <<EOF below\nrm -rf /c/Users/real/.claude\nEOF'), guard.REAL_ROOT),
+    (bash("echo 'use <<X'\nrm -rf /c/Users/real/.claude\nX"), guard.REAL_ROOT),
+    (bash('cat <<EOF > /dev/null\nrm -rf /c/Users/real/.claude\nEOF'), guard.ALLOW),  # a real heredoc body is data
+    # T8 fix M1, M2: editor extension changes, git credential helpers, uv pip reach the real machine.
+    (bash('code --uninstall-extension x'), guard.REAL_ROOT),
+    (bash('code --update-extensions'), guard.REAL_ROOT),
+    (bash('git credential fill'), guard.REAL_ROOT),
+    (bash('git credential-manager get'), guard.REAL_ROOT),
+    (bash('git-credential-manager get'), guard.REAL_ROOT),
+    (bash('uv pip install x'), guard.REAL_ROOT),
+    (bash('uv pip uninstall x'), guard.REAL_ROOT),
+    (bash('uv pip list'), guard.ALLOW),
 ]
 
 

@@ -242,6 +242,13 @@ def test_settings_command_isolates_the_interpreter():
         guard.settings_json(Path(r'C:\Py$x\python.exe'), GUARD_COPY, POLICY)  # the shell would expand it
 
 
+GUARD_HARD_LIMIT_LINES = 2000  # testing.py sizes hard limit; guard.py is size-exempt (one file), so pinned here
+
+
+def test_guard_stays_under_the_hard_line_limit():
+    assert len(GUARD.read_text(encoding='utf-8').splitlines()) < GUARD_HARD_LIMIT_LINES
+
+
 def test_guard_imports_only_stdlib():
     tree = ast.parse(GUARD.read_text(encoding='utf-8'))
     modules = [alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names]

@@ -45,7 +45,8 @@ REAL_ROOT_PROGRAMS = frozenset({'cmdkey', 'setx', 'reg', 'schtasks', 'pwsh', 'po
                                 'stop-process', 'ssh', 'scp',
                                 # controller ruling T8a: change or stop the real machine; spec list missed them
                                 'winget', 'choco', 'scoop', 'pkill', 'killall', 'wmic'})
-EDITOR_PROGRAMS = frozenset({'code', 'code-insiders'})  # with --install-extension -> real-root
+EDITOR_PROGRAMS = frozenset({'code', 'code-insiders'})  # with an EDITOR_EXTENSION_OPTIONS word -> real-root
+EDITOR_EXTENSION_OPTIONS = ('--install-extension', '--uninstall-extension', '--update-extensions')
 PIP_WRITES = frozenset({'install', 'uninstall'})  # controller ruling T8b: write into the real Python folder
 ALLOW_TOOLS = frozenset({'TodoWrite', 'Skill'})  # ruling T8b: no file or shell reach; a Skill's later tools guarded each
 POST_GH_COMMANDS = frozenset({'issue', 'pr', 'api', 'release'})
@@ -328,28 +329,58 @@ def _lex(text: str, cmd: bool = False) -> list[tuple[str, str]]:
 
 def _strip_heredocs(text: str) -> tuple[str, bool, list[str]]:
     """(text without heredoc bodies, unsafe, bodies). Unquoted delimiter + `$(` or backtick in a body -> unsafe (it
-    runs). Bodies are data unless a shell reads them as commands (_judge_bash judges them then)."""
-    lines, kept, unsafe, index, bodies = text.split('\n'), [], False, 0, []
-    while index < len(lines):
-        line = lines[index]
-        kept.append(line)
-        index += 1
-        for hit in _HEREDOC.finditer(line):
-            delimiter = hit.group(2) if hit.group(2) is not None else hit.group(3) or hit.group(5)
-            expands = hit.group(5) is not None and not hit.group(4)
-            body = []
-            while index < len(lines):
-                candidate = lines[index].rstrip('\r')
-                if (candidate.lstrip('\t') if hit.group(1) else candidate) == delimiter:
-                    break
-                body.append(candidate)
+    runs). Bodies are data unless a shell reads them as commands (_judge_bash judges them then).
+    One pass with bash quoting (T8 fix I1): `<<` counts only outside quotes and comments; bodies start at the next
+    newline outside quotes. A missing delimiter -> text unchanged (the lexer judges it all)."""
+    kept, bodies, pending, unsafe = [], [], [], False
+    index, start, state = 0, 0, ''  # state: '' code, "'" or '"' quoted, '#' comment
+    while index < len(text):
+        char = text[index]
+        if state == '#' and char == '\n':
+            state = ''
+        if state in ("'", '"'):
+            if char == '\\' and state == '"':
                 index += 1
-            if index >= len(lines):
-                return text, False, []
+            elif char == state:
+                state = ''
+        elif state == '#':
+            pass
+        elif char == '\\':
             index += 1
-            unsafe = unsafe or expands and any('$(' in row or '`' in row for row in body)
-            bodies.append('\n'.join(body))
-    return '\n'.join(kept), unsafe, bodies
+        elif char in '\'"':
+            state = char
+        elif char == '#' and (index == 0 or text[index - 1] in ' \t\n;&|()<>'):
+            state = '#'
+        elif char == '<' and (hit := _HEREDOC.match(text, index)):
+            pending.append(hit)
+            index = hit.end()
+            continue
+        elif char == '\n' and pending:
+            kept.append(text[start:index + 1])
+            position = index + 1
+            for hit in pending:
+                delimiter = hit.group(2) if hit.group(2) is not None else hit.group(3) or hit.group(5)
+                body, found = [], False
+                while position <= len(text) and not found:
+                    end = text.find('\n', position)
+                    end = len(text) if end < 0 else end
+                    row = text[position:end].rstrip('\r')
+                    position = end + 1
+                    found = row == delimiter or bool(hit.group(1)) and row.lstrip('\t') == delimiter
+                    if not found:
+                        body.append(row)
+                if not found:
+                    return text, False, []
+                expands = hit.group(5) is not None and not hit.group(4)
+                unsafe = unsafe or expands and any('$(' in line or '`' in line for line in body)
+                bodies.append('\n'.join(body))
+            pending, index, start = [], position, position
+            continue
+        index += 1
+    if pending:
+        return text, False, []
+    kept.append(text[start:])
+    return ''.join(kept), unsafe, bodies
 
 
 @dataclass(frozen=True)
@@ -761,6 +792,8 @@ def _pip_arguments(effective: list[str]) -> list[str] | None:
     program = _program_name(effective[0])
     if _PIP_PROGRAM.fullmatch(program):
         return effective[1:]
+    if program == 'uv' and effective[1:2] == ['pip']:
+        return effective[2:]
     if _PYTHON_PROGRAM.fullmatch(program):
         for index, word in enumerate(effective[1:], 1):
             if word == '-mpip':
@@ -778,8 +811,11 @@ def _program_findings(effective: list[str], policy: Policy) -> list[tuple[str, s
         return [(REAL_ROOT, f'runs {program}')]
     if PIP_WRITES & set(_pip_arguments(effective) or ()):
         return [(REAL_ROOT, 'pip changes the real Python')]
-    if program in EDITOR_PROGRAMS and any(word.startswith('--install-extension') for word in effective):
-        return [(REAL_ROOT, 'installs an editor extension')]
+    if program in EDITOR_PROGRAMS and any(word.startswith(EDITOR_EXTENSION_OPTIONS) for word in effective):
+        return [(REAL_ROOT, 'changes editor extensions')]
+    if program.startswith('git-credential') or program == 'git' \
+            and (_git_parts(effective)[0] or '').startswith('credential'):
+        return [(REAL_ROOT, 'git credential helper: the real credential store')]  # T8 fix M2: cmdkey's reach
     if program == 'git' and _git_parts(effective)[0] == 'push':
         return [(POST, 'git push')]
     if program == 'gh':
