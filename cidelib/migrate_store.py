@@ -3,9 +3,9 @@ state folder copy, the lists of what migrate made (created.json, new_dirs.json, 
 the hash listing rollback and --end show, and copy back.
 
 Every write: a temp file beside the target, fsync, os.replace. A SQLite file (SQLITE_HEADER first) is never copied as
-plain bytes nor opened in place: a scratch copy of it and its -wal is opened and copied through the backup API
-(opening a WAL source can checkpoint it: a write under a folder migrate never writes). Its hash = CONTENT_HASH: sha256
-of its iterdump() text, so a checkpoint changes nothing (rev 5.1 M-2).
+plain bytes nor opened in place: a scratch copy of it with its -wal and -journal is opened and copied through the
+backup API (opening a WAL source can checkpoint it: a write under a folder migrate never writes). Its hash =
+CONTENT_HASH: sha256 of its user_version and iterdump() text, so a checkpoint changes nothing (rev 5.1 M-2).
 """
 from __future__ import annotations
 
@@ -26,7 +26,8 @@ from cidelib.old_names import MIGRATED_MARK
 
 SQLITE_HEADER = b'SQLite format 3\x00'
 SQLITE_SIDECARS = ('-wal', '-shm', '.lock')  # name endings: never hashed, never listed (rev 4.2 I-3)
-COPY_SKIPPED = ('-wal', '-shm')  # never copied: the backup API folds the -wal into the copy (M-2)
+SETTLED_SIDECARS = ('-wal', '-journal')  # beside the scratch copy: SQLite folds the -wal, rolls a hot -journal back
+COPY_SKIPPED = (*SETTLED_SIDECARS, '-shm')  # never copied: settled into the backup-made copy (M-2)
 CLI_VOLATILE = ('up-to-date-pins.json', 'blocklist.json', 'plugin-catalog-cache.json')  # Claude Code's own files in
 # <claude>/plugins/: saved and copied back, never hashed nor listed (rev 5.1 I-5)
 BULK_PATHS: dict[str, tuple[str, ...]] = {  # per state root, relative to its old state folder; moved, never copied (M-1)
@@ -127,13 +128,15 @@ def is_sqlite(path: Path) -> bool:
 
 @contextlib.contextmanager
 def _scratch_connection(path: Path) -> Iterator[sqlite3.Connection]:
-    """A connection to a scratch copy of `path` and its -wal: the source is never opened, so never checkpointed."""
+    """A connection to a scratch copy of `path` with its SETTLED_SIDECARS: the source is never opened, so never
+    checkpointed nor rolled back; a stale journal settles in the scratch folder."""
     with tempfile.TemporaryDirectory() as scratch:
         copy = Path(scratch) / path.name
         shutil.copyfile(path, copy)
-        wal = path.with_name(path.name + '-wal')
-        if wal.is_file():
-            shutil.copyfile(wal, copy.with_name(copy.name + '-wal'))
+        for sidecar in SETTLED_SIDECARS:
+            beside = path.with_name(path.name + sidecar)
+            if beside.is_file():
+                shutil.copyfile(beside, copy.with_name(copy.name + sidecar))
         connection = sqlite3.connect(copy)
         try:
             yield connection
@@ -142,11 +145,13 @@ def _scratch_connection(path: Path) -> Iterator[sqlite3.Connection]:
 
 
 def content_hash(path: Path) -> str:
-    """sha256 of a SQLite file's iterdump() text (its -wal included; equal across a checkpoint), else of its bytes."""
+    """sha256 of a SQLite file's user_version line and iterdump() text (its -wal included; equal across a checkpoint;
+    user_version = the stores' layout gate, not in the dump), else of its bytes."""
     if is_sqlite(path):
         try:
             with _scratch_connection(path) as connection:
-                text = '\n'.join(connection.iterdump())
+                user_version = connection.execute('PRAGMA user_version').fetchone()[0]
+                text = f'user_version={user_version}\n' + '\n'.join(connection.iterdump())
             return hashlib.sha256(text.encode('utf-8')).hexdigest()
         except sqlite3.DatabaseError:
             pass  # a header but no readable database: its bytes
@@ -173,10 +178,14 @@ def _copy_sqlite(source: Path, target: Path) -> None:
 
 
 def _copy_file(source: Path, target: Path) -> None:
-    """A SQLite file through the backup API, any other by shutil.copy2 (mtime kept); atomic either way."""
+    """A SQLite file through the backup API, any other (or one SQLite cannot read: its main file alone, sidecars never)
+    by shutil.copy2 (mtime kept); atomic either way."""
     if is_sqlite(source):
-        _copy_sqlite(source, target)
-        return
+        try:
+            _copy_sqlite(source, target)
+            return
+        except sqlite3.DatabaseError:
+            pass  # a header but no readable database: its bytes, as content_hash does
     with _temp_beside(target) as temp:
         shutil.copy2(source, temp)
 
@@ -203,6 +212,11 @@ class _PathSet:
     def holds(self, path: Path | str) -> bool:
         norm = _norm(path)
         return any(norm == root or norm.startswith(root.rstrip(os.sep) + os.sep) for root in self.roots)
+
+    def touches(self, path: Path | str) -> bool:
+        """`path` in the set, or a folder holding one of its paths."""
+        prefix = _norm(path).rstrip(os.sep) + os.sep
+        return self.holds(path) or any(root.startswith(prefix) for root in self.roots)
 
 
 def _not_hashed(path: Path, skipped: _PathSet) -> bool:
@@ -266,6 +280,8 @@ class SavedFile:
     sha256: str = ''  # CONTENT_HASH of the copy
     mtime: float = 0.0
     copy: str = ''  # relative to <stamp_dir>/saved/
+    sqlite: bool = False  # from SavedSources.sqlite: a sessions.db rollback reverses by verb (verb_restored); absent
+    # from a saved.json written before the field = False
 
 
 @dataclass
@@ -289,15 +305,17 @@ def save_copies(stamp_dir: Path, sources: SavedSources) -> SavedSet:
             paths.setdefault(str(path), path)
     copies = stamp_dir / SAVED_DIR
     copies.mkdir(parents=True, exist_ok=True)
+    from_sqlite = _PathSet(sources.sqlite)
     files: dict[str, SavedFile] = {}
     for index, (key, path) in enumerate(paths.items()):
         if not path.is_file():
-            files[key] = SavedFile(key, False)
+            files[key] = SavedFile(key, False, sqlite=from_sqlite.holds(key))
             continue
         status = path.stat()
         name = f'{index}{path.suffix}'
         _copy_file(path, copies / name)
-        files[key] = SavedFile(key, True, status.st_size, CONTENT_HASH(copies / name), status.st_mtime, name)
+        files[key] = SavedFile(key, True, status.st_size, CONTENT_HASH(copies / name), status.st_mtime, name,
+                               from_sqlite.holds(key))
     _write_json(stamp_dir / SAVED_FILE, {'files': {key: asdict(entry) for key, entry in files.items()}})
     return SavedSet(stamp_dir, files)
 
@@ -309,13 +327,23 @@ def read_saved(stamp_dir: Path) -> SavedSet | None:
     return SavedSet(stamp_dir, {key: SavedFile(**entry) for key, entry in data.get('files', {}).items()})
 
 
-def copy_back(saved: SavedSet) -> list[str]:
-    """M6 step 2: each saved file whose live CONTENT_HASH differs copied back (SQLite: its -wal and -shm deleted first,
-    then the backup API; others copy2, mtime kept); a path saved absent and present now deleted. Returns the paths
+def verb_restored(saved: SavedSet) -> list[Path]:
+    """The live paths of the saved SQLite entries: the sessions.db files rollback reverses by the rename-names verb
+    (M6 step 2, M-7), rows written since migrate kept; never copied back nor listed: copy_back's and listing's skip."""
+    return [Path(key) for key, entry in saved.files.items() if entry.sqlite]
+
+
+def copy_back(saved: SavedSet, skip: list[Path]) -> list[str]:
+    """M6 step 2: each saved file whose live CONTENT_HASH differs copied back (SQLite: its COPY_SKIPPED sidecars
+    deleted first, then the backup API; others copy2, mtime kept); a path saved absent and present now deleted. A path
+    under `skip` (or a folder holding one) never written nor deleted: pass verb_restored(saved). Returns the paths
     written; a second run writes nothing."""
+    skipped = _PathSet(skip)
     written = []
     for key, entry in saved.files.items():
         live = Path(key)
+        if skipped.touches(live):
+            continue
         if not entry.present:
             if live.exists() or live.is_symlink():
                 _remove(live)
@@ -329,9 +357,7 @@ def copy_back(saved: SavedSet) -> list[str]:
         if is_sqlite(copy):
             for sidecar in COPY_SKIPPED:
                 live.with_name(live.name + sidecar).unlink(missing_ok=True)
-            _copy_sqlite(copy, live)
-        else:
-            _copy_file(copy, live)
+        _copy_file(copy, live)
         written.append(key)
     return written
 
@@ -567,27 +593,30 @@ def read_end(stamp_dir: Path) -> End | None:
 
 def update_end(stamp_dir: Path, paths: list[Path], now, install_commit: str | None = None) -> End:
     """M9 (b): only the entries for `paths` (files under a given folder included; one gone -> None) change; every
-    other entry kept, so a foreign write before it stays listed. `install_commit` recorded when given."""
+    other entry kept, so a foreign write before it stays listed. A path naming a key in another case (_norm equal)
+    updates that key, never a second one. `install_commit` recorded when given."""
     end = read_end(stamp_dir)
     if end is None:
         raise ValueError(f'{stamp_dir / END_FILE} is missing: no end to update')
     skipped = _skipped(stamp_dir, [])
     hashes = dict(end.hashes)
+    keys = {_norm(key): key for key in hashes}
     for root in paths:
         under = _PathSet([root])
         for key in [key for key in hashes if under.holds(key) and not Path(key).exists()]:
             hashes[key] = None
         for path in _hash_paths(root, skipped):
-            hashes[str(path)] = _hash_or_none(path)
+            hashes[keys.setdefault(_norm(path), str(path))] = _hash_or_none(path)
     updated = End(_time_text(now), hashes, install_commit if install_commit is not None else end.install_commit)
     _write_json(stamp_dir / END_FILE, asdict(updated))
     return updated
 
 
 def listing(saved: SavedSet, created: CreatedList, new_dirs: list[Path], end: End | None,
-            skip: list[Path] | None = None) -> list[str]:
+            skip: list[Path]) -> list[str]:
     """M6: the files rollback would lose. One hash walk (_walk); listed = hash differs from end.json, absent from
-    end.hashes, or hashed there and gone now; no mtime rule. No end.json = []. Sorted, absolute."""
+    end.hashes, or hashed there and gone now; no mtime rule. No end.json = []. Sorted, absolute. `skip` required:
+    verb_restored(saved) at least (the verb keeps those rows)."""
     if end is None:
         return []
     paths, skipped = _walk(saved, created, new_dirs, skip)

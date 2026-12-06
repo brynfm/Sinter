@@ -60,6 +60,35 @@ def _wal_db(path: Path) -> Path:
     return path
 
 
+def _add_row(path: Path, row: str) -> None:
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute('INSERT INTO t (name) VALUES (?)', (row,))
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def _hot_journal_db(path: Path, work: Path, rows: int) -> None:
+    """`path` torn mid-transaction, its hot -journal beside it: both copied from `work` after the cache spilled
+    (journal synced, main file partly rewritten), the way a crashed writer leaves them."""
+    work.mkdir(parents=True)
+    live = work / path.name
+    connection = sqlite3.connect(live, isolation_level=None)
+    try:
+        connection.execute('PRAGMA journal_mode = DELETE')
+        connection.execute('CREATE TABLE t (name TEXT)')
+        connection.executemany('INSERT INTO t (name) VALUES (?)', [(f'{MAIN_ROW} {n} {"x" * 200}',) for n in range(rows)])
+        connection.execute('PRAGMA cache_size = 2')
+        connection.execute('BEGIN')
+        connection.execute("UPDATE t SET name = 'torn'")
+        shutil.copyfile(live, path)
+        shutil.copyfile(live.with_name(live.name + '-journal'), path.with_name(path.name + '-journal'))
+        connection.execute('ROLLBACK')
+    finally:
+        connection.close()
+
+
 def _rows(path: Path, table: str = 't') -> list[str]:
     connection = sqlite3.connect(path)
     try:
@@ -154,6 +183,15 @@ def test_content_hash_equal_after_wal_checkpoint(tmp_path):
     assert migrate_store.CONTENT_HASH(database) == first
 
 
+def test_content_hash_sees_user_version(tmp_path):
+    database = _wal_db(tmp_path / 'names.db')
+    first = migrate_store.CONTENT_HASH(database)
+    connection = sqlite3.connect(database)
+    connection.execute('PRAGMA user_version = 7')  # a layout gate: no row changes
+    connection.close()
+    assert migrate_store.CONTENT_HASH(database) != first
+
+
 def test_saved_copies_flat_names_with_map(tmp_path):
     live = tmp_path / 'live'
     paths = [_write(live / 'one' / 'deep' / 'er' / 'settings.json', '1'), _write(live / 'two' / 'settings.json', '2'),
@@ -201,6 +239,33 @@ def test_copy_state_sqlite_by_backup_api(old_home):
     assert (new / TOKENS_DB).read_bytes().startswith(SQLITE_HEADER)
     assert _bytes(*sources) == before
     assert WAL_ONLY_ROW[0] in _rows(new / TOKENS_DB, 'meta')
+
+
+def test_unreadable_db_copied_as_bytes(old_home):
+    old, new = _claude_state(old_home)
+    broken = old / 'broken.db'
+    broken.write_bytes(SQLITE_HEADER + bytes(4096))  # a valid header, no readable database
+    broken.with_name(broken.name + '-wal').write_bytes(b'junk')
+    _copy_claude(old_home)
+    assert (new / 'broken.db').read_bytes() == broken.read_bytes() and _sidecars(new / 'broken.db') == []
+    assert (new / MIGRATED_MARK).is_file()
+    saved = save_copies(_stamp(old_home), SavedSources(sqlite=[broken]))
+    broken.write_bytes(SQLITE_HEADER + bytes(8192))
+    assert copy_back(saved, []) == [str(broken)]
+    assert broken.read_bytes() == SQLITE_HEADER + bytes(4096)
+
+
+def test_copy_state_leaves_rollback_journal_behind(old_home, tmp_path):
+    old, new = _claude_state(old_home)
+    rows = 400
+    _hot_journal_db(old / 'journal.db', tmp_path / 'work', rows)
+    journal = old / 'journal.db-journal'
+    before = _bytes(old / 'journal.db', journal)
+    _copy_claude(old_home)
+    assert not (new / 'journal.db-journal').exists()
+    assert _bytes(old / 'journal.db', journal) == before  # the source never opened
+    copied = _rows(new / 'journal.db')
+    assert len(copied) == rows and all(row.startswith(MAIN_ROW) for row in copied)  # settled in the scratch copy
 
 
 def test_copy_state_into_new_holding_tests_lists_children_only(old_home):
@@ -424,6 +489,37 @@ def test_update_end_keeps_other_entries(tmp_path):
     assert world.write_end().install_commit == 'abc123'  # a later write_end keeps it
 
 
+@pytest.mark.skipif(os.name != 'nt', reason='a drive letter in either case names one file on Windows only')
+def test_update_end_maps_case_swapped_path_onto_its_key(tmp_path):
+    world = World(tmp_path)
+    world.write_end()
+    _write(world.installed_by_install, 'rules by install\n')
+    given = str(world.installed_by_install)
+    end = update_end(world.stamp, [Path(given[0].swapcase() + given[1:])], NOW)
+    assert [key for key in end.hashes if key.lower() == given.lower()] == [given]
+    assert world.listing() == []
+
+
+def test_listing_skips_verb_restored_db(tmp_path):
+    world = World(tmp_path)
+    database = _wal_db(tmp_path / 'live' / 'sessions' / 'names.db')
+    saved = save_copies(world.stamp, SavedSources(files=[world.settings], sqlite=[database]))
+    write_end(world.stamp, saved, world.created, world.new_dirs, [], NOW)
+    _add_row(database, 'written after the end')
+    end = read_end(world.stamp)
+    assert listing(saved, world.created, world.new_dirs, end, []) == [str(database)]  # without the skip: listed
+    assert listing(saved, world.created, world.new_dirs, end, migrate_store.verb_restored(saved)) == []
+
+
+def test_listing_and_copy_back_need_skip(tmp_path):
+    world = World(tmp_path)
+    world.write_end()
+    with pytest.raises(TypeError):
+        listing(world.saved, world.created, world.new_dirs, read_end(world.stamp))
+    with pytest.raises(TypeError):
+        copy_back(world.saved)
+
+
 def test_listing_empty_without_end(tmp_path):
     world = World(tmp_path)
     _write(world.settings, '{"a": "foreign"}')
@@ -452,15 +548,15 @@ def _saved_world(root: Path):
 
 def test_copy_back_restores_and_deletes_saved_absent(tmp_path):
     saved, present, absent, inside = _saved_world(tmp_path)
-    assert sorted(copy_back(saved)) == sorted(str(path) for path in (present, absent, inside))
+    assert sorted(copy_back(saved, [])) == sorted(str(path) for path in (present, absent, inside))
     assert present.read_text(encoding='utf-8') == '{"a": 1}' and present.stat().st_mtime == OLD_TIME
     assert not absent.exists() and inside.read_text(encoding='utf-8') == '{"name": "oldp"}'
 
 
 def test_copy_back_second_run_writes_nothing(tmp_path):
     saved, *_ = _saved_world(tmp_path)
-    assert copy_back(saved)
-    assert copy_back(saved) == []
+    assert copy_back(saved, [])
+    assert copy_back(saved, []) == []
 
 
 def test_copy_back_sqlite_by_backup_api_wal_shm_removed(tmp_path):
@@ -472,11 +568,34 @@ def test_copy_back_sqlite_by_backup_api_wal_shm_removed(tmp_path):
     connection.close()
     _leave_wal_row(database, 'foreign, in the log')
     database.with_name(database.name + '-shm').write_bytes(b'stale')
-    assert copy_back(saved) == [str(database)]
+    assert copy_back(saved, []) == [str(database)]
     assert _sidecars(database) == []
     assert migrate_store.CONTENT_HASH(database) == saved.files[str(database)].sha256
     assert _rows(database) == sorted([MAIN_ROW, WAL_ROW])
-    assert copy_back(saved) == []
+    assert copy_back(saved, []) == []
+
+
+def test_copy_back_skips_verb_restored_db(tmp_path):
+    live = tmp_path / 'live'
+    database = _wal_db(live / 'names.db')
+    later = live / 'later' / 'names.db'
+    settings = _write(live / 'settings.json', '{"a": 1}')
+    stamp = tmp_path / 'stamp' / STAMP
+    saved = save_copies(stamp, SavedSources(files=[settings], sqlite=[database, later]))
+    assert saved.files[str(database)].sqlite and saved.files[str(later)].sqlite and not saved.files[str(settings)].sqlite
+    assert read_saved(stamp) == saved
+    skip = migrate_store.verb_restored(saved)
+    assert skip == [database, later]
+    _add_row(database, 'written after save')
+    _wal_db(later)
+    _write(settings, '{"a": 2}')
+    assert copy_back(saved, skip) == [str(settings)]
+    assert 'written after save' in _rows(database) and later.is_file()
+    data = json.loads((stamp / 'saved.json').read_text(encoding='utf-8'))
+    for entry in data['files'].values():
+        del entry['sqlite']  # a saved.json written before the field: read as not SQLite
+    (stamp / 'saved.json').write_text(json.dumps(data), encoding='utf-8')
+    assert not any(entry.sqlite for entry in read_saved(stamp).files.values())
 
 
 # --- step record ---
