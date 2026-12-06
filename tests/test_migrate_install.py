@@ -602,6 +602,33 @@ def test_verify_old_state_token_only_under_a_config_folder(tmp_path):
         assert len(lines) == 1 and str(claude / 'settings.json') in lines[0], (written, lines)
 
 
+def test_verify_old_name_only_inside_write_roots(tmp_path):
+    """Ruling T14a-C2: a recorded checkout, root, project or interpreter path holding the old name is never a FAIL
+    (a checkout folder keeps the old name on many machines); an old path under <claude> or an old marketplace id is."""
+    env, claude = _migrated_claude(tmp_path / f'c--dev-{OLD_STATE}')
+    checkout = (tmp_path / 'Dev' / OLD_STATE.upper()).as_posix()
+    home = Path(env['HOME']).as_posix()
+    record_file = claude / NEW_STATE / 'installed.json'
+    record = json.loads(record_file.read_text(encoding='utf-8'))
+    hook = {'path': ['hooks'], 'hook': True, 'value': None}
+    record.update({NEW_RECORD_KEY: checkout, 'root': f'{checkout}/projects', 'projects_folder': f'{checkout}/projects'})
+    record['settings'] = {
+        f'hooks.SessionStart.startup:"{checkout}/.venv/python.exe" "{claude.as_posix()}/hooks/notice.py"': hook,
+        f'hooks.Stop.stop:python "{checkout}\\hooks\\stop.py"': hook,
+        f'hooks.Stop.home:python {home}/.claude/hooks/home.py': hook,
+        f'extraKnownMarketplaces.{NEW_MARKETPLACE}.source.path': hook}
+    _write(record_file, record)
+    assert migrate_view.verify_after_install(env) == []
+    for key in (f'hooks.Stop.old:python "{claude.as_posix()}/{OLD_STATE}/notice/notice.py"',
+                f'hooks.Stop.old:python "{claude}\\hooks\\{OLD_STATE}-notice.py"',
+                f'hooks.Stop.old:python ~/.claude/{OLD_STATE}/notice.py',
+                f'hooks.Stop.old:python {home}/.gemini/{OLD_STATE}/notice.py',
+                f'enabledPlugins.guard@{OLD_MARKETPLACE}'):
+        _write(record_file, {**record, 'settings': {**record['settings'], key: hook}})
+        lines = migrate_view.verify_after_install(env)
+        assert len(lines) == 1 and 'records' in lines[0] and key in lines[0], (key, lines)
+
+
 def test_verify_goes_alone(tmp_path):
     """Review T13b M-6: `--verify` with another mode flag refuses, exit 1, nothing done."""
     built, checkout = _home(tmp_path / 'machine')

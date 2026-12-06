@@ -34,6 +34,9 @@ OLD_WORD = re.compile(rf'(?<![a-z0-9]){re.escape(OLD_STATE)}(?![a-z0-9])', re.IG
 SETTINGS_TOKENS = (OLD_MARKETPLACE, OLD_ENV_PREFIX)  # M5: none left in a settings file; the old folder: _state_tokens
 CONFIG_FOLDERS = ('.claude', '.gemini')  # M5 (review T13b M-3): the old folder counts under these, never a checkout's
 KNOWN_MARKETPLACES = ('plugins', 'known_marketplaces.json')
+ROOT_MARK = '<root>'  # a write root's prefix in a recorded item, so only the part below it is matched
+OUTSIDE_PATH = re.compile(  # an absolute path left once roots are marked: outside them (checkout, python, projects)
+    r'"(?:[a-z]:/|/|~/)[^"]*"' r"|'(?:[a-z]:/|/|~/)[^']*'" r'|(?<![^\s=(])(?:[a-z]:/|/|~/)\S*', re.IGNORECASE)
 TOKENS_DB = 'tokens.db'  # the sessions skill's token store, in the state folder
 HANDOFFS = 'handoffs'
 FROZEN = (OLD_STATE, MIGRATION_DIR)  # <claude> folders verify never walks: the old folder (kept until clean), stamps
@@ -266,13 +269,32 @@ def _live_old(root: Path, record: planning.Record, whole: bool) -> list[Path]:
     return list(dict.fromkeys(found))
 
 
+def _write_roots(env: Mapping[str, str], root: Path) -> list[str]:
+    """Where install writes, as a recorded item names it: the harness root, each config folder, `~/.claude`,
+    `~/.gemini` (absolute and `~/` forms), longest first so a nested root marks whole."""
+    home = config.home_dir(env)
+    folders = [root, *migrate_quiet.claude_dirs(env), *(home / folder for folder in CONFIG_FOLDERS)]
+    return sorted({*(folder.as_posix() for folder in folders), *(f'~/{folder}' for folder in CONFIG_FOLDERS)},
+                  key=len, reverse=True)
+
+
+def _old_in_item(item: str, roots: list[str]) -> bool:
+    """Ruling T14a-C2: the old name inside a write root or outside any path (a plugin or marketplace id); never in
+    the part of a path above a write root, nor in a path outside them (a checkout folder keeps the old name)."""
+    text = item.replace('\\', '/')
+    for root in roots:
+        text = re.sub(re.escape(root) + r'''(?=/|$|[\s"'])''', ROOT_MARK, text, flags=re.IGNORECASE)
+    return bool(OLD_WORD.search(OUTSIDE_PATH.sub('', text)))
+
+
 def _harness_checks(env: Mapping[str, str], checkout: Path | None, harness: str) -> list[str]:
     root, data = config.harness_dirs(env, harness)
     record_file = planning.record_path(data)
     if not record_file.is_file():
         return []
     record = planning.load_record(data)
-    out = [f'{record_file}: records {item}' for item in [*record.files, *record.settings] if OLD_WORD.search(item)]
+    roots = _write_roots(env, root)
+    out = [f'{record_file}: records {item}' for item in [*record.files, *record.settings] if _old_in_item(item, roots)]
     out += [f'{path}: an old name' for path in _live_old(root, record, harness == config.ANTIGRAVITY)]
     if checkout is not None:  # status: nothing to do
         flag = ' --harness antigravity' if harness == config.ANTIGRAVITY else ''
