@@ -134,6 +134,15 @@ CLASSIFY_ROWS = [
     (bash('# write it with <<EOF below\nrm -rf /c/Users/real/.claude\nEOF'), guard.REAL_ROOT),
     (bash("echo 'use <<X'\nrm -rf /c/Users/real/.claude\nX"), guard.REAL_ROOT),
     (bash('cat <<EOF > /dev/null\nrm -rf /c/Users/real/.claude\nEOF'), guard.ALLOW),  # a real heredoc body is data
+    # T8 fix2 N1: `<<` inside `$((`, `((` or `[[` is a shift or a comparison, no heredoc: the next lines are judged.
+    (bash('echo $((1<<y))\nrm -rf /c/Users/real/.claude\ny'), guard.REAL_ROOT),
+    (bash('(( x = 1<<2 ))\nrm -rf /c/Users/real/.claude'), guard.REAL_ROOT),
+    (bash('(( x = 1 << y ))\nrm -rf /c/Users/real/.claude\ny'), guard.REAL_ROOT),
+    (bash('echo "$(( (1+2) << y ))"; echo $(( (2) <<y ))\nrm -rf /c/Users/real/.claude\ny'), guard.REAL_ROOT),
+    (bash('[[ a << y ]]\nrm -rf /c/Users/real/.claude\ny'), guard.REAL_ROOT),
+    (bash('echo "$(echo "<<y")"\nrm -rf /c/Users/real/.claude\ny'), guard.REAL_ROOT),  # quotes of a substitution
+    (bash('echo "`echo "<<y"`"\nrm -rf /c/Users/real/.claude\ny'), guard.REAL_ROOT),
+    (bash('(( x = 1<<2 ))\ncat <<EOF > /dev/null\nrm -rf /c/Users/real/.claude\nEOF'), guard.ALLOW),  # next line: heredoc
     # T8 fix M1, M2: editor extension changes, git credential helpers, uv pip reach the real machine.
     (bash('code --uninstall-extension x'), guard.REAL_ROOT),
     (bash('code --update-extensions'), guard.REAL_ROOT),

@@ -336,31 +336,52 @@ def _strip_heredocs(text: str) -> tuple[str, bool, list[str]]:
     """(text without heredoc bodies, unsafe, bodies). Unquoted delimiter + `$(` or backtick in a body -> unsafe (it
     runs). Bodies are data unless a shell reads them as commands (_judge_bash judges them then).
     One pass with bash quoting (T8 fix I1): `<<` counts only outside quotes and comments; bodies start at the next
-    newline outside quotes. A missing delimiter -> text unchanged (the lexer judges it all)."""
+    newline outside quotes. A missing delimiter -> text unchanged (the lexer judges it all).
+    T8 fix2 N1: no heredoc inside `((`/`$((` (a shift), `[[ ]]`, a `$(...)` or backtick inside "...", nor later on a
+    line that opened `((` (stricter where the paren count could close early)."""
     kept, bodies, pending, unsafe = [], [], [], False
-    index, start, state = 0, 0, ''  # state: '' code, "'" or '"' quoted, '#' comment
+    index, start, state = 0, 0, ''  # state: '' code, "'", '"' or '`' (inside `((`) quoted, '#' comment
+    parens, testing, arithmetic_line = 0, False, False  # open parens of a `((`; inside `[[ ]]`; line opened `((`
     while index < len(text):
         char = text[index]
         if state == '#' and char == '\n':
             state = ''
-        if state in ("'", '"'):
-            if char == '\\' and state == '"':
+        if char == '\n' and not state and not parens:
+            arithmetic_line = False
+        if state in ("'", '"', '`'):
+            if char == '\\' and state != "'":
                 index += 1
             elif char == state:
                 state = ''
+            elif state == '"' and (text.startswith('$(', index) or char == '`'):  # its own quotes: skip it whole
+                try:
+                    index = _closing(text, index + 1, '(', ')') if char == '$' else text.index('`', index + 1)
+                except ValueError:
+                    return text, False, []
         elif state == '#':
             pass
         elif char == '\\':
             index += 1
-        elif char in '\'"':
+        elif char in '\'"' or char == '`' and parens:
             state = char
-        elif char == '#' and (index == 0 or text[index - 1] in ' \t\n;&|()<>'):
+        elif char == '(' and text.startswith('((', index) and not parens:
+            parens, arithmetic_line, index = 2, True, index + 2
+            continue
+        elif parens and char in '()':
+            parens += 1 if char == '(' else -1
+        elif char == '[' and text.startswith('[[', index) and not parens:
+            testing = True
+        elif testing and text.startswith(']]', index) and text[index - 1] in ' \t':
+            testing = False
+        elif char == '#' and not parens and (index == 0 or text[index - 1] in ' \t\n;&|()<>'):
             state = '#'
-        elif char == '<' and (hit := _HEREDOC.match(text, index)):
+        elif char == '<' and not (parens or testing or arithmetic_line) and (hit := _HEREDOC.match(text, index)):
             pending.append(hit)
             index = hit.end()
             continue
         elif char == '\n' and pending:
+            if parens or testing:
+                return text, False, []  # bodies inside an open `((` or `[[`: the lexer judges it all
             kept.append(text[start:index + 1])
             position = index + 1
             for hit in pending:
