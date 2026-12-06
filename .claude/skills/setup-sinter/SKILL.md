@@ -1,13 +1,12 @@
 ---
 name: setup-sinter
-description: Use when the user asks to set up or install Sinter on this machine; never for Sinter development.
+description: Use when the user asks to set up or install Sinter on this machine, or is given Sinter's repository link and asked to install it; never for Sinter development.
 ---
 
 # setup-sinter: install Sinter on a colleague's machine, guided
 
-Session runs in the Sinter folder (`<sinter>` = folder holding `sinter.py`; unpacking can nest it: a `sinter.py pack` zip
-extracts to `Sinter-<date>-<sha7>/Sinter/`, GitHub's Download ZIP to `Sinter-main/Sinter-main/`). Doctor fields are
-jq-style: `.claude_dir.record_machine` = that key of `doctor --json`.
+Session folder holds `sinter.py` -> `<sinter>` = it; else read `elsewhere.md` beside this file first (where Sinter is,
+location, sandbox stop). Doctor fields are jq-style: `.claude_dir.record_machine` = that key of `doctor --json`.
 
 Talking to the user: plain words, short; ONE decision per message (4e's preferences: one list), each with a
 recommendation and why (from the probe). Every path quoted in commands (`"<sinter>"`, `"<root>"`: a space is likely).
@@ -40,6 +39,7 @@ Apple's 3.9 as `python3`). First one where `<cmd> -c "import sys; print(sys.vers
   `xcode-select --install` (its `python3` is 3.9: step 0 still needs python.org). Stop.
 - `.claude.present` false: no `claude` binary found for `marketplace add` (this session is Claude Code): copies path,
   or ask where their `claude` is (that path = `<claude>`, then step 3 as usual). Say which; never end the setup here.
+- `.sinter.location` not empty: `elsewhere.md`, "Location".
 - Sandboxed = `.sandbox` set, or `SANDBOX_RUNTIME` is `1`.
 - `<claude>` = `.claude.path` when its `.claude.source` is `vscode-extension` or `local-bin`, else `claude`.
 
@@ -69,8 +69,7 @@ a. Template, a kind list: Windows with plugins `windows`; Linux on copies `linux
    `machines/<name>.json`.
 b. Projects folder `<root>`. List doctor's `.folders[].path` with `.folders[].why`, `.folders[].entries` and
    `.folders[].repos.count` (`.folders[].repos.names`; `.folders[].partial` true = survey cut short). Recommend the
-   one with most repos; none holds a repo: `<home>/dev`, even when Sinter's parent is listed (a zip unpacked in
-   Downloads or on the Desktop). Existing folder: used as it is, nothing made
+   one with most repos; none holds a repo: `<home>/dev`, even when Sinter's parent is listed. Existing folder: used as it is, nothing made
    inside. New folder: made on yes, before the plan (`--root` must exist). Not sandboxed: `mkdir` it now.
    Sandboxed: hand them `mkdir -p "<root>"` as its own command for their terminal; wait until they say it ran.
 c. VS Code: "Is VS Code on this machine, or on another (Remote-SSH)?" Another = `"remote": true` (fonts install
@@ -107,7 +106,7 @@ f. Fields the template fixes; name each and its answer in one message:
      copies included; their plugins stay off); copies path: `linux-sandbox`'s packs.
    - `settings_remove`: Copies path: `extraKnownMarketplaces.sinter-mods` (the only marketplace shared.json sets; no
      marketplace can be added; left in, the plan says to take the copies path already taken), plus e's keys.
-   - `skills`: as the template, less `redesign-page` (one project's Dash GUI).
+   - `skills`: as the template, less `redesign-page`.
 g. Working language: "Which language should Claude write to you in?" English = left out. Another: `settings.language`
    = its English name, lowercase (`"french"`), Claude Code's own setting: replies and text for them in it; code,
    commits and Sinter's docs stay English; the humanizer pass skips it.
@@ -173,7 +172,7 @@ cover: stop. Show the output; say plainly what it means and what to do next. Nev
 other flags, no hand edit of `~/.claude`. An apply that wrote files and then exits 1 (VS Code's command line `code`
 not found, `sinterlib/extensions.py`): say what was written (the `Written:` line) and what was not (the extension
 commands it printed; hand those to the user), then step 6. Anything left unexplained: write it up per README
-"Problems" (`"<sinter>/issues/<YYYY-MM-DD>-<short name>.md"`) and tell the user.
+"Problems" (`"<sinter>/issues/<YYYY-MM-DD>-<short name>.md"`); the user reads and posts it, never post.
 
 ## 7. End
 

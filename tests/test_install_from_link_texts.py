@@ -5,13 +5,14 @@ import re
 from pathlib import Path
 
 from helpers import ROOT
-from sinterlib.location import DEFAULT_FOLDER
+from sinterlib.location import DEFAULT_FOLDER, LEVELS
 
 README = ROOT / 'README.md'
 INSTALL = ROOT / 'INSTALL.md'
 AGENTS = ROOT / 'AGENTS.md'
 SKILL = ROOT / '.claude' / 'skills' / 'setup-sinter' / 'SKILL.md'
-PUBLIC_TEXTS: list[Path] = [README, INSTALL, SKILL]
+ELSEWHERE = SKILL.with_name('elsewhere.md')  # the setup skill's side file: session started outside the Sinter folder
+PUBLIC_TEXTS: list[Path] = [README, INSTALL, SKILL, ELSEWHERE]
 
 AGENTS_HEADING = '## For an AI agent asked to install Sinter'
 ASK_PHRASES = ('ask the user where', 'before cloning', 'never pick')
@@ -179,3 +180,43 @@ def test_coder_default_is_default_folder():
     assert '(default `~/' + DEFAULT_FOLDER + '`)' in coder
     script = (ROOT / 'scripts' / 'coder-start.sh').read_text(encoding='utf-8')
     assert 'dir=$HOME/' + DEFAULT_FOLDER in script
+
+
+SKILL_LIMIT = 13798  # tests/test_setup_skill.py: never raised
+
+
+def elsewhere() -> str:
+    return one_line(ELSEWHERE.read_text(encoding='utf-8')).casefold()
+
+
+def test_skill_points_to_elsewhere():
+    text = SKILL.read_text(encoding='utf-8')
+    assert 'elsewhere.md' in text and len(text) < SKILL_LIMIT
+    assert 'Sinter-main/Sinter-main' in ELSEWHERE.read_text(encoding='utf-8')  # zip nesting moved out of SKILL.md
+    assert 'Sinter-main/Sinter-main' not in text
+
+
+def test_skill_stop_step_leaves_posting_to_the_user():
+    stop = one_line(SKILL.read_text(encoding='utf-8').split('\n## Stop')[1].split('\n## ')[0]).casefold()
+    assert 'the user reads' in stop and 'never post' in stop
+
+
+def test_elsewhere_holds_the_location_rule():
+    joined = elsewhere()
+    for phrase in ('~/' + DEFAULT_FOLDER, *ASK_PHRASES, *PLACES, *REFUSE_WORDS, *WARN_WORDS):
+        assert phrase.casefold() in joined, phrase
+
+
+def test_elsewhere_holds_refuse_remedy():
+    joined = elsewhere()
+    for phrase in (*REMEDY_PHRASES, 'keep it or use the default', HOME_REPO_PHRASE, DOCUMENTS_WARN):
+        assert phrase.casefold() in joined, phrase
+    for code in LEVELS:
+        assert code in joined, code
+
+
+def test_elsewhere_names_the_resolution_and_the_sandbox_stop():
+    joined = elsewhere()
+    for phrase in ('"<sinter>/sinter.py"', 'open claude code in `<sinter>`', 'never route around', 'stop after the plan',
+                   '.sinter.location', '.sinter.default_folder'):
+        assert phrase.casefold() in joined, phrase

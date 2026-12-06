@@ -19,6 +19,11 @@ def skill_text() -> str:
     return (SKILL_DIR / 'SKILL.md').read_text(encoding='utf-8')
 
 
+def skill_texts() -> str:
+    """SKILL.md and every side file beside it (elsewhere.md): the doctor fields, flags and commands any of them names."""
+    return '\n'.join(path.read_text(encoding='utf-8') for path in sorted(SKILL_DIR.glob('*.md')))
+
+
 def frontmatter(text: str) -> dict:
     head = text.split('---\n')[1]
     return dict(line.split(': ', 1) for line in head.strip().splitlines())
@@ -28,6 +33,7 @@ def test_setup_skill_frontmatter_names_its_folder_and_says_when():
     fields = frontmatter(skill_text())
     assert fields['name'] == SKILL_DIR.name
     assert fields['description'].startswith('Use when') and len(fields['description']) <= 300
+    assert 'repository link' in fields['description']
 
 
 def test_setup_skill_fits_its_budget_and_names_no_machine():
@@ -75,13 +81,14 @@ def test_setup_skill_reads_only_fields_doctor_writes(tmp_path, monkeypatch):
     # The skill names doctor fields jq-style (`.claude_dir.record_machine`); each must be a path in a real survey,
     # top-level names included, so a wrong name cannot read as null and take a wrong branch.
     found = a_survey(tmp_path, monkeypatch)
-    named = re.findall(r'`(\.[a-z_]+(?:\[\])?(?:\.[a-z_]+(?:\[\])?)*)`', skill_text())
+    named = re.findall(r'`(\.[a-z_]+(?:\[\])?(?:\.[a-z_]+(?:\[\])?)*)`', skill_texts())
     for token in named:
         try:
             resolve(found, token[1:].split('.'))
         except KeyError as missing:
             raise AssertionError(f'{token}: no {missing} in doctor --json') from None
-    assert {'.claude_dir.record_machine', '.sandbox', '.marketplace_policy', '.folders[].path'} <= set(named)
+    assert {'.claude_dir.record_machine', '.sandbox', '.marketplace_policy', '.folders[].path',
+            '.sinter.location', '.sinter.default_folder'} <= set(named)
 
 
 def sinter_flags() -> set:
@@ -109,7 +116,7 @@ def test_every_sinter_flag_the_readme_names_exists():
 
 
 def test_every_sinter_flag_and_command_the_setup_skill_names_exists():
-    flags, commands = named_flags_and_commands(skill_text())
+    flags, commands = named_flags_and_commands(skill_texts())
     assert {'--machine-file', '--root', '--apply', '--discard', '--json'} <= flags
     assert flags - OTHER_FLAGS - SKILL_OTHER_FLAGS - sinter_flags() == set()
     assert {'doctor', 'install', 'status', 'keep-local'} <= commands <= sinter_commands(), commands - sinter_commands()
