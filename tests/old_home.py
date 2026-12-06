@@ -27,6 +27,10 @@ BACKUP_STAMP = '2026-11-01_100000'
 HANDOFF_ID = '0b1d2c3e-0000-4000-8000-000000000001'
 SESSION_ID = '0b1d2c3e-0000-4000-8000-000000000002'
 TEST_SLUG = 'c--dev-oldname'
+TEST_SLUG_EXTRA = 'c--dev-othername'
+PI_RUN = 'run1'
+LLAMA_MODEL = 'm.gguf'
+LLAMA_BYTES = b'GGUF' + bytes(range(64))  # a stand-in: any bytes, small
 PROJECT = 'proj'
 SESSION_ROLE = 'dev'
 FABLE_SHARE = '50'
@@ -61,7 +65,9 @@ class OldHome:
             state / 'installed.json', state / 'machine.json', state / 'handoffs' / HANDOFF_ID / 'handoff.md',
             state / TOKENS_DB, state / 'notice', state / 'tests' / TEST_SLUG,
             state / 'backup' / BACKUP_STAMP / OLD_FIRST_BACKUP_MARK, self.claude / 'hooks' / OLD_NOTICE_HOOK,
-            self.local / OLD_STATE / 'pi', self.appdata / 'Code' / 'User' / 'settings.json',
+            self.local / OLD_STATE / 'pi', self.local / OLD_STATE / 'pi' / 'work' / PI_RUN / 'out.txt',
+            self.local / OLD_STATE / 'llama' / 'models' / LLAMA_MODEL, self.local / OLD_STATE / 'llama' / 'key',
+            state / 'tests' / TEST_SLUG_EXTRA / 'record.jsonl', self.appdata / 'Code' / 'User' / 'settings.json',
             self.project / '.claude' / 'session-roles' / 'sessions.db') if not path.exists()]
         gaps += _wal_row_gaps(state)
         record = _json(state / 'installed.json')
@@ -127,6 +133,11 @@ def build_old_home(root: Path, *, plugins: dict[str, bool] = DEFAULT_PLUGINS, ma
         _antigravity(built)
     _write(built.local / OLD_STATE / 'pi' / 'models.json', json.dumps({'models': []}))
     _write(built.local / OLD_STATE / 'pi' / 'ledger.jsonl', json.dumps({'run': 'r1', 'state': 'done'}) + '\n')
+    _write(built.local / OLD_STATE / 'pi' / 'work' / PI_RUN / 'out.txt', 'a run folder file\n')
+    models = built.local / OLD_STATE / 'llama' / 'models'
+    models.mkdir(parents=True)
+    (models / LLAMA_MODEL).write_bytes(LLAMA_BYTES)
+    _write(built.local / OLD_STATE / 'llama' / 'key', 'a stand-in server key\n')
     _write(built.appdata / 'Code' / 'User' / 'settings.json',
            json.dumps({'workbench.colorTheme': OLD_THEMES[0]}, indent=2))
     _sessions_db(built.project)
@@ -179,7 +190,8 @@ def _state(built: OldHome) -> None:
     _write(state / 'handoffs' / HANDOFF_ID / 'handoff.md', '# Handoff\n\nNext: the old home.\n')
     _write(state / 'backup' / BACKUP_STAMP / OLD_FIRST_BACKUP_MARK, 'first apply\n')
     _write(state / 'notice' / 'notice.py', '# the notice hook library copy\n')
-    _write(state / 'tests' / TEST_SLUG / 'record.jsonl', json.dumps({'target': 'root', 'result': 'PASS'}) + '\n')
+    for slug in (TEST_SLUG, TEST_SLUG_EXTRA):
+        _write(state / 'tests' / slug / 'record.jsonl', json.dumps({'target': 'root', 'result': 'PASS'}) + '\n')
     _tokens_db(state / TOKENS_DB)
     _write(built.claude / 'hooks' / OLD_NOTICE_HOOK, '# the notice hook\n')
 

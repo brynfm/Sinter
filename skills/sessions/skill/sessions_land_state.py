@@ -26,6 +26,7 @@ from sessions_worktrees import AGENT_PREFIX, BRANCH_PREFIX, _blocks, owner_in_vi
 
 RECORD_VERSION = 1
 STATE_FOLDER = 'cide'  # under the git common dir: every worktree of the repo sees the one record and lock
+OLD_STATE_FOLDER = 'cide'  # reader: an earlier product name's folder; its record is read when the new folder has none
 RECORD_NAME = 'open-batch.json'
 LOCK_NAME = 'land.lock'
 REPLACE_TRIES = 3  # os.replace or remove on PermissionError (Windows: a reader holds the record)
@@ -250,13 +251,23 @@ def _state_folder(common: Path) -> Path:
 
 def read_record(common: Path) -> BatchRecord | None:
     """The open batch; None when there is none. Unreadable, malformed or another version -> LandError 2."""
-    path = common / STATE_FOLDER / RECORD_NAME
-    try:
-        raw = path.read_bytes()
-    except FileNotFoundError:
-        return None
-    except OSError as error:
-        raise LandError(2, f'Cannot read {path}: {error}') from None
+    for path in _record_paths(common):
+        try:
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            raise LandError(2, f'Cannot read {path}: {error}') from None
+        return _parse_record(path, raw)
+    return None
+
+
+def _record_paths(common: Path) -> list[Path]:
+    """Where a record may sit, best first: the state folder, then an earlier product name's (never both when equal)."""
+    return [common / folder / RECORD_NAME for folder in dict.fromkeys((STATE_FOLDER, OLD_STATE_FOLDER))]
+
+
+def _parse_record(path: Path, raw: bytes) -> BatchRecord:
     try:
         data = json.loads(raw.decode('utf-8-sig'))
         if not isinstance(data, dict):
@@ -333,6 +344,8 @@ def write_record(common: Path, record: BatchRecord | None) -> None:
     temp file this process may not write (sandbox) -> 2 naming it."""
     folder = _state_folder(common)
     path = folder / RECORD_NAME
+    for earlier in _record_paths(common)[1:]:  # an earlier name's record would come back to life once this one goes
+        _retried(lambda earlier=earlier: _remove(earlier), earlier, 'remove')
     if record is None:
         _retried(lambda: _remove(path), path, 'remove')
         return

@@ -41,6 +41,8 @@ def _check_new(name: str, to: Path, from_name: str, env: Mapping[str, str]) -> P
     """Every refusal, before anything is made; returns the shipped folder to copy."""
     registered = core.read_machine_list(env)
     shipped = core.shipped_names(env)
+    if from_name == core.OLD_DESIGN_SYSTEM and from_name not in shipped and core.SHIPPED_DESIGN_SYSTEM in shipped:
+        from_name = core.SHIPPED_DESIGN_SYSTEM  # the shipped system's earlier name
     if not core.SLUG.fullmatch(name):
         raise core.Refused(f'{name!r} is not a slug (a-z first, then a-z, 0-9, -)')
     if name in shipped:
@@ -141,7 +143,7 @@ def register_commands(subparsers: argparse._SubParsersAction) -> None:
     new = subparsers.add_parser('new', help='start a private system from a shipped one')
     new.add_argument('name')
     new.add_argument('--to', required=True, help='a new or empty folder, outside any CIDE checkout')
-    new.add_argument('--from', dest='source', default='cide', help='a shipped system (default cide)')
+    new.add_argument('--from', dest='source', default=core.SHIPPED_DESIGN_SYSTEM, help='a shipped system (default cide)')
     new.set_defaults(run=run_new)
     release_parser = subparsers.add_parser('release', help="record a private system's edits as its version")
     release_parser.add_argument('name')

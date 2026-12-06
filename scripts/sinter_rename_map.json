@@ -127,7 +127,14 @@
   ["skills/sessions/skill/sessions_raised.py", "OLD_RECORD_KEY", "RECORD_KEY"],
   ["project_backup.py", "OLD_ARCHIVE_PREFIX", "ARCHIVE_PREFIX"],
   ["mods/screen-share/hooks/screenshareflag.ts", "OLD_STATE_NAME", "STATE_NAME"],
-  ["mods/coordinator/hooks/screenshareflag.ts", "OLD_STATE_NAME", "STATE_NAME"]
+  ["mods/coordinator/hooks/screenshareflag.ts", "OLD_STATE_NAME", "STATE_NAME"],
+  ["skills/sessions/skill/sessions_export.py", "OLD_SNAPSHOT_NAME", "SNAPSHOT_NAME"],
+  ["skills/sessions/skill/sessions_bridge.py", "OLD_OWNED_PREFIX", "OWNED_PREFIX"],
+  ["skills/sessions/skill/sessions_bridge.py", "OLD_MARKER_FOUND", "MARKER_FOUND"],
+  ["hooks/cide-notice.py", "OLD_PROJECT_MARKER", "PROJECT_MARKER"],
+  ["skills/sessions/skill/sessions_land_state.py", "OLD_STATE_FOLDER", "STATE_FOLDER"],
+  ["skills/sessions/skill/prepush_scan.py", "OLD_SHARED_URL_KEY", "SHARED_URL_KEY"],
+  ["skills/design-systems/skill/design_system_core.py", "OLD_DESIGN_SYSTEM", "SHIPPED_DESIGN_SYSTEM"]
  ],
  "noise": ["decide*", "undecide*", "*decided", "incident*", "accident*", "DecideRefusal"],
  "import_only": ["cidelib/migrate*.py", "tests/test_migrate*.py", "tests/old_home.py", "tests/test_old_names.py"],
@@ -197,11 +204,18 @@
   ["harness/antigravity/probe/install_probe.py", "gemini / 'cide' / 'probe'", "probe, run by hand on a test home"],
   ["harness/antigravity/probe/probe_hook.py", "'.gemini' / 'cide' / 'probe'", "probe, run by hand on a test home"],
   ["harness/antigravity/probe/sandbox_probe.py", "'cide'", "probe, run by hand on a test home"],
-  ["skills/sessions/skill/sessions_adopt.py", "HANDOFFS = \\('cide', 'handoffs'\\)", "T3: handoff readers"],
-  ["skills/sessions/skill/sessions_land_state.py", "STATE_FOLDER = 'cide'", "T3: land state"],
+  ["skills/sessions/skill/sessions_adopt.py", "state_dir\\(root\\) / HANDOFFS_FOLDER", "resolver"],
+  ["skills/sessions/skill/sessions_land_state.py", "STATE_FOLDER = 'cide'", "under the git common dir, not a state parent: the record is read from OLD_STATE_FOLDER too"],
   ["skills/sessions/skill/sessions_ag_text.py", "'~/.claude/cide/'", "text only: rewritten shown paths, never read"],
   ["hooks/compact-handoff.py", "HANDOFFS = \\('cide', 'handoffs'\\)", "pins settings/shared.json's allow rule (a test); the path itself resolves through state_dir"],
-  ["skills/design-systems/skill/design_system_owner.py", "default='cide'", "T3: design system alias"],
-  ["project_backup.py", "OLD_ARCHIVE_PREFIX = ", "backup archive names, not a state folder: the prune reads both prefixes"]
+  ["skills/design-systems/skill/design_system_owner.py", "default=core\\.SHIPPED_DESIGN_SYSTEM", "the shipped system's name, not a state folder: core accepts its old name too"],
+  ["project_backup.py", "OLD_ARCHIVE_PREFIX = ", "backup archive names, not a state folder: the prune reads both prefixes"],
+  ["hooks/cide-notice.py", "PROJECT_MARKER = '.cide'", "a project marker, not a state folder: MARKERS holds the old marker too"],
+  ["hooks/cide-notice.py", "claude / 'cide' / 'notice'", "runs only as the installed copy"],
+  ["skills/sessions/skill/prepush_scan.py", "SHARED_URL_KEY = 'cide.sharedUrl'", "a git config key, not a state folder: the old key is read too"],
+  ["cidelib/publish.py", "SHARED_REF = 'refs/cide/shared/main'", "a git ref, not a state folder: shared_ref reads the old ref while the new is absent"],
+  ["cidelib/publish.py", "NO_URL = .Set the shared URL first: git config --local cide\\.sharedUrl", "text naming the git key, not a state folder"],
+  ["harness/antigravity/probe/install_probe.py", "probe, gemini / 'cide'\\)", "probe, run by hand on a test home"],
+  ["skills/sessions/skill/sessions_export.py", "SNAPSHOT_NAME = 'cide-export.json'", "a file name, not a state folder: the same bytes are written under the old name too"]
  ]
 }

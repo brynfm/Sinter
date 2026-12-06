@@ -50,6 +50,8 @@ def python_name(token: str) -> str:
     return token.removeprefix('--').replace('-', '_').upper()
 
 
+SHIPPED_DESIGN_SYSTEM = 'cide'  # the shipped system's name (its folder under systems/)
+OLD_DESIGN_SYSTEM = 'cide'  # reader: the shipped system's earlier name, still accepted (find_source, new --from)
 STATE_NAME = 'cide'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
 OLD_STATE_NAME = 'cide'  # reader: an old install's folder, used until its state is moved
 MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the old folder is no longer read
@@ -231,7 +233,11 @@ def verify(folder: Path) -> list[str]:
 
 
 def find_source(name: str, env: Mapping[str, str]) -> tuple[str, Path]:
-    """('shipped', folder) or ('registered', folder); refuses an unknown name or a registered folder now gone."""
+    """('shipped', folder) or ('registered', folder); refuses an unknown name or a registered folder now gone.
+    The shipped system's earlier name (OLD_DESIGN_SYSTEM) names it while no system holds that name itself."""
+    names = shipped_names(env)
+    if name == OLD_DESIGN_SYSTEM and name not in names and SHIPPED_DESIGN_SYSTEM in names:
+        name = SHIPPED_DESIGN_SYSTEM
     if name in shipped_names(env):
         return 'shipped', shipped_root(env) / name
     entries = read_machine_list(env)

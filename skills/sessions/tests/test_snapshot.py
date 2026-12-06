@@ -20,7 +20,8 @@ def default_file(root):
 
 
 def leftovers(folder):
-    return sorted(path.name for path in folder.iterdir() if path.name != 'cide-export.json')
+    ours = (sessions_export.SNAPSHOT_NAME, sessions_export.OLD_SNAPSHOT_NAME)  # the old name too, once they differ
+    return sorted(path.name for path in folder.iterdir() if path.name not in ours)
 
 
 def test_writes_default_path_with_check_line(tmp_path, capsys):
@@ -279,3 +280,52 @@ def test_temp_file_given_umask_mode_before_replace(tmp_path, capsys, monkeypatch
     os.umask(mask)
     temps = [(path, mode) for path, mode in given if '.cide-export-' in path]
     assert [mode for _, mode in temps] == [0o666 & ~mask]
+
+
+def test_export_writes_both_names(tmp_path, capsys, monkeypatch):
+    """Outside readers keep the old file name: the same bytes under both, until the removal job."""
+    monkeypatch.setattr(sessions_export, 'SNAPSHOT_NAME', 'newname-export.json')
+    monkeypatch.setattr(sessions_export, 'OLD_SNAPSHOT_NAME', 'oldname-export.json')
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')
+    out = run(tmp_path, capsys, 'snapshot')
+    folder = default_file(tmp_path).parent
+    assert out == PASS.format(path=(folder / 'newname-export.json').as_posix(), projects=0, jobs=1)
+    assert (folder / 'newname-export.json').read_bytes() == (folder / 'oldname-export.json').read_bytes()
+    assert leftovers(folder) == []
+    assert run(tmp_path, capsys, 'snapshot', '--where') == (folder / 'newname-export.json').as_posix()
+
+
+def test_the_old_name_is_not_written_twice_when_the_names_are_equal(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(sessions_export, 'OLD_SNAPSHOT_NAME', sessions_export.SNAPSHOT_NAME)
+    crew(tmp_path)
+    run(tmp_path, capsys, 'snapshot')
+    assert [path.name for path in default_file(tmp_path).parent.iterdir()] == [sessions_export.SNAPSHOT_NAME]
+
+
+def test_a_failed_check_leaves_the_old_name_alone(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(sessions_export, 'SNAPSHOT_NAME', 'newname-export.json')
+    monkeypatch.setattr(sessions_export, 'OLD_SNAPSHOT_NAME', 'oldname-export.json')
+    crew(tmp_path)
+    run(tmp_path, capsys, 'snapshot')
+    folder = default_file(tmp_path).parent
+    before = (folder / 'oldname-export.json').read_bytes()
+    new_task(tmp_path, capsys, 'Fit the gun')
+    monkeypatch.setattr(sessions_export, '_check', lambda found, data: 'forced')
+    run(tmp_path, capsys, 'snapshot', code=1)
+    assert (folder / 'oldname-export.json').read_bytes() == before and leftovers(folder) == []
+
+
+def test_the_old_name_is_removed_only_when_it_holds_our_marker(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(sessions_export, 'OLD_SNAPSHOT_NAME', 'oldname-export.json')
+    crew(tmp_path)
+    folder = tmp_path / 'out'
+    folder.mkdir()
+    assert sessions_export.remove_old_snapshot(folder) is False  # nothing there
+    for other in ('{"hello": 1}', 'not json', '[]'):
+        (folder / 'oldname-export.json').write_text(other, encoding='utf-8')
+        assert sessions_export.remove_old_snapshot(folder) is False and (folder / 'oldname-export.json').exists()
+    data = sessions_export.export_data(None, NOW, None, None, False)
+    assert set(data) == set(sessions_export.EXPORT_KEYS)
+    (folder / 'oldname-export.json').write_text(json.dumps(data), encoding='utf-8')
+    assert sessions_export.remove_old_snapshot(folder) is True and not (folder / 'oldname-export.json').exists()

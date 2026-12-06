@@ -40,6 +40,7 @@ KEYS = [
 
 
 SHARED_URL_KEY = 'cide.sharedUrl'  # j205: git config key holding the shared repo's URL
+OLD_SHARED_URL_KEY = 'cide.sharedUrl'  # reader: an earlier product name's key, read while SHARED_URL_KEY has no value
 _SCHEME = re.compile(r'[a-z][a-z0-9+.-]*://')
 _SCP = re.compile(r'(?:[^/@:]+@)?([^/:]{2,}):')  # git@host:path; one letter before `:` is a Windows drive
 
@@ -213,17 +214,22 @@ def _names_roots() -> list[Path]:
 
 
 def names_apply(push_url: str) -> bool:
-    """Names count only on a push to the shared repo (the private repo may hold them). Key `cide.sharedUrl`
-    unset, or only blank values -> every push, as before; set -> the push URL must normalise to one of its values.
+    """Names count only on a push to the shared repo (the private repo may hold them). Key SHARED_URL_KEY (else
+    OLD_SHARED_URL_KEY) unset, or only blank values -> every push, as before; set -> the push URL must normalise to
+    one of its values.
     Match is by normalised URL spelling only: an ssh host alias, an `ssh://host:port` form or a local path to the
     shared repo counts as not shared. Any other git failure raises: the push is refused, never waved through."""
-    done = subprocess.run(['git', 'config', '--get-all', SHARED_URL_KEY], capture_output=True)
-    if done.returncode == 1:  # key not set
-        return True
-    if done.returncode != 0:
-        raise GitFailed(f'git config {SHARED_URL_KEY} failed: {done.stderr.decode("utf-8", "replace").strip()}')
-    values = [value for value in done.stdout.decode('utf-8', 'replace').splitlines() if value.strip()]
-    if not values:  # blank value = misconfigured = unset: fail closed
+    values: list[str] = []
+    for key in dict.fromkeys((SHARED_URL_KEY, OLD_SHARED_URL_KEY)):
+        done = subprocess.run(['git', 'config', '--get-all', key], capture_output=True)
+        if done.returncode == 1:  # key not set
+            continue
+        if done.returncode != 0:
+            raise GitFailed(f'git config {key} failed: {done.stderr.decode("utf-8", "replace").strip()}')
+        values = [value for value in done.stdout.decode('utf-8', 'replace').splitlines() if value.strip()]
+        if values:
+            break
+    if not values:  # unset, or a blank value = misconfigured: fail closed
         return True
     target = normalise_url(push_url)
     if not target:  # no URL to compare: cannot clear it

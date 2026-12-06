@@ -232,3 +232,29 @@ def test_uninstall_refuses_a_damaged_record(tmp_path):
     record = (world.claude / 'cide' / 'installed.json').as_posix()
     assert code == 1 and out.startswith(f'The install record cannot be read: {record} (')
     assert (world.claude / 'cide' / 'installed.json').is_file() and not (world.claude / 'cide' / 'backup').exists()
+
+
+def test_uninstall_finds_old_logon_task(tmp_path, monkeypatch):
+    """A logon task an earlier product name set up is listed and named too (neutral prefixes)."""
+    from types import SimpleNamespace
+    from cidelib import uninstall
+    monkeypatch.setattr(uninstall, 'WINDOWS', True)
+    monkeypatch.setattr(uninstall, 'TASK_PREFIX', 'Newp restore ')
+    monkeypatch.setattr(uninstall, 'OLD_TASK_PREFIX', 'Oldp restore ')
+    record = SimpleNamespace(files={'skills/sessions/sessions.py': 'x'}, settings={})
+    lines = uninstall._by_hand(tmp_path / '.claude-work', record)
+    text = '\n'.join(lines)
+    assert 'findstr /C:"Newp restore " /C:"Oldp restore "' in text
+    assert 'schtasks /Delete /TN "Newp restore <project> (work)" /F' in text
+    assert 'schtasks /Delete /TN "Oldp restore <project> (work)" /F' in text
+
+
+def test_uninstall_names_one_logon_task_while_the_names_are_equal(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from cidelib import uninstall
+    monkeypatch.setattr(uninstall, 'WINDOWS', True)
+    monkeypatch.setattr(uninstall, 'OLD_TASK_PREFIX', uninstall.TASK_PREFIX)
+    lines = uninstall._by_hand(tmp_path / '.claude', SimpleNamespace(files={'skills/sessions/sessions.py': 'x'}, settings={}))
+    task = [line for line in lines if 'schtasks /Delete' in line]
+    assert len(task) == 1 and task[0].count('schtasks /Delete') == 1 and ' or ' not in task[0]
+    assert 'findstr /C:"' + uninstall.TASK_PREFIX + '" shows' in task[0]

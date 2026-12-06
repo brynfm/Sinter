@@ -13,6 +13,7 @@ from pathlib import Path
 from cidelib import pack, process
 from cidelib import publish_checks as checks
 from cidelib.config import Refusal
+from cidelib.old_names import OLD_SHARED_REF, OLD_SHARED_URL_KEY
 from cidelib.proven import PROVEN_REFLOG
 
 SHARED_REF = 'refs/cide/shared/main'  # the home repo's copy of shared main; moved only by fetch or a done push
@@ -25,7 +26,13 @@ PUSH_SECONDS = 600
 NO_URL = 'Set the shared URL first: git config --local cide.sharedUrl <url>'
 DEFAULT_BRANCH = "Set the default branch to main in the repository's settings."
 NOTHING_PUSHED = 'Publish: nothing pushed (a check failed).'
-RECREATED = f'After the shared repo is recreated: git update-ref -d {SHARED_REF}'
+
+
+def _recreated(ref: str) -> str:
+    return f'After the shared repo is recreated: git update-ref -d {ref}'
+
+
+RECREATED = _recreated(SHARED_REF)
 # The code that decides the push (N2): must equal good's copy, never a half-edited work tree's.
 CHECK_FILES = ('cidelib/publish.py', 'cidelib/publish_checks.py', 'cidelib/pack.py',
                'skills/sessions/skill/prepush_scan.py')
@@ -49,7 +56,7 @@ def publish(cide: Path, env: Mapping[str, str], *, apply: bool, canary: bool, al
     terms: list[tuple[str, str]] = []
     try:
         now = _utc(now)
-        url = _shared_url(cide)
+        url = shared_url(cide)
         if url is None:
             return 1, [NO_URL]
         names = pack._names(cide)
@@ -75,7 +82,7 @@ def audit_shared(cide: Path, env: Mapping[str, str]) -> tuple[int, list[str]]:
     names: list[str] = []
     terms: list[tuple[str, str]] = []
     try:
-        url = _shared_url(cide)
+        url = shared_url(cide)
         if url is None:
             return 1, [NO_URL]
         names = pack._names(cide)
@@ -142,7 +149,7 @@ def _flow(cide: Path, url: str, names: list[str], terms: list[tuple[str, str]], 
         raise Refusal(f'Refused: the shared repo is not empty ({others[0]}): a first publish needs an empty repo.')
     c7 = checks.tip_is_publish(cide, tip, names=names, terms=terms)
     if c7:
-        return 1, [*_check_lines('C7', c7), RECREATED, NOTHING_PUSHED]
+        return 1, [*_check_lines('C7', c7), _recreated(shared_ref(cide)), NOTHING_PUSHED]
     tree, ignored = checks.build_tree(cide, good)
     if tip is not None and tree == _resolve(cide, f'{tip}^{{tree}}', 'tree'):
         lines = [f'Publish: nothing new (shared at {tip})']
@@ -172,10 +179,11 @@ def _flow(cide: Path, url: str, names: list[str], terms: list[tuple[str, str]], 
     lines.append(f'Publish: {new} from good {good[:7]} ({added} added, {changed} changed, {removed} removed). '
                  'Check: pass')
     try:
+        ref = shared_ref(cide)
         try:
-            checks.run_git(cide, 'update-ref', '-m', 'cide publish', SHARED_REF, new, tip or '')
+            checks.run_git(cide, 'update-ref', '-m', 'cide publish', ref, new, tip or '')
         except Refusal as refusal:
-            raise Refusal(f'{SHARED_REF} was not moved ({refusal}): the next publish fetches it.')
+            raise Refusal(f'{ref} was not moved ({refusal}): the next publish fetches it.')
         if tip is None:
             lines += _confirm_first(cide, url, new)
     except Refusal as refusal:
@@ -225,12 +233,26 @@ def _utc(now: datetime) -> datetime:
     return now.astimezone(timezone.utc).replace(microsecond=0)
 
 
-def _shared_url(cide: Path) -> str | None:
-    key = checks._scanner().SHARED_URL_KEY
-    values = checks.run_git(cide, 'config', '--local', '--get-all', key, ok=(0, 1)).decode('utf-8').splitlines()
-    values = [value.strip() for value in values if value.strip()]
-    if not values:
-        return None
+def shared_ref(cide: Path) -> str:
+    """The home repo's copy of shared main: SHARED_REF; an earlier product name's OLD_SHARED_REF while that one exists
+    and the new does not (fetches and pushes keep moving it; deleting it starts the new)."""
+    if _resolve(cide, SHARED_REF) is None and _resolve(cide, OLD_SHARED_REF) is not None:
+        return OLD_SHARED_REF
+    return SHARED_REF
+
+
+def shared_url(cide: Path) -> str | None:
+    """The shared repo's URL: the scanner's key (git config --local), else an earlier product name's
+    OLD_SHARED_URL_KEY. None when neither holds a value; Refusal for a value git would misread."""
+    for key in dict.fromkeys((checks._scanner().SHARED_URL_KEY, OLD_SHARED_URL_KEY)):
+        values = checks.run_git(cide, 'config', '--local', '--get-all', key, ok=(0, 1)).decode('utf-8').splitlines()
+        values = [value.strip() for value in values if value.strip()]
+        if values:
+            return _checked_url(cide, key, values)
+    return None
+
+
+def _checked_url(cide: Path, key: str, values: list[str]) -> str:
     if len(values) > 1:
         raise Refusal(f'Refused: {key} is set {len(values)} times; keep one.')
     if values[0].startswith('-'):
@@ -313,18 +335,20 @@ def _heads(pairs: list[tuple[str, str]]) -> dict[str, str]:
 
 def _fetch_shared(cide: Path, url: str, remote: dict[str, str]) -> str | None:
     """Shared main into SHARED_REF (fast-forward only); its hash, None on a first publish."""
-    local = _resolve(cide, SHARED_REF)
+    ref = shared_ref(cide)
+    local = _resolve(cide, ref)
     seen = remote.get(MAIN_REF)
     if seen is None:
         if local is not None:
-            raise Refusal(f'Refused: the shared repo has no main, but {SHARED_REF} is at {local}: is cide.sharedUrl '
-                          f'the repo published before? A new empty repo: git update-ref -d {SHARED_REF} first.')
+            raise Refusal(f'Refused: the shared repo has no main, but {ref} is at {local}: is cide.sharedUrl '
+                          f'the repo published before? A new empty repo: git update-ref -d {ref} first.')
         return None
     ran = _network(cide, ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'fetch', '--no-tags', '--no-prune',
-                          '--no-recurse-submodules', url, f'{MAIN_REF}:{SHARED_REF}'], FETCH_SECONDS, 'fetch')
+                          '--no-recurse-submodules', url, f'{MAIN_REF}:{ref}'], FETCH_SECONDS, 'fetch')
     if ran.code != 0:
-        raise Refusal(f'Refused: git fetch of shared main failed: {_first_line(ran.err, ran.code)}. {RECREATED}')
-    tip = _resolve(cide, SHARED_REF)
+        raise Refusal(f'Refused: git fetch of shared main failed: {_first_line(ran.err, ran.code)}. '
+                      f'{_recreated(ref)}')
+    tip = _resolve(cide, ref)
     if tip != seen:
         raise Refusal(f'Refused: shared main moved during publish ({seen} listed, {tip} fetched): run it again.')
     return tip

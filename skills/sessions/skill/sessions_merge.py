@@ -20,7 +20,7 @@ from sessions_coordination import Coordinator, grant_for, holder_record, plan_it
 from sessions_directory import build_directory, Caller, Directory, MERGED_TAB, _mine
 from sessions_resolve import resolve_session, _retired
 from sessions_park import parks
-from sessions_adopt import HANDOFFS
+from sessions_adopt import handoff_folders
 from sessions_board import _agents_running
 from sessions_pi_board import PiSnapshot, pi_snapshot
 from sessions_land_state import LandError, read_record
@@ -283,7 +283,7 @@ def _counts(conn: store.Connection, rows: Iterable[int]) -> dict:
 
 
 def _handoff(config: Path, ids: Iterable[str]) -> str | None:
-    paths = (config.joinpath(*HANDOFFS, sid, 'handoff.md') for sid in ids)
+    paths = (folder / 'handoff.md' for sid in ids for folder in handoff_folders(config, sid))
     return next((path.as_posix() for path in paths if path.is_file()), None)
 
 

@@ -596,3 +596,28 @@ def test_a_non_ascii_path_is_named_as_written(repo, monkeypatch):
     auto.install_hook(folder)
     commit(folder, 'café.txt', f'aws = {AWS}\n')
     push_fails_with(folder, 'main', 'café.txt: AWS access key at line 1')
+
+
+def test_prepush_reads_old_shared_url_when_new_absent(repo, monkeypatch, capsys):
+    """An earlier product name's key still narrows the names to the shared push, until the new key is set (neutral keys)."""
+    monkeypatch.setattr(prepush_scan, 'SHARED_URL_KEY', 'newname.sharedUrl')
+    monkeypatch.setattr(prepush_scan, 'OLD_SHARED_URL_KEY', 'oldname.sharedUrl')
+    _, folder = repo
+    base, head = named_commit(folder)
+    entry = f'refs/heads/main {head} refs/heads/main {base}\n'
+    git(folder, 'config', '--local', 'oldname.sharedUrl', 'https://github.com/org/shared-repo.git')
+    assert run_main(monkeypatch, entry, url='git@github.com:Org/other-repo.git') == 0  # private repo: names do not count
+    assert run_main(monkeypatch, entry, url='https://github.com/org/shared-repo.git') == 1
+    assert 'notes.md: private name at line 1' in capsys.readouterr().err
+    git(folder, 'config', '--local', 'newname.sharedUrl', 'https://github.com/org/new-repo.git')  # the new key wins
+    assert run_main(monkeypatch, entry, url='https://github.com/org/shared-repo.git') == 0
+    assert run_main(monkeypatch, entry, url='https://github.com/org/new-repo.git') == 1
+
+
+def test_prepush_old_key_alone_with_blank_value_counts_names_on_every_push(repo, monkeypatch):
+    monkeypatch.setattr(prepush_scan, 'SHARED_URL_KEY', 'newname.sharedUrl')
+    monkeypatch.setattr(prepush_scan, 'OLD_SHARED_URL_KEY', 'oldname.sharedUrl')
+    _, folder = repo
+    base, head = named_commit(folder)
+    git(folder, 'config', '--local', 'oldname.sharedUrl', '  ')
+    assert run_main(monkeypatch, f'refs/heads/main {head} refs/heads/main {base}\n', url='https://x.test/any') == 1

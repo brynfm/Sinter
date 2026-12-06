@@ -222,3 +222,26 @@ def test_the_global_rule_names_the_autonomous_project_override():
     text = (Path(__file__).resolve().parent.parent / 'rules' / 'working-with-the-user.md').read_text(encoding='utf-8')
     assert ('A project whose CLAUDE.md has `Decisions: autonomous project`: its lead and coordinator answer design '
             'choices, taste calls and spec/plan approval; the user keeps what that section lists.') in ' '.join(text.split())
+
+
+def test_machine_list_old_tokens_map_with_notice(tmp_path, monkeypatch):
+    """A list written under an earlier product name loads with the new tokens, one note naming its file (neutral)."""
+    from cidelib import machine_tokens
+    monkeypatch.setattr(machine_tokens, 'OLD_MACHINE_TOKENS', {
+        '{oldname}': '{newname}', '@oldp-mods': '@newp-mods', 'oldp.oldp': 'newp.newp', 'oldp.gone': 'newp.newp'})
+    world = World(tmp_path)
+    world.machine({'root': 'C:/Dev', 'plugins': ['guard@oldp-mods'], 'vscode_extensions': ['oldp.oldp', 'oldp.gone'],
+                   'settings': {'mods': {'path': '{oldname}/mods'}}})
+    context = ctx(world)
+    assert context.machine['plugins'] == ['guard@newp-mods']
+    assert context.machine['vscode_extensions'] == ['newp.newp', 'newp.newp']
+    assert context.machine['settings']['mods']['path'] == '{newname}/mods'
+    assert config.tokens_note(context) == machine_tokens.MACHINE_TOKENS_NOTE.format(file=context.tokens_mapped)
+    assert context.tokens_mapped.endswith('home.json')
+
+
+def test_a_list_without_old_tokens_has_no_note(tmp_path):
+    world = World(tmp_path)
+    world.machine({'root': 'C:/Dev', 'plugins': ['guard@other-mods']})
+    context = ctx(world)
+    assert context.tokens_mapped == '' and config.tokens_note(context) is None

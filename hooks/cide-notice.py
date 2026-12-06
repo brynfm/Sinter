@@ -20,7 +20,10 @@ from pathlib import Path
 
 BUDGET_SECONDS = 1.0
 NUDGE = 'No CIDE project here: the new-project skill sets one up.'
-MARKERS = ('.claude/rules/sessions.md', '.claude/session-roles', '.cide')  # at the git top (new-project skill)
+PROJECT_MARKER = '.cide'  # a project folder this product set up (new-project skill)
+OLD_PROJECT_MARKER = '.cide'  # reader: a project set up under the old product name still counts
+MARKERS = tuple(dict.fromkeys(('.claude/rules/sessions.md', '.claude/session-roles', PROJECT_MARKER,
+                               OLD_PROJECT_MARKER)))  # at the git top
 WALK_LEVELS = 32  # cwd and this many parents
 ROOT_DEFAULT = '{home}/dev'  # = cidelib/config.py ROOT_DEFAULT (a test pins it): this hook imports nothing from <cide>
 MACHINE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*')

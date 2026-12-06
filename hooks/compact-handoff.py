@@ -107,15 +107,17 @@ def is_own_file(info: os.stat_result) -> bool:
 
 
 def find_note(session: str, env):
-    """This session's handoff.md: the permanent file, else (written before j143) the scratchpad one under any temp root;
+    """This session's handoff.md: the permanent file, else the same file in an old install's state folder, else
+    (written before j143) the scratchpad one under any temp root;
     a folder this user cannot read is skipped, not fatal (before Python 3.13 Path.is_file raises PermissionError for
     another user's folder under a shared /tmp/claude)."""
-    permanent = handoff_file(session, env)
-    try:
-        if permanent.is_file() and is_own_file(permanent.lstat()):
-            return permanent
-    except OSError:
-        pass
+    old_permanent = config_root(env) / OLD_STATE_NAME / HANDOFFS[-1] / session / 'handoff.md'  # the state move copies
+    for permanent in (handoff_file(session, env), old_permanent):
+        try:
+            if permanent.is_file() and is_own_file(permanent.lstat()):
+                return permanent
+        except OSError:
+            pass
     for root in roots(env):
         try:
             projects = sorted(root.iterdir())

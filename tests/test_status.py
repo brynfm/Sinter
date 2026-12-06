@@ -631,3 +631,12 @@ def test_a_file_unknown_to_cide_is_a_note_and_the_check_passes(tmp_path):
     world.live_file('skills/mine/SKILL.md', 'M')
     code, lines = checked(world)
     assert code == 0 and lines[-2:] == ['Note: 1 here but unknown to CIDE: cide.py status lists them.', 'Check: pass']
+
+
+def test_old_project_marker_counts(tmp_path):
+    """A project set up under the old product name keeps its marker: no nudge for it."""
+    hook = load_hook()
+    top = git_tree(tmp_path)
+    (top / hook.OLD_PROJECT_MARKER).mkdir()
+    assert hook.OLD_PROJECT_MARKER in hook.MARKERS
+    assert hook.project_nudge(top, tmp_path / 'home', None) is None

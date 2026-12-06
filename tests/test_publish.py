@@ -823,3 +823,49 @@ def test_checks_differing_from_good_refused(world, monkeypatch):
     assert (code, lines) == (1, ['Refused: the publish checks in this work tree differ from good (cide.py): commit '
                                  'and install first, so the checks that run are the ones good holds.'])
     assert calls == [] and state(world) == before
+
+
+# -- an earlier product name's git keys (the rename of the product), neutral names ---------------------------------
+
+OLDR, NEWR = 'refs/oldname/shared/main', 'refs/newname/shared/main'
+
+
+def _renamed_keys(monkeypatch):
+    monkeypatch.setattr(checks._scanner(), 'SHARED_URL_KEY', 'newname.sharedUrl')
+    monkeypatch.setattr(publish, 'OLD_SHARED_URL_KEY', 'oldname.sharedUrl')
+    monkeypatch.setattr(publish, 'SHARED_REF', NEWR)
+    monkeypatch.setattr(publish, 'OLD_SHARED_REF', OLDR)
+
+
+def test_old_shared_url_and_ref_read_when_new_absent(world, monkeypatch):
+    _renamed_keys(monkeypatch)
+    home = world.home
+    assert publish.shared_url(home) is None and publish.shared_ref(home) == NEWR  # neither key nor ref
+    git(home, 'config', '--local', 'oldname.sharedUrl', str(world.shared))
+    git(home, 'update-ref', OLDR, 'refs/heads/good')
+    assert publish.shared_url(home) == str(world.shared) and publish.shared_ref(home) == OLDR
+    git(home, 'config', '--local', 'newname.sharedUrl', 'https://new.invalid/repo')
+    git(home, 'update-ref', NEWR, 'refs/heads/good')
+    assert publish.shared_url(home) == 'https://new.invalid/repo' and publish.shared_ref(home) == NEWR  # new wins
+
+
+def test_old_shared_url_is_checked_like_the_new_one(world, monkeypatch):
+    _renamed_keys(monkeypatch)
+    git(world.home, 'config', '--local', '--add', 'oldname.sharedUrl', 'one')
+    git(world.home, 'config', '--local', '--add', 'oldname.sharedUrl', 'two')
+    with pytest.raises(Refusal, match='oldname.sharedUrl is set 2 times'):
+        publish.shared_url(world.home)
+
+
+def test_a_publish_moves_the_old_ref_while_the_new_is_absent(world, monkeypatch):
+    old_tip = git(world.home, 'rev-parse', publish.SHARED_REF)
+    monkeypatch.setattr(publish, 'OLD_SHARED_REF', publish.SHARED_REF)  # the ref the world holds
+    monkeypatch.setattr(publish, 'SHARED_REF', NEWR)
+    network_calls(monkeypatch)
+    advance(world, {**BENIGN, 'cide.py': 'print("kit two")\n'})
+    code, lines = run(world, apply=True)
+    assert code == 0, lines
+    new = tip(world)
+    assert git(world.home, 'rev-parse', publish.OLD_SHARED_REF) == new != old_tip
+    assert subprocess.run(['git', 'rev-parse', '--verify', '--quiet', NEWR], cwd=world.home,
+                          capture_output=True).returncode == 1

@@ -17,6 +17,7 @@ from sessions_files import forget_session_file, last_ask_id, load_session_files,
 from sessions_coordination import project_coordinator, _queued_of
 from sessions_directory import build_directory, Directory, find_caller, _identity, _mine, _session_caller
 from sessions_resolve import resolve_session
+from sessions_state import OLD_STATE_NAME, state_dir
 from sessions_handover import _write_own
 
 NAMES_FREE = 'names {names} are free again'  # forget of a merge target: its retired names (spec M7, R10)
@@ -138,15 +139,22 @@ def run_adopt(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     return 0
 
 
-HANDOFFS = ('cide', 'handoffs')  # <config root>/<these>/<session id>/: hooks/compact-handoff.py HANDOFFS
+HANDOFFS_FOLDER = 'handoffs'  # <state folder>/<this>/<session id>/: hooks/compact-handoff.py HANDOFFS
 USED_NOTE = 'handoff.used-*.md'  # a fed note, renamed by hooks/compact-handoff.py
+
+
+def handoff_folders(root: Path, session_id: str) -> list[Path]:
+    """A session's handoff folders, best first: in the state folder, then in an old install's (the state move copies:
+    a session started before it keeps writing there)."""
+    folders = [state_dir(root) / HANDOFFS_FOLDER / session_id, root / OLD_STATE_NAME / HANDOFFS_FOLDER / session_id]
+    return folders[:1] if folders[0] == folders[1] else folders
 
 
 def handoff_note(root: Path, file: SessionFile) -> Path | None:
     """A session's handoff note: its live handoff.md under its id or a former one, newest id first; else its newest
     used note. The path alone: never read."""
-    folders = [root.joinpath(*HANDOFFS, sid) for sid in (file.session_id, *reversed(file.former_ids))
-               if SESSION_ID.fullmatch(sid)]
+    folders = [folder for sid in (file.session_id, *reversed(file.former_ids)) if SESSION_ID.fullmatch(sid)
+               for folder in handoff_folders(root, sid)]
     for folder in folders:
         if (folder / 'handoff.md').is_file():
             return folder / 'handoff.md'

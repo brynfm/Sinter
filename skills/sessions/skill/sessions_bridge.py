@@ -27,6 +27,7 @@ CLAUDE_MD = 'CLAUDE.md'
 CLAUDE_RULES = Path('.claude') / 'rules'
 RULES_DIR = Path('.agents') / 'rules'  # Antigravity scans it one level deep: every output sits flat in it
 OWNED_PREFIX = 'cide-'  # the bridge's files; only those carrying MARKER are its to rewrite or remove
+OLD_OWNED_PREFIX = 'cide-'  # reader: files an earlier bridge wrote; ours when they carry a marker, replaced on --apply
 ALWAYS_ON_NAME = 'cide-claude-md.md'
 EXCLUDE_LINE = '.agents/rules/cide-*'  # <git common dir>/info/exclude: the outputs and their temp files, never tracked
 TEMPORARY_SUFFIX = '.bridge-tmp'  # `_replace`'s temp file; a leftover one (a crash mid-write) goes on the next --apply
@@ -34,6 +35,7 @@ TOKEN_BUDGET = 20000  # Antigravity's always-on budget, global rules included
 BYTES_PER_TOKEN = 4  # the plan's estimate, labelled as one
 MARKER = '<!-- cide bridge: generated; source sha256 {sha} -->'
 MARKER_FOUND = re.compile(r'<!-- cide bridge: generated; source sha256 ([0-9a-f]{64}) -->')  # fullmatch on its line
+OLD_MARKER_FOUND = re.compile(r'<!-- cide bridge: generated; source sha256 ([0-9a-f]{64}) -->')  # reader, never written
 # A block (bullet or paragraph) whose text, whitespace collapsed, holds one of these (case-insensitive) is dropped
 # whole: Claude's work, never Antigravity's. Collapsed: a hard wrap inside `git push` still matches.
 DROP_PATTERNS = ('git push', 'cide.py install', 'cide.py publish', 'settings.json', 'settings.local.json',
@@ -282,23 +284,27 @@ def _groups(sources: list[Source]) -> dict[str, list[Source]]:
 
 
 def _marked(root: Path) -> tuple[dict[str, str], list[str]]:
-    """The cide-* files in .agents/rules: (marked name -> its sha, unmarked names). Marked = the marker is the first
-    line after the frontmatter, where the bridge writes it; quoted anywhere else, the file is not the bridge's."""
+    """The bridge's files in .agents/rules, under OWNED_PREFIX and OLD_OWNED_PREFIX: (marked name -> its sha, unmarked
+    names). Marked = a marker (MARKER_FOUND or OLD_MARKER_FOUND) is the first line after the frontmatter, where the bridge
+    writes it; quoted anywhere else, the file is not the bridge's. Only an unmarked OWNED_PREFIX file is a refusal: an
+    unmarked old-prefix file is no one's we know."""
     folder = root / RULES_DIR
     marked: dict[str, str] = {}
     unmarked: list[str] = []
     if not folder.is_dir():
         return marked, unmarked
-    for path in sorted(folder.glob(OWNED_PREFIX + '*.md')):
+    prefixes = tuple(dict.fromkeys((OWNED_PREFIX, OLD_OWNED_PREFIX)))
+    for path in sorted(path for prefix in prefixes for path in folder.glob(prefix + '*.md')):
         if not path.is_file():
             continue
         lines = _lines(path.read_bytes())
         _, start = _frontmatter(lines)
-        found = MARKER_FOUND.fullmatch(lines[start]) if 0 < start < len(lines) else None
-        if found is None:
-            unmarked.append(path.name)
-        else:
+        first = lines[start] if 0 < start < len(lines) else ''
+        found = MARKER_FOUND.fullmatch(first) or OLD_MARKER_FOUND.fullmatch(first)
+        if found is not None:
             marked[path.name] = found.group(1)
+        elif path.name.startswith(OWNED_PREFIX):
+            unmarked.append(path.name)
     return marked, unmarked
 
 
@@ -417,7 +423,8 @@ def run_bridge(folder: Path, apply: bool) -> int:
     wanted = {output.name for output in outputs}
     actions += [('remove', name, 'its source is gone', b'') for name in sorted(marked) if name not in wanted]
     actions += [('remove', path.name, 'a temp file left by an interrupted write', b'')
-                for path in sorted(rules.glob(OWNED_PREFIX + '*' + TEMPORARY_SUFFIX)) if path.is_file()]
+                for path in sorted(path for prefix in dict.fromkeys((OWNED_PREFIX, OLD_OWNED_PREFIX))
+                                   for path in rules.glob(prefix + '*' + TEMPORARY_SUFFIX)) if path.is_file()]
     excluded = _excluded(exclude)
     print(f'Rules bridge for {root.as_posix()}' + ('' if apply else ' (plan: nothing written; --apply writes)') + ':')
     for action, name, detail, _ in actions:

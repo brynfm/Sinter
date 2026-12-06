@@ -690,3 +690,18 @@ def test_the_handoff_points_to_decision_notes_never_copies_them():
     for needle in ('decisions -> their note paths', 'never their content',
                    'owner decision with no note -> `knowledge.py decide`'):
         assert needle in handoff, needle
+
+
+def test_handoff_old_path_found_by_fallback(tmp_path, monkeypatch):
+    """The state move copies: a note still only in the old state folder is found when the new folder lacks it."""
+    note, _, env = scene(tmp_path, where=None)
+    module = hook_module()
+    monkeypatch.setattr(module, 'state_dir', lambda parent: parent / 'newname')
+    monkeypatch.setattr(module, 'OLD_STATE_NAME', 'oldname')
+    old = write_note(tmp_path / 'config' / 'oldname' / 'handoffs' / SESSION / 'handoff.md', 5)
+    assert module.find_note(SESSION, env) == old
+    new = write_note(tmp_path / 'config' / 'newname' / 'handoffs' / SESSION / 'handoff.md', 5)
+    assert module.find_note(SESSION, env) == new  # the new file wins
+    new.unlink()
+    old.unlink()
+    assert module.find_note(SESSION, env) is None

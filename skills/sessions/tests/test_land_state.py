@@ -676,3 +676,34 @@ def test_lines():
     assert land_state.batch_line(sample()) == 'Batch 1: BASE base1; snapshot 0123456789abcdef'
     landing = Landing('b1', 'h1', 'r1', 'PASS root', STAMP)
     assert land_state.landing_line('2a', landing) == 'Task 2a: landed b1..h1; rebased r1 -> h1; tests: PASS root'
+
+
+# -- an earlier product name's folder (the rename of the product) -------------------------------------------------
+
+def _old_record(tmp_path, monkeypatch):
+    """A record an earlier name's run left: the state folder names are neutral, the record is real."""
+    monkeypatch.setattr(land_state, 'STATE_FOLDER', 'newname')
+    monkeypatch.setattr(land_state, 'OLD_STATE_FOLDER', 'oldname')
+    old = tmp_path / 'oldname' / land_state.RECORD_NAME
+    old.parent.mkdir()
+    old.write_bytes((json.dumps({'version': 1, **json.loads(json.dumps(sample(), default=vars))}) + NL).encode('utf-8'))
+    return old
+
+
+def test_old_land_record_read_when_the_new_folder_has_none(tmp_path, monkeypatch):
+    _old_record(tmp_path, monkeypatch)
+    assert land_state.read_record(tmp_path) == sample()
+
+
+def test_the_new_land_record_wins_and_the_next_write_retires_the_old_one(tmp_path, monkeypatch):
+    old = _old_record(tmp_path, monkeypatch)
+    changed = sample(number=7)
+    land_state.write_record(tmp_path, changed)
+    assert not old.exists() and (tmp_path / 'newname' / land_state.RECORD_NAME).is_file()
+    assert land_state.read_record(tmp_path) == changed
+
+
+def test_deleting_the_land_record_deletes_the_old_one_too(tmp_path, monkeypatch):
+    old = _old_record(tmp_path, monkeypatch)
+    land_state.write_record(tmp_path, None)
+    assert not old.exists() and land_state.read_record(tmp_path) is None

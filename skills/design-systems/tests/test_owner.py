@@ -247,3 +247,17 @@ def test_new_to_a_file_refused(tmp_path, env, shipped, cli):
     assert code == 2 and 'afile' in err and 'Traceback' not in err
     assert target.read_bytes() == b'mine'
     assert read_machine_list(env) == {}
+
+
+def test_design_system_old_name_alias(tmp_path, env, shipped, monkeypatch):
+    """The shipped system's earlier name still names it: find_source and `new --from` take it (neutral old name)."""
+    import design_system_core as core
+    import design_system_owner as owner
+    monkeypatch.setattr(core, 'OLD_DESIGN_SYSTEM', 'oldname')
+    assert core.find_source('oldname', env) == ('shipped', shipped / core.SHIPPED_DESIGN_SYSTEM)
+    assert core.find_source(core.SHIPPED_DESIGN_SYSTEM, env)[0] == 'shipped'
+    folder = tmp_path / 'own' / 'acme'
+    owner.new_system('acme', folder, 'oldname', env)
+    assert _manifest(folder)['name'] == 'acme' and verify(folder) == []
+    with pytest.raises(core.Refused):
+        core.find_source('nothing-by-that-name', env)

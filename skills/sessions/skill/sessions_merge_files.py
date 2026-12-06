@@ -12,7 +12,7 @@ from pathlib import Path
 
 from sessions_base import AGREEMENT, CORE_ROLE_NAMES, NOTEBOOK, PROJECT_PART, Refusal, SPACES_PART, _real
 from sessions_agreement import _part_starts, parse_spaces, render_spaces, Space
-from sessions_adopt import HANDOFFS
+from sessions_adopt import handoff_folders
 from sessions_land_state import LandError, run_git
 from sessions_spaces import _find_space, _space_member, find_repositories
 
@@ -394,8 +394,9 @@ def _handoff_prompts(config: Path, sources: list[SourceNames]) -> list[str]:
     for source in sources:
         name = next(iter(_distinct(source.names)), UNNAMED)
         for conversation in source.ids:
-            path = config.joinpath(*HANDOFFS, conversation, 'handoff.md')
-            if conversation.strip() and path.is_file():
+            paths = [folder / 'handoff.md' for folder in handoff_folders(config, conversation)]
+            path = next((found for found in paths if found.is_file()), None) if conversation.strip() else None
+            if path is not None:
                 prompts.append(HANDOFF_PROMPT.format(name=name, path=path.as_posix()))
     return prompts
 

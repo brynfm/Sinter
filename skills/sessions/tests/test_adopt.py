@@ -228,3 +228,30 @@ def test_adopting_a_session_with_no_asks_keeps_its_last_ask_id(tmp_path):
     assert read_file(tmp_path)['askLast'] == 9
     assert sessions.run_ask(tmp_path, me(tmp_path), NOW, None, 'Which scope?', None, state_of=alive) == 0
     assert [item['id'] for item in read_file(tmp_path)['asks']] == [10]
+
+
+def test_handoff_folders_name_the_new_state_folder_then_the_old_one(tmp_path, monkeypatch):
+    """The state move copies: a note a session wrote after the copy sits only in the old folder."""
+    import sessions_adopt
+    monkeypatch.setattr(sessions_adopt, 'state_dir', lambda parent: parent / 'newname')
+    monkeypatch.setattr(sessions_adopt, 'OLD_STATE_NAME', 'oldname')
+    assert sessions_adopt.handoff_folders(tmp_path, SID_E) == [
+        tmp_path / 'newname' / 'handoffs' / SID_E, tmp_path / 'oldname' / 'handoffs' / SID_E]
+    monkeypatch.setattr(sessions_adopt, 'state_dir', lambda parent: parent / 'oldname')  # no move yet
+    assert sessions_adopt.handoff_folders(tmp_path, SID_E) == [tmp_path / 'oldname' / 'handoffs' / SID_E]
+
+
+def test_the_handoff_note_is_found_in_the_old_state_folder_when_the_new_has_none(tmp_path, monkeypatch):
+    import sessions_adopt
+    monkeypatch.setattr(sessions_adopt, 'state_dir', lambda parent: parent / 'newname')
+    monkeypatch.setattr(sessions_adopt, 'OLD_STATE_NAME', 'oldname')
+    setting(tmp_path)
+    file = sessions.load_session_files(project(tmp_path))[SID_E]
+    old = tmp_path / 'oldname' / 'handoffs' / SID_E / 'handoff.md'
+    old.parent.mkdir(parents=True)
+    old.write_text('old', encoding='utf-8')
+    assert sessions_adopt.handoff_note(tmp_path, file) == old
+    new = tmp_path / 'newname' / 'handoffs' / SID_E / 'handoff.md'
+    new.parent.mkdir(parents=True)
+    new.write_text('new', encoding='utf-8')
+    assert sessions_adopt.handoff_note(tmp_path, file) == new

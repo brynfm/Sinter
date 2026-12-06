@@ -447,3 +447,43 @@ def test_the_install_and_the_bridge_share_one_table(monkeypatch):
 def test_the_marker_names_a_sha256_of_the_sources():
     digest = hashlib.sha256(b'x').hexdigest()
     assert MARK.fullmatch(sessions_bridge.MARKER.format(sha=digest))
+
+
+# -- an earlier bridge's files (the rename of the product) ------------------------------------------------------------
+
+def _renamed_bridge(monkeypatch):
+    """The bridge under new neutral names, with an earlier bridge's names kept as the old reader."""
+    monkeypatch.setattr(sessions_bridge, 'OWNED_PREFIX', 'newp-')
+    monkeypatch.setattr(sessions_bridge, 'ALWAYS_ON_NAME', 'newp-claude-md.md')
+    monkeypatch.setattr(sessions_bridge, 'MARKER', '<!-- newbridge: generated; source sha256 {sha} -->')
+    monkeypatch.setattr(sessions_bridge, 'MARKER_FOUND',
+                        re.compile(r'<!-- newbridge: generated; source sha256 ([0-9a-f]{64}) -->'))
+    monkeypatch.setattr(sessions_bridge, 'OLD_OWNED_PREFIX', 'oldp-')
+    monkeypatch.setattr(sessions_bridge, 'OLD_MARKER_FOUND',
+                        re.compile(r'<!-- oldbridge: generated; source sha256 ([0-9a-f]{64}) -->'))
+
+
+def test_old_bridge_marker_recognised_never_written(tmp_path, capsys, monkeypatch):
+    _renamed_bridge(monkeypatch)
+    folder = repo()
+    put(folder, 'CLAUDE.md', 'Acme rules.\n')
+    old_marker = '<!-- oldbridge: generated; source sha256 ' + '0' * 64 + ' -->'
+    put(folder, '.agents/rules/oldp-claude-md.md', f'---\ntrigger: always_on\n---\n{old_marker}\nOld text.\n')
+    put(folder, '.agents/rules/oldp-mine.md', 'my own\n')  # no marker: nobody's we know, left alone
+    assert sessions_bridge.bridge_state(folder) == 'stale'  # the old file is marked, ours, and not what is wanted
+    assert bridge(tmp_path, '--apply') == 0
+    out = capsys.readouterr().out
+    assert re.search(r'remove\s+\.agents/rules/oldp-claude-md\.md', out)
+    assert not (folder / RULES / 'oldp-claude-md.md').exists() and (folder / RULES / 'oldp-mine.md').is_file()
+    written = read(folder, RULES / 'newp-claude-md.md')
+    assert 'oldbridge' not in written and '<!-- newbridge: generated; source sha256 ' in written
+    assert sessions_bridge.bridge_state(folder) is None
+
+
+def test_an_unmarked_file_under_the_new_prefix_still_refuses_with_an_old_prefix_set(tmp_path, capsys, monkeypatch):
+    _renamed_bridge(monkeypatch)
+    folder = repo()
+    put(folder, 'CLAUDE.md', 'Acme rules.\n')
+    put(folder, '.agents/rules/newp-mine.md', 'my own\n')
+    assert bridge(tmp_path, '--apply') == 2
+    assert 'newp-mine.md' in capsys.readouterr().out

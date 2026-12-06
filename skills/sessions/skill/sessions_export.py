@@ -32,6 +32,10 @@ DATES_RULE = ("CIDE holds actual dates only: created, stage changes, closed, and
               'planned task dates.')
 EXPORT_USAGE = 'export prints data: sessions.py export --json [--project p<id>] [--since STAMP] [--with-text].'
 SNAPSHOT_NAME = 'cide-export.json'  # one file, the latest (design S1)
+OLD_SNAPSHOT_NAME = 'cide-export.json'  # reader: outside readers know this name; the same bytes are written under it
+# too until the removal job (remove_old_snapshot then takes the file away)
+EXPORT_KEYS = ('schema_version', 'as_of', 'since', 'project', 'dates_rule', 'projects', 'jobs', 'merges',
+               'merged_sessions')  # export_data's keys: a file holding all of them is ours
 SNAPSHOT_DEFAULT = FILES_DIR / 'export'  # under session-roles: never tracked (S2)
 SNAPSHOT_FOLDER_KEY = 'snapshot_folder'  # settings table: the folder as given, relative to the project root or absolute
 SNAPSHOT_RESET = 'none'  # `--folder none`: back to SNAPSHOT_DEFAULT
@@ -329,6 +333,7 @@ def _write_checked(target: Path, data: dict, make_folder: bool) -> int:
     default folder, made when missing; a chosen one must exist."""
     head = f'Snapshot: {target.as_posix()}'
     temp: Path | None = None
+    old_failed: str | None = None
     try:
         if make_folder:
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -346,6 +351,7 @@ def _write_checked(target: Path, data: dict, make_folder: bool) -> int:
             os.chmod(temp, 0o666 & ~_umask())  # mkstemp's 0600 would make the file owner-only (POSIX)
             _replace(temp, target)
             temp = None
+            old_failed = _write_old_name(target, (json.dumps(data) + '\n').encode('ascii'))
     except OSError as error:
         reason = f'could not write it ({error})'
     finally:
@@ -356,8 +362,42 @@ def _write_checked(target: Path, data: dict, make_folder: bool) -> int:
         print(f'{head} Check: FAIL {reason}; not replaced, the previous file (if any) is kept.')  # reason first:
         # the mod's note keeps the line's first 200 characters
         return 1
-    print(f"{head} (as_of {data['as_of']}, {len(data['projects'])} projects, {len(data['jobs'])} jobs). Check: pass")
+    note = f' The old file name was not written: {old_failed}.' if old_failed else ''
+    print(f"{head} (as_of {data['as_of']}, {len(data['projects'])} projects, {len(data['jobs'])} jobs). "
+          f'Check: pass{note}')
     return 0
+
+
+def _write_old_name(target: Path, payload: bytes) -> str | None:
+    """The snapshot's bytes under OLD_SNAPSHOT_NAME beside `target` (temp file, then os.replace). None when written or
+    when the names are equal; else why not: the snapshot itself already stands, so this never fails it."""
+    old = target.with_name(OLD_SNAPSHOT_NAME)
+    if old == target:
+        return None
+    temp = old.with_name(f'.{old.name}.tmp')
+    try:
+        temp.write_bytes(payload)
+        os.chmod(temp, 0o666 & ~_umask())
+        os.replace(temp, old)
+    except OSError as error:
+        with contextlib.suppress(OSError):
+            temp.unlink()
+        return str(error)
+    return None
+
+
+def remove_old_snapshot(folder: Path) -> bool:
+    """The removal job's step: delete OLD_SNAPSHOT_NAME in `folder` when it is ours (a JSON object holding every
+    EXPORT_KEYS key), else leave it (an outside reader's own file of that name). True when deleted."""
+    old = folder / OLD_SNAPSHOT_NAME
+    try:
+        found = json.loads(old.read_text(encoding='utf-8'))
+        if not isinstance(found, dict) or not all(key in found for key in EXPORT_KEYS):
+            return False
+        old.unlink()
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def _umask() -> int:

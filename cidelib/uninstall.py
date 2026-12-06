@@ -11,6 +11,7 @@ from cidelib import apply as applying
 from cidelib import plan as planning
 from cidelib import settings as owned_settings
 from cidelib.config import Refusal, posix
+from cidelib.old_names import OLD_TASK_PREFIX
 
 REMOVE, RESTORE, KEPT = 'remove', 'restore', 'kept'
 RESTORED_MARK = 'RESTORED.txt'  # uninstall used this before-CIDE copy; a later install's own copy is the next one
@@ -97,10 +98,10 @@ def _kept_why(data: Path, saved: Path | None) -> str:
     return f'changed since install: yours now; before CIDE: {posix(saved.relative_to(data))}'
 
 
-def _task_name(claude: Path) -> str:
+def _task_name(claude: Path, prefix: str | None = None) -> str:
     """The logon task's name; a second account's config dir `.claude-<name>` adds ` (<name>)` (D9)."""
     account = re.fullmatch(r'\.claude-(' + account_window.NAME.pattern + ')', claude.name)
-    return TASK_PREFIX + '<project>' + (f' ({account.group(1)})' if account else '')
+    return (TASK_PREFIX if prefix is None else prefix) + '<project>' + (f' ({account.group(1)})' if account else '')
 
 
 def _by_hand(claude: Path, record) -> list:
@@ -108,8 +109,11 @@ def _by_hand(claude: Path, record) -> list:
     The task's delete itself, never a sessions.py line: apply removes that script (review I3)."""
     lines = []
     if WINDOWS and 'skills/sessions/sessions.py' in record.files:
+        prefixes = list(dict.fromkeys((TASK_PREFIX, OLD_TASK_PREFIX)))  # a task an earlier product name set up too
+        finds = ' '.join(f'/C:"{prefix}"' for prefix in prefixes)
+        deletes = ' or '.join(f'schtasks /Delete /TN "{_task_name(claude, prefix)}" /F' for prefix in prefixes)
         lines.append(f'  the logon task, if you set Windows to restore sessions at logon: schtasks /Query /FO LIST | '
-                     f'findstr /C:"{TASK_PREFIX}" shows its name, then schtasks /Delete /TN "{_task_name(claude)}" /F')
+                     f'findstr {finds} shows its name, then {deletes}')
     plugins = sorted({kept['path'][1] for kept in record.settings.values()
                       if len(kept['path']) > 1 and kept['path'][0] == 'enabledPlugins'})
     markets = sorted({kept['path'][1] for kept in record.settings.values()

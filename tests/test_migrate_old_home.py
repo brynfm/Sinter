@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from helpers import env_prefixes
-from old_home import OldHome, TOKENS_DB, WAL_ONLY_ROW, build_old_home, store_file
+from old_home import (LLAMA_MODEL, OldHome, PI_RUN, TEST_SLUG_EXTRA, TOKENS_DB, WAL_ONLY_ROW, build_old_home,
+                      store_file)
 from cidelib.old_names import NEW_STATE, OLD_EXTENSION, OLD_MARKETPLACE, OLD_STATE
 
 TEMP_AT_IMPORT = {name: os.environ.get(name) for name in ('TEMP', 'TMP', 'TMPDIR')}
@@ -36,6 +37,12 @@ def test_old_home_holds_every_old_thing(tmp_path):
     assert isinstance(built, OldHome)
     built.assert_old()
     state = built.claude / OLD_STATE
+    bulk = [built.local / OLD_STATE / 'pi' / 'work' / PI_RUN, built.local / OLD_STATE / 'llama' / 'models' / LLAMA_MODEL,
+            built.local / OLD_STATE / 'llama' / 'key', state / 'tests' / TEST_SLUG_EXTRA]
+    assert all(path.exists() for path in bulk)
+    assert any(path.is_file() for path in bulk[0].iterdir())
+    assert (built.local / OLD_STATE / 'llama' / 'models' / LLAMA_MODEL).stat().st_size > 0
+    assert any(path.is_file() for path in bulk[3].iterdir())
     alone, both = tmp_path / 'alone', tmp_path / 'both'
     for folder, names in ((alone, (TOKENS_DB,)), (both, (TOKENS_DB, TOKENS_DB + '-wal'))):
         folder.mkdir()
@@ -103,6 +110,17 @@ def _row_into_main_file(built):
     shutil.copy2(scratch / TOKENS_DB, state / TOKENS_DB)  # the -wal stays: still not empty
 
 
+def _drop_path(*parts):
+    def change(built):
+        path = built.local.joinpath(OLD_STATE, *parts)
+        shutil.rmtree(path) if path.is_dir() else path.unlink()
+    return change
+
+
+def _drop_test_records(built):
+    shutil.rmtree(built.claude / OLD_STATE / 'tests' / TEST_SLUG_EXTRA)
+
+
 def _new_local_state(built):
     (built.local / NEW_STATE).mkdir(parents=True)
 
@@ -115,7 +133,12 @@ def _new_local_state(built):
     (_blank_log, 'write-ahead log'),
     (_row_into_main_file, 'write-ahead log'),
     (_new_local_state, 'new state'),
-], ids=['extension', 'plugin-options', 'store-key', 'hook-entry', 'log-blank', 'row-in-main', 'new-local-state'])
+    (_drop_path('pi', 'work', PI_RUN), 'work'),
+    (_drop_path('llama', 'models', LLAMA_MODEL), 'models'),
+    (_drop_path('llama', 'key'), 'key'),
+    (_drop_test_records, TEST_SLUG_EXTRA),
+], ids=['extension', 'plugin-options', 'store-key', 'hook-entry', 'log-blank', 'row-in-main', 'new-local-state', 'pi-work', 'llama-model', 'llama-key',
+                                                   'test-records'])
 def test_assert_old_checks_each_thing_exactly(tmp_path, change, gap):
     built = build_old_home(tmp_path / 'machine')
     built.assert_old()

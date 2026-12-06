@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from cidelib.machine_tokens import MACHINE_TOKENS_NOTE, map_old_tokens
+
 UNMANAGED_SKILLS = ('synced', '.trash')  # claude.ai's sync and Claude Code's bin: never listed, never touched
 IGNORED_DIRS = ('__pycache__', '.mypy_cache', '.pytest_cache')  # tool caches beside the code: never shipped
 IGNORED_SUFFIXES = ('.pyc', '.tmp')
@@ -107,6 +109,7 @@ class Context:
     profile_added: bool = False  # with_profile_rule added the profile rule its list did not name
     renamed_from: str = ''  # the old list name asked for (LIST_RENAMES), shown as RENAMED
     overlay_path: Path | None = None  # <cide>/machine.local.json laid over the repo list (overlay_source)
+    tokens_mapped: str = ''  # the list file(s) whose old product tokens map_old_tokens replaced, comma-separated
 
 
 @dataclass(frozen=True)
@@ -580,8 +583,14 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
     machine = read_json(path, what)
     if not isinstance(machine, dict):
         raise Refusal(f'{what} is not a JSON object: {posix(path)}.')
+    machine, changed = map_old_tokens(machine)
+    mapped = [posix(path)] if changed else []
     label = list_label(path, machine_name, cide)
     overlay = overlay_source(cide, machine_name) if machine_file is None else None
+    if overlay is not None:
+        found, changed = map_old_tokens(overlay[1])
+        overlay = (overlay[0], found)
+        mapped += [posix(overlay[0])] if changed else []
     root_label = label
     if overlay is not None:
         own_label = posix(overlay[0])
@@ -632,7 +641,12 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
                    {'hooks': list(retire.get('hooks', [])), 'files': list(retire.get('files', [])),
                     'settings': list(retire.get('settings', []))}, values, sandbox,
                    path, root_source, root is not None, selected, data, profile_added, renamed_from,
-                   overlay[0] if overlay is not None else None)
+                   overlay[0] if overlay is not None else None, ', '.join(mapped))
+
+
+def tokens_note(ctx: Context) -> str | None:
+    """The one line saying old tokens in a list file were read as the new ones; None when none were."""
+    return MACHINE_TOKENS_NOTE.format(file=ctx.tokens_mapped) if ctx.tokens_mapped else None
 
 
 def _without(node: dict, dotted: str) -> dict:
