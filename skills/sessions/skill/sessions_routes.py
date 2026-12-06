@@ -106,7 +106,7 @@ def read_record(env: Mapping[str, str]) -> Routes | None:
     return routes if [type(value) for value in fields] == [str, bool, bool, str] else None
 
 
-def current(env: Mapping[str, str], home: Path, now: datetime, fresh: bool = False) -> Check:
+def current(env: Mapping[str, str], home: Path, now: datetime, fresh: bool = False, record: bool = True) -> Check:
     """The installed version's routes: the record when it names that version (and not `fresh`), else checked now and
     recorded. `previous` = the record a new check replaced."""
     folder = extensions_folder(env, home)
@@ -118,7 +118,8 @@ def current(env: Mapping[str, str], home: Path, now: datetime, fresh: bool = Fal
     if old is not None and old.version == version and not fresh:
         return Check(folder, old, None)
     routes = check_folder(version, place, now)
-    write_atomic(record_path(env), json.dumps(routes.as_record()) + '\n')
+    if record:  # j347 M4: a dry run checks, never records
+        write_atomic(record_path(env), json.dumps(routes.as_record()) + '\n')
     return Check(folder, routes, old)
 
 

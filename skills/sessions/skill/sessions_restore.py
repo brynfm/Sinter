@@ -126,8 +126,8 @@ def _resume_in_console(command: list[str], cwd: Path) -> int:
     return 0
 
 
-def _route_check(env: Mapping[str, str], now: datetime) -> Callable[[], sessions_routes.Check]:
-    return lambda: sessions_routes.current(env, Path.home(), now)
+def _route_check(env: Mapping[str, str], now: datetime, record: bool) -> Callable[[], sessions_routes.Check]:
+    return lambda: sessions_routes.current(env, Path.home(), now, record=record)
 
 
 def _by_link(check: Callable[[], sessions_routes.Check]) -> bool:
@@ -218,7 +218,7 @@ def run_restore(root: Path, env: Mapping[str, str], now: datetime, dry_run: bool
                 window_failed = 1
                 print(f'VS Code did not open: {why}')
             sleeper(RESTORE_TASK_WAIT_SECONDS)
-    openers = Openers(open_one, resumer or _resume_in_console, routes_of or _route_check(env, now))
+    openers = Openers(open_one, resumer or _resume_in_console, routes_of or _route_check(env, now, not dry_run))
     return max(window_failed, _reopen(root, env, project, now, dry_run, openers, sleeper, state_of))
 
 

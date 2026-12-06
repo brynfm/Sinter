@@ -624,7 +624,7 @@ def test_cli_reads_the_installed_extension_and_falls_back(here, capsys):
     (place / 'package.json').write_text('{"contributes": {"commands": []}}', encoding='utf-8')
     assert cli(root, 'restore', '--dry-run') == 0
     assert capsys.readouterr().out == (LINK_GONE + f'would open guns (fe81d7a0) in a terminal: claude --resume {SID_A}\n')
-    assert json.loads((root / 'sinter' / 'claude-routes.json').read_text(encoding='utf-8'))['openLink'] is False
+    assert not (root / 'sinter' / 'claude-routes.json').exists()  # j347 M4: a dry run checks, never records
 
 
 def test_the_console_opener_starts_claude_in_a_new_console_and_waits_for_nothing(tmp_path, monkeypatch):
