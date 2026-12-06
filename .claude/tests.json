@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "full": {"budget_minutes": 12},
+  "full": {"budget_minutes": 14},
   "fileLines": {"exempt": ["docs/**", "skills/*/docs/**", "mods/docs/**"]},
   "targets": [
     {
@@ -61,19 +61,20 @@
                 "tests/test_join_lines.py", ".gitattributes", "skills/sessions/skill/prepush_scan.py"],
       "inputs": ["sinterlib/**", "sinter.py", "tests/helpers.py", "tests/conftest.py"],
       "command": ["{python}", "-m", "pytest", "tests/test_publish.py", "tests/test_publish_checks.py",
-                  "tests/test_join_lines.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}", "--junitxml={junit}"],
+                  "tests/test_join_lines.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}", "-n", "4",
+                  "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "chat-pack",
-      "budget_seconds": 75,
+      "budget_seconds": 60,
       "tier": "full",
       "paths": ["chat/**", "sinterlib/chat_pack.py", "tests/test_chat_pack.py", "tests/helpers.py", "skills/testing/**"],
       "inputs": ["sinterlib/**", "sinter.py", "tests/helpers.py", ".gitattributes", "skills/**",
                  "third-party/**", "rules/**", ".claude/tests.json", "tests/conftest.py"],
       "command": ["{python}", "-m", "pytest", "tests/test_chat_pack.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
-                  "--junitxml={junit}"],
+                  "-n", "4", "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
     },
@@ -90,7 +91,7 @@
     },
     {
       "name": "coder-start",
-      "budget_seconds": 240,
+      "budget_seconds": 150,
       "tier": "full",
       "paths": ["scripts/**", "tests/test_coder_start.py", "tests/helpers.py"],
       "inputs": ["sinter.py", "sinterlib/**", "machines/**", "settings/**", "agents/**", "rules/**", "hooks/**",
