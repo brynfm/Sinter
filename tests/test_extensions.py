@@ -646,16 +646,17 @@ def test_a_failed_look_retirement_installs_sinter_once_and_keeps_the_reload_line
 
 
 def test_near_miss_ids_are_never_retired(tmp_path, monkeypatch):
+    near_look = 'acme.' + extensions.RETIRED[1].partition('.')[2]  # the retired look id under another publisher
     world = World(tmp_path)
     machine(world, needed=('anthropic.claude-code', 'sinter.sinter'))
     board(world, '1.0.0')
-    vscode(world, **{'cide.claude-board-dev': '1.0', 'acme.sinter-look': '1.0', 'sinter.sinter': '1.0.0',
+    vscode(world, **{'cide.claude-board-dev': '1.0', near_look: '1.0', 'sinter.sinter': '1.0.0',
                      'anthropic.claude-code': '2.1.301'})
     calls = Calls()
     fake(monkeypatch, calls)
     out = world.run('install', '--machine', 'home')[1]
     assert 'retire' not in out
-    assert '  extra    VS Code cide.claude-board-dev' in out and '  extra    VS Code acme.sinter-look' in out
+    assert '  extra    VS Code cide.claude-board-dev' in out and f'  extra    VS Code {near_look}' in out
     code, out = world.run('install', '--machine', 'home', '--apply')
     assert code == 0 and calls.commands == []
 

@@ -3,8 +3,8 @@ it as a .vsix, then hand it to VS Code's own command line (`code --install-exten
 extension. It runs where Claude Code runs; a remote host without it still gets the themes from this machine's copy.
 On this machine JetBrains Mono (SIL Open Font License 1.1, fonts/OFL.txt) installs for this user too. A remote host:
 run `--part board` there, in a VS Code terminal connected to it (its `code` installs there): the package, no fonts.
-First it removes the two packages sinter.sinter replaces (RETIRED, spec D6), when VS Code lists them; `sinter.py install
---apply` has done that itself and passes --retired-done.
+First it removes the packages sinter.sinter replaces (RETIRED, spec D6: the two it took over and its own id from
+before the rename), when VS Code lists them; `sinter.py install --apply` has done that itself and passes --retired-done.
 
     python install.py                       the package and the fonts: this machine
     python install.py --part board          the package alone: run on a remote host, in a VS Code terminal

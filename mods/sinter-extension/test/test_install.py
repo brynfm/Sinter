@@ -233,7 +233,8 @@ def test_removals_follow_retired_order_not_the_listed_order():
 
 
 def test_near_miss_ids_are_never_removed():
-    run = Runs(listed=['cide.claude-board-dev', 'acme.sinter-look', 'acme.claude-board', 'sinter.sinter'])
+    near_look = 'acme.' + install.RETIRED[1].partition('.')[2]  # the retired look id under another publisher
+    run = Runs(listed=['cide.claude-board-dev', near_look, 'acme.claude-board', 'sinter.sinter'])
     assert install.main([], run=run, which=CODE, platform='linux', env={}) == 0
     assert run.kinds() == ['--list-extensions', '--install-extension']
 
