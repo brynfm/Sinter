@@ -429,7 +429,9 @@ def cost_update(state: object, file: str | os.PathLike[str], *, zone: tzinfo | N
     if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0 or not _amounts(by_day) \
             or not isinstance(by_month, dict) or not all(_amounts(spent) for spent in by_month.values()):
         offset, by_day, by_month = 0, {}, {}
-    days, months = dict(by_day), {month: dict(spent) for month, spent in by_month.items()}
+    days = dict(by_day) if isinstance(by_day, dict) else {}  # _amounts checked: the isinstance is for mypy
+    months = {month: dict(spent) for month, spent in by_month.items() if isinstance(spent, dict)} \
+        if isinstance(by_month, dict) else {}
     try:
         with open(file, 'rb') as stream:
             if os.fstat(stream.fileno()).st_size < offset:
