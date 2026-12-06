@@ -692,6 +692,27 @@ def test_verify_old_name_only_inside_write_roots(tmp_path):
         assert len(lines) == 1 and 'records' in lines[0] and key in lines[0], (key, lines)
 
 
+def test_verify_unquoted_path_right_after_the_key_colon(tmp_path):
+    """Review I5 (T14b-m1): an interpreter under an old-named checkout, unquoted right after a settings id's colon, is
+    outside the write roots: no FAIL; an old path under <claude> in that place still is one."""
+    env, claude = _migrated_claude(tmp_path)
+    checkout = (tmp_path / 'Dev' / OLD_STATE.upper()).as_posix()
+    record_file = claude / NEW_STATE / 'installed.json'
+    record = json.loads(record_file.read_text(encoding='utf-8'))
+    hook = {'path': ['hooks'], 'hook': True, 'value': None}
+    record['settings'] = {
+        f'hooks.SessionStart.startup:{checkout}/.venv/Scripts/python.exe "{claude.as_posix()}/hooks/notice.py"': hook,
+        f'hooks.Stop.stop:{checkout}\\.venv\\Scripts\\python.exe {claude.as_posix()}/hooks/stop.py': hook,
+        f'hooks.Stop.posix:/opt/{OLD_STATE}/bin/python {claude.as_posix()}/hooks/stop.py': hook}
+    _write(record_file, record)
+    assert migrate_view.verify_after_install(env) == []
+    for key in (f'hooks.Stop.old:{claude.as_posix()}/{OLD_STATE}/notice.py',
+                f'hooks.Stop.old:~/.claude/{OLD_STATE}/notice.py'):
+        _write(record_file, {**record, 'settings': {**record['settings'], key: hook}})
+        lines = migrate_view.verify_after_install(env)
+        assert len(lines) == 1 and 'records' in lines[0] and key in lines[0], (key, lines)
+
+
 def test_verify_goes_alone(tmp_path):
     """Review T13b M-6: `--verify` with another mode flag refuses, exit 1, nothing done."""
     built, checkout = _home(tmp_path / 'machine')
