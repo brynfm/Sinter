@@ -39,12 +39,15 @@ DRIVE_PATH = re.compile(r'^([A-Za-z]):(.*)$')
 
 
 def run_claude(args: list[str], env: dict, stdin: str | None) -> tuple[int, str]:
-    """The `claude` command line found from `env` (migrate_quiet.find_claude), run with `env`; (exit code, output)."""
+    """`claude plugin <args[1:]>` (args[0] must be `plugin`: no other subcommand, none calls a model) with the command
+    line found from `env` (migrate_quiet.find_claude), run with `env`; (exit code, output)."""
+    if not args or args[0] != 'plugin':
+        return 2, f'refused: only `claude plugin ...` runs here, not {args[:1]}'
     claude = find_claude(env)
     if claude is None:
         return 127, 'claude command line not found'
     try:
-        done = subprocess.run([str(claude), *args], env=dict(env), input=stdin, capture_output=True, text=True,
+        done = subprocess.run([str(claude), 'plugin', *args[1:]], env=dict(env), input=stdin, capture_output=True, text=True,
                               encoding='utf-8', errors='replace', timeout=CLAUDE_TIMEOUT_SECONDS,
                               creationflags=NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired) as error:

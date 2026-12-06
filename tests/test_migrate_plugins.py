@@ -280,6 +280,11 @@ def test_created_listed_before_each_create(tmp_path, fake):
                     or any(path == item or path.startswith(item + os.sep) for item in listed)), (points[index], path)
 
 
+def test_run_claude_runs_only_plugin_subcommands(tmp_path):
+    code, output = migrate_plugins.run_claude(['-p', 'hi'], {'HOME': str(tmp_path)}, None)
+    assert code == 2 and 'refused' in output
+
+
 def test_store_name_rule_pins():
     assert store_name('coordinator', NEW_MARKETPLACE).endswith('-b5f75e20ebad.json')
     assert store_name('coordinator', OLD_MARKETPLACE).endswith('-95f2be3e0b94.json')
