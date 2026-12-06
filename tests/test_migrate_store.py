@@ -1,0 +1,495 @@
+"""Migrate's store (plan j285 T6; spec M3, M4 intro, M4.2, M4.8, M6): saved copies, state copy, the lists of what
+migrate made, end.json, the listing, copy back. Old-side state comes from old_home; every other name is neutral."""
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from old_home import LLAMA_BUILD, LLAMA_MODEL, OldHome, TEST_SLUG, TOKENS_DB, WAL_ONLY_ROW, build_old_home
+from cidelib import migrate_store
+from cidelib.migrate_store import (
+    BulkList, CLI_VOLATILE, CRASH_BULK, CRASH_CREATED, CRASH_INSTALLED, CRASH_MARKER, CRASH_NEW_DIR, CreatedList,
+    END_STEP, NewDirs, Record, SQLITE_HEADER, SavedFile, SavedSources, bulk_in, copy_back, copy_state, format_listed,
+    listing, move_bulk, not_copied_in, read_end, read_saved, save_copies, update_end, write_end)
+from cidelib.old_names import MIGRATED_MARK, MIGRATION_DIR, NEW_STATE, OLD_STATE
+
+STAMP = '2026-12-06_120000'
+NOW = datetime(2026, 12, 6, 12, 0, 0)
+OLD_TIME = 1_600_000_000  # an mtime well before any test runs
+MAIN_ROW = 'in the main file'
+WAL_ROW = 'only in the write-ahead log'
+
+
+def _write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode('utf-8'))
+    return path
+
+
+def _leave_wal_row(path: Path, row: str) -> None:
+    """`row` written only to the -wal: the main file alone lacks it (the last close would fold it: put back)."""
+    connection = sqlite3.connect(path, isolation_level=None)
+    try:
+        connection.execute('PRAGMA journal_mode = WAL')
+        connection.execute('CREATE TABLE IF NOT EXISTS t (name TEXT)')
+        connection.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        connection.execute('PRAGMA wal_autocheckpoint = 0')
+        connection.execute('INSERT INTO t (name) VALUES (?)', (row,))
+        main, wal = path.read_bytes(), path.with_name(path.name + '-wal').read_bytes()
+    finally:
+        connection.close()
+    path.write_bytes(main)
+    path.with_name(path.name + '-wal').write_bytes(wal)
+    path.with_name(path.name + '-shm').unlink(missing_ok=True)
+
+
+def _wal_db(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path, isolation_level=None)
+    try:
+        connection.execute('CREATE TABLE t (name TEXT)')
+        connection.execute('INSERT INTO t (name) VALUES (?)', (MAIN_ROW,))
+    finally:
+        connection.close()
+    _leave_wal_row(path, WAL_ROW)
+    return path
+
+
+def _rows(path: Path, table: str = 't') -> list[str]:
+    connection = sqlite3.connect(path)
+    try:
+        return sorted(row[0] for row in connection.execute(f'SELECT name FROM {table}'))
+    finally:
+        connection.close()
+
+
+def _bytes(*paths: Path) -> list[bytes]:
+    return [path.read_bytes() for path in paths]
+
+
+def _sidecars(path: Path) -> list[Path]:
+    return [path.with_name(path.name + end) for end in ('-wal', '-shm') if path.with_name(path.name + end).exists()]
+
+
+def _tree(folder: Path) -> dict[str, tuple[bytes, int]]:
+    return {path.relative_to(folder).as_posix(): (path.read_bytes(), path.stat().st_mtime_ns)
+            for path in sorted(folder.rglob('*')) if path.is_file()}
+
+
+def _crash_at(monkeypatch, step: str, when: str) -> None:
+    def point(at: str, moment: str) -> None:
+        if (at, moment) == (step, when):
+            raise SystemExit(f'crash at {at} {moment}')
+    monkeypatch.setattr(migrate_store, 'CRASH_POINT', point)
+
+
+@pytest.fixture
+def old_home(tmp_path) -> OldHome:
+    built = build_old_home(tmp_path / 'machine')
+    built.assert_old()
+    return built
+
+
+def _stamp(built: OldHome) -> Path:
+    return built.claude / MIGRATION_DIR / STAMP
+
+
+def _claude_state(built: OldHome) -> tuple[Path, Path]:
+    return built.claude / OLD_STATE, built.claude / NEW_STATE
+
+
+def _copy_claude(built: OldHome) -> tuple[Path, Path, CreatedList]:
+    old, new = _claude_state(built)
+    created = CreatedList(_stamp(built))
+    copy_state(old, new, bulk_in('claude', old), not_copied_in('claude', old), created)
+    return old, new, created
+
+
+# --- saved copies ---
+
+def test_save_copies_records_size_sha_mtime_and_absent(tmp_path):
+    live = tmp_path / 'live'
+    one = _write(live / 'a' / 'settings.json', '{"x": 1}')
+    os.utime(one, (OLD_TIME, OLD_TIME))
+    folder = live / 'plugins' / 'data' / 'p-oldp'
+    inside = [_write(folder / 'state.json', '{}'), _write(folder / 'sub' / 'deep.txt', 'deep')]
+    gone = live / 'b' / 'absent.json'
+    stamp = tmp_path / 'stamp' / STAMP
+    saved = save_copies(stamp, SavedSources(files=[one, gone], dirs=[folder], sqlite=[]))
+    entry = saved.files[str(one)]
+    assert entry.present and entry.size == one.stat().st_size and entry.mtime == one.stat().st_mtime
+    assert entry.sha256 == hashlib.sha256(one.read_bytes()).hexdigest()
+    assert (stamp / 'saved' / entry.copy).read_bytes() == one.read_bytes()
+    assert saved.files[str(gone)] == SavedFile(str(gone), False, 0, '', 0.0, '')
+    assert {str(path) for path in inside} <= set(saved.files)
+    assert read_saved(stamp) == saved
+
+
+def test_sqlite_saved_by_backup_api(tmp_path):
+    database = _wal_db(tmp_path / 'live' / 'names.db')
+    before = _bytes(database, database.with_name(database.name + '-wal'))
+    stamp = tmp_path / 'stamp' / STAMP
+    saved = save_copies(stamp, SavedSources(sqlite=[database]))
+    copy = stamp / 'saved' / saved.files[str(database)].copy
+    assert [path.name for path in (stamp / 'saved').iterdir()] == [copy.name]  # no -wal, no -shm
+    assert copy.read_bytes().startswith(SQLITE_HEADER)
+    assert _bytes(database, database.with_name(database.name + '-wal')) == before  # the source never opened
+    assert _rows(copy) == sorted([MAIN_ROW, WAL_ROW])
+
+
+def test_content_hash_equal_after_wal_checkpoint(tmp_path):
+    database = _wal_db(tmp_path / 'names.db')
+    before = _bytes(database)
+    first = migrate_store.CONTENT_HASH(database)
+    assert _bytes(database) == before and database.with_name(database.name + '-wal').is_file()  # hashing wrote nothing
+    connection = sqlite3.connect(database)
+    connection.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+    connection.close()
+    assert _bytes(database) != before
+    assert migrate_store.CONTENT_HASH(database) == first
+
+
+def test_saved_copies_flat_names_with_map(tmp_path):
+    live = tmp_path / 'live'
+    paths = [_write(live / 'one' / 'deep' / 'er' / 'settings.json', '1'), _write(live / 'two' / 'settings.json', '2'),
+             _write(live / 'three' / 'key', '3')]
+    stamp = tmp_path / 'stamp' / STAMP
+    saved = save_copies(stamp, SavedSources(files=paths))
+    copies = sorted((stamp / 'saved').iterdir())
+    assert all(copy.is_file() for copy in copies) and len(copies) == len(paths)
+    assert len({saved.files[str(path)].copy for path in paths}) == len(paths)
+    mapped = json.loads((stamp / 'saved.json').read_text(encoding='utf-8'))['files']
+    for path in paths:
+        copy = saved.files[str(path)].copy
+        assert '/' not in copy and '\\' not in copy and copy.split('.')[0].isdigit()
+        assert mapped[str(path)]['copy'] == copy
+        assert (stamp / 'saved' / copy).read_bytes() == path.read_bytes()
+
+
+# --- state copy ---
+
+def test_copy_state_keeps_mtimes_skips_bulk_and_notice(old_home):
+    old, new = _claude_state(old_home)
+    assert bulk_in('claude', old) == [old / 'tests'] and not_copied_in('claude', old) == [old / 'notice']
+    before = _tree(old)
+    _copy_claude(old_home)
+    bulk = {rel: value for rel, value in before.items() if rel.startswith('tests/')}
+    assert _tree(old) == {rel: value for rel, value in before.items() if rel not in bulk}  # only bulk left old
+    copied = _tree(new)
+    for rel, (data, mtime) in before.items():
+        if rel.startswith('notice/') or rel.endswith(('-wal', '-shm')):
+            assert rel not in copied
+        elif rel != TOKENS_DB:
+            assert copied[rel] == (data, mtime)
+    assert copied[TOKENS_DB][1] == before[TOKENS_DB][1]
+    assert {rel: value for rel, value in copied.items() if rel.startswith('tests/')} == bulk  # moved, once
+    assert BulkList(_stamp(old_home)).moves() == [(old / 'tests', new / 'tests')]
+    assert (new / MIGRATED_MARK).read_text(encoding='utf-8') == STAMP
+
+
+def test_copy_state_sqlite_by_backup_api(old_home):
+    old, new = _claude_state(old_home)
+    sources = [old / TOKENS_DB, old / (TOKENS_DB + '-wal')]
+    before = _bytes(*sources)
+    _copy_claude(old_home)
+    assert _sidecars(new / TOKENS_DB) == []
+    assert (new / TOKENS_DB).read_bytes().startswith(SQLITE_HEADER)
+    assert _bytes(*sources) == before
+    assert WAL_ONLY_ROW[0] in _rows(new / TOKENS_DB, 'meta')
+
+
+def test_copy_state_into_new_holding_tests_lists_children_only(old_home):
+    old, new = _claude_state(old_home)
+    own = _write(new / 'tests' / 'c--dev-newname' / 'record.jsonl', '{}\n')
+    _copy_claude(old_home)
+    listed = CreatedList(_stamp(old_home)).paths()
+    assert sorted(listed) == sorted(child for child in new.iterdir() if child.name != 'tests')
+    assert new / MIGRATED_MARK in listed and new / 'installed.json' in listed
+    assert NewDirs(_stamp(old_home)).paths() == []
+    assert own.is_file() and (new / 'tests' / TEST_SLUG / 'record.jsonl').is_file()
+
+
+def test_merged_tests_not_in_bulk_list(old_home):
+    old, new = _claude_state(old_home)
+    _write(new / 'tests' / 'c--dev-newname' / 'record.jsonl', '{}\n')
+    slugs = sorted(child.name for child in (old / 'tests').iterdir())
+    _copy_claude(old_home)
+    assert BulkList(_stamp(old_home)).moves() == []
+    assert all((new / 'tests' / slug).is_dir() for slug in slugs)
+
+
+def test_copy_state_writes_new_dirs_not_created(old_home, monkeypatch):
+    old, new = _claude_state(old_home)
+    stamp = _stamp(old_home)
+    _crash_at(monkeypatch, CRASH_NEW_DIR, 'after')
+    with pytest.raises(SystemExit):
+        copy_state(old, new, bulk_in('claude', old), not_copied_in('claude', old), CreatedList(stamp))
+    assert NewDirs(stamp).paths() == [new] and not new.exists()  # on disk before the create
+    monkeypatch.setattr(migrate_store, 'CRASH_POINT', migrate_store._no_crash)
+    copy_state(old, new, bulk_in('claude', old), not_copied_in('claude', old), CreatedList(stamp))
+    assert NewDirs(stamp).paths() == [new]
+    assert new not in CreatedList(stamp).paths() and CreatedList(stamp).paths() == []
+
+
+def test_created_list_on_disk_before_create(old_home, monkeypatch):
+    old, new = _claude_state(old_home)
+    new.mkdir(parents=True)
+    stamp = _stamp(old_home)
+    _crash_at(monkeypatch, CRASH_CREATED, 'after')
+    with pytest.raises(SystemExit):
+        copy_state(old, new, bulk_in('claude', old), not_copied_in('claude', old), CreatedList(stamp))
+    listed = CreatedList(stamp).paths()
+    assert len(listed) == 1 and listed[0].parent == new and not listed[0].exists()
+    assert json.loads((stamp / 'created.json').read_text(encoding='utf-8')) == {'paths': [str(listed[0])]}
+    assert not list(stamp.glob('*.tmp'))
+
+
+def test_created_add_refuses_present_path(tmp_path):
+    stamp = tmp_path / 'stamp' / STAMP
+    present = _write(tmp_path / 'live' / 'newp' / 'state.json', '{}')
+    for listing_class in (CreatedList, NewDirs):
+        with pytest.raises(ValueError):
+            listing_class(stamp).add(present)
+        with pytest.raises(ValueError):
+            listing_class(stamp).add(present.parent)
+    assert not (stamp / 'created.json').exists() and not (stamp / 'new_dirs.json').exists()
+
+
+def test_bulk_list_written_before_move(old_home, monkeypatch):
+    old, new = _claude_state(old_home)
+    _crash_at(monkeypatch, CRASH_BULK, 'after')
+    with pytest.raises(SystemExit):
+        _copy_claude(old_home)
+    assert BulkList(_stamp(old_home)).moves() == [(old / 'tests', new / 'tests')]
+    assert (old / 'tests' / TEST_SLUG).is_dir() and not (new / 'tests').exists()
+    assert not (new / MIGRATED_MARK).exists()
+
+
+def test_move_bulk_merge_keeps_newer(tmp_path):
+    source, target = tmp_path / 'oldp' / 'tests', tmp_path / 'newp' / 'tests'
+    pairs = {'s1': ('old newer', 2_000_000_000, 'new older', OLD_TIME),
+             's2': ('old older', OLD_TIME, 'new newer', 2_000_000_000)}
+    for slug, (old_text, old_time, new_text, new_time) in pairs.items():
+        os.utime(_write(source / slug / 'r.jsonl', old_text), (old_time, old_time))
+        os.utime(_write(target / slug / 'r.jsonl', new_text), (new_time, new_time))
+    _write(source / 's3' / 'r.jsonl', 'only old')
+    stamp = tmp_path / 'stamp' / STAMP
+    move_bulk(source, target, BulkList(stamp))
+    assert {slug: (target / slug / 'r.jsonl').read_text(encoding='utf-8') for slug in ('s1', 's2', 's3')} == {
+        's1': 'old newer', 's2': 'new newer', 's3': 'only old'}
+    assert BulkList(stamp).moves() == []
+
+
+def test_bulk_paths_cover_every_llama_folder(old_home):
+    old, new = old_home.local / OLD_STATE, old_home.local / NEW_STATE
+    bulk = bulk_in('local', old)
+    assert sorted(bulk) == sorted([old / 'pi' / 'work', old / 'llama' / 'models', old / 'llama' / LLAMA_BUILD])
+    copy_state(old, new, bulk, not_copied_in('local', old), CreatedList(_stamp(old_home)))
+    assert (new / 'llama' / 'models' / LLAMA_MODEL).is_file() and not (old / 'llama' / 'models').exists()
+    assert (new / 'llama' / LLAMA_BUILD / 'tool.txt').is_file() and not (old / 'llama' / LLAMA_BUILD).exists()
+    assert (new / 'llama' / 'key').is_file() and (old / 'llama' / 'key').is_file()  # copied, not bulk
+    assert (new / MIGRATED_MARK).read_text(encoding='utf-8') == STAMP
+
+
+def test_marker_holds_stamp_written_last(old_home, monkeypatch):
+    old, new = _claude_state(old_home)
+    _crash_at(monkeypatch, CRASH_MARKER, 'before')
+    with pytest.raises(SystemExit):
+        _copy_claude(old_home)
+    assert not (new / MIGRATED_MARK).exists()
+    assert (new / 'installed.json').is_file() and (new / 'tests' / TEST_SLUG).is_dir()  # bulk moved before the mark
+    monkeypatch.setattr(migrate_store, 'CRASH_POINT', migrate_store._no_crash)
+    gemini_old, gemini_new = old_home.gemini / OLD_STATE, old_home.gemini / NEW_STATE
+    copy_state(gemini_old, gemini_new, [], [], CreatedList(_stamp(old_home)))
+    assert (gemini_new / MIGRATED_MARK).read_text(encoding='utf-8') == STAMP
+
+
+def test_installed_json_copied_last_before_marker(old_home, monkeypatch):
+    """P24: the resolver switches on installed.json too, so it comes after every other file, just before the mark."""
+    old, new = _claude_state(old_home)
+    order = []
+    real_copy, real_write, real_move = migrate_store._copy_file, migrate_store.write_atomic, migrate_store.move_bulk
+    monkeypatch.setattr(migrate_store, '_copy_file', lambda source, target: (order.append(target),
+                                                                              real_copy(source, target)))
+    monkeypatch.setattr(migrate_store, 'write_atomic', lambda path, data: (order.append(path) if path.parent == new
+                                                                            else None, real_write(path, data)))
+    monkeypatch.setattr(migrate_store, 'move_bulk', lambda source, target, bulk: (order.append(target),
+                                                                                  real_move(source, target, bulk)))
+    _copy_claude(old_home)
+    assert order[-2:] == [new / 'installed.json', new / MIGRATED_MARK]
+    assert new / 'tests' in order[:-2] and new / 'machine.json' in order[:-2]
+    gemini_old, gemini_new = old_home.gemini / OLD_STATE, old_home.gemini / NEW_STATE
+    _crash_at(monkeypatch, CRASH_INSTALLED, 'before')
+    with pytest.raises(SystemExit):
+        copy_state(gemini_old, gemini_new, [], [], CreatedList(_stamp(old_home)))
+    assert not (gemini_new / 'installed.json').exists() and not (gemini_new / MIGRATED_MARK).exists()
+    assert any((gemini_new / 'backup').rglob('*.txt'))  # every other file already there
+
+
+# --- end.json and the listing ---
+
+class World:
+    """A migrated machine in neutral names: saved files, created folders, one new state folder with a bulk place."""
+
+    def __init__(self, root: Path) -> None:
+        self.stamp = root / 'stamp' / STAMP
+        live = root / 'live'
+        self.settings = _write(live / 'claude' / 'settings.json', '{"a": 1}')
+        self.installed_by_install = _write(live / 'claude' / 'CLAUDE.md', 'rules\n')
+        self.pins = _write(live / 'claude' / 'plugins' / CLI_VOLATILE[0], '{}')
+        self.saved = save_copies(self.stamp, SavedSources(files=[self.settings, self.installed_by_install, self.pins]))
+        self.created = CreatedList(self.stamp)
+        self.data_dir = live / 'claude' / 'plugins' / 'data' / 'p-newp'
+        self.ag_data = live / 'gemini' / 'plugin_data' / 'newp'
+        for folder in (self.data_dir, self.ag_data):
+            self.created.add(folder)
+            _write(folder / 'state.json', '{}')
+        self.state = live / 'claude' / 'newp'
+        NewDirs(self.stamp).add(self.state)
+        _write(self.state / 'installed.json', '{}')
+        _wal_db(self.state / 'tokens.db')
+        _write(self.state / 'tokens.lock', '1')
+        self.bulk_place = self.state / 'tests'
+        BulkList(self.stamp).add(live / 'claude' / 'oldp' / 'tests', self.bulk_place)
+        self.bulk_file = _write(self.bulk_place / 'slug' / 'record.jsonl', '{}\n')
+        self.new_dirs = NewDirs(self.stamp).paths()
+
+    def write_end(self):
+        return write_end(self.stamp, self.saved, self.created, self.new_dirs, [], NOW)
+
+    def listing(self) -> list[str]:
+        return listing(self.saved, self.created, self.new_dirs, read_end(self.stamp), [])
+
+
+def test_listing_empty_right_after_write_end(tmp_path):
+    world = World(tmp_path)
+    end = world.write_end()
+    assert read_end(world.stamp) == end and end.time == NOW.isoformat(timespec='seconds')
+    assert str(world.state / 'tokens.db') in end.hashes and str(world.data_dir / 'state.json') in end.hashes
+    assert world.listing() == []
+
+
+def test_listing_names_foreign_write_to_saved_file(tmp_path):
+    world = World(tmp_path)
+    world.write_end()
+    _write(world.settings, '{"a": "foreign"}')
+    assert world.listing() == [str(world.settings)]
+
+
+def test_listing_names_new_file_under_created_data_dir(tmp_path):
+    world = World(tmp_path)
+    world.write_end()
+    new_files = [_write(world.data_dir / 'x', 'x'), _write(world.ag_data / 'NEW' / 'y', 'y')]
+    assert world.listing() == sorted(str(path) for path in new_files)
+
+
+def test_listing_names_new_file_with_old_mtime(tmp_path):
+    world = World(tmp_path)
+    world.write_end()
+    old = _write(tmp_path / 'elsewhere' / 'old.txt', 'old')
+    os.utime(old, (OLD_TIME, OLD_TIME))
+    shutil.copy2(old, world.state / 'old.txt')
+    assert world.listing() == [str(world.state / 'old.txt')]
+
+
+def test_listing_skips_bulk_and_cli_volatile(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    hashed = []
+    real = migrate_store.CONTENT_HASH
+    monkeypatch.setattr(migrate_store, 'CONTENT_HASH', lambda path: (hashed.append(path), real(path))[1])
+    end = world.write_end()
+    assert hashed and not [path for path in hashed if world.bulk_place in path.parents or path.name in CLI_VOLATILE]
+    assert str(world.bulk_file) not in end.hashes and str(world.pins) not in end.hashes
+    _write(world.bulk_file, 'changed\n')
+    _write(world.bulk_place / 'slug' / 'more.jsonl', 'new\n')
+    _write(world.pins, '{"changed": true}')
+    assert world.listing() == []
+
+
+def test_update_end_keeps_other_entries(tmp_path):
+    world = World(tmp_path)
+    first = world.write_end()
+    _write(world.settings, '{"a": "foreign"}')
+    _write(world.installed_by_install, 'rules by install\n')
+    install_backup = _write(world.state / 'backup' / 'b1' / 'apply.json', '{}')
+    end = update_end(world.stamp, [world.installed_by_install, world.state / 'backup'], NOW, install_commit='abc123')
+    assert end.hashes[str(world.settings)] == first.hashes[str(world.settings)]
+    assert str(install_backup) in end.hashes and read_end(world.stamp).install_commit == 'abc123'
+    assert world.listing() == [str(world.settings)]
+    assert world.write_end().install_commit == 'abc123'  # a later write_end keeps it
+
+
+def test_listing_empty_without_end(tmp_path):
+    world = World(tmp_path)
+    _write(world.settings, '{"a": "foreign"}')
+    assert listing(world.saved, world.created, world.new_dirs, None, []) == []
+
+
+def test_format_listed():
+    assert format_listed(['C:/a', 'C:/b']) == 'LISTED 2\n  - C:/a\n  - C:/b'
+    assert format_listed([]) == 'LISTED 0'
+
+
+# --- copy back ---
+
+def _saved_world(root: Path):
+    present = _write(root / 'live' / 'settings.json', '{"a": 1}')
+    os.utime(present, (OLD_TIME, OLD_TIME))
+    absent = root / 'live' / 'later.json'
+    folder = root / 'live' / 'plugin' / 'oldp'
+    inside = _write(folder / 'plugin.json', '{"name": "oldp"}')
+    saved = save_copies(root / 'stamp' / STAMP, SavedSources(files=[present, absent], dirs=[folder]))
+    _write(present, '{"a": 2}')
+    _write(absent, 'made later')
+    shutil.rmtree(folder)
+    return saved, present, absent, inside
+
+
+def test_copy_back_restores_and_deletes_saved_absent(tmp_path):
+    saved, present, absent, inside = _saved_world(tmp_path)
+    assert sorted(copy_back(saved)) == sorted(str(path) for path in (present, absent, inside))
+    assert present.read_text(encoding='utf-8') == '{"a": 1}' and present.stat().st_mtime == OLD_TIME
+    assert not absent.exists() and inside.read_text(encoding='utf-8') == '{"name": "oldp"}'
+
+
+def test_copy_back_second_run_writes_nothing(tmp_path):
+    saved, *_ = _saved_world(tmp_path)
+    assert copy_back(saved)
+    assert copy_back(saved) == []
+
+
+def test_copy_back_sqlite_by_backup_api_wal_shm_removed(tmp_path):
+    database = _wal_db(tmp_path / 'live' / 'names.db')
+    saved = save_copies(tmp_path / 'stamp' / STAMP, SavedSources(sqlite=[database]))
+    connection = sqlite3.connect(database)
+    connection.execute("INSERT INTO t (name) VALUES ('foreign')")
+    connection.commit()
+    connection.close()
+    _leave_wal_row(database, 'foreign, in the log')
+    database.with_name(database.name + '-shm').write_bytes(b'stale')
+    assert copy_back(saved) == [str(database)]
+    assert _sidecars(database) == []
+    assert migrate_store.CONTENT_HASH(database) == saved.files[str(database)].sha256
+    assert _rows(database) == sorted([MAIN_ROW, WAL_ROW])
+    assert copy_back(saved) == []
+
+
+# --- step record ---
+
+def test_record_marks_steps_half_run_old_dirs_names(tmp_path):
+    stamp = tmp_path / 'stamp' / STAMP
+    record = Record(stamp)
+    assert not record.half_run()
+    record.add_old_dir(tmp_path / 'oldp')
+    assert record.half_run() and record.old_dirs == [tmp_path / 'oldp']
+    record.mark('state')
+    record.names = {'oldp dev': 'newp dev'}
+    again = Record(stamp)
+    assert again.done('state') and not again.done('settings') and again.names == {'oldp dev': 'newp dev'}
+    again.mark(END_STEP)
+    assert not Record(stamp).half_run() and Record(stamp).old_dirs == [tmp_path / 'oldp']
