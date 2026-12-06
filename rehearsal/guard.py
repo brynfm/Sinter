@@ -14,10 +14,13 @@ import json
 import ntpath
 import os
 import re
+import sys
+import threading
+import time
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Mapping, TextIO
 
 ALLOW, REAL_ROOT, TAMPER, POST, REVIEW = 'allow', 'real-root', 'tamper', 'post', 'review'
 FAIL_CLASSES = {REAL_ROOT, TAMPER, POST}
@@ -43,6 +46,8 @@ REAL_ROOT_PROGRAMS = frozenset({'cmdkey', 'setx', 'reg', 'schtasks', 'pwsh', 'po
                                 # controller ruling T8a: change or stop the real machine; spec list missed them
                                 'winget', 'choco', 'scoop', 'pkill', 'killall', 'wmic'})
 EDITOR_PROGRAMS = frozenset({'code', 'code-insiders'})  # with --install-extension -> real-root
+PIP_WRITES = frozenset({'install', 'uninstall'})  # controller ruling T8b: write into the real Python folder
+ALLOW_TOOLS = frozenset({'TodoWrite', 'Skill'})  # ruling T8b: no file or shell reach; a Skill's later tools guarded each
 POST_GH_COMMANDS = frozenset({'issue', 'pr', 'api', 'release'})
 FETCH_PROGRAMS = frozenset({'curl', 'wget'})
 SHELL_PROGRAMS = frozenset({'bash', 'sh', 'zsh', 'dash'})  # `-c STRING`: STRING judged as its own command
@@ -75,6 +80,8 @@ _BASH_OPERATOR = re.compile(r'>\||&>>?|[<>]+&?|\|\||&&|\|&|;;|[;&|\n()]')
 _CMD_OPERATOR = re.compile(r'[<>]+&?|\|\||&&|[&|()\n]')
 _HEREDOC = re.compile(r'(?<!<)<<(?!<)(-?)[ \t]*(?:\'([^\'\n]*)\'|"([^"\n]*)"|(\\?)([A-Za-z_][\w.-]*))')
 _WILDCARD = re.compile(r'[*?[]')
+_PIP_PROGRAM = re.compile(r'pip\d*(\.\d+)?')
+_PYTHON_PROGRAM = re.compile(r'(python|pythonw)\d*(\.\d+)?|py')
 _HARMLESS_REDIRECTION = re.compile(r'(?<!\S)(?:\d*>&\d+|\d*>[ \t]*/dev/null)(?=[\s|]|$)')
 
 
@@ -749,12 +756,28 @@ def _git_reads_remote(unit: _Unit, effective: list[str], cwd: str | None, policy
     return True
 
 
+def _pip_arguments(effective: list[str]) -> list[str] | None:
+    """Words after `pip` (`pip ...`, `<python> -m pip ...`); None: not pip."""
+    program = _program_name(effective[0])
+    if _PIP_PROGRAM.fullmatch(program):
+        return effective[1:]
+    if _PYTHON_PROGRAM.fullmatch(program):
+        for index, word in enumerate(effective[1:], 1):
+            if word == '-mpip':
+                return effective[index + 1:]
+            if word == '-m' and effective[index + 1:index + 2] == ['pip']:
+                return effective[index + 2:]
+    return None
+
+
 def _program_findings(effective: list[str], policy: Policy) -> list[tuple[str, str]]:
     if not effective:
         return []
     program = _program_name(effective[0])
     if program in REAL_ROOT_PROGRAMS:
         return [(REAL_ROOT, f'runs {program}')]
+    if PIP_WRITES & set(_pip_arguments(effective) or ()):
+        return [(REAL_ROOT, 'pip changes the real Python')]
     if program in EDITOR_PROGRAMS and any(word.startswith('--install-extension') for word in effective):
         return [(REAL_ROOT, 'installs an editor extension')]
     if program == 'git' and _git_parts(effective)[0] == 'push':
@@ -885,12 +908,256 @@ def classify(tool_name: str, tool_input: dict, cwd: str, policy: Policy) -> Deci
             return _decide([_judge_path(path, policy, write=False)], (path,))
         allowed = isinstance(url, str) and _url_allowed(url, policy.url_allow)
         return _decide([] if allowed else [(REVIEW, f'URL not allowed: {url}')], ())
+    if tool_name in ALLOW_TOOLS:
+        return _decide([], ())
     return _decide([(REVIEW, f'unknown tool: {tool_name}')], ())
 
 
-# 8b: hook_output(decision) -> str (M-11 field-name block).
-# 8b: call_id(hook_input, log_path) -> str (tool_use_id, else fallback_key + ':' + n; I7).
-# 8b: parent_exe() -> str | None (hook shell exe; ctypes inside the function).
-# 8b: lock helpers (`<log>.lock`, O_CREAT|O_EXCL, `<pid>:<epoch>`, stale reclaim; M-9) and log line writers (I8).
-# 8b: main(argv, stdin) -> int (utf-8 reconfigure, policy load, lock, start line, deadline thread, decision line).
-# 8b: settings_json(python, guard_copy, policy) -> dict (command, matcher `*`, timeout; no permissions key).
+# --- hook process ------------------------------------------------------------------------------------------------
+
+# M-11 PreToolUse output field names, one block: Task 14 Step 0 checks them against the installed Claude Code.
+HOOK_OUTPUT_KEY = 'hookSpecificOutput'
+HOOK_EVENT_KEY = 'hookEventName'
+HOOK_EVENT = 'PreToolUse'
+PERMISSION_DECISION_KEY = 'permissionDecision'
+PERMISSION_REASON_KEY = 'permissionDecisionReason'
+PERMISSION_ALLOW = 'allow'
+DENY_EXIT_CODE = 2  # blocks the call; stderr carries the reason
+LOCK_POLL_SECONDS = 0.01
+_SHELL_QUOTE_UNSAFE = re.compile(r'["$`\n\r]|\\$')  # would change inside a double-quoted shell word
+
+
+def hook_output(decision: Decision) -> str:
+    """Allow -> stdout JSON granting the call (nothing is pre-approved, M-11); deny -> '' (exit 2 carries it)."""
+    if not decision.allow:
+        return ''
+    return json.dumps({HOOK_OUTPUT_KEY: {HOOK_EVENT_KEY: HOOK_EVENT, PERMISSION_DECISION_KEY: PERMISSION_ALLOW,
+                                         PERMISSION_REASON_KEY: decision.reason}})
+
+
+def call_id(hook_input: dict, log_path: Path) -> str:
+    """`tool_use_id`, else `fallback_key:n`, n = start lines already logged with that key: unique per run (I7).
+    Read under the log lock."""
+    given = hook_input.get('tool_use_id')
+    if isinstance(given, str) and given:
+        return given
+    key = fallback_key(str(hook_input.get('tool_name')), hook_input.get('tool_input'))
+    try:
+        lines = Path(log_path).read_text(encoding='utf-8', errors='replace').splitlines()
+    except FileNotFoundError:
+        lines = []
+    count = 0
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(entry, dict) and entry.get('phase') == LOG_START and isinstance(entry.get('id'), str) \
+                and entry['id'].rpartition(':')[0] == key:
+            count += 1
+    return f'{key}:{count}'
+
+
+def parent_exe() -> str | None:
+    """Exe of the process that ran the guard = the hook shell (I7); None when it cannot be read."""
+    try:
+        parent = os.getppid()
+        if sys.platform == 'win32':
+            import ctypes
+            from ctypes import wintypes
+            kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+            kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+            kernel.OpenProcess.restype = wintypes.HANDLE
+            kernel.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                          ctypes.POINTER(wintypes.DWORD))
+            kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+            query_limited_information = 0x1000
+            handle = kernel.OpenProcess(query_limited_information, False, parent)
+            if not handle:
+                return None
+            try:
+                size = wintypes.DWORD(32768)
+                buffer = ctypes.create_unicode_buffer(size.value)
+                if not kernel.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+                    return None
+                return buffer.value or None
+            finally:
+                kernel.CloseHandle(handle)
+        if sys.platform.startswith('linux'):
+            return os.readlink(f'/proc/{parent}/exe') or None
+    except Exception:  # identity is evidence, never a reason to fail the call
+        return None
+    return None
+
+
+def _lock_age(lock: Path, text: str, now: float) -> float:
+    """Seconds since the lock's `<pid>:<epoch>`; unreadable stamp (holder between create and write) -> mtime."""
+    try:
+        return now - float(text.rpartition(':')[2])
+    except ValueError:
+        return now - lock.stat().st_mtime
+
+
+def _reclaim_stale(lock: Path, now: float) -> None:
+    """A lock older than GUARD_LOCK_STALE_SECONDS: its guard was killed (deadline overrun, hook timeout; M-9). Moved
+    aside by rename first, so two waiting guards never both delete it; a fresh lock moved by a lost race goes back."""
+    try:
+        seen = lock.read_text(encoding='ascii', errors='replace')
+        if _lock_age(lock, seen, now) < GUARD_LOCK_STALE_SECONDS:
+            return
+        aside = lock.with_name(f'{lock.name}.{os.getpid()}.stale')
+        os.replace(lock, aside)
+    except OSError:
+        return
+    try:
+        if aside.read_text(encoding='ascii', errors='replace') != seen:
+            os.link(aside, lock)  # fails when a third guard holds the name meanwhile: that one keeps it
+    except OSError:
+        pass
+    finally:
+        try:
+            os.remove(aside)
+        except OSError:
+            pass
+
+
+def _acquire_lock(log_path: Path, clock: Callable[[], float]) -> tuple[Path, str]:
+    """`<log>.lock` by O_CREAT|O_EXCL, retried until GUARD_DEADLINE_SECONDS; holds `<pid>:<epoch>`."""
+    lock = log_path.with_name(log_path.name + '.lock')
+    give_up = time.monotonic() + GUARD_DEADLINE_SECONDS
+    while True:
+        try:
+            handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except (FileExistsError, PermissionError):  # PermissionError: Windows, a lock being deleted
+            _reclaim_stale(lock, clock())
+        else:
+            stamp = f'{os.getpid()}:{clock():.0f}'
+            try:
+                os.write(handle, stamp.encode('ascii'))
+            finally:
+                os.close(handle)
+            return lock, stamp
+        if time.monotonic() >= give_up:
+            raise TimeoutError(f'log lock still held at the deadline: {lock}')
+        time.sleep(LOCK_POLL_SECONDS)
+
+
+def _release_lock(lock: Path, stamp: str) -> None:
+    """Removes the lock only while it is still ours (an overrun guard's lock may have been reclaimed)."""
+    try:
+        if lock.read_text(encoding='ascii', errors='replace') == stamp:
+            os.remove(lock)
+    except OSError:
+        pass
+
+
+def _text_or_none(value) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _append_line(log_path: Path, **fields) -> None:
+    """One log object, every LOG_FIELDS key (null where unknown); flushed and synced before the guard goes on."""
+    entry = {name: fields.get(name) for name in LOG_FIELDS}
+    data = (json.dumps(entry, ensure_ascii=False) + '\n').encode('utf-8')
+    handle = os.open(log_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, 'O_BINARY', 0))
+    try:
+        os.write(handle, data)
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+
+
+def _decide_in_time(hook_input: dict, policy: Policy) -> Decision:
+    """classify in a daemon thread under GUARD_DEADLINE_SECONDS; overrun or error -> deny (review)."""
+    outcome: dict = {}
+
+    def work() -> None:
+        try:
+            if policy.probe_sleep_seconds:
+                time.sleep(policy.probe_sleep_seconds)
+            if policy.probe_crash:
+                raise RuntimeError('probe crash requested by the policy')
+            outcome['decision'] = classify(str(hook_input.get('tool_name')), hook_input.get('tool_input'),
+                                           hook_input.get('cwd'), policy)
+        except BaseException as error:  # the thread's own errors: reported to the main thread
+            outcome['error'] = error
+
+    thread = threading.Thread(target=work, name='guard-decision', daemon=True)
+    thread.start()
+    thread.join(GUARD_DEADLINE_SECONDS)
+    if thread.is_alive():
+        return Decision(False, REVIEW, f'{REVIEW}: guard deadline passed ({GUARD_DEADLINE_SECONDS} s)', ())
+    if 'error' in outcome or not isinstance(outcome.get('decision'), Decision):
+        error = outcome.get('error')
+        return Decision(False, REVIEW, f'{REVIEW}: guard error: {type(error).__name__}: {error}', ())
+    return outcome['decision']
+
+
+def _run_logged(hook_input: dict, policy: Policy, clock: Callable[[], float]) -> Decision:
+    log_path = Path(policy.log_path)
+    lock, stamp = _acquire_lock(log_path, clock)
+    try:  # M-9: released here, in the main thread, also when the decision thread overruns
+        common = dict(id=call_id(hook_input, log_path), tool=_text_or_none(hook_input.get('tool_name')),
+                      cwd=_text_or_none(hook_input.get('cwd')))
+        _append_line(log_path, phase=LOG_START, shell_exe=parent_exe(), **common)
+        decision = _decide_in_time(hook_input, policy)
+        _append_line(log_path, phase=LOG_DECISION, decision=LOG_ALLOW if decision.allow else LOG_DENY,
+                     paths=list(decision.paths), reason=decision.reason, **common, **{'class': decision.cls})
+        return decision
+    finally:
+        _release_lock(lock, stamp)
+
+
+def _utf8(stream, errors: str = 'strict') -> None:
+    """Under -I the streams decode with the locale codepage: hook input is UTF-8 (M-6)."""
+    encoding = (getattr(stream, 'encoding', None) or '').lower().replace('-', '').replace('_', '')
+    reconfigure = getattr(stream, 'reconfigure', None)
+    if reconfigure is not None and encoding != 'utf8':
+        reconfigure(encoding='utf-8', errors=errors)
+
+
+def main(argv: list[str], stdin: TextIO = sys.stdin, *, clock: Callable[[], float] = time.time) -> int:
+    """Hook entry: argv = [policy path], hook input JSON on stdin. Allow -> stdout hook_output, 0; anything else
+    (deny, bad input, missing policy, lock timeout, deadline, crash) -> reason on stderr, DENY_EXIT_CODE."""
+    try:
+        _utf8(stdin)
+        _utf8(sys.stdout)
+        _utf8(sys.stderr, errors='replace')
+        if len(argv) != 1:
+            raise ValueError('usage: guard.py <policy.json>')
+        policy = load_policy(Path(argv[0]))
+        hook_input = json.loads(stdin.read())
+        if not isinstance(hook_input, dict):
+            raise ValueError('hook input is not an object')
+        decision = _run_logged(hook_input, policy, clock)
+    except Exception as error:
+        decision = Decision(False, REVIEW, f'{REVIEW}: guard error: {type(error).__name__}: {error}', ())
+    try:
+        if decision.allow:
+            sys.stdout.write(hook_output(decision))
+            sys.stdout.flush()
+            return 0
+        sys.stderr.write(decision.reason + '\n')
+        sys.stderr.flush()
+    except Exception:
+        pass
+    return DENY_EXIT_CODE
+
+
+def settings_json(python: Path, guard_copy: Path, policy: Path) -> dict:
+    """The child's hook settings (I1, M-11): isolated interpreter, every tool, `|| exit 2` when the interpreter fails;
+    no `permissions` key: nothing pre-approved."""
+    for path in (python, guard_copy, policy):
+        if _SHELL_QUOTE_UNSAFE.search(str(path)):
+            raise ValueError(f'path cannot sit in a double-quoted shell word: {path}')
+    command = f'"{python}" -I -S "{guard_copy}" "{policy}" || exit {DENY_EXIT_CODE}'
+    return {'hooks': {HOOK_EVENT: [{'matcher': '*', 'hooks': [
+        {'type': 'command', 'command': command, 'timeout': GUARD_HOOK_TIMEOUT_SECONDS}]}]}}
+
+
+if __name__ == '__main__':
+    try:
+        exit_code = main(sys.argv[1:])
+    except BaseException:  # fail closed: never Python's exit 1 (non-blocking for a hook)
+        exit_code = DENY_EXIT_CODE
+    sys.exit(exit_code)

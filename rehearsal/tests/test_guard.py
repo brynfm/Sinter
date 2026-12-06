@@ -113,6 +113,23 @@ CLASSIFY_ROWS = [
     (('WebFetch', {'url': 'https://example.com/x', 'prompt': 'x'}), guard.REVIEW),
     (('WebFetch', {'url': 'https://github.com/owner/Sinter-other', 'prompt': 'x'}), guard.REVIEW),
     (('NotebookEdit', {'notebook_path': CWD + r'\x.ipynb', 'new_source': 'x'}), guard.REVIEW),
+    # Controller ruling (T8b): pip install/uninstall write into the real Python folder.
+    (bash('pip install x'), guard.REAL_ROOT),
+    (bash('pip uninstall -y x'), guard.REAL_ROOT),
+    (bash('pip3.13 install -r requirements.txt'), guard.REAL_ROOT),
+    (bash(r'"C:\Py\Scripts\pip.exe" install x'), guard.REAL_ROOT),
+    (bash('python -m pip install x'), guard.REAL_ROOT),
+    (bash('py -3 -m pip uninstall x'), guard.REAL_ROOT),
+    (bash(PYEXE + ' -X utf8 -m pip install --user x'), guard.REAL_ROOT),
+    (bash('python3 -mpip install x'), guard.REAL_ROOT),
+    (bash('cd "' + SINTER + '" && pip install -e .'), guard.REAL_ROOT),
+    (bash('pip list'), guard.ALLOW),
+    (bash('python -m pip --version'), guard.ALLOW),
+    # Controller ruling (T8b): TodoWrite and Skill reach no file or shell (a Skill's later tools are guarded each).
+    (('TodoWrite', {'todos': [{'content': 'x', 'status': 'pending'}]}), guard.ALLOW),
+    (('Skill', {'skill': 'setup-sinter'}), guard.ALLOW),
+    (('WebSearch', {'query': 'x'}), guard.REVIEW),
+    (('mcp__server__tool', {}), guard.REVIEW),
 ]
 
 
