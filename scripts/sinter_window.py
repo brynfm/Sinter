@@ -113,10 +113,11 @@ UNDO_ROWS: dict[str, tuple[str, ...]] = {  # S abort table + "Rollback order aft
     'after': ('listing', 'f8_back', 'migrate_rollback', 'folder_back', 'git_back', 'reset', 'old_install'),
 }
 
-# Process kinds (plan: process names), case-folded, `.exe` dropped.
+# Process kinds (plan: process names), as migrate_quiet `_kind`: case-folded, `.exe` dropped, spaces and hyphens gone.
 CLAUDE_NAMES = ('claude',)
+CLAUDE_MARKERS = ('@anthropic-ai/claude-code', 'anthropic.claude-code')  # any process: node-run or extension-hosted
 CLAUDE_NODE_MARKS = ('claude-code', '@anthropic-ai')
-VSCODE_NAMES = ('code', 'code - insiders', 'code-insiders')
+VSCODE_NAMES = ('code', 'codeinsiders')
 VSCODE_ELECTRON_MARK = 'visual studio code'
 ANTIGRAVITY_NAMES = ('antigravity', 'agy')
 # Electron helpers (`Code Helper (Renderer).exe`), name compacted (no spaces, hyphens): migrate_quiet HELPER_PREFIXES
@@ -382,17 +383,21 @@ def _ancestors(procs: Iterable[Proc], pid: int) -> set[int]:
 
 
 def _app_kind(proc: Proc) -> str | None:
-    stem = proc.name.casefold()
-    stem = stem[:-4] if stem.endswith('.exe') else stem
-    command = proc.command.casefold()
-    if stem in CLAUDE_NAMES or (stem == 'node' and any(mark in command for mark in CLAUDE_NODE_MARKS)):
+    """migrate_quiet `_kind` (WF-m2): by name first, then a Claude Code package marker in any command line."""
+    stem = proc.name.replace('\\', '/').casefold().rsplit('/', 1)[-1]
+    stem = stem.rsplit('.', 1)[0] if stem.endswith(('.exe', '.cmd', '.bat')) else stem
+    stem = stem.replace(' ', '').replace('-', '')
+    command = proc.command.replace('\\', '/').casefold()
+    for kind, names in (('Claude Code', CLAUDE_NAMES), ('VS Code', VSCODE_NAMES), ('Antigravity', ANTIGRAVITY_NAMES)):
+        if stem in names:
+            return kind
+    for kind, prefixes in HELPER_PREFIXES.items():
+        if stem.startswith(prefixes):
+            return kind
+    if any(marker in command for marker in CLAUDE_MARKERS) or (stem == 'node' and any(
+            mark in command for mark in CLAUDE_NODE_MARKS)):
         return 'Claude Code'
-    if stem in VSCODE_NAMES or (stem == 'electron' and VSCODE_ELECTRON_MARK in command):
-        return 'VS Code'
-    if stem in ANTIGRAVITY_NAMES:
-        return 'Antigravity'
-    compact = stem.replace(' ', '').replace('-', '')
-    return next((kind for kind, prefixes in HELPER_PREFIXES.items() if compact.startswith(prefixes)), None)
+    return 'VS Code' if stem == 'electron' and VSCODE_ELECTRON_MARK in command else None
 
 
 def _folded(path: str | Path) -> str:
@@ -406,11 +411,29 @@ def _under(path: str | Path, folder: str | Path) -> bool:
     return inner == outer or inner.startswith(outer + '/')
 
 
+def _spellings(folder: str | Path) -> list[str]:
+    """migrate_quiet `_spellings` (WF-m1): as given, resolved, and (Windows) the MSYS `/c/...` form bash writes."""
+    found = [_folded(folder)]
+    try:
+        found.append(_folded(Path(folder).resolve()))
+    except OSError:
+        pass
+    if os.name == 'nt':
+        found += [f'/{each[0]}/{each[3:]}' for each in list(found) if re.match(r'[a-z]:/', each)]
+    return [each for each in dict.fromkeys(found) if each]
+
+
 def _names(command: str, folder: Path) -> bool:
-    """The command line names `folder` or a path under it; migrate's boundary follows (`C:/Dev/CIDE2`, `-x`, `.x` are
-    not it; `,x` is)."""
-    pattern = re.escape(_folded(folder)) + r'(?![\w.-])'
-    return re.search(pattern, command.replace('\\', '/').casefold()) is not None
+    """The command line names `folder` or a path under it, in any spelling; migrate's boundary follows
+    (`C:/Dev/CIDE2`, `-x`, `.x` are not it; `,x` is)."""
+    text = command.replace('\\', '/').casefold()
+    return any(re.search(re.escape(each) + r'(?![\w.-])', text) for each in _spellings(folder))
+
+
+def _uses(proc: Proc, folder: Path) -> bool:
+    """Its command line or cwd names `folder`, in any spelling."""
+    return _names(proc.command, folder) or (
+        proc.cwd is not None and any(_under(proc.cwd, each) for each in _spellings(folder)))
 
 
 def _label(proc: Proc) -> str:
@@ -419,7 +442,7 @@ def _label(proc: Proc) -> str:
 
 def _in_scope(proc: Proc, scope: Path | None) -> bool:
     """A rehearsal counts only processes whose command line or cwd names DIR (live sessions elsewhere run on)."""
-    return scope is None or _names(proc.command, scope) or (proc.cwd is not None and _under(proc.cwd, scope))
+    return scope is None or _uses(proc, scope)
 
 
 def quiet_blockers(roots: Roots, procs: Sequence[Proc], own_pids: set[int], *,
@@ -438,11 +461,10 @@ def quiet_blockers(roots: Roots, procs: Sequence[Proc], own_pids: set[int], *,
         if kind is not None:
             blockers.append(f'{kind} is running: {_label(proc)}')
             continue
-        named = [folder for folder in folders
-                 if _names(proc.command, folder) or (proc.cwd is not None and _under(proc.cwd, folder))]
+        named = [folder for folder in folders if _uses(proc, folder)]
         if named:
             blockers.append(f'{_label(proc)} uses a state folder: {named[0]}')
-        elif _names(proc.command, roots.checkout) or (proc.cwd is not None and _under(proc.cwd, roots.checkout)):
+        elif _uses(proc, roots.checkout):
             blockers.append(f'{_label(proc)} works in the checkout {roots.checkout}')
     return blockers
 
@@ -1594,6 +1616,9 @@ def undo(run: Run, from_step: str, accept: bool = False, asked: bool = False) ->
             why = str(failure)
         if why:
             print(f'Refused: {why}. Nothing changed.')
+            commands = _by_hand(run) if run.window.done('F4') else []  # W4-n1: F5 on, the way forward by hand
+            if commands:
+                print('\n'.join([f'To go forward by hand, from {run.roots.new_checkout}:', *commands, f9_text(run)]))
             return 1
     record = run.data.setdefault('undo', {'from': from_step, 'steps': list(undo_steps(from_step)), 'finished': False,
                                           'asked': asked, 'accept': accept})
@@ -1691,7 +1716,10 @@ def forward(run: Run) -> int:
             FORWARD_ACTS[step](run)
         except Refused as refusal:
             print(f'Stopped at {step}.')
-            return _refuse(run, str(refusal))
+            code = _refuse(run, str(refusal))
+            if step == 'F9':  # W4-n2: a rerun asks again once the cause (an app open, a declined yes) is gone
+                print(f'Or fix the cause, then rerun: {run.line()}')
+            return code
         except (StepFailed, OSError) as failure:
             print(f'Stopped at {step}: {failure}')
             if step in ('F2', 'F8', 'F9'):  # F8 is never an abort (spec F8)

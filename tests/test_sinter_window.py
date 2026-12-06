@@ -576,6 +576,40 @@ def test_names_a_folder_followed_by_a_comma():
     assert sw._names('robocopy /xd C:/Dev/CIDE,C:/Other', Path('C:/Dev/CIDE'))
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='the MSYS `/c/...` form is a Windows spelling')
+def test_names_a_folder_in_its_bash_form():
+    """WF-m1: migrate_quiet._spellings: a Git Bash command line writes `C:/Dev/CIDE` as `/c/Dev/CIDE`."""
+    assert sw._names('bash -c "cd /c/Dev/CIDE/y"', Path('C:/Dev/CIDE'))
+    assert not sw._names('x /c/Dev/CIDE2', Path('C:/Dev/CIDE'))
+
+
+def test_quiet_and_scope_see_a_linked_checkout_resolved(fake, tmp_path):
+    """WF-m1: the checkout given through a link: a process naming or working in its resolved path is seen."""
+    link = tmp_path / 'link'
+    if sys.platform == 'win32':
+        import _winapi
+        _winapi.CreateJunction(str(fake.checkout.parent), str(link))
+    else:
+        link.symlink_to(fake.checkout.parent, target_is_directory=True)
+    try:
+        roots = sw.Roots.from_env(fake.env, link / 'CIDE')
+        said = sw.quiet_blockers(roots, [_proc('git.exe', 'git status', pid=65, cwd=str(fake.checkout))], set())
+        assert said == [f'pid 65 (git.exe) works in the checkout {roots.checkout}']
+        assert sw._in_scope(_proc('python.exe', f'python {fake.checkout}/x.py'), link / 'CIDE')
+    finally:
+        os.unlink(link) if sys.platform != 'win32' else os.rmdir(link)
+
+
+@pytest.mark.parametrize('name,command,kind', [
+    ('bun.exe', 'bun C:\\Users\\u\\.vscode\\extensions\\anthropic.claude-code-2.1.0\\cli.js', 'Claude Code'),
+    ('deno', 'deno run /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js', 'Claude Code'),
+    ('Code Insiders', 'Code Insiders', 'VS Code'), ('codeinsiders.exe', 'codeinsiders', 'VS Code'),
+    ('Code.exe', 'Code.exe --ext anthropic.claude-code', 'VS Code'), ('python.exe', 'python x.py', None)])
+def test_app_kind_mirrors_migrate(name, command, kind):
+    """WF-m2: migrate_quiet._kind: any command holding a Claude Code package marker; VS Code names compacted."""
+    assert sw._app_kind(_proc(name, command)) == kind
+
+
 def test_quiet_blocks_a_vscode_helper(fake):
     said = sw.quiet_blockers(fake.roots, [_proc('Code Helper (Renderer).exe', pid=60)], set())
     assert said == ['VS Code is running: pid 60 (Code Helper (Renderer).exe)']
@@ -2369,6 +2403,25 @@ def test_f9_declined_end_leaves_f9_open(fake, monkeypatch, capsys):
     assert logged_keys(fake)[-1] == 'end'
 
 
+def test_f9_end_check_refusal_prints_a_rerun_line(fake, capsys):
+    """W4-n2: migrate refuses F9's `--end --check` (exit 1, an app open): its reason, the by-hand `end`, and a rerun
+    line; the rerun once the cause is gone ends the window."""
+    at_f1_done(fake)
+    fail_at(fake, 'end_check 1 Claude Code runs: pid 77')
+
+    code, out = run_window(fake, capsys)
+
+    lines = out.splitlines()
+    assert code == 1 and 'Refused: migrate refused: Claude Code runs: pid 77.' in lines, out
+    assert by_hand_line('sinter.py', 'migrate', '--stamp', STAMP, '--end') in lines, out
+    assert f'Or fix the cause, then rerun: {sw._rerun_line(fake.roots, STAMP)}' in lines, out
+    (fake.stub / 'fail_at.txt').unlink()
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 0 and logged_keys(fake)[-1] == 'end', out
+
+
 @pytest.mark.parametrize('broken', ['head', 'origin'])
 @pytest.mark.parametrize('when', ['abort', 'after_f9'])
 def test_reset_refused_when_head_not_main_or_origin_moved(when, broken, fake, monkeypatch, capsys):
@@ -2435,6 +2488,9 @@ def test_fresh_undo_refused_when_main_moved_past_the_merge(when, fake, monkeypat
 
     new = fake.roots.new_checkout
     assert code == 1 and 'main moved past the merged sinter-rename head' in out and 'Nothing changed' in out, out
+    lines = out.splitlines()  # W4-n1: the way forward by hand, then F9's closing text
+    assert f'To go forward by hand, from {new}:' in lines and f9_first_line() in lines, out
+    assert by_hand_line('sinter.py', 'migrate', '--stamp', STAMP, '--end') in lines, out
     assert 'Undone' not in out and git(new, 'rev-parse', 'main', env=fake.env) == made[0]
     assert not [key for key in logged_keys(fake) if key.startswith('rollback')], logged_keys(fake)
     assert 'undo' not in record_of(fake)['data']
