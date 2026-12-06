@@ -7,7 +7,11 @@ argv (placeholders wildcard, `{rehearse}` either form); `fail_at.txt` lines `<ke
 command before any effect. Effects: `apply` moves `<claude>/cide` -> `sinter`, a non-check rollback moves it back,
 `install` adds the new extension to `editor.txt`, `rename_project` moves the test-record folder in `<claude>/sinter/tests`
 (as testing.py names it), `--history` also the history folder, `plan` prints `plan.txt` when
-present, `old_plan` prints `old_plan.txt` (else items computed from `editor.txt`), `old_apply*` edit `editor.txt`."""
+present, `old_plan` prints `old_plan.txt` (else items computed from `editor.txt`), `old_apply*` edit `editor.txt`,
+`old_plan_ag` prints `old_plan_ag.txt` (else no item). Listings (`rollback_check`, `end_check`; M6 stdout protocol):
+`<key>.raw` printed as is, else REHEARSAL_LINE (rehearsing), a stray line, `LISTED <n>` and the paths of `<key>.txt`;
+`end_check` adds every file in `<claude>/sinter/store` but SQLite sidecars. A `tokens` file in the stub folder: F8 also
+writes `tokens.db.bak-<stamp>` and `tokens.db` (WAL, left open: `-wal`, `-shm` stay) there, as sessions_rename.py does."""
 
 from __future__ import annotations
 
@@ -83,10 +87,25 @@ for line in fail_at.read_text().splitlines() if fail_at.exists() else ():
     if parts and parts[0] == key:
         print(parts[2] if len(parts) > 2 else 'stub: ' + key + ' fails')
         sys.exit(int(parts[1]))
+store = claude / 'sinter' / 'store'
 if key == 'apply':
     move(claude / 'cide', claude / 'sinter')
-elif key in ('rollback_in_run', 'rollback', 'rollback_accept'):
+elif key in ('rollback_in_run', 'rollback', 'rollback_accept'):  # rollback_in_run: until W4 drops it
     move(claude / 'sinter', claude / 'cide')
+elif key in ('rollback_check', 'end_check'):
+    raw = stub / (key + '.raw')
+    if raw.exists():
+        print(raw.read_text(encoding='utf-8'), end='')
+    else:
+        listed = stub / (key + '.txt')
+        paths = [line for line in listed.read_text(encoding='utf-8').splitlines() if line] if listed.exists() else []
+        if key == 'end_check' and store.is_dir():  # migrate never lists SQLite sidecars
+            paths = [str(path) for path in sorted(store.iterdir()) if not path.name.endswith(('-wal', '-shm'))] + paths
+        if '--rehearse' in args:
+            print('REHEARSAL: every root under ' + args[args.index('--rehearse') + 1])
+        print('stub: ' + key)
+        print('LISTED ' + str(len(paths)))
+        print(''.join('  - ' + path + '\n' for path in paths), end='')
 elif key == 'install':
     extensions(add=['sinter.sinter'])
 elif key == 'rename_project':
@@ -94,6 +113,20 @@ elif key == 'rename_project':
     move(claude / 'sinter' / 'tests' / record(old), claude / 'sinter' / 'tests' / record(new))
     if history:
         move(claude / 'projects' / slug(old), claude / 'projects' / slug(new))
+    if (stub / 'tokens').exists():
+        import sqlite3
+        store.mkdir(parents=True, exist_ok=True)
+        (store / 'tokens.db.bak-20261205-120000').write_bytes(b'backup copy')
+        connection = sqlite3.connect(store / 'tokens.db')
+        connection.execute('pragma journal_mode=wal')
+        connection.execute('create table if not exists rows (path text)')
+        connection.execute("insert into rows values ('moved')")
+        connection.commit()
+        sys.stdout.flush()
+        os._exit(0)  # the connection never closed: its -wal and -shm stay, as beside a live store
+elif key == 'old_plan_ag':
+    planned = stub / 'old_plan_ag.txt'
+    print(planned.read_text(encoding='utf-8') if planned.exists() else 'Nothing to change.')
 elif key == 'plan':
     planned = stub / 'plan.txt'
     print(planned.read_text(encoding='utf-8') if planned.exists() else 'plan: nothing refused')

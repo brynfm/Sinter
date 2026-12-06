@@ -212,7 +212,8 @@ def _now() -> datetime:
 
 def _run_editor(*args: str, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     """`code` found on, and run with, the child env (a rehearsal's: allowlist + five roots)."""
-    exe = shutil.which('code', path=(os.environ if env is None else env).get('PATH'))
+    # a given env without PATH finds nothing: shutil.which falls back to this process's PATH on None (W3-r1)
+    exe = shutil.which('code', path=os.environ.get('PATH') if env is None else env.get('PATH', ''))
     return RUN([exe, *args], env=env) if exe else subprocess.CompletedProcess(['code', *args], 127, '', 'no code')
 
 
@@ -614,10 +615,12 @@ def _tree_size(folder: Path, skip: Sequence[Path] = ()) -> int:
     return total
 
 
-def snapshot_estimate(roots: Roots, env: Mapping[str, str]) -> int:
-    """Rough M3 size: the state folders minus bulk (tests, Pi clones, model files) plus <claude>/plugins."""
+def copy_estimate(roots: Roots, env: Mapping[str, str]) -> int:
+    """Rough disk need (S F1, M4.2): the state folders' copy minus bulk (tests, Pi clones, model files) and
+    <claude>/cide/notice/, plus <claude>/plugins (the saved set's registry, store, data and the new cache)."""
     pi = roots.pi_state(env)
-    skip = [roots.claude / OLD_STATE / 'tests', *([pi / 'work'] if pi is not None else [])]
+    skip = [roots.claude / OLD_STATE / 'tests', roots.claude / OLD_STATE / 'notice',
+            *([pi / 'work'] if pi is not None else [])]
     server = roots.model_server(env)
     skip += [server] if server is not None else []
     return sum(_tree_size(folder, skip) for folder in [*roots.state_folders(), roots.claude / 'plugins'])
@@ -660,10 +663,10 @@ def preconditions(roots: Roots, env: Mapping[str, str], rehearse: Path | None = 
             blockers.append(Blocker(f'{new_state} holds more than tests/: {_listed(extra)}', False))
     elif new_state.exists():
         blockers.append(Blocker(f'{new_state} exists and is not a folder', False))
-    need = snapshot_estimate(roots, env) + DISK_MARGIN_BYTES
+    need = copy_estimate(roots, env) + DISK_MARGIN_BYTES
     free = DISK_FREE(roots.claude)
     if free < need:
-        blockers.append(Blocker(f'not enough free disk for the snapshot: {free >> 20} MB free, '
+        blockers.append(Blocker(f'not enough free disk for the copy + saved set: {free >> 20} MB free, '
                                 f'{need >> 20} MB needed', False))
     return blockers
 
@@ -717,7 +720,7 @@ def record_outside(claude: Path, rehearse: Path) -> list[str]:
     if not isinstance(record, dict):
         return [f'rehearsal: {path} holds no object']
     wrong = [f'rehearsal: {path} names no {key}' for key in ('root', 'projects_folder') if not record.get(key)]
-    return wrong +[f'rehearsal: {path} {key} {record[key]} is outside {rehearse}'
+    return wrong + [f'rehearsal: {path} {key} {record[key]} is outside {rehearse}'
                     for key in ('root', 'projects_folder')
                     if record.get(key) and not (isinstance(record[key], str) and _within(record[key], rehearse))]
 
@@ -967,6 +970,25 @@ def fill(template: Sequence[str], values: Mapping[str, Any]) -> list[str]:
 
 def _lines(text: str) -> list[str]:
     return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+LISTED_LINE = re.compile(r'LISTED (\d+)')
+LISTED_ITEM = '  - '
+
+
+def parse_listed(stdout: str) -> list[str]:
+    """M6 `--check` stdout (I-9): the first `LISTED <n>` line, then its `n` lines `  - <path>`; every other line
+    ignored (REHEARSAL_LINE comes first in a rehearsal). No LISTED line, or fewer item lines -> StepFailed."""
+    lines = stdout.splitlines()
+    found = next(((at, match) for at, line in enumerate(lines) if (match := LISTED_LINE.fullmatch(line.strip()))),
+                 None)
+    if found is None:
+        raise StepFailed('the listing holds no LISTED line')
+    at, count = found[0], int(found[1][1])
+    items = lines[at + 1:at + 1 + count]
+    if len(items) < count or not all(line.startswith(LISTED_ITEM) for line in items):
+        raise StepFailed(f'the listing names {count} path(s) but fewer lines follow')
+    return [line[len(LISTED_ITEM):] for line in items]
 
 
 def _child(base: Path, argv: Sequence[str], env: Mapping[str, str],

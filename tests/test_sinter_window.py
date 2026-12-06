@@ -1998,6 +1998,46 @@ def test_run_editor_finds_code_on_the_given_path_only(tmp_path, monkeypatch):
     assert Path(args[0]) == exe and args[1:] == ['--list-extensions'] and given is env
 
 
+def test_run_editor_env_without_path_finds_nothing(tmp_path, monkeypatch):
+    """W3-r1: a given env lacking PATH never falls back to this process's PATH (which holds a `code` here)."""
+    (tmp_path / 'tools').mkdir()
+    exe = tmp_path / 'tools' / ('code.exe' if sys.platform == 'win32' else 'code')
+    exe.write_text('', encoding='utf-8')
+    exe.chmod(0o755)
+    monkeypatch.setenv('PATH', str(tmp_path / 'tools'))
+    monkeypatch.setattr(sw, 'RUN', lambda args, env=None: pytest.fail(f'ran {args}'))
+
+    assert sw._run_editor('--list-extensions', env={'SystemRoot': 'x'}).returncode == 127
+
+
+def test_parse_listed_ignores_rehearsal_and_other_lines(tmp_path):
+    """I-9: the LISTED line and its n path lines; REHEARSAL_LINE, stray and trailing lines ignored."""
+    first, second = str(tmp_path / 'a.txt'), str(tmp_path / 'b b.txt')
+    text = f'REHEARSAL: every root under {tmp_path}\nstub: a stray line\nLISTED 2\n  - {first}\n  - {second}\nmore\n'
+
+    assert sw.parse_listed(text) == [first, second]
+    assert sw.parse_listed('LISTED 0\n') == []
+    for broken in ('no listing here\n', f'LISTED 2\n  - {first}\n', f'LISTED 1\nstray\n  - {first}\n'):
+        with pytest.raises(sw.StepFailed):
+            sw.parse_listed(broken)
+
+
+def test_copy_estimate_skips_bulk_and_notice(fake):
+    """S F1, M4.2: the state folders' copy minus bulk (tests, Pi work, model files) and notice/, plus plugins."""
+    claude, local = fake.claude, fake.roots.local
+    kept = {claude / 'cide' / 'kept.json': 100, fake.home / '.gemini' / 'cide' / 'record.json': 30,
+            local / 'cide' / 'pi' / 'runs.json': 5, claude / 'plugins' / 'installed_plugins.json': 7}
+    skipped = {claude / 'cide' / 'notice' / 'cidelib.py': 2000, local / 'cide' / 'pi' / 'work' / 'clone.bin': 4000,
+               local / 'cide' / 'llama' / 'model.gguf': 8000, claude / 'cide' / 'tests' / 'slug' / 'big.jsonl': 1000}
+    for path, size in {**kept, **skipped}.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'x' * size)
+
+    found = sw.copy_estimate(fake.roots, fake.env)
+
+    assert found == sum(kept.values()) + (claude / 'cide' / 'installed.json').stat().st_size
+
+
 def test_rehearse_refuses_checkout_equal_to_dir(tmp_path):
     """W3 fix m1: the new checkout (a sibling of the checkout) is a root too: DIR = checkout leaves it outside."""
     folder = tmp_path / 'scratch'
