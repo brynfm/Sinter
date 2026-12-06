@@ -58,7 +58,7 @@
         "claudeBoard.dashboardFolder": {
           "type": "string",
           "default": "",
-          "description": "The folder holding the board (index.html and board-data.js). Empty: .claude/session-roles/dashboard in the first workspace folder that has one."
+          "description": "The folder holding the board (index.html and board-data.js). Empty: .claude/session-roles/dashboard in the first workspace folder that has one, else in the nearest folder above one."
         },
         "claudeBoard.notify": {
           "type": "string",

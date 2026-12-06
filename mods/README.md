@@ -148,8 +148,11 @@ It cannot hide:
 ## The board
 
 The coordinator writes the page to `<project>/.claude/session-roles/dashboard/index.html`; open that file in a
-browser for the full page. The side bar shows the same page for the first workspace folder that has one; the
-setting `claudeBoard.dashboardFolder` names another. Click a session to go to its tab in VS Code.
+browser for the full page. The side bar shows the same page for the first workspace folder that has one, or for the
+project a workspace folder sits inside; the setting `claudeBoard.dashboardFolder` names another (a repository beside
+the project can set it in its own workspace settings). Click a session to go to its tab in VS Code. A session in a
+space whose tab is in another window: VS Code brings forward the window on the space's first folder, or opens one,
+and that window shows the tab or reopens the session.
 
 In the side bar the header's gauges are controls: the day's limit and total (`−` `+`, or `set` when there is no
 total). The System fold holds the daily usage budget (`5 d` `7 d` `off`: a fifth or a seventh of the seven-day
