@@ -1,0 +1,413 @@
+"""sessions_land_branch.land_branch (j353 T6, Pi sessions spec D3 Landing): `land --branch pi/<role> --commit <sha>`
+lands one commit of a joined Pi session's branch on main from a temporary landing tree (rebase onto main, protected
+paths, private names, targeted tests, merge --ff-only), the role's record written ahead under the batch landing lock;
+the Pi branch and its live tree untouched. Repos under tmp_path only (land_stays_in_tmp); the runner is a test
+function, never testing.py; a names list is an invented word in the tmp main tree."""
+import json
+import os
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+import sessions
+import sessions_land_branch as branch_land
+import sessions_land_run as land_run
+import sessions_land_state as land_state
+import sessions_store as store
+from helpers import NOW, git, patch_all
+from land_helpers import NL, commit, edit, git_ok, land, lane_repo, land_stays_in_tmp, plant_lock
+from sessions_base import process_creation_time
+from sessions_land_state import LandError
+
+ROLE = 'builder'
+BRANCH = 'pi/' + ROLE
+OTHER_HARNESS = 'antigravity:helper'  # on the externals list, but no Pi role: pi/helper is refused
+PASSED = 'total 3 passed'
+STAMP = NOW.isoformat(timespec='seconds')
+DB_STAMP = NOW.strftime('%Y-%m-%dT%H:%M:%SZ')
+WORD = 'Zorblat'  # invented: the tmp main tree's names list
+IGNORED = ('.claude/session-roles/', '.claude/worktrees/', 'temp/')  # as a project ignores them: db, trees, outputs
+USAGE_LINE = 'sessions.py land --branch pi/<role> --commit <sha> [--protected-ok]'
+PROTECTED = ('.pi/settings.json', '.agents/skills/x.md', '.gemini/settings.json', 'AGENTS.md', 'tools/AGENTS.md',
+             'hooks/guard.py', 'CLAUDE.md', '.claude/settings.json', '.gitignore', '.claude/tests.json')
+
+
+@pytest.fixture(autouse=True)
+def stays_in_tmp(tmp_path, monkeypatch):
+    land_stays_in_tmp(tmp_path, monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def host_view(monkeypatch):
+    """This run's pid view is faked: no test reads /proc, and every system answers alike."""
+    patch_all(monkeypatch, 'pid_view', lambda: 'host', raising=False)
+
+
+@dataclass
+class PiRepo:
+    main: Path
+    tree: Path  # the Pi session's live tree: .claude/worktrees/pi-<role> on pi/<role>
+    env: dict[str, str]
+    start: str  # main's head when the Pi branch was made
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    """lane_repo's main tree (no lanes) with a .gitignore committed, pi:<role> and OTHER_HARNESS on the externals
+    list, the Pi tree made from main as join makes it."""
+    base = lane_repo(tmp_path, monkeypatch, agents=())
+    main = base.main
+    (main / '.gitignore').write_bytes((NL.join(IGNORED) + NL).encode())
+    git_ok(main, 'add', '.gitignore')
+    start = commit(main, 'ignore')
+    with sessions._writing(main) as conn:
+        for name in ('pi:' + ROLE, OTHER_HARNESS):
+            store.add_external(conn, name, DB_STAMP)
+    git_ok(main, 'worktree', 'add', '-q', '.claude/worktrees/pi-' + ROLE, '-b', BRANCH)
+    return PiRepo(main, main / '.claude' / 'worktrees' / ('pi-' + ROLE), base.env, start)
+
+
+class Killed(Exception):
+    """Stands for the process killed mid-way."""
+
+
+def killed():
+    raise Killed()
+
+
+def pi_commit(repo, path='tools/alpha.py', text='pi', message='pi work'):
+    edit(repo.tree, path, text + NL)
+    return commit(repo.tree, message)
+
+
+def main_commit(repo, path='tools/beta.py', text='main moved', message='main moved'):
+    edit(repo.main, path, text + NL)
+    return commit(repo.main, message)
+
+
+def content(folder, path):
+    return (Path(folder) / path).read_bytes().decode('utf-8')
+
+
+def head_of(folder):
+    return git_ok(folder, 'rev-parse', 'HEAD')
+
+
+def common(repo):
+    return land_state.common_dir(repo.main)
+
+
+def record_file(repo):
+    return branch_land.branch_record_path(common(repo), ROLE)
+
+
+def stored(repo):
+    path = record_file(repo)
+    return json.loads(path.read_bytes()) if path.exists() else None
+
+
+def trees(repo):
+    """The repo's worktree folders, as git lists them, resolved."""
+    listed = git_ok(repo.main, 'worktree', 'list', '--porcelain')
+    return [Path(line[len('worktree '):]).resolve() for line in listed.splitlines() if line.startswith('worktree ')]
+
+
+def only_main_and_pi(repo):
+    return trees(repo) == [repo.main.resolve(), repo.tree.resolve()]
+
+
+def status(folder):
+    ran = subprocess.run(['git', '-C', str(folder), '--no-optional-locks', 'status', '--porcelain=v1', '-z',
+                          '--untracked-files=all'], capture_output=True)
+    assert ran.returncode == 0, ran.stderr
+    return ran.stdout
+
+
+def main_state(repo):
+    """What a refused landing leaves as it was: main's HEAD and status, the role's record bytes, the worktrees."""
+    path = record_file(repo)
+    return head_of(repo.main), status(repo.main), path.read_bytes() if path.exists() else None, trees(repo)
+
+
+def pi_state(repo):
+    """The Pi session's side: its branch tip, its tree's HEAD ref and status, every file under its tools/."""
+    files = {path.relative_to(repo.tree).as_posix(): path.read_bytes()
+             for path in sorted((repo.tree / 'tools').rglob('*')) if path.is_file()}
+    return (git_ok(repo.main, 'rev-parse', 'refs/heads/' + BRANCH), git_ok(repo.tree, 'symbolic-ref', 'HEAD'),
+            status(repo.tree), files)
+
+
+def subjects(repo):
+    return git_ok(repo.main, 'log', '--format=%s', 'HEAD').splitlines()
+
+
+def passing(tree, since, output, env):
+    return 0, PASSED
+
+
+def never(tree, since, output, env):
+    raise AssertionError('the runner ran')
+
+
+def landed(repo, sha, branch=BRANCH, protected_ok=False, runner=passing):
+    return branch_land.land_branch(repo.main.resolve(), branch, sha, repo.env, NOW, protected_ok, runner)
+
+
+def refused(repo, sha, code=1, branch=BRANCH, protected_ok=False, runner=never):
+    """The LandError text; main's HEAD, status, the role's record bytes and the worktrees as before."""
+    before = main_state(repo)
+    with pytest.raises(LandError) as caught:
+        landed(repo, sha, branch, protected_ok, runner)
+    assert caught.value.code == code, str(caught.value)
+    assert main_state(repo) == before
+    return str(caught.value)
+
+
+def spy_merge(monkeypatch, before=None, after=None):
+    """Main's `merge` runs, recorded as (folder, args); `before` runs in place of the merge's start, `after` once git's
+    merge has returned. Wraps land_stays_in_tmp's guard."""
+    real = land_state.run_git
+    calls = []
+
+    def run_git(folder, *args, **options):
+        merging = 'merge' in args
+        if merging:
+            calls.append((Path(folder).resolve(), args))
+            if before is not None:
+                before()
+        ran = real(folder, *args, **options)
+        if merging and after is not None:
+            after()
+        return ran
+    patch_all(monkeypatch, 'run_git', run_git)
+    return calls, real
+
+
+def said(capsys):
+    return capsys.readouterr().out
+
+
+# -- which branch and commit ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('branch', ['pi/ghost', 'pi/Bad_Role', 'pi/builder/x', 'refs/heads/pi/builder', 'pi:builder',
+                                    'feature/x', 'worktree-agent-a1', 'pi/helper'])
+def test_branch_must_be_pi_role_on_list(repo, branch):
+    sha = pi_commit(repo)
+    if branch in ('pi/ghost', 'feature/x', 'pi/helper'):
+        git_ok(repo.main, 'branch', branch, sha)  # the branch there, at the Pi commit: refused for its name alone
+    assert branch in refused(repo, sha, branch=branch)
+
+
+@pytest.mark.parametrize('branch', ['main', 'refs/heads/main', 'HEAD', 'origin/main'])
+def test_main_refused(repo, branch):
+    sha = main_commit(repo)  # the commit is on main: the branch alone refuses
+    assert branch in refused(repo, sha, branch=branch)
+
+
+@pytest.mark.parametrize('case', ['on main', 'other branch', 'no such commit', 'short', 'branch name', 'option',
+                                  'expression'])
+def test_commit_must_be_on_branch(repo, case):
+    """A full sha reachable from pi/<role> only; a full sha elsewhere -> 1; anything else (never an option or a rev
+    expression handed to git) -> 2."""
+    sha = pi_commit(repo)
+    if case == 'on main':
+        given = main_commit(repo)
+    elif case == 'other branch':
+        given = git_ok(repo.main, 'commit-tree', repo.start + '^{tree}', '-p', repo.start, '-m', 'side')
+        git_ok(repo.main, 'branch', 'side', given)
+    elif case == 'no such commit':
+        given = 'e' * 40
+    else:
+        given = {'short': sha[:12], 'branch name': BRANCH, 'option': '--all', 'expression': sha + '^0'}[case]
+    code = 1 if case in ('on main', 'other branch', 'no such commit') else 2
+    text = refused(repo, given, code)
+    if code == 1:
+        assert given in text and BRANCH in text
+
+
+# -- a landing -------------------------------------------------------------------------------------
+
+
+def test_lands_in_temp_tree_ff_only(repo, tmp_path, monkeypatch):
+    sha = pi_commit(repo)
+    moved = main_commit(repo)  # main moved after the Pi branch was made: a real rebase
+    merged, _ = spy_merge(monkeypatch)
+    seen = []
+
+    def runner(tree, since, output, env):
+        tree = Path(tree).resolve()
+        detached = git(tree, 'symbolic-ref', '-q', 'HEAD').returncode != 0
+        seen.append((tree, since, head_of(tree), detached, trees(repo)))
+        return 0, PASSED
+    lines = landed(repo, sha, runner=runner)
+    head = head_of(repo.main)
+    assert git_ok(repo.main, 'rev-list', '--parents', '-n', '1', head).split() == [head, moved]  # no merge commit
+    assert head != sha  # rebased in the landing tree, never the Pi commit itself
+    assert (content(repo.main, 'tools/alpha.py'), content(repo.main, 'tools/beta.py')) == ('pi' + NL, 'main moved' + NL)
+    [(tree, since, at, detached, listed)] = seen
+    assert (since, at, detached) == (moved, head, True)  # tests ran on the rebased commit, detached
+    assert tree not in (repo.main.resolve(), repo.tree.resolve()) and tree.is_relative_to(tmp_path.resolve())
+    assert tree in listed
+    assert not tree.exists() and only_main_and_pi(repo)  # the landing tree removed after
+    [(where, args)] = merged
+    assert where == repo.main.resolve() and '--ff-only' in args and 'merge.autoStash=false' in args
+    record = stored(repo)
+    assert (record['landed'], record['pending']) == ([sha], None)
+    assert land_run.SKIP_NOTE in lines and sha in lines[-1] and head in lines[-1]
+    assert git_ok(repo.main, 'status', '--porcelain', '--untracked-files=no') == ''
+
+
+def test_pi_branch_and_tree_untouched(repo):
+    sha = pi_commit(repo)
+    later = pi_commit(repo, 'tools/tests/test_alpha.py', 'later', 'later work')  # the Pi session kept working
+    (repo.tree / 'tools' / 'beta.py').write_bytes(('unsaved' + NL).encode())  # uncommitted, in its live tree
+    (repo.tree / 'tools' / 'notes.txt').write_bytes(('new' + NL).encode())  # untracked there
+    main_commit(repo)
+    before = pi_state(repo)
+    landed(repo, sha)
+    assert pi_state(repo) == before and before[0] == later
+    assert content(repo.main, 'tools/alpha.py') == 'pi' + NL
+    assert content(repo.main, 'tools/tests/test_alpha.py') == 'x = 1' + NL  # the later commit stays out
+
+
+@pytest.mark.parametrize('code, exit_code', [(1, 1), (75, 75), (3, 3), (2, 3)])
+def test_tests_fail_no_merge(repo, monkeypatch, code, exit_code):
+    sha = pi_commit(repo)
+    main_commit(repo)
+    merged, _ = spy_merge(monkeypatch)
+    ran = []
+
+    def runner(tree, since, output, env):
+        ran.append(tree)
+        return code, 'total 1 failed'
+    refused(repo, sha, exit_code, runner=runner)  # nothing written, the landing tree gone
+    assert len(ran) == 1 and merged == []
+
+
+def test_same_sha_twice_refused_as_landed(repo):
+    """Spec D3: a later Pi write built from pre-rebase content never reaches main through a second land of an unchanged
+    commit."""
+    sha = pi_commit(repo)
+    main_commit(repo)
+    landed(repo, sha)
+    later = pi_commit(repo, 'tools/tests/test_alpha.py', 'later', 'later work')  # built on the pre-rebase commit
+    main_commit(repo, 'tools/beta.py', 'main again', 'main again')
+    assert sha in refused(repo, sha)
+    landed(repo, later)
+    assert (subjects(repo).count('pi work'), subjects(repo).count('later work')) == (1, 1)
+    assert content(repo.main, 'tools/tests/test_alpha.py') == 'later' + NL
+    assert stored(repo)['landed'] == [sha, later]
+
+
+def test_killed_after_merge_rerun_finishes_once(repo, monkeypatch):
+    sha = pi_commit(repo)
+    moved = main_commit(repo)
+    _, real = spy_merge(monkeypatch, after=killed)
+    with pytest.raises(Killed):
+        landed(repo, sha)
+    patch_all(monkeypatch, 'run_git', real)
+    head = head_of(repo.main)
+    assert head != moved and git_ok(repo.main, 'rev-parse', head + '^') == moved  # the merge happened
+    record = stored(repo)
+    assert (record['landed'], record['pending']) == ([], {'sha': sha, 'head': head, 'at': STAMP})  # written ahead
+    lines = landed(repo, sha, runner=never)
+    assert head_of(repo.main) == head and sha in lines[-1] and head in lines[-1]
+    record = stored(repo)
+    assert (record['landed'], record['pending']) == ([sha], None)
+    assert subjects(repo).count('pi work') == 1 and only_main_and_pi(repo)
+    refused(repo, sha)  # finished once: a third run is a second landing of the same sha
+
+
+def test_killed_before_merge_rerun_lands(repo, monkeypatch):
+    sha = pi_commit(repo)
+    moved = main_commit(repo)
+    _, real = spy_merge(monkeypatch, before=killed)
+    with pytest.raises(Killed):
+        landed(repo, sha)
+    patch_all(monkeypatch, 'run_git', real)
+    assert head_of(repo.main) == moved
+    record = stored(repo)
+    assert record['landed'] == [] and (record['pending']['sha'], record['pending']['at']) == (sha, STAMP)
+    landed(repo, sha)
+    head = head_of(repo.main)
+    assert git_ok(repo.main, 'rev-parse', head + '^') == moved and content(repo.main, 'tools/alpha.py') == 'pi' + NL
+    record = stored(repo)
+    assert (record['landed'], record['pending']) == ([sha], None)
+    assert subjects(repo).count('pi work') == 1 and only_main_and_pi(repo)
+
+
+# -- the gates -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('path', PROTECTED)
+def test_protected_path_refused(repo, path):
+    sha = pi_commit(repo, path, 'pi')
+    text = refused(repo, sha)
+    assert path in text and '--protected-ok' in text
+
+
+@pytest.mark.parametrize('path', ['.pi/settings.json', 'AGENTS.md', 'hooks/guard.py'])
+def test_protected_ok_lands(repo, path):
+    sha = pi_commit(repo, path, 'pi')
+    landed(repo, sha, protected_ok=True)
+    assert content(repo.main, path) == 'pi' + NL
+    assert stored(repo)['landed'] == [sha]
+
+
+def test_private_name_in_message_refused(repo):
+    (repo.main / 'private-names.local.txt').write_bytes((WORD + NL).encode())
+    sha = pi_commit(repo, message='pi work for ' + WORD.lower())
+    text = refused(repo, sha)
+    assert sha in text and WORD.casefold() not in text.casefold()
+
+
+def test_landing_lock_shared_with_batches(repo):
+    """The batch landing lock (<common>/sinter/land.lock) is held while the tests run, and a lock held by a batch
+    landing refuses with 75."""
+    sha = pi_commit(repo)
+    lock = common(repo) / land_state.STATE_FOLDER / land_state.LOCK_NAME
+    holders = []
+
+    def runner(tree, since, output, env):
+        holders.append(json.loads(lock.read_bytes())['pid'])
+        return 0, PASSED
+    landed(repo, sha, runner=runner)
+    assert holders == [os.getpid()] and not lock.exists()
+    later = pi_commit(repo, 'tools/tests/test_alpha.py', 'later', 'later work')
+    plant_lock(common(repo), os.getpid(), process_creation_time(os.getpid()))
+    assert 'Landing in progress' in refused(repo, later, 75)
+
+
+# -- the command -----------------------------------------------------------------------------------
+
+
+def test_cli_land_branch_lands(repo, capsys, monkeypatch):
+    sha = pi_commit(repo)
+    patch_all(monkeypatch, 'run_tests', passing)
+    assert land(repo, '--branch', BRANCH, '--commit', sha) == 0
+    head = head_of(repo.main)
+    last = said(capsys).splitlines()[-1]
+    assert head != repo.start and sha in last and head in last
+
+
+def test_cli_protected_ok_flag(repo, capsys, monkeypatch):
+    sha = pi_commit(repo, 'AGENTS.md', 'pi')
+    patch_all(monkeypatch, 'run_tests', passing)
+    assert land(repo, '--branch', BRANCH, '--commit', sha) == 1
+    assert 'AGENTS.md' in said(capsys) and head_of(repo.main) == repo.start
+    assert land(repo, '--branch', BRANCH, '--commit', sha, '--protected-ok') == 0
+    assert content(repo.main, 'AGENTS.md') == 'pi' + NL
+
+
+@pytest.mark.parametrize('words', [('--branch', BRANCH), ('--commit', 'SHA'), ('--branch', BRANCH, '--commit', 'SHA',
+                                                                                'plan.md'),
+                                   ('--protected-ok', 'plan.md', '1')])
+def test_cli_branch_usage(repo, capsys, words):
+    sha = pi_commit(repo)
+    before = main_state(repo)
+    assert land(repo, *[sha if word == 'SHA' else word for word in words]) == 2
+    assert USAGE_LINE in said(capsys)
+    assert main_state(repo) == before
