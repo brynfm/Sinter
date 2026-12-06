@@ -11,7 +11,7 @@ import dataclasses
 import json
 import math
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -162,6 +162,11 @@ def row_state(folder: Path, row_id: str, project: Path, today: str | None = None
         data = json.loads(path.read_text(encoding='utf-8')) if path is not None else None
     except (OSError, ValueError):
         return UNSEEN
+    return _state_from(data, project, today)
+
+
+def _state_from(data: object, project: Path, today: str | None) -> ChatState:
+    """row_state's reading of a state file's parsed text."""
     if not isinstance(data, dict) or not isinstance(data.get(core.KEY_PROJECT), str) \
             or os.path.normcase(data[core.KEY_PROJECT]) != os.path.normcase(str(project)):
         return UNSEEN
@@ -177,10 +182,12 @@ def row_state(folder: Path, row_id: str, project: Path, today: str | None = None
                      successor=successor, ended_at=ended)
 
 
-def write_bound(folder: Path, row_id: str, project: Path, bound: Bound | None) -> None:
+def write_bound(folder: Path, row_id: str, project: Path, bound: Bound | None,
+                check: Callable[[ChatState], bool] | None = None) -> bool:
     """Plan R5: a Pi row's state `bound` set (join) or removed (leave, release), under the core lock with
     STATE_LOCK_WAIT_S. The lock refused, or a set that cannot be written -> Refusal: never a silent skip (T1b-M1).
-    Removing from no file, another project's file or one without `bound`: nothing to do."""
+    Removing from no file, another project's file or one without `bound`: nothing to do. `check` (a takeover's mark,
+    review M5): the state as read under the lock fails it -> False, nothing written; else True."""
     path = core.state_file(folder, row_id)
     with core.locked(core.lock_file(path), STATE_LOCK_WAIT_S) as taken:
         if not taken:
@@ -189,11 +196,13 @@ def write_bound(folder: Path, row_id: str, project: Path, bound: Bound | None) -
             data = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             data = None
+        if check is not None and not check(_state_from(data, project, None)):
+            return False
         ours = isinstance(data, dict) and isinstance(data.get(core.KEY_PROJECT), str) \
             and os.path.normcase(data[core.KEY_PROJECT]) == os.path.normcase(str(project))
         if bound is None:
             if not ours or core.KEY_BOUND not in data:
-                return
+                return True
             data = {key: value for key, value in data.items() if key != core.KEY_BOUND}
         elif ours:
             data = {**data, core.KEY_BOUND: {core.BOUND_NAME: bound.name, core.BOUND_TREE: bound.tree}}
@@ -201,6 +210,7 @@ def write_bound(folder: Path, row_id: str, project: Path, bound: Bound | None) -
             raise Refusal(STATE_UNWRITTEN.format(path=path.as_posix()))
         if not core.write_atomic(path, data):
             raise Refusal(STATE_UNWRITTEN.format(path=path.as_posix()))
+    return True
 
 
 def chat_state(state_dir: Path, row_id: str, project: Path) -> ChatState:

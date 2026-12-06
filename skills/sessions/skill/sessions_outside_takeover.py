@@ -1,7 +1,7 @@
 """Successor takeover (j353 spec D3 [I4, R2-I1, R2-m8]; plan R5; ruling T4c-a): a joined Pi session whose runtime ended
 (/new, fork, resume) has its successor marked in its state by that runtime (hook `end`: `successor`, `endedAt`). The
 successor's `pi session join --role R` then takes the role over in one join, under the role's join lock
-(sessions_pi_session.join_own_tree): name, open jobs, grant, today's starts and current job move to its row; the old
+(sessions_pi_session.join_own_tree): name, open jobs, grant, its starts and current job move to its row; the old
 row is unbound (`bound` removed under the core lock) and its wake file deleted. Store calls through sessions_store's
 own functions only. Part of sessions.py, one module per area."""
 
@@ -13,43 +13,63 @@ from pathlib import Path
 import outside_hook_core as core
 import sessions_outside_rows as outside_rows
 import sessions_store as store
-from sessions_base import _parse_moment
+from sessions_base import _parse_moment, Refusal
 from sessions_coordination import _coordinator_from
 from sessions_store import Connection
 
+QUEUE_LOST = ('Taking {name} over would drop queued work {jobs} from the coordinator queue: nothing changed. Tell the '
+              'coordinator.')  # review M7, carried decision 6 (as merge)
+
+
+class NameBound(Refusal):
+    """The name bound to another row (texts.bound): a join losing that race keeps the role's tree (the winner's)."""
+
+
+def marks(state: outside_rows.ChatState, successor: str) -> bool:
+    """Whether a row's state marks `successor` as the session that took it over: `successor` names it and `endedAt` is
+    not before the last `seenAt` (no hook call since the end; hook `end` may stamp both in one write, the same
+    second). A stamp present but not a moment (review M4): False, fail closed."""
+    ended, seen = _parse_moment(state.ended_at), _parse_moment(state.seen_at)
+    return state.successor == successor and ended is not None \
+        and (state.seen_at is None or (seen is not None and ended >= seen))
+
 
 def succeeded_by(folder: Path, row: str, successor: str, project: Path) -> bool:
-    """Whether `row`'s state (this project's) marks `successor` as the session that took it over: `successor` names it
-    and `endedAt` is not before the last `seenAt` (no hook call since the end; hook `end` may stamp both in one write,
-    the same second). No mark, another successor, a hook call after the end (the old session runs on, or was resumed),
-    or another project's state: False, the join stays BOUND (spec D3)."""
-    state = outside_rows.row_state(folder, row, project)
-    ended, seen = _parse_moment(state.ended_at), _parse_moment(state.seen_at)
-    return state.successor == successor and ended is not None and (seen is None or ended >= seen)
+    """Whether Pi row `row`'s state (this project's) marks `successor` (marks). Not a Pi row (review M3), no mark,
+    another successor, a hook call after the end (the old session runs on, or was resumed), or another project's
+    state: False, the join stays BOUND (spec D3)."""
+    return outside_rows.harness_of(row) == outside_rows.PI \
+        and marks(outside_rows.row_state(folder, row, project), successor)
 
 
-def take_over(conn: Connection, folder: Path, project: Path, holder: dict, own: dict, name: str,
-              stamp: str) -> outside_rows.Bound | None:
+def take_over(conn: Connection, folder: Path, project: Path, holder: dict, own: dict, name: str, stamp: str,
+              bound_text: str) -> outside_rows.Bound | None:
     """In join's open write transaction, under the role's join lock: `holder` (the payload of the row bound to `name`,
     which succeeded_by found marking the caller) hands the role to `own` (the caller's payload). The name; the starts
-    of the coordinator's open day, grant stamps kept (clearance neither resets nor leaks), earlier days' stay; the
-    grant (the coordinator's record, written before the jobs move: its queue as read still names the holder, so it
-    queues nothing back, as external release); the open jobs, the current one current again. Last the holder's `bound`
-    removed under the core lock: refused -> Refusal, the transaction rolls back, nothing changed. Returns that `bound`
-    (None: it had none) for the caller to put back when its own `bound` write or the commit fails."""
+    of the coordinator's open day and every start under the moved grant's stamp, whatever its day (a roll carries a
+    grant unchanged; review I1), stamps kept: clearance neither resets nor leaks; other days' starts stay. The grant
+    and the coordinator's plan items for the holder (as merge; review M6), written before the jobs move (its queue as
+    read still names the holder, so it queues nothing back, as external release; an open queued job lost -> Refusal,
+    review M7). The open jobs, the current one current again. Last the holder's `bound` removed under the core lock,
+    the mark checked again under it (review M5: resumed since -> NameBound with `bound_text`); refused -> Refusal, the
+    transaction rolls back, nothing changed. Returns that `bound` (None: it had none) for the caller to put back when
+    its own `bound` write or the commit fails."""
     old_row, new_row = holder['sessionId'], own['sessionId']
     data = store.read_coordinator(conn)
     coordinator = _coordinator_from(data) if data is not None else None
     today = coordinator.day.id if coordinator is not None and coordinator.day is not None else None
+    grants = data.get('grants') if data is not None else None
+    grant = grants.get(old_row) if isinstance(grants, dict) else None
+    granted = grant.get('granted') if isinstance(grant, dict) else None
     starts = holder.get('starts') or []
-    moved = [start for start in starts if today is not None and start.get('day') == today]
+    moved = [start for start in starts if (today is not None and start.get('day') == today)
+             or (isinstance(granted, str) and start.get('by') == 'grant' and start.get('grant') == granted)]
     store.write_session(conn, {**holder, 'name': None, 'starts': [start for start in starts if start not in moved],
                                'updatedAt': stamp}, stamp)
     store.write_session(conn, {**own, 'name': name, 'pid': None, 'procStart': None, 'cwd': str(project),
                                'starts': [*(own.get('starts') or []), *moved], 'updatedAt': stamp}, stamp)
-    grants = data.get('grants') if data is not None else None
-    if data is not None and isinstance(grants, dict) and old_row in grants:
-        store.write_coordinator(conn, {**data, 'grants': _grant_moved(grants, old_row, new_row)}, stamp)
+    if data is not None:
+        _write_coordinator(conn, data, old_row, new_row, name, stamp)
     gone, into = store.key_of(conn, old_row), store.key_of(conn, new_row)
     if gone is not None and into is not None:
         current = store.current_job(conn, gone)
@@ -57,8 +77,36 @@ def take_over(conn: Connection, folder: Path, project: Path, holder: dict, own: 
         if current is not None:
             store.make_current(conn, current['id'], stamp)
     cleared = outside_rows.row_state(folder, old_row, project).bound
-    outside_rows.write_bound(folder, old_row, project, None)
+    if not outside_rows.write_bound(folder, old_row, project, None, check=lambda state: marks(state, new_row)):
+        raise NameBound(bound_text)
     return cleared
+
+
+def _write_coordinator(conn: Connection, data: dict, old_row: str, new_row: str, name: str, stamp: str) -> None:
+    """The coordinator's record with the holder's grant and plan items under the successor's row id; written only
+    when one moves. Every open queued job still open after (the queue as read written back), else Refusal."""
+    raw_grants, plan = data.get('grants'), data.get('plan')
+    grants: dict = raw_grants if isinstance(raw_grants, dict) else {}
+    grant_moves = old_row in grants
+    items = plan if isinstance(plan, list) else []
+    plan_moves = any(isinstance(item, dict) and item.get('sessionId') == old_row for item in items)
+    if not grant_moves and not plan_moves:
+        return
+    changed = dict(data)
+    if grant_moves:
+        changed['grants'] = _grant_moved(grants, old_row, new_row)
+    if plan_moves:
+        changed['plan'] = [{**item, 'sessionId': new_row, 'name': name}
+                           if isinstance(item, dict) and item.get('sessionId') == old_row else item for item in items]
+    before = _open_queued(conn)
+    store.write_coordinator(conn, changed, stamp)
+    lost = before - _open_queued(conn)
+    if lost:
+        raise Refusal(QUEUE_LOST.format(name=name, jobs=', '.join(f'j{number}' for number in sorted(lost))))
+
+
+def _open_queued(conn: Connection) -> set[int]:
+    return {job['id'] for job in store.job_list(conn, None, False) if job['origin'] == 'queued'}
 
 
 def _grant_moved(grants: dict, old_row: str, new_row: str) -> dict:
@@ -68,7 +116,7 @@ def _grant_moved(grants: dict, old_row: str, new_row: str) -> dict:
 
 
 def drop_wake(folder: Path, row: str) -> None:
-    """After the takeover's commit: the old row's wake file (core.wake_file) deleted, its runtime ended. Best effort: a
-    file another process holds open stays, unread."""
+    """After the takeover's commit: the old row's wake file (core.wake_file, given the state folder the caller holds:
+    review M8) deleted, its runtime ended. Best effort: a file another process holds open stays, unread."""
     with contextlib.suppress(OSError, ValueError):
         core.wake_file(row, folder).unlink(missing_ok=True)

@@ -24,6 +24,7 @@ import sessions_room
 import sessions_store as store
 from sessions_base import NO_WINDOW, Refusal, _stamp
 from sessions_files import _payload, _reading, _writing
+from sessions_outside_takeover import NameBound  # the takeover raises it too (review M5)
 from sessions_pi_clone import MAX_TREE_MB, MIN_FREE_GB, SKIP_LFS  # parity-tested copies of the hook's values
 from sessions_pi_state import pid_lock
 from sessions_worktrees import _blocks, _unquote
@@ -58,10 +59,6 @@ def run_session(env: Mapping[str, str], now: datetime, args: argparse.Namespace)
 
 
 # -- join: one lock per role, the checks, the tree, the row ------------------------------------------------------------
-
-
-class NameBound(Refusal):
-    """The name bound to another row (texts.bound): a join losing that race keeps the role's tree (the winner's)."""
 
 
 def _join_checks(row: str, name: str, kept: Collection[str], payloads: list[dict], harness: outside.Harness,
@@ -132,7 +129,8 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
                     store.write_session(conn, {**own, 'name': name, 'pid': None, 'procStart': None,
                                                'cwd': str(caller.project), 'updatedAt': stamp}, stamp)
                 else:
-                    cleared = takeover.take_over(conn, folder, caller.project, holder, own, name, stamp)
+                    cleared = takeover.take_over(conn, folder, caller.project, holder, own, name, stamp,
+                                                 harness.texts.bound.format(name=name))
                 outside_rows.write_bound(folder, caller.row_id, caller.project, bound)
                 written = True
     except BaseException as error:
