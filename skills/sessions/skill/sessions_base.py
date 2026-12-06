@@ -58,11 +58,9 @@ REOPEN_WAIT_MINUTES = 10
 REOPEN_FILE = 'reopen.json'  # {id, at}: the mod writes, the claude-board extension claims by renaming it to
 REOPEN_CLAIMED_FILE = 'reopen.claimed.json'  # R21: same content; holds the place until registered or the wait passes
 REOPEN_FAILED_FILE = 'reopen-failed.json'  # {id: local date}: the mod's sessions whose 2nd reopen did not start
-# j169: the coordinator opens and closes tabs while the user is away. Same dashboard folder. The claude-board extension
-# writes presence (a project window focused and used lately: the user is at the PC) and what it opened; Python owns
-# every rule on them.
-PRESENT_MINUTES = 10  # a focus this recent = present: remote stays on after return until a prompt elsewhere (D1)
-PRESENCE_FILE = 'presence.json'  # {at: ISO}: the extension, each minute while focused and active; missing = not present (j182)
+# j169: the coordinator opens and closes tabs, the same at the PC and away. Same dashboard folder. The claude-board
+# extension writes what it opened and which tab was in use; Python owns every rule on them.
+USER_QUIET_MINUTES = 30  # j169 R3: seen this recently = in use; the coordinator never closes it (ruling (2))
 SEEN_FILE = 'seen.json'  # {id: ISO}: the tab in front while focused and active, or `sessions.py seen` (j209)
 SEEN_KEEP_DAYS = 30  # seen.json entries older than this dropped on write (j209 U1)
 FRESH_START_SECONDS = 60  # a state change this soon after its process start = the start (a reload), no finished work
@@ -350,9 +348,9 @@ def _parse_moment(text: str | None) -> datetime | None:
         return None
     try:
         moment = datetime.fromisoformat(text[:-1] + '+00:00' if text.endswith('Z') else text)
-    except ValueError:
+        return moment.astimezone(timezone.utc) if moment.tzinfo is not None else None
+    except (ValueError, OverflowError):  # OverflowError: past datetime's range once in UTC (9999-12-31T23:59-01:00)
         return None
-    return moment.astimezone(timezone.utc) if moment.tzinfo is not None else None
 
 
 def _read_proc(path: str) -> str:

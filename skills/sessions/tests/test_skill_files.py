@@ -219,11 +219,18 @@ def test_remote_rules_exist_and_the_coordinator_points_to_them():
     assert len(remote.split()) <= 350
     for words in ('remote --buzz', 'ask --for', '--answer'):
         assert words in remote, words
-    # j169 final review M4: without the mod the coordinator relays the board's lines and asks a close itself
-    no_mod = ' '.join(remote.split()).split('Without the mod:')[1]
-    for words in ('`open me`', '`auto close`', 'sessions.py close-ask NAME', 'board extension'):
-        assert words in no_mod, words
+    # j169 rev 3 (R6): open and close are the same at the PC and away: the rule lives in coordinator.md §7; remote.md
+    # only relays the board's lines to the phone
+    flat = ' '.join(remote.split())
+    for words in ('`open me`', '`auto close`', 'to the phone', 'coordinator.md §7'):
+        assert words in flat, words
+    assert 'close-ask' not in flat and 'away (remote on' not in flat
     coordinator = text('coordinator.md')
+    auto = ' '.join(coordinator.split('## 7. Auto days')[1].split('## 8.')[0].split())
+    for words in ('at the PC and away alike', 'USER_QUIET_MINUTES',
+                  'No mod: `sessions.py close-ask NAME` on an `auto close` row',
+                  'Mod-reopened sessions record no memories; decisions live in notes.'):
+        assert words in auto, words
     assert 'remote.md' in coordinator
     assert len(coordinator.split()) <= 2000
 
@@ -472,7 +479,7 @@ def test_owner_decisions_go_to_notes_and_a_handover_quotes_the_printed_hits():  
     auto = coordinator.split('## 7. Auto days')[1].split('## 8.')[0]  # review Important 1: auto picks keep the order
     assert 'each session through its next delivery point, approved work in progress first, until total spent' in auto
     remote = ' '.join(text('remote.md').split())
-    assert 'Mod-reopened sessions record no memories; decisions live in notes.' in remote
+    assert 'Mod-reopened sessions record no memories; decisions live in notes.' in auto  # j169 R6: moved from remote.md
     assert len(remote.split()) <= 350
 
 

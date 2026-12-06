@@ -985,7 +985,7 @@ def build_parser() -> argparse.ArgumentParser:
     triaging = commands.add_parser('triage', help='done: end of a triage turn, stamps today so the board stops asking')
     triaging.add_argument('words', nargs='*', help='done')
     closing = commands.add_parser('close-ask', help="ask the board extension to close a session's tab the board marks "
-                                                    "auto close (the user away, reopened by the coordinator, idle)")
+                                                    "auto close (reopened by the coordinator, idle, not used lately)")
     closing.add_argument('session', help='the session: its name, or the start of its id')
     seeing = commands.add_parser('seen', help="mark a session seen now: the board stops saying `finished, not seen`")
     seeing.add_argument('session', help='the session: its name or the start of its id; all = every running '

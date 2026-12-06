@@ -18,8 +18,6 @@ from sessions_base import (config_root, FILES_DIR, find_transcript, process_stat
 from sessions_files import load_session_files
 from sessions_agreement import _script_path
 from sessions_directory import build_directory, Directory, _mine, _session_caller
-from sessions_mode import AUTONOMOUS, read_mode
-from sessions_remote import read_remote
 from sessions_merge import CLOSE_FIRST, _handoff, MergePlan, plan_merge
 from sessions_merge_check import run_merge_check
 from sessions_merge_files import not_tracked, not_tracked_lines
@@ -74,7 +72,6 @@ class SourceFacts:
 class PlanFacts:
     sources: tuple[SourceFacts, ...]  # the plan's tabs (every source resolved), in close order
     target_note: str | None  # the target's note now
-    reopens: bool  # the project may reopen closed sessions: autonomous, or remote on (reopens once the user is away)
     script: str  # sessions.py's path, as the agreement names it
     backup: str  # the snapshot folder
 
@@ -210,8 +207,7 @@ def read_facts(plan: MergePlan, env: Mapping[str, str], directory: Directory) ->
         (running[directory.aliases.get(sid, sid)] for sid in ids if directory.aliases.get(sid, sid) in running),
         None)) for name, ids, _ in (tabs[at] for at in _close_order(tabs)))
     mine, _ = _mine(plan.caller, files)
-    return PlanFacts(sources, mine.note if mine is not None else None,
-                     read_mode(root) == AUTONOMOUS or read_remote(root).on, _script_path(config),
+    return PlanFacts(sources, mine.note if mine is not None else None, _script_path(config),
                      (root / FILES_DIR / 'backup').as_posix())
 
 
@@ -261,7 +257,7 @@ def _tabs(plan: MergePlan, facts: PlanFacts) -> list[str]:
             lines.append(NO_HANDOFF.format(name=source.name))
         elif source.handoff_old:
             lines.append(OLD_HANDOFF.format(name=source.name))
-    if facts.reopens and plan.tabs:  # remote on: the mod reopens them as soon as the user steps away
+    if plan.tabs:  # j169 R1: the mod reopens closed sessions in every project, at the PC or away
         lines.append(PAUSE_REOPEN.format(names=', '.join(who.name for who in plan.tabs)))
     return lines
 

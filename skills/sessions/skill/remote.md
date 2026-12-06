@@ -18,9 +18,6 @@ messages, one question at a time.
   but was not marked: `sessions.py ask --for S --at-pc <id>`. Push, history, settings, CLAUDE.md, memory: done in
   your own window or wait; never by relay.
 - **Ideas, pause, mode, pace by phone:** same commands as at the PC (§4, §8).
-- **Open and close while away** (remote on, VS Code not in use): the mod reopens planned sessions with ready work and
-  closes the ones it reopened once idle with nothing queued. Without the mod: relay the board's `open me` and
-  `auto close` lines; `sessions.py close-ask NAME` asks the board extension to close it (`auto close` marks
-  only a tab the mod opened).
+- **Open and close:** the same as at the PC (coordinator.md §7); relay the board's `open me` and `auto close` lines
+  to the phone.
 - **`not seen`** (board): idle since the user last looked; relayed -> `sessions.py seen NAME` (or `all`).
-- Mod-reopened sessions record no memories; decisions live in notes.

@@ -71,7 +71,7 @@ def test_board_json_carries_the_reopen_fields(tmp_path):
     plan(tmp_path, 'add', 'UI', 1, 'j4')
     data = board_json(tmp_path, sid=SID_C, pid=102)
     assert data['reopenWaitMinutes'] == REOPEN_WAIT_MINUTES
-    assert data['reopenAttended'] is False  # j169 D2: = away; remote off here (test_auto_close covers on)
+    assert 'reopenAttended' not in data  # j169 R1: every project reopens; no presence gate
     assert data['reopening'] is None
     assert data['planNotRunning'] == [{'item': 'p1', 'id': SID_D}]
     assert data['day']['room'] is True and data['day']['shareSpent'] is None

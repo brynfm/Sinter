@@ -39,7 +39,7 @@ script in this folder, run as SKILL.md says. Examples: SFX + VFX -> `effects`.
 3. Show user the plan. Then `tabs:` lines, in printed order (waiter first):
    - `have SFX rewrite its handoff note, then close it (<status>)`: user asks SFX in its tab, then closes it.
    - `(SFX has no handoff note)` / `(SFX's handoff note is older than its last activity)`: have it write one first.
-   - `pause reopen for SFX, VFX until the merge is applied` (autonomous or remote on): advice only, nothing pauses;
+   - `pause reopen for SFX, VFX until the merge is applied` (every project reopens): advice only, nothing pauses;
      tell the user to leave them closed till applied.
    - After the closes: dry run again; apply only a plan whose readiness is `readiness: ready`.
 4. On the user's own word, typed in this window, for that plan -> same flags plus `--apply --plan <ID>`:

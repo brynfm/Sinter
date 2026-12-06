@@ -1,7 +1,6 @@
 """Tests for merge's dry-run text and command (j219 task 6, spec 2026-11-30 M1 dry run, M8): the sections in the
 spec's order, the tabs' close order, the reopen pause, handoff flags, transcript advice, the first prompt, the exit
 codes and the argument rules. Driven through the command line (`helpers.cli`) so the real transaction scope runs."""
-import json
 import os
 from datetime import timedelta
 from types import SimpleNamespace
@@ -14,7 +13,6 @@ import sessions_merge_text
 import sessions_store as store
 from helpers import NOW, SID_A, SID_B, SID_C, cli, jsonl, model_request, patch_all, project, with_spaces, write_record
 from sessions import Space
-from sessions_remote import Remote, write_remote
 from test_merge_plan import NOTE, SID_F, board, merged_before
 
 FROM = ('--from', 'SFX', '--from', 'VFX', '--note', NOTE)
@@ -125,25 +123,14 @@ def test_tab_order_waiter_already_first(tmp_path, monkeypatch, capsys):
 PAUSE = '  pause reopen for SFX, VFX until the merge is applied'
 
 
-def test_reopen_pause_line_autonomous(tmp_path, monkeypatch, capsys):
+def test_reopen_pause_line_in_every_project(tmp_path, monkeypatch, capsys):
+    """j169 R1, R7: every project reopens closed sessions (attended or autonomous, remote on or off, the user at the PC
+    or not), so the pause line always shows for closed sources."""
     folder = board(tmp_path, monkeypatch)
-    _, lines = run(tmp_path, capsys, *FROM)
-    assert PAUSE not in lines
-    with sessions._writing(folder) as conn:
-        store.set_setting(conn, 'mode', 'autonomous')
     _, lines = run(tmp_path, capsys, *FROM)
     assert PAUSE in section(lines, 'tabs:')
-
-
-def test_reopen_pause_line_remote_on_while_present(tmp_path, monkeypatch, capsys):
-    """Remote on reopens closed sources once the user steps away: the pause line shows though the user is present
-    now, typing the dry run."""
-    folder = board(tmp_path, monkeypatch)
-    dashboard = folder / sessions.FILES_DIR / 'dashboard'
-    dashboard.mkdir(parents=True, exist_ok=True)
-    (dashboard / 'presence.json').write_text(json.dumps({'at': NOW.isoformat()}), encoding='utf-8')
-    write_remote(folder, Remote(on=True, since=NOW.isoformat(), by=SID_A))
-    assert not sessions.away_of(folder, NOW).away
+    with sessions._writing(folder) as conn:
+        store.set_setting(conn, 'mode', 'autonomous')
     _, lines = run(tmp_path, capsys, *FROM)
     assert PAUSE in section(lines, 'tabs:')
 
@@ -154,7 +141,7 @@ def test_handoff_flags(tmp_path, monkeypatch, capsys):
     _, lines = run(tmp_path, capsys, *FROM)
     tabs = section(lines, 'tabs:')
     assert '  (SFX has no handoff note)' in tabs
-    assert not any('VFX' in line for line in tabs)
+    assert not any('VFX' in line for line in tabs if not line.startswith('  pause reopen'))  # j169 R7
 
 
 def stamp(at):

@@ -117,33 +117,34 @@ first, until total spent or all left waits on the user. Keep picks queued (`plan
 `1 place free` = ran dry.
 
 - Attended project: on the user's word, `day open --auto --total N` or
-  `day set --auto --total N`. Day end: tell the user what got done, what waits (§4), `day set --normal`, end
+  `day set --auto --total N`. Day end: tell the user what got done and waits (§4), `day set --normal`, end
   the heartbeat.
 - Autonomous project: the day rolls, auto, at its start hour. Day end: nothing; heartbeat stays.
 
-**The heartbeat.** The mod
-reads the board every two minutes and wakes you (`Heartbeat (coordinator mod):
-<reasons>`) only when something needs you. It runs when
-`.claude/session-roles/dashboard/board-data.js` is under five minutes old: then start no `/loop`; the mod ends
-one (CronDelete). **Without the mod**, before the user leaves a day running, give them
+**The heartbeat.** The mod reads the board every two minutes, wakes you (`Heartbeat (coordinator mod):
+<reasons>`) when needed; it runs while `.claude/session-roles/dashboard/board-data.js` is under five minutes old:
+start no `/loop`; the mod ends one (CronDelete). **Without the mod**, before the user leaves a day running:
 `/loop 30m Heartbeat: coordinator.md §7.` (outlasts a usage limit).
 Each wake: `advance` (send its `Send` lines), `board --brief`, then:
 
-- `cleared: k of N left` with k above 0, `idle for` some minutes, no `waits on`, no `stuck,` or `run:` line. Send it
+- `cleared: k of N left` (k > 0), `idle for`, no `waits on`, `stuck,` or `run:` line. Send it
   once (two a tick, longest idle first), noted in the notebook: `Carry on
   from <your name> (<your id>): if your task stopped part way (a usage limit or an error), carry on from your
   status line. If you wait on an agent of yours, reply "Waiting on an agent" and keep waiting. If you need the
-  user, send Stuck.` No reply by the next tick: stuck (§4). The mod sends it (`the mod sent X Carry on`): note that. `after the mod's Carry
-  on`: stuck (§4); `did not reach it`: send it yourself.
-- `cleared: 0 of N left`, idle, no Done from it: read its status line. Its last task finished: grant from its
-  `next:` (by `j<id>`). Not finished: send the Carry on above.
+  user, send Stuck.` No reply next tick: stuck (§4). `the mod sent X Carry on`: note it; `after the mod's
+  Carry on`: stuck (§4); `did not reach it`: send it yourself.
+- `cleared: 0 of N left`, idle, no Done: last task finished (status line) -> grant from its `next:` (by `j<id>`);
+  else Carry on.
 - No `cleared:` line, no `stuck,` or `parked:`, idle, a `next:` of approved work: grant it.
-- `waits:` S waits on cold X: grant and wake X, other work for S, or wait.
-- A free place and approved work: grant and hand it out (§4).
-- `Stuck work: N (board)` in the brief: read `board` for its lines. `[unpicked Nh]`: ask that session once, never re-send the
-  work. `[unanswered Nh]` wait: ask the waited-on session once. `[answered: run wait --done]`: tell the waiter to.
-  `; for <user>`: past twice its age, already in their Needs you: leave it. A session `unknown`: its process
-  unchecked; `(may be waiting: …)` counts as waiting on the user (§4).
+- `waits:` S on cold X: grant and wake X, other work for S, or wait.
+- Free place, approved work: grant, hand out (§4).
+- `Stuck work: N (board)` in the brief: read `board`. `[unpicked Nh]`: ask it once, never re-send the
+  work. `[unanswered Nh]`: ask the waited-on once. `[answered: run wait --done]`: tell the waiter to.
+  `; for <user>`: past twice its age, in Needs you: leave it. `unknown`: unchecked;
+  `(may be waiting: …)` = on the user (§4).
+- **Open and close**, at the PC and away alike: the mod reopens planned sessions with ready work, closes those it
+  reopened once idle, nothing queued, unused for USER_QUIET_MINUTES. No mod: `sessions.py close-ask NAME` on an
+  `auto close` row. Mod-reopened sessions record no memories; decisions live in notes.
 
 ## 8. Suggesting sessions
 
