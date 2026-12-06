@@ -199,6 +199,24 @@ def test_main_logs_start_then_decision_with_every_field(tmp_path, capsys):
     assert decision.paths == (README,) and decision.reason == 'allowed'
 
 
+def test_start_line_is_synced_before_deciding(tmp_path, monkeypatch, capsys):
+    """T8 fix M5: start line appended and fsynced before classify runs (a guard killed mid-decision leaves it)."""
+    policy_path = write_policy(tmp_path)
+    synced: list[int] = []
+    real_fsync, real_classify = os.fsync, guard.classify
+    monkeypatch.setattr(os, 'fsync', lambda handle: (synced.append(handle), real_fsync(handle))[1])
+    seen: list[tuple[list[str], int]] = []
+
+    def classify(*arguments):
+        seen.append(([line.phase for line in log_of(tmp_path)], len(synced)))
+        return real_classify(*arguments)
+
+    monkeypatch.setattr(guard, 'classify', classify)
+    assert run_main(policy_path, hook_input()) == 0
+    assert seen == [(['start'], 1)]
+    assert len(synced) == 2  # start line, decision line
+
+
 def test_fallback_ids_unique_per_run(tmp_path, capsys):
     policy_path = write_policy(tmp_path)
     call = hook_input()
