@@ -37,7 +37,6 @@ TEMPLATE_FILES = {
     'sinter.py': 'print("sinter")\n',
     'docs/plan.md': 'owner plan\n',
     'docs/sub/deep.md': 'owner deep\n',
-    'docs/macos-clone.md': 'colleague doc\n',
     'docs/linux-team-sandbox.md': 'colleague doc\n',
     'skills/x/docs/notes.md': 'skill notes\n',
     'skills/x/docs/sub/more.md': 'more notes\n',
@@ -49,7 +48,6 @@ TEMPLATE_FILES = {
 }
 EXPECTED_MARKED = [
     '/docs/** export-ignore publish-ignore',
-    '/docs/macos-clone.md -export-ignore -publish-ignore',
     '/docs/linux-team-sandbox.md -export-ignore -publish-ignore',
     '/skills/*/docs export-ignore publish-ignore',
     '/skills/*/docs/** export-ignore publish-ignore',
@@ -183,12 +181,17 @@ def zipped(members):
 # D5: the outgoing tree
 
 
+def test_the_colleague_doc_is_linux_team_sandbox_only():
+    assert checks.COLLEAGUE_DOCS == frozenset({'docs/linux-team-sandbox.md'})
+    assert 'macos-clone' not in (ROOT / '.gitattributes').read_text(encoding='utf-8')
+    assert not (ROOT / 'docs/macos-clone.md').exists()
+
+
 def test_build_tree_drops_docs_keeps_colleague_docs(repo):
     good = head(repo)
     tree, ignored = checks.build_tree(repo, good)
     paths = tree_paths(repo, tree)
-    assert sorted(path for path in paths if path.startswith('docs/')) == ['docs/linux-team-sandbox.md',
-                                                                         'docs/macos-clone.md']
+    assert sorted(path for path in paths if path.startswith('docs/')) == ['docs/linux-team-sandbox.md']
     assert not [path for path in paths if re.match(r'skills/[^/]+/docs/', path)]
     assert not [path for path in paths if path.startswith('mods/docs/')]
     for kept in ('tests/test_thing.py', 'skills/x/tests/test_y.py', 'skills/x/skill/SKILL.md', 'mods/m/main.py',

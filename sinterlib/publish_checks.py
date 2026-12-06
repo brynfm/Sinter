@@ -43,7 +43,7 @@ INDEX_CONFIGS = ('core.splitIndex=false', 'core.untrackedCache=false', 'core.fsm
 PUBLIC_TERMS = {'sinter', 'sinter@example.invalid'}  # the publish identity: in every shared commit by design
 FORMER_PUBLIC_TERMS = OLD_PUBLIC_TERMS  # the old publish identity: still in every shared commit from before
 TEXT, ZIP, GZIP, BINARY, UNREADABLE = 'text', 'zip', 'gzip', 'other binary', 'unreadable archive'
-COLLEAGUE_DOCS = frozenset({'docs/macos-clone.md', 'docs/linux-team-sandbox.md'})  # the -publish-ignore paths
+COLLEAGUE_DOCS = frozenset({'docs/linux-team-sandbox.md'})  # the -publish-ignore paths
 # Owner-docs areas (root .gitattributes marks them): a path here, outside COLLEAGUE_DOCS, not ignored -> refuse.
 # A guard only: the exclusion list stays .gitattributes alone.
 OWNER_DOCS = re.compile(r'(?:docs|skills/[^/]+/docs|mods/docs)(?:/|$)')

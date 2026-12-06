@@ -33,7 +33,7 @@ FILES = {
     'README.md': 'readme of the kit\n',
     'sinter.py': 'print("kit")\n',
     'docs/plan.md': 'owner plan\n',
-    'docs/macos-clone.md': 'colleague doc\n',
+    'docs/linux-team-sandbox.md': 'colleague doc\n',
     'skills/x/skill/SKILL.md': 'skill\n',
     'tests/test_thing.py': 'def test_thing(): pass\n',
 }
@@ -237,7 +237,7 @@ def test_first_publish_one_root_commit_both_refs(fresh):
     assert f'Publish: {new} from good {good[:7]} (7 added, 0 changed, 0 removed). Check: pass' in lines
     assert lines[-1] == "Set the default branch to main in the repository's settings."
     published = git(fresh.shared, 'ls-tree', '-r', '--name-only', new).splitlines()
-    assert 'docs/macos-clone.md' in published and 'docs/plan.md' not in published
+    assert 'docs/linux-team-sandbox.md' in published and 'docs/plan.md' not in published
 
 
 def test_apply_pushes_atomic_two_refspecs(world, monkeypatch):

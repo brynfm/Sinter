@@ -159,8 +159,7 @@ def test_every_path_after_keep_local_is_quoted():
     assert 'keep-local "<path>"' in skill_text() and 'keep-local <path>' not in skill_text()
 
 
-SHIPPED_TEXT = ['README.md', 'INSTALL.md', '.claude', 'skills', 'mods', 'rules', 'docs/linux-team-sandbox.md',
-                'docs/macos-clone.md']
+SHIPPED_TEXT = ['README.md', 'INSTALL.md', '.claude', 'skills', 'mods', 'rules', 'docs/linux-team-sandbox.md']
 
 
 def test_no_shipped_text_puts_sinter_under_the_projects_folder():

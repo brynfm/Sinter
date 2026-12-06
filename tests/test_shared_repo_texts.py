@@ -37,9 +37,3 @@ def test_install_coder_pins_are_shared_hashes():
     assert 'SINTER_URL = "<the shared repo\'s git URL>"' in install
     assert 'a commit id from the owner\'s private repository does not exist there' in install
     assert re.search(r'Take the commit from the shared repository\'s main history, never from a pull request', install)
-
-
-def test_macos_clone_doc_is_about_the_shared_repository():
-    doc = one_line(text_of('docs/macos-clone.md'))
-    assert 'invited to the shared Sinter repository' in doc and '<the shared repo URL the owner gives you>' in doc
-    assert 'private' not in doc

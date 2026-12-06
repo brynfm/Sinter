@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not 
 
 NOW = datetime(2026, 10, 30, 9, 15, 0)
 SHIPPED = ['sinter.py', 'sinterlib/pack.py', 'skills/alpha/SKILL.md', 'skills/alpha/skill/tool.py', 'mods/guard/hook.py',
-           'rules/one.md', 'README.md', 'docs/linux-team-sandbox.md', 'docs/macos-clone.md']  # the two colleague docs
+           'rules/one.md', 'README.md', 'docs/linux-team-sandbox.md']  # the colleague doc
 LEFT_OUT = ['docs/2026-10-01-notes.md', 'docs/scan/data.json', 'skills/alpha/docs/design.md',
             'skills/alpha/tests/test_tool.py', 'mods/docs/guide.md', 'mods/guard/tests/test_hook.py',
             'tests/test_sinter.py', 'mods/look/test/look.test.js', 'machine.local.json',
@@ -72,7 +72,7 @@ def test_every_repo_path_the_readme_names_is_in_the_zip(tmp_path):
     # j786 review M8: a zip colleague follows README's pointers; the real README and .gitattributes, real git archive
     readme = ''.join((ROOT / name).read_text(encoding='utf-8') for name in ('README.md', 'INSTALL.md'))
     named = sorted({rel for rel in README_PATH.findall(readme) if (ROOT / rel).is_file()})
-    assert 'docs/linux-team-sandbox.md' in named and 'docs/macos-clone.md' in named
+    assert 'docs/linux-team-sandbox.md' in named
     folder = tmp_path / 'Sinter'
     for rel in named + ['sinter.py', 'docs/2026-10-01-notes.md']:
         (folder / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -305,16 +305,16 @@ def test_a_private_name_counts_as_a_whole_word_in_every_tracked_text_file(tmp_pa
 
 
 def test_private_hits_skip_publish_ignored(tmp_path):
-    """D7: docs/ is tracked in the private repo and never published: a name there is no leak. The two colleague docs
-    publish, so they are scanned; a path nobody marks publish-ignore stays scanned."""
+    """D7: docs/ is tracked in the private repo and never published: a name there is no leak. The colleague doc
+    publishes, so it is scanned; a path nobody marks publish-ignore stays scanned."""
     folder = repo(tmp_path)
     for rel in ('docs/2026-10-01-notes.md', 'skills/alpha/docs/design.md', 'mods/docs/guide.md',
-                'docs/macos-clone.md', 'rules/one.md'):
+                'docs/linux-team-sandbox.md', 'rules/one.md'):
         (folder / rel).write_text('rustapp here.\n', encoding='utf-8')
     git(folder, 'add', '-A')
     git(folder, 'commit', '-q', '-m', 'two')
     names_file(folder, 'rustapp\n')
-    assert pack.private_hits(folder) == ['docs/macos-clone.md: rustapp', 'rules/one.md: rustapp']
+    assert pack.private_hits(folder) == ['docs/linux-team-sandbox.md: rustapp', 'rules/one.md: rustapp']
 
 
 def test_a_name_marked_exact_matches_only_in_that_case(tmp_path):

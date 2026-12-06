@@ -5,8 +5,7 @@
 # (pack's dirty check reads it per path).
 # publish-ignore: never published to the shared repo (j205 spec D5); only on these docs lines.
 /docs/** export-ignore publish-ignore
-# ...except the two colleague docs README points at. No `/docs` line: it would skip the folder whole.
-/docs/macos-clone.md -export-ignore -publish-ignore
+# ...except the colleague doc README points at. No `/docs` line: it would skip the folder whole.
 /docs/linux-team-sandbox.md -export-ignore -publish-ignore
 /skills/*/docs export-ignore publish-ignore
 /skills/*/docs/** export-ignore publish-ignore
