@@ -547,6 +547,15 @@ SHELL_FORM_ROWS = [
     ('cd ~/.claude && ./cat settings.json', guard.TAMPER),
     ('cd ~/.claude && cat settings.json', guard.ALLOW),
     ('ls | xargs ./cat', guard.REVIEW),
+    # A1: a leading `NAME+=VALUE` is an assignment, never the program. U2: --upload-pack/-u/--receive-pack runs a command.
+    ('X+=1 setx A 1', guard.REAL_ROOT),
+    ('X+=1 rm -rf ~/dev', guard.TAMPER),
+    ('A=1 B+=2 ls', guard.ALLOW),
+    ('git clone -u "setx X 1" R d', guard.REVIEW),
+    ('git fetch --upload-pack=x R', guard.REVIEW),
+    ('git ls-remote --upload-pack x R', guard.REVIEW),
+    ('git clone --upload=x R d', guard.REVIEW),
+    ('git pull --receive-pack=x R', guard.REVIEW),
 ]
 
 

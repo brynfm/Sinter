@@ -101,6 +101,8 @@ GIT_CONFIG_WRITES = frozenset({'--unset', '--unset-all', '--remove-section', '--
                                '--replace-all', '--edit', '-e',
                                'edit', 'set', 'unset', 'rename-section', 'remove-section'})  # T8 fix4 K4: subcommands
 GIT_CONFIG_READ_FORMS = ('get', 'list')  # T8 fix4 K4: `git config get|list` as its first name
+GIT_PACK_COMMANDS = frozenset({'clone', 'fetch', 'ls-remote', 'pull', 'push'})  # T8 fix4 U2: take a pack program
+GIT_PACK_OPTIONS = ('--upload-pack', '--receive-pack')  # any prefix (`--upload`), `-u` in a short cluster: a command
 GIT_VARIABLE = 'GIT_'  # T8 fix4 K3: any word naming one (any case: Windows) steers git
 GIT_SAFE_VARIABLES = frozenset({'GIT_TERMINAL_PROMPT=0', 'GIT_PAGER=CAT'})  # upper-cased whole words
 GIT_VALUE_GLOBALS = frozenset({'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env'})
@@ -114,7 +116,7 @@ _DRIVE = re.compile(r'[A-Za-z]:')
 _URL = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*://')
 _VARIABLE = re.compile(r'(?i:\$env:)(?P<pwsh>[A-Za-z_]\w*)|\$\{(?P<braced>[A-Za-z_]\w*)\}|\$(?P<plain>[A-Za-z_]\w*)'
                        r'|%(?P<cmd>[A-Za-z_][\w()]*)%')
-_ASSIGNMENT = re.compile(r'[A-Za-z_]\w*=')
+_ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*\+?=')  # T8 fix4 A1: `NAME+=` assigns too
 _CMD_SWITCH = re.compile(r'/{1,2}[A-Za-z?]+(:\S*)?')
 _CMD_RUN_SWITCH = re.compile(r'/{1,2}[CcKk]')
 _SHELL_RUN_FLAG = re.compile(r'-[A-Za-z]*c[A-Za-z]*')
@@ -1122,6 +1124,10 @@ def _git_findings(effective: list[str]) -> list:
         or len(names) == 1
     if subcommand == 'config' and (GIT_CONFIG_WRITES.intersection(arguments) or not reads):
         findings.append((REVIEW, 'git config writes a setting'))
+    if subcommand in GIT_PACK_COMMANDS and any(  # T8 fix4 U2
+            len(name := word.split('=', 1)[0]) > 2 and any(option.startswith(name) for option in GIT_PACK_OPTIONS)
+            or word.startswith('-') and not word.startswith('--') and 'u' in word for word in arguments):
+        findings.append((REVIEW, f'git {subcommand} runs an upload-pack or receive-pack command'))
     return findings
 
 
