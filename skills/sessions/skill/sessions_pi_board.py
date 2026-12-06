@@ -1,6 +1,7 @@
 """Pi runs on the board and in agent counts (spec D2 ownership, D7 board, j240). A live run counts as a running agent of
 the session that dispatched it: merge and retire refuse that session while it lives. The board's one `pi` line, the
-`pi` key of the board JSON, the dispatcher's unreviewed runs. Reads only, never raises. One PiSnapshot per board,
+`pi` key of the board JSON, the dispatcher's unreviewed runs, the GPU and local model server lines (text board only,
+j272). Reads only, never raises. One PiSnapshot per board,
 merge plan or roadmap build: the run records are read once, however many sessions ask. Part of sessions.py, one module
 per area (j207)."""
 
@@ -13,8 +14,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from sessions_pi_state import (ENDED_STATES, MODELS_FILE, RUN, RUNS_FOLDER, RunView, _run_order, load_models,
-                               provider_spend, read_ledger, read_run, state_dir)
+from sessions_gpu import BOARD_UNREACHABLE, gpu_lines
+from sessions_pi_state import (ENDED_STATES, MODELS_FILE, RUN, RUNS_FOLDER, STATE_ENV, RunView, _run_order,
+                               load_models, provider_spend, read_ledger, read_run, state_dir)
 
 MONEY = '${usd:.2f}'
 UNREVIEWED = 'pi: {runs} done, not reviewed: pi verdict RUN accepted|rejected, then pi land RUN or pi clean RUN.'
@@ -127,7 +129,24 @@ class PiSnapshot:
         if summary is None:
             return []
         waiting = self.unreviewed(session_id) if session_id else []
-        return [pi_line(summary)] + ([UNREVIEWED.format(runs=', '.join(waiting))] if waiting else [])
+        return [pi_line(summary), *self.machine_lines(now)] + (
+            [UNREVIEWED.format(runs=', '.join(waiting))] if waiting else [])
+
+    def machine_lines(self, now: datetime) -> list[str]:
+        """The GPU's lines (record unreachable: one short line) and each local model server's. Read only: no lock
+        taken, gpu.json and server.json never written. sessions.py gpu and pi local status say the same."""
+        if self.state is None:
+            return []
+        env = {STATE_ENV: str(self.state)}
+        try:
+            lines = gpu_lines(env, now)
+        except Exception:  # GpuUnreachable or worse: the board always answers
+            lines = [BOARD_UNREACHABLE]
+        try:
+            import sessions_pi_server  # lazy: it imports the GPU module and the process seams
+            return lines + sessions_pi_server.status_lines(env, now)
+        except Exception:
+            return lines
 
 
 def pi_snapshot(env: Mapping[str, str] | None = None, state: Path | None = None) -> PiSnapshot:

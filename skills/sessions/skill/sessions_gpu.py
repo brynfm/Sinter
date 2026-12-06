@@ -43,6 +43,8 @@ PID = re.compile(r'[1-9][0-9]*')
 GPU_BUSY = 'Another command is changing the GPU record ({holder}): run again in a moment. Its lock: {path}.'
 UNREACHABLE = 'GPU record unreachable: {path} ({detail})'
 NOT_CHECKED = '{error}: not checked.'
+STALE_NOTE = 'GPU: {kind} step of {holder} ran past its time and was released as stale (held since {since}).'
+BOARD_UNREACHABLE = 'GPU: record unreachable: sessions.py gpu says why.'
 HELD_BY = 'GPU held by {kind}: {holder}. Wait: you will be told when it is free.'
 OWN_HOLD = 'GPU held by your own engine step{job}: run sessions.py gpu release{flag}, then run again.'
 FOREIGN_MODEL = ('GPU used by a local model loaded outside Sinter at {url}: unload it, then run again. No wake will '
@@ -617,7 +619,10 @@ def refused_text(holder: Holder, root: str | os.PathLike[str], session: str) -> 
 def gpu_line(env: Mapping[str, str], now: datetime) -> str:
     """The board's line (D5b): `GPU: free` | `GPU: <kind>, <session> <job> (<project>)`, then `; waiting: ...`.
     Read only: a holder a lock-holding read would release is left out, never removed here."""
-    record = _load(gpu_path(env))
+    return _line(_load(gpu_path(env)), now)
+
+
+def _line(record: _Record, now: datetime) -> str:
     live = [holder for holder in record.holders if _ended(holder, now, _max_minutes(record), None) is None]
     held = '; '.join(f'{kind}, ' + ', '.join(holder_text(holder) for holder in live if holder.kind == kind)
                      for kind in KINDS if any(holder.kind == kind for holder in live))
@@ -626,6 +631,21 @@ def gpu_line(env: Mapping[str, str], now: datetime) -> str:
         line += '; waiting: ' + ', '.join(f'{_who(waiter.session, waiter.job, waiter.root)} for {waiter.kind}'
                                           for waiter in record.waiters)
     return line
+
+
+def _stale_text(note: Mapping[str, Any]) -> str:
+    def field(key: str) -> str:
+        value = note.get(key)
+        return value if isinstance(value, str) else ''
+    return STALE_NOTE.format(kind=field('kind'), holder=_who(field('session'), field('job'), field('root')),
+                             since=field('since') or 'unknown')
+
+
+def gpu_lines(env: Mapping[str, str], now: datetime) -> list[str]:
+    """`gpu` and the board: gpu_line, then one line per stale note (an engine step released as too old; gpu.json
+    keeps a note KEEP_HOURS). One read of the record; nothing written."""
+    record = _load(gpu_path(env))
+    return [_line(record, now), *dict.fromkeys(_stale_text(note) for note in record.stale)]  # a repeat shows once
 
 
 def wake_lines(waiters: list[Waiter], root: str | os.PathLike[str]) -> list[str]:
@@ -704,7 +724,7 @@ def run_gpu(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Na
             set_need(env, project, job or '', kind, now)
             print(NEED_SET.format(job=job, kind=kind) if kind else NEED_CLEARED.format(job=job))
             return 0
-        print('\n'.join([gpu_line(env, now), *wake_lines(freed_waiters(env), project)]))
+        print('\n'.join([*gpu_lines(env, now), *wake_lines(freed_waiters(env), project)]))
         return 0
     except GpuBusy as busy:
         if verb != 'take':

@@ -1,6 +1,7 @@
 """Pi runs on the board and in agent counts (j240 Task 7b, spec D2 ownership, D7 board): the `pi` line, the board JSON's
 `pi` key, a live run as an agent of its dispatcher (merge refuses it), the dispatcher's unreviewed runs. Temp state
 only: SINTER_PI_STATE is the conftest's temp folder."""
+import json
 import os
 from datetime import timedelta
 from pathlib import Path
@@ -8,10 +9,13 @@ from pathlib import Path
 import pytest
 
 import sessions
+import sessions_gpu as gpu
 import sessions_pi_board as pi_board
 import sessions_pi_state as pi_state
-from helpers import NOW, SID_A, SID_B, alive, crew
+from helpers import NOW, SID_A, SID_B, alive, crew, project
 from sessions_base import process_creation_time
+from sessions_land_state import pid_view
+from sessions_pi_local import local_root
 from sessions_pi_state import Budget, ModelEntry, Models, append_ledger, save_models, write_record
 from test_board_json import board_json
 from test_merge_plan import board as merge_board
@@ -264,3 +268,71 @@ def test_ledger_unreadable_shows_no_unreviewed_and_no_summary(tmp_path, monkeypa
     monkeypatch.setattr(pi_board, 'read_ledger', locked)
     snapshot = pi_board.PiSnapshot(state)
     assert snapshot.unreviewed(SID_A) == [] and snapshot.summary(NOW) is None
+
+
+# -- the GPU and the local model server (j272 Task 8) ----------------------------------------------------------------
+
+
+def lines_of(state, session=SID_A):
+    models(state)  # idempotent: written before a test's snapshot of the files
+    return pi_board.pi_snapshot(state=state).board_lines(session, NOW)
+
+
+def files_under(state):
+    return {path: path.read_bytes() for path in state.parent.rglob('*') if path.is_file()}
+
+
+def short_name(root):
+    return Path(gpu.root_key(root)).name  # Windows folds case: the text shows the stored spelling
+
+
+def test_board_gpu_line_free(tmp_path, state):
+    crew(tmp_path)
+    assert lines_of(state)[1] == 'GPU: free'
+    assert 'GPU: free' in text_board(tmp_path)
+    assert not gpu.gpu_path({}).exists()  # a read never creates the record
+
+
+def test_board_gpu_line_holder_and_waiters(tmp_path, state):
+    alpha, beta = project(tmp_path, 'alpha'), project(tmp_path, 'beta')
+    assert gpu.take({}, 'engine', alpha, SID_A, 'j7', 'engine step', NOW, [], [], lambda root, job: True, None)[0]
+    waiter = gpu.Waiter(gpu.root_key(beta), SID_B, 'j9', 'local')
+    assert not gpu.take({}, 'local', beta, SID_B, 'j9', 'local step', NOW, [], [], lambda root, job: True, waiter)[0]
+    models(state)
+    before = files_under(state)
+    line = lines_of(state)[1]
+    assert line == (f'GPU: engine, {SID_A[:8]} j7 ({short_name(alpha)}); waiting: '
+                    f'{SID_B[:8]} j9 ({short_name(beta)}) for local')
+    assert files_under(state) == before  # the board only reads: nothing written, no lock file made
+
+
+def test_board_local_server_line(tmp_path, state):
+    own = os.getpid()
+    servers = local_root({}) / 'servers'
+    servers.mkdir(parents=True)
+    (servers / 'sinter-local.json').write_text(json.dumps({
+        'pid': own, 'start': process_creation_time(own), 'view': pid_view(), 'startedBy': 'hand',
+        'leases': [{'root': 'x', 'job': 'j7', 'run': '', 'keepUp': True, 'session': SID_A, 'sessionPid': None}]}),
+        encoding='utf-8')
+    models(state)
+    before = files_under(state)
+    assert lines_of(state)[2] == f'Local model: sinter-local up, started by hand, kept up by {SID_A[:8]} j7'
+    assert files_under(state) == before
+
+
+def test_board_shows_stale_notes_once(tmp_path, state):
+    alpha = project(tmp_path, 'alpha')
+    note = {'kind': 'engine', 'root': gpu.root_key(alpha), 'session': SID_A, 'job': 'j7', 'what': 'engine step',
+            'since': '2026-10-06T17:00:00Z', 'at': '2026-10-06T19:30:00Z'}
+    gpu.gpu_path({}).write_text(json.dumps({'holders': [], 'stale': [note, note]}), encoding='utf-8')
+    lines = lines_of(state)
+    expected = gpu.STALE_NOTE.format(kind='engine', holder=f'{SID_A[:8]} j7 ({short_name(alpha)})',
+                                     since='2026-10-06T17:00:00Z')
+    assert lines[1] == 'GPU: free' and lines.count(expected) == 1  # once, whatever the repeats and lines
+    assert gpu.gpu_lines({}, NOW) == lines[1:2] + [expected]  # the same text sessions.py gpu prints
+
+
+def test_board_gpu_record_unreachable_is_one_short_line(tmp_path, state):
+    gpu.gpu_path({}).write_text('{not json', encoding='utf-8')
+    lines = lines_of(state)
+    assert lines[1] == gpu.BOARD_UNREACHABLE and len(lines) == 2 and 'Traceback' not in ' '.join(lines)
