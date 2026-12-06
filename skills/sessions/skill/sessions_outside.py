@@ -331,7 +331,7 @@ def run_verb(env: Mapping[str, str], now: datetime, args: argparse.Namespace, ha
 def run_join(caller: OutsideCaller, role: str, now: datetime, harness: Harness) -> int:
     """Bind this session's row to <name_prefix><role> (a name on the externals list) and print the briefing. Same
     session, same name: the briefing again, nothing written. Another name held here, or this name bound to another
-    session: refused (no takeover)."""
+    session: refused (AG: no takeover; Pi: a successor's takeover, sessions_pi_session)."""
     name = harness.name_prefix + role.strip()
     if not valid_name(name):
         raise Refusal(BAD_ROLE.format(role=_one_line(role)))

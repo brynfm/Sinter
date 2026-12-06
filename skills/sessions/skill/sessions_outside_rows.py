@@ -75,6 +75,8 @@ class ChatState:
     cost_today: float | None = None  # USD on the day row_state was asked for; None: no cost kept, or no day asked
     extension_seen: str | None = None  # extensionSeenAt: the Pi extension has run (join needs it, plan R4)
     bound: Bound | None = None
+    successor: str | None = None  # the row id the old runtime's shutdown named (spec D3): its takeover's mark
+    ended_at: str | None = None  # endedAt: that shutdown
 
 
 UNSEEN = ChatState(None, None, False)
@@ -153,8 +155,8 @@ def _state_path(folder: Path, row_id: str) -> Path | None:
 
 def row_state(folder: Path, row_id: str, project: Path, today: str | None = None) -> ChatState:
     """The row's state file: its `project`, `seenAt`, `busy`; Pi's model, cost on `today` (a COST_DAY_FORMAT day),
-    extensionSeenAt, bound. Missing, damaged, or another project's (spec m1): UNSEEN. A value of the wrong kind: as
-    absent."""
+    extensionSeenAt, bound, successor, endedAt. Missing, damaged, or another project's (spec m1): UNSEEN. A value of
+    the wrong kind: as absent."""
     path = _state_path(folder, row_id)
     try:
         data = json.loads(path.read_text(encoding='utf-8')) if path is not None else None
@@ -163,14 +165,16 @@ def row_state(folder: Path, row_id: str, project: Path, today: str | None = None
     if not isinstance(data, dict) or not isinstance(data.get(core.KEY_PROJECT), str) \
             or os.path.normcase(data[core.KEY_PROJECT]) != os.path.normcase(str(project)):
         return UNSEEN
-    seen, model, extension = (data.get(key) for key in (core.KEY_SEEN_AT, core.KEY_MODEL, core.KEY_EXTENSION_SEEN_AT))
+    seen, model, extension, successor, ended = (
+        value if isinstance(value, str) else None for value in (data.get(key) for key in (
+            core.KEY_SEEN_AT, core.KEY_MODEL, core.KEY_EXTENSION_SEEN_AT, core.KEY_SUCCESSOR, core.KEY_ENDED_AT)))
     bound = data.get(core.KEY_BOUND)
     tree = bound.get(core.BOUND_TREE) if isinstance(bound, dict) else None
-    return ChatState(data[core.KEY_PROJECT], seen if isinstance(seen, str) else None, data.get(core.KEY_BUSY) is True,
-                     model=model if isinstance(model, str) else None, cost_today=_cost_on(data, today),
-                     extension_seen=extension if isinstance(extension, str) else None,
+    return ChatState(data[core.KEY_PROJECT], seen, data.get(core.KEY_BUSY) is True, model=model,
+                     cost_today=_cost_on(data, today), extension_seen=extension,
                      bound=Bound(bound[core.BOUND_NAME], tree if isinstance(tree, str) else None)
-                     if isinstance(bound, dict) and isinstance(bound.get(core.BOUND_NAME), str) else None)
+                     if isinstance(bound, dict) and isinstance(bound.get(core.BOUND_NAME), str) else None,
+                     successor=successor, ended_at=ended)
 
 
 def write_bound(folder: Path, row_id: str, project: Path, bound: Bound | None) -> None:

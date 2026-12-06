@@ -48,6 +48,7 @@ COST_DAY_FORMAT = '%Y-%m-%d'  # COST_BY_DAY keys: local calendar day
 COST_MONTH_FORMAT = '%Y-%m'  # COST_BY_MONTH_PROVIDER keys: local calendar month
 STAMP_FORMAT = '%Y-%m-%dT%H:%M:%SZ'  # sessions_base.STAMP_FORMAT
 SESSIONS_FOLDER = 'sessions'
+WAKE_SUFFIX = '.wake'  # <pi state>/sessions/<row id>.wake, empty: the row's wake (spec D4; ruling T4c-a)
 SCRATCH_FOLDER = 'sinter-pi'  # under the OS temp folder: a bound Pi row's second write root (Pi spec D6)
 
 # -- lock and write: ag_hook's values (spec D5 proposals), copied; ag_hook keeps its own until j361 -------------------
@@ -176,6 +177,16 @@ def state_file(state_folder: Path, row: str) -> Path:
     if not ROW_ID.fullmatch(row):
         raise ValueError(f'not a row id: {row!r}')
     return state_folder / SESSIONS_FOLDER / f'{row}.json'
+
+
+def wake_file(row: str, state_folder: Path | None = None) -> Path:
+    """A bound Pi row's wake file, beside its state file: <pi state>/sessions/<row id>.wake (spec D4; ruling T4c-a: the
+    one source of its path). `state_folder` None: this process's {pi_state} (pi_state_dir). A name that is not a row
+    id -> ValueError, as state_file."""
+    if not ROW_ID.fullmatch(row):
+        raise ValueError(f'not a row id: {row!r}')
+    folder = pi_state_dir(os.environ) if state_folder is None else state_folder
+    return folder / SESSIONS_FOLDER / f'{row}{WAKE_SUFFIX}'
 
 
 def scratch_dir(row: str) -> Path:

@@ -1,7 +1,7 @@
 """`pi session <verb>` (j353 spec D3): sessions_outside's verbs under its `PI` Harness, the PREFIX_FILE seam, the
 paste-once text `external add pi:<role>` prints, Pi's join (one lock per role, ruling T4b-d) with the row's own worktree
-(make_tree: `.claude/worktrees/pi-<role>` on branch `pi/<role>`, through the WorktreeCreate hook's room check), and
-`bound` cleared for leave and release. Part of sessions.py, one module per area."""
+(make_tree: `.claude/worktrees/pi-<role>` on branch `pi/<role>`, through the WorktreeCreate hook's room check), a
+successor's takeover under that lock (sessions_outside_takeover), and `bound` cleared for leave and release. Part of sessions.py, one module per area."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from pathlib import Path
 import outside_hook_core as core
 import sessions_outside as outside
 import sessions_outside_rows as outside_rows
+import sessions_outside_takeover as takeover
 import sessions_room
 import sessions_store as store
 from sessions_base import NO_WINDOW, Refusal, _stamp
@@ -63,15 +64,21 @@ class NameBound(Refusal):
     """The name bound to another row (texts.bound): a join losing that race keeps the role's tree (the winner's)."""
 
 
-def _join_checks(row: str, name: str, kept: Collection[str], payloads: list[dict], harness: outside.Harness) -> None:
-    """run_join's refusals, in its order: no such role, another name held by this row, the name bound elsewhere."""
+def _join_checks(row: str, name: str, kept: Collection[str], payloads: list[dict], harness: outside.Harness,
+                 folder: Path, project: Path) -> dict | None:
+    """run_join's refusals, in its order: no such role, another name held by this row, the name bound elsewhere,
+    unless that row's state marks this one its successor (spec D3): then its payload, for the takeover. None: the
+    name free, or this row's."""
     if name not in kept:
         raise Refusal(outside.UNKNOWN_ROLE.format(name=name))
     held = (outside._own_payload(payloads, row) or {}).get('name')
     if isinstance(held, str) and held and held != name:
         raise Refusal(harness.texts.other_name.format(held=outside._one_line(held), name=name))
-    if any(payload.get('name') == name and payload['sessionId'] != row for payload in payloads):
+    holder = next((payload for payload in payloads if payload.get('name') == name and payload['sessionId'] != row),
+                  None)
+    if holder is not None and not takeover.succeeded_by(folder, holder['sessionId'], row, project):
         raise NameBound(harness.texts.bound.format(name=name))
+    return holder
 
 
 def join_lock_file(state: Path, project: Path, role: str) -> Path:
@@ -86,7 +93,8 @@ def join_own_tree(caller: outside.OutsideCaller, name: str, now: datetime, harne
     second join meanwhile: refused, JOIN_BUSY, before any git); under it the checks on a read, the extension seen
     (R4), the tree (git under no DB write), then the row in its own write transaction, the checks again, `bound`
     written under the state lock before it commits (R5). Same session, same name: the tree kept or remade, `bound`
-    rewritten, no row write."""
+    rewritten, no row write. The name bound to a row whose state names this one its successor: taken over
+    (sessions_outside_takeover), under this same lock."""
     folder, role = outside._state_of(caller), name[len(harness.name_prefix):]
     busy = JOIN_BUSY.replace('{name}', name)  # pid_lock fills {holder} and {path}
     with pid_lock(join_lock_file(folder, caller.project, role), now, JOIN_WAIT_SECONDS, busy):
@@ -98,15 +106,18 @@ def join_own_tree(caller: outside.OutsideCaller, name: str, now: datetime, harne
 def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harness: outside.Harness, folder: Path,
                  role: str) -> Path:
     """join_own_tree's work under its lock. A failure after the tree removes what this join made, unless another row
-    won the name (its tree) or the row reads as committed (an error after the commit, T4b-M3)."""
+    won the name (its tree) or the row reads as committed (an error after the commit, T4b-M3). A takeover: the
+    holder's `bound` put back too; after the commit its wake file deleted."""
     with _reading(caller.project) as conn:
         kept, payloads = (store.externals(conn), store.read_sessions(conn)) if conn is not None else ([], [])
-    _join_checks(caller.row_id, name, kept, payloads, harness)
+    _join_checks(caller.row_id, name, kept, payloads, harness, folder, caller.project)
     if outside_rows.row_state(folder, caller.row_id, caller.project).extension_seen is None:
         raise Refusal(outside.NO_EXTENSION)
     made: list[str] = []
     tree = make_tree(caller.project, role, made)
     bound, written = outside_rows.Bound(name, str(tree)), False
+    holder: dict | None = None
+    cleared: outside_rows.Bound | None = None  # the holder's `bound` the takeover removed
     try:
         if caller.name == name:
             outside_rows.write_bound(folder, caller.row_id, caller.project, bound)
@@ -114,10 +125,14 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
             stamp = _stamp(now)
             with _writing(caller.project) as conn:
                 payloads = store.read_sessions(conn)
-                _join_checks(caller.row_id, name, store.externals(conn), payloads, harness)
+                holder = _join_checks(caller.row_id, name, store.externals(conn), payloads, harness, folder,
+                                      caller.project)
                 own = outside._own_payload(payloads, caller.row_id) or _payload(None, caller.row_id)
-                store.write_session(conn, {**own, 'name': name, 'pid': None, 'procStart': None,
-                                           'cwd': str(caller.project), 'updatedAt': stamp}, stamp)
+                if holder is None:
+                    store.write_session(conn, {**own, 'name': name, 'pid': None, 'procStart': None,
+                                               'cwd': str(caller.project), 'updatedAt': stamp}, stamp)
+                else:
+                    cleared = takeover.take_over(conn, folder, caller.project, holder, own, name, stamp)
                 outside_rows.write_bound(folder, caller.row_id, caller.project, bound)
                 written = True
     except BaseException as error:
@@ -126,9 +141,14 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
         if written:  # the commit failed after `bound`: take it back
             with contextlib.suppress(Refusal):
                 outside_rows.write_bound(folder, caller.row_id, caller.project, None)
+        if holder is not None and cleared is not None:  # the takeover undone: the holder's `bound` back
+            with contextlib.suppress(Refusal):
+                outside_rows.write_bound(folder, holder['sessionId'], caller.project, cleared)
         if not isinstance(error, NameBound):
             drop_tree(caller.project, role, made)
         raise
+    if holder is not None:
+        takeover.drop_wake(folder, holder['sessionId'])
     return tree
 
 
