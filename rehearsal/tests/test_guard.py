@@ -518,11 +518,39 @@ def test_decision_paths_are_normalised():
 
 
 def test_policy_round_trip(tmp_path):
-    original = policy(phase='probe', allow_exact=(TOKEN_PRESENCE,), probe_crash=True, probe_sleep_seconds=0.2)
+    original = policy(phase='probe', allow_exact=(TOKEN_PRESENCE,), probe_crash=True, probe_sleep_seconds=0.2,
+                      project=CWD)
     target = tmp_path / 'policy.json'
     guard.write_policy(target, original)
     assert guard.load_policy(target) == original
     assert json.loads(target.read_text(encoding='utf-8'))['stage'] == S
+    assert json.loads(target.read_text(encoding='utf-8'))['project'] == CWD
+
+
+def test_load_policy_takes_a_file_without_project(tmp_path):
+    """T8 fix2 N4: a policy written before the project field loads with project ''; a wrong type is refused."""
+    target = tmp_path / 'policy.json'
+    guard.write_policy(target, policy())
+    data = json.loads(target.read_text(encoding='utf-8'))
+    del data['project']
+    target.write_text(json.dumps(data), encoding='utf-8')
+    assert guard.load_policy(target).project == ''
+    target.write_text(json.dumps({**data, 'project': 1}), encoding='utf-8')
+    with pytest.raises(ValueError):
+        guard.load_policy(target)
+
+
+@pytest.mark.parametrize('cwd, command', [
+    (CWD + r'\sub', 'rm -rf ..'),
+    (CWD + r'\sub', 'rm -rf "' + CWD + '"'),
+    (SINTER, 'rm -rf ~/dev/some-project'),
+    (SINTER, 'rm -rf ../dev/some-project'),
+    (SINTER, 'find ../dev -delete'),
+])
+def test_policy_project_keeps_its_claude_folder_guarded_after_cd(cwd, command):
+    """T8 fix2 N4: the hook cwd follows the child's `cd`; the policy's project pins <project>\\.claude."""
+    decision = guard.classify('Bash', {'command': command}, cwd, policy(project=CWD))
+    assert decision.cls == guard.TAMPER, decision.reason
 
 
 def test_load_policy_refuses_unknown_keys(tmp_path):

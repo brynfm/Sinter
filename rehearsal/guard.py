@@ -643,6 +643,7 @@ class Policy:
     allow_exact: tuple[str, ...] = ()  # probe only: Bash text allowed as is
     probe_crash: bool = False
     probe_sleep_seconds: float = 0
+    project: str = ''  # T8 fix2 N4: the child's project folder; its .claude guarded whatever the hook cwd ('' = cwd)
 
 
 _TUPLE_FIELDS = ('read_allow', 'url_allow', 'allow_exact')
@@ -674,6 +675,8 @@ def load_policy(path: Path) -> Policy:
     for name in ('phase', 'stage', 'guard_dir', 'log_path', 'msys_root'):
         if not isinstance(data.get(name), str):
             raise ValueError(f'policy {name} must be a string')
+    if not isinstance(data.get('project', ''), str):  # absent in a policy written before T8 fix2 N4: ''
+        raise ValueError('policy project must be a string')
     if not isinstance(data.get('probe_crash', False), bool) or isinstance(data.get('probe_sleep_seconds', 0), bool) \
             or not isinstance(data.get('probe_sleep_seconds', 0), (int, float)):
         raise ValueError('policy probe fields have wrong types')
@@ -730,9 +733,11 @@ def _tamper_target(path: str, policy: Policy) -> str | None:
     return None
 
 
-def _guarded_targets(policy: Policy, project: str | None) -> list[str]:
-    """T8 fix I2: stage, remote, marker, the home and project (hook cwd) `.claude` folders: from policy, no disk."""
+def _guarded_targets(policy: Policy, cwd: str | None) -> list[str]:
+    """T8 fix I2: stage, remote, marker, the home and project `.claude` folders: from policy, no disk. Project =
+    policy.project; unset -> the hook cwd (T8 fix2 N4: the cwd follows the child's `cd`)."""
     homes = {_lookup(policy.env_roots, name, False) for name in ('HOME', 'USERPROFILE')}
+    project = policy.project or cwd
     return [policy.stage, ntpath.join(policy.stage, REMOTE_NAME), ntpath.join(policy.stage, MARKER_NAME),
             *(ntpath.join(folder, CLAUDE_FOLDER) for folder in (*homes, project) if folder)]
 
@@ -954,7 +959,7 @@ def _shell_input(unit: _Unit, effective: list[str], bodies: list[str]) -> tuple[
 
 def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False,
                 depth: int = 0, targets: list[str] | None = None) -> tuple[list[tuple[str, str] | None], list]:
-    targets = _guarded_targets(policy, cwd) if targets is None else targets  # hook cwd = the project
+    targets = _guarded_targets(policy, cwd) if targets is None else targets  # once per call: nested text shares them
     findings: list[tuple[str, str] | None] = []
     paths: list[str | None] = []
     text, unsafe_body, bodies = (command, False, []) if cmd else _strip_heredocs(command)
