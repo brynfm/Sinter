@@ -194,8 +194,8 @@ layout).
 The rules share Antigravity's always-on budget with your other rule files. When they go over it, Antigravity
 replaces the largest file with a pointer.
 
-If you set Sinter up in Antigravity by hand before, move the old plugin folder aside and remove the `~/.claude/skills`
-link first. The install refuses to write through a link.
+If you set this up in Antigravity by hand before (under either name), move the old plugin folder aside and remove the
+`~/.claude/skills` link first. The install refuses to write through a link.
 
 Set `PYTHON_BASIC_REPL=1` in your shell profile. It is a backstop to the guard: a bare `python` then exits at once
 instead of printing an error without end.
