@@ -63,15 +63,18 @@ test('changing to a plain theme updates the settings, through the theme event', 
   assert.deepEqual(fake.writes, [['chat.fontFamily', undefined, GLOBAL], ['chat.editor.fontFamily', undefined, GLOBAL]])
 })
 
-for (const [was, now] of [['CIDE Work Light', 'CIDE Light'], ['CIDE Work Dark', 'CIDE Dark']]) {
-  test(`the rename moves ${was} to ${now}, once: a later choice of the new CIDE Dark stands`, async () => {
+// The two labels before the first rename, paired from the table (so the loop holds across the product rename).
+const WORK = [3, 4].map(index => [look.OLD_THEMES[index], look.CURRENT_THEMES[index]])
+for (const [was, now] of WORK) {
+  test(`the rename moves ${was} to ${now}, once: a later choice of the current dark theme stands`, async () => {
     const state = { [look.APPLIED]: true }
     fake.settings = { 'workbench.colorTheme': was }
     await look.activate(context(state))
     assert.equal(fake.settings['workbench.colorTheme'], now)
-    fake.settings['workbench.colorTheme'] = 'CIDE Dark'
+    const dark = look.CURRENT_THEMES[2]
+    fake.settings['workbench.colorTheme'] = dark
     await look.activate(context(state))
-    assert.equal(fake.settings['workbench.colorTheme'], 'CIDE Dark')
+    assert.equal(fake.settings['workbench.colorTheme'], dark)
   })
 }
 

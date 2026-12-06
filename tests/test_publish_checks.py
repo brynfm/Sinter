@@ -744,3 +744,27 @@ def test_old_reflog_line_read(repo, monkeypatch):
     assert reasons_for('newp install: proven') == []
     assert reasons_for('oldp install: proven') == []
     assert len(reasons_for('another line')) == 1
+
+
+def test_c6_old_identity_history_allowed_before_boundary_only(repo, neutral_people, monkeypatch):
+    """A shared history of old-identity publish commits: C6 passes while every source is at or before the boundary."""
+    before, boundary, after, _ = history(repo)
+    monkeypatch.setattr(checks, 'PRE_SINTER_COMMIT', boundary)
+    tree = text(repo, 'rev-parse', 'HEAD^{tree}')
+
+    def chain(person, source, parent=None):
+        lines = [f'tree {tree}', *([f'parent {parent}'] if parent else []), f'author {person} {EPOCH} +0000',
+                 f'committer {person} {EPOCH} +0000']
+        return stored(repo, ('\n'.join(lines) + '\n\n' + publish_message(source)).encode())
+
+    old = chain('OldP <oldp@example.invalid>', before)
+    new = chain('NewP <newp@example.invalid>', after, old)
+    o = checks.Outgoing(repo=repo, new=new, good=after, shared_tip=old, ignored=frozenset(),
+                        message=publish_message(after), now=NOW)
+    assert checks.reach_only_publish(o) == []
+    assert checks.tip_is_publish(repo, old) == []
+    late = chain('OldP <oldp@example.invalid>', after)  # an old-identity commit claiming a source past the boundary
+    later = chain('NewP <newp@example.invalid>', after, late)
+    o = replace(o, new=later, shared_tip=late)
+    assert checks.reach_only_publish(o) == [f'C6 commit {late}: not a publish commit']
+    assert checks.tip_is_publish(repo, late) == [f'C7 shared tip {late}: not a publish commit']
