@@ -22,10 +22,12 @@ from cidelib import migrate_plan as plan_side
 from cidelib.config import config_dir
 from cidelib.migrate import PENDING_FILE
 from cidelib.migrate_plan import (
-    DEVICE_NAMES, NAMES_VERB, REHEARSAL_LINE, ROLLBACK_FILE, SESSIONS_SCRIPT, STAMP_TEXT, STEPS, StateFolder)
+    DEVICE_NAMES, NAMES_VERB, REHEARSAL_LINE, ROLLBACK_FILE, SESSIONS_SCRIPT, STAMP_FORMAT, STAMP_TEXT, STEPS,
+    StateFolder)
 from cidelib.migrate_store import (
     INSTALLED_FILE, RECORD_FILE, SAVED_DIR, SAVED_FILE, BulkList, CreatedList, NewDirs, Record, SavedSet, copy_back,
     format_listed, listing, read_end, read_saved, verb_restored, write_atomic)
+from cidelib.process import which_outside_start
 from cidelib.old_names import (
     MIGRATED_MARK, MIGRATION_DIR, NEW_EXTENSION, NEW_SESSION_PREFIX, NEW_STATE, OLD_EXTENSION, OLD_INSTALLER,
     OLD_MARKETPLACE, OLD_RECORD_KEY, OLD_SESSION_PREFIX, OLD_STATE)
@@ -36,11 +38,13 @@ YES_WORD = 'yes'  # the one typed yes over a non-empty listing
 ORPHAN_MARK = '.orphaned_at'  # Claude Code's mark in a cache folder whose marketplace was removed
 SESSIONS_DB_PARTS = ('.claude', 'session-roles', 'sessions.db')  # sessions_base.DATABASE under a project folder
 NAMES_REACHED = STEPS[STEPS.index('names') - 1]  # done = apply reached the names step: its verb may have run
-TEMP_NAME = r'\.[a-z0-9_]{8}\.tmp'  # migrate_store._temp_beside: mkstemp(prefix=name + '.', suffix='.tmp')
+TEMP_NAME = r'\.[a-z0-9_]{8}\.tmp(-wal|-shm|-journal)?'  # migrate_store._temp_beside: mkstemp(prefix=name + '.',
+# suffix='.tmp'), and its SQLite sidecars after a hard kill mid-copy (M-6)
 EDITOR_COMMANDS = ('code', 'code-insiders')  # probed with --list-extensions for the last step's flag
 EDITOR_TIMEOUT_SECONDS = 60
 NOTHING_TO_UNDO = 'nothing to undo: no migration record here'
 ROLLED_BACK = 'nothing to undo: rolled back already'
+DEFAULT_STAMP = 'stamp {stamp}: the last used (another: `migrate --rollback <stamp>`)'
 STOPPED = 'rollback stopped at {step}: fix what the lines above name, then run `migrate --rollback {stamp}` again'
 FIX_FORWARD = 'fix forward: rollback holds once a later install ran or Claude Code pruned the old cache (M-8)'
 
@@ -58,7 +62,8 @@ def ask(prompt: str) -> str:
 
 
 def _run_editor(args: list[str], env: Mapping[str, str]) -> tuple[int, str]:
-    exe = shutil.which(args[0], path=plan_side._env_value(env, 'PATH'))
+    """which_outside_start: Python 3.10, 3.11 on Windows search the starting folder first even with `path` (M-5)."""
+    exe = which_outside_start(args[0], which=lambda name: shutil.which(name, path=plan_side._env_value(env, 'PATH')))
     if exe is None:
         return 127, f'{args[0]}: not found'
     try:
@@ -133,8 +138,9 @@ def _under(path: Path, folder: Path) -> bool:
 
 
 def _delete(path: Path) -> None:
-    """A link (symlink, junction) itself, never its target; a folder whole; a file."""
-    if path.is_symlink() or path.is_junction():
+    """A link (symlink, junction) itself, never its target; a folder whole; a file. config.is_link: Path.is_junction
+    is Python 3.12+ (floor 3.10)."""
+    if config.is_link(path):
         try:
             path.unlink()
         except OSError:
@@ -188,16 +194,14 @@ def _new_record_commit(env: Mapping[str, str]) -> str | None:
 
 
 def rollback_refusals(stamp_dir: Path, env: Mapping[str, str]) -> list[str]:
-    """Before listing and start(), check and accept-loss runs too. C-3, I-1 always; M-8 only before the rollback
-    starts (its own steps remove the new record)."""
+    """Before listing and start(), check and accept-loss runs too. C-3, I-1, the pruned cache (M-8) always; M-8's
+    commit check only before the rollback starts (its own markers phase removes the new record)."""
     refusals = [f'{old}: the old state folder is missing: removing the new one would leave no state folder; put it '
                 'back, then run the rollback again' for old in Record(stamp_dir).old_dirs if not old.is_dir()]
     refusals += [f'bulk: {old} and {new} are both there: merge them or move one aside by hand, then run the rollback '
                  'again' for old, new in BulkList(stamp_dir).moves() if _exists(old) and _exists(new)]
-    if RollbackRecord(stamp_dir).open():
-        return refusals
     end = read_end(stamp_dir)
-    if end is not None and end.install_commit:
+    if end is not None and end.install_commit and not RollbackRecord(stamp_dir).open():
         commit = _new_record_commit(env)
         if commit != end.install_commit:
             refusals.append(f'an install ran after the migration install (record commit {commit or "none"}, '
@@ -277,10 +281,24 @@ def _reverse_names(undo: Undo, db: Path) -> list[str]:
             'hand, the rows written since are lost)']
 
 
+def _sweep_temps(path: Path) -> None:
+    """The temp siblings _temp_beside leaves beside `path` after a hard kill (carry 4, M-6)."""
+    if not path.parent.is_dir():
+        return
+    pattern = re.compile(re.escape(path.name) + TEMP_NAME, re.IGNORECASE)
+    for temp in path.parent.iterdir():
+        if pattern.fullmatch(temp.name) and temp.is_file() and not temp.is_symlink():
+            temp.unlink()
+
+
 def step_copy_back(undo: Undo) -> list[str]:
-    """(2) saved files back (carry 1: the verb's databases skipped), then each saved sessions.db by the verb."""
+    """(2) saved files back (carry 1: the verb's databases skipped), the temps beside each (apply's writes, a killed
+    copy_back; M-6), then each saved sessions.db by the verb. A verb-restored db's siblings: never migrate's, kept."""
     restored = verb_restored(undo.saved)
     copy_back(undo.saved, restored)
+    for key in undo.saved.files:
+        if not any(_under(Path(key), item) for item in restored):
+            _sweep_temps(Path(key))
     if not Record(undo.stamp_dir).done(NAMES_REACHED):
         return []
     return [line for db in restored if db.is_file() for line in _reverse_names(undo, db)]
@@ -298,11 +316,7 @@ def step_created(undo: Undo) -> list[str]:
         if bulk:
             lines += [f'created: {path} kept: bulk {new} still there' for new in bulk]
             continue
-        if path.parent.is_dir():
-            pattern = re.compile(re.escape(path.name) + TEMP_NAME, re.IGNORECASE)
-            for temp in path.parent.iterdir():
-                if pattern.fullmatch(temp.name) and temp.is_file() and not temp.is_symlink():
-                    temp.unlink()
+        _sweep_temps(path)
         if _exists(path):
             _delete(path)
     return lines
@@ -362,13 +376,15 @@ def last_step_lines(env: Mapping[str, str]) -> list[str]:
     checkout = Path(str(record.get(OLD_RECORD_KEY) or 'OLD_CHECKOUT'))
     installer = checkout / OLD_INSTALLER
     machine = record.get('machine') or 'MACHINE'
-    flag = f' --remove-extension {NEW_EXTENSION}' if _editor_holds_new(env) else ''
+    harnesses = plan_side.recorded_harnesses(env)
     lines = ['last step: the old install from its checkout at the recorded commit',
-             f'  git -C "{checkout}" checkout {record.get("commit") or "RECORDED_COMMIT"}',
-             f'  python "{installer}" install --machine {machine}{flag}   (its plan may list only: install '
-             f'{OLD_EXTENSION}, remove {NEW_EXTENSION}; reminder and policy lines aside; any other item: stop, report)',
-             f'  python "{installer}" install --machine {machine} --apply{flag}']
-    for harness in plan_side.recorded_harnesses(env):
+             f'  git -C "{checkout}" checkout {record.get("commit") or "RECORDED_COMMIT"}']
+    if config.CLAUDE in harnesses:  # M-4: an Antigravity-only machine never had the Claude install
+        flag = f' --remove-extension {NEW_EXTENSION}' if _editor_holds_new(env) else ''
+        lines += [f'  python "{installer}" install --machine {machine}{flag}   (its plan may list only: install '
+                  f'{OLD_EXTENSION}, remove {NEW_EXTENSION}; reminder and policy lines aside; any other item: stop, '
+                  'report)', f'  python "{installer}" install --machine {machine} --apply{flag}']
+    for harness in harnesses:
         if harness != config.CLAUDE:
             lines += [f'  python "{installer}" install --harness {harness}   (its plan must list no item, else stop '
                       'and report)', f'  python "{installer}" install --harness {harness} --apply']
@@ -378,15 +394,32 @@ def last_step_lines(env: Mapping[str, str]) -> list[str]:
 # --- the verb ---
 
 def _stamp_dir(env: Mapping[str, str], stamp: str | None) -> tuple[Path | None, str | None]:
-    """The named stamp's folder, else the last used one by name (stamps are times); None = none here."""
+    """The named stamp's folder, else the last used one (M-8; stamps are free text): the latest time name
+    (STAMP_FORMAT), else the newest record.json (saved.json, rollback.json for a folder without one); None = none."""
     folder = config_dir(env) / MIGRATION_DIR
     if stamp:
         if not STAMP_TEXT.fullmatch(stamp) or stamp.endswith('.') or DEVICE_NAMES.fullmatch(stamp):
             return None, f'stamp {stamp!r}: not a migration folder name'
         return folder / stamp, None
-    used = [each for each in sorted(folder.iterdir()) if each.is_dir() and any(
-        (each / name).is_file() for name in (RECORD_FILE, SAVED_FILE, ROLLBACK_FILE))] if folder.is_dir() else []
-    return (used[-1] if used else None), None
+    names = (RECORD_FILE, SAVED_FILE, ROLLBACK_FILE)
+    used = [each for each in folder.iterdir() if each.is_dir() and any(
+        (each / name).is_file() for name in names)] if folder.is_dir() else []
+    timed = [(when, each) for each in used if (when := _stamp_time(each.name)) is not None]
+    if timed:
+        return max(timed)[1], None
+    if not used:
+        return None, None
+    return max(used, key=lambda each: next((each / name).stat().st_mtime_ns for name in names
+                                           if (each / name).is_file())), None
+
+
+def _stamp_time(name: str) -> datetime | None:
+    """The time a STAMP_FORMAT name stands for; None for any other name (round trip: strptime takes short fields)."""
+    try:
+        when = datetime.strptime(name, STAMP_FORMAT)
+    except ValueError:
+        return None
+    return when if when.strftime(STAMP_FORMAT) == name else None
 
 
 def _states(env: Mapping[str, str], stamp_dir: Path | None) -> list[StateFolder]:
@@ -462,6 +495,9 @@ def migrate_rollback(env: Mapping[str, str], checkout: Path, stamp: str | None, 
         return refused([problem], None)
     if rehearse is not None:
         print(REHEARSAL_LINE.format(dir=rehearse.resolve()))
+    if not stamp and stamp_dir is not None:
+        say(DEFAULT_STAMP.format(stamp=stamp_dir.name))
+    if rehearse is not None:
         lines = plan_side.rehearse_refusals(env, checkout, plan_side.record_roots(env), rehearse,
                                             plan_side.real_roots())
         if not lines and stamp_dir is not None:
@@ -472,7 +508,11 @@ def migrate_rollback(env: Mapping[str, str], checkout: Path, stamp: str | None, 
     if lines:
         return refused(lines, stamp_dir)
     if stamp_dir is not None and RollbackRecord(stamp_dir).finished():
-        return nothing(ROLLED_BACK)
+        code = nothing(ROLLED_BACK)
+        if not check_only:  # M-3: a kill after finish() or a lost terminal: the last step's only copy is here
+            for line in last_step_lines(env):
+                say(line)
+        return code
     if stamp_dir is None or not any((stamp_dir / name).is_file() for name in (RECORD_FILE, SAVED_FILE)):
         return nothing(NOTHING_TO_UNDO)
     lines = rollback_refusals(stamp_dir, env)
