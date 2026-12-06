@@ -482,6 +482,23 @@ def test_protected_path_refused(repo, path):
     assert path in text and '--protected-ok' in text
 
 
+def test_main_rename_into_protected_refused(repo):
+    """Review I1: main moved x/foo.py to hooks/foo.py after the fork, the Pi branch edits x/foo.py. The branch side
+    shows only x/foo.py; the rebase follows the rename, so the landed range changes hooks/foo.py: refused naming it
+    before the tests; --protected-ok lands it."""
+    main_commit(repo, 'x/foo.py', NL.join(LINES), 'foo')
+    git_ok(repo.tree, 'merge', '-q', '--ff-only', 'main')  # the Pi branch takes main's x/foo.py
+    (repo.main / 'hooks').mkdir()
+    git_ok(repo.main, 'mv', 'x/foo.py', 'hooks/foo.py')
+    commit(repo.main, 'foo into hooks')
+    sha = pi_commit(repo, 'x/foo.py', NL.join(['pi', *LINES[1:]]), 'pi work')
+    text = refused(repo, sha)
+    assert 'hooks/foo.py' in text and '--protected-ok' in text
+    landed(repo, sha, protected_ok=True)
+    assert content(repo.main, 'hooks/foo.py') == NL.join(['pi', *LINES[1:]]) + NL
+    assert not (repo.main / 'x' / 'foo.py').exists() and stored(repo)['landed'] == [sha]
+
+
 @pytest.mark.parametrize('path', ['.pi/settings.json', 'AGENTS.md', 'hooks/guard.py'])
 def test_protected_ok_lands(repo, path):
     sha = pi_commit(repo, path, 'pi')

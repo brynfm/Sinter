@@ -126,11 +126,7 @@ def _landed(main: Path, common: Path, role: str, branch: str, commit: str, at: t
     if _is_ancestor(main, commit, head):
         raise LandError(1, ON_MAIN.format(commit=commit, target=target))
     since = _last_landed(main, record.landed, commit)  # ruling 4: only the commits after it replayed
-    base = since or _merge_base(main, head, commit, target)
-    touched = protected_paths((_name(changed) for changed in _changed(main, base, commit)), PROTECTED_BRANCH)
-    if touched and not protected_ok:
-        raise LandError(1, NL.join([PROTECTED.format(branch=branch, commit=commit), *('  ' + sanitize(item)
-                                                                                     for item in touched)]))
+    _protected_checked(main, branch, commit, (since or _merge_base(main, head, commit, target), commit), protected_ok)
     names = read_names(main)
     notes = _messages_checked(main, branch, f'{since or head}..{commit}', names)
     tree = landing_tree_path(common, role)
@@ -143,6 +139,7 @@ def _landed(main: Path, common: Path, role: str, branch: str, commit: str, at: t
         tip = _git_line(tree, 'rev-parse', '--verify', 'HEAD')
         if tip == head:
             raise LandError(1, NOTHING_LEFT.format(commit=commit, head=head, target=target))
+        _protected_checked(main, branch, commit, (head, tip), protected_ok)  # I1: the rebase follows main's renames
         prepared = Prepared(head, commit, tip, tree.resolve(), notes)
         tests = _tested(main / OUTPUT.format(role=role), branch, None, prepared, env, runner)
         moved = _main_at(main)
@@ -200,6 +197,16 @@ def _recovered(main: Path, common: Path, role: str, branch: str, target: str, re
     record.pending = None
     write_branch_record(common, role, record)
     return None
+
+
+def _protected_checked(main: Path, branch: str, commit: str, span: tuple[str, str], protected_ok: bool) -> None:
+    """Dev note 2: the protected paths `span` (base, tip) changes refused unless --protected-ok. Run twice: on the
+    branch side before any tree (cheap early refusal), then on the landed range after the rebase (main's rename of a
+    file the branch edits moves the edit into the new path)."""
+    touched = protected_paths((_name(changed) for changed in _changed(main, *span)), PROTECTED_BRANCH)
+    if touched and not protected_ok:
+        raise LandError(1, NL.join([PROTECTED.format(branch=branch, commit=commit), *('  ' + sanitize(item)
+                                                                                     for item in touched)]))
 
 
 def _role(main: Path, branch: str) -> str:
