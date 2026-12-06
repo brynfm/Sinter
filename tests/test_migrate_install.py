@@ -839,6 +839,35 @@ def test_pending_per_harness(tmp_path, plan_seams):
     assert _pending(built) == [] and _listed(built) == []
 
 
+@pytest.mark.parametrize('how', ['update', 'clear', 'missing'])
+def test_end_rewrite_failure_keeps_pending(tmp_path, plan_seams, monkeypatch, how):
+    """T13c-m1: the end rewrite or the flag clear fails: Check: FAIL, both flags kept, end.json as it was; end.json
+    gone names the rollback (another install fails the same way)."""
+    built, checkout = _migrated(tmp_path / 'machine')
+    stamp_dir = _stamp_dir(built)
+    end_file = stamp_dir / migrate_store.END_FILE
+    end_before = end_file.read_bytes()
+
+    def fail(*args, **kwargs):
+        raise OSError('disk full')
+
+    if how == 'update':
+        monkeypatch.setattr(migrate_install, 'update_end', fail)
+    elif how == 'clear':
+        monkeypatch.setattr(migrate_install, 'clear_pending', fail)
+    else:
+        end_file.unlink()
+    code, out = _install(built, checkout)
+    assert code == 1 and out.splitlines()[-1] == statusing.CHECK_FAIL, out
+    assert sorted(_pending(built)) == sorted(config.HARNESSES)
+    if how == 'missing':
+        assert f'run `migrate --rollback {STAMP}`' in out and 'run the same install again' not in out, out
+        assert not end_file.exists()
+        return
+    assert 'could not finish taking this install' in out and 'run the same install again' in out, out
+    assert how == 'clear' or end_file.read_bytes() == end_before
+
+
 @pytest.mark.parametrize('how', ['check', 'stop', 'verify'])
 def test_install_failure_keeps_pending_and_end(tmp_path, plan_seams, monkeypatch, how):
     """Check: FAIL (its own cause, or migrate --verify's: M5) or a stop part way: the flag stays, end.json unchanged."""

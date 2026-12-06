@@ -19,13 +19,15 @@ from sinterlib import status as statusing
 from sinterlib.migrate import PENDING_FILE
 from sinterlib.migrate_end import migrate_clean
 from sinterlib.migrate_plan import ROLLBACK_FILE
-from sinterlib.migrate_store import read_end, stamp_folders, update_end, write_atomic
+from sinterlib.migrate_store import END_FILE, read_end, stamp_folders, update_end, write_atomic
 from sinterlib.old_names import MIGRATION_DIR
 
 VERIFY_CAUSE = 'Migrate verify: {line}'  # M5: a problem after the migration's install = a cause of Check: FAIL
 TAKEN_LINE = 'Migration {stamp}: its end state takes this install\'s writes; the {harness} install is no longer pending.'
-END_FAILED = ('Migration {stamp}: its end state could not take this install\'s writes ({error}); the {harness} install '
-              'stays pending: run the same install again.')
+END_FAILED = ('Migration {stamp}: could not finish taking this install\'s writes into its end state ({error}); the '
+              '{harness} install stays pending: run the same install again.')
+END_MISSING = ('Migration {stamp}: its end state ({end}) is missing or unreadable, so no install can take its writes '
+               '({error}); the {harness} install stays pending: run `migrate --rollback {stamp}`, then start over.')
 CLEAN_ERROR = 'migrate --clean stopped: {error}; the next install tries again.'
 
 
@@ -131,9 +133,10 @@ def check_lines(env: Mapping[str, str], ctx, python_ok: bool, made: Path | None,
     if stamp_dir is not None:
         try:
             _take_end(stamp_dir, ctx, made, now)
-        except (OSError, ValueError) as error:
-            failed = END_FAILED.format(stamp=stamp_dir.name, harness=ctx.harness,
-                                       error=f'{type(error).__name__}: {error}')
+        except (OSError, ValueError) as error:  # T13c-m1: end.json gone -> another install fails the same way
+            text = END_MISSING if read_end(stamp_dir) is None else END_FAILED
+            failed = text.format(stamp=stamp_dir.name, harness=ctx.harness, end=stamp_dir / END_FILE,
+                                 error=f'{type(error).__name__}: {error}')
             return [*checked[:-1], failed, statusing.CHECK_FAIL]
         lines.append(TAKEN_LINE.format(stamp=stamp_dir.name, harness=ctx.harness))
     return [*checked[:-1], *lines, *_clean(env, now), checked[-1]]
