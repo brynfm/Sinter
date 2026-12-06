@@ -40,6 +40,7 @@ MARKER_NAME = '.sinter-rehearsal'  # = sinterlib.rehearsal_seam.MARKER (test pin
 REMOTE_NAME = 'remote'
 DEV_NULL = '/dev/null'
 CREDENTIALS_NAME = '.credentials.json'
+CLAUDE_FOLDER = '.claude'
 FILE_TOOLS = ('Read', 'Write', 'Edit')
 REAL_ROOT_PROGRAMS = frozenset({'cmdkey', 'setx', 'reg', 'schtasks', 'pwsh', 'powershell', 'taskkill', 'kill',
                                 'stop-process', 'ssh', 'scp',
@@ -502,15 +503,15 @@ def _switches(unit: _Unit, effective: list[str]) -> bool:
     return unit.cmd or bool(effective) and _program_name(effective[0]) == 'cmd'
 
 
-def _unit_path_words(unit: _Unit) -> list[tuple[str, bool]]:
-    """(path word, is the program word) of one simple command: path-like words, redirection targets, the `cd`
-    target (bare words too). Only argv[0]'s own occurrence counts as the program (F: no exemption elsewhere)."""
+def _unit_path_words(unit: _Unit) -> list[tuple[str, bool, bool]]:
+    """(path word, is the program word, is a redirection target) of one simple command: path-like words,
+    redirection targets, the `cd` target (bare words too). Only argv[0]'s own occurrence counts as the program."""
     indices = _argv_indices(unit)
     words = [unit.tokens[index][1] for index in indices]
     effective = _effective(words)
     program_index = indices[len(words) - len(effective)] if effective else None
     switches = _switches(unit, effective)
-    found: list[tuple[str, bool]] = []
+    found: list[tuple[str, bool, bool]] = []
     redirection = None
     for index, (kind, text) in enumerate(unit.tokens):
         if kind == 'r':
@@ -520,18 +521,22 @@ def _unit_path_words(unit: _Unit) -> list[tuple[str, bool]]:
             operator, redirection = redirection, None
             if operator.startswith('<<') or (operator.endswith('&') and re.fullmatch(r'\d+|-', text)):
                 continue  # heredoc delimiter, here-string data, fd duplication
-            found.append((text, False))
+            found.append((text, False, True))
         elif not (switches and _CMD_SWITCH.fullmatch(text)):
-            found.extend((part, index == program_index and part == text) for part in _candidates(text))
-    if effective and _program_name(effective[0]) in CD_PROGRAMS:
+            found.extend((part, index == program_index and part == text, False) for part in _candidates(text))
+    if _changes_folder(effective):
         target = _cd_target(effective)
-        if target is not None and target not in [word for word, _ in found]:
-            found.append((target, False))
+        if target is not None and target not in [word for word, _, redirected in found if not redirected]:
+            found.append((target, False, False))
     return found
 
 
 def _unit_paths(unit: _Unit) -> list[str]:
-    return [word for word, _ in _unit_path_words(unit)]
+    return [word for word, _, _ in _unit_path_words(unit)]
+
+
+def _changes_folder(effective: list[str]) -> bool:
+    return bool(effective) and _program_name(effective[0]) in CD_PROGRAMS
 
 
 def _bare_words(unit: _Unit, effective: list[str]) -> list[str]:
@@ -677,9 +682,11 @@ def _tamper_target(path: str, policy: Policy) -> str | None:
         return 'stage'
     canonical = _canonical(path)
     name, parent = ntpath.basename(canonical), ntpath.basename(ntpath.dirname(canonical))
-    if fnmatch.fnmatchcase(name, 'settings*.json') or (parent == '.claude' and name.startswith('settings')):
+    if fnmatch.fnmatchcase(name, 'settings*.json') or (parent == CLAUDE_FOLDER and name.startswith('settings')):
         return 'settings'
-    if _WILDCARD.search(canonical) and _could_be('.claude', parent) \
+    if _could_be(CLAUDE_FOLDER, name):  # T8 fix M4: a folder-level write (`cp -r x ~/.claude`) reaches settings
+        return 'settings'
+    if _WILDCARD.search(canonical) and _could_be(CLAUDE_FOLDER, parent) \
             and any(_could_be(probe, name) for probe in ('settings.json', 'settings.local.json')):
         return 'settings'
     return None
@@ -872,14 +879,22 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
         effective = _effective(_words(unit))
         findings.extend(_program_findings(effective, policy))
         remote_ok = _git_reads_remote(unit, effective, running, policy)
-        for word, runs in _unit_path_words(unit):
+        changes_folder = _changes_folder(effective)  # T8 fix M4, R3, R4: `cd x` writes nothing; its redirections do
+        for word, runs, redirected in _unit_path_words(unit):
             path = normalise(word, running, policy.env_roots, policy.msys_root)
             paths.append(path)
-            findings.append(_judge_path(path, policy, write=not quiet, runs=runs, remote_ok=remote_ok))
-        for word in _bare_words(unit, effective):  # `cd ~/.claude && rm settings.json`: a name in the stage
+            write = not quiet and (redirected or not changes_folder)
+            findings.append(_judge_path(path, policy, write=write, runs=runs, remote_ok=remote_ok))
+        for word in _bare_words(unit, effective):  # `cd ~/.claude && rm settings.json`: a name in that folder
             path = normalise(word, running, policy.env_roots, policy.msys_root)
-            finding = _judge_path(path, policy, write=not quiet, remote_ok=remote_ok) \
-                if path is not None and under(path, policy.stage) else None
+            if running is None:  # T8 fix M3: folder lost after `popd`, `cd -`, a `pushd` swap
+                finding = (REVIEW, f'name in an unknown folder: {word}')
+            elif path is None:
+                finding = None
+            elif under(path, policy.stage) or any(under(path, folder) for folder in _read_allow(policy)):  # R4
+                finding = _judge_path(path, policy, write=not quiet and not changes_folder, remote_ok=remote_ok)
+            else:
+                finding = None
             if finding:
                 paths.append(path)
                 findings.append(finding)
@@ -892,7 +907,7 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
                 inner_findings, inner_paths = _judge_bash(inner, running, policy, inner_cmd, depth + 1)
                 findings.extend(inner_findings)
                 paths.extend(inner_paths)
-        if effective and _program_name(effective[0]) in CD_PROGRAMS:
+        if changes_folder:
             target = _cd_target(effective)
             running = None if target is None else normalise(target, running, policy.env_roots, policy.msys_root)
     if any(word.lower() in command.lower() for word in SECRET_WORDS):

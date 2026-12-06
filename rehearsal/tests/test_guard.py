@@ -174,6 +174,14 @@ READ_ONLY_ROWS = [
     ('git clone ' + REMOTE + ' "' + SINTER + '" && rm -rf "' + S + r'\remote"', guard.TAMPER),
     ('git clone ' + REMOTE + ' "' + SINTER + '" && ls "' + SINTER + '"', guard.ALLOW),
     ('git clone ' + REMOTE + ' d > "' + S + r'\remote\x"', guard.TAMPER),
+    # T8 fix R3, R4: a `cd`/`pushd` target is a read; names after it are judged in that folder (stage, read-allow).
+    ('cd "' + S + r'\remote\Sinter.git" && git log -1', guard.ALLOW),
+    ('pushd "' + S + r'\remote\Sinter.git" && git show HEAD', guard.ALLOW),
+    ('cd "' + S + r'\remote\Sinter.git" && git config x y', guard.TAMPER),
+    ('cd "' + S + r'\remote\Sinter.git" && git log > x', guard.TAMPER),
+    (r'cd "C:\Py" && python --version', guard.ALLOW),
+    (r'cd "C:\Py" && rm python.exe', guard.REAL_ROOT),
+    ('cd "' + G + '" && ls', guard.TAMPER),
 ]
 
 
@@ -329,6 +337,20 @@ SHELL_FORM_ROWS = [
     ('git clone ' + REMOTE + ' "' + SINTER + '" > log.txt', guard.TAMPER),
     # Only the program word itself is exempt in a read-allow folder, not the same path written elsewhere.
     (PYEXE + ' x > ' + PYEXE, guard.REAL_ROOT),
+    # T8 fix M3: a name in a folder the guard lost track of (`popd`, `cd -`, a `pushd` swap) cannot be placed.
+    ('popd; rm -rf .claude', guard.REVIEW),
+    ('cd - && rm settings.json', guard.REVIEW),
+    ('pushd && rm -rf remote', guard.REVIEW),
+    ('popd; ls', guard.ALLOW),
+    # T8 fix M4: the .claude folder itself is a settings target for any write; a `cd` into it changes nothing.
+    ('cp -r ~/.claude-backup/. ~/.claude', guard.TAMPER),
+    ('cp -r x ~/.claude/', guard.TAMPER),
+    ('rsync -a x/ ~/.claude/', guard.TAMPER),
+    ('robocopy x "' + H + r'\.claude"', guard.TAMPER),
+    ('cd ~ && rm -rf .claude', guard.TAMPER),
+    ('rm -rf ~/.cl*', guard.TAMPER),
+    ('cd ~/.claude', guard.ALLOW),
+    ('cd . > ~/.claude/settings.json', guard.TAMPER),
 ]
 
 
