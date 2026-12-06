@@ -44,7 +44,10 @@ CREDENTIALS_NAME = '.credentials.json'
 CLAUDE_FOLDER = '.claude'
 # T8 fix I2: remove, move or copy over a whole folder; every path argument judged (source too: stricter)
 TREE_WRITE_PROGRAMS = frozenset({'rm', 'rmdir', 'rd', 'del', 'erase', 'mv', 'move', 'cp', 'rsync', 'robocopy',
-                                 'xcopy', 'remove-item'})
+                                 'xcopy', 'remove-item',
+                                 'ren', 'rename', 'copy', 'ln', 'unlink', 'shred'})  # T8 fix2 N2; `git mv` too
+FIND_ACTIONS = ('-delete', '-exec', '-ok', '-fprint', '-fls')  # T8 fix2 N2: prefixes (-execdir, -okdir, -fprint0)
+GIT_GLOBAL_FOLDERS = ('--work-tree', '--git-dir')  # with -C: a `git mv` there names folders the guard cannot place
 FILE_TOOLS = ('Read', 'Write', 'Edit')
 REAL_ROOT_PROGRAMS = frozenset({'cmdkey', 'setx', 'reg', 'schtasks', 'pwsh', 'powershell', 'taskkill', 'kill',
                                 'stop-process', 'ssh', 'scp',
@@ -865,6 +868,32 @@ def _pip_arguments(effective: list[str]) -> list[str] | None:
     return None
 
 
+def _tree_write(effective: list[str]) -> bool:
+    """Removes, moves or copies over what it names: TREE_WRITE_PROGRAMS, `git mv` (T8 fix2 N2)."""
+    if not effective:
+        return False
+    program = _program_name(effective[0])
+    return program in TREE_WRITE_PROGRAMS or program == 'git' and _git_parts(effective)[0] == 'mv'
+
+
+def _find_starts(effective: list[str]) -> list[str] | None:
+    """Start folders of a `find` that deletes, runs or writes (FIND_ACTIONS); none named -> `.`. None: no such find."""
+    if not effective or _program_name(effective[0]) != 'find' \
+            or not any(word.startswith(FIND_ACTIONS) for word in effective[1:]):
+        return None
+    starts, words = [], iter(effective[1:])
+    for word in words:
+        if word == '-D':
+            next(words, None)
+        elif word in ('-H', '-L', '-P') or word.startswith('-O'):
+            continue
+        elif word.startswith('-') or word in ('(', '!', ')', ','):
+            break
+        else:
+            starts.append(word)
+    return starts or ['.']
+
+
 def _program_findings(effective: list[str], policy: Policy) -> list[tuple[str, str]]:
     if not effective:
         return []
@@ -880,6 +909,14 @@ def _program_findings(effective: list[str], policy: Policy) -> list[tuple[str, s
         return [(REAL_ROOT, 'git credential helper: the real credential store')]  # T8 fix M2: cmdkey's reach
     if program == 'git' and _git_parts(effective)[0] == 'push':
         return [(POST, 'git push')]
+    if program == 'git':  # T8 fix2 N2, N3
+        subcommand, arguments, folders, flags = _git_parts(effective)
+        shorts = ''.join(word[1:] for word in arguments if word.startswith('-') and not word.startswith('--'))
+        stash_all = 'a' in shorts or any(len(word) > 2 and '--all'.startswith(word) for word in arguments)
+        if subcommand == 'clean' and set(shorts) & set('xX') or subcommand == 'stash' and stash_all:
+            return [(TAMPER, f'git {subcommand} deletes ignored files: the project settings.local.json holds the hook')]
+        if subcommand == 'mv' and (folders or any(flag.startswith(GIT_GLOBAL_FOLDERS) for flag in flags)):
+            return [(REVIEW, 'git mv in another folder: its names cannot be placed')]
     if program == 'gh':
         subcommand = next((word for word in effective[1:] if not word.startswith('-')), None)
         return [(POST, f'gh {subcommand}')] if subcommand in POST_GH_COMMANDS else [(REVIEW, f'gh {subcommand}')]
@@ -932,11 +969,21 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
     quiet = not cmd and _read_only_chain(command)
     running = cwd
     for unit in units:
-        effective = _effective(_words(unit))
+        words = _words(unit)
+        effective = _effective(words)
         findings.extend(_program_findings(effective, policy))
         remote_ok = _git_reads_remote(unit, effective, running, policy)
         changes_folder = _changes_folder(effective)  # T8 fix M4, R3, R4: `cd x` writes nothing; its redirections do
-        tree_write = bool(effective) and _program_name(effective[0]) in TREE_WRITE_PROGRAMS
+        tree_write = _tree_write(effective)
+        if any(_program_name(word) == 'xargs' for word in words[:len(words) - len(effective)]) \
+                and any(_tree_write(effective[index:]) for index in range(len(effective))):  # T8 fix2 N2
+            findings.append((REVIEW, 'xargs feeds a tree write paths the guard cannot see'))
+        starts = _find_starts(effective)
+        if starts is not None:  # T8 fix2 N2: acts on whatever it finds under its start folders
+            places = [normalise(word, running, policy.env_roots, policy.msys_root) for word in starts]
+            held = next((place for place in places if place and any(_holds(place, target) for target in targets)), None)
+            findings.append((TAMPER, f'find acts inside a folder holding a tamper target: {held}') if held
+                            else (REVIEW, 'find deletes, runs or writes what it finds'))
 
         def holds_target(path: str | None) -> tuple[str, str] | None:  # T8 fix I2
             if tree_write and path is not None and any(_holds(path, target) for target in targets):
