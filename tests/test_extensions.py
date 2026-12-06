@@ -10,6 +10,7 @@ import pytest
 
 from helpers import ROOT, World
 from sinterlib import extensions, process
+from sinterlib.old_names import OLD_EXTENSION, OLD_RETIRED_EXTENSIONS
 
 
 def test_a_local_list_with_a_bad_vscode_extensions_names_its_own_file(tmp_path):
@@ -767,3 +768,41 @@ def test_an_extension_install_behind_a_blocked_proxy_stops_at_its_timeout(tmp_pa
 def test_run_command_returns_the_exit_code(tmp_path):
     import sys
     assert extensions.run_command([sys.executable, '-c', 'raise SystemExit(3)'], timeout=30) == 3
+
+
+# -- T12b (spec R5, I6): the id the product had before the rename is retired too, and a list holding it reads as today's
+
+def test_retired_ids_skip_old_equal_to_current():
+    assert extensions.retired_ids('same.id', 'same.id', ('a.one', 'a.two')) == ('a.one', 'a.two')
+    assert extensions.retired_ids('new.id', 'old.id', ('a.one',)) == ('a.one', 'old.id')
+    assert extensions.RETIRED == extensions.retired_ids(
+        extensions.SINTER_EXTENSION, OLD_EXTENSION, OLD_RETIRED_EXTENSIONS)
+    assert extensions.RENAMED_EXTENSIONS == {OLD_EXTENSION: extensions.SINTER_EXTENSION}
+
+
+def test_renamed_extension_removed_then_new_installed(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code', extensions.SINTER_EXTENSION))
+    board(world, '1.0.0')
+    vscode(world, **{OLD_EXTENSION: '0.9.0', 'anthropic.claude-code': '2.1.301'})
+    calls = Calls()
+    fake(monkeypatch, calls)
+    out = world.run('install', '--machine', 'home')[1]
+    assert f'  retire   VS Code {OLD_EXTENSION}: replaced by sinter.sinter' in out
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    installer = str(world.sinter / 'mods' / 'sinter-extension' / 'install.py')
+    assert code == 0
+    assert calls.commands == [['code', '--uninstall-extension', OLD_EXTENSION],
+                              ['python', installer, '--part', 'both', '--retired-done', '--code', 'code']]
+
+
+@pytest.mark.parametrize('listed', [[OLD_EXTENSION, 'sinter.sinter'], ['sinter.sinter', OLD_EXTENSION]])
+def test_a_list_holding_the_old_and_the_current_id_plans_the_current_one_once(tmp_path, listed):
+    """Carry 1 (T1 review): machine_tokens reads the old id as today's, so the loaded list holds it twice; plan keeps the
+    first position and drops the second."""
+    from sinterlib import config
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code', *listed))
+    needed = extensions.plan(config.load(world.sinter, world.env, 'home')).needed
+    expected = ('anthropic.claude-code', extensions.SINTER_EXTENSION)
+    assert needed == expected

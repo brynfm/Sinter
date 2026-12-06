@@ -114,7 +114,8 @@
   ["scripts/coder-start.sh", "CIDE_MACHINE"],
     ["README.md", "the old name, CIDE"],
     ["INSTALL.md", "orphaned `cide-mods`"],
-    ["INSTALL.md", "old `cide` folders"]
+    ["INSTALL.md", "old `cide` folders"],
+    ["settings/shared.json", "hooks/cide-notice.py"]
  ],
  "readers": [
   ["skills/testing/skill/testing.py", "OLD_STATE_NAME", "STATE_NAME"],
@@ -146,7 +147,8 @@
   ["hooks/cide-notice.py", "OLD_PROJECT_MARKER", "PROJECT_MARKER"],
   ["skills/sessions/skill/sessions_land_state.py", "OLD_STATE_FOLDER", "STATE_FOLDER"],
   ["skills/sessions/skill/prepush_scan.py", "OLD_SHARED_URL_KEY", "SHARED_URL_KEY"],
-  ["skills/design-systems/skill/design_system_core.py", "OLD_DESIGN_SYSTEM", "SHIPPED_DESIGN_SYSTEM"]
+  ["skills/design-systems/skill/design_system_core.py", "OLD_DESIGN_SYSTEM", "SHIPPED_DESIGN_SYSTEM"],
+  ["mods/cide-extension/install.py", "OLD_EXTENSION", "SINTER_EXTENSION"]
  ],
  "noise": ["decide*", "undecide*", "*decided", "incident*", "accident*", "DecideRefusal"],
  "import_only": ["cidelib/migrate*.py", "tests/test_migrate*.py", "tests/old_home.py", "tests/test_old_names.py"],

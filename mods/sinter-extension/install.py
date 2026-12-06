@@ -30,9 +30,18 @@ from xml.sax.saxutils import escape, quoteattr
 
 HERE = Path(__file__).resolve().parent
 PACKAGE = 'sinter.vsix'  # the package's file name while it is handed to `code`
-RETIRED = ('cide.claude-board', 'cide.cide-look')  # the two packages sinter.sinter replaces: removed before it installs
+SINTER_EXTENSION = 'sinter.sinter'
+OLD_EXTENSION = 'cide.cide'  # the id before the rename (rename map reader); sinterlib/old_names.py holds the same
+
+
+def retired_ids(current, old, base):
+    """`base` plus the id the product had before the rename; an old id equal to the current one is never retired."""
+    return base + ((old,) if old != current else ())
+
+
+RETIRED = retired_ids(SINTER_EXTENSION, OLD_EXTENSION, ('cide.claude-board', 'cide.cide-look'))  # sinter.sinter replaces these: removed before it installs
 CLASHING = 'cide.claude-board'  # same view container and view ids as sinter.sinter: never both installed
-# sinterlib/extensions.py holds the same two (a test keeps them equal)
+# sinterlib/extensions.py holds the same ids (a test keeps them equal)
 CODE_TIMEOUT_SECONDS = 600  # each hand-run list or removal: sinterlib/extensions.py INSTALL_TIMEOUT_SECONDS (a test keeps
 # them equal); a hung `code` must not hold the install
 LEFT_OUT_FOLDERS = {'test', '__pycache__', 'node_modules', 'fonts'}  # fonts install to the system, not the vsix

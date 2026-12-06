@@ -342,7 +342,7 @@ def test_a_list_naming_todays_names_loads_as_is_and_retired_ids_stay_for_extensi
     assert context.tokens_mapped == '' and machine_tokens.tokens_note(context) is None
     assert (machine_tokens.PLACEHOLDER, machine_tokens.MARKETPLACE, machine_tokens.EXTENSION) == (
         own[0], marketplace, extensions.SINTER_EXTENSION)
-    assert extensions.RETIRED == OLD_RETIRED_EXTENSIONS
+    assert extensions.RETIRED[:len(OLD_RETIRED_EXTENSIONS)] == OLD_RETIRED_EXTENSIONS  # the id before the rename follows
     needed = [extensions.SINTER_EXTENSION, *OLD_RETIRED_EXTENSIONS]
     world.machine({'root': 'C:/Dev', 'vscode_extensions': needed})
     context = ctx(world)

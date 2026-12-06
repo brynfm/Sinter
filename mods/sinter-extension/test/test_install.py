@@ -189,6 +189,20 @@ def test_install_removes_the_retired_ids_first(capsys):
     assert 'Removed the old cide.claude-board' in out and f'Removed the old {LISTED_LOOK}' in out
 
 
+def test_the_id_before_the_rename_is_removed_after_the_two_old_packages_then_sinter_installs(capsys):
+    run = Runs(listed=[install.OLD_EXTENSION, 'cide.claude-board', 'ms-python.python'])
+    assert install.main([], run=run, which=CODE, platform='linux', env={}) == 0
+    assert run.kinds() == ['--list-extensions', '--uninstall-extension cide.claude-board',
+                           f'--uninstall-extension {install.OLD_EXTENSION}', '--install-extension']
+    assert f'Removed the old {install.OLD_EXTENSION}' in capsys.readouterr().out
+
+
+def test_an_old_id_equal_to_the_current_one_is_not_retired():
+    assert install.retired_ids('same.id', 'same.id', ('a.one',)) == ('a.one',)
+    assert install.retired_ids('new.id', 'old.id', ('a.one',)) == ('a.one', 'old.id')
+    assert install.OLD_EXTENSION != install.SINTER_EXTENSION and install.OLD_EXTENSION in install.RETIRED
+
+
 def test_nothing_retired_goes_straight_to_the_install():
     run = Runs(listed=['ms-python.python'])
     assert install.main([], run=run, which=CODE, platform='linux', env={}) == 0

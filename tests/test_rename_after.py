@@ -129,6 +129,7 @@ STAND_ALONE_OLD = {
     'OLD_STATE_FOLDER': lambda value: value == old_names.OLD_LAND_DIR,
     'OLD_SHARED_URL_KEY': lambda value: value == old_names.OLD_SHARED_URL_KEY,
     'OLD_DESIGN_SYSTEM': lambda value: value == old_names.OLD_DESIGN_SYSTEM,
+    'OLD_EXTENSION': lambda value: value == old_names.OLD_EXTENSION,
 }
 EXTRA_STAND_ALONE = [('mods/sinter-extension/main.ts', 'OLD_BOARD'), ('mods/sinter-extension/main.js', 'OLD_BOARD')]
 

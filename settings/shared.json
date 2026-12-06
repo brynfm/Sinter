@@ -156,9 +156,10 @@
   "outputStyle": "Concise",
   "sinter:retire": {
     "hooks": [
-      "powershell -NoProfile -ExecutionPolicy Bypass -File {home}/.claude/hooks/compact-handoff.ps1"
+      "powershell -NoProfile -ExecutionPolicy Bypass -File {home}/.claude/hooks/compact-handoff.ps1",
+      "{python} \"{claude}/hooks/cide-notice.py\""
     ],
-    "files": ["{claude}/hooks/compact-handoff.ps1"],
+    "files": ["{claude}/hooks/compact-handoff.ps1", "{claude}/hooks/cide-notice.py"],
     "settings": ["extraKnownMarketplaces.ponytail"]
   }
 }

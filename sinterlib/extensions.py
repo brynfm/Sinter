@@ -4,8 +4,8 @@ editor's own list of installed ones, each editor with its own command line: VS C
 `--apply` installs what is missing (a marketplace id through `<cli> --install-extension`, Sinter's own, sinter.sinter, through
 its installer) and updates Sinter's own when Sinter's is newer. One installed but not needed is listed and removed only when
 the user names it (`--remove-extension ID`, from every editor holding it): another project of theirs may use it. The
-exception (spec D6): RETIRED, the two packages sinter.sinter replaces, are removed once without being named, before sinter.sinter
-installs, in every editor that needs it. A machine with no list has no step."""
+exception (spec D6): RETIRED, the packages sinter.sinter replaces (the id before the rename too), are removed once
+without being named, before sinter.sinter installs, in every editor that needs it. A machine with no list has no step."""
 import importlib.util
 import os
 import posixpath
@@ -18,15 +18,25 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from sinterlib.config import Refusal, context_list_label, posix, read_json
+from sinterlib.old_names import OLD_EXTENSION, OLD_RETIRED_EXTENSIONS
 from sinterlib.process import run_bounded, which_outside_start
 
 INSTALL, UPDATE, EXTRA = 'install', 'update', 'extra'
 INSTALLER = 'mods/sinter-extension/install.py'
 SINTER_EXTENSION = 'sinter.sinter'
 OWN = {SINTER_EXTENSION: 'mods/sinter-extension'}  # Sinter's own: id -> its folder (package.json there gives the version)
-RETIRED = ('cide.claude-board', 'cide.cide-look')  # replaced by sinter.sinter; a list naming one means sinter.sinter
+
+
+def retired_ids(current: str, old: str, base: tuple[str, ...]) -> tuple[str, ...]:
+    """`base` plus the id the product had before the rename; an old id equal to the current one is never retired."""
+    return base + ((old,) if old != current else ())
+
+
+# replaced by sinter.sinter; a list naming one means sinter.sinter
+RETIRED = retired_ids(SINTER_EXTENSION, OLD_EXTENSION, OLD_RETIRED_EXTENSIONS)
+RENAMED_EXTENSIONS = {OLD_EXTENSION: SINTER_EXTENSION}  # the rename: removed first, then the new one installs
 CLASHING = 'cide.claude-board'  # same view container and view ids as sinter.sinter: its failed removal skips sinter.sinter
-# mods/sinter-extension/install.py holds the same two (a test keeps them equal)
+# mods/sinter-extension/install.py holds the same ids (a test keeps them equal)
 KEPT = ('google.google-antigravity',)  # j215 spec D1 [22]: never offered for removal, never removed (casefold)
 INSTALL_TIMEOUT_SECONDS = 600  # Sinter's own: builds its .vsix, then installs it
 MARKETPLACE_TIMEOUT_SECONDS = 120  # a marketplace id: blocked egress must not hold an unattended install (j48 2b)
