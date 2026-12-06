@@ -7,8 +7,7 @@ the folder holding `sinter.py`, wherever it is; keep the quotes.
 1. Install Git, Python 3.10+, Claude Code (VS Code for the side bar). Ubuntu: also tmux (`sudo apt install tmux`),
    so the side bar's `term` keeps each session's shell alive between visits. macOS: Git comes with Apple's
    developer tools (`xcode-select --install`); install Python from python.org (the tools' `python3` is 3.9, too old).
-2. Clone or unpack Sinter, as the README says. The first
-   clone of the shared repository opens a GitHub sign-in window.
+2. Clone or unpack Sinter at a folder you choose; README's rule and default apply.
 
 `python` below is `python3` on Ubuntu and macOS (neither has `python`; Ubuntu gets one from `python-is-python3`).
 The machine list's `"python"` is what the hooks run. A machine whose policy sandboxes Bash (a Team plan on Linux):
@@ -135,10 +134,9 @@ since the end state was taken (`CLEAN_AFTER_DAYS` in `sinterlib/migrate_end.py`)
 ## Claude chat
 
 Claude chat (claude.ai in a browser, the Claude desktop app) and Claude Code on the web take Sinter as a pack of its
-skills. The owner builds the pack: `python sinter.py chat-pack` on a clone writes a `sinter-chat-<date>-<commit>` folder
-next to the Sinter folder, and the owner passes that folder on. You install it as its `HOW-TO.md` (`chat/HOW-TO.md` here)
-says, which also lists the skills and what to turn on in chat first. A Claude Code cloud session can also take the
-skills by install, as the next section says.
+skills. Build the pack: `python sinter.py chat-pack` in a clone writes a `sinter-chat-<date>-<commit>` folder next to
+the Sinter folder. Install it as its `HOW-TO.md` (`chat/HOW-TO.md` here) says; that file also lists the skills and what
+to turn on in chat first. A Claude Code cloud session can also take the skills by install, as the next section says.
 
 ## Claude Code cloud sessions
 
@@ -243,7 +241,7 @@ Put the settings on the agent, so the script and every shell see the same values
 resource "coder_agent" "main" {
   # ...
   env = {
-    SINTER_URL = "<the shared repo's git URL>"
+    SINTER_URL = "<this repository's git URL>"
     SINTER_REF = "<the full 40-character commit id>"
     # CLAUDE_CONFIG_DIR = "<folder>"  only if the workspaces use one
   }
@@ -258,15 +256,14 @@ git clone <url> ~/sinter && git -C ~/sinter checkout <commit> && SINTER_URL=<url
 ```
 
 `SINTER_REF` pins a commit, so a new Sinter reaches the workspaces only when that value changes. Take the commit from
-the shared repository's main history, never from a pull request: a commit id from the owner's private repository does
-not exist there. The pin is your own choice, so the workspace installs it even when the canary machine has not
-installed that commit yet. Setting `SINTER_FOLLOW=main` instead takes, on every start, the newest
+this repository's main history, never from a pull request. The pin is your own choice, so the workspace installs it
+even when the canary machine has not installed that commit yet. Setting `SINTER_FOLLOW=main` instead takes, on every start, the newest
 commit the canary machine installed cleanly (the `good` branch), or the newest main when the repository has no `good`
 branch. Whatever reaches that branch then runs in every workspace at its next start, with that workspace's access, and
 following main needs an https or ssh `SINTER_URL`. Two more settings: `SINTER_DIR`, an absolute path (default `~/sinter`),
 and `SINTER_MACHINE` (default `linux`).
 
-For a private repository, sign-in comes from the workspace's git credential helper (Coder's external auth). The script
+For a private fork, sign-in comes from the workspace's git credential helper (Coder's external auth). The script
 refuses a URL with a password in it, or with a user name on anything other than ssh, and a clone whose git config
 holds a credential.
 

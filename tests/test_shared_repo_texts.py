@@ -1,7 +1,5 @@
-"""D8 (two-repos spec): the texts a colleague reads name the shared repository, never the owner's private one, and the
-way a proven commit reaches them is `sinter.py publish`, no longer `git push origin good`."""
-import re
-
+"""D8 (two-repos spec), j310: the texts a reader sees hold no owner hand-off or sign-in step for a clone, and the way a
+proven commit reaches the public repository is `sinter.py publish`, no longer `git push origin good`."""
 from helpers import ROOT
 
 
@@ -13,10 +11,10 @@ def one_line(text):
     return ' '.join(text.split())
 
 
-def test_readme_clone_step_names_the_shared_repository():
+def test_readme_clone_step_is_public():
     readme = one_line(text_of('README.md'))
-    assert 'clone the shared repository' in readme and '<the shared repo URL the owner gives you>' in readme
-    assert 'private repository' not in readme
+    assert '<the shared repo URL the owner gives you>' not in readme
+    assert 'collaborator' not in readme and 'private repository' not in readme
 
 
 def test_readme_home_machine_section_publishes_and_never_pushes_good():
@@ -25,15 +23,16 @@ def test_readme_home_machine_section_publishes_and_never_pushes_good():
     assert 'git push origin good' not in section and 'shared `good`' not in section
 
 
-def test_install_names_the_shared_repository():
+def test_install_needs_no_sign_in_for_a_clone():
     install = one_line(text_of('INSTALL.md'))
-    assert 'The first clone of the shared repository opens a GitHub sign-in window' in install
+    assert 'GitHub sign-in window' not in install
     assert 'clone of the private repository' not in install
     assert 'shared `good`' not in install and 'published it (`python sinter.py publish`)' in install
 
 
-def test_install_coder_pins_are_shared_hashes():
+def test_install_coder_names_this_repository():
     install = one_line(text_of('INSTALL.md'))
-    assert 'SINTER_URL = "<the shared repo\'s git URL>"' in install
-    assert 'a commit id from the owner\'s private repository does not exist there' in install
-    assert re.search(r'Take the commit from the shared repository\'s main history, never from a pull request', install)
+    assert 'SINTER_URL = "<this repository\'s git URL>"' in install
+    assert 'owner\'s private repository' not in install
+    assert 'For a private fork' in install
+    assert 'Take the commit from this repository\'s main history, never from a pull request' in install

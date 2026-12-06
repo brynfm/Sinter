@@ -127,3 +127,53 @@ def test_agents_md_never_posts_issues():
     text = AGENTS.read_text(encoding='utf-8')
     assert 'gh issue create' not in text
     assert 'issues/' in text
+
+
+OWNER_HAND_OFF_RE = re.compile(r"the owner (builds|passes|gives|made)|repository's owner", re.I)
+
+
+def test_no_owner_hand_off_in_public_texts():
+    for path in (*PUBLIC_TEXTS, AGENTS):
+        text = one_line(path.read_text(encoding='utf-8'))
+        assert 'collaborator' not in text.casefold(), path.name
+        assert 'owner gives you' not in text.casefold(), path.name
+        assert OWNER_HAND_OFF_RE.search(text) is None, path.name
+
+
+def problems_section() -> str:
+    return one_line(README.read_text(encoding='utf-8').split('\n## Problems')[1].split('\n## ')[0])
+
+
+def test_problems_route_is_the_users_post():
+    section = problems_section()
+    for phrase in ('issues/<YYYY-MM-DD>-<short name>.md', '--body-file', 'sessions.py raised --post'):
+        assert phrase in section, phrase
+    for phrase in ('This machine can post', 'send the folder'):
+        assert phrase not in section, phrase
+    assert 'gh issue create' not in SKILL.read_text(encoding='utf-8')
+
+
+def test_zip_routes_stay():
+    readme = one_line(README.read_text(encoding='utf-8'))
+    assert 'Download ZIP' in readme and 'sinter.py pack' in readme
+
+
+def test_pack_is_built_from_a_clone_not_handed_over():
+    for path in (README, INSTALL):
+        text = one_line(path.read_text(encoding='utf-8'))
+        assert 'python sinter.py chat-pack' in text or 'sinter.py chat-pack' in text, path.name
+        assert 'gives you the folder' not in text and 'passes that folder on' not in text, path.name
+
+
+def test_install_step_2_names_the_rule():
+    line = next(line for line in INSTALL.read_text(encoding='utf-8').splitlines() if line.startswith('2. '))
+    for word in ('README', 'rule', 'default'):
+        assert word in line, word
+
+
+def test_coder_default_is_default_folder():
+    install = INSTALL.read_text(encoding='utf-8')
+    coder = one_line(install.split('\n## Coder workspaces')[1].split('\n## ')[0])
+    assert '(default `~/' + DEFAULT_FOLDER + '`)' in coder
+    script = (ROOT / 'scripts' / 'coder-start.sh').read_text(encoding='utf-8')
+    assert 'dir=$HOME/' + DEFAULT_FOLDER in script

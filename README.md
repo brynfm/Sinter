@@ -102,8 +102,8 @@ gets its skills and rules.
 | Where | Rules | Skills | Sessions | Mods | How to install |
 | --- | --- | --- | --- | --- | --- |
 | Claude Code in a terminal or VS Code (Windows, macOS, Linux) | Yes | Yes | Yes | Yes | "Install" below |
-| Claude Code on the web | As the working-habits skill (not yet checked live) | Most | No | No | The owner builds the pack with `sinter.py chat-pack` and gives you the folder; then chat/HOW-TO.md. Or `sinter.py install --machine cloud` from the environment's setup script: INSTALL.md, "Claude Code cloud sessions" |
-| Claude chat (claude.ai, desktop app) | Pasted into a Project, and the working-habits skill | Most | No | No | The owner builds the pack with `sinter.py chat-pack` and gives you the folder; then chat/HOW-TO.md |
+| Claude Code on the web | As the working-habits skill (not yet checked live) | Most | No | No | Build the pack with `python sinter.py chat-pack` in a clone, then chat/HOW-TO.md. Or `sinter.py install --machine cloud` from the environment's setup script: INSTALL.md, "Claude Code cloud sessions" |
+| Claude chat (claude.ai, desktop app) | Pasted into a Project, and the working-habits skill | Most | No | No | Build the pack with `python sinter.py chat-pack` in a clone, then chat/HOW-TO.md |
 | Coder workspaces (Linux) | Yes | Yes | Yes | Yes | INSTALL.md, "Coder workspaces" |
 | Google Antigravity | Most, in one AGENTS.md | Most | No | A guard only (macOS and Linux, not yet checked live) | INSTALL.md, "Google Antigravity" |
 
@@ -126,15 +126,16 @@ session board and the sessions the project needs.
 ## Install
 
 1. Install Git and Claude Code. The setup tells you if Python 3.10 or later is missing, and how to get it.
-2. Get Sinter. Either clone the shared repository (the owner first adds you as a collaborator on it):
-   `git clone <the shared repo URL the owner gives you>`, or unpack a zip the owner made with `sinter.py pack`. Any
-   folder works, a path with a space too. Keep the folder: Claude Code reads the mods from it every time.
+2. Get Sinter in a folder you choose. Clone this repository there (`git clone <this repository's git URL> "<your
+   folder>"`), or unpack a zip: GitHub's Download ZIP, or one made with `sinter.py pack`. The default is `~/sinter`
+   in your home folder; an AI agent doing this for you asks where first, by the rule in the section at the top. A path
+   with a space works. Keep the folder: Claude Code reads the mods from it every time.
 3. Open Claude Code in the folder that holds `sinter.py`: in a terminal, `cd` into that folder and run `claude`; or open
    the folder in VS Code and open the Claude panel. Unpacking can nest it one level down: a `sinter.py pack` zip unpacks
    to `Sinter-2026-10-30-abc1234/Sinter/`, so open the inner `Sinter` folder. GitHub's Download ZIP, unpacked with Windows'
    Extract All, gives `Sinter-main/Sinter-main/`: open the inner one there too.
 4. Say "set up Sinter on this machine". The session checks the machine first and changes nothing until you answer. It
-   asks one thing at a time: where your projects live, VS Code, the mods, which of the owner's working preferences to
+   asks one thing at a time: where your projects live, VS Code, the mods, which of Sinter's working preferences to
    keep. Then it shows the install plan and runs it on your yes. If your Bash is sandboxed, it gives you one command to
    run in your own terminal instead.
 
@@ -196,11 +197,9 @@ one problem each. Where the sessions skill is installed, `sessions.py raise --ti
 the file below and prints the command that posts it. Sinter's own board shows these files and open issues under Needs
 you, and `sessions.py raised` lists them. They are reports: work starts on the owner's word in Sinter's window.
 
-By hand:
-
-- This machine can post (`gh auth status` signed in, Bash not sandboxed): `gh issue create`, in the Sinter folder (it reads the repository from the clone; a zip has none, so a zip takes the next route).
-- Otherwise (no GitHub sign-in, or a sandbox that refuses the post): write `"<sinter>/issues/<YYYY-MM-DD>-<short
-  name>.md"`. The folder is gitignored, so nothing reaches a commit. First line `# <title>`, then: the machine (its
-  `--machine` name, OS and version, Claude Code version), what was run, the full error text, what was expected, and
-  any workaround in use. Tell the user the file's path. They send the folder to the repository's owner, or post each
-  file from a signed-in terminal in a clone of Sinter, `gh issue create --title "<title>" --body-file <file>`, then delete it.
+By hand, a session writes `"<sinter>/issues/<YYYY-MM-DD>-<short name>.md"`. The folder is gitignored, so nothing
+reaches a commit. First line `# <title>`, then: the machine (its `--machine` name, OS and version, Claude Code version),
+what was run, the full error text, what was expected, and any workaround in use. The session tells the user the file's
+path and never posts it. The user reads the file, then posts it: on GitHub's new-issue form, or from their own terminal
+with `gh issue create --title "<title>" --body-file <file>` in a clone of Sinter, or with
+`sessions.py raised --post <file>`. Delete the file afterwards.
