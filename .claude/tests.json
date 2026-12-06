@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "full": {"budget_minutes": 14},
+  "full": {"budget_minutes": 13},
   "fileLines": {"exempt": ["docs/**", "skills/*/docs/**", "mods/docs/**", "rehearsal/guard.py"]},
   "targets": [
     {
