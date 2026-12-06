@@ -17,7 +17,8 @@ j188, disk: an asset-heavy repo's trees took ~14 GB each (LFS files smudged), a 
 - `worktree add` runs with GIT_LFS_SKIP_SMUDGE=1: LFS files stay pointers; a note when the repo has any filter=lfs path.
 - Before adding (never on resume): refused when the checkout estimate (blob bytes of the tree checked out, `git ls-tree
   -r -l`; an LFS file counts as its pointer) is over MAX_TREE_MB, or would leave the disk under MIN_FREE_GB free; also
-  when a partial clone lacks blobs of that tree (sizes unknown; the estimate fetches none).
+  when a partial clone lacks blobs of that tree (sizes unknown; the estimate fetches none). The check itself lives in
+  the sessions skill's sessions_room.py (Pi sessions plan R7, shared with a Pi session's join); missing -> refused.
 j231: a workspace root (agreement's `Style: workspace` line) refused, resume too: its copy holds no repo's code; the
 hint names the cd.
 Git calls only; a post-checkout hook may still run. Not unlocked or locked: Claude Code leaves a hook's worktree to the
@@ -36,10 +37,7 @@ BRANCH_PREFIX = 'worktree-'  # Claude Code's branch for worktree NAME: worktree-
 NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: no console flashes up for git under VS Code
 MAX_TREE_MB = 2048  # a tree whose checkout is estimated over this (MiB) is refused: the one source of the cap
 MIN_FREE_GB = 20  # a tree that would leave less than this free (GiB) on its disk is refused: the floor's one source
-MB = 1024 * 1024
-GB = 1024 * MB
 SKIP_LFS = {'GIT_LFS_SKIP_SMUDGE': '1'}  # env for `worktree add`: git-lfs writes pointers, downloads nothing
-NO_LAZY_FETCH = {'GIT_NO_LAZY_FETCH': '1'}  # env for the estimate (git 2.44+): a missing blob is never fetched
 LFS_NOTE = 'LFS files left as pointers: run `git lfs pull --include <path>` in the worktree for ones the task needs'
 FIX = 'run this agent in the main folder, one at a time (rules/agents.md Worktrees)'
 AGREEMENT = ('.claude', 'rules', 'sessions.md')  # a board or project's sessions agreement
@@ -89,43 +87,48 @@ def warnings(root: str) -> list:
     return found
 
 
-def megabytes(size: float) -> str:
-    return f'{size / MB:,.1f} MB' if size < 10 * MB else f'{size / MB:,.0f} MB'
+ROOM_MODULE = 'sessions_room.py'  # the room check (Pi sessions plan R7), in the sessions skill
+INCOMPLETE = 'Sinter install incomplete: run sinter.py install'  # R7: the room module is missing
+
+
+def room_module():
+    """sessions_room, the room check shared with a Pi session's join (Pi sessions plan R7), loaded as workspace_reader
+    loads sessions code: the skill installed beside this hook's folder, or a Sinter checkout's; None when neither
+    holds it or it fails to load."""
+    base = Path(__file__).resolve().parent.parent / 'skills' / 'sessions'
+    for folder in (base, base / 'skill'):
+        if (folder / ROOM_MODULE).is_file():
+            sys.path.insert(0, str(folder))
+            try:
+                import sessions_room
+            except Exception:
+                return None
+            return sessions_room
+    return None
+
+
+def room():
+    found = room_module()
+    if found is None:
+        raise Refused(INCOMPLETE)
+    return found
 
 
 def checkout_bytes(root: str, rev: str) -> int:
-    """Estimated checkout size of `rev`: the sum of its tree's blob sizes (an LFS file: its pointer; a submodule: 0).
-    Partial clone: a blob not local is never fetched to size it (git fetched them one by one: past the hook's timeout on
-    a big tree); any such blob refuses, its size unknown."""
-    listed = git(root, 'ls-tree', '-r', '-l', '-z', rev, extra_env=NO_LAZY_FETCH)
-    if listed.returncode != 0:
-        raise Refused(f'git ls-tree {rev} failed in {root}: {listed.stderr.strip()}')
-    total = unknown = 0
-    for entry in listed.stdout.split('\0'):
-        fields = entry.partition('\t')[0].split()  # mode, type, object, size (not local: BAD)
-        if len(fields) != 4 or fields[1] != 'blob':
-            continue  # a submodule (commit), or the empty tail
-        if fields[3].isdigit():
-            total += int(fields[3])
-        else:
-            unknown += 1
-    if unknown:
-        raise Refused(f'refused: partial clone: sizes unknown for {unknown} files of {rev} (not local; none fetched to '
-                      f'measure them); {FIX}')
-    return total
+    """sessions_room.checkout_bytes, its refusal as this hook's."""
+    shared = room()
+    try:
+        return shared.checkout_bytes(root, rev, FIX)
+    except shared.RoomRefused as refusal:
+        raise Refused(str(refusal)) from refusal
 
 
 def check_room(root: str, rev: str, max_tree_mb: float, min_free_gb: float, disk_usage) -> None:
-    """Refused when `rev`'s checkout is estimated over the cap, or would leave its disk under the free floor."""
-    estimate = checkout_bytes(root, rev)
-    if estimate > max_tree_mb * MB:
-        raise Refused(f'refused: the checkout of {rev} is estimated at {megabytes(estimate)} (tracked file bytes), over '
-                      f'the cap of {max_tree_mb} MB (MAX_TREE_MB in hooks/worktree-create.py): {FIX}')
-    free = disk_usage(root).free
-    if free - estimate < min_free_gb * GB:
-        raise Refused(f'refused: {free / GB:,.1f} GiB free on the disk of {root}, {(free - estimate) / GB:,.1f} GiB '
-                      f'after this tree (estimated {megabytes(estimate)}), under the floor of {min_free_gb} GiB '
-                      f'(MIN_FREE_GB in hooks/worktree-create.py): {FIX}')
+    """Refused when `rev`'s checkout is estimated over the cap, or would leave its disk under the free floor
+    (sessions_room.check_room with this hook's FIX)."""
+    refusal = room().check_room(root, rev, max_tree_mb, min_free_gb, FIX, disk_usage)
+    if refusal is not None:
+        raise Refused(refusal)
 
 
 def has_lfs_paths(root: str) -> bool:

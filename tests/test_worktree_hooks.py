@@ -532,6 +532,8 @@ def test_an_installed_style_reader_that_raises_falls_back_to_the_hooks_own_read(
     (skill / 'sessions_agreement.py').write_text(
         "WORKSPACE = 'workspace'" + NL + NL + NL + 'def agreement_style(text):' + NL
         + "    raise RuntimeError('an older install')" + NL, encoding='utf-8')
+    shutil.copyfile(CREATE.parents[1] / 'skills' / 'sessions' / 'skill' / 'sessions_room.py',
+                    skill / 'sessions_room.py')  # an install holds the whole skill: the hook's room check (Pi plan R7)
     agreement(repo)  # per project: the reader is called, raises, the mirror says not a workspace
     done = hook(copied, repo.parent, PLENTY_GIB, hook_event_name='WorktreeCreate', session_id='s1',
                 cwd=lower_drive(repo), name='agent-w7')
