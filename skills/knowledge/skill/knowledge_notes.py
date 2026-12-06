@@ -12,7 +12,7 @@ from pathlib import Path
 LIBRARY = 'docs/knowledge'
 GLOSSARY = f'{LIBRARY}/glossary.md'
 INDEX = f'{LIBRARY}/INDEX.md'
-ARCHIVE = f'{LIBRARY}/archive/'  # notes kept out of every search, index and check (j343)
+ARCHIVE = f'{LIBRARY}/archive/'  # notes kept out of every search, index and check
 RULES = '.claude/rules'
 
 NO_FRONTMATTER = 'no frontmatter'
