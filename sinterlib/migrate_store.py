@@ -147,9 +147,25 @@ def _scratch_connection(path: Path) -> Iterator[sqlite3.Connection]:
             connection.close()
 
 
+class SqliteCopyError(OSError):
+    """A SQLite file the backup API could not copy whose bytes alone could lose rows: the step stops (I4)."""
+
+
+def _settled_sidecars(path: Path) -> list[Path]:
+    """`path`'s SETTLED_SIDECARS holding bytes: data its main file alone lacks."""
+    found = []
+    for sidecar in SETTLED_SIDECARS:
+        beside = path.with_name(path.name + sidecar)
+        with contextlib.suppress(OSError):
+            if beside.is_file() and beside.stat().st_size:
+                found.append(beside)
+    return found
+
+
 def content_hash(path: Path) -> str:
     """sha256 of a SQLite file's user_version line and iterdump() text (its -wal included; equal across a checkpoint;
     user_version = the stores' layout gate, not in the dump), else of its bytes."""
+    parts = [path]
     if is_sqlite(path):
         try:
             with _scratch_connection(path) as connection:
@@ -157,11 +173,12 @@ def content_hash(path: Path) -> str:
                 text = f'user_version={user_version}\n' + '\n'.join(connection.iterdump())
             return hashlib.sha256(text.encode('utf-8')).hexdigest()
         except sqlite3.DatabaseError:
-            pass  # a header but no readable database: its bytes
+            parts += _settled_sidecars(path)  # a header but no readable database: its bytes and its sidecars' (I4)
     digest = hashlib.sha256()
-    with open(path, 'rb') as handle:
-        for chunk in iter(lambda: handle.read(HASH_CHUNK), b''):
-            digest.update(chunk)
+    for part in parts:
+        with open(part, 'rb') as handle:
+            for chunk in iter(lambda: handle.read(HASH_CHUNK), b''):
+                digest.update(chunk)
     return digest.hexdigest()
 
 
@@ -181,14 +198,18 @@ def _copy_sqlite(source: Path, target: Path) -> None:
 
 
 def _copy_file(source: Path, target: Path) -> None:
-    """A SQLite file through the backup API, any other (or one SQLite cannot read: its main file alone, sidecars never)
-    by shutil.copy2 (mtime kept); atomic either way."""
+    """A SQLite file through the backup API, any other by shutil.copy2 (mtime kept); atomic either way. A failed
+    backup falls back to the main file's bytes only when SQLite calls it no database and no -wal/-journal holds data;
+    busy or locked (OperationalError) or a sidecar with data: SqliteCopyError, nothing written (bytes lose rows; I4)."""
     if is_sqlite(source):
         try:
             _copy_sqlite(source, target)
             return
-        except sqlite3.DatabaseError:
-            pass  # a header but no readable database: its bytes, as content_hash does
+        except sqlite3.DatabaseError as error:
+            beside = _settled_sidecars(source)
+            if isinstance(error, sqlite3.OperationalError) or beside:
+                held = f'; {", ".join(path.name for path in beside)} holds rows its bytes lack' if beside else ''
+                raise SqliteCopyError(f'{source}: SQLite could not copy it ({error}){held}: not copied') from error
     with _temp_beside(target) as temp:
         shutil.copy2(source, temp)
 

@@ -316,6 +316,75 @@ def test_step_error_stops_with_rollback_line(tmp_path, monkeypatch, capsys):
     assert record.done('plugins') and not record.done('antigravity') and record.half_run()
 
 
+def test_busy_token_store_stops_the_state_step(tmp_path, monkeypatch, capsys):
+    """tokens.db holds a WAL-only row (old_home): a backup that fails busy stops the run, never a byte copy (I4)."""
+    built, checkout = _home(tmp_path)
+    real = migrate_store._copy_sqlite
+
+    def busy(source, target):
+        if source.name == TOKENS_DB:
+            raise migrate_store.sqlite3.OperationalError('database is locked')
+        real(source, target)
+
+    monkeypatch.setattr(migrate_store, '_copy_sqlite', busy)
+    assert _apply(built, checkout) == 2
+    out = capsys.readouterr().out
+    assert f'{TOKENS_DB}: SQLite could not copy it (database is locked)' in out
+    assert STOP_LINE.format(step='state', stamp=STAMP) in out
+    assert not (built.claude / NEW_STATE / TOKENS_DB).exists() and Record(_stamp_dir(built)).half_run()
+
+
+@pytest.mark.parametrize('error', [migrate_store.sqlite3.Error('odd store'), TypeError('odd escape'),
+                                   RuntimeError('anything else')])
+def test_unexpected_error_in_a_step_stops_with_rollback_line(tmp_path, monkeypatch, capsys, error):
+    """Any error past record.json = a half run: the stop line and exit 2, never a traceback's exit 1 (N1)."""
+    built, checkout = _home(tmp_path)
+
+    def fail(run):
+        raise error
+
+    monkeypatch.setitem(migrate.STEP_ACTS, 'record', fail)
+    assert _apply(built, checkout) == 2
+    out = capsys.readouterr().out
+    assert f'record: {type(error).__name__}: {error}' in out and STOP_LINE.format(step='record', stamp=STAMP) in out
+    record = Record(_stamp_dir(built))
+    assert record.done('state') and not record.done('record') and record.half_run()
+
+
+def test_unexpected_error_saving_copies_stops_with_rollback_line(tmp_path, monkeypatch, capsys):
+    built, checkout = _home(tmp_path)
+
+    def fail(stamp_dir, sources):
+        raise migrate_store.sqlite3.DatabaseError('saved copy unreadable')
+
+    monkeypatch.setattr(migrate, 'save_copies', fail)
+    assert _apply(built, checkout) == 2
+    out = capsys.readouterr().out
+    assert 'saved: DatabaseError: saved copy unreadable' in out and STOP_LINE.format(step='saved', stamp=STAMP) in out
+    assert Record(_stamp_dir(built)).half_run()
+
+
+@pytest.mark.parametrize('text', ['{"env": ', '["a list, not an object"]'])
+def test_unreadable_settings_stops_the_settings_step(tmp_path, capsys, text):
+    """A settings.json migrate cannot read may hold old names: the run stops, never a silent skip (N2)."""
+    built, checkout = _home(tmp_path)
+    path = built.claude / 'settings.json'
+    path.write_text(text, encoding='utf-8')
+    assert _apply(built, checkout) == 2
+    out = capsys.readouterr().out
+    assert f'settings: {path}: not a JSON object migrate can read' in out
+    assert STOP_LINE.format(step='settings', stamp=STAMP) in out
+    assert path.read_text(encoding='utf-8') == text and Record(_stamp_dir(built)).half_run()
+
+
+def test_empty_settings_file_skipped(tmp_path):
+    built, checkout = _home(tmp_path)
+    local = built.claude / 'settings.local.json'
+    local.write_text('  \n', encoding='utf-8')  # nothing in it to rename
+    assert _apply(built, checkout) == 0
+    assert local.read_text(encoding='utf-8') == '  \n'
+
+
 @pytest.mark.parametrize('case', ['two_projects', 'no_match'])
 def test_names_step_calls_sessions_verb_per_project(tmp_path, seams, case):
     built, checkout = _home(tmp_path)

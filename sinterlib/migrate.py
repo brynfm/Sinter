@@ -168,12 +168,15 @@ def step_settings(run: Run) -> list[str]:
     for claude in migrate_quiet.claude_dirs(run.env):
         moved: tuple[dict[str, str], bool] = ({}, False)
         for name in SETTINGS_FILES:
-            data = _read_object(claude / name)
-            if data is None:
-                continue
+            path = claude / name
+            if not path.is_file() or not path.read_text(encoding='utf-8-sig').strip():
+                continue  # absent or empty: nothing to rename
+            data = _read_object(path)
+            if data is None:  # may hold old names: never a silent skip (N2)
+                return [f'settings: {path}: not a JSON object migrate can read']
             renamed, names, swapped = rename_settings(data)
             if renamed != data:
-                _write_object(claude / name, renamed)
+                _write_object(path, renamed)
             if name == RECORD_SETTINGS_FILE:
                 moved = (names, swapped)
         record = claude / NEW_STATE / INSTALLED_FILE
@@ -282,6 +285,11 @@ def _refused(lines: list[str]) -> int:
     return 1
 
 
+def _error_line(step: str, error: Exception) -> str:
+    """An expected error (a file, a value) by its text; any other by its type too (N1)."""
+    return f'{step}: {error}' if isinstance(error, (OSError, ValueError)) else f'{step}: {type(error).__name__}: {error}'
+
+
 def _stopped(step: str, lines: list[str], stamp_dir: Path) -> int:
     for line in lines:
         print(line)
@@ -309,18 +317,18 @@ def migrate_apply(env: Mapping[str, str], checkout: Path, now, stamp: str | None
     stamp_dir.mkdir(parents=True, exist_ok=True)
     record = Record(stamp_dir)
     record.names = {}
-    write_atomic(stamp_dir / PLAN_FILE, plan_text(plan).encode('utf-8'))
-    try:
+    try:  # from record.json on, any error = a half run: the stop line and exit 2 (N1); a crash (BaseException) passes
+        write_atomic(stamp_dir / PLAN_FILE, plan_text(plan).encode('utf-8'))
         saved = save_copies(stamp_dir, plan.sources)
-    except (OSError, ValueError) as error:
-        return _stopped('saved', [f'saved: {error}'], stamp_dir)
+    except Exception as error:  # noqa: BLE001
+        return _stopped('saved', [_error_line('saved', error)], stamp_dir)
     run = Run(env, checkout, plan, record, saved, CreatedList(stamp_dir), moved_from, now)
     for step in STEPS:
         _crash(step, 'before')
         try:
             lines = STEP_ACTS[step](run)
-        except (OSError, ValueError) as error:
-            lines = [f'{step}: {error}']
+        except Exception as error:  # noqa: BLE001
+            lines = [_error_line(step, error)]
         if lines:
             return _stopped(step, lines, stamp_dir)
         record.mark(step)

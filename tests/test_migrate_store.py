@@ -245,8 +245,8 @@ def test_copy_state_sqlite_by_backup_api(old_home):
 def test_unreadable_db_copied_as_bytes(old_home):
     old, new = _claude_state(old_home)
     broken = old / 'broken.db'
-    broken.write_bytes(SQLITE_HEADER + bytes(4096))  # a valid header, no readable database
-    broken.with_name(broken.name + '-wal').write_bytes(b'junk')
+    broken.write_bytes(SQLITE_HEADER + bytes(4096))  # a valid header, no readable database, nothing beside it
+    broken.with_name(broken.name + '-wal').write_bytes(b'')  # an empty log holds no rows
     _copy_claude(old_home)
     assert (new / 'broken.db').read_bytes() == broken.read_bytes() and _sidecars(new / 'broken.db') == []
     assert (new / MIGRATED_MARK).is_file()
@@ -254,6 +254,61 @@ def test_unreadable_db_copied_as_bytes(old_home):
     broken.write_bytes(SQLITE_HEADER + bytes(8192))
     assert copy_back(saved, []) == [str(broken)]
     assert broken.read_bytes() == SQLITE_HEADER + bytes(4096)
+
+
+@pytest.mark.parametrize('sidecar', ['-wal', '-journal'])
+def test_unreadable_db_with_a_full_sidecar_never_byte_copied(old_home, sidecar):
+    old, new = _claude_state(old_home)
+    broken = old / 'broken.db'
+    broken.write_bytes(SQLITE_HEADER + bytes(4096))
+    broken.with_name(broken.name + sidecar).write_bytes(b'rows a byte copy of the main file would lose')
+    with pytest.raises(migrate_store.SqliteCopyError, match='broken.db: SQLite could not copy it'):
+        _copy_claude(old_home)
+    assert not (new / 'broken.db').exists() and not (new / MIGRATED_MARK).exists()
+
+
+def test_unreadable_db_hash_sees_its_sidecars(tmp_path):
+    """The byte-hash fallback reads the -wal and -journal too: a change only there is listed, never missed (I4)."""
+    broken = _write(tmp_path / 'broken.db', '')
+    broken.write_bytes(SQLITE_HEADER + bytes(4096))
+    alone = migrate_store.content_hash(broken)
+    wal = broken.with_name(broken.name + '-wal')
+    wal.write_bytes(b'first')
+    first = migrate_store.content_hash(broken)
+    wal.write_bytes(b'second')
+    assert len({alone, first, migrate_store.content_hash(broken)}) == 3
+    wal.unlink()
+    assert migrate_store.content_hash(broken) == alone == hashlib.sha256(broken.read_bytes()).hexdigest()
+
+
+def test_busy_wal_db_never_byte_copied(old_home, monkeypatch):
+    """A backup that fails busy or locked on a valid WAL database stops the copy: bytes would lose WAL-only rows (I4)."""
+    old, new = _claude_state(old_home)  # assert_old: WAL_ONLY_ROW lives only in tokens.db's -wal
+
+    def busy(source, target):
+        raise sqlite3.OperationalError('database is locked')
+
+    monkeypatch.setattr(migrate_store, '_copy_sqlite', busy)
+    with pytest.raises(migrate_store.SqliteCopyError, match='database is locked'):
+        _copy_claude(old_home)
+    assert not (new / TOKENS_DB).exists()
+
+
+def test_busy_db_without_sidecars_never_byte_copied(tmp_path, monkeypatch):
+    database = tmp_path / 'live' / 'names.db'
+    database.parent.mkdir()
+    connection = sqlite3.connect(database)
+    connection.execute('CREATE TABLE t (name TEXT)')
+    connection.commit()
+    connection.close()
+
+    def busy(source, target):
+        raise sqlite3.OperationalError('database is busy')
+
+    monkeypatch.setattr(migrate_store, '_copy_sqlite', busy)
+    with pytest.raises(migrate_store.SqliteCopyError):
+        migrate_store._copy_file(database, tmp_path / 'copy' / 'names.db')
+    assert not (tmp_path / 'copy' / 'names.db').exists()
 
 
 def test_copy_state_leaves_rollback_journal_behind(old_home, tmp_path):
