@@ -34,6 +34,27 @@ MODES = ('open', 'agents', 'accept', 'close', 'snapshot', 'status')
 NUMBER = re.compile('[0-9]+')
 
 
+def add_land_parser(commands: argparse._SubParsersAction) -> None:
+    """`land`'s subparser (moved out of sessions.py: past its soft size, review M12)."""
+    landing = commands.add_parser('land', help="land a batch's lanes on main one by one, tests run on each: --open, "
+                                               '--agents, <plan> <task>, --accept, --close; --snapshot, --status; '
+                                               "--branch: a Pi session's commit")
+    modes = landing.add_mutually_exclusive_group()
+    for flag, what in (('open', 'store the batch record: <plan> <n>'), ('agents', 'name lane agents: <task>=<id> ...'),
+                       ('accept', 'take main as it is now'), ('close', 'remove the record'),
+                       ('snapshot', "print main's snapshot hex"), ('status', 'print the open batch')):
+        modes.add_argument('--' + flag, action='store_true', help=what)
+    landing.add_argument('plan', nargs='?', help='the plan file (markdown)')
+    landing.add_argument('item', nargs='?', help='the batch number <n>, or the task id')
+    landing.add_argument('pairs', nargs='*', help='with --agents: <task id>=<agent id>')
+    landing.add_argument('--given-up', action='append', dest='given_up', default=[], metavar='TASK',
+                         help='with --close: a lane given up, not landed')
+    landing.add_argument('--branch', help="land a Pi session's branch pi/<role> up to --commit (no batch open)")
+    landing.add_argument('--commit', help='with --branch: the full sha of the last commit to land')
+    landing.add_argument('--protected-ok', action='store_true', dest='protected_ok',
+                         help='with --branch: protected paths allowed, after the owner said yes to each')
+
+
 def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now: datetime) -> int:
     """`land`: check the words for the mode, then run it in the main tree. Prints one result or one refusal; exit per
     the plan's table: 0 ok, 1 refused, 2 usage or environment, 3 tests could not prove it, 75 hold."""
