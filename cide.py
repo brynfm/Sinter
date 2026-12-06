@@ -18,6 +18,8 @@
     python cide.py pack [--out DIR]           a zip of CIDE for a colleague (no docs, no tests), with VERSION
     python cide.py chat-pack [--out DIR]      CIDE's skills for Claude chat: a plugin zip, skill zips, instructions
     python cide.py doctor --json              read-only survey of this machine before any install
+    python cide.py migrate [--apply] [--rehearse DIR]   an old install's state and settings to the new names;
+                                              plan first (--rollback, --end, --clean, --verify: its undo and close)
     python cide.py clear-allow [--apply]      remove allow rules the machine list does not name; plan first
     python cide.py admin-kit [--out DIR]      a zip an organization's admin reads to approve CIDE's mods
     python cide.py account-window --name NAME the shortcut line for a second Claude account (INSTALL.md)
@@ -57,6 +59,7 @@ from cidelib import config  # noqa: E402
 from cidelib import doctor  # noqa: E402
 from cidelib import extensions  # noqa: E402
 from cidelib import machine_tokens  # noqa: E402
+from cidelib import migrate_plan  # noqa: E402
 from cidelib import notice  # noqa: E402
 from cidelib import pack as packing  # noqa: E402
 from cidelib import packs  # noqa: E402
@@ -128,12 +131,8 @@ def _install_flags(args, context) -> str:
     return ' '.join(flags)
 
 
-def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
-    env = os.environ if env is None else env
-    cide_dir = HERE if cide_dir is None else cide_dir
-    python_ok = run_python if python_ok is None else python_ok
-    if hasattr(sys.stdout, 'reconfigure'):
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+def build_parser(cide_dir=HERE) -> argparse.ArgumentParser:
+    """Every subcommand and its flags; main parses with it."""
     parser = argparse.ArgumentParser(prog='cide.py', description=__doc__.split('\n')[0])
     sub = parser.add_subparsers(dest='command', required=True)
     install = sub.add_parser('install', help='show the plan; with --apply, write it')
@@ -192,7 +191,27 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                          help='a binary file new or changed since the shared tip that may publish')
     publish.add_argument('--new-top', action='append', default=[], metavar='NAME',
                          help='a top-level entry the shared tip lacks that may publish')
-    args = parser.parse_args(argv)
+    migrate = sub.add_parser('migrate', help="an old install's state and settings to the new names; plan first")
+    migrate.add_argument('--apply', action='store_true', help='do it: saved copies first, then each step in order')
+    migrate.add_argument('--stamp', metavar='ID', help='the migration folder name (default: the time now)')
+    migrate.add_argument('--moved-from', metavar='PATH', help='with --apply: the old checkout folder (store keys follow)')
+    migrate.add_argument('--rollback', nargs='?', const='', metavar='ID', help='undo a migration (default: the last)')
+    migrate.add_argument('--check', action='store_true', help='with --rollback or --end: list what would be lost only')
+    migrate.add_argument('--accept-loss', action='store_true', help='with --rollback or --end: no typed yes')
+    migrate.add_argument('--end', action='store_true', help='take the files as they are now as the end state again')
+    migrate.add_argument('--clean', action='store_true', help='remove the old folders once the window has passed')
+    migrate.add_argument('--verify', action='store_true', help='check the migrated state; changes nothing')
+    migrate.add_argument('--rehearse', metavar='DIR', help='every root must sit under DIR (a rehearsal on a copy)')
+    return parser
+
+
+def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
+    env = os.environ if env is None else env
+    cide_dir = HERE if cide_dir is None else cide_dir
+    python_ok = run_python if python_ok is None else python_ok
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    args = build_parser(cide_dir=cide_dir).parse_args(argv)
     now = now or datetime.now()
 
     if args.command == 'doctor':  # before any install: never _context, never the record's refusals
@@ -203,6 +222,9 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
             return 1
         print(json.dumps(found, indent=2, ensure_ascii=False))
         return 0
+
+    if args.command == 'migrate':  # before _context: an old install's record makes install's context refuse
+        return migrate_plan.run_cli(args, env, Path(cide_dir), now)
 
     if args.command == 'account-window':  # prints only: no install context needed
         try:
