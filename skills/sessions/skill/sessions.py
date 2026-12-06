@@ -60,7 +60,7 @@ Design: docs/ in the source folder.
                                                       clean ones: NAME (its agent done), else those idle a day
     sessions.py updates                               Anthropic's changes that touch CIDE, new since the last look (j18)
     sessions.py strays [--json] [--stop PID ...]      Tool calls running long, anything holding many handles; --stop ends one (CIDE #23)
-    sessions.py rename-names --from-prefix P --to-prefix Q [--apply] [--json] [--projects-folder DIR]   session names, see -h
+    sessions.py rename-names --from-prefix P --to-prefix Q [--apply] [--json] [--projects-folder DIR | --project DIR]   session names, see -h
     sessions.py raise --title "<line>" --text-file F  CIDE work noticed here: a report in <cide>/issues/
     sessions.py raised [--post FILE] [--refresh]      what was raised; --post makes a file a GitHub issue (the user runs it)
     sessions.py busy [--json]                         free for costly work? exit 75 while a heavy program runs or load
@@ -698,7 +698,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_rename_project(root, env, now, args.old, args.new, args.apply, args.history)
     if args.command == 'rename-names':
         return run_rename_names(project_root(Path.cwd()), args.projects_folder, args.from_prefix, args.to_prefix,
-                                args.apply, args.json)
+                                args.apply, args.json, only=args.project)
     if args.command == 'updates':
         return run_updates(root, now)
     if args.command == 'tokens':
@@ -1193,23 +1193,7 @@ def build_parser() -> argparse.ArgumentParser:
     rename.add_argument('--to', dest='new', required=True, help='the new folder, absolute (there)')
     rename.add_argument('--apply', action='store_true', help='do the steps, not only print them')
     rename.add_argument('--history', action='store_true', help="also move Claude Code's history folder; close every Claude session of the old folder first")
-    names = commands.add_parser('rename-names', help="session names in each project's sessions.db: prefix P becomes Q "
-                                                     '(whole values only; dry run unless --apply; j285)',
-                                description='Rewrites the session name columns (sessions.name, jobs.owner_name, '
-                                            'jobs.origin_name, waits.on_name, outbox.from_name, merges.new_name, '
-                                            'merged_sessions.name and name_key) whose whole value starts with P, and '
-                                            'coordinator.data strings exactly equal to a name so renamed. One '
-                                            'transaction per database; a newer schema refuses the run. --json prints '
-                                            'a list, one object per database: {"db": path, "counts": {"table.column": '
-                                            'n}, "renamed": [[old, new]], "skipped": [old]}. The migration and its '
-                                            'rollback call: rename-names --from-prefix P --to-prefix Q --apply --json '
-                                            '--projects-folder DIR.')
-    names.add_argument('--from-prefix', required=True, metavar='P', help='the prefix names carry now, with its space')
-    names.add_argument('--to-prefix', required=True, metavar='Q', help='the prefix they take')
-    names.add_argument('--apply', action='store_true', help='write (default: read only, print what would change)')
-    names.add_argument('--json', action='store_true', help='one JSON list, an object per database')
-    names.add_argument('--projects-folder', metavar='DIR', help='every project database in DIR and one level below '
-                                                                '(default: this project)')
+    sessions_rename_names.add_parser(commands)
     tokens = commands.add_parser('tokens', help='where input tokens go: the store of every transcript on this machine '
                                                 '(j743)')
     tokens.add_argument('--update', action='store_true', help='read what the transcripts gained since the last scan')

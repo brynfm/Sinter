@@ -63,9 +63,25 @@ def fill(folder, name=OLD + 'dev'):
         conn.close()
 
 
-def run(tmp_path, *argv):
-    return sessions.main(['rename-names', '--from-prefix', OLD, '--to-prefix', NEW, *argv],
+def run(tmp_path, *argv, frm=OLD, to=NEW):
+    return sessions.main(['rename-names', '--from-prefix', frm, '--to-prefix', to, *argv],
                          {'CLAUDE_CONFIG_DIR': str(tmp_path)}, NOW)
+
+
+def dump(folder):
+    """The whole database as SQL text: equal dumps = nothing changed."""
+    conn = sqlite3.connect(db_path(folder))
+    try:
+        return list(conn.iterdump())
+    finally:
+        conn.close()
+
+
+def fail_on_outbox_update(folder):
+    conn = sqlite3.connect(db_path(folder))
+    conn.execute("CREATE TRIGGER boom BEFORE UPDATE ON outbox BEGIN SELECT RAISE(ABORT, 'boom'); END")
+    conn.commit()
+    conn.close()
 
 
 def test_send_to_old_and_new_name_both_arrive(tmp_path):
@@ -167,7 +183,7 @@ def test_rename_names_json_lists_each_db(tmp_path, capsys):
     assert [item['db'] for item in listed] == [db_path(folder).as_posix() for folder in (first, second, quiet)]
     by_db = {item['db']: item for item in listed}
     one = by_db[db_path(first).as_posix()]
-    assert set(one) == {'db', 'counts', 'renamed', 'skipped'}
+    assert set(one) == {'db', 'counts', 'renamed', 'skipped', 'error'} and one['error'] is None
     assert set(one['counts']) == {'sessions.name', 'jobs.owner_name', 'jobs.origin_name', 'waits.on_name',
                                   'outbox.from_name', 'merges.new_name', 'merged_sessions.name', 'coordinator.data'}
     assert one['counts']['sessions.name'] == 2 and one['counts']['coordinator.data'] == 3
@@ -231,3 +247,132 @@ def test_title_read_does_not_overwrite_db_name(tmp_path):
     assert sessions.format_directory(listing)
     assert db_path(folder).read_bytes() == before
     assert values(folder)['sessions.name'] == [OLD + 'dev']
+
+
+def test_apply_opens_only_databases_with_matches(tmp_path, monkeypatch):
+    first, quiet = project(tmp_path, 'Acme'), project(tmp_path, 'Quiet')
+    fill(first)
+    put_file(tmp_path, SID_D, 'Quiet.', folder=quiet, name='plain')
+    opened = []
+    real = store.begin_write
+    monkeypatch.setattr(store, 'begin_write', lambda conn: (opened.append(conn.path), real(conn))[1])
+    assert run(tmp_path, '--apply', '--projects-folder', str(tmp_path / 'work')) == 0
+    assert [path.as_posix() for path in opened] == [db_path(first).as_posix()]
+
+
+def test_rename_names_one_failing_db_never_hides_another(tmp_path, capsys):
+    first, second, quiet = project(tmp_path, 'Acme'), project(tmp_path, 'Beta'), project(tmp_path, 'Quiet')
+    fill(first)
+    fill(second, name=OLD + 'ui')
+    put_file(tmp_path, SID_D, 'Quiet.', folder=quiet, name='plain')
+    fail_on_outbox_update(second)
+    before = dump(second)
+    assert run(tmp_path, '--apply', '--json', '--projects-folder', str(tmp_path / 'work')) == 3
+    listed = json.loads(capsys.readouterr().out)
+    assert [item['db'] for item in listed] == [db_path(folder).as_posix() for folder in (first, second, quiet)]
+    one, two, three = listed
+    assert one['error'] is None and three['error'] is None and 'boom' in two['error']
+    assert one['counts']['sessions.name'] == 2 and values(first)['sessions.name'] == sorted([NEW + 'dev', 'oldpx dev', NEW + 'sound'])
+    assert sum(two['counts'].values()) == 0 and two['renamed'] == [] and two['skipped'] == []
+    assert dump(second) == before
+
+
+def test_rename_names_text_output_names_the_failing_db(tmp_path, capsys):
+    folder = project(tmp_path)
+    fill(folder)
+    fail_on_outbox_update(folder)
+    assert run(tmp_path, '--apply') == 3
+    out = capsys.readouterr().out
+    assert db_path(folder).as_posix() in out and 'boom' in out and 'nothing written' in out
+
+
+def test_rename_names_error_inside_the_transaction_leaves_the_db_identical(tmp_path):
+    folder = project(tmp_path)
+    fill(folder)
+    fail_on_outbox_update(folder)
+    before = dump(folder)
+    assert run(tmp_path, '--apply') == 3
+    assert dump(folder) == before
+
+
+def test_rename_names_refuses_a_db_whose_new_name_already_exists(tmp_path, capsys):
+    clash, fine = project(tmp_path, 'Acme'), project(tmp_path, 'Beta')
+    fill(clash)
+    put_file(tmp_path, SID_D, 'Other.', folder=clash, name=NEW + 'dev')
+    fill(fine, name=OLD + 'ui')
+    before = dump(clash)
+    assert run(tmp_path, '--json', '--projects-folder', str(tmp_path / 'work')) == 0  # dry run reports it
+    listed = json.loads(capsys.readouterr().out)
+    assert listed[0]['error'] == f'collision: {NEW}dev' and listed[1]['error'] is None
+    assert run(tmp_path, '--apply', '--json', '--projects-folder', str(tmp_path / 'work')) == 3
+    listed = json.loads(capsys.readouterr().out)
+    assert listed[0]['error'] == f'collision: {NEW}dev' and sum(listed[0]['counts'].values()) == 0
+    assert listed[1]['error'] is None and values(fine)['sessions.name'] == sorted([NEW + 'ui', 'oldpx dev', NEW + 'sound'])
+    assert dump(clash) == before
+
+
+def test_rename_names_round_trip_restores_exactly(tmp_path):
+    folder = project(tmp_path)
+    fill(folder)
+    before = dump(folder)
+    assert run(tmp_path, '--apply') == 0
+    assert dump(folder) != before
+    assert run(tmp_path, '--apply', frm=NEW, to=OLD) == 0
+    assert dump(folder) == before
+
+
+def test_rename_names_matches_case_sensitively(tmp_path, capsys):
+    """The value match is the spec's literal prefix: `OLDP dev` is not migrated (the resolver's alias is case-folded)."""
+    folder = project(tmp_path)
+    fill(folder)
+    put_file(tmp_path, SID_D, 'Upper.', folder=folder, name='OLDP dev')
+    assert run(tmp_path, '--apply') == 0
+    assert 'OLDP dev' in values(folder)['sessions.name'] and NEW + 'dev' in values(folder)['sessions.name']
+
+
+def test_rename_names_renames_jobs_owner_name(tmp_path):
+    folder = project(tmp_path)
+    fill(folder)
+    conn = sqlite3.connect(db_path(folder))
+    conn.execute('UPDATE jobs SET owner_name = ?', (OLD + 'dev',))
+    conn.commit()
+    conn.close()
+    assert values(folder)['jobs.owner_name'] == [OLD + 'dev']
+    assert run(tmp_path, '--apply') == 0
+    assert values(folder)['jobs.owner_name'] == [NEW + 'dev']
+
+
+def test_rename_names_prefix_must_end_in_a_space(tmp_path):
+    assert run(tmp_path, frm='oldp', to=NEW) == 2
+    assert run(tmp_path, frm=OLD, to='newp') == 2
+
+
+def test_rename_names_json_refusal_is_an_error_object(tmp_path, capsys):
+    assert run(tmp_path, '--json', frm=OLD, to=OLD) == 2
+    shown = json.loads(capsys.readouterr().out)
+    assert set(shown) == {'error'} and 'same' in shown['error']
+
+
+def test_rename_names_project_is_exactly_one_db(tmp_path, capsys):
+    first, second = project(tmp_path, 'Acme'), project(tmp_path, 'Beta')
+    fill(first)
+    fill(second)
+    assert run(tmp_path, '--apply', '--json', '--project', str(second)) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert [item['db'] for item in listed] == [db_path(second).as_posix()]
+    assert OLD + 'dev' in values(first)['sessions.name'] and NEW + 'dev' in values(second)['sessions.name']
+
+
+def test_rename_names_project_scans_nothing_below_it(tmp_path, capsys):
+    fill(project(tmp_path, 'Acme'))
+    assert run(tmp_path, '--apply', '--project', str(tmp_path / 'work')) == 2
+    shown = capsys.readouterr()
+    assert 'has no sessions.db' in shown.out + shown.err
+    assert OLD + 'dev' in values(tmp_path / 'work' / 'Acme')['sessions.name']
+
+
+def test_rename_names_project_and_projects_folder_are_exclusive(tmp_path):
+    fill(project(tmp_path, 'Acme'))
+    with pytest.raises(SystemExit) as stopped:
+        run(tmp_path, '--project', str(tmp_path / 'work' / 'Acme'), '--projects-folder', str(tmp_path / 'work'))
+    assert stopped.value.code == 2
