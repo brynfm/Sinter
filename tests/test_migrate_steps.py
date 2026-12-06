@@ -18,6 +18,7 @@ from old_home import (
     TEST_SLUG_EXTRA, TOKENS_DB, WAL_ONLY_ROW, _meta_names, _session_named, _sessions_db)
 from test_migrate_apply import OUTSIDE_PID, STAMP, _edit_record, _home, _write_json, seams  # noqa: F401 (autouse)
 from cidelib import config, migrate, migrate_plan, migrate_plugins, migrate_quiet, migrate_store
+from cidelib import plan as planning
 from cidelib.migrate_plan import NOTHING_OLD, REHEARSAL_LINE, ROLLBACK_FILE, STEPS, USED_STAMP_FILES
 from cidelib.migrate_quiet import Proc
 from cidelib.migrate_store import (
@@ -154,6 +155,7 @@ def test_notice_not_copied_old_keeps_it(tmp_path):
     notice = built.claude / OLD_STATE / 'notice'
     before = _tree(notice)
     assert before and _apply(built, checkout) == 0
+    assert (built.claude / NEW_STATE / MIGRATED_MARK).is_file()  # the copy ran: no vacuous pass on a no-op apply
     assert not (built.claude / NEW_STATE / 'notice').exists() and _tree(notice) == before
 
 
@@ -270,6 +272,48 @@ def test_antigravity_file_not_saved_stops_before_any_change(tmp_path, crash, cap
     out = capsys.readouterr().out
     assert str(late) in out and STOP_LINE.format(step='antigravity', stamp=STAMP) in out
     assert old_plugin.is_dir() and not (old_plugin.parent / NEW_AG_PLUGIN).exists()
+
+
+def _judge_manifest(live: bytes, recorded: str):
+    """Install's own judgement of the Antigravity manifest, against a post-rename manifest it would write."""
+    want = (json.dumps({**json.loads(live), 'name': NEW_AG_PLUGIN, 'displayName': 'New'}, indent=2) + '\n').encode()
+    return planning._judge(migrate.AG_MANIFEST, live, want, recorded, lambda a, b: a == b, planning.sha)
+
+
+@pytest.mark.parametrize('edited', [False, True])
+def test_antigravity_record_hash_follows_manifest_rename(tmp_path, edited):
+    built, checkout = _home(tmp_path)
+    manifest = built.gemini / 'config' / 'plugins' / OLD_AG_PLUGIN / migrate.AG_MANIFEST
+    recorded = planning.sha(manifest.read_bytes())  # what the old install wrote and recorded
+    _edit_record(built.gemini, files={migrate.AG_MANIFEST: recorded, 'hooks.json': 'h'})
+    if edited:
+        _write_json(manifest, {**_read(manifest), 'description': 'mine'})
+    old_record = (built.gemini / OLD_STATE / INSTALLED_FILE).read_bytes()
+    assert _apply(built, checkout) == 0
+    live = (built.gemini / 'config' / 'plugins' / NEW_AG_PLUGIN / migrate.AG_MANIFEST).read_bytes()
+    files = _read(built.gemini / NEW_STATE / INSTALLED_FILE)['files']
+    assert files['hooks.json'] == 'h' and list(files) == [migrate.AG_MANIFEST, 'hooks.json']
+    if edited:  # an edit stays an edit
+        assert files[migrate.AG_MANIFEST] == recorded
+        assert _judge_manifest(live, files[migrate.AG_MANIFEST]).action == planning.EDITED
+    else:
+        assert files[migrate.AG_MANIFEST] == planning.sha(live)
+        assert _judge_manifest(live, files[migrate.AG_MANIFEST]).action == planning.REPLACE
+    assert (built.gemini / OLD_STATE / INSTALLED_FILE).read_bytes() == old_record  # old folders never written
+
+
+def test_step_error_stops_with_rollback_line(tmp_path, monkeypatch, capsys):
+    built, checkout = _home(tmp_path)
+
+    def fail(*args, **kwargs):
+        raise OSError('disk gone')
+
+    monkeypatch.setattr(migrate.shutil, 'copytree', fail)
+    assert _apply(built, checkout) == 2
+    out = capsys.readouterr().out
+    assert 'antigravity: disk gone' in out and STOP_LINE.format(step='antigravity', stamp=STAMP) in out
+    record = Record(_stamp_dir(built))
+    assert record.done('plugins') and not record.done('antigravity') and record.half_run()
 
 
 @pytest.mark.parametrize('case', ['two_projects', 'no_match'])

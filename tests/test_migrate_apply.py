@@ -707,7 +707,27 @@ def test_rehearse_refuses_old_state_folder_linked_outside_dir(tmp_path, seams):
     assert _files(tmp_path) == before and not (built.claude / MIGRATION_DIR).exists()
 
 
-@pytest.mark.parametrize('mode', [[], ['--apply'], ['--rollback', STAMP]])
+@pytest.mark.parametrize('linked, refused', [('llama', True), ('pi', True), ('llama/models', False)])
+def test_rehearse_refuses_bulk_parent_linked_outside_dir(tmp_path, seams, linked, refused):
+    """T9a I3: a bulk move renames each bulk path inside its parent: a link at `<old>/llama` or `<old>/pi` to outside DIR
+    would move real models or Pi work into DIR, so each bulk parent is in the write set (resolved). A link at the bulk
+    path itself moves whole (the link, not its target): allowed."""
+    built, checkout, folder = _rehearsal(tmp_path)
+    link = built.local / OLD_STATE / linked
+    outside = tmp_path / 'outside' / link.name
+    outside.parent.mkdir()
+    shutil.move(link, outside)
+    _link_folder(link, outside)
+    before = _files(tmp_path)
+    refusals = _plan(built, checkout, STAMP, rehearse=folder)[1]
+    if not refused:
+        assert refusals == []  # a plan with no refusal writes its plan.txt: no tree check here
+        return
+    assert len(refusals) == 1 and str(link) in refusals[0] and str(outside.resolve()) in refusals[0], refusals
+    assert _files(tmp_path) == before and not (built.claude / MIGRATION_DIR).exists()
+
+
+@pytest.mark.parametrize('mode',[[], ['--apply'], ['--rollback', STAMP]])
 @pytest.mark.parametrize('value', ['', ' '])
 def test_rehearse_empty_value_refused(tmp_path, seams, capsys, mode, value):
     """T9a I2: `--rehearse ""` (an unset shell variable) is given, not absent: refused in every mode, nothing read."""

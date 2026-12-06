@@ -5,6 +5,7 @@ migrate_plan, re-exported here. Roots come from the `env` argument only. Old sta
 only the bulk moves take from them. Crash points go through migrate_store.CRASH_POINT, one seam for all of migrate."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -16,7 +17,7 @@ from cidelib import config, migrate_plugins, migrate_quiet, migrate_store
 from cidelib import migrate_plan as plan_side  # the module: its migrate_plan() is re-exported below
 from cidelib.migrate_plan import (  # noqa: F401 (the plan API, re-exported for the installer, status and doctor)
     DISK_MARGIN, NOTHING_OLD, PLAN_FILE, REHEARSAL_LINE, ROLLBACK_FILE, STEPS, USED_STAMP_FILES, NamesResult, Plan,
-    RecordRoots, Refused, StateFolder, build_plan, claude_parents, copy_sizes, gemini_root, half_runs, migrate_plan,
+    RecordRoots, Refused, StateFolder, antigravity_pairs, build_plan, claude_parents, copy_sizes, gemini_root, half_runs, migrate_plan,
     names_plan, new_name_refusals, old_install, old_record_roots, plan_text, quiet_refusals, real_roots,
     rehearse_refusals, saved_sources, state_folders, write_set_refusals)
 from cidelib.migrate_store import (
@@ -198,12 +199,17 @@ def step_plugins(run: Run) -> list[str]:
 
 # --- M4.6 Antigravity ---
 
-def antigravity_pairs(env: Mapping[str, str]) -> list[tuple[Path, Path]]:
-    """(old, new): the plugin folder, then its plugin_data folder."""
-    gemini = gemini_root(env)
-    return [(gemini / 'config' / 'plugins' / OLD_AG_PLUGIN, gemini / 'config' / 'plugins' / NEW_AG_PLUGIN),
-            (gemini / 'antigravity' / 'plugin_data' / OLD_AG_PLUGIN,
-             gemini / 'antigravity' / 'plugin_data' / NEW_AG_PLUGIN)]
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()  # install's record hash (plan.sha)
+
+
+def _follow_manifest_hash(record: Path, old: bytes, new: bytes) -> None:
+    """The Antigravity record's manifest hash -> the renamed bytes, only where it held the old bytes' hash: install then
+    judges migrate's rename as its own write; an edited manifest stays EDITED. Only the new state folder's record."""
+    data = _read_object(record) if record.is_file() else None
+    files = data.get('files') if data is not None else None
+    if isinstance(files, dict) and files.get(AG_MANIFEST) == _sha(old):
+        _write_object(record, {**data, 'files': {**files, AG_MANIFEST: _sha(new)}})
 
 
 def _unsaved(folder: Path, saved: SavedSet) -> list[str]:
@@ -227,7 +233,9 @@ def step_antigravity(run: Run) -> list[str]:
     manifest = antigravity_pairs(run.env)[0][1] / AG_MANIFEST
     data = _read_object(manifest) if manifest.is_file() else None
     if data is not None and data.get('name') == OLD_AG_PLUGIN:
+        old_bytes = manifest.read_bytes()
         _write_object(manifest, {**data, 'name': NEW_AG_PLUGIN})
+        _follow_manifest_hash(gemini_root(run.env) / NEW_STATE / INSTALLED_FILE, old_bytes, manifest.read_bytes())
     for old, _ in pairs:
         shutil.rmtree(old)
     return []

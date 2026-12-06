@@ -188,6 +188,14 @@ def gemini_root(env: Mapping[str, str]) -> Path:
     return home_dir(env) / '.gemini'
 
 
+def antigravity_pairs(env: Mapping[str, str]) -> list[tuple[Path, Path]]:
+    """(old, new): the Antigravity plugin folder, then its plugin_data folder (M4.6)."""
+    gemini = gemini_root(env)
+    return [(gemini / 'config' / 'plugins' / OLD_AG_PLUGIN, gemini / 'config' / 'plugins' / NEW_AG_PLUGIN),
+            (gemini / 'antigravity' / 'plugin_data' / OLD_AG_PLUGIN,
+             gemini / 'antigravity' / 'plugin_data' / NEW_AG_PLUGIN)]
+
+
 def claude_parents(env: Mapping[str, str]) -> list[Path]:
     """Every <claude> parent the state resolver is called with (carry 3): the config folder, `~/.claude` even when
     CLAUDE_CONFIG_DIR points elsewhere, each account folder holding old things."""
@@ -321,9 +329,14 @@ def _case_key(text: str) -> str:
     return os.path.normcase(text) if PLATFORM == 'win32' else text
 
 
-def _under(path: Path | str, folder: Path) -> bool:
-    inner, outer = _case_key(str(Path(path).resolve())), _case_key(str(folder))
+def _within(path: Path | str, folder: Path | str) -> bool:
+    """`path` is `folder` or below it, as written (no link followed)."""
+    inner, outer = _case_key(os.path.abspath(path)), _case_key(os.path.abspath(folder))
     return inner == outer or inner.startswith(outer.rstrip('\\/') + os.sep)
+
+
+def _under(path: Path | str, folder: Path) -> bool:
+    return _within(Path(path).resolve(), folder)
 
 
 def real_roots() -> list[Path]:
@@ -375,12 +388,14 @@ def rehearse_refusals(env: Mapping[str, str], checkout: Path, record: RecordRoot
 def write_set_refusals(sources: SavedSources, names: list[NamesResult], stamp_dir: Path, state_dirs: list[Path],
                        rehearse: Path) -> list[str]:
     """Every path apply would write: saved set, each names database, the stamp folder, each state folder: new and old
-    (the bulk moves take files out of it), resolved: a link at one to outside DIR is refused (T9a I1)."""
+    (the bulk moves take files out of it) and each bulk path's parent (T9a I3), resolved: a link at one to outside DIR
+    is refused (T9a I1)."""
     folder = rehearse.resolve()
     paths = [*sources.files, *sources.dirs, *sources.sqlite, *(result.db for result in names), stamp_dir, *state_dirs]
-    refusals = []
+    refusals, refused = [], []
     for path in _dedupe(paths):
-        if not _under(path, folder):
+        if not _under(path, folder) and not any(_within(path, done) for done in refused):  # one line per link
+            refused.append(path)
             resolved = Path(path).resolve()
             linked = f', resolves to {resolved}' if _key(resolved) != _key(path) else ''
             refusals.append(f'rehearsal: {path} (written by apply{linked}) is not under {folder}')
@@ -414,7 +429,7 @@ def new_name_refusals(env: Mapping[str, str]) -> list[str]:
         plugins = claude / 'plugins'
         present += [plugins / 'cache' / NEW_MARKETPLACE, *sorted((plugins / 'data').glob(f'*-{NEW_MARKETPLACE}')),
                     *sorted((plugins / 'store').glob(f'*_{NEW_MARKETPLACE}-*'))]
-    present += [gemini / 'config' / 'plugins' / NEW_AG_PLUGIN, gemini / 'antigravity' / 'plugin_data' / NEW_AG_PLUGIN]
+    present += [new for _, new in antigravity_pairs(env)]
     return refusals + [f'{path} is already present: apply would create it (rollback deletes what apply created)'
                        for path in present if path.exists()]
 
@@ -543,9 +558,7 @@ def saved_sources(env: Mapping[str, str], checkout: Path, names: list[NamesResul
                   *sorted(path for path in plugins.glob('*.json') if path.is_file()),
                   *sorted(path for path in (plugins / 'store').glob(f'*_{OLD_MARKETPLACE}-*') if path.is_file())]
         dirs += sorted(path for path in (plugins / 'data').glob(f'*-{OLD_MARKETPLACE}') if path.is_dir())
-    gemini = gemini_root(env)
-    dirs += [path for path in (gemini / 'config' / 'plugins' / OLD_AG_PLUGIN,
-                               gemini / 'antigravity' / 'plugin_data' / OLD_AG_PLUGIN) if path.is_dir()]
+    dirs += [old for old, _ in antigravity_pairs(env) if old.is_dir()]
     files += [*_vscode_settings(env), *INSTALL_PREDICTED(env, checkout)]
     return SavedSources(files=_dedupe(files), dirs=_dedupe(dirs),
                         sqlite=_dedupe(result.db for result in names if result.matches))
@@ -660,10 +673,7 @@ def _plugin_lines(env: Mapping[str, str], checkout: Path) -> list[str]:
 
 
 def _antigravity_lines(env: Mapping[str, str]) -> list[str]:
-    gemini = gemini_root(env)
-    pairs = [(gemini / 'config' / 'plugins' / OLD_AG_PLUGIN, gemini / 'config' / 'plugins' / NEW_AG_PLUGIN),
-             (gemini / 'antigravity' / 'plugin_data' / OLD_AG_PLUGIN,
-              gemini / 'antigravity' / 'plugin_data' / NEW_AG_PLUGIN)]
+    pairs = antigravity_pairs(env)
     lines = [f'antigravity: copy {old} -> {new}, then remove {old} (saved first)' for old, new in pairs if old.is_dir()]
     if pairs[0][0].is_dir():
         lines.append(f'antigravity: manifest name {OLD_AG_PLUGIN} -> {NEW_AG_PLUGIN} in {pairs[0][1] / "plugin.json"}')
@@ -717,8 +727,9 @@ def build_plan(env: Mapping[str, str], checkout: Path, stamp: str | None, rehear
         plan.refusals += refused.lines
     plan.sources = saved_sources(env, checkout, plan.names)
     if rehearse is not None:
-        outside = write_set_refusals(plan.sources, plan.names, stamp_dir,
-                                     [path for state in plan.states for path in (state.old, state.new)], rehearse)
+        state_dirs = [path for state in plan.states for path in (state.old, state.new)]
+        state_dirs += [path.parent for state in plan.states for path in bulk_in(state.kind, state.old)]  # T9a I3
+        outside = write_set_refusals(plan.sources, plan.names, stamp_dir, state_dirs, rehearse)
         plan.refusals += outside
         plan.outside_dir = bool(outside)
     sizes, low = disk_checks(plan)
