@@ -73,6 +73,13 @@ def test_the_scan_catches_a_start_with_or_without_print():
         assert not starts('x.py', text), text
 
 
+def test_each_resume_exception_matches_exactly_once_in_its_file():
+    for rel, rest in (RESUME, *RESUME_TERMINAL):
+        text = (ROOT / rel).read_text(encoding='utf-8')
+        hits = [m for pattern in (ARGV, COMMAND) for m in pattern.finditer(text) if m.group('rest').strip() == rest]
+        assert len(hits) == 1, f'{rel}: {len(hits)} copies of the allowed resume line'
+
+
 def test_the_terminal_resume_exception_is_that_one_line_in_that_one_file():
     allowed = "terminal.sendText('claude --resume ' + id)"
     assert not starts('mods/sinter-extension/extension.ts', allowed)
