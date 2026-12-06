@@ -501,12 +501,22 @@ SHELL_FORM_ROWS = [
     ('git clean -f', guard.TAMPER),
     ('git clean --force -d', guard.TAMPER),
     ('git clean -f -enode', guard.TAMPER),
-    ('git clean -n', guard.ALLOW),
-    ('git clean -nd', guard.ALLOW),
+    ('git clean -n', guard.TAMPER),  # K1: no dry-run exception
+    ('git clean -nd', guard.TAMPER),  # K1: no dry-run exception
     ('ls | xargs sed -i s/a/b/', guard.REVIEW),
     ('ls | xargs truncate -s 0', guard.REVIEW),
     ('ls | xargs cp -t x', guard.REVIEW),
     ('ls | xargs cat', guard.ALLOW),
+    # T8 fix4 K1: git clean is always tamper (its flags could fool a dry-run test). K2: any `--c...` clone word is
+    # `--config`; a short cluster holding `c` (`-qc`) takes a key too.
+    ('git clean -fd -e -n', guard.TAMPER),
+    ('git clean -n --no-dry-run -fd', guard.TAMPER),
+    ('git clean -fd -- -n', guard.TAMPER),
+    ('git clone --conf core.fsmonitor=x R d', guard.REVIEW),
+    ('git clone --confi=core.hooksPath=x R d', guard.REVIEW),
+    ('git clone --conf color.ui=never R d', guard.ALLOW),
+    ('git clone -qc core.fsmonitor=x R d', guard.REVIEW),
+    ('git clone R d --c', guard.REVIEW),
 ]
 
 
