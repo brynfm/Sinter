@@ -43,8 +43,13 @@ NOT_ON_BRANCH = 'Commit {commit} is not on {branch}.'
 BATCH_OPEN = ('Batch {number} of {plan} is open: land --branch waits for its close (sessions.py land --status); a '
               'landing now would refuse its next lane.')
 DETACHED = 'Main has no branch checked out (detached HEAD): stop for the owner.'
+CLEAR = ('Once judged, edit {path}: landed -> add its sha to "landed" and set "pending" to null; not landed -> set '
+         '"pending" to null.')  # review M4: the way out of a record the owner judged
 PENDING_ELSEWHERE = ('{branch}: pending landing of {sha} ({base}..{head}) in {path}, main at {now}: neither landed nor '
-                     'at its base: stop for the owner (git log; never guessed).')
+                     'at its base: stop for the owner (git log; never guessed). ' + CLEAR)
+HALF_WRITTEN = ("{branch}: pending landing of {sha} in {path} never reached main, but main has uncommitted changes to "
+                "paths that landing changes: they may be a killed landing's half-written files (or the owner's edits). "
+                'Nothing restored: check each (git diff), keep or restore it by hand, then land again:')
 ALREADY = '{commit} from {branch} is landed already ({path}): land a later commit.'
 ON_MAIN = '{commit} is on {target} already: nothing to land.'
 NO_COMMON = '{commit} and {target} share no history: nothing to rebase onto.'
@@ -52,7 +57,8 @@ PROTECTED = ('{branch} up to {commit} changes protected paths: land again with -
              'says yes to each of these:')
 NOTHING_LEFT = '{commit} rebased onto {head} leaves nothing to land: its changes are on {target} already.'
 MAIN_MOVED = 'Main moved during the landing ({head} -> {now}): land again.'
-MERGE_MOVED = 'Main moved during the merge to {head}: stop for the owner (pending kept in {path}).'
+MAIN_CHANGED = 'Main tree changed while the tests ran (git status): land again once it is as wanted.'
+MERGE_MOVED = 'Main moved during the merge to {head}, its tree changed or git said merged: stop for the owner. ' + CLEAR
 MERGE_REFUSED = '{branch}: merge into {target} refused: {why}'
 MERGE_LEFT = 'Main tree left changed by a failed merge: stop for the owner.'
 TREE_LEFT = ('Landing tree {tree} from an earlier run could not be removed: git worktree remove --force {tree}, then '
@@ -109,7 +115,7 @@ def land_branch(main: Path, branch: str, commit: str, env: Mapping[str, str], no
         record, existed = read_branch_record(common, role)
         target, head = _main_at(main)
         if record.pending is not None:
-            finished = _recovered(main, common, role, branch, target, record, record.pending, head)
+            finished = _recovered(main, common, role, (branch, target), record, record.pending, head)
             if finished is not None and record.landed[-1] == commit:
                 _drop_tree(main, landing_tree_path(common, role))
                 return [finished]
@@ -136,6 +142,7 @@ def _landed(main: Path, common: Path, role: str, branch: str, commit: str, at: t
     tree = landing_tree_path(common, role)
     if not _drop_tree(main, tree):  # a killed run's (ruling 8)
         raise LandError(2, TREE_LEFT.format(tree=tree))
+    before = _dirty(main)  # ruling 5, as land_lane's snapshot: compared again after the tests (review M8)
     _add_tree(main, tree, commit)
     try:
         _rebase(tree, Path(_git_line(tree, 'rev-parse', '--absolute-git-dir')), branch, None, commit, head, names,
@@ -149,45 +156,54 @@ def _landed(main: Path, common: Path, role: str, branch: str, commit: str, at: t
         moved = _main_at(main)
         if moved != at:
             raise LandError(1, MAIN_MOVED.format(head=head, now=moved[1]))
+        if _dirty(main) != before:  # read before the pending write: its failure leaves no record (review M3)
+            raise LandError(1, MAIN_CHANGED)
         pending = record.pending = Pending(commit, tip, head, now.isoformat(timespec='seconds'))
         write_branch_record(common, role, record)
-        line = _merged(main, common, role, branch, target, record, pending, existed)
+        line = _merged(main, common, (role, branch, target), record, pending, existed, before)
         return [*notes, LANDED.format(branch=branch, commit=commit, target=target, base=head, head=tip, tests=tests)
                 if line is None else line]
     finally:
         _drop_tree(main, tree)
 
 
-def _merged(main: Path, common: Path, role: str, branch: str, target: str, record: BranchRecord, pending: Pending,
-            existed: bool) -> str | None:
-    """The merge, its pending written. Main's HEAD afterwards decides, whatever git's exit: at the tip -> landed
-    (None: the caller's line); at the base -> refused, the record as before; elsewhere -> pending kept, stop."""
-    before = _dirty(main)
+def _merged(main: Path, common: Path, who: tuple[str, str, str], record: BranchRecord, pending: Pending, existed: bool,
+            before: list[str]) -> str | None:
+    """The merge, its pending written; `before` = main's status read ahead of that write. Main's HEAD afterwards
+    decides, whatever git's exit: holding the tip -> landed (None: the caller's line); at the base, or moved by
+    another hand with git's merge refused and the tree as before -> nothing landed: refused, the record as before
+    (review M4: no stuck pending); else -> pending kept, stop for the owner."""
+    role, branch, target = who
+    path = branch_record_path(common, role)
     merged = run_git(main, *NO_AUTOSTASH, 'merge', '--ff-only', pending.head, mutating=True)
     head = _git_line(main, 'rev-parse', '--verify', 'HEAD')
-    if head == pending.head:
+    if head == pending.head or _is_ancestor(main, pending.head, head):
         record.landed.append(pending.sha)
         record.pending = None
         write_branch_record(common, role, record)
         return None
-    if head != pending.base:
-        raise LandError(2, MERGE_MOVED.format(head=head, path=branch_record_path(common, role)))
+    after = _dirty(main)
+    if head != pending.base and (merged.returncode == 0 or after != before):
+        raise LandError(2, MERGE_MOVED.format(head=head, path=path))
     record.pending = None
     if existed:
         write_branch_record(common, role, record)
     else:  # no record before this run: none after its refusal
-        path = branch_record_path(common, role)
         _retried(lambda: path.unlink(missing_ok=True), path, 'remove')
-    if _dirty(main) != before:
-        raise LandError(2, NL.join([MERGE_LEFT, *_dirty(main)]))
+    if head != pending.base:
+        raise LandError(1, MAIN_MOVED.format(head=pending.base, now=head))
+    if after != before:
+        raise LandError(2, NL.join([MERGE_LEFT, *after]))
     why = _text(merged.stderr) or 'no reason given'
     raise LandError(1, MERGE_REFUSED.format(branch=branch, target=target, why=why))
 
 
-def _recovered(main: Path, common: Path, role: str, branch: str, target: str, record: BranchRecord, pending: Pending,
+def _recovered(main: Path, common: Path, role: str, names: tuple[str, str], record: BranchRecord, pending: Pending,
                head: str) -> str | None:
     """Ruling 2, dev note 3: a killed run's pending landing settled before anything else. Main holds its result ->
-    landed, the line; main at its base -> it never merged: cleared, None; else refused naming the record."""
+    landed, the line; main at its base -> it never merged: cleared, None, unless main's tree holds changes to paths
+    it changes (dev change 2: a merge killed mid-checkout) -> 2, nothing restored; else refused naming the record."""
+    branch, target = names
     path = branch_record_path(common, role)
     if head == pending.head or _is_ancestor(main, pending.head, head):
         record.landed.append(pending.sha)
@@ -198,9 +214,19 @@ def _recovered(main: Path, common: Path, role: str, branch: str, target: str, re
     if head != pending.base:
         raise LandError(1, PENDING_ELSEWHERE.format(branch=branch, sha=pending.sha, base=pending.base,
                                                     head=pending.head, path=path, now=head))
+    half = _half_written(main, pending)
+    if half:
+        raise LandError(2, NL.join([HALF_WRITTEN.format(branch=branch, sha=pending.sha, path=path),
+                                    *('  ' + sanitize(item) for item in half)]))
     record.pending = None
     write_branch_record(common, role, record)
     return None
+
+
+def _half_written(main: Path, pending: Pending) -> list[str]:
+    """Main's uncommitted paths (a rename's both) that the pending landing changes (base..head)."""
+    landing = {_name(changed) for changed in _changed(main, pending.base, pending.head)}
+    return sorted({item for entry in _dirty(main) for item in entry[3:].split(' <- ') if item in landing})
 
 
 def _wording(branch: str, target: str) -> Wording:
