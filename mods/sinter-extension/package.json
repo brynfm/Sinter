@@ -6,6 +6,7 @@
   "version": "1.0.0",
   "private": true,
   "license": "Apache-2.0",
+  "icon": "resources/necks.png",
   "engines": { "vscode": "^1.94.0" },
   "categories": ["Themes", "Other"],
   "main": "./main.js",
@@ -19,7 +20,7 @@
     ],
     "viewsContainers": {
       "secondarySidebar": [
-        { "id": "claudeBoard", "title": "Session board", "icon": "resources/board.svg" }
+        { "id": "claudeBoard", "title": "Session board", "icon": "resources/necks-mono.svg" }
       ]
     },
     "views": {

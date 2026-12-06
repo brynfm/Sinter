@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="mods/sinter-extension/resources/necks-dark.svg">
+  <img src="mods/sinter-extension/resources/necks-light.svg" alt="Sinter logo" width="96">
+</picture>
+
 # Sinter
 
 Sinter turns Claude Code into a small team that works the same way on every machine you use. Each part of a project gets
