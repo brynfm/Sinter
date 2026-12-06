@@ -34,7 +34,7 @@ PUBLISH_PERSON = re.compile(rb'Sinter <sinter@example\.invalid> [0-9]+ \+0000')
 PUBLISHED_LINE = re.compile(rb'Published-from: [0-9a-f]{40}')
 # Last commit before the rename (set at rebase). Publish commits made under the old identity are genuine only when
 # their Published-from source is this commit or an ancestor; None -> the old identity is refused (fails closed).
-PRE_SINTER_COMMIT: str | None = None
+PRE_SINTER_COMMIT: str | None = '09e36a6e21324ed0fdef0b8ce76ea2d16ba4be56'
 # Inherited variables that would point git at another repo, index, object store or attribute source.
 DROPPED_VARIABLES = {'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
                      'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_ATTR_SOURCE', 'GIT_EXTERNAL_DIFF'}
