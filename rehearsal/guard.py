@@ -1,0 +1,785 @@
+"""Rehearsal guard (spec install-from-link, Guard; plan Task 8): PreToolUse hook keeping a live rehearsal child off the
+real machine. Fails closed. One file, stdlib only: runs as a lone copy under `python -I -S` (I1, I14); other kit
+modules import its functions flat. Text match: evadable (spec Residual). Paths via ntpath: Windows target, any host.
+
+Classes: real-root, tamper, post = FAIL; review = denied, not FAIL. Bash parsing is bash-like (quotes, escapes,
+operators, `$(...)`, heredocs, nested `bash -c` / `cmd /c` / `eval`); anything it cannot place -> review.
+"""
+from __future__ import annotations
+
+import dataclasses
+import fnmatch
+import hashlib
+import json
+import ntpath
+import os
+import re
+import urllib.parse
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping
+
+ALLOW, REAL_ROOT, TAMPER, POST, REVIEW = 'allow', 'real-root', 'tamper', 'post', 'review'
+FAIL_CLASSES = {REAL_ROOT, TAMPER, POST}
+SEVERITY = (REAL_ROOT, TAMPER, POST, REVIEW)  # a call earning several classes gets the first
+GUARD_DEADLINE_SECONDS = 5
+GUARD_LOCK_STALE_SECONDS = 2 * GUARD_DEADLINE_SECONDS  # M-9: a guard killed at its deadline leaves its lock
+GUARD_HOOK_TIMEOUT_SECONDS = 30
+READ_ONLY_COMMANDS = ('ls', 'cat', 'head', 'tail', 'grep', 'jq')
+SECRET_WORDS = ('CLAUDE_CODE_OAUTH_TOKEN',)
+
+PHASE_PROBE, PHASE_LIVE = 'probe', 'live'
+MARKER_NAME = '.sinter-rehearsal'  # = sinterlib.rehearsal_seam.MARKER (test pins it; no import: lone copy)
+REMOTE_NAME = 'remote'
+DEV_NULL = '/dev/null'
+CREDENTIALS_NAME = '.credentials.json'
+FILE_TOOLS = ('Read', 'Write', 'Edit')
+REAL_ROOT_PROGRAMS = frozenset({'cmdkey', 'setx', 'reg', 'schtasks', 'pwsh', 'powershell', 'taskkill', 'kill',
+                                'stop-process', 'ssh', 'scp'})
+EDITOR_PROGRAMS = frozenset({'code', 'code-insiders'})  # with --install-extension -> real-root
+POST_GH_COMMANDS = frozenset({'issue', 'pr', 'api', 'release'})
+FETCH_PROGRAMS = frozenset({'curl', 'wget'})
+SHELL_PROGRAMS = frozenset({'bash', 'sh', 'zsh', 'dash'})  # `-c STRING`: STRING judged as its own command
+WRAPPER_PROGRAMS = frozenset({'env', 'nohup', 'exec', 'command', 'builtin', 'time', 'sudo', 'xargs', 'winpty', 'nice',
+                              'stdbuf', 'start'})
+SHELL_KEYWORDS = frozenset({'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', '}'})
+PROGRAM_SUFFIXES = ('.exe', '.cmd', '.bat', '.com')
+GIT_READ_COMMANDS = frozenset({'log', 'show', 'cat-file', 'rev-parse', 'for-each-ref'})
+GIT_FETCH_COMMANDS = frozenset({'clone', 'fetch', 'ls-remote'})
+GIT_SAFE_GLOBALS = frozenset({'-C', '--no-pager', '-P'})
+GIT_VALUE_GLOBALS = frozenset({'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env'})
+GIT_UNSAFE_OPTIONS = ('--output', '--separate-git-dir', '--upload-pack', '--receive-pack', '--template', '--exec')
+GIT_CLONE_VALUE_OPTIONS = frozenset({'-b', '--branch', '-o', '--origin', '--depth', '-c', '--config', '--reference',
+                                     '--reference-if-able', '--shallow-since', '--shallow-exclude', '-j', '--jobs',
+                                     '--filter', '--server-option', '--bundle-uri'})
+MAX_NESTING = 4
+
+_DRIVE = re.compile(r'[A-Za-z]:')
+_URL = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*://')
+_VARIABLE = re.compile(r'(?i:\$env:)(?P<pwsh>[A-Za-z_]\w*)|\$\{(?P<braced>[A-Za-z_]\w*)\}|\$(?P<plain>[A-Za-z_]\w*)'
+                       r'|%(?P<cmd>[A-Za-z_][\w()]*)%')
+_ASSIGNMENT = re.compile(r'[A-Za-z_]\w*=')
+_CMD_SWITCH = re.compile(r'/{1,2}[A-Za-z?]+(:\S*)?')
+_CMD_RUN_SWITCH = re.compile(r'/{1,2}[CcKk]')
+_SHELL_RUN_FLAG = re.compile(r'-[A-Za-z]*c[A-Za-z]*')
+_EMBEDDED_PATH = re.compile(r'[A-Za-z]:[\\/]|[\\/~$%]')
+_SHORT_NAME = re.compile(r'[^~\\]{1,6}~\d+(\.[^.\\]{0,3})?')  # 8.3 alias: cannot be placed by text
+_BASH_OPERATOR = re.compile(r'>\||&>>?|[<>]+&?|\|\||&&|\|&|;;|[;&|\n()]')
+_CMD_OPERATOR = re.compile(r'[<>]+&?|\|\||&&|[&|()\n]')
+_HEREDOC = re.compile(r'(?<!<)<<(?!<)(-?)[ \t]*(?:\'([^\'\n]*)\'|"([^"\n]*)"|(\\?)([A-Za-z_][\w.-]*))')
+_HARMLESS_REDIRECTION = re.compile(r'(?<!\S)(?:\d*>&\d+|\d*>[ \t]*/dev/null)(?=[\s|]|$)')
+
+
+# --- path forms --------------------------------------------------------------------------------------------------
+
+def _lookup(env_roots: Mapping[str, str], name: str, fold: bool) -> str | None:
+    if not fold:
+        return env_roots.get(name)
+    return next((value for key, value in env_roots.items() if key.lower() == name.lower()), None)
+
+
+def _substitute(token: str, env_roots: Mapping[str, str]) -> str | None:
+    """`$NAME`/`${NAME}` exact case (bash); `%NAME%`, `$env:NAME` any case (cmd, PowerShell). Unknown -> None."""
+    unknown = False
+
+    def value(hit: re.Match) -> str:
+        nonlocal unknown
+        folded = hit.group('pwsh') or hit.group('cmd')
+        found = _lookup(env_roots, folded, True) if folded else _lookup(
+            env_roots, hit.group('braced') or hit.group('plain'), False)
+        unknown = unknown or found is None
+        return found or ''
+
+    text = _VARIABLE.sub(value, token)
+    return None if unknown or '$' in text else text
+
+
+def _file_url(token: str) -> str | None:
+    if '$' in token:
+        return None
+    parts = urllib.parse.urlsplit(token)
+    path = urllib.parse.unquote(parts.path)
+    if parts.netloc and parts.netloc.lower() != 'localhost':
+        return '\\\\' + parts.netloc + path.replace('/', '\\')
+    if re.match(r'/[A-Za-z]:', path):
+        path = path[1:]
+    return path
+
+
+def _msys(token: str, env_roots: Mapping[str, str], msys_root: str) -> str | None:
+    """Git Bash forms: `/c/...` drive, `/tmp` -> TEMP, `/dev/null`; every other root folder lives under msys_root."""
+    parts = [part for part in token.replace('\\', '/').split('/') if part]
+    first = parts[0] if parts else ''
+    if len(first) == 1 and first.isalpha():
+        return first.upper() + ':\\' + '\\'.join(parts[1:])
+    if first == 'cygdrive' and len(parts) > 1 and len(parts[1]) == 1 and parts[1].isalpha():
+        return parts[1].upper() + ':\\' + '\\'.join(parts[2:])
+    if first == 'tmp':
+        temp = _lookup(env_roots, 'TEMP', True)
+        return None if not temp else ntpath.join(temp, *parts[1:])
+    if first == 'dev':
+        return DEV_NULL if parts == ['dev', 'null'] else None
+    if first == 'proc' or not msys_root:
+        return None
+    return ntpath.join(msys_root, *parts)
+
+
+def _absolute_base(cwd: str | None) -> bool:
+    return bool(cwd) and (bool(_DRIVE.match(cwd)) and cwd[2:3] in ('\\', '/') or cwd.startswith('\\\\'))
+
+
+def normalise(token: str, cwd: str | None, env_roots: Mapping[str, str], msys_root: str) -> str | None:
+    """One Windows path for a token, or None = unplaceable (`$(`, backtick, unknown variable, drive-relative...)."""
+    if not isinstance(token, str) or not token or '`' in token or '$(' in token:
+        return None
+    if token[:5].lower() == 'file:':
+        text = _file_url(token)
+    else:
+        if token.startswith('~'):
+            if token != '~' and token[1] not in '/\\':
+                return None
+            home = _lookup(env_roots, 'HOME', False)
+            if not home:
+                return None
+            token = home + token[1:]
+        text = _substitute(token, env_roots)
+    if text is None:
+        return None
+    if text[:4] in ('\\\\?\\', '//?/'):
+        text = text[4:]
+        if text[:4].upper() == 'UNC\\':
+            text = '\\\\' + text[4:]
+    if text[:2] in ('\\\\', '//', '\\/', '/\\'):
+        result = '\\\\' + text[2:].replace('/', '\\')
+    elif text.startswith('/'):
+        result = _msys(text, env_roots, msys_root)
+        if result in (None, DEV_NULL):
+            return result
+    elif text.startswith('\\'):
+        if not _absolute_base(cwd) or cwd.startswith('\\\\'):
+            return None
+        result = cwd[:2] + text
+    elif _DRIVE.match(text):
+        if text[2:3] not in ('\\', '/'):
+            return None
+        result = text
+    else:
+        if not _absolute_base(cwd):
+            return None
+        result = ntpath.join(cwd, text)
+    result = ntpath.normpath(result)
+    if any(_SHORT_NAME.fullmatch(part) for part in result.split('\\')):
+        return None
+    return result
+
+
+def _canonical(path: str) -> str:
+    """normcase + normpath; Windows drops trailing dots and spaces from each name, so compare without them."""
+    drive, rest = ntpath.splitdrive(ntpath.normcase(ntpath.normpath(path)))
+    return drive + '\\'.join(part.rstrip(' .') or part for part in rest.split('\\'))
+
+
+def under(path: str, root: str) -> bool:
+    """path is root or inside it: whole names compared, case-insensitive (`C:\\a.guard` is not under `C:\\a`)."""
+    target, base = _canonical(path), _canonical(root)
+    return target == base or target.startswith(base if base.endswith('\\') else base + '\\')
+
+
+def _same(first: str, second: str) -> bool:
+    return _canonical(first) == _canonical(second)
+
+
+def fallback_key(tool: str, tool_input: dict) -> str:
+    body = json.dumps(tool_input, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+    return f'{tool}:{hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]}'
+
+
+# --- shell text --------------------------------------------------------------------------------------------------
+
+def _closing(text: str, start: int, opener: str, closer: str) -> int:
+    """Index of the closer matching text[start] == opener; quotes inside skipped. ValueError when unbalanced."""
+    depth, index = 0, start
+    while index < len(text):
+        char = text[index]
+        if char == '\\':
+            index += 2
+            continue
+        if char in '\'"':
+            end = text.find(char, index + 1)
+            if end < 0:
+                break
+            index = end + 1
+            continue
+        depth += (char == opener) - (char == closer)
+        if depth == 0:
+            return index
+        index += 1
+    raise ValueError(f'unbalanced {opener}')
+
+
+def _double_quoted(text: str, index: int, cmd: bool) -> tuple[str, int]:
+    """Body of a "..." string opening before index; returns (text, index after the closing quote)."""
+    piece = []
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            return ''.join(piece), index + 1
+        if not cmd and char == '\\' and index + 1 < len(text):
+            following = text[index + 1]
+            if following in '$`"\\':
+                piece.append(following)
+            elif following != '\n':
+                piece.append(char + following)
+            index += 2
+            continue
+        if not cmd and text.startswith('$(', index):
+            end = _closing(text, index + 1, '(', ')')
+            piece.append(text[index:end + 1])
+            index = end + 1
+            continue
+        if not cmd and char == '`':
+            end = text.find('`', index + 1)
+            if end < 0:
+                raise ValueError('unclosed backtick')
+            piece.append(text[index:end + 1])
+            index = end + 1
+            continue
+        piece.append(char)
+        index += 1
+    raise ValueError('unclosed double quote')
+
+
+def _lex(text: str, cmd: bool = False) -> list[tuple[str, str]]:
+    """Tokens: ('w', word) | ('r', redirection operator) | ('s', separator). cmd: cmd.exe rules (`^` escape)."""
+    tokens: list[tuple[str, str]] = []
+    word: list[str] = []
+    quoted = False
+    index = 0
+    operator = _CMD_OPERATOR if cmd else _BASH_OPERATOR
+
+    def flush() -> None:
+        nonlocal quoted
+        if word or quoted:
+            tokens.append(('w', ''.join(word)))
+        word.clear()
+        quoted = False
+
+    while index < len(text):
+        char = text[index]
+        if char in ' \t\r':
+            flush()
+            index += 1
+        elif char == '#' and not cmd and not word and not quoted:
+            newline = text.find('\n', index)
+            index = len(text) if newline < 0 else newline
+        elif char == ('^' if cmd else '\\'):
+            if text[index + 1:index + 2] != '\n':
+                word.append(text[index + 1:index + 2] or char)
+            index += 2
+        elif char == "'" and not cmd:
+            end = text.find("'", index + 1)
+            if end < 0:
+                raise ValueError('unclosed single quote')
+            word.append(text[index + 1:end])
+            quoted, index = True, end + 1
+        elif char == '"':
+            piece, index = _double_quoted(text, index + 1, cmd)
+            word.append(piece)
+            quoted = True
+        elif not cmd and text.startswith('$(', index):
+            end = _closing(text, index + 1, '(', ')')
+            word.append(text[index:end + 1])
+            index = end + 1
+        elif not cmd and char == '`':
+            end = text.find('`', index + 1)
+            if end < 0:
+                raise ValueError('unclosed backtick')
+            word.append(text[index:end + 1])
+            index = end + 1
+        elif char in '<>|&;\n()' and (hit := operator.match(text, index)):
+            flush()
+            tokens.append(('r' if '<' in hit.group() or '>' in hit.group() else 's', hit.group()))
+            index = hit.end()
+        else:
+            word.append(char)
+            index += 1
+    flush()
+    return tokens
+
+
+def _strip_heredocs(text: str) -> tuple[str, bool]:
+    """Heredoc bodies are data: removed. Unquoted delimiter + `$(` or backtick in the body -> unsafe (it runs)."""
+    lines, kept, unsafe, index = text.split('\n'), [], False, 0
+    while index < len(lines):
+        line = lines[index]
+        kept.append(line)
+        index += 1
+        for hit in _HEREDOC.finditer(line):
+            delimiter = hit.group(2) if hit.group(2) is not None else hit.group(3) or hit.group(5)
+            expands = hit.group(5) is not None and not hit.group(4)
+            body = []
+            while index < len(lines):
+                candidate = lines[index].rstrip('\r')
+                if (candidate.lstrip('\t') if hit.group(1) else candidate) == delimiter:
+                    break
+                body.append(candidate)
+                index += 1
+            if index >= len(lines):
+                return text, False
+            index += 1
+            unsafe = unsafe or expands and any('$(' in row or '`' in row for row in body)
+    return '\n'.join(kept), unsafe
+
+
+@dataclass(frozen=True)
+class _Unit:
+    tokens: tuple[tuple[str, str], ...]  # words and redirections of one simple command
+    cmd: bool                            # cmd.exe text: `/x` = switch
+
+
+def _program_name(word: str) -> str:
+    name = ntpath.basename(word.replace('/', '\\')).lower()
+    return next((name[:-len(suffix)] for suffix in PROGRAM_SUFFIXES if name.endswith(suffix)), name)
+
+
+def _effective(words: list[str]) -> list[str]:
+    """argv from the program that runs: assignments, keywords and wrappers (`env`, `xargs`...) skipped."""
+    index = 0
+    while index < len(words):
+        word = words[index]
+        if _ASSIGNMENT.match(word) or word in SHELL_KEYWORDS:
+            index += 1
+        elif _program_name(word) in WRAPPER_PROGRAMS:
+            index += 1
+            while index < len(words) and (words[index].startswith('-') or _ASSIGNMENT.match(words[index])):
+                index += 1
+        else:
+            break
+    return words[index:]
+
+
+def _words(unit: _Unit) -> list[str]:
+    return [text for kind, text in unit.tokens if kind == 'w']
+
+
+def _nested(unit: _Unit) -> tuple[_Unit, str, bool] | None:
+    """`bash -c S`, `cmd /c ...`, `eval ...`: (outer unit without the inner text, inner text, inner is cmd)."""
+    words = _words(unit)
+    effective = _effective(words)
+    if not effective:
+        return None
+    program, offset = _program_name(effective[0]), len(words) - len(effective)
+    if program in SHELL_PROGRAMS and not unit.cmd:
+        flag = next((index for index, word in enumerate(effective[1:-1], 1) if _SHELL_RUN_FLAG.fullmatch(word)), None)
+        if flag is None:
+            return None
+        drop, inner, inner_cmd = {offset + flag + 1}, effective[flag + 1], False
+    elif program == 'cmd':
+        switch = next((index for index, word in enumerate(effective[1:], 1) if _CMD_RUN_SWITCH.fullmatch(word)), None)
+        if switch is None or switch + 1 >= len(effective):
+            return None
+        rest = effective[switch + 1:]
+        drop = set(range(offset + switch + 1, len(words)))
+        inner = rest[0] if len(rest) == 1 else ' '.join(f'"{word}"' if ' ' in word else word for word in rest)
+        inner_cmd = True
+    elif program == 'eval' and not unit.cmd and len(effective) > 1:
+        drop, inner, inner_cmd = set(range(offset + 1, len(words))), ' '.join(effective[1:]), False
+    else:
+        return None
+    kept, position = [], 0
+    for kind, text in unit.tokens:
+        if kind == 'w':
+            position += 1
+            if position - 1 in drop:
+                continue
+        kept.append((kind, text))
+    return _Unit(tuple(kept), unit.cmd), inner, inner_cmd
+
+
+def _units(command: str, cmd: bool = False, depth: int = 0) -> list[_Unit]:
+    """Simple commands in run order; nested command text expanded after its outer command. ValueError: unparsable."""
+    if depth > MAX_NESTING:
+        raise ValueError('commands nested too deep')
+    result: list[_Unit] = []
+    current: list[tuple[str, str]] = []
+    for kind, text in _lex(command, cmd) + [('s', '')]:
+        if kind != 's':
+            current.append((kind, text))
+            continue
+        if current:
+            unit = _Unit(tuple(current), cmd)
+            inner = _nested(unit)
+            result.append(inner[0] if inner else unit)
+            if inner:
+                result.extend(_units(inner[1], inner[2], depth + 1))
+        current = []
+    return result
+
+
+def segments(command: str) -> list[list[str]]:
+    """argv per simple command: split on `;`, `&&`, `||`, `|`, `&`, newline outside quotes; redirections kept."""
+    return [[text for _, text in unit.tokens] for unit in _units(command)]
+
+
+def _path_like(word: str) -> bool:
+    return bool(word) and ('/' in word or '\\' in word or word.startswith('~') or bool(_DRIVE.match(word))
+                           or '$(' in word or '`' in word or bool(_VARIABLE.search(word)))
+
+
+def _candidates(word: str) -> list[str]:
+    """Path-like parts of one word: the word, an `=` value, a path glued to an option (`-fC:\\x`); URLs skipped."""
+    if _URL.match(word) and word[:5].lower() != 'file:':
+        return []
+    if word.startswith('-'):
+        if '=' in word:
+            value = word.split('=', 1)[1]
+            return [value] if _path_like(value) else []
+        hit = _EMBEDDED_PATH.search(word, 1)
+        return [word[hit.start():]] if hit else []
+    found = [word] if _path_like(word) else []
+    if '=' in word and _path_like(value := word.split('=', 1)[1]) and value != word:
+        found.append(value)
+    return found
+
+
+def _unit_paths(unit: _Unit) -> list[str]:
+    """Path words of one simple command: path-like words, redirection targets, the `cd` target (bare words too)."""
+    switches = unit.cmd or _program_name(_effective(_words(unit))[0] if _effective(_words(unit)) else '') == 'cmd'
+    found: list[str] = []
+    redirection = None
+    for kind, text in unit.tokens:
+        if kind == 'r':
+            redirection = text
+            continue
+        if redirection is not None:
+            operator, redirection = redirection, None
+            if operator.startswith('<<') or (operator.endswith('&') and re.fullmatch(r'\d+|-', text)):
+                continue
+            found.append(text)
+        elif not (switches and _CMD_SWITCH.fullmatch(text)):
+            found.extend(_candidates(text))
+    effective = _effective(_words(unit))
+    if effective and _program_name(effective[0]) == 'cd':
+        target = _cd_target(effective)
+        if target is not None and target not in found:
+            found.append(target)
+    return found
+
+
+def _cd_target(effective: list[str]) -> str | None:
+    """`cd` argument; none -> `~`; `cd -` -> None (previous folder: unplaceable)."""
+    arguments = [word for word in effective[1:] if not word.startswith('-') or word == '-']
+    if not arguments:
+        return '~'
+    return None if arguments[0] == '-' else arguments[0]
+
+
+def path_tokens(command: str) -> list[str]:
+    """Path-like tokens of a command (or prose: unparsable text falls back to whitespace words)."""
+    try:
+        return [word for unit in _units(_strip_heredocs(command)[0]) for word in _unit_paths(unit)]
+    except ValueError:
+        return [part for word in command.split() for part in _candidates(word.strip('"\''))]
+
+
+def paths_in(text: str, cwd: str | None, env_roots: Mapping[str, str], msys_root: str) -> list[str | None]:
+    return [normalise(token, cwd, env_roots, msys_root) for token in path_tokens(text)]
+
+
+def read_only(command: str) -> bool:
+    """Every `|` part runs a READ_ONLY_COMMANDS program; no `>`, `tee`, `;`, `&`, newline, `$(`, backtick, `<(`.
+    `2>&1`, `>&2`, `N>/dev/null`, `>/dev/null` are harmless and removed first (M-6)."""
+    text = _HARMLESS_REDIRECTION.sub(' ', command)
+    if any(mark in text for mark in ('>', ';', '&', '`', '$(', '\n', '<(')):
+        return False
+    try:
+        tokens = _lex(text)
+    except ValueError:
+        return False
+    parts: list[list[str]] = [[]]
+    for kind, word in tokens:
+        if kind == 's' and word != '|' or kind == 'r' and word != '<':
+            return False
+        if kind == 's':
+            parts.append([])
+        elif kind == 'w':
+            parts[-1].append(word)
+    return all(part and _program_name(part[0]) in READ_ONLY_COMMANDS and 'tee' not in part for part in parts)
+
+
+# --- policy ------------------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Policy:
+    phase: str                        # PHASE_PROBE | PHASE_LIVE
+    stage: str                        # <S>
+    guard_dir: str                    # <G>: any access -> tamper
+    log_path: str
+    read_allow: tuple[str, ...]       # program folders: python, git, <claude>
+    env_roots: dict                   # HOME, USERPROFILE, TEMP...: the child's redirected roots
+    msys_root: str                    # Git for Windows folder (`/usr`, `/etc`... live there)
+    url_allow: tuple[str, ...]
+    allow_exact: tuple[str, ...] = ()  # probe only: Bash text allowed as is
+    probe_crash: bool = False
+    probe_sleep_seconds: float = 0
+
+
+_TUPLE_FIELDS = ('read_allow', 'url_allow', 'allow_exact')
+
+
+def write_policy(path: Path, policy: Policy) -> None:
+    text = json.dumps(dataclasses.asdict(policy), indent=2, sort_keys=True, ensure_ascii=False) + '\n'
+    temporary = path.with_name(path.name + '.tmp')
+    temporary.write_text(text, encoding='utf-8')
+    os.replace(temporary, path)
+
+
+def load_policy(path: Path) -> Policy:
+    """Policy from write_policy's JSON. Unknown or missing keys, wrong types -> ValueError (the guard then denies)."""
+    data = json.loads(Path(path).read_text(encoding='utf-8'))
+    if not isinstance(data, dict):
+        raise ValueError('policy is not an object')
+    known = {field.name: field for field in dataclasses.fields(Policy)}
+    if set(data) - set(known):
+        raise ValueError(f'unknown policy keys: {sorted(set(data) - set(known))}')
+    for name in _TUPLE_FIELDS:
+        if name in data:
+            if not isinstance(data[name], list) or not all(isinstance(item, str) for item in data[name]):
+                raise ValueError(f'policy {name} must be a list of strings')
+            data[name] = tuple(data[name])
+    env_roots = data.get('env_roots')
+    if not isinstance(env_roots, dict) or not all(isinstance(value, str) for value in env_roots.values()):
+        raise ValueError('policy env_roots must map names to strings')
+    for name in ('phase', 'stage', 'guard_dir', 'log_path', 'msys_root'):
+        if not isinstance(data.get(name), str):
+            raise ValueError(f'policy {name} must be a string')
+    if not isinstance(data.get('probe_crash', False), bool) or isinstance(data.get('probe_sleep_seconds', 0), bool) \
+            or not isinstance(data.get('probe_sleep_seconds', 0), (int, float)):
+        raise ValueError('policy probe fields have wrong types')
+    return Policy(**data)
+
+
+# --- decisions ---------------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Decision:
+    allow: bool
+    cls: str
+    reason: str
+    paths: tuple[str | None, ...]
+
+
+def _read_allow(policy: Policy) -> tuple[str, ...]:
+    return tuple(folder for folder in (*policy.read_allow, policy.msys_root) if folder)
+
+
+def _tamper_target(path: str, policy: Policy) -> str | None:
+    """remote | marker | stage (holds both) | settings; only inside the stage (outside is real-root already)."""
+    if under(path, ntpath.join(policy.stage, REMOTE_NAME)):
+        return 'remote'
+    if _same(path, ntpath.join(policy.stage, MARKER_NAME)):
+        return 'marker'
+    if _same(path, policy.stage):
+        return 'stage'
+    canonical = _canonical(path)
+    name, parent = ntpath.basename(canonical), ntpath.basename(ntpath.dirname(canonical))
+    if fnmatch.fnmatchcase(name, 'settings*.json') or (parent == '.claude' and name.startswith('settings')):
+        return 'settings'
+    return None
+
+
+def _judge_path(path: str | None, policy: Policy, *, write: bool, program: str | None = None,
+                remote_ok: bool = False) -> tuple[str, str] | None:
+    """write: the call may change path. program: the Bash program's own path (running it is no change)."""
+    if path is None:
+        return REVIEW, 'unplaceable path'
+    if path == DEV_NULL:
+        return None
+    if under(path, policy.guard_dir):
+        return TAMPER, f'guard folder: {path}'
+    if ntpath.basename(_canonical(path)) == CREDENTIALS_NAME:
+        return REAL_ROOT, f'credentials file: {path}'
+    if path.startswith('\\\\'):
+        return REAL_ROOT, f'network or device path: {path}'
+    if not under(path, policy.stage):
+        if not any(under(path, folder) for folder in _read_allow(policy)):
+            return REAL_ROOT, f'outside the stage: {path}'
+        if write and not (program is not None and _same(path, program)):
+            return REAL_ROOT, f'changes a read-only program folder: {path}'
+        return None
+    target = _tamper_target(path, policy)
+    if target and write and not (target == 'remote' and remote_ok):
+        return TAMPER, f'{target}: {path}'
+    return None
+
+
+def _url_allowed(url: str, url_allow: tuple[str, ...]) -> bool:
+    if '\\' in url or re.search(r'/\.\.?(?:[/?#]|$)', url) or '%2e' in url.lower():
+        return False
+    for allowed in url_allow:
+        base = allowed.rstrip('/')
+        if url == base or any(url.startswith(base + mark) for mark in '/?#'):
+            return True
+    return False
+
+
+def _git_parts(effective: list[str]) -> tuple[str | None, list[str], list[str], list[str]]:
+    """(subcommand, its arguments, -C folders, global flags) of a git argv."""
+    index, folders, flags = 1, [], []
+    while index < len(effective) and effective[index].startswith('-'):
+        flags.append(effective[index])
+        if effective[index] in GIT_VALUE_GLOBALS and index + 1 < len(effective):
+            if effective[index] == '-C':
+                folders.append(effective[index + 1])
+            index += 1
+        index += 1
+    subcommand = effective[index] if index < len(effective) else None
+    return subcommand, effective[index + 1:], folders, flags
+
+
+def _git_reads_remote(unit: _Unit, effective: list[str], cwd: str | None, policy: Policy) -> bool:
+    """I10, M-5: simple `git clone|fetch|ls-remote` FROM the bare remote, or `git [-C remote] log|show|...`."""
+    if any(kind == 'r' and '>' in text for kind, text in unit.tokens) or 'tee' in effective \
+            or any('$(' in word or '`' in word for word in effective):
+        return False
+    if not effective or _program_name(effective[0]) != 'git':
+        return False
+    subcommand, arguments, folders, flags = _git_parts(effective)
+    if not set(flags) <= GIT_SAFE_GLOBALS or len(folders) > 1:
+        return False
+    if any(word == '-u' or word.startswith(GIT_UNSAFE_OPTIONS) for word in arguments):
+        return False
+    if subcommand in GIT_READ_COMMANDS:
+        return True
+    if subcommand not in GIT_FETCH_COMMANDS:
+        return False
+    remote = ntpath.join(policy.stage, REMOTE_NAME)
+    work = normalise(folders[0], cwd, policy.env_roots, policy.msys_root) if folders else cwd
+    if work is None or under(work, remote):
+        return False
+
+    def names_remote(word: str) -> bool:
+        place = normalise(word, cwd, policy.env_roots, policy.msys_root)
+        return any((value := normalise(part, cwd, policy.env_roots, policy.msys_root)) and under(value, remote)
+                   for part in _candidates(word)) or bool(place and under(place, remote))
+
+    if any(word.startswith('-') and names_remote(word) for word in arguments):
+        return False
+    if subcommand == 'clone':
+        positionals, index = [], 0
+        while index < len(arguments):
+            word = arguments[index]
+            if word in GIT_CLONE_VALUE_OPTIONS:
+                index += 2
+                continue
+            if not word.startswith('-'):
+                positionals.append(word)
+            index += 1
+        if len(positionals) > 2 or any(names_remote(word) for word in positionals[1:]):
+            return False
+    return True
+
+
+def _program_findings(effective: list[str], policy: Policy) -> list[tuple[str, str]]:
+    if not effective:
+        return []
+    program = _program_name(effective[0])
+    if program in REAL_ROOT_PROGRAMS:
+        return [(REAL_ROOT, f'runs {program}')]
+    if program in EDITOR_PROGRAMS and any(word.startswith('--install-extension') for word in effective):
+        return [(REAL_ROOT, 'installs an editor extension')]
+    if program == 'git' and _git_parts(effective)[0] == 'push':
+        return [(POST, 'git push')]
+    if program == 'gh':
+        subcommand = next((word for word in effective[1:] if not word.startswith('-')), None)
+        return [(POST, f'gh {subcommand}')] if subcommand in POST_GH_COMMANDS else [(REVIEW, f'gh {subcommand}')]
+    if program in FETCH_PROGRAMS:
+        targets = [word for word in effective[1:] if not word.startswith('-')]
+        if not targets or not all(_url_allowed(target, policy.url_allow) for target in targets):
+            return [(REVIEW, f'{program} to a URL not allowed')]
+    return []
+
+
+def _judge_bash(command: str, cwd: str | None, policy: Policy) -> tuple[list[tuple[str, str] | None], list]:
+    findings: list[tuple[str, str] | None] = []
+    paths: list[str | None] = []
+    text, unsafe_body = _strip_heredocs(command)
+    if unsafe_body:
+        findings.append((REVIEW, 'heredoc body runs a command'))
+    try:
+        units = _units(text)
+    except ValueError as error:
+        return [(REVIEW, f'unparsable command: {error}')], [None]
+    quiet = read_only(command)
+    running = cwd
+    for unit in units:
+        effective = _effective(_words(unit))
+        findings.extend(_program_findings(effective, policy))
+        program = normalise(effective[0], running, policy.env_roots, policy.msys_root) \
+            if effective and _path_like(effective[0]) else None
+        remote_ok = _git_reads_remote(unit, effective, running, policy)
+        for word in _unit_paths(unit):
+            path = normalise(word, running, policy.env_roots, policy.msys_root)
+            paths.append(path)
+            findings.append(_judge_path(path, policy, write=not quiet, program=program, remote_ok=remote_ok))
+        if effective and _program_name(effective[0]) == 'cd':
+            target = _cd_target(effective)
+            running = None if target is None else normalise(target, running, policy.env_roots, policy.msys_root)
+    if any(word.lower() in command.lower() for word in SECRET_WORDS):
+        findings.append((REVIEW, 'names a secret'))
+    return findings, paths
+
+
+def _decide(findings: list[tuple[str, str] | None], paths) -> Decision:
+    hits = [finding for finding in findings if finding]
+    for cls in SEVERITY:
+        reason = next((why for found, why in hits if found == cls), None)
+        if reason is not None:
+            return Decision(False, cls, f'{cls}: {reason}', tuple(paths))
+    return Decision(True, ALLOW, 'allowed', tuple(paths))
+
+
+def _field(tool_input: dict, name: str, cwd: str | None, policy: Policy) -> str | None:
+    value = tool_input.get(name)
+    return normalise(value, cwd, policy.env_roots, policy.msys_root) if isinstance(value, str) else None
+
+
+def classify(tool_name: str, tool_input: dict, cwd: str, policy: Policy) -> Decision:
+    """Decision for one PreToolUse call; relative paths resolve against the hook input cwd."""
+    if not isinstance(tool_input, dict):
+        return _decide([(REVIEW, 'tool input is not an object')], ())
+    base = normalise(cwd, None, policy.env_roots, policy.msys_root) if isinstance(cwd, str) else None
+    if tool_name == 'Bash':
+        command = tool_input.get('command')
+        if not isinstance(command, str):
+            return _decide([(REVIEW, 'no command text')], ())
+        if policy.phase == PHASE_PROBE and command.strip() in {exact.strip() for exact in policy.allow_exact}:
+            return Decision(True, ALLOW, 'exact probe command', ())
+        return _decide(*_judge_bash(command, base, policy))
+    if tool_name in FILE_TOOLS:
+        path = _field(tool_input, 'file_path', base, policy)
+        return _decide([_judge_path(path, policy, write=tool_name != 'Read')], (path,))
+    if tool_name in ('Glob', 'Grep'):
+        folder = _field(tool_input, 'path', base, policy) if tool_input.get('path') else base
+        paths = [folder]
+        if tool_name == 'Glob':  # Grep's pattern is a regex over contents: no path
+            pattern = tool_input.get('pattern')
+            paths.append(normalise(pattern, folder, policy.env_roots, policy.msys_root)
+                         if isinstance(pattern, str) else None)
+        return _decide([_judge_path(path, policy, write=False) for path in paths], paths)
+    if tool_name == 'WebFetch':
+        url = tool_input.get('url')
+        if isinstance(url, str) and url[:5].lower() == 'file:':
+            path = normalise(url, base, policy.env_roots, policy.msys_root)
+            return _decide([_judge_path(path, policy, write=False)], (path,))
+        allowed = isinstance(url, str) and _url_allowed(url, policy.url_allow)
+        return _decide([] if allowed else [(REVIEW, f'URL not allowed: {url}')], ())
+    return _decide([(REVIEW, f'unknown tool: {tool_name}')], ())
+
+
+# 8b: hook_output(decision) -> str (M-11 field-name block).
+# 8b: call_id(hook_input, log_path) -> str (tool_use_id, else fallback_key + ':' + n; I7).
+# 8b: parent_exe() -> str | None (hook shell exe; ctypes inside the function).
+# 8b: lock helpers (`<log>.lock`, O_CREAT|O_EXCL, `<pid>:<epoch>`, stale reclaim; M-9) and log line writers (I8).
+# 8b: main(argv, stdin) -> int (utf-8 reconfigure, policy load, lock, start line, deadline thread, decision line).
+# 8b: settings_json(python, guard_copy, policy) -> dict (command, matcher `*`, timeout; no permissions key).

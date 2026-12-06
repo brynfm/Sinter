@@ -111,6 +111,16 @@
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
+      "name": "rehearsal",
+      "budget_seconds": 30,
+      "paths": ["rehearsal/**"],
+      "inputs": ["sinterlib/rehearsal_seam.py", "sinterlib/location.py", "sinterlib/publish_checks.py", "sinterlib/config.py"],
+      "command": ["{python}", "-m", "pytest", "rehearsal/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+                  "--junitxml={junit}"],
+      "junit": true,
+      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+    },
+    {
       "name": "backup",
       "budget_seconds": 20,
       "paths": ["skills/backup/**"],
