@@ -10,7 +10,7 @@ extracts to `CIDE-<date>-<sha7>/CIDE/`, GitHub's Download ZIP to `CIDE-main/CIDE
 `doctor --json`.
 
 Talking to the user: plain words, short; ONE decision per message (4e's preferences: one list), each with a
-recommendation and why (from the probe). Every path quoted in every command (`"<cide>"`, `"<root>"`: a space is likely).
+recommendation and why (from the probe). Every path quoted in commands (`"<cide>"`, `"<root>"`: a space is likely).
 
 Never: write `settings.json` or anything under `~/.claude` by hand (only `cide.py` writes there); make, move or
 delete a folder without a yes; touch an existing repo. `adopt` on a `local` machine writes a setting into the local
@@ -21,10 +21,10 @@ list and refuses a file adopt; before the apply, edit `machine.local.json` inste
 In this session's Bash (PowerShell where no Bash), in order: `py -3 --version`, `python --version`,
 `python3 --version`, then `python3.12`, `python3.13` (macOS: after the python.org install this shell can still find
 Apple's 3.9 as `python3`). First one where `<cmd> -c "import sys; print(sys.version_info >= (3, 10))"` prints `True` = `<py>`
-(cidelib needs 3.10+). The Windows Store stub prints nothing; an older Python counts as missing: say which one
-was found and that it is too old.
+(cidelib needs 3.10+). The Windows Store stub prints nothing; an older Python counts as missing
+(say which was found).
 - None works: tell the user how (Windows: `winget install Python.Python.3.12`, or python.org with "Add to PATH"
-  ticked; Ubuntu: `sudo apt install python3`; macOS: the python.org 3.12 installer; Apple's `python3` is 3.9, too old), then stop.
+  ticked; Ubuntu: `sudo apt install python3`; macOS: the python.org 3.12 installer), then stop.
 - `<py>` runs every command below and is the local list's `"python"` (hooks run `{python} "<script>"`, split on
   spaces, so `py -3` works). Not doctor's `.python.command`: an absolute path, may hold a space.
 
@@ -32,13 +32,14 @@ was found and that it is too old.
 
 `<py> "<cide>/cide.py" doctor --json` (read-only; any machine state) and `echo "${SANDBOX_RUNTIME:-}"` (PowerShell:
 `$env:SANDBOX_RUNTIME`).
+- Old install (doctor, status or install says so): the user closes every Claude window and in their own
+  terminal runs `cide.py migrate`, `--apply`, then install. Stop.
 - `.claude_dir.record_machine` set: say "CIDE is installed here as `<name>`; nothing to set up." Stop. (Update path:
   step 7's update lines.)
 - `.git.present` false: Windows `winget install Git.Git`; Ubuntu `sudo apt install git`; macOS
   `xcode-select --install` (its `python3` is 3.9: step 0 still needs python.org). Stop.
 - `.claude.present` false: no `claude` binary found for `marketplace add` (this session is Claude Code): copies path,
   or ask where their `claude` is (that path = `<claude>`, then step 3 as usual). Say which; never end the setup here.
-- Old install (status or install says so): close every window; terminal `cide.py migrate`, `--apply`, then install.
 - Sandboxed = `.sandbox` set, or `SANDBOX_RUNTIME` is `1`.
 - `<claude>` = `.claude.path` when its `.claude.source` is `vscode-extension` or `local-bin`, else `claude`.
 
