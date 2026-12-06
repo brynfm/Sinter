@@ -1444,7 +1444,8 @@ def test_declined_accept_loss_rollback_reverses_nothing(when, fake, monkeypatch,
         commands = [line.split('python ', 1)[1].split()[:2] for line in lines[:last] if line.startswith('  python ')]
         assert commands == [['sinter.py', 'install'], ['sinter.py', 'migrate'],
                             ['skills/sessions/skill/sessions.py', 'rename-project'], ['sinter.py', 'migrate']], out
-        assert lines[last - 1].endswith(f'--stamp {STAMP} --end') and 'install --harness' not in out
+        assert by_hand_line('sinter.py', 'migrate', '--stamp', STAMP, '--end') in lines[:last]
+        assert 'install --harness' not in out
 
 
 def test_folder_back_with_both_folders_stops(fake, monkeypatch, capsys):
@@ -2117,7 +2118,8 @@ def test_listing_refused_without_tty(fake, monkeypatch, capsys):
 
 
 def test_first_run_abort_loss_word_refused_without_tty(fake, monkeypatch, capsys):
-    """W4-c: a first run's own abort meets a tracked edit: the typed `lose` word; no terminal -> not reset."""
+    """W4-c: a first run's own abort meets a tracked edit: the typed `lose` word; no terminal -> not reset. W4 m5: the
+    word is asked before the first undo step: refused, nothing reversed; the printed `--accept-loss` line then goes on."""
     at_f1_done(fake)
     before = state(fake)
     edited = fake.roots.new_checkout / 'README.md'
@@ -2132,14 +2134,16 @@ def test_first_run_abort_loss_word_refused_without_tty(fake, monkeypatch, capsys
 
     code, out = run_window(fake, capsys)
 
-    assert code == 1 and 'No terminal to answer on: not reset.' in out and 'Stopped undoing at reset' in out, out
-    assert edited.read_bytes() == b'edited during the run\n' and not record_of(fake)['data']['undo']['finished']
+    assert code == 1 and 'No terminal to answer on: not reset.' in out and 'Nothing changed' in out, out
+    assert sw._rerun_line(fake.roots, STAMP, '--rollback', '--accept-loss') in out
+    assert edited.read_bytes() == b'edited during the run\n' and 'undo' not in record_of(fake)['data']
+    assert not [key for key in logged_keys(fake) if key.startswith('rollback')]
     monkeypatch.setattr(sw, 'TTY', lambda: True)
     prompts = answers(monkeypatch, sw.LOSS_WORD)
 
-    code, out = run_window(fake, capsys)
+    code, out = run_window(fake, capsys, '--rollback', '--accept-loss')
 
-    assert code == 1 and len(prompts) == 1 and 'Undone' in out, out
+    assert code == 0 and len(prompts) == 1 and 'Undone' in out, out
     assert_original(fake, before)
 
 
@@ -2248,7 +2252,8 @@ def test_declined_yes_prints_forward_commands_in_order(when, fake, monkeypatch, 
     rollback_line = f'Or roll back later: {sw._rerun_line(fake.roots, STAMP, "--rollback")} (asks again)'
     if when == 'after_f9':
         expected = ['Nothing undone. The window is complete.', rollback_line]
-    else:
+    else:  # W4 m6: the by-hand lines end with F9's closing text (push order, /rename lines)
+        closing = sw.f9_text(sw.Run(sw.Window.at(fake.roots, STAMP), fake.roots, fake.env)).splitlines()
         expected = [f'Nothing undone. To go forward by hand, from {new}:',
                     by_hand_line('sinter.py', 'install', '--machine', MACHINE, '--apply'),
                     by_hand_line('sinter.py', 'install', '--harness', 'antigravity', '--apply'),
@@ -2256,7 +2261,7 @@ def test_declined_yes_prints_forward_commands_in_order(when, fake, monkeypatch, 
                     by_hand_line('skills/sessions/skill/sessions.py', 'rename-project', '--from', old, '--to', new,
                                  '--apply', '--history'),
                     by_hand_line('sinter.py', 'migrate', '--stamp', STAMP, '--end'),
-                    rollback_line]
+                    *closing, rollback_line]
     assert code == 1 and lines[at + 1:at + 1 + len(expected)] == expected, out
 
 
@@ -2266,7 +2271,7 @@ def test_f9_end_check_absorbs_f8_own_writes_only(case, fake, monkeypatch, capsys
     in this process: a clean run asks nothing; after a kill before F9 they are listed; a third path is asked."""
     (fake.stub / 'tokens').write_text('', encoding='utf-8')
     at_f1_done(fake)
-    store = fake.claude / 'sinter' / 'store'
+    store = fake.claude / 'sinter'  # sessions_tokens.db_path: the state folder F8 writes
     if case == 'killed':
         kill_at(monkeypatch, 'F9', 'before')
         window_killed(fake)
@@ -2343,7 +2348,179 @@ def test_reset_refused_when_head_not_main_or_origin_moved(when, broken, fake, mo
     code, out = run_window(fake, capsys, *(('--rollback',) if when == 'after_f9' else ()))
 
     named = f'not {sw.MAIN}' if broken == 'head' else f'origin/{sw.MAIN} is at'
-    assert code == 1 and named in out and 'Nothing reset' in out and 'Undone' not in out, out
-    assert refs(new, fake.env) == kept
-    if when == 'after_f9':
-        assert stub_log(fake) == []
+    assert code == 1 and named in out and 'Nothing changed' in out and 'Undone' not in out, out
+    assert refs(new, fake.env) == kept and stub_log(fake) == []  # refused before the first undo step (W4-I1)
+
+
+# -- review W4 fixes ---------------------------------------------------------------------------------------------------
+
+
+def session_commit(fake) -> str:
+    """A session commits on `main` in the new checkout after F3's merge."""
+    new = fake.roots.new_checkout
+    (new / 'later.txt').write_text('a session wrote this\n', encoding='utf-8')
+    git(new, 'add', 'later.txt', env=fake.env)
+    git(new, 'commit', '-q', '-m', 'later', env=fake.env, identity=DEV)
+    return git(new, 'rev-parse', 'HEAD', env=fake.env)
+
+
+@pytest.mark.parametrize('when', ['rerun_abort', 'rollback_at_f9', 'first_run_abort'])
+def test_fresh_undo_refused_when_main_moved_past_the_merge(when, fake, monkeypatch, capsys):
+    """W4-I1: `main` past F3's merged head (sessions ran): a fresh undo row refuses before its first step; nothing
+    reversed, the commit stays on `main`."""
+    at_f1_done(fake)
+    made: list[str] = []
+    if when == 'rerun_abort':
+        kill_at(monkeypatch, 'F6', 'before')
+        window_killed(fake)
+    elif when == 'rollback_at_f9':  # F9's yes declined (I-10), forward by hand, then a session ran
+        listing(fake, 'end_check', FOREIGN)
+        answers(monkeypatch, 'no')
+        assert run_window(fake, capsys)[0] == 1
+    else:
+        def commit_then_fail(run):
+            run.window.mark('F6', 'before')
+            made.append(session_commit(fake))
+            raise sw.StepFailed('injected F6 failure')
+
+        monkeypatch.setitem(sw.FORWARD_ACTS, 'F6', commit_then_fail)
+    if when != 'first_run_abort':
+        made.append(session_commit(fake))
+    fresh_log(fake, capsys)
+
+    code, out = run_window(fake, capsys, *(('--rollback',) if when == 'rollback_at_f9' else ()))
+
+    new = fake.roots.new_checkout
+    assert code == 1 and 'main moved past the merged sinter-rename head' in out and 'Nothing changed' in out, out
+    assert 'Undone' not in out and git(new, 'rev-parse', 'main', env=fake.env) == made[0]
+    assert not [key for key in logged_keys(fake) if key.startswith('rollback')], logged_keys(fake)
+    assert 'undo' not in record_of(fake)['data']
+
+
+@pytest.mark.parametrize('printed', ['nothing to undo', 'stub: no listing here'])
+def test_rollback_check_without_listed_line(printed, fake, monkeypatch, capsys):
+    """W4-I2: killed at F5 before apply wrote anything: `--check` prints "nothing to undo" (exit 0, no LISTED) = an
+    empty listing, the abort completes; other output without LISTED stops naming `--accept-loss`."""
+    at_f1_done(fake)
+    before = state(fake)
+    kill_at(monkeypatch, 'F5', 'before')
+    window_killed(fake)
+    (fake.stub / 'rollback_check.raw').write_text(printed + '\n', encoding='utf-8')
+    capsys.readouterr()
+
+    code, out = run_window(fake, capsys)
+
+    if printed == 'nothing to undo':
+        assert code == 1 and 'Undone' in out, out
+        assert_original(fake, before)
+        return
+    assert code == 1 and 'Stopped undoing at listing' in out, out
+    assert sw._rerun_line(fake.roots, STAMP, '--rollback', '--accept-loss') in out
+    code, out = run_window(fake, capsys, '--rollback', '--accept-loss')
+    assert code == 0 and 'Undone' in out, out
+    assert_original(fake, before)
+
+
+def test_migrate_exit_1_after_its_rollback_began_keeps_the_undo(fake, capsys):
+    """W4-I3: `rollback_accept` exits 1 once migrate's own `rollback.json` exists: its rollback began, so the undo
+    stays open (F8's moves stay back), no "Nothing undone"; the rerun resumes and completes."""
+    with_history(fake)
+    at_f1_done(fake)
+    before = state(fake)
+    assert run_window(fake, capsys)[0] == 0
+    (fake.roots.stamp_folder(STAMP) / 'rollback.json').write_text('{}', encoding='utf-8')  # written at its start
+    fail_at(fake, 'rollback_accept 1 stopped part way')
+
+    code, out = run_window(fake, capsys, '--rollback', '--accept-loss')
+
+    record = record_of(fake)
+    assert code == 1 and 'Stopped undoing at migrate_rollback' in out and 'Nothing undone' not in out, out
+    assert 'undo' in record['data'] and 'after' not in record['marks']['U:migrate_rollback']
+    assert all(Path(old).is_dir() and not Path(new).exists() for old, new in record['data']['F8']['moves'])
+    fail_at(fake)
+    code, out = run_window(fake, capsys, '--rollback', '--accept-loss')
+    assert code == 0 and 'Undone' in out, out
+    assert_original(fake, before)
+
+
+def test_listing_exit_1_is_refused_nothing_reversed(fake, monkeypatch, capsys):
+    """W4 m1: migrate refuses its `--check` (exit 1): Refused with its reason, the undo dropped, nothing reversed."""
+    at_f1_done(fake)
+    kill_at(monkeypatch, 'F6', 'before')
+    window_killed(fake)
+    fail_at(fake, 'rollback_check 1 a session holds the store')
+    killed_state = state(fake)
+    fresh_log(fake, capsys)
+
+    code, out = run_window(fake, capsys)
+
+    record = record_of(fake)
+    assert code == 1 and 'Refused: migrate refused: a session holds the store.' in out and 'Nothing undone' in out, out
+    assert logged_keys(fake) == ['rollback_check'] and 'undo' not in record['data'] and undo_marks(record) == []
+    assert state(fake) == killed_state
+
+
+def test_f8_redone_after_a_kill_exempts_nothing(fake, monkeypatch, capsys):
+    """W4 m2: killed after F8's act, before its after mark: the rerun redoes F8, yet the first writes came from the
+    killed process: F9 lists `tokens.db` and its copy, one typed yes."""
+    (fake.stub / 'tokens').write_text('', encoding='utf-8')
+    at_f1_done(fake)
+    kill_at(monkeypatch, 'F8', 'after')
+    window_killed(fake)
+    prompts = answers(monkeypatch, 'yes')
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 0 and len(prompts) == 1 and '2 file' in prompts[0], out
+    assert 'tokens.db.bak-' in out
+
+
+def test_f9_exempts_tokens_only_in_the_store_folder(fake, monkeypatch, capsys):
+    """W4 m3: a `tokens.db` outside the state folder F8 writes (sessions_tokens.db_path) is listed and asked."""
+    (fake.stub / 'tokens').write_text('', encoding='utf-8')
+    at_f1_done(fake)
+    elsewhere = str(fake.home / 'elsewhere' / 'tokens.db')
+    listing(fake, 'end_check', elsewhere)
+    prompts = answers(monkeypatch, 'yes')
+
+    code, out = run_window(fake, capsys)
+
+    assert code == 0 and len(prompts) == 1 and '1 file' in prompts[0], out
+    assert elsewhere in out and 'tokens.db.bak-' not in out
+
+
+def test_f5_abort_refused_names_apply_by_hand(fake, capsys):
+    """W4 m4: a first run's F5 abort whose migrate rollback is refused: apply never finished, so the by-hand lines
+    start with it."""
+    at_f1_done(fake)
+    fail_at(fake, 'apply 1', 'rollback_accept 1 a session holds the store')
+
+    code, out = run_window(fake, capsys)
+
+    lines = out.splitlines()
+    apply = by_hand_line('sinter.py', 'migrate', '--stamp', STAMP, '--moved-from', str(fake.checkout), '--apply')
+    assert code == 1 and 'Nothing undone' in out and apply in lines, out
+    assert lines.index(apply) < lines.index(by_hand_line('sinter.py', 'install', '--machine', MACHINE, '--apply'))
+
+
+def test_rollback_with_tracked_edit_stops_before_anything_reversed(fake, monkeypatch, capsys):
+    """W4 m5: tracked-tree edits are checked before a fresh row's first step: refused, nothing reversed; under
+    `--accept-loss` the typed word is asked once, before any step."""
+    at_f1_done(fake)
+    before = state(fake)
+    kill_at(monkeypatch, 'F6', 'before')
+    window_killed(fake)
+    (fake.roots.new_checkout / 'README.md').write_bytes(b'edited by hand\n')
+    fresh_log(fake, capsys)
+
+    code, out = run_window(fake, capsys, '--rollback')
+
+    assert code == 1 and 'README.md' in out and 'Nothing changed' in out, out
+    assert stub_log(fake) == [] and 'undo' not in record_of(fake)['data']
+    asked: list = []
+    monkeypatch.setattr(sw, 'ASK', lambda prompt: asked.append(stub_log(fake)) or sw.LOSS_WORD)
+
+    code, out = run_window(fake, capsys, '--rollback', '--accept-loss')
+
+    assert code == 0 and asked == [[]] and 'Undone' in out, out
+    assert_original(fake, before)

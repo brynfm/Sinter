@@ -10,7 +10,7 @@ command before any effect. Effects: `apply` moves `<claude>/cide` -> `sinter`, a
 present, `old_plan` prints `old_plan.txt` (else items computed from `editor.txt`), `old_apply*` edit `editor.txt`,
 `old_plan_ag` prints `old_plan_ag.txt` (else no item). Listings (`rollback_check`, `end_check`; M6 stdout protocol):
 `<key>.raw` printed as is, else REHEARSAL_LINE (rehearsing), a stray line, `LISTED <n>` and the paths of `<key>.txt`;
-`end_check` adds every file in `<claude>/sinter/store` but SQLite sidecars. A `tokens` file in the stub folder: F8 also
+`end_check` adds `<claude>/sinter/tokens.db*` but SQLite sidecars. A `tokens` file in the stub folder: F8 also
 writes `tokens.db.bak-<stamp>` and `tokens.db` (WAL, left open: `-wal`, `-shm` stay) there, as sessions_rename.py does."""
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ for line in fail_at.read_text().splitlines() if fail_at.exists() else ():
     if parts and parts[0] == key:
         print(parts[2] if len(parts) > 2 else 'stub: ' + key + ' fails')
         sys.exit(int(parts[1]))
-store = claude / 'sinter' / 'store'
+store = claude / 'sinter'  # sessions_tokens.db_path: the state folder
 if key == 'apply':
     move(claude / 'cide', claude / 'sinter')
 elif key in ('rollback', 'rollback_accept'):
@@ -100,7 +100,8 @@ elif key in ('rollback_check', 'end_check'):
         listed = stub / (key + '.txt')
         paths = [line for line in listed.read_text(encoding='utf-8').splitlines() if line] if listed.exists() else []
         if key == 'end_check' and store.is_dir():  # migrate never lists SQLite sidecars
-            paths = [str(path) for path in sorted(store.iterdir()) if not path.name.endswith(('-wal', '-shm'))] + paths
+            paths = [str(path) for path in sorted(store.glob('tokens.db*'))
+                     if not path.name.endswith(('-wal', '-shm'))] + paths
         if '--rehearse' in args:
             print('REHEARSAL: every root under ' + args[args.index('--rehearse') + 1])
         print('stub: ' + key)
