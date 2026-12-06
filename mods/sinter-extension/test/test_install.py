@@ -42,7 +42,7 @@ def names(vsix):
 
 def test_packs_the_extension_and_nothing_else():
     assert install.packed_files(BOARD) == [
-        'board.js', 'extension.js', 'look.js', 'main.js', 'package.json', 'resources/board.svg',
+        'board.js', 'extension.js', 'focusback.js', 'look.js', 'main.js', 'package.json', 'resources/board.svg',
         'themes/sinter-color-theme.json', 'themes/sinter-dark-color-theme.json', 'themes/sinter-light-color-theme.json']  # fonts: the system's
 
 
@@ -61,7 +61,7 @@ def test_the_vsix_holds_the_extension_under_extension(tmp_path):
     install.build_vsix(BOARD, vsix)
     assert names(vsix) == sorted([
         '[Content_Types].xml', 'extension.vsixmanifest', 'extension/board.js', 'extension/extension.js',
-        'extension/look.js', 'extension/main.js', 'extension/package.json', 'extension/resources/board.svg',
+        'extension/focusback.js', 'extension/look.js', 'extension/main.js', 'extension/package.json', 'extension/resources/board.svg',
         'extension/themes/sinter-color-theme.json', 'extension/themes/sinter-dark-color-theme.json',
         'extension/themes/sinter-light-color-theme.json'])
     with zipfile.ZipFile(vsix) as archive:
