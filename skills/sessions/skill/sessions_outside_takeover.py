@@ -7,10 +7,8 @@ own functions only. Part of sessions.py, one module per area."""
 
 from __future__ import annotations
 
-import contextlib
 from pathlib import Path
 
-import outside_hook_core as core
 import sessions_outside_rows as outside_rows
 import sessions_store as store
 from sessions_base import _parse_moment, Refusal
@@ -113,10 +111,3 @@ def _grant_moved(grants: dict, old_row: str, new_row: str) -> dict:
     """The coordinator's grants with the holder's under the successor's row id, in its place; one the successor held
     before (a resumed row's, from an earlier join) gives way."""
     return {(new_row if key == old_row else key): value for key, value in grants.items() if key != new_row}
-
-
-def drop_wake(folder: Path, row: str) -> None:
-    """After the takeover's commit: the old row's wake file (core.wake_file, given the state folder the caller holds:
-    review M8) deleted, its runtime ended. Best effort: a file another process holds open stays, unread."""
-    with contextlib.suppress(OSError, ValueError):
-        core.wake_file(row, folder).unlink(missing_ok=True)

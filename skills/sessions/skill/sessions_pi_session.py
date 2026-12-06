@@ -22,6 +22,7 @@ import sessions_outside_rows as outside_rows
 import sessions_outside_takeover as takeover
 import sessions_room
 import sessions_store as store
+import sessions_wake_file as wake_file
 from sessions_base import NO_WINDOW, Refusal, _stamp
 from sessions_files import _payload, _reading, _writing
 from sessions_outside_takeover import NameBound  # the takeover raises it too (review M5)
@@ -146,7 +147,7 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
             drop_tree(caller.project, role, made)
         raise
     if holder is not None:
-        takeover.drop_wake(folder, holder['sessionId'])
+        wake_file.drop_wake(folder, holder['sessionId'])  # after the takeover's commit, its runtime ended
     return tree
 
 
@@ -275,3 +276,6 @@ def add_session_parser(verbs: argparse._SubParsersAction) -> None:
     finishing = words.add_parser('done', help='close a job this session started')
     finishing.add_argument('job', help='the job: j<id>')
     finishing.add_argument('--note-file', help='a file holding the report')
+    sending = words.add_parser('send', help="file work for another session; it waits for the coordinator's clear")
+    sending.add_argument('--to', required=True, help='the session: its name (a Claude session or a joined row)')
+    sending.add_argument('--text-file', required=True, help='a file holding the work')

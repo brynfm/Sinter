@@ -388,15 +388,18 @@ def test_queue_to_ag_row(board, tmp_path, capsys):
     assert built(tmp_path).antigravity[0].open == 2
 
 
-def test_send_to_ag_name_stays_refused(board, tmp_path, monkeypatch):
-    """An outside harness reaches an Antigravity chat through the outbox (send --to external:NAME), never as a
-    session target."""
+def test_send_to_ag_row_files_for_its_row(board, tmp_path, monkeypatch, capsys):
+    """Pi spec D3 [I7]: send --external files work for a bound Antigravity row as for a session, keyed by its row
+    id, uncleared until the coordinator clears it (it was refused before)."""
     join(tmp_path)
     monkeypatch.chdir(board)
     given = {'CLAUDE_CONFIG_DIR': str(tmp_path), 'SINTER_AG_STATE': str(state_dir(tmp_path))}
-    with pytest.raises(sessions.Refusal) as refused:
-        sessions.run_send(tmp_path, given, NOW, OTHER, NAME, 'Fit the gun', None, state_of=alive)
-    assert str(refused.value) == ag_rows.AG_TARGET.format(name=NAME)
+    capsys.readouterr()
+    assert sessions.run_send(tmp_path, given, NOW, OTHER, NAME, 'Fit the gun', None, state_of=alive) == 0
+    assert f'for {NAME}: waits for the coordinator' in capsys.readouterr().out
+    with sessions._reading(board) as conn:
+        owners = [row['owner'] for row in conn.execute("SELECT owner FROM jobs WHERE origin = 'external'")]
+        assert owners == [store.key_of(conn, ROW_A)]
 
 
 @pytest.mark.parametrize('busy, age, granted, place', [

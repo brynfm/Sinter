@@ -28,6 +28,7 @@ from sessions_directory import (
     build_directory, Caller, Directory, find_caller, _holder_name, _mine, outside_stand_ins, Row, _session_caller)
 from sessions_resolve import resolve_session
 from sessions_outside_rows import OUTSIDE_KINDS, outside_grant_line
+import sessions_wake_file as wake_file  # write_wake read at call time: the seam tests replace
 from sessions_park import park_found, park_key, park_of, parks, parks_data
 from sessions_workload import _ids_of  # j161: moved there, beside the work counts it serves
 from sessions_mode import AUTONOMOUS, read_day_start, read_mode, read_share, SHARE_SPENT
@@ -482,8 +483,12 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     what = 'its next task' if count == 1 else f'its next {count} tasks'
     _save_coordinator(caller, {**coordinator.data, 'grants': grants, 'released': released},
                       f'clear {who.name} for {what}', now)
-    print(outside_grant_line(who.session_id, who.name, what, line)
-          or f'{who.name} is cleared for {what}: {line}. Send it the handover now.')
+    pi_row = next((each for each in directory.pi_sessions if each.session_id == who.session_id), None)
+    if pi_row is not None:  # Pi spec D4: its wake after the commit, the line by whether it wakes
+        once_saved(lambda: wake_file.granted(env, now, pi_row, what, line))
+    else:
+        print(outside_grant_line(who.session_id, who.name, what, line)
+              or f'{who.name} is cleared for {what}: {line}. Send it the handover now.')
     once_saved(lambda: print_decisions(caller.root, env, _grant_words(caller.root, line)))  # never changes the grant
     return 0
 

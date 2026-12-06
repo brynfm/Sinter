@@ -29,7 +29,7 @@ from sessions_files import (
 from sessions_coordination import (
     Coordinator, grant_for, _holds_role, _my_queued, OwnJob, project_coordinator)
 from sessions_day import _as_coordinator, _clearance_of, _grant_to
-from sessions_external import frame_external
+from sessions_external import frame_external, post_reverse, reverse_note
 from sessions_park import park_of
 from sessions_directory import (
     build_directory, Caller, _chain, _coordinator_line, _derived_address_in, Directory, _folder, _mine, Row,
@@ -117,9 +117,9 @@ def _write_own(caller: Caller, payload: dict, previous: Path | None, what: str, 
 def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str | None, sender: str | None = None,
                 job: str | None = None, text_file: str | None = None, number: int | str | None = None,
                 state_of: Callable[[int, int | None], State] = process_state, project: str | None = None,
-                phase: str | None = None, text: str | None = None) -> int:
+                phase: str | None = None, text: str | None = None, note_file: str | None = None) -> int:
     """`backlog`: show, add or finish this session's open jobs (j<id>): requests from other sessions and work
-    the coordinator queued."""
+    the coordinator queued. done's `note_file`: a Pi sender's job needs it, its outbox gets it (reverse_note)."""
     caller = _session_caller(root, env, writes=action is not None)
     mine, previous = _mine(caller, load_session_files(caller.root))
     entries = list(mine.backlog) if mine else []
@@ -134,8 +134,11 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
                 _refuse_unbuilt(store.job(conn, found.id) if conn is not None else None)
         payload = _payload(mine, caller.session_id)
         if isinstance(found, Queued):
+            note = reverse_note(root, env, now, caller, state_of, found.external, found.id, note_file)
             payload['queueDone'] = (payload['queueDone'] + [found.id])[-QUEUE_DONE_MAX:]
             _write_own(caller, payload, previous, f'finish {found.handle}')
+            if note is not None and found.external is not None:
+                post_reverse(caller.root, env, now, caller.session_id, found.external, note)
             by = (f'from outside {found.external}' if found.external is not None else
                   f'queued by {found.sender.name if found.sender is not None else "the coordinator"}')
             print(f'Done: {found.job} ({by}). {len(queued) - 1} queued left.')

@@ -24,7 +24,7 @@ Design: docs/ in the source folder.
     sessions.py register --note TEXT [--coordinator]
     sessions.py backlog                               this session's open requests, in full
     sessions.py backlog add --from SESSION --job LINE (--text TEXT | --text-file FILE)
-    sessions.py backlog done j<id>
+    sessions.py backlog done j<id> [--note-file FILE]
     sessions.py wait --on SESSION --job LINE --then LINE
     sessions.py wait --done
     sessions.py status [--doing LINE] [--next LINE ...] [--stuck LINE [--job j<id>]]
@@ -86,6 +86,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_spend              which tracked account to be on: spend order, switch advice
     sessions_outside_rows       outside rows (Antigravity, Pi) on the listing: state, busy or quiet, the rows; by harness
                                 the Claude-verb refusal and grant line; Pi sessions' month cost; per-harness constants
+    sessions_wake_file          a Pi row's wake file: made after the commit (grant, message, clear), its cap; grant line
     sessions_ag_rows            sessions_outside_rows' old name: its Antigravity names, re-exported
     sessions_pi_caller          pi session: a Pi caller, a refused Pi shell or none; a Pi caller's project (j353)
     sessions_directory          who is calling; the listing (no command, all)
@@ -213,6 +214,7 @@ import sessions_files
 import sessions_agreement
 import sessions_coordination
 import sessions_outside_rows
+import sessions_wake_file
 import sessions_ag_rows
 import sessions_pi_caller
 import sessions_directory
@@ -556,7 +558,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_backlog(root, env, now, args.action, getattr(args, 'sender', None),
                            getattr(args, 'job', None), getattr(args, 'text_file', None),
                            getattr(args, 'number', None), project=getattr(args, 'project', None),
-                           phase=getattr(args, 'phase', None), text=getattr(args, 'text', None))
+                           phase=getattr(args, 'phase', None), text=getattr(args, 'text', None),
+                           note_file=getattr(args, 'note_file', None))
     if args.command == 'wait':
         return run_wait(root, env, now, args.on, args.job, args.then, args.done)
     if args.command == 'status':
@@ -809,6 +812,8 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument('--phase', help='its phase in that project: analysis, design, build, rollout')
     done = actions.add_parser('done', help='remove a finished request, after handing it back')
     done.add_argument('number', help='the finished job, by its handle (j7)')
+    done.add_argument('--note-file', help='what you did, for a job from a Pi session (needed then): it reaches its '
+                      'outbox')
     wait = commands.add_parser('wait', help='record that this session waits on another, or no longer does')
     which = wait.add_mutually_exclusive_group(required=True)
     which.add_argument('--on', help='the session waited on: name, or id start')
@@ -1351,7 +1356,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
         return 1
 
 
-_PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_outside_rows, sessions_ag_rows, sessions_pi_caller, sessions_directory, sessions_resolve,
+_PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_outside_rows, sessions_wake_file, sessions_ag_rows, sessions_pi_caller, sessions_directory, sessions_resolve,
           sessions_mode,
           sessions_claude_md, sessions_autonomous, sessions_routes, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_outside, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_closed,

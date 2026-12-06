@@ -1841,10 +1841,12 @@ def mark_read(conn: Connection, ids: Iterable[int], stamp: str) -> None:
 
 def external_job(conn: Connection, number: int) -> sqlite3.Row | None:
     """One outside job as the coordinator's verbs read it (external show|clear|drop, j58 R19), cleared or not, open or
-    closed, with its owner's session name: their own query, past _VISIBLE_JOB. None for any other id."""
+    closed, with its owner's session name and conversation id: their own query, past _VISIBLE_JOB. None for any
+    other id."""
     with classified(conn.path):
-        return conn.execute('SELECT jobs.*, sessions.name AS session_name FROM jobs JOIN sessions ON sessions.id = '
-                            "jobs.owner WHERE jobs.id = ? AND jobs.origin = 'external'", (number,)).fetchone()
+        return conn.execute('SELECT jobs.*, sessions.name AS session_name, sessions.conversation_id AS '
+                            'session_conversation FROM jobs JOIN sessions ON sessions.id = jobs.owner WHERE jobs.id = ? '
+                            "AND jobs.origin = 'external'", (number,)).fetchone()
 
 
 def uncleared_externals(conn: Connection) -> list[sqlite3.Row]:

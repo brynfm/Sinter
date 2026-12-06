@@ -95,8 +95,8 @@ def test_grant_reaches_pi_row(board, tmp_path, capsys):
     capsys.readouterr()
     assert sessions.run_grant(tmp_path, env_of(tmp_path), NOW, NAME, 1, 'j1', state_of=alive) == 0
     out = capsys.readouterr().out
-    assert outside.GRANT_PI_LINE.format(name=NAME, what='its next task', line='j1') in out
-    assert 'A Pi session' in out and 'Send it the handover now' not in out
+    assert outside.GRANT_PI_LINE.format(name=NAME, what='its next task', line='j1') in out  # never seen: no wake
+    assert 'Pi session is not running' in out and 'Send it the handover now' not in out
     grants = sessions.load_coordinator(board).data['grants']
     assert list(grants) == [PI_ROW] and grants[PI_ROW]['name'] == NAME and grants[PI_ROW]['pid'] is None
 

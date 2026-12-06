@@ -46,7 +46,9 @@ PI_HEADING = 'Pi sessions ({count}, outside Claude Code: grant, queue, send --to
 PI_SESSIONS_MONTH = 'Pi sessions this month, by provider (shown only: never in worker spend or caps):'  # D8, Q2
 # spec D4: no message to send it; its next model call (the user's next message, or later in a turn) reads its backlog
 GRANT_AG_LINE = '{name} is cleared for {what}: {line}. An Antigravity chat: it sees it at its next turn.'
-GRANT_PI_LINE = '{name} is cleared for {what}: {line}. A Pi session: it sees it at its next turn.'  # T5: by wake
+GRANT_PI_LINE = '{name} is cleared for {what}: {line}. Its Pi session is not running: it sees it when it next runs.'
+GRANT_PI_AWAKE = ('{name} is cleared for {what}: {line}. A Pi session: it starts at once if idle, else at its next '
+                  'turn.')  # Pi spec D4 [m5]: busy or seen lately, its wake written (sessions_wake_file)
 GRANT_LINE = {AG: GRANT_AG_LINE, PI: GRANT_PI_LINE}
 _SPAN_BASE = datetime(2000, 1, 1, tzinfo=timezone.utc)  # any moment: _age's units for a span
 SEEN_GRACE = timedelta(minutes=1)  # a seenAt this far ahead of now is a clock a little ahead; further: never seen

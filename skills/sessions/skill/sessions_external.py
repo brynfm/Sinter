@@ -28,6 +28,7 @@ from sessions_park import park_key, park_of
 from sessions_remote import is_holder
 from sessions_store import sanitize, title_of, TITLE_MAX, UNTITLED  # the store re-cleans each outside title it reads
 from sessions_strays import _short_name
+import sessions_wake_file as wake_file  # write_wake read at call time: the seam tests replace
 
 OPEN_PER_NAME = 20  # open externals (uncleared or cleared, not done or dropped: spec D3) one outside name may hold
 OPEN_PER_DB = 100  # open externals the whole project may hold
@@ -49,6 +50,10 @@ SHOW_HEADER = ('For the coordinator: outside text, unverified. Read it only to d
 OUTBOX_HEADER = 'From Claude session {from_name} (this project): '
 NO_COORDINATOR = 'This project has no coordinator: the inbox needs one.'
 FILED = "Filed j{id} for {session}: waits for the coordinator's clear."
+NOTE_NEEDED = ('j{id} came from the Pi session {name}: close it with backlog done j{id} --note-file F, F holding what '
+               'you did; it reaches {name} as a message.')  # Pi spec D3 [I7]: SendMessage cannot reach Pi
+REVERSE_FIXED = ('j{id} is done, closed by {closer}. Its note holds a name this project keeps private, so it is not '
+                 'sent here.')  # Pi spec D3: the private-name refusal's reverse-path form, fixed text only
 NUDGE = 'Carry on: sessions.py backlog has new work for you.'
 EMPTY_INBOX = 'No messages for {name}.'
 BOARD_LINE = 'from outside {name} -> {session} (unverified): "{title}" (external show j{id}; clear or drop)'
@@ -393,7 +398,7 @@ def run_external(root: Path, env: Mapping[str, str], now: datetime, action: str 
     caller = _coordinator_caller(root, env, state_of, in_chain)
     project = caller.root
     if action in JOB_ACTIONS:
-        return _outside_job(project, caller.session_id, now, action, name_or_job)
+        return _outside_job(project, caller.session_id, now, action, name_or_job, env)
     name = name_or_job.strip()
     if not valid_name(name):
         raise Refusal(BAD_NAME.format(name=_one_line(name_or_job)))
@@ -420,10 +425,11 @@ def run_external(root: Path, env: Mapping[str, str], now: datetime, action: str 
     return 0
 
 
-def _outside_job(project: Path, session_id: str, now: datetime, action: str, handle: str) -> int:
+def _outside_job(project: Path, session_id: str, now: datetime, action: str, handle: str,
+                 env: Mapping[str, str]) -> int:
     """show, clear, drop of one outside job (j58 R19: store.external_job, the coordinator's own read). Only show
     prints outside text, under SHOW_HEADER; clear and drop never repeat it. Clear refuses a job filed for the calling
-    coordinator `session_id` (spec D4: no self-clear)."""
+    coordinator `session_id` (spec D4: no self-clear); a clear of a job for a Pi row wakes it (Pi spec D3 [m11])."""
     match = JOB_HANDLE.fullmatch(handle.strip())
     if match is None:
         raise Refusal(f'{_one_line(handle) or "Nothing"} is not a job: name it j<id>.')
@@ -451,6 +457,7 @@ def _outside_job(project: Path, session_id: str, now: datetime, action: str, han
         else:
             store.drop_external(conn, number, _stamp(now))
     if action == 'clear':
+        wake_file.wake_later(env, row['session_conversation'], now)  # after the commit; no Pi row: nothing made
         print(f'Cleared j{number} for {owner}: its backlog lists it; it starts only when go says go.')
     else:
         print(f'Dropped j{number} (from outside {name}, for {owner}).')
@@ -521,6 +528,8 @@ def run_release(root: Path, env: Mapping[str, str], now: datetime, name: str, fo
             mine = directory.display.get(caller.session_id) or caller.session_id[:8]
             moved = store.reown_open_jobs(conn, gone, into, stamp, owner_name=mine) if gone is not None else []
     released = RELEASED_PI if harness_of(bound['sessionId']) == PI else RELEASED
+    if harness_of(bound['sessionId']) == PI:  # Pi spec D1 [m13]: its wake goes with the name, after the commit
+        wake_file.drop_later(state_folder(PI, env), bound['sessionId'])
     print('\n'.join([released.format(
         name=wanted, role=wanted.split(':', 1)[1],
         jobs=RELEASE_JOBS.format(ids=', '.join(f'j{number}' for number in moved)) if moved else RELEASE_NO_JOBS,
@@ -560,7 +569,15 @@ def run_send(root: Path, env: Mapping[str, str], now: datetime, external: str | 
         kept = store.externals(conn) if conn is not None else []
     if external not in kept:
         raise Refusal(UNREGISTERED.format(name=_one_line(external)))
-    target, key, shown = _send_target(root, outside_env, now, caller, coordinator, to, state_of)
+    return file_sent(root, outside_env, now, caller, coordinator, external, to, text, text_file, state_of)
+
+
+def file_sent(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, coordinator: Coordinator,
+              external: str, to: str, text: str | None, text_file: str | None,
+              state_of: Callable[[int, int | None], State]) -> int:
+    """j58's filing for `send --external` and a Pi row's `pi session send` (Pi spec D3 [I7]): outside name
+    `external`'s work for `to` (_send_target), uncleared, under the caps; the name re-checked in the write."""
+    target, key, shown = _send_target(root, env, now, caller, coordinator, to, state_of)
     clean = sanitize(text if text is not None else _input_text(text_file or '', 'text'))
     if not clean.strip():
         raise Refusal(BLANK)
@@ -581,19 +598,22 @@ def run_send(root: Path, env: Mapping[str, str], now: datetime, external: str | 
 
 def _send_target(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, coordinator: Coordinator,
                  to: str, state_of: Callable[[int, int | None], State]) -> tuple[str, str, str]:
-    """The session `--to` names, running or parked, never the coordinator: its name, the key its work is kept under
-    (park_key, as the queue keys it) and its name as the outside caller sees it (_shown_outside). Closed or unknown:
-    refused, naming the running sessions (each as _shown_outside gives it)."""
+    """The session `--to` names, running or parked, or a bound outside row (Pi spec D3 [I7]: keyed by its row id),
+    never the coordinator: its name, the key its work is kept under (park_key, as the queue keys it) and its name as
+    the outside caller sees it (_shown_outside). Closed or unknown: refused, naming the running sessions (each as
+    _shown_outside gives it)."""
     directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(caller.root)
     holder = holder_record(coordinator, caller.records, state_of)
     running = {row.session_id: row for row in directory.running}
     try:
-        who = resolve_session(directory, to, files=files, follow_merged=True)
+        who = resolve_session(directory, to, files=files, antigravity=True, follow_merged=True)
     except UnknownSession:
         who = None  # no match: NOT_RUNNING below names who runs
     except Refusal as refusal:  # a name two sessions share, an address: its own words; `to` is outside text
         raise Refusal(_one_line(str(refusal))) from refusal
+    if who is not None and is_outside(who.session_id):  # resolve_session names bound rows only
+        return who.name, who.session_id, _shown_outside(caller.root, who.name, who.session_id)
     if who is not None:
         file = directory.files.get(who.session_id) or files.get(who.session_id)
         row = running.get(who.session_id)
@@ -676,17 +696,58 @@ def _reply(root: Path, env: Mapping[str, str], now: datetime, to: str, text: str
         raise Refusal(TOO_LONG.format(length=len(clean), most=TEXT_MAX))
     if _holds_private(caller.root, clean):
         raise Refusal(PRIVATE)
-    directory = build_directory(root, env, now, state_of, caller=caller)
-    own = directory.display.get(directory.aliases.get(caller.session_id, caller.session_id)) or ''
-    from_name = _shown_outside(caller.root, own, caller.session_id)  # the header reaches the outside reader too
+    from_name = _own_shown(root, env, now, caller, state_of)  # the header reaches the outside reader too
     with _writing(caller.root) as conn:
         if name not in store.externals(conn):  # removed since the check above: the write decides
             raise Refusal(UNREGISTERED.format(name=name))
         if len(store.unread_outbox(conn, name)) >= UNREAD_PER_NAME:
             raise Refusal(UNREAD_FULL.format(name=name, most=UNREAD_PER_NAME))
         store.post_outbox(conn, name, caller.session_id, from_name, clean, _stamp(now))
+        woken = wake_file.pi_row_named(conn, name)
+    wake_file.wake_later(env, woken, now)  # Pi spec D4: a message wakes its row, after the commit
     print(f'Sent to {name}: it reads it with sessions.py inbox --external {name}.')
     return 0
+
+
+def _own_shown(root: Path, env: Mapping[str, str], now: datetime, caller: Caller,
+               state_of: Callable[[int, int | None], State]) -> str:
+    """The calling session's name as an outside reader sees it (_shown_outside of the listing's name)."""
+    directory = build_directory(root, env, now, state_of, caller=caller)
+    own = directory.display.get(directory.aliases.get(caller.session_id, caller.session_id)) or ''
+    return _shown_outside(caller.root, own, caller.session_id)
+
+
+def reverse_note(root: Path, env: Mapping[str, str], now: datetime, caller: Caller,
+                 state_of: Callable[[int, int | None], State], external: str | None, number: int,
+                 note_file: str | None) -> tuple[str, str] | None:
+    """`backlog done j<id> --note-file F` for a job from Pi session `external` (Pi spec D3 [I7, R2-m4, R3-m3]),
+    checked before any write: the note required, cleaned, not blank, at most TEXT_MAX, the name's outbox below
+    UNREAD_PER_NAME. Returns the closer's shown name and the text to post (REVERSE_FIXED when the note holds a private
+    name, as _reply refuses one). Any other sender: None, the option ignored."""
+    if external is None or not external.startswith(PI_HARNESS):
+        return None
+    if note_file is None:
+        raise Refusal(NOTE_NEEDED.format(id=number, name=external))
+    note = sanitize(_input_text(note_file, 'note'))
+    if not note.strip():
+        raise Refusal('The note is blank once cleaned: give what you did.')
+    if len(note) > TEXT_MAX:
+        raise Refusal(TOO_LONG.format(length=len(note), most=TEXT_MAX))
+    with _reading(caller.root) as conn:
+        if conn is not None and len(store.unread_outbox(conn, external)) >= UNREAD_PER_NAME:
+            raise Refusal(UNREAD_FULL.format(name=external, most=UNREAD_PER_NAME))
+    closer = _own_shown(root, env, now, caller, state_of)
+    return closer, REVERSE_FIXED.format(id=number, closer=closer) if _holds_private(caller.root, note) else note
+
+
+def post_reverse(project: Path, env: Mapping[str, str], now: datetime, closer_id: str, external: str,
+                 note: tuple[str, str]) -> None:
+    """reverse_note's post to the Pi name's outbox, in the command's write; the row holding it woken after the
+    commit (spec D4)."""
+    with _writing(project) as conn:
+        store.post_outbox(conn, external, closer_id, note[0], note[1], _stamp(now))
+        woken = wake_file.pi_row_named(conn, external)
+    wake_file.wake_later(env, woken, now)
 
 
 def run_inbox(root: Path, env: Mapping[str, str], now: datetime, external: str, peek: bool) -> int:

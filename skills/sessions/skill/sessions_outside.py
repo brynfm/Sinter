@@ -1,9 +1,10 @@
 """An outside harness's row on the board, harness-neutral (Pi spec I10): the caller check, the row id, join, leave, and
-the working verbs status, inbox, go (Claude go's own go_decision), done; the briefing join prints and the paste-once
-text `external add <harness>:<role>` prints. Each verb takes a Harness record (its id and name prefixes, verb words,
-env id name, prefix file, protected set, texts); `AG` = Antigravity's, sessions_ag's `ag` verbs = thin wrappers.
-Runs sandboxed (AG spec D9): outside the project it reads only this skill folder (the prefix file) and writes nothing;
-never find_caller, Claude's records or process states. Part of sessions.py, one module per area."""
+the working verbs status, inbox, go (Claude go's own go_decision), done, send; the briefing join prints and the
+paste-once text `external add <harness>:<role>` prints. Each verb takes a Harness record (its id and name prefixes,
+verb words, env id name, prefix file, protected set, texts); `AG` = Antigravity's, sessions_ag's `ag` verbs = thin
+wrappers. Runs sandboxed (AG spec D9): outside the project it reads only this skill folder (the prefix file) and writes
+nothing; never find_caller, Claude's records or process states. Except Pi's send (Pi spec D3 [I7]): j58's path, which
+reads them as any outside agent's `send --external` does. Part of sessions.py, one module per area."""
 
 from __future__ import annotations
 
@@ -24,13 +25,14 @@ import sessions_directory  # its _markers_above read at call time: the seam test
 import sessions_go  # go_decision read at call time: one rule set with Claude go (spec D3)
 import sessions_outside_rows as outside_rows  # per-harness row constants: busy stale, state folder (Pi plan N6)
 import sessions_store as store
-from sessions_base import AG_PREFIX, AGREEMENT, _clock, LINE_MAX, NOT_SET_UP, Refusal, _stamp, STUCK_ON_WORDS, \
-    TEXT_MAX, _unstuck
+import sessions_wake_file as wake_file
+from sessions_base import AG_PREFIX, AGREEMENT, _clock, config_root, LINE_MAX, NOT_SET_UP, process_state, Refusal, \
+    _stamp, State, STUCK_ON_WORDS, TEXT_MAX, _unstuck
 from sessions_coordination import Coordinator, Grant, grant_for, _pause_text, project_coordinator
 from sessions_day import past_share
-from sessions_external import (BLANK, frame_outbox, _holds_private, NAME_FULL, NO_COORDINATOR, _one_line, OPEN_PER_DB,
-                               OPEN_PER_NAME, PRIVATE, PROJECT_FULL, _shown_outside, TOO_LONG, UNREGISTERED,
-                               valid_name)
+from sessions_external import (BLANK, file_sent, frame_outbox, _holds_private, NAME_FULL, NO_COORDINATOR, _one_line,
+                               OPEN_PER_DB, OPEN_PER_NAME, PRIVATE, PROJECT_FULL, _shown_outside, TOO_LONG,
+                               UNREGISTERED, valid_name)
 from sessions_files import (_claim, _input_text, load_session_files, _payload, project_root, _reading, SessionFile,
                             Start, _writing)
 from sessions_mode import SHARE_SPENT
@@ -211,6 +213,7 @@ Board commands (T = one line of text, quoted; F = a file):
 - a question for the user, or what blocks you: {prefix} pi session status --stuck T --on user
 - before you start a job: {prefix} pi session go --entry j<id>
 - a job finished, report in F (scratch folder; name branch and commit): {prefix} pi session done j<id> --note-file F
+- work for another session, in F (the coordinator clears it): {prefix} pi session send --to <name> --text-file F
 - this session stops working here: {prefix} pi session leave""",
         added=("Added {name}: a Pi session with Sinter's Pi extension joins the board as it (pi session join); you "
                "clear each report it files."),
@@ -313,7 +316,7 @@ def added_text(name: str, harness: Harness) -> str:
 
 
 def run_verb(env: Mapping[str, str], now: datetime, args: argparse.Namespace, harness: Harness) -> int:
-    """One verb (args.verb: join, leave, status, inbox, go, done) for the caller the env names."""
+    """One verb (args.verb: join, leave, status, inbox, go, done, send) for the caller the env names."""
     caller = outside_caller(env, harness, claim=not (harness.own_tree and args.verb == 'join'))
     if args.verb == 'join':
         return run_join(caller, args.role, now, harness)
@@ -325,6 +328,8 @@ def run_verb(env: Mapping[str, str], now: datetime, args: argparse.Namespace, ha
         return run_inbox(caller, now, args.peek, harness)
     if args.verb == 'go':
         return run_go(caller, now, args.entry, harness)
+    if args.verb == 'send':
+        return run_send(caller, env, now, args.to, args.text_file, harness)
     return run_done(caller, now, args.job, args.note_file, harness)
 
 
@@ -395,6 +400,8 @@ def run_leave(caller: OutsideCaller, now: datetime, harness: Harness) -> int:
         with trees.bound_cleared(_state_of(caller), caller.row_id, caller.project) if harness.own_tree \
                 else contextlib.nullcontext():  # R5, T2b-M3, T4b-M1: `bound` cleared before the write, back if it fails
             store.write_session(conn, {**own, 'name': None, 'updatedAt': stamp}, stamp)
+    if harness.own_tree:  # Pi spec D1 [m13]: its wake goes with the name, after the commit
+        wake_file.drop_later(_state_of(caller), caller.row_id)
     print(harness.texts.left.format(name=caller.name))
     return 0
 
@@ -715,3 +722,19 @@ def _next_cleared(conn: Connection, pacing: _Pacing, key: int, now: datetime) ->
         if decision.kind == 'cleared':
             return decision.left, found['id']
     return None
+
+
+def run_send(caller: OutsideCaller, env: Mapping[str, str], now: datetime, to: str, text_file: str, harness: Harness,
+             state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`send --to <target> --text-file F` (Pi spec D3 [I7]): j58's send under this row's name (file_sent): a job for a
+    running or parked Claude session or a bound outside row, uncleared until the coordinator clears it, under the
+    caps; the coordinator refused. Claude's records read from the env's config folder, the project the caller's."""
+    name = _joined(caller, harness)
+    outside_env = {key: value for key, value in env.items() if key != 'CLAUDE_PID'}  # no record of its own
+    found = sessions_directory.find_caller(config_root(outside_env), outside_env)
+    claude = dataclasses.replace(found, folder=caller.project, root=caller.project)
+    coordinator = project_coordinator(caller.project)
+    if coordinator is None:
+        raise Refusal(NO_COORDINATOR)
+    return file_sent(config_root(outside_env), outside_env, now, claude, coordinator, name, to, None, text_file,
+                     state_of)
