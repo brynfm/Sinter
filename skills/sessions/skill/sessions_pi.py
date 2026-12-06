@@ -102,6 +102,8 @@ def add_pi_parser(commands: argparse._SubParsersAction) -> None:
     clean.add_argument('run')
     clean.add_argument('--force', action='store_true', help="the user's terminal: drop accepted work not landed")
     add_models_parser(verbs)
+    import sessions_pi_local_cli  # j272: lazy, it imports parts after this one
+    sessions_pi_local_cli.add_local_parser(verbs)
 
 
 def run_pi(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
@@ -109,6 +111,9 @@ def run_pi(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Nam
     state = state_dir(env)
     if args.pi_verb == 'models':
         return run_models(state, env, args, now=now)
+    if args.pi_verb == 'local':
+        import sessions_pi_local_cli
+        return sessions_pi_local_cli.run_local(root, env, now, args)
     if args.pi_verb == 'run':
         return _run(root, env, now, state, args)
     if args.pi_verb == 'status':

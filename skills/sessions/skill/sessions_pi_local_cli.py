@@ -1,0 +1,322 @@
+"""pi local (j272 Task 5, spec D1-D4): setup (terminal only: the provider record in Sinter's models.json `local`, its
+key file, its provider in Pi's models.json merging only its own, an optional measuring load), start / stop / status
+by hand (D2), fetch (sessions_pi_local_fetch). Every verb but fetch first stops orphans and drops dead leases (D2c).
+Part of sessions.py, one module per area (j207)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import secrets
+import stat
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import sessions_busy
+import sessions_pi_local
+from sessions_base import Refusal
+from sessions_directory import _terminal_only
+from sessions_gpu import Waiter, job_open, wake_lines
+from sessions_pi_job import KILL_SECONDS, kill_tree
+from sessions_pi_local import (KEY_NAME_CLASH, MODES, PI_MODELS_FILE, LocalProvider, _without_userinfo, is_loopback,
+                               key_env_name, key_path, name_refusal, provider_checksum, start_refusal, url_refusal,
+                               write_key)
+from sessions_pi_local_fetch import run_fetch
+from sessions_pi_server import NOT_LOCAL, MachineBusy, acquire, reconcile_local, status_lines, stop_server
+from sessions_pi_server_stop import _pidfile, _read_file, _servers, server_json, woken_of
+from sessions_pi_state import (ENDED_STATES, _write_atomic, load_models, read_run, reconcile, save_models, start_lock,
+                               state_dir, write_record)
+
+DEFAULT_HEALTH_SECONDS = 120
+DEFAULT_STOP_GRACE_SECONDS = 10
+KEY_FILE_MARK = '{keyFile}'  # in a start argument: the provider's key file path, filled in by setup
+LOCAL_STOPPED = 'local model stopped'
+POLL_SECONDS = 0.1
+KILL_RUNNER = kill_tree
+SLEEP = time.sleep
+MONOTONIC = time.monotonic
+
+NO_START = 'An on-demand provider needs its start command: --start JSON or --start-file FILE (a JSON list).'
+START_ALWAYS_ON = 'always-on: Sinter never starts that server, so --start, --start-file and --measure do not apply.'
+BAD_START = 'The start command must be a JSON list of arguments, the program first.'
+NO_KEY = 'always-on needs --key-file FILE: a file holding the key the server takes.'
+BAD_KEY = 'The key in {path} must be one line of printable characters without spaces.'
+BAD_PI_FILE = '--pi-file {path}: {why}.'
+PI_NOT_FILE = "{path} is not a regular file: setup never overwrites it. Move it away, then run again."
+PI_DAMAGED = "{path} cannot be read ({detail}): fix it or move it away; setup never overwrites it."
+SERVER_UP = 'The local model server of {name} is up or starting: run pi local stop {name} first.'
+NO_SUCH = 'No local provider {name} (pi local status lists them).'
+RUN_NOT_ENDED = 'Pi run {run} on this server did not end after its kill: the server stays up.'
+NONE_UP = 'No local model server is up.'
+
+
+def add_local_parser(verbs: argparse._SubParsersAction) -> None:
+    local = verbs.add_parser('local', help='local model servers: setup, fetch, start, stop, status')
+    local_verbs = local.add_subparsers(dest='local_verb', required=True)
+    setup = local_verbs.add_parser('setup', help="a local provider (the user's terminal)")
+    setup.add_argument('name')
+    setup.add_argument('--mode', required=True, choices=MODES)
+    setup.add_argument('--alias', required=True, help='the model id the server serves')
+    setup.add_argument('--base-url', required=True)
+    given = setup.add_mutually_exclusive_group()
+    given.add_argument('--start', help='on-demand: the start command, a JSON list; {keyFile} = the key file path')
+    given.add_argument('--start-file', help='the same, from a file')
+    setup.add_argument('--key-file', help="a file holding the server's key (always-on; on-demand: else generated)")
+    setup.add_argument('--pi-file', help="Pi's provider fields, a JSON object as Pi's models.json holds one")
+    setup.add_argument('--private-ok', action='store_true', help='http to a private address is meant')
+    setup.add_argument('--measure', action='store_true', help='start once, record its video memory and memory use')
+    setup.add_argument('--health-seconds', type=int, default=DEFAULT_HEALTH_SECONDS)
+    setup.add_argument('--stop-grace-seconds', type=int, default=DEFAULT_STOP_GRACE_SECONDS)
+    fetch = local_verbs.add_parser('fetch', help='one file over https, sha256 checked')
+    fetch.add_argument('--url', required=True)
+    fetch.add_argument('--sha256', required=True)
+    fetch.add_argument('--unzip-to', help='unzip into this folder under <localRoot> (a runner)')
+    fetch.add_argument('--to', help='a drive or folder for a model file')
+    fetch.add_argument('--yes', action='store_true', help='no question: the size was shown and agreed')
+    start = local_verbs.add_parser('start', help="start a provider's server by hand")
+    start.add_argument('name')
+    start.add_argument('--force', action='store_true', help="the user's terminal: start over a GPU engine hold")
+    stop = local_verbs.add_parser('stop', help='stop a server (every one without a name); its runs end first')
+    stop.add_argument('name', nargs='?')
+    local_verbs.add_parser('status', help='local providers and their servers')
+
+
+def run_local(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
+    verb = args.local_verb
+    if verb == 'fetch':
+        return run_fetch(env, now, args)
+    if verb == 'setup':
+        _terminal_only(env)
+    if verb == 'start' and args.force:
+        _terminal_only(env)
+    _wake(reconcile_local(env, now, job_open), root)
+    if verb == 'setup':
+        return _setup(root, env, now, args)
+    if verb == 'start':
+        return _start(root, env, now, args.name, args.force)
+    if verb == 'stop':
+        return _stop(root, env, now, args.name)
+    return _status(env, now)
+
+
+def _wake(waiters: list[Waiter], root: Path) -> None:
+    for line in wake_lines(waiters, root):
+        print(line)
+
+
+# -- setup ------------------------------------------------------------------------------------------------------------
+
+
+def _start_argv(args: argparse.Namespace, key: Path) -> tuple[str, ...]:
+    try:
+        text = Path(args.start_file).read_text(encoding='utf-8') if args.start_file else args.start
+        argv = json.loads(text)
+    except (OSError, ValueError) as error:
+        raise Refusal(f'{BAD_START} ({error})') from None
+    if not isinstance(argv, list) or not all(isinstance(item, str) for item in argv):
+        raise Refusal(BAD_START)
+    argv = [item.replace(KEY_FILE_MARK, str(key)) for item in argv]
+    refusal = start_refusal(argv)
+    if refusal is not None:
+        raise Refusal(refusal)
+    return tuple(argv)
+
+
+def _given_key(path: str) -> str:
+    try:
+        value = Path(path).read_text(encoding='utf-8').strip()
+    except OSError as error:
+        raise Refusal(f'{path} cannot be read ({error.strerror}).') from None
+    if not value or not all('!' <= char <= '~' for char in value):
+        raise Refusal(BAD_KEY.format(path=path))
+    return value
+
+
+def _pi_entry(args: argparse.Namespace, name: str) -> dict[str, Any]:
+    """Pi's provider object: --pi-file's fields (Pi's own shape) or the least one, with setup's baseUrl and apiKey."""
+    own = {'baseUrl': args.base_url, 'apiKey': '$' + key_env_name(name)}
+    fields: Any = {'api': 'openai-completions', 'authHeader': True, 'models': [{'id': args.alias}]}
+    if args.pi_file:
+        try:
+            fields = json.loads(Path(args.pi_file).read_text(encoding='utf-8'))
+        except (OSError, ValueError) as error:
+            raise Refusal(BAD_PI_FILE.format(path=args.pi_file, why=error)) from None
+    why = None
+    if not isinstance(fields, dict):
+        why = 'not a JSON object'
+    elif any(key in fields and fields[key] != value for key, value in own.items()):
+        why = f'baseUrl and apiKey are setup\'s own (apiKey = "{own["apiKey"]}": the key never goes in a file)'
+    elif not isinstance(fields.get('models'), list) or not any(
+            isinstance(model, dict) and model.get('id') == args.alias for model in fields['models']):
+        why = f'models must be a list holding a model with id {args.alias} (the alias)'
+    if why is not None:
+        raise Refusal(BAD_PI_FILE.format(path=args.pi_file, why=why))
+    return {**fields, **own}
+
+
+def _pi_models() -> tuple[Path, dict[str, Any]]:
+    """Pi's models.json the shipped runner's workers read (PI_AGENT_DIR) and its data; a path that is not a regular
+    file, or text that is not a JSON object, refuses: never overwritten."""
+    path = sessions_pi_local.PI_AGENT_DIR / PI_MODELS_FILE
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return path, {}
+    if not stat.S_ISREG(mode):
+        raise Refusal(PI_NOT_FILE.format(path=path))
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(data, dict) or not isinstance(data.get('providers', {}), dict):
+            raise ValueError('not an object with a providers object')
+    except (OSError, ValueError) as error:
+        raise Refusal(PI_DAMAGED.format(path=path, detail=error)) from None
+    return path, data
+
+
+def _setup(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
+    name = args.name
+    refusal = name_refusal(name)  # first: no path is built from an unchecked name (T2-R1)
+    if refusal is None:
+        refusal = url_refusal(args.base_url, args.private_ok)
+    if refusal is None and args.mode == 'on-demand' and not is_loopback(args.base_url):
+        refusal = NOT_LOCAL.format(provider=name, url=_without_userinfo(args.base_url))
+    if refusal is None and args.mode == 'always-on' and (args.start or args.start_file or args.measure):
+        refusal = START_ALWAYS_ON
+    if refusal is None and args.mode == 'on-demand' and not (args.start or args.start_file):
+        refusal = NO_START
+    if refusal is None and args.mode == 'always-on' and not args.key_file:
+        refusal = NO_KEY
+    if refusal is not None:
+        raise Refusal(refusal)
+    key = key_path(env, name)
+    start = _start_argv(args, key) if args.mode == 'on-demand' else ()
+    secret = _given_key(args.key_file) if args.key_file else secrets.token_hex(32)
+    entry = _pi_entry(args, name)
+    pi_path, pi_data = _pi_models()
+    state = state_dir(env)
+    models = load_models(state)
+    for other in models.local:
+        if other != name and key_env_name(other) == key_env_name(name):
+            raise Refusal(KEY_NAME_CLASH.format(name=name, other=other, variable=key_env_name(name)))
+    if _read_file(server_json(env, name)) is not None or _pidfile(env, name).exists():
+        raise Refusal(SERVER_UP.format(name=name))  # OS4
+    p = LocalProvider(name=name, mode=args.mode, base_url=args.base_url, alias=args.alias, key_file=str(key),
+                      start=start, health_seconds=max(1, args.health_seconds),
+                      stop_grace_seconds=max(0, args.stop_grace_seconds), vram_gb=None, ram_gb=None,
+                      vram_measurable=False, private_ok=args.private_ok, checksum='')
+    p = replace(p, checksum=provider_checksum(p))
+    write_key(key, secret)
+    pi_data = {**pi_data, 'providers': {**pi_data.get('providers', {}), name: entry}}
+    _write_atomic(pi_path, json.dumps(pi_data, indent=2) + '\n')
+    save_models(state, replace(models, local={**models.local, name: p}))
+    print(f'Local provider {name} set up: {p.mode}, {p.base_url}, serves {p.alias}. Key: {key} (Pi reads it as '
+          f'${key_env_name(name)}). Pi provider written to {pi_path}.')
+    return _measure(root, env, now, p) if args.measure else 0
+
+
+def _measure(root: Path, env: Mapping[str, str], now: datetime, p: LocalProvider) -> int:
+    """One start by hand: free video memory and memory before and after the load, recorded as vramGb / ramGb."""
+    vram_before, ram_before = sessions_busy.free_vram_gb(), sessions_busy.available_ram_gb()
+    try:
+        acquire(env, p, None, 'hand', now, job_open)
+        vram_after, ram_after = sessions_busy.free_vram_gb(), sessions_busy.available_ram_gb()
+        _wake(stop_server(env, p.name, now, _end_run(state_dir(env), now)), root)
+    except (MachineBusy, Refusal) as error:
+        _wake(woken_of(error), root)
+        print(f'{error}\nNot measured: the provider is set up without vramGb and ramGb.')
+        return sessions_busy.MACHINE_BUSY if isinstance(error, MachineBusy) else 2
+
+    def delta(before: float | None, after: float | None) -> float | None:
+        return None if before is None or after is None else round(max(0.0, before - after), 1)
+
+    vram, ram = delta(vram_before, vram_after), delta(ram_before, ram_after)
+    state = state_dir(env)
+    models = load_models(state)
+    measured = replace(p, vram_gb=vram, ram_gb=ram, vram_measurable=vram_before is not None)
+    save_models(state, replace(models, local={**models.local, p.name: measured}))
+    print(f'Measured {p.name}: video memory {vram} GB, memory {ram} GB.' if vram is not None else
+          f'Measured {p.name}: memory {ram} GB. No video memory reader here: the video memory check is skipped.')
+    return 0
+
+
+# -- start, stop, status ----------------------------------------------------------------------------------------------
+
+
+def _provider(env: Mapping[str, str], name: str) -> LocalProvider:
+    found = load_models(state_dir(env)).local.get(name)
+    if found is None:
+        raise Refusal(NO_SUCH.format(name=name))
+    return found
+
+
+def _start(root: Path, env: Mapping[str, str], now: datetime, name: str, force: bool) -> int:
+    p = _provider(env, name)
+    try:
+        acquire(env, p, None, 'hand', now, job_open, force=force)
+    except MachineBusy as busy:
+        _wake(woken_of(busy), root)
+        print(busy)
+        return sessions_busy.MACHINE_BUSY
+    except Refusal as refusal:
+        _wake(woken_of(refusal), root)
+        raise
+    print(f'Local model {name} up (started by hand): {p.base_url}, serves {p.alias}. Stop: pi local stop {name}.')
+    return 0
+
+
+def _end_run(state: Path, now: datetime) -> Callable[[str], None]:
+    """The existing forced stop path for a run on a server being stopped: its runner's tree killed, then the record
+    ends failed `local model stopped` (D2)."""
+    def end(run: str) -> None:
+        view = read_run(state, run)
+        if view is None or not view.live:
+            return
+        pid = view.record.get('runnerPid')
+        if isinstance(pid, int) and pid > 0:
+            KILL_RUNNER(pid)
+        deadline = MONOTONIC() + KILL_SECONDS
+        while (current := read_run(state, run)) is not None and current.live and MONOTONIC() < deadline:
+            SLEEP(POLL_SECONDS)
+        if current is not None and current.live:
+            raise Refusal(RUN_NOT_ENDED.format(run=run))
+        with start_lock(state, now):
+            if current is not None and current.record.get('state') not in ENDED_STATES:
+                ended = now.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+                write_record(state, run, {**current.record, 'state': 'failed', 'reason': LOCAL_STOPPED,
+                                          'ended': ended})
+            reconcile(state, now)
+    return end
+
+
+def _stop(root: Path, env: Mapping[str, str], now: datetime, name: str | None) -> int:
+    names = [name] if name else sorted({path.stem for pattern in ('*.json', '*.pid')
+                                        for path in _servers(env).glob(pattern)})
+    if not names:
+        print(NONE_UP)
+        return 0
+    code = 0
+    for each in names:
+        try:
+            woken = stop_server(env, each, now, _end_run(state_dir(env), now))
+        except (MachineBusy, Refusal) as error:  # NotOurs too: its record went; never killed
+            _wake(woken_of(error), root)
+            print(error)
+            code = code or (sessions_busy.MACHINE_BUSY if isinstance(error, MachineBusy) else 2)
+            continue
+        print(f'Local model {each} stopped.')
+        _wake(woken, root)
+    return code
+
+
+def _status(env: Mapping[str, str], now: datetime) -> int:
+    for name, p in sorted(load_models(state_dir(env)).local.items()):
+        measured = f', vramGb {p.vram_gb}, ramGb {p.ram_gb}' if p.vram_gb is not None or p.ram_gb is not None else ''
+        print(f'Local provider {name}: {p.mode}, {p.base_url}, serves {p.alias}{measured}')
+    lines = status_lines(env, now)
+    print('\n'.join(lines) if lines else NONE_UP)
+    return 0
