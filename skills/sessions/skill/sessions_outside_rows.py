@@ -191,27 +191,28 @@ def write_bound(folder: Path, row_id: str, project: Path, bound: Bound | None,
     Removing from no file, another project's file or one without `bound`: nothing to do. `check` (a takeover's mark,
     review M5): the state as read under the lock fails it -> False, nothing written; else True."""
     path = core.state_file(folder, row_id)
-    with core.locked(core.lock_file(path), STATE_LOCK_WAIT_S) as taken:
-        if not taken:
-            raise Refusal(STATE_LOCKED.format(path=path.as_posix()))
-        try:
-            data = json.loads(path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            data = None
-        if check is not None and not check(_state_from(data, project, None)):
-            return False
-        ours = isinstance(data, dict) and isinstance(data.get(core.KEY_PROJECT), str) \
-            and os.path.normcase(data[core.KEY_PROJECT]) == os.path.normcase(str(project))
-        if bound is None:
-            if not ours or core.KEY_BOUND not in data:
-                return True
-            data = {key: value for key, value in data.items() if key != core.KEY_BOUND}
-        elif ours:
-            data = {**data, core.KEY_BOUND: {core.BOUND_NAME: bound.name, core.BOUND_TREE: bound.tree}}
-        else:
-            raise Refusal(STATE_UNWRITTEN.format(path=path.as_posix()))
-        if not core.write_atomic(path, data):
-            raise Refusal(STATE_UNWRITTEN.format(path=path.as_posix()))
+    try:
+        with core.locked(core.lock_file(path), STATE_LOCK_WAIT_S):
+            try:
+                data = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                data = None
+            if check is not None and not check(_state_from(data, project, None)):
+                return False
+            ours = isinstance(data, dict) and isinstance(data.get(core.KEY_PROJECT), str) \
+                and os.path.normcase(data[core.KEY_PROJECT]) == os.path.normcase(str(project))
+            if bound is None:
+                if not ours or core.KEY_BOUND not in data:
+                    return True
+                data = {key: value for key, value in data.items() if key != core.KEY_BOUND}
+            elif ours:
+                data = {**data, core.KEY_BOUND: {core.BOUND_NAME: bound.name, core.BOUND_TREE: bound.tree}}
+            else:
+                raise Refusal(STATE_UNWRITTEN.format(path=path.as_posix()))
+            if not core.write_atomic(path, data):
+                raise Refusal(STATE_UNWRITTEN.format(path=path.as_posix()))
+    except core.LockBusy:
+        raise Refusal(STATE_LOCKED.format(path=path.as_posix())) from None
     return True
 
 

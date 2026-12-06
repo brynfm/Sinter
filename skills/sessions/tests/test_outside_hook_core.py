@@ -125,14 +125,42 @@ def test_pi_agent_dir(tmp_path, monkeypatch):
     assert core.pi_agent_dir({**both, 'PI_CODING_AGENT_DIR': '~'}, 'linux') == other
     assert core.pi_agent_dir({**both, 'PI_CODING_AGENT_DIR': '~/pi-agent'}, 'linux') == other / 'pi-agent'
     assert core.pi_agent_dir({**both, 'PI_CODING_AGENT_DIR': '~' + ntpath.sep + 'pi'}, 'win32') == windows / 'pi'
-    assert core.pi_agent_dir({**both, 'PI_CODING_AGENT_DIR': '~' + ntpath.sep + 'pi'}, 'linux') == \
-        Path('~' + ntpath.sep + 'pi')
+    assert core.pi_agent_dir({**both, 'PI_CODING_AGENT_DIR': '~' + ntpath.sep + 'pi'}, 'linux', tmp_path) == \
+        tmp_path / ('~' + ntpath.sep + 'pi')  # not Pi's ~ form there: a relative name
     assert core.pi_agent_dir({'PI_CODING_AGENT_DIR': '/c/Users/someone/pi'}, 'win32') == \
         Path('C:' + ntpath.sep + ntpath.sep.join(('Users', 'someone', 'pi')))
     assert core.pi_agent_dir({'PI_CODING_AGENT_DIR': '/mnt/d/pi'}, 'win32') == Path('D:' + ntpath.sep + 'pi')
     assert core.pi_agent_dir({'PI_CODING_AGENT_DIR': '/cygdrive/e'}, 'win32') == Path('E:' + ntpath.sep)
     assert core.pi_agent_dir({'PI_CODING_AGENT_DIR': '/c/Users/someone/pi'}, 'linux') == Path('/c/Users/someone/pi')
     assert core.pi_agent_dir({'PI_CODING_AGENT_DIR': '//server/share'}, 'win32') == Path('//server/share')
+
+
+def test_pi_agent_dir_file_url_and_relative_values(tmp_path):
+    """T1b-M3: a file:// value is Pi's fileURLToPath form; a relative one Pi reads against its own working folder: joined
+    to the caller's `cwd`, refused (ValueError) without one, never read against this process's folder."""
+    sep = ntpath.sep
+
+    def agent(value, platform, cwd=None):
+        return core.pi_agent_dir({'PI_CODING_AGENT_DIR': value}, platform, cwd)
+
+    assert agent('file:///C:/Users/someone/pi', 'win32') == Path('C:' + sep + sep.join(('Users', 'someone', 'pi')))
+    assert agent('FILE:///d:/a%20b/pi', 'win32') == Path('d:' + sep + 'a b' + sep + 'pi')
+    assert agent('file://server/share/pi', 'win32') == Path(sep * 2 + sep.join(('server', 'share', 'pi')))
+    assert agent('file:///home/someone/pi', 'linux') == Path('/home/someone/pi')
+    assert agent('file://localhost/home/x', 'linux') == Path('/home/x')
+    for bad, platform in (('file://server/x', 'linux'), ('file:///a%2fb', 'linux'), ('file:///C:/a%2Fb', 'win32'),
+                          ('file:///C:/a%5cb', 'win32'), ('file:///no-drive', 'win32'), ('file:', 'linux')):
+        with pytest.raises(ValueError):
+            agent(bad, platform)
+    assert agent('pi-agent', 'linux', tmp_path) == tmp_path / 'pi-agent'
+    assert agent('pi-agent', 'win32', tmp_path) == tmp_path / 'pi-agent'
+    for platform in ('linux', 'win32'):
+        with pytest.raises(ValueError):
+            agent('pi-agent', platform)
+    assert agent('/opt/pi', 'linux') == Path('/opt/pi')  # absolute: `cwd` unused
+    # the shell-drive rule takes ASCII letters only, as Pi's JS /i does: U+017F and U+212A stay as given
+    for letter in (chr(0x17F), chr(0x212A)):
+        assert core._windows_shell_path('/' + letter + '/x') == '/' + letter + '/x'
 
 
 # -- row id: sessions_ag.row_id, copied and given a prefix -----------------------------------------------------------
@@ -187,14 +215,9 @@ def test_lock_and_atomic_write(tmp_path, monkeypatch):
     core.unlock(lock)
     core.unlock(lock)  # gone already: no error
     assert not lock.exists()
-    with core.locked(lock) as taken:
-        assert taken and lock.is_file()
+    with core.locked(lock):
+        assert lock.is_file()
     assert not lock.exists()
-    lock.write_text('', encoding='utf-8')  # another holder's
-    with core.locked(lock) as taken:
-        assert not taken
-    assert lock.is_file()  # never removed by one that did not take it
-    lock.unlink()
     # another process holds it: refused until it lets go
     child = subprocess.Popen([sys.executable, '-I', '-c', HOLD, str(CORE_PATH.parent), str(lock)],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -203,7 +226,11 @@ def test_lock_and_atomic_write(tmp_path, monkeypatch):
         assert child.stdout.readline().strip() == 'True'
         assert not core.lock(lock)
     finally:
-        out, err = child.communicate('', timeout=60)
+        try:
+            out, err = child.communicate('', timeout=60)
+        except subprocess.TimeoutExpired:  # T1b-M4: never left running
+            child.kill()
+            out, err = child.communicate()
     assert child.returncode == 0, err
     assert core.lock(lock)
     core.unlock(lock)
@@ -227,6 +254,100 @@ def test_lock_refused_when_its_folder_cannot_be_made(tmp_path):
     blocker = tmp_path / 'file'
     blocker.write_text('', encoding='utf-8')
     assert not core.lock(blocker / 'sessions' / 'x.json.lock')
+
+
+def test_locked_never_runs_its_body_without_the_lock(tmp_path):
+    """T1b-M2: a lock another holder has -> LockBusy before the body; the holder's lock stays."""
+    lock = tmp_path / 'x.json.lock'
+    lock.write_text('', encoding='utf-8')  # another holder's
+    ran = []
+    with pytest.raises(core.LockBusy):
+        with core.locked(lock, 0.05):
+            ran.append(True)
+    assert ran == [] and lock.is_file()
+    assert issubclass(core.LockBusy, OSError)  # a caller that refuses on OSError refuses on it too
+
+
+def test_locked_removes_its_lock_when_the_body_raises(tmp_path):
+    """T1b-M4: an exception in the body still lets the lock go."""
+    lock = tmp_path / 'x.json.lock'
+    with pytest.raises(RuntimeError):
+        with core.locked(lock):
+            assert lock.is_file()
+            raise RuntimeError('boom')
+    assert not lock.exists()
+
+
+def test_a_stale_lock_that_cannot_be_removed_is_refused(tmp_path):
+    """T1b-M4: a stale lock unlink cannot remove (here a folder) -> refused within the wait; no breaker left over."""
+    folder = tmp_path / 'locks'
+    folder.mkdir()
+    lock = folder / 'x.json.lock'
+    lock.mkdir()
+    old = time.time() - core.LOCK_STALE_S - 5
+    os.utime(lock, (old, old))
+    assert core.lock(lock, 0.05) is False
+    assert sorted(path.name for path in folder.iterdir()) == [lock.name]
+
+
+def test_only_one_hook_breaks_a_stale_lock(tmp_path, monkeypatch):
+    """T1b-M1: hook B finds a killed holder's lock stale; before B acts, hook A breaks it and takes it. B must not break
+    A's fresh lock: A holds it, B is refused."""
+    folder = tmp_path / 'locks'
+    folder.mkdir()
+    lock = folder / 'x.json.lock'
+    lock.write_text('', encoding='utf-8')
+    old = time.time() - core.LOCK_STALE_S - 5
+    os.utime(lock, (old, old))
+    real_stale, started, first = core._stale, [], []
+
+    def stale_then_a_takes_it(path):
+        found = real_stale(path)
+        if found and path == lock and not started:
+            started.append(True)
+            first.append(core.lock(lock))  # hook A, inside B's window
+        return found
+
+    monkeypatch.setattr(core, '_stale', stale_then_a_takes_it)
+    assert core.lock(lock, 0.1) is False  # hook B
+    assert first == [True] and lock.is_file()
+    assert sorted(path.name for path in folder.iterdir()) == [lock.name]
+
+
+def test_each_write_uses_its_own_temp_file(tmp_path, monkeypatch):
+    """T1b-M1: a temp name per write, in the target's folder (two writers never share one)."""
+    sources, real_replace = [], os.replace
+
+    def spy(source, target):
+        sources.append(Path(source))
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, 'replace', spy)
+    state = tmp_path / 'states' / 'x.json'
+    state.parent.mkdir()
+    assert core.write_atomic(state, {'a': 1}) and core.write_atomic(state, {'a': 2})
+    assert len(set(sources)) == 2 and all(source.parent == state.parent for source in sources)
+    assert sorted(path.name for path in state.parent.iterdir()) == [state.name]
+
+
+def test_a_failed_temp_write_leaves_no_temp_file(tmp_path, monkeypatch):
+    """T1b-M4: the temp write fails -> False, the old file stands, no temp file left."""
+    state = tmp_path / 'states' / 'x.json'
+    state.parent.mkdir()
+    assert core.write_atomic(state, {'a': 1})
+    before = state.read_bytes()
+    monkeypatch.setattr(core.json, 'dumps', lambda *args, **kwargs: 'x' * 4096 + chr(0xD800))  # unencodable
+    assert core.write_atomic(state, {'a': 2}) is False
+    assert state.read_bytes() == before
+    assert sorted(path.name for path in state.parent.iterdir()) == [state.name]
+
+
+def test_write_atomic_takes_any_mapping(tmp_path):
+    """T1b-M6: a read-only mapping writes as the dict would."""
+    from types import MappingProxyType
+    mine, theirs = tmp_path / 'proxy.json', tmp_path / 'dict.json'
+    assert core.write_atomic(mine, MappingProxyType({'a': 1})) and core.write_atomic(theirs, {'a': 1})
+    assert mine.read_bytes() == theirs.read_bytes()
 
 
 # -- the state file's keys --------------------------------------------------------------------------------------------
@@ -312,8 +433,8 @@ def test_core_stands_alone(tmp_path):
         sys.path.insert(0, sys.argv[1])
         import outside_hook_core as core
         state = core.state_file(core.pi_state_dir({'SINTER_PI_STATE': sys.argv[2]}), core.row_id('x', core.PI_PREFIX))
-        with core.locked(core.lock_file(state)) as taken:
-            print(taken, core.write_atomic(state, {core.KEY_BUSY: True}), flush=True)
+        with core.locked(core.lock_file(state)):
+            print(core.lock_file(state).is_file(), core.write_atomic(state, {core.KEY_BUSY: True}), flush=True)
         print(sorted(name for name in sys.modules if name.startswith('sessions')))
     ''')
     ran = subprocess.run([sys.executable, '-I', '-c', script, str(alone), str(tmp_path / 'state')],

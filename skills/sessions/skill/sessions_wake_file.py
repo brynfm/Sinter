@@ -33,9 +33,7 @@ def write_wake(env: Mapping[str, str], row_id: str, now: datetime, folder: Path 
     folder = outside_rows.state_folder(outside_rows.PI, env) if folder is None else folder
     try:
         wake, state = core.wake_file(row_id, folder), core.state_file(folder, row_id)
-        with core.locked(core.lock_file(state), outside_rows.STATE_LOCK_WAIT_S) as taken:
-            if not taken:
-                return False
+        with core.locked(core.lock_file(state), outside_rows.STATE_LOCK_WAIT_S):  # refused: LockBusy, an OSError
             if wake.exists():
                 return True
             data = json.loads(state.read_text(encoding='utf-8'))

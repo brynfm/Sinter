@@ -2,7 +2,8 @@
 
 Called by sinter-guard.ts on every tool call: `python -I guard_pi.py --clone C --brief B`, `{toolName, input}` JSON on
 stdin; prints `{"block": true, "reason": R}` or `{"block": false, "path": P}`. Standalone stdlib: runs under the run's
-python from the guard config, imports nothing of sessions_*.
+python from the guard config, imports nothing of sessions_*; the path resolver is outside_hook_core's (Pi plan T7),
+found beside this folder or one above it (`python -I` puts neither on sys.path).
 Why rewrite, not only check (plan review C1): Pi's normalizePath (dist/utils/paths.js) strips `@`, expands `~`, maps
 `file://` and `/c/x`, turns unicode spaces into spaces; read tries look-alike names when a path is missing
 (dist/core/tools/path-utils.js). Those raw forms are refused; an allowed path comes back resolved (real path, Windows
@@ -15,10 +16,14 @@ import fnmatch
 import json
 import os
 import re
-import string
 import sys
-import unicodedata
-from typing import Any, Callable
+from typing import Any
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _folder in (_HERE, os.path.dirname(_HERE)):  # Pi install: the core beside; repo and Claude install: one above pi/
+    if _folder not in sys.path:
+        sys.path.append(_folder)  # after the standard library: a planted json.py never wins
+import outside_hook_core as core  # noqa: E402
 
 TOOLS: dict[str, frozenset[str]] = {  # spec D5 key allowlist; any other key -> deny
     'read': frozenset({'path', 'offset', 'limit'}),
@@ -39,19 +44,17 @@ HIDDEN_NAMES = frozenset({'.git', '.pi'})
 BRACES = re.compile('[{]([^{}]*)[}]')  # innermost {a,b}: rg expands it, fnmatch does not
 BRACE_FORMS_MAX = 64
 HIDDEN_SHORT_STEMS = ('git~', 'pi~')  # 8.3 aliases: GIT~1, PI~1
-DEVICE_NAMES = frozenset({'con', 'prn', 'aux', 'nul', 'conin$', 'conout$'})
-DEVICE_DIGITS = '0123456789' + chr(0xB9) + chr(0xB2) + chr(0xB3)  # COM1, COM superscript one..three
 DRIVE = re.compile('[A-Za-z]:')
 BACKSLASH = chr(92)  # built, never typed in source
-VERBATIM = BACKSLASH * 2 + '?' + BACKSLASH
-VERBATIM_UNC = VERBATIM + 'UNC' + BACKSLASH
-ASCII_FOLD = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
-SETTLE_ROUNDS = 6
 REASON_MAX = 300
 
 
-class Denied(Exception):
-    """A judged refusal; its text goes back to the worker."""
+Denied = core.Denied  # a judged refusal; its text goes back to the worker
+_bad_character = core.bad_character
+_check_drive_names = core.check_drive_names
+_settle = core.settle
+_strip_verbatim = core.strip_verbatim
+_fold = core.fold
 
 
 def judge(payload: dict, clone: str, brief: str, platform: str = sys.platform) -> tuple[str | None, str | None]:
@@ -160,14 +163,6 @@ def _check_raw(raw: str) -> None:
         raise Denied('path holds a control, format or non-ASCII space character')
 
 
-def _bad_character(text: str) -> bool:
-    for character in text:
-        category = unicodedata.category(character)
-        if category[0] == 'C' or (category[0] == 'Z' and character != ' '):
-            return True
-    return False
-
-
 def _checked_text(path: str) -> str:
     """The returned path too: Pi re-normalises it (unicode spaces), so it must hold nothing Pi rewrites."""
     if _bad_character(path):
@@ -184,118 +179,20 @@ def _check_drive(joined: str, root: str, windows: bool) -> None:
         raise Denied('path is on another drive or share')
 
 
-def _check_drive_names(raw: str) -> None:
-    """ntpath reads `x:` at the start of a later name as a drive (`src/x:stream` resolves outside): say so."""
-    for name in os.path.splitdrive(_strip_verbatim(raw))[1].replace('/', BACKSLASH).split(BACKSLASH):
-        if DRIVE.match(name):
-            raise Denied(f'{name!r}: a one-letter name before ":" reads as a drive on Windows; name the file plainly')
-
-
-def _settle(path: str, windows: bool) -> str:
-    """Normalise until a fixed point: a trim can uncover a junction the previous realpath could not see."""
-    current = path
-    for _ in range(SETTLE_ROUNDS):
-        following = _normalise(current, windows)
-        if following == current:
-            return current
-        current = following
-    raise Denied('path does not settle to one real path')
-
-
-def _normalise(path: str, windows: bool) -> str:
-    resolved = os.path.realpath(path)
-    if windows:
-        resolved = _long_name(_trim_names(_strip_verbatim(resolved)))
-    return resolved
-
-
-def _strip_verbatim(path: str) -> str:
-    if path.startswith(VERBATIM_UNC):
-        return BACKSLASH * 2 + path[len(VERBATIM_UNC):]
-    if path.startswith(VERBATIM):
-        return path[len(VERBATIM):]
-    return path
-
-
-def _trim_names(path: str) -> str:
-    """Windows opens `name.`, `name `, `name::$DATA` and `name:stream` as `name`: cut each name the same way."""
-    drive, rest = os.path.splitdrive(path)
-    trimmed = []
-    for name in rest.replace('/', BACKSLASH).split(BACKSLASH):
-        if name:
-            name = name.split(':', 1)[0].rstrip('. ')
-            if not name:
-                raise Denied('a path name is empty after Windows trims')
-        trimmed.append(name)
-    return drive + BACKSLASH.join(trimmed)
-
-
-_get_long_path_name: Callable[[str, Any, int], int] | None = None
-
-
-def _long_name(path: str) -> str:
-    """8.3 names -> long names on the longest existing prefix (GetLongPathNameW)."""
-    function = _long_path_function()
-    if function is None:
-        return path
-    import ctypes
-    head, tail = path, []
-    while True:
-        size = function(head, None, 0)
-        if size:
-            buffer = ctypes.create_unicode_buffer(size)
-            if function(head, buffer, size):
-                return os.path.join(buffer.value, *reversed(tail))
-        parent, name = os.path.split(head)
-        if not name or parent == head:
-            return path
-        tail.append(name)
-        head = parent
-
-
-def _long_path_function() -> Callable[[str, Any, int], int] | None:
-    global _get_long_path_name
-    if os.name != 'nt':
-        return None
-    if _get_long_path_name is None:
-        import ctypes
-        function = getattr(ctypes, 'windll').kernel32.GetLongPathNameW
-        function.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
-        function.restype = ctypes.c_uint32
-        _get_long_path_name = function
-    return _get_long_path_name
-
-
-def _fold(text: str, windows: bool) -> str:
-    """ASCII-only case fold: realpath gives the clone part its on-disk case; full casefold could merge distinct names."""
-    return text.translate(ASCII_FOLD) if windows else text
-
-
 def _names_inside(resolved: str, root: str, windows: bool) -> list[str]:
     """Names below the clone root ([] = the root itself); outside -> deny."""
-    if _fold(resolved, windows) == _fold(root, windows):
-        return []
-    prefix = root if root.endswith(os.sep) else root + os.sep
-    if len(resolved) <= len(prefix) or _fold(resolved[:len(prefix)], windows) != _fold(prefix, windows):
+    names = core.names_below(resolved, root, windows)
+    if names is None:
         raise Denied('path is outside the clone')
-    return resolved[len(prefix):].split(os.sep)
+    return names
 
 
 def _check_name(name: str, windows: bool) -> None:
     """No .git or .pi below the clone, by any alias; every platform (macOS folds case too)."""
-    base = name.split(':', 1)[0].rstrip('. ')
-    forms = {base.casefold(), base.lower(), base.upper().lower(),
-             unicodedata.normalize('NFKC', base).casefold().rstrip('. ')}
-    if forms & HIDDEN_NAMES or any(form.startswith(stem) and form[len(stem):].isdigit()
-                                   for form in forms for stem in HIDDEN_SHORT_STEMS):
+    if core.protected_component(name, HIDDEN_NAMES, HIDDEN_SHORT_STEMS):
         raise Denied(f'{name!r}: .git and .pi are off limits')
-    if windows and _is_device_name(base):
+    if windows and core.is_device_name(name):
         raise Denied(f'{name!r} is a Windows device name')
-
-
-def _is_device_name(name: str) -> bool:
-    stem = name.split('.', 1)[0].rstrip(' ').casefold()
-    return stem in DEVICE_NAMES or (len(stem) == 4 and stem[:3] in ('com', 'lpt') and stem[3] in DEVICE_DIGITS)
 
 
 def _arguments(argv: list[str]) -> tuple[str, str]:
