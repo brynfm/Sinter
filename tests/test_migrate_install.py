@@ -326,6 +326,69 @@ def test_plan_refuses_edited_item_nothing_moved(tmp_path, plan_seams):
     assert 'rules/one.md' in out.getvalue() and _tree(built.root) == before  # nothing moved, no stamp folder
 
 
+def _recorded_files(built, files: dict[str, bytes]) -> None:
+    """Files the old Claude install wrote and recorded (unedited: install removes the ones it no longer ships)."""
+    record_file = built.claude / OLD_STATE / 'installed.json'
+    record = json.loads(record_file.read_text(encoding='utf-8'))
+    for item_id, data in files.items():
+        record['files'][item_id] = _sha(data)
+        _write(built.claude / item_id, data)
+    _write(record_file, record)
+
+
+def _foreign_lines(refusals: list[str]) -> list[str]:
+    return [line for line in refusals if 'not an installed file' in line]
+
+
+def test_plan_refuses_a_foreign_old_named_file_nothing_moved(tmp_path, plan_seams):
+    """Review I3: a file of the person's own named with the old name, under a folder install writes into, fails the
+    check after install for good: the plan names it before any change."""
+    built, checkout = _view_home(tmp_path / 'machine')
+    _recorded_files(built, {'rules/one.md': b'# One\n'})
+    assert _foreign_lines(_refusals(built, checkout)) == []
+    strays = [_write(built.claude / 'rules' / f'{OLD_STATE}-mine.md', b'# my own notes\n'),
+              _write(built.claude / f'{OLD_STATE}-notes.md', b'at the top\n')]
+    before = _tree(built.root)
+    lines = _foreign_lines(_refusals(built, checkout))
+    assert len(lines) == 2 and all('move it out' in line for line in lines), lines
+    assert all(any(str(stray) + ':' in line for line in lines) for stray in strays), lines
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert migrate.migrate_apply(built.env, checkout, NOW, STAMP, None) == 1
+    assert all(str(stray) in out.getvalue() for stray in strays) and _tree(built.root) == before
+
+
+def test_plan_passes_old_named_files_install_removes(tmp_path, plan_seams):
+    """Install removes an old-named file it recorded and prunes the skill folder it leaves holding only caches: no
+    refusal. A file of the person's own in that folder keeps it: refused, file and folder named."""
+    built, checkout = _view_home(tmp_path / 'machine')
+    skill = f'skills/setup-{OLD_STATE}'
+    _recorded_files(built, {f'{skill}/SKILL.md': b'# Setup\n', f'{skill}/tool/run.py': b'print()\n'})
+    _write(built.claude / skill / 'tool' / '__pycache__' / f'run_{OLD_STATE}.cpython-313.pyc', b'\0')
+    assert _foreign_lines(_refusals(built, checkout)) == []
+    mine = _write(built.claude / skill / 'mine.md', b'# mine\n')
+    lines = _foreign_lines(_refusals(built, checkout))
+    assert any(str(mine) in line for line in lines) and any(str(built.claude / skill) + ':' in line for line in lines)
+
+
+def test_plan_refuses_a_foreign_old_named_file_in_the_antigravity_plugin(tmp_path, plan_seams):
+    built, checkout = _view_home(tmp_path / 'machine')
+    stray = _write(built.gemini / 'config' / 'plugins' / OLD_AG_PLUGIN / 'skills' / f'{OLD_STATE}-mine' / 'SKILL.md',
+                   b'# mine\n')
+    assert any(str(stray) in line for line in _foreign_lines(_refusals(built, checkout)))
+
+
+def test_plan_scan_skips_a_migrated_harness(tmp_path, plan_seams):
+    """Migrated: the plan is a no-op, never refused for a file install's check names (verify keeps that check)."""
+    built, checkout = _view_home(tmp_path / 'machine')
+    _recorded_files(built, {'rules/one.md': b'# One\n'})
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert migrate.migrate_apply(built.env, checkout, NOW, STAMP, None) == 0
+    stray = _write(built.claude / 'rules' / f'{OLD_STATE}-mine.md', b'# mine\n')
+    assert _foreign_lines(_refusals(built, checkout)) == []
+    assert any(str(stray) in line for line in migrate_view.verify_after_install(built.env))
+
+
 def test_install_predicted_covers_both_harnesses(tmp_path):
     built, checkout = _view_home(tmp_path / 'machine')
     assert built.antigravity

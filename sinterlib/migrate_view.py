@@ -30,6 +30,8 @@ EDITED_SETTINGS_LINE = ('settings edited on this machine: {items}. For each, set
                         'settings.json, then run migrate again')
 STOPPED_LINE = 'a rollback stopped part way ({folder}): finish it first with {how}, then run migrate again'
 STOPPED_OLD = f'{OLD_INSTALLER} rollback --apply from a checkout before the rename'  # sinter.py refuses an old install
+FOREIGN_LINE = ('{path}: not an installed file, yet named with the old name: the check after install would fail on it '
+                'for good. Rename it or move it out of {root}, then run migrate again')
 OLD_WORD = re.compile(rf'(?<![a-z0-9]){re.escape(OLD_STATE)}(?![a-z0-9])', re.IGNORECASE)  # the old name, not a word
 SETTINGS_TOKENS = (OLD_MARKETPLACE, OLD_ENV_PREFIX)  # M5: none left in a settings file; the old folder: _state_tokens
 CONFIG_FOLDERS = ('.claude', '.gemini')  # M5 (review T13b M-3): the old folder counts under these, never a checkout's
@@ -88,14 +90,20 @@ def translated_view(env: Mapping[str, str], checkout: Path,
     return config.load(checkout, env, record.machine, record, None, harness=config.HarnessChoice(harness, True)), record
 
 
+def _live_ctx(ctx: config.Context) -> config.Context:
+    """Antigravity reads the old plugin folder while M4.6 has not moved it (its files land in the new one)."""
+    if ctx.harness != config.ANTIGRAVITY:
+        return ctx
+    old = ctx.claude.parent / OLD_AG_PLUGIN
+    return dataclasses.replace(ctx, claude=old) if old.is_dir() and not ctx.claude.exists() else ctx
+
+
 def _planned(view: tuple[config.Context, planning.Record]) -> list:
-    """Install's items on the live view: Antigravity reads the old plugin folder while M4.6 has not moved it; Claude's
-    settings.json is read with the keys M4.4 renames already renamed."""
+    """Install's items on the live view (_live_ctx); Claude's settings.json is read with the keys M4.4 renames
+    already renamed."""
     ctx, record = view
     if ctx.harness == config.ANTIGRAVITY:
-        old = ctx.claude.parent / OLD_AG_PLUGIN
-        live = dataclasses.replace(ctx, claude=old) if old.is_dir() and not ctx.claude.exists() else ctx
-        return planning.build(live, record)
+        return planning.build(_live_ctx(ctx), record)
     settings = rename_settings(owned_settings.load(ctx.claude / RECORD_SETTINGS_FILE))[0]
     return planning.build(ctx, record, settings)
 
@@ -167,6 +175,50 @@ def install_predicted(view: tuple[config.Context, planning.Record]) -> list[Path
     return paths
 
 
+def _pruned(folder: Path, root: Path, going: set[str]) -> bool:
+    """apply.prune_folders on this view: a folder inside skills/<name> holding a file install removes and, besides
+    such files, only caches (no link) goes."""
+    parts = folder.relative_to(root).parts
+    if len(parts) < 2 or parts[0] != 'skills':
+        return False
+    inside = list(folder.rglob('*'))
+    if any(config.is_link(path) for path in (folder, *inside)):
+        return False
+    files = [path for path in inside if path.is_file()]
+    gone = [path.relative_to(root).as_posix() in going for path in files]
+    return any(gone) and all(flag or config.ignored(path.relative_to(folder)) for path, flag in zip(files, gone))
+
+
+def _install_leaves(path: Path, root: Path, owned: set[str], going: set[str]) -> bool:
+    if path.relative_to(root).as_posix() in owned:
+        return False  # install's own: removed, or refused as edited (dry_install_refusals names it)
+    folder = path if path.is_dir() else path.parent
+    while folder != root and root in folder.parents:
+        if _pruned(folder, root, going):
+            return False
+        folder = folder.parent
+    return True
+
+
+def foreign_old_lines(view: tuple[config.Context, planning.Record]) -> list[str]:
+    """Review I3: verify's live scan (_live_old) on this view minus what install removes or prunes; what is left is
+    the person's own and fails the check after install for good: the plan refuses first. Only while the old record
+    is live (migrate acts on this harness); after, verify alone checks it."""
+    ctx, record = view
+    if old_install.old_record_file(ctx.data) is None:
+        return []
+    live = _live_ctx(ctx)
+    try:
+        items = _planned(view)
+        wanted = set(planning.desired(live))
+    except (config.Refusal, OSError):
+        return []  # dry_install_refusals names it
+    going = {item.id for item in items if item.entry is None and item.id not in wanted} | (set(record.files) - wanted)
+    root, whole = live.claude, ctx.harness == config.ANTIGRAVITY
+    return [FOREIGN_LINE.format(path=path, root=root) for path in _live_old(root, record, whole)
+            if _install_leaves(path, root, wanted | going, going)]
+
+
 def install_refusals(env: Mapping[str, str], checkout: Path) -> list[str]:
     """migrate_plan.INSTALL_REFUSALS: every recorded harness's view."""
     lines: list[str] = []
@@ -174,7 +226,8 @@ def install_refusals(env: Mapping[str, str], checkout: Path) -> list[str]:
         if not _recorded(env, harness):
             continue
         try:
-            lines += dry_install_refusals(translated_view(env, checkout, harness))
+            view = translated_view(env, checkout, harness)
+            lines += dry_install_refusals(view) + foreign_old_lines(view)
         except (config.Refusal, OSError) as error:
             lines.append(INSTALL_LINE.format(flag=' --harness antigravity' if harness == config.ANTIGRAVITY else '',
                                              line=error))
