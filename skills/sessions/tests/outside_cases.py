@@ -1,14 +1,56 @@
-"""The outside verb tests' harness fixture (Pi plan T4a): each case one sessions_outside.Harness and how a test reaches
-it (CLI words, env id, row id, prefix file seam). AG only here; T4b adds Pi."""
+"""The outside verb tests' harness fixture (Pi plan T4a, T4b): each case one sessions_outside.Harness and how a test
+reaches it (CLI words, env, row id, prefix file seam), with literal expected values (T4a-M3: never read from the record
+under test). Pi's env writes the session file (header `cwd` = the current folder) and the state file (project +
+extensionSeenAt, as the extension's hook would) once, under the temp folder conftest gives {pi_state}; Pi's tree is a
+fake path (no git): the git forms live in test_pi_session_verbs.py."""
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import json
+import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+import outside_hook_core
 import sessions_ag
+import sessions_directory
+import sessions_external
 import sessions_outside
+import sessions_pi_caller
+import sessions_pi_session
+
+ROW_ID = outside_hook_core.row_id  # taken before any test spies it: the env's own lookups stay out of its calls
+EXTENSION_SEEN = '2026-10-06T19:00:00Z'
+
+
+def ag_env(chat: str) -> dict[str, str]:
+    return {'ANTIGRAVITY_CONVERSATION_ID': chat}
+
+
+def pi_env(chat: str, cwd: Path | None = None, extension_seen: bool = True) -> dict[str, str]:
+    """A Pi bash shell's env for session `chat` started in `cwd` (default: here). Its session file and state file are
+    written only when absent (a verb's later writes stay)."""
+    state_root = Path(os.environ['SINTER_PI_STATE'])  # conftest: <tmp_path>/pi-state
+    started = os.path.realpath(Path.cwd() if cwd is None else cwd)
+    file = state_root.parent / 'pi-sessions' / f'{hashlib.sha256(chat.encode("utf-8")).hexdigest()[:16]}.jsonl'
+    if not file.exists():
+        file.parent.mkdir(parents=True, exist_ok=True)
+        header = {'type': 'session', 'version': 3, 'id': chat, 'timestamp': EXTENSION_SEEN, 'cwd': started}
+        file.write_text(json.dumps(header) + '\n', encoding='utf-8')
+    state = outside_hook_core.state_file(state_root, ROW_ID(chat, 'pi-'))
+    if not state.exists():
+        state.parent.mkdir(parents=True, exist_ok=True)
+        data = {'project': started, **({'extensionSeenAt': EXTENSION_SEEN} if extension_seen else {})}
+        state.write_text(json.dumps(data), encoding='utf-8')
+    return {'PI_CODING_AGENT': 'true', 'PI_SESSION_ID': chat, 'PI_SESSION_FILE': str(file)}
+
+
+def fake_tree(project: Path, role: str, made: list[str] | None = None) -> Path:
+    """make_tree without git: the path a real one returns, nothing made."""
+    return project / '.claude' / 'worktrees' / f'pi-{role}'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -16,6 +58,13 @@ class Case:
     harness: sessions_outside.Harness
     prefix_seam: tuple[object, str]  # (module, attribute): the prefix file every verb reads at call time
     board_key: str  # board --json's list of the harness's rows
+    row_prefix: str  # a row id's start, literal
+    make_env: Callable[[str], dict[str, str]]
+    no_coordinator: str  # what a project without a coordinator answers
+    install_hint: str  # what the no-prefix line tells the user to run
+    paste_follow: str  # a word the paste-once text names after the join line
+    outside_verbs: str  # the gate's refusal of a Claude-only verb from the harness's session
+    touched: tuple[str, ...] = ()  # tmp_path folders a verb may change besides the project (Pi: state, session files)
 
     @property
     def texts(self) -> sessions_outside.Texts:
@@ -35,7 +84,7 @@ class Case:
         return [*self.harness.verb.split(), *argv]
 
     def env(self, chat: str) -> dict[str, str]:
-        return {self.harness.env_id: chat}
+        return self.make_env(chat)
 
     def use_prefix(self, monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
         monkeypatch.setattr(*self.prefix_seam, path)
@@ -44,9 +93,17 @@ class Case:
         return getattr(*self.prefix_seam)
 
 
-CASES = (Case(sessions_outside.AG, (sessions_ag, 'PREFIX_FILE'), 'antigravity'),)
+AG_CASE = Case(sessions_outside.AG, (sessions_ag, 'PREFIX_FILE'), 'antigravity', 'ag-', ag_env,
+               sessions_external.NO_COORDINATOR, 'plugin', 'sinter-inbox', sessions_directory.OUTSIDE_VERBS)
+PI_CASE = Case(sessions_outside.PI, (sessions_pi_session, 'PREFIX_FILE'), 'piSessions', 'pi-', pi_env,
+               sessions_pi_caller.PI_NO_COORDINATOR, 'sinter.py install', 'briefing', sessions_pi_caller.PI_ONLY,
+               ('pi-state', 'pi-sessions'))
+CASES = (AG_CASE, PI_CASE)
 
 
 @pytest.fixture(params=CASES, ids=[case.harness.key for case in CASES])
-def harness(request: pytest.FixtureRequest) -> Case:
-    return request.param
+def harness(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Case:
+    case: Case = request.param
+    if case.harness.own_tree:
+        monkeypatch.setattr(sessions_pi_session, 'make_tree', fake_tree)
+    return case

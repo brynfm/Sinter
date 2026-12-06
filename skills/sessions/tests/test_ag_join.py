@@ -1,6 +1,6 @@
 """An Antigravity chat's row on the board (spec D2, D3, D9): the caller check, the row id, `ag join`, `ag leave`, and
 the paste-once text `external add antigravity:<role>` prints. Every run on a temp project; no process walk. Each case
-over outside_cases' harness fixture (AG only until Pi plan T4b)."""
+over outside_cases' harness fixture: AG and Pi (`pi session`, a fake tree; its git forms in test_pi_session_verbs)."""
 import hashlib
 import json
 import os
@@ -90,10 +90,10 @@ def test_join_refused_for_claude(harness, board, tmp_path, capsys, monkeypatch):
     assert row(board, harness.row(CHAT_A)) is None
     env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), **harness.env(CHAT_A)}
     sessions.main(['status', '--doing', 'x'], env, NOW)
-    assert sessions_directory.OUTSIDE_VERBS not in capsys.readouterr().out  # B2-M2: a Claude process is no AG chat
+    assert harness.outside_verbs not in capsys.readouterr().out  # B2-M2: a Claude process is no AG chat
     monkeypatch.setattr(sessions_directory, '_markers_above', lambda: set())
     sessions.main(['status', '--doing', 'x'], env, NOW)
-    assert sessions_directory.OUTSIDE_VERBS in capsys.readouterr().out  # the same call from the chat: refused
+    assert harness.outside_verbs in capsys.readouterr().out  # the same call from the chat: refused
 
 
 def test_join_unknown_role(harness, board, tmp_path, capsys):
@@ -106,7 +106,7 @@ def test_join_unknown_role(harness, board, tmp_path, capsys):
 def test_no_coordinator_refused(harness, tmp_path, capsys):
     folder = project(tmp_path)  # set up, no coordinator section
     assert ag(harness, tmp_path, 'join', '--role', ROLE) == 2
-    assert external.NO_COORDINATOR in capsys.readouterr().out
+    assert harness.no_coordinator in capsys.readouterr().out
     assert not (folder / sessions.DATABASE).exists()
 
 
@@ -121,8 +121,8 @@ def test_not_set_up_refused(harness, tmp_path, capsys, monkeypatch):
 # -- the row id ------------------------------------------------------------------------------------------------------
 
 def test_row_id_rule(harness):
-    prefix = harness.harness.row_prefix
-    assert prefix in outside_hook_core.ROW_PREFIXES
+    prefix = harness.row_prefix  # literal (T4a-M3): 'ag-', 'pi-'
+    assert harness.harness.row_prefix == prefix and prefix in outside_hook_core.ROW_PREFIXES
     assert harness.row(CHAT_A) == prefix + CHAT_A
     assert harness.row('y' * 61) == prefix + 'y' * 61
     for value in ('a/b/../c', 'x' * 300, '..' + BACKSLASH + 'x', 'y' * 62, ''):
@@ -142,10 +142,10 @@ def test_row_id_is_the_hook_cores(board, harness, tmp_path, monkeypatch):
         calls.append((conversation, prefix))
         return real(conversation, prefix)
     monkeypatch.setattr(outside_hook_core, 'row_id', spied)
-    assert sessions_outside.row_id(CHAT_A, harness.harness) == harness.harness.row_prefix + CHAT_A
+    assert sessions_outside.row_id(CHAT_A, harness.harness) == harness.row_prefix + CHAT_A
     assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
-    assert calls == [(CHAT_A, harness.harness.row_prefix)] * 2
-    assert row(board, harness.harness.row_prefix + CHAT_A) is not None
+    assert calls == [(CHAT_A, harness.row_prefix)] * 2
+    assert row(board, harness.row_prefix + CHAT_A) is not None
 
 
 # -- join ------------------------------------------------------------------------------------------------------------
@@ -173,7 +173,7 @@ def test_briefing_without_prefix_file(harness, board, tmp_path, capsys, monkeypa
     assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
     out = capsys.readouterr().out
     assert f'sessions.py {harness.verb} inbox' in out and harness.texts.no_prefix in out
-    assert 'plugin' in harness.texts.no_prefix
+    assert harness.install_hint in harness.texts.no_prefix
 
 
 @pytest.mark.parametrize('text', ['{"prefix"', '[]', '{"prefix": 3}', '{"prefix": ""}', '{"prefix": "a\\nb"}'])
@@ -220,6 +220,8 @@ sys.path.insert(0, sys.argv[1])
 import sessions_directory
 sessions_directory._markers_above = lambda: set()
 setattr(importlib.import_module(sys.argv[2]), sys.argv[3], Path(sys.argv[4]))
+importlib.import_module('sessions_pi_session').make_tree = (  # Pi: outside_cases.fake_tree, as the fixture installs it
+    lambda project, role, made=None: project / '.claude' / 'worktrees' / ('pi-' + role))
 import sessions
 sys.exit(sessions.main(sys.argv[5:]))
 '''
@@ -228,7 +230,8 @@ sys.exit(sessions.main(sys.argv[5:]))
 def test_two_processes_join_one_name(harness, board, tmp_path):
     script = tmp_path / 'join.py'
     script.write_text(RUNNER, encoding='utf-8')
-    base = {key: value for key, value in os.environ.items() if not key.upper().startswith(('CLAUDE', 'ANTIGRAVITY_'))}
+    base = {key: value for key, value in os.environ.items()
+            if not key.upper().startswith(('CLAUDE', 'ANTIGRAVITY_', 'PI_'))}
     base.update(CLAUDE_CONFIG_DIR=str(tmp_path / 'config'), HOME=str(tmp_path), USERPROFILE=str(tmp_path),
                 PYTHONDONTWRITEBYTECODE='1')
     module, attribute = harness.prefix_seam
@@ -293,9 +296,9 @@ def test_join_leave_touch_only_the_project(harness, board, tmp_path, monkeypatch
     assert ag(harness, tmp_path, 'join', '--role', ROLE, **env) == 0
     assert ag(harness, tmp_path, 'leave', **env) == 0
     after = snapshot(tmp_path)
-    roles = board / '.claude' / 'session-roles'
+    kept = [board / '.claude' / 'session-roles', *(tmp_path / name for name in harness.touched)]
     changed = sorted(str(path) for path in before.keys() | after.keys()
-                     if before.get(path) != after.get(path) and roles not in path.parents)
+                     if before.get(path) != after.get(path) and not any(root == path or root in path.parents for root in kept))
     assert changed == []
     assert row(board, harness.row(CHAT_A))['name'] is None
     assert not (config / 'sessions').exists()
@@ -315,7 +318,7 @@ def test_external_add_prints_paste_text(harness, crewed, capsys, monkeypatch):
     assert add(harness.name(ROLE)) == 0
     out = capsys.readouterr().out
     assert harness.texts.paste_text.format(prefix=PREFIX, role=ROLE) in out
-    assert f'{PREFIX} {harness.verb} join --role {ROLE}' in out and 'sinter-inbox' in out
+    assert f'{PREFIX} {harness.verb} join --role {ROLE}' in out and harness.paste_follow in out
     assert 'send --external' not in out
     harness.use_prefix(monkeypatch, crewed / 'missing.json')
     assert add(harness.name('mapper')) == 0

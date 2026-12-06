@@ -18,7 +18,7 @@ from pathlib import Path
 import outside_hook_core as core
 import sessions_store as store
 from outside_hook_core import PI_PREFIX
-from sessions_base import _age, AG_PREFIX, _one_line, _parse_moment, _stamp, STUCK_ON_WORDS
+from sessions_base import _age, AG_PREFIX, _one_line, _parse_moment, Refusal, _stamp, STUCK_ON_WORDS
 from sessions_files import load_session_files, _reading, SessionFile
 from sessions_state import env_value, state_dir
 
@@ -50,6 +50,11 @@ GRANT_PI_LINE = '{name} is cleared for {what}: {line}. A Pi session: it sees it 
 GRANT_LINE = {AG: GRANT_AG_LINE, PI: GRANT_PI_LINE}
 _SPAN_BASE = datetime(2000, 1, 1, tzinfo=timezone.utc)  # any moment: _age's units for a span
 SEEN_GRACE = timedelta(minutes=1)  # a seenAt this far ahead of now is a clock a little ahead; further: never seen
+STATE_LOCK_WAIT_S = 2.0  # sessions.py's wait for a Pi state file's lock (T1b-M1): a verb may wait longer than a hook
+STATE_LOCKED = ('The Pi state file {path} stays locked (its hook is writing, or a lock was left behind): nothing '
+                'changed; run the command again.')
+STATE_UNWRITTEN = ("The Pi state file {path} could not be written (missing, damaged, or another project's): nothing "
+                   'changed; start Pi in this project again, then run the command again.')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -166,6 +171,32 @@ def row_state(folder: Path, row_id: str, project: Path, today: str | None = None
                      extension_seen=extension if isinstance(extension, str) else None,
                      bound=Bound(bound[core.BOUND_NAME], tree if isinstance(tree, str) else None)
                      if isinstance(bound, dict) and isinstance(bound.get(core.BOUND_NAME), str) else None)
+
+
+def write_bound(folder: Path, row_id: str, project: Path, bound: Bound | None) -> None:
+    """Plan R5: a Pi row's state `bound` set (join) or removed (leave, release), under the core lock with
+    STATE_LOCK_WAIT_S. The lock refused, or a set that cannot be written -> Refusal: never a silent skip (T1b-M1).
+    Removing from no file, another project's file or one without `bound`: nothing to do."""
+    path = core.state_file(folder, row_id)
+    with core.locked(core.lock_file(path), STATE_LOCK_WAIT_S) as taken:
+        if not taken:
+            raise Refusal(STATE_LOCKED.format(path=path.as_posix()))
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            data = None
+        ours = isinstance(data, dict) and isinstance(data.get(core.KEY_PROJECT), str) \
+            and os.path.normcase(data[core.KEY_PROJECT]) == os.path.normcase(str(project))
+        if bound is None:
+            if not ours or core.KEY_BOUND not in data:
+                return
+            data = {key: value for key, value in data.items() if key != core.KEY_BOUND}
+        elif ours:
+            data = {**data, core.KEY_BOUND: {core.BOUND_NAME: bound.name, core.BOUND_TREE: bound.tree}}
+        else:
+            raise Refusal(STATE_UNWRITTEN.format(path=path.as_posix()))
+        if not core.write_atomic(path, data):
+            raise Refusal(STATE_UNWRITTEN.format(path=path.as_posix()))
 
 
 def chat_state(state_dir: Path, row_id: str, project: Path) -> ChatState:

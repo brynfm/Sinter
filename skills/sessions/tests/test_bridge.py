@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-import sessions_ag
 import sessions_ag_text
 import sessions_bridge
 from helpers import NOW, sessions
@@ -394,11 +393,13 @@ def test_bridge_state_missing_stale_and_current(tmp_path, capsys):
 
 
 def test_join_prints_the_missing_then_stale_line(harness, board, tmp_path, capsys):
+    """AG's join only: the bridge feeds Antigravity's .agents/rules; a Pi join never prints the line."""
+    bridged = harness.row_prefix == 'ag-'
     put(board, 'CLAUDE.md', 'Acme rules.\n')
     assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
     out = capsys.readouterr().out
     assert (f'rules bridge missing: a Claude session runs sessions.py bridge --apply in {board.as_posix()}'
-            in out.splitlines())
+            in out.splitlines()) == bridged
     git(board, 'init', '-q')
     assert bridge(tmp_path, '--apply') == 0
     put(board, 'CLAUDE.md', 'Acme rules, edited.\n')
@@ -406,7 +407,8 @@ def test_join_prints_the_missing_then_stale_line(harness, board, tmp_path, capsy
     assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
     out = capsys.readouterr().out
     assert (f'rules bridge stale: a Claude session runs sessions.py bridge --apply in {board.as_posix()}'
-            in out.splitlines())
+            in out.splitlines()) == bridged
+    assert bridged or 'rules bridge' not in out
 
 
 def test_join_prints_no_line_when_current_and_never_fails_on_a_read_error(harness, board, tmp_path, capsys,
@@ -420,7 +422,7 @@ def test_join_prints_no_line_when_current_and_never_fails_on_a_read_error(harnes
     put(board, 'CLAUDE.md', 'Acme rules.\n')
     assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
     out = capsys.readouterr().out
-    assert 'rules bridge' not in out and sessions_ag.MAIN_THREAD_ONLY in out
+    assert 'rules bridge' not in out and harness.texts.main_thread in out
 
 
 def test_an_antigravity_chat_cannot_run_bridge(tmp_path, capsys):

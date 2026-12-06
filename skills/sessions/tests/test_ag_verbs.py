@@ -1,5 +1,5 @@
 """A joined outside session's working verbs (spec D3, D9): `ag status`, `ag inbox`, `ag go`, `ag done`, each case
-over outside_cases' harness fixture (AG only until Pi plan T4b). Go answers by Claude go's own decision
+over outside_cases' harness fixture (AG and Pi; the hook test AG only until Pi plan T7). Go answers by Claude go's own decision
 (sessions_go.go_decision) on database facts; nothing here reads Claude's records."""
 import importlib.util
 import json
@@ -18,7 +18,7 @@ from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, c
                      patch_all, project, request, store, use_home)
 from sessions_base import LINE_MAX, TEXT_MAX
 from sessions_mode import AUTONOMOUS
-from outside_cases import harness  # noqa: F401 -- the fixture
+from outside_cases import AG_CASE, harness  # noqa: F401 -- the fixture
 
 STAMP = '2026-10-06T20:00:00Z'
 ROLE = 'orchestrator'
@@ -499,7 +499,7 @@ def test_stuck_on_another_chat_names_it(harness, joined, tmp_path, capsys):
     with sessions._writing(joined) as conn:
         store.add_external(conn, other, STAMP)
     second = {**ag_env(harness, tmp_path), **harness.env(OTHER_CHAT)}
-    assert sessions.main(['ag', 'join', '--role', 'second'], second, NOW) == 0
+    assert sessions.main(harness.argv('join', '--role', 'second'), second, NOW) == 0
     assert ag(harness, tmp_path, 'status', '--stuck', 'needs its map', '--on', other) == 0
     assert payload(harness, joined)['status']['stuckOn'] == harness.row(OTHER_CHAT)
     shown = json.loads(_board_json(tmp_path, capsys))[harness.board_key]
@@ -589,8 +589,10 @@ def _hook():
     return hook
 
 
+@pytest.mark.parametrize('harness', [AG_CASE], ids=['antigravity'], indirect=True)
 def test_hook_reads_the_real_grant_and_go(harness, joined, tmp_path, capsys):
-    """B5-M7: the hook's work line from a grant the real grant verb wrote; none once the real ag go spends it."""
+    """B5-M7: the hook's work line from a grant the real grant verb wrote; none once the real ag go spends it. AG only:
+    Pi's hook comes with Pi plan T7, its form of this test with it."""
     hook = _hook()
 
     def told():

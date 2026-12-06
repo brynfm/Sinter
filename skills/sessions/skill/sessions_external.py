@@ -17,7 +17,7 @@ from typing import Any
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (  # TEXT_MAX: one cap for every filed text; the mod's FILED_TEXT_MAX matches (test_mod_parity)
     AGREEMENT, _clock, JOB_HANDLE, NOT_SET_UP, process_state, Refusal, ROLE_UNREADABLE, State, _stamp, TEXT_MAX, Who)
-from sessions_outside_rows import harness_of, is_outside, PI, PI_HARNESS
+from sessions_outside_rows import harness_of, is_outside, PI, PI_HARNESS, state_folder, write_bound
 from sessions_coordination import Coordinator, holder_record, _holds_role, project_coordinator, _tidied_queue
 from sessions_day import _take_back
 from sessions_directory import build_directory, Caller, find_caller, _session_caller
@@ -403,7 +403,9 @@ def run_external(root: Path, env: Mapping[str, str], now: datetime, action: str 
                 raise Refusal(NAMES_FULL.format(most=NAMES_MAX))
             store.add_external(conn, name, _stamp(now))
             import sessions_ag  # lazy: sessions_ag imports this module
+            import sessions_pi_session  # lazy: it sits above this part
             print(sessions_ag.added_text(name) if name.startswith(sessions_ag.HARNESS) else
+                  sessions_pi_session.added_text(name) if name.startswith(PI_HARNESS) else
                   f'Added {name}: it may file work here (send --external {name}); you clear each job it files.')
             return 0
         if name not in kept:
@@ -506,6 +508,8 @@ def run_release(root: Path, env: Mapping[str, str], now: datetime, name: str, fo
         if started is not None and not force:
             raise Refusal(RELEASE_RUNNING.format(name=wanted, id=started))
         taken = _take_back(coordinator, directory, Who(wanted, bound['sessionId']), now)  # reads only
+        if harness_of(bound['sessionId']) == PI:  # R5, T2b-M3: `bound` cleared before the first write
+            write_bound(state_folder(PI, env), bound['sessionId'], project, None)
         store.write_session(conn, {**bound, 'name': None, 'updatedAt': stamp}, stamp)
         data = {**coordinator.data, **(taken.changes if taken.grant is not None or taken.removed else {})}
         queue = _tidied_queue(data, files, now)

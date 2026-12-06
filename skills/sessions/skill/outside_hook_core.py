@@ -181,13 +181,14 @@ def lock_file(state: Path) -> Path:
     return state.with_name(state.name + '.lock')
 
 
-def lock(path: Path) -> bool:
-    """Create `path` (O_EXCL) within LOCK_WAIT_S; a lock older than LOCK_STALE_S was a killed hook's: removed."""
+def lock(path: Path, wait: float | None = None) -> bool:
+    """Create `path` (O_EXCL) within `wait` seconds (None: LOCK_WAIT_S, the hooks'; sessions.py's writers wait longer);
+    a lock older than LOCK_STALE_S was a killed hook's: removed."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
     except OSError:
         return False
-    deadline = time.monotonic() + LOCK_WAIT_S
+    deadline = time.monotonic() + (LOCK_WAIT_S if wait is None else wait)
     while True:
         try:
             os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
@@ -208,9 +209,9 @@ def unlock(path: Path) -> None:
 
 
 @contextlib.contextmanager
-def locked(path: Path) -> Iterator[bool]:
-    """lock(path) around a with block: yields whether it was taken; removed after only when taken."""
-    taken = lock(path)
+def locked(path: Path, wait: float | None = None) -> Iterator[bool]:
+    """lock(path, wait) around a with block: yields whether it was taken; removed after only when taken."""
+    taken = lock(path, wait)
     try:
         yield taken
     finally:

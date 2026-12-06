@@ -31,7 +31,8 @@ from sessions_pi_clone import make_clone, preflight, project_identity, repo_head
 from sessions_pi_identity import alias_program
 from sessions_pi_job import KILL_SECONDS, kill_tree
 from sessions_pi_land import VERDICTS, caller_ids, run_clean, run_diff, run_land, run_verdict, stopper_ids
-from sessions_pi_models import add_models_parser, auth_check, run_models
+from sessions_pi_session import add_session_parser, run_session
+from sessions_pi_models import HOME_PROVIDER, add_models_parser, auth_check, run_models
 from sessions_pi_state import (ENDED_STATES, RUNNER_GONE, RUNS_FOLDER, TIERS, RunView, claim_run, end_run_forced,
                                load_models, provider_spend, read_run, reconcile, runs, start_lock, state_dir,
                                write_record)
@@ -106,10 +107,13 @@ def add_pi_parser(commands: argparse._SubParsersAction) -> None:
     add_models_parser(verbs)
     import sessions_pi_local_cli  # j272: lazy, it imports parts after this one
     sessions_pi_local_cli.add_local_parser(verbs)
+    add_session_parser(verbs)  # j353 T4b: `pi session <verb>`
 
 
 def run_pi(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
     """`pi <verb>`; {pi_state} from env (sessions_pi_state.state_dir)."""
+    if args.pi_verb == 'session':
+        return run_session(env, now, args)
     state = state_dir(env)
     if args.pi_verb == 'models':
         return run_models(state, env, args, now=now)
