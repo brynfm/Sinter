@@ -276,6 +276,42 @@ def test_setup_measure_without_vram_reader_says_so(tmp_path, machine, capsys, mo
     assert 'video memory' in capsys.readouterr().out
 
 
+@pytest.mark.parametrize('flag, model, drop, recorded, floored', [
+    ('-m', 'model.gguf', 0.0, 0.1, True),
+    ('--model', 'model.gguf', 0.0, 0.1, True),
+    ('-m', 'model.gguf', 18.0, 18.0, False),
+    ('-m', 'missing.gguf', 0.0, 0.0, False),
+    (None, None, 0.0, 0.0, False),
+])
+def test_setup_measure_floors_vram_at_the_model_file(tmp_path, machine, capsys, monkeypatch, flag, model, drop,
+                                                      recorded, floored):
+    """j352 T10 F6: the drop in free video memory under-reads when other programs free theirs during the load: vramGb
+    is at least the size of the file -m / --model names (GiB, rounded up to 0.1), said in one line. No -m, or no such
+    file: the drop as measured."""
+    (tmp_path / 'model.gguf').write_bytes(b'q' * 1000)  # 0.1 GiB rounded up
+    spawn = machine.spawn
+
+    def loading(argv, log, pidfile):
+        machine.vram -= drop
+        return spawn(argv, log, pidfile)
+
+    seam(monkeypatch, 'SPAWN', loading)
+    monkeypatch.setattr(server, 'read_key', lambda p, env: KEY)
+    model_args = [flag, str(tmp_path / model)] if flag else []
+    argv = [str(program()), *model_args, '--api-key-file', '{keyFile}', '--port', '9931']
+    assert pi_local('setup', 'sinter-local', '--mode', 'on-demand', '--alias', 'model-a', '--base-url', URL,
+                    '--start-file', str(start_file(tmp_path, argv)), '--measure') == 0
+    out = capsys.readouterr().out
+    assert load_models(state_dir(ENV)).local['sinter-local'].vram_gb == recorded
+    assert ('below its model file' in out) is floored, out
+
+
+def test_gib_rounded_up():
+    gib = 1024 ** 3
+    assert [local_cli._gib_rounded_up(size) for size in (1, 18 * gib, 18 * gib + 1, int(17.61 * gib))] == [
+        0.1, 18.0, 18.1, 17.7]
+
+
 # -- start ------------------------------------------------------------------------------------------------------------
 
 

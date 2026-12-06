@@ -11,7 +11,7 @@ import os
 import secrets
 import stat
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -59,6 +59,10 @@ RUN_NOT_ENDED = 'Pi run {run} on this server did not end after its kill: the ser
 NONE_UP = 'No local model server is up.'
 MEASURE_DROPPED = ('{name}: its start command or baseUrl changed, so its vramGb and ramGb went: the memory check is off '
                    'until setup runs again with --measure.')
+VRAM_FLOOR = ('{name}: the measured video memory drop ({measured} GB) was below its model file ({size} GB): the file '
+              'size was recorded.')
+MODEL_FLAGS = ('-m', '--model')  # llama.cpp: the model file argument
+GIB = 1024 ** 3  # free_vram_gb's unit
 
 
 def add_local_parser(verbs: argparse._SubParsersAction) -> None:
@@ -252,8 +256,23 @@ def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.
     return 0
 
 
+def _gib_rounded_up(size: int) -> float:
+    return (size * 10 + GIB - 1) // GIB / 10
+
+
+def _model_file_gb(start: Sequence[str]) -> float | None:
+    """The size of the file `start` names with -m / --model, GiB rounded up to 0.1; None without one or no such file."""
+    named = next((value for flag, value in zip(start, start[1:]) if flag in MODEL_FLAGS), None)
+    try:
+        found = os.stat(named) if named else None
+    except OSError:
+        return None
+    return _gib_rounded_up(found.st_size) if found is not None and stat.S_ISREG(found.st_mode) else None
+
+
 def _measure(project: Path, env: Mapping[str, str], now: datetime, p: LocalProvider) -> int:
-    """One start by hand: free video memory and memory before and after the load, recorded as vramGb / ramGb."""
+    """One start by hand: free video memory and memory before and after the load, recorded as vramGb / ramGb.
+    vramGb at least the model file's size: the drop under-reads when other programs free theirs meanwhile (WDDM)."""
     vram_before, ram_before = sessions_busy.free_vram_gb(), sessions_busy.available_ram_gb()
     try:
         acquire(env, p, None, 'hand', now, job_open)
@@ -268,6 +287,10 @@ def _measure(project: Path, env: Mapping[str, str], now: datetime, p: LocalProvi
         return None if before is None or after is None else round(max(0.0, before - after), 1)
 
     vram, ram = delta(vram_before, vram_after), delta(ram_before, ram_after)
+    floor = _model_file_gb(p.start)
+    if vram is not None and floor is not None and vram < floor:
+        print(VRAM_FLOOR.format(name=p.name, measured=vram, size=floor))
+        vram = floor
     state = state_dir(env)
     models = load_models(state)
     measured = replace(p, vram_gb=vram, ram_gb=ram, vram_measurable=vram_before is not None)
