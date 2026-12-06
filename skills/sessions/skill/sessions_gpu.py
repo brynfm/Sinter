@@ -422,6 +422,22 @@ def release(env: Mapping[str, str], root: str | os.PathLike[str], session: str, 
     return _release(env, root, session, job, now)[1]
 
 
+def server_gone(env: Mapping[str, str], root: str | os.PathLike[str], session: str, job: str, what: str,
+                now: datetime) -> list[Waiter]:
+    """An on-demand server's process ended (j272 Task 4, D2b): its local hold goes if still recorded, and every
+    waiter is freed either way (a server holds through server.json alone once its starter's hold was pruned)."""
+    key, path = root_key(root), gpu_path(env)
+    closed = _closed_needs(path)
+    with gpu_lock(env, now):
+        record = _load(path)
+        record.holders = [holder for holder in record.holders if (holder.kind, holder.root, holder.session,
+                                                                  holder.job, holder.what) != ('local', key, session,
+                                                                                               job, what)]
+        woken = _wake(record, now)
+        _save(path, record, now, closed)
+        return woken
+
+
 def free(env: Mapping[str, str], job_key_text: str, now: datetime) -> list[Waiter]:
     """The coordinator's override (D5b): every hold of `<root_key>|j<id>` ends, its waiters freed; Refusal when that
     job holds nothing. The caller checks it is the coordinator."""

@@ -1,0 +1,688 @@
+"""sessions_pi_server (j272 Task 4): the on-demand local model server: acquire, leases, verify, stop, reconcile,
+orphans, the GPU hold it takes and the waiters it frees. Fake SPAWN / HTTP_GET / KILL_TREE / PROCESS_ARGUMENTS and a
+fake process table; temp roots only (conftest). The one real kill runs on a child Python process this test starts."""
+import json
+import os
+import subprocess
+import sys
+import threading
+from dataclasses import replace
+
+import pytest
+
+import sessions_busy
+import sessions_gpu as gpu
+import sessions_pi_local
+import sessions_pi_server as server
+import sessions_pi_server_os as server_os
+from helpers import NOW, SID_A, SID_B, cli, project
+from sessions_base import Refusal, process_creation_time
+from sessions_land_state import pid_view
+from sessions_pi_local import LocalProvider, key_path, local_root, provider_checksum, write_key
+from sessions_pi_state import Models, pi_file_lock, save_models, state_dir, write_record
+
+KEY = 'k' * 64
+ENV = {'CLAUDE_PID': '100'}
+ENV_B = {'CLAUDE_PID': '101'}
+FIRST_SERVER_PID = 5000
+
+
+class Crash(BaseException):
+    """A process killed between spawn and its server.json write: no handler of the module runs."""
+
+
+class Machine:
+    """One fake PC: processes by (pid, start; start = pid * 10), at most one local server and its answers."""
+
+    def __init__(self):
+        self.running = {(pid, pid * 10) for pid in range(100, 300)}
+        self.running.add((os.getpid(), process_creation_time(os.getpid())))  # the launcher record names this process
+        self.next_pid = FIRST_SERVER_PID
+        self.spawned, self.logs, self.calls, self.events = [], [], [], []
+        self.argv_of = {}
+        self.up, self.port = False, None  # port None: answers on every port (a foreign server)
+        self.alias, self.props_protected, self.models_protected = 'model-a', True, False
+        self.loaded = None  # what /v1/models lists while up; None: the alias
+        self.ps = None  # /api/ps answer: None -> 404, else the loaded list (Ollama)
+        self.never_ready, self.log_text, self.crash = False, 'llama server listening\n', None
+        self.busy, self.vram, self.ram = [], 40.0, 30.0
+        self.clock = 0.0
+        self.lock = threading.Lock()
+
+    def alive(self, pid, start, view=None):
+        return (pid, start) in self.running or (start is None and any(each == pid for each, _ in self.running))
+
+    def spawn(self, argv, log, pidfile):
+        with self.lock:
+            pid = self.next_pid
+            self.next_pid += 1
+            self.spawned.append(list(argv))
+            self.logs.append(log)
+            self.argv_of[pid] = list(argv)
+            self.running.add((pid, pid * 10))
+            self.up, self.port = not self.never_ready, argv[-1]
+        with open(log, 'a', encoding='utf-8') as handle:
+            handle.write(self.log_text)
+        pidfile.parent.mkdir(parents=True, exist_ok=True)
+        pidfile.write_text(json.dumps({'pid': pid, 'start': pid * 10, 'view': pid_view()}), encoding='utf-8')
+        if self.crash is not None:
+            raise self.crash
+        return pid, pid * 10
+
+    def serve_foreign(self, loaded=('foreign-model',), ps=None):
+        self.up, self.port, self.loaded, self.ps = True, None, list(loaded), ps
+
+    def http(self, url, key, timeout):
+        assert timeout <= 2
+        self.calls.append((url, key))
+        if not self.up or (self.port is not None and f':{self.port}/' not in url):
+            raise OSError('connection refused')
+        if url.endswith('/api/ps'):
+            return (404, b'') if self.ps is None else (200, json.dumps({'models': self.ps}).encode())
+        if url.endswith('/v1/models'):
+            if self.models_protected and key != KEY:
+                return 401, b'{"error": "Invalid API Key"}'
+            served = [self.alias] if self.loaded is None else self.loaded
+            return 200, json.dumps({'object': 'list', 'data': [{'id': each} for each in served]}).encode()
+        if url.endswith('/props'):
+            return (200, b'{}') if key == KEY or not self.props_protected else (401, b'{"error": "Invalid API Key"}')
+        return 404, b''
+
+    def kill(self, pid, start, grace):
+        self.events.append(('exit', pid))
+        self.running.discard((pid, start))
+        self.up = False
+
+    def arguments(self, pid):
+        return self.argv_of.get(pid)
+
+    def sleep(self, seconds):
+        self.clock += seconds
+
+    def monotonic(self):
+        return self.clock
+
+
+@pytest.fixture
+def machine(monkeypatch):
+    fake = Machine()
+    for name, value in (('SPAWN', fake.spawn), ('HTTP_GET', fake.http), ('KILL_TREE', fake.kill),
+                        ('PROCESS_ARGUMENTS', fake.arguments), ('_alive', fake.alive), ('SLEEP', fake.sleep),
+                        ('MONOTONIC', fake.monotonic)):
+        monkeypatch.setattr(server, name, value)
+    monkeypatch.setattr(gpu, '_alive', fake.alive)
+    monkeypatch.setattr(gpu, 'process_creation_time', lambda pid: pid * 10)
+    monkeypatch.setattr(sessions_busy, 'busy_reasons', lambda env: list(fake.busy))
+    monkeypatch.setattr(sessions_busy, 'free_vram_gb', lambda: fake.vram)
+    monkeypatch.setattr(sessions_busy, 'available_ram_gb', lambda: fake.ram)
+    return fake
+
+
+def provider(name='sinter-local', port=9931, **changes) -> LocalProvider:
+    program = str(local_root(ENV) / 'b1' / 'llama-server.exe')
+    base = LocalProvider(name=name, mode='on-demand', base_url=f'http://127.0.0.1:{port}/v1', alias='model-a',
+                         key_file=str(key_path(ENV, name)), start=(program, '--port', str(port)), health_seconds=5,
+                         stop_grace_seconds=1, vram_gb=18.0, ram_gb=4.0, vram_measurable=True, private_ok=False,
+                         checksum='')
+    base = replace(base, **changes)
+    return replace(base, checksum=provider_checksum(base))
+
+
+def set_up(*providers):
+    save_models(state_dir(ENV), Models({}, {}, {each.name: each for each in providers}))
+    for each in providers:
+        write_key(key_path(ENV, each.name), KEY)
+    return providers[0]
+
+
+def lease(tmp_path, job='j7', pid=200, keep_up=False, session=SID_A):
+    return server.Lease(run='', pid=pid, start=pid * 10, view=pid_view(), keep_up=keep_up, session=session,
+                        root=str(project(tmp_path)), job=job)
+
+
+def key_of(tmp_path, job='j7'):
+    return gpu.root_key(project(tmp_path)), job
+
+
+def opened(root, job):
+    return True
+
+
+def closed(root, job):
+    return False
+
+
+def start(p, the_lease=None, by='run', env=ENV, job_open=opened):
+    server.acquire(env, p, the_lease, by, NOW, job_open)
+
+
+def record(p):
+    return json.loads(server.server_json(ENV, p.name).read_text(encoding='utf-8'))
+
+
+def is_up(p):
+    return server.server_json(ENV, p.name).exists()
+
+
+def holders():
+    path = gpu.gpu_path(ENV)
+    return json.loads(path.read_text(encoding='utf-8'))['holders'] if path.exists() else []
+
+
+def waiters():
+    return json.loads(gpu.gpu_path(ENV).read_text(encoding='utf-8'))['waiters']
+
+
+def exits(machine):
+    return [event for event in machine.events if event[0] == 'exit']
+
+
+def engine_take(tmp_path, env=ENV_B, session=SID_B, job='j9'):
+    root = project(tmp_path)
+    return gpu.take(env, 'engine', root, session, job, 'engine step', NOW, server.live_servers(env),
+                    server.probe_endpoints(env), opened, gpu.Waiter(gpu.root_key(root), session, job, 'engine'))
+
+
+# -- the conftest seams -------------------------------------------------------------------------------------------
+
+
+def test_conftest_seams_refuse(tmp_path):
+    """Task 1 carry: no test starts a real server, opens a socket, kills or reads a real process, or writes Pi's own
+    agent folder unless it sets its own seam."""
+    for seam, call in (('SPAWN', lambda: server.SPAWN(['x'], tmp_path / 'log', tmp_path / 'pid')),
+                       ('HTTP_GET', lambda: server.HTTP_GET('http://127.0.0.1:1/v1/models', None, 1)),
+                       ('KILL_TREE', lambda: server.KILL_TREE(1, None, 0)),
+                       ('PROCESS_ARGUMENTS', lambda: server.PROCESS_ARGUMENTS(1))):
+        with pytest.raises(AssertionError, match=f'test touched the real sessions_pi_server.{seam}'):
+            call()
+    assert sessions_pi_local.PI_AGENT_DIR == tmp_path / 'pi-agent'
+
+
+# -- acquire --------------------------------------------------------------------------------------------------------
+
+
+def test_acquire_starts_and_records(tmp_path, machine):
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    assert machine.spawned == [list(p.start)]
+    assert machine.logs == [local_root(ENV) / 'logs' / 'sinter-local.log']
+    data = record(p)
+    assert (data['pid'], data['start'], data['alias'], data['startedBy']) == (FIRST_SERVER_PID, 50000, 'model-a', 'run')
+    assert 'starting' not in data and 'launcherPid' not in data
+    assert [(each['job'], each['pid'], each['run']) for each in data['leases']] == [('j7', 200, '')]
+    assert not (server.server_json(ENV, p.name).with_suffix('.pid')).exists()  # copied into server.json
+    assert [(each['kind'], each['job'], each['what']) for each in holders()] == [('local', 'j7', 'server sinter-local')]
+    props = 'http://127.0.0.1:9931/props'
+    assert (props, None) in machine.calls and (props, KEY) in machine.calls  # the key is enforced
+
+
+def test_two_acquires_one_server(tmp_path, machine):
+    p = set_up(provider())
+    barrier, errors = threading.Barrier(2), []
+
+    def run(job, pid):
+        barrier.wait()
+        try:
+            start(p, lease(tmp_path, job=job, pid=pid))
+        except BaseException as error:  # noqa: BLE001 -- reported below
+            errors.append(error)
+
+    threads = [threading.Thread(target=run, args=('j7', 200)), threading.Thread(target=run, args=('j8', 201))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+    assert errors == [] and len(machine.spawned) == 1
+    assert sorted(each['job'] for each in record(p)['leases']) == ['j7', 'j8']
+
+
+def test_busy_raises_machine_busy_no_spawn(tmp_path, machine):
+    p = set_up(provider())
+    machine.busy = ['GPU at 91%']
+    with pytest.raises(server.MachineBusy, match='GPU at 91%'):
+        start(p, lease(tmp_path))
+    assert machine.spawned == [] and not is_up(p) and holders() == []
+
+
+def test_vram_short_raises(tmp_path, machine):
+    p = set_up(provider())
+    machine.vram = 18.5  # vramGb 18 + 1 spare needed
+    with pytest.raises(server.MachineBusy, match='video memory'):
+        start(p, lease(tmp_path))
+    assert machine.spawned == []
+
+
+def test_vram_unmeasurable_skips_half(tmp_path, machine):
+    p = set_up(provider())
+    machine.vram, machine.ram = None, 5.0  # no VRAM reader: that half skipped; RAM still checked (ramGb 4 + 2)
+    with pytest.raises(server.MachineBusy, match='memory'):
+        start(p, lease(tmp_path))
+    machine.ram = 6.5
+    start(p, lease(tmp_path))
+    assert len(machine.spawned) == 1
+
+
+def test_vram_not_measurable_at_setup_skips_the_reader(tmp_path, machine):
+    p = set_up(provider(vram_measurable=False))
+    machine.vram = 1.0
+    start(p, lease(tmp_path))
+    assert len(machine.spawned) == 1
+
+
+def test_engine_holder_blocks_acquire_and_records_waiter(tmp_path, machine):
+    p = set_up(provider())
+    taken, _ = engine_take(tmp_path)
+    assert taken
+    with pytest.raises(server.MachineBusy) as busy:
+        start(p, lease(tmp_path))
+    assert str(busy.value).startswith('GPU held by engine: ')
+    assert machine.spawned == [] and not is_up(p)
+    assert {(each['session'], each['job'], each['kind']) for each in waiters()} == {(SID_A, 'j7', 'local')}
+
+
+def test_foreign_port_refused(tmp_path, machine):
+    p = set_up(provider())
+    machine.serve_foreign()
+    with pytest.raises(Refusal, match='9931'):
+        start(p, lease(tmp_path))
+    assert machine.spawned == [] and holders() == []
+
+
+def test_verify_401_required(tmp_path, machine):
+    p = set_up(provider())
+    machine.props_protected = False  # answers without the key
+    with pytest.raises(Refusal, match='key'):
+        start(p, lease(tmp_path))
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p) and holders() == []
+
+
+def test_models_route_used_when_it_needs_the_key(tmp_path, machine):
+    p = set_up(provider())
+    machine.models_protected, machine.props_protected = True, False  # a server whose /v1/models needs the key
+    start(p, lease(tmp_path))
+    assert is_up(p) and not any(url.endswith('/props') for url, _ in machine.calls)
+
+
+def test_alias_mismatch_kills_and_refuses(tmp_path, machine):
+    p = set_up(provider())
+    machine.alias = 'other-model'
+    with pytest.raises(Refusal, match='other-model'):
+        start(p, lease(tmp_path))
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p) and holders() == []
+
+
+def test_health_timeout_resource_sign_is_busy(tmp_path, machine):
+    p = set_up(provider())
+    machine.never_ready, machine.log_text = True, 'loading\nggml_cuda: CUDA error: out of memory\n'
+    with pytest.raises(server.MachineBusy, match='out of memory'):
+        start(p, lease(tmp_path))
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p) and holders() == []
+
+
+def test_health_timeout_without_sign_refuses_with_log_tail(tmp_path, machine):
+    p = set_up(provider())
+    machine.never_ready, machine.log_text = True, 'error: model file b1/model.gguf not found\n'
+    with pytest.raises(Refusal, match='model.gguf not found'):
+        start(p, lease(tmp_path))
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)]
+
+
+def test_second_provider_refused_while_one_up(tmp_path, machine):
+    first, second = provider(), provider(name='second', port=9932)
+    set_up(first, second)
+    start(first, lease(tmp_path))
+    with pytest.raises(server.MachineBusy, match='sinter-local'):
+        start(second, lease(tmp_path, job='j8', pid=201))
+    assert len(machine.spawned) == 1
+
+
+def test_refuses_path_lookup_and_bad_url(tmp_path, machine):
+    relative = set_up(provider(start=('llama-server', '--port', '9931')))
+    with pytest.raises(Refusal, match='full path'):
+        start(relative, lease(tmp_path))
+    remote = set_up(provider(base_url='http://203.0.113.5:9931/v1'))
+    with pytest.raises(Refusal, match='not a loopback'):
+        start(remote, lease(tmp_path))
+    assert machine.spawned == []
+
+
+def test_log_rotated_at_start(tmp_path, machine):
+    p = set_up(provider())
+    log = local_root(ENV) / 'logs' / 'sinter-local.log'
+    log.parent.mkdir(parents=True)
+    log.write_bytes(b'x' * server.LOG_ROTATE_BYTES)
+    start(p, lease(tmp_path))
+    assert log.with_name('sinter-local.log.1').stat().st_size == server.LOG_ROTATE_BYTES
+    assert log.read_text(encoding='utf-8') == machine.log_text
+    server.stop_server(ENV, p.name, NOW, lambda run: None)
+    start(p, lease(tmp_path))  # a small log stays: appended to
+    assert log.read_text(encoding='utf-8') == machine.log_text * 2
+
+
+# -- leases and releases ---------------------------------------------------------------------------------------------
+
+
+def test_release_with_other_lease_keeps_server(tmp_path, machine):
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    start(p, lease(tmp_path, job='j8', pid=201))
+    assert server.drop_lease(ENV, p.name, key_of(tmp_path), NOW, opened) == []
+    assert exits(machine) == [] and [each['job'] for each in record(p)['leases']] == ['j8']
+
+
+def test_last_release_stops_and_returns_waiters(tmp_path, machine):
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    taken, blocker = engine_take(tmp_path)
+    assert not taken and blocker.what == 'server sinter-local'
+    woken = server.drop_lease(ENV, p.name, key_of(tmp_path), NOW, opened)
+    assert woken == [gpu.Waiter(gpu.root_key(project(tmp_path)), SID_B, 'j9', 'engine')]
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p) and holders() == []
+
+
+def test_wake_after_exit_only(tmp_path, machine, monkeypatch):
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    real = server.server_gone
+
+    def gone(*args):
+        machine.events.append(('release',))
+        return real(*args)
+
+    monkeypatch.setattr(server, 'server_gone', gone)
+    server.drop_lease(ENV, p.name, key_of(tmp_path), NOW, opened)
+    assert machine.events == [('exit', FIRST_SERVER_PID), ('release',)]
+
+
+def test_server_exit_wakes_when_hold_already_gone(tmp_path, machine):
+    """The starter's session ended (its hold pruned) while a run kept the server: the exit still frees the waiter."""
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    machine.running.discard((100, 1000))
+    assert gpu.blocking_holder(ENV_B, 'engine', NOW, [], [], opened)[0] is None  # hold pruned; the server stays
+    taken, _ = engine_take(tmp_path)
+    assert not taken  # blocked by the live server alone
+    woken = server.drop_lease(ENV, p.name, key_of(tmp_path), NOW, opened)
+    assert [each.job for each in woken] == ['j9']
+
+
+def test_hand_started_never_stopped_by_release(tmp_path, machine):
+    p = set_up(provider())
+    start(p, None, 'hand')
+    start(p, lease(tmp_path))
+    server.drop_lease(ENV, p.name, key_of(tmp_path), NOW, opened)
+    assert server.reconcile_local(ENV, NOW, opened) == []
+    assert exits(machine) == [] and record(p)['startedBy'] == 'hand' and record(p)['leases'] == []
+
+
+def test_keep_up_survives_release_until_job_closed(tmp_path, machine):
+    p = set_up(provider())
+    start(p, lease(tmp_path, keep_up=True))
+    server.drop_lease(ENV, p.name, key_of(tmp_path), NOW, opened)
+    assert server.reconcile_local(ENV, NOW, opened) == [] and exits(machine) == []
+    server.reconcile_local(ENV, NOW, closed)
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
+
+
+def test_keep_up_ends_when_later_run_omits_it(tmp_path, machine):
+    p = set_up(provider())
+    start(p, lease(tmp_path, keep_up=True))
+    server.drop_lease(ENV, p.name, key_of(tmp_path), NOW, opened)
+    assert exits(machine) == []
+    start(p, lease(tmp_path, pid=202))  # same session + job, no --keep-up
+    server.drop_lease(ENV, p.name, key_of(tmp_path), NOW, opened)
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and len(machine.spawned) == 1
+
+
+def test_keep_up_ends_on_dead_session(tmp_path, machine):
+    p = set_up(provider())
+    start(p, lease(tmp_path, keep_up=True))  # the session = CLAUDE_PID 100
+    server.drop_lease(ENV, p.name, key_of(tmp_path), NOW, opened)
+    assert server.status_lines(ENV, NOW) == [f'Local model: sinter-local up, started by run, kept up by {SID_A[:8]} j7']
+    machine.running.discard((100, 1000))
+    server.reconcile_local(ENV, NOW, opened)
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
+
+
+def test_update_lease_moves_liveness_to_the_run_record(tmp_path, machine):
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    state = state_dir(ENV)
+    write_record(state, 'j7-1', {'run': 'j7-1', 'job': 'j7', 'state': 'running'})
+    server.update_lease(ENV, p.name, key_of(tmp_path), 'j7-1', 210, 2100, NOW)
+    assert [(each['run'], each['pid']) for each in record(p)['leases']] == [('j7-1', 210)]
+    machine.running.discard((200, 2000))  # the dispatching pi run ended: the run record now decides
+    assert server.reconcile_local(ENV, NOW, opened) == [] and exits(machine) == []
+    assert server.status_lines(ENV, NOW) == ['Local model: sinter-local up, started by run, runs: j7-1']
+    write_record(state, 'j7-1', {'run': 'j7-1', 'job': 'j7', 'state': 'done'})
+    server.reconcile_local(ENV, NOW, opened)
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)]
+
+
+def test_update_lease_of_a_stopped_server_refuses(tmp_path, machine):
+    p = set_up(provider())
+    with pytest.raises(Refusal, match='j7'):
+        server.update_lease(ENV, p.name, key_of(tmp_path), 'j7-1', 210, 2100, NOW)
+
+
+# -- liveness, orphans, reconcile ------------------------------------------------------------------------------------
+
+
+def test_reconcile_stops_orphan(tmp_path, machine):
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    machine.running.discard((200, 2000))  # the dispatcher died before any runner
+    assert [each.what for each in server.live_servers(ENV)] == ['server sinter-local (orphan: run pi local stop)']
+    assert server.status_lines(ENV, NOW) == ['Local model: sinter-local up, started by run, orphan: run pi local stop']
+    server.reconcile_local(ENV, NOW, opened)
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p) and holders() == []
+
+
+def test_pid_reuse_seen_dead(tmp_path, machine):
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    machine.running.discard((FIRST_SERVER_PID, FIRST_SERVER_PID * 10))
+    machine.running.add((FIRST_SERVER_PID, 77))  # same pid, another process
+    assert server.live_servers(ENV) == []
+    server.reconcile_local(ENV, NOW, opened)
+    assert exits(machine) == [] and not is_up(p)  # nothing killed: the record goes
+
+
+def test_crash_after_spawn_is_own_orphan(tmp_path, machine):
+    p = set_up(provider())
+    machine.crash = Crash()
+    with pytest.raises(Crash):
+        start(p, lease(tmp_path))
+    assert record(p)['starting'] is True and server.server_json(ENV, p.name).with_suffix('.pid').exists()
+    machine.crash = None
+    server.reconcile_local(ENV, NOW, opened)
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p) and holders() == []
+    assert not server.server_json(ENV, p.name).with_suffix('.pid').exists()
+
+
+def test_reconcile_skips_a_held_lock(tmp_path, machine):
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    machine.running.discard((200, 2000))
+    held, done = threading.Event(), threading.Event()
+
+    def hold():
+        with pi_file_lock(server.server_json(ENV, p.name).with_suffix('.lock'), NOW, '{holder} {path}', 1):
+            held.set()
+            done.wait(10)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    held.wait(10)
+    try:
+        assert server.reconcile_local(ENV, NOW, opened) == [] and exits(machine) == []
+    finally:
+        done.set()
+        holder.join(10)
+
+
+# -- stop ------------------------------------------------------------------------------------------------------------
+
+
+def test_stop_refuses_pid_with_other_argv(tmp_path, machine):
+    """j299 R2-I4: server.json is writable by any local program; a pid whose command line is not the provider's
+    start argv is never killed."""
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    machine.argv_of[FIRST_SERVER_PID] = ['C:/Windows/notepad.exe', 'notes.txt']
+    with pytest.raises(Refusal, match='not the server'):
+        server.stop_server(ENV, p.name, NOW, lambda run: None)
+    assert exits(machine) == [] and not is_up(p)
+
+
+def test_stop_ends_live_runs_first(tmp_path, machine):
+    p = set_up(provider())
+    start(p, None, 'hand')
+    start(p, lease(tmp_path))
+    state = state_dir(ENV)
+    write_record(state, 'j7-1', {'run': 'j7-1', 'job': 'j7', 'state': 'running'})
+    server.update_lease(ENV, p.name, key_of(tmp_path), 'j7-1', 210, 2100, NOW)
+    ended = []
+    woken = server.stop_server(ENV, p.name, NOW, lambda run: ended.append((run, list(machine.events))))
+    assert ended == [('j7-1', [])]  # before the server went
+    assert woken == [] and exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
+
+
+def test_stop_of_nothing_refuses(machine):
+    p = set_up(provider())
+    with pytest.raises(Refusal, match='No local model server'):
+        server.stop_server(ENV, p.name, NOW, lambda run: None)
+
+
+def test_local_stop_mid_run_real_lock(tmp_path, machine):
+    """pi local stop while a run's runner ends at the same moment: real file locks; one stop, no deadlock."""
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    state = state_dir(ENV)
+    write_record(state, 'j7-1', {'run': 'j7-1', 'job': 'j7', 'state': 'running'})
+    server.update_lease(ENV, p.name, key_of(tmp_path), 'j7-1', 210, 2100, NOW)
+    runner_ends, results = [], []
+
+    def end_run(run):
+        write_record(state, run, {'run': run, 'job': 'j7', 'state': 'stopped'})
+        thread = threading.Thread(target=lambda: results.append(server.drop_lease(ENV, p.name, key_of(tmp_path), NOW,
+                                                                                  opened)))
+        thread.start()
+        runner_ends.append(thread)
+
+    server.stop_server(ENV, p.name, NOW, end_run)
+    for thread in runner_ends:
+        thread.join(20)
+    assert len(runner_ends) == 1 and not runner_ends[0].is_alive() and len(results) == 1
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
+
+
+def test_drop_lease_leaves_lease_when_lock_busy(tmp_path, machine, monkeypatch):
+    monkeypatch.setattr(server, 'LOCK_SLACK_SECONDS', 0.3)
+    p = set_up(provider(health_seconds=1, stop_grace_seconds=0))
+    start(p, lease(tmp_path))
+    state = state_dir(ENV)
+    write_record(state, 'j7-1', {'run': 'j7-1', 'job': 'j7', 'state': 'running'})
+    server.update_lease(ENV, p.name, key_of(tmp_path), 'j7-1', 210, 2100, NOW)
+    write_record(state, 'j7-1', {'run': 'j7-1', 'job': 'j7', 'state': 'done'})
+    held, done = threading.Event(), threading.Event()
+
+    def hold():
+        with pi_file_lock(server.server_json(ENV, p.name).with_suffix('.lock'), NOW, '{holder} {path}', 1):
+            held.set()
+            done.wait(10)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    held.wait(10)
+    try:
+        assert server.drop_lease(ENV, p.name, key_of(tmp_path), NOW, opened) == []
+        assert [each['run'] for each in record(p)['leases']] == ['j7-1'] and exits(machine) == []
+    finally:
+        done.set()
+        holder.join(10)
+    server.reconcile_local(ENV, NOW, opened)  # the run record ended: the lease reads dead, the server stops
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
+
+
+# -- gpu take, go: live servers and probes ---------------------------------------------------------------------------
+
+
+def test_lock_order_no_deadlock(tmp_path, machine):
+    """pi run (server.lock, then gpu.lock) and gpu take (gpu.lock only) at once: both return, exactly one wins."""
+    p = set_up(provider())
+    barrier, results = threading.Barrier(2), {}
+
+    def local():
+        barrier.wait()
+        try:
+            start(p, lease(tmp_path))
+            results['local'] = True
+        except server.MachineBusy:
+            results['local'] = False
+
+    def engine():
+        barrier.wait()
+        results['engine'] = engine_take(tmp_path)[0]
+
+    threads = [threading.Thread(target=local), threading.Thread(target=engine)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+    assert not any(thread.is_alive() for thread in threads)
+    assert sorted(results.values()) == [False, True]
+
+
+def test_gpu_take_blocked_by_hand_started_server(tmp_path, machine, capsys):
+    p = set_up(provider())
+    start(p, None, 'hand')
+    capsys.readouterr()
+    assert cli(tmp_path, 'gpu', 'take', '--kind', 'engine', '--job', 'j9', CLAUDE_CODE_SESSION_ID=SID_B,
+               CLAUDE_PID='101') == 75
+    assert capsys.readouterr().out == ('GPU held by local: server sinter-local. Wait: you will be '
+                                       'told when it is free.\n')
+
+
+def test_probe_counts_a_loaded_model_only(machine):
+    """D5b as amended (j299 R13): a loopback endpoint outside server.json holds the GPU only while a model is loaded."""
+    p = set_up(provider(mode='always-on'))
+    assert server.probe_endpoints(ENV) == []  # nothing answers
+    machine.serve_foreign(loaded=[])
+    assert server.probe_endpoints(ENV) == []  # answers, no model loaded
+    machine.serve_foreign(loaded=['m'])
+    assert server.probe_endpoints(ENV) == [p.base_url]
+    machine.serve_foreign(loaded=['m'], ps=[])  # Ollama: /api/ps answers first, nothing loaded
+    assert server.probe_endpoints(ENV) == []
+    machine.serve_foreign(loaded=[], ps=[{'name': 'm'}])
+    assert server.probe_endpoints(ENV) == [p.base_url]
+
+
+def test_probe_skips_a_server_of_its_own(tmp_path, machine):
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    calls = len(machine.calls)
+    assert server.probe_endpoints(ENV) == [] and len(machine.calls) == calls  # live_servers names it instead
+    assert [each.what for each in server.live_servers(ENV)] == ['server sinter-local']
+
+
+# -- the real kill -------------------------------------------------------------------------------------------------
+
+
+def test_kill_skips_reused_pid():
+    """The real kill_tree re-checks the start on the process it opened: a pid naming another start is left alone.
+    Tried on a child Python process this test starts."""
+    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        began = process_creation_time(child.pid)
+        if began is None:
+            pytest.skip('no process start on this platform')
+        server_os.kill_tree(child.pid, began + 10 ** 9, 0)
+        assert child.poll() is None
+        server_os.kill_tree(child.pid, began, 0)
+        assert child.wait(timeout=15) is not None
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=15)

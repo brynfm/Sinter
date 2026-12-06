@@ -169,6 +169,9 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_pi                 pi: the parser; run, status, stop, report, the wait (j240)
     sessions_gpu                gpu: the machine-wide GPU record gpu.json: holds, waiters, freed, needs; take, release,
                                 free, the go check; the gpu command (j272)
+    sessions_pi_server          pi local: the on-demand local model server: server.lock, server.json, leases, start,
+                                verify, stop, orphans, live servers and probes for the GPU record (j272)
+    sessions_pi_server_os       pi local: the server's OS side: detached launcher, HTTP probe, tree kill, argv (j272)
 """
 
 from __future__ import annotations
