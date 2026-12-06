@@ -2,6 +2,10 @@
 from test_pi_server's Machine; temp roots only: {pi_state}, <localRoot> and Pi's agent folder (PI_AGENT_DIR seam and
 PI_CODING_AGENT_DIR) are temp folders. Never the real ~/.pi, never a real server or download."""
 import json
+import os
+import stat
+import sys
+from datetime import timezone
 
 import pytest
 
@@ -12,8 +16,9 @@ import sessions_gpu as gpu
 import sessions_pi_local
 import sessions_pi_local_cli as local_cli
 import sessions_pi_server as server
+import sessions_pi_server_stop as server_stop
 import sessions_pi_state
-from helpers import NOW
+from helpers import NOW, SID_A, SID_B, cli, crew
 from sessions_land_state import pid_view
 from sessions_pi_local import key_env_name, key_path, local_root
 from sessions_pi_state import load_models, state_dir, write_record
@@ -135,8 +140,8 @@ def test_setup_refuses_a_bad_pi_file(tmp_path, capsys, fields):
 
 
 def test_setup_merges_only_own_pi_provider(tmp_path):
+    assert pi_local(*setup_args(tmp_path)) == 0  # sinter-local is Sinter's from here on
     path = pi_models_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
     other = {'baseUrl': 'https://example.com/v1', 'api': 'openai-completions', 'models': [{'id': 'x'}]}
     path.write_text(json.dumps({'providers': {'other': other, 'sinter-local': {'baseUrl': 'old'}}, 'extra': [1, 2]}),
                     encoding='utf-8')
@@ -375,3 +380,174 @@ def test_status_stops_an_orphan(tmp_path, machine, capsys):
     machine.running.discard((250, 2500))  # the dispatching pi run died
     assert pi_local('status') == 0
     assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
+
+
+# -- fix round 1: setup's Pi file (M2, I2) -----------------------------------------------------------------------------
+
+
+def test_setup_refuses_a_pi_provider_sinter_did_not_set_up(tmp_path, capsys):
+    """M2: a provider of that name in Pi's models.json that is not Sinter's (a hand-written one) is never replaced."""
+    path = pi_models_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps({'providers': {'sinter-local': {'baseUrl': 'https://example.com/v1', 'apiKey': 'hand-key'}}})
+    path.write_text(text, encoding='utf-8')
+    assert pi_local(*setup_args(tmp_path)) == 2
+    out = capsys.readouterr().out
+    assert 'sinter-local' in out and 'hand-key' not in out
+    assert path.read_text(encoding='utf-8') == text and not (state_dir(ENV) / 'models.json').exists()
+    assert not key_path(ENV, 'sinter-local').exists()
+
+
+def test_setup_keeps_the_pi_file_mode(tmp_path, monkeypatch):
+    """I2: the rewrite passes the old file's mode to the atomic write; a new file gets 0600."""
+    modes = []
+    real = local_cli._write_atomic
+    monkeypatch.setattr(local_cli, '_write_atomic', lambda path, text, mode=None: modes.append(mode) or real(
+        path, text, mode=mode))
+    assert pi_local(*setup_args(tmp_path)) == 0
+    assert pi_local(*setup_args(tmp_path)) == 0
+    assert modes == [0o600, stat.S_IMODE(os.lstat(pi_models_path()).st_mode)]
+
+
+def test_write_atomic_sets_the_mode_before_the_replace(tmp_path, monkeypatch):
+    """I2: the temp is made owner-only, then given the wanted mode, then moved over the file."""
+    events = []
+    real_chmod, real_replace = os.chmod, os.replace
+    monkeypatch.setattr(os, 'chmod', lambda path, mode: events.append(('chmod', mode)) or real_chmod(path, mode))
+    monkeypatch.setattr(os, 'replace', lambda source, target: events.append(('replace',)) or real_replace(source,
+                                                                                                        target))
+    path = tmp_path / 'models.json'
+    path.write_text('old', encoding='utf-8')
+    sessions_pi_state._write_atomic(path, 'new', mode=0o640)
+    assert events == [('chmod', 0o640), ('replace',)] and path.read_text(encoding='utf-8') == 'new'
+    events.clear()
+    sessions_pi_state._write_atomic(path, 'plain')  # other callers: unchanged, no chmod
+    assert events == [('replace',)]
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='POSIX file modes')
+def test_setup_keeps_an_owner_only_pi_file_posix(tmp_path):
+    """I2: a 0600 Pi models.json (it may hold another provider's literal key) stays 0600; a new one is 0600."""
+    assert pi_local(*setup_args(tmp_path)) == 0
+    assert stat.S_IMODE(os.stat(pi_models_path()).st_mode) == 0o600
+    os.chmod(pi_models_path(), 0o600)
+    assert pi_local(*setup_args(tmp_path)) == 0
+    assert stat.S_IMODE(os.stat(pi_models_path()).st_mode) == 0o600
+
+
+# -- fix round 1: stop (C1, I1, M1) -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('name', ['../decoy', 'ABSOLUTE', 'a/b', 'con', 'sinter-local/../../decoy', 'Upper'])
+def test_stop_refuses_a_name_that_is_no_provider(tmp_path, machine, capsys, name):
+    """C1: `pi local stop NAME` builds no path from a name that is neither a local provider nor a server file:
+    nothing outside the servers folder is read, locked or deleted."""
+    set_up(provider())
+    (local_root(ENV) / 'servers').mkdir(parents=True, exist_ok=True)
+    decoys = [local_root(ENV) / 'decoy.json', tmp_path / 'decoy.json']
+    for decoy in decoys:
+        decoy.write_text('{"keep": true}', encoding='utf-8')
+    assert pi_local('stop', str(tmp_path / 'decoy') if name == 'ABSOLUTE' else name) == 2
+    assert 'No local provider' in capsys.readouterr().out
+    assert all(decoy.read_text(encoding='utf-8') == '{"keep": true}' for decoy in decoys)
+    assert not [path for path in tmp_path.rglob('decoy.*') if path.suffix != '.json']  # no .lock, no .pid
+
+
+@pytest.mark.parametrize('name', ['../x', 'a/b', 'C:/x', 'con', 'aux.json', 'Upper', '', 'a b'])
+def test_server_paths_refuse_a_name_that_is_no_provider(name):
+    """C1 defence in depth: every server path builder refuses a name outside the provider name pattern."""
+    for build in (server_stop.server_json, server_stop._pidfile, server._log):
+        with pytest.raises(ValueError):
+            build(ENV, name)
+    with pytest.raises(ValueError):
+        with server.server_lock(ENV, name, NOW, 0.0):
+            pass
+
+
+def test_stray_files_in_the_servers_folder_are_skipped(tmp_path, machine, capsys):
+    """Names no provider can have, found in the servers folder, are never turned into paths: skipped."""
+    servers = local_root(ENV) / 'servers'
+    servers.mkdir(parents=True)
+    for stray in ('Notes.json', 'a b.pid', 'x y.json'):
+        (servers / stray).write_text('{}', encoding='utf-8')
+    assert pi_local('status') == 0
+    assert pi_local('stop') == 0
+    assert 'No local model server is up' in capsys.readouterr().out
+    assert sorted(path.name for path in servers.iterdir()) == ['Notes.json', 'a b.pid', 'x y.json']
+
+
+def run_on_server(tmp_path, p, dispatcher=SID_A):
+    """A Pi run j7-1 on p's server, dispatched by `dispatcher`, its runner pid 210."""
+    server.acquire(ENV, p, lease(tmp_path), 'run', NOW, lambda root, job: True)
+    write_record(state_dir(ENV), 'j7-1', {'run': 'j7-1', 'job': 'j7', 'state': 'running', 'runnerPid': 210,
+                                          'runnerStart': 2100, 'view': pid_view(), 'dispatcher': dispatcher})
+    server.update_lease(ENV, p.name, key_of(tmp_path), 'j7-1', 210, 2100, NOW)
+
+
+def runner_killer(machine, monkeypatch):
+    def kill_runner(pid):
+        machine.events.append(('runner', pid))
+        machine.running.discard((pid, pid * 10))
+
+    monkeypatch.setattr(local_cli, 'KILL_RUNNER', kill_runner)
+
+
+def session_stop(tmp_path, *argv, sid=SID_B):
+    crew(tmp_path)  # the sessions' records: the caller's ids are read from them
+    return cli(tmp_path, 'pi', 'local', 'stop', *argv, CLAUDE_CODE_SESSION_ID=sid, CLAUDE_PID='101')
+
+
+@pytest.mark.parametrize('named', [True, False])
+def test_stop_from_a_session_refuses_another_sessions_run(tmp_path, machine, capsys, monkeypatch, named):
+    """I1, ruling T5-d: a session never ends another session's run: refused before any kill, exit 2 (bare stop too)."""
+    p = set_up(provider())
+    run_on_server(tmp_path, p, dispatcher=SID_A)
+    runner_killer(machine, monkeypatch)
+    capsys.readouterr()
+    assert session_stop(tmp_path, *([p.name] if named else []), sid=SID_B) == 2
+    out = capsys.readouterr().out
+    assert 'j7-1' in out and "only the user's terminal" in out
+    assert machine.events == [] and is_up(p)
+    assert json.loads((state_dir(ENV) / 'runs' / 'j7-1.json').read_text(encoding='utf-8'))['state'] == 'running'
+
+
+def test_stop_from_a_session_ends_its_own_run(tmp_path, machine, capsys, monkeypatch):
+    """I1: the dispatcher's own session may stop the server its run uses: the run ends first, then the server."""
+    p = set_up(provider())
+    run_on_server(tmp_path, p, dispatcher=SID_A)
+    runner_killer(machine, monkeypatch)
+    assert session_stop(tmp_path, p.name, sid=SID_A) == 0, capsys.readouterr().out
+    assert machine.events == [('runner', 210), ('exit', FIRST_SERVER_PID)] and not is_up(p)
+
+
+def test_stop_from_a_session_respects_another_sessions_keep_up(tmp_path, machine, capsys, monkeypatch):
+    """I1: another session's keep-up lease refuses a session's stop; the keep-up's own session stops it."""
+    monkeypatch.setattr(local_cli, 'job_open', lambda root, job: True)
+    p = set_up(provider())
+    server.acquire(ENV, p, lease(tmp_path, keep_up=True, session=SID_A), 'run', NOW, lambda root, job: True)
+    capsys.readouterr()
+    assert session_stop(tmp_path, p.name, sid=SID_B) == 2
+    assert 'kept up by' in capsys.readouterr().out and exits(machine) == [] and is_up(p)
+    assert session_stop(tmp_path, p.name, sid=SID_A) == 0, capsys.readouterr().out
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
+
+
+def test_stop_from_a_session_stops_an_idle_server(tmp_path, machine, capsys):
+    """I1: a server no live lease uses (started by hand) has no work to lose: any session may stop it."""
+    p = set_up(provider())
+    assert pi_local('start', p.name) == 0
+    assert session_stop(tmp_path, sid=SID_B) == 0, capsys.readouterr().out
+    assert not is_up(p)
+
+
+def test_stop_from_the_terminal_ends_any_run(tmp_path, machine, capsys, monkeypatch):
+    """I1: the user's terminal (no session id) stops whatever runs; the run's record ends as the shared forced stop
+    writes it (M1: one stamp format with pi stop --force)."""
+    p = set_up(provider())
+    run_on_server(tmp_path, p, dispatcher=SID_A)
+    runner_killer(machine, monkeypatch)
+    assert pi_local('stop', p.name) == 0, capsys.readouterr().out
+    ended = json.loads((state_dir(ENV) / 'runs' / 'j7-1.json').read_text(encoding='utf-8'))
+    assert (ended['state'], ended['reason']) == ('failed', local_cli.LOCAL_STOPPED)
+    assert ended['ended'] == NOW.astimezone(timezone.utc).isoformat()
+    assert machine.events == [('runner', 210), ('exit', FIRST_SERVER_PID)]

@@ -122,6 +122,15 @@ def caller_ids(root: Path, env: Mapping[str, str]) -> frozenset[str]:
     return frozenset(ids - {''})
 
 
+def stopper_ids(root: Path, env: Mapping[str, str], force: bool = False) -> frozenset[str] | None:
+    """Who stops (`pi stop`, `pi local stop`): None = the user's terminal (`_terminal_only` passed; a forced kill
+    needs it), else the calling session's ids (caller_ids): a session stops only what it dispatched."""
+    if force or 'CLAUDE_CODE_SESSION_ID' not in env:
+        _terminal_only(env)
+        return None
+    return caller_ids(root, env)
+
+
 def _dispatched(state: Path, caller: Collection[str], run: str) -> RunView:
     view = read_run(state, run)
     if view is None:

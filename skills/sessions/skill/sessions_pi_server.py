@@ -35,11 +35,12 @@ from sessions_base import Refusal, process_creation_time
 from sessions_gpu import (STAMP_FORMAT, GpuUnreachable, Holder, Waiter, blocked_text, gpu_wait, holder_process,
                           job_open, root_key, take)
 from sessions_land_state import pid_view
-from sessions_pi_local import (PROVIDER_CHANGED, LocalProvider, is_loopback, local_root, provider_checksum, read_key,
-                               url_refusal)
+from sessions_pi_local import (PROVIDER_CHANGED, LocalProvider, is_local_name, is_loopback, local_root,
+                               provider_checksum, read_key, url_refusal)
 from sessions_pi_server_stop import (HOST_VIEWS, SERVER_WHAT, UNKNOWN, NotOurs, _clear, _holder_of, _ownership,
                                      _pidfile, _pidfile_process, _process_of, _read_file, _remove_server_file,
-                                     _server_int, _servers, _stop_locked, _write, carrying, server_json, woken_of)
+                                     _server_int, _servers, _stop_locked, _write, carrying, server_file, server_json,
+                                     server_names, woken_of)
 from sessions_pi_state import ENDED_STATES, _alive, load_models, pi_file_lock, read_run, state_dir
 
 LOG_ROTATE_BYTES = 5 * 1024 * 1024
@@ -83,6 +84,7 @@ NOT_LOCAL = '{provider} is on-demand, so its server runs on this machine: its ba
 LOG_FAILED = 'The server log {path} cannot be rotated ({detail}): close what holds it open, then run again.'
 NOT_UP = 'No local model server of {provider} is up.'
 LEASE_GONE = 'The local model server of {provider} holds no lease for {job} now (stopped meanwhile): run again.'
+NOT_YOURS = "Not stopped: other sessions use {provider} ({uses}): only the user's terminal stops it."
 
 
 class MachineBusy(Exception):
@@ -112,12 +114,12 @@ class Lease:
 
 
 def _log(env: Mapping[str, str], provider: str) -> Path:
-    return local_root(env) / 'logs' / f'{provider}.log'
+    return local_root(env) / 'logs' / server_file(env, provider, '.log').name
 
 
 @contextlib.contextmanager
 def server_lock(env: Mapping[str, str], provider: str, now: datetime, wait_seconds: float) -> Iterator[None]:
-    with pi_file_lock(_servers(env) / f'{provider}.lock', now, SERVER_BUSY, wait_seconds):
+    with pi_file_lock(server_file(env, provider, '.lock'), now, SERVER_BUSY, wait_seconds):
         yield
 
 
@@ -346,7 +348,7 @@ def _other_holder(env: Mapping[str, str], name: str) -> Holder | None:
     gpu.lock (I4). Its _clear removes its server.json before server_gone takes gpu.lock: a waiter recorded on what
     this read saw is woken."""
     for path in sorted(_servers(env).glob('*.json')):
-        record = _read_file(path)
+        record = _read_file(path) if is_local_name(path.stem) else None
         if path.stem != name and record and _record_up(env, path.stem, record):
             return Holder('local', '', '', None, None, '', '', '', SERVER_WHAT + path.stem)
     return None
@@ -580,8 +582,8 @@ def _settle(env: Mapping[str, str], name: str, now: datetime, job_open_of: Calla
 def reconcile_local(env: Mapping[str, str], now: datetime, job_open_of: Callable[[str, str], bool]) -> list[Waiter]:
     """Pi verbs only (D2c): dead leases dropped (a keep-up one when its session ended or its job closed), orphans,
     leftover starts and ended servers stopped and cleared. A server.lock held by a live process is skipped."""
-    folder, woken = _servers(env), []
-    for name in sorted({path.stem for pattern in ('*.json', '*.pid') for path in folder.glob(pattern)}):
+    woken: list[Waiter] = []
+    for name in server_names(env):
         answering = _unverified_answers(env, name, _provider(env, name))
         with contextlib.ExitStack() as stack:
             try:
@@ -596,16 +598,49 @@ def reconcile_local(env: Mapping[str, str], now: datetime, job_open_of: Callable
     return woken
 
 
-def stop_server(env: Mapping[str, str], provider: str, now: datetime,
-                end_run: Callable[[str], None]) -> list[Waiter]:
+def _dispatcher(state: Path, lease: dict[str, Any]) -> object:
+    """Who dispatched the run a lease holds the server for: its run record's `dispatcher`; before update_lease the
+    lease's own session (the dispatching pi run holds it); None when the record cannot be read now."""
+    run = lease.get('run')
+    if not (isinstance(run, str) and run):
+        return lease.get('session')
+    try:
+        view = read_run(state, run)
+    except OSError:
+        return None
+    return view.record.get('dispatcher') if view is not None else None
+
+
+def _refuse_others(state: Path, provider: str, record: dict[str, Any], caller: frozenset[str] | None,
+                   job_open_of: Callable[[str, str], bool]) -> None:
+    """I1, ruling T5-d: a session (`caller` = its ids; None = the user's terminal, never refused) stops a server only
+    when every live lease on it is its own: its runs, its keep-up. Else Refusal(NOT_YOURS) naming the others' uses."""
+    if caller is None:
+        return
+    uses = []
+    for lease in _leases(record):
+        dispatcher, session = _dispatcher(state, lease), lease.get('session')
+        if _run_live(state, lease) and not (isinstance(dispatcher, str) and dispatcher in caller):
+            uses.append(f'run {lease.get("run") or "starting for " + str(lease.get("job"))}')
+        if _kept_up(lease, job_open_of) and not (isinstance(session, str) and session in caller):
+            uses.append(f'kept up by {str(session)[:8]} {lease.get("job")}')
+    if uses:
+        raise Refusal(NOT_YOURS.format(provider=provider, uses=', '.join(uses)))
+
+
+def stop_server(env: Mapping[str, str], provider: str, now: datetime, end_run: Callable[[str], None],
+                caller: frozenset[str] | None = None,
+                job_open_of: Callable[[str, str], bool] = job_open) -> list[Waiter]:
     """`pi local stop`: live runs on it end first through `end_run` (the existing stop path, outside server.lock),
     then the server stops; returns the waiters freed. Refusal(NOT_UP) with none. NotOurs when the recorded pid is
     another program (its record went, never killed): it carries the waiters freed (woken_of); the caller prints
-    their wake lines and the refusal, and exits non-zero (M5, N3)."""
+    their wake lines and the refusal, and exits non-zero (M5, N3). `caller`: a session's ids is refused before any
+    kill, and again under server.lock, while another session's live lease is on it (_refuse_others)."""
     record = _read_file(server_json(env, provider))
     if record is None and not _pidfile(env, provider).exists():
         raise Refusal(NOT_UP.format(provider=provider))
     state = state_dir(env)
+    _refuse_others(state, provider, record or {}, caller, job_open_of)
     for lease in _leases(record or {}):
         if isinstance(lease.get('run'), str) and lease['run'] and _run_live(state, lease):
             end_run(lease['run'])
@@ -615,6 +650,7 @@ def stop_server(env: Mapping[str, str], provider: str, now: datetime,
         record = _read_file(server_json(env, provider), locked=True)
         if record is None and not _pidfile(env, provider).exists():
             return []  # its last run's end stopped it meanwhile
+        _refuse_others(state, provider, record or {}, caller, job_open_of)  # another session's run joined meanwhile
         return _stop_locked(env, provider, record or {}, p, now, answering)
 
 
@@ -626,7 +662,7 @@ def live_servers(env: Mapping[str, str]) -> list[Holder]:
     or its process runs; a run-started one with no live lease named as an orphan (D2c)."""
     found, state = [], state_dir(env)
     for path in sorted(_servers(env).glob('*.json')):
-        record, name = _read_file(path), path.stem
+        record, name = (_read_file(path), path.stem) if is_local_name(path.stem) else (None, '')
         if not record or not _record_up(env, name, record):
             continue
         held = _holder_of(record)
@@ -652,7 +688,7 @@ def status_lines(env: Mapping[str, str], now: datetime) -> list[str]:
     j<id>][, runs: ...][, orphan: ...]`, or `starting`."""
     lines, state = [], state_dir(env)
     for path in sorted(_servers(env).glob('*.json')):
-        record, name = _read_file(path), path.stem
+        record, name = (_read_file(path), path.stem) if is_local_name(path.stem) else (None, '')
         if not record or not _record_up(env, name, record):
             continue
         if _starting(record):

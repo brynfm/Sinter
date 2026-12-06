@@ -293,3 +293,15 @@ def test_refusal_never_echoes_malformed_userinfo(url):
     """T2-M1b: userinfo holding an unencoded / ? or # is never shown, not even in part."""
     text = url_refusal(url, True)
     assert text is not None and 'ter2' not in text and 'hun' not in text
+
+
+def test_device_name_texts_name_every_reserved_name():
+    """M9: the set holds com0, lpt0, clock$, conin$, conout$ and the superscript COM/LPT forms; both refusal texts
+    name the set as it is."""
+    for name in ('com0', 'LPT0', 'clock$', 'conin$', 'CONOUT$', 'COM\u00b9', 'lpt\u00b3.txt', 'com\u00b2'):
+        assert local.device_name(name), name
+    data = local_data({'sinter-local': make_provider()})['sinter-local']
+    with pytest.raises(ValueError) as refused:
+        local.provider_from('com0', data)
+    for text in (local.BAD_NAME, str(refused.value)):
+        assert all(part in text for part in ('com0-9', 'lpt0-9', 'clock$', 'conin$', 'conout$')), text

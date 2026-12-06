@@ -13,7 +13,7 @@ import stat
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -26,17 +26,17 @@ from sessions_pi_job import KILL_SECONDS, kill_tree
 from sessions_pi_local import (KEY_NAME_CLASH, MODES, PI_MODELS_FILE, LocalProvider, _without_userinfo, is_loopback,
                                key_env_name, key_path, name_refusal, provider_checksum, start_refusal, url_refusal,
                                write_key)
+from sessions_pi_land import stopper_ids
 from sessions_pi_local_fetch import run_fetch
 from sessions_pi_server import NOT_LOCAL, MachineBusy, acquire, reconcile_local, status_lines, stop_server
-from sessions_pi_server_stop import _pidfile, _read_file, _servers, server_json, woken_of
-from sessions_pi_state import (ENDED_STATES, _write_atomic, load_models, read_run, reconcile, save_models, start_lock,
-                               state_dir, write_record)
+from sessions_pi_server_stop import _pidfile, _read_file, server_json, server_names, woken_of
+from sessions_pi_state import _write_atomic, end_run_forced, load_models, save_models, state_dir
 
 DEFAULT_HEALTH_SECONDS = 120
 DEFAULT_STOP_GRACE_SECONDS = 10
 KEY_FILE_MARK = '{keyFile}'  # in a start argument: the provider's key file path, filled in by setup
 LOCAL_STOPPED = 'local model stopped'
-POLL_SECONDS = 0.1
+NEW_FILE_MODE = 0o600  # Pi's models.json when setup creates it: it may come to hold another provider's literal key
 KILL_RUNNER = kill_tree
 SLEEP = time.sleep
 MONOTONIC = time.monotonic
@@ -49,6 +49,8 @@ BAD_KEY = 'The key in {path} must be one line of printable characters without sp
 BAD_PI_FILE = '--pi-file {path}: {why}.'
 PI_NOT_FILE = "{path} is not a regular file: setup never overwrites it. Move it away, then run again."
 PI_DAMAGED = "{path} cannot be read ({detail}): fix it or move it away; setup never overwrites it."
+PI_NOT_OURS = ("{path} has a provider {name} Sinter did not set up: setup never replaces it. Choose another name, or "
+               "remove that provider from the file first.")
 SERVER_UP = 'The local model server of {name} is up or starting: run pi local stop {name} first.'
 NO_SUCH = 'No local provider {name} (pi local status lists them).'
 RUN_NOT_ENDED = 'Pi run {run} on this server did not end after its kill: the server stays up.'
@@ -94,13 +96,18 @@ def run_local(root: Path, env: Mapping[str, str], now: datetime, args: argparse.
         _terminal_only(env)
     if verb == 'start' and args.force:
         _terminal_only(env)
+    caller: frozenset[str] | None = None
+    if verb == 'stop':
+        if args.name is not None and not _known(env, args.name):  # C1: before any path is built from it
+            raise Refusal(NO_SUCH.format(name=args.name))
+        caller = stopper_ids(root, env)  # I1: None = the user's terminal
     _wake(reconcile_local(env, now, job_open), root)
     if verb == 'setup':
         return _setup(root, env, now, args)
     if verb == 'start':
         return _start(root, env, now, args.name, args.force)
     if verb == 'stop':
-        return _stop(root, env, now, args.name)
+        return _stop(root, env, now, args.name, caller)
     return _status(env, now)
 
 
@@ -159,14 +166,15 @@ def _pi_entry(args: argparse.Namespace, name: str) -> dict[str, Any]:
     return {**fields, **own}
 
 
-def _pi_models() -> tuple[Path, dict[str, Any]]:
-    """Pi's models.json the shipped runner's workers read (PI_AGENT_DIR) and its data; a path that is not a regular
-    file, or text that is not a JSON object, refuses: never overwritten."""
+def _pi_models() -> tuple[Path, dict[str, Any], int]:
+    """Pi's models.json the shipped runner's workers read (PI_AGENT_DIR), its data and the mode its rewrite keeps
+    (I2; NEW_FILE_MODE for a new one); a path that is not a regular file, or text that is not a JSON object, refuses:
+    never overwritten."""
     path = sessions_pi_local.PI_AGENT_DIR / PI_MODELS_FILE
     try:
         mode = os.lstat(path).st_mode
     except FileNotFoundError:
-        return path, {}
+        return path, {}, NEW_FILE_MODE
     if not stat.S_ISREG(mode):
         raise Refusal(PI_NOT_FILE.format(path=path))
     try:
@@ -175,7 +183,7 @@ def _pi_models() -> tuple[Path, dict[str, Any]]:
             raise ValueError('not an object with a providers object')
     except (OSError, ValueError) as error:
         raise Refusal(PI_DAMAGED.format(path=path, detail=error)) from None
-    return path, data
+    return path, data, stat.S_IMODE(mode)
 
 
 def _setup(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
@@ -197,9 +205,11 @@ def _setup(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Nam
     start = _start_argv(args, key) if args.mode == 'on-demand' else ()
     secret = _given_key(args.key_file) if args.key_file else secrets.token_hex(32)
     entry = _pi_entry(args, name)
-    pi_path, pi_data = _pi_models()
+    pi_path, pi_data, pi_mode = _pi_models()
     state = state_dir(env)
     models = load_models(state)
+    if name in pi_data.get('providers', {}) and name not in models.local:  # M2: a hand-written provider stays
+        raise Refusal(PI_NOT_OURS.format(path=pi_path, name=name))
     for other in models.local:
         if other != name and key_env_name(other) == key_env_name(name):
             raise Refusal(KEY_NAME_CLASH.format(name=name, other=other, variable=key_env_name(name)))
@@ -212,7 +222,7 @@ def _setup(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Nam
     p = replace(p, checksum=provider_checksum(p))
     write_key(key, secret)
     pi_data = {**pi_data, 'providers': {**pi_data.get('providers', {}), name: entry}}
-    _write_atomic(pi_path, json.dumps(pi_data, indent=2) + '\n')
+    _write_atomic(pi_path, json.dumps(pi_data, indent=2) + '\n', mode=pi_mode)
     save_models(state, replace(models, local={**models.local, name: p}))
     print(f'Local provider {name} set up: {p.mode}, {p.base_url}, serves {p.alias}. Key: {key} (Pi reads it as '
           f'${key_env_name(name)}). Pi provider written to {pi_path}.')
@@ -270,43 +280,35 @@ def _start(root: Path, env: Mapping[str, str], now: datetime, name: str, force: 
 
 
 def _end_run(state: Path, now: datetime) -> Callable[[str], None]:
-    """The existing forced stop path for a run on a server being stopped: its runner's tree killed, then the record
-    ends failed `local model stopped` (D2)."""
+    """A run on a server being stopped ends through `pi stop --force`'s path (end_run_forced): its runner's tree
+    killed, then the record ends failed `local model stopped` (D2)."""
     def end(run: str) -> None:
-        view = read_run(state, run)
-        if view is None or not view.live:
-            return
-        pid = view.record.get('runnerPid')
-        if isinstance(pid, int) and pid > 0:
-            KILL_RUNNER(pid)
-        deadline = MONOTONIC() + KILL_SECONDS
-        while (current := read_run(state, run)) is not None and current.live and MONOTONIC() < deadline:
-            SLEEP(POLL_SECONDS)
-        if current is not None and current.live:
+        if not end_run_forced(state, run, now, 'failed', LOCAL_STOPPED, KILL_RUNNER, KILL_SECONDS, sleep=SLEEP,
+                              monotonic=MONOTONIC):
             raise Refusal(RUN_NOT_ENDED.format(run=run))
-        with start_lock(state, now):
-            if current is not None and current.record.get('state') not in ENDED_STATES:
-                ended = now.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-                write_record(state, run, {**current.record, 'state': 'failed', 'reason': LOCAL_STOPPED,
-                                          'ended': ended})
-            reconcile(state, now)
     return end
 
 
-def _stop(root: Path, env: Mapping[str, str], now: datetime, name: str | None) -> int:
-    names = [name] if name else sorted({path.stem for pattern in ('*.json', '*.pid')
-                                        for path in _servers(env).glob(pattern)})
+def _known(env: Mapping[str, str], name: str) -> bool:
+    """C1: a name `pi local stop` may build server paths from: a local provider, or a server file's provider name."""
+    return name in load_models(state_dir(env)).local or name in server_names(env)
+
+
+def _stop(root: Path, env: Mapping[str, str], now: datetime, name: str | None, caller: frozenset[str] | None) -> int:
+    """Each named server, else every one; `caller` (stopper_ids): a session's ids, refused per server while another
+    session's live lease is on it (I1, ruling T5-d); None = the user's terminal. Exit 2 when any was refused."""
+    names = [name] if name else server_names(env)
     if not names:
         print(NONE_UP)
         return 0
     code = 0
     for each in names:
         try:
-            woken = stop_server(env, each, now, _end_run(state_dir(env), now))
+            woken = stop_server(env, each, now, _end_run(state_dir(env), now), caller, job_open)
         except (MachineBusy, Refusal) as error:  # NotOurs too: its record went; never killed
             _wake(woken_of(error), root)
             print(error)
-            code = code or (sessions_busy.MACHINE_BUSY if isinstance(error, MachineBusy) else 2)
+            code = 2 if isinstance(error, Refusal) else code or sessions_busy.MACHINE_BUSY
             continue
         print(f'Local model {each} stopped.')
         _wake(woken, root)

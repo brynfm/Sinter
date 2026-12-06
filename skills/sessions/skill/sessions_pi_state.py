@@ -18,7 +18,7 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone, tzinfo
 from pathlib import Path
@@ -50,6 +50,7 @@ RUNNER_NEVER_STARTED = 'the runner never started'
 RUNNER_START_SECONDS = 60  # a launched run whose runner wrote no pid by then failed to start (setup errors go nowhere)
 START_WAIT_SECONDS = 5.0  # another pi command starting a run: waited this long, then START_BUSY
 LOCK_PAUSE_SECONDS = 0.05
+FORCED_POLL_SECONDS = 0.1  # end_run_forced: how often its bounded wait reads the killed run's record
 LOCK_EMPTY_SECONDS = 30  # an empty or broken lock or record older than this was left by a process killed writing it
 BINARY = getattr(os, 'O_BINARY', 0)  # Windows: no newline translation on os.write
 LEDGER_LOCK_AT = 1 << 40  # Windows: the appenders' byte-range lock, past any real data, so readers never meet it
@@ -237,13 +238,23 @@ def save_models(state: Path, models: Models) -> None:
     _write_atomic(state / MODELS_FILE, json.dumps(data, indent=2) + '\n')
 
 
-def _write_atomic(path: Path, text: str) -> None:
-    """Whole file by temp + os.replace: a reader sees the old text or the new, never half. Windows: a reader holding
-    the file makes the replace fail for a moment: retried."""
+def _write_atomic(path: Path, text: str, mode: int | None = None) -> None:
+    """Whole file by temp + os.replace: a reader sees the old text or the new, never half. `mode` given (a file that
+    may hold a secret keeps its protection, I2): the temp is created owner-only and exclusive, then given `mode`
+    before the replace; None: the default mode. Windows: a reader holding the file makes the replace fail for a
+    moment: retried."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
-    with open(temp, 'w', encoding='utf-8', newline='\n') as handle:
+    if mode is None:
+        handle = open(temp, 'w', encoding='utf-8', newline='\n')
+    else:
+        temp.unlink(missing_ok=True)  # a crashed run's leftover; O_EXCL still refuses one planted after this
+        handle = os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | BINARY, 0o600), 'w',
+                           encoding='utf-8', newline='\n')
+    with handle:
         handle.write(text)
+    if mode is not None:
+        os.chmod(temp, mode)
     for attempt in range(REPLACE_TRIES):
         try:
             os.replace(temp, path)
@@ -636,3 +647,29 @@ def reconcile(state: Path, now: datetime) -> list[str]:
                 write_record(state, view.run, {**record, 'state': status, 'reason': reason, 'ended': _stamp(now)})
             done.append(view.run)
     return done
+
+
+def end_run_forced(state: Path, run: str, now: datetime, outcome: str, reason: str, kill: Callable[[int], None],
+                   wait_seconds: float, sleep: Callable[[float], None] = time.sleep,
+                   monotonic: Callable[[], float] = time.monotonic) -> bool:
+    """A run ended by force (`pi stop --force`, the runs on a server `pi local stop` stops): its runner's tree killed
+    first, a bounded wait for the run to read as gone, then under the start lock a record still open ends `outcome`
+    with `reason`, and reconcile writes its end line. False: still live after `wait_seconds`, nothing written; True
+    otherwise, a run already over included."""
+    view = read_run(state, run)
+    if view is None or not view.live:
+        return True
+    pid = view.record.get('runnerPid')
+    if isinstance(pid, int) and pid > 0:
+        kill(pid)
+    deadline = monotonic() + wait_seconds
+    while (current := read_run(state, run)) is not None and current.live and monotonic() < deadline:
+        sleep(FORCED_POLL_SECONDS)
+    if current is not None and current.live:
+        return False
+    with start_lock(state, now):
+        if current is not None and current.record.get('state') not in ENDED_STATES:
+            write_record(state, run, {**current.record, 'state': outcome, 'reason': reason,
+                                      'ended': now.astimezone(timezone.utc).isoformat()})
+        reconcile(state, now)
+    return True

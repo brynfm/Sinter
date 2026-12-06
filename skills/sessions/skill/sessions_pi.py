@@ -24,16 +24,17 @@ import sessions_pi_state
 import sessions_store as store
 from sessions_ag_rows import OUTSIDE
 from sessions_base import TEXT_MAX, Refusal
-from sessions_directory import _mine, _session_caller, _terminal_only
+from sessions_directory import _mine, _session_caller
 from sessions_files import _reading, load_session_files
 from sessions_handover import _tied_job
 from sessions_pi_clone import make_clone, preflight, project_identity, repo_head
 from sessions_pi_identity import alias_program
 from sessions_pi_job import KILL_SECONDS, kill_tree
-from sessions_pi_land import VERDICTS, caller_ids, run_clean, run_diff, run_land, run_verdict
+from sessions_pi_land import VERDICTS, caller_ids, run_clean, run_diff, run_land, run_verdict, stopper_ids
 from sessions_pi_models import HOME_PROVIDER, add_models_parser, auth_check, run_models
-from sessions_pi_state import (ENDED_STATES, RUNNER_GONE, RUNS_FOLDER, TIERS, RunView, claim_run, load_models,
-                               provider_spend, read_run, reconcile, runs, start_lock, state_dir, write_record)
+from sessions_pi_state import (ENDED_STATES, RUNNER_GONE, RUNS_FOLDER, TIERS, RunView, claim_run, end_run_forced,
+                               load_models, provider_spend, read_run, reconcile, runs, start_lock, state_dir,
+                               write_record)
 from sessions_store import sanitize
 
 RESUME_LIMIT_COUNT = 2  # spec D6: after 2 resumes the dispatcher takes the work back to a Claude agent
@@ -401,14 +402,9 @@ def _stop(root: Path, env: Mapping[str, str], now: datetime, state: Path, run: s
     view = read_run(state, run)
     if view is None:
         raise Refusal(NO_SUCH_RUN.format(run=run))
-    if force or 'CLAUDE_CODE_SESSION_ID' not in env:
-        _terminal_only(env)
-    else:
-        caller = _session_caller(root, env, writes=False)
-        mine, _ = _mine(caller, load_session_files(caller.root))
-        ids = {caller.session_id, *((mine.session_id, *mine.former_ids) if mine is not None else ())}
-        if view.record.get('dispatcher') not in ids:
-            raise Refusal(NOT_DISPATCHER.format(run=run))
+    caller = stopper_ids(root, env, force)  # None: the user's terminal
+    if caller is not None and view.record.get('dispatcher') not in caller:
+        raise Refusal(NOT_DISPATCHER.format(run=run))
     if view.record.get('state') in ENDED_STATES or not view.live:
         print(f'Pi run {run} is not running ({view.record.get("state")}).')
         return 0
@@ -417,20 +413,11 @@ def _stop(root: Path, env: Mapping[str, str], now: datetime, state: Path, run: s
         stop_file.write_text('', encoding='utf-8')
         print(f'Asked Pi run {run} to stop: its runner ends it within seconds (pi status {run}).')
         return 0
-    pid = view.record.get('runnerPid')  # killed first: a stop file now could let the runner end it as `pi stop`
-    if isinstance(pid, int) and pid > 0:
-        kill_tree(pid)
-    deadline = time.monotonic() + KILL_SECONDS
-    while (current := read_run(state, run)) is not None and current.live and time.monotonic() < deadline:
-        time.sleep(START_POLL_SECONDS)
-    if current is not None and current.live:
+    # killed first: a stop file now could let the runner end it as `pi stop`
+    if not end_run_forced(state, run, now, 'stopped', STOP_FORCED, kill_tree, KILL_SECONDS):
         stop_file.write_text('', encoding='utf-8')  # the kill failed: the runner's own poll is left
         print(f'Pi run {run} is still running after the kill: asked its runner to stop (pi status {run}).')
         return 1
-    with start_lock(state, now):
-        if current is not None and current.record.get('state') not in ENDED_STATES:
-            write_record(state, run, {**current.record, 'state': 'stopped', 'reason': STOP_FORCED, 'ended': _stamp(now)})
-        reconcile(state, now)
     print(f'Pi run {run} stopped (forced).')
     return 0
 

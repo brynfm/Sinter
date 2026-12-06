@@ -18,7 +18,7 @@ import sessions_pi_server_os
 from sessions_base import REPLACE_PAUSE_SECONDS, REPLACE_TRIES, Refusal
 from sessions_gpu import GpuUnreachable, Waiter, server_gone
 from sessions_land_state import pid_view
-from sessions_pi_local import LocalProvider, local_root
+from sessions_pi_local import LocalProvider, is_local_name, local_root
 from sessions_pi_state import _alive, _write_atomic
 
 KILL_TREE = sessions_pi_server_os.kill_tree
@@ -64,12 +64,26 @@ def _servers(env: Mapping[str, str]) -> Path:
     return local_root(env) / 'servers'
 
 
+def server_file(env: Mapping[str, str], provider: str, suffix: str) -> Path:
+    """<servers>/<provider><suffix>, built from a provider name only (C1): anything else, a path above all, is a
+    ValueError, never a path outside the servers folder."""
+    if not is_local_name(provider):
+        raise ValueError(f'not a local provider name: {provider!r}')
+    return _servers(env) / f'{provider}{suffix}'
+
+
+def server_names(env: Mapping[str, str]) -> list[str]:
+    """The providers the servers folder holds a server.json or pidfile of; a stem no provider can have is skipped."""
+    return sorted({path.stem for pattern in ('*.json', '*.pid') for path in _servers(env).glob(pattern)
+                   if is_local_name(path.stem)})
+
+
 def server_json(env: Mapping[str, str], provider: str) -> Path:
-    return _servers(env) / f'{provider}.json'
+    return server_file(env, provider, '.json')
 
 
 def _pidfile(env: Mapping[str, str], provider: str) -> Path:
-    return _servers(env) / f'{provider}.pid'
+    return server_file(env, provider, '.pid')
 
 
 def _read_file(path: Path, locked: bool = False) -> dict[str, Any] | None:

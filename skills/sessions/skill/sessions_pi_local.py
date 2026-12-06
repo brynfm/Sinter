@@ -27,8 +27,11 @@ NAME = re.compile(r'[a-z0-9][a-z0-9._-]*')  # same shape as sessions_pi_state.PR
 LOOPBACK_V4 = ipaddress.ip_network('127.0.0.0/8')
 PRIVATE_NETWORKS = tuple(ipaddress.ip_network(text) for text in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16',
                                                                  'fc00::/7'))
-DEVICE_NAMES = frozenset(('con', 'prn', 'aux', 'nul', 'clock$', 'conin$', 'conout$', *(f'com{n}' for n in range(10)),
-                          *(f'lpt{n}' for n in range(10))))  # Windows devices: any folder, any case, any extension
+SUPERSCRIPT_DIGITS = ''.join(map(chr, (0xB9, 0xB2, 0xB3)))  # COM1-3, LPT1-3 with a superscript digit: devices too
+DEVICE_NAMES = frozenset(('con', 'prn', 'aux', 'nul', 'clock$', 'conin$', 'conout$',
+                          *(port + digit for port in ('com', 'lpt') for digit in '0123456789' + SUPERSCRIPT_DIGITS)))
+# Windows devices: any folder, any case, any extension
+DEVICE_LIST = 'con, prn, aux, nul, clock$, conin$, conout$, com0-9, lpt0-9, com and lpt with a superscript 1-3'
 
 PROVIDER_CHANGED = 'provider {name} changed outside setup: rerun pi local setup {name}.'
 NOT_LOOPBACK_HTTP = ('{url} is not a loopback address and not https: plain http goes only to 127.0.0.0/8, ::1, or a '
@@ -45,7 +48,7 @@ START_NOT_ABSOLUTE = ('The start command begins with {argv0}, not a full path: t
                       'never looked up on PATH.')
 START_MISSING = 'The start command begins with {argv0}, which is not a file here.'
 BAD_NAME = ('{name} is not a provider name: lowercase letters, digits, . _ -, starting with a letter or digit, and '
-            'not a Windows device name (con, nul, aux, prn, com1-9, lpt1-9, with or without an extension).')
+            f'not a Windows device name ({DEVICE_LIST}, with or without an extension).')
 KEY_MISSING = 'The key file for {name} ({path}) is missing or empty: rerun pi local setup {name}.'
 
 
@@ -99,9 +102,14 @@ def device_name(name: str) -> bool:
     return name.split('.', 1)[0].rstrip(' ').casefold() in DEVICE_NAMES
 
 
+def is_local_name(name: str) -> bool:
+    """A name a local provider can have, so a file stem Sinter may build a path from: NAME, no device name (C1)."""
+    return bool(NAME.fullmatch(name)) and not device_name(name)
+
+
 def name_refusal(name: str) -> str | None:
     """Why `name` cannot name a local provider, else None: checked before any path is built from it (T2-R1)."""
-    if not NAME.fullmatch(name) or device_name(name):
+    if not is_local_name(name):
         return BAD_NAME.format(name=repr(name))
     from sessions_pi_models import PROVIDER_ENV  # lazy: that module imports sessions_pi_state
     return LOCAL_NAME_TAKEN.format(name=name) if name in PROVIDER_ENV else None
@@ -268,7 +276,7 @@ def provider_from(name: object, data: object) -> LocalProvider:
     if not isinstance(name, str) or not NAME.fullmatch(name):
         raise ValueError(f'local {name!r}: a provider name, lowercase letters, digits, . _ -')
     if device_name(name):
-        raise ValueError(f'local {name!r}: a Windows device name (con, nul, aux, prn, com1-9, lpt1-9), not a provider')
+        raise ValueError(f'local {name!r}: a Windows device name ({DEVICE_LIST}), not a provider')
     if not isinstance(data, dict):
         raise ValueError(f'local {name}: not an object')
     mode = data.get('mode')

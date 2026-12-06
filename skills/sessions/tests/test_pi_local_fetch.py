@@ -3,10 +3,16 @@ only, size shown and a yes, the disk floor from pi/local-limits.json, resume by 
 checked (a mismatch deletes), zip-slip refused, --to for model files only. A fake network and disk (the URL_SIZE,
 URL_OPEN and FREE_BYTES seams); temp roots only. Never a real download."""
 import hashlib
+import http.client
 import io
 import json
+import os
+import ssl
 import sys
+import urllib.error
+import urllib.request
 import zipfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -15,6 +21,8 @@ import sessions
 import sessions_busy
 import sessions_pi_local_fetch as fetch
 from helpers import NOW
+from sessions_base import Refusal, process_creation_time
+from sessions_land_state import pid_view
 from sessions_pi_local import local_root
 
 GB = 1 << 30
@@ -254,3 +262,268 @@ def test_fetch_refuses_without_a_usable_disk_floor(net, tmp_path, monkeypatch, c
     monkeypatch.setattr(fetch, 'LIMITS_FILE', limits)
     assert pi_fetch('--url', MODEL_URL, '--sha256', sha(MODEL), '--yes') == 2
     assert 'diskFloorGb' in capsys.readouterr().out and net.opened() == []
+
+
+# -- fix round 1: network failures (I3), the real HTTP helpers, the https-only redirect -------------------------------
+
+RUNNER_URL = 'https://github.com/org/llama/releases/download/b1/llama-bin.zip'
+
+
+def test_redirect_to_http_is_refused():
+    """T5-b: https only, redirects too: the redirect handler refuses any other scheme, follows https."""
+    handler, request = fetch._HttpsOnly(), urllib.request.Request('https://a.example/f.gguf')
+    for target in ('http://b.example/f.gguf', 'ftp://b.example/f.gguf'):
+        with pytest.raises(urllib.error.URLError, match='not https'):
+            handler.redirect_request(request, None, 302, 'Found', {}, target)
+    assert handler.redirect_request(request, None, 302, 'Found', {}, 'https://b.example/f.gguf').full_url == \
+        'https://b.example/f.gguf'
+
+
+class Answer:
+    """A response as urllib's opener returns it: status, headers, body, a context manager."""
+
+    def __init__(self, status, headers=None, body=b''):
+        self.status, self.headers, self.body = status, dict(headers or {}), io.BytesIO(body)
+
+    def read(self, size=-1):
+        return self.body.read(size)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *failure):
+        return False
+
+
+@pytest.fixture
+def web(monkeypatch):
+    """urllib's build_opener replaced: each open takes the next answer (an Answer, or an exception it raises)."""
+    rig = {'answers': [], 'requests': [], 'handlers': []}
+
+    class Opener:
+        def open(self, request, timeout):
+            rig['requests'].append(request)
+            answer = rig['answers'].pop(0)
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+
+    def build(*handlers):
+        rig['handlers'].append(handlers)
+        return Opener()
+
+    monkeypatch.setattr(urllib.request, 'build_opener', build)
+    return rig
+
+
+def http_error(code, reason='Refused'):
+    return urllib.error.HTTPError(MODEL_URL, code, reason, {}, None)
+
+
+def test_url_size_reads_head_through_the_https_only_opener(web):
+    web['answers'] = [Answer(200, {'Content-Length': '1024'})]
+    assert fetch._url_size(MODEL_URL) == 1024
+    assert web['handlers'] == [(fetch._HttpsOnly,)] and web['requests'][0].get_method() == 'HEAD'
+
+
+@pytest.mark.parametrize('head', [http_error(405, 'Method Not Allowed'), Answer(200, {}),
+                                  Answer(200, {'Content-Length': '\u00b2'}), Answer(200, {'Content-Length': '-1'})])
+def test_url_size_falls_back_to_a_one_byte_range(web, head):
+    """I3, M8: HEAD refused, lengthless or with no plain number -> one GET of byte 0, the size from Content-Range."""
+    web['answers'] = [head, Answer(206, {'Content-Range': 'bytes 0-0/4096'}, b'G')]
+    assert fetch._url_size(MODEL_URL) == 4096
+    assert web['requests'][1].get_method() == 'GET' and web['requests'][1].get_header('Range') == 'bytes=0-0'
+
+
+@pytest.mark.parametrize('answer, size', [(Answer(200, {'Content-Length': '4096'}), 4096),
+                                          (Answer(206, {'Content-Range': 'bytes 0-0/*'}), None),
+                                          (Answer(206, {'Content-Range': 'bytes 0-0/\u00b2'}), None),
+                                          (Answer(200, {}), None)])
+def test_url_size_range_answers(web, answer, size):
+    """Range ignored (200): its Content-Length; unknown total or no number: None (the fetch refuses NO_SIZE)."""
+    web['answers'] = [Answer(200, {}), answer]
+    assert fetch._url_size(MODEL_URL) == size
+
+
+def test_url_size_never_falls_back_on_a_refused_redirect(web):
+    web['answers'] = [urllib.error.URLError(fetch.REDIRECT_NOT_HTTPS)]
+    with pytest.raises(urllib.error.URLError):
+        fetch._url_size(MODEL_URL)
+    assert len(web['requests']) == 1
+
+
+@pytest.mark.parametrize('answer, start', [(Answer(206, {'Content-Range': 'bytes 512-1023/1024'}), 512),
+                                           (Answer(200, {'Content-Length': '1024'}), 0),
+                                           (Answer(206, {}), 0),
+                                           (Answer(206, {'Content-Range': 'bytes \u0665\u0661\u0662-1023/1024'}), 0)])
+def test_url_open_reads_where_the_body_starts(web, answer, start):
+    web['answers'] = [answer]
+    status, found, chunks = fetch._url_open(MODEL_URL, 512)
+    assert (status, found) == (answer.status, start)
+    assert web['requests'][0].get_header('Range') == 'bytes=512-' and web['handlers'] == [(fetch._HttpsOnly,)]
+    assert b''.join(chunks) == b''
+
+
+NETWORK_FAILURES = [http_error(404, 'Not Found'), urllib.error.URLError(fetch.REDIRECT_NOT_HTTPS),
+                    urllib.error.URLError('no host'), TimeoutError('timed out'), ssl.SSLError('certificate failed'),
+                    ConnectionResetError('reset'), http.client.RemoteDisconnected('closed'), ValueError('bad URL')]
+
+
+@pytest.mark.parametrize('failure', NETWORK_FAILURES)
+def test_fetch_size_failure_is_a_one_line_refusal(net, monkeypatch, capsys, failure):
+    """I3: every network failure reading the size refuses with one line (exit 2), never a traceback; .part kept."""
+    models_dir().mkdir(parents=True)
+    part = models_dir() / 'Model-Q4.gguf.part'
+    part.write_bytes(MODEL[:512])
+
+    def failing(url):
+        raise failure
+
+    monkeypatch.setattr(fetch, 'URL_SIZE', failing)
+    assert pi_fetch('--url', MODEL_URL, '--sha256', sha(MODEL), '--yes') == 2
+    out = capsys.readouterr().out
+    assert len(out.strip().splitlines()) == 1 and 'Model-Q4.gguf' in out
+    assert ('not https' in out) == (failure is NETWORK_FAILURES[1])
+    assert part.read_bytes() == MODEL[:512]
+
+
+@pytest.mark.parametrize('failure', NETWORK_FAILURES)
+def test_fetch_open_failure_is_a_one_line_refusal(net, monkeypatch, capsys, failure):
+    """I3: the same for the download request itself: one line, exit 2, the .part kept for the next resume."""
+    net.fail_at = 512
+    assert pi_fetch('--url', MODEL_URL, '--sha256', sha(MODEL), '--yes') == 2
+    capsys.readouterr()
+
+    def failing(url, offset):
+        raise failure
+
+    monkeypatch.setattr(fetch, 'URL_OPEN', failing)
+    assert pi_fetch('--url', MODEL_URL, '--sha256', sha(MODEL), '--yes') == 2
+    out = capsys.readouterr().out
+    assert len(out.strip().splitlines()) == 1 and 'Model-Q4.gguf' in out
+    assert ('not https' in out) == (failure is NETWORK_FAILURES[1])
+    assert (models_dir() / 'Model-Q4.gguf.part').stat().st_size == 512
+
+
+def test_fetch_stream_failure_of_http_is_stopped(net, monkeypatch, capsys):
+    """I3: an http.client failure while reading the body (a short read) stops the download, .part kept."""
+    def open_short(url, offset):
+        def chunks():
+            yield MODEL[:64]
+            raise http.client.IncompleteRead(b'', 10)
+        return 200, 0, chunks()
+
+    monkeypatch.setattr(fetch, 'URL_OPEN', open_short)
+    assert pi_fetch('--url', MODEL_URL, '--sha256', sha(MODEL), '--yes') == 2
+    assert 'run the same' in capsys.readouterr().out
+    assert (models_dir() / 'Model-Q4.gguf.part').stat().st_size == 64
+
+
+def test_fetch_of_a_file_another_fetch_holds_is_a_wait(net, capsys):
+    """M3, plan: every wait exits 75: another pi local fetch of the same file holds its lock."""
+    lock = local_root({}) / 'downloads' / 'Model-Q4.gguf.lock'
+    lock.parent.mkdir(parents=True)
+    lock.write_text(json.dumps({'pid': os.getpid(), 'start': process_creation_time(os.getpid()), 'view': pid_view(),
+                                'thread': -1, 'time': 'now'}), encoding='utf-8')
+    assert pi_fetch('--url', MODEL_URL, '--sha256', sha(MODEL), '--yes') == sessions_busy.MACHINE_BUSY
+    assert 'Another pi local fetch' in capsys.readouterr().out and net.calls == []
+
+
+# -- fix round 1: unzip (M4, M6), names (M5), --to (M6, M7) ------------------------------------------------------------
+
+
+@pytest.mark.parametrize('failure', [OSError('disk full'), RuntimeError('encrypted'),
+                                     NotImplementedError('compression method'), ValueError('NUL in a name'),
+                                     zlib.error('bad stream'), EOFError('ended early')])
+def test_unzip_failure_leaves_no_half_runner(net, monkeypatch, capsys, failure):
+    """M4: a failure mid-unzip leaves neither a part-filled runner folder nor its temp folder; one line, exit 2."""
+    net.files[RUNNER_URL] = zipped({'llama-server.exe': b'MZ', 'lib/ggml.dll': b'DLL'})
+    real, copied = fetch.shutil.copyfileobj, []
+
+    def copy(source, sink, size):
+        if copied:
+            raise failure
+        copied.append(1)
+        real(source, sink, size)
+
+    monkeypatch.setattr(fetch.shutil, 'copyfileobj', copy)
+    assert pi_fetch('--url', RUNNER_URL, '--sha256', sha(net.files[RUNNER_URL]), '--unzip-to', 'b1', '--yes') == 2
+    assert len(capsys.readouterr().out.strip().splitlines()) == 1
+    assert [path.name for path in local_root({}).iterdir() if path.name not in ('downloads',)] == []
+
+
+def test_unzip_without_room_keeps_the_zip_for_the_next_call(net, monkeypatch, capsys):
+    """M4: no room to unzip keeps the verified zip and says so; the next call unzips it without fetching again."""
+    net.files[RUNNER_URL] = zipped({'llama-server.exe': b'M' * 4096})
+    floor = int(fetch.disk_floor_gb() * GB)
+    free = iter([floor + len(net.files[RUNNER_URL]), floor + 100])
+    monkeypatch.setattr(fetch, 'FREE_BYTES', lambda path: next(free))
+    assert pi_fetch('--url', RUNNER_URL, '--sha256', sha(net.files[RUNNER_URL]), '--unzip-to', 'b1', '--yes') == 2
+    out = capsys.readouterr().out
+    assert 'diskFloorGb' in out and 'stays' in out
+    assert files_under(local_root({})) == ['downloads/llama-bin.zip']
+    monkeypatch.setattr(fetch, 'FREE_BYTES', lambda path: 100 * GB)
+    assert pi_fetch('--url', RUNNER_URL, '--sha256', sha(net.files[RUNNER_URL]), '--unzip-to', 'b1', '--yes') == 0
+    assert files_under(local_root({})) == ['b1/llama-server.exe'] and len(net.opened()) == 1
+
+
+def test_unzip_refuses_a_folder_that_holds_files(net, capsys):
+    """M6: each runner build its own folder: an existing folder with files is never unzipped over (before fetching)."""
+    net.files[RUNNER_URL] = zipped({'llama-server.exe': b'MZ'})
+    folder = local_root({}) / 'b1'
+    folder.mkdir(parents=True)
+    (folder / 'llama-server.exe').write_bytes(b'approved')
+    assert pi_fetch('--url', RUNNER_URL, '--sha256', sha(net.files[RUNNER_URL]), '--unzip-to', 'b1', '--yes') == 2
+    assert 'b1' in capsys.readouterr().out and net.calls == []
+    assert (folder / 'llama-server.exe').read_bytes() == b'approved'
+
+
+def test_unzip_into_an_empty_folder(net):
+    net.files[RUNNER_URL] = zipped({'llama-server.exe': b'MZ'})
+    (local_root({}) / 'b1').mkdir(parents=True)
+    assert pi_fetch('--url', RUNNER_URL, '--sha256', sha(net.files[RUNNER_URL]), '--unzip-to', 'b1', '--yes') == 0
+    assert files_under(local_root({})) == ['b1/llama-server.exe']
+
+
+@pytest.mark.parametrize('folder', ['keys.', 'Servers.', 'b1.', 'models..', 'logs/x'])
+def test_fetch_refuses_a_reserved_folder_with_a_trailing_dot(net, folder):
+    """M5: Windows drops a trailing dot: `keys.` would be <localRoot>/keys."""
+    net.files[RUNNER_URL] = zipped({'llama-server.exe': b'MZ'})
+    assert pi_fetch('--url', RUNNER_URL, '--sha256', sha(net.files[RUNNER_URL]), '--unzip-to', folder, '--yes') == 2
+    assert net.calls == []
+
+
+def test_fetch_refuses_a_file_name_with_a_trailing_dot(net):
+    url = 'https://models.example.com/org/Model-Q4.gguf.'
+    net.files[url] = MODEL
+    assert pi_fetch('--url', url, '--sha256', sha(MODEL), '--yes') == 2
+    assert net.calls == []
+
+
+@pytest.mark.parametrize('name', ['run.exe', 'run.bat', 'run.ps1', 'notes.lnk', 'Model-Q4'])
+def test_fetch_to_takes_model_files_only(net, tmp_path, capsys, name):
+    """M6: --to places model files only (.gguf, .safetensors, .bin): no program lands in a folder of a session's
+    choosing."""
+    url = f'https://models.example.com/org/{name}'
+    net.files[url] = MODEL
+    disk = tmp_path / 'data-disk'
+    disk.mkdir()
+    assert pi_fetch('--url', url, '--sha256', sha(MODEL), '--to', str(disk), '--yes') == 2
+    assert '--to' in capsys.readouterr().out and net.calls == [] and files_under(disk) == []
+
+
+def test_fetch_to_a_drive_is_windows_only():
+    """M7: `D:` is a drive on Windows only; elsewhere it is a relative folder: refused."""
+    with pytest.raises(Refusal):
+        fetch.to_folder('D:', platform='linux')
+    assert fetch.to_folder('D:', platform='win32') == Path('D:' + os.sep) / 'sinter-models'
+
+
+def test_fetch_on_a_missing_drive_refuses(net, monkeypatch, capsys):
+    """M7: the free space of a drive that is not there: a one-line refusal, never a traceback."""
+    def missing(path):
+        raise FileNotFoundError(2, 'The system cannot find the path specified', str(path))
+
+    monkeypatch.setattr(fetch, 'FREE_BYTES', missing)
+    assert pi_fetch('--url', MODEL_URL, '--sha256', sha(MODEL), '--yes') == 2
+    assert len(capsys.readouterr().out.strip().splitlines()) == 1 and net.opened() == []

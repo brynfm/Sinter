@@ -8,7 +8,9 @@ Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -18,6 +20,7 @@ import sys
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 from collections.abc import Iterable, Iterator, Mapping
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -33,7 +36,9 @@ GB = 1 << 30
 CHUNK_BYTES = 1 << 20
 READ_SECONDS = 60  # one socket read; a stalled download fails and resumes on the next call
 USER_AGENT = 'sinter-pi-local-fetch'
-FILE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+-]*')
+FILE_NAME = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9._+-]*[A-Za-z0-9_+-])?')  # no trailing dot: Windows drops it (M5)
+MODEL_SUFFIXES = ('.gguf', '.safetensors', '.bin')  # --to places these only (M6): never a program
+NETWORK = (OSError, http.client.HTTPException, ValueError)  # URLError, HTTPError, timeouts, TLS: all OSError
 SINTER_FOLDERS = ('keys', 'logs', 'servers', 'downloads', 'models')  # --unzip-to never writes into these
 DRIVE = re.compile(r'[A-Za-z]:[\\/]?')
 
@@ -60,8 +65,14 @@ MISMATCH = 'The sha256 of {name} is {found}, not {wanted}: the file was deleted.
 FETCH_BUSY = 'Another pi local fetch fetches this file ({holder}): run again when it ends. Its lock: {path}.'
 ZIP_UNSAFE = ('The zip {name} holds {member!r}, a path outside {folder} or one Windows cannot write (.., a full path, '
               'a drive, :, a device name): nothing unzipped, the zip deleted.')
-ZIP_BAD = 'The zip {name} cannot be read ({detail}): deleted.'
+ZIP_BAD = 'The zip {name} cannot be unzipped ({detail}): nothing unzipped, the zip deleted.'
 REDIRECT_NOT_HTTPS = 'redirected to a URL that is not https'
+REDIRECTED = 'The server of {name} redirected to a URL that is not https: not fetched (https only).'
+SIZE_FAILED = 'The size of {name} could not be read ({detail}): not fetched; run again later.'
+NO_DISK = 'The free space of {folder} cannot be read ({detail}): is that drive there? Not fetched.'
+UNZIP_EXISTS = '{folder} holds files already: each runner build unzips into its own new folder (--unzip-to).'
+TO_MODELS_ONLY = '--to places model files only ({suffixes}): {name} is not one.'
+ZIP_KEPT = ' The zip stays in {path}: the same pi local fetch unzips it once there is room.'
 
 
 def _free_bytes(path: Path) -> int:
@@ -75,11 +86,28 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _number(text: object) -> int | None:
+    return int(text) if isinstance(text, str) and re.fullmatch('[0-9]+', text) else None  # ASCII digits only (M8)
+
+
 def _url_size(url: str) -> int | None:
-    request = urllib.request.Request(url, method='HEAD', headers={'User-Agent': USER_AGENT})
-    with urllib.request.build_opener(_HttpsOnly).open(request, timeout=READ_SECONDS) as response:
-        length = response.headers.get('Content-Length')
-    return int(length) if isinstance(length, str) and length.isdigit() else None
+    """Content-Length of a HEAD; HEAD refused (HTTPError) or without a plain length: one GET of byte 0, the total
+    from Content-Range (Range ignored: its Content-Length). Any other failure, a refused redirect too, raises."""
+    opener = urllib.request.build_opener(_HttpsOnly)
+    try:
+        with opener.open(urllib.request.Request(url, method='HEAD', headers={'User-Agent': USER_AGENT}),
+                         timeout=READ_SECONDS) as response:
+            size = _number(response.headers.get('Content-Length'))
+    except urllib.error.HTTPError:
+        size = None
+    if size is not None:
+        return size
+    request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, 'Range': 'bytes=0-0'})
+    with opener.open(request, timeout=READ_SECONDS) as response:
+        if response.status != 206:
+            return _number(response.headers.get('Content-Length'))
+        found = re.fullmatch('bytes [0-9]+-[0-9]+/([0-9]+)', response.headers.get('Content-Range') or '')
+        return int(found.group(1)) if found else None
 
 
 def _url_open(url: str, offset: int) -> tuple[int, int, Iterable[bytes]]:
@@ -88,7 +116,7 @@ def _url_open(url: str, offset: int) -> tuple[int, int, Iterable[bytes]]:
     headers = {'User-Agent': USER_AGENT, **({'Range': f'bytes={offset}-'} if offset else {})}
     response = urllib.request.build_opener(_HttpsOnly).open(urllib.request.Request(url, headers=headers),
                                                             timeout=READ_SECONDS)
-    found = re.match(r'bytes (\d+)-', response.headers.get('Content-Range') or '')
+    found = re.match('bytes ([0-9]+)-', response.headers.get('Content-Range') or '')
     start = int(found.group(1)) if response.status == 206 and found else 0
 
     def chunks() -> Iterator[bytes]:
@@ -118,9 +146,10 @@ def disk_floor_gb() -> float:
     return float(value)
 
 
-def to_folder(to: str) -> Path:
-    """--to: a drive (D:) -> <drive>/sinter-models (never the drive's root); else a full folder path, used as is."""
-    if DRIVE.fullmatch(to):
+def to_folder(to: str, platform: str = sys.platform) -> Path:
+    """--to: a drive (D:, Windows only, M7) -> <drive>/sinter-models (never the drive's root); else a full folder
+    path, used as is."""
+    if platform == 'win32' and DRIVE.fullmatch(to):
         return Path(to[:2] + os.sep) / 'sinter-models'
     if not os.path.isabs(to):
         raise Refusal(TO_NOT_ABSOLUTE.format(to=to))
@@ -141,7 +170,7 @@ def _file_name(url: str) -> str:
 def _unzip_folder(folder: str) -> Path:
     parts = folder.replace('\\', '/').split('/')
     if not folder or any(not FILE_NAME.fullmatch(part) or device_name(part) for part in parts) \
-            or parts[0].casefold() in SINTER_FOLDERS:
+            or parts[0].rstrip('. ').casefold() in SINTER_FOLDERS:
         raise Refusal(BAD_FOLDER.format(folder=folder, reserved=', '.join(SINTER_FOLDERS)))
     return Path(*parts)
 
@@ -161,9 +190,23 @@ def _existing(path: Path) -> Path:
 
 
 def _check_room(folder: Path, name: str, need: int, floor: float) -> None:
-    free = FREE_BYTES(_existing(folder))
+    try:
+        free = FREE_BYTES(_existing(folder))
+    except OSError as error:
+        raise Refusal(NO_DISK.format(folder=folder, detail=_line(error))) from None
     if free < need + math.ceil(floor * GB):
         raise Refusal(NO_ROOM.format(folder=folder, free=free / GB, name=name, need=need / GB, floor=floor))
+
+
+def _line(error: BaseException) -> str:
+    return ' '.join(str(error).split())[:200] or type(error).__name__
+
+
+def _network_refusal(name: str, error: BaseException, text: str, **fields: object) -> Refusal:
+    """I3: a network failure as one line; a refused redirect its own."""
+    if isinstance(error, urllib.error.URLError) and getattr(error, 'reason', None) == REDIRECT_NOT_HTTPS:
+        return Refusal(REDIRECTED.format(name=name))
+    return Refusal(text.format(name=name, detail=_line(error), **fields))
 
 
 def _download(url: str, name: str, part: Path, size: int) -> None:
@@ -173,7 +216,10 @@ def _download(url: str, name: str, part: Path, size: int) -> None:
         have = 0
     if have == size:
         return
-    status, start, chunks = URL_OPEN(url, have)
+    try:
+        status, start, chunks = URL_OPEN(url, have)
+    except NETWORK as error:
+        raise _network_refusal(name, error, STOPPED, done=have, size=size) from None
     if status not in (200, 206) or start not in (0, have):
         raise Refusal(STOPPED.format(name=name, done=have, size=size, detail=f'HTTP {status}'))
     done = start
@@ -189,8 +235,8 @@ def _download(url: str, name: str, part: Path, size: int) -> None:
     except ValueError:
         part.unlink(missing_ok=True)
         raise Refusal(TOO_LONG.format(size=size, name=name)) from None
-    except OSError as error:
-        raise Refusal(STOPPED.format(name=name, done=done, size=size, detail=error)) from None
+    except (OSError, http.client.HTTPException) as error:
+        raise _network_refusal(name, error, STOPPED, done=done, size=size) from None
     if done != size:
         raise Refusal(STOPPED.format(name=name, done=done, size=size, detail='the connection ended early'))
 
@@ -206,14 +252,23 @@ def _member_path(folder: Path, member: str) -> Path | None:
 
 
 def _unzip(archive: Path, name: str, folder: Path, floor: float) -> int:
+    """Into `.<folder>.partial` beside it (FILE_NAME starts alphanumeric: only Sinter names it), renamed to `folder`
+    once whole (M4): a stopped unzip leaves no half runner. The zip goes once unzipped or when unsafe or unreadable;
+    no room keeps it for the next call."""
+    partial, keep = folder.with_name(f'.{folder.name}.partial'), False
     try:
         with zipfile.ZipFile(archive) as opened:
             members = opened.infolist()
-            targets = [(member, _member_path(folder, member.filename)) for member in members]
+            targets = [(member, _member_path(partial, member.filename)) for member in members]
             unsafe = next((member.filename for member, target in targets if target is None), None)
             if unsafe is not None:
                 raise Refusal(ZIP_UNSAFE.format(name=name, member=unsafe, folder=folder))
-            _check_room(folder, name, sum(member.file_size for member in members), floor)
+            try:
+                _check_room(folder, name, sum(member.file_size for member in members), floor)
+            except Refusal as no_room:
+                keep = True
+                raise Refusal(str(no_room) + ZIP_KEPT.format(path=archive)) from None
+            shutil.rmtree(partial, ignore_errors=True)  # a stopped unzip's leftover
             for member, target in targets:
                 assert target is not None
                 if member.is_dir():
@@ -222,10 +277,16 @@ def _unzip(archive: Path, name: str, folder: Path, floor: float) -> int:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with opened.open(member) as source, open(target, 'wb') as sink:
                     shutil.copyfileobj(source, sink, CHUNK_BYTES)
-    except (zipfile.BadZipFile, OSError) as error:
-        raise Refusal(ZIP_BAD.format(name=name, detail=error)) from None
+        partial.mkdir(exist_ok=True)  # a zip of no files: still its folder
+        with contextlib.suppress(FileNotFoundError):
+            folder.rmdir()  # empty (run_fetch refused one with files)
+        os.replace(partial, folder)
+    except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, ValueError, EOFError, zlib.error) as error:
+        raise Refusal(ZIP_BAD.format(name=name, detail=_line(error))) from None
     finally:
-        archive.unlink(missing_ok=True)
+        shutil.rmtree(partial, ignore_errors=True)
+        if not keep:
+            archive.unlink(missing_ok=True)
     return sum(1 for member in members if not member.is_dir())
 
 
@@ -242,40 +303,61 @@ def run_fetch(env: Mapping[str, str], now: datetime, args: argparse.Namespace) -
         folder = root / 'downloads'
     else:
         unzip_to, folder = None, to_folder(args.to) if args.to is not None else root / 'models'
+        if args.to is not None and not name.lower().endswith(MODEL_SUFFIXES):
+            raise Refusal(TO_MODELS_ONLY.format(suffixes=', '.join(MODEL_SUFFIXES), name=name))
     floor = disk_floor_gb()
     reasons = sessions_busy.busy_reasons(env)
     if reasons:
         print(BUSY.format(reasons='; '.join(reasons)))
         return sessions_busy.MACHINE_BUSY
     final, part = folder / name, folder / f'{name}.part'
-    with pi_file_lock(root / 'downloads' / f'{name}.lock', now, FETCH_BUSY, 0.0):
-        if final.exists() and unzip_to is None:
-            if _sha256(final) != wanted:
-                raise Refusal(OTHER_FILE.format(path=final))
-            print(f'{name} is here already, sha256 checked: {final}')
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(pi_file_lock(root / 'downloads' / f'{name}.lock', now, FETCH_BUSY, 0.0))
+        except Refusal as busy:  # M3: a wait, as every wait
+            print(busy)
+            return sessions_busy.MACHINE_BUSY
+        return _fetch_locked(args, name, wanted, folder, final, part, unzip_to, floor)
+
+
+def _fetch_locked(args: argparse.Namespace, name: str, wanted: str, folder: Path, final: Path, part: Path,
+                  unzip_to: Path | None, floor: float) -> int:
+    if unzip_to is not None and unzip_to.exists() and (not unzip_to.is_dir() or any(unzip_to.iterdir())):
+        raise Refusal(UNZIP_EXISTS.format(folder=unzip_to))  # M6
+    if final.exists():
+        if _sha256(final) != wanted:
+            raise Refusal(OTHER_FILE.format(path=final))
+        if unzip_to is not None:  # a zip kept when there was no room to unzip it
+            count = _unzip(final, name, unzip_to, floor)
+            print(f'Unzipped {name} (here already, sha256 checked): {count} files into {unzip_to}')
             return 0
-        size = URL_SIZE(args.url)
-        if size is None:
-            raise Refusal(NO_SIZE.format(name=name))
-        have = part.stat().st_size if part.exists() else 0
-        _check_room(folder, name, size - min(have, size), floor)
-        shown = TAKER.format(name=name, size=size / GB, size_bytes=size, folder=unzip_to or folder)
-        if not args.yes:
-            if not IS_TERMINAL():
-                raise Refusal(NEEDS_YES.format(name=name, size=size / GB, size_bytes=size, folder=unzip_to or folder))
-            if ASK(shown + ' Fetch it? [y/N] ').strip().lower() not in ('y', 'yes'):
-                print(NOT_FETCHED)
-                return 1
-        folder.mkdir(parents=True, exist_ok=True)
-        _download(args.url, name, part, size)
-        found = _sha256(part)
-        if found != wanted:
-            part.unlink(missing_ok=True)
-            raise Refusal(MISMATCH.format(name=name, found=found, wanted=wanted))
-        os.replace(part, final)
-        if unzip_to is None:
-            print(f'Fetched {shown} sha256 checked: {final}')
-            return 0
-        count = _unzip(final, name, unzip_to, floor)
-        print(f'Fetched {name}, sha256 checked, and unzipped {count} files into {unzip_to}')
+        print(f'{name} is here already, sha256 checked: {final}')
         return 0
+    try:
+        size = URL_SIZE(args.url)
+    except NETWORK as error:
+        raise _network_refusal(name, error, SIZE_FAILED) from None
+    if size is None:
+        raise Refusal(NO_SIZE.format(name=name))
+    have = part.stat().st_size if part.exists() else 0
+    _check_room(folder, name, size - min(have, size), floor)
+    shown = TAKER.format(name=name, size=size / GB, size_bytes=size, folder=unzip_to or folder)
+    if not args.yes:
+        if not IS_TERMINAL():
+            raise Refusal(NEEDS_YES.format(name=name, size=size / GB, size_bytes=size, folder=unzip_to or folder))
+        if ASK(shown + ' Fetch it? [y/N] ').strip().lower() not in ('y', 'yes'):
+            print(NOT_FETCHED)
+            return 1
+    folder.mkdir(parents=True, exist_ok=True)
+    _download(args.url, name, part, size)
+    found = _sha256(part)
+    if found != wanted:
+        part.unlink(missing_ok=True)
+        raise Refusal(MISMATCH.format(name=name, found=found, wanted=wanted))
+    os.replace(part, final)
+    if unzip_to is None:
+        print(f'Fetched {shown} sha256 checked: {final}')
+        return 0
+    count = _unzip(final, name, unzip_to, floor)
+    print(f'Fetched {name}, sha256 checked, and unzipped {count} files into {unzip_to}')
+    return 0
