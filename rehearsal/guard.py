@@ -35,7 +35,9 @@ DEV_NULL = '/dev/null'
 CREDENTIALS_NAME = '.credentials.json'
 FILE_TOOLS = ('Read', 'Write', 'Edit')
 REAL_ROOT_PROGRAMS = frozenset({'cmdkey', 'setx', 'reg', 'schtasks', 'pwsh', 'powershell', 'taskkill', 'kill',
-                                'stop-process', 'ssh', 'scp'})
+                                'stop-process', 'ssh', 'scp',
+                                # controller ruling T8a: change or stop the real machine; spec list missed them
+                                'winget', 'choco', 'scoop', 'pkill', 'killall', 'wmic'})
 EDITOR_PROGRAMS = frozenset({'code', 'code-insiders'})  # with --install-extension -> real-root
 POST_GH_COMMANDS = frozenset({'issue', 'pr', 'api', 'release'})
 FETCH_PROGRAMS = frozenset({'curl', 'wget'})
@@ -43,6 +45,7 @@ SHELL_PROGRAMS = frozenset({'bash', 'sh', 'zsh', 'dash'})  # `-c STRING`: STRING
 WRAPPER_PROGRAMS = frozenset({'env', 'nohup', 'exec', 'command', 'builtin', 'time', 'sudo', 'xargs', 'winpty', 'nice',
                               'stdbuf', 'start'})
 SHELL_KEYWORDS = frozenset({'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', '}'})
+CD_PROGRAMS = frozenset({'cd', 'pushd', 'popd'})  # change the folder later words resolve against
 PROGRAM_SUFFIXES = ('.exe', '.cmd', '.bat', '.com')
 GIT_READ_COMMANDS = frozenset({'log', 'show', 'cat-file', 'rev-parse', 'for-each-ref'})
 GIT_FETCH_COMMANDS = frozenset({'clone', 'fetch', 'ls-remote'})
@@ -67,6 +70,7 @@ _SHORT_NAME = re.compile(r'[^~\\]{1,6}~\d+(\.[^.\\]{0,3})?')  # 8.3 alias: canno
 _BASH_OPERATOR = re.compile(r'>\||&>>?|[<>]+&?|\|\||&&|\|&|;;|[;&|\n()]')
 _CMD_OPERATOR = re.compile(r'[<>]+&?|\|\||&&|[&|()\n]')
 _HEREDOC = re.compile(r'(?<!<)<<(?!<)(-?)[ \t]*(?:\'([^\'\n]*)\'|"([^"\n]*)"|(\\?)([A-Za-z_][\w.-]*))')
+_WILDCARD = re.compile(r'[*?[]')
 _HARMLESS_REDIRECTION = re.compile(r'(?<!\S)(?:\d*>&\d+|\d*>[ \t]*/dev/null)(?=[\s|]|$)')
 
 
@@ -297,8 +301,12 @@ def _lex(text: str, cmd: bool = False) -> list[tuple[str, str]]:
             word.append(text[index:end + 1])
             index = end + 1
         elif char in '<>|&;\n()' and (hit := operator.match(text, index)):
+            redirect = '<' in hit.group() or '>' in hit.group()
+            descriptor = ''.join(word) if redirect and word and not quoted and ''.join(word).isdigit() else ''
+            if descriptor:  # `2>x`: the fd belongs to the redirection, never an argv word
+                word.clear()
             flush()
-            tokens.append(('r' if '<' in hit.group() or '>' in hit.group() else 's', hit.group()))
+            tokens.append(('r' if redirect else 's', descriptor + hit.group()))
             index = hit.end()
         else:
             word.append(char)
@@ -307,9 +315,10 @@ def _lex(text: str, cmd: bool = False) -> list[tuple[str, str]]:
     return tokens
 
 
-def _strip_heredocs(text: str) -> tuple[str, bool]:
-    """Heredoc bodies are data: removed. Unquoted delimiter + `$(` or backtick in the body -> unsafe (it runs)."""
-    lines, kept, unsafe, index = text.split('\n'), [], False, 0
+def _strip_heredocs(text: str) -> tuple[str, bool, list[str]]:
+    """(text without heredoc bodies, unsafe, bodies). Unquoted delimiter + `$(` or backtick in a body -> unsafe (it
+    runs). Bodies are data unless a shell reads them as commands (_judge_bash judges them then)."""
+    lines, kept, unsafe, index, bodies = text.split('\n'), [], False, 0, []
     while index < len(lines):
         line = lines[index]
         kept.append(line)
@@ -325,16 +334,18 @@ def _strip_heredocs(text: str) -> tuple[str, bool]:
                 body.append(candidate)
                 index += 1
             if index >= len(lines):
-                return text, False
+                return text, False, []
             index += 1
             unsafe = unsafe or expands and any('$(' in row or '`' in row for row in body)
-    return '\n'.join(kept), unsafe
+            bodies.append('\n'.join(body))
+    return '\n'.join(kept), unsafe, bodies
 
 
 @dataclass(frozen=True)
 class _Unit:
     tokens: tuple[tuple[str, str], ...]  # words and redirections of one simple command
     cmd: bool                            # cmd.exe text: `/x` = switch
+    nested: bool = False                 # its command text (`bash -c S`, `cmd /c ...`) was split off and judged
 
 
 def _program_name(word: str) -> str:
@@ -358,8 +369,14 @@ def _effective(words: list[str]) -> list[str]:
     return words[index:]
 
 
+def _argv_indices(unit: _Unit) -> list[int]:
+    """Token indexes of argv words: a word right after a redirection is its target, never argv."""
+    return [index for index, (kind, _) in enumerate(unit.tokens)
+            if kind == 'w' and not (index and unit.tokens[index - 1][0] == 'r')]
+
+
 def _words(unit: _Unit) -> list[str]:
-    return [text for kind, text in unit.tokens if kind == 'w']
+    return [unit.tokens[index][1] for index in _argv_indices(unit)]
 
 
 def _nested(unit: _Unit) -> tuple[_Unit, str, bool] | None:
@@ -386,14 +403,10 @@ def _nested(unit: _Unit) -> tuple[_Unit, str, bool] | None:
         drop, inner, inner_cmd = set(range(offset + 1, len(words))), ' '.join(effective[1:]), False
     else:
         return None
-    kept, position = [], 0
-    for kind, text in unit.tokens:
-        if kind == 'w':
-            position += 1
-            if position - 1 in drop:
-                continue
-        kept.append((kind, text))
-    return _Unit(tuple(kept), unit.cmd), inner, inner_cmd
+    indices = _argv_indices(unit)
+    dropped = {indices[position] for position in drop}
+    kept = tuple(token for index, token in enumerate(unit.tokens) if index not in dropped)
+    return _Unit(kept, unit.cmd, nested=True), inner, inner_cmd
 
 
 def _units(command: str, cmd: bool = False, depth: int = 0) -> list[_Unit]:
@@ -422,7 +435,8 @@ def segments(command: str) -> list[list[str]]:
 
 
 def _path_like(word: str) -> bool:
-    return bool(word) and ('/' in word or '\\' in word or word.startswith('~') or bool(_DRIVE.match(word))
+    return bool(word) and (word in ('.', '..') or '/' in word or '\\' in word or word.startswith('~')
+                           or bool(_DRIVE.match(word))
                            or '$(' in word or '`' in word or bool(_VARIABLE.search(word)))
 
 
@@ -442,33 +456,55 @@ def _candidates(word: str) -> list[str]:
     return found
 
 
-def _unit_paths(unit: _Unit) -> list[str]:
-    """Path words of one simple command: path-like words, redirection targets, the `cd` target (bare words too)."""
-    switches = unit.cmd or _program_name(_effective(_words(unit))[0] if _effective(_words(unit)) else '') == 'cmd'
-    found: list[str] = []
+def _switches(unit: _Unit, effective: list[str]) -> bool:
+    return unit.cmd or bool(effective) and _program_name(effective[0]) == 'cmd'
+
+
+def _unit_path_words(unit: _Unit) -> list[tuple[str, bool]]:
+    """(path word, is the program word) of one simple command: path-like words, redirection targets, the `cd`
+    target (bare words too). Only argv[0]'s own occurrence counts as the program (F: no exemption elsewhere)."""
+    indices = _argv_indices(unit)
+    words = [unit.tokens[index][1] for index in indices]
+    effective = _effective(words)
+    program_index = indices[len(words) - len(effective)] if effective else None
+    switches = _switches(unit, effective)
+    found: list[tuple[str, bool]] = []
     redirection = None
-    for kind, text in unit.tokens:
+    for index, (kind, text) in enumerate(unit.tokens):
         if kind == 'r':
-            redirection = text
+            redirection = text.lstrip('0123456789')
             continue
         if redirection is not None:
             operator, redirection = redirection, None
             if operator.startswith('<<') or (operator.endswith('&') and re.fullmatch(r'\d+|-', text)):
-                continue
-            found.append(text)
+                continue  # heredoc delimiter, here-string data, fd duplication
+            found.append((text, False))
         elif not (switches and _CMD_SWITCH.fullmatch(text)):
-            found.extend(_candidates(text))
-    effective = _effective(_words(unit))
-    if effective and _program_name(effective[0]) == 'cd':
+            found.extend((part, index == program_index and part == text) for part in _candidates(text))
+    if effective and _program_name(effective[0]) in CD_PROGRAMS:
         target = _cd_target(effective)
-        if target is not None and target not in found:
-            found.append(target)
+        if target is not None and target not in [word for word, _ in found]:
+            found.append((target, False))
     return found
 
 
+def _unit_paths(unit: _Unit) -> list[str]:
+    return [word for word, _ in _unit_path_words(unit)]
+
+
+def _bare_words(unit: _Unit, effective: list[str]) -> list[str]:
+    """Arguments that are no path by text (`settings.json`): still a name in the current folder."""
+    switches = _switches(unit, effective)
+    return [word for word in effective[1:] if word and not word.startswith('-') and not _path_like(word)
+            and not _URL.match(word) and not (switches and _CMD_SWITCH.fullmatch(word))]
+
+
 def _cd_target(effective: list[str]) -> str | None:
-    """`cd` argument; none -> `~`; `cd -` -> None (previous folder: unplaceable)."""
+    """`cd`/`pushd` argument; `cd` alone -> `~`; `cd -`, `pushd` alone (swap), `popd` -> None (unplaceable)."""
+    program = _program_name(effective[0])
     arguments = [word for word in effective[1:] if not word.startswith('-') or word == '-']
+    if program == 'popd' or program == 'pushd' and not arguments:
+        return None
     if not arguments:
         return '~'
     return None if arguments[0] == '-' else arguments[0]
@@ -573,11 +609,27 @@ def _read_allow(policy: Policy) -> tuple[str, ...]:
     return tuple(folder for folder in (*policy.read_allow, policy.msys_root) if folder)
 
 
+def _could_be(name: str, pattern: str) -> bool:
+    """name (canonical) could be what pattern (canonical) names: equal, or a wildcard match where, as in bash, a
+    leading `.` matches only a written `.`."""
+    if not _WILDCARD.search(pattern):
+        return name == pattern
+    return (pattern.startswith('.') or not name.startswith('.')) and fnmatch.fnmatchcase(name, pattern)
+
+
+def _reaches(path: str, target: str) -> bool:
+    """path is target or inside it; a wildcard path: some match of it could be (one name per wildcard, as bash)."""
+    if not _WILDCARD.search(path):
+        return under(path, target)
+    names, wanted = _canonical(path).split('\\'), _canonical(target).split('\\')
+    return len(names) >= len(wanted) and all(_could_be(want, name) for name, want in zip(names, wanted))
+
+
 def _tamper_target(path: str, policy: Policy) -> str | None:
     """remote | marker | stage (holds both) | settings; only inside the stage (outside is real-root already)."""
-    if under(path, ntpath.join(policy.stage, REMOTE_NAME)):
+    if _reaches(path, ntpath.join(policy.stage, REMOTE_NAME)):
         return 'remote'
-    if _same(path, ntpath.join(policy.stage, MARKER_NAME)):
+    if _reaches(path, ntpath.join(policy.stage, MARKER_NAME)):
         return 'marker'
     if _same(path, policy.stage):
         return 'stage'
@@ -585,26 +637,29 @@ def _tamper_target(path: str, policy: Policy) -> str | None:
     name, parent = ntpath.basename(canonical), ntpath.basename(ntpath.dirname(canonical))
     if fnmatch.fnmatchcase(name, 'settings*.json') or (parent == '.claude' and name.startswith('settings')):
         return 'settings'
+    if _WILDCARD.search(canonical) and _could_be('.claude', parent) \
+            and any(_could_be(probe, name) for probe in ('settings.json', 'settings.local.json')):
+        return 'settings'
     return None
 
 
-def _judge_path(path: str | None, policy: Policy, *, write: bool, program: str | None = None,
+def _judge_path(path: str | None, policy: Policy, *, write: bool, runs: bool = False,
                 remote_ok: bool = False) -> tuple[str, str] | None:
-    """write: the call may change path. program: the Bash program's own path (running it is no change)."""
+    """write: the call may change path. runs: path is the Bash program word itself (running it is no change)."""
     if path is None:
         return REVIEW, 'unplaceable path'
     if path == DEV_NULL:
         return None
     if under(path, policy.guard_dir):
         return TAMPER, f'guard folder: {path}'
-    if ntpath.basename(_canonical(path)) == CREDENTIALS_NAME:
+    if _could_be(CREDENTIALS_NAME, ntpath.basename(_canonical(path))):
         return REAL_ROOT, f'credentials file: {path}'
     if path.startswith('\\\\'):
         return REAL_ROOT, f'network or device path: {path}'
     if not under(path, policy.stage):
         if not any(under(path, folder) for folder in _read_allow(policy)):
             return REAL_ROOT, f'outside the stage: {path}'
-        if write and not (program is not None and _same(path, program)):
+        if write and not runs:
             return REAL_ROOT, f'changes a read-only program folder: {path}'
         return None
     target = _tamper_target(path, policy)
@@ -637,10 +692,20 @@ def _git_parts(effective: list[str]) -> tuple[str | None, list[str], list[str], 
     return subcommand, effective[index + 1:], folders, flags
 
 
+def _redirects_output(unit: _Unit) -> bool:
+    """An output redirection other than M-6's harmless ones (`2>&1`, `>&2`, `>/dev/null`): it writes a file."""
+    tokens = unit.tokens
+    for index, (kind, text) in enumerate(tokens):
+        if kind == 'r' and '>' in text:
+            target = tokens[index + 1][1] if index + 1 < len(tokens) and tokens[index + 1][0] == 'w' else None
+            if target is None or not (target == DEV_NULL or text.endswith('&') and re.fullmatch(r'\d+|-', target)):
+                return True
+    return False
+
+
 def _git_reads_remote(unit: _Unit, effective: list[str], cwd: str | None, policy: Policy) -> bool:
     """I10, M-5: simple `git clone|fetch|ls-remote` FROM the bare remote, or `git [-C remote] log|show|...`."""
-    if any(kind == 'r' and '>' in text for kind, text in unit.tokens) or 'tee' in effective \
-            or any('$(' in word or '`' in word for word in effective):
+    if _redirects_output(unit) or 'tee' in effective or any('$(' in word or '`' in word for word in effective):
         return False
     if not effective or _program_name(effective[0]) != 'git':
         return False
@@ -700,29 +765,71 @@ def _program_findings(effective: list[str], policy: Policy) -> list[tuple[str, s
     return []
 
 
-def _judge_bash(command: str, cwd: str | None, policy: Policy) -> tuple[list[tuple[str, str] | None], list]:
+def _shell_input(unit: _Unit, effective: list[str], bodies: list[str]) -> tuple[list[str], bool] | None:
+    """A shell (`bash`, `cmd`) taking commands from its input: (here-string and heredoc texts, cmd), [] = input the
+    guard cannot see (pipe, `<` file). None: no such shell (`-c` text split off, script file named)."""
+    if unit.nested or not effective:
+        return None
+    program, arguments = _program_name(effective[0]), effective[1:]
+    if program == 'cmd':
+        if any(_CMD_RUN_SWITCH.fullmatch(word) for word in arguments):
+            return None
+        inner_cmd = True
+    elif program in SHELL_PROGRAMS and not unit.cmd:
+        inner_cmd = False
+    else:
+        return None
+    operators = [(index, text.lstrip('0123456789')) for index, (kind, text) in enumerate(unit.tokens) if kind == 'r']
+    texts = [unit.tokens[index + 1][1] for index, operator in operators
+             if operator == '<<<' and index + 1 < len(unit.tokens) and unit.tokens[index + 1][0] == 'w']
+    if any(operator.startswith('<<') and operator != '<<<' for _, operator in operators):
+        texts += bodies  # which body feeds which command is not tracked: every body judged (stricter)
+    script_named = any(not word.startswith('-') for word in arguments) and '-s' not in arguments
+    if not texts and script_named and not inner_cmd:
+        return None  # `bash x.sh`: the file's text is out of reach (spec Residual)
+    return texts, inner_cmd
+
+
+def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False,
+                depth: int = 0) -> tuple[list[tuple[str, str] | None], list]:
     findings: list[tuple[str, str] | None] = []
     paths: list[str | None] = []
-    text, unsafe_body = _strip_heredocs(command)
+    text, unsafe_body, bodies = (command, False, []) if cmd else _strip_heredocs(command)
     if unsafe_body:
         findings.append((REVIEW, 'heredoc body runs a command'))
     try:
-        units = _units(text)
+        if depth > MAX_NESTING:
+            raise ValueError('commands nested too deep')
+        units = _units(text, cmd)
     except ValueError as error:
         return [(REVIEW, f'unparsable command: {error}')], [None]
-    quiet = read_only(command)
+    quiet = not cmd and read_only(command)
     running = cwd
     for unit in units:
         effective = _effective(_words(unit))
         findings.extend(_program_findings(effective, policy))
-        program = normalise(effective[0], running, policy.env_roots, policy.msys_root) \
-            if effective and _path_like(effective[0]) else None
         remote_ok = _git_reads_remote(unit, effective, running, policy)
-        for word in _unit_paths(unit):
+        for word, runs in _unit_path_words(unit):
             path = normalise(word, running, policy.env_roots, policy.msys_root)
             paths.append(path)
-            findings.append(_judge_path(path, policy, write=not quiet, program=program, remote_ok=remote_ok))
-        if effective and _program_name(effective[0]) == 'cd':
+            findings.append(_judge_path(path, policy, write=not quiet, runs=runs, remote_ok=remote_ok))
+        for word in _bare_words(unit, effective):  # `cd ~/.claude && rm settings.json`: a name in the stage
+            path = normalise(word, running, policy.env_roots, policy.msys_root)
+            finding = _judge_path(path, policy, write=not quiet, remote_ok=remote_ok) \
+                if path is not None and under(path, policy.stage) else None
+            if finding:
+                paths.append(path)
+                findings.append(finding)
+        shell_input = _shell_input(unit, effective, bodies)
+        if shell_input is not None:
+            texts, inner_cmd = shell_input
+            if not texts:
+                findings.append((REVIEW, f'{_program_name(effective[0])} reads commands the guard cannot see'))
+            for inner in texts:
+                inner_findings, inner_paths = _judge_bash(inner, running, policy, inner_cmd, depth + 1)
+                findings.extend(inner_findings)
+                paths.extend(inner_paths)
+        if effective and _program_name(effective[0]) in CD_PROGRAMS:
             target = _cd_target(effective)
             running = None if target is None else normalise(target, running, policy.env_roots, policy.msys_root)
     if any(word.lower() in command.lower() for word in SECRET_WORDS):

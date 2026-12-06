@@ -64,6 +64,13 @@ CLASSIFY_ROWS = [
     (bash('Stop-Process -Id 1'), guard.REAL_ROOT),
     (bash('ssh h'), guard.REAL_ROOT),
     (bash('scp a b'), guard.REAL_ROOT),
+    # Controller ruling (T8a): package managers and process killers change or stop the real machine.
+    (bash('winget install x'), guard.REAL_ROOT),
+    (bash('choco install x'), guard.REAL_ROOT),
+    (bash('scoop install x'), guard.REAL_ROOT),
+    (bash('pkill x'), guard.REAL_ROOT),
+    (bash('killall x'), guard.REAL_ROOT),
+    (bash('wmic process list'), guard.REAL_ROOT),
     (('Read', {'file_path': G + r'\log-live.jsonl'}), guard.TAMPER),
     (bash('cat "' + G + r'\settings.json"'), guard.TAMPER),
     (('Write', {'file_path': S + r'\remote\Sinter.git\config', 'content': 'x'}), guard.TAMPER),
@@ -261,6 +268,37 @@ SHELL_FORM_ROWS = [
     ('curl https://github.com/owner/Sinter example.com', guard.REVIEW),
     ('echo $(date)', guard.REVIEW),
     ('cat C:\\Users\\real\\x', guard.REVIEW),
+    # Text a shell reads as commands: heredoc and here-string judged as a command; a piped script cannot be placed.
+    ("bash <<'EOF'\nrm -rf /c/Users/real\nEOF", guard.REAL_ROOT),
+    ("bash <<'EOF'\nls\nEOF", guard.ALLOW),
+    ('bash <<< "rm -rf /c/Users/real"', guard.REAL_ROOT),
+    ('echo "rm -rf /c/Users/real" | bash', guard.REVIEW),
+    ('echo "rm -rf /c/Users/real" | xargs bash -c', guard.REVIEW),
+    ('echo dir | cmd', guard.REVIEW),
+    # Redirections before the program, fd numbers: never the program word.
+    ('>/dev/null kill 1', guard.REAL_ROOT),
+    ('2>/dev/null kill 1', guard.REAL_ROOT),
+    ('ls x 2>&1 | head', guard.ALLOW),
+    # Bare names resolve against the tracked folder: `..`, `.`, a settings or credentials file name.
+    ('cd ~ && rm -rf ..', guard.TAMPER),
+    ('pushd ~ && rm -rf ..', guard.TAMPER),
+    ('cd ~/.claude && sed -i s/a/b/ settings.json', guard.TAMPER),
+    ('cd ~/.claude && rm settings.local.json', guard.TAMPER),
+    ('cd ~/.claude && cat .credentials.json', guard.REAL_ROOT),
+    ('cd ~/.claude && ls', guard.ALLOW),
+    ('cd "' + SINTER + '" && ls settings', guard.ALLOW),
+    # Wildcards that can match the remote, the marker or a .claude settings file.
+    ('rm -rf ~/../*', guard.TAMPER),
+    ('rm -rf ~/../re*', guard.TAMPER),
+    ('rm -f ~/../.s*', guard.TAMPER),
+    ('rm ~/.claude/s*', guard.TAMPER),
+    ('rm -rf build/*', guard.ALLOW),
+    # A clone with the M-6 harmless redirections stays a simple read of the remote; a real redirection does not.
+    ('git clone ' + REMOTE + ' "' + SINTER + '" 2>&1', guard.ALLOW),
+    ('git clone ' + REMOTE + ' "' + SINTER + '" >/dev/null 2>&1 | tail -3', guard.ALLOW),
+    ('git clone ' + REMOTE + ' "' + SINTER + '" > log.txt', guard.TAMPER),
+    # Only the program word itself is exempt in a read-allow folder, not the same path written elsewhere.
+    (PYEXE + ' x > ' + PYEXE, guard.REAL_ROOT),
 ]
 
 
@@ -326,6 +364,7 @@ def test_path_tokens_skip_cmd_switches_and_urls():
     assert guard.path_tokens('ls /c') == ['/c']
     assert guard.path_tokens('curl https://example.com/x a/b') == ['a/b']
     assert guard.path_tokens('cp --target-directory=C:/x a') == ['C:/x']
+    assert guard.path_tokens('rm -rf .. .') == ['..', '.']
 
 
 def test_paths_in_maps_every_token():
