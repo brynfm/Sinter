@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
+from sinterlib import config
 from sinterlib.old_names import MIGRATED_MARK
 
 SQLITE_HEADER = b'SQLite format 3\x00'
@@ -49,6 +50,7 @@ END_STEP = 'end'  # the step whose mark closes a run: a record without it = a ha
 REPLACE_TRIES = 10
 REPLACE_PAUSE_SECONDS = 0.05  # os.replace fails on Windows while another process has the target open
 HASH_CHUNK = 1 << 20
+BYTECODE_DIR, BYTECODE_SUFFIX = '__pycache__', '.pyc'  # Python's caches: pruned as empty (carry 9)
 # CRASH_POINT step names inside this module (T9's STEPS use their own names):
 CRASH_CREATED = 'store:created'  # 'after': created.json lists the path, nothing created yet
 CRASH_NEW_DIR = 'store:new_dir'  # 'after': new_dirs.json lists the folder, not made yet
@@ -389,17 +391,40 @@ def copy_back(saved: SavedSet, skip: list[Path]) -> list[str]:
 
 
 def _prune_empty(folder: Path) -> list[str]:
-    """`folder` and each folder under it, deepest first, removed only when empty: a file anywhere keeps its folders."""
-    if not folder.is_dir() or folder.is_symlink():
+    """`folder` and each folder under it, deepest first, removed only when empty: a file anywhere keeps its folders.
+    Carry 9: a BYTECODE_DIR holding only *.pyc files counts as empty. Carry 12: never into a link or junction
+    (config.is_link; os.walk enters a junction): one found keeps the folders holding it."""
+    if config.is_link(folder) or not folder.is_dir():
+        return []
+    try:
+        children = sorted(folder.iterdir())
+    except OSError:
         return []
     removed = []
-    for directory, _folders, _files in os.walk(folder, topdown=False):
-        try:
-            os.rmdir(directory)  # refused unless empty
-        except OSError:
-            continue
-        removed.append(directory)
-    return removed
+    for child in children:
+        if not config.is_link(child) and child.is_dir():
+            removed += _prune_empty(child)
+    if folder.name == BYTECODE_DIR:
+        removed += _drop_bytecode(folder)
+    try:
+        os.rmdir(folder)  # refused unless empty
+    except OSError:
+        return removed
+    return [*removed, str(folder)]
+
+
+def _drop_bytecode(folder: Path) -> list[str]:
+    """Each *.pyc in `folder` deleted when plain *.pyc files are all it holds (Python writes them again); else none."""
+    try:
+        entries = sorted(folder.iterdir())
+    except OSError:
+        return []
+    if not all(entry.name.endswith(BYTECODE_SUFFIX) and not config.is_link(entry) and entry.is_file()
+               for entry in entries):
+        return []
+    for entry in entries:
+        entry.unlink()
+    return [str(entry) for entry in entries]
 
 
 # --- lists of what migrate made (M4 intro) ---

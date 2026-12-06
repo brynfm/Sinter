@@ -24,7 +24,7 @@ from test_migrate_plugins import FakeClaude, _checkout
 from test_rename_after import MAP, rename
 from sinterlib import antigravity, config, doctor, extensions, migrate, migrate_plan, migrate_plugins, migrate_quiet
 from sinterlib import apply as applying
-from sinterlib import migrate_end, migrate_rollback, migrate_store, migrate_view, old_install, packs
+from sinterlib import migrate_end, migrate_install, migrate_rollback, migrate_store, migrate_view, old_install, packs
 from sinterlib import plan as planning
 from sinterlib import rollback as rolling
 from sinterlib import status as statusing
@@ -795,3 +795,214 @@ def test_uninstall_then_install_after_migrate_is_fresh(tmp_path, plan_seams):
     assert applying.has_first_mark(applying.backup_folders(built.claude)[-1])
     assert (built.claude / NEW_STATE / 'installed.json').is_file()
     assert _listed(built) == [str(built.gemini / NEW_STATE / 'installed.json')]
+
+
+# --- T13c2: a killed or failed install after migrate, then migrate --rollback (S M6, M9; carries 4, 9) ---
+
+KILL_POINTS = ('before-manifest', 'after-manifest', 'mid-items', 'before-done-mark', 'before-flag-cleared')
+OLD_BACKUP_STAMP = '2026-11-02_100000'  # an old install after old_home's first one: the old rollback has a plan
+OLD_ITEM = 'rules/old.md'  # that install's one write
+
+
+def _machine_tree(built) -> dict[str, str | None]:
+    """What rollback must leave: every file under the fake machine (home, local, appdata, projects, checkout) by
+    sha256, every folder as None. Left out: the migration folder (rollback keeps its stamp folder: its own record) and
+    the session-roles SQLite sidecars; sessions.db by CONTENT_HASH (the names verb rewrites its file, rows kept)."""
+    skip = built.claude / MIGRATION_DIR
+    found: dict[str, str | None] = {}
+    for path in sorted(built.root.rglob('*')):
+        if path == skip or skip in path.parents:
+            continue
+        if 'session-roles' in path.parts and path.name.endswith((*migrate_store.SQLITE_SIDECARS, '-journal')):
+            continue
+        key = path.relative_to(built.root).as_posix()
+        if path.is_dir():
+            found[key] = None
+        else:
+            found[key] = migrate_store.content_hash(path) if path.name == 'sessions.db' else _sha(path.read_bytes())
+    return found
+
+
+def _path_states(paths: list[Path]) -> dict[str, str | None]:
+    return {str(path): _sha(path.read_bytes()) if path.is_file() else 'folder' if path.is_dir() else None
+            for path in paths}
+
+
+def _install_killed(built, checkout, point: str) -> list[Path]:
+    """install --apply after migrate dying at `point` (Killed: install's and apply's handlers miss it); the patch
+    undone after. Returns the paths apply.write_bytes was called with."""
+    seen: list[Path] = []
+    real_write = applying.write_bytes
+
+    def write(path, data):
+        seen.append(path)
+        if point == 'after-manifest' or (point == 'mid-items' and len(seen) == 2):
+            raise Killed(point)
+        real_write(path, data)
+        if point == 'before-done-mark' and path == planning.record_path(built.claude):
+            raise Killed(point)
+
+    def backup(*args, **kwargs):
+        real_backup(*args, **kwargs)
+        raise Killed(point)  # the backup folder made, its manifest not written
+
+    def clear(stamp_dir, harness):
+        raise Killed(point)  # end.json took the install's writes; the flag not cleared yet
+
+    real_backup = applying._backup
+    module, name, fake = {'before-manifest': (applying, '_backup', backup),
+                          'before-flag-cleared': (migrate_install, 'clear_pending', clear)}.get(
+        point, (applying, 'write_bytes', write))
+    real = getattr(module, name)
+    setattr(module, name, fake)
+    try:
+        with pytest.raises(Killed):
+            _install(built, checkout)
+    finally:
+        setattr(module, name, real)
+    return seen
+
+
+def _before_migrate(built, checkout):
+    """The tree, install's predicted paths' states, and the new state folders (absent): before migrate --apply."""
+    predicted = migrate_plan.INSTALL_PREDICTED(built.env, checkout)
+    new_folders = [built.claude / NEW_STATE, built.gemini / NEW_STATE]
+    assert predicted and not any(folder.exists() for folder in new_folders)
+    tree, states = _machine_tree(built), _path_states(predicted)
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert migrate.migrate_apply(built.env, checkout, NOW, STAMP, None) == 0
+    return tree, predicted, states, new_folders
+
+
+def _assert_restored(built, tree, predicted, states, new_folders) -> None:
+    assert _path_states(predicted) == states  # copied back or deleted
+    assert not any(folder.exists() for folder in new_folders)
+    assert _machine_tree(built) == tree
+    assert migrate_rollback.RollbackRecord(_stamp_dir(built)).finished()
+
+
+@pytest.mark.parametrize('point', KILL_POINTS)
+def test_install_killed_at_each_point_then_rollback_restores(tmp_path, plan_seams, point):
+    """S M9, M6: the install after migrate dies at `point`; both flags stay. migrate --rollback --accept-loss puts the
+    machine back as before migrate: install's predicted paths copied back or deleted, the new state folders gone. The
+    list installs a skill too: install writes two files before its record."""
+    built, checkout, _folder = _skill_home(tmp_path / 'machine')
+    tree, predicted, states, new_folders = _before_migrate(built, checkout)
+    seen = _install_killed(built, checkout, point)
+    record = planning.record_path(built.claude)
+    if point == 'mid-items':  # one live write done, the next one killed, the record not reached
+        assert seen[0] != record and seen[1] != record and _under(seen[0], built.claude), seen
+    newest = applying.backup_folders(built.claude)[-1]  # what the kill left (T13c1 notes)
+    assert (newest / applying.MANIFEST).is_file() == (point != 'before-manifest'), point
+    assert (newest / applying.INSTALL_DONE_MARK).is_file() == (point == 'before-flag-cleared'), point
+    assert (seen[-1:] == [record]) == (point == 'before-done-mark'), seen  # the record written, then killed
+    end = migrate_store.read_end(_stamp_dir(built))
+    assert (end.install_commit is not None) == (point == 'before-flag-cleared'), point
+    assert sorted(_pending(built)) == sorted(config.HARNESSES)
+    code, out = _rollback(built, checkout)
+    assert code == 0, out
+    _assert_restored(built, tree, predicted, states, new_folders)
+
+
+def test_install_check_fail_abort_restores(tmp_path, plan_seams, monkeypatch):
+    """The install after migrate wrote all of it, then Check: FAIL: the flag stays. The user gives the migration up:
+    migrate --rollback --accept-loss puts the machine back as before migrate (the skill folder install made gone)."""
+    built, checkout, _folder = _skill_home(tmp_path / 'machine')
+    tree, predicted, states, new_folders = _before_migrate(built, checkout)
+    monkeypatch.setattr(statusing, '_check', lambda ctx, python_ok: (['a cause'], [], False))
+    code, out = _install(built, checkout)
+    assert code == 1 and statusing.CHECK_FAIL in out, out
+    assert (applying.backup_folders(built.claude)[-1] / applying.INSTALL_DONE_MARK).is_file()  # it wrote all
+    assert sorted(_pending(built)) == sorted(config.HARNESSES)
+    code, out = _rollback(built, checkout)
+    assert code == 0, out
+    _assert_restored(built, tree, predicted, states, new_folders)
+
+
+def _old_install_backup(built) -> None:
+    """A later old install (its backup folder: manifest, done mark) writing OLD_ITEM: the old `rollback` plans its undo.
+    The record written after its manifest (rollback skips a backup newer than the record)."""
+    folder = built.claude / OLD_STATE / 'backup' / OLD_BACKUP_STAMP
+    record_file = built.claude / OLD_STATE / 'installed.json'
+    live = _write(built.claude / OLD_ITEM, b'# Old\n')
+    manifest = {'record_before': record_file.read_text(encoding='utf-8'), 'from_commit': '0' * 40,
+                'to_commit': OLD_COMMIT, 'items': [{'id': OLD_ITEM, 'kind': 'file', 'action': 'add', 'old_sha': None,
+                                                    'new_sha': _sha(live.read_bytes())}]}
+    _write(folder / applying.MANIFEST, manifest)
+    _write(folder / applying.INSTALL_DONE_MARK, b'This install finished.\n')
+    made = (folder / applying.MANIFEST).stat().st_mtime
+    os.utime(record_file, (made + 10, made + 10))
+
+
+def _old_rollback_plan(built, checkout, scratch: Path) -> list[str]:
+    """The old installer's `rollback` plan: rollback's plan over a copy of the old state folder read as its own folder
+    (copytree keeps mtimes: the plan orders by them); no migration root."""
+    data = scratch / 'data'
+    shutil.rmtree(data, ignore_errors=True)
+    shutil.copytree(built.claude / OLD_STATE, planning.record_path(data).parent)
+    try:
+        return rolling.main(built.claude, data, checkout, False, [], NOW, migration=scratch / 'none',
+                            harness=config.CLAUDE)
+    except config.Refusal as error:
+        return [f'refused: {error}']
+
+
+def test_apply_install_rollback_tree_equal(tmp_path, plan_seams):
+    """S M6: migrate --apply, both harness installs (Check: pass, nothing pending, nothing listed), then migrate
+    --rollback (no typed yes): the whole fake machine and the project sessions.db equal before migrate, created.json's
+    paths gone, the old install's own `rollback` plans the same. The list installs a skill (a folder install makes)."""
+    built, checkout, _folder = _skill_home(tmp_path / 'machine')
+    _old_install_backup(built)
+    plan = _old_rollback_plan(built, checkout, tmp_path / 'old-plan')
+    assert plan[0].startswith(f'Undo the install of {OLD_BACKUP_STAMP}') and any(OLD_ITEM in line for line in plan), plan
+    tree, predicted, states, new_folders = _before_migrate(built, checkout)
+    for flags in ((), ('--harness', config.ANTIGRAVITY)):
+        code, out = _install(built, checkout, *flags)
+        assert code == 0 and out.splitlines()[-1] == statusing.CHECK_PASS, out
+    assert _pending(built) == [] and _listed(built) == []
+    created = migrate_store.CreatedList(_stamp_dir(built)).paths()
+    assert created
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = migrate_rollback.migrate_rollback(built.env, checkout, STAMP, False, False, _never, now=NOW)
+    assert code == 0, out.getvalue()
+    assert not any(os.path.lexists(path) for path in created)
+    _assert_restored(built, tree, predicted, states, new_folders)
+    assert _old_rollback_plan(built, checkout, tmp_path / 'old-plan') == plan
+
+
+def test_apply_then_install_then_rollback_restores(tmp_path, plan_seams):
+    """Carry 4 (T10b C-1): migrate --apply, the Claude install, then plain migrate --rollback: install's writes are in
+    the end state, so nothing is listed and no typed yes is asked; Antigravity's flag pending is no bar. The machine is
+    as before migrate."""
+    built, checkout = _view_home(tmp_path / 'machine')
+    tree, predicted, states, new_folders = _before_migrate(built, checkout)
+    code, out = _install(built, checkout)
+    assert code == 0 and _pending(built) == [config.ANTIGRAVITY], out
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = migrate_rollback.migrate_rollback(built.env, checkout, STAMP, False, False, _never, now=NOW)
+    assert code == 0, out.getvalue()
+    _assert_restored(built, tree, predicted, states, new_folders)
+
+
+def test_rollback_removes_a_bytecode_only_folder_then_migrates_again(tmp_path, plan_seams):
+    """Carry 9, M2d: install's notice copy ran, so Python left `__pycache__` folders of *.pyc in
+    `<claude>/<new state>/notice/` (absent at save). Rollback deletes install's file, then the caches (Python makes
+    them again) and the folders: tests/ alone again, and a second migrate runs."""
+    built, checkout = _view_home(tmp_path / 'machine')
+    _write(checkout / 'sinterlib' / 'one.py', b'# a module the notice copy takes\n')
+    _write(built.claude / NEW_STATE / 'tests' / 'slug' / 'record.jsonl', b'{}\n')
+    notice = built.claude / NEW_STATE / 'notice'
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert migrate.migrate_apply(built.env, checkout, NOW, STAMP, None) == 0
+    assert str(notice) in migrate_store.read_saved(_stamp_dir(built)).absent_dirs
+    _write(notice / 'sinterlib' / 'one.py', b'# a module the notice copy takes\n')  # install --apply's write
+    _write(notice / '__pycache__' / 'notice.cpython-313.pyc', b'bytecode')
+    _write(notice / 'sinterlib' / '__pycache__' / 'one.cpython-313.pyc', b'bytecode')
+    code, out = _rollback(built, checkout)
+    assert code == 0, out
+    assert sorted(path.name for path in (built.claude / NEW_STATE).iterdir()) == ['tests']
+    assert _refusals(built, checkout) == []
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert migrate.migrate_apply(built.env, checkout, NOW, '20261206-130000', None) == 0

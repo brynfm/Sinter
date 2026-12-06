@@ -5,13 +5,14 @@ import json
 import os
 import shutil
 import sqlite3
+import sys
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 from old_home import LLAMA_BUILD, LLAMA_MODEL, OldHome, TEST_SLUG, TOKENS_DB, WAL_ONLY_ROW, build_old_home
-from sinterlib import migrate_store
+from sinterlib import config, migrate_store
 from sinterlib.migrate_store import (
     BulkList, CLI_VOLATILE, CRASH_BULK, CRASH_CREATED, CRASH_INSTALLED, CRASH_MARKER, CRASH_NEW_DIR, CreatedList,
     END_STEP, NewDirs, Record, SQLITE_HEADER, SavedFile, SavedSources, bulk_in, copy_back, copy_state, format_listed,
@@ -649,6 +650,45 @@ def test_copy_back_keeps_absent_folder_holding_a_skipped_path(tmp_path):
     (write_root / 'made' / 'inner').mkdir(parents=True)
     assert copy_back(saved, [write_root / 'made' / 'inner' / 'names.db']) == []
     assert (write_root / 'made' / 'inner').is_dir()
+
+
+def test_copy_back_prunes_folders_holding_only_bytecode_caches(tmp_path):
+    """Carry 9: a `__pycache__` holding only *.pyc files counts as empty (Python makes them again)."""
+    saved, write_root, kept, in_kept, made = _absent_world(tmp_path)
+    _write(made, 'by install')
+    _write(made.parent / '__pycache__' / 'b.cpython-313.pyc', 'bytecode')
+    _write(made.parent.parent / '__pycache__' / 'top.cpython-313.opt-1.pyc', 'bytecode')
+    copy_back(saved, [])
+    assert not (write_root / 'made').exists()
+
+
+def test_copy_back_keeps_a_cache_holding_more_than_bytecode(tmp_path):
+    """Carry 9: a `__pycache__` holding anything but *.pyc files keeps all of it; a .pyc outside one keeps its folder."""
+    saved, write_root, kept, in_kept, made = _absent_world(tmp_path)
+    cache = made.parent / '__pycache__'
+    own, bytecode = _write(cache / 'notes.txt', 'the user'), _write(cache / 'b.cpython-313.pyc', 'bytecode')
+    loose = _write(write_root / 'made' / 'loose.pyc', 'bytecode')
+    copy_back(saved, [])
+    assert own.is_file() and bytecode.is_file() and loose.is_file()
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='junctions are Windows only')
+@pytest.mark.parametrize('where', ['inside', 'itself'])
+def test_prune_never_enters_a_junction(tmp_path, where):
+    """Carry 12: a junction under a folder absent at save, or that folder itself one: never entered (the empty folder
+    and the cache behind it stay), the junction kept, so the folders holding it too."""
+    import _winapi
+    saved, write_root, kept, in_kept, made = _absent_world(tmp_path)
+    target = tmp_path / 'target'
+    (target / 'empty').mkdir(parents=True)
+    bytecode = _write(target / '__pycache__' / 'x.cpython-313.pyc', 'bytecode')
+    link = made.parent / 'link' if where == 'inside' else write_root / 'made'
+    link.parent.mkdir(parents=True, exist_ok=True)
+    _winapi.CreateJunction(str(target), str(link))
+    assert config.is_link(link)
+    copy_back(saved, [])
+    assert (target / 'empty').is_dir() and bytecode.is_file()
+    assert config.is_link(link) and (write_root / 'made').is_dir()
 
 
 # --- step record ---
