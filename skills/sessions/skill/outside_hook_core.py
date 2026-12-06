@@ -422,7 +422,8 @@ def pending_in(conn: sqlite3.Connection, bound: Binding, row: str, now: datetime
     keys += [(f'message:{found[0]}', 'new') for found in conn.execute(
         'SELECT id FROM outbox WHERE to_name = ? AND read_at IS NULL ORDER BY id', (bound.name,))]
     data = coordinator_data(conn)
-    day = data.get('day') if isinstance(data.get('day'), dict) else {}
+    found_day = data.get('day')
+    day: dict[str, Any] = found_day if isinstance(found_day, dict) else {}
     day_id = day.get('id') if parse_stamp(day.get('id')) is not None else None
     started = {found[0] for found in conn.execute('SELECT task FROM starts WHERE session = ? AND day = ?',
                                                   (bound.row, day_id or ''))}
@@ -549,7 +550,7 @@ def _long_name(path: str) -> str:
     if function is None:
         return path
     import ctypes
-    head, tail = path, []
+    head, tail = path, list[str]()
     while True:
         size = function(head, None, 0)
         if size:
