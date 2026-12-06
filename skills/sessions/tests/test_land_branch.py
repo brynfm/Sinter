@@ -282,6 +282,17 @@ def test_pi_branch_and_tree_untouched(repo):
     assert content(repo.main, 'tools/tests/test_alpha.py') == 'x = 1' + NL  # the later commit stays out
 
 
+def test_update_refs_config_leaves_pi_branch(repo):
+    """Review M1: a user's rebase.updateRefs=true moves a branch no tree has checked out (pi/<role>, its session
+    stopped) to the landing tree's rebased tip; the landing rebase turns it off."""
+    sha = pi_commit(repo)
+    main_commit(repo)
+    git_ok(repo.tree, 'checkout', '-q', '--detach')  # pi/builder checked out in no tree
+    git_ok(repo.main, 'config', 'rebase.updateRefs', 'true')
+    landed(repo, sha)
+    assert git_ok(repo.main, 'rev-parse', 'refs/heads/' + BRANCH) == sha and head_of(repo.main) != sha
+
+
 @pytest.mark.parametrize('code, exit_code', [(1, 1), (75, 75), (3, 3), (2, 3)])
 def test_tests_fail_no_merge(repo, monkeypatch, code, exit_code):
     sha = pi_commit(repo)
@@ -292,8 +303,8 @@ def test_tests_fail_no_merge(repo, monkeypatch, code, exit_code):
     def runner(tree, since, output, env):
         ran.append(tree)
         return code, 'total 1 failed'
-    refused(repo, sha, exit_code, runner=runner)  # nothing written, the landing tree gone
-    assert len(ran) == 1 and merged == []
+    text = refused(repo, sha, exit_code, runner=runner)  # nothing written, the landing tree gone
+    assert len(ran) == 1 and merged == [] and text.startswith(BRANCH + ': ')  # review M7: no `Task pi/<role>`
 
 
 def test_same_sha_twice_refused_as_landed(repo):
@@ -378,6 +389,111 @@ def test_pending_main_elsewhere_refused_naming_record(repo, monkeypatch):
     main_commit(repo, 'tools/beta.py', 'main again', 'main again')  # main moved after the killed run
     text = refused(repo, sha)
     assert str(record_file(repo)) in text and stored(repo)['pending']['sha'] == sha
+    assert 'null' in text  # review M4: how to clear the record once the owner judged it
+
+
+@pytest.mark.parametrize('left', ['changed by the landing', 'elsewhere'])
+def test_killed_mid_merge_half_written_refused(repo, monkeypatch, left):
+    """Dev change 2, review M2: pending set, main at its base, a path the landing changes dirty in main (a killed
+    checkout's half-written file, or the user's edit) -> refused 2 naming it and the record, nothing restored or
+    written; a dirty path the landing leaves alone -> landed fresh."""
+    sha = pi_commit(repo)
+    main_commit(repo)
+    _, real = spy_merge(monkeypatch, before=killed)
+    with pytest.raises(Killed):
+        landed(repo, sha)
+    patch_all(monkeypatch, 'run_git', real)
+    path = 'tools/alpha.py' if left == 'changed by the landing' else 'tools/gamma.py'
+    (repo.main / path).write_bytes(('half' + NL).encode())
+    if left == 'elsewhere':
+        landed(repo, sha)
+        assert content(repo.main, 'tools/alpha.py') == 'pi' + NL and stored(repo)['pending'] is None
+    else:
+        text = refused(repo, sha, 2)
+        assert path in text and str(record_file(repo)) in text and 'half-written' in text
+        assert stored(repo)['pending']['sha'] == sha
+    assert content(repo.main, path) == 'half' + NL
+
+
+def test_main_status_failure_writes_no_pending(repo, monkeypatch):
+    """Review M3: main's status is read before the pending landing is written: git status failing there leaves no
+    record (a pending with no merge would stop the next run once main moves)."""
+    sha = pi_commit(repo)
+    real = land_state.run_git
+    ran = []
+    main = repo.main.resolve()
+
+    def run_git(folder, *args, **options):
+        if ran and 'status' in args and Path(folder).resolve() == main:
+            return subprocess.CompletedProcess(args, 128, b'', b'fatal: index unreadable')
+        return real(folder, *args, **options)
+    patch_all(monkeypatch, 'run_git', run_git)
+
+    def runner(tree, since, output, env):
+        ran.append(tree)
+        return 0, PASSED
+    with pytest.raises(LandError) as caught:
+        landed(repo, sha, runner=runner)
+    assert caught.value.code == 2 and stored(repo) is None and head_of(repo.main) == repo.start
+
+
+def test_main_tree_changed_during_tests_refused(repo):
+    """Review M8, ruling 5 (land_lane's snapshot rule): main's tree changed while the tests ran -> refused 1, no merge,
+    nothing written, the change left as it is."""
+    sha = pi_commit(repo)
+
+    def runner(tree, since, output, env):
+        (repo.main / 'tools' / 'beta.py').write_bytes(('saved meanwhile' + NL).encode())
+        return 0, PASSED
+    with pytest.raises(LandError) as caught:
+        landed(repo, sha, runner=runner)
+    assert caught.value.code == 1 and 'tree changed' in str(caught.value)
+    assert head_of(repo.main) == repo.start and stored(repo) is None and only_main_and_pi(repo)
+    assert content(repo.main, 'tools/beta.py') == 'saved meanwhile' + NL
+
+
+def test_main_moved_during_tests_refused(repo):
+    """Review M10: main committed to while the tests ran -> refused 1 `Main moved`, no merge, nothing written."""
+    sha = pi_commit(repo)
+    moved = []
+
+    def runner(tree, since, output, env):
+        moved.append(main_commit(repo))
+        return 0, PASSED
+    with pytest.raises(LandError) as caught:
+        landed(repo, sha, runner=runner)
+    assert caught.value.code == 1 and 'Main moved' in str(caught.value)
+    assert head_of(repo.main) == moved[0] and stored(repo) is None and only_main_and_pi(repo)
+
+
+def test_main_moved_before_merge_refused_not_stuck(repo, monkeypatch):
+    """Review M4: main moved between the recheck and the merge: ff-only refuses, nothing landed -> the record as before,
+    refused 1 `land again`; the rerun lands (no pending left to stop on)."""
+    sha = pi_commit(repo)
+    _, real = spy_merge(monkeypatch, before=lambda: main_commit(repo, 'tools/beta.py', 'meanwhile', 'meanwhile'))
+    with pytest.raises(LandError) as caught:
+        landed(repo, sha)
+    assert caught.value.code == 1 and 'land again' in str(caught.value)
+    assert stored(repo) is None and only_main_and_pi(repo)
+    patch_all(monkeypatch, 'run_git', real)
+    landed(repo, sha)
+    assert content(repo.main, 'tools/alpha.py') == 'pi' + NL and stored(repo)['landed'] == [sha]
+
+
+def test_main_moved_and_changed_during_merge_keeps_pending(repo, monkeypatch):
+    """Review M10, M4: main moved during the merge and its tree changed: what happened is not known -> 2 naming the
+    record and how to clear it once judged; pending kept."""
+    sha = pi_commit(repo)
+
+    def meanwhile():
+        main_commit(repo, 'tools/beta.py', 'meanwhile', 'meanwhile')
+        (repo.main / 'tools' / 'new.txt').write_bytes(('new' + NL).encode())
+    spy_merge(monkeypatch, before=meanwhile)
+    with pytest.raises(LandError) as caught:
+        landed(repo, sha)
+    text = str(caught.value)
+    assert caught.value.code == 2 and str(record_file(repo)) in text and 'null' in text
+    assert stored(repo)['pending']['sha'] == sha
 
 
 def test_ancestor_of_landed_refused(repo):
@@ -413,8 +529,22 @@ def test_conflict_refused_nothing_written(repo):
     landed(repo, pi_commit(repo))
     later = pi_commit(repo, 'tools/beta.py', 'pi beta', 'later work')
     main_commit(repo, 'tools/beta.py', 'main beta', 'main beta')
-    assert 'tools/beta.py' in refused(repo, later)  # record bytes, trees, main's HEAD and status as before
-    assert temps(repo) == []
+    text = refused(repo, later)  # record bytes, trees, main's HEAD and status as before
+    assert 'tools/beta.py' in text and temps(repo) == []
+    assert text.startswith(BRANCH + ': ') and 'resume' not in text and 'left in progress' not in text  # dev change 1
+    assert 'rebase pi/builder onto main in its own clone and land again.' in text
+
+
+def test_landing_tree_changed_by_tests_refused(repo):
+    """Dev change 1, review M7: a file the tests leave in the landing tree refuses with the branch caller's text (no
+    builder to resume); nothing written, the tree gone."""
+    sha = pi_commit(repo)
+
+    def runner(tree, since, output, env):
+        (Path(tree) / 'left.txt').write_bytes(('left' + NL).encode())
+        return 0, PASSED
+    text = refused(repo, sha, runner=runner)
+    assert text.startswith(BRANCH + ': ') and 'landing tree changed' in text and 'resume' not in text
 
 
 @pytest.mark.parametrize('left', ['listed', 'folder only', 'listed, folder gone'])
@@ -527,6 +657,7 @@ def test_private_name_in_message_refused(repo):
     sha = pi_commit(repo, message='pi work for ' + WORD.lower())
     text = refused(repo, sha)
     assert sha in text and WORD.casefold() not in text.casefold()
+    assert text.startswith(BRANCH + ': ') and 'resume' not in text and 'land again' in text  # dev change 1
 
 
 def test_landing_lock_shared_with_batches(repo):

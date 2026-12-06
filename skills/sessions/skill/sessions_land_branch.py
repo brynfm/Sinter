@@ -18,8 +18,8 @@ from typing import Any
 import sessions_store as store
 from sessions_external import valid_name
 from sessions_files import _reading
-from sessions_land_run import (Prepared, Runner, _dirty, _git_line, _listed_at, _messages_checked, _rebase, _tested,
-                               _tip, read_names, run_tests)
+from sessions_land_run import (Prepared, Runner, Wording, _dirty, _git_line, _listed_at, _messages_checked, _rebase,
+                               _tested, _tip, read_names, run_tests)
 from sessions_land_state import (NL, LandError, _discard, _retried, _text, common_dir, land_lock, read_record, run_git,
                                  write_whole)
 from sessions_outside import PI_BRANCH
@@ -49,7 +49,7 @@ ALREADY = '{commit} from {branch} is landed already ({path}): land a later commi
 ON_MAIN = '{commit} is on {target} already: nothing to land.'
 NO_COMMON = '{commit} and {target} share no history: nothing to rebase onto.'
 PROTECTED = ('{branch} up to {commit} changes protected paths: land again with --protected-ok only after the owner '
-             'says yes to each (paths:')
+             'says yes to each of these:')
 NOTHING_LEFT = '{commit} rebased onto {head} leaves nothing to land: its changes are on {target} already.'
 MAIN_MOVED = 'Main moved during the landing ({head} -> {now}): land again.'
 MERGE_MOVED = 'Main moved during the merge to {head}: stop for the owner (pending kept in {path}).'
@@ -58,6 +58,9 @@ MERGE_LEFT = 'Main tree left changed by a failed merge: stop for the owner.'
 TREE_LEFT = ('Landing tree {tree} from an earlier run could not be removed: git worktree remove --force {tree}, then '
              'land again.')
 LANDED = '{branch}: landed {commit} on {target} as {base}..{head}; tests: {tests}'
+REBASE_AGAIN = 'rebase {branch} onto {target} in its own clone and land again.'  # dev change 1: no builder to resume
+TREE_CHANGED = 'the landing tree changed while its tests ran (a commit, or a file they left): stop for the owner.'
+REWORD = 'reword it on {branch} in its own clone and land again.'
 FINISHED = '{branch}: landed {commit} on {target} as {base}..{head} (a killed run finished from {path})'
 
 
@@ -128,20 +131,21 @@ def _landed(main: Path, common: Path, role: str, branch: str, commit: str, at: t
     since = _last_landed(main, record.landed, commit)  # ruling 4: only the commits after it replayed
     _protected_checked(main, branch, commit, (since or _merge_base(main, head, commit, target), commit), protected_ok)
     names = read_names(main)
-    notes = _messages_checked(main, branch, f'{since or head}..{commit}', names)
+    wording = _wording(branch, target)
+    notes = _messages_checked(main, branch, f'{since or head}..{commit}', names, wording)
     tree = landing_tree_path(common, role)
     if not _drop_tree(main, tree):  # a killed run's (ruling 8)
         raise LandError(2, TREE_LEFT.format(tree=tree))
     _add_tree(main, tree, commit)
     try:
         _rebase(tree, Path(_git_line(tree, 'rev-parse', '--absolute-git-dir')), branch, None, commit, head, names,
-                since)
+                since, wording)
         tip = _git_line(tree, 'rev-parse', '--verify', 'HEAD')
         if tip == head:
             raise LandError(1, NOTHING_LEFT.format(commit=commit, head=head, target=target))
         _protected_checked(main, branch, commit, (head, tip), protected_ok)  # I1: the rebase follows main's renames
         prepared = Prepared(head, commit, tip, tree.resolve(), notes)
-        tests = _tested(main / OUTPUT.format(role=role), branch, None, prepared, env, runner)
+        tests = _tested(main / OUTPUT.format(role=role), branch, None, prepared, env, runner, wording)
         moved = _main_at(main)
         if moved != at:
             raise LandError(1, MAIN_MOVED.format(head=head, now=moved[1]))
@@ -197,6 +201,14 @@ def _recovered(main: Path, common: Path, role: str, branch: str, target: str, re
     record.pending = None
     write_branch_record(common, role, record)
     return None
+
+
+def _wording(branch: str, target: str) -> Wording:
+    """land_lane's reused refusals as the branch caller says them: `pi/<role>: ...`, the Pi session repairs in its own
+    clone; the landing tree is removed after any refusal."""
+    short = target.removeprefix('refs/heads/')
+    return Wording(branch, REBASE_AGAIN.format(branch=branch, target=short), TREE_CHANGED,
+                   REWORD.format(branch=branch), tree_kept=False)
 
 
 def _protected_checked(main: Path, branch: str, commit: str, span: tuple[str, str], protected_ok: bool) -> None:

@@ -30,7 +30,8 @@ TAB = chr(9)  # ls-files -u: `<mode> <object> <stage>TAB<path>`
 NOTHING_MARKER = 'NOTHING TO TEST'  # testing.py: line start when no target reads the changed paths
 TOTAL_MARKER = 'total '  # testing.py: line start of the run's last summary line
 Runner = Callable[[Path, str, Path, Mapping[str, str]], tuple[int, str]]  # (tree, since, output file, env) -> (exit, line)
-LANE_CHANGED = 'Task {task}: lane changed during the landing: resume its builder.'
+NO_UPDATE_REFS = ('-c', 'rebase.updateRefs=false')  # land --branch's detached rebase: the Pi branch never moved
+LANE_CHANGED ='Task {task}: lane changed during the landing: resume its builder.'
 DIRTY_SHOWN = 10  # status entries a not-clean refusal lists; the rest counted
 COMMIT_ID = re.compile('[0-9a-f]{40}|[0-9a-f]{64}')  # git log %H: a sha-1 or sha-256 object name
 
@@ -43,6 +44,21 @@ class Prepared:
     tip: str  # the branch after it
     tree: Path  # the lane's worktree, resolved
     notes: tuple[str, ...]  # lines for the landing's output: the skipped name scan
+
+
+@dataclass(frozen=True)
+class Wording:
+    """A refusal's subject and what it tells the caller to do; None in a call -> land_lane's (`Task <id>`, resume the
+    builder). land --branch passes its own (dev change 1: a Pi session has no builder to resume)."""
+    subject: str  # starts each refusal: `Task 3`, `pi/builder`
+    conflict: str = 'resume the builder to repair in its tree.'  # after a rebase conflict
+    changed: str = 'lane changed during the landing: resume its builder.'  # the tree moved around its tests
+    reword: str = 'reword it in the lane (resume the builder).'  # a private name in a commit message
+    tree_kept: bool = True  # the rebasing tree outlives a refusal (land --branch removes its landing tree)
+
+
+def _worded(wording: Wording | None, task: str) -> Wording:
+    return Wording(f'Task {task}') if wording is None else wording
 
 
 @dataclass(frozen=True)
@@ -126,28 +142,30 @@ def land_lane(main: Path, plan: Path, task: str, env: Mapping[str, str], now: da
 
 
 def _tested(output: Path, task: str, branch: str | None, prepared: Prepared, env: Mapping[str, str],
-            runner: Runner) -> str:
+            runner: Runner, wording: Wording | None = None) -> str:
     """Step 8: the lane's tests on its tip, the lane unchanged before and after. The runner's exit decides; its line
     only feeds the landing. The runner gets the whole environment, built here once, env's keys winning: its process
     needs the machine's (PATH, SYSTEMROOT) beside a caller's own (a test's config dir); production's env is
     os.environ already. branch None: a detached tree (land --branch), its HEAD alone checked."""
-    _unchanged(prepared.tree, branch, prepared.tip, task)
+    words = _worded(wording, task)
+    _unchanged(prepared.tree, branch, prepared.tip, words)
     code, result = runner(prepared.tree, prepared.head, output, {**os.environ, **env})
-    _unchanged(prepared.tree, branch, prepared.tip, task)
+    _unchanged(prepared.tree, branch, prepared.tip, words)
     if code == 0:
         return result
     if code == 1:
-        raise LandError(1, f'Task {task}: tests failed: {result} (output {output}).')
+        raise LandError(1, f'{words.subject}: tests failed: {result} (output {output}).')
     if code == 75:
-        raise LandError(75, f'Task {task}: tests paused: {result}; hold, tell the user once.')
-    raise LandError(3, f'Task {task}: tests could not prove it: {result} (output {output}).')
+        raise LandError(75, f'{words.subject}: tests paused: {result}; hold, tell the user once.')
+    raise LandError(3, f'{words.subject}: tests could not prove it: {result} (output {output}).')
 
 
-def _unchanged(tree: Path, branch: str | None, tip: str, task: str) -> None:
+def _unchanged(tree: Path, branch: str | None, tip: str, words: Wording) -> None:
+    """land_lane's text = LANE_CHANGED."""
     at = run_git(tree, 'rev-parse', '--verify', 'HEAD')
     if (at.returncode != 0 or _text(at.stdout) != tip or (branch is not None and _tip(tree, branch) != tip)
             or not _clean(tree)):
-        raise LandError(1, LANE_CHANGED.format(task=task))
+        raise LandError(1, f'{words.subject}: {words.changed}')
 
 
 def _tip(folder: Path, branch: str) -> str | None:
@@ -297,30 +315,32 @@ def _dirty(tree: Path) -> list[str]:
 
 
 def _rebase(tree: Path, git_dir: Path, task: str, branch: str | None, old: str, head: str, names: Names,
-            upstream: str | None = None) -> None:
+            upstream: str | None = None, wording: Wording | None = None) -> None:
     """Step 4: the lane branch rebased onto the batch head in its own tree (mutating: no timeout, auto gc off). A
     conflict is aborted (this run's own rebase only) and the branch proved back at `old`, the tree clean -> 1; any
     other failure, or an abort that fails or does not restore -> 2 with git's words, scrubbed of listed names.
     land --branch: branch None = a detached tree (HEAD proved back); upstream = only the commits after it replayed
-    (`rebase --onto head upstream`)."""
-    ran = run_git(tree, 'rebase', *(('--onto', head, upstream) if upstream else (head,)), mutating=True)
+    (`rebase --onto head upstream`); rebase.updateRefs off, else a user's true moves any branch checked out nowhere
+    that points into the range (the Pi branch)."""
+    detached = NO_UPDATE_REFS if branch is None else ()
+    ran = run_git(tree, *detached, 'rebase', *(('--onto', head, upstream) if upstream else (head,)), mutating=True)
     if ran.returncode == 0:
         return
+    words = _worded(wording, task)
     unmerged = run_git(tree, 'ls-files', '-u', '-z')
     if unmerged.returncode != 0 or not unmerged.stdout:
-        left = f' A rebase is left in progress in {tree}.' if _in_progress(git_dir) else ''
-        raise LandError(2, f'Task {task}: rebase failed: {scrubbed(ran.stderr, names)}{left}')
+        left = f' A rebase is left in progress in {tree}.' if words.tree_kept and _in_progress(git_dir) else ''
+        raise LandError(2, f'{words.subject}: rebase failed: {scrubbed(ran.stderr, names)}{left}')
     paths = sorted({field.decode('utf-8', errors='replace').partition(TAB)[2]
                     for field in unmerged.stdout.split(NUL) if field})
     aborted = run_git(tree, 'rebase', '--abort', mutating=True)
     if aborted.returncode != 0:
-        raise LandError(2, f'Task {task}: rebase --abort failed in {tree}: {scrubbed(aborted.stderr, names)}')
+        raise LandError(2, f'{words.subject}: rebase --abort failed in {tree}: {scrubbed(aborted.stderr, names)}')
     now = _git_line(tree, 'rev-parse', '--verify', 'HEAD' if branch is None else 'refs/heads/' + branch)
     if now != old or _in_progress(git_dir) or not _clean(tree):
-        raise LandError(2, f'Task {task}: rebase --abort left {branch or "HEAD"} at {now} (was {old}) or the tree not '
-                           f'clean in {tree}: {scrubbed(aborted.stderr, names) or scrubbed(ran.stderr, names)}')
-    raise LandError(1, f'Task {task}: conflict rebasing onto {head} ({", ".join(paths)}): resume the builder to repair '
-                       'in its tree.')
+        raise LandError(2, f'{words.subject}: rebase --abort left {branch or "HEAD"} at {now} (was {old}) or the tree '
+                           f'not clean in {tree}: {scrubbed(aborted.stderr, names) or scrubbed(ran.stderr, names)}')
+    raise LandError(1, f'{words.subject}: conflict rebasing onto {head} ({", ".join(paths)}): {words.conflict}')
 
 
 def _owned_only(main: Path, lane: Lane, range_text: str) -> None:
@@ -335,7 +355,8 @@ def _owned_only(main: Path, lane: Lane, range_text: str) -> None:
         raise LandError(1, NL.join([f"Outside Task {lane.task}'s owned files:", *outside]))
 
 
-def _messages_checked(main: Path, task: str, range_text: str, names: Names) -> tuple[str, ...]:
+def _messages_checked(main: Path, task: str, range_text: str, names: Names,
+                      wording: Wording | None = None) -> tuple[str, ...]:
     """Step 7: each commit message line (subject = 1) against the main tree's names list (gitignored: absent in a
     lane tree), both folded by _comparable: substring, any case. A hit names sha and line, never the name. No list ->
     the skip note; an unreadable list -> 2 (fails closed). Each -z entry starts with its sha (40 or 64 hex), else 2:
@@ -358,8 +379,8 @@ def _messages_checked(main: Path, task: str, range_text: str, names: Names) -> t
         for number, line in enumerate(message.split(NL), start=1):
             folded = _comparable(line)
             if any(name in folded for name in names.folded):
-                raise LandError(1, f'Task {task}: commit {sha} line {number} holds a private name (substring '
-                                   'match, any case): reword it in the lane (resume the builder).')
+                raise LandError(1, f'{_worded(wording, task).subject}: commit {sha} line {number} holds a private '
+                                   f'name (substring match, any case): {_worded(wording, task).reword}')
     return ()
 
 
