@@ -1930,10 +1930,22 @@ def test_a_failed_swap_keeps_the_last_pack(tmp_path, seed, monkeypatch):
     assert {path.relative_to(final): path.read_bytes() for path in final.rglob('*') if path.is_file()} == before
 
 
-def test_no_private_names_list_refuses(tmp_path, seed):
+SKIP_LINE = ('No private-names list here: the pack was not scanned for private names '
+             '(published files passed that scan at publish).')
+
+
+def test_no_private_names_list_builds_and_says_the_scan_was_skipped(tmp_path, seed):
     folder = repo(tmp_path, seed)
     (folder / 'private-names.local.txt').unlink()
-    assert 'private names: no list' in refusal(folder, tmp_path / 'out')
+    lines = chat_pack.build(folder, tmp_path / 'out', NOW, None)
+    assert SKIP_LINE in lines
+    assert 'Not run' in lines[0] and lines[1].startswith('SHA-256 sinter-chat.zip ')
+    assert len(list((tmp_path / 'out').iterdir())) == 1
+
+
+def test_a_private_names_list_scans_and_says_nothing_of_a_skip(tmp_path, seed):
+    folder = repo(tmp_path, seed)
+    assert SKIP_LINE not in chat_pack.build(folder, tmp_path / 'out', NOW, None)
 
 
 @pytest.mark.parametrize('entry, said', [

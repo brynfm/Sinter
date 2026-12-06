@@ -150,6 +150,8 @@ def test_problems_route_is_the_users_post():
         assert phrase in section, phrase
     for phrase in ('This machine can post', 'send the folder'):
         assert phrase not in section, phrase
+    assert 'never posts' in section
+    assert 'runs that command' in section  # the printed `sessions.py raise` command is the user's to run
     assert 'gh issue create' not in SKILL.read_text(encoding='utf-8')
 
 
@@ -161,7 +163,7 @@ def test_zip_routes_stay():
 def test_pack_is_built_from_a_clone_not_handed_over():
     for path in (README, INSTALL):
         text = one_line(path.read_text(encoding='utf-8'))
-        assert 'python sinter.py chat-pack' in text or 'sinter.py chat-pack' in text, path.name
+        assert 'python sinter.py chat-pack' in text and 'in a clone' in text, path.name
         assert 'gives you the folder' not in text and 'passes that folder on' not in text, path.name
 
 

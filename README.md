@@ -126,10 +126,10 @@ session board and the sessions the project needs.
 ## Install
 
 1. Install Git and Claude Code. The setup tells you if Python 3.10 or later is missing, and how to get it.
-2. Get Sinter in a folder you choose. Clone this repository there (`git clone <this repository's git URL> "<your
-   folder>"`), or unpack a zip: GitHub's Download ZIP, or one made with `sinter.py pack`. The default is `~/sinter`
-   in your home folder; an AI agent doing this for you asks where first, by the rule in the section at the top. A path
-   with a space works. Keep the folder: Claude Code reads the mods from it every time.
+2. Get Sinter in a folder you choose. Clone this repository there (`git clone <url> "<your folder>"`, where `<url>`
+   is this repository's link), or unpack a zip: GitHub's Download ZIP, or one made with `sinter.py pack`. The default
+   is `~/sinter` in your home folder; an AI agent doing this for you asks where first, by the rule in the section at
+   the top. A path with a space works. Keep the folder: Claude Code reads the mods from it every time.
 3. Open Claude Code in the folder that holds `sinter.py`: in a terminal, `cd` into that folder and run `claude`; or open
    the folder in VS Code and open the Claude panel. Unpacking can nest it one level down: a `sinter.py pack` zip unpacks
    to `Sinter-2026-10-30-abc1234/Sinter/`, so open the inner `Sinter` folder. GitHub's Download ZIP, unpacked with Windows'
@@ -194,8 +194,8 @@ VS Code extensions and, on Windows, the logon task that restores sessions, with 
 
 A Sinter step fails (install, a skill, a mod, a hook), or a session in any project notices work for Sinter: write it up,
 one problem each. Where the sessions skill is installed, `sessions.py raise --title "<line>" --text-file <file>` writes
-the file below and prints the command that posts it. Sinter's own board shows these files and open issues under Needs
-you, and `sessions.py raised` lists them. They are reports: work starts on the owner's word in Sinter's window.
+the file below and prints the command that posts it; the user runs that command. Sinter's own board shows these files
+and open issues under Needs you, and `sessions.py raised` lists them. They are reports: work starts on the owner's word in Sinter's window.
 
 By hand, a session writes `"<sinter>/issues/<YYYY-MM-DD>-<short name>.md"`. The folder is gitignored, so nothing
 reaches a commit. First line `# <title>`, then: the machine (its `--machine` name, OS and version, Claude Code version),

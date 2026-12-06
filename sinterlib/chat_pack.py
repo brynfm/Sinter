@@ -28,6 +28,8 @@ PLUGIN = 'chat/plugin.json'
 TOP_FILES = ('INSTRUCTIONS.md', 'HOW-TO.md')  # beside the zips: for a Project and for people, never in a skill
 # pack-folder name -> packed path: a skill's file also beside HOW-TO.md, for a person to take without unzipping
 TOP_COPIES = {'stand-in-maker.html': 'skills/private-data/stand-in-maker.html'}
+NO_NAMES_LIST_LINE = ('No private-names list here: the pack was not scanned for private names '
+                      '(published files passed that scan at publish).')  # a public clone has no owner list
 PLUGIN_ZIP = 'sinter-chat.zip'
 ACTIONS = ('copy', 'chat', 'drop', 'generate')
 NAME = re.compile(r'^[a-z0-9]+(-[a-z0-9]+)*$')  # claude.ai skill name
@@ -1119,18 +1121,19 @@ def build(sinter: Path, out_dir: Path, now: datetime, claude: str | None = None)
     if pack._inside(out_dir, sinter):
         raise Refusal(f'The chat pack cannot go inside the Sinter folder ({posix(out_dir)}): pass --out a folder '
                       'outside it.')
-    names = pack._names(sinter)
-    if not names:
-        raise Refusal(f'private names: no list ({pack.PRIVATE_NAMES}), so the pack cannot be checked for them.')
+    names = pack._names(sinter)  # no list (a public clone): only the private-name scan is skipped, and the output says so
     files = contents(read, f'{now.year}.{now.month}.{now.day}')
     found = problems(files, manifest, head_lister(sinter, sha)(['skills', 'third-party']))
     if found:
         raise Refusal(f'The chat pack fails its checks: {pack.shown_paths(found)}.')
-    pattern = pack.private_pattern(names)
-    scanned = {**files, MANIFEST: read([MANIFEST])[MANIFEST]}  # its why lines: tracked text that no zip holds
-    private = sorted(f'{path}: {name}' for path in scanned for name in
-                     {hit.lower() for hit in pattern.findall(scanned[path].decode('utf-8', 'replace'))})
-    private += [f'packed paths: {name}' for name in sorted({hit.lower() for hit in pattern.findall('\n'.join(files))})]
+    private: list[str] = []
+    if names:
+        pattern = pack.private_pattern(names)
+        scanned = {**files, MANIFEST: read([MANIFEST])[MANIFEST]}  # its why lines: tracked text that no zip holds
+        private = sorted(f'{path}: {name}' for path in scanned for name in
+                         {hit.lower() for hit in pattern.findall(scanned[path].decode('utf-8', 'replace'))})
+        private += [f'packed paths: {name}'
+                    for name in sorted({hit.lower() for hit in pattern.findall('\n'.join(files))})]
     if private:
         raise Refusal(f'Chat pack files hold a private name ({pack.PRIVATE_NAMES}): reword them first '
                       f'({pack.shown_paths(private)}).')
@@ -1149,5 +1152,6 @@ def build(sinter: Path, out_dir: Path, now: datetime, claude: str | None = None)
         raise Refusal(f'The chat pack could not be written to {posix(out_dir)}: {error}') from error
     skills = sorted(skills_of(files))
     digest = hashlib.sha256(made[PLUGIN_ZIP]).hexdigest()
-    return [f'Chat pack {posix(final)}: {PLUGIN_ZIP} ({len(skills)} skills: {", ".join(skills)}), skills/<name>.zip '
-            f'each, {", ".join((*TOP_FILES, *TOP_COPIES))}. Plugin {checked}.', f'SHA-256 {PLUGIN_ZIP} {digest}']
+    report = [f'Chat pack {posix(final)}: {PLUGIN_ZIP} ({len(skills)} skills: {", ".join(skills)}), skills/<name>.zip '
+              f'each, {", ".join((*TOP_FILES, *TOP_COPIES))}. Plugin {checked}.', f'SHA-256 {PLUGIN_ZIP} {digest}']
+    return report if names else [*report, NO_NAMES_LIST_LINE]
