@@ -16,8 +16,9 @@ from sinterlib import status as statusing  # noqa: E402
 def brief_line(sinter_dir: Path, env) -> str:
     """The line, or '' when the machine matches or anything fails: never in a session's way."""
     try:
-        if old_install.old_record_file(config.config_dir(env)):  # I-6: status names migrate first
-            return old_install.OLD_INSTALL_LINE
+        old = old_install.find(env, config.CLAUDE)  # I-6, rev 4.2 I-1: status names the way out first
+        if old is not None:
+            return old.lines()[0]
         record = planning.load_record(config.config_dir(env))
         if not record.machine:
             return ''

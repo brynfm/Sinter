@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Iterable
 
 from sinterlib.machine_tokens import map_old_tokens
-from sinterlib.old_install import old_record_file
+from sinterlib.old_install import reading, recorded
 
 UNMANAGED_SKILLS = ('synced', '.trash')  # claude.ai's sync and Claude Code's bin: never listed, never touched
 IGNORED_DIRS = ('__pycache__', '.mypy_cache', '.pytest_cache')  # tool caches beside the code: never shipped
@@ -148,9 +148,7 @@ def select_harness(flag: str | None, env) -> HarnessChoice:
     a list's `harness` key may still change (load)."""
     if flag:
         return HarnessChoice(flag, True)
-    recorded = [(name, harness_dirs(env, name)[1] / 'sinter' / 'installed.json') for name in HARNESSES]
-    present = [(name, old_record_file(path.parents[1]) or path) for name, path in recorded  # I-6: an old install
-               if path.is_file() or old_record_file(path.parents[1])]
+    present = recorded([(name, harness_dirs(env, name)[1] / 'sinter' / 'installed.json') for name in HARNESSES])
     if len(present) == 1:
         return HarnessChoice(present[0][0], True)
     if present:
@@ -431,7 +429,7 @@ def with_profile_rule(machine: dict) -> tuple[dict, bool]:
 
 
 def local_list(claude: Path) -> Path:
-    return claude / 'sinter' / 'machine.json'
+    return reading(claude / 'sinter' / 'machine.json')  # an old install's copy: in its old folder
 
 
 def is_canary(ctx: Context) -> bool:
@@ -826,7 +824,7 @@ def own_rules(ctx: Context) -> Path | None:
     in the record, never written or removed by install; None when absent (CLAUDE.md then as before, byte for byte)."""
     if ctx.harness != CLAUDE or ctx.data is None:
         return None
-    path = ctx.data / 'sinter' / OWN_RULES_FILE
+    path = reading(ctx.data / 'sinter' / OWN_RULES_FILE)
     return path if path.is_file() else None
 
 

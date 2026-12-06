@@ -16,7 +16,8 @@ from typing import Any, Callable, Mapping
 
 from sinterlib import antigravity, config, doctor_memory
 from sinterlib.config import HOOK_SCRIPT_SUFFIXES, UNMANAGED_SKILLS, posix
-from sinterlib.old_install import OLD_INSTALL_LINE, old_record_file, translated_record
+from sinterlib import old_install
+from sinterlib.old_install import old_record_file, reading, translated_record
 from sinterlib.plan import record_path, sha
 from sinterlib.process import NO_PROMPT_ENV, Ran, run_bounded, which_outside_start
 
@@ -227,7 +228,8 @@ def _recorded_root(probes: Probes, sinter: Path, claude: Path, record: dict) -> 
     root = record.get('root') or record.get('projects_folder')
     machine = record.get('machine')
     if not root and isinstance(machine, str) and machine:
-        listed = claude / 'sinter' / 'machine.json' if machine == 'local' else sinter / 'machines' / f'{machine}.json'
+        listed = (reading(claude / 'sinter' / 'machine.json') if machine == 'local'  # an old install's: its old folder
+                  else sinter / 'machines' / f'{machine}.json')
         data = _read_json(listed)
         root = data.get('root') if isinstance(data, dict) else None
     if not isinstance(root, str) or not root:
@@ -358,6 +360,7 @@ def _folders(probes: Probes, sinter: Path, claude: Path, record: dict) -> list[d
 def _antigravity(probes: Probes) -> dict:
     """The Antigravity install, read only. The record is read tolerantly (bad JSON -> None, never a Refusal)."""
     root, gemini = config.harness_dirs(probes.env, config.ANTIGRAVITY)
+    root = old_install.plugin_root(root, gemini)  # an old install's plugin: under its old name
     record = _record(gemini)
     files = record.get('files') if isinstance(record.get('files'), dict) else {}
 
@@ -384,10 +387,10 @@ def survey(sinter: Path, probes: Probes) -> dict:
     claude = config.config_dir(probes.env)
     record = _record(claude)
     system = SYSTEMS.get(probes.platform, 'linux' if probes.platform.startswith('linux') else probes.platform)
-    gemini = config.harness_dirs(probes.env, config.ANTIGRAVITY)[1]
-    old = any(old_record_file(parent) for parent in (claude, gemini))  # first key: JSON is the only output
+    found = [old_install.find(probes.env, harness) for harness in config.HARNESSES]  # the one rule (I-6, rev 4.2 I-1)
+    old = list(dict.fromkeys(line for each in found if each is not None for line in each.lines()))
     return {
-        **({'old_install': OLD_INSTALL_LINE} if old else {}),
+        **({'old_install': '; '.join(old)} if old else {}),  # first key: JSON is the only output
         'os': {'system': system, 'detail': probes.os_detail},
         'python': {'version': probes.python[0], 'command': probes.python[1]},
         'git': _git(probes),

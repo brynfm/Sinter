@@ -243,13 +243,13 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
 
     failed = False  # install --apply whose self-check says Check: FAIL (D1): its lines print, exit 1
     made, more = None, []  # install --apply: its backup folder; cause lines of its steps past the files (M2, M3)
-    old_line = False  # status, uninstall's plan on an old install: OLD_INSTALL_LINE first
+    old_line = False  # status, uninstall's plan on an old install: its lines first (OLD_INSTALL_LINE, half runs)
     try:
         choice = config.select_harness(getattr(args, 'harness', None), env)
-        old = old_install.old_record_file(config.harness_dirs(env, choice.name)[1])  # I-6: not migrated
+        old = old_install.find(env, choice.name)  # I-6, rev 4.2 I-1: not migrated, or a migrate stopped half way
         if old is not None and old_install.refuses(args.command, getattr(args, 'apply', False)):
-            raise config.Refusal(old_install.refusal(args.command, old))
-        old_line = old is not None and args.command in ('status', 'uninstall')  # read translated (load_record)
+            raise config.Refusal(old.refusal(args.command))
+        old_line = old is not None and args.command in ('status', 'uninstall')  # status reads translated (load_record)
         if args.command == 'install' and not args.harness and choice.name == config.ANTIGRAVITY:
             # j264 item 2: a record alone never sends a bare install to ~/.gemini: a plan says so, an apply refuses
             if args.apply:
@@ -356,12 +356,17 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
                          f'{"--harness antigravity " if choice.name == config.ANTIGRAVITY else ""}--machine NAME.']
             else:
                 context = config.load(sinter_dir, env, record.machine, record, harness=choice)
+                if old_line and context.harness == config.ANTIGRAVITY:  # an old install's plugin: its old name
+                    context = dataclasses.replace(context, claude=old_install.plugin_root(context.claude, context.data))
                 lines = statusing.header(context, record) + statusing.format_status(statusing.lists(
                     context, record, planning.build(context, record), python_ok(context.values['python'])),
                     statusing.hints(context))
         elif args.command == 'uninstall':  # the record alone: the list may be gone
             claude_dir, data = config.harness_dirs(env, choice.name)
-            lines = uninstalling.main(claude_dir, data, record, args.apply, now)
+            if old_line:  # M1: an old install's before-Sinter backup sits in its old folder: migrate first
+                lines = [old_install.UNINSTALL_WAITS]
+            else:
+                lines = uninstalling.main(claude_dir, data, record, args.apply, now)
         elif args.command == 'rollback':  # D5: the newest backup's manifest alone; the list may be gone
             if args.discard and not args.apply:
                 raise config.Refusal('--discard goes with --apply.')
@@ -399,10 +404,10 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
         if choice.note and args.command in ('install', 'status', 'adopt', 'keep-local'):
             lines.insert(0, choice.note)
         if old_line:
-            lines.insert(0, old_install.OLD_INSTALL_LINE)
+            lines[:0] = old.lines()
     except (config.Refusal, OSError) as error:
         if old_line:
-            print(old_install.OLD_INSTALL_LINE)
+            print('\n'.join(old.lines()))
         print(error)
         return 1
     print('\n'.join(lines))

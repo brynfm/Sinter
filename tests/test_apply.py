@@ -823,8 +823,12 @@ def test_a_settings_file_unreadable_at_its_write_stops_the_apply_there(tmp_path,
     world.shared({'env': {'A': '2'}})
     world.sinter_file('skills/s/skill/SKILL.md', 'S2')
     another_session_writes_settings(world, monkeypatch, lambda: '{not json')
+    from sinterlib import apply as applying
+    undo, asked = applying.undo_command, []
+    monkeypatch.setattr(applying, 'undo_command', lambda ctx, made: asked.append(made) or undo(ctx, made))
     code, out = world.run('install', '--apply', now=LATER)
     assert code == 1
+    assert len(asked) == 1  # review T13a M5: the stopped line asks once (each call reads the manifest)
     last = out.splitlines()[-1]
     assert last.startswith('Check: FAIL: stopped at settings.json: The settings file cannot be read: '), last
     assert last.endswith('. Run the same install again, or sinter.py rollback.') and 'Nothing was written' not in last

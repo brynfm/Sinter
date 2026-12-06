@@ -11,7 +11,7 @@ from sinterlib import apply as applying
 from sinterlib import plan as planning
 from sinterlib import settings as owned_settings
 from sinterlib.config import Refusal, posix
-from sinterlib.old_names import OLD_TASK_PREFIX
+from sinterlib.old_names import MIGRATED_MARK, NEW_STATE, OLD_STATE, OLD_TASK_PREFIX
 
 REMOVE, RESTORE, KEPT = 'remove', 'restore', 'kept'
 RESTORED_MARK = 'RESTORED.txt'  # uninstall used this before-Sinter copy; a later install's own copy is the next one
@@ -124,13 +124,24 @@ def _by_hand(claude: Path, record) -> list:
     return ['Not done by uninstall; run by hand if you want them gone:'] + lines
 
 
+def _kept(data: Path) -> tuple[str, str]:
+    """(the folder uninstall keeps, what waits before deleting it). After migrate its marker is there; deleted before
+    `migrate --clean` removed the old folder, the machine reads as an old install again (review T13a M6)."""
+    folder = f'{posix(data)}/sinter/ (backups, your machine list copy, own.md)'
+    if (data / NEW_STATE / MIGRATED_MARK).exists() and (data / OLD_STATE).exists():
+        return folder, (f': delete it by hand only after `sinter.py migrate --clean` has removed {posix(data)}/'
+                        f'{OLD_STATE}/ (until then its migrate mark keeps this machine from reading as an old install)')
+    return folder, ''
+
+
 def format_plan(claude: Path, data: Path, record, found: list, note: str) -> list:
     out = [f'Uninstall Sinter (machine "{record.machine}", from {record.sinter}) from {posix(claude)}:']
     if note:
         out.append(note)
     out += _lines(found)
     out.append(f'  remove   {posix(planning.record_path(data).relative_to(data))} (the install record)')
-    out.append(f'Kept: {posix(data)}/sinter/ (backups, your machine list copy, own.md): delete it by hand when done.')
+    kept, wait = _kept(data)
+    out.append(f'Kept: {kept}{wait or ": delete it by hand when done"}.')
     out += _by_hand(claude, record)
     return out
 
@@ -174,7 +185,8 @@ def run(claude: Path, data: Path, record, now) -> list:
                                             encoding='utf-8')
     out += _lines(found)
     out += [f'Not removed (in use?): {posix(folder)}; delete it by hand.' for folder in stuck]
-    out.append(f'Uninstalled. Kept: {posix(data)}/sinter/ (backups, your machine list copy, own.md).')
+    kept, wait = _kept(data)
+    out.append(f'Uninstalled. Kept: {kept}{wait}.')
     out += _by_hand(claude, record)
     return out
 

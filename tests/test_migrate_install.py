@@ -24,7 +24,7 @@ from test_migrate_plugins import FakeClaude, _checkout
 from test_rename_after import MAP, rename
 from sinterlib import antigravity, config, doctor, extensions, migrate, migrate_plan, migrate_plugins, migrate_quiet
 from sinterlib import apply as applying
-from sinterlib import migrate_rollback, migrate_store, migrate_view, packs
+from sinterlib import migrate_rollback, migrate_store, migrate_view, old_install, packs
 from sinterlib import plan as planning
 from sinterlib import rollback as rolling
 from sinterlib import status as statusing
@@ -164,8 +164,11 @@ def test_status_on_old_install_says_migrate(tmp_path):
     assert _tree(built.root) == before
 
 
-def test_uninstall_reads_old_record(tmp_path):
+def test_uninstall_plan_on_old_install_waits_for_migrate(tmp_path):
+    """Review T13a M1: the before-Sinter backup sits in the old folder, so a plan read here would claim nothing is
+    restored: the plan names migrate first and says its plan after migrate names what is restored."""
     built, checkout = _home(tmp_path)
+    assert list((built.claude / OLD_STATE / 'backup').iterdir())  # the old home's before-Sinter backup
     helper = _write(built.claude / KEPT, b'# helper\n')
     old = built.claude / OLD_STATE / 'installed.json'
     record = json.loads(old.read_text(encoding='utf-8'))
@@ -173,12 +176,45 @@ def test_uninstall_reads_old_record(tmp_path):
     _write(old, record)
     before = _tree(built.root)
     code, out = _run(built, checkout, 'uninstall')
-    lines = out.splitlines()
-    assert code == 0 and lines[0] == LINE, out
-    assert f'(machine "home", from {built.checkout.as_posix()})' in lines[1], out  # the checkout key, translated
-    assert any(line.split() == ['remove', KEPT] for line in lines), out
+    assert code == 0 and out.splitlines() == [LINE, old_install.UNINSTALL_WAITS], out
+    assert 'nothing is restored' not in out
     code, out = _run(built, checkout, 'uninstall', '--apply')
     assert code == 1 and LINE in out, out
+    assert _tree(built.root) == before
+
+
+def test_old_install_names_the_record_file_as_migrate_does():
+    """Review T13a M4: one name for `installed.json` (migrate_store's RECORD_FILE is the stamp folder's record.json)."""
+    assert old_install.INSTALLED_FILE == migrate_store.INSTALLED_FILE and not hasattr(old_install, 'RECORD_FILE')
+
+
+def test_status_doctor_read_the_old_state_folder(tmp_path):
+    """Review T13a M2: on an old install status and doctor read the machine list copy, own.md and Antigravity's plugin
+    where the old install keeps them (the one rule decides); status exits 0, the line first."""
+    built, checkout = _home(tmp_path)
+    shutil.copytree(ROOT / antigravity.HARNESS_SOURCE, checkout / antigravity.HARNESS_SOURCE)  # Antigravity's status
+    old = built.claude / OLD_STATE
+    record = json.loads((old / 'installed.json').read_text(encoding='utf-8'))
+    record['machine'] = config.LOCAL  # an install from --machine-file: its list is the copy in the state folder
+    del record['projects_folder']  # doctor then finds the root in that list
+    _write(old / 'installed.json', record)
+    listed = _write(built.home / 'listed' / 'keep.txt', b'x').parent
+    _write(old / 'machine.json', {'system': 'windows', 'root': '{home}/listed', 'python': 'python', 'skills': [],
+                                  'third_party': [], 'rules': ['one'], 'settings': {}})
+    _write(old / config.OWN_RULES_FILE, b'# Mine\n\nMy own rules.\n')
+    before = _tree(built.root)
+    code, out = _run(built, checkout, 'status')
+    assert code == 0 and out.splitlines()[0] == LINE, out
+    ctx = config.load(checkout, built.env, config.LOCAL, planning.load_record(built.claude))
+    assert ctx.machine_path == old / 'machine.json' and config.own_rules(ctx) == old / config.OWN_RULES_FILE
+    assert b'My own rules.' in config.assemble_rules(ctx)
+    found = _doctor(built)
+    assert any(folder['path'] == listed.as_posix() and 'recorded root' in folder['why']
+               for folder in found['folders']), found['folders']
+    assert found['antigravity']['plugin'] == 'installed', found['antigravity']  # under the old plugin name
+    code, out = _run(built, checkout, 'status', '--harness', config.ANTIGRAVITY)
+    plugin = (built.gemini / 'config' / 'plugins' / OLD_AG_PLUGIN).as_posix()
+    assert code == 0 and out.splitlines()[0] == LINE and f'({plugin})' in out, out
     assert _tree(built.root) == before
 
 
@@ -314,6 +350,77 @@ def test_saved_set_includes_install_predicted_files(tmp_path, plan_seams):
         assert saved.files[str(absent)].present is False, absent  # absent at save: recorded absent (rollback deletes)
 
 
+class Killed(BaseException):
+    """migrate --apply dying at a crash point: no `except Exception` in migrate catches it."""
+
+
+def _half_run(root: Path, monkeypatch):
+    """_view_home after migrate --apply died right after its state step: the new folders hold the untranslated
+    record copy and the marker; record, settings, plugins, names and end never ran."""
+    built, checkout = _view_home(root)
+
+    def point(step: str, when: str) -> None:
+        if (step, when) == ('state', 'after'):
+            raise Killed(step)
+
+    monkeypatch.setattr(migrate_store, 'CRASH_POINT', point)
+    with contextlib.redirect_stdout(io.StringIO()), pytest.raises(Killed):
+        migrate.migrate_apply(built.env, checkout, NOW, STAMP, None)
+    monkeypatch.setattr(migrate_store, 'CRASH_POINT', lambda step, when: None)
+    return built, checkout
+
+
+def test_half_run_migrate_is_an_old_install(tmp_path, plan_seams, monkeypatch):
+    """Spec line 110, review T13a I-1: an unfinished migrate counts as an old install. Past its state step the current
+    record and the marker exist, so only the half run tells: every writer refuses naming migrate's own way out, and
+    status, uninstall's plan and doctor say it first."""
+    built, checkout = _half_run(tmp_path / 'machine', monkeypatch)
+    assert planning.old_record(built.claude) is None and migrate_plan.half_runs(built.env)  # record rule alone: missed
+    way_out = f'migrate --rollback {STAMP}'
+    machine_file = _write(tmp_path / 'own-list.json', {'system': 'windows', 'rules': ['one']})
+    before = _tree(built.root)
+    for argv in (['install', '--machine', 'home'], ['install', '--machine', 'home', '--apply'],
+                 ['install', '--machine-file', str(machine_file), '--apply'],
+                 ['install', '--harness', config.ANTIGRAVITY, '--machine', 'home', '--apply'],
+                 ['adopt', 'rules/one.md'], ['keep-local', KEPT], ['rollback'], ['rollback', '--apply'], ['packs'],
+                 ['uninstall', '--apply']):
+        code, out = _run(built, checkout, *argv)
+        assert code == 1 and way_out in out.splitlines()[0] and 'Nothing was written' in out, (argv, out)
+        assert _tree(built.root) == before, argv
+    code, out = _run(built, checkout, 'status')
+    assert way_out in out.splitlines()[0], out
+    code, out = _run(built, checkout, 'status', '--brief')
+    assert code == 0 and way_out in out, out
+    code, out = _run(built, checkout, 'uninstall')
+    assert code == 0 and way_out in out.splitlines()[0] and 'nothing is restored' not in out, out
+    found = _doctor(built)
+    assert list(found)[0] == 'old_install' and way_out in found['old_install'], found.get('old_install')
+    assert _tree(built.root) == before
+
+
+def test_finished_rollback_and_finished_migrate_are_no_half_run(tmp_path, plan_seams, monkeypatch):
+    """A finished rollback closes its stamp: the machine is the old install again (its record alone says so, the
+    line names migrate); a finished migrate is no old install at all: status, doctor and install's plan go ahead."""
+    built, checkout = _half_run(tmp_path / 'machine', monkeypatch)
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert migrate_rollback.migrate_rollback(built.env, checkout, STAMP, False, True, _never, now=NOW) == 0
+    assert migrate_plan.half_runs(built.env) == []
+    code, out = _run(built, checkout, 'status')
+    assert code == 0 and out.splitlines()[0] == LINE and 'migrate --rollback' not in out, out
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert migrate.migrate_apply(built.env, checkout, NOW, '20261206-130000', None) == 0
+    assert old_install.find(built.env, config.CLAUDE) is None and old_install.find(built.env, config.ANTIGRAVITY) is None
+    code, out = _run(built, checkout, 'status')
+    assert LINE not in out and 'migrate --rollback' not in out, out
+    assert 'old_install' not in _doctor(built)
+    code, out = _run(built, checkout, 'install', '--machine', 'home')
+    assert LINE not in out and 'migrate --rollback' not in out, out
+
+
+def _never(prompt: str) -> str:
+    raise AssertionError(f'asked for a typed yes: {prompt}')
+
+
 def _migrated_claude(root: Path) -> tuple[dict[str, str], Path]:
     """A Claude home as migrate and install leave it: the current record, the marker, the old folder kept (frozen)."""
     home = root / 'home'
@@ -370,3 +477,18 @@ def test_rehearse_verify_refuses_root_outside_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(migrate_plan, 'RUN_SESSIONS', lambda args, env: (0, '[]'))
     code, out = _run(built, checkout, 'migrate', '--verify', '--rehearse', str(folder))
     assert opened == [tokens] and 'REHEARSAL' in out.splitlines()[0], out
+
+
+def test_uninstall_after_migrate_keeps_state_until_clean(tmp_path):
+    """Review T13a M6: after migrate the new state folder holds the marker; deleted by hand before `migrate --clean`
+    removed the old folder, the machine reads as an old install again. Uninstall's advice waits for clean."""
+    _env, claude = _migrated_claude(tmp_path)
+    record = planning.load_record(claude)
+    lines = uninstalling.main(claude, claude, record, False, NOW)
+    kept = [line for line in lines if line.startswith('Kept:')]
+    assert len(kept) == 1 and 'migrate --clean' in kept[0] and 'by hand' in kept[0], lines
+    done = uninstalling.main(claude, claude, record, True, NOW)
+    assert any(line.startswith('Uninstalled. Kept:') and 'migrate --clean' in line for line in done), done
+    shutil.rmtree(claude / OLD_STATE)  # clean ran: plain advice again
+    kept = [line for line in uninstalling.format_plan(claude, claude, record, [], '') if line.startswith('Kept:')]
+    assert len(kept) == 1 and 'migrate --clean' not in kept[0] and 'by hand' in kept[0], kept

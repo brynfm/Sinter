@@ -503,7 +503,7 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> 
             if folder is not None:
                 shutil.rmtree(folder, ignore_errors=True)
             raise Stopped(f'Check: FAIL: stopped at {at}: {reason}. Nothing was written. Run the same install again.')
-        undo = f', or {undo_command(ctx, folder)}' if undo_command(ctx, folder) else ''
+        undo = f', or {command}' if (command := undo_command(ctx, folder)) else ''
         raise Stopped('\n'.join(out + [f'Check: FAIL: stopped at {at}: {reason}. Run the same install again{undo}.']))
     counts = {action: sum(1 for item in written if item.action == action) for action in planning.CHANGES}
     out.append('Written: ' + ', '.join(f'{count} {action}' for action, count in counts.items() if count)

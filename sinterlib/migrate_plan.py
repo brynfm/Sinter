@@ -278,20 +278,20 @@ def half_runs(env: Mapping[str, str]) -> list[Path]:
             and (Record(stamp).half_run() or (stamp / ROLLBACK_FILE).exists())]
 
 
-def _half_run_line(stamp_dir: Path) -> str:
+def half_run_line(stamp_dir: Path) -> str:
     what = 'a rollback' if (stamp_dir / ROLLBACK_FILE).exists() else 'a migration'
     return f'{stamp_dir}: {what} stopped half way: run `migrate --rollback {stamp_dir.name}`, then start over'
 
 
 def old_install(env: Mapping[str, str]) -> list[str]:
     """One line per old install (an old record with no translated record and no marker in its new folder) and per
-    half run. Empty = nothing old. Status, doctor, install and migrate all use this rule (I-6)."""
+    half run. Empty = nothing old. The installer reads the same two parts through old_install.find (I-6)."""
     lines = []
     for _, parent in _record_parents(env):
         record = old_record_file(parent)  # the one rule (rev 4.2 I-1): the installer reads through it too
         if record is not None:
             lines.append(f'{record}: an old install, not migrated')
-    return lines + [_half_run_line(stamp) for stamp in half_runs(env)]
+    return lines + [half_run_line(stamp) for stamp in half_runs(env)]
 
 
 def recorded_harnesses(env: Mapping[str, str]) -> list[str]:
@@ -708,7 +708,7 @@ def build_plan(env: Mapping[str, str], checkout: Path, stamp: str | None, rehear
         plan.lines.append(REHEARSAL_LINE.format(dir=rehearse.resolve()))
         plan.refusals += rehearse_refusals(env, checkout, record_roots(env), rehearse, real_roots())
     if not plan.refusals:
-        plan.refusals += [_half_run_line(half) for half in half_runs(env)]
+        plan.refusals += [half_run_line(half) for half in half_runs(env)]
         if stamp is not None:
             plan.refusals += stamp_refusals(stamp, stamp_dir)
     if plan.refusals:

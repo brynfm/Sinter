@@ -508,7 +508,12 @@ def test_plain_rollback_antigravity_names_migrate_rollback(tmp_path, capsys, cas
     capsys.readouterr()
     before = _tree(tmp_path)
     assert load_installer().main(['rollback'], env=built.env, now=NOW, **installer_kwargs(checkout)) == 1
-    assert capsys.readouterr().out == config.CLAUDE_ONLY.format(what='rollback') + '\n' and _tree(tmp_path) == before
+    out = capsys.readouterr().out
+    if case == 'rollback_open':  # a half run: the old-install gate refuses first (spec line 110, review T13a I-1)
+        assert f'migrate --rollback {STAMP}' in out.splitlines()[0], out
+    else:
+        assert out == config.CLAUDE_ONLY.format(what='rollback') + '\n'
+    assert _tree(tmp_path) == before
 
 
 # --- the command line ---
