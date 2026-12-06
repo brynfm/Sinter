@@ -175,8 +175,8 @@ def test_change_keeps_the_specs_rules(monkeypatch):
                   '${CLAUDE_SKILL_DIR}', 'abort-safe', 'irreversible', 'at most 80 characters', 'job j<task> done',
                   'job j<task> drop', 'every record final',  # final review 1: the retry is the same task
                   'retry <slug>',  # 5: a retried change's row keeps its earlier attempts
-                  'stays open', 'never push', 'interview.md', 'record.md', 'runbook.md', 'profile-halo.md',
-                  'lead-rollout.md', 'change-plan', 'Status: submitted', '## Outcome', '--next', 'Change p<id>:',
+                  'stays open', 'never push', 'interview.md', 'record.md', 'runbook.md', 'profile.md',
+                  'lead-rollout.md', 'Status: submitted', '## Outcome', '--next', 'Change p<id>:',
                   '--phase rollout', 'Rollout: <project>', 'rollout done', 'only on an open task',
                   'backlog add --from <id> --job j<id> --text-file <file>', 'backlog done j<entry>',
                   'Registered, not running', 'job j<rollout task> current'):
@@ -191,17 +191,17 @@ def test_record_contract_names_every_gate_section():
     gate = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gate)
     record = skill_text('production-change', 'record.md')
-    for section in gate.REQUIRED_SECTIONS:
-        assert f'## {section}' in record, section
+    for section in gate.REQUIRED_SECTIONS:  # whole heading: `## Backout` inside `## Backout Plan` passes no leftover
+        assert f'`## {section}`' in record, section
     assert f'under {gate.WORD_BUDGET} words' in record
 
 
-def test_the_halo_example_shows_no_tenants_values_as_halos():
-    # Halo's change form is configured per tenant: an enum row shown with bare values would be pasted as if every
-    # tenant had them (final review 2). Each enum row carries a `<your form's ...>` placeholder.
-    rows = {line.split('|')[1].strip(): line for line in skill_text('production-change', 'profile-halo.md').splitlines()
+def test_the_stock_form_example_shows_no_values_as_every_forms():
+    # Each house configures its change form: an enum row shown with bare values would be pasted as if every form had
+    # them (final review 2). Each enum row carries a `<your form's ...>` placeholder.
+    rows = {line.split('|')[1].strip(): line for line in skill_text('production-change', 'profile.md').splitlines()
             if line.startswith('| ') and not line.startswith('| Field')}
-    for field in ('change_category', 'site', 'environment', 'reason_for_change', 'level_of_risk', 'level_of_impact'):
+    for field in ('change_type', 'risk', 'impact', 'affected_services', 'approvals'):
         assert '<' in rows[field], rows[field]
 
 

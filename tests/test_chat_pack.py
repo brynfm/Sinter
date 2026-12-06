@@ -47,7 +47,7 @@ BROWSER_FLAGS = {'--render', '--render-url', '--shots', '--url'}  # chat has no 
 RECORD = """# Patch vault cluster firmware to 4.2.1
 
 Drafted 2026-10-17 · Ticket: none · Task: none · Project: none · Status: draft
-**Verdict:** risk=Low · impact=transparent · abort-safe=yes · window 2026-10-20 18:00→19:00 (out-of-hours)
+**Verdict:** risk=Low · impact=Low · abort-safe=yes · window 2026-10-20 18:00→19:00 (out-of-hours)
 Sources: docs/runbooks/vault-firmware.md; vendor release notes 4.2.1
 Runbook: 2026-10-20-patch-vault-runbook.md
 
@@ -63,49 +63,46 @@ defect. The work runs on 2026-10-20 from 18:00 to 19:00, and users notice nothin
 **Material changes.** Audit log format gains a node field.
 **Known issues.** The web console caches the old version string until a reload.
 
-## Risk and Impact (STAC)
+## Risk and Impact
 
-**Scope.** Firmware on the two vault nodes, one node at a time.
-**Technical impact and blast radius.** Each node reboots once; the peer serves during the reboot.
-**Worst case.** A node fails to boot on the new image.
-**Abort-safe and contingency.** Yes. The console reflash restores the old image in ten minutes.
-**Working hours.** Out of hours from 18:00.
+**Affected services and users.** Firmware on the two vault nodes, one node at a time.
+**Impact during the change.** Each node reboots once; the peer serves during the reboot.
+**Risk.** A node fails to boot on the new image.
+**Backout readiness.** Yes. The console reflash restores the old image in ten minutes.
+**Change window.** Out of hours from 18:00.
 **Approvals.** Peer reviewer plus team lead.
 **Communication.** Monitoring on-call before and after.
 
-## Identity
+## Summary and Services
 
-**Related services.** Vault cluster.
-**Category.** Infrastructure.
 **Summary.** Patch vault cluster firmware to 4.2.1.
+**Affected services.** Vault cluster.
+**Category.** Infrastructure.
 
 ## Schedule
 
 **Start.** 2026-10-20 18:00
 **End.** 2026-10-20 19:00
-**Change type.** _(pending)_
 
 ## Classification
 
-**Environment.** Production.
-**Internet-facing.** No.
-**Reason.** Maintenance.
+**Change type.** Normal.
 **Risk.** Low.
-**Impact.** Transparent, not degradation.
+**Impact.** Low, not Medium.
 
-## Implementation Shape
+## Implementation Plan
 
 **Stages.** Two, one per node; each takes twenty minutes.
 **Service.** Reads continue through the peer during each reboot.
 Full steps: [runbook](2026-10-20-patch-vault-runbook.md)
 
-## Validation
+## Test Plan
 
 **Proven.** Rehearsed on the lab pair last week.
 **Success.** Both nodes report 4.2.1 and the health check is green.
 **Backout trigger.** A health check red for five minutes.
 
-## Backout
+## Backout Plan
 
 **Path.** Reflash the previous image from the console, one node at a time.
 **Abort-safe.** Yes; fifteen minutes per node.
