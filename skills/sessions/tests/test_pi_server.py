@@ -1272,3 +1272,31 @@ def test_gpu_release_and_free_keep_a_server_hold_while_it_is_up(tmp_path, machin
     machine.running.discard((FIRST_SERVER_PID, FIRST_SERVER_PID * 10))  # its process ended unseen
     assert cli(tmp_path, 'gpu', 'release', **session) == 0
     assert capsys.readouterr().out == 'GPU holds released: 1.\n' and holders() == []
+
+
+def test_server_file_held_open_is_a_refusal_the_cleanup_prints(tmp_path, machine, monkeypatch, capsys):
+    """Final review M9: server.json held open past the retries (a scanner) is a Refusal the run's end prints, never a
+    traceback; the record stays for the next pi verb to retry."""
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    real = Path.unlink
+
+    def held(self, *args, **kwargs):
+        if self.name == 'sinter-local.json':
+            raise PermissionError(13, 'The process cannot access the file')
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', held)
+    monkeypatch.setattr(stop, 'REPLACE_PAUSE_SECONDS', 0)
+    assert server.drop_lease(ENV, p.name, key_of(tmp_path), NOW, opened) == []
+    assert 'cannot be removed' in capsys.readouterr().err and is_up(p)
+
+
+def test_spawn_failure_after_the_server_started_stops_it(tmp_path, machine):
+    """Ledger T4-OS1: the launcher failing after the server started (its pidfile written) stops what the pidfile names,
+    so no loaded server is left untracked."""
+    p = set_up(provider())
+    machine.crash = OSError('the server launcher failed (exit 3)')
+    with pytest.raises(Refusal, match='did not start'):
+        start(p, lease(tmp_path))
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p) and holders() == []

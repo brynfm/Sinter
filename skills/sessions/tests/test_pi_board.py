@@ -396,3 +396,14 @@ def test_board_text_shows_freed_waiter(tmp_path, state):
     freed_record((tmp_path, SID_B, 'j9', gpu._stamp(NOW)))
     models(state)
     assert f'GPU free: {SID_B[:8]} j9 ({short_name(tmp_path)}) waits' in text_board(tmp_path)  # the whole board path
+
+
+def test_board_local_model_lines_unreadable_say_so(tmp_path, state, monkeypatch):
+    """Ledger T8-M2: the server lines failing leave one short line, never a silence that reads as no server."""
+    import sessions_pi_server
+
+    def broken(env, now):
+        raise OSError('a scanner holds it')
+
+    monkeypatch.setattr(sessions_pi_server, 'status_lines', broken)
+    assert lines_of(state)[-1] == 'Local model: record unreadable.'

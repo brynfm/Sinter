@@ -20,6 +20,7 @@ from sessions_pi_state import (ENDED_STATES, MODELS_FILE, RUN, RUNS_FOLDER, STAT
 
 MONEY = '${usd:.2f}'
 UNREVIEWED = 'pi: {runs} done, not reviewed: pi verdict RUN accepted|rejected, then pi land RUN or pi clean RUN.'
+LOCAL_UNREADABLE = 'Local model: record unreadable.'
 
 
 def _today(stamp: object, now: datetime) -> bool:
@@ -152,8 +153,8 @@ class PiSnapshot:
         try:
             import sessions_pi_server  # lazy: it imports the GPU module and the process seams
             return lines + sessions_pi_server.status_lines(env, now)
-        except Exception:
-            return lines
+        except Exception:  # ledger T8-M2: said, never a silence that reads as no server
+            return [*lines, LOCAL_UNREADABLE]
 
 
 def pi_snapshot(env: Mapping[str, str] | None = None, state: Path | None = None) -> PiSnapshot:

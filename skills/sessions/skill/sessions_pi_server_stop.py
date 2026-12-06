@@ -25,6 +25,7 @@ KILL_TREE = sessions_pi_server_os.kill_tree
 PROCESS_ARGUMENTS = sessions_pi_server_os.command_argv
 
 SERVER_FILE_UNREADABLE = '{path} cannot be read ({detail}): run again in a moment.'
+SERVER_FILE_STUCK = '{path} cannot be removed ({detail}): run again in a moment.'
 NOT_OURS = ('Not stopped: pid {pid} in {path} is not the server Sinter started for {provider} (its command line '
             'differs). Its record was cleared; end that program by hand if it is yours.')
 UNCHECKABLE = ('Not stopped: Sinter cannot check from here that pid {pid} in {path} is the server it started for '
@@ -116,15 +117,17 @@ def _write(path: Path, record: dict[str, Any]) -> None:
 
 
 def _remove_server_file(path: Path) -> None:
+    """Gone, or Refusal(SERVER_FILE_STUCK) (final review M9: the lazy cleanups print a Refusal, never a traceback;
+    the record stays for the next pi verb)."""
     for attempt in range(REPLACE_TRIES):
         try:
             path.unlink()
             return
         except FileNotFoundError:
             return
-        except PermissionError:  # Windows: a lock-free reader has it open this moment
-            if attempt + 1 == REPLACE_TRIES:
-                raise
+        except OSError as error:  # PermissionError on Windows: a lock-free reader has it open this moment
+            if not isinstance(error, PermissionError) or attempt + 1 == REPLACE_TRIES:
+                raise Refusal(SERVER_FILE_STUCK.format(path=path, detail=error)) from None
             time.sleep(REPLACE_PAUSE_SECONDS)
 
 
@@ -192,12 +195,12 @@ def _uncheckable(env: Mapping[str, str], name: str, pid: int, view: object, answ
 
 
 def _stop_locked(env: Mapping[str, str], name: str, record: dict[str, Any], p: LocalProvider | None,
-                 now: datetime, answering: bool | None = None) -> list[Waiter]:
+                 now: datetime, answering: bool | None = None, keep: Waiter | None = None) -> list[Waiter]:
     """Under server.lock: the process ends (a start that never finished: the pidfile's), after its exit the record
-    goes and the waiters freed return. OTHER -> never killed, the record goes, NotOurs carries the waiters (M5, N3).
-    UNKNOWN -> never killed; unless the lock-free probe found its port silent (`answering` False; None: no probe
-    ran) Refusal(UNCHECKABLE), record and waiters stay (D2b: wake only after exit). Outlives the bounded wait ->
-    Refusal(STOP_FAILED), the record stays."""
+    goes and the waiters freed return, but `keep` (_clear). OTHER -> never killed, the record goes, NotOurs carries
+    the waiters (M5, N3). UNKNOWN -> never killed; unless the lock-free probe found its port silent (`answering`
+    False; None: no probe ran) Refusal(UNCHECKABLE), record and waiters stay (D2b: wake only after exit). Outlives
+    the bounded wait -> Refusal(STOP_FAILED), the record stays."""
     pid, start, view = _process_of(env, name, record, locked=True)
     if pid is not None and _alive(pid, start, view):
         owned = _ownership(record, pid, view, p)
@@ -206,8 +209,8 @@ def _stop_locked(env: Mapping[str, str], name: str, record: dict[str, Any], p: L
             if _alive(pid, start, view):
                 raise Refusal(STOP_FAILED.format(provider=name, pid=pid))
         elif owned == OTHER:
-            woken = _clear(env, name, record, now)
+            woken = _clear(env, name, record, now, keep)
             raise carrying(NotOurs(NOT_OURS.format(pid=pid, path=server_json(env, name), provider=name)), woken)
         elif answering is not False:
             raise Refusal(_uncheckable(env, name, pid, view, answering))
-    return _clear(env, name, record, now)
+    return _clear(env, name, record, now, keep)

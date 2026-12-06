@@ -454,14 +454,21 @@ def _start(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, starte
                              lambda: _other_holder(env, p.name), force=force)
         if not taken:
             raise _busy(holder, lease, p.name)
-        try:
-            pid, start = SPAWN(list(p.start), log, pidfile)
-        except OSError as error:
-            raise Refusal(SPAWN_FAILED.format(provider=p.name, detail=error)) from None
     except GpuUnreachable as error:  # the waiters its record's removal freed ride on the refusal (N1)
         raise carrying(Refusal(str(error)), _clear(env, p.name, record, now, waiter)) from None
     except GpuBusy as busy:  # M3: a wait (75), as at the check
         raise carrying(MachineBusy(str(busy)), _clear(env, p.name, record, now, waiter)) from None
+    except Exception as error:
+        raise carrying(error, _clear(env, p.name, record, now, waiter))
+    try:
+        pid, start = SPAWN(list(p.start), log, pidfile)
+    except OSError as error:  # ledger T4-OS1: a launcher failing after the server started: stop its pidfile's
+        failed = Refusal(SPAWN_FAILED.format(provider=p.name, detail=error))
+        try:
+            woken = _stop_locked(env, p.name, record, p, now, keep=waiter)
+        except Refusal as unstopped:
+            raise carrying(Refusal(f'{failed}\n{unstopped}'), woken_of(unstopped)) from None
+        raise carrying(failed, woken) from None
     except Exception as error:
         raise carrying(error, _clear(env, p.name, record, now, waiter))
     record = {**{name: value for name, value in record.items() if name not in INTENT_KEYS}, 'pid': pid,
