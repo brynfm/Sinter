@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from sinterlib import antigravity, config, doctor_memory
+from sinterlib import antigravity, config, doctor_memory, location
 from sinterlib.config import HOOK_SCRIPT_SUFFIXES, UNMANAGED_SKILLS, posix
 from sinterlib import old_install
 from sinterlib.old_install import old_record_file, reading, translated_record
@@ -64,6 +64,8 @@ class Probes:
     os_detail: str = platform_module.platform()
     linux_roots: tuple = tuple(Path(root) for root in LINUX_ROOTS)
     cwd: Callable[[], Path] = Path.cwd  # the working project, for the memory key
+    network: Callable[[Path], bool | None] = location.network_mount  # Sinter folder on a network mount? (spec Clone location)
+    temp_roots: tuple[str, ...] | None = None  # None = the platform's default temporary roots
 
 
 def default_probes(env: Mapping[str, str]) -> Probes:
@@ -162,8 +164,15 @@ def _remote_reachable(probes: Probes, sinter: Path) -> bool | str:
     return False if REMOTE_REFUSED.search(ran.err) else 'unknown'
 
 
-def _sinter(probes: Probes, sinter: Path) -> dict:
-    """A clone (.git, a folder or a worktree's file): version `<sha> <date>` from git; a zip: VERSION's first line."""
+def _sinter(probes: Probes, sinter: Path, claude: Path) -> dict:
+    """A clone (.git, a folder or a worktree's file): version `<sha> <date>` from git; a zip: VERSION's first line.
+    Plus where it sits: `location` (codes with levels, one network probe) and the default folder to offer."""
+    return {**_sinter_version(probes, sinter),
+            'location': location.report(sinter, probes.env, probes.home, claude, probes),
+            'default_folder': posix(location.default_folder(probes.home))}
+
+
+def _sinter_version(probes: Probes, sinter: Path) -> dict:
     if (sinter / '.git').exists():
         log = probes.run(['git', '-C', str(sinter), 'log', '-1', '--format=%H %cs'], None, TOOL_TIMEOUT_S)
         remote = probes.run(['git', '-C', str(sinter), 'remote', 'get-url', 'origin'], None, TOOL_TIMEOUT_S)
@@ -265,6 +274,25 @@ def _named_children(folder: Path, budget: _Budget) -> list[Path]:
     return sorted(found)
 
 
+def _same_path(left: Path, right: Path) -> bool:
+    return os.path.normcase(os.path.abspath(left)) == os.path.normcase(os.path.abspath(right))
+
+
+def _is_candidate_parent(parent: Path, probes: Probes) -> bool:
+    return parent != Path(parent.anchor) and not _same_path(parent, probes.home)
+
+
+def _session_folder(probes: Probes, sinter: Path) -> Path | None:
+    """The working folder when it is a repo other than the Sinter folder; None when unreadable."""
+    try:
+        cwd = probes.cwd()
+        if _same_path(cwd, sinter) or not (cwd / '.git').exists():
+            return None
+    except (OSError, ValueError):
+        return None
+    return cwd
+
+
 def _candidates(probes: Probes, sinter: Path, claude: Path, record: dict, budget: _Budget) -> list[tuple[Path, str]]:
     """Strongest first, so the budget reaches them: the recorded root, the Sinter folder's parent, then the names."""
     found: list[tuple[Path, str]] = []
@@ -272,8 +300,11 @@ def _candidates(probes: Probes, sinter: Path, claude: Path, record: dict, budget
     if root is not None:
         found.append((root, 'the recorded root'))
     parent = sinter.parent
-    if parent != Path(parent.anchor) and os.path.normcase(str(parent)) != os.path.normcase(str(probes.home)):
+    if _is_candidate_parent(parent, probes):
         found.append((parent, "the Sinter folder's parent"))
+    session = _session_folder(probes, sinter)
+    if session is not None and _is_candidate_parent(session.parent, probes):
+        found.append((session.parent, "the session folder's parent"))
     found += [(path, 'in home') for path in _named_children(probes.home, budget)]
     if probes.platform == 'win32':
         for drive in probes.drives():
@@ -283,9 +314,9 @@ def _candidates(probes: Probes, sinter: Path, claude: Path, record: dict, budget
     return found
 
 
-def _survey_folder(path: Path, why: str, budget: _Budget) -> dict:
+def _survey_folder(path: Path, why: str, budget: _Budget, sinter: Path) -> dict:
     """One listing; each child costs a stat for its `.git`. Past ENTRY_CAP entries: `1000+`, repos among those
-    seen."""
+    seen. The Sinter folder itself is no entry: it is not the user's project."""
     out: dict[str, Any] = {'path': posix(path), 'why': why, 'repos': None, 'entries': None, 'empty': None,
                            'partial': True, 'error': None}
     entries, repos, partial = 0, [], False
@@ -295,6 +326,8 @@ def _survey_folder(path: Path, why: str, budget: _Budget) -> dict:
                 if budget.over():
                     partial = True
                     break
+                if _same_path(Path(child.path), sinter):
+                    continue
                 entries += 1
                 if entries > ENTRY_CAP:
                     break
@@ -348,7 +381,7 @@ def _folders(probes: Probes, sinter: Path, claude: Path, record: dict) -> list[d
             out.append(unreached)
             continue
         finished, surveyed = _within(
-            lambda path=path, why=why: _survey_folder(path, why, budget) if os.path.isdir(path) else None,
+            lambda path=path, why=why: _survey_folder(path, why, budget, sinter) if os.path.isdir(path) else None,
             budget.remaining())
         if not finished:  # hung past the budget: the loop goes on
             out.append(unreached)
@@ -398,7 +431,7 @@ def survey(sinter: Path, probes: Probes) -> dict:
         'code': _code(probes),
         'sandbox': config.sandbox_source(probes.env),
         'marketplace_policy': _marketplace_policy(),
-        'sinter': _sinter(probes, sinter),
+        'sinter': _sinter(probes, sinter, claude),
         'claude_dir': _claude_dir(claude, record),
         'folders': _folders(probes, sinter, claude, record),
         'memory': doctor_memory.memory_state(probes, claude),

@@ -5,6 +5,7 @@ import io
 import json
 import contextlib
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -48,6 +49,7 @@ def probes(tmp_path, monkeypatch, *, answers=None, which=None, drives=(), platfo
     monkeypatch.setattr(config, 'managed_folders', lambda: [tmp_path / 'managed'])
     runner = FakeRunner(answers)
     made = Probes(env={'USERPROFILE': str(home), 'HOME': str(home), **(env or {})}, home=home, platform=platform,
+                  network=lambda path: False, temp_roots=(),
                   run=runner, which=lambda name: (which or {}).get(name), drives=lambda: list(drives),
                   clock=FakeClock(step), python=('3.12.4', 'C:/Tools/Python312/python.exe'),
                   os_detail='Windows-11-10.0.26100-SP0', linux_roots=tuple(linux_roots), cwd=lambda: project)
@@ -191,7 +193,8 @@ def test_a_clone_reports_its_commit_remote_and_reachable_remote(tmp_path, monkey
     found = doctor.survey(folder, made)['sinter']
     assert found == {'folder': folder.as_posix(), 'kind': 'clone',
                      'version': '0123456789abcdef0123456789abcdef01234567 2026-10-29',
-                     'remote': 'https://example.com/team/Sinter.git', 'remote_reachable': True}
+                     'remote': 'https://example.com/team/Sinter.git', 'remote_reachable': True,
+                     'location': [], 'default_folder': (made.home / 'sinter').as_posix()}
 
 
 def test_ls_remote_can_never_open_a_credential_prompt_and_has_a_ten_second_timeout(tmp_path, monkeypatch):
@@ -220,9 +223,36 @@ def test_a_zip_reads_version_and_tries_no_remote(tmp_path, monkeypatch):
     found = doctor.survey(folder, made)['sinter']
     assert found == {'folder': folder.as_posix(), 'kind': 'zip',
                      'version': '0123456789abcdef0123456789abcdef01234567 2026-10-30',
-                     'remote': None, 'remote_reachable': 'unknown'}
+                     'remote': None, 'remote_reachable': 'unknown',
+                     'location': [], 'default_folder': (made.home / 'sinter').as_posix()}
     assert not [call for call in runner.calls if 'ls-remote' in call[0]]
     assert doctor.survey(a_zip(tmp_path / 'GitHub zip'), made)['sinter']['version'] is None
+
+
+# location
+
+def test_sinter_block_carries_location_and_default_folder(tmp_path, monkeypatch):
+    made, _ = probes(tmp_path, monkeypatch, platform=sys.platform)
+    found = doctor.survey(a_zip(tmp_path), made)['sinter']
+    assert found['location'] == []
+    assert found['default_folder'] == (made.home / 'sinter').as_posix()
+
+
+def test_location_lists_code_and_level(tmp_path, monkeypatch):
+    made, _ = probes(tmp_path, monkeypatch, platform=sys.platform)
+    cleaned = doctor.survey(a_zip(made.home / 'Downloads'), made)['sinter']
+    assert cleaned['location'] == [{'code': 'cleaned', 'level': 'warn'}]
+    (tmp_path / 'work' / '.git').mkdir(parents=True)
+    inside = doctor.survey(a_zip(tmp_path / 'work'), made)['sinter']
+    assert inside['location'] == [{'code': 'inside_repo', 'level': 'refuse'}]
+
+
+def test_the_network_probe_runs_once_per_survey(tmp_path, monkeypatch):
+    made, _ = probes(tmp_path, monkeypatch, platform=sys.platform)
+    asked = []
+    made = dataclasses.replace(made, network=lambda path: asked.append(path) or False)
+    doctor.survey(a_zip(tmp_path), made)
+    assert len(asked) == 1
 
 
 # claude_dir
@@ -288,6 +318,76 @@ def test_the_sinter_folders_parent_is_a_candidate_unless_it_is_home(tmp_path, mo
     assert entry(found, parent)['why'] == "the Sinter folder's parent"
     in_home = doctor.survey(a_zip(made.home), made)
     assert made.home.as_posix() not in [one['path'] for one in in_home['folders']]
+
+
+def test_survey_leaves_out_the_sinter_folder(tmp_path, monkeypatch):
+    made, _ = probes(tmp_path, monkeypatch)
+    parent = tmp_path / 'Team Work'
+    for name in ('one', 'two'):
+        (parent / name / '.git').mkdir(parents=True)
+    clone_folder = clone(parent)
+    found = entry(doctor.survey(clone_folder, made), parent)
+    assert found['repos']['count'] == 2 and found['entries'] == 2
+    assert clone_folder.name not in found['repos']['names']
+
+
+def test_a_parent_holding_only_the_clone_reads_empty(tmp_path, monkeypatch):
+    made, _ = probes(tmp_path, monkeypatch)
+    parent = tmp_path / 'Team Work'
+    found = entry(doctor.survey(clone(parent), made), parent)
+    assert found['empty'] is True and found['entries'] == 0 and found['repos']['count'] == 0
+
+
+def session_probes(tmp_path, monkeypatch, session: Path):
+    made, _ = probes(tmp_path, monkeypatch)
+    return dataclasses.replace(made, cwd=lambda: session)
+
+
+def a_repo(path: Path) -> Path:
+    (path / '.git').mkdir(parents=True)
+    return path
+
+
+def test_session_folder_parent_is_a_candidate_when_it_is_a_repo(tmp_path, monkeypatch):
+    session = a_repo(tmp_path / 'Elsewhere' / 'my-project')
+    made = session_probes(tmp_path, monkeypatch, session)
+    found = doctor.survey(a_zip(tmp_path / 'Team Work'), made)
+    assert entry(found, session.parent)['why'] == "the session folder's parent"
+    assert entry(found, session.parent)['repos'] == {'count': 1, 'names': ['my-project']}
+
+
+def test_session_folder_parent_skips_home_and_drive_root(tmp_path, monkeypatch):
+    made, _ = probes(tmp_path, monkeypatch)
+    in_home = dataclasses.replace(made, cwd=lambda: a_repo(made.home / 'my-project'))
+    found = doctor.survey(a_zip(tmp_path / 'Team Work'), in_home)
+    assert made.home.as_posix() not in [one['path'] for one in found['folders']]
+    anchor = Path(tmp_path.anchor)
+    rooted = dataclasses.replace(made, cwd=lambda: anchor)  # parent of the anchor is itself
+    assert anchor.as_posix() not in [one['path'] for one in doctor.survey(a_zip(tmp_path / 'Other'), rooted)['folders']]
+
+
+def test_session_folder_that_is_the_sinter_folder_adds_no_candidate(tmp_path, monkeypatch):
+    folder = clone(tmp_path / 'Team Work')
+    made = session_probes(tmp_path, monkeypatch, folder)
+    found = doctor.survey(folder, made)
+    assert [one['why'] for one in found['folders']] == ["the Sinter folder's parent"]
+
+
+def test_session_folder_not_a_repo_adds_no_candidate(tmp_path, monkeypatch):
+    session = tmp_path / 'Elsewhere' / 'plain'
+    session.mkdir(parents=True)
+    made = session_probes(tmp_path, monkeypatch, session)
+    found = doctor.survey(a_zip(tmp_path / 'Team Work'), made)
+    assert session.parent.as_posix() not in [one['path'] for one in found['folders']]
+
+
+def test_a_session_folder_that_cannot_be_read_adds_no_candidate(tmp_path, monkeypatch):
+    made, _ = probes(tmp_path, monkeypatch)
+
+    def gone():
+        raise FileNotFoundError('cwd deleted')
+    found = doctor.survey(a_zip(tmp_path / 'Team Work'), dataclasses.replace(made, cwd=gone))
+    assert [one['why'] for one in found['folders']] == ["the Sinter folder's parent"]
 
 
 def test_a_drive_root_parent_is_no_candidate(tmp_path, monkeypatch):

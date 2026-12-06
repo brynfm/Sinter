@@ -48,7 +48,8 @@ def a_survey(tmp_path, monkeypatch) -> dict:
     probes = doctor.Probes(env={'USERPROFILE': str(home), 'HOME': str(home)}, home=home, platform='win32',
                            run=lambda args, env, timeout: None, which=lambda name: None, drives=lambda: [],
                            clock=lambda: 0.0, python=('3.12.4', 'C:/Tools/Python312/python.exe'),
-                           os_detail='Windows-11', linux_roots=(), cwd=lambda: sinter)  # never this repo
+                           os_detail='Windows-11', linux_roots=(), cwd=lambda: sinter,  # never this repo
+                           network=lambda path: False, temp_roots=())
     return doctor.survey(sinter, probes)
 
 
