@@ -12,6 +12,7 @@ from pathlib import Path
 LIBRARY = 'docs/knowledge'
 GLOSSARY = f'{LIBRARY}/glossary.md'
 INDEX = f'{LIBRARY}/INDEX.md'
+ARCHIVE = f'{LIBRARY}/archive/'  # notes kept out of every search, index and check (j343)
 RULES = '.claude/rules'
 
 NO_FRONTMATTER = 'no frontmatter'
@@ -382,11 +383,12 @@ def is_decision(note: Note) -> bool:
 
 
 def load_notes(root: Path) -> list[Note]:
-    """Every `docs/knowledge/**/*.md` except the top-level glossary.md and INDEX.md, sorted by path."""
+    """Every `docs/knowledge/**/*.md` except the top-level glossary.md and INDEX.md and all under ARCHIVE, sorted by
+    path."""
     folder = root / LIBRARY
     paths = sorted(path.relative_to(root).as_posix() for path in folder.rglob('*.md') if path.is_file()) \
         if folder.is_dir() else []
-    return [read_note(root, path) for path in paths if path not in (GLOSSARY, INDEX)]
+    return [read_note(root, path) for path in paths if path not in (GLOSSARY, INDEX) and not path.startswith(ARCHIVE)]
 
 
 # --- glossary ---------------------------------------------------------------------------------------------------

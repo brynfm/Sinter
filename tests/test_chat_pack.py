@@ -562,7 +562,7 @@ def test_packed_knowledge_text_carries_the_decision_notes(real):  # j194 review 
         text = ' '.join(files[f'skills/knowledge/{name}'].decode('utf-8').split())
         assert 'find --decisions' in text and 'knowledge.py decide' in text, name
     for name in ('SKILL.md', 'capture.md'):
-        assert 'never rewritten' in files[f'skills/knowledge/{name}'].decode('utf-8'), name
+        assert 'a replacing choice updates' in files[f'skills/knowledge/{name}'].decode('utf-8'), name
 
 
 TESTS_MAP = {'version': 1, 'full': {'budget_minutes': 5},

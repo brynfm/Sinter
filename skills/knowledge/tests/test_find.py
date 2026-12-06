@@ -223,3 +223,19 @@ def test_find_decisions_cli_prints_the_miss_line(note, capsys):
     assert len(find(capsys, '--decisions', 'logo', limit=4)[1]) == 4
     assert len(find(capsys, 'logo')[1]) == 6
     assert find(capsys, '--decisions', 'zzz', 'words') == (1, ['no decision found: zzz words'])
+
+
+# --- archive (j343) -------------------------------------------------------------------------------------------------
+
+def test_an_archived_note_is_in_no_find_no_find_decisions_and_no_index(note, project, capsys):
+    note('archive/old-vault', 'Archived vault note.', '# Old vault\n')
+    decision(note, 'current-vault', 'Vault runs three voters', tags=['vault'])
+    note('archive/decisions/2026-11-01-vault-approval', 'Vault plan approved.',
+         '# Vault plan approved\n## Decision\nx\n## Why\ny\n', kind='decision', decided='2026-11-01',
+         decided_by='owner', status='current', tags=['vault'])
+    code, lines = find(capsys, 'vault')
+    decided = paths(search.find_decisions(project, 'vault voters approved'))
+    knowledge.main(['index'])
+    index = (project / 'docs/knowledge/INDEX.md').read_text(encoding='utf-8')
+    assert (code, [line.split(' -- ')[0] for line in lines], decided, 'archive/' in index, 'current-vault' in index) \
+        == (0, ['docs/knowledge/decisions/current-vault.md'], ['current-vault.md'], False, True)

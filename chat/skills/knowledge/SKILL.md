@@ -36,7 +36,8 @@ another conversation unless the user saves it there.
 | `.claude/rules/areas/<area>.md` | lessons for one area; `paths:` -> loads when work touches a match |
 | `docs/knowledge/<topic>.md` | library: researched facts, best practice, chosen practice, analysis findings |
 | `docs/knowledge/glossary.md` | project words, one line each |
-| `docs/knowledge/decisions/` | owner decisions, one note each; never rewritten, superseded or amended |
+| `docs/knowledge/decisions/` | owner decisions on lasting direction, one note each; a replacing choice updates its note |
+| `docs/knowledge/archive/` | archived notes; find, INDEX and check skip them |
 | `docs/knowledge/INDEX.md` | generated; never read whole |
 | `docs/evidence/` | proof behind a rule |
 

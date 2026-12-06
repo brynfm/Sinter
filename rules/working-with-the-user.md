@@ -4,9 +4,11 @@ Defaults for every project; a project's CLAUDE.md or memory may override one.
 
 - Who the user is (reviews code or not): the profile rule.
 - A spec or plan written -> launch its independent review unasked (agents table). Spot-check each finding (model output,
-  not evidence), fold it in, tell the user in plain words what it found and what changed. Ask the user only real
-  decisions: a design choice, a taste call. A project whose CLAUDE.md has `Decisions: autonomous project`: its lead
-  and coordinator answer design choices, taste calls and spec/plan approval; the user keeps what that section lists.
+  not evidence), fold it in (how each was settled -> the review file, one pointer line in the spec; a spec's
+  revision note keeps only its latest line: git has the rest), tell the user in plain words what it found and what
+  changed. Ask the user only real decisions: a design choice, a taste call. A project whose CLAUDE.md has
+  `Decisions: autonomous project`: its lead and coordinator answer design choices, taste calls and spec/plan
+  approval; the user keeps what that section lists.
 - Review findings: agents rule, Review rounds. Nothing open when the job closes.
 - Deliver usable steps: size work as something the user can try (open, click, run), not a list of features.
 - Feedback comes from using it: a question about feel or look goes in the project's notes or review queue, not to the

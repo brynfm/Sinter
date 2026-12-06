@@ -45,7 +45,7 @@ def test_new_rule_file_layout(project):
     knowledge_setup.setup(project)
     text = (project / RULE).read_bytes().decode('utf-8')
     template = (TEMPLATES / 'knowledge-rule.md').read_text(encoding='utf-8')
-    marker = '<!-- knowledge standard part v3' + MARKER_TAIL
+    marker = '<!-- knowledge standard part v4' + MARKER_TAIL
     assert text == (marker + '\n' + template.strip('\n') + '\n<!-- knowledge project part -->\n'
                     '## This project\n\n(no other stores yet)\n')
     assert '\r' not in text
@@ -98,7 +98,7 @@ def test_refresh_keeps_project_part_bytes(project, write):
     data = path.read_bytes()
     assert data.endswith(project_part.encode('utf-8'))
     assert data.startswith(b'before the marker\n' + knowledge_setup.standard_part().encode('utf-8'))
-    assert b'old rules' not in data and b'knowledge standard part v3' in data
+    assert b'old rules' not in data and b'knowledge standard part v4' in data
     assert knowledge_setup.setup(project, refresh=True) == ['nothing to do']
 
 
@@ -201,22 +201,24 @@ def test_template_names_the_decision_lookup_and_the_record_moment():
     text = (TEMPLATES / 'knowledge-rule.md').read_text(encoding='utf-8')
     assert 'knowledge.py find --decisions <words>' in text and 'cite hits used' in text
     assert 'redoes or contradicts' in text and 'ask the user first' in text
-    assert ('Owner decides (picks, approves, rejects, sets direction) -> `knowledge.py decide` before the turn ends; '
-            'the answer ends `Recorded: <path>`') in text
+    assert ('Owner sets lasting direction or changes a rule (what to build or not, names, money, privacy, how '
+            'sessions work) -> `knowledge.py decide` before the turn ends; the answer ends `Recorded: <path>`') in text
     assert '--by coordinator' in text and 'sessions.py decided' in text and '--where <note path>' in text
-    assert knowledge_setup.STANDARD_VERSION == 3
+    assert knowledge_setup.STANDARD_VERSION == 4
 
 
-CLAUSE = ('Exception: an answer written into a design document during its design phase: the document holds it; '
-          'one note when the user accepts the document.')
+# j343: notes for lasting direction only; a replacing choice updates its note
+CLAUSES = ('A replacing choice updates the earlier note.',
+           'No note for document approvals, design-phase answers (the document holds them), pacing and order.')
 CHAT_RULE = Path(__file__).resolve().parents[3] / 'chat' / 'skills' / 'knowledge' / 'templates' / 'knowledge-rule.md'
 
 
-def test_template_lets_a_design_document_hold_its_phase_answers():
+def test_template_keeps_notes_for_lasting_direction_and_updates_a_replaced_one():
     for path in (TEMPLATES / 'knowledge-rule.md', CHAT_RULE):
         text = path.read_text(encoding='utf-8')
-        owner = next(line for line in text.splitlines() if line.startswith('- Owner decides'))
-        assert owner.endswith(CLAUSE), path
+        owner = next(line for line in text.splitlines() if line.startswith('- Owner sets lasting direction'))
+        assert all(clause in owner for clause in CLAUSES), path
+        assert 'approves' not in owner and 'one note when the user accepts' not in owner, path
 
 
 def test_templates_hold_no_machine_path():

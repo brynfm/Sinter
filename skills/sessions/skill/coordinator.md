@@ -23,11 +23,11 @@ unblocks others first.
 - Name: project first, then `coordinator` (tabs narrow; names resolve machine-wide); else ask the user to /rename it.
 - Each turn: `board --brief` (no count line = none), decide, reply briefly.
 - Never read code. A plan's progress file or `git log --oneline` only when the board falls short.
-- Your notebook, `.claude/session-roles/_coordinator.md`: a standing part (the user's choices: `knowledge.py decide
+- Your notebook, `.claude/session-roles/_coordinator.md`: a standing part (lasting direction: `knowledge.py decide
   --by owner`, then its note path; no library -> the choice; open questions, ownership) edited in place; a dated part
-  (decisions, checkpoints) newest first; the day's list: `plan`.
-  Under 1,500 words: board and `day close` prompt the prune. Never rules: send a rule the user gives you to the
-  /sessions skill's maintainer (else the user).
+  (pacing, order: `sessions.py decided`, no note; checkpoints) newest first; the day's list: `plan`.
+  Under 1,500 words. Never rules: send a rule the user gives you to the /sessions
+  skill's maintainer (else the user).
 - After `/clear` or a compaction, read the notebook and the board first. After `/clear`:
   `register --coordinator` (keeps day, grants). Heartbeat: the mod's (§7); only without the mod: CronList still
   shows the /loop? Else ask the user to restart it.

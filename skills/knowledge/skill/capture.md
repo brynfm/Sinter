@@ -7,7 +7,7 @@ Route by who needs it, and when:
 | A mistake any session could make, whatever it works on | `CLAUDE.md` (sparingly: it loads every session) |
 | A mistake made while working in one area | `.claude/rules/areas/<area>.md`; CLAUDE.md index = one line per topic folder, never one per area file or section |
 | Researched fact, best practice, chosen practice, analysis finding | library note `docs/knowledge/<topic>.md` |
-| An owner decision (picks, approves, rejects, sets direction; "not building X") | decision note: `knowledge.py decide` -> `docs/knowledge/decisions/<date>-<slug>.md` |
+| An owner decision on lasting direction or a rule (what to build or not, names, money, privacy, how sessions work; "not building X"); never a document approval, design-phase answer, pacing or order | decision note: `knowledge.py decide` -> `docs/knowledge/decisions/<date>-<slug>.md` |
 | A project word a session could misread | `docs/knowledge/glossary.md` |
 | Proof bulk (measurements, A/B runs, captures) | `docs/evidence/<slug>.md`, linked from its rule |
 | How the agent works with the user | Claude memory; never project facts |
@@ -19,8 +19,9 @@ detect. One or two lines per mistake, not an essay.
 Steps:
 1. Say the store and why, in one line.
 2. `knowledge.py find <key words>`. Same topic -> update that note or section and refresh `checked`; a second note
-   on one subject becomes a contradiction later. Decisions: `find --decisions <words>`; a decision is never rewritten:
-   a changed one = a new note with `--supersedes <old>` (old replaced) or `--amends <old>` (old stays current).
+   on one subject becomes a contradiction later. Decisions: `find --decisions <words>`; a replacing choice updates
+   its note in place (decision, why, `decided`, `checked`; old wording stays in git); `--amends <old>` for an
+   addition that leaves the old one current. Archived notes: `docs/knowledge/archive/`, searches skip it.
 3. Grade the evidence: one measurement = a measurement (number, conditions, date); a rule needs its mechanism;
    cause unknown -> say so.
 4. Write it in the store's shape (below). A mistake (CLAUDE.md or area rule) ends with its guard: look for the

@@ -48,10 +48,11 @@ def test_skill_names_decide_and_the_decision_lookup():
     assert 'knowledge.py decide' in skill and 'knowledge.py find --decisions' in skill
 
 
-def test_capture_routes_an_owner_decision_to_decide_and_never_rewrites_one():
+def test_capture_routes_an_owner_decision_to_decide_and_updates_a_replaced_one():
     text = (SKILL / 'capture.md').read_text(encoding='utf-8')
     assert re.search(r'^\| An owner decision [^|]*\| [^|]*`knowledge\.py decide`', text, re.MULTILINE)
-    assert 'never rewritten' in text and '--supersedes' in text and '--amends' in text
+    assert 'a replacing choice updates' in text and 'never rewritten' not in text and '--amends' in text
+    assert 'docs/knowledge/archive/' in text
     assert '## Decision' in text and '## Why' in text and '## Options weighed' in text
     assert 'rerun `knowledge.py index`' in text
 

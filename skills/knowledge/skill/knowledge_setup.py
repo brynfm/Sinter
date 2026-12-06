@@ -10,7 +10,7 @@ from pathlib import Path
 from knowledge_notes import GLOSSARY, INDEX, RULES, UnsafePath, load_notes, write_inside
 from knowledge_search import render_index
 
-STANDARD_VERSION = 3
+STANDARD_VERSION = 4
 KNOWLEDGE_RULE = f'{RULES}/knowledge.md'
 TEMPLATE = Path(__file__).resolve().parent / 'templates' / 'knowledge-rule.md'
 STANDARD_MARKER = (f'<!-- knowledge standard part v{STANDARD_VERSION}: refreshed by knowledge.py setup --refresh; '

@@ -83,6 +83,7 @@ No AI credit in commits, PR bodies or files: no `Co-Authored-By` trailer, no "Ge
   for one.
 - Strip any AI credit a tool or template adds to a commit or PR body before it is written.
 - Where a subagent tool exists, use one for an independent review of a spec, a plan or a finished branch.
-- A spec or plan written -> its independent review, unasked; check each finding against the code before folding it in,
-  then tell the user in plain words what it found and what changed.
+- A spec or plan written -> its independent review, unasked; check each finding against the code before folding it in
+  (how each was settled -> the review file, one pointer line in the spec; a spec's revision note keeps only its latest
+  line), then tell the user in plain words what it found and what changed.
 - Report at the end: what changed, the commands run and their result, what was not checked.

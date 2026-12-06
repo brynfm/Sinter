@@ -464,8 +464,9 @@ def test_triage_md_ties_the_goal_to_the_boards_ready_count():
 
 def test_owner_decisions_go_to_notes_and_a_handover_quotes_the_printed_hits():  # j194 D4, D6
     coordinator = ' '.join(text('coordinator.md').split())
-    assert ('the user\'s choices: `knowledge.py decide --by owner`, then its note path; no library -> the choice;'
+    assert ('lasting direction: `knowledge.py decide --by owner`, then its note path; no library -> the choice;'
             in coordinator)  # final review M2: decide refused, the choice stays in the notebook
+    assert '(pacing, order: `sessions.py decided`, no note; checkpoints)' in coordinator  # j343: no note for pacing
     assert 'The handover quotes the decision lines `grant`, `plan add`, `queue` print.' in coordinator  # review I1
     assert len(coordinator.split()) <= 2000
     auto = coordinator.split('## 7. Auto days')[1].split('## 8.')[0]  # review Important 1: auto picks keep the order
