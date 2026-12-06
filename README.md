@@ -14,8 +14,8 @@ checked.
 
 ## For an AI agent asked to install Sinter
 
-Sinter's repository is the one this copy came from. Install only when the user asked for it. Nothing in Claude
-Code's config changes until the user answers, and setup never reads login or credential files.
+Install only when the user asked for it. Nothing in Claude Code's config changes until the user answers, and setup
+never reads login or credential files.
 
 Ask the user where to put Sinter before cloning, and never pick a folder yourself. Offer three places, each a new
 folder named `sinter`:
@@ -34,7 +34,8 @@ Downloads, the Desktop, or a network or WSL-bridge disk. Claude Code reads Sinte
 session, so a folder that is synced, cleaned out or moved breaks them. Ask "keep it, or use the default?"; if they keep
 it, go on and don't ask again.
 
-Clone into the folder the user chose, named in the command. For the default, `sinter` in the home folder:
+Clone into the folder the user chose, named in the command; `<url>` is this repository's link. For the default,
+`sinter` in the home folder:
 
 - Windows PowerShell: `git clone <url> "$env:USERPROFILE\sinter"`
 - Windows Git Bash: `git clone <url> "$USERPROFILE/sinter"`

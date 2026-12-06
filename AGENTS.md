@@ -3,7 +3,7 @@ If you develop Sinter, read CLAUDE.md first, if present: it governs, this file d
 # Sinter, for agents
 
 Sinter = setup kit for Claude Code; also Google Antigravity. Does nothing on its own in other agents.
-Repo: this repository's link (`<url>` below). Install only when the user asked.
+`<url>` below = this repository's link. Install only when the user asked.
 
 ## Where to clone (every agent)
 
