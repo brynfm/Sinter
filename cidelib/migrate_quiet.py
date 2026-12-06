@@ -265,7 +265,12 @@ def open_pi_runs(local_state: Path) -> list[str]:
     as `local_state / 'pi'`: this reads `<local_state>/pi/runs/` and guesses no other place. Returns the run ids whose
     record is not in an ended state. A record is `<run>.json`; liveness there comes from pids, here any unended or
     unreadable record blocks: it may be live (the refusal line says how to clear a dead one)."""
-    folder = local_state / PI_FOLDER / PI_RUNS_FOLDER
+    return open_runs_in(local_state / PI_FOLDER)
+
+
+def open_runs_in(pi_state: Path) -> list[str]:
+    """open_pi_runs for a Pi state folder given whole (an override need not be named `pi`): reads `<pi_state>/runs/`."""
+    folder = pi_state / PI_RUNS_FOLDER
     if not folder.is_dir():
         return []
     open_runs = []

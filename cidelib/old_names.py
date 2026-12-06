@@ -18,6 +18,7 @@ NEW_ENV_PREFIX = 'SINTER_'
 OLD_RECORD_KEY = 'cide'  # installed.json: the checkout path
 NEW_RECORD_KEY = 'sinter'
 OLD_BEFORE_FIELD = 'before_cide'  # installed.json: the first apply's backup folder
+NEW_BEFORE_FIELD = 'before_sinter'
 OLD_FIRST_BACKUP_MARK = 'BEFORE-CIDE.txt'
 OLD_RECORD_ID = 'cide/installed.json'
 OLD_MACHINE_ID = 'cide/machine.json'
@@ -47,6 +48,7 @@ OLD_MACHINE_TOKENS: dict[str, str] = {  # old token in a machine list -> its new
     'cide.cide-look': 'sinter.sinter',  # retired: its successor
 }
 OLD_HANDOFF_ALLOW = 'Edit(~/.claude/cide/handoffs/**)'
+NEW_HANDOFF_ALLOW = 'Edit(~/.claude/sinter/handoffs/**)'
 OLD_NOTICE_HOOK = 'cide-notice.py'
 NEW_NOTICE_HOOK = 'sinter-notice.py'
 OLD_INSTALLER = 'cide.py'
