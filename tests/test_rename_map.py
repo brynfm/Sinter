@@ -187,7 +187,10 @@ def test_import_only_file_other_hit_fails_plan(tmp_path):
 def test_paths_git_moved(tmp_path):
     pairs = [['cide.py', 'sinter.py'], ['cidelib/a.py', 'sinterlib/a.py'],
              ['hooks/cide-notice.py', 'hooks/sinter-notice.py']]
-    rules = make_map(tmp_path, paths=pairs)
+    shipped = json.loads(MAP_FILE.read_text(encoding='utf-8'))['exclude_paths']
+    stub_free = [entry for entry in shipped if entry != 'cide.p[y]']  # the stub entry keeps cide.py as written
+    assert len(stub_free) == len(shipped) - 1
+    rules = make_map(tmp_path, paths=pairs, exclude_paths=stub_free)
     repo = make_repo(tmp_path, {'cide.py': 'import cidelib\n', 'cidelib/a.py': 'x = 1\n',
                                 'cidelib/b.py': 'y = 2\n', 'hooks/cide-notice.py': 'z = 3\n'})
     assert rename.apply(repo, rules) == 0

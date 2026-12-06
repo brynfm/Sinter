@@ -351,7 +351,7 @@ def test_the_rule_names_the_line_the_hook_prints_not_the_scratchpad():
     assert 'the latest one wins' in rule and 'in the Claude config folder' in rule and 'outside git' not in rule
 
 
-def test_settings_allow_edits_in_the_handoffs_folder_and_nothing_more():
+def test_settings_allow_edits_in_the_handoffs_folder_and_nothing_more(tmp_path, monkeypatch):
     """j143 review I1 (d114): the scratchpad sat in the session's additionalDirectories, so its writes never asked; the
     handoffs folder is outside every working folder. One Edit rule (it covers Write) for exactly the hook's folder, in
     the `~/` form machines/linux.json ships: {claude} renders as C:/... on Windows, neither `//` nor `~/`."""
@@ -359,6 +359,7 @@ def test_settings_allow_edits_in_the_handoffs_folder_and_nothing_more():
     hook = hook_module()
     folder = '~/.claude/' + '/'.join(hook.HANDOFFS)
     assert shared['permissions']['allow'] == [f'Edit({folder}/**)']
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path)  # fresh home: the real one may hold an old install's folder
     default = hook.handoff_file(SESSION, {}).relative_to(Path.home()).as_posix()
     assert default == f'{folder[2:]}/{SESSION}/handoff.md'
     for machine in sorted((ROOT / 'machines').glob('*.json')):  # a list replaces, never merges (config.deep_merge)

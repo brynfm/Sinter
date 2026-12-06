@@ -310,7 +310,8 @@ def test_state_sites_still_match_after_the_rename_moved_and_rewrote_their_files(
     """No test flips at R (binding): the same check on a tree as R leaves it (mapped paths, rewritten text)."""
     module, rename_map = rename_tools()
     for name, _pattern, _how in state_sites():
-        text = (ROOT / name).read_text(encoding='utf-8')
+        listed = ROOT / name  # after R the file sits at its mapped path, already rewritten (rewrite_text is idempotent)
+        text = (listed if listed.is_file() else ROOT / rename_map.map_path(name)).read_text(encoding='utf-8')
         moved = tmp_path / rename_map.map_path(name)
         moved.parent.mkdir(parents=True, exist_ok=True)
         moved.write_text(module.rewrite_text(text, rename_map, name)[0], encoding='utf-8', newline='')
