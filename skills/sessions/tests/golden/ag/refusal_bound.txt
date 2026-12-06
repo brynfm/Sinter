@@ -1,0 +1,2 @@
+exit 2
+antigravity:orchestrator is bound to another Antigravity chat. It frees when that chat runs `ag leave`, or when the coordinator runs `external release antigravity:orchestrator`.

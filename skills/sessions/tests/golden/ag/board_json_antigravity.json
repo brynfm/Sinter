@@ -1,0 +1,12 @@
+[
+  {
+    "busy": true,
+    "id": "ag-3f9c2b1e-7d4a-4e8b-9a6c-1b2d3e4f5a6b",
+    "name": "antigravity:orchestrator",
+    "open": 0,
+    "place": "busy",
+    "quietSeconds": null,
+    "seenAt": "2026-10-06T19:59:50Z",
+    "status": "(outside, unverified) \"Mapping the hull\"; stuck on user: (outside, unverified) \"Waits for the chart\""
+  }
+]

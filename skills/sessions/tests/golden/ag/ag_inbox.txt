@@ -1,0 +1,7 @@
+exit 0
+From Claude session guns (this project): 
+  | Use the blue palette.
+j1: waits for a grant
+From Claude session 2a9d8f32 (this project): 
+  | Paint the hull
+  | Two coats.

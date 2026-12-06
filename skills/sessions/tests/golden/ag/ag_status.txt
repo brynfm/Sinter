@@ -1,0 +1,2 @@
+exit 0
+Status saved: the board shows it, marked as outside text.

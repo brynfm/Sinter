@@ -1,0 +1,12 @@
+$ SessionStart
+
+$ PreInvocation (first: briefing)
+{"injectSteps": [{"systemMessage": {"systemMessage": "Sinter: this chat is on the project's board as antigravity:orchestrator.\nEvery turn, first, before other work: python \"C:/cfg/skills/sessions/sessions.py\" ag inbox\nRun board commands in this main chat only, never from a subagent.\nThe sinter-inbox skill lists the other board commands."}}]}
+$ PreInvocation (nothing new)
+
+$ PreInvocation (a message)
+{"injectSteps": [{"systemMessage": {"systemMessage": "Sinter: 1 new for you: run `python \"C:/cfg/skills/sessions/sessions.py\" ag inbox`"}}]}
+$ PreInvocation (work cleared)
+{"injectSteps": [{"systemMessage": {"systemMessage": "Sinter: 1 new for you: run `python \"C:/cfg/skills/sessions/sessions.py\" ag inbox`\nSinter: work cleared: run `python \"C:/cfg/skills/sessions/sessions.py\" ag go --entry j1`"}}]}
+$ Stop
+

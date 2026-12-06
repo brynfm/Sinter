@@ -1,0 +1,2 @@
+exit 2
+antigravity:orchestrator still owns open jobs: j2. Finish each (ag done j<id> --note-file F), or ask the user to have them moved (ag status --stuck T --on user); then ag leave.

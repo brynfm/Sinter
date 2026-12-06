@@ -1,0 +1,2 @@
+exit 0
+Closed j1: Paint the hull.

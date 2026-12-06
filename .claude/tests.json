@@ -184,7 +184,7 @@
                  "skills/project-analysis/skill/**", "skills/project-design/skill/**",
                  "skills/production-change/skill/**", "skills/project-report/skill/**",
                  "skills/project-tracker/skill/**", "skills/knowledge/skill/**",
-                 "hooks/worktree-create.py", "settings/shared.json"],
+                 "hooks/worktree-create.py", "settings/shared.json", "harness/antigravity/ag_hook.py"],
       "command": ["{python}", "-m", "pytest", "skills/sessions/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--ignore=skills/sessions/tests/test_land_flow.py",
                   "--ignore=skills/sessions/tests/test_land_run.py", "--ignore=skills/sessions/tests/test_worktrees.py",

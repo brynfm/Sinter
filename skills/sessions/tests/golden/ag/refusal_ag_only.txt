@@ -1,0 +1,2 @@
+exit 2
+`ag` verbs are for an Antigravity chat; this runs under Claude Code (CLAUDE_CODE_SESSION_ID is set, or Claude Code runs above this process). A Claude session uses the other sessions.py verbs.

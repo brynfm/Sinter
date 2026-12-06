@@ -1,0 +1,2 @@
+exit 2
+`ag` verbs need ANTIGRAVITY_CONVERSATION_ID, the id Antigravity sets for its chat: 1-256 characters, no spaces or control characters. Run them from the Antigravity chat.

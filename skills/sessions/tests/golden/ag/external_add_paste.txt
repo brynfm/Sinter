@@ -1,0 +1,4 @@
+exit 0
+Added antigravity:mapper: an Antigravity chat joins the board as it (ag join); you clear each report it files.
+Paste this once into the Antigravity chat that takes the role:
+Run `python "C:/cfg/skills/sessions/sessions.py" ag join --role mapper` in this main chat, then read the sinter-inbox skill and follow it.

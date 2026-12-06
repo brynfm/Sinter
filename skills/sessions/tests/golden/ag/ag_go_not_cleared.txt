@@ -1,0 +1,2 @@
+exit 3
+Not cleared yet: this job waits for the coordinator, who sees it on the board. Stop now: when it grants the job, ag inbox shows its go line; you see it at a later turn.

@@ -1,0 +1,2 @@
+exit 0
+Go: this is the last one cleared.

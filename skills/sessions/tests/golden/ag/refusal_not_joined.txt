@@ -1,0 +1,15 @@
+$ ag status --doing x
+exit 2
+This chat holds no name here: join first (ag join --role ROLE, a role the coordinator added).
+$ ag inbox
+exit 2
+This chat holds no name here: join first (ag join --role ROLE, a role the coordinator added).
+$ ag go --entry j1
+exit 2
+This chat holds no name here: join first (ag join --role ROLE, a role the coordinator added).
+$ ag done j1
+exit 2
+This chat holds no name here: join first (ag join --role ROLE, a role the coordinator added).
+$ ag leave
+exit 2
+This chat holds no name here: join first (ag join --role ROLE, a role the coordinator added).

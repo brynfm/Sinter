@@ -1,0 +1,9 @@
+$ forget antigravity:orchestrator
+exit 2
+antigravity:orchestrator is an Antigravity chat: this verb acts on Claude Code sessions only. Reach it with grant, queue, send --to external:antigravity:orchestrator, or external release.
+$ park antigravity:orchestrator --reason Waits for the gun
+exit 2
+antigravity:orchestrator is an Antigravity chat: this verb acts on Claude Code sessions only. Reach it with grant, queue, send --to external:antigravity:orchestrator, or external release.
+$ key antigravity:orchestrator on
+exit 2
+antigravity:orchestrator is an Antigravity chat: this verb acts on Claude Code sessions only. Reach it with grant, queue, send --to external:antigravity:orchestrator, or external release.

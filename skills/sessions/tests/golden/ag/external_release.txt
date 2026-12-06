@@ -1,0 +1,2 @@
+exit 0
+Released antigravity:orchestrator: its row kept, the name free for a new chat (ag join --role orchestrator); no open jobs to move; it held no grant.
