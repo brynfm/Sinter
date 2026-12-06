@@ -11,6 +11,7 @@
 
 
 
+
 const vscode                          = require('vscode')
 const fs                           = require('node:fs')
 const path                             = require('node:path')
@@ -22,6 +23,7 @@ const {
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, terminalOptions, terminalAsk,
   openAllTargets, tabOwner, seenMerge, clearLineKeys,
 }           = require('./board.js')
+const { frontTab, putBackAfterOpen }               = require('./focusback.js')
 
 
 
@@ -77,44 +79,6 @@ const isClaudeTab = (tab        )          =>
   tab.input instanceof vscode.TabInputWebview && CLAUDE_PANEL.test(tab.input.viewType)
 const claudeTabs = ()           => vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(isClaudeTab)
 
-// The tab in front and its group's column (j169 rev 3 R5), taken before a coordinator open.
-
-const frontTab = ()               => {
-  const group = vscode.window.tabGroups.activeTabGroup
-  const tab = group && group.activeTab
-  return tab ? { tab, column: group.viewColumn } : null
-}
-// Same tab across tab events: the object when VS Code kept it, else label + what it shows.
-const tabKey = (tab        )         => {
-  const input          = tab.input
-  if (input && typeof input === 'object') {
-    if ('uri' in input) return `uri:${String(input.uri)}`
-    if ('viewType' in input) return `view:${String(input.viewType)}`
-  }
-  return ''
-}
-const sameTab = (a        , b        )          => a === b || (a.label === b.label && tabKey(a) === tabKey(b))
-// workbench.action.focus<N>EditorGroup: VS Code has these eight; N = viewColumn (both in grid order).
-const GROUP_ORDINALS = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth']
-
-// R5: a coordinator open that resolved with a new Claude tab in front gives the front back to the tab that held it:
-// its group focused first when another, then workbench.action.openEditorAtIndex (the active group's editor at that
-// index; any tab kind, webviews too). Both commands checked in the installed VS Code's workbench (2026-12-06). The
-// previous tab gone, or its group past the eighth: left as it is.
-const putBack = async (before       )                => {
-  const now = frontTab()
-  if (!now || !isClaudeTab(now.tab) || (now.column === before.column && sameTab(now.tab, before.tab))) return
-  const group = vscode.window.tabGroups.all.find(g => g.viewColumn === before.column)
-  const index = group ? group.tabs.findIndex(t => sameTab(t, before.tab)) : -1
-  if (index < 0) return
-  if (now.column !== before.column) {
-    const ordinal = GROUP_ORDINALS[before.column - 1]
-    if (!ordinal) return
-    await vscode.commands.executeCommand(`workbench.action.focus${ordinal}EditorGroup`)
-  }
-  await vscode.commands.executeCommand('workbench.action.openEditorAtIndex', index)
-}
-
 class BoardView                                   {
 
 
@@ -124,6 +88,7 @@ class BoardView                                   {
 
 
 
+                                    // coordinator opens whose focus back is pending (focusback.ts): SeenStamp skips them
 
 
   constructor() {
@@ -137,6 +102,7 @@ class BoardView                                   {
     // Session ids this window opened on the coordinator's ask (j169 D7): only these may it close on a close ask. Gone on
     // reload, as the processes it opened are.
     this.openedHere = new Set()
+    this.frontPending = new Set()
     this.openingAll = false // open all is going through the tabs
   }
 
@@ -344,12 +310,20 @@ class BoardView                                   {
         const openedAt = Date.now() // before editor.open: a late resolve must not pass the start of the run it made
         this.reopening.set(id, openedAt + REOPEN_HOLD_MS)
         const before = asked ? frontTab() : null
+        if (asked) this.frontPending.add(id) // m1: not stamped seen while its tab passes the front
         void Promise.resolve(vscode.commands.executeCommand('claude-vscode.editor.open', id)).then(() => {
           if (asked) {
             this.recordOpened(id, folder, openedAt)
-            if (before) void putBack(before).catch(() => {}) // best effort: the open itself took
+            // R5 focus back (focusback.ts). By name, not tabOwner: the data lists it closed; reopenAllowed saw no Claude
+            // tab of that name here, so one now is this open's.
+            const name = allowed.name
+            putBackAfterOpen(before, tab => isClaudeTab(tab) && Boolean(name) && tabNames(tab.label, name),
+              () => this.frontPending.delete(id))
           } else this.forgetOpened(id, folder) // reopened by hand: the user's, never auto-closed (review M2)
-        }, () => vscode.window.setStatusBarMessage(`Could not open ${allowed.name}.`, 5000))
+        }, () => {
+          this.frontPending.delete(id)
+          vscode.window.setStatusBarMessage(`Could not open ${allowed.name}.`, 5000)
+        })
         return
       }
       this.reopening.delete(id)
@@ -824,7 +798,9 @@ class SeenStamp {
 
 
 
-  constructor(locate                     , latest                            ) {
+
+  constructor(locate                     , latest                            , pending                         ) {
+    this.pending = pending
     this.locate = locate
     this.latest = latest
     this.timer = null
@@ -848,7 +824,7 @@ class SeenStamp {
     const front = group && group.activeTab
     if (!front || !isClaudeTab(front)) return
     const id = tabOwner(this.latest() ?? this.readBoard(folder), front.label)
-    if (!id || !SESSION_ID.test(id)) return
+    if (!id || !SESSION_ID.test(id) || this.pending(id)) return
     const file = path.join(folder, SEEN)
     let text                = null
     try {
@@ -980,7 +956,7 @@ function activate(context                     )       {
   const asks = new TerminalAsks(() => board.locate(), board)
   const reopens = new ReopenAsks(() => board.locate(), board)
   const closes = new CloseAsks(() => board.locate(), board)
-  const seen = new SeenStamp(() => board.locate(), () => board.latest)
+  const seen = new SeenStamp(() => board.locate(), () => board.latest, id => board.frontPending.has(id))
   notices.start()
   asks.start()
   reopens.start()
