@@ -20,7 +20,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Callable, Iterable, Iterator
 
 from sinterlib.old_names import MIGRATED_MARK
 
@@ -271,6 +271,7 @@ class SavedSources:
     files: list[Path] = field(default_factory=list)
     dirs: list[Path] = field(default_factory=list)  # copied whole: each file under one is a saved file
     sqlite: list[Path] = field(default_factory=list)
+    roots: list[Path] = field(default_factory=list)  # write roots: an absent path's absent folders below one recorded
 
 
 @dataclass
@@ -289,11 +290,29 @@ class SavedFile:
 class SavedSet:
     folder: Path  # the stamp folder: saved.json in it, copies under folder / SAVED_DIR
     files: dict[str, SavedFile]
+    absent_dirs: list[str] = field(default_factory=list)  # absent at save: copy_back removes each when empty
+
+
+def _absent_dirs(paths: Iterable[Path], roots: list[Path]) -> list[str]:
+    """Review T13b I-3: each path's highest ancestor absent now, strictly below a write root (never a root, never past
+    one). Install makes it (setup skill folder, notice copy); rollback removes it only when empty: never contents."""
+    bounds = _PathSet(roots)
+    found: dict[str, None] = {}
+    for path in paths:
+        top = None
+        for parent in path.parents:
+            if _norm(parent) in bounds.roots or not bounds.holds(parent) or os.path.lexists(parent):
+                break
+            top = parent
+        if top is not None:
+            found.setdefault(str(top))
+    return list(found)
 
 
 def save_copies(stamp_dir: Path, sources: SavedSources) -> SavedSet:
     """Each source copied under <stamp_dir>/saved/ by a flat name `<n><suffix>` (rev 5.1 M-6: long paths, drive
-    letters), the live-path map in saved.json; a path absent now recorded absent; -wal/-shm never copied."""
+    letters), the live-path map in saved.json; a path absent now recorded absent, its absent folders below a write
+    root in `absent_dirs`; -wal/-shm never copied."""
     paths: dict[str, Path] = {}
     for path in [*sources.files, *sources.sqlite, *sources.dirs]:
         if path.is_dir():
@@ -317,15 +336,18 @@ def save_copies(stamp_dir: Path, sources: SavedSources) -> SavedSet:
         _copy_file(path, copies / name)
         files[key] = SavedFile(key, True, status.st_size, CONTENT_HASH(copies / name), status.st_mtime, name,
                                from_sqlite.holds(key))
-    _write_json(stamp_dir / SAVED_FILE, {'files': {key: asdict(entry) for key, entry in files.items()}})
-    return SavedSet(stamp_dir, files)
+    absent = _absent_dirs((path for key, path in paths.items() if not files[key].present), sources.roots)
+    _write_json(stamp_dir / SAVED_FILE, {'files': {key: asdict(entry) for key, entry in files.items()},
+                                         'absent_dirs': absent})
+    return SavedSet(stamp_dir, files, absent)
 
 
 def read_saved(stamp_dir: Path) -> SavedSet | None:
     data = _read_json(stamp_dir / SAVED_FILE)
     if data is None:
         return None
-    return SavedSet(stamp_dir, {key: SavedFile(**entry) for key, entry in data.get('files', {}).items()})
+    return SavedSet(stamp_dir, {key: SavedFile(**entry) for key, entry in data.get('files', {}).items()},
+                    [str(path) for path in data.get('absent_dirs', [])])  # none in a saved.json from before the field
 
 
 def verb_restored(saved: SavedSet) -> list[Path]:
@@ -336,9 +358,9 @@ def verb_restored(saved: SavedSet) -> list[Path]:
 
 def copy_back(saved: SavedSet, skip: list[Path]) -> list[str]:
     """M6 step 2: each saved file whose live CONTENT_HASH differs copied back (SQLite: its COPY_SKIPPED sidecars
-    deleted first, then the backup API; others copy2, mtime kept); a path saved absent and present now deleted. A path
-    under `skip` (or a folder holding one) never written nor deleted: pass verb_restored(saved). Returns the paths
-    written; a second run writes nothing."""
+    deleted first, then the backup API; others copy2, mtime kept); a path saved absent and present now deleted; then
+    each `absent_dirs` folder pruned (_prune_empty). A path under `skip` (or a folder holding one) never written nor
+    deleted: pass verb_restored(saved). Returns the paths written or removed; a second run writes nothing."""
     skipped = _PathSet(skip)
     written = []
     for key, entry in saved.files.items():
@@ -360,7 +382,24 @@ def copy_back(saved: SavedSet, skip: list[Path]) -> list[str]:
                 live.with_name(live.name + sidecar).unlink(missing_ok=True)
         _copy_file(copy, live)
         written.append(key)
+    for folder in sorted(saved.absent_dirs, key=lambda key: len(Path(key).parts), reverse=True):
+        if not skipped.touches(folder):
+            written += _prune_empty(Path(folder))
     return written
+
+
+def _prune_empty(folder: Path) -> list[str]:
+    """`folder` and each folder under it, deepest first, removed only when empty: a file anywhere keeps its folders."""
+    if not folder.is_dir() or folder.is_symlink():
+        return []
+    removed = []
+    for directory, _folders, _files in os.walk(folder, topdown=False):
+        try:
+            os.rmdir(directory)  # refused unless empty
+        except OSError:
+            continue
+        removed.append(directory)
+    return removed
 
 
 # --- lists of what migrate made (M4 intro) ---
@@ -572,10 +611,12 @@ def _skipped(stamp_dir: Path, skip) -> _PathSet:
 
 def _walk(saved: SavedSet, created: CreatedList, new_dirs: list[Path], skip) -> tuple[list[Path], _PathSet]:
     """The listing's one set: each saved path's live file, each created path (files under created folders), every
-    file under the new state folders; minus skip, bulk.json new places, CLI_VOLATILE and SQLite sidecars."""
+    file under the new state folders and the folders absent at save (a file made there since the end shows, though
+    rollback keeps it); minus skip, bulk.json new places, CLI_VOLATILE and SQLite sidecars."""
     skipped = _skipped(created.folder, skip)
     found: dict[str, Path] = {}
-    for root in [*(Path(key) for key in saved.files), *created.paths(), *new_dirs]:
+    for root in [*(Path(key) for key in saved.files), *created.paths(), *new_dirs,
+                 *(Path(key) for key in saved.absent_dirs)]:
         for path in _hash_paths(root, skipped):
             found.setdefault(str(path), path)
     return list(found.values()), skipped

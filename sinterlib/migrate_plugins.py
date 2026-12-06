@@ -222,6 +222,21 @@ def expected_view(checkout: Path, enabled: dict[str, bool]) -> dict:
             'enabledPlugins': {f'{plugin}@{NEW_MARKETPLACE}': on for plugin, on in enabled.items()}}
 
 
+def plugin_options(installed: dict, settings: dict) -> dict[str, dict | None]:
+    """(iv), (v): each old-marketplace plugin of `installed` (installed_plugins.json) -> its `pluginConfigs` options in
+    `settings` (None: no entry). A config of a plugin not installed is never configured, so never compared."""
+    configs = _object(settings.get('pluginConfigs'))
+    return {plugin: _object(configs[f'{plugin}@{OLD_MARKETPLACE}']).get(OPTIONS_KEY)
+            if f'{plugin}@{OLD_MARKETPLACE}' in configs else None for plugin in _old_plugins(installed)}
+
+
+def saved_options(saved: SavedSet, claude_dir: Path) -> dict[str, dict | None]:
+    """plugin_options on `claude_dir`'s saved copies: what (v) compared, for `migrate --verify` (M5)."""
+    reader = _Saved(saved)
+    return plugin_options(reader.json(claude_dir / 'plugins' / 'installed_plugins.json'),
+                          reader.json(claude_dir / 'settings.json'))
+
+
 def verify_plugins(claude_dir: Path, options: dict[str, dict | None], view: dict) -> list[str]:
     """(v): live `pluginConfigs` options per plugin equal the saved ones (no entry on both sides = equal);
     `extraKnownMarketplaces.<new>` and each `enabledPlugins.<p>@<new>` equal `view` (same_setting)."""
@@ -321,9 +336,7 @@ def run_plugin_step(claude_dir: Path, checkout: Path, saved: SavedSet, created: 
     names = _old_plugins(installed)
     enabled = {plugin: _object(settings.get('enabledPlugins')).get(f'{plugin}@{OLD_MARKETPLACE}') is True
                for plugin in names}
-    configs = _object(settings.get('pluginConfigs'))
-    options = {plugin: _object(configs[f'{plugin}@{OLD_MARKETPLACE}']).get(OPTIONS_KEY)
-               if f'{plugin}@{OLD_MARKETPLACE}' in configs else None for plugin in names}
+    options = plugin_options(installed, settings)
     refusals = scope_refusals(claude_dir, installed) + options_refusals(settings)  # M2e, M2g again: the saved state
     if refusals:
         return [*refusals, _rollback_line(saved, CRASH_CHECKED)]

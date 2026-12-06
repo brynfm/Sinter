@@ -11,20 +11,28 @@ import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
-from sinterlib import config, migrate_plan, migrate_plugins, migrate_quiet, migrate_store, old_install, proven
+from sinterlib import config, extensions, migrate_plan, migrate_plugins, migrate_quiet, migrate_store, old_install
+from sinterlib import apply as applying
 from sinterlib import pack as packing
 from sinterlib import plan as planning
+from sinterlib import proven
 from sinterlib import settings as owned_settings
 from sinterlib.migrate import RECORD_SETTINGS_FILE, SETTINGS_FILES, rename_settings, translate_record
 from sinterlib.migrate import translate_record_settings
 from sinterlib.old_names import (
-    MIGRATED_MARK, MIGRATION_DIR, NEW_STATE, OLD_AG_PLUGIN, OLD_ENV_PREFIX, OLD_MARKETPLACE, OLD_STATE)
+    MIGRATED_MARK, MIGRATION_DIR, NEW_INSTALLER, NEW_STATE, OLD_AG_PLUGIN, OLD_ENV_PREFIX, OLD_INSTALLER,
+    OLD_MARKETPLACE, OLD_STATE)
 
 INSTALL_LINE = 'the install after migrate{flag} would refuse: {line}'
 EDITED_LINE = ('edited on this machine: {items}. Move each aside (keep your copy) or put the installed text back, then '
                'run migrate again')
+EDITED_SETTINGS_LINE = ('settings edited on this machine: {items}. For each, set it back to the recorded value in '
+                        'settings.json, then run migrate again')
+STOPPED_LINE = 'a rollback stopped part way ({folder}): finish it first with {how}, then run migrate again'
+STOPPED_OLD = f'{OLD_INSTALLER} rollback --apply from a checkout before the rename'  # sinter.py refuses an old install
 OLD_WORD = re.compile(rf'(?<![a-z0-9]){re.escape(OLD_STATE)}(?![a-z0-9])', re.IGNORECASE)  # the old name, not a word
-SETTINGS_TOKENS = (OLD_MARKETPLACE, OLD_ENV_PREFIX, f'/{OLD_STATE}/')  # M5: none left in a settings file
+SETTINGS_TOKENS = (OLD_MARKETPLACE, OLD_ENV_PREFIX)  # M5: none left in a settings file; the old folder: _state_tokens
+CONFIG_FOLDERS = ('.claude', '.gemini')  # M5 (review T13b M-3): the old folder counts under these, never a checkout's
 KNOWN_MARKETPLACES = ('plugins', 'known_marketplaces.json')
 TOKENS_DB = 'tokens.db'  # the sessions skill's token store, in the state folder
 HANDOFFS = 'handoffs'
@@ -71,18 +79,10 @@ def _view_record(env: Mapping[str, str], checkout: Path, harness: str) -> planni
 
 def translated_view(env: Mapping[str, str], checkout: Path,
                     harness: str = config.CLAUDE) -> tuple[config.Context, planning.Record]:
-    """Install's context and record for `harness` as migrate will leave them. A local list is read from the old
-    folder while it has not moved (the state copy moves it to the place the context names)."""
-    data = _data(env, harness)
+    """Install's context and record for `harness` as migrate will leave them. config reads an old install's local
+    list and own.md from its old folder (old_install.reading): the bytes the state copy puts where install reads."""
     record = _view_record(env, checkout, harness)
-    machine_file = None
-    if record.machine == config.LOCAL and not config.local_list(data).is_file():
-        old_list = data / OLD_STATE / config.local_list(data).name
-        machine_file = old_list if old_list.is_file() else None
-    ctx = config.load(checkout, env, record.machine, record, machine_file, harness=config.HarnessChoice(harness, True))
-    if machine_file is not None:
-        ctx = dataclasses.replace(ctx, machine_path=config.local_list(data))  # as after the copy: no list item
-    return ctx, record
+    return config.load(checkout, env, record.machine, record, None, harness=config.HarnessChoice(harness, True)), record
 
 
 def _planned(view: tuple[config.Context, planning.Record]) -> list:
@@ -97,9 +97,30 @@ def _planned(view: tuple[config.Context, planning.Record]) -> list:
     return planning.build(ctx, record, settings)
 
 
+def _stopped_rollback(ctx: config.Context) -> str | None:
+    """install's stopped-rollback refusal (apply.stopped_rollback): on the old folder while the old record is live (the
+    state copy brings its backup/ over), else on the new one."""
+    old = old_install.old_record_file(ctx.data) is not None
+    folder = applying.stopped_rollback(ctx.data, OLD_STATE if old else None)
+    return STOPPED_LINE.format(folder=folder, how=STOPPED_OLD if old else f'{NEW_INSTALLER} rollback --apply') \
+        if folder else None
+
+
+def _edited_lines(items: list, record: planning.Record) -> list[str]:
+    """Edited files: moved aside or put back; edited settings entries: set back to the recorded value (M-4)."""
+    files = [f'{item.id} ({item.why})' for item in items if item.entry is None]
+    settings = []
+    for item in (item for item in items if item.entry is not None):
+        kept = record.settings.get(item.entry.id)
+        recorded = isinstance(kept, dict) and 'value' in kept
+        settings.append(f'{item.id} (recorded {json.dumps(kept["value"])})' if recorded else f'{item.id} ({item.why})')
+    return [*([EDITED_LINE.format(items='; '.join(files))] if files else []),
+            *([EDITED_SETTINGS_LINE.format(items='; '.join(settings))] if settings else [])]
+
+
 def dry_install_refusals(view: tuple[config.Context, planning.Record]) -> list[str]:
     """M2a: what install --apply would refuse on this view: worktree, uncommitted shipped files, the proven gate,
-    a renamed list, the planner's own refusals, an edited item."""
+    a renamed list, a stopped rollback, the planner's own refusals, the extensions list, an edited item."""
     ctx, record = view
     lines = [text for text in (config.worktree_text(ctx.sinter, applying=True),) if text]
     dirty = packing.install_dirty(ctx.sinter)
@@ -109,15 +130,18 @@ def dry_install_refusals(view: tuple[config.Context, planning.Record]) -> list[s
     gated, proved = proven.gate(ctx.sinter, config.is_canary(ctx))
     if not proved:
         lines.append(proven.refusal(gated))
-    own = [text for text in (config.renamed_refusal(ctx, record),) if text]
+    own = [text for text in (config.renamed_refusal(ctx, record), _stopped_rollback(ctx)) if text]
     try:
         items = _planned(view)
     except (config.Refusal, OSError) as error:
         own.append(str(error))
         items = []
-    blocked = [item for item in items if item.action == planning.EDITED]
-    if blocked:
-        own.append(EDITED_LINE.format(items='; '.join(f'{item.id} ({item.why})' for item in blocked)))
+    if ctx.harness == config.CLAUDE and not config.files_only(ctx):  # install plans extensions for a full Claude run
+        try:
+            extensions.plan(ctx)
+        except (config.Refusal, OSError) as error:
+            own.append(str(error))
+    own += _edited_lines([item for item in items if item.action == planning.EDITED], record)
     return lines + [INSTALL_LINE.format(flag=config.harness_flag(ctx), line=line) for line in own]
 
 
@@ -176,6 +200,11 @@ def _text(path: Path) -> str | None:
         return None
 
 
+def _state_tokens(claude: Path) -> tuple[str, ...]:
+    """The old state folder as a settings file names it: under this config folder or any `.claude`/`.gemini`."""
+    return (f'{claude.as_posix()}/{OLD_STATE}/', *(f'/{folder}/{OLD_STATE}/' for folder in CONFIG_FOLDERS))
+
+
 def _settings_tokens(claude: Path) -> list[str]:
     out = []
     for name in SETTINGS_FILES:
@@ -184,6 +213,7 @@ def _settings_tokens(claude: Path) -> list[str]:
             continue
         text = text.replace('\\\\', '/').replace('\\', '/')
         found = [token for token in SETTINGS_TOKENS if token in text]
+        found += [token for token in _state_tokens(claude) if token.casefold() in text.casefold()][:1]
         if found:
             out.append(f'{claude / name}: holds {", ".join(found)}')
     known = claude.joinpath(*KNOWN_MARKETPLACES)
@@ -212,27 +242,15 @@ def _state_checks(claude: Path) -> list[str]:
 
 
 def _options(env: Mapping[str, str]) -> list[str]:
-    """pluginConfigs options equal the saved settings' (the live stamp's copy; none after clean: nothing to compare)."""
+    """pluginConfigs options equal M4.5 (v)'s (migrate_plugins.saved_options: the live stamp's saved copies, plugins
+    of the saved installed_plugins.json only; none after clean: nothing to compare)."""
     marker = _text(config.config_dir(env) / NEW_STATE / MIGRATED_MARK)
     stamp = (marker or '').strip()
     if not migrate_plan.STAMP_TEXT.fullmatch(stamp):
         return []
     saved = migrate_store.read_saved(config.config_dir(env) / MIGRATION_DIR / stamp)
-    out = []
-    for claude in migrate_quiet.claude_dirs(env) if saved is not None else []:
-        entry = saved.files.get(str(claude / RECORD_SETTINGS_FILE))
-        if entry is None or not entry.present:
-            continue
-        try:
-            configs = json.loads((saved.folder / migrate_store.SAVED_DIR / entry.copy).read_text(encoding='utf-8-sig'))
-        except (OSError, ValueError):
-            continue
-        configs = configs.get('pluginConfigs') if isinstance(configs, dict) else None
-        suffix = '@' + OLD_MARKETPLACE
-        options = {key[:-len(suffix)]: value.get(migrate_plugins.OPTIONS_KEY) if isinstance(value, dict) else None
-                   for key, value in (configs if isinstance(configs, dict) else {}).items() if key.endswith(suffix)}
-        out += migrate_plugins.verify_plugins(claude, options, {})
-    return out
+    return [line for claude in (migrate_quiet.claude_dirs(env) if saved is not None else [])
+            for line in migrate_plugins.verify_plugins(claude, migrate_plugins.saved_options(saved, claude), {})]
 
 
 def _live_old(root: Path, record: planning.Record, whole: bool) -> list[Path]:

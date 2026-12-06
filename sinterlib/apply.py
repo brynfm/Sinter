@@ -120,9 +120,9 @@ def _backup_order(path: Path) -> tuple:
     return (match[1], int(match[2] or 1)) if match else (path.name, 0)
 
 
-def backup_folders(data: Path) -> list:
-    """Every backup folder (apply, uninstall, before-Sinter), oldest first."""
-    root = data / 'sinter' / 'backup'
+def backup_folders(data: Path, state: str | None = None) -> list:
+    """Every backup folder (apply, uninstall, before-Sinter), oldest first; `state`: another state folder (migrate)."""
+    root = data / 'sinter' / 'backup' if state is None else data / state / 'backup'
     return sorted((path for path in root.iterdir() if path.is_dir()), key=_backup_order) if root.is_dir() else []
 
 
@@ -155,10 +155,10 @@ def undo_command(ctx, made) -> str:
     return f'sinter.py migrate --rollback {found[0].name}' if found else 'sinter.py rollback'
 
 
-def stopped_rollback(data: Path):
-    """Final M1: the newest backup folder when it is a rollback stopped part way (its manifest, no done mark); else
-    None. An install over it would call the half-reverted files edited and offer adopt (old bytes into Sinter)."""
-    folders = backup_folders(data)
+def stopped_rollback(data: Path, state: str | None = None):
+    """Final M1: the newest backup folder (backup_folders) when it is a rollback stopped part way (its manifest, no done
+    mark); else None. An install over it would call the half-reverted files edited and offer adopt (old bytes in)."""
+    folders = backup_folders(data, state)
     manifest = read_manifest(folders[-1]) if folders else None
     if manifest is None or not isinstance(manifest.get('rollback'), dict):
         return None

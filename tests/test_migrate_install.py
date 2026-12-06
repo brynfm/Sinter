@@ -33,8 +33,8 @@ from sinterlib.migrate import PENDING_FILE
 from sinterlib.migrate_quiet import Proc
 from sinterlib.migrate_store import RECORD_FILE
 from sinterlib.old_names import (
-    MIGRATED_MARK, MIGRATION_DIR, NEW_AG_PLUGIN, NEW_ENV_PREFIX, NEW_INSTALLER, NEW_RECORD_KEY, NEW_STATE, OLD_AG_PLUGIN,
-    OLD_ENV_PREFIX, OLD_STATE)
+    MIGRATED_MARK, MIGRATION_DIR, NEW_AG_PLUGIN, NEW_ENV_PREFIX, NEW_INSTALLER, NEW_MARKETPLACE, NEW_RECORD_KEY,
+    NEW_STATE, OLD_AG_PLUGIN, OLD_ENV_PREFIX, OLD_MARKETPLACE, OLD_STATE)
 
 LINE = f'old install: run `{NEW_INSTALLER} migrate`'  # the setup skill and README point to this text (carry 6)
 NOW = datetime(2026, 12, 6, 12, 0, 0)
@@ -42,6 +42,7 @@ STAMP = '20261206-120000'
 OLD_COMMIT = 'a' * 40
 MACHINE_FILE = '<machine file>'  # in WRITERS: the path of a machine list made per test
 KEPT = 'agents/helper.md'
+OLD_NOTICE_ID = f'{OLD_STATE}/notice/notice.py'  # old_home's notice copy, as an old record lists it
 INSTALLER_ROWS = [row for row in MAP.state_sites if row[2].startswith('installer')]
 WRITERS = [  # MAP installer row (its module, a word of its pattern) -> commands writing there; a new row fails until named
     (applying, 'backup', [['install', '--apply'], ['adopt', 'rules/one.md']]),
@@ -283,13 +284,18 @@ def plan_seams(monkeypatch, tmp_path):
 
 
 def _view_home(root: Path):
-    """_home's old home and checkout, the checkout serving the new marketplace too: migrate could run on it."""
+    """_home's old home and checkout, the checkout serving the new marketplace too: migrate could run on it. Both
+    records list what their install wrote: the Antigravity plugin files, the old notice copy (review T13b M-1)."""
     built, checkout = _home(root)
     shutil.copytree(ROOT / antigravity.HARNESS_SOURCE, checkout / antigravity.HARNESS_SOURCE)  # Antigravity's source
     plugin = built.gemini / 'config' / 'plugins' / OLD_AG_PLUGIN
     record_file = built.gemini / OLD_STATE / 'installed.json'
     record = json.loads(record_file.read_text(encoding='utf-8'))
     record['files'] = {path.name: _sha(path.read_bytes()) for path in plugin.iterdir()}  # as its install recorded
+    _write(record_file, record)
+    record_file = built.claude / OLD_STATE / 'installed.json'
+    record = json.loads(record_file.read_text(encoding='utf-8'))
+    record['files'] = {OLD_NOTICE_ID: _sha((built.claude / OLD_NOTICE_ID).read_bytes())}
     _write(record_file, record)
     return built, _checkout(checkout, built.plugins)
 
@@ -331,8 +337,10 @@ def test_install_predicted_covers_both_harnesses(tmp_path):
     assert built.claude / config.CLAUDE_MD in predicted  # the install adds it (the rules render into it)
     for parent in (built.claude, built.gemini):  # every apply writes its record under <data parent>/<new state>/
         assert planning.record_path(parent) in predicted and _under(planning.record_path(parent), parent / NEW_STATE)
+    old_notice = built.claude / OLD_NOTICE_ID
+    assert old_notice in predicted  # spec M4.3: install removes the old notice copy its old record lists
     assert not any(_under(path, built.claude / OLD_STATE) or _under(path, built.gemini / OLD_STATE)
-                   for path in predicted)
+                   for path in predicted if path != old_notice)
 
 
 def test_saved_set_includes_install_predicted_files(tmp_path, plan_seams):
@@ -348,6 +356,110 @@ def test_saved_set_includes_install_predicted_files(tmp_path, plan_seams):
     for absent in (built.claude / config.CLAUDE_MD, planning.record_path(built.claude),
                    planning.record_path(built.gemini)):
         assert saved.files[str(absent)].present is False, absent  # absent at save: recorded absent (rollback deletes)
+    assert saved.files[str(built.claude / OLD_NOTICE_ID)].present is True  # install removes it: rollback restores it
+
+
+def _refusals(built, checkout) -> list[str]:
+    return migrate_plan.migrate_plan(built.env, checkout, None)[1]
+
+
+def _machine_list(checkout: Path, **changes) -> None:
+    listed = checkout / 'machines' / 'home.json'
+    _write(listed, {**json.loads(listed.read_text(encoding='utf-8')), **changes})
+
+
+def test_plan_refuses_a_stopped_rollback_in_the_old_folder(tmp_path, plan_seams):
+    """Review T13b I-2: install refuses over a rollback stopped part way (apply.stopped_rollback, the newest backup
+    folder); the state copy brings the old backup/ over, so the view runs that rule on the old folder: refused first."""
+    built, checkout = _view_home(tmp_path / 'machine')
+    stopped = _write(built.claude / OLD_STATE / 'backup' / '2026-11-02_100000' / applying.MANIFEST, {'rollback': {}})
+    before = _tree(built.root)
+    assert any('stopped part way' in line and str(stopped.parent) in line for line in _refusals(built, checkout))
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert migrate.migrate_apply(built.env, checkout, NOW, STAMP, None) == 1
+    assert _tree(built.root) == before
+    _write(stopped.parent / applying.ROLLBACK_DONE_MARK, b'done\n')  # that rollback finished: no refusal
+    assert not any('stopped part way' in line for line in _refusals(built, checkout))
+
+
+def test_plan_reads_own_rules_from_the_old_folder(tmp_path, plan_seams):
+    """Review T13b M-2: own.md read where install reads it after the copy (the old folder until then)."""
+    built, checkout = _view_home(tmp_path / 'machine')
+    _write(built.claude / OLD_STATE / config.OWN_RULES_FILE, b'loose text\n# Own\n')
+    assert any(config.OWN_RULES_FILE in line and 'first heading' in line for line in _refusals(built, checkout))
+
+
+def test_plan_runs_install_extensions_check(tmp_path, plan_seams):
+    """Review T13b M-2: install's `vscode_extensions` refusal (extensions.plan) is met at plan time."""
+    built, checkout = _view_home(tmp_path / 'machine')
+    _machine_list(checkout, vscode_extensions='one')
+    assert any('"vscode_extensions"' in line for line in _refusals(built, checkout))
+
+
+def test_plan_edited_setting_says_set_it_back(tmp_path, plan_seams):
+    """Review T13b M-4: an edited settings entry is set back to its recorded value, never moved aside."""
+    built, checkout = _view_home(tmp_path / 'machine')
+    record_file = built.claude / OLD_STATE / 'installed.json'
+    record = json.loads(record_file.read_text(encoding='utf-8'))
+    record['settings'] = {'env.NEUTRAL_KEY': {'path': ['env', 'NEUTRAL_KEY'], 'value': '1', 'hook': False}}
+    _write(record_file, record)
+    live = json.loads((built.claude / 'settings.json').read_text(encoding='utf-8'))
+    _write(built.claude / 'settings.json', {**live, 'env': {**live.get('env', {}), 'NEUTRAL_KEY': '2'}})
+    lines = [line for line in _refusals(built, checkout) if 'settings:env.NEUTRAL_KEY' in line]
+    assert len(lines) == 1 and 'set it back to the recorded value' in lines[0] and '"1"' in lines[0], lines
+    assert 'Move each aside' not in lines[0]
+
+
+def _skill_home(root: Path):
+    """_view_home whose list installs one skill: install's file lands in a folder absent at save, `<claude>/skills/`
+    there already (a skill of the user's own)."""
+    built, checkout = _view_home(root)
+    name = f'setup-{NEW_STATE}'
+    _write(checkout / 'skills' / name / 'skill' / 'SKILL.md', b'# Setup\n')
+    _machine_list(checkout, skills=[name])
+    _write(built.claude / 'skills' / 'own' / 'SKILL.md', b'# My own skill\n')
+    return built, checkout, built.claude / 'skills' / name
+
+
+def _rollback(built, checkout, check_only: bool = False) -> tuple[int, str]:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = migrate_rollback.migrate_rollback(built.env, checkout, STAMP, check_only, True, _never, now=NOW)
+    return code, out.getvalue()
+
+
+def test_rollback_removes_the_folder_install_made(tmp_path, plan_seams):
+    """Review T13b I-3: saved.json records the folder absent at save (absent_dirs); rollback deletes install's file
+    (saved absent), then the folder, empty. The user's skills/ stays."""
+    built, checkout, folder = _skill_home(tmp_path / 'machine')
+    assert folder / 'SKILL.md' in migrate_plan.INSTALL_PREDICTED(built.env, checkout)
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert migrate.migrate_apply(built.env, checkout, NOW, STAMP, None) == 0
+    saved = migrate_store.read_saved(built.claude / MIGRATION_DIR / STAMP)
+    assert str(folder) in saved.absent_dirs and str(folder.parent) not in saved.absent_dirs
+    _write(folder / 'SKILL.md', b'# Setup\n')  # install --apply's write
+    code, out = _rollback(built, checkout)
+    assert code == 0, out
+    assert not folder.exists() and (folder.parent / 'own' / 'SKILL.md').is_file()
+
+
+def test_held_state_folder_after_rollback_migrates_again(tmp_path, plan_seams):
+    """Review T13b I-3, M2d: `<claude>/<new state>/` held only tests/ before migrate; install's notice copy makes a
+    folder there. Rollback removes it: tests/ alone again, a second migrate plans."""
+    built, checkout = _view_home(tmp_path / 'machine')
+    _write(checkout / 'sinterlib' / 'one.py', b'# a module the notice copy takes\n')
+    _write(built.claude / NEW_STATE / 'tests' / 'slug' / 'record.jsonl', b'{}\n')
+    notice = built.claude / NEW_STATE / 'notice' / 'sinterlib' / 'one.py'
+    assert notice in migrate_plan.INSTALL_PREDICTED(built.env, checkout)
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert migrate.migrate_apply(built.env, checkout, NOW, STAMP, None) == 0
+    saved = migrate_store.read_saved(built.claude / MIGRATION_DIR / STAMP)
+    assert str(built.claude / NEW_STATE / 'notice') in saved.absent_dirs
+    _write(notice, b'# a module the notice copy takes\n')  # install --apply's write
+    code, out = _rollback(built, checkout)
+    assert code == 0, out
+    assert sorted(path.name for path in (built.claude / NEW_STATE).iterdir()) == ['tests']
+    assert _refusals(built, checkout) == []
 
 
 class Killed(BaseException):
@@ -456,6 +568,47 @@ def test_verify_lists_old_paths_under_claude(tmp_path):
     assert any(str(claude / 'settings.json') in line and OLD_ENV_PREFIX in line for line in lines), lines
     assert not any(f'de{OLD_STATE}' in line or 'backup' in line or str(claude / OLD_STATE) in line
                    for line in lines), lines
+
+
+def test_verify_compares_options_of_installed_plugins_only(tmp_path):
+    """Review T13b I-1: verify's options map is M4.5 (v)'s, built from the saved installed_plugins.json; a stale
+    config of a plugin no longer installed is never configured, so never a FAIL."""
+    env, claude = _migrated_claude(tmp_path)
+    settings, installed = claude / 'settings.json', claude / 'plugins' / 'installed_plugins.json'
+    live = json.loads(settings.read_text(encoding='utf-8'))
+    _write(settings, {'pluginConfigs': {f'stale@{OLD_MARKETPLACE}': {'options': {'a': 1}},
+                                        f'kept@{OLD_MARKETPLACE}': {'options': {'b': 2}}}})
+    _write(installed, {'version': 2, 'plugins': {f'kept@{OLD_MARKETPLACE}': [{'scope': 'user'}]}})
+    migrate_store.save_copies(claude / MIGRATION_DIR / STAMP, migrate_store.SavedSources(files=[settings, installed]))
+    _write(settings, {**live, 'pluginConfigs': {f'kept@{NEW_MARKETPLACE}': {'options': {'b': 2}}}})
+    assert migrate_view.verify_after_install(env) == []
+    _write(settings, {**live, 'pluginConfigs': {f'kept@{NEW_MARKETPLACE}': {'options': {'b': 3}}}})
+    lines = migrate_view.verify_after_install(env)
+    assert len(lines) == 1 and f'kept@{NEW_MARKETPLACE}' in lines[0], lines
+
+
+def test_verify_old_state_token_only_under_a_config_folder(tmp_path):
+    """Review T13b M-3: the old state folder counts in a settings file under a config folder only; a checkout folder
+    named with the old name (a marketplace source path) is none."""
+    env, claude = _migrated_claude(tmp_path)
+    source = {'source': 'directory', 'path': f'C:/Dev/{OLD_STATE}/mods'}
+    _write(claude / 'settings.json', {'extraKnownMarketplaces': {NEW_MARKETPLACE: {'source': source}}})
+    assert migrate_view.verify_after_install(env) == []
+    for written in (f'~/.claude/{OLD_STATE}/handoffs/**', f'{claude.as_posix()}/{OLD_STATE}/x',
+                    f'~\\.gemini\\{OLD_STATE}\\y'):
+        _write(claude / 'settings.json', {'permissions': {'allow': [f'Edit({written})']}})
+        lines = migrate_view.verify_after_install(env)
+        assert len(lines) == 1 and str(claude / 'settings.json') in lines[0], (written, lines)
+
+
+def test_verify_goes_alone(tmp_path):
+    """Review T13b M-6: `--verify` with another mode flag refuses, exit 1, nothing done."""
+    built, checkout = _home(tmp_path / 'machine')
+    before = _tree(built.root)
+    for flag in ('--apply', '--clean'):
+        code, out = _run(built, checkout, 'migrate', '--verify', flag)
+        assert code == 1 and '--verify goes alone' in out and flag in out, (flag, out)
+    assert _tree(built.root) == before
 
 
 def test_rehearse_verify_refuses_root_outside_dir(tmp_path, monkeypatch):

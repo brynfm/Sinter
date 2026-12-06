@@ -598,6 +598,59 @@ def test_copy_back_skips_verb_restored_db(tmp_path):
     assert not any(entry.sqlite for entry in read_saved(stamp).files.values())
 
 
+# --- folders absent at save (review T13b I-3) ---
+
+def _absent_world(root: Path):
+    """A write root holding `kept/` (there at save, empty); saved absent: a file in kept/, one two folders down in
+    `made/`, one under an absent root, one outside every root."""
+    write_root = root / 'live'
+    kept = write_root / 'kept'
+    kept.mkdir(parents=True)
+    in_kept, made = kept / 'a.md', write_root / 'made' / 'inner' / 'b.md'
+    outside, under_absent = root / 'elsewhere' / 'deep' / 'c.md', root / 'gone' / 'deep' / 'd.md'
+    saved = save_copies(root / 'stamp' / STAMP, SavedSources(files=[in_kept, made, outside, under_absent],
+                                                             roots=[write_root, root / 'gone' / 'deep']))
+    return saved, write_root, kept, in_kept, made
+
+
+def test_saved_records_highest_folder_absent_under_a_root(tmp_path):
+    saved, write_root, *_ = _absent_world(tmp_path)
+    assert saved.absent_dirs == [str(write_root / 'made')]  # never kept/ (there), the root, nor past it
+    assert read_saved(saved.folder) == saved
+    data = json.loads((saved.folder / 'saved.json').read_text(encoding='utf-8'))
+    del data['absent_dirs']  # a saved.json written before the field: none
+    (saved.folder / 'saved.json').write_text(json.dumps(data), encoding='utf-8')
+    assert read_saved(saved.folder).absent_dirs == []
+
+
+def test_copy_back_removes_empty_folders_absent_at_save_only(tmp_path):
+    saved, write_root, kept, in_kept, made = _absent_world(tmp_path)
+    _write(in_kept, 'by install')
+    _write(made, 'by install')
+    (made.parent.parent / 'empty').mkdir()
+    copy_back(saved, [])
+    assert not (write_root / 'made').exists()  # bottom-up: inner/, empty/, then made/
+    assert kept.is_dir() and not any(kept.iterdir())  # there at save, empty: kept
+
+
+def test_folder_absent_at_save_with_a_foreign_file_kept_and_listed(tmp_path):
+    saved, write_root, kept, in_kept, made = _absent_world(tmp_path)
+    created = CreatedList(saved.folder)
+    write_end(saved.folder, saved, created, [], [], NOW)
+    _write(made, 'by install')
+    foreign = _write(write_root / 'made' / 'notes.txt', 'the user')
+    assert str(foreign) in listing(saved, created, [], read_end(saved.folder), [])
+    copy_back(saved, [])
+    assert foreign.is_file() and not made.exists() and not made.parent.exists()  # contents never removed
+
+
+def test_copy_back_keeps_absent_folder_holding_a_skipped_path(tmp_path):
+    saved, write_root, *_ = _absent_world(tmp_path)
+    (write_root / 'made' / 'inner').mkdir(parents=True)
+    assert copy_back(saved, [write_root / 'made' / 'inner' / 'names.db']) == []
+    assert (write_root / 'made' / 'inner').is_dir()
+
+
 # --- step record ---
 
 def test_record_marks_steps_half_run_old_dirs_names(tmp_path):
