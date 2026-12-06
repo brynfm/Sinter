@@ -59,7 +59,7 @@ def pieces(path: Path, wanted: tuple[str, ...]) -> dict[str, str]:
 
 def helper_namespace(path: Path, wanted: tuple[str, ...]) -> dict:
     """The copied pieces of `path`, run alone: a script's helper must work without the rest of its file."""
-    namespace = {'Path': Path, 'Mapping': Mapping, 'sys': sys, '__name__': 'copied_pieces'}
+    namespace = {'Path': Path, 'Mapping': Mapping, 'os': os, 'sys': sys, '__name__': 'copied_pieces'}
     for source in pieces(path, wanted).values():
         exec(source, namespace)
     return namespace
@@ -152,6 +152,16 @@ def test_env_value_prefers_new_and_notes_old_once(path, capsys):
     assert env_value({'OLDP_THING': 'o', 'NEWP_THING': 'n'}, 'THING', 'NEWP_', 'OLDP_') == 'n'
     assert env_value({}, 'THING', 'NEWP_', 'OLDP_') is None
     assert capsys.readouterr().err == ''  # the new name wins silently; nothing set says nothing
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='only Windows names are case-insensitive')
+@pytest.mark.parametrize('path', ENV_COPIES, ids=ids(ENV_COPIES))
+def test_env_value_finds_a_name_in_any_case_on_windows(path, capsys):
+    env_value = helper_namespace(path, ENV_PIECES)['env_value']
+    assert env_value({'Newp_Thing': 'n'}, 'THING', 'NEWP_', 'OLDP_') == 'n'
+    assert env_value({'oldp_thing': 'o'}, 'THING', 'NEWP_', 'OLDP_') == 'o'
+    assert 'oldp_thing'.upper() in capsys.readouterr().err
+    assert env_value({'newp_thing': 'n', 'OLDP_THING': 'o'}, 'THING', 'NEWP_', 'OLDP_') == 'n'
 
 
 @pytest.mark.parametrize('path', ENV_COPIES, ids=ids(ENV_COPIES))

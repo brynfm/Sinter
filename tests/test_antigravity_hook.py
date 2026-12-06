@@ -468,7 +468,7 @@ def test_copies_equal(tmp_path, monkeypatch):
     samples = [CHAT_A, '../../x', 'a' + BACKSLASH + 'b', 'x' * 300, 'x' * 61, 'x' * 62, 'ab_c', 'caf' + chr(233)]
     assert [ag_hook.row_id(each) for each in samples] == [sessions_ag.row_id(each) for each in samples]
     for env in ({}, {'CIDE_AG_STATE': str(tmp_path / 'moved')}):
-        assert ag_hook.state_dir(env, Path.home()) == sessions_ag_rows.ag_state_dir(env)
+        assert ag_hook.ag_state_dir(env, Path.home()) == sessions_ag_rows.ag_state_dir(env)
     project = tmp_path / 'work' / 'Acme'
     (project / '.claude' / 'rules').mkdir(parents=True)
     (project / '.claude' / 'rules' / 'sessions.md').write_text('x', encoding='utf-8')

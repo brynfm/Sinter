@@ -121,10 +121,19 @@ def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -
 def env_value(env: Mapping[str, str], suffix: str, prefix: str = ENV_PREFIX, old: str = OLD_ENV_PREFIX) -> str | None:
     """A setting a person sets by hand: `prefix`+`suffix`, else an old install's `old`+`suffix` (one stderr line per
     process per name). Runner-internal and test-only names are read directly, never through here."""
-    value = env.get(prefix + suffix)
+    def find(name: str) -> str | None:
+        if name in env:
+            return env[name]
+        if os.name == 'nt':  # Windows names are case-insensitive; a plain dict may hold `Path` for `PATH`
+            for key, found in env.items():
+                if key.upper() == name.upper():
+                    return found
+        return None
+
+    value = find(prefix + suffix)
     if value is not None or old == prefix:
         return value
-    value = env.get(old + suffix)
+    value = find(old + suffix)
     if value is not None and old + suffix not in _NOTED_OLD_ENV:
         _NOTED_OLD_ENV.add(old + suffix)
         print(f'{old}{suffix} is the old name of {prefix}{suffix}: set {prefix}{suffix} instead.', file=sys.stderr)

@@ -90,6 +90,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_workload           each session's work and ready counts; open me (j161)
     sessions_mode               autonomous mode's store: the switch, day start, shares of the week (j68)
     sessions_state_dir          setup --state-dir: the state outside .claude, linked
+    sessions_state              state_dir, env_value: the state folder and settings read by old or new name (j285)
     sessions_setup              register, setup, tidy, migrate, backup
     sessions_projects           projects' rules: progress, date check, holds
     sessions_project_commands   project, projects, gates
