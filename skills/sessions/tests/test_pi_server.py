@@ -1,6 +1,7 @@
 """sessions_pi_server (j272 Task 4): the on-demand local model server: acquire, leases, verify, stop, reconcile,
 orphans, the GPU hold it takes and the waiters it frees. Fake SPAWN / HTTP_GET / KILL_TREE / PROCESS_ARGUMENTS and a
-fake process table; temp roots only (conftest). The one real kill runs on a child Python process this test starts."""
+fake process table; temp roots only (conftest). The one real kill runs on a child Python process this test starts.
+Its lower half sessions_pi_server_stop binds its own names: `seam` sets a name in each half holding it."""
 import json
 import os
 import subprocess
@@ -16,6 +17,7 @@ import sessions_gpu as gpu
 import sessions_pi_job
 import sessions_pi_local
 import sessions_pi_server as server
+import sessions_pi_server_stop as stop
 import sessions_pi_server_os as server_os
 from helpers import NOW, SID_A, SID_B, cli, project
 from sessions_base import Refusal, process_creation_time
@@ -105,13 +107,21 @@ class Machine:
         return self.clock
 
 
+def seam(monkeypatch, name, value):
+    """`name` set in each server module holding it (N7 split: a name one half imports is its own binding)."""
+    halves = [half for half in (server, stop) if name in vars(half)]
+    assert halves, f'no server module holds {name}'
+    for half in halves:
+        monkeypatch.setattr(half, name, value)
+
+
 @pytest.fixture
 def machine(monkeypatch):
     fake = Machine()
     for name, value in (('SPAWN', fake.spawn), ('HTTP_GET', fake.http), ('KILL_TREE', fake.kill),
                         ('PROCESS_ARGUMENTS', fake.arguments), ('_alive', fake.alive), ('SLEEP', fake.sleep),
                         ('MONOTONIC', fake.monotonic)):
-        monkeypatch.setattr(server, name, value)
+        seam(monkeypatch, name, value)
     monkeypatch.setattr(gpu, '_alive', fake.alive)
     monkeypatch.setattr(gpu, 'process_creation_time', lambda pid: pid * 10)
     monkeypatch.setattr(sessions_busy, 'busy_reasons', lambda env: list(fake.busy))
@@ -191,11 +201,11 @@ def engine_take(tmp_path, env=ENV_B, session=SID_B, job='j9'):
 def test_conftest_seams_refuse(tmp_path):
     """Task 1 carry: no test starts a real server, opens a socket, kills or reads a real process, or writes Pi's own
     agent folder unless it sets its own seam."""
-    for seam, call in (('SPAWN', lambda: server.SPAWN(['x'], tmp_path / 'log', tmp_path / 'pid')),
-                       ('HTTP_GET', lambda: server.HTTP_GET('http://127.0.0.1:1/v1/models', None, 1)),
-                       ('KILL_TREE', lambda: server.KILL_TREE(1, None, 0)),
-                       ('PROCESS_ARGUMENTS', lambda: server.PROCESS_ARGUMENTS(1))):
-        with pytest.raises(AssertionError, match=f'test touched the real sessions_pi_server.{seam}'):
+    for name, call in (('sessions_pi_server.SPAWN', lambda: server.SPAWN(['x'], tmp_path / 'log', tmp_path / 'pid')),
+                       ('sessions_pi_server.HTTP_GET', lambda: server.HTTP_GET('http://127.0.0.1:1/v1/models', None, 1)),
+                       ('sessions_pi_server_stop.KILL_TREE', lambda: stop.KILL_TREE(1, None, 0)),
+                       ('sessions_pi_server_stop.PROCESS_ARGUMENTS', lambda: stop.PROCESS_ARGUMENTS(1))):
+        with pytest.raises(AssertionError, match=f'test touched the real {name}'):
             call()
     assert sessions_pi_local.PI_AGENT_DIR == tmp_path / 'pi-agent'
 
@@ -385,13 +395,13 @@ def test_last_release_stops_and_returns_waiters(tmp_path, machine):
 def test_wake_after_exit_only(tmp_path, machine, monkeypatch):
     p = set_up(provider())
     start(p, lease(tmp_path))
-    real = server.server_gone
+    real = stop.server_gone
 
     def gone(*args):
         machine.events.append(('release',))
         return real(*args)
 
-    monkeypatch.setattr(server, 'server_gone', gone)
+    seam(monkeypatch, 'server_gone', gone)
     server.drop_lease(ENV, p.name, key_of(tmp_path), NOW, opened)
     assert machine.events == [('exit', FIRST_SERVER_PID), ('release',)]
 
@@ -528,14 +538,43 @@ def test_reconcile_skips_a_held_lock(tmp_path, machine):
 
 def test_stop_refuses_pid_with_other_argv(tmp_path, machine):
     """j299 R2-I4: server.json is writable by any local program; a pid whose command line is not the provider's
-    start argv is never killed. Its record goes; the waiters it freed come back with the note (M5)."""
+    start argv is never killed. Its record goes; the refusal carries the waiters that freed (M5, N3)."""
     p = set_up(provider())
     start(p, lease(tmp_path))
     assert not engine_take(tmp_path)[0]
     machine.argv_of[FIRST_SERVER_PID] = ['C:/Windows/notepad.exe', 'notes.txt']
-    woken, note = server.stop_server(ENV, p.name, NOW, lambda run: None)
-    assert note is not None and 'not the server' in note and [each.job for each in woken] == ['j9']
+    with pytest.raises(Refusal, match='not the server') as caught:
+        server.stop_server(ENV, p.name, NOW, lambda run: None)
+    assert [each.job for each in server.woken_of(caught.value)] == ['j9']
     assert exits(machine) == [] and not is_up(p)
+
+
+def test_run_end_on_another_program_returns_the_waiters_it_freed(tmp_path, machine, capsys):
+    """N3: a run's end finding its server's pid now another program: never killed, the record goes, the note is
+    printed and the waiters that freed come back."""
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    assert not engine_take(tmp_path)[0]
+    machine.argv_of[FIRST_SERVER_PID] = ['C:/Windows/notepad.exe', 'notes.txt']
+    woken = server.drop_lease(ENV, p.name, key_of(tmp_path), NOW, opened)
+    assert [each.job for each in woken] == ['j9'] and 'not the server' in capsys.readouterr().err
+    assert exits(machine) == [] and not is_up(p)
+
+
+def test_leftover_start_naming_another_program_is_cleared_and_the_start_goes_on(tmp_path, machine, capsys):
+    """N3: a crashed start's pidfile naming another program: never killed, its record goes with a note, and this
+    start goes on."""
+    p = set_up(provider())
+    path = server.server_json(ENV, p.name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({'provider': p.name, 'starting': True, 'launcherPid': 299, 'launcherStart': 1,
+                                'view': pid_view(), 'checksum': p.checksum, 'leases': []}), encoding='utf-8')
+    path.with_suffix('.pid').write_text(json.dumps({'pid': 250, 'start': 2500, 'view': pid_view()}),
+                                        encoding='utf-8')
+    machine.argv_of[250] = ['C:/Windows/notepad.exe', 'notes.txt']
+    start(p, lease(tmp_path))
+    assert 'not the server' in capsys.readouterr().err and record(p)['pid'] == FIRST_SERVER_PID
+    assert exits(machine) == []
 
 
 def test_stop_ends_live_runs_first(tmp_path, machine):
@@ -546,9 +585,9 @@ def test_stop_ends_live_runs_first(tmp_path, machine):
     write_record(state, 'j7-1', {'run': 'j7-1', 'job': 'j7', 'state': 'running'})
     server.update_lease(ENV, p.name, key_of(tmp_path), 'j7-1', 210, 2100, NOW)
     ended = []
-    woken, note = server.stop_server(ENV, p.name, NOW, lambda run: ended.append((run, list(machine.events))))
+    woken = server.stop_server(ENV, p.name, NOW, lambda run: ended.append((run, list(machine.events))))
     assert ended == [('j7-1', [])]  # before the server went
-    assert woken == [] and note is None and exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
+    assert woken == [] and exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
 
 
 def test_stop_of_nothing_refuses(machine):
@@ -803,7 +842,7 @@ def test_join_of_a_server_failing_its_check_refuses_and_leaves_it(tmp_path, mach
 def test_stop_that_outlives_the_kill_keeps_the_record(tmp_path, machine, monkeypatch):
     p = set_up(provider())
     start(p, lease(tmp_path))
-    monkeypatch.setattr(server, 'KILL_TREE', lambda pid, began, grace: None)
+    seam(monkeypatch, 'KILL_TREE', lambda pid, began, grace: None)
     with pytest.raises(Refusal, match='did not end'):
         server.stop_server(ENV, p.name, NOW, lambda run: None)
     assert is_up(p) and len(holders()) == 1
@@ -832,8 +871,8 @@ def test_unverifiable_server_kept_while_it_answers(tmp_path, machine, cause):
         server.stop_server(ENV, p.name, NOW, lambda run: None)
     assert is_up(p) and exits(machine) == [] and gpu.freed_waiters(ENV) == []
     machine.up = False  # its port answers no more: gone for Sinter's purposes
-    woken, note = server.stop_server(ENV, p.name, NOW, lambda run: None)
-    assert not is_up(p) and exits(machine) == [] and [each.job for each in woken] == ['j9'] and note is None
+    woken = server.stop_server(ENV, p.name, NOW, lambda run: None)
+    assert not is_up(p) and exits(machine) == [] and [each.job for each in woken] == ['j9']
 
 
 def test_reconcile_of_a_record_from_another_view(tmp_path, machine):
@@ -855,7 +894,7 @@ def test_a_sandbox_never_clears_a_record_of_another_view(tmp_path, machine, monk
     p = set_up(provider())
     start(p, lease(tmp_path))
     machine.up, calls = False, len(machine.calls)
-    monkeypatch.setattr(server, 'pid_view', lambda: 'pid:[4026532999]')
+    seam(monkeypatch, 'pid_view', lambda: 'pid:[4026532999]')
     with pytest.raises(Refusal, match='cannot check'):
         server.stop_server(ENV, p.name, NOW, lambda run: None)
     assert is_up(p) and exits(machine) == [] and len(machine.calls) == calls
@@ -869,7 +908,7 @@ def test_other_server_up_records_the_waiter_its_stop_wakes(tmp_path, machine):
     with pytest.raises(server.MachineBusy, match='sinter-local'):
         start(second, lease(tmp_path, job='j8', pid=201))
     assert [(each['job'], each['kind']) for each in waiters()] == [('j8', 'local')]
-    woken, _ = server.stop_server(ENV, first.name, NOW, lambda run: None)
+    woken = server.stop_server(ENV, first.name, NOW, lambda run: None)
     assert [each.job for each in woken] == ['j8']
 
 
@@ -893,7 +932,7 @@ def test_two_providers_starting_at_once_wait_on_each_other(tmp_path, machine, mo
         start(first, lease(tmp_path))
     assert not is_up(first) and holders() == []
     assert [(each['job'], each['kind']) for each in waiters()] == [('j7', 'local')]
-    woken, _ = server.stop_server(ENV, 'second', NOW, lambda run: None)
+    woken = server.stop_server(ENV, 'second', NOW, lambda run: None)
     assert [each.job for each in woken] == ['j7']
 
 
@@ -917,7 +956,7 @@ def test_unreadable_record_under_the_lock_is_never_taken_as_dead(tmp_path, machi
             raise PermissionError(13, 'being scanned', str(self))
         return real(self, *args, **kwargs)
 
-    monkeypatch.setattr(server, 'REPLACE_PAUSE_SECONDS', 0)
+    seam(monkeypatch, 'REPLACE_PAUSE_SECONDS', 0)
     monkeypatch.setattr(Path, 'read_text', read_text)
     with pytest.raises(Refusal, match='cannot be read'):
         start(p, lease(tmp_path, job='j8', pid=201))
@@ -984,6 +1023,88 @@ def test_launcher_starts_the_server_with_that_env(tmp_path, monkeypatch):
     monkeypatch.setenv('CLAUDE_PID', '1')
     assert server_os._launch(tmp_path / 'server.pid', tmp_path / 'server.log', ['program']) == 0
     assert seen['env'] == server_os.server_env(os.environ) and 'LLAMA_API_KEY' not in seen['env']
+
+
+def test_server_env_keeps_the_loader_path():
+    """N6: LD_LIBRARY_PATH is a loader path, not a secret: a Linux CUDA build outside the default paths needs it."""
+    assert server_os.server_env({'LD_LIBRARY_PATH': '/opt/cuda/lib64', 'PATH': 'p'}) == {
+        'LD_LIBRARY_PATH': '/opt/cuda/lib64', 'PATH': 'p'}
+
+
+def test_failed_start_carries_the_waiters_it_woke(tmp_path, machine, monkeypatch):
+    """N1 (D2b): a start failing before its spawn frees the waiters that counted its starting record; its refusal
+    carries them, so the caller prints their wake lines."""
+    p = set_up(provider())
+
+    def busy(*args, **kwargs):
+        assert not engine_take(tmp_path)[0]
+        raise Refusal('Another command is changing the GPU record')
+
+    monkeypatch.setattr(server, 'take', busy)
+    with pytest.raises(Refusal, match='GPU record') as caught:
+        start(p, lease(tmp_path))
+    assert [each.job for each in server.woken_of(caught.value)] == ['j9']
+
+
+def test_failed_check_after_spawn_carries_the_waiters_it_woke(tmp_path, machine, monkeypatch):
+    """N1 (D2b): an engine step blocked by the loading server is freed when the server fails its check and stops;
+    the refusal carries that waiter."""
+    p = set_up(provider())
+    machine.alias = 'other-model'
+    spawn = machine.spawn
+
+    def spawn_then_engine_waits(argv, log, pidfile):
+        spawned = spawn(argv, log, pidfile)
+        assert not engine_take(tmp_path)[0]
+        return spawned
+
+    monkeypatch.setattr(server, 'SPAWN', spawn_then_engine_waits)
+    with pytest.raises(Refusal, match='other-model') as caught:
+        start(p, lease(tmp_path))
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
+    assert [each.job for each in server.woken_of(caught.value)] == ['j9']
+
+
+def test_unidentified_start_keeps_its_check_failure(tmp_path, machine, monkeypatch):
+    """N5: a start failing its check whose process cannot be identified for the stop (command line unreadable) keeps
+    the check's failure in its refusal, and never says the port answers: no probe ran."""
+    p = set_up(provider())
+    machine.alias = 'other-model'
+    spawn = machine.spawn
+
+    def spawn_unreadable(argv, log, pidfile):
+        pid, began = spawn(argv, log, pidfile)
+        machine.argv_of.pop(pid)
+        return pid, began
+
+    monkeypatch.setattr(server, 'SPAWN', spawn_unreadable)
+    with pytest.raises(Refusal, match='cannot check') as caught:
+        start(p, lease(tmp_path))
+    assert 'other-model' in str(caught.value) and 'port still answers' not in str(caught.value)
+    assert exits(machine) == []
+
+
+def test_record_of_another_view_says_how_to_clear_it(tmp_path, machine, monkeypatch):
+    """N4: a record another pid view wrote, seen from a nested one (its sandbox maybe gone): the refusal says to run
+    the verb on the host or delete the record's files; no probe ran, so it never says the port answers."""
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    seam(monkeypatch, 'pid_view', lambda: 'pid:[4026532999]')
+    with pytest.raises(Refusal, match='cannot check') as caught:
+        server.stop_server(ENV, p.name, NOW, lambda run: None)
+    text, path = str(caught.value), server.server_json(ENV, p.name)
+    assert 'on the host' in text and str(path.with_suffix('.pid')) in text and 'port still answers' not in text
+
+
+def test_record_not_utf8_reads_as_no_record(tmp_path, machine):
+    """N2: server.json bytes that are not UTF-8 (a torn or foreign write) read as no record: go and gpu take never
+    fail on it."""
+    p = set_up(provider())
+    path = server.server_json(ENV, p.name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'\xff\xfe{"pid": 1}')
+    assert server.live_servers(ENV) == [] and server.status_lines(ENV, NOW) == []
+    assert engine_take(tmp_path)[0]
 
 
 # -- the real kill -------------------------------------------------------------------------------------------------

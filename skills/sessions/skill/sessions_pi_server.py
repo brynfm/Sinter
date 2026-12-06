@@ -11,6 +11,7 @@ start runs (no run id yet); a keep-up lease also while its session runs and its 
 Lock order: start.lock never held here; server.lock, then gpu.lock. Probes run before server.lock; the only HTTP
 under it is verify, bounded by healthSeconds. A stop kills only a process whose command line is the provider's start
 argv and whose start matches (j299 R2-I4: server.json and the pidfile are writable by any local program).
+Record files, ownership and the stop under server.lock: sessions_pi_server_stop (N7).
 Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
@@ -30,13 +31,16 @@ from urllib.parse import urlsplit
 
 import sessions_busy
 import sessions_pi_server_os
-from sessions_base import REPLACE_PAUSE_SECONDS, REPLACE_TRIES, Refusal, process_creation_time
+from sessions_base import Refusal, process_creation_time
 from sessions_gpu import (STAMP_FORMAT, GpuUnreachable, Holder, Waiter, blocked_text, gpu_wait, holder_process,
-                          job_open, root_key, server_gone, take)
+                          job_open, root_key, take)
 from sessions_land_state import pid_view
 from sessions_pi_local import (PROVIDER_CHANGED, LocalProvider, is_loopback, local_root, provider_checksum, read_key,
                                url_refusal)
-from sessions_pi_state import ENDED_STATES, _alive, _write_atomic, load_models, pi_file_lock, read_run, state_dir
+from sessions_pi_server_stop import (HOST_VIEWS, SERVER_WHAT, UNKNOWN, NotOurs, _clear, _holder_of, _int, _ownership,
+                                     _pidfile, _pidfile_process, _process_of, _read_file, _remove, _servers, _stop_locked,
+                                     _write, carrying, server_json, woken_of)
+from sessions_pi_state import ENDED_STATES, _alive, load_models, pi_file_lock, read_run, state_dir
 
 LOG_ROTATE_BYTES = 5 * 1024 * 1024
 LOCK_SLACK_SECONDS = 10.0  # server.lock wait = healthSeconds + stopGraceSeconds + this (rev 2)
@@ -47,7 +51,6 @@ HEALTH_PAUSE_SECONDS = 0.5
 TAIL_LINES, TAIL_BYTES = 20, 16384
 MODELS_ROUTE = '/models'  # under baseUrl (.../v1)
 KEYED_ROUTE = '/props'  # llama-server: needs the key while its /v1/models stays public (j299 review I4)
-SERVER_WHAT = 'server '
 ORPHAN = ' (orphan: run pi local stop)'
 INTENT_KEYS = ('starting', 'launcherPid', 'launcherStart')
 RESOURCE_SIGN = re.compile(r'out of memory|failed to allocate|cudaMalloc failed|unable to allocate|not enough memory'
@@ -55,8 +58,6 @@ RESOURCE_SIGN = re.compile(r'out of memory|failed to allocate|cudaMalloc failed|
 
 SPAWN = sessions_pi_server_os.spawn
 HTTP_GET = sessions_pi_server_os.http_get
-KILL_TREE = sessions_pi_server_os.kill_tree
-PROCESS_ARGUMENTS = sessions_pi_server_os.command_argv
 MONOTONIC = time.monotonic
 SLEEP = time.sleep
 
@@ -78,17 +79,8 @@ EXITED = 'it exited'
 NOT_READY = 'not ready within {seconds} s'
 OTHER_MODEL = 'it serves {served}, not {alias}'
 KEY_NOT_ENFORCED = '{route} answers {without} without the key and {with_key} with it (401 and 200 needed)'
-NOT_OURS = ('Not stopped: pid {pid} in {path} is not the server Sinter started for {provider} (its command line '
-            'differs). Its record was cleared; end that program by hand if it is yours.')
-UNCHECKABLE = ('Not stopped: Sinter cannot check from here that pid {pid} in {path} is the server it started for '
-               '{provider} (provider changed or removed, command line unreadable, or started in another sandbox), and '
-               'its port still answers. End it by hand, or run this where it started.')
 NOT_LOCAL = '{provider} is on-demand, so its server runs on this machine: its baseUrl {url} is not a loopback address.'
 LOG_FAILED = 'The server log {path} cannot be rotated ({detail}): close what holds it open, then run again.'
-UNREADABLE = '{path} cannot be read ({detail}): run again in a moment.'
-OURS, OTHER, UNKNOWN = 'ours', 'other', 'unknown'  # _ownership's answers
-HOST_VIEWS = ('host', 'pid:[4026531836]')  # pid_view() outside a nested pid namespace (Linux PROC_PID_INIT_INO)
-STOP_FAILED = 'The local model server of {provider} (pid {pid}) did not end: end it by hand, then run again.'
 NOT_UP = 'No local model server of {provider} is up.'
 LEASE_GONE = 'The local model server of {provider} holds no lease for {job} now (stopped meanwhile): run again.'
 
@@ -119,18 +111,6 @@ class Lease:
 # -- files ----------------------------------------------------------------------------------------------------------
 
 
-def _servers(env: Mapping[str, str]) -> Path:
-    return local_root(env) / 'servers'
-
-
-def server_json(env: Mapping[str, str], provider: str) -> Path:
-    return _servers(env) / f'{provider}.json'
-
-
-def _pidfile(env: Mapping[str, str], provider: str) -> Path:
-    return _servers(env) / f'{provider}.pid'
-
-
 def _log(env: Mapping[str, str], provider: str) -> Path:
     return local_root(env) / 'logs' / f'{provider}.log'
 
@@ -139,50 +119,6 @@ def _log(env: Mapping[str, str], provider: str) -> Path:
 def server_lock(env: Mapping[str, str], provider: str, now: datetime, wait_seconds: float) -> Iterator[None]:
     with pi_file_lock(_servers(env) / f'{provider}.lock', now, SERVER_BUSY, wait_seconds):
         yield
-
-
-def _read(path: Path, locked: bool = False) -> dict[str, Any] | None:
-    """None when there is no file; {} when it holds no record (nothing in it counts as live). Unreadable (a scanner,
-    a replace this moment): retried, then {} lock-free; under server.lock Refusal (M3: never taken as dead there)."""
-    for attempt in range(REPLACE_TRIES):
-        try:
-            text = path.read_text(encoding='utf-8')
-            break
-        except FileNotFoundError:
-            return None
-        except OSError as error:
-            if isinstance(error, PermissionError) and attempt + 1 < REPLACE_TRIES:
-                time.sleep(REPLACE_PAUSE_SECONDS)
-                continue
-            if locked:
-                raise Refusal(UNREADABLE.format(path=path, detail=error)) from None
-            return {}
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _write(path: Path, record: dict[str, Any]) -> None:
-    _write_atomic(path, json.dumps(record, indent=2) + '\n')
-
-
-def _remove(path: Path) -> None:
-    for attempt in range(REPLACE_TRIES):
-        try:
-            path.unlink()
-            return
-        except FileNotFoundError:
-            return
-        except PermissionError:  # Windows: a lock-free reader has it open this moment
-            if attempt + 1 == REPLACE_TRIES:
-                raise
-            time.sleep(REPLACE_PAUSE_SECONDS)
-
-
-def _int(value: object) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _stamp(now: datetime) -> str:
@@ -212,19 +148,6 @@ def _starting(record: dict[str, Any]) -> bool:
     return record.get('starting') is True
 
 
-def _pidfile_process(env: Mapping[str, str], name: str, locked: bool = False) -> tuple[int | None, int | None, object]:
-    data = _read(_pidfile(env, name), locked) or {}
-    return _int(data.get('pid')), _int(data.get('start')), data.get('view')
-
-
-def _process_of(env: Mapping[str, str], name: str, record: dict[str, Any],
-                locked: bool = False) -> tuple[int | None, int | None, object]:
-    """The recorded server process; a start that never finished: its pidfile's."""
-    pid = _int(record.get('pid'))
-    return (pid, _int(record.get('start')), record.get('view')) if pid is not None else \
-        _pidfile_process(env, name, locked)
-
-
 def _record_up(env: Mapping[str, str], name: str, record: dict[str, Any]) -> bool:
     """Up for other readers: a live server, or a start whose launcher runs or whose spawned process does."""
     if not _starting(record):
@@ -238,11 +161,6 @@ def _record_up(env: Mapping[str, str], name: str, record: dict[str, Any]) -> boo
 def _leases(record: dict[str, Any]) -> list[dict[str, Any]]:
     leases = record.get('leases')
     return [lease for lease in leases if isinstance(lease, dict)] if isinstance(leases, list) else []
-
-
-def _holder_of(record: dict[str, Any]) -> dict[str, Any]:
-    held = record.get('holder')
-    return held if isinstance(held, dict) else {}
 
 
 def _key_of(lease: dict[str, Any]) -> tuple[str, str]:
@@ -281,77 +199,22 @@ def _lease_data(lease: Lease, env: Mapping[str, str]) -> dict[str, Any]:
             'sessionStart': session_start}
 
 
-# -- stop -----------------------------------------------------------------------------------------------------------
-
-
-def _ownership(record: dict[str, Any], pid: int, view: object, p: LocalProvider | None) -> str:
-    """OURS: its argv is the provider's start. OTHER: read and different (a reused or forged pid). UNKNOWN (I3): the
-    provider removed or changed since the start, argv unreadable, a pid of another pid view (a sandbox), or a macOS
-    ps split that matches once rejoined (an argument holding a space)."""
-    if p is None or view != pid_view() or record.get('checksum', p.checksum) != p.checksum:
-        return UNKNOWN
-    found = PROCESS_ARGUMENTS(pid)
-    if not found:
-        return UNKNOWN
-    same_program = os.path.normcase(os.path.abspath(found[0])) == os.path.normcase(os.path.abspath(p.start[0]))
-    if len(found) == len(p.start) and same_program and list(found[1:]) == list(p.start[1:]):
-        return OURS
-    return UNKNOWN if ' '.join(found) == ' '.join(p.start) else OTHER
+# -- the probe before a stop ----------------------------------------------------------------------------------------
 
 
 def _unverified_answers(env: Mapping[str, str], name: str, p: LocalProvider | None) -> bool | None:
     """Lock-free, before server.lock (probes outside every lock): for a live recorded process whose ownership is
-    UNKNOWN, whether its base URL answers; taken as answering, never probed: a URL off this machine, or another
-    view's record seen from a nested one (the Bash sandbox may not reach the host's server). Else None."""
-    record = _read(server_json(env, name)) or {}
+    UNKNOWN, whether its base URL answers. None: no such process, or never probed (a stop takes it as answering): a
+    URL off this machine, or another view's record seen from a nested one (the Bash sandbox may not reach the host's
+    server)."""
+    record = _read_file(server_json(env, name)) or {}
     pid, start, view = _process_of(env, name, record)
     if pid is None or not _alive(pid, start, view) or _ownership(record, pid, view, p) != UNKNOWN:
         return None
     if view != pid_view() and pid_view() not in HOST_VIEWS:
-        return True
+        return None
     url = p.base_url if p is not None else str(record.get('baseUrl', ''))
-    return not is_loopback(url) or _get(url.rstrip('/') + MODELS_ROUTE, None)[0] is not None
-
-
-def _clear(env: Mapping[str, str], name: str, record: dict[str, Any], now: datetime,
-           keep: Waiter | None = None) -> list[Waiter]:
-    """server.json and the pidfile go, then the GPU hold; every waiter but `keep` is freed (D2b), held or not."""
-    _remove(server_json(env, name))
-    _remove(_pidfile(env, name))
-    held = _holder_of(record)
-    try:
-        return server_gone(env, str(held.get('root', '')), str(held.get('session', '')), str(held.get('job', '')),
-                           str(held.get('what', SERVER_WHAT + name)), now, keep)
-    except GpuUnreachable:
-        return []
-
-
-def _stop_locked(env: Mapping[str, str], name: str, record: dict[str, Any], p: LocalProvider | None,
-                 now: datetime, answering: bool | None = None) -> tuple[list[Waiter], str | None]:
-    """Under server.lock: the process ends (a start that never finished: the pidfile's), after its exit the record
-    goes and waiters are freed. OTHER -> never killed, the record goes, the note says so. UNKNOWN -> never killed;
-    while `answering` (the lock-free probe; None: not asked) Refusal(UNCHECKABLE), record and waiters stay (D2b: wake
-    only after exit); nothing answers -> cleared. Outlives the bounded wait -> Refusal(STOP_FAILED), the record stays."""
-    pid, start, view = _process_of(env, name, record, locked=True)
-    note = None
-    if pid is not None and _alive(pid, start, view):
-        owned = _ownership(record, pid, view, p)
-        if owned == OURS and p is not None:
-            KILL_TREE(pid, start, p.stop_grace_seconds)
-            if _alive(pid, start, view):
-                raise Refusal(STOP_FAILED.format(provider=name, pid=pid))
-        elif owned == OTHER:
-            note = NOT_OURS.format(pid=pid, path=server_json(env, name), provider=name)
-        elif answering is not False:
-            raise Refusal(UNCHECKABLE.format(pid=pid, path=server_json(env, name), provider=name))
-    return _clear(env, name, record, now), note
-
-
-def _noted(result: tuple[list[Waiter], str | None]) -> list[Waiter]:
-    waiters, note = result
-    if note is not None:
-        print(note, file=sys.stderr)
-    return waiters
+    return None if not is_loopback(url) else _get(url.rstrip('/') + MODELS_ROUTE, None)[0] is not None
 
 
 # -- probes and verify ----------------------------------------------------------------------------------------------
@@ -410,7 +273,7 @@ def probe_endpoints(env: Mapping[str, str]) -> list[str]:
     for name, p in sorted(providers.items()):
         if not is_loopback(p.base_url) or url_refusal(p.base_url, p.private_ok) is not None:
             continue
-        record = _read(server_json(env, name))
+        record = _read_file(server_json(env, name))
         if record and _record_up(env, name, record):
             continue
         if _model_loaded(p.base_url):
@@ -483,7 +346,7 @@ def _other_holder(env: Mapping[str, str], name: str) -> Holder | None:
     gpu.lock (I4). Its _clear removes its server.json before server_gone takes gpu.lock: a waiter recorded on what
     this read saw is woken."""
     for path in sorted(_servers(env).glob('*.json')):
-        record = _read(path)
+        record = _read_file(path)
         if path.stem != name and record and _record_up(env, path.stem, record):
             return Holder('local', '', '', None, None, '', '', '', SERVER_WHAT + path.stem)
     return None
@@ -578,12 +441,10 @@ def _start(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, starte
             pid, start = SPAWN(list(p.start), log, pidfile)
         except OSError as error:
             raise Refusal(SPAWN_FAILED.format(provider=p.name, detail=error)) from None
-    except GpuUnreachable as error:
-        _clear(env, p.name, record, now, waiter)
-        raise Refusal(str(error)) from None
-    except Exception:
-        _clear(env, p.name, record, now, waiter)
-        raise
+    except GpuUnreachable as error:  # the waiters its record's removal freed ride on the refusal (N1)
+        raise carrying(Refusal(str(error)), _clear(env, p.name, record, now, waiter)) from None
+    except Exception as error:
+        raise carrying(error, _clear(env, p.name, record, now, waiter))
     record = {**{name: value for name, value in record.items() if name not in INTENT_KEYS}, 'pid': pid,
               'start': start}
     try:
@@ -591,10 +452,14 @@ def _start(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, starte
         _remove(pidfile)
         _verify(p, key, (pid, start, record['view']), MONOTONIC() + p.health_seconds)
     except Exception as failure:  # any failure after spawn: stop what this process started
-        _noted(_stop_locked(env, p.name, record, p, now))
-        if isinstance(failure, _Unverified):
-            raise _failure(env, p, failure) from None
-        raise
+        reported = _failure(env, p, failure) if isinstance(failure, _Unverified) else failure
+        try:
+            woken = _stop_locked(env, p.name, record, p, now)
+        except Refusal as unstopped:  # N5: why the start failed first, then why its process was left
+            raise carrying(Refusal(f'{reported}\n{unstopped}'), woken_of(unstopped)) from None
+        if reported is failure:
+            raise carrying(failure, woken)
+        raise carrying(reported, woken) from None
 
 
 def acquire(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, started_by: Literal['run', 'hand'],
@@ -609,7 +474,7 @@ def acquire(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, start
         raise Refusal(refusal)
     key = read_key(p, env)
     servers = live_servers(env)  # before any lock (D2d), probes too
-    own = _read(server_json(env, p.name))
+    own = _read_file(server_json(env, p.name))
     answering = not (own and _record_up(env, p.name, own)) and _get(p.base_url.rstrip('/') + MODELS_ROUTE, None)[0] \
         is not None
     unverified = _unverified_answers(env, p.name, p)
@@ -618,9 +483,12 @@ def acquire(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, start
             stack.enter_context(server_lock(env, p.name, now, _lock_wait(p)))
         except Refusal as busy:  # another start or stop outlasts the bounded wait: a wait, exit 75 (M6)
             raise MachineBusy(str(busy)) from None
-        record = _read(server_json(env, p.name), locked=True)
+        record = _read_file(server_json(env, p.name), locked=True)
         if record is not None and (_starting(record) or not _server_live(record)):
-            _noted(_stop_locked(env, p.name, record, p, now, unverified))  # a start that never finished, or ended
+            try:
+                _stop_locked(env, p.name, record, p, now, unverified)  # a start that never finished, or ended
+            except NotOurs as note:  # its record went; this start goes on
+                print(note, file=sys.stderr)
             record = None
         if record is not None:
             _join(env, p, record, lease, started_by, key)
@@ -640,7 +508,7 @@ def update_lease(env: Mapping[str, str], provider: str, lease_key: tuple[str, st
     """The lease moves from the dispatching pi run to its runner: run id, runner pid + start."""
     wanted = (root_key(lease_key[0]), lease_key[1])
     with server_lock(env, provider, now or datetime.now(timezone.utc), _lock_wait(_provider(env, provider))):
-        record = _read(server_json(env, provider), locked=True) or {}
+        record = _read_file(server_json(env, provider), locked=True) or {}
         leases = _leases(record)
         if not any(_key_of(lease) == wanted for lease in leases):
             raise Refusal(LEASE_GONE.format(provider=provider, job=lease_key[1]))
@@ -653,7 +521,8 @@ def drop_lease(env: Mapping[str, str], provider: str, lease_key: tuple[str, str]
                job_open_of: Callable[[str, str], bool] = job_open) -> list[Waiter]:
     """A run ended: its lease goes (a keep-up one keeps its keep-up part); a run-started server with no live lease
     left stops, after its exit the waiters are freed and returned. server.lock busy past its wait: the lease stays for
-    reconcile_local (its run record has ended) and [] returns; a Refusal under it is printed, [] returns."""
+    reconcile_local (its run record has ended) and [] returns; a Refusal under it is printed, the waiters it carries
+    return (NotOurs: the record went)."""
     p, wanted = _provider(env, provider), (root_key(lease_key[0]), lease_key[1])
     answering = _unverified_answers(env, provider, p)
     with contextlib.ExitStack() as stack:
@@ -663,9 +532,9 @@ def drop_lease(env: Mapping[str, str], provider: str, lease_key: tuple[str, str]
             return []
         try:
             return _drop_locked(env, provider, p, wanted, now, job_open_of, answering)
-        except Refusal as failure:  # record unreadable, or a stop that cannot end or check the process
+        except Refusal as failure:  # record unreadable, a stop that cannot end or check the process, or NotOurs
             print(failure, file=sys.stderr)
-            return []
+            return woken_of(failure)
 
 
 def _released(lease: dict[str, Any]) -> dict[str, Any] | None:
@@ -675,7 +544,7 @@ def _released(lease: dict[str, Any]) -> dict[str, Any] | None:
 
 def _drop_locked(env: Mapping[str, str], provider: str, p: LocalProvider | None, wanted: tuple[str, str],
                  now: datetime, job_open_of: Callable[[str, str], bool], answering: bool | None) -> list[Waiter]:
-    record = _read(server_json(env, provider), locked=True)
+    record = _read_file(server_json(env, provider), locked=True)
     if not record or _starting(record):
         return []
     leases = [_released(lease) if _key_of(lease) == wanted else lease for lease in _leases(record)]
@@ -686,12 +555,12 @@ def _drop_locked(env: Mapping[str, str], provider: str, p: LocalProvider | None,
     if _server_live(record) and (record.get('startedBy') != 'run'
                                  or any(_lease_live(state, lease, job_open_of) for lease in kept)):
         return []
-    return _noted(_stop_locked(env, provider, record, p, now, answering))
+    return _stop_locked(env, provider, record, p, now, answering)
 
 
 def _settle(env: Mapping[str, str], name: str, now: datetime, job_open_of: Callable[[str, str], bool],
             answering: bool | None) -> list[Waiter]:
-    record, p = _read(server_json(env, name), locked=True), _provider(env, name)
+    record, p = _read_file(server_json(env, name), locked=True), _provider(env, name)
     if record is None:
         record = {}
         if not _pidfile(env, name).exists():
@@ -704,7 +573,7 @@ def _settle(env: Mapping[str, str], name: str, now: datetime, job_open_of: Calla
             _write(server_json(env, name), record)
         if record.get('startedBy') != 'run' or live:
             return []
-    return _noted(_stop_locked(env, name, record, p, now, answering))  # orphan, leftover start, or one that ended
+    return _stop_locked(env, name, record, p, now, answering)  # orphan, leftover start, or one that ended
 
 
 def reconcile_local(env: Mapping[str, str], now: datetime, job_open_of: Callable[[str, str], bool]) -> list[Waiter]:
@@ -722,15 +591,17 @@ def reconcile_local(env: Mapping[str, str], now: datetime, job_open_of: Callable
                 woken += _settle(env, name, now, job_open_of, answering)
             except Refusal as failure:
                 print(failure, file=sys.stderr)
+                woken += woken_of(failure)
     return woken
 
 
 def stop_server(env: Mapping[str, str], provider: str, now: datetime,
-                end_run: Callable[[str], None]) -> tuple[list[Waiter], str | None]:
+                end_run: Callable[[str], None]) -> list[Waiter]:
     """`pi local stop`: live runs on it end first through `end_run` (the existing stop path, outside server.lock),
-    then the server stops. Refusal(NOT_UP) with none. Returns the waiters freed and a NOT_OURS note when the recorded
-    pid is another program (its record went, never killed): the caller prints both, the note exits non-zero (M5)."""
-    record = _read(server_json(env, provider))
+    then the server stops; returns the waiters freed. Refusal(NOT_UP) with none. NotOurs when the recorded pid is
+    another program (its record went, never killed): it carries the waiters freed (woken_of); the caller prints
+    their wake lines and the refusal, and exits non-zero (M5, N3)."""
+    record = _read_file(server_json(env, provider))
     if record is None and not _pidfile(env, provider).exists():
         raise Refusal(NOT_UP.format(provider=provider))
     state = state_dir(env)
@@ -740,9 +611,9 @@ def stop_server(env: Mapping[str, str], provider: str, now: datetime,
     p = _provider(env, provider)
     answering = _unverified_answers(env, provider, p)
     with server_lock(env, provider, now, _lock_wait(p)):
-        record = _read(server_json(env, provider), locked=True)
+        record = _read_file(server_json(env, provider), locked=True)
         if record is None and not _pidfile(env, provider).exists():
-            return [], None  # its last run's end stopped it meanwhile
+            return []  # its last run's end stopped it meanwhile
         return _stop_locked(env, provider, record or {}, p, now, answering)
 
 
@@ -754,7 +625,7 @@ def live_servers(env: Mapping[str, str]) -> list[Holder]:
     or its process runs; a run-started one with no live lease named as an orphan (D2c)."""
     found, state = [], state_dir(env)
     for path in sorted(_servers(env).glob('*.json')):
-        record, name = _read(path), path.stem
+        record, name = _read_file(path), path.stem
         if not record or not _record_up(env, name, record):
             continue
         held = _holder_of(record)
@@ -780,7 +651,7 @@ def status_lines(env: Mapping[str, str], now: datetime) -> list[str]:
     j<id>][, runs: ...][, orphan: ...]`, or `starting`."""
     lines, state = [], state_dir(env)
     for path in sorted(_servers(env).glob('*.json')):
-        record, name = _read(path), path.stem
+        record, name = _read_file(path), path.stem
         if not record or not _record_up(env, name, record):
             continue
         if _starting(record):

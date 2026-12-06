@@ -15,6 +15,7 @@ import sessions_directory  # noqa: E402
 import sessions_pi_identity  # noqa: E402
 import sessions_pi_models  # noqa: E402
 import sessions_pi_server  # noqa: E402
+import sessions_pi_server_stop  # noqa: E402
 import sessions_setup  # noqa: E402
 from helpers import patch_all  # noqa: E402
 from helpers import project  # noqa: E402
@@ -99,8 +100,9 @@ def no_real_gpu_or_server(request, tmp_path, monkeypatch):
     if request.node.get_closest_marker('real_machine_readers') is None:
         monkeypatch.setattr(sessions_busy, 'free_vram_gb', _refuse('sessions_busy.free_vram_gb'))
         monkeypatch.setattr(sessions_busy, 'available_ram_gb', _refuse('sessions_busy.available_ram_gb'))
-    for seam in ('SPAWN', 'HTTP_GET', 'KILL_TREE', 'PROCESS_ARGUMENTS'):
-        monkeypatch.setattr(sessions_pi_server, seam, _refuse(f'sessions_pi_server.{seam}'))
+    for module, seam in ((sessions_pi_server, 'SPAWN'), (sessions_pi_server, 'HTTP_GET'),
+                         (sessions_pi_server_stop, 'KILL_TREE'), (sessions_pi_server_stop, 'PROCESS_ARGUMENTS')):
+        monkeypatch.setattr(module, seam, _refuse(f'{module.__name__}.{seam}'))
     if importlib.util.find_spec('sessions_pi_local') is not None:
         import sessions_pi_local
         monkeypatch.setattr(sessions_pi_local, 'PI_AGENT_DIR', tmp_path / 'pi-agent')

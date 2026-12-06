@@ -31,6 +31,7 @@ PS_SECONDS = 5
 LAUNCH_REFUSED = 3
 GPU_ENV = ('CUDA_VISIBLE_DEVICES', 'CUDA_DEVICE_ORDER', 'HIP_VISIBLE_DEVICES', 'ROCR_VISIBLE_DEVICES')
 GPU_ENV_PREFIX = 'GGML_'
+LOADER_ENV = ('LD_LIBRARY_PATH',)  # N6: a CUDA build outside the loader's default paths; not a secret
 SYNCHRONIZE, PROCESS_TERMINATE, QUERY_LIMITED = 0x00100000, 0x0001, 0x1000
 WAIT_OBJECT_0 = 0
 LAUNCH_FAILED = 'the server launcher failed (exit {code}): {detail}'
@@ -61,12 +62,12 @@ def spawn(argv: list[str], log: Path, pidfile: Path) -> tuple[int, int | None]:
 
 
 def server_env(source: Mapping[str, str]) -> dict[str, str]:
-    """The server's env (M1): the runner's base set (ENV_KEEP) and GPU selection, names case-insensitive on Windows.
-    Never CLAUDE_*, SINTER_*, provider keys, nor LLAMA_* (an extra accepted key, a wider bind: outside the start
-    checksum)."""
+    """The server's env (M1): the runner's base set (ENV_KEEP), GPU selection and the loader path (N6), names
+    case-insensitive on Windows. Never CLAUDE_*, SINTER_*, provider keys, nor LLAMA_* (an extra accepted key, a wider
+    bind: outside the start checksum)."""
     from sessions_pi_identity import ENV_KEEP
     windows = sys.platform == 'win32'
-    wanted = {name.upper() if windows else name for name in (*ENV_KEEP, *GPU_ENV)}
+    wanted = {name.upper() if windows else name for name in (*ENV_KEEP, *GPU_ENV, *LOADER_ENV)}
     return {name: value for name, value in source.items()
             if (name.upper() if windows else name) in wanted or name.startswith(GPU_ENV_PREFIX)}
 
