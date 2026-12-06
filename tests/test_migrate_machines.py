@@ -5,7 +5,8 @@ every root under tmp and the outside programs (`code`, `claude`, `agy`, `schtask
 its argv; a child's registry writes (the old fonts) go to the same log, never the real registry. Then the clone is
 pulled to this tree's commit (what a user's pull does to the checkout) and this tree's migrate, install and rollback
 run on that home in process, their call-outs bound to the same fakes. The clone takes HEAD: a test refuses while files
-outside tests/ are uncommitted. Slow (a real old install per test): target `migrate-machines`, full tier."""
+are uncommitted outside tests/, docs/ and any nested `tests/` folder. Slow (a real old install per test): target
+`migrate-machines`, full tier."""
 from __future__ import annotations
 
 import contextlib
@@ -44,6 +45,7 @@ NOW = datetime(2026, 12, 6, 12, 0, 0)
 STAMP = '20261206-120000'
 MACHINE = 'windows' if sys.platform == 'win32' else 'linux'  # a kind every listed commit ships
 AG_MACHINE_FILE = 'harness/antigravity/machine-example.json'
+REAL_FIND_INTERPRETER = antigravity.find_interpreter  # before the seams fixture fakes it
 FAKED = ('code', 'claude', 'agy', 'schtasks')
 # carry P5: names a child keeps from this process (the window's REHEARSE_CHILD_ENV_KEEP minus PATH); TEMP stays real
 CHILD_ENV_KEEP = ('PATHEXT', 'SystemRoot', 'SYSTEMROOT', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL',
@@ -383,6 +385,9 @@ def old_machine(request, tmp_path, monkeypatch, font_registry) -> Machine:
         return machine.fake(*args) if args[0] == 'code' else (127, f'{args[0]}: not found')
 
     monkeypatch.setenv('PATH', machine.child_env['PATH'])  # anything unfaked finds the fakes, never this machine's
+    # I2: the old installs' children resolved `python` on this PATH; this tree's installs resolve it the same way, so
+    # both sides write one interpreter into the hook command prefix
+    monkeypatch.setattr(antigravity, 'find_interpreter', REAL_FIND_INTERPRETER)
     monkeypatch.setattr(extensions, 'run_command', run_command)
     monkeypatch.setattr(extensions, 'code_command', lambda ctx: str(machine.bin / 'code'))
     monkeypatch.setattr(antigravity, 'validate', lambda root: [])
@@ -414,14 +419,20 @@ def _stamp_dir(machine: Machine) -> Path:
     return machine.home.claude / MIGRATION_DIR / STAMP
 
 
-def _migrate_install(machine: Machine, harnesses=config.HARNESSES) -> None:
-    """Pull, migrate --apply (the journal moved something), then this tree's install per harness: Check: pass."""
+INSTALL_PENDING = re.compile(r'^  python "[^"]+" install(?: --harness (?P<harness>\S+))? --apply$')
+
+
+def _migrate_install(machine: Machine, only=config.HARNESSES) -> None:
+    """Pull, migrate --apply (the journal moved something), then this tree's install per harness in `only`, in the
+    order migrate prints them: Check: pass."""
     machine.pull()
     code, out = _new(machine, 'migrate', '--apply', '--stamp', STAMP)
     assert code == 0, out
     assert migrate_store.CreatedList(_stamp_dir(machine)).paths(), out
     assert (machine.home.claude / NEW_STATE / MIGRATED_MARK).is_file(), out
-    for harness in harnesses:
+    harnesses = [found['harness'] or config.CLAUDE for found in map(INSTALL_PENDING.match, out.splitlines()) if found]
+    assert sorted(harnesses) == sorted(config.HARNESSES), out
+    for harness in (harness for harness in harnesses if harness in only):
         argv = ['--machine', MACHINE] if harness == config.CLAUDE else ['--harness', harness]
         code, out = _new(machine, 'install', *argv, '--apply')
         assert code == 0 and out.splitlines()[-1] == statusing.CHECK_PASS, out
@@ -615,11 +626,11 @@ def test_plan_names_every_write_path_absolute(old_machine):
 
 
 def test_apply_then_install_passes(old_machine):
-    """Installs in the order migrate prints them (Claude, then Antigravity). Antigravity's install changes the command
-    prefix Claude's tree copies, so Claude's install runs once more, as the old installer advised for this order."""
+    """I2: the two installs in the order migrate prints them, then `migrate --verify` (window step F7) passes: one
+    interpreter on both sides, so neither install leaves the other's command prefix stale."""
     _migrate_install(old_machine)
-    code, out = _new(old_machine, 'install', '--machine', MACHINE, '--apply')
-    assert code == 0 and out.splitlines()[-1] == statusing.CHECK_PASS, out
+    code, out = _new(old_machine, 'migrate', '--verify')
+    assert code == 0 and out.splitlines()[-1] == 'verify: pass', out
     matches = statusing.format_status({name: [] for name in statusing.LISTS})[0]
     for argv in ([], ['--harness', config.ANTIGRAVITY]):  # M4: both harnesses, nothing to do
         code, out = _new(old_machine, 'status', *argv)
