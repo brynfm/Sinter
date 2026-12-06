@@ -26,7 +26,7 @@ from sinterlib import migrate_end as end_side
 from sinterlib import migrate_plan, migrate_quiet
 from sinterlib.migrate_plan import REHEARSAL_LINE, ROLLBACK_FILE
 from sinterlib.migrate_quiet import Proc
-from sinterlib.migrate_rollback import NOTHING_TO_UNDO, RollbackRecord
+from sinterlib.migrate_rollback import NOTHING_TO_UNDO, STOPPED, RollbackRecord
 from sinterlib.old_names import MIGRATION_DIR, NEW_INSTALLER, NEW_STATE, OLD_STATE
 
 WINDOW_SCRIPT = ROOT / 'scripts' / 'sinter_window.py'
@@ -160,7 +160,7 @@ class InProcess:
     """window.RUN for `sinter.py`: this tree's installer main in-process on the fake home; the window's argv as is."""
 
     def __init__(self, built, checkout) -> None:
-        self.built, self.checkout, self.calls = built, checkout, []
+        self.built, self.checkout, self.calls, self.results = built, checkout, [], []
 
     def __call__(self, args, cwd=None, env=None, timeout=None) -> subprocess.CompletedProcess[str]:
         assert Path(args[1]).name == NEW_INSTALLER, args
@@ -169,19 +169,21 @@ class InProcess:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = load_installer().main(list(args[2:]), env=self.built.env, now=NOW,
                                          **installer_kwargs(self.checkout))
-        return subprocess.CompletedProcess(args, code, out.getvalue(), err.getvalue())
+        self.results.append(subprocess.CompletedProcess(args, code, out.getvalue(), err.getvalue()))
+        return self.results[-1]
 
 
 def _run(built, checkout, monkeypatch, rehearse: Path | None = None):
     """The parts of window.Run its listing and undo steps read: argv from BRANCH_COMMANDS, child through _child."""
-    monkeypatch.setattr(window, 'RUN', InProcess(built, checkout))
+    process = InProcess(built, checkout)
+    monkeypatch.setattr(window, 'RUN', process)
     roots = window.Roots.from_env(built.env, checkout)
     values = {'stamp': STAMP, 'old': str(roots.checkout), 'new': str(roots.new_checkout), 'machine': MACHINE,
               'rehearse': str(rehearse) if rehearse is not None else None}
 
     def argv(key: str) -> list[str]:
         return window.fill(window.BRANCH_COMMANDS[key], values)
-    return SimpleNamespace(roots=roots, stamp=STAMP, env=built.env, argv=argv,
+    return SimpleNamespace(roots=roots, stamp=STAMP, env=built.env, argv=argv, process=process,
                            child=lambda key, echo=True: window._child(checkout, argv(key), built.env, echo))
 
 
@@ -281,7 +283,8 @@ def test_window_reads_listed_zero_on_nothing_to_undo(tmp_path, monkeypatch):
 
 def test_rollback_accept_exit_codes_match_window(tmp_path, seams, crash, monkeypatch):
     """W4-I3: a refusal before migrate's rollback record -> exit 1, no rollback.json -> the window's Refused; a
-    failure after it -> exit 2, rollback.json present -> StepFailed, the undo stays open."""
+    failure after it -> exit 2 and the stop line, rollback.json present -> StepFailed, the undo stays open (the
+    window maps exit 1 with rollback.json to StepFailed too: the exit code is pinned here, T14b-m2)."""
     built, checkout = _home(tmp_path)
     assert _apply(built, checkout) == 0
     run = _run(built, checkout, monkeypatch)
@@ -290,6 +293,7 @@ def test_rollback_accept_exit_codes_match_window(tmp_path, seams, crash, monkeyp
     assert run.child('rollback_accept').returncode == 1 and not rollback_file.exists()
     with pytest.raises(window.Refused):
         window._undo_migrate(run)
+    assert run.process.results[-1].returncode == 1
     seams.procs.pop()
     failed = []
 
@@ -300,6 +304,9 @@ def test_rollback_accept_exit_codes_match_window(tmp_path, seams, crash, monkeyp
     crash.observe = disk_error
     with pytest.raises(window.StepFailed):
         window._undo_migrate(run)
+    ran = run.process.results[-1]
+    assert ran.returncode == 2, ran
+    assert STOPPED.format(step='created', stamp=STAMP) in ran.stdout + ran.stderr, ran
     assert failed and rollback_file.exists() and RollbackRecord(_stamp_dir(built)).open()
     window._undo_migrate(run)  # the undo row again: migrate finishes its rollback
     assert RollbackRecord(_stamp_dir(built)).finished()
