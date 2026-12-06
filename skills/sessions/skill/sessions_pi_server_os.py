@@ -16,6 +16,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Mapping
 from pathlib import Path
 
 from sessions_base import (FILETIME_PER_SECOND, NO_WINDOW, State, _creation_filetime, _kernel32, process_arguments,
@@ -28,6 +29,8 @@ KILL_WAIT_SECONDS = 10  # after the forced kill
 POLL_SECONDS = 0.1
 PS_SECONDS = 5
 LAUNCH_REFUSED = 3
+GPU_ENV = ('CUDA_VISIBLE_DEVICES', 'CUDA_DEVICE_ORDER', 'HIP_VISIBLE_DEVICES', 'ROCR_VISIBLE_DEVICES')
+GPU_ENV_PREFIX = 'GGML_'
 SYNCHRONIZE, PROCESS_TERMINATE, QUERY_LIMITED = 0x00100000, 0x0001, 0x1000
 WAIT_OBJECT_0 = 0
 LAUNCH_FAILED = 'the server launcher failed (exit {code}): {detail}'
@@ -57,16 +60,28 @@ def spawn(argv: list[str], log: Path, pidfile: Path) -> tuple[int, int | None]:
         raise OSError(LAUNCH_FAILED.format(code=0, detail=f'pidfile unreadable: {error}')) from None
 
 
+def server_env(source: Mapping[str, str]) -> dict[str, str]:
+    """The server's env (M1): the runner's base set (ENV_KEEP) and GPU selection, names case-insensitive on Windows.
+    Never CLAUDE_*, SINTER_*, provider keys, nor LLAMA_* (an extra accepted key, a wider bind: outside the start
+    checksum)."""
+    from sessions_pi_identity import ENV_KEEP
+    windows = sys.platform == 'win32'
+    wanted = {name.upper() if windows else name for name in (*ENV_KEEP, *GPU_ENV)}
+    return {name: value for name, value in source.items()
+            if (name.upper() if windows else name) in wanted or name.startswith(GPU_ENV_PREFIX)}
+
+
 def _launch(pidfile: Path, log: Path, argv: list[str]) -> int:
     from sessions_land_state import pid_view
     from sessions_pi_job import BREAKAWAY, TRAPPED, job_stance
     from sessions_pi_runner import runner_flags
     from sessions_pi_state import _write_atomic
     log.parent.mkdir(parents=True, exist_ok=True)
+    env = server_env(os.environ)
     with open(log, 'ab') as output:
         if sys.platform != 'win32':
             process = subprocess.Popen(argv, cwd=pidfile.parent, stdin=subprocess.DEVNULL, stdout=output,
-                                       stderr=subprocess.STDOUT, start_new_session=True)
+                                       stderr=subprocess.STDOUT, start_new_session=True, env=env)
         else:
             stance = job_stance()
             if stance == TRAPPED:
@@ -74,7 +89,8 @@ def _launch(pidfile: Path, log: Path, argv: list[str]) -> int:
                 return LAUNCH_REFUSED
             try:
                 process = subprocess.Popen(argv, cwd=pidfile.parent, stdin=subprocess.DEVNULL, stdout=output,
-                                           stderr=subprocess.STDOUT, creationflags=runner_flags(stance == BREAKAWAY))
+                                           stderr=subprocess.STDOUT, creationflags=runner_flags(stance == BREAKAWAY),
+                                           env=env)
             except OSError as error:
                 if stance != BREAKAWAY:
                     raise
@@ -135,8 +151,13 @@ def kill_tree(pid: int, start: int | None, grace_seconds: float) -> None:
 
 
 def _taskkill(pid: int, force: bool) -> bool:
-    done = subprocess.run(['taskkill', '/T', *(['/F'] if force else []), '/PID', str(pid)], stdin=subprocess.DEVNULL,
-                          capture_output=True, timeout=KILL_WAIT_SECONDS * 3, creationflags=NO_WINDOW)
+    """Whether taskkill delivered; a timeout or a launch failure is not delivered (M7: never an exception)."""
+    try:
+        done = subprocess.run(['taskkill', '/T', *(['/F'] if force else []), '/PID', str(pid)],
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=KILL_WAIT_SECONDS * 3,
+                              creationflags=NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        return False
     return done.returncode == 0
 
 

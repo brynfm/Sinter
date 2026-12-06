@@ -7,11 +7,13 @@ import subprocess
 import sys
 import threading
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 import sessions_busy
 import sessions_gpu as gpu
+import sessions_pi_job
 import sessions_pi_local
 import sessions_pi_server as server
 import sessions_pi_server_os as server_os
@@ -19,7 +21,7 @@ from helpers import NOW, SID_A, SID_B, cli, project
 from sessions_base import Refusal, process_creation_time
 from sessions_land_state import pid_view
 from sessions_pi_local import LocalProvider, key_path, local_root, provider_checksum, write_key
-from sessions_pi_state import Models, pi_file_lock, save_models, state_dir, write_record
+from sessions_pi_state import RUNS_FOLDER, Models, pi_file_lock, save_models, state_dir, write_record
 
 KEY = 'k' * 64
 ENV = {'CLAUDE_PID': '100'}
@@ -526,12 +528,13 @@ def test_reconcile_skips_a_held_lock(tmp_path, machine):
 
 def test_stop_refuses_pid_with_other_argv(tmp_path, machine):
     """j299 R2-I4: server.json is writable by any local program; a pid whose command line is not the provider's
-    start argv is never killed."""
+    start argv is never killed. Its record goes; the waiters it freed come back with the note (M5)."""
     p = set_up(provider())
     start(p, lease(tmp_path))
+    assert not engine_take(tmp_path)[0]
     machine.argv_of[FIRST_SERVER_PID] = ['C:/Windows/notepad.exe', 'notes.txt']
-    with pytest.raises(Refusal, match='not the server'):
-        server.stop_server(ENV, p.name, NOW, lambda run: None)
+    woken, note = server.stop_server(ENV, p.name, NOW, lambda run: None)
+    assert note is not None and 'not the server' in note and [each.job for each in woken] == ['j9']
     assert exits(machine) == [] and not is_up(p)
 
 
@@ -543,9 +546,9 @@ def test_stop_ends_live_runs_first(tmp_path, machine):
     write_record(state, 'j7-1', {'run': 'j7-1', 'job': 'j7', 'state': 'running'})
     server.update_lease(ENV, p.name, key_of(tmp_path), 'j7-1', 210, 2100, NOW)
     ended = []
-    woken = server.stop_server(ENV, p.name, NOW, lambda run: ended.append((run, list(machine.events))))
+    woken, note = server.stop_server(ENV, p.name, NOW, lambda run: ended.append((run, list(machine.events))))
     assert ended == [('j7-1', [])]  # before the server went
-    assert woken == [] and exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
+    assert woken == [] and note is None and exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
 
 
 def test_stop_of_nothing_refuses(machine):
@@ -664,6 +667,311 @@ def test_probe_skips_a_server_of_its_own(tmp_path, machine):
     calls = len(machine.calls)
     assert server.probe_endpoints(ENV) == [] and len(machine.calls) == calls  # live_servers names it instead
     assert [each.what for each in server.live_servers(ENV)] == ['server sinter-local']
+
+
+# -- failure paths (review fix round 1) ------------------------------------------------------------------------------
+
+
+def run_on(tmp_path, p, run='j7-1', job='j7', pid=210):
+    write_record(state_dir(ENV), run, {'run': run, 'job': job, 'state': 'running'})
+    server.update_lease(ENV, p.name, key_of(tmp_path, job), run, pid, pid * 10, NOW)
+
+
+def hold_lock(p):
+    """server.lock held by another thread until the returned event is set; the thread is returned to join."""
+    path = server.server_json(ENV, p.name).with_suffix('.lock')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    held, done = threading.Event(), threading.Event()
+
+    def hold():
+        with pi_file_lock(path, NOW, '{holder} {path}', 1):
+            held.set()
+            done.wait(10)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    held.wait(10)
+    return done, holder
+
+
+def test_drop_lease_keeps_the_run_of_another_keep_up_lease(tmp_path, machine):
+    """I1: a run's end drops its own lease only; a keep-up lease of another job keeps its live run and pid."""
+    p = set_up(provider())
+    start(p, lease(tmp_path, keep_up=True))
+    run_on(tmp_path, p)
+    start(p, lease(tmp_path, job='j8', pid=201))
+    assert server.drop_lease(ENV, p.name, key_of(tmp_path, 'j8'), NOW, opened) == []
+    assert [(each['job'], each['run'], each['pid']) for each in record(p)['leases']] == [('j7', 'j7-1', 210)]
+    ended = []
+    server.stop_server(ENV, p.name, NOW, ended.append)
+    assert ended == ['j7-1']
+
+
+def test_log_held_open_fails_the_start_with_nothing_held(tmp_path, machine, monkeypatch):
+    """I2 (D2d): a log that cannot be rotated (another program holds it open) fails the start before anything is
+    held: no GPU hold, no record."""
+    p = set_up(provider())
+    log = local_root(ENV) / 'logs' / 'sinter-local.log'
+    log.parent.mkdir(parents=True)
+    log.write_bytes(b'x' * server.LOG_ROTATE_BYTES)
+    real = os.replace
+
+    def replace_file(source, target):
+        if Path(source) == log:
+            raise PermissionError(13, 'used by another process', str(log))
+        real(source, target)
+
+    monkeypatch.setattr(os, 'replace', replace_file)
+    with pytest.raises(Refusal, match='log'):
+        start(p, lease(tmp_path))
+    assert machine.spawned == [] and not is_up(p) and holders() == []
+
+
+def test_failure_between_take_and_spawn_clears_and_wakes(tmp_path, machine, monkeypatch):
+    """I2 (D2d): the take failing (gpu.lock busy past its wait) removes the starting record; an engine step that
+    counted that record meanwhile is woken."""
+    p = set_up(provider())
+
+    def busy(*args, **kwargs):
+        assert not engine_take(tmp_path)[0]  # it read the starting record lock-free and waits on it
+        raise Refusal('Another command is changing the GPU record')
+
+    monkeypatch.setattr(server, 'take', busy)
+    with pytest.raises(Refusal, match='GPU record'):
+        start(p, lease(tmp_path))
+    assert machine.spawned == [] and not is_up(p) and holders() == []
+    assert [each.job for each in gpu.freed_waiters(ENV)] == ['j9']
+
+
+def test_gpu_record_unreachable_refuses_with_nothing_left(tmp_path, machine, monkeypatch):
+    p = set_up(provider())
+
+    def unreachable(*args, **kwargs):
+        raise gpu.GpuUnreachable(gpu.gpu_path(ENV), 'a file stands where its folder should be')
+
+    monkeypatch.setattr(server, 'take', unreachable)
+    with pytest.raises(Refusal, match='GPU record unreachable'):
+        start(p, lease(tmp_path))
+    assert machine.spawned == [] and not is_up(p)
+
+
+def test_spawn_failure_clears_the_hold(tmp_path, machine):
+    p = set_up(provider())
+    machine.crash = OSError('the server launcher failed (exit 3): breakaway refused')
+    with pytest.raises(Refusal, match='did not start'):
+        start(p, lease(tmp_path))
+    assert not is_up(p) and holders() == [] and not server.server_json(ENV, p.name).with_suffix('.pid').exists()
+
+
+def test_take_refused_after_the_check_keeps_this_run_waiting(tmp_path, machine, monkeypatch):
+    """An engine step taking the GPU between acquire's check and its take: the start's record goes, and this run's
+    own waiter stays waiting (its record's removal frees nothing it waits on)."""
+    p = set_up(provider())
+    monkeypatch.setattr(sessions_busy, 'busy_reasons', lambda env: [] if engine_take(tmp_path)[0] else ['?'])
+    with pytest.raises(server.MachineBusy, match='GPU held by engine'):
+        start(p, lease(tmp_path))
+    assert [(each['job'], each['kind']) for each in waiters()] == [('j7', 'local')]
+    assert gpu.freed_waiters(ENV) == [] and not is_up(p)
+
+
+def test_server_exiting_while_loading_refuses_with_its_log(tmp_path, machine, monkeypatch):
+    p = set_up(provider())
+    machine.log_text = 'error: cannot open model\n'
+    spawn = machine.spawn
+
+    def exits_at_once(argv, log, pidfile):
+        pid, began = spawn(argv, log, pidfile)
+        machine.running.discard((pid, began))
+        machine.up = False
+        return pid, began
+
+    monkeypatch.setattr(server, 'SPAWN', exits_at_once)
+    with pytest.raises(Refusal, match='it exited'):
+        start(p, lease(tmp_path))
+    assert exits(machine) == [] and not is_up(p) and holders() == []
+
+
+def test_join_of_a_server_failing_its_check_refuses_and_leaves_it(tmp_path, machine):
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    machine.alias = 'other-model'
+    with pytest.raises(Refusal, match='other-model'):
+        start(p, lease(tmp_path, job='j8', pid=201))
+    assert exits(machine) == [] and [each['job'] for each in record(p)['leases']] == ['j7']
+
+
+def test_stop_that_outlives_the_kill_keeps_the_record(tmp_path, machine, monkeypatch):
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    monkeypatch.setattr(server, 'KILL_TREE', lambda pid, began, grace: None)
+    with pytest.raises(Refusal, match='did not end'):
+        server.stop_server(ENV, p.name, NOW, lambda run: None)
+    assert is_up(p) and len(holders()) == 1
+
+
+def make_unverifiable(machine, p, cause):
+    if cause == 'provider removed':
+        save_models(state_dir(ENV), Models({}, {}, {}))
+    elif cause == 'provider changed':
+        set_up(provider(start=(p.start[0], '--port', '9931', '--ctx-size', '8192')))
+    elif cause == 'argv unreadable':
+        machine.argv_of.pop(FIRST_SERVER_PID)
+    else:  # a record another pid view wrote (a sandbox): its pid means another process here
+        server.server_json(ENV, p.name).write_text(json.dumps({**record(p), 'view': 'another-view'}), encoding='utf-8')
+
+
+@pytest.mark.parametrize('cause', ['provider removed', 'provider changed', 'argv unreadable', 'other view'])
+def test_unverifiable_server_kept_while_it_answers(tmp_path, machine, cause):
+    """I3 (D2b: wake only after exit): a stop that cannot check the recorded pid is the server Sinter started never
+    kills it, and keeps its record and its waiters while its port answers; once nothing answers the record goes."""
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    assert not engine_take(tmp_path)[0]
+    make_unverifiable(machine, p, cause)
+    with pytest.raises(Refusal, match='cannot check'):
+        server.stop_server(ENV, p.name, NOW, lambda run: None)
+    assert is_up(p) and exits(machine) == [] and gpu.freed_waiters(ENV) == []
+    machine.up = False  # its port answers no more: gone for Sinter's purposes
+    woken, note = server.stop_server(ENV, p.name, NOW, lambda run: None)
+    assert not is_up(p) and exits(machine) == [] and [each.job for each in woken] == ['j9'] and note is None
+
+
+def test_reconcile_of_a_record_from_another_view(tmp_path, machine):
+    """I3: an orphan another pid view recorded is never killed from here; it stays while its port answers and does
+    not stick once nothing does."""
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    machine.running.discard((200, 2000))
+    make_unverifiable(machine, p, 'other view')
+    assert server.reconcile_local(ENV, NOW, opened) == [] and is_up(p)
+    machine.up = False
+    server.reconcile_local(ENV, NOW, opened)
+    assert not is_up(p) and exits(machine) == []
+
+
+def test_other_server_up_records_the_waiter_its_stop_wakes(tmp_path, machine):
+    """I4 (D2b): a run blocked by another on-demand server waits on it; that server's stop wakes it."""
+    first, second = provider(), provider(name='second', port=9932)
+    set_up(first, second)
+    start(first, None, 'hand')
+    with pytest.raises(server.MachineBusy, match='sinter-local'):
+        start(second, lease(tmp_path, job='j8', pid=201))
+    assert [(each['job'], each['kind']) for each in waiters()] == [('j8', 'local')]
+    woken, _ = server.stop_server(ENV, first.name, NOW, lambda run: None)
+    assert [each.job for each in woken] == ['j8']
+
+
+def test_two_providers_starting_at_once_wait_on_each_other(tmp_path, machine, monkeypatch):
+    """I4: the other-server check sits in gpu.lock's check-and-set. A second provider's start whose intent lands
+    after this start's first check refuses this take and records its waiter; that start's end wakes it."""
+    first, second = provider(), provider(name='second', port=9932)
+    set_up(first, second)
+    intent = {'provider': 'second', 'starting': True, 'launcherPid': os.getpid(),
+              'launcherStart': process_creation_time(os.getpid()), 'view': pid_view(),
+              'holder': {'root': '', 'session': '', 'job': '', 'what': 'server second'}, 'leases': []}
+
+    def second_starts(env):
+        path = server.server_json(ENV, 'second')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(intent), encoding='utf-8')
+        return []
+
+    monkeypatch.setattr(sessions_busy, 'busy_reasons', second_starts)
+    with pytest.raises(server.MachineBusy, match='second'):
+        start(first, lease(tmp_path))
+    assert not is_up(first) and holders() == []
+    assert [(each['job'], each['kind']) for each in waiters()] == [('j7', 'local')]
+    woken, _ = server.stop_server(ENV, 'second', NOW, lambda run: None)
+    assert [each.job for each in woken] == ['j7']
+
+
+def test_on_demand_needs_a_loopback_url(tmp_path, machine):
+    """M2 (D1): an on-demand server runs on this machine; an https URL elsewhere is never probed nor started."""
+    p = set_up(provider(base_url='https://203.0.113.5:9931/v1'))
+    with pytest.raises(Refusal, match='loopback'):
+        start(p, lease(tmp_path))
+    assert machine.spawned == [] and machine.calls == []
+
+
+def test_unreadable_record_under_the_lock_is_never_taken_as_dead(tmp_path, machine, monkeypatch):
+    """M3: server.json present but unreadable (a scanner holds it) under server.lock refuses; the live server keeps
+    its record."""
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    path, real = server.server_json(ENV, p.name), Path.read_text
+
+    def read_text(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError(13, 'being scanned', str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(server, 'REPLACE_PAUSE_SECONDS', 0)
+    monkeypatch.setattr(Path, 'read_text', read_text)
+    with pytest.raises(Refusal, match='cannot be read'):
+        start(p, lease(tmp_path, job='j8', pid=201))
+    assert path.exists() and exits(machine) == []
+
+
+def test_unreadable_run_record_never_breaks_the_readers(tmp_path, machine):
+    """M4: a run record that cannot be read (here a folder in its place) counts as live; go and gpu take never fail
+    on it."""
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    server.update_lease(ENV, p.name, key_of(tmp_path), 'j7-1', 210, 2100, NOW)
+    (state_dir(ENV) / RUNS_FOLDER / 'j7-1.json').mkdir(parents=True)
+    assert [each.what for each in server.live_servers(ENV)] == ['server sinter-local']
+    assert server.status_lines(ENV, NOW) == ['Local model: sinter-local up, started by run, runs: j7-1']
+
+
+def test_server_lock_held_past_its_wait_is_machine_busy(tmp_path, machine, monkeypatch):
+    """M6: another start or stop outlasting the bounded server.lock wait is a wait (exit 75), never a refusal."""
+    monkeypatch.setattr(server, 'LOCK_SLACK_SECONDS', 0.3)
+    p = set_up(provider(health_seconds=1, stop_grace_seconds=0))
+    done, holder = hold_lock(p)
+    try:
+        with pytest.raises(server.MachineBusy, match='starting or stopping'):
+            start(p, lease(tmp_path))
+    finally:
+        done.set()
+        holder.join(10)
+    assert machine.spawned == []
+
+
+def test_taskkill_timeout_reads_as_not_delivered(monkeypatch):
+    """M7: taskkill outliving its timeout is an undelivered ask (the forced kill follows), never an exception."""
+    def slow(*args, **kwargs):
+        raise subprocess.TimeoutExpired('taskkill', 30)
+
+    monkeypatch.setattr(server_os.subprocess, 'run', slow)
+    assert server_os._taskkill(4242, False) is False
+
+
+def test_server_env_keeps_only_the_basics_and_gpu_selection():
+    """M1: the server gets the runner's base env and GPU selection; never session identity, keys or LLAMA_* (they
+    change the server outside its start checksum)."""
+    source = {'PATH': 'p', 'SystemRoot': 'r', 'CUDA_VISIBLE_DEVICES': '0', 'GGML_CUDA_NO_PINNED': '1',
+              'CLAUDE_PID': '1', 'SINTER_PI_RUN': 'j7-1', 'LLAMA_API_KEY': 'x', 'LLAMA_ARG_HOST': '0.0.0.0',
+              'OPENAI_API_KEY': 'k'}
+    assert server_os.server_env(source) == {'PATH': 'p', 'SystemRoot': 'r', 'CUDA_VISIBLE_DEVICES': '0',
+                                            'GGML_CUDA_NO_PINNED': '1'}
+
+
+def test_launcher_starts_the_server_with_that_env(tmp_path, monkeypatch):
+    seen = {}
+
+    class Started:
+        pid = os.getpid()
+
+    def popen(argv, **kwargs):
+        seen.update(kwargs)
+        return Started()
+
+    monkeypatch.setattr(server_os.subprocess, 'Popen', popen)
+    monkeypatch.setattr(sessions_pi_job, 'job_stance', lambda: sessions_pi_job.FREE)
+    monkeypatch.setenv('LLAMA_API_KEY', 'x')
+    monkeypatch.setenv('CLAUDE_PID', '1')
+    assert server_os._launch(tmp_path / 'server.pid', tmp_path / 'server.log', ['program']) == 0
+    assert seen['env'] == server_os.server_env(os.environ) and 'LLAMA_API_KEY' not in seen['env']
 
 
 # -- the real kill -------------------------------------------------------------------------------------------------

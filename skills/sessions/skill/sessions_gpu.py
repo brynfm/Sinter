@@ -309,14 +309,20 @@ def _releasable(holder: Holder) -> bool:
     return bool(holder.root or holder.session) or not holder.what.startswith(PROBED_WHAT)
 
 
-def _blocker(record: _Record, kind: str, servers: list[Holder], probed: list[str]) -> Holder | None:
+SameKind = Callable[[], 'Holder | None']  # a same-kind blocker only the caller can see, read under gpu.lock
+
+
+def _blocker(record: _Record, kind: str, servers: list[Holder], probed: list[str],
+             same_kind: SameKind | None) -> Holder | None:
     """The first holder of the other kind: stored holders, then live servers and answering loopback endpoints (both
-    local)."""
+    local); else `same_kind`'s (another on-demand server: j272 Task 4 I4)."""
     other = 'local' if _kind(kind) == 'engine' else 'engine'
     found = [holder for holder in record.holders if holder.kind == other]
     if other == 'local':
         found += [*servers, *map(_probed, probed)]
-    return found[0] if found else None
+    if found:
+        return found[0]
+    return same_kind() if same_kind is not None else None
 
 
 def _kind(kind: str) -> Kind:
@@ -348,22 +354,22 @@ def blocking_holder(env: Mapping[str, str], kind: str, now: datetime, servers: l
         freed, changed = _prune(record, now, job_open_of)
         if changed or closed:
             _save(path, record, now, closed)
-        return _blocker(record, kind, servers, probed), freed
+        return _blocker(record, kind, servers, probed, None), freed
 
 
 def take(env: Mapping[str, str], kind: str, root: str | os.PathLike[str], session: str, job: str, what: str,
          now: datetime, servers: list[Holder], probed: list[str], job_open_of: Callable[[str, str], bool],
-         waiter: Waiter | None) -> tuple[bool, Holder]:
-    """One check-and-set under gpu.lock (D2d): no live holder of the other kind -> (True, the holder written; one
-    of the same kind, root, session and job is replaced); else (False, the blocker), `waiter` recorded in the same
-    critical section unless the blocker can never be released (a probe's find). Taken: the taker's own waiter and
-    freed entries go. The hold follows holder_process(env)."""
+         waiter: Waiter | None, same_kind: SameKind | None = None) -> tuple[bool, Holder]:
+    """One check-and-set under gpu.lock (D2d): no live holder of the other kind (nor `same_kind`'s) -> (True, the
+    holder written; one of the same kind, root, session and job is replaced); else (False, the blocker), `waiter`
+    recorded in the same critical section unless the blocker can never be released (a probe's find). Taken: the
+    taker's own waiter and freed entries go. The hold follows holder_process(env)."""
     path = gpu_path(env)
     closed = _closed_needs(path)
     with gpu_lock(env, now):
         record = _load(path)
         _, changed = _prune(record, now, job_open_of)
-        blocker = _blocker(record, kind, servers, probed)
+        blocker = _blocker(record, kind, servers, probed, same_kind)
         if blocker is not None:
             if waiter is not None and _releasable(blocker) and _add_waiter(record, waiter):
                 changed = True
@@ -383,7 +389,8 @@ def take(env: Mapping[str, str], kind: str, root: str | os.PathLike[str], sessio
 
 
 def gpu_wait(env: Mapping[str, str], kind: str, now: datetime, servers: list[Holder], probed: list[str],
-             job_open_of: Callable[[str, str], bool], waiter: Waiter) -> Holder | None:
+             job_open_of: Callable[[str, str], bool], waiter: Waiter,
+             same_kind: SameKind | None = None) -> Holder | None:
     """go's check (rev 2): the blocker, with `waiter` recorded in the same critical section; None when free. Writes
     no holder, and nothing at all when free and nothing was released or pruned. A probe's find records no waiter."""
     path = gpu_path(env)
@@ -391,7 +398,7 @@ def gpu_wait(env: Mapping[str, str], kind: str, now: datetime, servers: list[Hol
     with gpu_lock(env, now):
         record = _load(path)
         _, changed = _prune(record, now, job_open_of)
-        blocker = _blocker(record, kind, servers, probed)
+        blocker = _blocker(record, kind, servers, probed, same_kind)
         if blocker is not None and _releasable(blocker) and _add_waiter(record, waiter):
             changed = True
         if changed or closed:
@@ -423,17 +430,22 @@ def release(env: Mapping[str, str], root: str | os.PathLike[str], session: str, 
 
 
 def server_gone(env: Mapping[str, str], root: str | os.PathLike[str], session: str, job: str, what: str,
-                now: datetime) -> list[Waiter]:
+                now: datetime, keep: Waiter | None = None) -> list[Waiter]:
     """An on-demand server's process ended (j272 Task 4, D2b): its local hold goes if still recorded, and every
-    waiter is freed either way (a server holds through server.json alone once its starter's hold was pruned)."""
+    waiter is freed either way (a server holds through server.json alone once its starter's hold was pruned), but
+    `keep`: a refused start's own waiter, still blocked by what refused it."""
     key, path = root_key(root), gpu_path(env)
+    kept = [Waiter(root_key(keep.root), keep.session, keep.job, keep.kind)] if keep is not None else []
     closed = _closed_needs(path)
     with gpu_lock(env, now):
         record = _load(path)
         record.holders = [holder for holder in record.holders if (holder.kind, holder.root, holder.session,
                                                                   holder.job, holder.what) != ('local', key, session,
                                                                                                job, what)]
+        staying = [waiter for waiter in record.waiters if waiter in kept]
+        record.waiters = [waiter for waiter in record.waiters if waiter not in kept]
         woken = _wake(record, now)
+        record.waiters = staying
         _save(path, record, now, closed)
         return woken
 
