@@ -27,6 +27,8 @@ from sessions_outside_rows import (AG, AG_HEADING, ag_cells, ag_rows, is_outside
                                    PI_HEADING, pi_cells)
 from sessions_agreement import _coordinator_part, _heading_at
 from sessions_strays import agy_above, claude_above, Process, read_processes
+from sessions_pi_caller import (  # noqa: F401 - re-exported: spec D2 puts it beside antigravity_decision
+    PiContext, pi_allowed, pi_context, pi_project, project_main_tree)
 from sessions_coordination import (
     Coordinator, holder_record, holder_running, load_coordinator, project_coordinator, _queued_of)
 

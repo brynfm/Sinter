@@ -87,6 +87,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_outside_rows       outside rows (Antigravity, Pi) on the listing: state, busy or quiet, the rows; by harness
                                 the Claude-verb refusal and grant line; Pi sessions' month cost; per-harness constants
     sessions_ag_rows            sessions_outside_rows' old name: its Antigravity names, re-exported
+    sessions_pi_caller          pi session: a Pi caller, a refused Pi shell or none; a Pi caller's project (j353)
     sessions_directory          who is calling; the listing (no command, all)
     sessions_resolve            name -> session: the resolver, a merged session's retired names (j219)
     sessions_park               parks: the data a parked session is read from (j55)
@@ -187,6 +188,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import io
 import json
 import os
@@ -207,6 +209,7 @@ import sessions_agreement
 import sessions_coordination
 import sessions_outside_rows
 import sessions_ag_rows
+import sessions_pi_caller
 import sessions_directory
 import sessions_resolve
 import sessions_park
@@ -297,7 +300,7 @@ from sessions_agreement import (
     render_coordinator_part, _script_path, _spaces_part, _standard_part, _template, _without_style)
 from sessions_coordination import holder_running, project_coordinator
 from sessions_directory import build_directory, format_directory, _holder_name, _terminal_only, _utf8_output
-from sessions_directory import antigravity_caller, OUTSIDE_VERBS, outside_allowed
+from sessions_directory import antigravity_caller, OUTSIDE_VERBS, outside_allowed, pi_allowed, pi_context
 from sessions_setup import (
     effective_kept_days, read_settings, run_backup, run_migrate, run_register, run_setup, run_tidy, STYLE_FLAGS)
 from sessions_project_commands import run_gates, run_project, run_projects
@@ -522,7 +525,11 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     """One command, as the command line named it."""
     if args.command != 'busy' and (worker := sessions_pi_identity.worker_refusal(env)):  # j240 D4: Pi worker code
         raise Refusal(worker)
-    if not outside_allowed(args) and antigravity_caller(env):  # j215 D3: before every command branch
+    markers = functools.cache(sessions_directory._markers_above)  # one ancestor walk for the Pi and AG gates
+    pi = pi_context(env, markers)  # j353 D2: agy above, then Pi, then ANTIGRAVITY_, then Claude Code
+    if not pi_allowed(args, pi):
+        raise Refusal(pi.reason)
+    if pi.kind == 'none' and not outside_allowed(args) and antigravity_caller(env, markers):  # j215 D3
         raise Refusal(OUTSIDE_VERBS)
     if args.command in (None, 'all'):
         directory = build_directory(root, env, now, everything=args.command == 'all')
@@ -1335,7 +1342,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
         return 1
 
 
-_PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_outside_rows, sessions_ag_rows, sessions_directory, sessions_resolve,
+_PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_outside_rows, sessions_ag_rows, sessions_pi_caller, sessions_directory, sessions_resolve,
           sessions_mode,
           sessions_claude_md, sessions_autonomous, sessions_routes, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_closed,

@@ -1,0 +1,175 @@
+"""Pi caller (j353 spec D2): who runs a command, after the worker mark. An `agy` above -> none here (the Antigravity
+gate's caller); else a Pi env key -> the Pi context: Claude Code markers too, or no session id -> refused but bare
+`external` and `busy`; else a Pi caller, `pi session <verb>` and bare `external` only. No Pi key -> none (ANTIGRAVITY_
+keys, then Claude Code, as before). Env id = routing, never authentication: a model that drops Pi's keys passes as
+whatever else its env says (spec D2 residuals, Q4). Also the project a Pi caller belongs to (D2 [I6]): its session
+file's header `cwd`, mapped to the main tree. Re-exported by sessions_directory beside `antigravity_decision`.
+Part of sessions.py, one module per area (j207)."""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Callable, Collection, Mapping
+from pathlib import Path
+from typing import Literal
+
+from sessions_base import AGREEMENT, NO_WINDOW, NOT_SET_UP, Refusal
+from sessions_coordination import project_coordinator
+from sessions_files import project_root
+
+PI_AGENT_ENV = 'PI_CODING_AGENT'  # Pi sets it in the shells it starts; any value marks
+PI_SESSION_ENV = 'PI_SESSION_ID'  # absent or blank: a `!` command, or Pi's exposeSessionEnvironment off
+PI_SESSION_FILE_ENV = 'PI_SESSION_FILE'  # the session's JSONL; absent: an ephemeral session (--no-session)
+PI_ENV_MARKERS = (PI_AGENT_ENV, PI_SESSION_ENV)  # either one opens the Pi context: a shell keeping one is still Pi's
+CLAUDE_ENV_MARKERS = ('CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID')  # Claude Code's; present-but-empty counts
+PI_HEADER_MAX = 65536  # bytes of the session file's first line read
+PI_GIT_SECONDS = 10  # a git read here (toplevel, worktree list); past it -> refused
+
+PI_ONLY = ('This runs in a Pi session: from here sessions.py runs only `pi session <verb>` (`pi session -h` lists '
+           'them) and `external` (the list). `pi run`, `pi verdict`, `pi land`, `pi models`, `pi install-session` '
+           'and every other verb belong to a Claude Code session or the user.')
+PI_BOTH_MARKERS = ('This shell carries both Pi and Claude Code markers: start the editor or Pi from a plain terminal. '
+                   'From here sessions.py runs only `external` (the list) and `busy`.')
+PI_NO_SESSION_ID = ('This Pi shell carries no session id (a `!` command, or Pi set not to expose its session '
+                    'environment): ask the model to run it. From here sessions.py runs only `external` (the list) '
+                    'and `busy`.')
+PI_EPHEMERAL = ('This Pi session keeps no session file (started with --no-session): its project cannot be told. '
+                'Start Pi with a session in the project to work on its board.')
+PI_NO_HEADER = ("The Pi session file {file} has no readable header line with the folder Pi started in (an absolute "
+                "`cwd`): its project cannot be told.")
+PI_OTHER_PROJECT = ('This Pi session belongs to {project} (where Pi started): run sessions.py there or in its '
+                    'worktree, not in {here}.')
+PI_NO_COORDINATOR = 'This project has no coordinator: a Pi session works on the board through one.'
+PI_GIT_FAILED = 'Cannot tell the main tree of {folder}: git did not answer ({error}).'
+
+PiKind = Literal['none', 'refused', 'caller']
+
+
+@dataclasses.dataclass(frozen=True)
+class PiContext:
+    kind: PiKind
+    reason: str  # the refusal for a verb outside the kind's set; '' for none
+    session_id: str | None  # PI_SESSION_ID, stripped: a caller's only
+
+
+NOT_PI = PiContext('none', '', None)
+
+
+def _pi_key_in(env: Mapping[str, str], name: str) -> bool:
+    """`name` among env's keys; Windows env keys match in any case (sessions_pi_identity._run_in)."""
+    if sys.platform == 'win32':
+        return any(key.upper() == name for key in env)
+    return name in env
+
+
+def _pi_value(env: Mapping[str, str], name: str) -> str:
+    if sys.platform == 'win32':
+        return next((value for key, value in env.items() if key.upper() == name), '')
+    return env.get(name, '')
+
+
+def pi_context(env: Mapping[str, str], markers: Callable[[], Collection[str]]) -> PiContext:
+    """The D2 order after the worker mark: agy above, Pi, ANTIGRAVITY_, Claude Code. `markers` = the ancestor walk
+    ('agy', 'claude' found above), called only when a Pi key is present: no walk for any other caller."""
+    if not any(_pi_key_in(env, name) for name in PI_ENV_MARKERS):
+        return NOT_PI
+    found = markers()
+    if 'agy' in found:
+        return NOT_PI
+    if 'claude' in found or any(_pi_key_in(env, name) for name in CLAUDE_ENV_MARKERS):
+        return PiContext('refused', PI_BOTH_MARKERS, None)  # covers Claude Code started from a Pi shell too
+    session = _pi_value(env, PI_SESSION_ENV).strip()
+    if not session:
+        return PiContext('refused', PI_NO_SESSION_ID, None)
+    return PiContext('caller', PI_ONLY, session)
+
+
+def pi_allowed(args: argparse.Namespace, context: PiContext) -> bool:
+    """The forms the context may run: a caller `pi session <verb>` and bare `external`; refused bare `external` and
+    `busy`; none everything (the other gates decide)."""
+    command = getattr(args, 'command', None)
+    bare_list = command == 'external' and getattr(args, 'action', None) is None
+    if context.kind == 'caller':
+        return bare_list or (command == 'pi' and getattr(args, 'pi_verb', None) == 'session')
+    if context.kind == 'refused':
+        return bare_list or command == 'busy'
+    return True
+
+
+def pi_project(env: Mapping[str, str], cwd: Path) -> Path:
+    """A Pi caller's project: where Pi started (the session file's header `cwd`) mapped to the main tree, then its
+    project root. The command's `cwd` maps the same way and must land in the same project; set up, coordinated.
+    No session file -> refused (ephemeral)."""
+    session_file = _pi_value(env, PI_SESSION_FILE_ENV).strip()
+    project = _pi_main_project(_pi_started_in(session_file))
+    here = _pi_main_project(cwd)
+    if os.path.normcase(project) != os.path.normcase(here):
+        raise Refusal(PI_OTHER_PROJECT.format(project=project.as_posix(), here=here.as_posix()))
+    if not (project / AGREEMENT).is_file():
+        raise Refusal(NOT_SET_UP)
+    if project_coordinator(project) is None:
+        raise Refusal(PI_NO_COORDINATOR)
+    return project
+
+
+def _pi_started_in(session_file: str) -> Path:
+    """The header line's `cwd`: absolute, else refused."""
+    if not session_file:
+        raise Refusal(PI_EPHEMERAL)
+    try:
+        with open(session_file, 'rb') as handle:
+            first = handle.readline(PI_HEADER_MAX)
+    except OSError:
+        raise Refusal(PI_EPHEMERAL) from None
+    try:
+        header = json.loads(first.decode('utf-8-sig'))
+    except ValueError:  # UnicodeDecodeError and JSONDecodeError both
+        header = None
+    started = header.get('cwd') if isinstance(header, dict) else None
+    if not isinstance(started, str) or not started.strip() or not Path(started).is_absolute():
+        raise Refusal(PI_NO_HEADER.format(file=Path(session_file).as_posix()))
+    return Path(started)
+
+
+def _pi_main_project(folder: Path) -> Path:
+    return Path(os.path.realpath(project_root(project_main_tree(folder))))
+
+
+def project_main_tree(folder: Path) -> Path:
+    """`folder`'s place in its repository's main tree (plan R3: sessions_land_state.main_tree refuses a linked
+    worktree; this maps one): the first block of `git worktree list --porcelain` joined with `folder`'s path below
+    its own tree's top. Not a folder, not in a repository, or a bare main -> `folder` itself (absolute). git
+    unreachable -> refused."""
+    from sessions_worktrees import _blocks, _unquote  # function level: sessions_worktrees sits above this part
+    place = Path(os.path.abspath(folder))
+    if not place.is_dir():
+        return place
+    top = _pi_git(place, 'rev-parse', '--show-toplevel')
+    if top.returncode != 0 or not top.stdout.strip():
+        return place
+    listed = _pi_git(place, 'worktree', 'list', '--porcelain')
+    blocks = _blocks(listed.stdout) if listed.returncode == 0 else []
+    if not blocks or 'worktree' not in blocks[0] or 'bare' in blocks[0]:
+        return place
+    try:
+        below = os.path.relpath(os.path.realpath(place), os.path.realpath(top.stdout.strip()))
+    except ValueError:  # another drive
+        return place
+    if below == os.pardir or below.startswith(os.pardir + os.sep):
+        return place
+    return Path(os.path.realpath(Path(_unquote(blocks[0]['worktree'])) / below))
+
+
+def _pi_git(folder: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """A git read in `folder`; stdin closed (Git for Windows asks y/n only when it can read an answer)."""
+    try:
+        return subprocess.run(['git', *args], cwd=folder, capture_output=True, text=True, encoding='utf-8',
+                              errors='replace', stdin=subprocess.DEVNULL, timeout=PI_GIT_SECONDS,
+                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise Refusal(PI_GIT_FAILED.format(folder=folder.as_posix(), error=error)) from None
