@@ -263,9 +263,12 @@ def test_write_none_deletes(tmp_path):
 def test_delete_held_retried_then_75(tmp_path, monkeypatch):
     land_state.write_record(tmp_path, sample())
     pauses = []
+    real = os.remove
 
-    def held(path):
-        raise PermissionError(13, 'held')
+    def held(path):  # the record alone: an absent earlier name's record (removed first, T3-N1) is no file to hold
+        if Path(path) == record_path(tmp_path):
+            raise PermissionError(13, 'held')
+        real(path)
 
     monkeypatch.setattr(land_state.os, 'remove', held)
     monkeypatch.setattr(land_state.time, 'sleep', pauses.append)
@@ -732,3 +735,25 @@ def test_a_failed_write_keeps_the_old_land_record(tmp_path, monkeypatch):
         with pytest.raises(LandError):
             land_state.write_record(tmp_path, sample(number=7))
     assert old.is_file() and land_state.read_record(tmp_path) == sample()
+
+
+def test_a_failed_close_never_brings_the_old_land_record_back(tmp_path, monkeypatch):
+    """T3-N1: a close removes the earlier name's record first, then the new one: a failed remove of the new one leaves
+    it the open batch, never the old one come back to life. A normal close removes both."""
+    old = _old_record(tmp_path, monkeypatch)
+    new = tmp_path / 'newname' / land_state.RECORD_NAME
+    _write_record(new, sample(number=7))
+    real = land_state._remove
+
+    def held(path):
+        if path == new:
+            raise OSError(5, 'Input/output error')  # not EACCES: no PermissionError retries
+        real(path)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(land_state, '_remove', held)
+        with pytest.raises(LandError):
+            land_state.write_record(tmp_path, None)
+    assert not old.exists() and land_state.read_record(tmp_path) == sample(number=7)
+    land_state.write_record(tmp_path, None)
+    assert not new.exists() and not old.exists() and land_state.read_record(tmp_path) is None
