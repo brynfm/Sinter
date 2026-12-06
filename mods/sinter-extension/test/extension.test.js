@@ -48,6 +48,12 @@ const fake = {
   openColumn: null, // set: the group that tab opens in (null: the active group)
   openFirst: false, // set: the tab is in front before editor.open resolves (a window's first Claude group); else showOpened()
   groupFront: {}, // column -> label of the active tab of a group not in front
+  answers: [], // set: the next execFile calls say these in turn, before `answer`
+  claudeCode: null, // set {version, isActive}: Claude Code installed (j347 D3); null = none
+  commandList: [], // what commands.getCommands answers
+  commandAsks: 0, // how many times getCommands was called
+  warnings: [], // showWarningMessage texts
+  extensionsChanged: () => {}, // extensions.onDidChange's listener (the latest window's)
 }
 // The opened tab arrives after editor.open resolved, present and in front in one tab event (VS Code rebuilding the
 // whole model: a group new to the extension host).
@@ -85,7 +91,7 @@ require('node:child_process').execFile = (file, args, options, callback) => {
     fake.throwOnce = false
     throw Object.assign(new Error('spawn EMFILE'), { code: 'EMFILE' })
   }
-  const { error, stdout } = fake.answer
+  const { error, stdout } = fake.answers.length ? fake.answers.shift() : fake.answer
   const reply = () => callback(error, stdout, '')
   if (fake.hold) fake.held = reply
   else reply()
@@ -130,6 +136,7 @@ const vscode = {
     setStatusBarMessage: text => { fake.status.push(text); return { dispose() {} } },
     registerWebviewViewProvider: (id, provider) => { fake.providers.set(id, provider); return { dispose() {} } },
     showInformationMessage: text => { fake.told.push(text); return Promise.resolve() },
+    showWarningMessage: text => { fake.warnings.push(text); return Promise.resolve() },
     get terminals() { return fake.terminals },
     createTerminal: options => {
       fake.created.push(options)
@@ -144,6 +151,7 @@ const vscode = {
     onDidChangeWindowState: f => { fake.windowStateChanged = f; return { dispose() {} } },
   },
   commands: {
+    getCommands: () => { fake.commandAsks++; return Promise.resolve([...fake.commandList]) },
     registerCommand: (id, run) => { fake.commands.set(id, run); return { dispose() {} } },
     executeCommand: (...args) => {
       fake.ran.push(args)
@@ -164,6 +172,11 @@ const vscode = {
       return Promise.resolve()
     },
   },
+  extensions: {
+    getExtension: id => (id === 'anthropic.claude-code' && fake.claudeCode
+      ? { packageJSON: { version: fake.claudeCode.version }, isActive: fake.claudeCode.isActive } : undefined),
+    onDidChange: f => { fake.extensionsChanged = f; return { dispose() {} } },
+  },
   env: {
     openExternal: target => { fake.opened.push(target.fsPath); return Promise.resolve(true) },
     get remoteName() { return fake.remoteName },
@@ -176,6 +189,13 @@ Module._resolveFilename = function (request, ...rest) {
 require.cache.vscode = { id: 'vscode', filename: 'vscode', loaded: true, exports: vscode }
 const extension = require('../extension.js')
 const { clearLineKeys } = require('../board.js')
+
+// An extension context as VS Code hands one over: globalState kept across windows when one is passed.
+const memento = () => {
+  const kept = new Map()
+  return { get: key => kept.get(key), update: (key, value) => { kept.set(key, value); return Promise.resolve() } }
+}
+const makeContext = (globalState = memento()) => ({ subscriptions: [], globalState })
 
 // A webview view as VS Code hands one over.
 const makeView = () => {
@@ -242,7 +262,13 @@ beforeEach(() => {
   fake.frontColumn = 1
   fake.openShows = null
   fake.openColumn = null
-  context = { subscriptions: [] }
+  fake.answers = []
+  fake.claudeCode = null
+  fake.commandList = []
+  fake.commandAsks = 0
+  fake.warnings = []
+  fake.extensionsChanged = () => {}
+  context = makeContext()
   extension.activate(context)
 })
 afterEach(() => {
@@ -254,7 +280,7 @@ afterEach(() => {
 const mockTimeouts = () => {
   for (const s of context.subscriptions) s.dispose()
   mock.timers.enable({ apis: ['setTimeout'] })
-  context = { subscriptions: [] }
+  context = makeContext()
   extension.activate(context)
 }
 
@@ -877,7 +903,7 @@ test('an old claimed file from an earlier ask is replaced: the new ask still ope
 
 test('two windows see one reopen ask: the one whose rename fails lost the race and opens nothing', () => {
   const first = fake.foldersChanged
-  const otherContext = { subscriptions: [] }
+  const otherContext = makeContext()
   extension.activate(otherContext)
   const second = fake.foldersChanged
   const realRename = fs.renameSync
@@ -1044,7 +1070,7 @@ const tick = () => new Promise(r => setImmediate(r))
 const boardView = () => fake.providers.get('claudeBoard.view')
 // A second window on the same board: its board view and folder-change listener, taken before another activate.
 const otherWindow = () => {
-  const ctx = { subscriptions: [] }
+  const ctx = makeContext()
   extension.activate(ctx)
   return { view: boardView(), changed: fake.foldersChanged, dispose: () => { for (const s of ctx.subscriptions) s.dispose() } }
 }
@@ -1809,4 +1835,153 @@ test('a Close click on a session the coordinator opened closes it as before and 
   await tick()
   assert.deepEqual(fake.closed, ['weapons'])
   assert.deepEqual(fake.status, ['Closed weapons.'])
+})
+
+// ---- j347 D3: Claude Code without its open command: sessions resume in a terminal, never a second copy ----------------
+
+const OPEN = 'claude-vscode.editor.open'
+// Claude Code installed at `version`, running or not, its command list with or without the open command.
+const claudeCode = (version, hasOpen, isActive = true) => {
+  fake.claudeCode = { version, isActive }
+  fake.commandList = hasOpen ? ['workbench.action.files.save', OPEN] : ['workbench.action.files.save']
+}
+// The same seen by the window (an install or update fires extensions.onDidChange), its command list read; the routes
+// check that runs is cleared from the record.
+const withClaudeCode = async (version, hasOpen) => {
+  claudeCode(version, hasOpen)
+  fake.extensionsChanged()
+  await tick()
+  fake.execs = []
+}
+const opens = () => fake.ran.filter(r => r[0] === OPEN)
+const GONE_WARNING = 'Claude Code 2.9.0 dropped the command Sinter opens sessions with: sessions open in a terminal instead.'
+
+test('no open command: a reopen click asks state first, then resumes the session in a terminal of its own', async () => {
+  await withClaudeCode('2.9.0', false)
+  const v = ready(closedBoard())
+  v.say({ type: 'reopen', id: LOST })
+  assert.deepEqual(fake.execs.map(e => e[1].slice(1)), [['state', LOST]])
+  assert.deepEqual(opens(), [])
+  assert.deepEqual(fake.created, [{ name: 'Claude: weapons (resumed)', cwd: root }])
+  const made = fake.terminals.at(-1)
+  assert.equal(made.shown, 1)
+  assert.deepEqual(made.typed, [['claude --resume ' + LOST, undefined]])
+})
+
+test('no open command, state says running or cannot tell: no terminal, the status line says which', async () => {
+  await withClaudeCode('2.9.0', false)
+  const v = ready(closedBoard())
+  fake.answer = { error: Object.assign(new Error('exit 1'), { code: 1 }), stdout: 'running\n' }
+  v.say({ type: 'reopen', id: LOST })
+  fake.answer = { error: Object.assign(new Error('exit 1'), { code: 1 }), stdout: 'unknown\n' }
+  v.say({ type: 'reopen', id: LOST })
+  assert.equal(fake.execs.length, 2)
+  assert.deepEqual(fake.created, [])
+  assert.deepEqual(opens(), [])
+  assert.deepEqual(fake.status, ['weapons is running somewhere: not opened here.',
+    'Could not tell whether weapons is running: not opened.'])
+})
+
+test('no open command: a coordinator reopen ask resumed in a terminal is never recorded in opened.json', async () => {
+  await withClaudeCode('2.9.0', false)
+  writeBoard(closedBoard())
+  fs.writeFileSync(openedFile(), JSON.stringify({ [LOST]: Date.now() - 1000 }))
+  writeReopen(LOST)
+  fake.foldersChanged()
+  await tick()
+  assert.equal(fake.created.length, 1)
+  assert.deepEqual(JSON.parse(fs.readFileSync(openedFile(), 'utf8')), {})
+  assert.equal(boardView().openedHere.has(LOST), false)
+  assert.equal(boardView().frontPending.has(LOST), false)
+})
+
+test('the dropped-command warning comes once per Claude Code version in a window', async () => {
+  await withClaudeCode('2.9.0', false)
+  const v = ready(closedBoard())
+  v.say({ type: 'reopen', id: LOST })
+  boardView().reopening.clear()
+  v.say({ type: 'reopen', id: LOST })
+  assert.equal(fake.created.length, 2)
+  assert.deepEqual(fake.warnings, [GONE_WARNING])
+  await withClaudeCode('2.9.1', false)
+  assert.equal(fake.warnings.length, 2)
+  assert.ok(fake.warnings[1].startsWith('Claude Code 2.9.1 dropped'))
+})
+
+test('open command listed: reopen opens the tab as before; Claude Code not running yet counts as listed until it runs', async () => {
+  await withClaudeCode('2.9.0', true)
+  const v = ready(closedBoard())
+  v.say({ type: 'reopen', id: LOST })
+  assert.deepEqual(opens(), [[OPEN, LOST]])
+  // Not active: its commands are not registered yet, so its list proves nothing and is not asked.
+  claudeCode('3.0.0', false, false)
+  fake.extensionsChanged()
+  await tick()
+  const asked = fake.commandAsks
+  boardView().reopening.clear()
+  v.say({ type: 'reopen', id: LOST })
+  assert.equal(opens().length, 2)
+  assert.equal(fake.commandAsks, asked)
+  // Running now: the next open asks; until the answer lands that open still uses the command.
+  fake.claudeCode.isActive = true
+  boardView().reopening.clear()
+  v.say({ type: 'reopen', id: LOST })
+  assert.equal(opens().length, 3)
+  await tick()
+  assert.equal(fake.commandAsks, asked + 1)
+  assert.deepEqual(fake.created, [])
+  assert.equal(fake.warnings.length, 1)
+})
+
+test('no open command: a click on a session open here says it cannot be brought forward, and opens nothing', async () => {
+  await withClaudeCode('2.9.0', false)
+  writeBoard()
+  fake.tabs = [['guns', CLAUDE_TAB]]
+  const v = open()
+  v.say({ type: 'open', id: GUNS, name: 'guns' })
+  assert.deepEqual(opens(), [])
+  assert.deepEqual(fake.created, [])
+  assert.deepEqual(fake.status, ['Claude Code 2.9.0 has no open command: guns cannot be brought forward.'])
+})
+
+test('no open command: open all asks state for each session, and only a not-running one resumes in a terminal', async () => {
+  await withClaudeCode('2.9.0', false)
+  fake.tabs = [['guns', CLAUDE], ['guns two', CLAUDE]]
+  fake.front = 'guns'
+  const v = ready(crew())
+  fake.execs = []
+  fake.answers = [{ error: Object.assign(new Error('exit 1'), { code: 1 }), stdout: 'running\n' },
+    { error: null, stdout: 'not running\n' }]
+  v.say({ type: 'openAll' })
+  await settle()
+  assert.deepEqual(fake.execs.map(e => e[1].slice(1)), [['state', SHIPS], ['state', GUNS]])
+  assert.deepEqual(opens(), [])
+  assert.deepEqual(fake.created, [{ name: 'Claude: guns (resumed)', cwd: root }])
+  assert.deepEqual(fake.terminals.at(-1).typed, [['claude --resume ' + GUNS, undefined]])
+  assert.deepEqual(v.posted.filter(m => m.type === 'openAll').at(-1), { type: 'openAll', done: 2, total: 2 })
+})
+
+test('a Claude Code version not seen before runs sessions.py routes once, hidden, in the background; none installed runs nothing', () => {
+  assert.deepEqual(fake.execs, [])
+  claudeCode('2.9.0', true)
+  const state = memento()
+  const first = makeContext(state)
+  const second = makeContext(state)
+  try {
+    extension.activate(first)
+    assert.equal(fake.execs.length, 1)
+    const [file, args, options] = fake.execs[0]
+    assert.equal(file, process.platform === 'win32' ? 'python' : 'python3')
+    assert.ok(args[0].endsWith('sessions.py'))
+    assert.deepEqual(args.slice(1), ['routes'])
+    assert.equal(options.windowsHide, true)
+    assert.equal(options.timeout, 15000)
+    extension.activate(second)
+    assert.equal(fake.execs.length, 1)
+    fake.claudeCode.version = '2.9.1'
+    fake.extensionsChanged()
+    assert.equal(fake.execs.length, 2)
+  } finally {
+    for (const s of [...first.subscriptions, ...second.subscriptions]) s.dispose()
+  }
 })

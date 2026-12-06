@@ -8,6 +8,7 @@ const {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalName, terminalFor, sessionOf,
   tmuxName, terminalOptions, terminalAsk, openAllTargets, tabOwner, seenMerge,
   askMatches, printable, projectFolder, sessionsScript, reopenAllowed, closeAllowed, tabNames, clearLineKeys,
+  resumeTerminalName, openGoneWarning, noOpenCommand,
 } = require('../board.js')
 
 const data = { board: { projectName: 'Acme', sessions: [] }, error: null, mod: { writtenAt: '2026-10-13T20:00:00.000Z' } }
@@ -502,4 +503,18 @@ test('themeScript: the three Sinter themes by name; another light theme is light
 test('the side bar leaves out theme.js: it reads VS Code itself', () => {
   const html = pageHtml('<head></head><script src="theme.js"></script><script src="app.js"></script>', { styleUri: 's', scriptUri: 'a', cspSource: 'c', nonce: 'n' })
   assert.ok(!html.includes('theme.js'))
+})
+
+test('resumeTerminalName (j347 D3): name or short id, never a name terminalFor takes for the session terminal', () => {
+  const session = { id: GUNS, name: 'weapons', shortId: GUNS.slice(0, 8) }
+  assert.equal(resumeTerminalName(session), 'Claude: weapons (resumed)')
+  assert.equal(resumeTerminalName({ ...session, name: null }), 'Claude: 5061669f (resumed)')
+  assert.equal(terminalFor([{ name: resumeTerminalName(session) }], session.shortId), null)
+  assert.equal(terminalFor([{ name: resumeTerminalName({ ...session, name: null }) }], session.shortId), null)
+})
+
+test('the dropped open command texts name the Claude Code version (j347 D3)', () => {
+  assert.equal(openGoneWarning('2.9.0'),
+    'Claude Code 2.9.0 dropped the command Sinter opens sessions with: sessions open in a terminal instead.')
+  assert.equal(noOpenCommand('2.9.0', 'weapons'), 'Claude Code 2.9.0 has no open command: weapons cannot be brought forward.')
 })

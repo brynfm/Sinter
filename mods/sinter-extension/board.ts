@@ -179,6 +179,14 @@ const terminalName = (session: SessionRef): string =>
 const terminalFor = <T extends { name: string }>(terminals: readonly T[] | null | undefined, shortId: string | null | undefined): T | null =>
   (shortId && (terminals || []).find(t => t.name === `[${shortId}]` || t.name.endsWith(` [${shortId}]`))) || null
 
+// j347 D3: Claude Code dropped its open command, so a session resumes in a terminal of this name. Never ending
+// ` [<short id>]`: terminalFor would take it for the session's own terminal and type Run clicks into that claude.
+const resumeTerminalName = (session: SessionRef): string => `Claude: ${session.name || session.shortId} (resumed)`
+const openGoneWarning = (version: string): string =>
+  `Claude Code ${version} dropped the command Sinter opens sessions with: sessions open in a terminal instead.`
+const noOpenCommand = (version: string, name: string): string =>
+  `Claude Code ${version} has no open command: ${name} cannot be brought forward.`
+
 // A session's tmux session (Linux, user 2026-10-15): project and session name, so `tmux ls` reads plainly; keyed on the
 // name, which a /clear keeps and the id does not. Letters, digits, _ and - only: tmux turns . and : into _, and a space
 // makes `tmux attach -t` awkward.
@@ -373,7 +381,7 @@ const seenMerge = (text: string | null, id: string, now: number): string => {
 const api = {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalName, terminalFor, sessionOf,
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, tmuxName, terminalOptions,
-  terminalAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys,
+  terminalAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
 }
 module.exports = api
 export type BoardApi = typeof api

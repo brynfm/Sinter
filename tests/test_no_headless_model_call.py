@@ -27,6 +27,10 @@ PROBE = ('skills/sessions/skill/sessions_usage_probe.py', '*ARGUMENTS')
 # j347 D2: restore's fallback starts claude --resume in a NEW console window (a terminal, no prompt): interactive, no
 # model turn until the user types. Exactly this line; any other start still fails.
 RESUME = ('skills/sessions/skill/sessions_restore.py', "'--resume', str(row['id'])])")
+# j347 D3: the extension's fallback types claude --resume into a VS Code terminal (a real terminal, no prompt): no model
+# turn until the user types. Exactly this sendText line, source and built; any other start still fails.
+RESUME_TERMINAL = (('mods/sinter-extension/extension.ts', "--resume ' + id)"),
+                   ('mods/sinter-extension/extension.js', "--resume ' + id)"))
 
 
 def sources() -> list[str]:
@@ -42,7 +46,8 @@ def starts(rel: str, text: str) -> list[str]:
     for pattern in (ARGV, COMMAND):
         for match in pattern.finditer(text):
             rest = match.group('rest')
-            if NO_MODEL.match(rest) or (rel, rest.split(']')[0].strip()) == PROBE or (rel, rest.strip()) == RESUME:
+            if (NO_MODEL.match(rest) or (rel, rest.split(']')[0].strip()) == PROBE or (rel, rest.strip()) == RESUME
+                    or (rel, rest.strip()) in RESUME_TERMINAL):
                 continue
             if pattern is COMMAND and not re.match(r"""-|['"]""", rest):
                 continue  # prose ("claude did not start"), not a command
@@ -66,6 +71,14 @@ def test_the_scan_catches_a_start_with_or_without_print():
     for text in ("run([claude, 'plugin', 'validate', x])", "run([str(local_bin), '--version'])", "[claude / 'CLAUDE.md']",
                  "f'claude did not start: {error}'", '`claude -p` in a docstring'):
         assert not starts('x.py', text), text
+
+
+def test_the_terminal_resume_exception_is_that_one_line_in_that_one_file():
+    allowed = "terminal.sendText('claude --resume ' + id)"
+    assert not starts('mods/sinter-extension/extension.ts', allowed)
+    assert starts('mods/sinter-extension/board.ts', allowed)
+    for text in ("terminal.sendText('claude --resume ' + id + ' -p hi')", "terminal.sendText('claude -p ' + id)"):
+        assert starts('mods/sinter-extension/extension.ts', text), text
 
 
 def test_the_usage_probe_makes_no_model_call():

@@ -21,7 +21,7 @@ const childProcess                                      = require('node:child_pr
 const {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalFor, sessionOf,
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, terminalOptions, terminalAsk,
-  openAllTargets, tabOwner, seenMerge, clearLineKeys,
+  openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
 }           = require('./board.js')
 const { beforeOpen, putBackAfterOpen }               = require('./focusback.js')
 
@@ -51,6 +51,61 @@ const CLOSE_CHECK_TIMEOUT_MS = 60_000
 const REOPEN_HOLD_MS = 30_000 // after a reopen, its session's record may lag its tab: no second one meanwhile
 const BOARD_JSON_MAX = 64 * 1024 * 1024 // sessions.py board --json: 84 kB measured 2026-11-24; execFile's default is 1 MB
 const OPEN_ALL_GAP_MS = 1_000 // open all: between two tabs, so each shown loads before the next takes the front
+const OPEN_COMMAND = 'claude-vscode.editor.open' // Claude Code's undocumented open route (j347 route A)
+const CLAUDE_CODE = 'anthropic.claude-code'
+const ROUTES_SEEN = 'sinter.routesCheckedFor' // globalState: the Claude Code version sessions.py routes last ran for
+
+// j347 D3: whether Claude Code still has the open command, asked once per version. getCommands lists registered
+// commands only, so Claude Code not yet running (it starts onStartupFinished) is not asked. Unknown = has it (today's
+// behaviour; the open then says if not). Synchronous answer: reopen opens right after its state check.
+class OpenRoute {
+
+
+                                // the version whose list is being read
+                              // versions this window warned of
+  constructor() {
+    this.version = null
+    this.available = null
+    this.asking = null
+    this.warned = new Set()
+  }
+
+  installed()                                    {
+    return vscode.extensions.getExtension(CLAUDE_CODE)
+  }
+
+  current()                {
+    const found = this.installed()
+    const version = found && found.packageJSON && found.packageJSON.version
+    return typeof version === 'string' ? version : null
+  }
+
+  refresh()       {
+    const version = this.current()
+    if (version !== this.version) {
+      this.version = version
+      this.available = null
+    }
+    const found = this.installed()
+    if (!version || !found || !found.isActive || this.available !== null || this.asking === version) return
+    this.asking = version
+    void Promise.resolve(vscode.commands.getCommands(true)).then(list => {
+      if (this.asking === version) this.asking = null
+      if (this.version !== version) return
+      this.available = list.includes(OPEN_COMMAND)
+      if (this.available || this.warned.has(version)) return
+      this.warned.add(version)
+      void vscode.window.showWarningMessage(openGoneWarning(version))
+    }, () => {
+      if (this.asking === version) this.asking = null
+    })
+  }
+
+  ok()          {
+    this.refresh()
+    return this.available !== false
+  }
+}
 
 // tmux on this machine: its version answers. Asked when a terminal is made, which is rare.
 const hasTmux = ()          => {
@@ -92,7 +147,9 @@ class BoardView                                   {
                                       // those waits' end functions (focusback.ts), run on deactivate
 
 
+
   constructor() {
+    this.route = new OpenRoute()
     this.view = null
     this.folder = null
     this.watched = []
@@ -309,33 +366,67 @@ class BoardView                                   {
     childProcess.execFile(python, [script, 'state', id], options, (error, stdout) => {
       const said = String(stdout || '').trim()
       if (!error && said === 'not running') {
-        const openedAt = Date.now() // before editor.open: a late resolve must not pass the start of the run it made
-        this.reopening.set(id, openedAt + REOPEN_HOLD_MS)
-        const before = asked ? beforeOpen() : null
-        if (asked) this.frontPending.add(id) // m1: not stamped seen while its tab passes the front
-        // In a promise: a synchronous throw is a failed open too (T6 re-review M2).
-        void new Promise(resolve => resolve(vscode.commands.executeCommand('claude-vscode.editor.open', id))).then(() => {
-          if (asked) {
-            try {
-              this.recordOpened(id, folder, openedAt)
-            } catch {
-              // Final review M4: not expected (writeAtomic answers false); the wait below still runs and clears frontPending.
-            }
-            // R5 focus back (focusback.ts). By name, not tabOwner: the data lists it closed; reopenAllowed saw no Claude
-            // tab of that name here, so one now is this open's.
-            const name = allowed.name
-            putBackAfterOpen(before, tab => isClaudeTab(tab) && Boolean(name) && tabNames(tab.label, name),
-              () => this.frontPending.delete(id), this.focusBacks)
-          } else this.forgetOpened(id, folder) // reopened by hand: the user's, never auto-closed (review M2)
-        }, () => {
-          this.frontPending.delete(id)
-          vscode.window.setStatusBarMessage(`Could not open ${allowed.name}.`, 5000)
-        })
+        if (this.route.ok()) this.openInTab(id, allowed.name, folder, asked)
+        else {
+          this.reopening.set(id, Date.now() + REOPEN_HOLD_MS)
+          this.resumeInTerminal(id, allowed.name, folder)
+        }
         return
       }
       this.reopening.delete(id)
       vscode.window.setStatusBarMessage(said === 'running' ? `${allowed.name} is running somewhere: not opened here.`
         : `Could not tell whether ${allowed.name} is running: not opened.`, 5000)
+    })
+  }
+
+  // reopen's open by Claude Code's command, after state said not running.
+  openInTab(id        , name        , folder        , asked         )       {
+    const openedAt = Date.now() // before editor.open: a late resolve must not pass the start of the run it made
+    this.reopening.set(id, openedAt + REOPEN_HOLD_MS)
+    const before = asked ? beforeOpen() : null
+    if (asked) this.frontPending.add(id) // m1: not stamped seen while its tab passes the front
+    // In a promise: a synchronous throw is a failed open too (T6 re-review M2).
+    void new Promise(resolve => resolve(vscode.commands.executeCommand(OPEN_COMMAND, id))).then(() => {
+      if (asked) {
+        try {
+          this.recordOpened(id, folder, openedAt)
+        } catch {
+          // Final review M4: not expected (writeAtomic answers false); the wait below still runs and clears frontPending.
+        }
+        // R5 focus back (focusback.ts). By name, not tabOwner: the data lists it closed; reopenAllowed saw no Claude
+        // tab of that name here, so one now is this open's.
+        putBackAfterOpen(before, tab => isClaudeTab(tab) && Boolean(name) && tabNames(tab.label, name),
+          () => this.frontPending.delete(id), this.focusBacks)
+      } else this.forgetOpened(id, folder) // reopened by hand: the user's, never auto-closed (review M2)
+    }, () => {
+      this.frontPending.delete(id)
+      vscode.window.setStatusBarMessage(`Could not open ${name}.`, 5000)
+    })
+  }
+
+  // j347 D3: Claude Code has no open command: the conversation resumes in a terminal of its own, in the project folder,
+  // after state said not running. No tab, so never in opened.json (the close path closes Claude tabs only; an older
+  // entry goes) and no focus back. The guard test (test_no_headless_model_call RESUME_TERMINAL) allows this one line.
+  resumeInTerminal(id        , name               , folder        )       {
+    this.forgetOpened(id, folder)
+    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
+    const session = { id, name, shortId: id.slice(0, 8) }
+    const terminal = vscode.window.createTerminal({ name: resumeTerminalName(session), cwd: projectFolder(folder, roots) })
+    terminal.show()
+    terminal.sendText('claude --resume ' + id)
+  }
+
+  // `sessions.py state <id>`'s answer, trimmed; null when it failed or could not start.
+  stateOf(id        , folder        )                         {
+    const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
+    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
+    const options = { cwd: projectFolder(folder, roots), timeout: STATE_TIMEOUT_MS, windowsHide: true }
+    return new Promise(resolve => {
+      try {
+        childProcess.execFile(python, [script, 'state', id], options, (error, stdout) => resolve(error ? null : String(stdout || '').trim()))
+      } catch {
+        resolve(null)
+      }
     })
   }
 
@@ -477,12 +568,16 @@ class BoardView                                   {
     const front = active && tabs.some(tab => tab.label === active.label) ? active.label : null
     const targets = openAllTargets(this.latest, tabs.map(tab => tab.label), front).filter(t => SESSION_ID.test(t.id))
     const say = (done        )       => this.post({ type: 'openAll', done, total: targets.length })
+    const byCommand = this.route.ok() // j347 D3: else each resumes in a terminal, only when state says not running
+    const folder = this.folder
     this.openingAll = true
     try {
       for (let done = 0; done < targets.length; done++) {
         if (done > 0) await new Promise(resolve => setTimeout(resolve, OPEN_ALL_GAP_MS))
         say(done)
-        await Promise.resolve(vscode.commands.executeCommand('claude-vscode.editor.open', targets[done].id)).catch(() => {})
+        const { id, name } = targets[done]
+        if (byCommand) await Promise.resolve(vscode.commands.executeCommand(OPEN_COMMAND, id)).catch(() => {})
+        else if (folder && await this.stateOf(id, folder) === 'not running') this.resumeInTerminal(id, name, folder)
       }
     } finally {
       this.openingAll = false
@@ -503,7 +598,11 @@ class BoardView                                   {
       if (!quiet) vscode.window.setStatusBarMessage(`${name} is not open in this window.`, 5000)
       return
     }
-    void Promise.resolve(vscode.commands.executeCommand('claude-vscode.editor.open', id)).catch(() =>
+    if (!this.route.ok()) { // j347 D3: a terminal resume here would start a second copy of the tab's session
+      if (!quiet) vscode.window.setStatusBarMessage(noOpenCommand(this.route.version || '', name), 5000)
+      return
+    }
+    void Promise.resolve(vscode.commands.executeCommand(OPEN_COMMAND, id)).catch(() =>
       vscode.window.setStatusBarMessage(`Could not bring ${name} forward.`, 5000))
   }
 
@@ -957,8 +1056,24 @@ holds the coordinator role. This view looks again every 30 seconds.</p></body></
 const HTML_ENTITIES                         = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }
 const escapeHtml = (text        )         => String(text).replace(/[&<>"]/g, c => HTML_ENTITIES[c])
 
+// j347 D3: a Claude Code version not seen before: its command list is read, and sessions.py routes re-checks both open
+// routes in the background so its record (claude-routes.json) follows the install. Output ignored: restore reads the record.
+function followClaudeCode(context                     , route           )       {
+  route.refresh()
+  const version = route.current()
+  if (!version || context.globalState.get(ROUTES_SEEN) === version) return
+  void context.globalState.update(ROUTES_SEEN, version)
+  const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
+  try {
+    childProcess.execFile(python, [script, 'routes'], { timeout: STATE_TIMEOUT_MS, windowsHide: true }, () => {})
+  } catch {
+    // Could not start: restore checks again itself when it runs.
+  }
+}
+
 function activate(context                     )       {
   const board = new BoardView()
+  followClaudeCode(context, board.route)
   const notices = new Notices(() => board.locate())
   const asks = new TerminalAsks(() => board.locate(), board)
   const reopens = new ReopenAsks(() => board.locate(), board)
@@ -997,6 +1112,7 @@ function activate(context                     )       {
     vscode.window.tabGroups.onDidChangeTabGroups(() => seen.write(vscode.window.state)),
     vscode.window.onDidOpenTerminal(() => board.postTerminals()),
     vscode.window.onDidCloseTerminal(() => board.postTerminals()),
+    vscode.extensions.onDidChange(() => followClaudeCode(context, board.route)),
     { dispose: () => board.stop() },
     { dispose: () => { for (const end of [...board.focusBacks]) end() } },
     { dispose: () => notices.stop() },
