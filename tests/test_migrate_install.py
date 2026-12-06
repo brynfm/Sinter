@@ -703,9 +703,11 @@ def _listed(built) -> list[str]:
 
 
 def _install(built, checkout, *flags, now=NOW) -> tuple[int, str]:
+    # Antigravity's install names no machine: its record holds the list it was given (config.LOCAL), as migrate prints
+    machine = [] if '--harness' in flags else ['--machine', 'home']
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = load_installer().main(['install', '--machine', 'home', *flags, '--apply'], env=built.env, now=now,
+        code = load_installer().main(['install', *machine, *flags, '--apply'], env=built.env, now=now,
                                      python_ok=lambda command: True, **installer_kwargs(checkout))
     return code, out.getvalue()
 
