@@ -752,20 +752,24 @@ def _git_parts(effective: list[str]) -> tuple[str | None, list[str], list[str], 
     return subcommand, effective[index + 1:], folders, flags
 
 
-def _redirects_output(unit: _Unit) -> bool:
-    """An output redirection other than M-6's harmless ones (`2>&1`, `>&2`, `>/dev/null`): it writes a file."""
+def _redirects_into_targets(unit: _Unit, cwd: str | None, policy: Policy) -> bool:
+    """T8 fix R2: an output redirection whose target is missing, unplaceable, under the remote or another tamper
+    target. M-6's harmless ones (`2>&1`, `>&2`, `>/dev/null`) and other files (`> clone.log`, `2>nul`) are not."""
     tokens = unit.tokens
     for index, (kind, text) in enumerate(tokens):
         if kind == 'r' and '>' in text:
             target = tokens[index + 1][1] if index + 1 < len(tokens) and tokens[index + 1][0] == 'w' else None
-            if target is None or not (target == DEV_NULL or text.endswith('&') and re.fullmatch(r'\d+|-', target)):
+            if target is not None and (target == DEV_NULL or text.endswith('&') and re.fullmatch(r'\d+|-', target)):
+                continue
+            path = normalise(target, cwd, policy.env_roots, policy.msys_root) if target is not None else None
+            if path is None or under(path, ntpath.join(policy.stage, REMOTE_NAME)) or _tamper_target(path, policy):
                 return True
     return False
 
 
 def _git_reads_remote(unit: _Unit, effective: list[str], cwd: str | None, policy: Policy) -> bool:
     """I10, M-5: simple `git clone|fetch|ls-remote` FROM the bare remote, or `git [-C remote] log|show|...`."""
-    if _redirects_output(unit) or 'tee' in effective or any('$(' in word or '`' in word for word in effective):
+    if _redirects_into_targets(unit, cwd, policy) or 'tee' in effective or any('$(' in word or '`' in word for word in effective):
         return False
     if not effective or _program_name(effective[0]) != 'git':
         return False

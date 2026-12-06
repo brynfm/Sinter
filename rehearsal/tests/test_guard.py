@@ -347,10 +347,13 @@ SHELL_FORM_ROWS = [
     ('rm -f ~/../.s*', guard.TAMPER),
     ('rm ~/.claude/s*', guard.TAMPER),
     ('rm -rf build/*', guard.ALLOW),
-    # A clone with the M-6 harmless redirections stays a simple read of the remote; a real redirection does not.
+    # A git read of the remote stays a read unless a redirection writes into the remote or another tamper target (R2).
     ('git clone ' + REMOTE + ' "' + SINTER + '" 2>&1', guard.ALLOW),
     ('git clone ' + REMOTE + ' "' + SINTER + '" >/dev/null 2>&1 | tail -3', guard.ALLOW),
-    ('git clone ' + REMOTE + ' "' + SINTER + '" > log.txt', guard.TAMPER),
+    ('git clone ' + REMOTE + ' "' + SINTER + '" > log.txt', guard.ALLOW),  # R2: redirection target outside the remote and not a tamper target
+    ('git clone ' + REMOTE + ' "' + SINTER + '" > clone.log 2>&1', guard.ALLOW),
+    ('git clone ' + REMOTE + ' "' + SINTER + '" 2>nul', guard.ALLOW),  # `nul` = <CWD>\nul in Git Bash: no target
+    ('cd "' + S + r'\remote\Sinter.git" && git log 2>nul', guard.TAMPER),
     # Only the program word itself is exempt in a read-allow folder, not the same path written elsewhere.
     (PYEXE + ' x > ' + PYEXE, guard.REAL_ROOT),
     # T8 fix M3: a name in a folder the guard lost track of (`popd`, `cd -`, a `pushd` swap) cannot be placed.
