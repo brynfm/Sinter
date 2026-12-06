@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -254,7 +255,10 @@ def seams(monkeypatch):
 
 @pytest.fixture(params=[commit for _, commit in COMMITS], ids=[label for label, _ in COMMITS])
 def old_machine(request, tmp_path, monkeypatch) -> Machine:
-    machine = build_machine(tmp_path / 'machine', request.param)
+    # under TEMP, never the runner's basetemp: its project slug holds the old name, which migrate --verify reports
+    base = Path(tempfile.mkdtemp(prefix='old-machine-'))
+    request.addfinalizer(lambda: shutil.rmtree(base, ignore_errors=True))
+    machine = build_machine(base / 'machine', request.param)
     source = machine.source
 
     def run_command(command, timeout=None) -> int:

@@ -198,6 +198,7 @@ def test_status_doctor_read_the_old_state_folder(tmp_path):
     record = json.loads((old / 'installed.json').read_text(encoding='utf-8'))
     record['machine'] = config.LOCAL  # an install from --machine-file: its list is the copy in the state folder
     del record['projects_folder']  # doctor then finds the root in that list
+    record.pop('root', None)  # an install given --root records it too: none here
     _write(old / 'installed.json', record)
     listed = _write(built.home / 'listed' / 'keep.txt', b'x').parent
     _write(old / 'machine.json', {'system': 'windows', 'root': '{home}/listed', 'python': 'python', 'skills': [],
