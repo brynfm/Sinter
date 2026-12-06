@@ -34,7 +34,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import IO, Any, Callable, NoReturn
 
-import outside_hook_core as core
+import outside_hook_cost as cost
 import sessions_pi_models
 from sessions_base import DETACHED_PROCESS, NO_WINDOW, TEXT_MAX, Refusal, process_creation_time
 from sessions_land_state import pid_view
@@ -197,8 +197,8 @@ class Tally:
     guard_failures_in_row: int = 0
 
 
-_usd = core.usd  # R8: one cost parser, the shared core's
-_subagent_usages = core.subagent_usages
+_usd = cost.usd  # R8: one cost parser, the shared core's (outside_hook_cost)
+_subagent_usages = cost.subagent_usages
 
 
 def _add_usage(tally: Tally, usage: object) -> None:
@@ -292,7 +292,7 @@ def cap_hit(tally: Tally, budget: Budget, provider_other: float, started: float,
 
 
 def session_total(session_file: Path) -> float:
-    """USD in a Pi session JSONL: core.entry_cost over every line (R8: one cost parser; as `feed` counts). Missing
+    """USD in a Pi session JSONL: cost.entry_cost over every line (R8: one cost parser; as `feed` counts). Missing
     file -> 0; torn or foreign lines skipped."""
     try:
         raw = session_file.read_bytes()
@@ -304,7 +304,7 @@ def session_total(session_file: Path) -> float:
             entry = json.loads(chunk.decode('utf-8'))
         except ValueError:
             continue
-        total += core.entry_cost(entry)
+        total += cost.entry_cost(entry)
     return total
 
 

@@ -22,6 +22,7 @@ from types import SimpleNamespace
 import pytest
 
 import outside_hook_core as core
+import outside_hook_cost as cost
 import sessions
 import sessions_ag
 import sessions_base
@@ -40,6 +41,7 @@ from test_ag_verbs import (CHAT_A, DAY, GRANTED, PREFIX, ROLE, STAMP, ag, ag_gra
 
 SKILL = Path(__file__).resolve().parents[1] / 'skill'
 CORE_FILE = SKILL / 'outside_hook_core.py'
+COST_FILE = SKILL / 'outside_hook_cost.py'
 GUARD_FILE = SKILL / 'pi' / 'guard_pi.py'
 HOOK_FILE = SKILL / 'pi' / 'pi_session_hook.py'
 AG_HOOK_FILE = Path(__file__).resolve().parents[3] / 'harness' / 'antigravity' / 'ag_hook.py'
@@ -506,18 +508,22 @@ def test_guard_pi_imports_core_under_isolated_mode(tmp_path):
 
 
 def test_pi_hook_imports_core_under_isolated_mode(tmp_path):
-    """The repo's layout (the core one folder above pi/) and Pi's install (<agent>/extensions/sinter-session/: the hook
-    and the core side by side), run from an unrelated folder: the core it loaded is its own."""
+    """The repo's layout (both core files one folder above pi/) and Pi's install (<agent>/extensions/sinter-session/:
+    the hook, the core and the cost parser side by side), run from an unrelated folder: both core files it loaded are
+    its own (T9-a split)."""
     elsewhere = tmp_path / 'elsewhere'
     elsewhere.mkdir()
     extension = tmp_path / 'agent' / 'extensions' / 'sinter-session'
     extension.mkdir(parents=True)
-    shutil.copy2(HOOK_FILE, extension / HOOK_FILE.name)
-    shutil.copy2(CORE_FILE, extension / CORE_FILE.name)
-    for hook, core_file in ((HOOK_FILE, CORE_FILE), (extension / HOOK_FILE.name, extension / CORE_FILE.name)):
-        found = probe(hook, elsewhere)
+    for source in (HOOK_FILE, CORE_FILE, COST_FILE):
+        shutil.copy2(source, extension / source.name)
+    script = ('import runpy, sys; runpy.run_path(sys.argv[1]); '
+              "print(sys.modules['outside_hook_core'].__file__); print(sys.modules['outside_hook_cost'].__file__)")
+    for hook, folder in ((HOOK_FILE, SKILL), (extension / HOOK_FILE.name, extension)):
+        found = subprocess.run([sys.executable, '-I', '-c', script, str(hook)], capture_output=True, text=True,
+                               cwd=elsewhere, timeout=60, creationflags=FLAGS)
         assert found.returncode == 0, found.stderr
-        assert Path(found.stdout.strip()) == core_file
+        assert [Path(line) for line in found.stdout.splitlines()] == [folder / CORE_FILE.name, folder / COST_FILE.name]
 
 
 # -- part B: the Pi hook's events (spec D3 marks, D5 hook, D6 path, D8 cost) -----------------------------------------
@@ -741,7 +747,7 @@ def test_heartbeat_keeps_busy(harness, joined, hook, tmp_path):
 def test_copied_values_equal_their_source(hook):
     """M4 (values from their source): what the stdlib-only hook copies from sessions.py stays equal to it."""
     assert hook.AGREEMENT == sessions_base.AGREEMENT
-    assert core.SESSION_HEADER_MAX == sessions_pi_caller.PI_HEADER_MAX
+    assert cost.SESSION_HEADER_MAX == sessions_pi_caller.PI_HEADER_MAX
     assert hook.BRIEFING.split(chr(10))[-1] == sessions_outside.PI.texts.main_thread
     for line in (hook.BRIEFING, hook.NEW_LINE, hook.WORK_LINE, hook.TAKEOVER_LINE):
         assert f'`{{prefix}} {sessions_outside.PI.verb} ' in line, line
@@ -937,21 +943,21 @@ def test_cost_incremental_by_day_and_provider(tmp_path, monkeypatch):
     file = session_jsonl(tmp_path / 's.jsonl', '2026-11-30T20:00:00.000Z', [
         entry(0.25, '2026-11-30T23:30:00.000Z'), entry(0.5, '2026-12-01T00:30:00.000Z', provider='openai'), tool,
         entry(9.0, '2026-12-01T00:40:00.000Z', role='user')])
-    first = core.cost_update(None, file, zone=timezone.utc)
+    first = cost.cost_update(None, file, zone=timezone.utc)
     assert first == {core.COST_OFFSET: file.stat().st_size, core.COST_BY_DAY: {'2026-11-30': 0.25, '2026-12-01': 0.625},
                      core.COST_BY_MONTH_PROVIDER: {'2026-11': {'anthropic': 0.25},
-                                                   '2026-12': {'openai': 0.5, core.UNKNOWN_PROVIDER: 0.125}}}
-    east = core.cost_update(None, file, zone=timezone(timedelta(hours=2)))  # day = the local calendar day
+                                                   '2026-12': {'openai': 0.5, cost.UNKNOWN_PROVIDER: 0.125}}}
+    east = cost.cost_update(None, file, zone=timezone(timedelta(hours=2)))  # day = the local calendar day
     assert east[core.COST_BY_DAY] == {'2026-12-01': 0.875}
-    assert core.cost_update(first, file, zone=timezone.utc) == first  # nothing new: nothing counted twice
+    assert cost.cost_update(first, file, zone=timezone.utc) == first  # nothing new: nothing counted twice
     with open(file, 'ab') as stream:
         stream.write((json.dumps(entry(1.0, '2026-12-01T10:00:00.000Z')) + '\n').encode('utf-8'))
-    second = core.cost_update(first, file, zone=timezone.utc)
+    second = cost.cost_update(first, file, zone=timezone.utc)
     assert second[core.COST_BY_DAY]['2026-12-01'] == 1.625 and second[core.COST_OFFSET] == file.stat().st_size
-    monkeypatch.setattr(core, 'COST_READ_MAX', 1)  # one line per call: a long file caught up over calls
-    step = core.cost_update(None, file, zone=timezone.utc)
+    monkeypatch.setattr(cost, 'COST_READ_MAX', 1)  # one line per call: a long file caught up over calls
+    step = cost.cost_update(None, file, zone=timezone.utc)
     assert step[core.COST_BY_DAY] == {} and 0 < step[core.COST_OFFSET] < file.stat().st_size
-    assert sessions_pi_runner._usd is core.usd and sessions_pi_runner._subagent_usages is core.subagent_usages  # R8
+    assert sessions_pi_runner._usd is cost.usd and sessions_pi_runner._subagent_usages is cost.subagent_usages  # R8
     assert sessions_pi_runner.session_total(file) == 0.25 + 0.5 + 0.125 + 1.0
 
 
@@ -959,7 +965,7 @@ def test_cost_fork_history_not_counted(tmp_path):
     file = session_jsonl(tmp_path / 's.jsonl', '2026-12-01T12:00:00.000Z', [
         entry(0.5, '2026-12-01T11:00:00.000Z'), entry(0.25, '2026-12-01T11:59:59.999Z'),
         entry(0.125, '2026-12-01T12:00:00.000Z'), entry(1.0, '2026-12-01T12:30:00.000Z')])
-    assert core.cost_update(None, file, zone=timezone.utc)[core.COST_BY_DAY] == {'2026-12-01': 1.125}
+    assert cost.cost_update(None, file, zone=timezone.utc)[core.COST_BY_DAY] == {'2026-12-01': 1.125}
 
 
 def test_cost_shrink_resets(tmp_path):
@@ -968,9 +974,9 @@ def test_cost_shrink_resets(tmp_path):
              core.COST_BY_MONTH_PROVIDER: {'2026-12': {'anthropic': 0.5}}}
     grown = {core.COST_OFFSET: file.stat().st_size + 100, core.COST_BY_DAY: {'2026-12-01': 9.0},
              core.COST_BY_MONTH_PROVIDER: {'2026-12': {'anthropic': 9.0}}}
-    assert core.cost_update(grown, file, zone=timezone.utc) == fresh
+    assert cost.cost_update(grown, file, zone=timezone.utc) == fresh
     for damaged in ({core.COST_OFFSET: 'x'}, {core.COST_OFFSET: -1}, {core.COST_OFFSET: True}, [], 'x'):
-        assert core.cost_update(damaged, file, zone=timezone.utc) == fresh
+        assert cost.cost_update(damaged, file, zone=timezone.utc) == fresh
     month = fresh[core.COST_BY_MONTH_PROVIDER]
     for days, months in (({'2026-12-01': 'x'}, month), ({'2026-12-01': float('nan')}, month),  # M1: a value no sum
                          ({'2026-12-01': True}, month), ({'2026-12-01': -0.5}, month),
@@ -978,18 +984,18 @@ def test_cost_shrink_resets(tmp_path):
                          (fresh[core.COST_BY_DAY], {'2026-12': {'anthropic': float('inf')}}),
                          (fresh[core.COST_BY_DAY], {'2026-12': 'x'})):
         damaged = {core.COST_OFFSET: file.stat().st_size, core.COST_BY_DAY: days, core.COST_BY_MONTH_PROVIDER: months}
-        assert core.cost_update(damaged, file, zone=timezone.utc) == fresh, (days, months)
+        assert cost.cost_update(damaged, file, zone=timezone.utc) == fresh, (days, months)
 
 
 def test_cost_torn_line_waits(tmp_path):
     whole = json.dumps(entry(0.5, '2026-12-01T02:00:00.000Z'))
     file = session_jsonl(tmp_path / 's.jsonl', '2026-12-01T00:00:00.000Z',
                          [entry(0.25, '2026-12-01T01:00:00.000Z')], torn=whole[:20])
-    first = core.cost_update(None, file, zone=timezone.utc)
+    first = cost.cost_update(None, file, zone=timezone.utc)
     assert first[core.COST_BY_DAY] == {'2026-12-01': 0.25} and first[core.COST_OFFSET] == file.stat().st_size - 20
     with open(file, 'ab') as stream:
         stream.write((whole[20:] + '\n{not json\n').encode('utf-8'))
-    second = core.cost_update(first, file, zone=timezone.utc)
+    second = cost.cost_update(first, file, zone=timezone.utc)
     assert second[core.COST_BY_DAY] == {'2026-12-01': 0.75} and second[core.COST_OFFSET] == file.stat().st_size
 
 
@@ -1008,4 +1014,4 @@ def test_idle_writes_cost_and_a_shaped_model(harness, joined, hook, tmp_path):
                      .encode('utf-8'))
     call(hook, harness, tmp_path, 'idle')
     assert core.KEY_MODEL not in state(tmp_path)
-    assert core.model_text('anthropic', 'x' * core.MODEL_MAX) is None and core.model_text('a', 'b c') is None
+    assert cost.model_text('anthropic', 'x' * cost.MODEL_MAX) is None and cost.model_text('a', 'b c') is None

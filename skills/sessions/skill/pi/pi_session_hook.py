@@ -1,6 +1,7 @@
 """Sinter's Pi session hook (Pi sessions spec D3, D5, D6, D8): called by the sinter-session Pi extension, stdlib
-only, never imports sessions.py; its shared rules live in outside_hook_core.py, found beside this file (Pi's install:
-<Pi agent dir>/extensions/sinter-session/) or one folder above (the repo and the Claude install keep it above pi/).
+only, never imports sessions.py; its shared rules live in outside_hook_core.py and outside_hook_cost.py, found beside
+this file (Pi's install: <Pi agent dir>/extensions/sinter-session/) or one folder above (the repo and the Claude
+install keep them above pi/).
 `python -I` puts neither on sys.path: this file does, after the standard library.
 
 CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`.
@@ -36,6 +37,7 @@ for _folder in (_HERE, os.path.dirname(_HERE)):
     if _folder not in sys.path:
         sys.path.append(_folder)  # after the standard library: a planted json.py never wins
 import outside_hook_core as core  # noqa: E402
+import outside_hook_cost as cost  # noqa: E402
 
 EVENTS = ('start', 'turn', 'heartbeat', 'idle', 'end')
 PATH_EVENT = 'path'
@@ -62,7 +64,7 @@ def header_of(session_file: str) -> dict | None:
         return None
     try:
         with open(session_file, 'rb') as stream:
-            found = json.loads(stream.readline(core.SESSION_HEADER_MAX).decode('utf-8-sig'))
+            found = json.loads(stream.readline(cost.SESSION_HEADER_MAX).decode('utf-8-sig'))
     except (OSError, ValueError):
         return None
     return found if isinstance(found, dict) else None
@@ -269,12 +271,12 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
         models: list[tuple[object, object]] = []
 
         def seen(entry: object) -> None:
-            found = core.entry_model(entry)
+            found = cost.entry_model(entry)
             if found is not None:
                 models.append(found)
 
-        data[core.KEY_COST] = core.cost_update(data.get(core.KEY_COST), session_file, seen=seen)
-        model = core.model_text(*models[-1]) if models else data.get(core.KEY_MODEL)
+        data[core.KEY_COST] = cost.cost_update(data.get(core.KEY_COST), session_file, seen=seen)
+        model = cost.model_text(*models[-1]) if models else data.get(core.KEY_MODEL)
         data.pop(core.KEY_MODEL, None)
         if isinstance(model, str) and model:
             data[core.KEY_MODEL] = model

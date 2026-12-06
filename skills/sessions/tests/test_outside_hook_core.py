@@ -441,3 +441,38 @@ def test_core_stands_alone(tmp_path):
                          capture_output=True, text=True, timeout=60, creationflags=FLAGS)
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout.split('\n')[:2] == ['True True', '[]']
+
+
+def test_cost_parser_stands_with_core_only(tmp_path):
+    """T9-a split: outside_hook_cost imports the standard library and outside_hook_core only; with just those two in a
+    folder, under `python -I`, it parses a session file and loads no sessions module."""
+    cost_path = CORE_PATH.with_name('outside_hook_cost.py')
+    imported = set()
+    for node in ast.walk(ast.parse(cost_path.read_text(encoding='utf-8'))):
+        if isinstance(node, ast.Import):
+            imported |= {alias.name.split('.')[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, 'relative import'
+            imported.add(node.module.split('.')[0])
+    assert imported <= set(sys.stdlib_module_names) | {'__future__', 'outside_hook_core'}, imported
+    alone = tmp_path / 'alone'
+    alone.mkdir()
+    for source in (CORE_PATH, cost_path):
+        (alone / source.name).write_bytes(source.read_bytes())
+    session = tmp_path / 'session.jsonl'
+    entry = {'type': 'message', 'timestamp': '2026-12-01T10:00:00.000Z',
+             'message': {'role': 'assistant', 'provider': 'anthropic', 'model': 'm', 'usage': {'cost': {'total': 0.5}}}}
+    session.write_text(json.dumps({'type': 'session', 'timestamp': '2026-12-01T09:00:00.000Z'}) + '\n'
+                       + json.dumps(entry) + '\n', encoding='utf-8')
+    script = textwrap.dedent('''
+        import sys
+        from datetime import timezone
+        sys.path.insert(0, sys.argv[1])
+        import outside_hook_cost as cost
+        print(cost.cost_update(None, sys.argv[2], zone=timezone.utc)['byDay'])
+        print(sorted(name for name in sys.modules if name.startswith('sessions')))
+    ''')
+    ran = subprocess.run([sys.executable, '-I', '-c', script, str(alone), str(session)],
+                         capture_output=True, text=True, timeout=60, creationflags=FLAGS)
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.split('\n')[:2] == ["{'2026-12-01': 0.5}", '[]']
