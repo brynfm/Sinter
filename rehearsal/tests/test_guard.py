@@ -461,6 +461,9 @@ SHELL_FORM_ROWS = [
     ('ls | xargs -n 1 setx', guard.REAL_ROOT),
     ('nice -n 5 --weird rm x', guard.REVIEW),
     ('winpty python x.py', guard.ALLOW),
+    # T8 fix2 ruling: cmd's `start` with any argument -> review (its switches and title are not sized).
+    ('cmd /c start /b reg add HKCU', guard.REVIEW),
+    ('cmd /c start "" notepad', guard.REVIEW),
     # T8 fix2 W2: git stash -u stashes away untracked files (a settings.local.json not ignored) like -a.
     ('git stash -u', guard.TAMPER),
     ('git stash push --include-untracked', guard.TAMPER),

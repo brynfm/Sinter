@@ -485,6 +485,8 @@ def _wrappers(words: list[str]) -> tuple[int, list[tuple[str, str]], tuple[int, 
             index += 1
             continue
         if name in LEGACY_WRAPPERS:
+            if index + 1 < len(words):  # T8 fix2 ruling: its switches and title are not sized
+                findings.append((REVIEW, f'{name} with arguments cannot be sized'))
             index += 1
             while index < len(words) and (words[index].startswith('-') or _ASSIGNMENT.match(words[index])):
                 index += 1
