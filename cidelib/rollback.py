@@ -10,6 +10,7 @@ from cidelib import plan as planning
 from cidelib import proven
 from cidelib import settings as owned_settings
 from cidelib.config import Refusal, posix
+from cidelib.old_names import OLD_MACHINE_ID, OLD_RECORD_ID
 
 MISSING = owned_settings.MISSING
 FILE, SETTING, MACHINE_LIST = 'file', 'setting', 'machine_list'
@@ -19,6 +20,8 @@ NOT_INSTALLED = 'CIDE is not installed here: no install record at {path}.'
 OUTSIDE = 'Extensions and the side bar are outside the install record: rollback leaves them as they are.'
 AGAIN = 'Run cide.py rollback --apply again to finish.'
 RECORD_ID = 'cide/installed.json'
+MACHINE_ID = 'cide/machine.json'
+FORMER_IDS = {OLD_RECORD_ID: RECORD_ID, OLD_MACHINE_ID: MACHINE_ID}  # reader: ids an old install's manifest holds
 NOT_A_FILE = '<not a file>'  # T2 M2: a folder where an item's file goes; never a sha, so never source or goal
 
 
@@ -51,7 +54,9 @@ def _entry(item: dict):
 
 
 def _path(claude: Path, data: Path, item: dict) -> Path:
-    return (data if item['kind'] == MACHINE_LIST else claude) / _relative(item['id'])
+    """Where the item lives now: an old manifest's id maps to its current one. Its backup copy stays under the id
+    the manifest holds (frozen)."""
+    return (data if item['kind'] == MACHINE_LIST else claude) / _relative(FORMER_IDS.get(item['id'], item['id']))
 
 
 def _live(claude: Path, data: Path, item: dict, settings: dict):

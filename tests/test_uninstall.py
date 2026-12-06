@@ -258,3 +258,27 @@ def test_uninstall_names_one_logon_task_while_the_names_are_equal(tmp_path, monk
     task = [line for line in lines if 'schtasks /Delete' in line]
     assert len(task) == 1 and task[0].count('schtasks /Delete') == 1 and ' or ' not in task[0]
     assert 'findstr /C:"' + uninstall.TASK_PREFIX + '" shows' in task[0]
+
+
+def test_old_before_mark_and_field_read(tmp_path, monkeypatch):
+    """A record and backup an old install made: its field names the folder, its mark makes the folder genuine."""
+    from cidelib import apply as applying
+    from cidelib import uninstall
+    monkeypatch.setattr(applying, 'FIRST_BACKUP_MARK', 'NEWMARK.txt')
+    monkeypatch.setattr(applying, 'FORMER_FIRST_BACKUP_MARK', 'OLDMARK.txt')
+    monkeypatch.setattr(plan, 'FORMER_RECORD_FIELDS', {'before_old': 'before_cide'})
+    world = World(tmp_path)
+    root = world.claude / 'cide' / 'backup'
+    first, later = root / '2026-10-15_093000', root / '2026-10-16_093000'
+    for folder in (first, later):
+        folder.mkdir(parents=True)
+    (first / 'OLDMARK.txt').write_text('old', encoding='utf-8')
+    (later / 'NEWMARK.txt').write_text('new', encoding='utf-8')
+    path = plan.record_path(world.claude)
+    path.write_text(json.dumps({'machine': 'home', 'before_old': first.name}), encoding='utf-8')
+    record = plan.load_record(world.claude)
+    assert uninstall.before_cide(world.claude, record) == (first, '')
+    path.write_text(json.dumps({'machine': 'home'}), encoding='utf-8')
+    assert uninstall.before_cide(world.claude, plan.load_record(world.claude)) == (first, '')  # oldest marked, old mark
+    (first / 'OLDMARK.txt').unlink()
+    assert uninstall.before_cide(world.claude, plan.load_record(world.claude)) == (later, '')

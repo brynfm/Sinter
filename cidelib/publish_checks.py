@@ -22,6 +22,7 @@ from pathlib import Path
 from types import ModuleType
 
 from cidelib.config import Refusal
+from cidelib.old_names import OLD_PUBLIC_TERMS, OLD_PUBLISH_PERSON
 
 IDENTITY = 'CIDE <cide@example.invalid>'
 PUBLISHED_FROM = 'Published-from: '
@@ -31,12 +32,16 @@ UNPACK_LIMIT = 256 * 1024 * 1024  # bytes unpacked from one archive; past it -> 
 FULL_HASH = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 PUBLISH_PERSON = re.compile(rb'CIDE <cide@example\.invalid> [0-9]+ \+0000')
 PUBLISHED_LINE = re.compile(rb'Published-from: [0-9a-f]{40}')
+# Last commit before the rename (set at rebase). Publish commits made under the old identity are genuine only when
+# their Published-from source is this commit or an ancestor; None -> the old identity is refused (fails closed).
+PRE_SINTER_COMMIT: str | None = None
 # Inherited variables that would point git at another repo, index, object store or attribute source.
 DROPPED_VARIABLES = {'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
                      'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_ATTR_SOURCE', 'GIT_EXTERNAL_DIFF'}
 # The temp index stays one plain file: no split index, untracked cache, fsmonitor or sparse index.
 INDEX_CONFIGS = ('core.splitIndex=false', 'core.untrackedCache=false', 'core.fsmonitor=false', 'index.sparse=false')
 PUBLIC_TERMS = {'cide', 'cide@example.invalid'}  # the publish identity: in every shared commit by design
+FORMER_PUBLIC_TERMS = OLD_PUBLIC_TERMS  # the old publish identity: still in every shared commit from before
 TEXT, ZIP, GZIP, BINARY, UNREADABLE = 'text', 'zip', 'gzip', 'other binary', 'unreadable archive'
 COLLEAGUE_DOCS = frozenset({'docs/macos-clone.md', 'docs/linux-team-sandbox.md'})  # the -publish-ignore paths
 # Owner-docs areas (root .gitattributes marks them): a path here, outside COLLEAGUE_DOCS, not ignored -> refuse.
@@ -235,19 +240,41 @@ def _raw_commit(repo: Path, commit: str) -> bytes:
     return run_git(repo, 'cat-file', 'commit', _revision(commit))
 
 
-def _is_publish_raw(raw: bytes) -> bool:
+def _source_before_boundary(repo: Path, sources: list[bytes]) -> bool:
+    """Every Published-from source is PRE_SINTER_COMMIT or its ancestor. A missing boundary or source object (a
+    shallow clone), a git failure or an unreadable value -> False."""
+    boundary = PRE_SINTER_COMMIT
+    if not sources or not boundary or not FULL_HASH.fullmatch(boundary):
+        return False
+    for source in sources:
+        try:
+            run_git(repo, 'merge-base', '--is-ancestor', f'{source.decode("ascii")}^{{commit}}',
+                    f'{boundary}^{{commit}}')
+        except Refusal:  # exit 1 = not an ancestor; 128 = an object is missing
+            return False
+    return True
+
+
+def publish_identity_ok(repo: Path, raw: bytes) -> bool:
+    """A publish commit's raw bytes: author and committer both the current publish identity at +0000 (always), or
+    both the old one when every Published-from source is at or before PRE_SINTER_COMMIT; and a Published-from line."""
     head, separator, message = raw.partition(b'\n\n')
     headers = head.split(b'\n')
     authors = [line[7:] for line in headers if line.startswith(b'author ')]
     committers = [line[10:] for line in headers if line.startswith(b'committer ')]
-    return bool(separator and len(authors) == 1 and PUBLISH_PERSON.fullmatch(authors[0])
-                and len(committers) == 1 and PUBLISH_PERSON.fullmatch(committers[0])
-                and any(PUBLISHED_LINE.fullmatch(line) for line in message.split(b'\n')))
+    lines = [line for line in message.split(b'\n') if PUBLISHED_LINE.fullmatch(line)]
+    if not (separator and len(authors) == 1 and len(committers) == 1 and lines):
+        return False
+    if PUBLISH_PERSON.fullmatch(authors[0]) and PUBLISH_PERSON.fullmatch(committers[0]):
+        return True
+    if OLD_PUBLISH_PERSON.fullmatch(authors[0]) and OLD_PUBLISH_PERSON.fullmatch(committers[0]):
+        return _source_before_boundary(repo, [line[len(PUBLISHED_FROM):] for line in lines])
+    return False
 
 
 def is_publish_commit(repo: Path, commit: str) -> bool:
     """Publish identity at +0000 as author and committer, and a `Published-from: <40 hex>` line."""
-    return _is_publish_raw(_raw_commit(repo, commit))
+    return publish_identity_ok(repo, _raw_commit(repo, commit))
 
 
 def tree_matches(o: Outgoing, *, names: Sequence[str] = (), terms: Sequence[tuple[str, str]] = ()) -> list[str]:
@@ -559,7 +586,7 @@ def _reach_reasons(o: Outgoing) -> list[str]:
     reasons += [f"C6 commit {commit}: in the shared tip's history, not reachable from new"
                 for commit in before if commit not in set(reached)]
     raws = _objects(o.repo, reached, 'commit')
-    reasons += [f'C6 commit {commit}: not a publish commit' for commit in reached if not _is_publish_raw(raws[commit])]
+    reasons += [f'C6 commit {commit}: not a publish commit' for commit in reached if not publish_identity_ok(o.repo, raws[commit])]
     return reasons
 
 
@@ -593,7 +620,7 @@ def run_time_terms(env: Mapping[str, str], repo: Path, urls: list[str]) -> list[
 
     def add(kind: str, value: str) -> None:
         value = value.strip()
-        if value and value.lower() not in PUBLIC_TERMS and (kind, value.lower()) not in {
+        if value and value.lower() not in PUBLIC_TERMS | FORMER_PUBLIC_TERMS and (kind, value.lower()) not in {
                 (known, text.lower()) for known, text in found}:
             found.append((kind, value))
 

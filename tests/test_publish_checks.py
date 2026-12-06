@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 import helpers  # noqa: F401  (puts the repo root on sys.path)
-from cidelib import pack
+from cidelib import pack, proven, publish
 from cidelib import publish_checks as checks
 from cidelib.config import Refusal
 
@@ -648,3 +648,99 @@ def test_host_name_is_the_invented_one():
     """T3-M5: the real host name never meets fixture words (and never shows in a failure)."""
     redirected = socket.gethostname() == HOST
     assert redirected
+
+
+# Frozen identity boundary (j285 T5): neutral person patterns, injected, so no value flips at the rename.
+NEW_PERSON = re.compile(rb'NewP <newp@example[.]invalid> [0-9]+ [+]0000')
+OLD_PERSON = re.compile(rb'OldP <oldp@example[.]invalid> [0-9]+ [+]0000')
+
+
+@pytest.fixture
+def neutral_people(monkeypatch):
+    monkeypatch.setattr(checks, 'PUBLISH_PERSON', NEW_PERSON)
+    monkeypatch.setattr(checks, 'OLD_PUBLISH_PERSON', OLD_PERSON)
+    monkeypatch.setattr(checks, 'PRE_SINTER_COMMIT', None)
+
+
+def person_raw(repo, person, source, *, committer=None):
+    """The raw publish commit bytes: `person` as author, `committer` (default the same) as committer."""
+    tree = text(repo, 'rev-parse', 'HEAD^{tree}')
+    stamp = f'{EPOCH} +0000'
+    lines = [f'tree {tree}', f'author {person} {stamp}', f'committer {committer or person} {stamp}']
+    return ('\n'.join(lines) + '\n\n' + publish_message(source)).encode()
+
+
+def stored(repo, raw):
+    return text(repo, 'hash-object', '-t', 'commit', '-w', '--stdin', stdin=raw)
+
+
+def history(repo):
+    """(before, boundary, after, side): main's commits around the boundary, and one not on its history."""
+    before = head(repo)
+    boundary = commit(repo, {'a.txt': 'one\n'})
+    git(repo, 'checkout', '-q', '-b', 'side', before)
+    side = commit(repo, {'s.txt': 'side\n'})
+    git(repo, 'checkout', '-q', 'main')
+    after = commit(repo, {'b.txt': 'two\n'})
+    return before, boundary, after, side
+
+
+def test_old_identity_allowed_before_boundary_only(repo, neutral_people, monkeypatch):
+    before, boundary, after, side = history(repo)
+    monkeypatch.setattr(checks, 'PRE_SINTER_COMMIT', boundary)
+    for source, allowed in ((before, True), (boundary, True), (after, False), (side, False)):
+        raw = person_raw(repo, 'OldP <oldp@example.invalid>', source)
+        assert checks.publish_identity_ok(repo, raw) is allowed, source
+        assert checks.is_publish_commit(repo, stored(repo, raw)) is allowed, source
+    mixed = person_raw(repo, 'OldP <oldp@example.invalid>', before, committer='NewP <newp@example.invalid>')
+    assert not checks.publish_identity_ok(repo, mixed)
+
+
+def test_new_identity_always_allowed(repo, neutral_people, monkeypatch):
+    before, boundary, after, side = history(repo)
+    for pre in (None, 'f' * 40, boundary):
+        monkeypatch.setattr(checks, 'PRE_SINTER_COMMIT', pre)
+        for source in (before, after, side, 'e' * 40):
+            raw = person_raw(repo, 'NewP <newp@example.invalid>', source)
+            assert checks.publish_identity_ok(repo, raw), (pre, source)
+    wrong = person_raw(repo, 'Other <other@example.invalid>', before)
+    assert not checks.publish_identity_ok(repo, wrong)
+    assert not checks.publish_identity_ok(repo, person_raw(repo, 'NewP <newp@example.invalid>', before)[:-1] + b'x')
+
+
+def test_boundary_missing_fails_closed(repo, neutral_people, monkeypatch, tmp_path):
+    before, boundary, after, side = history(repo)
+    old = person_raw(repo, 'OldP <oldp@example.invalid>', before)
+    assert not checks.publish_identity_ok(repo, old)  # no boundary set
+    for missing in ('f' * 40, 'not-a-hash', ''):
+        monkeypatch.setattr(checks, 'PRE_SINTER_COMMIT', missing)
+        assert not checks.publish_identity_ok(repo, old), missing  # boundary absent or not a hash
+    monkeypatch.setattr(checks, 'PRE_SINTER_COMMIT', boundary)
+    assert checks.publish_identity_ok(repo, old)
+    assert not checks.publish_identity_ok(repo, person_raw(repo, 'OldP <oldp@example.invalid>', 'e' * 40))  # no object
+    shallow = tmp_path / 'shallow'
+    git(tmp_path, 'clone', '-q', '--depth', '1', repo.as_uri(), str(shallow))
+    assert text(shallow, 'rev-parse', '--is-shallow-repository') == 'true'
+    assert not checks.publish_identity_ok(shallow, old)  # the Published-from commit is not in the clone
+    assert checks.publish_identity_ok(shallow, person_raw(shallow, 'NewP <newp@example.invalid>', before))
+
+
+def test_public_terms_hold_old_and_current(repo, monkeypatch):
+    monkeypatch.setattr(checks, 'PUBLIC_TERMS', {'newname', 'newname@example.invalid'})
+    monkeypatch.setattr(checks, 'FORMER_PUBLIC_TERMS', frozenset({'oldname', 'oldname@example.invalid'}))
+    terms = checks.run_time_terms({'USERNAME': 'OldName', 'USERPROFILE': 'NewName', 'HOME': 'qtester2'}, repo, [])
+    assert ('user name', 'OldName') not in terms and ('home path', 'NewName') not in terms
+    assert ('home path', 'qtester2') in terms
+
+
+def test_old_reflog_line_read(repo, monkeypatch):
+    monkeypatch.setattr(proven, 'PROVEN_REFLOG', 'newp install: proven')
+    monkeypatch.setattr(proven, 'FORMER_PROVEN_REFLOG', 'oldp install: proven')
+
+    def reasons_for(line):
+        git(repo, 'update-ref', '-m', line, 'refs/heads/good', commit(repo, {'r.txt': line}))
+        return [reason for reason in publish.provenance(repo, True)[1] if 'reflog' in reason]
+
+    assert reasons_for('newp install: proven') == []
+    assert reasons_for('oldp install: proven') == []
+    assert len(reasons_for('another line')) == 1

@@ -28,6 +28,7 @@ SEVEN_ZIP = Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / '7-Zip' /
 DROP_FOLDERS = {'__pycache__', '.mypy_cache', '.pytest_cache', '.ruff_cache', 'node_modules'}
 ARCHIVE_PREFIX = 'CIDE-backup_'
 OLD_ARCHIVE_PREFIX = 'CIDE-backup_'  # reader: archives an old install made; the prune keeps counting them
+FORMER_NAMES = ('CIDE',)  # reader: folder names the project had; their `<name>-history-*.bundle` stay in the backup
 VERIFIED = 'VERIFIED'
 HASH_CHUNK_BYTES = 1 << 20
 
@@ -45,6 +46,12 @@ def memory_folder(project: Path, home: Path) -> Path:
     return home / '.claude' / 'projects' / slug / 'memory'
 
 
+def history_bundles(project: Path, former: tuple[str, ...] = FORMER_NAMES) -> list[Path]:
+    """The old-history bundles beside the project: `<name>-history-*.bundle` for its name and each former name."""
+    found = {path for name in (project.name, *former) for path in project.parent.glob(f'{name}-history-*.bundle')}
+    return sorted(found)
+
+
 def plan(project: Path, home: Path) -> list[tuple[Path, str]]:
     """(source, path in the archive). .git's objects first, its refs after: a commit mid-copy leaves a pointer whose
     object is missing, and fsck on the copy says so."""
@@ -58,7 +65,7 @@ def plan(project: Path, home: Path) -> list[tuple[Path, str]]:
     memory = memory_folder(project, home)
     if memory.is_dir():
         files += [(path, f'memory/{path.relative_to(memory).as_posix()}') for path in sorted(memory.rglob('*')) if path.is_file()]
-    files += [(path, f'outside/{path.name}') for path in sorted(project.parent.glob(f'{project.name}-history-*.bundle'))]
+    files += [(path, f'outside/{path.name}') for path in history_bundles(project)]
     return files
 
 

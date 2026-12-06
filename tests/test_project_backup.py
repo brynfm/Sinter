@@ -267,3 +267,24 @@ def test_prune_sees_archives_an_old_install_made_under_the_old_prefix(tmp_path, 
     new.write_bytes(b'new')
     backup.deliver(new, destination, 2, 'log')
     assert sorted(path.name for path in destination.glob('*.7z')) == ['newp_3.7z', 'newp_4.7z']  # oldest by stamp go first
+
+
+def test_former_name_history_bundles_kept(tmp_path):
+    """The history bundle an old folder name made stays in the backup, beside the one under the project's name."""
+    project = tmp_path / 'NewName'
+    project.mkdir()
+    for name in ('NewName-history-1.bundle', 'OldName-history-2.bundle', 'Other-history-3.bundle', 'OldName-history.txt'):
+        (tmp_path / name).write_text('b', encoding='utf-8')
+    found = backup.history_bundles(project, former=('OldName',))
+    assert [path.name for path in found] == ['NewName-history-1.bundle', 'OldName-history-2.bundle']
+    assert backup.history_bundles(project, former=('NewName', 'OldName')) == found  # no bundle twice
+    assert [path.name for path in backup.history_bundles(project, former=())] == ['NewName-history-1.bundle']
+
+
+def test_plan_carries_the_former_name_bundle(tmp_path):
+    project = tmp_path / 'NewName'
+    (project / 'docs').mkdir(parents=True)
+    (project / 'docs' / 'x.md').write_text('x', encoding='utf-8')
+    bundle = f'{backup.FORMER_NAMES[0]}-history-9.bundle'
+    (tmp_path / bundle).write_text('b', encoding='utf-8')
+    assert f'outside/{bundle}' in [name for _, name in backup.plan(project, tmp_path / 'home')]

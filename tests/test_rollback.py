@@ -575,3 +575,33 @@ def test_a_write_that_does_not_hold_fails_the_check(tmp_path, monkeypatch):
     code, out = world.run('rollback', '--apply', now=LATEST)
     assert code == 1
     assert out.splitlines()[-2:] == ['Not as the rollback wrote it: skills/s/a.py', 'Check: FAIL']
+
+
+def test_old_manifest_ids_read(tmp_path, monkeypatch):
+    """A backup an old install made names the machine list by its old folder: rollback reads it as the current one."""
+    from cidelib import rollback
+    monkeypatch.setattr(rollback, 'FORMER_IDS', {'oldname/machine.json': rollback.MACHINE_ID,
+                                                 'oldname/installed.json': rollback.RECORD_ID})
+    world = World(tmp_path)
+    source = tmp_path / 'mine.json'
+    mine = {'base': 'home', 'system': 'windows', 'python': 'python', 'skills': [], 'third_party': [],
+            'rules': ['one'], 'settings': {}}
+    source.write_text(json.dumps(mine), encoding='utf-8')
+    assert world.run('install', '--machine-file', str(source), '--apply', now=NOW)[0] == 0
+    before = state(world)
+    source.write_text(json.dumps({**mine, 'rules': [], 'settings': {'env': {'X': '1'}}}), encoding='utf-8')
+    assert world.run('install', '--machine-file', str(source), '--apply', now=LATER)[0] == 0
+    changed = state(world)
+    assert changed != before
+    newest = folder(world, LATER)
+    manifest_file = newest / 'apply.json'
+    data = json.loads(manifest_file.read_text(encoding='utf-8'))
+    listed = [item for item in data['items'] if item['kind'] == 'machine_list']
+    assert [item['id'] for item in listed] == [rollback.MACHINE_ID]
+    listed[0]['id'] = 'oldname/machine.json'  # as the old install wrote it
+    manifest_file.write_text(json.dumps(data), encoding='utf-8')
+    (newest / 'oldname').mkdir()
+    (newest / rollback.MACHINE_ID).replace(newest / 'oldname' / 'machine.json')
+    code, out = world.run('rollback', '--apply', now=LATEST)
+    assert code == 0, out
+    assert state(world) == before

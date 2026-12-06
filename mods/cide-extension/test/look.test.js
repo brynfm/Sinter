@@ -153,3 +153,36 @@ test('a write that fails names the manual step and tries again next start', asyn
   assert.match(fake.warnings[0], /Preferences: Color Theme/)
   assert.deepEqual(fake.info, [])
 })
+
+test('old theme labels pair with the current ones, step for step', () => {
+  assert.deepEqual(look.renamedThemes(['OldOne', 'OldOne Light'], ['NewOne', 'NewOne Light']),
+    { 'OldOne': 'NewOne', 'OldOne Light': 'NewOne Light' })
+  assert.equal(look.OLD_THEMES.length, look.CURRENT_THEMES.length)
+})
+
+test('maps an old theme label once', async () => {
+  Object.assign(look.RENAMED, look.renamedThemes(['OldOne Dark'], ['NewOne Dark']))
+  try {
+    const state = { [look.APPLIED]: true }
+    fake.settings = { 'workbench.colorTheme': 'OldOne Dark' }
+    await look.activate(context(state))
+    assert.equal(fake.settings['workbench.colorTheme'], 'NewOne Dark')
+    assert.deepEqual(fake.writes, [['workbench.colorTheme', 'NewOne Dark', GLOBAL]])
+    fake.settings['workbench.colorTheme'] = 'OldOne Dark' // a later choice of the user's
+    await look.activate(context(state))
+    assert.equal(fake.settings['workbench.colorTheme'], 'OldOne Dark')
+  } finally {
+    delete look.RENAMED['OldOne Dark']
+  }
+})
+
+test('a label that maps to itself writes nothing', async () => {
+  Object.assign(look.RENAMED, look.renamedThemes(['SameOne'], ['SameOne']))
+  try {
+    fake.settings = { 'workbench.colorTheme': 'SameOne' }
+    await look.activate(context({ [look.APPLIED]: true }))
+    assert.deepEqual(fake.writes, [])
+  } finally {
+    delete look.RENAMED.SameOne
+  }
+})

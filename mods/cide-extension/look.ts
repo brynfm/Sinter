@@ -19,9 +19,13 @@ const LOOK: readonly Setting[] = [
   { key: 'chat.fontFamily', value: CHAT_FONT }, // the Claude chat reads its fonts only from these two
   { key: 'chat.editor.fontFamily', value: CHAT_FONT },
 ]
-// j33: names before the rename -> now, once. No 'CIDE Dark' entry: on an empty globalState it would move a deliberate
-// current 'CIDE Dark' to 'CIDE'.
-const RENAMED: Record<string, string> = { 'CIDE Work Light': 'CIDE Light', 'CIDE Work Dark': 'CIDE Dark' }
+// Theme labels before a rename -> now, once (j33, then the product rename). OLD_THEMES are frozen reader labels (MAP
+// readers); CURRENT_THEMES is the same list in step, the labels now. A label that maps to itself writes nothing.
+const OLD_THEMES: readonly string[] = ['CIDE', 'CIDE Light', 'CIDE Dark', 'CIDE Work Light', 'CIDE Work Dark']
+const CURRENT_THEMES: readonly string[] = ['CIDE', 'CIDE Light', 'CIDE Dark', 'CIDE Light', 'CIDE Dark']
+const renamedThemes = (olds: readonly string[], currents: readonly string[]): Record<string, string> =>
+  Object.fromEntries(olds.map((old, index) => [old, currents[index]]))
+const RENAMED: Record<string, string> = renamedThemes(OLD_THEMES, CURRENT_THEMES)
 const RENAME_DONE = 'cide.look.renamed'
 const APPLIED = 'cide.look.applied' // global state: true once the look is in this machine's user settings
 const CHAT_KEYS = ['chat.fontFamily', 'chat.editor.fontFamily']
@@ -55,8 +59,9 @@ async function activate(context: vs.ExtensionContext): Promise<void> {
   const config = vscode.workspace.getConfiguration()
   if (context.globalState.get<boolean>(RENAME_DONE) !== true) {
     try {
-      const renamed = RENAMED[String(config.get('workbench.colorTheme'))]
-      if (renamed) await config.update('workbench.colorTheme', renamed, vscode.ConfigurationTarget.Global)
+      const theme = String(config.get('workbench.colorTheme'))
+      const renamed = Object.hasOwn(RENAMED, theme) ? RENAMED[theme] : undefined
+      if (renamed && renamed !== theme) await config.update('workbench.colorTheme', renamed, vscode.ConfigurationTarget.Global)
       await context.globalState.update(RENAME_DONE, true)
     } catch {
       // Not remembered: the next start renames again while the old name is set.
@@ -83,4 +88,5 @@ async function activate(context: vs.ExtensionContext): Promise<void> {
 
 function deactivate(): void {}
 
-module.exports = { activate, deactivate, lookUpdates, chatFontUpdates, LOOK, APPLIED }
+module.exports = { activate, deactivate, lookUpdates, chatFontUpdates, renamedThemes, LOOK, APPLIED, RENAMED, OLD_THEMES,
+  CURRENT_THEMES }

@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 from cidelib.config import CLAUDE
+from cidelib.old_names import OLD_PROVEN_REFLOG
 
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 GIT_TIMEOUT_SECONDS = 10
@@ -18,7 +19,13 @@ NOT_MOVED = 'Proven: {short}; good not moved: {reason}'
 UNPROVEN = ('Not yet installed cleanly on the canary machine: {head}. Proven: origin/good = {good}{behind}. Fetch it: '
             'git fetch origin good. Or wait for the canary install.')
 PROVEN_REFLOG = 'cide install: proven on the canary'  # good's reflog line; publish's C4 reads it
+FORMER_PROVEN_REFLOG = OLD_PROVEN_REFLOG  # the line an old install wrote: still proof
 REFUSED = "{line} Install it anyway only on the user's yes: --apply --unproven. Nothing was written."
+
+
+def is_proven_line(subject: str) -> bool:
+    """The newest reflog subject of good: the current line or the old one."""
+    return subject in (PROVEN_REFLOG, FORMER_PROVEN_REFLOG)
 
 
 def _git(cide: Path, *args: str):

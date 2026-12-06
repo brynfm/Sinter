@@ -38,6 +38,7 @@ OLD_TASK_PREFIX = 'CIDE restore '  # logon task `CIDE restore <project>`
 OLD_PROVEN_REFLOG = 'cide install: proven on the canary'
 OLD_PUBLISH_PERSON = re.compile(rb'CIDE <cide@example\.invalid> [0-9]+ \+0000')  # publish_checks.PUBLISH_PERSON today
 OLD_THEMES = ('CIDE', 'CIDE Light', 'CIDE Dark')
+OLD_PUBLIC_TERMS = frozenset({'cide', 'cide@example.invalid'})  # publish_checks.PUBLIC_TERMS today
 OLD_MACHINE_TOKENS: dict[str, str] = {  # old token in a machine list -> its new form
     '{cide}': '{sinter}',
     '@cide-mods': '@sinter-mods',

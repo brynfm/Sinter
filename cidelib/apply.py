@@ -17,6 +17,7 @@ from cidelib.config import (CLAUDE, CLAUDE_MD, CLAUDE_ONLY, LOCAL, NAME, NO_GIT,
                             Refusal, SANDBOX_RULE, check_own_rules, context_list_label, desired, desired_settings,
                             harness_flag, ignored, list_holding, local_list, machine_source, only_caches, own_rules,
                             posix, read_json, render_profile, split_parts, unexpand, worktree_text)
+from cidelib.old_names import OLD_FIRST_BACKUP_MARK
 
 VERSION_FILE = 'VERSION'
 REPLACE_TRIES = 10
@@ -24,6 +25,7 @@ REPLACE_PAUSE_SECONDS = 0.05  # os.replace fails on Windows while another proces
 TEMP_MAX_AGE_SECONDS = 24 * 3600
 BACKUPS_KEPT = 20  # newest; the before-CIDE ones (FIRST_BACKUP_MARK) stay as well
 FIRST_BACKUP_MARK = 'BEFORE-CIDE.txt'
+FORMER_FIRST_BACKUP_MARK = OLD_FIRST_BACKUP_MARK  # reader: the mark an old install wrote
 FIRST_BACKUP_TEXT = ('This machine before CIDE was first installed: its files and settings.json as they were. Kept for '
                      'good; cide.py uninstall restores from here.\n')
 MANIFEST = 'apply.json'  # j172 D5: what an apply writes, in its backup folder; rollback reads it
@@ -101,10 +103,15 @@ def cide_version(cide: Path) -> str:
     return lines[0].strip() if lines and lines[0].strip() else NO_GIT
 
 
+def has_first_mark(folder: Path) -> bool:
+    """The folder holds a first-apply mark: the current one or the one an old install wrote."""
+    return any((folder / mark).is_file() for mark in (FIRST_BACKUP_MARK, FORMER_FIRST_BACKUP_MARK))
+
+
 def marked_backups(data: Path) -> list:
-    """Backup folders holding FIRST_BACKUP_MARK, oldest first: each the machine as it was before an install began."""
+    """Backup folders holding a first-apply mark, oldest first: each the machine as it was before an install began."""
     root = data / 'cide' / 'backup'
-    return sorted(path for path in root.iterdir() if (path / FIRST_BACKUP_MARK).is_file()) if root.is_dir() else []
+    return sorted(path for path in root.iterdir() if has_first_mark(path)) if root.is_dir() else []
 
 
 def _backup_order(path: Path) -> tuple:
@@ -252,7 +259,7 @@ def _before_cide(ctx, made: Path) -> str:
     oldest = made
     for folder in reversed([each for each in backup_folders(ctx.data) if each != made]):
         manifest = read_manifest(folder)
-        if (not (folder / FIRST_BACKUP_MARK).is_file() or manifest is None or 'record_before' not in manifest
+        if (not has_first_mark(folder) or manifest is None or 'record_before' not in manifest
                 or manifest['record_before'] is not None):
             break
         oldest = folder

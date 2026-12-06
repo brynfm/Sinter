@@ -11,6 +11,7 @@ from cidelib import settings as owned_settings
 from cidelib.config import (ANTIGRAVITY, CLAUDE_MD, LOCAL, Refusal, context_list_label, desired, desired_settings,
                             expand, files_only, harness_flag, list_line, local_list, posix, read_json,
                             refuse_into_plugin, refuse_links, sessions_notes)
+from cidelib.old_names import OLD_BEFORE_FIELD, OLD_STATE
 
 ADD, REPLACE, SAME, REMOVE, RETIRE, EDITED = 'add', 'replace', 'same', 'remove', 'remove (retired)', 'edited'
 CHANGES = (ADD, REPLACE, REMOVE, RETIRE, EDITED)
@@ -40,11 +41,17 @@ def record_path(claude: Path) -> Path:
     return claude / 'cide' / 'installed.json'
 
 
+FORMER_RECORD_FIELDS = {OLD_BEFORE_FIELD: 'before_cide'}  # reader: a record field an old install wrote -> its current one
+
+
 def load_record(claude: Path) -> Record:
     path = record_path(claude)
     if not path.exists():
         return Record()
     data = read_json(path, 'The install record')
+    for former, current in FORMER_RECORD_FIELDS.items():
+        if former in data and current not in data:
+            data[current] = data[former]
     return Record(**{key: data[key] for key in Record.__dataclass_fields__ if key in data})
 
 
@@ -115,10 +122,15 @@ def _judge(item_id, live, new, recorded, same, digest):
 
 
 FULL_RECORD_PREFIXES = ('hooks/', 'cide/notice/')  # files a full install records and a files-only one never wants
+FORMER_RECORD_PREFIXES = (f'{OLD_STATE}/notice/',)  # reader: the same, as an old install recorded them
+
+
+def full_record_prefixes() -> tuple:
+    return (*FULL_RECORD_PREFIXES, *FORMER_RECORD_PREFIXES)
 
 
 def build(ctx, record: Record) -> list:
-    if files_only(ctx) and (record.settings or any(item_id.startswith(FULL_RECORD_PREFIXES)
+    if files_only(ctx) and (record.settings or any(item_id.startswith(full_record_prefixes())
                                                    for item_id in record.files)):
         # j131 review: removing the hooks while settings.json (no longer owned) still runs them breaks every session
         raise Refusal('This machine has a full CIDE install; a files-only list would leave settings.json hooks '

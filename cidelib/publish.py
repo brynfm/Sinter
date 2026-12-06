@@ -14,7 +14,7 @@ from cidelib import pack, process
 from cidelib import publish_checks as checks
 from cidelib.config import Refusal
 from cidelib.old_names import OLD_SHARED_REF, OLD_SHARED_URL_KEY
-from cidelib.proven import PROVEN_REFLOG
+from cidelib.proven import PROVEN_REFLOG, is_proven_line
 
 SHARED_REF = 'refs/cide/shared/main'  # the home repo's copy of shared main; moved only by fetch or a done push
 MAIN_REF = 'refs/heads/main'
@@ -201,7 +201,7 @@ def provenance(cide: Path, canary: bool) -> tuple[str, list[str]]:
     reasons = [] if canary else ['C4 machine: not the canary (its machine list sets no "canary": true)']
     newest = checks.run_git(cide, 'reflog', 'show', '-n', '1', '--format=%H%x00%gs', GOOD_REF, '--')
     entry, _, subject = newest.decode('utf-8', 'replace').strip().partition('\0')
-    if entry != good or subject != PROVEN_REFLOG:
+    if entry != good or not is_proven_line(subject):
         reasons.append(f'C4 good {good}: newest reflog entry is not "{PROVEN_REFLOG}" at that hash')
     bases = checks.run_git(cide, 'merge-base', '--all', good, MAIN_REF, ok=(0, 1)).decode().split()
     if bases != [good]:

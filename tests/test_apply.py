@@ -884,3 +884,20 @@ def test_a_stop_at_the_very_first_live_write_leaves_the_manifest(tmp_path, monke
     assert out.splitlines()[-1] == 'Check: FAIL: stopped at skills/s/SKILL.md: locked. Run the same install again.'
     assert world.live_bytes('skills/s/SKILL.md') is None
     assert manifest(world)['items'][0]['id'] == 'skills/s/SKILL.md'
+
+
+def test_old_first_backup_mark_marks_a_backup(tmp_path, monkeypatch):
+    """A first-apply folder an old install marked still counts: listed, and kept by the prune."""
+    from cidelib import apply as applying
+    monkeypatch.setattr(applying, 'FIRST_BACKUP_MARK', 'NEWMARK.txt')
+    monkeypatch.setattr(applying, 'FORMER_FIRST_BACKUP_MARK', 'OLDMARK.txt')
+    world = World(tmp_path)
+    root = world.claude / 'cide' / 'backup'
+    for day in range(1, 26):
+        (root / f'2026-09-{day:02d}_000000').mkdir(parents=True)
+    (root / '2026-09-03_000000' / 'OLDMARK.txt').write_text('old', encoding='utf-8')
+    (root / '2026-09-05_000000' / 'NEWMARK.txt').write_text('new', encoding='utf-8')
+    assert [path.name for path in applying.marked_backups(world.claude)] == ['2026-09-03_000000', '2026-09-05_000000']
+    applying.prune_backups(world.claude)
+    kept = sorted(path.name for path in root.iterdir())
+    assert len(kept) == 22 and '2026-09-03_000000' in kept and '2026-09-05_000000' in kept

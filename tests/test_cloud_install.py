@@ -124,3 +124,12 @@ def test_a_local_list_over_a_files_only_kind_naming_settings_is_refused(tmp_path
     world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'settings': {'env': {'X': '1'}}}))
     with pytest.raises(config.Refusal, match='"settings" in .*machine.local.json does nothing'):
         config.load(world.cide, world.env, 'home')
+
+
+def test_a_files_only_list_over_an_old_full_install_record_is_refused(tmp_path, monkeypatch):
+    """The old install's notice folder (its record paths keep the old state name) still marks a full install."""
+    from cidelib import plan
+    monkeypatch.setattr(plan, 'FORMER_RECORD_PREFIXES', ('oldname/notice/',))
+    world = record_world(tmp_path, {'oldname/notice/cidelib/config.py': 'x'}, {})
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 1 and FULL_REFUSAL in out, out

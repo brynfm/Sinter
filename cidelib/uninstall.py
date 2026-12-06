@@ -38,7 +38,7 @@ def before_cide(data: Path, record):
     CIDE's hooks back)."""
     root = data / 'cide' / 'backup'
     named = root / record.before_cide if record.before_cide else None
-    if named is not None and (named / applying.FIRST_BACKUP_MARK).is_file():
+    if named is not None and applying.has_first_mark(named):
         return named, ''
     marked = [path for path in applying.marked_backups(data) if not (path / RESTORED_MARK).exists()]
     if marked:
@@ -156,7 +156,7 @@ def run(claude: Path, data: Path, record, now) -> list:
     stuck = applying.prune_folders(claude, removed, whole=True)
     entries = [step for step in changing if step.entry is not None]
     settings_file = claude / 'settings.json'
-    marked = folder is not None and (folder / applying.FIRST_BACKUP_MARK).is_file()
+    marked = folder is not None and applying.has_first_mark(folder)
     if entries:
         live = owned_settings.load(settings_file)
         for step in entries:

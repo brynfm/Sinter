@@ -1,3 +1,4 @@
+import json
 import pytest
 
 from helpers import World
@@ -280,3 +281,25 @@ def test_a_claude_md_with_no_record_names_own_md_as_the_way_to_keep_it(tmp_path)
     code, out = world.run('install', '--machine', 'home', '--apply')
     assert code == 1 and 'cide/own.md' in out
     assert 'cide/own.md' in world.run('install', '--machine', 'home')[1]
+
+
+def test_old_record_field_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(plan, 'FORMER_RECORD_FIELDS', {'before_old': 'before_cide'})
+    world = World(tmp_path)
+    path = plan.record_path(world.claude)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({'machine': 'home', 'before_old': '2026-10-15_093000'}), encoding='utf-8')
+    assert plan.load_record(world.claude).before_cide == '2026-10-15_093000'
+    path.write_text(json.dumps({'machine': 'home', 'before_old': 'old', 'before_cide': 'new'}), encoding='utf-8')
+    assert plan.load_record(world.claude).before_cide == 'new'  # the current field wins
+    record = plan.Record(machine='home', before_cide='2026-10-15_093000')
+    assert json.loads(plan.record_json(record))['before_cide'] == '2026-10-15_093000'  # written under the current name
+    assert 'before_old' not in plan.record_json(record).decode()
+
+
+def test_full_record_prefixes_hold_both(monkeypatch):
+    monkeypatch.setattr(plan, 'FORMER_RECORD_PREFIXES', ('oldname/notice/',))
+    prefixes = plan.full_record_prefixes()
+    assert set(plan.FULL_RECORD_PREFIXES) <= set(prefixes) and 'oldname/notice/' in prefixes
+    assert 'oldname/notice/x.py'.startswith(prefixes) and 'hooks/x.py'.startswith(prefixes)
+    assert not 'agents/x.md'.startswith(prefixes)
