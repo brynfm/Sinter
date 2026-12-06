@@ -20,6 +20,10 @@ AHEAD: dict[str, tuple] = {
         'quietSeconds': (False, ('union', [('ref', 'number'), ('ref', 'null')])), 'open': (False, ('ref', 'number')),
         'place': (False, _TEXT_OR_NULL)})),
 }
+# Pi sessions spec D1 [m5]: bound Pi rows, an `antigravity[]` item's keys + model, costToday; the mod renders them later
+AHEAD['Board.piSessions'] = ('array', ('object', {
+    **AHEAD['Board.antigravity'][1][1], 'model': (False, _TEXT_OR_NULL),
+    'costToday': (False, ('union', [('ref', 'number'), ('ref', 'null')]))}))
 _PARENTS = {'board': 'Board', 'session': 'sessions'}  # DashboardData.board, Here.session
 
 

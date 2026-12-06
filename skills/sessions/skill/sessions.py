@@ -84,7 +84,9 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_accounts           Claude accounts by weekly reset: the machine-wide registry, in use, prompts, requests
     sessions_pace               the places at once the week's pace allows (day --pace on)
     sessions_spend              which tracked account to be on: spend order, switch advice
-    sessions_ag_rows            Antigravity rows on the listing: chat state, busy or quiet, the rows, AG_TARGET
+    sessions_outside_rows       outside rows (Antigravity, Pi) on the listing: state, busy or quiet, the rows, AG_TARGET,
+                                Pi sessions' month cost; per-harness constants
+    sessions_ag_rows            sessions_outside_rows' old name: its Antigravity names, re-exported
     sessions_directory          who is calling; the listing (no command, all)
     sessions_resolve            name -> session: the resolver, a merged session's retired names (j219)
     sessions_park               parks: the data a parked session is read from (j55)
@@ -112,6 +114,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_seen               seen: when the user last looked at each session, seen.json (j209)
     sessions_merge_proof        merge's proof: counts add up, no orphans; the board's orphan count (j219)
     sessions_merge_suggest      merge --suggest: candidates, pairs trading handovers and idle sessions; reads only (j235)
+    sessions_board_outside      the board's Pi sessions block and piSessions[] items
     sessions_board              board, here, state, close-ask (j169)
     sessions_reach              reach: may a model's message go now; a merged source answers with its target (j219)
     sessions_publish            board --publish
@@ -202,6 +205,7 @@ import sessions_decisions
 import sessions_files
 import sessions_agreement
 import sessions_coordination
+import sessions_outside_rows
 import sessions_ag_rows
 import sessions_directory
 import sessions_resolve
@@ -226,6 +230,7 @@ import sessions_bridge
 import sessions_seen
 import sessions_merge_proof
 import sessions_merge_suggest
+import sessions_board_outside
 import sessions_board
 import sessions_reach
 import sessions_publish
@@ -1330,12 +1335,12 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
         return 1
 
 
-_PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_ag_rows, sessions_directory, sessions_resolve,
+_PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_outside_rows, sessions_ag_rows, sessions_directory, sessions_resolve,
           sessions_mode,
           sessions_claude_md, sessions_autonomous, sessions_routes, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_closed,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
-          sessions_merge_proof, sessions_merge_suggest, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
+          sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
           sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
           sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_pi_land, sessions_pi_board, sessions_pi,

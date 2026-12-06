@@ -56,7 +56,8 @@ from sessions_raised import raised_data, start_refresh_when_due
 from sessions_remote import _name as _asker_name, read_remote
 import sessions_tokens  # the token view's summary (j743): read from its store, never a scan
 from sessions_pi_board import PiSnapshot, pi_snapshot
-from sessions_ag_rows import AG_HEADING, ag_cells, ag_item
+from sessions_outside_rows import AG_HEADING, ag_cells, ag_item
+from sessions_board_outside import pi_block, pi_items
 from sessions_day import (ag_places, _clearance_of, _dashboard_json, _item_row, past_share, _place, _place_name, _releases, reopen_failed,
                           reopen_pending, _spoken, _started_today, weighted_used, _working)
 from sessions_advance import _hand_releases, not_offered, place_holders, _room
@@ -470,6 +471,8 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         held = ag_places(coordinator, directory, now)
         lines.append(AG_HEADING.format(count=len(directory.antigravity)))
         lines += _columns([ag_cells(row, held.get(row.session_id)) for row in directory.antigravity])
+    if directory.pi_sessions:  # Pi spec D1: under the Antigravity rows
+        lines += pi_block(directory.pi_sessions, ag_places(coordinator, directory, now))
     if unseen:  # j209 U4: one line under the sessions
         lines.append(f'{len(unseen)} finished, not seen: ' + ', '.join(row.name or row.short_id for row in unseen))
     if folded:
@@ -1217,6 +1220,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                           'usedToday': used if ledger.date == data['today']['date'] else 0.0}
     held = ag_places(coordinator, directory, now)  # spec D2 [I1]: beside sessions[], never in it
     data['antigravity'] = [ag_item(row, held.get(row.session_id)) for row in directory.antigravity]
+    data['piSessions'] = pi_items(directory.pi_sessions, held)  # Pi spec D1 [m5]: AG keys + model, costToday
     for row in directory.running:
         if holder is not None and row.session_id == holder.session_id:
             continue

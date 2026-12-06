@@ -43,6 +43,8 @@ WAKES_COUNT = 'count'
 COST_OFFSET = 'offset'  # bytes of the session file already parsed
 COST_BY_DAY = 'byDay'  # {date: usd}
 COST_BY_MONTH_PROVIDER = 'byMonthProvider'  # {month: {provider: usd}}
+COST_DAY_FORMAT = '%Y-%m-%d'  # COST_BY_DAY keys: local calendar day
+COST_MONTH_FORMAT = '%Y-%m'  # COST_BY_MONTH_PROVIDER keys: local calendar month
 STAMP_FORMAT = '%Y-%m-%dT%H:%M:%SZ'  # sessions_base.STAMP_FORMAT
 SESSIONS_FOLDER = 'sessions'
 

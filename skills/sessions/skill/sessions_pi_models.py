@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 import sessions_directory
 from sessions_base import NO_WINDOW, Refusal
+from sessions_outside_rows import PI_SESSIONS_MONTH, pi_sessions_month
 from sessions_pi_state import (TIERS, Budget, ModelEntry, Models, budget_data, budget_from, entry_data,
                                entry_from, load_models, models_from, provider_spend, read_ledger, save_models)
 from sessions_store import sanitize
@@ -354,6 +355,11 @@ def _list(state: Path, now: datetime) -> int:
         else:
             cap = f' of {_usd(budget.monthly_usd)}' if budget.monthly_usd is not None else ', no monthly cap'
             print(f'  {provider}: spent {spent:.2f} USD this month{cap}; {_budget_text(budget)}')
+    sessions_spent = pi_sessions_month(state, now)  # Pi sessions spec D8: a line of its own, never provider_spend
+    if sessions_spent:
+        print(PI_SESSIONS_MONTH)
+    for provider, usd in sessions_spent.items():
+        print(f'  {provider}: {usd:.2f} USD')
     judged = sorted({model for model, _, _ in record})
     if judged:
         print('Track record (latest verdict per run):')

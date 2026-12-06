@@ -23,7 +23,8 @@ from sessions_base import (
     SHARED_ADDRESS, this_machine_stamp, UNKNOWN_ADDRESS, Warmth, warmth)
 from sessions_files import (
     _claim, _continued, _key, load_session_files, merge_lookup, MergeLookup, project_root, _reading, SessionFile)
-from sessions_ag_rows import AG_HEADING, AG_KIND, ag_cells, AgRow, ag_rows, is_ag
+from sessions_outside_rows import (AG_HEADING, AG_KIND, ag_cells, ag_rows, is_outside, outside_rows, OutsideRow, PI,
+                                   PI_HEADING, pi_cells)
 from sessions_agreement import _coordinator_part, _heading_at
 from sessions_strays import agy_above, claude_above, Process, read_processes
 from sessions_coordination import (
@@ -144,7 +145,8 @@ class Directory:
     # Running sessions per address on this machine, every project's (j620: two projects' `coordinator`s): a bare
     # send to an address another session also holds is refused, wherever that session works.
     addresses: Counter = dataclasses.field(default_factory=Counter)
-    antigravity: list[AgRow] = dataclasses.field(default_factory=list)  # bound Antigravity rows: never dormant/old
+    antigravity: list[OutsideRow] = dataclasses.field(default_factory=list)  # bound Antigravity rows: never dormant/old
+    pi_sessions: list[OutsideRow] = dataclasses.field(default_factory=list)  # bound Pi rows (Pi spec D1): the same
     merged: MergeLookup = dataclasses.field(default_factory=MergeLookup)  # the caller's project's merges (j219 M7)
 
     def sharing(self, row: 'Row') -> int:
@@ -342,11 +344,11 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
     aliases = _aliases(sessions)
     # j161 [I2]: own open jobs keep a closed session in view; a running session's former id counts under it (:345)
     with_jobs = _with_open_jobs(caller.root, [sid for sid in files_in(caller.root) if sid not in sessions
-                                              and sid not in attached and sid not in aliases and not is_ag(sid)])
+                                              and sid not in attached and sid not in aliases and not is_outside(sid)])
     for file in files_in(caller.root).values():
         if file.session_id in sessions or file.session_id in attached:
             continue
-        if is_ag(file.session_id):  # spec D2 [I3]: a class of its own, never a closed Claude session
+        if is_outside(file.session_id):  # spec D2 [I3], Pi D1: a class of its own, never a closed Claude session
             display.setdefault(file.session_id, file.name or file.session_id[:8])
             continue
         if file.session_id in merged.ids:
@@ -392,13 +394,14 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
     waits = {sid: aliases[file.waiting.on_id] for sid, (_, file) in sessions.items()
              if file is not None and file.waiting is not None and file.waiting.on_id in aliases}
     bound = ag_rows(caller.root, env, now, files=files_in(caller.root))
+    pi_bound = outside_rows(caller.root, env, now, files_in(caller.root), PI)
     return Directory(root=caller.root, set_up=caller.set_up, running=rows, dormant=dormant,
                      unreadable=caller.unreadable, warnings=_warnings(sessions, display, coordinated, aliases),
                      stale=stale, waits=waits, display=display,
                      files={sid: file for sid, (_, file) in sessions.items()}  # AG files: clearance, take-back
-                     | {row.session_id: files_in(caller.root)[row.session_id] for row in bound}, aliases=aliases,
-                     everything=everything, old=old, renamed=renamed, addresses=addresses, antigravity=bound,
-                     merged=merged)
+                     | {row.session_id: files_in(caller.root)[row.session_id] for row in [*bound, *pi_bound]},
+                     aliases=aliases, everything=everything, old=old, renamed=renamed, addresses=addresses,
+                     antigravity=bound, pi_sessions=pi_bound, merged=merged)
 
 
 def ag_stand_ins(directory: Directory) -> list[Row]:
@@ -506,6 +509,9 @@ def format_directory(directory: Directory) -> str:
     if directory.antigravity:
         lines.append(AG_HEADING.format(count=len(directory.antigravity)))
         lines += _columns([ag_cells(row) for row in directory.antigravity])
+    if directory.pi_sessions:
+        lines.append(PI_HEADING.format(count=len(directory.pi_sessions)))
+        lines += _columns([pi_cells(row) for row in directory.pi_sessions])
     if directory.dormant:
         lines.append(f'Registered, not running (active in the last {NOT_RUNNING_DAYS} days, or with open requests):')
         lines += _columns([(entry.name or '(no name)', f'last active {entry.last_active}', entry.short_id,

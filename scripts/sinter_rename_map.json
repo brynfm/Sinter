@@ -154,7 +154,7 @@
  "import_only": ["cidelib/migrate*.py", "tests/test_migrate*.py", "tests/old_home.py", "tests/test_old_names.py"],
  "env_convenience": [
   ["CIDE_ACCOUNTS", "convenience", "a person moves the account registry: env_value in sessions_accounts.py"],
-  ["CIDE_AG_STATE", "convenience", "a person moves the Antigravity chat state: env_value in sessions_ag_rows.py, ag_hook.py"],
+  ["CIDE_AG_STATE", "convenience", "a person moves the Antigravity chat state: env_value in sessions_outside_rows.py, ag_hook.py"],
   ["CIDE_BACKUP_MACHINE", "convenience", "a person moves the machine record: env_value in backup.py"],
   ["CIDE_BASH", "convenience", "a person names Git bash for the test runner: env_value in testing_argv.py"],
   ["CIDE_BLOCK_FILE", "identifier", "a test constant, not a variable"],
@@ -190,7 +190,7 @@
   ["skills/sessions/skill/sessions_pi_state.py", "resolve_state_dir\\(Path\\(local\\)\\) / 'pi'", "resolver"],
   ["skills/sessions/skill/sessions_mode.py", "state_dir\\(config_root\\(env\\)\\) / 'shares.json'", "resolver"],
   ["skills/sessions/skill/sessions_updates.py", "state_dir\\(claude\\) / 'updates.json'", "resolver"],
-  ["skills/sessions/skill/sessions_ag_rows.py", "state_dir\\(Path.home\\(\\) / '.gemini'\\) / 'antigravity'", "resolver"],
+  ["skills/sessions/skill/sessions_outside_rows.py", "state_dir\\(Path.home\\(\\) / '.gemini'\\) / 'antigravity'", "resolver"],
   ["skills/sessions/skill/sessions_board.py", "state_dir\\(claude\\) / 'tests'", "resolver"],
   ["skills/testing/skill/testing.py", "state_dir\\(config_root\\(env\\)\\)\\) / .tests.", "resolver"],
   ["skills/backup/skill/backup.py", "state_dir\\(Path.home\\(\\) / '.claude'\\)\\) / 'backup-machine.md'", "resolver"],

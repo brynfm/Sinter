@@ -1,0 +1,24 @@
+"""Pi sessions on the board (Pi sessions spec D1): the text block under the Antigravity one and `board --json`
+`piSessions[]` items. Part of sessions.py, one module per area; sessions_board calls these, nothing else."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+from sessions_directory import _columns
+from sessions_outside_rows import ag_item, OutsideRow, PI_HEADING, pi_cells
+
+
+def pi_block(rows: list[OutsideRow], held: Mapping[str, str | None]) -> list[str]:
+    """The board's Pi sessions block: heading, one row each; `held`: why a row holds a place, by row id."""
+    return [PI_HEADING.format(count=len(rows))] + _columns([pi_cells(row, held.get(row.session_id)) for row in rows])
+
+
+def pi_item(row: OutsideRow, place: str | None) -> dict:
+    """board --json `piSessions[]` (spec D1 [m5]): an `antigravity[]` item's keys + `model`, `costToday` (USD today,
+    shown only: Q2)."""
+    return {**ag_item(row, place), 'model': row.model, 'costToday': row.cost_today}
+
+
+def pi_items(rows: list[OutsideRow], held: Mapping[str, str | None]) -> list[dict]:
+    return [pi_item(row, held.get(row.session_id)) for row in rows]
