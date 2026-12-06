@@ -100,6 +100,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_claude_md          autonomous mode's files: the CLAUDE.md decision section, the pre-push hook (j68)
     sessions_autonomous         mode: autonomous project mode, its terminal-only switch and settings (j68)
     sessions_digest             decided, digest: decisions taken for the user, the digest (j68)
+    sessions_routes             routes: Claude Code's undocumented open command and link, checked per version (j347)
     sessions_restore            restore: an autonomous project's sessions reopened, the logon task (j68)
     sessions_jobs               job stages a skill, plan script or gate moves
     sessions_next               a session's next lines as jobs
@@ -221,6 +222,7 @@ import sessions_roadmap
 import sessions_go
 import sessions_autonomous
 import sessions_digest
+import sessions_routes
 import sessions_restore
 import sessions_advance
 import sessions_spaces
@@ -286,6 +288,7 @@ from sessions_remote import run_remote
 from sessions_autonomous import run_mode
 from sessions_digest import ASKED_MOST_DAYS, run_asked_most, run_decided, run_digest
 from sessions_restore import run_restore
+from sessions_routes import run_routes
 from sessions_work import run_job, run_jobs, run_queue, run_triage
 from sessions_adopt import run_adopt, run_forget, run_recover_prompt
 from sessions_stale import run_stale_jobs
@@ -678,6 +681,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_backup(root, env, now)
     if args.command == 'busy':
         return run_busy(env, args.json)
+    if args.command == 'routes':
+        return run_routes(env, Path.home(), now, args.fresh, args.json)
     if args.command == 'closed':
         return run_closed(root, env, now)
     if args.command == 'strays':
@@ -1154,6 +1159,11 @@ def build_parser() -> argparse.ArgumentParser:
     busy = commands.add_parser('busy', help='is this machine free for costly work? exit 75 when a heavy program runs '
                                             'or CPU, memory or GPU is loaded')
     busy.add_argument('--json', action='store_true', help='one JSON line: busy, running, cpu, memory, gpu, reasons')
+    routing = commands.add_parser('routes', help="does the installed Claude Code still have the open command and link "
+                                                 "Sinter opens sessions by? exit 1 when one is gone, 3 when none installed")
+    routing.add_argument('--fresh', action='store_true', help='check again even when the record names this version')
+    routing.add_argument('--json', action='store_true', help='one JSON line: version, editorOpen, openLink, checkedAt, '
+                                                           'previous, changed')
     commands.add_parser('updates', help="Anthropic's changes that touch Sinter, new since the last look")
     strays = commands.add_parser('strays', help='Claude tool calls running long after anyone reads them, and anything holding many handles')
     strays.add_argument('--json', action='store_true', help='one JSON line: pid, what, seconds, handles, session')
@@ -1304,7 +1314,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
 
 _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_ag_rows, sessions_directory, sessions_resolve,
           sessions_mode,
-          sessions_claude_md, sessions_autonomous, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
+          sessions_claude_md, sessions_autonomous, sessions_routes, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_closed,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_merge_proof, sessions_merge_suggest, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,

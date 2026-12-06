@@ -47,6 +47,12 @@ def accounts_registry(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_vscode_extensions(monkeypatch):
+    """j347: no test reads the machine's VS Code extensions folder by VSCODE_EXTENSIONS: the home one is tmp_path."""
+    monkeypatch.delenv('VSCODE_EXTENSIONS', raising=False)
+
+
+@pytest.fixture(autouse=True)
 def tests_record(tmp_path, monkeypatch):
     """No test reads the machine's test-run record (testing.py, j752 D7): every one gets its own folder."""
     monkeypatch.setenv('SINTER_TESTS_DIR', str(tmp_path / 'tests-record'))
