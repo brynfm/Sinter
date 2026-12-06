@@ -34,11 +34,10 @@ const NOTIFIED = 'notified.json' // beside board-data.js: the last notice any wi
 const TERMINAL_ASK = 'open-terminal.json' // beside board-data.js: the session pane's Open terminal (coordinator/hooks/pane.ts)
 const REOPEN_ASK = 'reopen.json' // beside board-data.js: the coordinator asks a closed session reopened (pane.ts REOPEN_ASK)
 const REOPEN_CLAIMED = 'reopen.claimed.json' // the ask, renamed by the window that took it: Python still holds its place (R21)
-// j169: names from sessions_base (PRESENCE_FILE, OPENED_FILE, CLOSE_FILE, CLOSE_CLAIMED_FILE), all beside board-data.js.
-const PRESENCE = 'presence.json' // {at: ISO}: a window of this project was focused then; Python's away rule reads it
-const PRESENCE_WRITE_MS = 60_000 // rewritten this often while focused: well inside sessions_base PRESENT_MINUTES
-const SEEN = 'seen.json' // {id: ISO} (j209): the Claude tab in front while focused and active; Python's finished-not-seen rule reads it
-const OPENED = 'opened.json' // {id: openedAt ms}: sessions the coordinator's reopen ask opened; Python's autoClose reads it
+// j169: names from sessions_base (OPENED_FILE, CLOSE_FILE, CLOSE_CLAIMED_FILE), all beside board-data.js.
+const SEEN = 'seen.json' // {id: ISO} (j209): the Claude tab in front while focused and active; Python's finished-not-seen and closeByCoordinator rules read it
+const SEEN_STAMP_MS = 60_000 // re-stamped this often while focused and active: well inside sessions_base USER_QUIET_MINUTES
+const OPENED = 'opened.json' // {id: openedAt ms}: sessions the coordinator's reopen ask opened; Python's closeByCoordinator reads it
 const OPENED_KEEP_MS = 7 * 24 * 3_600_000 // older entries are pruned on each write
 const CLOSE_ASK = 'close.json' // {id, at}: sessions.py close-ask asks a coordinator-opened idle session's tab closed
 const CLOSE_CLAIMED = 'close.claimed.json' // the close ask, renamed by the window that took it
@@ -77,6 +76,44 @@ const shellOf = (terminal             )                => {
 const isClaudeTab = (tab        )          =>
   tab.input instanceof vscode.TabInputWebview && CLAUDE_PANEL.test(tab.input.viewType)
 const claudeTabs = ()           => vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(isClaudeTab)
+
+// The tab in front and its group's column (j169 rev 3 R5), taken before a coordinator open.
+
+const frontTab = ()               => {
+  const group = vscode.window.tabGroups.activeTabGroup
+  const tab = group && group.activeTab
+  return tab ? { tab, column: group.viewColumn } : null
+}
+// Same tab across tab events: the object when VS Code kept it, else label + what it shows.
+const tabKey = (tab        )         => {
+  const input          = tab.input
+  if (input && typeof input === 'object') {
+    if ('uri' in input) return `uri:${String(input.uri)}`
+    if ('viewType' in input) return `view:${String(input.viewType)}`
+  }
+  return ''
+}
+const sameTab = (a        , b        )          => a === b || (a.label === b.label && tabKey(a) === tabKey(b))
+// workbench.action.focus<N>EditorGroup: VS Code has these eight; N = viewColumn (both in grid order).
+const GROUP_ORDINALS = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth']
+
+// R5: a coordinator open that resolved with a new Claude tab in front gives the front back to the tab that held it:
+// its group focused first when another, then workbench.action.openEditorAtIndex (the active group's editor at that
+// index; any tab kind, webviews too). Both commands checked in the installed VS Code's workbench (2026-12-06). The
+// previous tab gone, or its group past the eighth: left as it is.
+const putBack = async (before       )                => {
+  const now = frontTab()
+  if (!now || !isClaudeTab(now.tab) || (now.column === before.column && sameTab(now.tab, before.tab))) return
+  const group = vscode.window.tabGroups.all.find(g => g.viewColumn === before.column)
+  const index = group ? group.tabs.findIndex(t => sameTab(t, before.tab)) : -1
+  if (index < 0) return
+  if (now.column !== before.column) {
+    const ordinal = GROUP_ORDINALS[before.column - 1]
+    if (!ordinal) return
+    await vscode.commands.executeCommand(`workbench.action.focus${ordinal}EditorGroup`)
+  }
+  await vscode.commands.executeCommand('workbench.action.openEditorAtIndex', index)
+}
 
 class BoardView                                   {
 
@@ -285,9 +322,10 @@ class BoardView                                   {
   // A closed session's conversation in a Claude tab (spec D3): only one the latest board lists as not running, with no
   // Claude tab of its name here, and only when `sessions.py state` says not running at that moment (S5): Claude Code
   // starts a second copy of a running one. One check at a time per session. The coordinator's ask (ReopenAsks) brings
-  // its own data and folder: the side bar may be closed. It opens as a click does: Claude Code's editor.open has no
-  // way to keep the focus where it is (j161 4b: it never passes preserveFocus). `asked`: the coordinator's ask, whose
-  // open, once it resolves, is recorded as coordinator-opened (j169 D3); a click never is.
+  // its own data and folder: the side bar may be closed. Claude Code's editor.open has no way to keep the focus where
+  // it is (j161 4b: it never passes preserveFocus). `asked`: the coordinator's ask, whose open, once it resolves, is
+  // recorded as coordinator-opened (j169 D3) and gives the front back to the tab that held it (rev 3 R5: putBack);
+  // a click keeps the new tab in front (the user asked for it).
   reopen(id        , data                       = this.latest, folder                = this.folder, asked = false)       {
     if (!folder || typeof id !== 'string' || !SESSION_ID.test(id)) return
     if ((this.reopening.get(id) || 0) > Date.now()) return
@@ -305,9 +343,12 @@ class BoardView                                   {
       if (!error && said === 'not running') {
         const openedAt = Date.now() // before editor.open: a late resolve must not pass the start of the run it made
         this.reopening.set(id, openedAt + REOPEN_HOLD_MS)
+        const before = asked ? frontTab() : null
         void Promise.resolve(vscode.commands.executeCommand('claude-vscode.editor.open', id)).then(() => {
-          if (asked) this.recordOpened(id, folder, openedAt)
-          else this.forgetOpened(id, folder) // reopened by hand: the user's, never auto-closed (review M2)
+          if (asked) {
+            this.recordOpened(id, folder, openedAt)
+            if (before) void putBack(before).catch(() => {}) // best effort: the open itself took
+          } else this.forgetOpened(id, folder) // reopened by hand: the user's, never auto-closed (review M2)
         }, () => vscode.window.setStatusBarMessage(`Could not open ${allowed.name}.`, 5000))
         return
       }
@@ -317,7 +358,7 @@ class BoardView                                   {
     })
   }
 
-  // A coordinator-asked open that resolved (j169 D3): this window's set, and `opened.json` for Python's autoClose rule.
+  // A coordinator-asked open that resolved (j169 D3): this window's set, and `opened.json` for Python's closeByCoordinator rule.
   // `openedAt` replaces any older entry of the id (review I1): every recorded open followed `state` = not running, so
   // it is a new run; an old entry (closed by hand, reload, quit since) would keep that run from ever auto-closing.
   // Entries past OPENED_KEEP_MS go. Unreadable or damaged: rewritten with this entry alone.
@@ -359,7 +400,7 @@ class BoardView                                   {
   }
 
   // The coordinator's close ask (j169 D7), claimed by this window after its own checks (CloseAsks): the same fresh
-  // board check as a click, plus that board's autoClose for the row.
+  // board check as a click, plus that board's closeByCoordinator for the row.
   closeAsked(id        , name        , folder        )       {
     if (this.closing.has(id)) return
     this.closeFresh(id, name, folder, true)
@@ -391,9 +432,10 @@ class BoardView                                   {
 
   // Close, the fresh board read (null: it failed): closeAllowed again, then that one tab. Ledger 5 c3: a close that took
   // says so, as Reopen's messages do. `askFolder` set = the coordinator's close ask (j169 D7) from that board folder:
-  // also the fresh row's autoClose (Python re-checks away, remote, canClose, no stuck line or question) and still this
-  // window's open; once closed, the id leaves this window's set and opened.json (spec m2: kept until seen closed), so a
-  // later open records anew.
+  // also the fresh row's closeByCoordinator (Python re-checks coordinator-opened, canClose, no stuck line or question,
+  // not seen within USER_QUIET_MINUTES) and still this window's open; then, at the last instant (rev 3 R3b), never
+  // the tab in front of a focused window: in use (VS Code has no other on-screen signal). Once closed, the id leaves
+  // this window's set and opened.json (spec m2: kept until seen closed), so a later open records anew.
   closeChecked(id        , name        , stdout               , askFolder                = null)       {
     let board                         = null
     try {
@@ -407,7 +449,7 @@ class BoardView                                   {
     }
     if (askFolder) {
       const row = (board.sessions || []).find(s => s && s.id === id)
-      if (!row || row.autoClose !== true || !this.openedHere.has(id)) {
+      if (!row || row.closeByCoordinator !== true || !this.openedHere.has(id)) {
         vscode.window.setStatusBarMessage(`${name} is no longer marked auto close: not closed.`, 5000)
         return
       }
@@ -417,6 +459,10 @@ class BoardView                                   {
     const tab = again.ok ? tabs.find(t => t.label === again.label) : undefined
     if (!again.ok || !tab) {
       vscode.window.setStatusBarMessage(again.ok ? `${name} is not open in this window.` : again.why, 5000)
+      return
+    }
+    if (askFolder && tab.isActive && vscode.window.state.focused) {
+      vscode.window.setStatusBarMessage(`${again.name} is in use: not closed.`, 5000)
       return
     }
     void Promise.resolve(vscode.window.tabGroups.close(tab)).then(closed => {
@@ -766,15 +812,14 @@ class CloseAsks extends BoardAsk {
   }
 }
 
-// This project's VS Code was in use (j169 D1): `presence.json` {at} on a start, on each window state change, and every
-// PRESENCE_WRITE_MS while focused AND active; nothing otherwise. `focused` = OS foreground only: a window left in front
-// stayed present all evening (final review I1); `active` = interacted with lately (VS Code drops it after a short idle).
-// Python counts away = remote on and no presence within PRESENT_MINUTES. No board folder: nothing written.
-// j209 U2: under the same gate, and on a tab change, the Claude tab in front is stamped seen (`seen.json`) for the one
-// board session owning its label (tabOwner) on the board data this window holds (`latest`: BoardView's, posted to
-// its view; review M4: no file read per tab event; none held: board-data.js read); none or two owners: nothing. Python's
-// finished_unseen reads the stamps.
-class Presence {
+// j209 U2: the Claude tab in front is stamped seen (`seen.json`) on a start, on each window state change, on a tab
+// change, and every SEEN_STAMP_MS, only while focused AND active (`focused` = OS foreground only: a window left in front
+// is not in use, final review I1; `active` = interacted with lately: VS Code drops it after a short idle). Stamped for
+// the one board session owning its label (tabOwner) on the board data this window holds (`latest`: BoardView's, posted
+// to its view; review M4: no file read per tab event; none held: board-data.js read); none or two owners: nothing.
+// Python's finished_unseen and closeByCoordinator read the stamps. No board folder: nothing written. No presence file
+// (j169 rev 3 R4: automation is the same at the PC and away).
+class SeenStamp {
 
 
 
@@ -788,14 +833,13 @@ class Presence {
   start()       {
     this.stop()
     this.write(vscode.window.state)
-    this.timer = setInterval(() => this.write(vscode.window.state), PRESENCE_WRITE_MS)
+    this.timer = setInterval(() => this.write(vscode.window.state), SEEN_STAMP_MS)
   }
 
   write(state                )       {
     if (!state.focused || !state.active) return
     const folder = this.locate()
     if (!folder) return
-    writeAtomic(path.join(folder, PRESENCE), JSON.stringify({ at: new Date().toISOString() }))
     this.stampSeen(folder)
   }
 
@@ -936,12 +980,12 @@ function activate(context                     )       {
   const asks = new TerminalAsks(() => board.locate(), board)
   const reopens = new ReopenAsks(() => board.locate(), board)
   const closes = new CloseAsks(() => board.locate(), board)
-  const presence = new Presence(() => board.locate(), () => board.latest)
+  const seen = new SeenStamp(() => board.locate(), () => board.latest)
   notices.start()
   asks.start()
   reopens.start()
   closes.start()
-  presence.start()
+  seen.start()
   board.writeTheme()
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('claudeBoard.view', board),
@@ -955,7 +999,7 @@ function activate(context                     )       {
       asks.start()
       reopens.start()
       closes.start()
-      presence.start()
+      seen.start()
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       board.show()
@@ -963,11 +1007,11 @@ function activate(context                     )       {
       asks.start()
       reopens.start()
       closes.start()
-      presence.start()
+      seen.start()
     }),
-    vscode.window.onDidChangeWindowState(state => presence.write(state)),
-    vscode.window.tabGroups.onDidChangeTabs(() => presence.write(vscode.window.state)), // j209: the tab in front seen
-    vscode.window.tabGroups.onDidChangeTabGroups(() => presence.write(vscode.window.state)),
+    vscode.window.onDidChangeWindowState(state => seen.write(state)),
+    vscode.window.tabGroups.onDidChangeTabs(() => seen.write(vscode.window.state)), // j209: the tab in front seen
+    vscode.window.tabGroups.onDidChangeTabGroups(() => seen.write(vscode.window.state)),
     vscode.window.onDidOpenTerminal(() => board.postTerminals()),
     vscode.window.onDidCloseTerminal(() => board.postTerminals()),
     { dispose: () => board.stop() },
@@ -975,7 +1019,7 @@ function activate(context                     )       {
     { dispose: () => asks.stop() },
     { dispose: () => reopens.stop() },
     { dispose: () => closes.stop() },
-    { dispose: () => presence.stop() },
+    { dispose: () => seen.stop() },
   )
 }
 

@@ -98,9 +98,6 @@ export type BoardSession = {
   // not used within USER_QUIET_MINUTES). Absent in older data.
   startedAt?: number | null
   closeByCoordinator?: boolean
-  // Old name, no longer sent by the board: read only by sinter-extension (extension.ts closeChecked) until j169 T6
-  // moves it to closeByCoordinator and drops this field. The mod never reads it.
-  autoClose?: boolean
   // j209: went idle after the user last looked at it (sessions_board.finished_unseen; seen.json). Absent in older data.
   finishedUnseen?: boolean
   triage?: boolean // j161 4b: over TRIAGE_OVER open jobs, none stamped today (`sessions.py triage done`); absent in older data
