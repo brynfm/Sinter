@@ -23,7 +23,7 @@ const {
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, terminalOptions, terminalAsk,
   openAllTargets, tabOwner, seenMerge, clearLineKeys,
 }           = require('./board.js')
-const { frontTab, putBackAfterOpen }               = require('./focusback.js')
+const { beforeOpen, putBackAfterOpen }               = require('./focusback.js')
 
 
 
@@ -311,12 +311,16 @@ class BoardView                                   {
       if (!error && said === 'not running') {
         const openedAt = Date.now() // before editor.open: a late resolve must not pass the start of the run it made
         this.reopening.set(id, openedAt + REOPEN_HOLD_MS)
-        const before = asked ? frontTab() : null
+        const before = asked ? beforeOpen() : null
         if (asked) this.frontPending.add(id) // m1: not stamped seen while its tab passes the front
         // In a promise: a synchronous throw is a failed open too (T6 re-review M2).
         void new Promise(resolve => resolve(vscode.commands.executeCommand('claude-vscode.editor.open', id))).then(() => {
           if (asked) {
-            this.recordOpened(id, folder, openedAt)
+            try {
+              this.recordOpened(id, folder, openedAt)
+            } catch {
+              // Final review M4: not expected (writeAtomic answers false); the wait below still runs and clears frontPending.
+            }
             // R5 focus back (focusback.ts). By name, not tabOwner: the data lists it closed; reopenAllowed saw no Claude
             // tab of that name here, so one now is this open's.
             const name = allowed.name

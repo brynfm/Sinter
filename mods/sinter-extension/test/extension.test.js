@@ -120,8 +120,8 @@ const vscode = {
         const isActive = column === fake.frontColumn ? label === fake.front : label === fake.groupFront[column]
         group.tabs.push({ label, input: new TabInputWebview(viewType), group, isActive })
       }
+      for (const group of all) group.activeTab = group.tabs.find(tab => tab.isActive)
       const activeTabGroup = all.find(g => g.isActive) || { viewColumn: fake.frontColumn, tabs: [], isActive: true }
-      activeTabGroup.activeTab = activeTabGroup.tabs.find(tab => tab.isActive)
       return { all, activeTabGroup,
         close: tab => { fake.closed.push(tab.label); return Promise.resolve(fake.closeAnswer) },
         onDidChangeTabs: f => listen(f),
@@ -1295,6 +1295,28 @@ test('a click on another tab between the two events: nothing put back, the wait 
   assert.equal(fake.front, 'weapons')
 })
 
+// T6 re-review M-a: a tab inserted before the recorded one between record and check is still read as that tab.
+test('a tab inserted before the one in front while the open waits: still that tab, put back at its new index', async () => {
+  writeBoard(closedBoard())
+  fake.tabs = [['notes', NOTES], ['ships', PANEL]]
+  fake.front = 'notes'
+  fake.openShows = 'weapons'
+  writeReopen(LOST)
+  fake.foldersChanged()
+  await tick()
+  fake.tabs.unshift(['readme', NOTES])
+  fake.tabsChanged()
+  await tick()
+  assert.equal(fake.tabListeners.length, 4) // still waiting
+  addOpened()
+  await tick()
+  click('weapons')
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST], ['workbench.action.openEditorAtIndex', 1]])
+  assert.equal(fake.front, 'notes')
+  assert.equal(boardView().frontPending.has(LOST), false)
+})
+
 test('a click into another group between the two events: nothing put back, the wait ends', async () => {
   writeBoard(closedBoard())
   fake.tabs = [['notes', NOTES, 1], ['plan', NOTES, 2]]
@@ -1383,6 +1405,44 @@ test('a coordinator open in another group: that group left, the previous group a
   await tick()
   assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST], ['workbench.action.focusFirstEditorGroup'],
     ['workbench.action.openEditorAtIndex', 1]])
+  assert.equal(fake.front, 'notes')
+  assert.equal(fake.frontColumn, 1)
+})
+
+// Final review M1: the opened tab lands in a group beside the focused one: that group's earlier tab in front of it again,
+// then the focused group's, so the focus ends where it was.
+test('a coordinator open landing in the side group: its earlier tab shown again, focus back in the main group', async () => {
+  writeBoard(closedBoard())
+  fake.tabs = [['notes', NOTES, 1], ['ships', PANEL, 1], ['readme', NOTES, 2], ['plan', NOTES, 2]]
+  fake.front = 'notes'
+  fake.groupFront = { 2: 'plan' }
+  fake.openShows = 'weapons'
+  fake.openColumn = 2
+  writeReopen(LOST)
+  fake.foldersChanged()
+  await tick()
+  showOpened()
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST], ['workbench.action.openEditorAtIndex', 1],
+    ['workbench.action.focusFirstEditorGroup'], ['workbench.action.openEditorAtIndex', 0]])
+  assert.equal(fake.groupFront[2], 'plan')
+  assert.equal(fake.front, 'notes')
+  assert.equal(fake.frontColumn, 1)
+})
+
+test('a coordinator open landing in the focused group of a split: only that group put back, the side group untouched', async () => {
+  writeBoard(closedBoard())
+  fake.tabs = [['notes', NOTES, 1], ['ships', PANEL, 1], ['plan', NOTES, 2]]
+  fake.front = 'notes'
+  fake.groupFront = { 2: 'plan' }
+  fake.openShows = 'weapons'
+  writeReopen(LOST)
+  fake.foldersChanged()
+  await tick()
+  showOpened()
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST], ['workbench.action.openEditorAtIndex', 0]])
+  assert.equal(fake.groupFront[2], 'plan')
   assert.equal(fake.front, 'notes')
   assert.equal(fake.frontColumn, 1)
 })
@@ -1486,6 +1546,24 @@ test('a coordinator reopen ask whose open throws at once: said, nothing pending'
   assert.deepEqual(fake.status, ['Could not open weapons.'])
   assert.equal(boardView().frontPending.has(LOST), false)
   assert.ok(boardView().reopening.get(LOST) < Infinity) // held as after a failed open, not for ever
+})
+
+// Final review M4: a throw recording the open neither skips the focus back nor leaves the id pending for the window's life.
+test('a coordinator open whose record throws: the front still given back, nothing pending', async () => {
+  writeBoard(closedBoard())
+  fake.tabs = [['notes', NOTES]]
+  fake.front = 'notes'
+  fake.openShows = 'weapons'
+  boardView().recordOpened = () => { throw new Error('disk gone') }
+  writeReopen(LOST)
+  fake.foldersChanged()
+  await tick()
+  showOpened()
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST], ['workbench.action.openEditorAtIndex', 0]])
+  assert.equal(fake.front, 'notes')
+  assert.equal(boardView().frontPending.has(LOST), false)
+  assert.equal(fake.tabListeners.length, 2)
 })
 
 // Review I1: each asked open follows `state` = not running, so it is a new run: an older entry (a session closed by hand,

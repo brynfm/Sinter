@@ -13,12 +13,21 @@ const PUT_BACK_WAIT_MS = 5_000
 // workbench.action.focus<N>EditorGroup: VS Code has these eight; N = viewColumn (both grid order).
 const GROUP_ORDINALS = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth']
 
-// The tab in front, its group's column and its index there, taken before a coordinator open.
+// A group's active tab, that group's column and the tab's index there.
 type Front = { tab: vs.Tab; column: number; index: number }
-const frontTab = (): Front | null => {
-  const group = vscode.window.tabGroups.activeTabGroup
+const activeOf = (group: vs.TabGroup | undefined): Front | null => {
   const tab = group && group.activeTab
-  return tab ? { tab, column: group.viewColumn, index: group.tabs.indexOf(tab) } : null
+  return group && tab ? { tab, column: group.viewColumn, index: group.tabs.indexOf(tab) } : null
+}
+const frontTab = (): Front | null => activeOf(vscode.window.tabGroups.activeTabGroup)
+// Taken before a coordinator open: the tab in front (`front`) and every group's active tab (`shown`): the opened tab
+// may land in a group beside the focused one and cover that group's (final review M1). Null: no tab in front.
+type Before = { front: Front; shown: Front[] }
+const beforeOpen = (): Before | null => {
+  const front = frontTab()
+  if (!front) return null
+  const shown = vscode.window.tabGroups.all.map(activeOf).filter((tab): tab is Front => tab !== null)
+  return { front, shown }
 }
 
 // What a tab shows, for matching it after VS Code replaced its object (a group added or removed): a file, both sides of a
@@ -50,17 +59,21 @@ const beforeIndex = (before: Front): number => {
 // The tab in front is still the recorded one: the tab putBack would give the front back to.
 const isBefore = (now: Front, before: Front): boolean => now.column === before.column && beforeIndex(before) === now.index
 
-// The opened tab is in front: its group focused first when another, then workbench.action.openEditorAtIndex (the
-// active group's editor at that index; any tab kind, webviews too). Both commands checked in the installed VS Code's
+// The opened tab is in front: workbench.action.openEditorAtIndex (the active group's editor at that index; any tab kind,
+// webviews too). Landed in another group: that group's earlier active tab first (M1; same matching), then the previous
+// group focused, its tab last, so the focus ends where it was. Both commands checked in the installed VS Code's
 // workbench (2026-12-06). The previous tab gone, or its group past the eighth: left as it is.
-const putBack = async (before: Front, opened: (tab: vs.Tab) => boolean): Promise<void> => {
+const putBack = async (before: Before, opened: (tab: vs.Tab) => boolean): Promise<void> => {
   const now = frontTab()
   if (!now || !opened(now.tab)) return
-  const index = beforeIndex(before)
+  const index = beforeIndex(before.front)
   if (index < 0) return
-  if (now.column !== before.column) {
-    const ordinal = GROUP_ORDINALS[before.column - 1]
+  if (now.column !== before.front.column) {
+    const ordinal = GROUP_ORDINALS[before.front.column - 1]
     if (!ordinal) return
+    const covered = before.shown.find(shown => shown.column === now.column)
+    const coveredIndex = covered ? beforeIndex(covered) : -1
+    if (coveredIndex >= 0) await vscode.commands.executeCommand('workbench.action.openEditorAtIndex', coveredIndex)
     await vscode.commands.executeCommand(`workbench.action.focus${ordinal}EditorGroup`)
   }
   await vscode.commands.executeCommand('workbench.action.openEditorAtIndex', index)
@@ -71,7 +84,7 @@ const putBack = async (before: Front, opened: (tab: vs.Tab) => boolean): Promise
 // (`before` null: nothing to give back); another tab in front, neither `before` nor opened (the user moved) -> stop;
 // `before` or no tab in front -> wait, at most PUT_BACK_WAIT_MS. `done` runs once, at the end of each path (SeenStamp
 // waits on it). `ends`: the caller's pending waits, each its end function while it waits (run on deactivate).
-const putBackAfterOpen = (before: Front | null, opened: (tab: vs.Tab) => boolean, done: () => void,
+const putBackAfterOpen = (before: Before | null, opened: (tab: vs.Tab) => boolean, done: () => void,
   ends: Set<() => void>): void => {
   let state: 'waiting' | 'putting' | 'over' = 'waiting'
   const listeners: vs.Disposable[] = []
@@ -94,13 +107,13 @@ const putBackAfterOpen = (before: Front | null, opened: (tab: vs.Tab) => boolean
       if (!before) return finish()
       state = 'putting'
       void putBack(before, opened).catch(() => {}).finally(finish) // best effort: the open itself took
-    } else if (!before || !isBefore(now, before)) finish()
+    } else if (!before || !isBefore(now, before.front)) finish()
   }
   listeners.push(vscode.window.tabGroups.onDidChangeTabs(look), vscode.window.tabGroups.onDidChangeTabGroups(look))
   look()
 }
 
-const api = { frontTab, putBackAfterOpen, PUT_BACK_WAIT_MS }
+const api = { beforeOpen, putBackAfterOpen, PUT_BACK_WAIT_MS }
 module.exports = api
 export type FocusBackApi = typeof api
-export type { Front }
+export type { Before, Front }
