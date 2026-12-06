@@ -19,7 +19,7 @@ import sessions_pi_runner as runner
 import sessions_pi_server as server
 import sessions_pi_state as pi_state
 import sessions_store as store
-from helpers import NOW, SID_A, SID_B, cli
+from helpers import NOW, SID_A, SID_B, cli, git
 from sessions_base import Refusal, process_creation_time
 from sessions_busy import MACHINE_BUSY
 from sessions_files import _writing, load_session_files
@@ -255,6 +255,26 @@ def test_machine_busy_sets_stuck_and_75(rig, capsys):
     assert 'Machine busy: a heavy program runs' in capsys.readouterr().out
     assert any('Machine busy' in text and on == 'blocked' for text, on in stuck_lines(rig))
     assert rig.machine.spawned == [] and pi_state.read_run(rig.state, 'j7-1') is None
+
+
+def test_machine_busy_from_a_repo_below_the_project_sets_stuck(rig, monkeypatch, capsys):
+    """j352 T10 F3: run from a repo below the project (temp/pi-toy): the stuck line is set on the session's own file,
+    found from its record in the Claude config folder, not from the working folder (its own repo, not set up)."""
+    toy = rig.project / 'temp' / 'pi-toy'
+    toy.mkdir(parents=True)
+    git(toy, 'init', '-q')
+    (toy / 'x.txt').write_text('x', encoding='utf-8')
+    git(toy, 'add', '-A')
+    git(toy, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'x')
+    monkeypatch.chdir(toy)
+    install(rig.state, local_provider())
+    rig.machine.busy = ['a heavy program runs']
+    assert run(rig) == MACHINE_BUSY
+    assert 'No stuck line set' not in capsys.readouterr().out
+    files = load_session_files(rig.project)
+    assert [(file.status.stuck, file.status.stuck_on, file.status.stuck_job) for file in files.values()
+            if file.status is not None and file.status.stuck] == [
+        ('pi run j7: Machine busy: a heavy program runs.', 'blocked', 7)]
 
 
 def test_on_demand_refuses_without_gpu_store(rig, monkeypatch, capsys):

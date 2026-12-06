@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import sessions_busy
-from sessions_base import Refusal, process_creation_time
+from sessions_base import Refusal, config_root, process_creation_time
 from sessions_directory import find_caller
 from sessions_gpu import GpuUnreachable, Waiter, freed_waiters, job_not_closed, job_open, root_key, wake_lines
 from sessions_handover import run_status
@@ -115,10 +115,11 @@ def _wake(waiters: Iterable[Waiter], project: str | os.PathLike[str]) -> None:
         print(line)
 
 
-def _stuck(project: Path, env: Mapping[str, str], now: datetime, job: str, text: str) -> None:
-    """D2b: the session's stuck line `--on blocked` (the existing status path), tied to the job."""
+def _stuck(env: Mapping[str, str], now: datetime, job: str, text: str) -> None:
+    """D2b: the session's stuck line `--on blocked` (the existing status path), tied to the job. run_status's root
+    is the Claude config folder (sessions/*.json find the session), as sessions.py passes it."""
     try:
-        run_status(project, env, now, None, None, text, 'blocked', job=job)
+        run_status(config_root(env), env, now, None, None, text, 'blocked', job=job)
     except Refusal as refusal:
         print(NO_STUCK.format(why=refusal))
 
@@ -137,7 +138,7 @@ def bring_up(env: Mapping[str, str], now: datetime, local: LocalProvider, lease:
     except MachineBusy as busy:
         _wake(woken_of(busy), project)
         print(busy)
-        _stuck(project, env, now, lease.job, STUCK_BUSY.format(job=lease.job, why=busy))
+        _stuck(env, now, lease.job, STUCK_BUSY.format(job=lease.job, why=busy))
         return sessions_busy.MACHINE_BUSY
     except GpuUnreachable as error:  # Rev 2: an on-demand run never starts a server it cannot record
         raise Refusal(str(error)) from None
@@ -178,8 +179,7 @@ def _endpoint(env: Mapping[str, str], now: datetime, local: LocalProvider, lease
     marker.parent.mkdir(parents=True, exist_ok=True)
     _write_atomic(marker, json.dumps(found + [mine]))
     print(ENDPOINT_WAIT.format(provider=local.name, url=local.base_url, job=lease.job))
-    _stuck(Path(lease.root), env, now, lease.job, STUCK_DOWN.format(job=lease.job, provider=local.name,
-                                                                    url=local.base_url))
+    _stuck(env, now, lease.job, STUCK_DOWN.format(job=lease.job, provider=local.name, url=local.base_url))
     return sessions_busy.MACHINE_BUSY
 
 
