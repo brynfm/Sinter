@@ -408,7 +408,7 @@ def _heredoc_reader(before: str, after: str) -> tuple[str, str]:
     if start >= len(words) or any(_program_name(word) == 'xargs' for word in words[:start]):
         return 'run', ''
     program, arguments = _program_name(words[start]), words[start + 1:]
-    if program in DATA_CONSUMERS:
+    if _plain_program(words[start]) in DATA_CONSUMERS:
         return 'data', program
     if program == 'cmd' and not any(_CMD_RUN_SWITCH.fullmatch(word) for word in arguments) \
             or program in SHELL_PROGRAMS and not any(_SHELL_RUN_FLAG.fullmatch(word) for word in arguments):
@@ -531,6 +531,12 @@ class _Unit:
 def _program_name(word: str) -> str:
     name = ntpath.basename(word.replace('/', '\\')).lower()
     return next((name[:-len(suffix)] for suffix in PROGRAM_SUFFIXES if name.endswith(suffix)), name)
+
+
+def _plain_program(word: str) -> str:
+    """T8 fix4 K6: a bare program's name; '' for a path-qualified one (`./cat` is any file): never a data consumer nor
+    read-only."""
+    return '' if '/' in word or '\\' in word else _program_name(word)
 
 
 def _option_span(option: str, valued: frozenset, flagless: frozenset) -> tuple[int, str | None, str | None] | None:
@@ -797,7 +803,25 @@ def _read_only_parts(command: str, marks: tuple[str, ...], separators: tuple[str
             parts.append([])
         elif kind == 'w':
             parts[-1].append(word)
-    return all(part and _program_name(part[0]) in programs and 'tee' not in part for part in parts)
+    return all(part and _plain_program(part[0]) in programs and 'tee' not in part for part in parts)
+
+
+def _pipes_into_readers(text: str) -> bool:
+    """T8 fix4 K5: every program a pipe (`|`, `|&`) or a `>(`/`<(` feeds is a plain CHAIN_READ_ONLY_COMMANDS one: no
+    heredoc body cut out as data reaches a program that may run it. A pipe ending a line feeds an unseen program."""
+    try:
+        tokens = _lex(text)
+    except ValueError:
+        return False
+    fed, words = False, []
+    for index, (kind, word) in enumerate([*tokens, ('s', '')]):
+        if kind == 's':
+            if fed and (not words or _plain_program(words[0]) not in CHAIN_READ_ONLY_COMMANDS):
+                return False
+            fed, words = word in ('|', '|&') or word == '(' and index > 0 and tokens[index - 1][0] == 'r', []
+        elif kind == 'w' and not (index and tokens[index - 1][0] == 'r'):
+            words.append(word)
+    return True
 
 
 # --- policy ------------------------------------------------------------------------------------------------------
@@ -1166,6 +1190,9 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
     findings: list[tuple[str, str] | None] = []
     paths: list[str | None] = []
     text, unsafe_body, bodies, inline = (command, False, [], []) if cmd else _strip_heredocs(command)
+    if bodies and not _pipes_into_readers(text):  # T8 fix4 K5: bodies stay in the text, judged as commands
+        text, bodies = command, []
+        findings.append((REVIEW, 'a pipe may feed a heredoc body to a program that runs it'))
     if unsafe_body:
         findings.append((REVIEW, 'heredoc body runs a command'))
     findings.extend((REVIEW, f'heredoc fed to {name or "an unnamed program"}, which may run it') for name in inline)
@@ -1200,7 +1227,7 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
                 findings.extend(inner_findings)
                 paths.extend(inner_paths)
         if any(_program_name(word) == 'xargs' for word in words[:start]) and effective \
-                and _program_name(effective[0]) not in CHAIN_READ_ONLY_COMMANDS:  # T8 fix2 N2, fix3 X1
+                and _plain_program(effective[0]) not in CHAIN_READ_ONLY_COMMANDS:  # T8 fix2 N2, fix3 X1, fix4 K6
             findings.append((REVIEW, f'xargs runs {_program_name(effective[0])} on input the guard cannot see'))
         starts = _find_starts(effective)
         if starts is not None:  # T8 fix2 N2: acts on whatever it finds under its start folders
@@ -1229,7 +1256,7 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
             elif holds := holds_target(path):
                 finding = holds
             elif under(path, policy.stage) or any(under(path, folder) for folder in _read_allow(policy)):  # R4
-                reads = changes_folder or _program_name(effective[0]) in CHAIN_READ_ONLY_COMMANDS  # T8 fix2 M1
+                reads = changes_folder or _plain_program(effective[0]) in CHAIN_READ_ONLY_COMMANDS  # fix2 M1, fix4 K6
                 finding = _judge_path(path, policy, write=not quiet and not reads, remote_ok=remote_ok)
             else:
                 finding = None

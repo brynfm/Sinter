@@ -533,6 +533,20 @@ SHELL_FORM_ROWS = [
     ('git config remove-section user', guard.REVIEW),
     ('git config get user.name', guard.ALLOW),
     ('git config list', guard.ALLOW),
+    # K5: heredoc bodies a pipe (`|`, `|&`, one ending a line) or `>(` may carry to a program off CHAIN_READ_ONLY_COMMANDS
+    # are judged as commands, plus review. K6: a path-qualified program (`./cat`) is never a data consumer or read-only.
+    ('cat <<EOF | python\nimport shutil\nEOF', guard.REVIEW),
+    ('cat <<EOF | bash\nrm -rf /c/Users/real/.claude\nEOF', guard.REAL_ROOT),
+    ('cat <<EOF | grep x\nrm -rf /c/Users/real/.claude\nEOF', guard.ALLOW),
+    ('{ cat <<EOF\nrm -rf /c/Users/real/.claude\nEOF\n} | python', guard.REAL_ROOT),
+    ('cat <<EOF |\nimport shutil\nEOF\npython', guard.REVIEW),
+    ('cat <<EOF > >(python)\nimport shutil\nEOF', guard.REVIEW),
+    ('cat <<EOF | ./grep x\nimport shutil\nEOF', guard.REVIEW),
+    ('./cat <<EOF\nrm -rf /c/Users/real/.claude\nEOF', guard.REAL_ROOT),
+    ('./cat ' + SETTINGS, guard.TAMPER),
+    ('cd ~/.claude && ./cat settings.json', guard.TAMPER),
+    ('cd ~/.claude && cat settings.json', guard.ALLOW),
+    ('ls | xargs ./cat', guard.REVIEW),
 ]
 
 
