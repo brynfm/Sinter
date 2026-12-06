@@ -5,7 +5,7 @@
   "roadmap/index.html": "mods/coordinator/roadmap/index.html",
   "roadmap/style.css": "mods/coordinator/roadmap/style.css",
   "roadmap/app.js": "mods/coordinator/roadmap/app.js",
-  "roadmap/fonts/JetBrainsMono-Regular.ttf": "mods/cide-extension/fonts/JetBrainsMono-Regular.ttf",
-  "roadmap/fonts/JetBrainsMono-Bold.ttf": "mods/cide-extension/fonts/JetBrainsMono-Bold.ttf",
-  "roadmap/fonts/OFL.txt": "mods/cide-extension/fonts/OFL.txt"
+  "roadmap/fonts/JetBrainsMono-Regular.ttf": "mods/sinter-extension/fonts/JetBrainsMono-Regular.ttf",
+  "roadmap/fonts/JetBrainsMono-Bold.ttf": "mods/sinter-extension/fonts/JetBrainsMono-Bold.ttf",
+  "roadmap/fonts/OFL.txt": "mods/sinter-extension/fonts/OFL.txt"
 }

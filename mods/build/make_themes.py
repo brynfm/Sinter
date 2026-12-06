@@ -1,4 +1,4 @@
-"""CIDE, CIDE Light and CIDE Dark, both pages' colour tokens, and CIDE's design system, from one palette by role name.
+"""Sinter, Sinter Light and Sinter Dark, both pages' colour tokens, and Sinter's design system, from one palette by role name.
 
 palette.json: `roles` (role -> a colour per theme), `page` (CSS token -> role; a role per theme; or role + alpha),
 `type` (font `stacks`; per theme the `body` stack and `bold` weight), `general` (token -> value, the same in every
@@ -6,9 +6,9 @@ theme: space, font size, radius), `design-system` (name, version, description, `
 token -> role or role + alpha).
 A role without a #rrggbb colour for a theme, or one nothing reads, is refused (exit 2, nothing written).
 theme-template.json: the VS Code theme, each colour `{role}` or `{role}aa` (aa = alpha).
-Writes cide-extension/themes/*.json and, in coordinator/dashboard/style.css, coordinator/roadmap/style.css and
-cide-extension/extension.ts (its waiting page's style), the text from the begin marker to the end marker.
-Also writes the design system under design-system/cide/: build/tokens.css, build/design_tokens.py and the manifest
+Writes sinter-extension/themes/*.json and, in coordinator/dashboard/style.css, coordinator/roadmap/style.css and
+sinter-extension/extension.ts (its waiting page's style), the text from the begin marker to the end marker.
+Also writes the design system under design-system/sinter/: build/tokens.css, build/design_tokens.py and the manifest
 design-system.json (hashes of both build files and the fonts, the guidance file names). Version rule: a changed build
 file with the same palette.json design-system.version is refused (exit 2): raise the version, then run.
 Run after changing the palette or the template, then build (extension.js is built from extension.ts); never edit an
@@ -18,7 +18,7 @@ output (guidance/*.md is hand-written, the one exception).
     python make_themes.py --check   write nothing; exit 1 when a file differs from what a run would write
     --root <folder>                 another mods folder (the tests' copy)
 
-cide-extension/test/contrast.test.js judges the themes, tokens.test.js the page tokens and the drift."""
+sinter-extension/test/contrast.test.js judges the themes, tokens.test.js the page tokens and the drift."""
 import argparse
 import hashlib
 import json
@@ -29,21 +29,21 @@ from pathlib import Path
 MODS = Path(__file__).resolve().parent.parent
 # palette key, theme file, VS Code name, type (also the page's color-scheme), the page's selector
 THEMES = (
-    ('cide', 'cide-color-theme.json', 'CIDE', 'dark', ':root'),
-    ('light', 'cide-light-color-theme.json', 'CIDE Light', 'light', ':root[data-theme="light"]'),
-    ('dark', 'cide-dark-color-theme.json', 'CIDE Dark', 'dark', ':root[data-theme="dark"]'),
+    ('sinter', 'sinter-color-theme.json', 'Sinter', 'dark', ':root'),
+    ('light', 'sinter-light-color-theme.json', 'Sinter Light', 'light', ':root[data-theme="light"]'),
+    ('dark', 'sinter-dark-color-theme.json', 'Sinter Dark', 'dark', ':root[data-theme="dark"]'),
 )
 PAGES = ('coordinator/dashboard/style.css', 'coordinator/roadmap/style.css')
 # The board view's waiting page (no board folder yet, so no style.css to load): the same tokens, inside its style text.
 # It runs no script: the theme is read off the body as VS Code marks it, the same pick as the page's themeForVsCode.
-WAITING = 'cide-extension/extension.ts'
-WAITING_SELECTORS = {'cide': 'body', 'light': 'body.vscode-light', 'dark': 'body[data-vscode-theme-name="CIDE Dark"]'}
+WAITING = 'sinter-extension/extension.ts'
+WAITING_SELECTORS = {'sinter': 'body', 'light': 'body.vscode-light', 'dark': 'body[data-vscode-theme-name="Sinter Dark"]'}
 BEGIN = '/* tokens:begin (generated: make_themes.py) */'
 END = '/* tokens:end */'
-DESIGN_SYSTEM = 'design-system/cide'
-FONTS = 'cide-extension/fonts'  # the design system's fonts: ship from here, never copied into design-system/
+DESIGN_SYSTEM = 'design-system/sinter'
+FONTS = 'sinter-extension/fonts'  # the design system's fonts: ship from here, never copied into design-system/
 # The design system's own selectors (D1): the default theme on :root, each further theme by data-theme.
-DS_SELECTORS = {'cide': ':root', 'light': '[data-theme="light"]', 'dark': '[data-theme="dark"]'}
+DS_SELECTORS = {'sinter': ':root', 'light': '[data-theme="light"]', 'dark': '[data-theme="dark"]'}
 FONT_FACES = (('JetBrainsMono-Regular.ttf', '400'), ('JetBrainsMono-Bold.ttf', '700'))
 PLACEHOLDER = re.compile(r'\{([a-z]+)\}([0-9a-f]{2})?')
 HEX = re.compile(r'#[0-9a-f]{6}')
@@ -237,7 +237,7 @@ def outputs(root: Path) -> dict[str, str]:
     if not isinstance(template, dict):
         raise Refused('theme-template.json: needs an object')
     check_palette(palette)
-    made = {f'cide-extension/themes/{file}': theme_text(template, palette['roles'], theme, name, kind)
+    made = {f'sinter-extension/themes/{file}': theme_text(template, palette['roles'], theme, name, kind)
             for theme, file, name, kind, _selector in THEMES}
     block = token_block(palette)
     made.update({page: with_block(css, block, page) for page, css in pages.items()})

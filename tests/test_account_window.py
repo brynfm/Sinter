@@ -1,12 +1,12 @@
-"""cide.py account-window (j68 T10, spec D9): the shortcut line that opens a second VS Code instance on a second Claude
+"""sinter.py account-window (j68 T10, spec D9): the shortcut line that opens a second VS Code instance on a second Claude
 account (its own config folder, its own VS Code profile folder). Paths come from the injected env, never the machine."""
 from pathlib import Path
 
 import pytest
 
-import cide
-from cidelib import account_window
-from cidelib.config import Refusal
+import sinter
+from sinterlib import account_window
+from sinterlib.config import Refusal
 
 HERE = Path(__file__).resolve().parent.parent
 ENV = {'USERPROFILE': r'C:\Users\someone', 'APPDATA': r'C:\Users\someone\AppData\Roaming'}
@@ -36,13 +36,13 @@ def test_other_systems_are_told_it_is_windows_only():
 
 def test_the_command_prints_the_line(capsys, monkeypatch):
     monkeypatch.setattr(account_window, 'WINDOWS', True)
-    assert cide.main(['account-window', '--name', 'b', '--print'], env=ENV) == 0
+    assert sinter.main(['account-window', '--name', 'b', '--print'], env=ENV) == 0
     assert capsys.readouterr().out.strip() == account_window.shortcut_line('b', ENV, windows=True)
 
 
 def test_the_command_refuses_a_bad_name_in_one_line(capsys, monkeypatch):
     monkeypatch.setattr(account_window, 'WINDOWS', True)
-    assert cide.main(['account-window', '--name', 'B', '--print'], env=ENV) == 1
+    assert sinter.main(['account-window', '--name', 'B', '--print'], env=ENV) == 1
     assert '--name' in capsys.readouterr().out
 
 

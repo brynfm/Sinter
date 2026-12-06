@@ -43,13 +43,13 @@ def in_project(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def accounts_registry(tmp_path, monkeypatch):
     """No test reads or writes the machine-wide accounts registry: every one gets its own (usage accounts, j276)."""
-    monkeypatch.setenv('CIDE_ACCOUNTS', str(tmp_path / 'accounts.json'))
+    monkeypatch.setenv('SINTER_ACCOUNTS', str(tmp_path / 'accounts.json'))
 
 
 @pytest.fixture(autouse=True)
 def tests_record(tmp_path, monkeypatch):
     """No test reads the machine's test-run record (testing.py, j752 D7): every one gets its own folder."""
-    monkeypatch.setenv('CIDE_TESTS_DIR', str(tmp_path / 'tests-record'))
+    monkeypatch.setenv('SINTER_TESTS_DIR', str(tmp_path / 'tests-record'))
 
 
 @pytest.fixture(autouse=True)
@@ -57,8 +57,8 @@ def pi_state_in_the_temp_folder(tmp_path, monkeypatch):
     """No test reads or writes the machine's Pi state (j240 I1): {pi_state} = a temp folder, and no run mark is
     inherited from a Pi worker that runs the tests: neither its env nor its kernel mark (j240 D4: the seams answer
     "not a worker"; a test that proves the mark sets its own)."""
-    monkeypatch.setenv('CIDE_PI_STATE', str(tmp_path / 'pi-state'))
-    monkeypatch.delenv('CIDE_PI_RUN', raising=False)
+    monkeypatch.setenv('SINTER_PI_STATE', str(tmp_path / 'pi-state'))
+    monkeypatch.delenv('SINTER_PI_RUN', raising=False)
     monkeypatch.setattr(sessions_pi_identity, '_ancestor_pids', lambda: [])
     monkeypatch.setattr(sessions_pi_identity, '_job_member_pids', lambda: [])
     monkeypatch.setattr(sessions_pi_identity, '_runner_mark_at', lambda pid: False)

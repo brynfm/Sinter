@@ -40,14 +40,14 @@ def decide(found, share=80, source='setting', unattended=False, headless=False):
     ('0', (0, 'setting')), ('100', (100, 'setting')), ('abc', (80, 'unreadable')), ('101', (80, 'unreadable')),
     ('-5', (80, 'unreadable')), ('50%', (80, 'unreadable')), ('8.5', (80, 'unreadable'))])
 def test_the_share_reads_the_setting_and_falls_back_to_the_default(value, expected):
-    env = {} if value is None else {'CIDE_FABLE_SHARE': value}
+    env = {} if value is None else {'SINTER_FABLE_SHARE': value}
     assert fable.read_share(env) == expected
 
 
 def test_an_absent_or_unreadable_share_says_so_in_the_reason():
-    assert decide(reading(40.0), source='unreadable')['reason'].endswith('; CIDE_FABLE_SHARE unreadable: 80')
-    assert decide(reading(40.0), source='default')['reason'].endswith('; CIDE_FABLE_SHARE not set: 80')
-    assert 'CIDE_FABLE_SHARE not set' not in decide(reading(40.0), source='setting')['reason']
+    assert decide(reading(40.0), source='unreadable')['reason'].endswith('; SINTER_FABLE_SHARE unreadable: 80')
+    assert decide(reading(40.0), source='default')['reason'].endswith('; SINTER_FABLE_SHARE not set: 80')
+    assert 'SINTER_FABLE_SHARE not set' not in decide(reading(40.0), source='setting')['reason']
 
 
 # -- the Fable predicate: one rule in all four (M3; the same rows in fable.test.ts, rules.test.ts, test_status.py) ---
@@ -91,7 +91,7 @@ def test_the_verdict_object_carries_the_reading_and_the_share():
     assert result == {'verdict': 'opus', 'state': 'over', 'percentUsed': 85.0, 'share': 80, 'shareSource': 'setting',
                       'readAt': ago(minutes=10), 'resetsAt': AHEAD, 'unattended': False,
                       'cause': 'share', 'reason': result['reason']}
-    assert '85% >= share 80%' in result['reason'] and 'CIDE_FABLE_SHARE' in result['reason']
+    assert '85% >= share 80%' in result['reason'] and 'SINTER_FABLE_SHARE' in result['reason']
     assert decide(None)['percentUsed'] is None and decide(None)['readAt'] is None
 
 
@@ -106,7 +106,7 @@ def test_the_reasons_say_why():
 def test_share_0_is_opus_always_before_any_reading():
     for found in (None, reading(10.0), fable.Reading(None, None, ago(minutes=1))):
         result = decide(found, share=0)
-        assert result['verdict'] == 'opus' and 'CIDE_FABLE_SHARE' in result['reason'], result
+        assert result['verdict'] == 'opus' and 'SINTER_FABLE_SHARE' in result['reason'], result
 
 
 def test_share_100_never_puts_an_attended_session_on_opus():
@@ -295,9 +295,9 @@ def quiet(monkeypatch):
 def test_the_command_prints_one_line_and_json_and_exits_0_on_any_verdict(tmp_path, capsys, quiet):
     fresh_registry(85.0)
     capsys.readouterr()
-    assert cli(tmp_path, 'fable', CIDE_FABLE_SHARE='80') == 0
-    assert capsys.readouterr().out == 'Fable: opus (Fable week 85% >= share 80% (CIDE_FABLE_SHARE))\n'
-    assert cli(tmp_path, 'fable', '--json', CIDE_FABLE_SHARE='90') == 0
+    assert cli(tmp_path, 'fable', SINTER_FABLE_SHARE='80') == 0
+    assert capsys.readouterr().out == 'Fable: opus (Fable week 85% >= share 80% (SINTER_FABLE_SHARE))\n'
+    assert cli(tmp_path, 'fable', '--json', SINTER_FABLE_SHARE='90') == 0
     data = json.loads(capsys.readouterr().out)
     assert (data['verdict'], data['state'], data['share'], data['shareSource']) == ('fable', 'under', 90, 'setting')
     assert cli(tmp_path, 'fable', '--json', '--unattended') == 0
@@ -337,7 +337,7 @@ def test_refresh_leaves_a_fresh_reading_and_one_held_over_the_share_alone(tmp_pa
 def test_refresh_reads_again_just_under_the_share_once_the_reading_is_older_than_near(tmp_path, quiet, percent,
                                                                                          minutes, starts):
     fresh_registry(percent, read=ago(minutes=minutes))
-    assert fable.run_fable(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path), 'CIDE_FABLE_SHARE': '80'}, NOW,
+    assert fable.run_fable(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path), 'SINTER_FABLE_SHARE': '80'}, NOW,
                            refresh=True) == 0
     assert len(quiet) == starts
 
@@ -363,7 +363,7 @@ def test_the_hook_denies_a_switch_to_fable_past_the_share(tmp_path, capsys, quie
     assert set(answer) == {'hookSpecificOutput'}
     said = answer['hookSpecificOutput']
     assert (said['hookEventName'], said['permissionDecision']) == ('PreModelSwitch', 'deny')
-    assert 'CIDE_FABLE_SHARE' in said['permissionDecisionReason'] and '/model opus' in said['permissionDecisionReason']
+    assert 'SINTER_FABLE_SHARE' in said['permissionDecisionReason'] and '/model opus' in said['permissionDecisionReason']
     assert json.loads(hook(tmp_path, capsys, switch(to_model='claude-fable-5[1m]', requested=None))[1])
 
 
@@ -434,7 +434,7 @@ def board(tmp_path, env):
 
 def test_the_board_carries_the_attended_verdict_or_null_without_a_registry(tmp_path):
     write_record(tmp_path, 100, SID_A)
-    env = {**me(tmp_path), 'CIDE_FABLE_SHARE': 'lots'}
+    env = {**me(tmp_path), 'SINTER_FABLE_SHARE': 'lots'}
     assert board(tmp_path, env)['fableGuard'] is None
     fresh_registry(85.0)
     guard = board(tmp_path, env)['fableGuard']
@@ -448,7 +448,7 @@ def test_the_board_carries_the_attended_verdict_or_null_without_a_registry(tmp_p
 def test_shared_settings_carry_the_share_and_the_model_switch_hook():
     shared = json.loads((REPO / 'settings' / 'shared.json').read_text(encoding='utf-8'))
     # Owner 2026-11-27: shipped 100 (attended sessions keep Fable); SHARE_DEFAULT stays the cautious fallback.
-    assert shared['env']['CIDE_FABLE_SHARE'] == '100'
+    assert shared['env']['SINTER_FABLE_SHARE'] == '100'
     [entry] = shared['hooks']['PreModelSwitch']
     # Matcher: only a switch to Fable runs the hook; a timed-out PreModelSwitch hook blocks the switch (hooks reference,
     # read 2026-11-12), so a slow machine must never block `/model opus`.
@@ -475,9 +475,9 @@ def test_cause_per_verdict(found, share, unattended, headless, verdict, cause):
 def test_the_command_object_carries_the_cause(tmp_path, capsys, quiet):
     fresh_registry(85.0)
     capsys.readouterr()
-    assert cli(tmp_path, 'fable', '--json', '--unattended', CIDE_FABLE_SHARE='80') == 0
+    assert cli(tmp_path, 'fable', '--json', '--unattended', SINTER_FABLE_SHARE='80') == 0
     assert json.loads(capsys.readouterr().out)['cause'] == 'share'
-    assert cli(tmp_path, 'fable', '--json', CIDE_FABLE_SHARE='90') == 0
+    assert cli(tmp_path, 'fable', '--json', SINTER_FABLE_SHARE='90') == 0
     assert json.loads(capsys.readouterr().out)['cause'] is None
 
 
@@ -543,7 +543,7 @@ def test_key_set_and_board_marks_on_a_v14_database_do_not_raise(tmp_path):
     conn.execute('PRAGMA user_version = 14')
     sessions.store.commit(conn)
     conn.close()
-    env = {**me(tmp_path), 'CIDE_FABLE_SHARE': '80'}
+    env = {**me(tmp_path), 'SINTER_FABLE_SHARE': '80'}
     write_transcript(tmp_path, SID_A, jsonl(message('hello', SID_A)))
     assert {entry['id']: entry['fableMark'] for entry in board(tmp_path, env)['sessions']} == {SID_A: 'Fable (key)'}
     assert fable.board_marks(project(tmp_path), env, NOW) == {SID_A: 'Fable (key)'}
@@ -559,7 +559,7 @@ def test_a_file_without_the_flag_column_reads_no_flags(tmp_path):
     conn.execute('ALTER TABLE sessions DROP COLUMN key_flag')
     sessions.store.commit(conn)
     conn.close()
-    env = {**me(tmp_path), 'CIDE_FABLE_SHARE': '80'}
+    env = {**me(tmp_path), 'SINTER_FABLE_SHARE': '80'}
     assert fable.board_marks(project(tmp_path), env, NOW) == {SID_A: 'Fable (key)'}
 
 
@@ -594,15 +594,15 @@ def test_attended_text_line_unchanged(tmp_path, capsys, quiet):
     fresh_registry(85.0)
     autonomous_project(tmp_path, autonomous=False)
     capsys.readouterr()
-    assert cli(tmp_path, 'fable', CIDE_FABLE_SHARE='80', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
-    assert capsys.readouterr().out == 'Fable: opus (Fable week 85% >= share 80% (CIDE_FABLE_SHARE))\n'
+    assert cli(tmp_path, 'fable', SINTER_FABLE_SHARE='80', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
+    assert capsys.readouterr().out == 'Fable: opus (Fable week 85% >= share 80% (SINTER_FABLE_SHARE))\n'
 
 
 # -- j108 D3: the board's marker per key session, and the pace indication ---------------------------
 
 def test_board_marks_key_sessions(tmp_path):
     autonomous_project(tmp_path)  # session A leads p1
-    env = {**me(tmp_path), 'CIDE_FABLE_SHARE': '80'}
+    env = {**me(tmp_path), 'SINTER_FABLE_SHARE': '80'}
     assert fable.board_marks(project(tmp_path), env, NOW) == {}  # no accounts registry
     fresh_registry(40.0)
     assert fable.board_marks(project(tmp_path), env, NOW) == {SID_A: 'Fable (key)'}
@@ -617,7 +617,7 @@ def test_board_marks_follow_the_main_loop_rule_for_a_headless_key_session(tmp_pa
     """j108 final L2: a key session started with -p never runs Fable: its mark says so, as its verdict does."""
     fresh_registry(40.0)
     autonomous_project(tmp_path)  # session A (process 100) leads p1
-    env = {**me(tmp_path), 'CIDE_FABLE_SHARE': '80'}
+    env = {**me(tmp_path), 'SINTER_FABLE_SHARE': '80'}
     records = sessions.find_caller(tmp_path, me(tmp_path)).records
     marks = lambda arguments: fable.board_marks(project(tmp_path), env, NOW, records, arguments_of=lambda pid: arguments)
     assert marks(['claude', '-p']) == {SID_A: 'Fable -> opus (headless)'}
@@ -631,7 +631,7 @@ def test_board_entries_carry_the_mark_of_a_key_session_only(tmp_path):
     write_record(tmp_path, 101, SID_B)  # B leads nothing
     for sid in (SID_A, SID_B):  # a transcript each: not an empty tab
         write_transcript(tmp_path, sid, jsonl(message('hello', sid)))
-    data = board(tmp_path, {**me(tmp_path), 'CIDE_FABLE_SHARE': '80'})
+    data = board(tmp_path, {**me(tmp_path), 'SINTER_FABLE_SHARE': '80'})
     marks = {entry['id']: entry['fableMark'] for entry in data['sessions']}
     assert marks == {SID_A: 'Fable (key)', SID_B: None}
 
@@ -661,10 +661,10 @@ def test_ahead_of_even_pace_needs_a_window_and_a_reset_still_ahead():
 def test_the_board_guard_carries_the_pace_note_and_the_verdict_never_reads_it(tmp_path):
     write_record(tmp_path, 100, SID_A)
     fresh_registry(60.0)  # AHEAD: 4 days in -> 80 x 5 / 7 = 57.1: ahead, still under the share
-    guard = board(tmp_path, {**me(tmp_path), 'CIDE_FABLE_SHARE': '80'})['fableGuard']
+    guard = board(tmp_path, {**me(tmp_path), 'SINTER_FABLE_SHARE': '80'})['fableGuard']
     assert guard['aheadOfPace'] is True and guard['verdict'] == 'fable' and guard['cause'] is None
     fresh_registry(50.0, read=ago(minutes=5))
-    guard = board(tmp_path, {**me(tmp_path), 'CIDE_FABLE_SHARE': '80'})['fableGuard']
+    guard = board(tmp_path, {**me(tmp_path), 'SINTER_FABLE_SHARE': '80'})['fableGuard']
     assert guard['aheadOfPace'] is False and guard['verdict'] == 'fable'
     assert 'aheadOfPace' not in decide(reading(60.0))  # the verdict's own dict has no pace
 
@@ -676,5 +676,5 @@ def test_board_coordinator_entry_carries_the_mark_when_it_is_the_key_session(tmp
         sessions.store.set_setting(conn, 'mode', 'autonomous')  # no project open: the coordinator is key
     coordinated(tmp_path)
     coordinator_file(tmp_path, SID_A, 100, START + 100)
-    data = board(tmp_path, {**me(tmp_path), 'CIDE_FABLE_SHARE': '80'})
+    data = board(tmp_path, {**me(tmp_path), 'SINTER_FABLE_SHARE': '80'})
     assert data['coordinator']['fableMark'] == 'Fable -> opus (share)'

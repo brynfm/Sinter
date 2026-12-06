@@ -101,45 +101,45 @@ def test_caps_and_strings_have_one_home():
         'from outside a:b -> builder (unverified): "T" (external show j7; clear or drop)')
 
 
-def _cidelib_imports(source):
-    """Every import of cidelib in `source`, any form (ast: statements after `;`, under try/if, continued lines);
-    comments naming cidelib are no import."""
+def _sinterlib_imports(source):
+    """Every import of sinterlib in `source`, any form (ast: statements after `;`, under try/if, continued lines);
+    comments naming sinterlib are no import."""
     found = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
-            found += [alias.name for alias in node.names if alias.name.startswith('cidelib')]
-        elif isinstance(node, ast.ImportFrom) and (node.module or '').startswith('cidelib'):
+            found += [alias.name for alias in node.names if alias.name.startswith('sinterlib')]
+        elif isinstance(node, ast.ImportFrom) and (node.module or '').startswith('sinterlib'):
             found.append(node.module)
         elif isinstance(node, ast.Call):
             called = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, 'attr', '')
             first = node.args[0] if node.args else None
             if called in ('__import__', 'import_module') and isinstance(first, ast.Constant) \
-                    and str(first.value).startswith('cidelib'):
+                    and str(first.value).startswith('sinterlib'):
                 found.append(first.value)
     return found
 
 
-def test_the_cidelib_guard_sees_every_import_form():
+def test_the_sinterlib_guard_sees_every_import_form():
     lf, backslash = chr(10), chr(92)
-    for source in ('try:' + lf + '    import cidelib' + lf + 'except ImportError:' + lf + '    pass',
-                   'if X:' + lf + '    import cidelib', 'x = 1; import cidelib',
-                   'from ' + backslash + lf + '    cidelib import pack', 'import cidelib.pack as p',
-                   'def f():' + lf + '    from cidelib import pack', "__import__('cidelib')",
-                   "importlib.import_module('cidelib.pack')"):
-        assert _cidelib_imports(source), source
-    assert _cidelib_imports('# cidelib/pack.py names the format' + lf + 'import os') == []
+    for source in ('try:' + lf + '    import sinterlib' + lf + 'except ImportError:' + lf + '    pass',
+                   'if X:' + lf + '    import sinterlib', 'x = 1; import sinterlib',
+                   'from ' + backslash + lf + '    sinterlib import pack', 'import sinterlib.pack as p',
+                   'def f():' + lf + '    from sinterlib import pack', "__import__('sinterlib')",
+                   "importlib.import_module('sinterlib.pack')"):
+        assert _sinterlib_imports(source), source
+    assert _sinterlib_imports('# sinterlib/pack.py names the format' + lf + 'import os') == []
 
 
-def test_the_installed_skill_never_imports_cidelib():
-    # every module the skill installs (j58 T6 R35); a comment may name cidelib/pack.py as a format's source (R8)
+def test_the_installed_skill_never_imports_sinterlib():
+    # every module the skill installs (j58 T6 R35); a comment may name sinterlib/pack.py as a format's source (R8)
     modules = sorted(Path(external.__file__).parent.glob('**/*.py'))
     assert len(modules) > 5
-    found = {path.name: _cidelib_imports(path.read_text(encoding='utf-8')) for path in modules}
+    found = {path.name: _sinterlib_imports(path.read_text(encoding='utf-8')) for path in modules}
     assert {name: imports for name, imports in found.items() if imports} == {}
 
 
 # testing.py and knowledge_search.py loaded by file path (spec_from_file_location): no module name a variable could
-# make cidelib
+# make sinterlib
 DYNAMIC_IMPORT_KEPT = {'sessions_rename.py': ('importlib.util', 'spec_from_file_location'),
                        'sessions_decisions.py': ('importlib.util', 'spec_from_file_location')}
 

@@ -3,11 +3,11 @@ import json
 import pytest
 
 from helpers import ROOT
-from cidelib import config, pack
+from sinterlib import config, pack
 
 
 def test_home_rules_assemble_in_list_order_a_blank_line_apart():
-    # The capture test this replaced (fixture of the live file, 2026-10-14) retired 2026-10-17: CIDE is the source.
+    # The capture test this replaced (fixture of the live file, 2026-10-14) retired 2026-10-17: Sinter is the source.
     context = config.load(ROOT, {'USERPROFILE': 'C:/Users/X'}, 'home')
     parts = [config.render_profile(context) if name == config.PROFILE_RULE else  # A-F9: rendered, no rules/ file
              (ROOT / 'rules' / f'{name}.md').read_bytes().replace(b'\r\n', b'\n') for name in context.machine['rules']]
@@ -31,7 +31,7 @@ def test_every_machine_installs_the_framework_skills():
         assert {'knowledge', 'new-project', 'backup', 'stacks'} <= set(skills), path.stem
 
 
-def test_every_machine_list_loads_and_names_only_what_cide_has():
+def test_every_machine_list_loads_and_names_only_what_sinter_has():
     paths = sorted((ROOT / 'machines').glob('*.json'))
     assert paths  # an empty loop would pass with no machine lists at all
     for path in paths:
@@ -51,7 +51,7 @@ def test_shared_settings_hold_no_machine_path_and_no_effort():
     # j92: skillOverrides holds only the duplicate-pair losers (test_skill_pairs.py); a machine's own leaves stay local
     from test_skill_pairs import PAIRS, PLUGIN_LOSERS
     assert set(shared.get('skillOverrides', {})) == set(PAIRS) - PLUGIN_LOSERS
-    assert not any(key.endswith('@cide-mods') for key in shared['enabledPlugins'])
+    assert not any(key.endswith('@sinter-mods') for key in shared['enabledPlugins'])
 
 
 def test_an_agent_with_no_effort_named_runs_at_high():
@@ -60,8 +60,8 @@ def test_an_agent_with_no_effort_named_runs_at_high():
     assert shared['env']['CLAUDE_CODE_SUBAGENT_EFFORT'] == 'high'
 
 
-def test_every_cide_hook_entry_has_a_timeout():
-    # Spec: each hook entry CIDE owns carries a timeout, so a hung script never holds a session.
+def test_every_sinter_hook_entry_has_a_timeout():
+    # Spec: each hook entry Sinter owns carries a timeout, so a hung script never holds a session.
     shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))
     hooks = [hook for groups in shared['hooks'].values() for group in groups for hook in group['hooks']]
     assert hooks and all(isinstance(hook.get('timeout'), int) and hook['timeout'] > 0 for hook in hooks)

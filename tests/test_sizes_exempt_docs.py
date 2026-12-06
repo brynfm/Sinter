@@ -16,5 +16,5 @@ def test_sizes_exempt_docs(tmp_path):
     data = json.loads((ROOT / '.claude' / 'tests.json').read_text(encoding='utf-8'))
     limits = testing_sizes.parse_limits(data)
     assert set(limits.exempt) >= {'docs/**', 'skills/*/docs/**', 'mods/docs/**'}
-    assert testing_sizes.checked_paths(tmp_path, DOC_FILES + ['cidelib/tool.py'], limits) == ['cidelib/tool.py']
+    assert testing_sizes.checked_paths(tmp_path, DOC_FILES + ['sinterlib/tool.py'], limits) == ['sinterlib/tool.py']
     assert testing.matches(limits.exempt, 'skills/a/docs/b/c.py')

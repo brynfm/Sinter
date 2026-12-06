@@ -83,18 +83,18 @@ def test_state_dir_order(tmp_path, monkeypatch):
     assert state_dir({STATE_ENV: ''}) == machine
     monkeypatch.delenv(STATE_ENV)
     local = tmp_path / 'local'
-    assert state_dir({'LOCALAPPDATA': str(local)}, platform='win32') == local / 'cide' / 'pi'
+    assert state_dir({'LOCALAPPDATA': str(local)}, platform='win32') == local / 'sinter' / 'pi'
     monkeypatch.setenv('LOCALAPPDATA', str(local))
-    assert state_dir({}, platform='win32') == local / 'cide' / 'pi'
-    assert state_dir({}, platform='linux') == tmp_path / '.local' / 'state' / 'cide' / 'pi'
+    assert state_dir({}, platform='win32') == local / 'sinter' / 'pi'
+    assert state_dir({}, platform='linux') == tmp_path / '.local' / 'state' / 'sinter' / 'pi'
     monkeypatch.delenv('LOCALAPPDATA')
-    assert state_dir({}, platform='win32') == tmp_path / '.local' / 'state' / 'cide' / 'pi'
+    assert state_dir({}, platform='win32') == tmp_path / '.local' / 'state' / 'sinter' / 'pi'
 
 
 def test_no_default_under_real_folder(tmp_path):
     assert state_dir(os.environ).is_relative_to(tmp_path)
     assert state_dir({}).is_relative_to(tmp_path)
-    assert 'CIDE_PI_RUN' not in os.environ
+    assert 'SINTER_PI_RUN' not in os.environ
 
 
 def _models():

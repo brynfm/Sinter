@@ -76,8 +76,8 @@ script in this folder, run as SKILL.md says. Examples: SFX + VFX -> `effects`.
 - Routing commands (grant, queue, wait, `status --on <who>`, backlog add --from, `send --external`, reach,
   `plan add`) follow a retired name to target, saying so. Structural ones (adopt, forget, recover-prompt, close-ask,
   key, seen, `--lead`, park, `ask --for <name>`) refuse: `SFX was merged into effects: name effects`.
-- Agreement's `## Spaces`: receiving space gains `- former: SFX; VFX` (grep finds old names). Machine on older CIDE
-  refuses `space` writes on an agreement with a `former:` line until its CIDE is updated.
+- Agreement's `## Spaces`: receiving space gains `- former: SFX; VFX` (grep finds old names). Machine on older Sinter
+  refuses `space` writes on an agreement with a `former:` line until its Sinter is updated.
 
 ## Undo
 

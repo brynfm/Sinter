@@ -6,7 +6,7 @@ from datetime import datetime
 import pytest
 
 from helpers import ROOT, World
-from cidelib import config
+from sinterlib import config
 
 NOW = datetime(2026, 11, 12, 9, 30, 0)
 MOVED = ('The user does not write or review code, nor long technical documents. Done = proven by checks Claude ran and '
@@ -23,12 +23,12 @@ def flat(data: bytes) -> str:
 
 def rendered(tmp_path, profile=None, rules=('profile', 'agents')) -> str:
     world = World(tmp_path)
-    world.cide_file('rules/agents.md', '# Agents\n\nA.\n')
+    world.sinter_file('rules/agents.md', '# Agents\n\nA.\n')
     machine = {'root': '{home}/dev', 'rules': list(rules)}
     if profile is not None:
         machine['profile'] = profile
     world.machine(machine)
-    return flat(config.assemble_rules(config.load(world.cide, world.env, 'home')))
+    return flat(config.assemble_rules(config.load(world.sinter, world.env, 'home')))
 
 
 def test_a_profile_that_reviews_no_code_says_the_moved_sentences(tmp_path):
@@ -72,9 +72,9 @@ def test_a_list_from_before_the_profile_gets_it_first(tmp_path, rules):
     # Review I1: a local list written before A-F9 names no profile rule; its pointers need the section.
     world = World(tmp_path)
     for name in ('agents', 'working-with-the-user', 'languages'):
-        world.cide_file(f'rules/{name}.md', f'# {name}\n\nA.\n')
+        world.sinter_file(f'rules/{name}.md', f'# {name}\n\nA.\n')
     world.machine({'root': '{home}/dev', 'rules': list(rules)})
-    text = flat(config.assemble_rules(config.load(world.cide, world.env, 'home')))
+    text = flat(config.assemble_rules(config.load(world.sinter, world.env, 'home')))
     assert text.startswith('# Profile ') and 'Unknown whether the user reviews code' in text, text
     code, out = world.run('install', '--machine', 'home', now=NOW)
     assert code == 0 and 'names no profile rule' in out, out
@@ -114,9 +114,9 @@ def test_the_home_render_says_what_it_said_before_the_split(tmp_path):
     # j104: that profile now lives in a machine's own local list, so build it here: the repo's own gitignored local
     # list differs per machine (CI has none).
     world = World(tmp_path)
-    world.cide_file('rules/agents.md', (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8'))
+    world.sinter_file('rules/agents.md', (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8'))
     world.machine({'root': '{home}/dev', 'rules': ['profile', 'agents'], 'profile': config.OLD_LISTS['home']['profile']})
-    data = config.assemble_rules(config.load(world.cide, world.env, 'home'))
+    data = config.assemble_rules(config.load(world.sinter, world.env, 'home'))
     text = flat(data)
     assert MOVED in text and 'Plan tier: full' in text
     assert 'Languages the user knows: Python, TypeScript, C++, Rust. No other language from thin air.' in text
@@ -179,8 +179,8 @@ def test_adopt_keeps_the_rendered_profile_out_of_rules(tmp_path):
     world.live_file('CLAUDE.md', live.replace(b'Text.', b'Changed.'))
     code, out = world.run('adopt', 'CLAUDE.md')
     assert code == 0 and 'Updated: rules/one.md' in out and 'profile' not in out, out
-    assert not (world.cide / 'rules' / 'profile.md').exists()
-    assert json.loads((world.cide / 'machines/home.json').read_text())['rules'] == ['profile', 'one']
+    assert not (world.sinter / 'rules' / 'profile.md').exists()
+    assert json.loads((world.sinter / 'machines/home.json').read_text())['rules'] == ['profile', 'one']
 
 
 def test_adopt_of_an_edited_profile_names_the_list_and_writes_no_rule(tmp_path):
@@ -191,5 +191,5 @@ def test_adopt_of_an_edited_profile_names_the_list_and_writes_no_rule(tmp_path):
     world.live_file('CLAUDE.md', live.replace(b'# Profile\n', b'# Profile\n\nMine.\n'))
     code, out = world.run('adopt', 'CLAUDE.md')
     assert code == 0 and 'Not adopted: the # Profile section' in out and '"profile"' in out, out
-    assert not (world.cide / 'rules' / 'profile.md').exists()
-    assert json.loads((world.cide / 'machines/home.json').read_text())['rules'] == ['profile', 'one']
+    assert not (world.sinter / 'rules' / 'profile.md').exists()
+    assert json.loads((world.sinter / 'machines/home.json').read_text())['rules'] == ['profile', 'one']

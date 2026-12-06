@@ -1,4 +1,4 @@
-# CIDE skills for Claude chat and Claude Code on the web
+# Sinter skills for Claude chat and Claude Code on the web
 
 These skills give Claude working habits, checks and step-by-step methods. They work in two places:
 
@@ -9,7 +9,7 @@ Each skill has a part for each place, and Claude reads the one that fits where i
 
 ## Install
 
-1. Open Customize > Plugins > Add > Upload plugin, and choose `cide-chat.zip`. That installs every skill at once.
+1. Open Customize > Plugins > Add > Upload plugin, and choose `sinter-chat.zip`. That installs every skill at once.
 2. If plugins are not available to you, add the skills one at a time instead: Customize > Skills > + > Upload a skill, using the zips in the `skills` folder. A few skills rely on another one (listed below): install both.
 3. If you use Anthropic's own frontend-design skill, turn it or design-direction off. They do the same job and would compete.
 
@@ -25,7 +25,7 @@ Menu names may differ slightly as Claude's app changes.
 ## Before you use them in Claude Code on the web
 
 - Each session starts on a fresh cloud machine with your repository cloned, and the machine is thrown away afterwards. Claude commits its work and pushes the branch it worked on. You open the pull request on GitHub.
-- If CIDE is installed in Claude Code on your own computer, install the plugin rather than the zips in the `skills` folder, and turn the plugin off in Claude Code on that computer. CIDE's own versions of these skills are already there, and two versions of one skill compete. The plugin turns off with one switch. If Claude Code on the web does not show the plugin's skills and you upload the zips instead, turn those skills off in Claude Code on this computer.
+- If Sinter is installed in Claude Code on your own computer, install the plugin rather than the zips in the `skills` folder, and turn the plugin off in Claude Code on that computer. Sinter's own versions of these skills are already there, and two versions of one skill compete. The plugin turns off with one switch. If Claude Code on the web does not show the plugin's skills and you upload the zips instead, turn those skills off in Claude Code on this computer.
 
 ## The skills
 
@@ -57,7 +57,7 @@ Planning and building:
 
 Code design and debugging:
 - codebase-design gives a shared vocabulary for designing a module and its interface.
-- improve-codebase-architecture-cide finds places where a codebase's structure can be simplified. Install it with domain-modeling.
+- improve-codebase-architecture-sinter finds places where a codebase's structure can be simplified. Install it with domain-modeling.
 - domain-modeling builds a project's glossary and records its architecture decisions.
 - systematic-debugging finds the root cause of a bug, a failing test or a slowdown before any fix.
 - grilling questions a plan or idea hard, to test it.

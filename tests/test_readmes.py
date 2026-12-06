@@ -1,4 +1,4 @@
-"""j90: the READMEs a person follows send them to headings and steps that exist, under CIDE's names."""
+"""j90: the READMEs a person follows send them to headings and steps that exist, under Sinter's names."""
 import re
 
 from helpers import ROOT
@@ -12,11 +12,11 @@ def numbered_steps(path) -> set:
     return {int(found) for found in re.findall(r'^(\d+)\. ', path.read_text(encoding='utf-8'), flags=re.MULTILINE)}
 
 
-def test_mods_and_sessions_readmes_carry_cides_names():
-    # Review A-F15: titles from before the merge into CIDE (ClaudeMods, ClaudeSessions)
-    assert (ROOT / 'mods' / 'README.md').read_text(encoding='utf-8').splitlines()[0] == '# CIDE mods'
+def test_mods_and_sessions_readmes_carry_sinters_names():
+    # Review A-F15: titles from before the merge into Sinter (ClaudeMods, ClaudeSessions)
+    assert (ROOT / 'mods' / 'README.md').read_text(encoding='utf-8').splitlines()[0] == '# Sinter mods'
     assert (ROOT / 'skills' / 'sessions' / 'README.md').read_text(encoding='utf-8').splitlines()[0] == \
-        '# CIDE sessions skill'
+        '# Sinter sessions skill'
 
 
 def test_every_heading_and_step_the_mods_readme_names_exists():
@@ -49,8 +49,8 @@ def test_the_readme_names_every_surface_and_how_each_installs():
     rows = [line for line in table.splitlines() if line.startswith('| ') and not line.startswith('| --')]
     for surface in SURFACES:
         assert any(surface in row.split('|')[1] for row in rows), surface
-    assert '`cide.py chat-pack`' in table and 'chat/HOW-TO.md' in table
-    assert table.count('The owner builds the pack with `cide.py chat-pack` and gives you the folder') == 2
+    assert '`sinter.py chat-pack`' in table and 'chat/HOW-TO.md' in table
+    assert table.count('The owner builds the pack with `sinter.py chat-pack` and gives you the folder') == 2
     assert '"Coder workspaces"' in table and '"Google Antigravity"' in table
     for heading in ('Coder workspaces', 'Google Antigravity', 'Claude chat'):
         assert f'\n## {heading}\n' in (ROOT / 'INSTALL.md').read_text(encoding='utf-8'), heading
@@ -67,7 +67,7 @@ def test_the_benchmarks_line_says_the_zip_leaves_them_out():
 def test_install_md_has_a_claude_chat_section_pointing_at_the_pack():
     text = (ROOT / 'INSTALL.md').read_text(encoding='utf-8')
     chat = section(text, 'Claude chat')
-    assert 'cide.py chat-pack`' in chat, chat
+    assert 'sinter.py chat-pack`' in chat, chat
     # Review j90 I1: chat-pack needs a git clone and the owner's names list; the owner builds it and hands it over.
     assert 'The owner builds the pack' in chat and 'the owner passes that folder on' in ' '.join(chat.split()), chat
     assert 'chat/HOW-TO.md' in chat

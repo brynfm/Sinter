@@ -1,6 +1,6 @@
-# CIDE
+# Sinter
 
-CIDE turns Claude Code into a small team that works the same way on every machine you use. Each part of a project gets
+Sinter turns Claude Code into a small team that works the same way on every machine you use. Each part of a project gets
 its own Claude session with a clear role, a coordinator session keeps them in step, and nothing counts as done until a
 check proves it.
 
@@ -28,13 +28,13 @@ checked.
   project reports.
 - Sessions: the skill and script that find each session, carry handovers, and track jobs and projects.
 - Mods: changes to Claude Code itself. Guard refuses unsafe commands and caps each agent's context. The coordinator
-  keeps the session board. It moves work off Fable once the week's Fable use passes its share (`CIDE_FABLE_SHARE`).
+  keeps the session board. It moves work off Fable once the week's Fable use passes its share (`SINTER_FABLE_SHARE`).
   In an autonomous project it also runs the key sessions (the leads, else the coordinator) on Fable; without the mod
   those sessions keep their own model. Other mods add screen share, the VS Code side bar and the look
   ([mods/README.md](mods/README.md)).
 - Stacks: starter languages, tools and hosting for a new project, with the pros and cons of each.
 - Rules and settings: the shared instructions, agent types, hooks and settings each machine gets.
-- Benchmarks: the owner's kit in `benchmark/` for measuring what CIDE costs and whether a change improved it. A clone
+- Benchmarks: the owner's kit in `benchmark/` for measuring what Sinter costs and whether a change improved it. A clone
   has it; a zip leaves it out.
 
 The full setup runs in Claude Code, in a terminal or VS Code, on Windows, macOS and Linux, Coder workspaces included.
@@ -46,8 +46,8 @@ gets its skills and rules.
 | Where | Rules | Skills | Sessions | Mods | How to install |
 | --- | --- | --- | --- | --- | --- |
 | Claude Code in a terminal or VS Code (Windows, macOS, Linux) | Yes | Yes | Yes | Yes | "Install" below |
-| Claude Code on the web | As the working-habits skill (not yet checked live) | Most | No | No | The owner builds the pack with `cide.py chat-pack` and gives you the folder; then chat/HOW-TO.md. Or `cide.py install --machine cloud` from the environment's setup script: INSTALL.md, "Claude Code cloud sessions" |
-| Claude chat (claude.ai, desktop app) | Pasted into a Project, and the working-habits skill | Most | No | No | The owner builds the pack with `cide.py chat-pack` and gives you the folder; then chat/HOW-TO.md |
+| Claude Code on the web | As the working-habits skill (not yet checked live) | Most | No | No | The owner builds the pack with `sinter.py chat-pack` and gives you the folder; then chat/HOW-TO.md. Or `sinter.py install --machine cloud` from the environment's setup script: INSTALL.md, "Claude Code cloud sessions" |
+| Claude chat (claude.ai, desktop app) | Pasted into a Project, and the working-habits skill | Most | No | No | The owner builds the pack with `sinter.py chat-pack` and gives you the folder; then chat/HOW-TO.md |
 | Coder workspaces (Linux) | Yes | Yes | Yes | Yes | INSTALL.md, "Coder workspaces" |
 | Google Antigravity | Most, in one AGENTS.md | Most | No | A guard only (macOS and Linux, not yet checked live) | INSTALL.md, "Google Antigravity" |
 
@@ -70,14 +70,14 @@ session board and the sessions the project needs.
 ## Install
 
 1. Install Git and Claude Code. The setup tells you if Python 3.10 or later is missing, and how to get it.
-2. Get CIDE. Either clone the shared repository (the owner first adds you as a collaborator on it):
-   `git clone <the shared repo URL the owner gives you>`, or unpack a zip the owner made with `cide.py pack`. Any
+2. Get Sinter. Either clone the shared repository (the owner first adds you as a collaborator on it):
+   `git clone <the shared repo URL the owner gives you>`, or unpack a zip the owner made with `sinter.py pack`. Any
    folder works, a path with a space too. Keep the folder: Claude Code reads the mods from it every time.
-3. Open Claude Code in the folder that holds `cide.py`: in a terminal, `cd` into that folder and run `claude`; or open
-   the folder in VS Code and open the Claude panel. Unpacking can nest it one level down: a `cide.py pack` zip unpacks
-   to `CIDE-2026-10-30-abc1234/CIDE/`, so open the inner `CIDE` folder. GitHub's Download ZIP, unpacked with Windows'
-   Extract All, gives `CIDE-main/CIDE-main/`: open the inner one there too.
-4. Say "set up CIDE on this machine". The session checks the machine first and changes nothing until you answer. It
+3. Open Claude Code in the folder that holds `sinter.py`: in a terminal, `cd` into that folder and run `claude`; or open
+   the folder in VS Code and open the Claude panel. Unpacking can nest it one level down: a `sinter.py pack` zip unpacks
+   to `Sinter-2026-10-30-abc1234/Sinter/`, so open the inner `Sinter` folder. GitHub's Download ZIP, unpacked with Windows'
+   Extract All, gives `Sinter-main/Sinter-main/`: open the inner one there too.
+4. Say "set up Sinter on this machine". The session checks the machine first and changes nothing until you answer. It
    asks one thing at a time: where your projects live, VS Code, the mods, which of the owner's working preferences to
    keep. Then it shows the install plan and runs it on your yes. If your Bash is sandboxed, it gives you one command to
    run in your own terminal instead.
@@ -85,30 +85,30 @@ session board and the sessions the project needs.
 The same install step by step, for a machine with no session to run it or an AI session asked to follow it:
 [INSTALL.md](INSTALL.md).
 
-A machine that already has an older CIDE installed (the state folders and settings carry the old name): after the
-pull, run `python cide.py migrate` (it shows a plan and changes nothing), then `python cide.py migrate --apply`, then the
+A machine that already has an older Sinter installed (the state folders and settings carry the old name): after the
+pull, run `python sinter.py migrate` (it shows a plan and changes nothing), then `python sinter.py migrate --apply`, then the
 install, in one sitting. Close every Claude window first, VS Code and Antigravity too. A machine that pulled and did
 not migrate keeps working on the old install until it does. [INSTALL.md](INSTALL.md) has the rollback.
 
-An AI session told to install CIDE follows the `setup-cide` skill in `.claude/skills/`, which this folder
+An AI session told to install Sinter follows the `setup-sinter` skill in `.claude/skills/`, which this folder
 provides when Claude Code opens here. It changes nothing until the user answers, and never reads or copies login or credential files.
 
 ## Every day
 
-- `cide.py status`: how this machine differs from CIDE. A session start says so in one line when it does.
-- `cide.py adopt <id>`: keep this machine's edit (copies it into CIDE). `cide.py keep-local <path>`: this machine's
+- `sinter.py status`: how this machine differs from Sinter. A session start says so in one line when it does.
+- `sinter.py adopt <id>`: keep this machine's edit (copies it into Sinter). `sinter.py keep-local <path>`: this machine's
   only.
-- Update a clone: `git -C "<cide>" pull`, then `cide.py install` then `--apply`: bring this machine up to CIDE.
+- Update a clone: `git -C "<sinter>" pull`, then `sinter.py install` then `--apply`: bring this machine up to Sinter.
   `--apply` refuses while a shipped file has uncommitted changes, since install copies the folder as it is: commit
   it, or pass `--uncommitted` to send it anyway.
-- Update from a zip: rename the old CIDE folder away, unpack the new zip at the same path, then `cide.py install`
+- Update from a zip: rename the old Sinter folder away, unpack the new zip at the same path, then `sinter.py install`
   then `--apply`. Unpacking over the old folder leaves deleted files behind, and the install would copy them. The
   path matters because the install records it and the mods are read from it.
-- An update first backs up everything it replaces, to `<claude>/cide/backup/`. A changed mod needs `/reload-plugins` in each
+- An update first backs up everything it replaces, to `<claude>/sinter/backup/`. A changed mod needs `/reload-plugins` in each
   open session; a newly installed one, VS Code's "Developer: Reload Window" (or a restart of the session).
 - Every install checks itself when it is done. Its last line is `Check: pass` or `Check: FAIL`, and the lines above a
   FAIL say what is wrong.
-- `cide.py rollback` shows how it would undo the last install, and `cide.py rollback --apply` undoes it. A file or
+- `sinter.py rollback` shows how it would undo the last install, and `sinter.py rollback --apply` undoes it. A file or
   setting you edited since that install is kept: rollback refuses and names it. `--discard <id>` rolls that one back
   too, and your edit stays in the backup.
 
@@ -116,7 +116,7 @@ provides when Claude Code opens here. It changes nothing until the user answers,
 
 One machine installs each update before the others: the owner's home PC, marked with `"canary": true` in its
 `machine.local.json`. When its install ends with `Check: pass` on a commit that is on GitHub, the install marks that
-commit as proven on the branch `good`. Put it on the shared repository with `python cide.py publish` (a plan first,
+commit as proven on the branch `good`. Put it on the shared repository with `python sinter.py publish` (a plan first,
 then `--apply`). Colleagues read the shared repository only.
 
 The other machines install only what the home PC installed cleanly. When a clone is ahead of that, the plan says so and
@@ -124,30 +124,30 @@ The other machines install only what the home PC installed cleanly. When a clone
 `git pull`) lets the install go ahead. `--apply --unproven` installs it anyway, only when you mean to. A clone that has
 never fetched a `good` branch installs as before.
 
-## Removing CIDE
+## Removing Sinter
 
-`cide.py uninstall` shows what would come out and changes nothing. `cide.py uninstall --apply` removes the files
-and settings CIDE installed. It also puts back your own `CLAUDE.md` and the settings values CIDE replaced, taken from
-the backup made before the first install. That backup is never deleted. A machine installed by an older CIDE has no
-such backup. There, uninstall restores from the oldest backup only when fewer backups exist than CIDE keeps
-(`BACKUPS_KEPT` in `cidelib/apply.py`), because then none has been pruned and the oldest is the first install's.
+`sinter.py uninstall` shows what would come out and changes nothing. `sinter.py uninstall --apply` removes the files
+and settings Sinter installed. It also puts back your own `CLAUDE.md` and the settings values Sinter replaced, taken from
+the backup made before the first install. That backup is never deleted. A machine installed by an older Sinter has no
+such backup. There, uninstall restores from the oldest backup only when fewer backups exist than Sinter keeps
+(`BACKUPS_KEPT` in `sinterlib/apply.py`), because then none has been pruned and the oldest is the first install's.
 Otherwise it restores nothing, only removes, and names the oldest backup so you can check it by hand. A file or setting
-you changed since the install stays, and the list names it with the path of your copy from before CIDE. Your backups and
-`<claude>/cide/own.md` stay in `<claude>/cide/`. The plan also lists what you remove yourself: plugins, marketplaces,
+you changed since the install stays, and the list names it with the path of your copy from before Sinter. Your backups and
+`<claude>/sinter/own.md` stay in `<claude>/sinter/`. The plan also lists what you remove yourself: plugins, marketplaces,
 VS Code extensions and, on Windows, the logon task that restores sessions, with the `schtasks` command that deletes it.
 
 ## Problems
 
-A CIDE step fails (install, a skill, a mod, a hook), or a session in any project notices work for CIDE: write it up,
+A Sinter step fails (install, a skill, a mod, a hook), or a session in any project notices work for Sinter: write it up,
 one problem each. Where the sessions skill is installed, `sessions.py raise --title "<line>" --text-file <file>` writes
-the file below and prints the command that posts it. CIDE's own board shows these files and open issues under Needs
-you, and `sessions.py raised` lists them. They are reports: work starts on the owner's word in CIDE's window.
+the file below and prints the command that posts it. Sinter's own board shows these files and open issues under Needs
+you, and `sessions.py raised` lists them. They are reports: work starts on the owner's word in Sinter's window.
 
 By hand:
 
-- This machine can post (`gh auth status` signed in, Bash not sandboxed): `gh issue create`, in the CIDE folder (it reads the repository from the clone; a zip has none, so a zip takes the next route).
-- Otherwise (no GitHub sign-in, or a sandbox that refuses the post): write `"<cide>/issues/<YYYY-MM-DD>-<short
+- This machine can post (`gh auth status` signed in, Bash not sandboxed): `gh issue create`, in the Sinter folder (it reads the repository from the clone; a zip has none, so a zip takes the next route).
+- Otherwise (no GitHub sign-in, or a sandbox that refuses the post): write `"<sinter>/issues/<YYYY-MM-DD>-<short
   name>.md"`. The folder is gitignored, so nothing reaches a commit. First line `# <title>`, then: the machine (its
   `--machine` name, OS and version, Claude Code version), what was run, the full error text, what was expected, and
   any workaround in use. Tell the user the file's path. They send the folder to the repository's owner, or post each
-  file from a signed-in terminal in a clone of CIDE, `gh issue create --title "<title>" --body-file <file>`, then delete it.
+  file from a signed-in terminal in a clone of Sinter, `gh issue create --title "<title>" --body-file <file>`, then delete it.

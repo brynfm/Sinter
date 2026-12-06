@@ -123,7 +123,7 @@ def test_the_probe_runs_in_its_own_folder_as_no_session_of_the_caller(tmp_path):
     process = made[0]
     assert folder.is_dir() and process.options['cwd'] == str(folder)
     env = process.options['env']
-    assert env['CIDE_USAGE_PROBE'] == '1' and env['PATH'] == 'x'
+    assert env['SINTER_USAGE_PROBE'] == '1' and env['PATH'] == 'x'
     assert 'CLAUDE_PID' not in env and 'CLAUDE_CODE_SESSION_ID' not in env  # the probe is no session of the caller's
 
 

@@ -241,7 +241,7 @@ const fableText = (fable: Usage | null | undefined, guard: FableGuard | null, no
   if (!guard) return used === null ? null : head
   // sessions_fable.py's wording: the setting named, what it fell back to
   const share = guard.shareSource === 'setting' ? `share ${guard.share}%`
-    : `CIDE_FABLE_SHARE ${guard.shareSource === 'default' ? 'not set' : 'unreadable'}: ${guard.share}`
+    : `SINTER_FABLE_SHARE ${guard.shareSource === 'default' ? 'not set' : 'unreadable'}: ${guard.share}`
   // j108 owner change: the pace note is an indication from the board (sessions_fable.ahead_of_even_pace), no verdict reads it
   return `${head} (${share})${opus}${guard.aheadOfPace ? ', ahead of even pace' : ''}`
 }

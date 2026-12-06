@@ -7,10 +7,10 @@ import pytest
 from design_system_core import machine_list_path, read_machine_list
 
 
-def test_list_shows_cide_shipped_ok(env, shipped, cli):
+def test_list_shows_sinter_shipped_ok(env, shipped, cli):
     code, out, err = cli(env, 'list')
     assert (code, err) == (0, '')
-    assert out.splitlines() == ['cide 1.0.0 shipped web,python ok']
+    assert out.splitlines() == ['sinter 1.0.0 shipped web,python ok']
 
 
 def test_list_with_nothing_says_so(env, cli):
@@ -23,14 +23,14 @@ def test_usage_error_returns_2(env, cli):
 
 
 def test_show_lists_guidance_paths_that_exist(env, shipped, cli):
-    code, out, _ = cli(env, 'show', 'cide')
+    code, out, _ = cli(env, 'show', 'sinter')
     assert code == 0
     lines = out.splitlines()
-    assert lines[0] == 'cide 1.0.0 (shipped)'
+    assert lines[0] == 'sinter 1.0.0 (shipped)'
     assert 'platforms: web build/tokens.css, python build/design_tokens.py' in lines
     start = lines.index('Read first:') + 1
     paths = [Path(line) for line in lines[start:start + 3]]
-    guidance = (shipped / 'cide' / 'guidance').resolve()
+    guidance = (shipped / 'sinter' / 'guidance').resolve()
     assert len(paths) == 3
     for path in paths:
         assert path.is_absolute() and path.is_file() and path.resolve().parent == guidance, path
@@ -43,21 +43,21 @@ def test_register_then_list_then_forget(env, shipped, sample, cli):
     assert read_machine_list(env) == {'sample': str(sample.resolve())}
     code, out, _ = cli(env, 'list')
     assert code == 0
-    assert out.splitlines() == ['cide 1.0.0 shipped web,python ok', 'sample 0.1.0 registered web,python ok']
+    assert out.splitlines() == ['sinter 1.0.0 shipped web,python ok', 'sample 0.1.0 registered web,python ok']
     assert cli(env, 'forget', 'sample')[0] == 0
     assert read_machine_list(env) == {}
 
 
 def _shipped_name(tmp_path, env, shipped, sample, cli):
-    folder = tmp_path / 'own' / 'cide'
-    shutil.copytree(shipped / 'cide', folder)
-    return ['cide', str(folder)], 'shipped'
+    folder = tmp_path / 'own' / 'sinter'
+    shutil.copytree(shipped / 'sinter', folder)
+    return ['sinter', str(folder)], 'shipped'
 
 
 def _inside_checkout(tmp_path, env, shipped, sample, cli):
     fake = tmp_path / 'fake'
-    (fake / 'cidelib').mkdir(parents=True)
-    (fake / 'cide.py').write_text('', encoding='utf-8')
+    (fake / 'sinterlib').mkdir(parents=True)
+    (fake / 'sinter.py').write_text('', encoding='utf-8')
     folder = fake / 'systems' / 'sample'
     shutil.copytree(sample, folder)
     return ['sample', str(folder)], 'checkout'

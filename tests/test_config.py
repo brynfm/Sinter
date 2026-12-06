@@ -4,11 +4,11 @@ from pathlib import Path
 import pytest
 
 from helpers import World
-from cidelib import config
+from sinterlib import config
 
 
 def ctx(world, name='home'):
-    return config.load(world.cide, world.env, name)
+    return config.load(world.sinter, world.env, name)
 
 
 def test_placeholders_expand_through_objects_and_lists(tmp_path):
@@ -16,9 +16,9 @@ def test_placeholders_expand_through_objects_and_lists(tmp_path):
     context = ctx(world)
     home = config.posix(world.home)
     assert context.values == {'claude': f'{home}/.claude', 'home': home, 'python': 'python', 'root': f'{home}/dev',
-                              'cide': config.posix(world.cide)}
-    assert config.expand({'a': ['{root}/CIDE', 7]}, context.values) == {'a': [f'{home}/dev/CIDE', 7]}
-    assert config.expand('{cide}/mods', context.values) == f'{config.posix(world.cide)}/mods'
+                              'sinter': config.posix(world.sinter)}
+    assert config.expand({'a': ['{root}/Sinter', 7]}, context.values) == {'a': [f'{home}/dev/Sinter', 7]}
+    assert config.expand('{sinter}/mods', context.values) == f'{config.posix(world.sinter)}/mods'
 
 
 def test_a_linux_home_works_on_windows_too(tmp_path):
@@ -26,7 +26,7 @@ def test_a_linux_home_works_on_windows_too(tmp_path):
     world.env = {'HOME': '/home/x'}
     world.machine({'system': 'linux', 'root': '{home}/dev', 'python': 'python3', 'rules': ['one']})
     assert ctx(world).values == {'claude': '/home/x/.claude', 'home': '/home/x', 'python': 'python3',
-                                 'root': '/home/x/dev', 'cide': config.posix(world.cide)}
+                                 'root': '/home/x/dev', 'sinter': config.posix(world.sinter)}
 
 
 def test_claude_config_dir_is_honoured(tmp_path):
@@ -39,35 +39,35 @@ def test_unexpand_restores_path_placeholders_longest_first_never_python(tmp_path
     context = ctx(World(tmp_path))
     home = context.values['home']
     assert config.unexpand(f'python "{home}/.claude/x.py"', context.values) == 'python "{claude}/x.py"'
-    assert config.unexpand(f'{context.values["cide"]}/mods', context.values) == '{cide}/mods'
+    assert config.unexpand(f'{context.values["sinter"]}/mods', context.values) == '{sinter}/mods'
     assert config.unexpand(f'{home}/dev/other', context.values) == '{root}/other'
 
 
-def test_shared_settings_register_no_marketplace_beyond_cide_mods_and_retire_the_dropped_one():
-    """Owner 2026-11-11: only the official marketplace (built in, never registered) and cide-mods. ponytail was
-    registered once and used by nothing: machines that have it lose it through cide:retire (j96)."""
+def test_shared_settings_register_no_marketplace_beyond_sinter_mods_and_retire_the_dropped_one():
+    """Owner 2026-11-11: only the official marketplace (built in, never registered) and sinter-mods. ponytail was
+    registered once and used by nothing: machines that have it lose it through sinter:retire (j96)."""
     import json
     shared = json.loads((Path(__file__).resolve().parents[1] / 'settings' / 'shared.json').read_text(encoding='utf-8'))
-    assert set(shared['extraKnownMarketplaces']) == {'cide-mods'}
-    assert 'extraKnownMarketplaces.ponytail' in shared['cide:retire']['settings']
+    assert set(shared['extraKnownMarketplaces']) == {'sinter-mods'}
+    assert 'extraKnownMarketplaces.ponytail' in shared['sinter:retire']['settings']
 
 
 def test_the_owners_layout_keeps_its_marketplace_path():
-    """D1 owner-unchanged: root C:/Dev with CIDE at C:/Dev/CIDE gives the path `{root}/CIDE/mods` gave. Reads the real
-    shared.json: its path is `{cide}/mods`, so a CIDE folder anywhere else points at itself (F1)."""
+    """D1 owner-unchanged: root C:/Dev with Sinter at C:/Dev/Sinter gives the path `{root}/Sinter/mods` gave. Reads the real
+    shared.json: its path is `{sinter}/mods`, so a Sinter folder anywhere else points at itself (F1)."""
     import json
     from pathlib import Path
     shared = json.loads((Path(__file__).resolve().parents[1] / 'settings' / 'shared.json').read_text(encoding='utf-8'))
-    path = shared['extraKnownMarketplaces']['cide-mods']['source']['path']
-    assert path == '{cide}/mods'
+    path = shared['extraKnownMarketplaces']['sinter-mods']['source']['path']
+    assert path == '{sinter}/mods'
     values = {'claude': 'C:/Users/someone/.claude', 'home': 'C:/Users/someone', 'python': 'python', 'root': 'C:/Dev',
-              'cide': 'C:/Dev/CIDE'}
-    assert config.expand(path, values) == 'C:/Dev/CIDE/mods'
+              'sinter': 'C:/Dev/Sinter'}
+    assert config.expand(path, values) == 'C:/Dev/Sinter/mods'
 
 
 def test_machine_settings_merge_over_shared_and_retire_is_split_off(tmp_path):
     world = World(tmp_path)
-    world.shared({'env': {'A': '1', 'B': '2'}, 'cide:retire': {'hooks': ['old'], 'files': []}})
+    world.shared({'env': {'A': '1', 'B': '2'}, 'sinter:retire': {'hooks': ['old'], 'files': []}})
     world.machine({'root': 'C:/Dev', 'rules': ['one'], 'settings': {'env': {'B': '3'}}})
     context = ctx(world)
     assert config.desired_settings(context) == {'env': {'A': '1', 'B': '3'}}
@@ -120,25 +120,25 @@ def test_split_parts_cuts_at_level_one_and_two_headings_outside_fences():
 
 def test_rules_assemble_in_the_machines_order_with_lf(tmp_path):
     world = World(tmp_path)
-    world.cide_file('rules/two.md', b'# Two\r\n\r\nB.\r\n')
+    world.sinter_file('rules/two.md', b'# Two\r\n\r\nB.\r\n')
     world.machine({'root': 'C:/Dev', 'rules': ['two', 'one']})
     assert config.assemble_rules(ctx(world)) == b'# Two\n\nB.\n# One\n\nText.\n'
 
 
 def test_desired_lists_skills_skill_md_last_then_hooks_then_claude_md(tmp_path):
     world = World(tmp_path)
-    world.cide_file('skills/s/skill/SKILL.md', 'S')
-    world.cide_file('skills/s/skill/z.py', 'Z')
-    world.cide_file('skills/s/skill/__pycache__/z.cpython-313.pyc', 'junk')
-    world.cide_file('skills/s/skill/.mypy_cache/CACHEDIR.TAG', 'junk')
-    world.cide_file('skills/s/skill/.pytest_cache/v/x', 'junk')
-    world.cide_file('third-party/pack/t/SKILL.md', 'T')
-    world.cide_file('third-party/pack/LICENSE', 'MIT')
-    world.cide_file('hooks/h.py', 'H')
-    world.cide_file('hooks/legacy/old.ps1', 'old')
-    world.cide_file('agents/worker.md', 'W')
-    world.cide_file('agents/README.txt', 'not a definition')
-    world.cide_file('agents/drafts/later.md', 'not installed')
+    world.sinter_file('skills/s/skill/SKILL.md', 'S')
+    world.sinter_file('skills/s/skill/z.py', 'Z')
+    world.sinter_file('skills/s/skill/__pycache__/z.cpython-313.pyc', 'junk')
+    world.sinter_file('skills/s/skill/.mypy_cache/CACHEDIR.TAG', 'junk')
+    world.sinter_file('skills/s/skill/.pytest_cache/v/x', 'junk')
+    world.sinter_file('third-party/pack/t/SKILL.md', 'T')
+    world.sinter_file('third-party/pack/LICENSE', 'MIT')
+    world.sinter_file('hooks/h.py', 'H')
+    world.sinter_file('hooks/legacy/old.ps1', 'old')
+    world.sinter_file('agents/worker.md', 'W')
+    world.sinter_file('agents/README.txt', 'not a definition')
+    world.sinter_file('agents/drafts/later.md', 'not installed')
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'third_party': ['pack'], 'rules': ['one']})
     wants = config.desired(ctx(world))
     assert list(wants) == ['skills/s/z.py', 'skills/s/SKILL.md', 'skills/t/SKILL.md', 'hooks/h.py',
@@ -159,8 +159,8 @@ def test_a_missing_skill_pack_or_rule_part_is_refused_by_name(tmp_path):
 
 def test_one_skill_name_from_two_places_is_refused(tmp_path):
     world = World(tmp_path)
-    world.cide_file('skills/t/skill/SKILL.md', 'mine')
-    world.cide_file('third-party/pack/t/SKILL.md', 'theirs')
+    world.sinter_file('skills/t/skill/SKILL.md', 'mine')
+    world.sinter_file('third-party/pack/t/SKILL.md', 'theirs')
     world.machine({'root': 'C:/Dev', 'skills': ['t'], 'third_party': ['pack'], 'rules': ['one']})
     with pytest.raises(config.Refusal, match='both'):
         config.desired(ctx(world))
@@ -171,23 +171,23 @@ def test_every_machine_installs_the_phase_skills_and_every_listed_skill_exists()
     skills/<name>/skill/SKILL.md would install nothing. Reads the real repo, not a World."""
     import json
     from pathlib import Path
-    cide = Path(__file__).resolve().parents[1]
-    machines = sorted((cide / 'machines').glob('*.json'))
+    sinter = Path(__file__).resolve().parents[1]
+    machines = sorted((sinter / 'machines').glob('*.json'))
     assert machines
     for machine in machines:
         skills = json.loads(machine.read_text(encoding='utf-8'))['skills']
         assert {'project-analysis', 'project-design', 'production-change', 'project-report',
                 'project-tracker'} <= set(skills), machine.name
         for name in skills:
-            assert (cide / 'skills' / name / 'skill' / 'SKILL.md').is_file(), (machine.name, name)
+            assert (sinter / 'skills' / name / 'skill' / 'SKILL.md').is_file(), (machine.name, name)
 
 
 def test_a_skills_includes_install_inside_it_before_skill_md_from_their_own_place(tmp_path):
     """j357 (CIDE #7): the board page ships with the sessions skill, so `board --publish` needs no repo path."""
     world = World(tmp_path)
-    world.cide_file('skills/s/skill/SKILL.md', 'S')
-    world.cide_file('skills/s/includes.json', '{"dashboard/app.js": "mods/m/dashboard/app.js"}')
-    world.cide_file('mods/m/dashboard/app.js', 'A')
+    world.sinter_file('skills/s/skill/SKILL.md', 'S')
+    world.sinter_file('skills/s/includes.json', '{"dashboard/app.js": "mods/m/dashboard/app.js"}')
+    world.sinter_file('mods/m/dashboard/app.js', 'A')
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']})
     wants = config.desired(ctx(world))
     assert list(wants)[:2] == ['skills/s/dashboard/app.js', 'skills/s/SKILL.md']
@@ -196,13 +196,13 @@ def test_a_skills_includes_install_inside_it_before_skill_md_from_their_own_plac
 
 def test_an_include_outside_the_skill_or_missing_is_refused_by_name(tmp_path):
     world = World(tmp_path)
-    world.cide_file('skills/s/skill/SKILL.md', 'S')
-    world.cide_file('mods/m/app.js', 'A')
+    world.sinter_file('skills/s/skill/SKILL.md', 'S')
+    world.sinter_file('mods/m/app.js', 'A')
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']})
     for includes, said in (('{"../x.js": "mods/m/app.js"}', '../x.js'), ('{"/x.js": "mods/m/app.js"}', '/x.js'),
                            ('{"x.js": "mods/m/gone.js"}', 'mods/m/gone.js'), ('{"x.js": "../outside.js"}', '../outside.js'),
                            ('["x.js"]', 'includes.json')):
-        world.cide_file('skills/s/includes.json', includes)
+        world.sinter_file('skills/s/includes.json', includes)
         with pytest.raises(config.Refusal, match=re.escape(said)):
             config.desired(ctx(world))
 
@@ -211,10 +211,10 @@ def test_every_skills_includes_name_files_that_exist():
     """The real repo: an include whose source moved would refuse every install."""
     import json
     from pathlib import Path
-    cide = Path(__file__).resolve().parents[1]
-    for includes in (cide / 'skills').glob('*/includes.json'):
+    sinter = Path(__file__).resolve().parents[1]
+    for includes in (sinter / 'skills').glob('*/includes.json'):
         for source in json.loads(includes.read_text(encoding='utf-8')).values():
-            assert (cide / source).is_file(), (includes.parent.name, source)
+            assert (sinter / source).is_file(), (includes.parent.name, source)
 
 
 def test_the_global_rule_names_the_autonomous_project_override():
@@ -226,7 +226,7 @@ def test_the_global_rule_names_the_autonomous_project_override():
 
 def neutral_tokens(monkeypatch, old, today):
     """machine_tokens' old and today's (placeholder, marketplace, extension) set to neutral names."""
-    from cidelib import machine_tokens
+    from sinterlib import machine_tokens
     for name, value in zip(('OLD_PLACEHOLDER', 'OLD_MARKETPLACE', 'OLD_EXTENSION'), old):
         monkeypatch.setattr(machine_tokens, name, value)
     for name, value in zip(('PLACEHOLDER', 'MARKETPLACE', 'EXTENSION'), today):
@@ -266,7 +266,7 @@ def test_an_old_plugin_key_in_a_machine_file_is_read_as_todays(tmp_path, monkeyp
     own = tmp_path / 'mine.json'
     own.write_text(json.dumps({'root': 'C:/Dev', 'settings': {'enabledPlugins': {
         'guard@oldp-mods': True, 'board@oldp-mods': False, 'board@newp-mods': True}}}), encoding='utf-8')
-    context = config.load(world.cide, world.env, 'local', machine_file=own)
+    context = config.load(world.sinter, world.env, 'local', machine_file=own)
     assert context.machine['settings']['enabledPlugins'] == {'guard@newp-mods': True, 'board@newp-mods': True}
     assert context.tokens_mapped == config.posix(own)
 
@@ -278,11 +278,11 @@ def test_an_old_plugin_key_in_the_local_list_still_turns_the_mod_off(tmp_path, m
     neutral_tokens(monkeypatch, OLD_TOKENS, TODAYS_TOKENS)
     world = World(tmp_path)
     world.machine({'root': 'C:/Dev', 'settings': {'enabledPlugins': {'guard@newp-mods': True, 'board@newp-mods': True}}})
-    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps(
+    world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps(
         {'base': 'home', 'settings': {'enabledPlugins': {'guard@oldp-mods': False}}}))
     context = ctx(world)
     assert context.machine['settings']['enabledPlugins'] == {'guard@newp-mods': False, 'board@newp-mods': True}
-    assert context.tokens_mapped == config.posix(world.cide / config.LOCAL_LIST_DEFAULT)
+    assert context.tokens_mapped == config.posix(world.sinter / config.LOCAL_LIST_DEFAULT)
 
 
 def test_old_tokens_equal_to_todays_load_as_is_without_a_note(tmp_path, monkeypatch):
@@ -311,7 +311,7 @@ def test_the_tokens_note_heads_install_and_status(tmp_path, monkeypatch):
     """install (beside RENAMED) and status print the note as their first line (neutral)."""
     machine_tokens = neutral_tokens(monkeypatch, OLD_TOKENS, TODAYS_TOKENS)
     world = World(tmp_path)
-    world.cide_file('skills/s/skill/SKILL.md', 'S')
+    world.sinter_file('skills/s/skill/SKILL.md', 'S')
     world.machine({'root': 'C:/Dev', 'python': 'python', 'skills': ['s'], 'rules': ['one'],
                    'settings_remove': ['enabledPlugins.gone@oldp-mods']})
     mapped = ctx(world).tokens_mapped
@@ -328,22 +328,22 @@ def test_a_list_naming_todays_names_loads_as_is_and_retired_ids_stay_for_extensi
     after the rename; retired ids stay as written (extensions.RETIRED reads them as today's extension) and show the
     note."""
     import json
-    from cidelib import extensions, machine_tokens
-    from cidelib.old_names import OLD_RETIRED_EXTENSIONS
+    from sinterlib import extensions, machine_tokens
+    from sinterlib.old_names import OLD_RETIRED_EXTENSIONS
     manifest = Path(__file__).resolve().parents[1] / 'mods' / '.claude-plugin' / 'marketplace.json'
     marketplace = json.loads(manifest.read_text(encoding='utf-8'))['name']
     world = World(tmp_path)
-    own = [name for name, value in ctx(world).values.items() if value == config.posix(world.cide)]
+    own = [name for name, value in ctx(world).values.items() if value == config.posix(world.sinter)]
     assert len(own) == 1
     settings = {'enabledPlugins': {'guard@' + marketplace: True}, 'mods': {'path': '{' + own[0] + '}/mods'}}
-    world.machine({'root': 'C:/Dev', 'vscode_extensions': [extensions.CIDE_EXTENSION], 'settings': settings})
+    world.machine({'root': 'C:/Dev', 'vscode_extensions': [extensions.SINTER_EXTENSION], 'settings': settings})
     context = ctx(world)
-    assert (context.machine['vscode_extensions'], context.machine['settings']) == ([extensions.CIDE_EXTENSION], settings)
+    assert (context.machine['vscode_extensions'], context.machine['settings']) == ([extensions.SINTER_EXTENSION], settings)
     assert context.tokens_mapped == '' and machine_tokens.tokens_note(context) is None
     assert (machine_tokens.PLACEHOLDER, machine_tokens.MARKETPLACE, machine_tokens.EXTENSION) == (
-        own[0], marketplace, extensions.CIDE_EXTENSION)
+        own[0], marketplace, extensions.SINTER_EXTENSION)
     assert extensions.RETIRED == OLD_RETIRED_EXTENSIONS
-    needed = [extensions.CIDE_EXTENSION, *OLD_RETIRED_EXTENSIONS]
+    needed = [extensions.SINTER_EXTENSION, *OLD_RETIRED_EXTENSIONS]
     world.machine({'root': 'C:/Dev', 'vscode_extensions': needed})
     context = ctx(world)
     assert context.machine['vscode_extensions'] == needed and context.tokens_mapped.endswith('home.json')
@@ -351,7 +351,7 @@ def test_a_list_naming_todays_names_loads_as_is_and_retired_ids_stay_for_extensi
 
 def test_a_list_without_old_tokens_has_no_note(tmp_path):
     world = World(tmp_path)
-    from cidelib import machine_tokens
+    from sinterlib import machine_tokens
     world.machine({'root': 'C:/Dev', 'settings': {'enabledPlugins': {'guard@other-mods': True}}})
     context = ctx(world)
     assert context.tokens_mapped == '' and machine_tokens.tokens_note(context) is None

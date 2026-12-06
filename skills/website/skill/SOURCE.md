@@ -1,6 +1,6 @@
 # Where the website skill's ideas come from
 
-CIDE's own code and words. No file was copied from either project below; their ideas were read and rewritten.
+Sinter's own code and words. No file was copied from either project below; their ideas were read and rewritten.
 
 - Hallmark (github `Nutlope/hallmark`, MIT, commit `de4999e`, read 2026-11-05): the gates against generated-looking
   pages, hard and waivable tiers, waivers with a reason, honest content with marked slots, the hero-first build and

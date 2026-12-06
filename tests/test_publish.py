@@ -1,4 +1,4 @@
-"""j205 D2/D3 (spec docs/2026-11-27-two-repos-spec.md): `cide.py publish` (cidelib/publish.py): one snapshot commit of
+"""j205 D2/D3 (spec docs/2026-11-27-two-repos-spec.md): `sinter.py publish` (sinterlib/publish.py): one snapshot commit of
 good minus the publish-ignore paths, every check, a plan; --apply pushes it by URL to the shared repo. Temp repos under
 tmp_path only (bare shared, bare origin, a home clone); HOME, USERPROFILE and git config redirected; the private-names
 list is a temp file of invented words; keys are built from parts at run time: no key-shaped literal in this file."""
@@ -14,10 +14,10 @@ from types import SimpleNamespace
 import pytest
 
 import helpers
-from cidelib import config, pack, process, proven
-from cidelib import publish
-from cidelib import publish_checks as checks
-from cidelib.config import Refusal
+from sinterlib import config, pack, process, proven
+from sinterlib import publish
+from sinterlib import publish_checks as checks
+from sinterlib.config import Refusal
 
 ROOT = Path(__file__).resolve().parent.parent
 NOW = datetime(2026, 11, 27, 9, 30, 15, tzinfo=timezone.utc)
@@ -31,7 +31,7 @@ BENIGN = {'skills/x/skill/new.md': 'new text\n'}
 FILES = {
     '.gitignore': 'private-names.local.txt\nmachine.local.json\n',
     'README.md': 'readme of the kit\n',
-    'cide.py': 'print("kit")\n',
+    'sinter.py': 'print("kit")\n',
     'docs/plan.md': 'owner plan\n',
     'docs/macos-clone.md': 'colleague doc\n',
     'skills/x/skill/SKILL.md': 'skill\n',
@@ -115,8 +115,8 @@ def build_published(root, fresh):
     good = git(w.home, 'rev-parse', 'refs/heads/good')
     tree, _ = checks.build_tree(w.home, good)
     stamp = f'{int(EARLIER.timestamp())} +0000'
-    env = {**os.environ, 'GIT_AUTHOR_NAME': 'CIDE', 'GIT_AUTHOR_EMAIL': 'cide@example.invalid',
-           'GIT_AUTHOR_DATE': stamp, 'GIT_COMMITTER_NAME': 'CIDE', 'GIT_COMMITTER_EMAIL': 'cide@example.invalid',
+    env = {**os.environ, 'GIT_AUTHOR_NAME': 'Sinter', 'GIT_AUTHOR_EMAIL': 'sinter@example.invalid',
+           'GIT_AUTHOR_DATE': stamp, 'GIT_COMMITTER_NAME': 'Sinter', 'GIT_COMMITTER_EMAIL': 'sinter@example.invalid',
            'GIT_COMMITTER_DATE': stamp}
     first = git(w.home, '-c', 'commit.gpgsign=false', 'commit-tree', tree, '-F', '-', env=env,
                 stdin=checks.publish_message(EARLIER, good).encode('utf-8'))
@@ -130,7 +130,7 @@ def copy_world(source, parent):
     shutil.copytree(source, target)
     w = SimpleNamespace(root=target, home=target / 'home', origin=target / 'origin.git', shared=target / 'shared.git')
     git(w.home, 'config', '--local', 'remote.origin.url', str(w.origin))
-    git(w.home, 'config', '--local', 'cide.sharedUrl', str(w.shared))
+    git(w.home, 'config', '--local', 'sinter.sharedUrl', str(w.shared))
     return w
 
 
@@ -249,7 +249,7 @@ def test_apply_pushes_atomic_two_refspecs(world, monkeypatch):
     assert not [arg for arg in args if arg.startswith('+')]
     calls = network_calls(monkeypatch)
     old = tip(world)
-    good = advance(world, {**BENIGN, 'cide.py': 'print("kit two")\n'}, remove=['README.md'])
+    good = advance(world, {**BENIGN, 'sinter.py': 'print("kit two")\n'}, remove=['README.md'])
     code, lines = run(world, apply=True)
     assert code == 0, lines
     new = tip(world)
@@ -257,7 +257,7 @@ def test_apply_pushes_atomic_two_refspecs(world, monkeypatch):
     assert git(world.shared, 'rev-parse', f'{new}^') == old  # fast-forward: the old tip is its parent
     assert git(world.home, 'rev-parse', publish.SHARED_REF) == new
     assert pushes(calls) == [publish.push_args(url, new)]
-    assert {'  added skills/x/skill/new.md', '  changed cide.py', '  removed README.md'} <= set(lines), lines
+    assert {'  added skills/x/skill/new.md', '  changed sinter.py', '  removed README.md'} <= set(lines), lines
     assert lines[-1] == f'Publish: {new} from good {good[:7]} (1 added, 1 changed, 1 removed). Check: pass'
     assert not [line for line in lines if line.startswith('Apply:')]
 
@@ -295,7 +295,7 @@ def test_apply_with_failing_check_pushes_nothing(world, monkeypatch, label):
 
 @pytest.mark.parametrize('kind', ['url', 'pushurl'])
 def test_remote_with_shared_url_refused(world, monkeypatch, kind):
-    git(world.home, 'config', '--local', 'cide.sharedUrl', 'https://x/y')
+    git(world.home, 'config', '--local', 'sinter.sharedUrl', 'https://x/y')
     if kind == 'url':
         git(world.home, 'remote', 'add', 'mirror', 'https://X/Y.git')
     else:
@@ -310,11 +310,11 @@ def test_remote_with_shared_url_refused(world, monkeypatch, kind):
 
 
 def test_missing_url_refused(world, monkeypatch):
-    git(world.home, 'config', '--local', '--unset', 'cide.sharedUrl')
+    git(world.home, 'config', '--local', '--unset', 'sinter.sharedUrl')
     advance(world, BENIGN)
     calls = network_calls(monkeypatch)
     before = state(world)
-    assert run(world, apply=True) == (1, ['Set the shared URL first: git config --local cide.sharedUrl <url>'])
+    assert run(world, apply=True) == (1, ['Set the shared URL first: git config --local sinter.sharedUrl <url>'])
     assert calls == [] and state(world) == before
 
 
@@ -323,7 +323,7 @@ def test_ls_remote_failure_refused(world, monkeypatch, tmp_path, case):
     advance(world, BENIGN)
     before = state(world)
     if case == 'missing':
-        git(world.home, 'config', '--local', 'cide.sharedUrl', str(tmp_path / 'nowhere.git'))
+        git(world.home, 'config', '--local', 'sinter.sharedUrl', str(tmp_path / 'nowhere.git'))
     else:
         monkeypatch.setattr(process, 'run_bounded', lambda args, **kwargs: None)
     code, lines = run(world, apply=True)
@@ -388,8 +388,8 @@ def test_message_time_is_utc_of_commit_epoch(world):
     epoch = int(local.timestamp())
     raw = git(world.shared, 'cat-file', 'commit', 'refs/heads/main')
     head, _, message = raw.partition('\n\n')
-    assert f'author CIDE <cide@example.invalid> {epoch} +0000' in head.splitlines()
-    assert f'committer CIDE <cide@example.invalid> {epoch} +0000' in head.splitlines()
+    assert f'author Sinter <sinter@example.invalid> {epoch} +0000' in head.splitlines()
+    assert f'committer Sinter <sinter@example.invalid> {epoch} +0000' in head.splitlines()
     stamp = datetime.fromtimestamp(epoch, timezone.utc).strftime('%Y-%m-%d %H:%M')
     assert stamp == '2026-11-27 20:15'
     assert message.splitlines()[0] == f'Publish {stamp}Z'
@@ -455,8 +455,8 @@ def test_plan_prints_apply_line_never_git_push(world, monkeypatch):
     before = state(world)
     code, lines = run(world, allow_binary=['skills/x/skill/pic.bin'], new_top=['extras'])
     assert code == 0, lines
-    cide_py = (world.home / 'cide.py').resolve().as_posix()
-    assert lines[-1] == (f'Apply: python "{cide_py}" publish --apply --allow-binary skills/x/skill/pic.bin '
+    sinter_py = (world.home / 'sinter.py').resolve().as_posix()
+    assert lines[-1] == (f'Apply: python "{sinter_py}" publish --apply --allow-binary skills/x/skill/pic.bin '
                          '--new-top extras')
     assert 'git push' not in ' '.join(lines)
     assert pushes(calls) == [] and state(world) == before
@@ -573,29 +573,29 @@ def test_audit_flags_commit_not_made_by_publish(world):
 
 
 def test_audit_missing_url_refused(world):
-    git(world.home, 'config', '--local', '--unset-all', 'cide.sharedUrl')
+    git(world.home, 'config', '--local', '--unset-all', 'sinter.sharedUrl')
     assert run(world, audit=True) == (1, [publish.NO_URL])
 
 
 def test_cli_publish_wired(tmp_path):
     world = helpers.World(tmp_path)
-    shutil.copyfile(ROOT / '.gitattributes', world.cide / '.gitattributes')
-    world.cide_file('.gitignore', 'private-names.local.txt\nmachine.local.json\n')
-    world.cide_file(pack.PRIVATE_NAMES, NAMES_FILE)
+    shutil.copyfile(ROOT / '.gitattributes', world.sinter / '.gitattributes')
+    world.sinter_file('.gitignore', 'private-names.local.txt\nmachine.local.json\n')
+    world.sinter_file(pack.PRIVATE_NAMES, NAMES_FILE)
     shared = tmp_path / 'shared.git'
     git(tmp_path, 'init', '-q', '--bare', '-b', 'main', str(shared))
-    git(world.cide, 'init', '-q', '-b', 'main')
-    commit(world.cide, message='one')
-    git(world.cide, 'update-ref', '-m', proven.PROVEN_REFLOG, 'refs/heads/good', 'HEAD')
-    git(world.cide, 'config', '--local', 'cide.sharedUrl', str(shared))
-    world.live_file('cide/installed.json', json.dumps({'machine': 'home'}))
-    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'canary': True}))
+    git(world.sinter, 'init', '-q', '-b', 'main')
+    commit(world.sinter, message='one')
+    git(world.sinter, 'update-ref', '-m', proven.PROVEN_REFLOG, 'refs/heads/good', 'HEAD')
+    git(world.sinter, 'config', '--local', 'sinter.sharedUrl', str(shared))
+    world.live_file('sinter/installed.json', json.dumps({'machine': 'home'}))
+    world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'canary': True}))
     code, out = world.run('publish')
     assert code == 0 and 'Publish plan: ' in out and 'Apply: python "' in out, out
-    (world.cide / config.LOCAL_LIST_DEFAULT).unlink()  # no longer the canary
+    (world.sinter / config.LOCAL_LIST_DEFAULT).unlink()  # no longer the canary
     code, out = world.run('publish')
     assert code == 1 and 'C4 FAIL ' in out, out
-    assert git(world.cide, 'ls-remote', str(shared)) == ''
+    assert git(world.sinter, 'ls-remote', str(shared)) == ''
 
 
 def test_host_name_is_the_invented_one(world):
@@ -610,8 +610,8 @@ def publish_commit_by_hand(w, when, parent=None):
     good = git(w.home, 'rev-parse', 'refs/heads/good')
     tree, _ = checks.build_tree(w.home, good)
     stamp = f'{int(when.timestamp())} +0000'
-    env = {**os.environ, 'GIT_AUTHOR_NAME': 'CIDE', 'GIT_AUTHOR_EMAIL': 'cide@example.invalid',
-           'GIT_AUTHOR_DATE': stamp, 'GIT_COMMITTER_NAME': 'CIDE', 'GIT_COMMITTER_EMAIL': 'cide@example.invalid',
+    env = {**os.environ, 'GIT_AUTHOR_NAME': 'Sinter', 'GIT_AUTHOR_EMAIL': 'sinter@example.invalid',
+           'GIT_AUTHOR_DATE': stamp, 'GIT_COMMITTER_NAME': 'Sinter', 'GIT_COMMITTER_EMAIL': 'sinter@example.invalid',
            'GIT_COMMITTER_DATE': stamp}
     return git(w.home, '-c', 'commit.gpgsign=false', 'commit-tree', tree, *(['-p', parent] if parent else []),
                '-F', '-', env=env, stdin=checks.publish_message(when, good).encode('utf-8'))
@@ -731,13 +731,13 @@ def test_shared_url_naming_a_remote_refused(world, monkeypatch, name):
     """T3-M6: git takes a remote name for that remote: publish and audit would read or push there."""
     if name == 'blank':  # a remote with no URL at all
         git(world.home, 'config', '--local', 'remote.blank.fetch', '+refs/heads/*:refs/remotes/blank/*')
-    git(world.home, 'config', '--local', 'cide.sharedUrl', name)
+    git(world.home, 'config', '--local', 'sinter.sharedUrl', name)
     advance(world, BENIGN)
     calls = network_calls(monkeypatch)
     before = state(world)
     for audit in (False, True):
         code, lines = run(world, apply=not audit, audit=audit)
-        assert code == 1 and lines == [f'Refused: cide.sharedUrl is "{name}", the name of a remote here: set the '
+        assert code == 1 and lines == [f'Refused: sinter.sharedUrl is "{name}", the name of a remote here: set the '
                                        'URL itself.'], lines
     assert calls == [] and state(world) == before
 
@@ -792,16 +792,16 @@ def test_push_timeout_says_it_may_have_landed(world, monkeypatch):
 @pytest.mark.parametrize('case', ['twice', 'dash'])
 def test_shared_url_set_twice_or_option_like_refused(world, monkeypatch, case):
     if case == 'twice':
-        git(world.home, 'config', '--local', '--add', 'cide.sharedUrl', str(world.shared))
+        git(world.home, 'config', '--local', '--add', 'sinter.sharedUrl', str(world.shared))
     else:
-        git(world.home, 'config', '--local', '--unset', 'cide.sharedUrl')
+        git(world.home, 'config', '--local', '--unset', 'sinter.sharedUrl')
         with (world.home / '.git' / 'config').open('a', encoding='utf-8') as handle:
-            handle.write(chr(10).join(['[cide]', chr(9) + 'sharedUrl = -oops-an-option', '']))
+            handle.write(chr(10).join(['[sinter]', chr(9) + 'sharedUrl = -oops-an-option', '']))
     advance(world, BENIGN)
     calls = network_calls(monkeypatch)
     before = state(world)
     code, lines = run(world, apply=True)
-    assert code == 1 and len(lines) == 1 and lines[0].startswith('Refused: cide.sharedUrl '), lines
+    assert code == 1 and len(lines) == 1 and lines[0].startswith('Refused: sinter.sharedUrl '), lines
     assert calls == [] and state(world) == before
 
 
@@ -814,13 +814,13 @@ def test_first_publish_with_head_on_main_has_no_default_branch_line(fresh):
 
 def test_checks_differing_from_good_refused(world, monkeypatch):
     """N2: the checks that decide an irreversible push are good's, not a half-edited work tree's."""
-    monkeypatch.setattr(publish, 'CHECK_FILES', ('cide.py',))
+    monkeypatch.setattr(publish, 'CHECK_FILES', ('sinter.py',))
     advance(world, BENIGN)
-    write(world.home, {'cide.py': 'print("half edited")' + chr(10)})  # not committed
+    write(world.home, {'sinter.py': 'print("half edited")' + chr(10)})  # not committed
     calls = network_calls(monkeypatch)
     before = state(world)
     code, lines = run(world, apply=True)
-    assert (code, lines) == (1, ['Refused: the publish checks in this work tree differ from good (cide.py): commit '
+    assert (code, lines) == (1, ['Refused: the publish checks in this work tree differ from good (sinter.py): commit '
                                  'and install first, so the checks that run are the ones good holds.'])
     assert calls == [] and state(world) == before
 
@@ -862,7 +862,7 @@ def test_a_publish_moves_the_old_ref_while_the_new_is_absent(world, monkeypatch)
     monkeypatch.setattr(publish, 'OLD_SHARED_REF', publish.SHARED_REF)  # the ref the world holds
     monkeypatch.setattr(publish, 'SHARED_REF', NEWR)
     network_calls(monkeypatch)
-    advance(world, {**BENIGN, 'cide.py': 'print("kit two")\n'})
+    advance(world, {**BENIGN, 'sinter.py': 'print("kit two")\n'})
     code, lines = run(world, apply=True)
     assert code == 0, lines
     new = tip(world)

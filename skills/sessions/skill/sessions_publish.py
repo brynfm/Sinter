@@ -88,7 +88,7 @@ def run_publish(root: Path, env: Mapping[str, str], now: datetime, loop: bool = 
     source = page_folder()
     if not all((source / name).is_file() for name in PAGE_FILES):
         raise Refusal(f'The board page is not installed beside sessions.py ({source.as_posix()}): run '
-                      '"python cide.py install --machine <name> --apply" from CIDE.')
+                      '"python sinter.py install --machine <name> --apply" from Sinter.')
     path, error = _publish(root, env, now, state_of, source)
     print(f'Board written to {path.as_posix()}' + (' every two minutes until stopped.' if loop else '.'))
     if error:

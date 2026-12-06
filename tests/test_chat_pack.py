@@ -1,4 +1,4 @@
-"""cide.py chat-pack (j47, spec docs/2026-11-06-chat-pack-spec.md): CIDE's skills for Claude chat. Real-content tests
+"""sinter.py chat-pack (j47, spec docs/2026-11-06-chat-pack-spec.md): Sinter's skills for Claude chat. Real-content tests
 read the real chat/ and HEAD's sources; refusal tests run real git in tmp repos seeded from them."""
 import contextlib
 import hashlib
@@ -17,26 +17,26 @@ from pathlib import Path
 import pytest
 
 from helpers import ROOT, World
-from cidelib import admin_kit, chat_pack, config, process
+from sinterlib import admin_kit, chat_pack, config, process
 
 pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not installed')
 
 NOW = datetime(2026, 11, 6, 9, 15, 0)
 VERSION = '2026.11.6'
 SKILLS = {'website', 'stacks', 'production-change', 'project-analysis', 'humanizer', 'knowledge', 'testing',
-          'new-project', 'project-design', 'project-report', 'improve-codebase-architecture-cide', 'working-habits',
+          'new-project', 'project-design', 'project-report', 'improve-codebase-architecture-sinter', 'working-habits',
           'brainstorming', 'writing-plans', 'executing-plans', 'test-driven-development',
           'verification-before-completion', 'requesting-code-review', 'receiving-code-review',
           'finishing-a-development-branch', 'subagent-driven-development', 'routine',
           'codebase-design', 'systematic-debugging', 'domain-modeling', 'grilling', 'writing-for-agents',
           'security-audit', 'design-direction', 'private-data'}
 DUPLICATE_PAIRS = {'tdd': 'test-driven-development', 'diagnosing-bugs': 'systematic-debugging',
-                   'improve-codebase-architecture': 'improve-codebase-architecture-cide',
+                   'improve-codebase-architecture': 'improve-codebase-architecture-sinter',
                    'grill-with-docs': 'brainstorming', 'writing-skills': 'writing-for-agents',
-                   'frontend-design': 'design-direction'}  # dropped -> the packed skill CIDE names instead
+                   'frontend-design': 'design-direction'}  # dropped -> the packed skill Sinter names instead
 TRIGGERS = ROOT / 'chat' / 'triggers.json'  # [{prompt, skill, keyword}]: which packed skill a prompt should fire
 CONFUSABLE = ({'brainstorming', 'project-design', 'writing-plans'}, {'systematic-debugging', 'test-driven-development'},
-              {'codebase-design', 'improve-codebase-architecture-cide'},
+              {'codebase-design', 'improve-codebase-architecture-sinter'},
               {'working-habits', 'verification-before-completion', 'finishing-a-development-branch'})
 DONE_LINE = ('Done means proven: a check you ran and read (tests, a build, the page opened). Anything not checked is '
              'reported as unverified.')
@@ -425,11 +425,11 @@ def test_every_skill_a_packed_md_names_is_packed_or_built_in(real, listed):
 
 
 def test_the_skill_name_check_flags_an_unpacked_skill_folder_name():
-    manifest = {'skills': {'a': {}, 'improve-codebase-architecture-cide': {}}}
-    files = {'skills/a/SKILL.md': b'Use using-git-worktrees. Then `backup`. Not improve-codebase-architecture-cide.\n'
+    manifest = {'skills': {'a': {}, 'improve-codebase-architecture-sinter': {}}}
+    files = {'skills/a/SKILL.md': b'Use using-git-worktrees. Then `backup`. Not improve-codebase-architecture-sinter.\n'
                                   b'Implement it; make a backup.\n'}
     names = {'a', 'using-git-worktrees', 'backup', 'improve-codebase-architecture',
-             'improve-codebase-architecture-cide', 'implement'}
+             'improve-codebase-architecture-sinter', 'implement'}
     assert sorted(chat_pack.unknown_skills(files, manifest, names=names)) == [
         'skills/a/SKILL.md:1: backup', 'skills/a/SKILL.md:1: using-git-worktrees']
     manifest = {'skills': {'demo': {}}, 'other_skills': {'docx': 'built-in'}}
@@ -478,7 +478,7 @@ def test_the_plugin_zip_holds_one_manifest_and_each_skill(real):
     inside = entries(made[chat_pack.PLUGIN_ZIP])
     assert [path for path in inside if path.endswith('plugin.json')] == ['.claude-plugin/plugin.json']
     plugin = json.loads(inside['.claude-plugin/plugin.json'])
-    assert plugin['name'] == 'cide' and plugin['version'] == VERSION and plugin.get('description')
+    assert plugin['name'] == 'sinter' and plugin['version'] == VERSION and plugin.get('description')
     assert {path.split('/')[1] for path in inside if path.startswith('skills/')} == SKILLS
     assert all(f'skills/{name}/SKILL.md' in inside for name in SKILLS)
     assert all(path.startswith(('.claude-plugin/', 'skills/')) for path in inside)
@@ -591,7 +591,7 @@ def home_env(home: Path) -> dict:
     """A cloud machine's: a fresh home, no Claude config folder or record override set."""
     home.mkdir(exist_ok=True)
     env = {key: value for key, value in os.environ.items()
-           if key.upper() not in ('CLAUDE_CONFIG_DIR', 'CIDE_TESTS_DIR', 'CIDE_TESTS_NOW')}
+           if key.upper() not in ('CLAUDE_CONFIG_DIR', 'SINTER_TESTS_DIR', 'SINTER_TESTS_NOW')}
     return {**env, 'HOME': str(home), 'USERPROFILE': str(home)}
 
 
@@ -629,7 +629,7 @@ def test_the_testing_record_stays_outside_the_repo_and_a_rerun_is_reused(real, t
     second = run_python(script, 'run', '--since', 'HEAD~1', cwd=project, env=env)
     assert second.returncode == 0 and 'REUSED' in second.stdout, second.stdout + second.stderr
     assert git(project, 'status', '--porcelain') == ''
-    assert (home / '.claude' / 'cide' / 'tests').is_dir()
+    assert (home / '.claude' / 'sinter' / 'tests').is_dir()
 
 
 def test_the_testing_runner_names_a_shallow_clone(real, tmp_path):
@@ -725,7 +725,7 @@ def test_the_report_names_the_at_risk_gap_sessions_uses():
 
 def test_the_architecture_skill_uses_glossary_md_and_ships_mit_notice(real):
     files, manifest, made = real
-    name = 'improve-codebase-architecture-cide'
+    name = 'improve-codebase-architecture-sinter'
     packed = packed_text(files, name)
     assert not manifest['skills'][name].get('stub')
     assert sorted(packed) == ['DEEPENING.md', 'HTML-REPORT.md', 'INTERFACE-DESIGN.md', 'LANGUAGE.md', 'LICENSE.txt', 'NOTICE.txt',
@@ -792,7 +792,7 @@ def test_stacks_packs_every_entry_but_the_excluded(real):
     assert packed == source - STACKS_EXCLUDED
     for name in ('contribute.md', 'integrate.md'):
         assert f'skills/stacks/{name}' not in files
-    for path in packed:  # a stack's sessions are CIDE's /sessions map, but for the office stacks one chat Project each
+    for path in packed:  # a stack's sessions are Sinter's /sessions map, but for the office stacks one chat Project each
         holds = bool(re.search(r'(?m)^## Sessions', files[f'skills/stacks/{path}'].decode('utf-8')))
         assert holds == (path in SESSIONS_KEPT), path
     dropped = {entry['source']: entry['why'] for entry in manifest['skills']['stacks']['files']
@@ -801,10 +801,10 @@ def test_stacks_packs_every_entry_but_the_excluded(real):
         assert dropped.get(f'skills/stacks/skill/{name}'), name
 
 
-REMOVED_STACK_WORDS = re.compile(r'(?i:\btoolbox\b|archify|hallmark|playwright cli)|\bREA\b')  # CIDE-only tools
+REMOVED_STACK_WORDS = re.compile(r'(?i:\btoolbox\b|archify|hallmark|playwright cli)|\bREA\b')  # Sinter-only tools
 
 
-def test_no_packed_stack_or_piece_names_a_dropped_entry_or_a_cide_only_tool(real):
+def test_no_packed_stack_or_piece_names_a_dropped_entry_or_a_sinter_only_tool(real):
     files, manifest, made = real
     stems = [path.rpartition('/')[2].removesuffix('.md') for path in STACKS_EXCLUDED]
     assert 'dash' in stems and 'local-data-web-app' in stems
@@ -1025,13 +1025,13 @@ def test_every_third_party_skill_ships_its_licence_and_notice(real):
             assert notice.startswith(f'{name}\n') and f"Licence: {origin['licence']}, LICENSE.txt" in notice, name
 
 
-def test_the_cide_variant_of_an_upstream_skill_claims_no_upstream_commit(real):
+def test_the_sinter_variant_of_an_upstream_skill_claims_no_upstream_commit(real):
     files, manifest, made = real
-    notice = files['skills/improve-codebase-architecture-cide/NOTICE.txt'].decode('utf-8')
+    notice = files['skills/improve-codebase-architecture-sinter/NOTICE.txt'].decode('utf-8')
     assert 'Upstream commit' not in notice and manifest['origins']['mattpocock']['commit'] not in notice
     assert 'Based on an earlier upstream version of improve-codebase-architecture; no upstream commit claimed.\n' \
         in notice
-    assert files['skills/improve-codebase-architecture-cide/LICENSE.txt'] == \
+    assert files['skills/improve-codebase-architecture-sinter/LICENSE.txt'] == \
         (ROOT / 'third-party/mattpocock/LICENSE').read_bytes()
     assert manifest['origins']['mattpocock']['url'] in notice
 
@@ -1045,7 +1045,7 @@ def test_each_origin_matches_its_source_md(real):
         assert (ROOT / origin['licence_file']).is_file(), pack
 
 
-def test_duplicate_pairs_keep_the_skill_cide_names(real):
+def test_duplicate_pairs_keep_the_skill_sinter_names(real):
     files, manifest, made = real
     dropped = manifest['dropped']
     assert {name: entry['for'] for name, entry in dropped.items() if 'for' in entry} == DUPLICATE_PAIRS
@@ -1162,7 +1162,7 @@ def test_tdd_carries_the_confine_rule(real):
     files, manifest, made = real
     text = files['skills/test-driven-development/SKILL.md'].decode('utf-8')
     assert 'confine the test before its first run' in text
-    assert not re.search(r'\bj\d+\b|CIDE local change|mattpocock', text)  # the rule, without the job that made it
+    assert not re.search(r'\bj\d+\b|Sinter local change|mattpocock', text)  # the rule, without the job that made it
     assert 'confine the test before its first run' in files['skills/test-driven-development/NOTICE.txt'].decode()
     assert 'writing-skills' not in files['skills/test-driven-development/writing-good-tests.md'].decode()
 
@@ -1214,7 +1214,7 @@ def test_the_subagent_driven_scripts_ship_with_the_skill(real):
                     'needs a unix extract, and Windows bash may be WSL, which sees a different filesystem')
 @pytest.mark.skipif(shutil.which('bash') is None, reason='bash is not installed')
 def test_task_start_runs_at_mode_0644_from_the_extracted_pack(real, tmp_path):
-    plugin = extract(real[2]['cide-chat.zip'], tmp_path / 'plugin')
+    plugin = extract(real[2]['sinter-chat.zip'], tmp_path / 'plugin')
     script = plugin / 'skills' / 'executing-plans' / 'scripts' / 'task-start'
     script.chmod(0o644)
     for each in (plugin / 'skills' / 'subagent-driven-development' / 'scripts').iterdir():
@@ -1325,7 +1325,7 @@ def test_security_audit_ships_no_tests_or_run_node(real):
     assert {'validate-findings.cjs', 'validate-coverage-ledger.cjs', 'report-schema.json'} <= set(packed)
     assert 'node <skill folder>/validate-findings.cjs <output-dir>/findings.json' in packed['VALIDATION-AND-REPORTING.md']
     assert 'node <skill folder>/validate-coverage-ledger.cjs' in packed['RECONNAISSANCE.md']
-    assert not [path for path, each in packed.items() if 'CIDE:' in each or 'python3 <skill' in each], 'run-node lines'
+    assert not [path for path, each in packed.items() if 'Sinter:' in each or 'python3 <skill' in each], 'run-node lines'
     notice = packed['NOTICE.txt']
     assert 'run-node.py: not shipped' in notice and 'validate-findings.test.cjs: not shipped' in notice
     assert 'validate-coverage-ledger.test.cjs: not shipped' in notice
@@ -1476,7 +1476,7 @@ def test_the_how_to_names_every_skill_and_each_needs_pair(real):
 
 def test_the_how_to_names_only_the_plugin_zip(real):
     how = real[0]['HOW-TO.md'].decode('utf-8')
-    assert chat_pack.PLUGIN_ZIP in how and not re.search(r'cide-chat-\d', how)
+    assert chat_pack.PLUGIN_ZIP in how and not re.search(r'sinter-chat-\d', how)
 
 
 # Manifest faults, over a reader of planted files.
@@ -1516,7 +1516,7 @@ def _third(**keys) -> dict:
             'changes': ['Rewritten.'], '_manifest': {'origins': {'p': ORIGIN}}, **keys}
 
 
-def _planted(manifest: dict, plugin: bytes = b'{"name": "cide"}') -> chat_pack.Reader:
+def _planted(manifest: dict, plugin: bytes = b'{"name": "sinter"}') -> chat_pack.Reader:
     tree = {'chat/manifest.json': json.dumps(manifest).encode('utf-8'), 'chat/plugin.json': plugin,
             'chat/INSTRUCTIONS.md': b'x\n', 'chat/HOW-TO.md': b'x\n', **PLANTED}
     return lambda prefixes: {path: data for path, data in tree.items()
@@ -1617,7 +1617,7 @@ def test_a_manifest_fault_refuses(skill, said):
     assert said in str(refused.value)
 
 
-@pytest.mark.parametrize('plugin, said', [(b'[]', 'not an object'), (b'"cide"', 'not an object'),
+@pytest.mark.parametrize('plugin, said', [(b'[]', 'not an object'), (b'"sinter"', 'not an object'),
                                            (b'{"description": "x"}', 'no name'), (b'{"name": ""}', 'no name')])
 def test_a_plugin_json_fault_refuses(plugin, said):
     with pytest.raises(config.Refusal) as refused:
@@ -1697,7 +1697,7 @@ def test_the_notice_names_origin_licence_and_every_changed_file():
     assert notice.startswith('demo\n\nOrigin: plugin x@y\nVersion: 1.0\n')
     assert 'Licence: Apache-2.0, LICENSE.txt beside this file.\n' in notice and 'frontmatter shortened' in notice
     for line in ('- a.md: a line cut\n', '- b.md: a chat copy\n', '- c.md: not shipped: not for chat\n',
-                 '- One change.\n', "CIDE's copy also differs from upstream:\n- One local change.\n"):
+                 '- One change.\n', "Sinter's copy also differs from upstream:\n- One local change.\n"):
         assert line in notice, line
     assert 'rewritten for claude.ai' not in notice
     assert files['skills/demo/LICENSE.txt'] == b'licence text\n' and files['skills/demo/a.md'] == b'keep\n'
@@ -1744,10 +1744,10 @@ def test_the_head_reader_reads_the_given_commit_in_chunks(tmp_path, monkeypatch)
     calls = []
     real_git = chat_pack.pack._git
 
-    def counting(cide, *args, **kwargs):
+    def counting(sinter, *args, **kwargs):
         if 'archive' in args:
             calls.append(args)
-        return real_git(cide, *args, **kwargs)
+        return real_git(sinter, *args, **kwargs)
     monkeypatch.setattr(chat_pack, 'ARGV_CHUNK_CHARS', 12)
     monkeypatch.setattr(chat_pack.pack, '_git', counting)
     assert chat_pack.head_reader(folder, first)(prefixes) == whole
@@ -1763,7 +1763,7 @@ def seed() -> dict[str, bytes]:
 
 
 def repo(tmp_path: Path, seed: dict[str, bytes]) -> Path:
-    folder = tmp_path / 'Team Folder' / 'CIDE'  # a space in the path
+    folder = tmp_path / 'Team Folder' / 'Sinter'  # a space in the path
     planted = {**seed, 'other.txt': b'other\n', '.gitignore': b'private-names.local.txt\n'}
     for rel, data in planted.items():
         (folder / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -1792,12 +1792,12 @@ def test_a_pack_writes_the_zips_and_the_texts(tmp_path, seed):
     folder = repo(tmp_path, seed)
     sha = git(folder, 'rev-parse', 'HEAD')
     lines = chat_pack.build(folder, tmp_path / 'out', NOW, None)
-    final = tmp_path / 'out' / f'cide-chat-2026-11-06-{sha[:7]}'
+    final = tmp_path / 'out' / f'sinter-chat-2026-11-06-{sha[:7]}'
     assert sorted(path.relative_to(final).as_posix() for path in final.rglob('*') if path.is_file()) == sorted(
-        ['cide-chat.zip', 'INSTRUCTIONS.md', 'HOW-TO.md', 'stand-in-maker.html',
+        ['sinter-chat.zip', 'INSTRUCTIONS.md', 'HOW-TO.md', 'stand-in-maker.html',
          *(f'skills/{name}.zip' for name in SKILLS)])
     assert (final / 'INSTRUCTIONS.md').read_bytes() == seed['chat/INSTRUCTIONS.md']
-    assert 'Not run' in lines[0] and lines[1].startswith('SHA-256 cide-chat.zip ')
+    assert 'Not run' in lines[0] and lines[1].startswith('SHA-256 sinter-chat.zip ')
     assert sorted(path.name for path in (tmp_path / 'out').iterdir()) == [final.name]  # no temp sibling left
 
 
@@ -1805,7 +1805,7 @@ def test_the_pack_folder_page_is_the_zips_and_the_repos(tmp_path, seed):
     folder = repo(tmp_path, seed)
     sha = git(folder, 'rev-parse', 'HEAD')
     lines = chat_pack.build(folder, tmp_path / 'out', NOW, None)
-    final = tmp_path / 'out' / f'cide-chat-2026-11-06-{sha[:7]}'
+    final = tmp_path / 'out' / f'sinter-chat-2026-11-06-{sha[:7]}'
     zipped = entries((final / 'skills/private-data.zip').read_bytes())['private-data/stand-in-maker.html']
     repo_page = (ROOT / 'skills/private-data/skill/stand-in-maker.html').read_bytes()
     assert (final / 'stand-in-maker.html').read_bytes() == zipped == repo_page
@@ -1954,9 +1954,9 @@ def test_a_missing_source_or_an_empty_glob_refuses(tmp_path, seed, entry, said):
     assert said in refusal(folder, tmp_path / 'out')
 
 
-def test_out_inside_cide_refuses(tmp_path, seed):
+def test_out_inside_sinter_refuses(tmp_path, seed):
     folder = repo(tmp_path, seed)
-    assert 'inside the CIDE folder' in refusal(folder, folder / 'out')
+    assert 'inside the Sinter folder' in refusal(folder, folder / 'out')
 
 
 def test_two_packs_are_byte_equal(tmp_path, seed):
@@ -2010,7 +2010,7 @@ def test_the_chat_pack_target_covers_every_path_the_pack_reads(seed, listed):
                json.loads((ROOT / '.claude' / 'tests.json').read_text(encoding='utf-8'))['targets']}
     target = targets['chat-pack']
     patterns = target['paths'] + target.get('inputs', [])
-    assert 'tests/test_chat_pack.py' in target['command'] and 'cidelib/chat_pack.py' in target['paths']
+    assert 'tests/test_chat_pack.py' in target['command'] and 'sinterlib/chat_pack.py' in target['paths']
     assert not testing.matches(targets['root']['paths'], 'chat/manifest.json')
     assert '--ignore=tests/test_chat_pack.py' in targets['root']['command']
     manifest = json.loads(seed[chat_pack.MANIFEST])
@@ -2020,16 +2020,16 @@ def test_the_chat_pack_target_covers_every_path_the_pack_reads(seed, listed):
             and not testing.matches(patterns, path)] == []  # the listing reads all of skills/: known names, unaccounted
 
 
-def test_cide_py_chat_pack_takes_out(tmp_path, seed, monkeypatch):
-    import cide
+def test_sinter_py_chat_pack_takes_out(tmp_path, seed, monkeypatch):
+    import sinter
     folder = repo(tmp_path, seed)
     sha = git(folder, 'rev-parse', 'HEAD')
     monkeypatch.setattr(admin_kit, 'find_claude', lambda: None)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = cide.main(['chat-pack', '--out', str(tmp_path / 'given')], env=World(tmp_path / 'w').env,
-                         cide_dir=folder, now=NOW)
-    assert code == 0 and (tmp_path / 'given' / f'cide-chat-2026-11-06-{sha[:7]}' / 'cide-chat.zip').is_file()
+        code = sinter.main(['chat-pack', '--out', str(tmp_path / 'given')], env=World(tmp_path / 'w').env,
+                         sinter_dir=folder, now=NOW)
+    assert code == 0 and (tmp_path / 'given' / f'sinter-chat-2026-11-06-{sha[:7]}' / 'sinter-chat.zip').is_file()
     assert out.getvalue().startswith('Chat pack ')
 
 
@@ -2042,7 +2042,7 @@ def test_compact_instructions_keep_decision_note_paths_last():
                     'words, date and artefact paths verbatim.')
 
 
-def test_project_report_portfolio_counts_states_and_splits_waits(real):  # j202: as the CIDE skill's portfolio
+def test_project_report_portfolio_counts_states_and_splits_waits(real):  # j202: as the Sinter skill's portfolio
     files, manifest, made = real
     packed = packed_text(files, 'project-report')
     skill, template = ' '.join(packed['SKILL.md'].split()), packed['report-template.md']

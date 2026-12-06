@@ -17,14 +17,14 @@ from old_home import (
     BACKUP_STAMP, FABLE_SHARE, HANDOFF_ID, LLAMA_BUILD, LLAMA_BYTES, LLAMA_MODEL, PLUGIN_OPTIONS, SESSION_ROLE, TEST_SLUG,
     TEST_SLUG_EXTRA, TOKENS_DB, WAL_ONLY_ROW, _meta_names, _session_named, _sessions_db)
 from test_migrate_apply import OUTSIDE_PID, STAMP, _edit_record, _home, _write_json, seams  # noqa: F401 (autouse)
-from cidelib import config, migrate, migrate_plan, migrate_plugins, migrate_quiet, migrate_store
-from cidelib import plan as planning
-from cidelib.migrate_plan import NOTHING_OLD, REHEARSAL_LINE, ROLLBACK_FILE, STEPS, USED_STAMP_FILES
-from cidelib.migrate_quiet import Proc
-from cidelib.migrate_store import (
+from sinterlib import config, migrate, migrate_plan, migrate_plugins, migrate_quiet, migrate_store
+from sinterlib import plan as planning
+from sinterlib.migrate_plan import NOTHING_OLD, REHEARSAL_LINE, ROLLBACK_FILE, STEPS, USED_STAMP_FILES
+from sinterlib.migrate_quiet import Proc
+from sinterlib.migrate_store import (
     CRASH_INSTALLED, CRASH_MARKER, CRASH_NEW_DIR, INSTALLED_FILE, RECORD_FILE, SAVED_DIR, BulkList, CreatedList, NewDirs,
     Record, read_end, read_saved)
-from cidelib.old_names import (
+from sinterlib.old_names import (
     MIGRATED_MARK, MIGRATION_DIR, NEW_AG_PLUGIN, NEW_BEFORE_FIELD, NEW_ENV_PREFIX, NEW_HANDOFF_ALLOW, NEW_INSTALLER,
     NEW_MARKETPLACE, NEW_RECORD_KEY, NEW_SESSION_PREFIX, NEW_STATE, OLD_AG_PLUGIN, OLD_BEFORE_FIELD, OLD_ENV_PREFIX,
     OLD_HANDOFF_ALLOW, OLD_MARKETPLACE, OLD_RECORD_ID, OLD_RECORD_KEY, OLD_SESSION_PREFIX, OLD_STATE)

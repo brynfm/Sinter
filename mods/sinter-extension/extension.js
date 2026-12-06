@@ -1,0 +1,984 @@
+// Generated from extension.ts by mods/build/build.mts: edit the .ts and rebuild.
+// The session board in VS Code's secondary side bar: the coordinator mod's page (coordinator/dashboard), shown in a
+// webview from the project's `.claude/session-roles/dashboard`, with its data posted in whenever the mod rewrites
+// board-data.js. A mod cannot draw in VS Code; this small extension is the drawing surface. In a remote window it
+// also raises the mod's notifications, which the system would show on the remote machine.
+'use strict'
+
+
+
+
+
+
+
+const vscode                          = require('vscode')
+const fs                           = require('node:fs')
+const path                             = require('node:path')
+const crypto                               = require('node:crypto')
+const os                           = require('node:os')
+const childProcess                                      = require('node:child_process') // called through the module, so a test's stand-in is seen
+const {
+  parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalFor, sessionOf,
+  askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, terminalOptions, terminalAsk,
+  openAllTargets, tabOwner, seenMerge, clearLineKeys,
+}           = require('./board.js')
+
+
+
+const LOOK_AGAIN_MS = 30_000 // no board yet: look for one this often
+const POLL_MS = 3_000 // how often the data and page files are checked for a change
+const PAGE_FILES = ['index.html', 'style.css', 'app.js']
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const CLAUDE_PANEL = /claudeVSCodePanel$/ // Claude Code's session tabs (VS Code reports `mainThreadWebview-<type>`)
+const NOTIFIED = 'notified.json' // beside board-data.js: the last notice any window on this board raised
+const TERMINAL_ASK = 'open-terminal.json' // beside board-data.js: the session pane's Open terminal (coordinator/hooks/pane.ts)
+const REOPEN_ASK = 'reopen.json' // beside board-data.js: the coordinator asks a closed session reopened (pane.ts REOPEN_ASK)
+const REOPEN_CLAIMED = 'reopen.claimed.json' // the ask, renamed by the window that took it: Python still holds its place (R21)
+// j169: names from sessions_base (PRESENCE_FILE, OPENED_FILE, CLOSE_FILE, CLOSE_CLAIMED_FILE), all beside board-data.js.
+const PRESENCE = 'presence.json' // {at: ISO}: a window of this project was focused then; Python's away rule reads it
+const PRESENCE_WRITE_MS = 60_000 // rewritten this often while focused: well inside sessions_base PRESENT_MINUTES
+const SEEN = 'seen.json' // {id: ISO} (j209): the Claude tab in front while focused and active; Python's finished-not-seen rule reads it
+const OPENED = 'opened.json' // {id: openedAt ms}: sessions the coordinator's reopen ask opened; Python's autoClose reads it
+const OPENED_KEEP_MS = 7 * 24 * 3_600_000 // older entries are pruned on each write
+const CLOSE_ASK = 'close.json' // {id, at}: sessions.py close-ask asks a coordinator-opened idle session's tab closed
+const CLOSE_CLAIMED = 'close.claimed.json' // the close ask, renamed by the window that took it
+const MOST_RAISED = 3 // at once; the mod already sums a crowd into one
+const STATE_TIMEOUT_MS = 15_000 // sessions.py state reads the records and the files: seconds at most
+// Close's fresh sessions.py board --json (final review M-d): 0.3 s, 84 kB measured 2026-11-24; can take seconds (git
+// lookups up to 5 s per idle review job), far past state's.
+const CLOSE_CHECK_TIMEOUT_MS = 60_000
+const REOPEN_HOLD_MS = 30_000 // after a reopen, its session's record may lag its tab: no second one meanwhile
+const BOARD_JSON_MAX = 64 * 1024 * 1024 // sessions.py board --json: 84 kB measured 2026-11-24; execFile's default is 1 MB
+const OPEN_ALL_GAP_MS = 1_000 // open all: between two tabs, so each shown loads before the next takes the front
+
+// tmux on this machine: its version answers. Asked when a terminal is made, which is rare.
+const hasTmux = ()          => {
+  try {
+    childProcess.execFileSync('tmux', ['-V'], { stdio: 'ignore', timeout: 3000 })
+    return true
+  } catch {
+    return false
+  }
+}
+
+// The shell a terminal runs, as far as known (j442): the one VS Code detected (`state.shell`, VS Code 1.98+, newer than
+// these typings), else the one it was made with, else, on Windows, the default profile's name.
+const shellOf = (terminal             )                => {
+  const detected = (terminal.state                                   )?.shell
+  if (typeof detected === 'string' && detected) return detected
+  const options = terminal.creationOptions
+  if (options && typeof options.shellPath === 'string' && options.shellPath) return options.shellPath
+  if (process.platform !== 'win32') return null
+  const profile = vscode.workspace.getConfiguration('terminal.integrated').get         ('defaultProfile.windows')
+  return typeof profile === 'string' && profile ? profile : null
+}
+
+// A Claude Code session tab; Claude Code's session tabs in this window.
+const isClaudeTab = (tab        )          =>
+  tab.input instanceof vscode.TabInputWebview && CLAUDE_PANEL.test(tab.input.viewType)
+const claudeTabs = ()           => vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(isClaudeTab)
+
+class BoardView                                   {
+
+
+
+
+
+
+
+
+
+
+  constructor() {
+    this.view = null
+    this.folder = null
+    this.watched = []
+    this.lookAgain = null
+    this.latest = null // the last data posted in: a run click is checked against it (S12)
+    this.reopening = new Map() // session id -> until when another reopen of it is ignored (ms)
+    this.closing = new Set() // session ids whose close is being checked: a second click waits for the first
+    // Session ids this window opened on the coordinator's ask (j169 D7): only these may it close on a close ask. Gone on
+    // reload, as the processes it opened are.
+    this.openedHere = new Set()
+    this.openingAll = false // open all is going through the tabs
+  }
+
+  locate()                {
+    const setting = vscode.workspace.getConfiguration('claudeBoard').get('dashboardFolder', '')
+    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
+    return findFolder(roots, setting, p => fs.existsSync(p))
+  }
+
+  // Every message to the page goes through here: the protocol is messages.ts.
+  post(message                  )       {
+    void this.view?.webview.postMessage(message)
+  }
+
+  resolveWebviewView(view                )       {
+    this.view = view
+    view.onDidDispose(() => {
+      this.stop()
+      this.view = null
+    })
+    // The page asks for the data once it has loaded, including after the view was hidden and shown again.
+    view.webview.onDidReceiveMessage((received         ) => {
+      const message = received                                   // webview content: each handler checks what it uses
+      if (message && message.type === 'ready') this.send(true)
+      if (message && message.type === 'open') this.openSession(message.id, message.name)
+      if (message && message.type === 'request') this.request(message)
+      if (message && message.type === 'terminal') this.terminal(message.id)
+      if (message && message.type === 'run') this.run(message.session, message.ask)
+      if (message && message.type === 'reopen') this.reopen(message.id)
+      if (message && message.type === 'close') this.close(message.id)
+      if (message && message.type === 'openAll') void this.openAll()
+    })
+    this.show()
+  }
+
+  show()       {
+    if (!this.view) return
+    this.stop()
+    const folder = this.locate()
+    const webview = this.view.webview
+    if (!folder || !fs.existsSync(path.join(folder, 'index.html'))) {
+      this.folder = null
+      webview.options = { enableScripts: false }
+      webview.html = waitingHtml(folder)
+      this.lookAgain = setTimeout(() => this.show(), LOOK_AGAIN_MS)
+      return
+    }
+    this.folder = folder
+    const root = vscode.Uri.file(folder)
+    webview.options = { enableScripts: true, localResourceRoots: [root] }
+    webview.html = pageHtml(fs.readFileSync(path.join(folder, 'index.html'), 'utf8'), {
+      styleUri: webview.asWebviewUri(vscode.Uri.joinPath(root, 'style.css')).toString(),
+      scriptUri: webview.asWebviewUri(vscode.Uri.joinPath(root, 'app.js')).toString(),
+      cspSource: webview.cspSource,
+      nonce: crypto.randomBytes(16).toString('hex'),
+    })
+    this.watch(path.join(folder, 'board-data.js'), () => this.send(true))
+    // The mod copies a new page in when it loads: show the new one.
+    for (const file of PAGE_FILES) this.watch(path.join(folder, file), () => this.show())
+  }
+
+  watch(file        , onChange            )       {
+    const listener           = (now, before) => {
+      if (now.mtimeMs !== before.mtimeMs) onChange()
+    }
+    fs.watchFile(file, { interval: POLL_MS }, listener)
+    this.watched.push([file, listener])
+  }
+
+  stop()       {
+    for (const [file, listener] of this.watched) fs.unwatchFile(file, listener)
+    this.watched = []
+    clearTimeout(this.lookAgain ?? undefined)
+    this.lookAgain = null
+  }
+
+  // Post the data in; a file caught half-written is read again a second later, once.
+  send(retry         )       {
+    if (!this.view || !this.folder) return
+    let text
+    try {
+      text = fs.readFileSync(path.join(this.folder, 'board-data.js'), 'utf8')
+    } catch {
+      return // not written yet: the page says so
+    }
+    const data = parseData(text)
+    if (data) {
+      this.latest = data
+      this.post({ type: 'board', data })
+      this.postPending()
+      this.postTerminals()
+    } else if (retry) setTimeout(() => this.send(false), 1000)
+  }
+
+  // Which sessions on the board have a terminal open: the page marks their rows.
+  postTerminals()       {
+    if (!this.view || !this.latest || !this.latest.board) return
+    const board = this.latest.board
+    const ids = [...(board.sessions || []), ...(board.coordinator ? [board.coordinator] : [])]
+      .map(s => sessionOf(this.latest, s.id))
+      .filter((s)                  => Boolean(s && terminalFor(vscode.window.terminals, s.shortId)))
+      .map(s => s.id)
+    this.post({ type: 'terminals', ids })
+  }
+
+  // A session's own terminal (S11), opened in its project folder the first time; on Linux with tmux, attached to its
+  // tmux session, which outlives it (user, 2026-10-15). Windows: VS Code's own terminals, which a window reload keeps.
+  terminalOf(session            , data                      , folder        )              {
+    const found = terminalFor(vscode.window.terminals, session.shortId)
+    if (found) return found
+    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
+    const tmux = process.platform !== 'win32' && hasTmux()
+    if (process.platform !== 'win32' && !tmux)
+      vscode.window.setStatusBarMessage('tmux not found: a plain terminal, which ends when it is closed.', 8000)
+    const project = data && data.board ? data.board.projectName : null
+    return vscode.window.createTerminal(terminalOptions(session, project, projectFolder(folder, roots), tmux))
+  }
+
+  // term: the session's Claude tab and its terminal together (user, 2026-10-14), the tab first so the terminal
+  // keeps the focus; quiet when the tab is not in this window, as a run click is. The pane's ask brings its own data and
+  // folder: the side bar may be closed.
+  terminal(id        , data                       = this.latest, folder                = this.folder)       {
+    if (!folder || typeof id !== 'string' || !SESSION_ID.test(id)) return
+    const session = sessionOf(data, id)
+    if (!session) return
+    if (session.name) this.openSession(id, session.name, true)
+    this.terminalOf(session, data, folder).show()
+    this.postTerminals()
+  }
+
+  // A command a session asked the user to run, typed into its terminal unrun: the user reads it and presses Enter.
+  // Only what the latest data still holds (S12), and only printable ASCII (S13), whatever the data file says. Whatever
+  // the user had typed there is cleared first (j442), so the command lands alone.
+  run(id        , ask        )       {
+    if (!this.folder || typeof id !== 'string' || !SESSION_ID.test(id)) return
+    const session = askMatches(this.latest, id, ask)
+    if (!session) {
+      vscode.window.setStatusBarMessage('That request changed: look again.', 5000)
+      return
+    }
+    if (!printable(ask.run)) {
+      vscode.window.setStatusBarMessage('That command is not printable ASCII: nothing was typed.', 5000)
+      return
+    }
+    if (session.name) this.openSession(id, session.name, true)
+    const terminal = this.terminalOf(session, this.latest, this.folder)
+    terminal.show()
+    terminal.sendText(clearLineKeys(process.platform, shellOf(terminal)) + ask.run, false)
+    this.postTerminals()
+  }
+
+  // A control's click (the day's limit and total, the budget's week): a request file in the board's `requests`
+  // folder, which the coordinator mod gives to `sessions.py requests` within ten seconds. Written whole (a temporary
+  // name, then renamed), so neither reads half of one.
+  request(message             )       {
+    if (!this.view || !this.folder) return
+    const now = Date.now()
+    const body = requestBody(message, now)
+    if (!body) return
+    const folder = path.join(this.folder, 'requests')
+    try {
+      fs.mkdirSync(folder, { recursive: true })
+    } catch {
+      // writeAtomic says so below.
+    }
+    if (!writeAtomic(path.join(folder, requestName(now)), JSON.stringify(body)))
+      vscode.window.setStatusBarMessage('Could not write the request: the board folder is read-only or gone.', 5000)
+    this.postPending()
+  }
+
+  // How many requests wait for the coordinator mod: the page says so under its controls while any do.
+  postPending()       {
+    if (!this.view || !this.folder) return
+    let count = 0
+    try {
+      count = fs.readdirSync(path.join(this.folder, 'requests')).filter(name => name.endsWith('.json')).length
+    } catch {
+      // No folder: none ever written.
+    }
+    this.post({ type: 'pending', count })
+  }
+
+  // A closed session's conversation in a Claude tab (spec D3): only one the latest board lists as not running, with no
+  // Claude tab of its name here, and only when `sessions.py state` says not running at that moment (S5): Claude Code
+  // starts a second copy of a running one. One check at a time per session. The coordinator's ask (ReopenAsks) brings
+  // its own data and folder: the side bar may be closed. It opens as a click does: Claude Code's editor.open has no
+  // way to keep the focus where it is (j161 4b: it never passes preserveFocus). `asked`: the coordinator's ask, whose
+  // open, once it resolves, is recorded as coordinator-opened (j169 D3); a click never is.
+  reopen(id        , data                       = this.latest, folder                = this.folder, asked = false)       {
+    if (!folder || typeof id !== 'string' || !SESSION_ID.test(id)) return
+    if ((this.reopening.get(id) || 0) > Date.now()) return
+    const allowed = reopenAllowed(data, id, claudeTabs().map(tab => tab.label))
+    if (!allowed.ok) {
+      vscode.window.setStatusBarMessage(allowed.why, 5000)
+      return
+    }
+    const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
+    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
+    const options = { cwd: projectFolder(folder, roots), timeout: STATE_TIMEOUT_MS, windowsHide: true }
+    this.reopening.set(id, Infinity)
+    childProcess.execFile(python, [script, 'state', id], options, (error, stdout) => {
+      const said = String(stdout || '').trim()
+      if (!error && said === 'not running') {
+        const openedAt = Date.now() // before editor.open: a late resolve must not pass the start of the run it made
+        this.reopening.set(id, openedAt + REOPEN_HOLD_MS)
+        void Promise.resolve(vscode.commands.executeCommand('claude-vscode.editor.open', id)).then(() => {
+          if (asked) this.recordOpened(id, folder, openedAt)
+          else this.forgetOpened(id, folder) // reopened by hand: the user's, never auto-closed (review M2)
+        }, () => vscode.window.setStatusBarMessage(`Could not open ${allowed.name}.`, 5000))
+        return
+      }
+      this.reopening.delete(id)
+      vscode.window.setStatusBarMessage(said === 'running' ? `${allowed.name} is running somewhere: not opened here.`
+        : `Could not tell whether ${allowed.name} is running: not opened.`, 5000)
+    })
+  }
+
+  // A coordinator-asked open that resolved (j169 D3): this window's set, and `opened.json` for Python's autoClose rule.
+  // `openedAt` replaces any older entry of the id (review I1): every recorded open followed `state` = not running, so
+  // it is a new run; an old entry (closed by hand, reload, quit since) would keep that run from ever auto-closing.
+  // Entries past OPENED_KEEP_MS go. Unreadable or damaged: rewritten with this entry alone.
+  recordOpened(id        , folder        , openedAt        )       {
+    this.openedHere.add(id)
+    const kept = this.openedEntries(folder, Date.now())
+    kept[id] = openedAt
+    writeAtomic(path.join(folder, OPENED), JSON.stringify(kept))
+  }
+
+  // opened.json's entries younger than OPENED_KEEP_MS, ms integers; {} when missing or damaged.
+  openedEntries(folder        , now        )                         {
+    let before          = null
+    try {
+      before = JSON.parse(fs.readFileSync(path.join(folder, OPENED), 'utf8'))
+    } catch {
+      // None yet, or damaged: start again.
+    }
+    const kept                         = {}
+    if (before && typeof before === 'object' && !Array.isArray(before))
+      for (const [key, at] of Object.entries(before))
+        if (typeof at === 'number' && Number.isFinite(at) && at > now - OPENED_KEEP_MS) kept[key] = Math.round(at)
+    return kept
+  }
+
+  // Close (j161 Part 3, user 2026-11-23: an idle tab costs about 1 GB): one click on a canClose row closes that
+  // session's one Claude tab here. Checked on the latest board (closeAllowed: canClose, not the coordinator, one tab
+  // only it could own), then again on a fresh `sessions.py board --json`: `state` says only running or not, so the
+  // fresh board's canClose is the busy and work re-check (idle long enough, nothing queued, sessions.py's rule). Only
+  // the tab closes; nothing is killed.
+  close(id        , folder                = this.folder)       {
+    if (!folder || typeof id !== 'string' || !SESSION_ID.test(id) || this.closing.has(id)) return
+    const allowed = closeAllowed(this.latest, id, claudeTabs().map(tab => tab.label))
+    if (!allowed.ok) {
+      vscode.window.setStatusBarMessage(allowed.why, 5000)
+      return
+    }
+    this.closeFresh(id, allowed.name, folder, false)
+  }
+
+  // The coordinator's close ask (j169 D7), claimed by this window after its own checks (CloseAsks): the same fresh
+  // board check as a click, plus that board's autoClose for the row.
+  closeAsked(id        , name        , folder        )       {
+    if (this.closing.has(id)) return
+    this.closeFresh(id, name, folder, true)
+  }
+
+  // Both closes: a fresh `sessions.py board --json`, then closeChecked.
+  closeFresh(id        , name        , folder        , auto         )       {
+    const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
+    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
+    const options = { cwd: projectFolder(folder, roots), timeout: CLOSE_CHECK_TIMEOUT_MS, windowsHide: true, maxBuffer: BOARD_JSON_MAX }
+    // Ledger 5 c1: the id leaves `closing` on every path, a synchronous execFile throw too: else Close is dead until reload.
+    this.closing.add(id)
+    let asked = false
+    try {
+      childProcess.execFile(python, [script, 'board', '--json'], options, (error, stdout) => {
+        try {
+          this.closeChecked(id, name, error ? null : String(stdout || ''), auto ? folder : null)
+        } finally {
+          this.closing.delete(id)
+        }
+      })
+      asked = true
+    } catch {
+      vscode.window.setStatusBarMessage(`Could not check ${name}: not closed.`, 5000)
+    } finally {
+      if (!asked) this.closing.delete(id)
+    }
+  }
+
+  // Close, the fresh board read (null: it failed): closeAllowed again, then that one tab. Ledger 5 c3: a close that took
+  // says so, as Reopen's messages do. `askFolder` set = the coordinator's close ask (j169 D7) from that board folder:
+  // also the fresh row's autoClose (Python re-checks away, remote, canClose, no stuck line or question) and still this
+  // window's open; once closed, the id leaves this window's set and opened.json (spec m2: kept until seen closed), so a
+  // later open records anew.
+  closeChecked(id        , name        , stdout               , askFolder                = null)       {
+    let board                         = null
+    try {
+      board = stdout === null ? null : JSON.parse(stdout) // sessions.py board_data: the board as the mod posts it
+    } catch {
+      board = null
+    }
+    if (!board || typeof board !== 'object') {
+      vscode.window.setStatusBarMessage(`Could not check ${name}: not closed.`, 5000)
+      return
+    }
+    if (askFolder) {
+      const row = (board.sessions || []).find(s => s && s.id === id)
+      if (!row || row.autoClose !== true || !this.openedHere.has(id)) {
+        vscode.window.setStatusBarMessage(`${name} is no longer marked auto close: not closed.`, 5000)
+        return
+      }
+    }
+    const tabs = claudeTabs()
+    const again = closeAllowed({ board }, id, tabs.map(tab => tab.label))
+    const tab = again.ok ? tabs.find(t => t.label === again.label) : undefined
+    if (!again.ok || !tab) {
+      vscode.window.setStatusBarMessage(again.ok ? `${name} is not open in this window.` : again.why, 5000)
+      return
+    }
+    void Promise.resolve(vscode.window.tabGroups.close(tab)).then(closed => {
+      if (closed === false) {
+        vscode.window.setStatusBarMessage(`Could not close ${again.name}.`, 5000)
+        return
+      }
+      if (askFolder) this.forgetOpened(id, askFolder)
+      vscode.window.setStatusBarMessage(askFolder ? `Closed ${again.name} (coordinator).` : `Closed ${again.name}.`, 5000)
+    }, () => vscode.window.setStatusBarMessage(`Could not close ${again.name}.`, 5000))
+  }
+
+  // A session no longer the coordinator's to close (closed by its ask, or reopened by hand): out of this window's set
+  // and opened.json.
+  forgetOpened(id        , folder        )       {
+    this.openedHere.delete(id)
+    const kept = this.openedEntries(folder, Date.now())
+    if (!(id in kept)) return
+    delete kept[id]
+    writeAtomic(path.join(folder, OPENED), JSON.stringify(kept))
+  }
+
+  // open all (user, 2026-10-16): after a window reload the Claude tabs are back but each loads only once shown; this
+  // shows each board session's tab here in turn, paced, the one in front at the press last. A session with no tab here
+  // is left alone (reopen is its own). The page hears how far it got.
+  async openAll()                {
+    if (this.openingAll || !this.view) return
+    const tabs = claudeTabs()
+    const group = vscode.window.tabGroups.activeTabGroup
+    const active = group && group.activeTab
+    const front = active && tabs.some(tab => tab.label === active.label) ? active.label : null
+    const targets = openAllTargets(this.latest, tabs.map(tab => tab.label), front).filter(t => SESSION_ID.test(t.id))
+    const say = (done        )       => this.post({ type: 'openAll', done, total: targets.length })
+    this.openingAll = true
+    try {
+      for (let done = 0; done < targets.length; done++) {
+        if (done > 0) await new Promise(resolve => setTimeout(resolve, OPEN_ALL_GAP_MS))
+        say(done)
+        await Promise.resolve(vscode.commands.executeCommand('claude-vscode.editor.open', targets[done].id)).catch(() => {})
+      }
+    } finally {
+      this.openingAll = false
+    }
+    say(targets.length)
+  }
+
+  // Bring a session's Claude Code tab forward. Claude Code's own command reveals the tab when the session has one
+  // here, but given a session open nowhere in this window it starts a second copy of it: so only a session with a
+  // Claude tab of its name in this window is asked for. `quiet`: say nothing when it is not open here.
+  openSession(id        , name               , quiet = false)       {
+    if (typeof id !== 'string' || !SESSION_ID.test(id)) return
+    if (typeof name !== 'string' || !name) { // no tab title to find it by (board truth §6)
+      if (!quiet) vscode.window.setStatusBarMessage(`${id.slice(0, 8)} has no name yet, so its Claude tab cannot be found.`, 5000)
+      return
+    }
+    if (!claudeTabs().some(tab => tabNames(tab.label, name))) {
+      if (!quiet) vscode.window.setStatusBarMessage(`${name} is not open in this window.`, 5000)
+      return
+    }
+    void Promise.resolve(vscode.commands.executeCommand('claude-vscode.editor.open', id)).catch(() =>
+      vscode.window.setStatusBarMessage(`Could not bring ${name} forward.`, 5000))
+  }
+
+  // VS Code's theme, for the pages a browser opens: beside the board and any roadmap. A failed write: that tab keeps its own.
+  writeTheme()       {
+    const folder = this.folder || this.locate()
+    if (!folder) return
+    const kind = vscode.window.activeColorTheme?.kind
+    const text = themeScript(vscode.workspace.getConfiguration().get('workbench.colorTheme'), kind === 1 || kind === 4) // Light, HighContrastLight
+    for (const target of [folder, path.join(folder, '..', 'roadmap')]) {
+      try {
+        if (fs.existsSync(target) && (!fs.existsSync(path.join(target, 'theme.js')) || fs.readFileSync(path.join(target, 'theme.js'), 'utf8') !== text))
+          fs.writeFileSync(path.join(target, 'theme.js'), text)
+      } catch {
+        // Read-only or gone: nothing to show it in.
+      }
+    }
+  }
+
+  openInBrowser()       {
+    this.writeTheme()
+    const folder = this.folder || this.locate()
+    if (!folder) {
+      void vscode.window.showInformationMessage(
+        'There is no session board yet. The coordinator mod writes it from the session that holds the coordinator role.')
+      return
+    }
+    void vscode.env.openExternal(vscode.Uri.file(path.join(folder, 'index.html')))
+  }
+
+  // The page `sessions.py roadmap` writes, in the board's sibling folder.
+  openRoadmap()       {
+    this.writeTheme()
+    const folder = this.folder || this.locate()
+    const page = folder ? path.join(folder, '..', 'roadmap', 'index.html') : null
+    if (!page || !fs.existsSync(page)) {
+      void vscode.window.showInformationMessage('No roadmap page yet: run sessions.py roadmap.')
+      return
+    }
+    void vscode.env.openExternal(vscode.Uri.file(page))
+  }
+}
+
+// A file in the board's folder, watched the side bar open or not; no board yet, looked for again every 30 s.
+// `instant`: also the folder's change events, where the system gives them, so a change is seen at once, not at the
+// next 3 s look (which stays, for a folder that gives none: a network drive, WSL on a Windows disk).
+         class BoardFile {
+
+
+
+
+
+
+
+
+  constructor(locate                     , name        , instant = false) {
+    this.locate = locate // where the board is now
+    this.name = name
+    this.instant = instant
+    this.file = null
+    this.listener = null
+    this.events = null
+    this.lookAgain = null
+  }
+
+
+
+  start()       {
+    this.stop()
+    const folder = this.locate()
+    if (!folder) {
+      this.lookAgain = setTimeout(() => this.start(), LOOK_AGAIN_MS)
+      return
+    }
+    this.file = path.join(folder, this.name)
+    this.listener = (now, before) => {
+      if (now.mtimeMs !== before.mtimeMs) this.check()
+    }
+    fs.watchFile(this.file, { interval: POLL_MS }, this.listener)
+    if (this.instant) this.watchFolder(folder)
+    this.check()
+  }
+
+  watchFolder(folder        )       {
+    try {
+      this.events = fs.watch(folder, (_event, name) => {
+        if (!name || name === this.name) this.check()
+      })
+      this.events.on('error', () => this.stopEvents())
+    } catch {
+      this.events = null
+    }
+  }
+
+  stopEvents()       {
+    if (this.events) this.events.close()
+    this.events = null
+  }
+
+  stop()       {
+    if (this.listener && this.file) fs.unwatchFile(this.file, this.listener)
+    this.listener = null
+    this.stopEvents()
+    clearTimeout(this.lookAgain ?? undefined)
+    this.lookAgain = null
+  }
+}
+
+// The mod's notifications raised as VS Code ones, the side bar open or not: plain information messages, which hide
+// by themselves into the bell. Two windows on one board share `notified.json`, so each notice comes once.
+class Notices extends BoardFile {
+
+
+  constructor(locate                     ) {
+    super(locate, 'board-data.js')
+    this.since = Date.now() // a notice from before this window opened is old news
+  }
+
+  check()       {
+    const mode = vscode.workspace.getConfiguration('claudeBoard').get('notify', 'remote')
+    if (!this.file || !notifies(mode, vscode.env.remoteName)) return
+    let data
+    try {
+      data = parseData(fs.readFileSync(this.file, 'utf8'))
+    } catch {
+      return
+    }
+    if (!data) return // caught half-written: the next rewrite brings it
+    const shared = path.join(path.dirname(this.file), NOTIFIED)
+    let shown = 0
+    try {
+      shown = Number(JSON.parse(fs.readFileSync(shared, 'utf8')).last) || 0
+    } catch {
+      // No window has raised one yet.
+    }
+    const { fresh, last } = freshNotices(data.mod.notices, { since: this.since, shown })
+    if (last !== shown) writeAtomic(shared, JSON.stringify({ last }))
+    for (const notice of fresh.slice(-MOST_RAISED)) void vscode.window.showInformationMessage(noticeMessage(notice))
+  }
+}
+
+// An ask the mod writes beside the board's data, {id, at}: of two windows on one board only the one whose claim
+// succeeds acts on it. A stale ask is claimed and dropped; one caught mid-write is left for its next change.
+         class BoardAsk extends BoardFile {
+
+
+  constructor(locate                     , name        , board           ) {
+    super(locate, name, true) // a press waits on it (user, 2026-10-16: 3 s felt laggy)
+    this.board = board
+  }
+
+  // Takes the ask from the other windows; false when another window took it first.
+
+
+
+
+  check()       {
+    const file = this.file
+    if (!file) return // not started: nothing to read
+    let text
+    try {
+      text = fs.readFileSync(file, 'utf8')
+    } catch {
+      return // none waiting
+    }
+    const id = terminalAsk(text, Date.now())
+    if (id === undefined) return
+    if (!this.claim(file)) return
+    if (id) this.open(id, path.dirname(file), true)
+  }
+
+  // The data caught half-written is read again a second later, once.
+  open(id        , folder        , retry         )       {
+    let data = null
+    try {
+      data = parseData(fs.readFileSync(path.join(folder, 'board-data.js'), 'utf8'))
+    } catch {
+      return // no board data: no session to open
+    }
+    if (data) this.act(id, data, folder)
+    else if (retry) setTimeout(() => this.open(id, folder, false), 1000)
+  }
+}
+
+// The session pane's Open terminal (user, 2026-10-16): the window that deletes the ask opens that session's terminal
+// as term does.
+class TerminalAsks extends BoardAsk {
+  constructor(locate                     , board           ) {
+    super(locate, TERMINAL_ASK, board)
+  }
+
+  claim(file        )          {
+    try {
+      fs.unlinkSync(file)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  act(id        , data               , folder        )       {
+    this.board.terminal(id, data, folder)
+  }
+}
+
+// The coordinator's reopen (j161): the window that renames reopen.json to reopen.claimed.json reopens the session as
+// the Reopen click does, same checks. The rename replaces an earlier claimed file; it fails only when the ask is gone,
+// taken by another window. The claimed file stays, opened or refused: Python counts it as the session's held place
+// until it registers or the wait lapses, and the mod counts a refused one as a failed attempt.
+class ReopenAsks extends BoardAsk {
+  constructor(locate                     , board           ) {
+    super(locate, REOPEN_ASK, board)
+  }
+
+  claim(file        )          {
+    try {
+      fs.renameSync(file, path.join(path.dirname(file), REOPEN_CLAIMED))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  act(id        , data               , folder        )       {
+    this.board.reopen(id, data, folder, true)
+  }
+}
+
+// The coordinator's close ask (j169 D7, `sessions.py close-ask` writes it): taken only by the window that opened that
+// session on a coordinator ask (its `openedHere`) and holds its one Claude tab (closeAllowed on board-data.js, as
+// BoardAsk.open reads it: never the side bar's `latest`). Any other window leaves the file alone, so a same-label tab
+// elsewhere is never closed. Claim = rename to close.claimed.json, which stays, closed or refused. A stale ask: claimed
+// and dropped by the owner window only.
+class CloseAsks extends BoardAsk {
+  constructor(locate                     , board           ) {
+    super(locate, CLOSE_ASK, board)
+  }
+
+  claim(file        )          {
+    try {
+      fs.renameSync(file, path.join(path.dirname(file), CLOSE_CLAIMED))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  check(retry = true)       {
+    const file = this.file
+    if (!file) return
+    let text
+    try {
+      text = fs.readFileSync(file, 'utf8')
+    } catch {
+      return // none waiting
+    }
+    let asked          = null
+    try {
+      asked = JSON.parse(text)
+    } catch {
+      return // caught mid-write: left for its next change
+    }
+    const id = asked && typeof asked === 'object' && 'id' in asked && typeof asked.id === 'string' ? asked.id : null
+    if (!id || !this.board.openedHere.has(id)) return // not this window's open: another window's, or none
+    if (terminalAsk(text, Date.now()) !== id) {
+      if (this.claim(file)) vscode.window.setStatusBarMessage('A close ask came too late: not acted on.', 5000)
+      return
+    }
+    const folder = path.dirname(file)
+    let data = null
+    try {
+      data = parseData(fs.readFileSync(path.join(folder, 'board-data.js'), 'utf8'))
+    } catch {
+      return // no board data: nothing to check against
+    }
+    if (!data) {
+      if (retry) setTimeout(() => this.check(false), 1000) // caught half-written: once more a second later
+      return
+    }
+    const allowed = closeAllowed(data, id, claudeTabs().map(tab => tab.label))
+    if (!allowed.ok) return // no tab of it here (or one it cannot tell apart): another window may hold it
+    if (this.claim(file)) this.board.closeAsked(id, allowed.name, folder)
+  }
+
+  act()       {
+    // check() acts itself: its ownership checks come before the claim.
+  }
+}
+
+// This project's VS Code was in use (j169 D1): `presence.json` {at} on a start, on each window state change, and every
+// PRESENCE_WRITE_MS while focused AND active; nothing otherwise. `focused` = OS foreground only: a window left in front
+// stayed present all evening (final review I1); `active` = interacted with lately (VS Code drops it after a short idle).
+// Python counts away = remote on and no presence within PRESENT_MINUTES. No board folder: nothing written.
+// j209 U2: under the same gate, and on a tab change, the Claude tab in front is stamped seen (`seen.json`) for the one
+// board session owning its label (tabOwner) on the board data this window holds (`latest`: BoardView's, posted to
+// its view; review M4: no file read per tab event; none held: board-data.js read); none or two owners: nothing. Python's
+// finished_unseen reads the stamps.
+class Presence {
+
+
+
+
+  constructor(locate                     , latest                            ) {
+    this.locate = locate
+    this.latest = latest
+    this.timer = null
+  }
+
+  start()       {
+    this.stop()
+    this.write(vscode.window.state)
+    this.timer = setInterval(() => this.write(vscode.window.state), PRESENCE_WRITE_MS)
+  }
+
+  write(state                )       {
+    if (!state.focused || !state.active) return
+    const folder = this.locate()
+    if (!folder) return
+    writeAtomic(path.join(folder, PRESENCE), JSON.stringify({ at: new Date().toISOString() }))
+    this.stampSeen(folder)
+  }
+
+  stampSeen(folder        )       {
+    const group = vscode.window.tabGroups.activeTabGroup
+    const front = group && group.activeTab
+    if (!front || !isClaudeTab(front)) return
+    const id = tabOwner(this.latest() ?? this.readBoard(folder), front.label)
+    if (!id || !SESSION_ID.test(id)) return
+    const file = path.join(folder, SEEN)
+    let text                = null
+    try {
+      text = fs.readFileSync(file, 'utf8')
+    } catch {
+      text = null // none yet
+    }
+    writeAtomic(file, seenMerge(text, id, Date.now()))
+  }
+
+  // The board view never opened since a reload: no data held, so board-data.js once; unreadable -> null.
+  readBoard(folder        )                       {
+    try {
+      return parseData(fs.readFileSync(path.join(folder, 'board-data.js'), 'utf8'))
+    } catch {
+      return null
+    }
+  }
+
+  stop()       {
+    if (this.timer) clearInterval(this.timer)
+    this.timer = null
+  }
+}
+
+// A lost race between two windows costs one notice raised twice; a half-written note is never read. The temporary
+// name ends `.tmp`, never `.json`: no reader of `requests/` takes it. False when it could not be written.
+const writeAtomic = (file        , text        )          => {
+  const temp = `${file}.${process.pid}.tmp`
+  try {
+    fs.writeFileSync(temp, text)
+    fs.renameSync(temp, file)
+    return true
+  } catch {
+    return false // read-only or gone: a notice is still raised
+  }
+}
+
+// No board folder yet, so no style.css to load: the board's tokens are written into the style below by
+// mods/build/make_themes.py (the palette, at build time), a rule per theme as VS Code marks the body. The note
+// itself is the page's `.notice`. Never a colour typed here.
+const waitingHtml = (folder               )         => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<style>
+/* tokens:begin (generated: make_themes.py) */
+body {
+  --scrim: #0d1012;
+  --raised: #13161a;
+  --track: #1c2024;
+  --hover: #253542;
+  --line: #1f2225;
+  --outline: #31363b;
+  --text: #f2f4f5;
+  --text-dim: #cbced2;
+  --text-muted: #999fa6;
+  --ghost: #5e646a;
+  --accent: #8abee7;
+  --amber: #f6cf6d;
+  --red: #fb7668;
+  --tint-accent: rgba(138, 190, 231, 0.14);
+  --tint-amber: rgba(246, 207, 109, 0.14);
+  --tint-ghost: rgba(153, 159, 166, 0.25);
+  --tint-shine: rgba(242, 244, 245, 0.3);
+  --font: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --bold: 700;
+  color-scheme: dark;
+}
+body.vscode-light {
+  --scrim: #f1f4f6;
+  --raised: #ffffff;
+  --track: #e4e8ec;
+  --hover: #c9dcec;
+  --line: #dbdee2;
+  --outline: #bfc5ca;
+  --text: #101418;
+  --text-dim: #292e34;
+  --text-muted: #545c64;
+  --ghost: #80878e;
+  --accent: #00538b;
+  --amber: #7c5000;
+  --red: #ac1a1c;
+  --tint-accent: rgba(0, 83, 139, 0.14);
+  --tint-amber: rgba(124, 80, 0, 0.14);
+  --tint-ghost: rgba(84, 92, 100, 0.25);
+  --tint-shine: rgba(16, 20, 24, 0.3);
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --bold: 600;
+  color-scheme: light;
+}
+body[data-vscode-theme-name="Sinter Dark"] {
+  --scrim: #1d2228;
+  --raised: #242a30;
+  --track: #2c323a;
+  --hover: #334759;
+  --line: #2e3339;
+  --outline: #414950;
+  --text: #f5f7f9;
+  --text-dim: #d7dbe0;
+  --text-muted: #adb5be;
+  --ghost: #6e757e;
+  --accent: #8dc5f1;
+  --amber: #f7cb65;
+  --red: #ff948a;
+  --tint-accent: rgba(141, 197, 241, 0.14);
+  --tint-amber: rgba(247, 203, 101, 0.14);
+  --tint-ghost: rgba(173, 181, 190, 0.25);
+  --tint-shine: rgba(245, 247, 249, 0.3);
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --bold: 600;
+  color-scheme: dark;
+}
+/* tokens:end */
+  body { background: var(--scrim); color: var(--text-dim); margin: 0; font: 12px/1.45 var(--font); padding: 12px; }
+  p { border: 1px solid var(--outline); border-left: 3px solid var(--amber); padding: 10px 12px; margin: 0; }
+  b { color: var(--text); font-weight: var(--bold); }
+  code { color: var(--text-muted); font-family: inherit; overflow-wrap: anywhere; }
+</style></head>
+<body><p><b>No session board yet.</b> The coordinator mod writes it into
+<code>${escapeHtml(folder || '.claude/session-roles/dashboard')}</code> in this workspace, from the session that
+holds the coordinator role. This view looks again every 30 seconds.</p></body></html>`
+
+const HTML_ENTITIES                         = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }
+const escapeHtml = (text        )         => String(text).replace(/[&<>"]/g, c => HTML_ENTITIES[c])
+
+function activate(context                     )       {
+  const board = new BoardView()
+  const notices = new Notices(() => board.locate())
+  const asks = new TerminalAsks(() => board.locate(), board)
+  const reopens = new ReopenAsks(() => board.locate(), board)
+  const closes = new CloseAsks(() => board.locate(), board)
+  const presence = new Presence(() => board.locate(), () => board.latest)
+  notices.start()
+  asks.start()
+  reopens.start()
+  closes.start()
+  presence.start()
+  board.writeTheme()
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider('claudeBoard.view', board),
+    vscode.commands.registerCommand('claudeBoard.openInBrowser', () => board.openInBrowser()),
+    vscode.commands.registerCommand('claudeBoard.openRoadmap', () => board.openRoadmap()),
+    vscode.workspace.onDidChangeConfiguration(e => {
+      if (e.affectsConfiguration('workbench.colorTheme')) board.writeTheme()
+      if (!e.affectsConfiguration('claudeBoard')) return
+      board.show()
+      notices.start()
+      asks.start()
+      reopens.start()
+      closes.start()
+      presence.start()
+    }),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      board.show()
+      notices.start()
+      asks.start()
+      reopens.start()
+      closes.start()
+      presence.start()
+    }),
+    vscode.window.onDidChangeWindowState(state => presence.write(state)),
+    vscode.window.tabGroups.onDidChangeTabs(() => presence.write(vscode.window.state)), // j209: the tab in front seen
+    vscode.window.tabGroups.onDidChangeTabGroups(() => presence.write(vscode.window.state)),
+    vscode.window.onDidOpenTerminal(() => board.postTerminals()),
+    vscode.window.onDidCloseTerminal(() => board.postTerminals()),
+    { dispose: () => board.stop() },
+    { dispose: () => notices.stop() },
+    { dispose: () => asks.stop() },
+    { dispose: () => reopens.stop() },
+    { dispose: () => closes.stop() },
+    { dispose: () => presence.stop() },
+  )
+}
+
+function deactivate()       {}
+
+module.exports = { activate, deactivate }

@@ -7,11 +7,11 @@ import pytest
 
 import sessions_roadmap as roadmap
 
-CIDE = Path(__file__).resolve().parents[3]
-PAGE = CIDE / 'mods' / 'coordinator' / 'roadmap'
+SINTER = Path(__file__).resolve().parents[3]
+PAGE = SINTER / 'mods' / 'coordinator' / 'roadmap'
 SOURCES = ('app.ts', 'app.js', 'index.html', 'style.css')
 SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
-FONTS = CIDE / 'mods' / 'cide-extension' / 'fonts'
+FONTS = SINTER / 'mods' / 'sinter-extension' / 'fonts'
 URL = re.compile(r'''[a-z][a-z0-9+.-]*://[^\s"'`)]*|["'(]//[^\s"'`)]*|\bdata:(?:[a-z]+/|[,;])[^\s"'`)]*''',
                  re.IGNORECASE)  # data: with a mime type, `,` or `;`: never TypeScript's `data: RoadmapData`
 HEX = re.compile(r'#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z_])')  # a colour; not `#${id}` in a template text
@@ -108,15 +108,15 @@ def test_the_window_token_is_gone_with_the_boxes():
 
 
 def test_sessions_tier_runs_when_the_page_fonts_change():
-    tiers = json.loads((CIDE / '.claude' / 'tests.json').read_text(encoding='utf-8'))['targets']
-    assert 'mods/cide-extension/fonts/**' in next(tier for tier in tiers if tier['name'] == 'sessions')['inputs']
+    tiers = json.loads((SINTER / '.claude' / 'tests.json').read_text(encoding='utf-8'))['targets']
+    assert 'mods/sinter-extension/fonts/**' in next(tier for tier in tiers if tier['name'] == 'sessions')['inputs']
 
 
 def test_includes_list_every_page_file():
-    includes = json.loads((CIDE / 'skills' / 'sessions' / 'includes.json').read_text(encoding='utf-8'))
+    includes = json.loads((SINTER / 'skills' / 'sessions' / 'includes.json').read_text(encoding='utf-8'))
     wanted = {f'roadmap/{name}': f'mods/coordinator/roadmap/{name}' for name in roadmap.PAGE_FILES}
-    wanted |= {f'roadmap/{roadmap.FONTS_DIR}/{font.name}': f'mods/cide-extension/fonts/{font.name}'
+    wanted |= {f'roadmap/{roadmap.FONTS_DIR}/{font.name}': f'mods/sinter-extension/fonts/{font.name}'
                for font in FONTS.iterdir()}
     assert len(wanted) == len(roadmap.PAGE_FILES) + 3  # regular, bold, licence
     assert {inner: source for inner, source in includes.items() if inner.startswith('roadmap/')} == wanted
-    assert all((CIDE / source).is_file() for source in wanted.values())
+    assert all((SINTER / source).is_file() for source in wanted.values())

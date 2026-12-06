@@ -1,12 +1,12 @@
-# CIDE under a Team plan's Linux sandbox
+# Sinter under a Team plan's Linux sandbox
 
 A Team plan's server-managed policy can sandbox every Bash command Claude Code runs. This page says what that
-changes for CIDE and what to run where. Observed on Ubuntu with Claude Code 2.1.299 over VS Code Remote-SSH
+changes for Sinter and what to run where. Observed on Ubuntu with Claude Code 2.1.299 over VS Code Remote-SSH
 (CIDE #9; the fixes it lists are #5, #6, #7).
 
 ## Is this machine sandboxed?
 
-Inside a session, `python "<cide>/skills/sessions/skill/sessions.py" check` (`<cide>`: the folder holding `cide.py`; or the installed copy) prints a
+Inside a session, `python "<sinter>/skills/sessions/skill/sessions.py" check` (`<sinter>`: the folder holding `sinter.py`; or the installed copy) prints a
 `Bash sandboxed` line when it is, naming which `.claude` folders are read-only and the commands that need your own
 terminal. It fails when the project's sessions state cannot be written yet, with the one command that fixes it.
 
@@ -16,7 +16,7 @@ A sandboxed command sees `SANDBOX_RUNTIME=1`, plus `CLAUDE_CODE_HOST_HTTP_PROXY_
 ## What the policy sets
 
 - Every Bash command runs in bubblewrap; `dangerouslyDisableSandbox` is turned off, so no command can opt out.
-- `strictKnownMarketplaces: []` (an admin can still approve the mods: `cide.py admin-kit`, INSTALL.md): no plugin marketplace can be added, CIDE's own or the official one. So neither mod
+- `strictKnownMarketplaces: []` (an admin can still approve the mods: `sinter.py admin-kit`, INSTALL.md): no plugin marketplace can be added, Sinter's own or the official one. So neither mod
   runs: no guard (no subagent context cap) and no coordinator mod (no board writer, wakes or notices).
 - `blockReadsOutsideWorkingDirectories`, and the managed env `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`.
 - Network goes through a filtering proxy. `allowed_domains` is refused, and so is a GitHub API POST: issues are
@@ -25,13 +25,13 @@ A sandboxed command sees `SANDBOX_RUNTIME=1`, plus `CLAUDE_CODE_HOST_HTTP_PROXY_
 ## Files
 
 - Writable from Bash: the session's working folder (Unix ownership still applies: a root-owned project root stays
-  read-only), `$TMPDIR`, a few caches, and folders you own inside the project (`<project>/.cide`).
+  read-only), `$TMPDIR`, a few caches, and folders you own inside the project (`<project>/.sinter`).
 - Read-only from Bash: every `.claude` folder, the project's and `~/.claude` (`findmnt -T <project>/.claude` shows
-  the `ro` mount). That blocks `cide.py install` and any `sessions.py` command that writes under `.claude`.
+  the `ro` mount). That blocks `sinter.py install` and any `sessions.py` command that writes under `.claude`.
 - The Write and Edit tools are not sandboxed (permission rules govern them): they can edit a file Bash cannot.
 - The writable `.` follows the shell's current folder: a scratch folder outside the repo a command runs in prompts
   for each write, and each yes adds a one-off path to settings that the next install removes. Put the workspace's
-  scratch folder in your local list's `settings.permissions.additionalDirectories` (`<cide>/machine.local.json`
+  scratch folder in your local list's `settings.permissions.additionalDirectories` (`<sinter>/machine.local.json`
   over `machines/linux-sandbox.json`, INSTALL.md; CIDE #15).
 
 ## Processes
@@ -40,7 +40,7 @@ A sandboxed command sees `SANDBOX_RUNTIME=1`, plus `CLAUDE_CODE_HOST_HTTP_PROXY_
 - A fake sandbox (`bwrap --dev-bind / / --unshare-pid --proc /proc`) is not faithful (PID 1 is bwrap there): test
   detection in the real one.
 
-## What CIDE does about it
+## What Sinter does about it
 
 - Rules: the machine's CLAUDE.md takes `rules/sandbox.md`: how Claude runs commands so the policy prompts less (one
   plain command per call, files through its own tools, prompted interpreters batched into one script, scratch inside
@@ -51,7 +51,7 @@ A sandboxed command sees `SANDBOX_RUNTIME=1`, plus `CLAUDE_CODE_HOST_HTTP_PROXY_
 
 - Session records: a record written outside the sandbox is trusted, not checked against a process (#5). `check`
   says so.
-- Sessions state: run `sessions.py setup --state-dir .cide/session-roles` once from your own terminal. It moves the
+- Sessions state: run `sessions.py setup --state-dir .sinter/session-roles` once from your own terminal. It moves the
   state out of `.claude` and links it back, so every later `sessions.py` command works from inside the sandbox
   (#6). A write that still meets a read-only `.claude` prints one line saying what to run, not a traceback.
 - Plugins: the machine list takes the plugins' skills as copies instead (`third_party`, see
@@ -61,11 +61,11 @@ A sandboxed command sees `SANDBOX_RUNTIME=1`, plus `CLAUDE_CODE_HOST_HTTP_PROXY_
 - Board: with no coordinator mod, run `sessions.py board --publish --loop` as a background command in the
   coordinator's session (#7). Display only: no wakes, notices or side-bar controls.
 
-## Where the CIDE folder goes
+## Where the Sinter folder goes
 
-Keep `<cide>` out of any sandboxed session's writable folder once setup is done: no session opened in it or in a parent
-of it, such as a workspace at the projects root. The session-start notice runs CIDE's own installed copy
-(`<claude>/cide/notice/`) and reads `<cide>` only as data, but your next install or `cide.py` command from your own
+Keep `<sinter>` out of any sandboxed session's writable folder once setup is done: no session opened in it or in a parent
+of it, such as a workspace at the projects root. The session-start notice runs Sinter's own installed copy
+(`<claude>/sinter/notice/`) and reads `<sinter>` only as data, but your next install or `sinter.py` command from your own
 terminal runs what is in that folder, outside the sandbox.
 
 ## What runs from your own terminal
@@ -73,7 +73,7 @@ terminal runs what is in that folder, outside the sandbox.
 `check`'s `Bash sandboxed` line lists them (`TERMINAL_ONLY` in `skills/sessions/skill/sessions_base.py`). Each writes
 under `.claude` (install, setup and its options, spaces) or is refused by the proxy (posting an issue). A Claude
 session gives you the command; you run it in a VS Code terminal on that machine. A problem to report goes in
-`"<cide>/issues/"` (README, "Problems") for you to post.
+`"<sinter>/issues/"` (README, "Problems") for you to post.
 
 ## For you: checks and fixes only you can make (CIDE #21)
 

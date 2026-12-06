@@ -1,6 +1,6 @@
-# Linux proof (j48 spec "CI"): on a fresh ubuntu runner, `cide.py install --machine linux` runs unattended and a second
+# Linux proof (j48 spec "CI"): on a fresh ubuntu runner, `sinter.py install --machine linux` runs unattended and a second
 # run writes nothing, doctor exits 0, the full test tier passes, and scripts/coder-start.sh installs a pinned commit
-# twice and refuses a branch name without CIDE_FOLLOW. No secrets; read-only token; never pull_request_target;
+# twice and refuses a branch name without SINTER_FOLLOW. No secrets; read-only token; never pull_request_target;
 # third-party actions pinned by commit, tag beside (security review M1).
 name: linux
 
@@ -15,7 +15,7 @@ on:
         required: false
         default: ''
   schedule:
-    - cron: '17 5 * * 1'  # Mondays 05:17 UTC: a new Claude Code, runner image or Python patch breaking CIDE
+    - cron: '17 5 * * 1'  # Mondays 05:17 UTC: a new Claude Code, runner image or Python patch breaking Sinter
 
 permissions:
   contents: read
@@ -46,7 +46,7 @@ jobs:
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0 (Node 24)
         with:
-          python-version: '3.10'  # CIDE's floor
+          python-version: '3.10'  # Sinter's floor
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444  # v5.0.0
         with:
@@ -69,24 +69,24 @@ jobs:
           HOME: ${{ runner.temp }}/home
         run: |
           mkdir -p "$HOME"
-          python cide.py install --machine linux </dev/null
+          python sinter.py install --machine linux </dev/null
 
       - name: Install
         env:
           HOME: ${{ runner.temp }}/home
-        run: python cide.py install --machine linux --apply </dev/null
+        run: python sinter.py install --machine linux --apply </dev/null
 
       - name: Install again writes nothing
         env:
           HOME: ${{ runner.temp }}/home
         run: |
-          python cide.py install --machine linux --apply </dev/null | tee "$RUNNER_TEMP/second-install.txt"
+          python sinter.py install --machine linux --apply </dev/null | tee "$RUNNER_TEMP/second-install.txt"
           grep -qF 'Nothing to write; the record is up to date.' "$RUNNER_TEMP/second-install.txt"
 
       - name: Doctor
         env:
           HOME: ${{ runner.temp }}/home
-        run: python cide.py doctor </dev/null
+        run: python sinter.py doctor </dev/null
 
       # Budget flags (OVER BUDGET, SLOWER: budgets are the owner's PC's) are report lines: testing.py exits 0 on them.
       - name: Tests (full tier)
@@ -99,14 +99,14 @@ jobs:
           HOME: ${{ runner.temp }}/coder-home
         run: |
           mkdir -p "$HOME"
-          CIDE_URL="file://$GITHUB_WORKSPACE"
-          CIDE_REF=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)
-          export CIDE_URL CIDE_REF
+          SINTER_URL="file://$GITHUB_WORKSPACE"
+          SINTER_REF=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)
+          export SINTER_URL SINTER_REF
           sh scripts/coder-start.sh
           sh scripts/coder-start.sh
           code=0
-          CIDE_REF=main sh scripts/coder-start.sh >"$RUNNER_TEMP/refusal.txt" 2>&1 || code=$?
+          SINTER_REF=main sh scripts/coder-start.sh >"$RUNNER_TEMP/refusal.txt" 2>&1 || code=$?
           cat "$RUNNER_TEMP/refusal.txt"
-          echo "a branch name without CIDE_FOLLOW: exit $code"
+          echo "a branch name without SINTER_FOLLOW: exit $code"
           test "$code" -eq 2
-          grep -q 'CIDE_REF must be a full 40-character' "$RUNNER_TEMP/refusal.txt"
+          grep -q 'SINTER_REF must be a full 40-character' "$RUNNER_TEMP/refusal.txt"

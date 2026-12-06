@@ -1,6 +1,6 @@
 {
   "_comment": "Template. Follows agy-customizations/docs/hooks.md: grouped (matcher + hooks) for PreToolUse/PostToolUse, flat for the rest. install_probe.py replaces {command} (absolute interpreter + script) and drops this key.",
-  "cide-probe": {
+  "sinter-probe": {
     "enabled": true,
     "SessionStart": [
       {"type": "command", "command": "{command} SessionStart", "timeout": 5}

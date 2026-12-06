@@ -4,7 +4,7 @@ Project: p<id> · Lead: <session, or no lead> · Period: <from> to <to> (first r
 Reported: <UTC stamp>
 Progress: <done>/<counted>; analysis <d>/<c> · design <d>/<c> · build <d>/<c> · rollout <d>/<c> · other <d>/<c>
 
-> Built-in shape (CIDE project-report). The `Reported:` and `Progress:` lines keep this fixed form: the next report
+> Built-in shape (Sinter project-report). The `Reported:` and `Progress:` lines keep this fixed form: the next report
 > reads them. `Reported:` is the export's `as_of`. Phases with no task are left out of the Progress line. No effort,
 > no estimate, no ETA, no task dates.
 

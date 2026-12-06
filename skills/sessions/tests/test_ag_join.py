@@ -265,8 +265,8 @@ def test_join_leave_touch_only_the_project(board, tmp_path, monkeypatch):
         folder.mkdir()
     use_home(monkeypatch, home)
     monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(config))
-    monkeypatch.setenv('CIDE_AG_STATE', str(state))
-    env = {'CLAUDE_CONFIG_DIR': str(config), 'CIDE_AG_STATE': str(state), 'HOME': str(home), 'USERPROFILE': str(home)}
+    monkeypatch.setenv('SINTER_AG_STATE', str(state))
+    env = {'CLAUDE_CONFIG_DIR': str(config), 'SINTER_AG_STATE': str(state), 'HOME': str(home), 'USERPROFILE': str(home)}
     before = snapshot(tmp_path)
     assert ag(tmp_path, 'join', '--role', ROLE, **env) == 0
     assert ag(tmp_path, 'leave', **env) == 0
@@ -293,7 +293,7 @@ def test_external_add_prints_paste_text(crewed, capsys, monkeypatch):
     assert add(NAME) == 0
     out = capsys.readouterr().out
     assert sessions_ag.PASTE_TEXT.format(prefix=PREFIX, role=ROLE) in out
-    assert f'{PREFIX} ag join --role {ROLE}' in out and 'cide-inbox' in out
+    assert f'{PREFIX} ag join --role {ROLE}' in out and 'sinter-inbox' in out
     assert 'send --external' not in out
     monkeypatch.setattr(sessions_ag, 'PREFIX_FILE', crewed / 'missing.json')
     assert add('antigravity:mapper') == 0

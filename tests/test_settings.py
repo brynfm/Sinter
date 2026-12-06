@@ -3,7 +3,7 @@ import json
 import pytest
 
 from helpers import World
-from cidelib import config, settings
+from sinterlib import config, settings
 
 HOOKS = {'SessionStart': [{'matcher': 'compact', 'hooks': [{'type': 'command', 'command': 'py "a b/c.py"', 'timeout': 30}]}]}
 
@@ -63,18 +63,18 @@ def test_a_home_path_with_a_space_stays_inside_the_quotes(tmp_path):
     world = World(tmp_path, home_name='A B')
     world.shared({'hooks': {'SessionStart': [{'matcher': 'compact', 'hooks': [
         {'type': 'command', 'command': '{python} "{claude}/hooks/h.py"', 'timeout': 30}]}]}})
-    context = config.load(world.cide, world.env, 'home')
+    context = config.load(world.sinter, world.env, 'home')
     (entry,) = settings.owned(config.desired_settings(context)).values()
     assert entry.value['command'] == f'python "{config.posix(world.claude)}/hooks/h.py"'
     assert ' ' in config.posix(world.claude)
 
 
 def test_a_working_language_in_the_machine_list_becomes_the_language_setting(tmp_path):
-    # Claude Code's own `language` key: setup-cide writes it per machine; English = left out.
+    # Claude Code's own `language` key: setup-sinter writes it per machine; English = left out.
     world = World(tmp_path)
     world.shared({'env': {}})
     world.machine({'root': 'C:/Dev', 'rules': [], 'settings': {'language': 'french'}})
-    context = config.load(world.cide, world.env, 'home')
+    context = config.load(world.sinter, world.env, 'home')
     owned = settings.owned(config.desired_settings(context))
     assert [entry.value for key, entry in owned.items() if 'language' in str(key)] == ['french']
 

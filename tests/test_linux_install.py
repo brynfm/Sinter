@@ -1,4 +1,4 @@
-"""j48: `cide.py install --machine linux --apply` unattended (no terminal, no editor command line) and idempotent: the
+"""j48: `sinter.py install --machine linux --apply` unattended (no terminal, no editor command line) and idempotent: the
 second run writes nothing. Runs a copy of this working tree's tracked files as its own process."""
 import json
 import os
@@ -21,22 +21,22 @@ def tracked_copy(target):
 
 
 def test_a_second_linux_apply_writes_nothing(tmp_path):
-    cide, home, empty_bin = tmp_path / 'CIDE', tmp_path / 'home', tmp_path / 'bin'
-    tracked_copy(cide)
+    sinter, home, empty_bin = tmp_path / 'Sinter', tmp_path / 'home', tmp_path / 'bin'
+    tracked_copy(sinter)
     claude = home / '.claude'
     claude.mkdir(parents=True)
     working_python3(empty_bin)  # j172 D1: the apply checks "python3" runs (a Linux box has it); PATH holds only it
     # VS Code Server's list with both extensions current: no extension step, so no editor command line is ever looked for.
-    board = json.loads((cide / 'mods' / 'cide-extension' / 'package.json').read_text(encoding='utf-8'))['version']
+    board = json.loads((sinter / 'mods' / 'sinter-extension' / 'package.json').read_text(encoding='utf-8'))['version']
     listed = home / '.vscode-server' / 'extensions' / 'extensions.json'
     listed.parent.mkdir(parents=True)
     listed.write_text(json.dumps([{'identifier': {'id': 'anthropic.claude-code'}, 'version': '2.1.301'},
-                                  {'identifier': {'id': 'cide.cide'}, 'version': board}]), encoding='utf-8')
+                                  {'identifier': {'id': 'sinter.sinter'}, 'version': board}]), encoding='utf-8')
     env = {'HOME': str(home), 'USERPROFILE': str(home), 'CLAUDE_CONFIG_DIR': str(claude), 'PATH': str(empty_bin)}
     if 'SYSTEMROOT' in os.environ:  # Windows: Python needs it to start
         env['SYSTEMROOT'] = os.environ['SYSTEMROOT']
-    runs = [subprocess.run([sys.executable, str(cide / 'cide.py'), 'install', '--machine', 'linux', '--apply'],
-                           cwd=cide, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+    runs = [subprocess.run([sys.executable, str(sinter / 'sinter.py'), 'install', '--machine', 'linux', '--apply'],
+                           cwd=sinter, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                            encoding='utf-8', timeout=120) for _ in range(2)]
     for run in runs:
         assert run.returncode == 0, run.stdout + run.stderr

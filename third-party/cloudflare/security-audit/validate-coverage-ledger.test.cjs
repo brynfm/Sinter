@@ -739,7 +739,7 @@ test("accepts a canonical ID derived from near-maximum multibyte references", ()
   }
 });
 
-// CIDE local change: a ledger unit may carry framework_ids (bookkeeping field, no schema change).
+// Sinter local change: a ledger unit may carry framework_ids (bookkeeping field, no schema change).
 test("accepts framework_ids on a unit", () => {
   assert.deepEqual(errorsFor([unit({ framework_ids: ["A01", "A07"] })]), []);
 });

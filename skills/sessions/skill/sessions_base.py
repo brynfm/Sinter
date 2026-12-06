@@ -74,20 +74,20 @@ ORIGIN_WORDS = {'request': 'your request', 'queued': 'queued', 'log': 'log', 'ne
 BOARD_CLOSED_MAX = 50  # the newest closed jobs the board carries, today's among them (spec stage 3: Earlier)
 BUSY = 'The sessions database is busy (another write holds it): try again in a moment.'
 READ_ONLY = ('{path} is read-only here (the Bash sandbox mounts .claude read-only). Sessions state: run '
-             '"sessions.py setup --state-dir .cide/session-roles" once from your own terminal. Agreement or settings: '
+             '"sessions.py setup --state-dir .sinter/session-roles" once from your own terminal. Agreement or settings: '
              'run this command there.')  # spec 2026-10-19-sessions-state-outside-claude-design.md
 # Where Claude Code's Bash sandbox mounts .claude read-only (CIDE #9), run from the user's own terminal: each writes
 # under .claude, or (an issue) is refused by the sandbox's network proxy. check names them.
-TERMINAL_ONLY = ('cide.py install --apply', 'sessions.py setup (--refresh, --coordinator, --state-dir)',
+TERMINAL_ONLY = ('sinter.py install --apply', 'sessions.py setup (--refresh, --coordinator, --state-dir)',
                  'sessions.py space', 'posting a GitHub issue')
-SANDBOX_RULE_HEADING = '# Working in a sandboxed Bash'  # CIDE rules/sandbox.md's first line (CIDE #21)
-NO_SANDBOX_RULE = ("CIDE's sandbox rules are not in {path}: give the user, for their own terminal, `cide.py install "
-                   '--sandbox --apply` (CIDE rules/sandbox.md: how to run commands in this sandbox)')
+SANDBOX_RULE_HEADING = '# Working in a sandboxed Bash'  # Sinter rules/sandbox.md's first line (CIDE #21)
+NO_SANDBOX_RULE = ("Sinter's sandbox rules are not in {path}: give the user, for their own terminal, `sinter.py install "
+                   '--sandbox --apply` (Sinter rules/sandbox.md: how to run commands in this sandbox)')
 DANGLING = ('.claude/session-roles links to {target}, which is missing: restore it, or remove the link to start a new '
             'state folder.')
 LSTART_FORMAT = '%a %b %d %H:%M:%S %Y'  # macOS `ps -o lstart`, Claude Code's procStart there (CIDE #12)
 PS_SECONDS = 5
-NEWER = "This project's sessions database is newer than sessions.py: update CIDE (cide.py install)."
+NEWER = "This project's sessions database is newer than sessions.py: update Sinter (sinter.py install)."
 LOCK_WAIT_SECONDS = 2.0  # the agreement lock's
 LOCK_STALE_SECONDS = 30  # a lock this old was left by a write that died: no write holds it that long
 PROJECT_PART = '## This project'

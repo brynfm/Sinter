@@ -176,9 +176,9 @@ In full audit mode, follow all six phases in order:
 5. **Independent record verification** — use fresh agents to verify final source claims and reconcile corrections or state changes.
 6. **Target-neutral report** — derive `REPORT.md`, `FINDINGS-DETAIL.md`, and `NEEDS-VALIDATION.md` from the final records, with no live-probe instructions.
 
-CIDE: launch hunters and verifiers as parallel Agent calls; use the Workflow tool only when the user opted in.
+Sinter: launch hunters and verifiers as parallel Agent calls; use the Workflow tool only when the user opted in.
 
-CIDE: with no `node` on PATH, run each validator as `python3 <skill-dir>/run-node.py <validator>.cjs <file>` (Windows: `python`). It uses VS Code Server's or VS Code's own Node and passes the validator's result through; it exits 3 when the machine has none, and the run then ends as (b) below.
+Sinter: with no `node` on PATH, run each validator as `python3 <skill-dir>/run-node.py <validator>.cjs <file>` (Windows: `python`). It uses VS Code Server's or VS Code's own Node and passes the validator's result through; it exits 3 when the machine has none, and the run then ends as (b) below.
 
 Do not end the run before one of exactly two terminal states: (a) all Phase 6 artifacts are written and both validators pass, or (b) `run_status: "incomplete"` is recorded with its exact reason and the gap is disclosed in the report. Never stop mid-phase.
 

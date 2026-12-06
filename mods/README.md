@@ -1,4 +1,4 @@
-# CIDE mods
+# Sinter mods
 
 Claude Code mods for projects run with /sessions (one Claude session per part of a project, the sessions
 handing each other work).
@@ -19,7 +19,7 @@ handing each other work).
 - **coordinator**: the coordinator session's heartbeat. Every two minutes, as plain code with no model call, it
   reads the board, raises a desktop notification when a session needs you, wakes the coordinator only when
   something needs it, and writes the session board page. It also guards Fable spend: once the week's Fable use
-  passes the share in `CIDE_FABLE_SHARE`, each Fable step and agent runs on Opus until the week resets; the
+  passes the share in `SINTER_FABLE_SHARE`, each Fable step and agent runs on Opus until the week resets; the
   session is told once and the board marks it. At a share of 100 a session someone is watching keeps Fable, and
   Claude Code asks before it spends extra usage. In an autonomous project it also runs each key session's main loop
   on Fable while the share allows (`sessions.py key` shows or changes which sessions are key; your own terminal
@@ -29,30 +29,30 @@ handing each other work).
 - **screen-share**: screen-share mode, for every project, off by default. `/screen-share` (or `on`, `off`) hides
   personal and secret text in what Claude Code draws, in every session on the computer; the model still reads
   everything. See "Screen share" below.
-- **cide-extension**: one VS Code extension, `cide.cide`: the session board in the secondary side bar, and CIDE, a
+- **sinter-extension**: one VS Code extension, `sinter.sinter`: the session board in the secondary side bar, and Sinter, a
   colour theme in the board's palette, with JetBrains Mono. It runs where Claude Code runs (on a remote host,
   there); the fonts go where VS Code runs.
 
 ## Needs
 
 - Claude Code 2.1.296 or later.
-- Python 3 and the /sessions skill (`cide.py install` puts it in place).
+- Python 3 and the /sessions skill (`sinter.py install` puts it in place).
 - Notifications: built in on Windows and macOS; `notify-send` on Linux.
 - The side bar: VS Code 1.94 or later.
 
 ## Install on a computer
 
-1. The mods come with CIDE: follow "Install" in `../README.md` (a clone or a zip). Claude Code reads the mods
+1. The mods come with Sinter: follow "Install" in `../README.md` (a clone or a zip). Claude Code reads the mods
    from that folder every time, so keep it.
-2. Its steps run these for the mods, with `python3` in place of `python` off Windows. `"<cide>"` is the folder
-   holding `cide.py`, wherever it is; keep the quotes:
+2. Its steps run these for the mods, with `python3` in place of `python` off Windows. `"<sinter>"` is the folder
+   holding `sinter.py`, wherever it is; keep the quotes:
 
 ```
-claude plugin marketplace add "<cide>/mods"
-claude plugin install guard@cide-mods --scope user
-claude plugin install coordinator@cide-mods --scope user --config "heavyPrograms=<programs>"
-claude plugin install screen-share@cide-mods --scope user
-python "<cide>/mods/cide-extension/install.py"
+claude plugin marketplace add "<sinter>/mods"
+claude plugin install guard@sinter-mods --scope user
+claude plugin install coordinator@sinter-mods --scope user --config "heavyPrograms=<programs>"
+claude plugin install screen-share@sinter-mods --scope user
+python "<sinter>/mods/sinter-extension/install.py"
 ```
 
 3. Reload each VS Code window, and run `/reload-plugins` in sessions already running.
@@ -61,11 +61,11 @@ No heavy programs: leave out `--config` (an empty value is refused; unset, the c
 `claude` command, or a policy that blocks the marketplaces: `../INSTALL.md` step 5.
 
 Installing the guard says `1 userConfig option not yet set`: its context cap. Nothing to do: unset, the cap is
-`agentContextCap`'s default in `guard/.claude-plugin/plugin.json`. To change it, `/plugin configure guard@cide-mods`.
+`agentContextCap`'s default in `guard/.claude-plugin/plugin.json`. To change it, `/plugin configure guard@sinter-mods`.
 
 VS Code on one machine and Claude Code on another (Remote-SSH; Windows, Linux or macOS on either side): the
 remote host first, everything there, the last line as `--part board`, run in a VS Code terminal connected to it
-(its `code` installs there); then the machine running VS Code, `python "<cide>/mods/cide-extension/install.py"`:
+(its `code` installs there); then the machine running VS Code, `python "<sinter>/mods/sinter-extension/install.py"`:
 the extension and the fonts. A machine used both ways takes both in one go (no `--part`).
 
 Each mod installs once per computer and acts in every project /sessions has set up there; a project needs
@@ -118,7 +118,7 @@ hides too; in prose (`secret: none`) a value shorter than 8 characters stays.
 Names come from your git `user.name` and `user.email`, both the global ones and a project's own when it sets
 others, plus the words in the option `screenShareWords`: names,
 companies or hosts, comma-separated, matched as whole words in any case. Set it with
-`/plugin configure screen-share@cide-mods`.
+`/plugin configure screen-share@sinter-mods`.
 
 It covers your prompts, Claude's replies, command output (`/status` shows your account), question dialogs, the
 notices under the logo and the spinner's words. While it is on, tool rows are drawn short: the tool, one line of its
@@ -189,48 +189,48 @@ again.
 
 ## The look
 
-The extension brings **CIDE**, a colour theme in the board's palette, and the installer puts JetBrains Mono
-(SIL Open Font License 1.1, `cide-extension/fonts/OFL.txt`) in your user font folder. VS Code hands its
+The extension brings **Sinter**, a colour theme in the board's palette, and the installer puts JetBrains Mono
+(SIL Open Font License 1.1, `sinter-extension/fonts/OFL.txt`) in your user font folder. VS Code hands its
 theme colours to the Claude chat too, so the sessions take the board's look; Claude's own orange accents, spacing and
 code colours stay. The first time it runs on a machine it sets itself in VS Code's user settings there (`LOOK` in
-`cide-extension/look.ts`): the theme, and the two `chat.*` font settings, since the Claude chat reads its fonts only
+`sinter-extension/look.ts`): the theme, and the two `chat.*` font settings, since the Claude chat reads its fonts only
 from those, not `editor.fontFamily`. Once only, and only where you have chosen neither a theme nor a chat font;
-otherwise pick CIDE in Preferences: Color Theme. In a remote window the extension runs on the remote host when it
+otherwise pick Sinter in Preferences: Color Theme. In a remote window the extension runs on the remote host when it
 is installed there, else on the machine whose window you look at (the theme only). Read from VS Code's source,
 not yet tried in a remote window: the theme is offered either way, and the colour theme is written to the user
 settings of the machine whose window you look at, unless the remote host's own `settings.json` already sets one
-(then there). Restart VS Code after a first font install. Preferences: Color Theme also offers **CIDE Light** and
-**CIDE Dark**, in standard fonts: the chat goes to VS Code's font and the side bar's board follows. All three share
+(then there). Restart VS Code after a first font install. Preferences: Color Theme also offers **Sinter Light** and
+**Sinter Dark**, in standard fonts: the chat goes to VS Code's font and the side bar's board follows. All three share
 one steel-blue accent, so a state colour means the same in each.
 A board or roadmap page in a browser shows the theme chosen in VS Code; its switch overrides that until VS Code's
-changes. Dim text stays readable on a poor screen: `cide-extension/test/contrast.test.js` holds every text and icon
-colour to a contrast floor against the ground it sits on, and `cide-extension/test/tokens.test.js` does the same for
+changes. Dim text stays readable on a poor screen: `sinter-extension/test/contrast.test.js` holds every text and icon
+colour to a contrast floor against the ground it sits on, and `sinter-extension/test/tokens.test.js` does the same for
 the two pages (a disabled control is the one exception). To change a colour, edit `build/palette.json` and run
 `python build/make_themes.py`: it writes the three theme files, the colour block at the top of each page's
-`style.css`, and the same block in the board view's waiting note (`cide-extension/extension.ts`: build after it).
+`style.css`, and the same block in the board view's waiting note (`sinter-extension/extension.ts`: build after it).
 
 ## Updating
 
-A machine with an older install runs `python cide.py migrate` (plan, then `--apply`) before reinstalling the mods:
+A machine with an older install runs `python sinter.py migrate` (plan, then `--apply`) before reinstalling the mods:
 `../INSTALL.md`, "A machine with an older install".
 
 A marketplace added from a folder is read from the folder itself: replace or edit the folder, then
-`/reload-plugins`. For the extension, run `python cide-extension/install.py` again; for /sessions, its `install.py`.
+`/reload-plugins`. For the extension, run `python sinter-extension/install.py` again; for /sessions, its `install.py`.
 
-The extension (`cide-extension/*.ts`, the look in `look.ts`) and the board page
+The extension (`sinter-extension/*.ts`, the look in `look.ts`) and the board page
 (`coordinator/dashboard/*.ts`) are TypeScript; the `.js` beside each is generated and committed, so installing needs
 no build tools. The board page's parts become one `app.js`, joined in the order its `tsconfig.json` lists them.
 After editing any of those `.ts` files, or `coordinator/hooks/board.ts` (their shared types), run the
-build from the CIDE folder before committing:
+build from the Sinter folder before committing:
 `ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" mods/build/build.mts` (Linux: `/usr/share/code/code`; or
 `node mods/build/build.mts` with Node 22.18 or newer). It type-checks with a pinned TypeScript, fetched once into
-`~/.cache/cide-build/` (never into this folder), and writes nothing unless every check passes; `--check` only checks.
+`~/.cache/sinter-build/` (never into this folder), and writes nothing unless every check passes; `--check` only checks.
 
 ## Tests
 
 - `claude plugin test .` in `guard/`, `coordinator/` and `screen-share/`.
-- The page, side bar and look: `node --test` on the files in `cide-extension/test/` (with no
+- The page, side bar and look: `node --test` on the files in `sinter-extension/test/` (with no
   Node installed, VS Code's own: `ELECTRON_RUN_AS_NODE=1 <VS Code>/Code --test <files>`).
-- The extension's installer: `python -m pytest cide-extension/test/test_install.py`.
-- The build: `--test build/lib.test.mts` the same way. `tests/test_built.py` in the CIDE root fails when a generated
+- The extension's installer: `python -m pytest sinter-extension/test/test_install.py`.
+- The build: `--test build/lib.test.mts` the same way. `tests/test_built.py` in the Sinter root fails when a generated
   `.js` is stale or was edited by hand.

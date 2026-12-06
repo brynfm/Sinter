@@ -1,5 +1,5 @@
-"""j237: sessions.py run from a CIDE working tree never makes or upgrades a database outside the temp folder (2026-12-01
-incident: a probe outside pytest upgraded CIDE's real db to a schema the installed copy refused)."""
+"""j237: sessions.py run from a Sinter working tree never makes or upgrades a database outside the temp folder (2026-12-01
+incident: a probe outside pytest upgraded Sinter's real db to a schema the installed copy refused)."""
 import sqlite3
 
 import pytest

@@ -41,7 +41,7 @@ FILES_SHOWN = 20  # ignored paths a named clean lists before "..."
 MB = 1024 * 1024
 REFLOG_STAMP = re.compile(r'@\{(\d+)\}')
 # Ignored content a removal deletes unlisted: an ignored folder with one of these names, or a file with one of these
-# suffixes, is build output or a cache (regenerated). Any other ignored file (a report or evidence under CIDE's ignored
+# suffixes, is build output or a cache (regenerated). Any other ignored file (a report or evidence under Sinter's ignored
 # docs/, temp/) keeps the tree from a bulk clean; a clean naming the tree lists it and removes it.
 BUILD_FOLDERS = frozenset({'target', 'build', 'dist', 'out', 'bin', 'obj', 'node_modules', '__pycache__',
                            '.pytest_cache', '.mypy_cache', '.ruff_cache', '.venv', 'venv', '.tox', '.gradle', '.cache',

@@ -13,7 +13,7 @@ const slashes = (path: string) => path.replace(/\\/g, '/')
 // The /sessions skill's own rule: `python` on Windows, `python3` elsewhere.
 const python = async ($: EngineInterface) => ((await $.env.get('OS')) === 'Windows_NT' ? 'python' : 'python3')
 
-// Where the CIDE installer puts the skill: CLAUDE_CONFIG_DIR, else ~/.claude.
+// Where the Sinter installer puts the skill: CLAUDE_CONFIG_DIR, else ~/.claude.
 const sessionsScript = async ($: EngineInterface) => {
   const home = slashes((await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? '')
   return `${slashes((await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`)}/skills/sessions/sessions.py`

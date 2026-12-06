@@ -26,15 +26,15 @@ SAMPLE = ['fix-git', 'regex-log', 'kv-store-grpc', 'db-wal-recovery', 'git-multi
           'fix-code-vulnerability', 'path-tracing']
 STAGES = {'smoke': (['fix-git'], 1), 'short': (SAMPLE, 3)}
 MIN_DISK_GB = 60
-ARMS = ('plain', 'cide')
+ARMS = ('plain', 'sinter')
 
 
 def harbor_command(task: str, arm: str, attempts: int, bundle: str, jobs: str, job_name: str) -> list[str]:
-    command = ['harbor', 'run', '-d', DATASET, '-i', task, '-a', 'cide_arm:CideArm', '-m', MODEL,
+    command = ['harbor', 'run', '-d', DATASET, '-i', task, '-a', 'sinter_arm:SinterArm', '-m', MODEL,
                '--ak', f'reasoning_effort={EFFORT}', '--ak', f'arm={arm}',
                '-k', str(attempts), '-n', '2', '-r', '0', '-o', jobs, '--job-name', job_name]
-    if arm == 'cide':
-        command += ['--ak', f'cide_bundle={bundle}']
+    if arm == 'sinter':
+        command += ['--ak', f'sinter_bundle={bundle}']
     return command
 
 
@@ -72,7 +72,7 @@ def make_bundle(out_dir: Path) -> Path:
     sha = subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], cwd=REPO, capture_output=True, text=True,
                          check=True).stdout.strip()
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f'cide-{sha}.tar'
+    path = out_dir / f'sinter-{sha}.tar'
     subprocess.run(['git', 'archive', '--format=tar', '-o', str(path), 'HEAD'], cwd=REPO, check=True)
     return path
 
@@ -122,7 +122,7 @@ def summarize(rows: list[dict]) -> str:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('command', choices=['preflight', 'oracle', 'smoke', 'short', 'report'])
-    parser.add_argument('jobs', nargs='?', default=str(REPO.parent / 'cide-benchmark-jobs'))
+    parser.add_argument('jobs', nargs='?', default=str(REPO.parent / 'sinter-benchmark-jobs'))
     parser.add_argument('--go', action='store_true', help='run a paid stage; without it the commands are only printed')
     args = parser.parse_args(argv)
     jobs = Path(args.jobs)

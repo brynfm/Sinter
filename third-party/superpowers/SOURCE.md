@@ -1,7 +1,7 @@
 # superpowers
 
 Origin: plugin `superpowers@claude-plugins-official`, version 7.0.2, copied from an installed plugin on 2026-11-26 by
-`cide.py copy-plugins`: its skills and its licence only (no hooks, commands, agents or MCP servers).
+`sinter.py copy-plugins`: its skills and its licence only (no hooks, commands, agents or MCP servers).
 Licence: LICENSE beside this file.
 For machines that cannot reach the marketplace (their `third_party` lists this pack); elsewhere the plugin itself
 stays current. `superpowers:<skill>` references are rewritten to `<skill>`: a personal skill has no plugin prefix.
@@ -9,4 +9,4 @@ Skills: brainstorming, diagnosing-superpowers, dispatching-parallel-agents, exec
 
 ## Local changes
 
-- `test-driven-development/SKILL.md`, Verify RED: the rule "A bug that deletes, overwrites or writes outside the test: confine the test before its first run" (as `third-party/mattpocock/tdd`), marked `CIDE local change`. A fresh `cide.py copy-plugins` overwrites it: re-apply by hand (tests/test_third_party.py fails until then). The chat pack strips the marker (chat/manifest.json).
+- `test-driven-development/SKILL.md`, Verify RED: the rule "A bug that deletes, overwrites or writes outside the test: confine the test before its first run" (as `third-party/mattpocock/tdd`), marked `Sinter local change`. A fresh `sinter.py copy-plugins` overwrites it: re-apply by hand (tests/test_third_party.py fails until then). The chat pack strips the marker (chat/manifest.json).

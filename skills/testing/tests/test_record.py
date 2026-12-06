@@ -56,7 +56,7 @@ def history(target: str, values: list[float], key: str = 'seconds', other: float
 
 
 def test_torn_line_skipped(tmp_path, repo, simple_map, monkeypatch):
-    monkeypatch.setenv('CIDE_TESTS_NOW', stamp(NOW))  # the hand-made line stays inside the 90-day trim
+    monkeypatch.setenv('SINTER_TESTS_NOW', stamp(NOW))  # the hand-made line stays inside the 90-day trim
     folder = tmp_path / 'torn'
     folder.mkdir()
     raw = (json.dumps(run_line('a')).encode() + b'\r\n' + b'{"kind": "run", "ti\n' + b'not json at all\n'
@@ -145,7 +145,7 @@ def test_a_spike_keeps_check_due_until_checked(repo, simple_map, monkeypatch):
     last check keeps CHECK DUE raised and named, until `testing.py checked`."""
     budget_config(repo, simple_map)  # a: budget 10 s
     repo.commit()
-    monkeypatch.setenv('CIDE_TESTS_NOW', stamp(NOW))
+    monkeypatch.setenv('SINTER_TESTS_NOW', stamp(NOW))
     slow_b = [run_line('b', days, seconds=10) for days in (9, 8, 7, 6, 5, 4)] + [run_line('b', 3, seconds=16)]
     write_lines(testing.record_dir(repo.path, os.environ),
                 [checked_line(10), *slow_b, run_line('a', 2, seconds=40.5), run_line('a', 1, seconds=9),
@@ -216,7 +216,7 @@ def test_status_json_shape(tmp_path, repo, simple_map):
 def test_checked_appends_a_line(repo, simple_map, monkeypatch):
     repo.write_map(simple_map())
     repo.commit()
-    monkeypatch.setenv('CIDE_TESTS_NOW', stamp(NOW))
+    monkeypatch.setenv('SINTER_TESTS_NOW', stamp(NOW))
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'sess-1')
     monkeypatch.setenv('CLAUDE_PID', '4321')
     result = repo.cli('checked')
@@ -233,12 +233,12 @@ def test_who_carries_pi_run_only_when_set(repo, simple_map, monkeypatch):
     import testing_records  # noqa: PLC0415 - the skill folder is on the path from conftest
     repo.write_map(simple_map())
     repo.commit()
-    monkeypatch.setenv('CIDE_TESTS_NOW', stamp(NOW))
+    monkeypatch.setenv('SINTER_TESTS_NOW', stamp(NOW))
     monkeypatch.delenv('CLAUDE_CODE_SESSION_ID', raising=False)
     monkeypatch.setenv('CLAUDE_PID', '4321')
     assert testing_records._who() == {'session': None, 'pid': '4321'}
     monkeypatch.delenv('CLAUDE_PID')
-    monkeypatch.setenv('CIDE_PI_RUN', 'j7-1')
+    monkeypatch.setenv('SINTER_PI_RUN', 'j7-1')
     assert repo.cli('checked').code == 0
     folder = testing.record_dir(repo.path, os.environ)
     assert testing.read_records(folder)[-1]['who'] == {'session': None, 'pid': None, 'pi': 'j7-1'}
@@ -277,14 +277,14 @@ def test_unwritable_record_runs_and_says_not_recorded(repo, simple_map, tmp_path
     repo.commit()
     blocker = tmp_path / 'blocker'
     blocker.write_text('a file where the record folder would go')
-    monkeypatch.setenv('CIDE_TESTS_DIR', str(blocker))
+    monkeypatch.setenv('SINTER_TESTS_DIR', str(blocker))
     repo.write('a/x.py', 'changed\n')
     result = repo.cli('run', '--since', 'HEAD')
     assert result.code == 0 and 'not recorded' in result.out, result.out
     assert 'PASS' in result.out
 
     # status.json held (here: a folder in its place): the run still passes, the status is not rewritten.
-    monkeypatch.setenv('CIDE_TESTS_DIR', str(tmp_path / 'records-two'))
+    monkeypatch.setenv('SINTER_TESTS_DIR', str(tmp_path / 'records-two'))
     assert repo.cli('run', '--since', 'HEAD').code == 0
     folder = testing.record_dir(repo.path, os.environ)
     (folder / 'status.json').unlink()
@@ -299,7 +299,7 @@ def test_a_few_milliseconds_more_is_never_slower(repo, simple_map, monkeypatch):
     """new-project, 2026-10-30: 0.009 s against a median of 0.002 s raised SLOWER and kept CHECK DUE up: a ratio means
     nothing on a target this small. Only a run a second past its median counts."""
     repo.commit()
-    monkeypatch.setenv('CIDE_TESTS_NOW', stamp(NOW))
+    monkeypatch.setenv('SINTER_TESTS_NOW', stamp(NOW))
     small = [run_line('b', days, seconds=0.002) for days in (9, 8, 7, 6, 5, 4)] + [run_line('b', 3, seconds=0.9)]
     write_lines(testing.record_dir(repo.path, os.environ), [checked_line(10), *small])
     flags = json.loads(repo.cli('status', '--json').out)['flags']

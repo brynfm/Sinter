@@ -57,7 +57,7 @@ export const checkIntegrity = (bytes: Uint8Array, integrity: string): boolean =>
 }
 
 export const cacheDir = (home: string, lockText: string): string =>
-  path.join(home, '.cache', 'cide-build', hashText(lockText).slice(0, 12))
+  path.join(home, '.cache', 'sinter-build', hashText(lockText).slice(0, 12))
 
 // npm tarballs hold one top folder whose name varies (`package`, `node v20.19`, `vscode`): drop it. Run from the
 // tarball's folder with relative names, so no drive-letter path reaches GNU tar (it reads `C:` as a host).

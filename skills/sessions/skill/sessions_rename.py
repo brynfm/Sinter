@@ -1,4 +1,4 @@
-"""rename-project (j187): after the user renames a project folder, CIDE's stores keyed by its path follow it: the
+"""rename-project (j187): after the user renames a project folder, Sinter's stores keyed by its path follow it: the
 testing record, Claude Code's history folder (--history), tokens.db's transcript paths, git's linked worktrees. The
 coordinator mod's store and docs/backup.md: printed, never changed. Dry run by default; each step idempotent."""
 from __future__ import annotations
@@ -31,20 +31,20 @@ class Step(NamedTuple):
 
 
 def testing_module(env: Mapping[str, str]) -> ModuleType:
-    """testing.py, for its record key and folder (no copy of its rules): installed beside this skill, the CIDE repo's,
+    """testing.py, for its record key and folder (no copy of its rules): installed beside this skill, the Sinter repo's,
     else the config folder's."""
     here = Path(os.path.abspath(__file__)).parent  # `..` folded: a parent is lexical; never resolved (linked skills)
     config = Path(env.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
     for path in (here.parent / 'testing' / 'testing.py', here.parent.parent / 'testing' / 'skill' / 'testing.py',
                  config / 'skills' / 'testing' / 'testing.py'):
         if path.is_file():
-            spec = importlib.util.spec_from_file_location('cide_testing_for_rename', path)
+            spec = importlib.util.spec_from_file_location('sinter_testing_for_rename', path)
             assert spec is not None and spec.loader is not None
             module = importlib.util.module_from_spec(spec)
             sys.modules[spec.name] = module  # its dataclasses look their module up
             spec.loader.exec_module(module)
             return module
-    raise Refusal('testing.py not found beside the sessions skill: install CIDE, then run this again.')
+    raise Refusal('testing.py not found beside the sessions skill: install Sinter, then run this again.')
 
 
 def _same(first: str, second: str) -> bool:

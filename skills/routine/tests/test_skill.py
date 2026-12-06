@@ -10,7 +10,7 @@ ROUTINE = HERE.parent
 ROOT = ROUTINE.parent.parent
 sys.path.insert(0, str(ROOT))
 
-from cidelib import chat_pack, pack  # noqa: E402
+from sinterlib import chat_pack, pack  # noqa: E402
 
 SKILL = ROUTINE / 'skill'
 SKILL_MD = SKILL / 'SKILL.md'

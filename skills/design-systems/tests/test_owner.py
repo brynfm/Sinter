@@ -32,7 +32,7 @@ def test_new_copies_renames_and_registers(tmp_path, env, shipped, cli):
     assert (folder / 'guidance' / 'principles.md').is_file()
     data = _manifest(folder)
     assert (data['name'], data['version'], data['released'], data['shipped']) == ('acme', '0.1.0', '0.1.0', False)
-    assert data['description'].startswith('acme: started from cide ')
+    assert data['description'].startswith('acme: started from sinter ')
     first_css = (folder / 'build' / 'tokens.css').read_text(encoding='utf-8').splitlines()[0]
     first_python = (folder / 'build' / 'design_tokens.py').read_text(encoding='utf-8').splitlines()[0]
     assert first_css == own_header('acme', 'web')
@@ -47,17 +47,17 @@ def test_new_copies_renames_and_registers(tmp_path, env, shipped, cli):
 
 
 def test_new_leaves_the_shipped_system_alone(tmp_path, env, shipped, cli):
-    before = (shipped / 'cide' / MANIFEST).read_bytes()
+    before = (shipped / 'sinter' / MANIFEST).read_bytes()
     _start(env, tmp_path, cli)
-    assert (shipped / 'cide' / MANIFEST).read_bytes() == before
+    assert (shipped / 'sinter' / MANIFEST).read_bytes() == before
 
 
 def _listing(folder):
     return set(folder.rglob('*')) if folder.exists() else None
 
 
-def _name_cide(tmp_path, env, shipped, sample, cli):
-    return ['cide', '--to', str(tmp_path / 'own' / 'x')], 'shipped'
+def _name_sinter(tmp_path, env, shipped, sample, cli):
+    return ['sinter', '--to', str(tmp_path / 'own' / 'x')], 'shipped'
 
 
 def _from_registered(tmp_path, env, shipped, sample, cli):
@@ -67,9 +67,9 @@ def _from_registered(tmp_path, env, shipped, sample, cli):
 
 def _to_inside_checkout(tmp_path, env, shipped, sample, cli):
     fake = tmp_path / 'fake'
-    (fake / 'cidelib').mkdir(parents=True)
-    (fake / 'cide.py').write_text('', encoding='utf-8')
-    return ['acme', '--to', str(fake / 'systems' / 'acme')], 'CIDE checkout'
+    (fake / 'sinterlib').mkdir(parents=True)
+    (fake / 'sinter.py').write_text('', encoding='utf-8')
+    return ['acme', '--to', str(fake / 'systems' / 'acme')], 'Sinter checkout'
 
 
 def _to_not_empty(tmp_path, env, shipped, sample, cli):
@@ -88,7 +88,7 @@ def _bad_slug(tmp_path, env, shipped, sample, cli):
     return ['Acme_1', '--to', str(tmp_path / 'own' / 'x')], 'slug'
 
 
-@pytest.mark.parametrize('case', [_name_cide, _from_registered, _to_inside_checkout, _to_not_empty,
+@pytest.mark.parametrize('case', [_name_sinter, _from_registered, _to_inside_checkout, _to_not_empty,
                                   _name_registered, _bad_slug], ids=lambda case: case.__name__.strip('_'))
 def test_new_refuses(tmp_path, env, shipped, sample, cli, case):
     args, cause = case(tmp_path, env, shipped, sample, cli)
@@ -147,9 +147,9 @@ def test_release_with_nothing_changed(tmp_path, env, shipped, cli):
 
 
 def test_release_refuses_shipped_and_lower_version(tmp_path, env, shipped, cli):
-    code, _, err = cli(env, 'release', 'cide')
+    code, _, err = cli(env, 'release', 'sinter')
     assert code == 2
-    assert "CIDE's own is released by mods/build/make_themes.py" in err
+    assert "Sinter's own is released by mods/build/make_themes.py" in err
     folder = _start(env, tmp_path, cli)
     _set_version(folder, '0.2.0')
     assert cli(env, 'release', 'acme')[0] == 0
@@ -203,7 +203,7 @@ def test_release_skips_system_litter_in_fonts(tmp_path, env, shipped, cli):
     code, _, err = cli(env, 'release', 'acme')
     assert code == 0, err
     assert sorted(_manifest(folder)['fonts']['files']) == sorted(
-        f'fonts/{path.name}' for path in (shipped / 'cide' / 'fonts').iterdir())
+        f'fonts/{path.name}' for path in (shipped / 'sinter' / 'fonts').iterdir())
     assert verify(folder) == []
 
 

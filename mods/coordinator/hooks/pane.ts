@@ -10,7 +10,7 @@ import type { BoardJob, Here } from './board.ts'
 export const PANE = 'session'
 export const PANE_TITLE = 'Session'
 export const PANE_COMMAND = 'session-pane'
-// Beside the board's data: Open terminal's ask, which the CIDE extension takes (cide-extension/extension.ts).
+// Beside the board's data: Open terminal's ask, which the Sinter extension takes (sinter-extension/extension.ts).
 export const TERMINAL_ASK = 'open-terminal.json'
 // j161 Part 2: the coordinator's reopen ask {id, at} (extension claims it by unlink), and its record of sessions whose
 // last reopen today did not start {id: local date}, which sessions.py reads (sessions_base REOPEN_FILE, REOPEN_FAILED_FILE).
@@ -249,7 +249,7 @@ export const paneLines = (here: Here | null, opened: ReadonlySet<number>, error:
 export const paneReadError = (ran: { exitCode: number; stderr: string }) => {
   if (ran.exitCode === 0) return 'here --json printed no JSON'
   const said = ran.stderr.trim().split('\n').at(-1)?.trim().slice(0, 200) ?? ''
-  const older = said.includes('unrecognized arguments') ? ' (sessions.py is older than the mod: run cide.py install)' : ''
+  const older = said.includes('unrecognized arguments') ? ' (sessions.py is older than the mod: run sinter.py install)' : ''
   return `here --json exit ${ran.exitCode}${said ? `: ${said}` : ''}${older}`
 }
 

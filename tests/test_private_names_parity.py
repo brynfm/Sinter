@@ -1,11 +1,11 @@
-"""j58 T6 (R8): the sessions skill's stdlib private-names reader keeps cidelib/pack.py's list format, and its check
+"""j58 T6 (R8): the sessions skill's stdlib private-names reader keeps sinterlib/pack.py's list format, and its check
 holds every name pack's pattern holds."""
 import importlib
 from pathlib import Path
 
 import pytest
 
-from cidelib import pack
+from sinterlib import pack
 
 SKILL = Path(__file__).resolve().parent.parent / 'skills' / 'sessions' / 'skill'
 LINES = ['# the owner list', '~Alpha', '!Beta = what text says instead', 'Gamma # a note', '   ', 'Delta=x', '']
@@ -13,7 +13,7 @@ LINES = ['# the owner list', '~Alpha', '!Beta = what text says instead', 'Gamma 
 
 @pytest.fixture
 def sessions_external(monkeypatch):
-    """The skill's module, its folder on the path for this test only (the installed skill never imports cidelib)."""
+    """The skill's module, its folder on the path for this test only (the installed skill never imports sinterlib)."""
     monkeypatch.syspath_prepend(str(SKILL))
     return importlib.import_module('sessions_external')
 

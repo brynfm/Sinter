@@ -1,4 +1,4 @@
-"""cide.py pack (j786 D2): a zip of HEAD for a colleague, without the owner's docs or the tests (.gitattributes
+"""sinter.py pack (j786 D2): a zip of HEAD for a colleague, without the owner's docs or the tests (.gitattributes
 export-ignore, the real file), with VERSION; refused while a shipped path has uncommitted changes. Real git, local
 repos only."""
 import contextlib
@@ -13,16 +13,16 @@ from pathlib import Path
 import pytest
 
 from helpers import ROOT, World
-from cidelib import config, pack
+from sinterlib import config, pack
 
 pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not installed')
 
 NOW = datetime(2026, 10, 30, 9, 15, 0)
-SHIPPED = ['cide.py', 'cidelib/pack.py', 'skills/alpha/SKILL.md', 'skills/alpha/skill/tool.py', 'mods/guard/hook.py',
+SHIPPED = ['sinter.py', 'sinterlib/pack.py', 'skills/alpha/SKILL.md', 'skills/alpha/skill/tool.py', 'mods/guard/hook.py',
            'rules/one.md', 'README.md', 'docs/linux-team-sandbox.md', 'docs/macos-clone.md']  # the two colleague docs
 LEFT_OUT = ['docs/2026-10-01-notes.md', 'docs/scan/data.json', 'skills/alpha/docs/design.md',
             'skills/alpha/tests/test_tool.py', 'mods/docs/guide.md', 'mods/guard/tests/test_hook.py',
-            'tests/test_cide.py', 'mods/look/test/look.test.js', 'machine.local.json',
+            'tests/test_sinter.py', 'mods/look/test/look.test.js', 'machine.local.json',
             'benchmark/run.py', 'benchmark/tasks/hidden/test_task.py', '.github/workflows/linux.yml']
 
 
@@ -33,7 +33,7 @@ def git(cwd: Path, *args: str) -> str:
 
 
 def repo(tmp_path) -> Path:
-    folder = tmp_path / 'Team Folder' / 'CIDE'  # a space in the path
+    folder = tmp_path / 'Team Folder' / 'Sinter'  # a space in the path
     for rel in SHIPPED + LEFT_OUT:
         (folder / rel).parent.mkdir(parents=True, exist_ok=True)
         (folder / rel).write_text(f'{rel}\n', encoding='utf-8')
@@ -49,22 +49,22 @@ def files_in(path: Path) -> list:
         return sorted(name for name in archive.namelist())
 
 
-def test_the_zip_holds_head_under_cide_without_docs_or_tests(tmp_path):
+def test_the_zip_holds_head_under_sinter_without_docs_or_tests(tmp_path):
     folder = repo(tmp_path)
     sha = git(folder, 'rev-parse', 'HEAD')
     out = tmp_path / 'out dir'
     pack.pack(folder, out, NOW)
-    path = out / f'CIDE-2026-10-30-{sha[:7]}.zip'
+    path = out / f'Sinter-2026-10-30-{sha[:7]}.zip'
     names = files_in(path)
     assert [name for name in names if not name.endswith('/')] == sorted(
-        f'CIDE/{rel}' for rel in SHIPPED + ['.gitattributes', 'VERSION'])
-    assert not [name for name in names if name.endswith('/') and name != 'CIDE/docs/' and (
+        f'Sinter/{rel}' for rel in SHIPPED + ['.gitattributes', 'VERSION'])
+    assert not [name for name in names if name.endswith('/') and name != 'Sinter/docs/' and (
         '/docs/' in name or '/tests/' in name or '/test/' in name or '/.github/' in name)]  # no empty
     # folders left behind
     assert not [name for name in names if '.github' in name]  # CI config stays out of a colleague's zip
 
 
-README_PATH = re.compile(r'(?<![\w/.<"{-])((?:docs|machines|rules|mods|settings|skills|hooks|agents|cidelib|'
+README_PATH = re.compile(r'(?<![\w/.<"{-])((?:docs|machines|rules|mods|settings|skills|hooks|agents|sinterlib|'
                          r'third-party)/[\w./-]*\w\.\w+)')
 
 
@@ -73,8 +73,8 @@ def test_every_repo_path_the_readme_names_is_in_the_zip(tmp_path):
     readme = ''.join((ROOT / name).read_text(encoding='utf-8') for name in ('README.md', 'INSTALL.md'))
     named = sorted({rel for rel in README_PATH.findall(readme) if (ROOT / rel).is_file()})
     assert 'docs/linux-team-sandbox.md' in named and 'docs/macos-clone.md' in named
-    folder = tmp_path / 'CIDE'
-    for rel in named + ['cide.py', 'docs/2026-10-01-notes.md']:
+    folder = tmp_path / 'Sinter'
+    for rel in named + ['sinter.py', 'docs/2026-10-01-notes.md']:
         (folder / rel).parent.mkdir(parents=True, exist_ok=True)
         (folder / rel).write_text(f'{rel}\n', encoding='utf-8')
     shutil.copyfile(ROOT / '.gitattributes', folder / '.gitattributes')
@@ -84,23 +84,23 @@ def test_every_repo_path_the_readme_names_is_in_the_zip(tmp_path):
     out = tmp_path / 'out'
     pack.pack(folder, out, NOW)
     names = set(files_in(next(out.glob('*.zip'))))
-    assert [rel for rel in named if f'CIDE/{rel}' not in names] == []
-    assert 'CIDE/docs/2026-10-01-notes.md' not in names  # the owner's docs still stay out
+    assert [rel for rel in named if f'Sinter/{rel}' not in names] == []
+    assert 'Sinter/docs/2026-10-01-notes.md' not in names  # the owner's docs still stay out
 
 
 def test_version_is_the_commit_and_the_date(tmp_path):
     folder = repo(tmp_path)
     sha = git(folder, 'rev-parse', 'HEAD')
     pack.pack(folder, tmp_path, NOW)
-    with zipfile.ZipFile(tmp_path / f'CIDE-2026-10-30-{sha[:7]}.zip') as archive:
-        assert archive.read('CIDE/VERSION') == f'{sha} 2026-10-30\n'.encode('ascii')
+    with zipfile.ZipFile(tmp_path / f'Sinter-2026-10-30-{sha[:7]}.zip') as archive:
+        assert archive.read('Sinter/VERSION') == f'{sha} 2026-10-30\n'.encode('ascii')
 
 
 def test_it_prints_the_zips_path_size_and_file_count(tmp_path):
     folder = repo(tmp_path)
     sha = git(folder, 'rev-parse', 'HEAD')
     line, *_ = pack.pack(folder, tmp_path, NOW)
-    path = tmp_path / f'CIDE-2026-10-30-{sha[:7]}.zip'
+    path = tmp_path / f'Sinter-2026-10-30-{sha[:7]}.zip'
     assert line == f'Packed {path.as_posix()}: {path.stat().st_size} bytes, {len(SHIPPED) + 2} files.'
 
 
@@ -115,11 +115,11 @@ def test_an_uncommitted_change_to_a_shipped_path_refuses(tmp_path, change):
         (folder / 'rules/two.md').write_text('two\n', encoding='utf-8')
         git(folder, 'add', 'rules/two.md')
     else:
-        (folder / 'cide.py').unlink()
+        (folder / 'sinter.py').unlink()
     with pytest.raises(config.Refusal) as refused:
         pack.pack(folder, tmp_path, NOW)
     assert 'uncommitted' in str(refused.value)
-    assert not list(tmp_path.glob('CIDE-*.zip'))
+    assert not list(tmp_path.glob('Sinter-*.zip'))
 
 
 def test_changes_outside_the_shipped_set_and_machine_local_json_do_not_refuse(tmp_path):
@@ -130,13 +130,13 @@ def test_changes_outside_the_shipped_set_and_machine_local_json_do_not_refuse(tm
     assert pack.pack(folder, tmp_path, NOW)[0].startswith('Packed ')
 
 
-def test_out_inside_the_cide_folder_refuses(tmp_path):
+def test_out_inside_the_sinter_folder_refuses(tmp_path):
     folder = repo(tmp_path)
     for inside in (folder, folder / 'dist'):
         with pytest.raises(config.Refusal) as refused:
             pack.pack(folder, inside, NOW)
         assert 'inside' in str(refused.value)
-    assert not list(folder.rglob('CIDE-*.zip*'))
+    assert not list(folder.rglob('Sinter-*.zip*'))
 
 
 def test_a_relative_out_from_another_folder_lands_there_whole(tmp_path, monkeypatch):
@@ -147,19 +147,19 @@ def test_a_relative_out_from_another_folder_lands_there_whole(tmp_path, monkeypa
     other.mkdir()
     monkeypatch.chdir(other)
     pack.pack(folder, Path('.'), NOW)
-    path = other / f'CIDE-2026-10-30-{sha[:7]}.zip'
-    assert 'CIDE/cide.py' in files_in(path)
+    path = other / f'Sinter-2026-10-30-{sha[:7]}.zip'
+    assert 'Sinter/sinter.py' in files_in(path)
     assert not list(folder.rglob('*.part'))
 
 
-def test_an_archive_without_cide_py_refuses(tmp_path):
+def test_an_archive_without_sinter_py_refuses(tmp_path):
     folder = repo(tmp_path)
-    git(folder, 'rm', '-q', 'cide.py')
+    git(folder, 'rm', '-q', 'sinter.py')
     git(folder, 'commit', '-q', '-m', 'two')
     out = tmp_path / 'out'
     with pytest.raises(config.Refusal) as refused:
         pack.pack(folder, out, NOW)
-    assert 'cide.py' in str(refused.value)
+    assert 'sinter.py' in str(refused.value)
     assert list(out.iterdir()) == []
 
 
@@ -178,7 +178,7 @@ def test_a_failed_version_append_leaves_no_part_file(tmp_path, monkeypatch):
 
 def test_every_git_call_goes_through_the_bounded_runner(tmp_path, monkeypatch):
     """Review M5: one helper for pack and doctor (no window, no prompt, a timeout that kills the process tree)."""
-    from cidelib import process
+    from sinterlib import process
     folder = repo(tmp_path)
     calls = []
     real = process.run_bounded
@@ -195,22 +195,22 @@ def test_every_git_call_goes_through_the_bounded_runner(tmp_path, monkeypatch):
 
 
 def test_a_folder_that_is_no_clone_refuses(tmp_path):
-    folder = tmp_path / 'CIDE'
+    folder = tmp_path / 'Sinter'
     folder.mkdir()
     with pytest.raises(config.Refusal) as refused:
         pack.pack(folder, tmp_path, NOW)
     assert 'clone' in str(refused.value)
 
 
-def test_cide_py_pack_takes_out(tmp_path):
-    import cide
+def test_sinter_py_pack_takes_out(tmp_path):
+    import sinter
     folder = repo(tmp_path)
     sha = git(folder, 'rev-parse', 'HEAD')
     world = World(tmp_path / 'w')
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = cide.main(['pack', '--out', str(tmp_path / 'given')], env=world.env, cide_dir=folder, now=NOW)
-    assert code == 0 and (tmp_path / 'given' / f'CIDE-2026-10-30-{sha[:7]}.zip').is_file()
+        code = sinter.main(['pack', '--out', str(tmp_path / 'given')], env=world.env, sinter_dir=folder, now=NOW)
+    assert code == 0 and (tmp_path / 'given' / f'Sinter-2026-10-30-{sha[:7]}.zip').is_file()
     assert out.getvalue().startswith('Packed ')
 
 
@@ -219,7 +219,7 @@ def test_cide_py_pack_takes_out(tmp_path):
 def test_install_dirty_names_shipped_changes_and_nothing_else(tmp_path):
     folder = repo(tmp_path)
     assert pack.install_dirty(folder) == []
-    (folder / 'tests/test_cide.py').write_text('edited\n', encoding='utf-8')
+    (folder / 'tests/test_sinter.py').write_text('edited\n', encoding='utf-8')
     (folder / 'machine.local.json').write_text('{}\n', encoding='utf-8')
     (folder / 'docs/2026-10-01-notes.md').write_text('edited\n', encoding='utf-8')
     assert pack.install_dirty(folder) == []
@@ -237,25 +237,25 @@ def test_install_dirty_has_nothing_to_say_about_a_zip_or_a_git_that_cannot_read(
 
 def committed_world(tmp_path) -> World:
     world = World(tmp_path)
-    git(world.cide, 'init', '-q')
-    git(world.cide, 'add', '-A')
-    git(world.cide, 'commit', '-q', '-m', 'one')
+    git(world.sinter, 'init', '-q')
+    git(world.sinter, 'add', '-A')
+    git(world.sinter, 'commit', '-q', '-m', 'one')
     return world
 
 
 def test_an_uncommitted_shipped_file_stops_the_apply_and_the_plan_says_so(tmp_path):
     world = committed_world(tmp_path)
-    world.cide_file('rules/one.md', '# One\n\nNot committed.\n')
+    world.sinter_file('rules/one.md', '# One\n\nNot committed.\n')
     code, out = world.run('install', '--machine', 'home')
     assert code == 0 and out.splitlines()[0].startswith('Uncommitted shipped files: rules/one.md'), out
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
     assert code == 1 and 'rules/one.md' in out and 'commit' in out and '--uncommitted' in out, out
-    assert world.live_bytes('CLAUDE.md') is None and not (world.claude / 'cide').exists()
+    assert world.live_bytes('CLAUDE.md') is None and not (world.claude / 'sinter').exists()
 
 
 def test_uncommitted_sends_them_anyway(tmp_path):
     world = committed_world(tmp_path)
-    world.cide_file('rules/one.md', '# One\n\nNot committed.\n')
+    world.sinter_file('rules/one.md', '# One\n\nNot committed.\n')
     code, out = world.run('install', '--machine', 'home', '--apply', '--uncommitted', now=NOW)
     assert code == 0, out
     assert b'Not committed.' in world.live_bytes('CLAUDE.md')
@@ -298,10 +298,10 @@ def test_a_private_name_counts_as_a_whole_word_in_every_tracked_text_file(tmp_pa
     git(folder, 'commit', '-q', '-m', 'two')
     names_file(folder, 'rustapp\n')
     assert pack.private_hits(folder) == []
-    (folder / 'tests/test_cide.py').write_text('rustapp in a test the zip leaves out, a clone does not.\n', encoding='utf-8')
+    (folder / 'tests/test_sinter.py').write_text('rustapp in a test the zip leaves out, a clone does not.\n', encoding='utf-8')
     git(folder, 'add', '-A')
     git(folder, 'commit', '-q', '-m', 'three')
-    assert pack.private_hits(folder) == ['tests/test_cide.py: rustapp']
+    assert pack.private_hits(folder) == ['tests/test_sinter.py: rustapp']
 
 
 def test_private_hits_skip_publish_ignored(tmp_path):

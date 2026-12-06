@@ -15,7 +15,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from cidelib import plugin_copies as copy  # noqa: E402
+from sinterlib import plugin_copies as copy  # noqa: E402
 PLUGIN_PACKS = sorted(copy.PACKS)
 
 
@@ -69,7 +69,7 @@ def test_copy_plugins_writes_lf_and_keeps_the_old_source_note_when_only_the_date
     copy.copy_all(claude, third_party, '2026-10-19')
     first = (third_party / 'fake' / 'SOURCE.md').read_bytes()
     assert b'\r\n' not in first and b'on 2026-10-19 by' in first
-    noted = first + b'\n## Local changes\n\n- `plan/SKILL.md`: a line, marked `CIDE local change`.\n'
+    noted = first + b'\n## Local changes\n\n- `plan/SKILL.md`: a line, marked `Sinter local change`.\n'
     (third_party / 'fake' / 'SOURCE.md').write_bytes(noted)
     copy.copy_all(claude, third_party, '2026-11-26')
     assert (third_party / 'fake' / 'SOURCE.md').read_bytes() == noted
@@ -130,7 +130,7 @@ SHEETJS = ROOT / 'third-party' / 'sheetjs'
 
 
 def test_the_sheetjs_copy_is_the_file_its_source_names():
-    from cidelib import packs
+    from sinterlib import packs
     text = (SHEETJS / 'SOURCE.md').read_text(encoding='utf-8')
     for name in ('xlsx.mini.min.js', 'LICENSE'):
         named = re.search(rf'{re.escape(name)} sha256 ([0-9a-f]{{64}})', text)
@@ -154,13 +154,13 @@ def test_the_sheetjs_copy_can_be_inlined():
 
 def test_no_machine_lists_sheetjs():
     # A data library for one page, not a skill.
-    from cidelib import chat_pack
+    from sinterlib import chat_pack
     for path in sorted((ROOT / 'machines').glob('*.json')):
         assert 'sheetjs' not in json.loads(path.read_text(encoding='utf-8')).get('third_party', []), path.name
     assert chat_pack.skill_names(['third-party/sheetjs/LICENSE', 'third-party/sheetjs/xlsx.mini.min.js']) == set()
 
 
-def test_no_two_skills_share_a_name_across_cide_and_its_packs():
+def test_no_two_skills_share_a_name_across_sinter_and_its_packs():
     names = [path.name for path in (ROOT / 'skills').iterdir() if (path / 'skill' / 'SKILL.md').is_file()]
     names += [skill.name for pack in (ROOT / 'third-party').iterdir() if pack.is_dir()
               for skill in pack.iterdir() if (skill / 'SKILL.md').is_file()]
@@ -204,7 +204,7 @@ def test_the_framework_mapping_step_is_documented_and_recorded_as_a_local_change
 # -- j401: the validators need Node; a machine without it runs them with VS Code's own runtime
 
 def run_node():
-    spec = importlib.util.spec_from_file_location('cide_run_node', AUDIT / 'run-node.py')
+    spec = importlib.util.spec_from_file_location('sinter_run_node', AUDIT / 'run-node.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -254,7 +254,7 @@ def test_with_no_runtime_at_all_it_says_the_audit_ends_incomplete(tmp_path, monk
 
 def test_it_runs_only_this_skills_own_validators(capsys):
     module = run_node()
-    for script in ('../../../cide.py', 'SKILL.md', 'missing.cjs'):
+    for script in ('../../../sinter.py', 'SKILL.md', 'missing.cjs'):
         assert module.main([script, 'x.json']) == module.REFUSED, script
     assert 'validate-coverage-ledger.cjs, validate-findings.cjs' in capsys.readouterr().err
 
@@ -305,10 +305,10 @@ def test_on_windows_a_validator_refuses_a_symlink(tmp_path):
 
 def test_the_tdd_skill_confines_a_destructive_bug_before_its_red_run():
     # j512 (data-app, 2026-10-23): a red run executes the bug; an unconfined test of a delete deleted the
-    # project's real, gitignored models. A CIDE local change to the mattpocock copy, recorded in its SOURCE.md.
+    # project's real, gitignored models. A Sinter local change to the mattpocock copy, recorded in its SOURCE.md.
     text = (ROOT / 'third-party' / 'mattpocock' / 'tdd' / 'SKILL.md').read_text(encoding='utf-8')
     rule = text.index('confine the test before its first run')
-    assert text.index('## Rules of the loop') < text.index('CIDE local change') < rule  # upstream 2026-10-27 layout
+    assert text.index('## Rules of the loop') < text.index('Sinter local change') < rule  # upstream 2026-10-27 layout
     source = (ROOT / 'third-party' / 'mattpocock' / 'SOURCE.md').read_text(encoding='utf-8')
     assert '## Local changes' in source and 'tdd/SKILL.md' in source.split('## Local changes')[1]
 
@@ -345,12 +345,12 @@ def test_every_machine_takes_the_humanizer_pack_at_its_pinned_commit():
 
 
 def test_humanizer_keeps_the_no_invention_local_change():
-    # 4.0.0 told the rewrite to add true specifics; CIDE runs it on reports and change records: invented detail = false record.
+    # 4.0.0 told the rewrite to add true specifics; Sinter runs it on reports and change records: invented detail = false record.
     skill = ' '.join((HUMANIZER / 'humanizer' / 'SKILL.md').read_text(encoding='utf-8').split())
     assert 'add a specific detail you know to be true' not in skill
     assert ('Do not add a fact, name, number, date, quote, or citation unless it comes from the source or the user. '
             'If a sentence needs a detail you do not have, ask for it or write a simpler sentence.') in skill
-    assert 'CIDE local change' in skill
+    assert 'Sinter local change' in skill
     source = (HUMANIZER / 'SOURCE.md').read_text(encoding='utf-8')
     assert 'humanizer/SKILL.md' in source.split('## Local changes')[1].split('## ')[0]
 
@@ -397,12 +397,12 @@ def test_a_working_language_other_than_english_is_asked_used_and_kept_from_the_h
     assert '`language`' in rule and 'stay English' in rule and 'skip the humanizer' in rule
     report = ' '.join((ROOT / 'skills' / 'project-report' / 'skill' / 'SKILL.md').read_text(encoding='utf-8').split())
     assert '`language` setting' in report and 'humanizer only on English' in report
-    setup = (ROOT / '.claude' / 'skills' / 'setup-cide' / 'SKILL.md').read_text(encoding='utf-8')
+    setup = (ROOT / '.claude' / 'skills' / 'setup-sinter' / 'SKILL.md').read_text(encoding='utf-8')
     assert 'settings.language' in setup and 'English = left out' in setup
 
 
 def test_claude_security_is_on_from_the_marketplace_and_off_where_none_is_reachable():
-    # Its licence forbids copies, so CIDE holds none: a machine without the marketplace has only security-audit.
+    # Its licence forbids copies, so Sinter holds none: a machine without the marketplace has only security-audit.
     shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))
     assert shared['enabledPlugins'][CLAUDE_SECURITY] is True
     sandboxed = json.loads((ROOT / 'machines' / 'linux-sandbox.json').read_text(encoding='utf-8'))
@@ -441,7 +441,7 @@ def test_a_mattpocock_skill_calls_only_skills_a_machine_has():
     assert called and called <= known | BUILT_IN_SKILLS, sorted(called - known - BUILT_IN_SKILLS)
 
 
-def test_no_cide_file_names_a_retired_mattpocock_skill():
+def test_no_sinter_file_names_a_retired_mattpocock_skill():
     retired = ('write-a-skill', 'writing-great-skills', '`/diagnose`', '(diagnose)', 'grill-with-docs/ADR-FORMAT',
                'grill-with-docs/CONTEXT-FORMAT')
     for folder in ('skills', 'rules', 'agents'):
@@ -454,9 +454,9 @@ BLENDER = ROOT / 'third-party' / 'blender'
 
 
 def blender_guard() -> tuple[str, str]:
-    """The export guard's two expressions (which names, is one bad), from its `CIDE local change` lines."""
+    """The export guard's two expressions (which names, is one bad), from its `Sinter local change` lines."""
     script = (BLENDER / 'blender-export-pipelines' / 'scripts' / 'export_asset.py').read_text(encoding='utf-8')
-    marked = [line.strip() for line in script.splitlines() if 'CIDE local change' in line]
+    marked = [line.strip() for line in script.splitlines() if 'Sinter local change' in line]
     used = next(line for line in marked if line.startswith('named = ')).split(' = ', 1)[1].split('  #')[0]
     bad = next(line for line in marked if line.startswith('if ') and 'o.name' in line)[3:].split(':  #')[0]
     return used, bad
@@ -464,7 +464,7 @@ def blender_guard() -> tuple[str, str]:
 
 @pytest.mark.parametrize('path', [ntpath, posixpath])
 def test_the_blender_export_refuses_an_object_name_that_leaves_the_export_folder(path):
-    # j247 security read: upstream joins object names into the output path; a CIDE local change refuses those
+    # j247 security read: upstream joins object names into the output path; a Sinter local change refuses those
     _, bad = blender_guard()
     def refused(name):
         return eval(bad, {'os': SimpleNamespace(path=path)}, {'o': SimpleNamespace(name=name)})
@@ -489,14 +489,14 @@ def test_the_blender_export_checks_only_names_that_become_file_names():
     assert names('', False) == ['a'] and names('x.fbx', False) == []
     assert names('', True) == ['a', 'a', 'b'] and names('x.fbx', True) == ['a', 'b']
     script = (BLENDER / 'blender-export-pipelines' / 'scripts' / 'export_asset.py').read_text(encoding='utf-8')
-    batch_line = '        named += [o for o in obs if o.parent is None or o.parent not in obs]  # CIDE local change'
+    batch_line = '        named += [o for o in obs if o.parent is None or o.parent not in obs]  # Sinter local change'
     assert batch_line in script and script.index(batch_line) < script.index('out = bpy.path.abspath(out)')
 
 
 def test_the_blender_pack_records_its_local_changes_and_no_machine_takes_it():
     source = (BLENDER / 'SOURCE.md').read_text(encoding='utf-8')
     assert '`blender-export-pipelines/scripts/export_asset.py`' in source and '`blender-core/SKILL.md`' in source
-    assert (BLENDER / 'blender-core' / 'SKILL.md').read_text(encoding='utf-8').count('CIDE local change') == 2
+    assert (BLENDER / 'blender-core' / 'SKILL.md').read_text(encoding='utf-8').count('Sinter local change') == 2
     assert not (BLENDER / 'blender-workflow-recipes').exists()
     for path in sorted((ROOT / 'machines').glob('*.json')):
         assert 'blender' not in json.loads(path.read_text(encoding='utf-8')).get('third_party', []), path.name

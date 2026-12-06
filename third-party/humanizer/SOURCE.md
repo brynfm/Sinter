@@ -16,9 +16,9 @@ Claude (handoffs, plans, specs, memory, comments) never is: it turns the terse f
 
 ## Local changes
 
-- `humanizer/SKILL.md`, step 2 "Draft the rewrite", marked `CIDE local change`: 4.0.0's "Where the text is generic,
+- `humanizer/SKILL.md`, step 2 "Draft the rewrite", marked `Sinter local change`: 4.0.0's "Where the text is generic,
   add a specific detail you know to be true." replaced by the no-invention sentence of the earlier copy (0ef9fe5):
-  "Do not add a fact, name, number, date, quote, or citation unless it comes from the source or the user." CIDE
+  "Do not add a fact, name, number, date, quote, or citation unless it comes from the source or the user." Sinter
   runs this skill on reports, change requests and PR text (`project-report`, `production-change`): a detail the
   model believes true but the source never gave is a false record. The rest of 4.0.0 kept. A refresh re-applies
   it; `tests/test_third_party.py` checks it.

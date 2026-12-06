@@ -224,8 +224,8 @@ interface Window { __ROADMAP__?: RoadmapData; __THEME__?: string } // set by roa
   }
 
   // j23: the page's theme, this browser's choice.
-  const THEME_KEY = 'cide-theme'
-  const THEMES = [['cide', 'CIDE'], ['light', 'Light'], ['dark', 'Dark']]
+  const THEME_KEY = 'sinter-theme'
+  const THEMES = [['sinter', 'Sinter'], ['light', 'Light'], ['dark', 'Dark']]
   // j33: VS Code's choice, unless this browser picked another while that choice stood (`<picked> <VS Code's then>`).
   const savedTheme = (): string => {
     const known = (name: string | undefined): boolean => THEMES.some(([key]) => key === name)
@@ -237,7 +237,7 @@ interface Window { __ROADMAP__?: RoadmapData; __THEME__?: string } // set by roa
     }
     const [picked, when = ''] = saved.split(' ')
     if (known(picked) && when === (window.__THEME__ ?? '')) return picked
-    return known(window.__THEME__) ? window.__THEME__ as string : 'cide'
+    return known(window.__THEME__) ? window.__THEME__ as string : 'sinter'
   }
   const themeSwitch = (chosen: string, picked: (name: string) => void): HTMLElement => {
     const box = element('span', 'theme-switch')

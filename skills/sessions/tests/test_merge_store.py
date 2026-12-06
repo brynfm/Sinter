@@ -242,7 +242,7 @@ def test_export_leaves_out_retired_names_whose_merge_is_unreadable(tmp_path):
 def test_snapshot_holds_no_merge_ids_or_text(tmp_path):
     export_setting(tmp_path)
     assert cli(tmp_path, 'snapshot', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
-    written = (project(tmp_path) / '.claude' / 'session-roles' / 'export' / 'cide-export.json').read_text(
+    written = (project(tmp_path) / '.claude' / 'session-roles' / 'export' / 'sinter-export.json').read_text(
         encoding='utf-8')
     merges = json.loads(written)
     assert merges['merges'][0]['sources'] == [{'name': 'SFX', 'registered': 'SFX'}]

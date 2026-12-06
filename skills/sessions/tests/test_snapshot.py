@@ -1,5 +1,5 @@
 """`snapshot` (j201, design docs/2026-11-27-export-snapshot-design.md): the default export written to
-<folder>/cide-export.json, replaced atomically, read back and checked (S3); folder setting (S2)."""
+<folder>/sinter-export.json, replaced atomically, read back and checked (S3); folder setting (S2)."""
 import json
 import os
 import re
@@ -16,7 +16,7 @@ PASS = 'Snapshot: {path} (as_of 2026-10-06T20:00:00Z, {projects} projects, {jobs
 
 
 def default_file(root):
-    return project(root) / '.claude' / 'session-roles' / 'export' / 'cide-export.json'
+    return project(root) / '.claude' / 'session-roles' / 'export' / 'sinter-export.json'
 
 
 def leftovers(folder):
@@ -50,7 +50,7 @@ def test_folder_sets_persists_and_writes_there(tmp_path, capsys):
     new_task(tmp_path, capsys, 'Fit the gun')
     (project(tmp_path) / 'reports').mkdir()
     out = run(tmp_path, capsys, 'snapshot', '--folder', 'reports')  # relative: to the project root
-    target = project(tmp_path) / 'reports' / 'cide-export.json'
+    target = project(tmp_path) / 'reports' / 'sinter-export.json'
     assert out == PASS.format(path=target.as_posix(), projects=0, jobs=1)
     assert json.loads(target.read_text(encoding='ascii'))['jobs'][0]['title'] == 'Fit the gun'
     assert run(tmp_path, capsys, 'snapshot', '--where') == target.as_posix()
@@ -60,8 +60,8 @@ def test_folder_sets_persists_and_writes_there(tmp_path, capsys):
     elsewhere = tmp_path / 'outside'
     elsewhere.mkdir()
     run(tmp_path, capsys, 'snapshot', '--folder', str(elsewhere))  # absolute
-    assert (elsewhere / 'cide-export.json').is_file()
-    assert run(tmp_path, capsys, 'snapshot', '--where') == (elsewhere / 'cide-export.json').as_posix()
+    assert (elsewhere / 'sinter-export.json').is_file()
+    assert run(tmp_path, capsys, 'snapshot', '--where') == (elsewhere / 'sinter-export.json').as_posix()
 
 
 def test_folder_none_resets(tmp_path, capsys):
@@ -87,7 +87,7 @@ def test_stored_folder_gone_refused(tmp_path, capsys):
     reports = project(tmp_path) / 'reports'
     reports.mkdir()
     run(tmp_path, capsys, 'snapshot', '--folder', 'reports')
-    (reports / 'cide-export.json').unlink()
+    (reports / 'sinter-export.json').unlink()
     reports.rmdir()
     out = run(tmp_path, capsys, 'snapshot', code=2)
     assert 'missing' in out and '--folder none' in out
@@ -278,7 +278,7 @@ def test_temp_file_given_umask_mode_before_replace(tmp_path, capsys, monkeypatch
     run(tmp_path, capsys, 'snapshot')
     mask = os.umask(0)
     os.umask(mask)
-    temps = [(path, mode) for path, mode in given if '.cide-export-' in path]
+    temps = [(path, mode) for path, mode in given if '.sinter-export-' in path]
     assert [mode for _, mode in temps] == [0o666 & ~mask]
 
 

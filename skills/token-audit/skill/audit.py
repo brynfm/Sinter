@@ -32,7 +32,7 @@ SWITCHING_MODELS = ('opusplan',)  # a model name that changes model by itself
 IMPORT = re.compile(r'^@(\S+)\s*$', re.MULTILINE)
 FRONT_MODEL = re.compile(r'^model:\s*(\S+)', re.MULTILINE)
 EVERY_MINUTES = re.compile(r'^\*/(\d+)\s')
-SCHEDULED_WORDS = re.compile(r'claude|cide', re.IGNORECASE)
+SCHEDULED_WORDS = re.compile(r'claude|sinter', re.IGNORECASE)
 TIMEOUT_S = 30
 LOOKBACK_DAYS = 30
 REPEAT_COUNT, REPEAT_DAYS, REPEAT_TOP, REPEAT_WORDS, EXAMPLE_CHARS = 3, 2, 15, 6, 80  # a repeat: count on distinct days
@@ -142,7 +142,7 @@ def _run(args: list[str]) -> str:
 
 
 def scheduled_section(run=_run) -> list[dict]:
-    """Local schedules that name Claude or CIDE; a cron `*/N` gets its interval, others say UNKNOWN."""
+    """Local schedules that name Claude or Sinter; a cron `*/N` gets its interval, others say UNKNOWN."""
     rows = []
     if sys.platform == 'win32':
         for line in run(['schtasks', '/query', '/fo', 'csv', '/nh']).splitlines():
@@ -326,7 +326,7 @@ def build(project: Path, claude: Path, env, now: datetime, days: int, run=_run) 
     return report
 
 
-STATE_NAME = 'cide'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
+STATE_NAME = 'sinter'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
 OLD_STATE_NAME = 'cide'  # reader: an old install's folder, used until its state is moved
 MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the old folder is no longer read
 
@@ -334,7 +334,7 @@ MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the o
 def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -> Path:
     """The state folder under `parent`: `name` once it holds installed.json or MIGRATED_MARK (an install or the state
     move wrote it), else an old install's `old` while that folder exists, else `name` (a fresh machine). Copied into
-    every script that needs it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    every script that needs it (a script runs alone); tests/test_sinter_data_dir.py keeps the copies equal."""
     current = parent / name
     if (current / 'installed.json').is_file() or (current / MIGRATED_MARK).exists():
         return current

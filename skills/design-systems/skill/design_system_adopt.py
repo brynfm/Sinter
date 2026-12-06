@@ -212,9 +212,9 @@ def plan_adopt(project: Path, name: str, platforms: list[str] | None, destinatio
                take_over: bool, env: Mapping[str, str], today: str) -> AdoptPlan:
     """Every action and every refusal, nothing written; Refused lists all refusals at once."""
     kind, folder = core.find_source(name, env)
-    if kind == 'registered' and core.inside_cide_checkout(project):
-        raise core.Refused(f'{project.as_posix()} is inside a CIDE checkout: a registered (private) design system '
-                           'is never adopted into CIDE')
+    if kind == 'registered' and core.inside_sinter_checkout(project):
+        raise core.Refused(f'{project.as_posix()} is inside a Sinter checkout: a registered (private) design system '
+                           'is never adopted into Sinter')
     manifest = core.read_manifest(folder)
     if problems := core.verify(folder):
         raise core.Refused(f"{name}'s files differ from its manifest: its owner runs release ("

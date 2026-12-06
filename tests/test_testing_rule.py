@@ -30,7 +30,7 @@ def test_rule_names_the_runner_tiers_and_precedence():
 
 
 def test_rule_confines_a_destructive_test_before_its_first_failing_run():
-    # plugin machines run the marketplace TDD skill, which CIDE cannot patch: the always-loaded rule carries it
+    # plugin machines run the marketplace TDD skill, which Sinter cannot patch: the always-loaded rule carries it
     text = ' '.join(read('rules/testing.md').split())
     for needle in ('deletes, overwrites or writes outside the test', 'temp working folder', 'every root redirected',
                    'before its first failing run'):

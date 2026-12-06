@@ -1,0 +1,28 @@
+{
+  "name": "sinter",
+  "version": "1.0.0",
+  "description": "Sinter's look: quiet surfaces, steel-blue accent for state, amber only for what waits on a person; three themes.",
+  "shipped": true,
+  "platforms": {
+    "web": "build/tokens.css",
+    "python": "build/design_tokens.py"
+  },
+  "files": {
+    "build/tokens.css": "062b09e85932e24fd0432a92c9ab551c3212afa7cb42b2bcc0f61c1269a7a917",
+    "build/design_tokens.py": "35048aece3fe85d7d117493c9a592d36ccd36a52c4c3091a688c9fac8634a3f1"
+  },
+  "released": "1.0.0",
+  "guidance": [
+    "guidance/components.md",
+    "guidance/principles.md",
+    "guidance/tone.md"
+  ],
+  "fonts": {
+    "files": {
+      "fonts/JetBrainsMono-Bold.ttf": "57e5fcab1da20262a9e5df13ad274a61af8390afdf70d79371579b6088a0aafa",
+      "fonts/JetBrainsMono-Regular.ttf": "3ba987680a2aec4659f23d4a42c5398961bf5ec4af0ead4355f04b13ea6edfce",
+      "fonts/OFL.txt": "30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad"
+    },
+    "licence": "fonts/OFL.txt"
+  }
+}

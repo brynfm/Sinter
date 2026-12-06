@@ -69,7 +69,7 @@ def test_model_and_agents(tmp_path):
 
 def test_a_schedule_past_the_cache_lifetime_is_flagged(monkeypatch):
     monkeypatch.setattr(audit.sys, 'platform', 'linux')
-    crontab = '*/45 * * * * claude -p a\n*/90 * * * * cide b\n*/5 * * * * other\n# claude off\n0 3 * * * claude -p c\n'
+    crontab = '*/45 * * * * claude -p a\n*/90 * * * * sinter b\n*/5 * * * * other\n# claude off\n0 3 * * * claude -p c\n'
     rows = audit.scheduled_section(lambda args: crontab)
     assert [row['missesCache'] for row in rows] == [False, True, None]
 
@@ -177,7 +177,7 @@ def test_report_and_due_write_nothing_and_mark_only_its_own_state(tmp_path):
 
 def test_a_read_only_state_folder_says_so(tmp_path):
     claude, project = world(tmp_path)
-    (claude / 'cide').write_text('a file where the folder goes', encoding='utf-8')
+    (claude / 'sinter').write_text('a file where the folder goes', encoding='utf-8')
     assert audit.mark(project, claude, NOW).startswith('Not recorded')
 
 

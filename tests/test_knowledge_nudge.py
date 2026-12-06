@@ -84,7 +84,7 @@ class Scene:
         shutil.copy(ROOT / 'hooks' / 'knowledge-nudge.py', self.hook)
         self.env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(self.config), 'HOME': str(self.home),
                     'USERPROFILE': str(self.home)}
-        self.state_file = self.config / 'cide' / 'knowledge-nudge' / f'{SESSION}.json'
+        self.state_file = self.config / 'sinter' / 'knowledge-nudge' / f'{SESSION}.json'
 
     def add_rule(self):
         rule = self.project / '.claude' / 'rules' / 'knowledge.md'
@@ -146,7 +146,7 @@ def test_silent_without_knowledge_rule(tmp_path):
     scene = Scene(tmp_path, rule=False)
     scene.append(*old_part(3))
     assert scene.run() == b''
-    assert scene.state() is None and not (scene.config / 'cide').exists()  # nothing was read, nothing written
+    assert scene.state() is None and not (scene.config / 'sinter').exists()  # nothing was read, nothing written
     scene.add_rule()  # the same script is alive: once the project opts in it records its state
     assert scene.run() == b'' and scene.state()['web'] == 0 and scene.offsets() == sizes(scene.transcript)
 
@@ -424,7 +424,7 @@ def test_bad_input_says_nothing(tmp_path):
                                                        {**good, 'cwd': ''}, {**good, 'cwd': 5}, no_cwd)]
     for data in bad:
         assert scene.run_raw(data) == b''
-    assert not (scene.config / 'cide').exists() and not (scene.config / 'evil.json').exists()
+    assert not (scene.config / 'sinter').exists() and not (scene.config / 'evil.json').exists()
     assert scene.run() == b'' and scene.state() is not None  # the same script is alive
 
 
@@ -433,7 +433,7 @@ def test_state_defaults_to_the_claude_folder_in_home(tmp_path):
     del scene.env['CLAUDE_CONFIG_DIR']
     scene.append(web())
     assert scene.run() == b''
-    assert (scene.home / '.claude' / 'cide' / 'knowledge-nudge' / f'{SESSION}.json').is_file()
+    assert (scene.home / '.claude' / 'sinter' / 'knowledge-nudge' / f'{SESSION}.json').is_file()
     assert scene.state() is None
 
 

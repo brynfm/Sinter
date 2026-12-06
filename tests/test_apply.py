@@ -6,14 +6,14 @@ from datetime import datetime
 import pytest
 
 from helpers import World
-from cidelib import config, plan
+from sinterlib import config, plan
 
 NOW = datetime(2026, 10, 15, 9, 30, 0)
 
 
 def skill(world, files):
     for name, text in files.items():
-        world.cide_file(f'skills/s/skill/{name}', text)
+        world.sinter_file(f'skills/s/skill/{name}', text)
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']})
 
 
@@ -22,7 +22,7 @@ def test_install_without_apply_writes_nothing(tmp_path):
     skill(world, {'SKILL.md': 'S'})
     code, out = world.run('install', '--machine', 'home')
     assert code == 0 and 'add      skills/s/SKILL.md' in out
-    assert world.live_bytes('skills/s/SKILL.md') is None and not (world.claude / 'cide').exists()
+    assert world.live_bytes('skills/s/SKILL.md') is None and not (world.claude / 'sinter').exists()
 
 
 def test_apply_writes_the_plan_skill_md_last_and_the_record_last(tmp_path, monkeypatch):
@@ -30,7 +30,7 @@ def test_apply_writes_the_plan_skill_md_last_and_the_record_last(tmp_path, monke
     skill(world, {'SKILL.md': 'S', 'a.py': 'A'})
     world.shared({'env': {'A': '1'}})
     order = []
-    from cidelib import apply as applying
+    from sinterlib import apply as applying
     real = applying.write_bytes
     monkeypatch.setattr(applying, 'write_bytes', lambda path, data: (order.append(path.name), real(path, data)))
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
@@ -70,7 +70,7 @@ def test_edited_in_place_refuses_the_whole_apply_until_discarded(tmp_path):
     assert world.live_bytes('skills/s/SKILL.md') is None
     code, out = world.run('install', '--machine', 'home', '--apply', '--discard', 'skills/s/a.py', now=NOW)
     assert code == 0 and world.live_bytes('skills/s/a.py') == b'A'
-    backup = world.claude / 'cide' / 'backup' / '2026-10-15_093000'
+    backup = world.claude / 'sinter' / 'backup' / '2026-10-15_093000'
     assert (backup / 'skills' / 's' / 'a.py').read_bytes() == b'mine'
 
 
@@ -86,7 +86,7 @@ def test_settings_are_backed_up_merged_and_unowned_keys_survive(tmp_path):
     world.settings({'env': {'B': 'theirs'}, 'permissions': {'allow': ['x']}})
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     assert world.settings() == {'env': {'B': 'theirs', 'A': '1'}, 'permissions': {'allow': ['x']}}
-    backup = world.claude / 'cide' / 'backup' / '2026-10-15_093000' / 'settings.json'
+    backup = world.claude / 'sinter' / 'backup' / '2026-10-15_093000' / 'settings.json'
     assert json.loads(backup.read_text(encoding='utf-8')) == {'env': {'B': 'theirs'}, 'permissions': {'allow': ['x']}}
 
 
@@ -104,7 +104,7 @@ def test_an_interrupted_apply_converges_on_the_next_run(tmp_path, monkeypatch):
     world = World(tmp_path)
     skill(world, {'SKILL.md': 'S', 'a.py': 'A'})
     world.shared({'env': {'A': '1'}})
-    from cidelib import apply as applying
+    from sinterlib import apply as applying
     real = applying.write_bytes
 
     def failing(path, data):
@@ -122,32 +122,32 @@ def test_an_interrupted_apply_converges_on_the_next_run(tmp_path, monkeypatch):
 
 def test_removals_and_retired_items_go_after_the_backup(tmp_path):
     world = World(tmp_path)
-    world.shared({'cide:retire': {'files': ['{claude}/hooks/old.ps1']}})
+    world.shared({'sinter:retire': {'files': ['{claude}/hooks/old.ps1']}})
     world.live_file('hooks/old.ps1', 'old')
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     assert world.live_bytes('hooks/old.ps1') is None
-    assert (world.claude / 'cide' / 'backup' / '2026-10-15_093000' / 'hooks' / 'old.ps1').read_bytes() == b'old'
+    assert (world.claude / 'sinter' / 'backup' / '2026-10-15_093000' / 'hooks' / 'old.ps1').read_bytes() == b'old'
 
 
-def test_a_retired_settings_key_goes_after_the_backup_and_cide_mods_stays(tmp_path):
+def test_a_retired_settings_key_goes_after_the_backup_and_sinter_mods_stays(tmp_path):
     world = World(tmp_path)
-    world.shared({'cide:retire': {'settings': ['extraKnownMarketplaces.ponytail']}})
-    cide_mods = {'source': {'source': 'directory', 'path': 'p'}}
+    world.shared({'sinter:retire': {'settings': ['extraKnownMarketplaces.ponytail']}})
+    sinter_mods = {'source': {'source': 'directory', 'path': 'p'}}
     before = {'extraKnownMarketplaces': {'ponytail': {'source': {'source': 'github', 'repo': 'x/ponytail'}},
-                                         'cide-mods': cide_mods}}
+                                         'sinter-mods': sinter_mods}}
     world.settings(before)
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
-    assert world.settings() == {'extraKnownMarketplaces': {'cide-mods': cide_mods}}
-    backup = world.claude / 'cide' / 'backup' / '2026-10-15_093000' / 'settings.json'
+    assert world.settings() == {'extraKnownMarketplaces': {'sinter-mods': sinter_mods}}
+    backup = world.claude / 'sinter' / 'backup' / '2026-10-15_093000' / 'settings.json'
     assert json.loads(backup.read_text(encoding='utf-8')) == before
 
 
 def test_one_install_leaves_no_retired_object_when_it_holds_a_key_the_record_does_not_own(tmp_path):
     # j96 M1: recorded leaves + an extra sibling key; a sibling marketplace stays.
     world = World(tmp_path)
-    world.shared({'cide:retire': {'settings': ['extraKnownMarketplaces.ponytail']}})
+    world.shared({'sinter:retire': {'settings': ['extraKnownMarketplaces.ponytail']}})
     path = ['extraKnownMarketplaces', 'ponytail', 'source']
-    world.live_file('cide/installed.json', plan.record_json(plan.Record(machine='home', settings={
+    world.live_file('sinter/installed.json', plan.record_json(plan.Record(machine='home', settings={
         'extraKnownMarketplaces.ponytail.source.source': {'path': path + ['source'], 'hook': False, 'value': 'github'},
         'extraKnownMarketplaces.ponytail.source.repo': {'path': path + ['repo'], 'hook': False, 'value': 'x/ponytail'}})))
     other = {'source': {'source': 'github', 'repo': 'x/other'}}
@@ -160,23 +160,23 @@ def test_one_install_leaves_no_retired_object_when_it_holds_a_key_the_record_doe
 def test_only_twenty_backups_are_kept(tmp_path):
     world = World(tmp_path)
     for day in range(25):
-        (world.claude / 'cide' / 'backup' / f'2026-09-{day + 1:02d}_000000').mkdir(parents=True)
+        (world.claude / 'sinter' / 'backup' / f'2026-09-{day + 1:02d}_000000').mkdir(parents=True)
     world.shared({'env': {'A': '1'}})
     world.run('install', '--machine', 'home', '--apply', now=NOW)
-    kept = sorted(path.name for path in (world.claude / 'cide' / 'backup').iterdir())
+    kept = sorted(path.name for path in (world.claude / 'sinter' / 'backup').iterdir())
     assert len(kept) == 20 and kept[-1] == '2026-10-15_093000'
 
 
-def test_twenty_five_applies_keep_the_first_backup_the_one_from_before_cide(tmp_path):
+def test_twenty_five_applies_keep_the_first_backup_the_one_from_before_sinter(tmp_path):
     world = World(tmp_path)
     world.live_file('CLAUDE.md', '# Mine\n')
     for count in range(25):
         world.shared({'env': {'A': str(count)}})
         flags = ['--machine', 'home', '--discard', 'CLAUDE.md'] if count == 0 else []
         assert world.run('install', '--apply', *flags, now=datetime(2026, 10, 1, 0, count, 0))[0] == 0
-    kept = sorted(path.name for path in (world.claude / 'cide' / 'backup').iterdir())
+    kept = sorted(path.name for path in (world.claude / 'sinter' / 'backup').iterdir())
     assert len(kept) == 21 and kept[0] == '2026-10-01_000000' and kept[-1] == '2026-10-01_002400'
-    assert (world.claude / 'cide' / 'backup' / kept[0] / 'CLAUDE.md').read_bytes() == b'# Mine\n'
+    assert (world.claude / 'sinter' / 'backup' / kept[0] / 'CLAUDE.md').read_bytes() == b'# Mine\n'
 
 
 def test_a_machine_installed_before_the_mark_keeps_its_oldest_backup(tmp_path):
@@ -184,54 +184,54 @@ def test_a_machine_installed_before_the_mark_keeps_its_oldest_backup(tmp_path):
     world.shared({'env': {'A': '0'}})
     world.run('install', '--machine', 'home', '--apply', now=NOW)
     for day in range(25):
-        (world.claude / 'cide' / 'backup' / f'2026-09-{day + 1:02d}_000000').mkdir(parents=True)
-    for folder in (world.claude / 'cide' / 'backup').iterdir():
-        for mark in folder.glob('BEFORE-CIDE*'):
+        (world.claude / 'sinter' / 'backup' / f'2026-09-{day + 1:02d}_000000').mkdir(parents=True)
+    for folder in (world.claude / 'sinter' / 'backup').iterdir():
+        for mark in folder.glob('BEFORE-SINTER*'):
             mark.unlink()  # an install from before this version marked nothing
     world.shared({'env': {'A': '1'}})
     world.run('install', '--apply', now=datetime(2026, 10, 16, 0, 0, 0))
-    kept = sorted(path.name for path in (world.claude / 'cide' / 'backup').iterdir())
+    kept = sorted(path.name for path in (world.claude / 'sinter' / 'backup').iterdir())
     assert len(kept) == 21 and kept[0] == '2026-09-01_000000'
 
 
-def test_adopt_copies_an_edit_back_into_cide_and_the_record(tmp_path):
+def test_adopt_copies_an_edit_back_into_sinter_and_the_record(tmp_path):
     world = World(tmp_path)
     skill(world, {'SKILL.md': 'S'})
     world.run('install', '--machine', 'home', '--apply', now=NOW)
     world.live_file('skills/s/SKILL.md', 'better')
     code, out = world.run('adopt', 'skills/s/SKILL.md')
-    assert code == 0 and (world.cide / 'skills/s/skill/SKILL.md').read_bytes() == b'better'
+    assert code == 0 and (world.sinter / 'skills/s/skill/SKILL.md').read_bytes() == b'better'
     assert 'Nothing to write.' in world.run('install')[1]
 
 
-def test_adopt_of_an_unknown_skill_makes_it_cides_and_this_machines(tmp_path):
+def test_adopt_of_an_unknown_skill_makes_it_sinters_and_this_machines(tmp_path):
     world = World(tmp_path)
     world.run('install', '--machine', 'home', '--apply', now=NOW)
     world.live_file('skills/new/SKILL.md', 'N')
     world.live_file('skills/new/__pycache__/x.pyc', 'junk')
     assert world.run('adopt', 'skills/new')[0] == 0
-    assert (world.cide / 'skills/new/skill/SKILL.md').read_bytes() == b'N'
-    assert not (world.cide / 'skills/new/skill/__pycache__').exists()
-    assert 'new' in json.loads((world.cide / 'machines/home.json').read_text())['skills']
+    assert (world.sinter / 'skills/new/skill/SKILL.md').read_bytes() == b'N'
+    assert not (world.sinter / 'skills/new/skill/__pycache__').exists()
+    assert 'new' in json.loads((world.sinter / 'machines/home.json').read_text())['skills']
 
 
-def test_adopt_of_an_agent_definition_puts_it_in_cides_agents_and_installs_it(tmp_path):
+def test_adopt_of_an_agent_definition_puts_it_in_sinters_agents_and_installs_it(tmp_path):
     world = World(tmp_path)
     world.run('install', '--machine', 'home', '--apply', now=NOW)
     world.live_file('agents/worker.md', 'W')
     assert world.run('adopt', 'agents/worker.md')[0] == 0
-    assert (world.cide / 'agents/worker.md').read_bytes() == b'W'
+    assert (world.sinter / 'agents/worker.md').read_bytes() == b'W'
     assert 'Nothing to write.' in world.run('install')[1]
 
 
 def test_adopt_of_a_settings_value_restores_placeholders(tmp_path):
     world = World(tmp_path)
-    world.shared({'mods': {'path': '{root}/CIDE/mods'}})
+    world.shared({'mods': {'path': '{root}/Sinter/mods'}})
     world.run('install', '--machine', 'home', '--apply', now=NOW)
-    world.settings({'mods': {'path': 'C:/Dev/CIDE2/mods'}})
+    world.settings({'mods': {'path': 'C:/Dev/Sinter2/mods'}})
     world.machine({'root': 'C:/Dev', 'rules': ['one']})
     assert world.run('adopt', 'settings:mods.path')[0] == 0
-    assert json.loads((world.cide / 'settings/shared.json').read_text())['mods']['path'] == '{root}/CIDE2/mods'
+    assert json.loads((world.sinter / 'settings/shared.json').read_text())['mods']['path'] == '{root}/Sinter2/mods'
 
 
 def test_skill_overrides_merge_per_leaf_and_adopt_never_takes_the_machines_own(tmp_path):
@@ -247,7 +247,7 @@ def test_skill_overrides_merge_per_leaf_and_adopt_never_takes_the_machines_own(t
     assert world.run('adopt', 'settings:skillOverrides.tdd')[0] == 0
     code, out = world.run('adopt', 'settings:skillOverrides.grilling')
     assert code == 1 and 'owns no settings entry' in out
-    shared = json.loads((world.cide / 'settings/shared.json').read_text())
+    shared = json.loads((world.sinter / 'settings/shared.json').read_text())
     assert shared['skillOverrides'] == {'tdd': 'name-only'}
 
 
@@ -263,9 +263,9 @@ def test_adopt_claude_md_sends_changed_parts_home_and_new_headings_to_new_parts(
     world.run('install', '--machine', 'home', '--apply', now=NOW)
     world.live_file('CLAUDE.md', b'# One\r\n\r\nChanged.\r\n# Two new\r\n\r\nT.\r\n')  # an editor saving CRLF
     assert world.run('adopt', 'CLAUDE.md')[0] == 0
-    assert (world.cide / 'rules/one.md').read_bytes() == b'# One\n\nChanged.\n'
-    assert (world.cide / 'rules/two-new.md').read_bytes() == b'# Two new\n\nT.\n'
-    assert json.loads((world.cide / 'machines/home.json').read_text())['rules'] == ['one', 'two-new']
+    assert (world.sinter / 'rules/one.md').read_bytes() == b'# One\n\nChanged.\n'
+    assert (world.sinter / 'rules/two-new.md').read_bytes() == b'# Two new\n\nT.\n'
+    assert json.loads((world.sinter / 'machines/home.json').read_text())['rules'] == ['one', 'two-new']
     # Plan review I2: the record holds the live file's own bytes, so the next install converges (LF written).
     assert 'replace  CLAUDE.md' in world.run('install')[1]
 
@@ -275,47 +275,47 @@ def test_adopt_takes_windows_backslashes(tmp_path):
     world.run('install', '--machine', 'home', '--apply', now=NOW)
     world.live_file('skills/new/SKILL.md', 'N')
     assert world.run('adopt', 'skills\\new')[0] == 0
-    assert (world.cide / 'skills/new/skill/SKILL.md').read_bytes() == b'N'
+    assert (world.sinter / 'skills/new/skill/SKILL.md').read_bytes() == b'N'
 
 
 def test_adopt_of_a_new_file_in_a_pack_skill_goes_to_the_pack(tmp_path):
     # Final review I1: it went to skills/tdd/skill/ and onto the machine list, and then "comes from both" refused
     # every later command.
     world = World(tmp_path)
-    world.cide_file('third-party/pack/tdd/SKILL.md', 'T')
+    world.sinter_file('third-party/pack/tdd/SKILL.md', 'T')
     world.machine({'root': 'C:/Dev', 'third_party': ['pack'], 'rules': ['one']})
     world.run('install', '--machine', 'home', '--apply', now=NOW)
     world.live_file('skills/tdd/extra.md', 'E')
     assert world.run('adopt', 'skills/tdd/extra.md')[0] == 0
-    assert (world.cide / 'third-party/pack/tdd/extra.md').read_bytes() == b'E'
-    assert not (world.cide / 'skills/tdd').exists()
-    assert 'tdd' not in json.loads((world.cide / 'machines/home.json').read_text()).get('skills', [])
+    assert (world.sinter / 'third-party/pack/tdd/extra.md').read_bytes() == b'E'
+    assert not (world.sinter / 'skills/tdd').exists()
+    assert 'tdd' not in json.loads((world.sinter / 'machines/home.json').read_text()).get('skills', [])
     assert 'Nothing to write.' in world.run('install')[1]
 
 
 def test_adopt_claude_md_drops_deleted_sections_and_follows_renames_and_order(tmp_path):
     # Final review I2: a deleted or renamed section said "already matches" and install put the old text back.
     world = World(tmp_path)
-    world.cide_file('rules/two.md', '# Two\n\nB.\n')
-    world.cide_file('rules/three.md', '# Three\n\nC.\n')
+    world.sinter_file('rules/two.md', '# Two\n\nB.\n')
+    world.sinter_file('rules/three.md', '# Three\n\nC.\n')
     world.machine({'root': 'C:/Dev', 'rules': ['one', 'two', 'three']})
     world.run('install', '--machine', 'home', '--apply', now=NOW)
     world.live_file('CLAUDE.md', '# One renamed\n\nText.\n# Three\n\nC.\n')  # Two deleted, One renamed
     code, out = world.run('adopt', 'CLAUDE.md')
     assert code == 0 and 'Dropped' in out and 'two' in out
-    assert json.loads((world.cide / 'machines/home.json').read_text())['rules'] == ['one-renamed', 'three']
-    assert (world.cide / 'rules/two.md').is_file()  # another machine may still use it
+    assert json.loads((world.sinter / 'machines/home.json').read_text())['rules'] == ['one-renamed', 'three']
+    assert (world.sinter / 'rules/two.md').is_file()  # another machine may still use it
     assert 'Nothing to write.' in world.run('install')[1]
 
 
 def test_adopt_claude_md_never_overwrites_another_machines_part(tmp_path):
     world = World(tmp_path)
-    world.cide_file('rules/two-new.md', '# Something else\n\nTheirs.\n')
+    world.sinter_file('rules/two-new.md', '# Something else\n\nTheirs.\n')
     world.run('install', '--machine', 'home', '--apply', now=NOW)
     world.live_file('CLAUDE.md', '# One\n\nText.\n# Two new\n\nT.\n')
     assert world.run('adopt', 'CLAUDE.md')[0] == 0
-    assert (world.cide / 'rules/two-new.md').read_bytes() == b'# Something else\n\nTheirs.\n'
-    assert (world.cide / 'rules/two-new-2.md').read_bytes() == b'# Two new\n\nT.\n'
+    assert (world.sinter / 'rules/two-new.md').read_bytes() == b'# Something else\n\nTheirs.\n'
+    assert (world.sinter / 'rules/two-new-2.md').read_bytes() == b'# Two new\n\nT.\n'
     assert 'Nothing to write.' in world.run('install')[1]
 
 
@@ -327,7 +327,7 @@ def test_adopt_refuses_a_path_outside_the_config_dir(tmp_path):
     assert code == 1 and 'outside' in out
 
 
-def test_keep_local_refuses_a_path_cide_manages(tmp_path):
+def test_keep_local_refuses_a_path_sinter_manages(tmp_path):
     # Final review minor: it was recorded and changed nothing; status still listed the file and install still blocked.
     world = World(tmp_path)
     skill(world, {'SKILL.md': 'S'})
@@ -341,19 +341,19 @@ def test_keep_local_refuses_a_path_cide_manages(tmp_path):
 def test_a_home_with_a_space_installs_and_reads_clean(tmp_path):
     # Review Focus 2 end to end (the settings test covers the expansion only).
     world = World(tmp_path, home_name='A B')
-    world.cide_file('hooks/h.py', 'H')
+    world.sinter_file('hooks/h.py', 'H')
     world.shared({'hooks': {'SessionStart': [{'matcher': 'compact', 'hooks': [
         {'type': 'command', 'command': '{python} "{claude}/hooks/h.py"', 'timeout': 30}]}]}})
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     command = world.settings()['hooks']['SessionStart'][0]['hooks'][0]['command']
     assert command == f'python "{config.posix(world.claude)}/hooks/h.py"' and world.live_bytes('hooks/h.py') == b'H'
-    assert world.run('status')[1].strip() == 'This machine matches CIDE.'
+    assert world.run('status')[1].strip() == 'This machine matches Sinter.'
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='POSIX file modes; Windows keeps only a read-only flag')
 def test_installed_files_get_the_usual_mode_not_owner_only(tmp_path):
     # Final review minor: mkstemp makes 0600 and os.replace kept it, so every installed file was owner-only on Linux.
-    from cidelib import apply as applying
+    from sinterlib import apply as applying
     old = os.umask(0o022)
     try:
         new = tmp_path / 'new.txt'
@@ -371,7 +371,7 @@ def test_installed_files_get_the_usual_mode_not_owner_only(tmp_path):
 def test_a_script_is_installed_runnable(tmp_path):
     # j361: install wrote every new file 0644 on Linux, so a copied skill's own scripts (superpowers' task-start,
     # run as `scripts/task-start`) were refused. A file starting `#!` gets execute bits where it has read bits.
-    from cidelib import apply as applying
+    from sinterlib import apply as applying
     old = os.umask(0o022)
     try:
         assert applying._mode(tmp_path / 'task-start', b'#!/usr/bin/env bash\n') & 0o111 == 0o111
@@ -403,17 +403,17 @@ def test_keep_local_is_recorded(tmp_path):
 
 
 def test_adopt_of_a_new_file_in_a_skill_with_includes_goes_to_its_own_folder(tmp_path):
-    """j357: an include's source is elsewhere in CIDE; the skill's own folder still comes from its SKILL.md."""
+    """j357: an include's source is elsewhere in Sinter; the skill's own folder still comes from its SKILL.md."""
     world = World(tmp_path)
-    world.cide_file('skills/s/skill/SKILL.md', 'S')
-    world.cide_file('skills/s/includes.json', '{"dashboard/app.js": "mods/m/dashboard/app.js"}')
-    world.cide_file('mods/m/dashboard/app.js', 'A')
+    world.sinter_file('skills/s/skill/SKILL.md', 'S')
+    world.sinter_file('skills/s/includes.json', '{"dashboard/app.js": "mods/m/dashboard/app.js"}')
+    world.sinter_file('mods/m/dashboard/app.js', 'A')
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']})
     world.run('install', '--machine', 'home', '--apply', now=NOW)
     assert (world.claude / 'skills/s/dashboard/app.js').read_bytes() == b'A'
     world.live_file('skills/s/extra.md', 'E')
     assert world.run('adopt', 'skills/s/extra.md')[0] == 0
-    assert (world.cide / 'skills/s/skill/extra.md').read_bytes() == b'E'
+    assert (world.sinter / 'skills/s/skill/extra.md').read_bytes() == b'E'
 
 
 def test_a_plugin_change_says_to_reload_the_vs_code_window_not_only_reload_plugins(tmp_path):
@@ -421,7 +421,7 @@ def test_a_plugin_change_says_to_reload_the_vs_code_window_not_only_reload_plugi
     # loaded them
     world = World(tmp_path)
     skill(world, {'SKILL.md': 'S'})
-    world.shared({'enabledPlugins': {'guard@cide-mods': True}})
+    world.shared({'enabledPlugins': {'guard@sinter-mods': True}})
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
     assert code == 0, out
     assert 'A marketplace or plugin changed: in VS Code run "Developer: Reload Window"' in out
@@ -430,15 +430,15 @@ def test_a_plugin_change_says_to_reload_the_vs_code_window_not_only_reload_plugi
 
 def test_own_md_installs_once_and_adopt_sends_its_sections_back_to_it(tmp_path):
     world = World(tmp_path)
-    world.live_file('cide/own.md', '# Mine\n\nMy rules.\n')
+    world.live_file('sinter/own.md', '# Mine\n\nMy rules.\n')
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     assert 'Nothing to write' in world.run('install', '--apply', now=NOW)[1]
     world.live_file('CLAUDE.md', '# One\n\nText.\n# Mine\n\nMy rules, better.\n')
-    listed = (world.cide / 'machines/home.json').read_bytes()
+    listed = (world.sinter / 'machines/home.json').read_bytes()
     assert world.run('adopt', 'CLAUDE.md')[0] == 0
-    assert world.live_bytes('cide/own.md') == b'# Mine\n\nMy rules, better.\n'
-    assert sorted(path.name for path in (world.cide / 'rules').iterdir()) == ['one.md']
-    assert (world.cide / 'machines/home.json').read_bytes() == listed
+    assert world.live_bytes('sinter/own.md') == b'# Mine\n\nMy rules, better.\n'
+    assert sorted(path.name for path in (world.sinter / 'rules').iterdir()) == ['one.md']
+    assert (world.sinter / 'machines/home.json').read_bytes() == listed
     assert 'replace  CLAUDE.md' not in world.run('install')[1]
 
 
@@ -476,41 +476,41 @@ def test_status_passes_over_a_skill_folder_holding_only_caches(tmp_path):
 @pytest.mark.parametrize('own', ['mine\n# Mine\n\nMy rules.\n', 'just my notes, no heading\n'])
 def test_an_own_md_not_starting_with_a_heading_is_refused_by_install_and_adopt(tmp_path, own):
     world = World(tmp_path)
-    world.live_file('cide/own.md', own)
+    world.live_file('sinter/own.md', own)
     for argv in (('install', '--machine', 'home'), ('install', '--machine', 'home', '--apply')):
         code, out = world.run(*argv, now=NOW)
-        assert code == 1 and 'cide/own.md' in out and 'start it with a "# " heading' in out, out
+        assert code == 1 and 'sinter/own.md' in out and 'start it with a "# " heading' in out, out
     assert world.live_bytes('CLAUDE.md') is None
-    world.live_file('cide/own.md', '# Mine\n\nMy rules.\n')
+    world.live_file('sinter/own.md', '# Mine\n\nMy rules.\n')
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
-    world.live_file('cide/own.md', own)
+    world.live_file('sinter/own.md', own)
     world.live_file('CLAUDE.md', '# One\n\nText.\n' + own)
-    rules = {path.name: path.read_bytes() for path in (world.cide / 'rules').iterdir()}
+    rules = {path.name: path.read_bytes() for path in (world.sinter / 'rules').iterdir()}
     code, out = world.run('adopt', 'CLAUDE.md')
     assert code == 1 and 'start it with a "# " heading' in out, out
-    assert {path.name: path.read_bytes() for path in (world.cide / 'rules').iterdir()} == rules
-    assert world.live_bytes('cide/own.md') == own.encode('utf-8')
+    assert {path.name: path.read_bytes() for path in (world.sinter / 'rules').iterdir()} == rules
+    assert world.live_bytes('sinter/own.md') == own.encode('utf-8')
 
 
 def test_adopt_refuses_an_own_md_heading_a_rule_also_has(tmp_path):
     world = World(tmp_path)
-    world.live_file('cide/own.md', '# One\n\nMy override.\n')
+    world.live_file('sinter/own.md', '# One\n\nMy override.\n')
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
-    listed = (world.cide / 'machines/home.json').read_bytes()
+    listed = (world.sinter / 'machines/home.json').read_bytes()
     code, out = world.run('adopt', 'CLAUDE.md')
     assert code == 1 and '"# One"' in out and 'rule one' in out, out
-    assert (world.cide / 'machines/home.json').read_bytes() == listed
-    assert world.live_bytes('cide/own.md') == b'# One\n\nMy override.\n'
+    assert (world.sinter / 'machines/home.json').read_bytes() == listed
+    assert world.live_bytes('sinter/own.md') == b'# One\n\nMy override.\n'
 
 
 def test_a_first_apply_never_writes_into_a_backup_folder_already_there(tmp_path):
     world = World(tmp_path)
-    taken = world.claude / 'cide' / 'backup' / NOW.strftime('%Y-%m-%d_%H%M%S')
+    taken = world.claude / 'sinter' / 'backup' / NOW.strftime('%Y-%m-%d_%H%M%S')
     taken.mkdir(parents=True)
-    (taken / 'CLAUDE.md').write_bytes(b'# CIDE, from an uninstall\n')
+    (taken / 'CLAUDE.md').write_bytes(b'# Sinter, from an uninstall\n')
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
-    assert not (taken / 'BEFORE-CIDE.txt').exists()
-    assert (taken.with_name(taken.name + '_2') / 'BEFORE-CIDE.txt').is_file()
+    assert not (taken / 'BEFORE-SINTER.txt').exists()
+    assert (taken.with_name(taken.name + '_2') / 'BEFORE-SINTER.txt').is_file()
 
 
 def test_a_dropped_skill_with_nested_folders_leaves_no_folder_and_status_matches(tmp_path):
@@ -569,7 +569,7 @@ LATER = datetime(2026, 10, 15, 9, 31, 0)
 
 
 def backup_folder(world, when=NOW, suffix=''):
-    return world.claude / 'cide' / 'backup' / (when.strftime('%Y-%m-%d_%H%M%S') + suffix)
+    return world.claude / 'sinter' / 'backup' / (when.strftime('%Y-%m-%d_%H%M%S') + suffix)
 
 
 def manifest(world, when=NOW, suffix='') -> dict:
@@ -595,10 +595,10 @@ def test_the_manifest_lists_each_file_write_in_write_order(tmp_path):
     world = World(tmp_path)
     skill(world, {'SKILL.md': 'S', 'a.py': 'A', 'b.py': 'B'})
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
-    before = (world.claude / 'cide' / 'installed.json').read_bytes()
-    world.cide_file('skills/s/skill/a.py', 'A2')
-    (world.cide / 'skills' / 's' / 'skill' / 'b.py').unlink()
-    world.cide_file('skills/s/skill/c.py', 'C')
+    before = (world.claude / 'sinter' / 'installed.json').read_bytes()
+    world.sinter_file('skills/s/skill/a.py', 'A2')
+    (world.sinter / 'skills' / 's' / 'skill' / 'b.py').unlink()
+    world.sinter_file('skills/s/skill/c.py', 'C')
     assert world.run('install', '--apply', now=LATER)[0] == 0
     data = manifest(world, LATER)
     assert data['record_before'].encode('utf-8') == before
@@ -614,10 +614,10 @@ def test_the_manifest_keeps_the_record_before_byte_for_byte(tmp_path):
     world = World(tmp_path)
     skill(world, {'SKILL.md': 'S'})
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
-    record = world.claude / 'cide' / 'installed.json'
+    record = world.claude / 'sinter' / 'installed.json'
     odd = json.dumps(json.loads(record.read_text(encoding='utf-8')), indent=4).replace('\n', '\r\n') + '\r\n'
     record.write_bytes(odd.encode('utf-8'))  # another writer's layout: kept as it is
-    world.cide_file('skills/s/skill/SKILL.md', 'S2')
+    world.sinter_file('skills/s/skill/SKILL.md', 'S2')
     assert world.run('install', '--apply', now=LATER)[0] == 0
     assert manifest(world, LATER)['record_before'].encode('utf-8') == odd.encode('utf-8')
 
@@ -648,14 +648,14 @@ def test_the_manifest_holds_the_machine_list_copy_when_written(tmp_path):
     assert world.run('install', '--machine-file', str(source), '--apply', now=NOW)[0] == 0
     first = source.read_bytes()
     lists = [item for item in manifest(world)['items'] if item['kind'] == 'machine_list']
-    assert lists == [{'id': 'cide/machine.json', 'kind': 'machine_list', 'old_sha': None, 'new_sha': plan.sha(first)}]
+    assert lists == [{'id': 'sinter/machine.json', 'kind': 'machine_list', 'old_sha': None, 'new_sha': plan.sha(first)}]
     source.write_text(json.dumps({**mine, 'rules': []}), encoding='utf-8')
     code, out = world.run('install', '--machine-file', str(source), '--apply', now=LATER)
     assert code == 0, out
     data = manifest(world, LATER)
-    assert data['items'][-1] == {'id': 'cide/machine.json', 'kind': 'machine_list', 'old_sha': plan.sha(first),
+    assert data['items'][-1] == {'id': 'sinter/machine.json', 'kind': 'machine_list', 'old_sha': plan.sha(first),
                                  'new_sha': plan.sha(source.read_bytes())}
-    assert (backup_folder(world, LATER) / 'cide' / 'machine.json').read_bytes() == first
+    assert (backup_folder(world, LATER) / 'sinter' / 'machine.json').read_bytes() == first
 
 
 def test_applies_in_one_second_each_get_a_new_backup_folder(tmp_path):
@@ -666,7 +666,7 @@ def test_applies_in_one_second_each_get_a_new_backup_folder(tmp_path):
         world.shared({'env': {'A': str(count)}})
         flags = ['--machine', 'home'] if count == 0 else []
         assert world.run('install', '--apply', *flags, now=NOW)[0] == 0
-    names = sorted(path.name for path in (world.claude / 'cide' / 'backup').iterdir())
+    names = sorted(path.name for path in (world.claude / 'sinter' / 'backup').iterdir())
     assert names == ['2026-10-15_093000', '2026-10-15_093000_2', '2026-10-15_093000_3']
     assert manifest(world, suffix='_3')['items'] == [
         {'id': 'settings:env.A', 'kind': 'setting', 'path': ['env', 'A'], 'hook': False, 'old': '1', 'new': '2'}]
@@ -686,7 +686,7 @@ def test_an_unmarked_folder_of_the_same_second_is_never_written_into(tmp_path):
 
 
 def failing_on(name):
-    from cidelib import apply as applying
+    from sinterlib import apply as applying
     real = applying.write_bytes
 
     def failing(path, data):
@@ -702,13 +702,13 @@ def test_an_interrupted_apply_says_check_fail_where_it_stopped_and_keeps_its_man
     world.shared({'env': {'A': '1'}})
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     world.shared({'env': {'A': '2'}})
-    world.cide_file('skills/s/skill/SKILL.md', 'S2')
-    from cidelib import apply as applying
+    world.sinter_file('skills/s/skill/SKILL.md', 'S2')
+    from sinterlib import apply as applying
     monkeypatch.setattr(applying, 'write_bytes', failing_on('settings.json'))
     code, out = world.run('install', '--apply', now=LATER)
     assert code == 1
     assert out.splitlines()[-1] == ('Check: FAIL: stopped at settings.json: locked. Run the same install again, '
-                                    'or cide.py rollback.')
+                                    'or sinter.py rollback.')
     assert world.live_bytes('skills/s/SKILL.md') == b'S2'  # the part written before the stop
     assert [item['id'] for item in manifest(world, LATER)['items']] == ['skills/s/SKILL.md', 'settings:env.A']
 
@@ -717,7 +717,7 @@ def test_an_interrupted_first_apply_names_no_rollback(tmp_path, monkeypatch):
     # a first install has no record to go back to: rollback would refuse, so the line never names it
     world = World(tmp_path)
     world.shared({'env': {'A': '1'}})
-    from cidelib import apply as applying
+    from sinterlib import apply as applying
     monkeypatch.setattr(applying, 'write_bytes', failing_on('settings.json'))
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
     assert code == 1
@@ -745,29 +745,29 @@ def own_list(tmp_path):
 def test_a_sandbox_apply_with_a_list_file_holds_the_rule_in_the_manifests_list_item(tmp_path):
     # j172 I1: the sandbox rule goes into the local list inside the apply, so new_sha is the live list's
     world = World(tmp_path)
-    world.cide_file('rules/sandbox.md', '# Sandboxed\n')
+    world.sinter_file('rules/sandbox.md', '# Sandboxed\n')
     code, out = world.run('install', '--machine-file', str(own_list(tmp_path)), '--sandbox', '--apply', now=NOW)
     assert code == 0, out
-    live = world.claude / 'cide' / 'machine.json'
+    live = world.claude / 'sinter' / 'machine.json'
     assert json.loads(live.read_text(encoding='utf-8'))['rules'] == ['one', 'sandbox']
     lists = [item for item in manifest(world)['items'] if item['kind'] == 'machine_list']
-    assert lists == [{'id': 'cide/machine.json', 'kind': 'machine_list', 'old_sha': None,
+    assert lists == [{'id': 'sinter/machine.json', 'kind': 'machine_list', 'old_sha': None,
                       'new_sha': plan.sha(live.read_bytes())}]
 
 
 def test_a_sandbox_apply_on_the_recorded_local_list_is_a_manifest_item_with_its_old_bytes(tmp_path):
     world = World(tmp_path)
-    world.cide_file('rules/sandbox.md', '# Sandboxed\n')
+    world.sinter_file('rules/sandbox.md', '# Sandboxed\n')
     assert world.run('install', '--machine-file', str(own_list(tmp_path)), '--apply', now=NOW)[0] == 0
-    live = world.claude / 'cide' / 'machine.json'
+    live = world.claude / 'sinter' / 'machine.json'
     before = live.read_bytes()
     code, out = world.run('install', '--sandbox', '--apply', now=LATER)
     assert code == 0, out
     assert json.loads(live.read_text(encoding='utf-8'))['rules'] == ['one', 'sandbox']
     lists = [item for item in manifest(world, LATER)['items'] if item['kind'] == 'machine_list']
-    assert lists == [{'id': 'cide/machine.json', 'kind': 'machine_list', 'old_sha': plan.sha(before),
+    assert lists == [{'id': 'sinter/machine.json', 'kind': 'machine_list', 'old_sha': plan.sha(before),
                       'new_sha': plan.sha(live.read_bytes())}]
-    assert (backup_folder(world, LATER) / 'cide' / 'machine.json').read_bytes() == before
+    assert (backup_folder(world, LATER) / 'sinter' / 'machine.json').read_bytes() == before
 
 
 def test_an_interrupted_apply_that_wrote_nothing_names_no_rollback(tmp_path, monkeypatch):
@@ -775,19 +775,19 @@ def test_an_interrupted_apply_that_wrote_nothing_names_no_rollback(tmp_path, mon
     world = World(tmp_path)
     skill(world, {'SKILL.md': 'S'})
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
-    world.cide_file('skills/s/skill/SKILL.md', 'S2')
+    world.sinter_file('skills/s/skill/SKILL.md', 'S2')
     assert world.run('install', '--apply', now=LATER)[0] == 0
-    from cidelib import apply as applying
+    from sinterlib import apply as applying
     monkeypatch.setattr(applying, 'write_bytes', failing_on('installed.json'))
     code, out = world.run('install', '--apply', now=THIRD)
     assert code == 1
-    assert out.splitlines()[-1] == 'Check: FAIL: stopped at cide/installed.json: locked. Run the same install again.'
+    assert out.splitlines()[-1] == 'Check: FAIL: stopped at sinter/installed.json: locked. Run the same install again.'
     assert not backup_folder(world, THIRD).exists()
 
 
 def another_session_writes_settings(world, monkeypatch, settings_text):
     """While SKILL.md is written, another session rewrites settings.json (review M1)."""
-    from cidelib import apply as applying
+    from sinterlib import apply as applying
     real = applying.write_bytes
 
     def write(path, data):
@@ -805,7 +805,7 @@ def test_a_settings_change_made_while_the_files_are_written_is_kept(tmp_path, mo
     world.settings({'theirs': True})
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     world.shared({'env': {'A': '2'}})
-    world.cide_file('skills/s/skill/SKILL.md', 'S2')
+    world.sinter_file('skills/s/skill/SKILL.md', 'S2')
     another_session_writes_settings(world, monkeypatch,
                                     lambda: json.dumps({**world.settings(), 'model': 'theirs'}, indent=2))
     code, out = world.run('install', '--apply', now=LATER)
@@ -821,23 +821,23 @@ def test_a_settings_file_unreadable_at_its_write_stops_the_apply_there(tmp_path,
     world.shared({'env': {'A': '1'}})
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     world.shared({'env': {'A': '2'}})
-    world.cide_file('skills/s/skill/SKILL.md', 'S2')
+    world.sinter_file('skills/s/skill/SKILL.md', 'S2')
     another_session_writes_settings(world, monkeypatch, lambda: '{not json')
     code, out = world.run('install', '--apply', now=LATER)
     assert code == 1
     last = out.splitlines()[-1]
     assert last.startswith('Check: FAIL: stopped at settings.json: The settings file cannot be read: '), last
-    assert last.endswith('. Run the same install again, or cide.py rollback.') and 'Nothing was written' not in last
+    assert last.endswith('. Run the same install again, or sinter.py rollback.') and 'Nothing was written' not in last
     assert (world.claude / 'settings.json').read_text(encoding='utf-8') == '{not json'
 
 
-def test_a_retried_first_apply_names_the_first_folder_as_before_cide(tmp_path, monkeypatch):
-    # j172 M5: the retry's own folder holds CIDE's part-written files; the true originals are in the first one
+def test_a_retried_first_apply_names_the_first_folder_as_before_sinter(tmp_path, monkeypatch):
+    # j172 M5: the retry's own folder holds Sinter's part-written files; the true originals are in the first one
     world = World(tmp_path)
     skill(world, {'SKILL.md': 'S'})
     world.shared({'env': {'A': '1'}})
     world.settings({'theirs': True})
-    from cidelib import apply as applying
+    from sinterlib import apply as applying
     real = applying.write_bytes
     monkeypatch.setattr(applying, 'write_bytes', failing_on('settings.json'))
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 1
@@ -845,18 +845,18 @@ def test_a_retried_first_apply_names_the_first_folder_as_before_cide(tmp_path, m
     monkeypatch.setattr(applying, 'write_bytes', real)
     code, out = world.run('install', '--machine', 'home', '--apply', now=LATER)
     assert code == 0, out
-    assert plan.load_record(world.claude).before_cide == backup_folder(world).name
+    assert plan.load_record(world.claude).before_sinter == backup_folder(world).name
     assert (backup_folder(world, LATER) / 'skills' / 's' / 'SKILL.md').read_bytes() == b'S'
 
 
-def test_a_first_apply_after_an_uninstall_names_its_own_folder_as_before_cide(tmp_path):
+def test_a_first_apply_after_an_uninstall_names_its_own_folder_as_before_sinter(tmp_path):
     world = World(tmp_path)
     skill(world, {'SKILL.md': 'S'})
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     code, out = world.run('uninstall', '--apply', now=LATER)
     assert code == 0, out
     assert world.run('install', '--machine', 'home', '--apply', now=THIRD)[0] == 0
-    assert plan.load_record(world.claude).before_cide == backup_folder(world, THIRD).name
+    assert plan.load_record(world.claude).before_sinter == backup_folder(world, THIRD).name
 
 
 def test_a_discarded_edit_puts_the_live_value_in_the_manifest_not_the_recorded_one(tmp_path):
@@ -877,7 +877,7 @@ def test_a_discarded_edit_puts_the_live_value_in_the_manifest_not_the_recorded_o
 def test_a_stop_at_the_very_first_live_write_leaves_the_manifest(tmp_path, monkeypatch):
     world = World(tmp_path)
     skill(world, {'SKILL.md': 'S'})
-    from cidelib import apply as applying
+    from sinterlib import apply as applying
     monkeypatch.setattr(applying, 'write_bytes', failing_on('SKILL.md'))
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
     assert code == 1
@@ -888,11 +888,11 @@ def test_a_stop_at_the_very_first_live_write_leaves_the_manifest(tmp_path, monke
 
 def test_old_first_backup_mark_marks_a_backup(tmp_path, monkeypatch):
     """A first-apply folder an old install marked still counts: listed, and kept by the prune."""
-    from cidelib import apply as applying
+    from sinterlib import apply as applying
     monkeypatch.setattr(applying, 'FIRST_BACKUP_MARK', 'NEWMARK.txt')
     monkeypatch.setattr(applying, 'FORMER_FIRST_BACKUP_MARK', 'OLDMARK.txt')
     world = World(tmp_path)
-    root = world.claude / 'cide' / 'backup'
+    root = world.claude / 'sinter' / 'backup'
     for day in range(1, 26):
         (root / f'2026-09-{day:02d}_000000').mkdir(parents=True)
     (root / '2026-09-03_000000' / 'OLDMARK.txt').write_text('old', encoding='utf-8')

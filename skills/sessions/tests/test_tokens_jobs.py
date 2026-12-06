@@ -188,8 +188,8 @@ def read_call(number, use_id, arguments):
 
 
 def test_read_keys_fold_case_slashes_and_worktrees():
-    assert tokens.read_key(windows('C:/Dev/CIDE/.claude/worktrees/agent-a1/skills/x.py')) == 'c:/dev/cide/skills/x.py'
-    assert tokens.read_key('C:/Dev/CIDE/.worktrees/feature/README.md') == 'c:/dev/cide/readme.md'
+    assert tokens.read_key(windows('C:/Dev/Sinter/.claude/worktrees/agent-a1/skills/x.py')) == 'c:/dev/sinter/skills/x.py'
+    assert tokens.read_key('C:/Dev/Sinter/.worktrees/feature/README.md') == 'c:/dev/sinter/readme.md'
     assert tokens.read_key('/home/u/Repo/File.py') == '/home/u/Repo/File.py'
     assert tokens.read_key('.claude/worktrees/x/a.py') == 'a.py'
 
@@ -542,8 +542,8 @@ def test_a_copied_agent_call_in_another_transcript_does_not_take_the_agent(tmp_p
 
 def test_a_git_bash_path_folds_with_its_windows_form():
     # M5: folded only; repo-relative needs the project root, which the reader does not know.
-    assert (tokens.read_key('/c/Dev/CIDE/README.md', windows_cwd=True) == tokens.read_key('C:/Dev/CIDE/readme.md')
-            == 'c:/dev/cide/readme.md')
+    assert (tokens.read_key('/c/Dev/Sinter/README.md', windows_cwd=True) == tokens.read_key('C:/Dev/Sinter/readme.md')
+            == 'c:/dev/sinter/readme.md')
 
 
 # -- fix round 2 (re-review .superpowers/j71-taskA-rereview.md)

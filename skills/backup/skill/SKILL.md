@@ -26,7 +26,7 @@ Two layers: the machine (once per machine, every project there reuses it) and th
 - `backup.py discover`: candidate resources (cloud folders, drives, shares, Time Machine, git remotes), the git
   state, and what to ask the user. UNREADABLE = could not look: never read it as nothing found.
 - `backup.py check`: the project's `docs/backup.md` record block against what exists. A report, never a gate.
-- `backup.py where`: the machine record's path (`CIDE_BACKUP_MACHINE`, else `~/.claude/cide/backup-machine.md`).
+- `backup.py where`: the machine record's path (`SINTER_BACKUP_MACHINE`, else `~/.claude/sinter/backup-machine.md`).
 
 **Modes**, in this order the first time; read only the mode file for the job:
 1. `${CLAUDE_SKILL_DIR}/machine.md`: no machine record yet (`backup.py where`), or the user says the machine

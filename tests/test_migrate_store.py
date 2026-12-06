@@ -11,12 +11,12 @@ from pathlib import Path
 import pytest
 
 from old_home import LLAMA_BUILD, LLAMA_MODEL, OldHome, TEST_SLUG, TOKENS_DB, WAL_ONLY_ROW, build_old_home
-from cidelib import migrate_store
-from cidelib.migrate_store import (
+from sinterlib import migrate_store
+from sinterlib.migrate_store import (
     BulkList, CLI_VOLATILE, CRASH_BULK, CRASH_CREATED, CRASH_INSTALLED, CRASH_MARKER, CRASH_NEW_DIR, CreatedList,
     END_STEP, NewDirs, Record, SQLITE_HEADER, SavedFile, SavedSources, bulk_in, copy_back, copy_state, format_listed,
     listing, move_bulk, not_copied_in, read_end, read_saved, save_copies, update_end, write_end)
-from cidelib.old_names import MIGRATED_MARK, MIGRATION_DIR, NEW_STATE, OLD_STATE
+from sinterlib.old_names import MIGRATED_MARK, MIGRATION_DIR, NEW_STATE, OLD_STATE
 
 STAMP = '2026-12-06_120000'
 NOW = datetime(2026, 12, 6, 12, 0, 0)

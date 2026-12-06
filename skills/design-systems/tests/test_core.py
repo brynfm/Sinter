@@ -7,7 +7,7 @@ import stat
 import pytest
 
 from conftest import REPO
-from design_system_core import (REQUIRED_TOKENS, Refused, content_hash, inside_cide_checkout, python_name,
+from design_system_core import (REQUIRED_TOKENS, Refused, content_hash, inside_sinter_checkout, python_name,
                                 read_manifest, verify, write_bytes)
 
 
@@ -57,15 +57,15 @@ def test_verify_names_missing_required_tokens(sample):
     assert any('--line-strong' in line and 'build/tokens.css' in line for line in problems), problems
 
 
-def test_inside_cide_checkout(tmp_path):
+def test_inside_sinter_checkout(tmp_path):
     fake = tmp_path / 'fake'
-    (fake / 'cidelib').mkdir(parents=True)
-    (fake / 'cide.py').write_text('', encoding='utf-8')
+    (fake / 'sinterlib').mkdir(parents=True)
+    (fake / 'sinter.py').write_text('', encoding='utf-8')
     (fake / 'sub' / 'deeper').mkdir(parents=True)
     other = tmp_path / 'other'
     other.mkdir()
-    assert inside_cide_checkout(fake / 'sub' / 'deeper')
-    assert not inside_cide_checkout(other)
+    assert inside_sinter_checkout(fake / 'sub' / 'deeper')
+    assert not inside_sinter_checkout(other)
 
 
 def test_hash_matches_make_themes():

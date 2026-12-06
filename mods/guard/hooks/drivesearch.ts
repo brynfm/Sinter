@@ -1,5 +1,5 @@
 // G5: a recursive search over a whole drive or home folder (CIDE #23, 2026-10-30). Three Git Bash `find /` runs hunting
-// CIDE files outlived their agents for 3-4 h and held ~30M handles; every test on the machine ran 6x slower. A tool
+// Sinter files outlived their agents for 3-4 h and held ~30M handles; every test on the machine ran 6x slower. A tool
 // call past its timeout moves to the background and keeps running, so nothing ever ends such a search. Acts in every
 // project: the cost is the machine's. Pure. What it cannot read (a variable, a script's own walk) it lets through.
 

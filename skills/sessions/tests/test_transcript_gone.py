@@ -49,7 +49,7 @@ def recover(root, name='weapons'):
 
 
 def handoff(root, sid, name='handoff.md'):
-    path = root / 'cide' / 'handoffs' / sid / name
+    path = root / 'sinter' / 'handoffs' / sid / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f'# note\n{SENTINEL}\n', encoding='utf-8')
     return path
@@ -210,7 +210,7 @@ def test_recover_prompt_without_a_handoff_note_prints_no_path_line(tmp_path, cap
     recover(tmp_path)
     out = capsys.readouterr().out
     assert 'handoff' not in out.casefold() or 'no handoff note' in out.casefold()
-    assert str(tmp_path / 'cide') not in out and (tmp_path / 'cide').as_posix() not in out
+    assert str(tmp_path / 'sinter') not in out and (tmp_path / 'sinter').as_posix() not in out
 
 
 def test_recover_prompt_finds_a_used_note_when_no_live_one(tmp_path, capsys):

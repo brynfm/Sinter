@@ -25,7 +25,7 @@ plan; Setup's rules line sets `on-demand` (pages only on request). Never `always
 
 - Node.js within `engines.node` of the skill's `package.json` (>=18 on 3.2.0, 2026-10-29). Check: `node --version`.
 - Chrome, Edge or Chromium for the browser check (it looks for each; Windows always has Edge).
-- curl (Windows PowerShell: `curl.exe`) and Python (every CIDE machine has it), to fetch and unpack the release.
+- curl (Windows PowerShell: `curl.exe`) and Python (every Sinter machine has it), to fetch and unpack the release.
 
 ## Cost and trust
 

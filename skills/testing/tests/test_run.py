@@ -54,19 +54,19 @@ class Project:
         self.repo.write_map(self.data)
 
     def at(self, hours: float):
-        """CIDE_TESTS_NOW = T0 + hours."""
+        """SINTER_TESTS_NOW = T0 + hours."""
         moment = datetime(2026, 10, 1, 12, 0, tzinfo=timezone.utc) + timedelta(hours=hours)
-        self.mp.setenv('CIDE_TESTS_NOW', moment.strftime('%Y-%m-%dT%H:%M:%SZ'))
+        self.mp.setenv('SINTER_TESTS_NOW', moment.strftime('%Y-%m-%dT%H:%M:%SZ'))
 
     def use_record(self, name: str):
         """A new, empty record folder."""
-        self.mp.setenv('CIDE_TESTS_DIR', str(self.tmp / name))
+        self.mp.setenv('SINTER_TESTS_DIR', str(self.tmp / name))
 
 
 @pytest.fixture
 def project(repo, simple_map, tmp_path, monkeypatch):
     monkeypatch.setenv('RAN_LOG', str(tmp_path / 'ran.txt'))
-    monkeypatch.setenv('CIDE_TESTS_NOW', T0)
+    monkeypatch.setenv('SINTER_TESTS_NOW', T0)
     data = simple_map()
     for target in data['targets']:
         target['command'] = ['{python}', f'{target["name"]}/t.py']
@@ -405,7 +405,7 @@ def test_each_target_gets_its_own_basetemp_in_the_temp_folder(project):
     assert result.code == 0, result.out + result.err
     seen = {name: (project.tmp / f'ran.txt.{name}').read_text(encoding='utf-8') for name in ('a', 'b')}
     # Under the system temp folder: tests that guard real data (sessions_files) accept only temp paths.
-    base = Path(tempfile.gettempdir()) / 'cide-tests' / project.folder.name
+    base = Path(tempfile.gettempdir()) / 'sinter-tests' / project.folder.name
     assert seen == {name: f'{base / name} True' for name in ('a', 'b')}
 
 
@@ -421,7 +421,7 @@ def test_a_sh_command_runs_through_git_bash_on_windows(project, monkeypatch):
     result = project.run('--since', 'HEAD')
     assert result.code == 0 and line_of('PASS', 'a', result.out), result.out
     assert project.ran() == ['a']
-    monkeypatch.setenv('CIDE_BASH', str(project.tmp / 'no-such-bash.exe'))
+    monkeypatch.setenv('SINTER_BASH', str(project.tmp / 'no-such-bash.exe'))
     project.repo.write('a/x.py', 'changed again\n')
     missing = project.run('--since', 'HEAD')
     assert missing.code == 3 and 'bash not found' in missing.out, missing.out
@@ -796,7 +796,7 @@ def priority_of_target(project, tmp_path, monkeypatch, opt_out=False):
     log = tmp_path / 'priority.txt'
     monkeypatch.setenv('PRIORITY_LOG', str(log))
     if opt_out:
-        monkeypatch.setenv('CIDE_TESTS_NORMAL_PRIORITY', '1')
+        monkeypatch.setenv('SINTER_TESTS_NORMAL_PRIORITY', '1')
     project.repo.write('a/t.py', script('a', body=PRIORITY_BODY))
     project.repo.commit()
     project.repo.write('a/x.py', 'changed\n')

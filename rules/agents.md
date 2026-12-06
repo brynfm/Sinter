@@ -15,7 +15,7 @@ An agent's model follows what its work steers: documents that drive work (spec, 
 | Other work | `sonnet` or `opus`, by task as above | by task, below |
 
 Before a Fable agent: `sessions.py fable` (`--unattended` when no person is there); `opus` -> spawn `opus`, say it fell back.
-Its share, `CIDE_FABLE_SHARE`, is read at session start: a change needs new sessions. At 100 an attended session keeps
+Its share, `SINTER_FABLE_SHARE`, is read at session start: a change needs new sessions. At 100 an attended session keeps
 Fable past the meter (Claude Code asks before credits); headless never runs Fable.
 
 Autonomous project: spec/plan review and final review run `fable` `xhigh`; a stand-in answering for the user runs `fable` `high` (`xhigh` when irreversible or hard to see); `opus` when Fable refuses or is unavailable (say it fell back): the same brief once, same effort, never reworded for Fable; `opus` refuses too -> `sessions.py ask --job jN`; builders, task reviews, re-reviews unchanged.
@@ -71,7 +71,7 @@ Worktrees (each holds its own build output; only an unchanged one is removed by 
 - Parallel builds of a compiled project share one build folder (Rust: one `CARGO_TARGET_DIR` in every brief), else say
   the disk each takes before starting.
 - An agent in a worktree commits before it reports.
-- CIDE's WorktreeCreate hook keeps LFS files as pointers and refuses a tree over its size cap or below its
+- Sinter's WorktreeCreate hook keeps LFS files as pointers and refuses a tree over its size cap or below its
   free-disk floor (constants in `hooks/worktree-create.py`): then run that agent in the main tree, one at a time.
 - Its work on the main branch and its task closed (no fix will resume it): the controller runs `sessions.py worktrees
   --clean agent-<id>` (/sessions skill's script). A bare `--clean` removes only those idle a day. It reports what it keeps, never deletes that. The guard mod says after
@@ -94,5 +94,5 @@ every few tool calls; a report for an intelligent reader who has not seen its to
 Name a model by alias only (`fable`, `opus`, `sonnet`, `haiku`), never a version or dated id, in an agent call, setting,
 skill or script: a version stays behind. Settings for every model go top-level, never under `modelSettings.<model>`.
 Exceptions, alias keys: session effort = `modelSettings.opus.effortLevel`; top-level `effortLevel` alone ran medium (2026-10-31; check: `CLAUDE_EFFORT`).
-`modelSettings.<alias>.autoCompactWindow`: CIDE's window; a top-level one loses to per-model entries (2026-12-05).
+`modelSettings.<alias>.autoCompactWindow`: Sinter's window; a top-level one loses to per-model entries (2026-12-05).
 

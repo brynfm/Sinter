@@ -1,4 +1,4 @@
-"""j116 D6: no CIDE source starts claude's main command in a way that makes a model call. From a tool call there
+"""j116 D6: no Sinter source starts claude's main command in a way that makes a model call. From a tool call there
 is no terminal, so `claude` runs a model turn headless with or without -p, and headless Fable bills usage credits
 without asking. Allowed: claude's subcommands that call no model, and the usage probe (one `get_usage` control
 request, no prompt, no --model)."""
@@ -50,7 +50,7 @@ def starts(rel: str, text: str) -> list[str]:
     return found
 
 
-def test_no_cide_source_starts_a_model_calling_claude():
+def test_no_sinter_source_starts_a_model_calling_claude():
     found = [hit for rel in sources() for hit in starts(rel, (ROOT / rel).read_text(encoding='utf-8', errors='replace'))]
     assert not found, 'headless claude bills Fable credits without asking: ' + '; '.join(found)
 

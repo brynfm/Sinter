@@ -44,7 +44,7 @@ Reference for readers (planning apps, report scripts). `sessions.py` is beside t
 | `as_of` | stamp | UTC `YYYY-MM-DDTHH:MM:SSZ` | When the command started, before it read. |
 | `since` | stamp or null | | The `--since` stamp, else null. |
 | `project` | int or null | | The `--project` id, else null. |
-| `dates_rule` | text | | Fixed sentence, exactly: "CIDE holds actual dates only: created, stage changes, closed, and a project's start and due; no planned task dates." Do not parse it. |
+| `dates_rule` | text | | Fixed sentence, exactly: "Sinter holds actual dates only: created, stage changes, closed, and a project's start and due; no planned task dates." Do not parse it. |
 | `projects` | list | | Project objects, by `id` ascending. |
 | `jobs` | list | | Job objects, by `id` ascending. |
 | `merges` | list | | Merge objects, by `id` ascending. |
@@ -243,10 +243,10 @@ Derivable from `start`, `due`, `as_of` and `after`, so not exported: elapsed tim
 
 ## Snapshot file
 
-A reader with no CIDE installed reads the export from a file: `cide-export.json`, one line, the default shape (no
+A reader with no Sinter installed reads the export from a file: `sinter-export.json`, one line, the default shape (no
 `--with-text`).
 
-- Where: `<project>/.claude/session-roles/export/cide-export.json` by default (local, never tracked).
+- Where: `<project>/.claude/session-roles/export/sinter-export.json` by default (local, never tracked).
   `sessions.py snapshot --where` prints the path in use and writes nothing.
 - `sessions.py snapshot --folder PATH` moves it: an existing folder, absolute or relative to the project root, kept
   for later runs; it writes a snapshot there at once. `--folder none` returns to the default.

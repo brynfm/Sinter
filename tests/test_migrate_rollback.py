@@ -21,15 +21,15 @@ from test_migrate_apply import (  # noqa: F401 (seams: autouse)
     OUTSIDE_PID, ROOTS_OUTSIDE, STAMP, _edit_record, _home, _write_json, seams)
 from test_migrate_plugins import _checkout
 from test_migrate_steps import NOW, Crash, _apply, _bulk, _stamp_dir, _tree, crash  # noqa: F401 (autouse)
-from cidelib import config, migrate_plan, migrate_plugins, migrate_rollback as rollback_side, migrate_store
-from cidelib.migrate_end import migrate_end
-from cidelib.migrate_plan import REHEARSAL_LINE, ROLLBACK_FILE, STEPS
-from cidelib.migrate_quiet import Proc
-from cidelib.migrate_rollback import MARKERS_POINT, ROLLBACK_STEPS, RollbackRecord
-from cidelib.migrate_store import (
+from sinterlib import config, migrate_plan, migrate_plugins, migrate_rollback as rollback_side, migrate_store
+from sinterlib.migrate_end import migrate_end
+from sinterlib.migrate_plan import REHEARSAL_LINE, ROLLBACK_FILE, STEPS
+from sinterlib.migrate_quiet import Proc
+from sinterlib.migrate_rollback import MARKERS_POINT, ROLLBACK_STEPS, RollbackRecord
+from sinterlib.migrate_store import (
     BULK_FILE, CRASH_BULK, CRASH_CREATED, CRASH_INSTALLED, CRASH_MARKER, CRASH_NEW_DIR, CREATED_FILE, NEW_DIRS_FILE,
     RECORD_FILE, SAVED_FILE, update_end)
-from cidelib.old_names import (
+from sinterlib.old_names import (
     MIGRATION_DIR, NEW_EXTENSION, NEW_SESSION_PREFIX, NEW_STATE, OLD_ENV_PREFIX, OLD_MARKETPLACE, OLD_SESSION_PREFIX,
     OLD_STATE)
 

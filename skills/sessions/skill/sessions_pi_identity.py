@@ -1,10 +1,10 @@
 """Pi workers (j240 D4): a worker's environment, and the mark that tells sessions.py its caller is a Pi worker.
 
-The mark comes from kernel state only, never env or files: a worker's code can set CIDE_PI_STATE, delete its run
+The mark comes from kernel state only, never env or files: a worker's code can set SINTER_PI_STATE, delete its run
 record or set the session identity variables [C2, C3]. Windows: the runner holds the named mutex RUNNER_MUTEX for its
 own pid; a caller is a worker when it, an ancestor (sessions_external's snapshot walk, creation times checked) or a
 member of its own Job Object (the runner's job: covers an orphaned grandchild) holds one. POSIX: the runner leads its
-own session; the caller's session leader, alive, holds RUNNER_ARGV in its command line. CIDE_PI_RUN in the env is a
+own session; the caller's session leader, alive, holds RUNNER_ARGV in its command line. SINTER_PI_RUN in the env is a
 second signal. No process lister: `_dispatch` asks on every call."""
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ from sessions_pi_state import RUNS_FOLDER, STATE_ENV
 ENV_KEEP: tuple[str, ...] = (
     'PATH', 'SystemRoot', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA',
     'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS')
-RUN_ENV = 'CIDE_PI_RUN'
-RUNNER_MUTEX = 'Local\\cide-pi-runner-{pid}'
+RUN_ENV = 'SINTER_PI_RUN'
+RUNNER_MUTEX = 'Local\\sinter-pi-runner-{pid}'
 RUNNER_ARGV = 'sessions_pi_runner'  # POSIX: the runner's command line names its module
 PI_WORKER_ONLY = 'a Pi worker: only `busy` runs from here'
 PI_QUERY_FAILED = 'cannot tell whether a Pi worker calls: the {query} failed ({error}); only `busy` runs'
@@ -62,13 +62,13 @@ def _kept(source: Mapping[str, str]) -> dict[str, str]:
 
 def runner_env(source: Mapping[str, str], state: Path) -> dict[str, str]:
     """The runner's own env (I1): ENV_KEEP and its state folder. It is the parent of worker test code, which can read
-    a parent's environment: never the dispatcher's session identity, CLAUDE_*, provider keys or other CIDE_*."""
+    a parent's environment: never the dispatcher's session identity, CLAUDE_*, provider keys or other SINTER_*."""
     return {**_kept(source), STATE_ENV: str(state)}
 
 
 def worker_env(source: Mapping[str, str], run: str, state: Path) -> dict[str, str]:
     """The env of Pi and of the run's test command: ENV_KEEP from `source` (names case-insensitive on Windows), then
-    the run's own keys. Nothing else: no provider keys, tokens, CLAUDE_*, ANTIGRAVITY_* or other CIDE_* (spec D4)."""
+    the run's own keys. Nothing else: no provider keys, tokens, CLAUDE_*, ANTIGRAVITY_* or other SINTER_* (spec D4)."""
     env = _kept(source)
     if sys.platform == 'win32' and 'PATH' in env:  # Windows: no alias folder, no empty entry
         env['PATH'] = ';'.join(entry for entry in env['PATH'].split(';')
@@ -76,7 +76,7 @@ def worker_env(source: Mapping[str, str], run: str, state: Path) -> dict[str, st
     runs = state / RUNS_FOLDER
     env.update({RUN_ENV: run, 'PI_SKIP_VERSION_CHECK': '1', 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never',
                 'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'credential.helper', 'GIT_CONFIG_VALUE_0': '',
-                'CIDE_PI_GUARD_CONFIG': str(runs / f'{run}.guard.json'), 'CIDE_TESTS_DIR': str(runs / f'{run}.tests'),
+                'SINTER_PI_GUARD_CONFIG': str(runs / f'{run}.guard.json'), 'SINTER_TESTS_DIR': str(runs / f'{run}.tests'),
                 'PYTHONDONTWRITEBYTECODE': '1'})  # test runs leave no __pycache__ in the clone for the runner to commit
     return env
 
@@ -139,7 +139,7 @@ def pi_worker_caller(env: Mapping[str, str], ancestors: Callable[[], list[int]] 
 def worker_refusal(env: Mapping[str, str], ancestors: Callable[[], list[int]] | None = None,
                    job_members: Callable[[], list[int]] | None = None,
                    mutex_exists: Callable[[int], bool] | None = None) -> str | None:
-    """PI_WORKER_ONLY when this caller is a Pi worker: CIDE_PI_RUN set, or any ancestor or job member pid carries
+    """PI_WORKER_ONLY when this caller is a Pi worker: SINTER_PI_RUN set, or any ancestor or job member pid carries
     the runner mark. A kernel query that fails -> PI_QUERY_FAILED naming it: fail closed, no error clears a caller.
     Seams default to the kernel (conftest answers "not a worker")."""
     if _run_in(env):

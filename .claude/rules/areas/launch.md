@@ -14,7 +14,7 @@ Before its first push, each line true or its why-not in the commit message:
   description says when to use it.
 - Tests confine every write (tmp roots; never the real machine.local.json, sessions database, ~/.claude, remote mode);
   `claude -p` passes `--no-session-persistence`.
-- No private or work name in files that publish (private-names test; `cide.py publish` checks).
-- Reaches the machine: `cide.py install` plan lists it; mods built (build.mts, built.json); board: `install.py --part
+- No private or work name in files that publish (private-names test; `sinter.py publish` checks).
+- Reaches the machine: `sinter.py install` plan lists it; mods built (build.mts, built.json); board: `install.py --part
   board` + Reload Window.
 - A mistake found while launching: a guard (test or hook) or `Guard: none: <why>` (knowledge capture).

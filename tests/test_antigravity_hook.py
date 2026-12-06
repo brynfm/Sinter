@@ -76,8 +76,8 @@ def board(tmp_path, monkeypatch):
     for name in ('HOME', 'USERPROFILE'):
         monkeypatch.setenv(name, str(tmp_path))
     monkeypatch.setenv('GIT_CEILING_DIRECTORIES', str(tmp_path.parent))
-    monkeypatch.setenv('CIDE_ACCOUNTS', str(tmp_path / 'accounts.json'))
-    monkeypatch.setenv('CIDE_TESTS_DIR', str(tmp_path / 'tests-record'))
+    monkeypatch.setenv('SINTER_ACCOUNTS', str(tmp_path / 'accounts.json'))
+    monkeypatch.setenv('SINTER_TESTS_DIR', str(tmp_path / 'tests-record'))
     monkeypatch.setattr(sessions_directory, '_process_rows', lambda: None)
     monkeypatch.setattr(sessions_directory, '_markers_above', lambda: set())  # pytest may run under Claude Code
     monkeypatch.setattr(sessions_setup, 'managed_folders', lambda: [])
@@ -110,13 +110,13 @@ def write_prefix(path, prefix):
 
 
 def ag(tmp_path, *argv, chat=CHAT_A):
-    env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'CIDE_AG_STATE': str(state_root(tmp_path)),
+    env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'SINTER_AG_STATE': str(state_root(tmp_path)),
            'ANTIGRAVITY_CONVERSATION_ID': chat}
     return sessions.main(['ag', *argv], env, NOW)
 
 
 def hook_env(tmp_path, chat=CHAT_A):
-    return {'CIDE_AG_STATE': str(state_root(tmp_path)), 'ANTIGRAVITY_CONVERSATION_ID': chat,
+    return {'SINTER_AG_STATE': str(state_root(tmp_path)), 'ANTIGRAVITY_CONVERSATION_ID': chat,
             'CLAUDE_CONFIG_DIR': str(tmp_path / 'config')}
 
 
@@ -167,11 +167,11 @@ def bind(folder, conversation, name):
 
 
 def new_line(count):
-    return f'CIDE: {count} new for you: run `{PREFIX} ag inbox`'
+    return f'Sinter: {count} new for you: run `{PREFIX} ag inbox`'
 
 
 def work_line(number):
-    return f'CIDE: work cleared: run `{PREFIX} ag go --entry j{number}`'
+    return f'Sinter: work cleared: run `{PREFIX} ag go --entry j{number}`'
 
 
 def tree(top, skip=None):
@@ -467,7 +467,7 @@ def test_copies_equal(tmp_path, monkeypatch):
     assert ag_hook.SCHEMA_EXPECTED == store.SCHEMA_VERSION
     samples = [CHAT_A, '../../x', 'a' + BACKSLASH + 'b', 'x' * 300, 'x' * 61, 'x' * 62, 'ab_c', 'caf' + chr(233)]
     assert [ag_hook.row_id(each) for each in samples] == [sessions_ag.row_id(each) for each in samples]
-    for env in ({}, {'CIDE_AG_STATE': str(tmp_path / 'moved')}):
+    for env in ({}, {'SINTER_AG_STATE': str(tmp_path / 'moved')}):
         assert ag_hook.ag_state_dir(env, Path.home()) == sessions_ag_rows.ag_state_dir(env)
     project = tmp_path / 'work' / 'Acme'
     (project / '.claude' / 'rules').mkdir(parents=True)
@@ -673,8 +673,8 @@ def test_protected_copy_equal():
 
 
 def test_inbox_skill_protected_line_equal():
-    # review M5: the cide-inbox skill's Protected line is a third copy of the list
-    text = (ROOT / 'harness' / 'antigravity' / 'skills' / 'cide-inbox' / 'SKILL.md').read_text(encoding='utf-8')
+    # review M5: the sinter-inbox skill's Protected line is a third copy of the list
+    text = (ROOT / 'harness' / 'antigravity' / 'skills' / 'sinter-inbox' / 'SKILL.md').read_text(encoding='utf-8')
     line = next(line for line in text.splitlines() if line.startswith('Protected: '))
     named = line.split('(')[0]  # the list ends where its explanation starts
     assert tuple(part for part in named.split('`')[1::2]) == sessions_ag.PROTECTED
@@ -705,7 +705,7 @@ def test_chat_file_undecodable_or_deep_reset(joined, tmp_path, damage):
 
 def test_subagent_gap_said_in_briefing_and_skill():
     """N1: D7 cannot check a bound chat's subagent (its own conversation id, unbound): the briefing and skill say so."""
-    skill = (ROOT / 'harness' / 'antigravity' / 'skills' / 'cide-inbox' / 'SKILL.md').read_text(encoding='utf-8')
+    skill = (ROOT / 'harness' / 'antigravity' / 'skills' / 'sinter-inbox' / 'SKILL.md').read_text(encoding='utf-8')
     for text in (sessions_ag.BRIEFING, skill):
         assert "a subagent's writes are not checked either: never have one write those paths" in ' '.join(text.split())
 

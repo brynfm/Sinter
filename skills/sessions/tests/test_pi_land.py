@@ -39,7 +39,7 @@ class Rig:
     dispatched by guns = SID_A). Only app.txt and other.txt are tracked in the project: the sessions files are not."""
 
     def __init__(self, tmp_path, monkeypatch):
-        self.root, self.state = tmp_path, Path(os.environ['CIDE_PI_STATE'])
+        self.root, self.state = tmp_path, Path(os.environ['SINTER_PI_STATE'])
         self.project = git_project(tmp_path, monkeypatch)
         crew(tmp_path)
         write(self.project, {'app.txt': 'old\n', 'other.txt': 'other\n'})
@@ -51,7 +51,7 @@ class Rig:
         self.record = {'run': 'j7-1', 'job': 'j7', 'model': 'haiku', 'provider': 'anthropic', 'tier': 'mechanical',
                        'state': 'done', 'reason': '', 'costUsd': 0.12, 'rounds': 1, 'dispatcher': SID_A,
                        'project': str(self.project), 'repo': str(self.project), 'base': self.base,
-                       'clone': str(self.clone), 'branch': 'pi/j7-1', 'session': 'cide-j7-1',
+                       'clone': str(self.clone), 'branch': 'pi/j7-1', 'session': 'sinter-j7-1',
                        'sessionDir': str(self.state / 'sessions'),
                        'commitName': 'Worker', 'commitEmail': 'worker@example.invalid'}  # = WORKER
         pi_state.write_record(self.state, 'j7-1', self.record)
@@ -324,12 +324,12 @@ def test_clean_removes_tests_dir(rig, capsys):
     tests = rig.state / 'runs' / 'j7-1.tests'
     write(tests, {'record.json': '{}'})
     sessions = rig.state / 'sessions'
-    write(sessions, {'2026-12-02T10-00-00_cide-j7-1.jsonl': '{}\n', '2026-12-02T10-00-00_cide-j7-10.jsonl': '{}\n'})
+    write(sessions, {'2026-12-02T10-00-00_sinter-j7-1.jsonl': '{}\n', '2026-12-02T10-00-00_sinter-j7-10.jsonl': '{}\n'})
     git(rig.project, 'branch', 'pi/j7-1', rig.base)
     capsys.readouterr()
     assert rig.clean() == 0
     assert not tests.exists() and not rig.clone.exists()
-    assert sorted(path.name for path in sessions.iterdir()) == ['2026-12-02T10-00-00_cide-j7-10.jsonl']
+    assert sorted(path.name for path in sessions.iterdir()) == ['2026-12-02T10-00-00_sinter-j7-10.jsonl']
     assert git(rig.project, 'branch', '--list', 'pi/j7-1') == ''
     record = pi_state.read_run(rig.state, 'j7-1').record
     assert record['cleaned'] and record['commit']  # the record stays: its cost and verdict are history

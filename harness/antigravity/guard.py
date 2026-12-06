@@ -1,4 +1,4 @@
-"""CIDE's command guard for Antigravity: a PreToolUse hook on run_command (stdlib only, Python 3.10+).
+"""Sinter's command guard for Antigravity: a PreToolUse hook on run_command (stdlib only, Python 3.10+).
 Reads the hook payload on stdin. Objection -> prints {"decision": "deny", "reason": ...}; otherwise nothing (never
 "allow": that could skip Antigravity's own approval prompt). Always exits 0. POSIX shell on Linux/macOS; on Windows
 the agent's shell is PowerShell (cmd also parsed): windows_segments splits it, G5 does not run there.
@@ -279,7 +279,7 @@ def search_refusal(argv, cwd, home):
     return (
         f'guard G5: `{name} {root}` searches a whole drive or home folder. It can run for hours, slows everything '
         'on this machine, and keeps running after the agent that started it is gone. Search the folder the file is '
-        "in. CIDE's skills are in ~/.gemini/config/plugins/cide/skills/<name>.")
+        "in. Sinter's skills are in ~/.gemini/config/plugins/sinter/skills/<name>.")
 
 
 SHELL_RUNNERS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell', 'su'}
@@ -482,7 +482,7 @@ def judge(payload, home, platform='linux'):
     return None
 
 
-STATE_NAME = 'cide'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
+STATE_NAME = 'sinter'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
 OLD_STATE_NAME = 'cide'  # reader: an old install's folder, used until its state is moved
 MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the old folder is no longer read
 
@@ -490,7 +490,7 @@ MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the o
 def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -> Path:
     """The state folder under `parent`: `name` once it holds installed.json or MIGRATED_MARK (an install or the state
     move wrote it), else an old install's `old` while that folder exists, else `name` (a fresh machine). Copied into
-    every script that needs it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    every script that needs it (a script runs alone); tests/test_sinter_data_dir.py keeps the copies equal."""
     current = parent / name
     if (current / 'installed.json').is_file() or (current / MIGRATED_MARK).exists():
         return current

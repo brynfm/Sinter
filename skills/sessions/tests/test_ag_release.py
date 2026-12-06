@@ -48,7 +48,7 @@ def join(tmp_path, chat=CHAT_A):
 
 
 def env_of(tmp_path, **more):
-    return {**me(tmp_path), 'CIDE_AG_STATE': str(tmp_path / 'ag-state'), **more}
+    return {**me(tmp_path), 'SINTER_AG_STATE': str(tmp_path / 'ag-state'), **more}
 
 
 def coordinator_env(tmp_path):

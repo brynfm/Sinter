@@ -14,7 +14,7 @@ tests, the test lines in its CLAUDE.md, CI test rules. Hands another session's f
 **Commands:**
 - `testing.py run`: changed paths -> targets -> run or REUSED. Pick one: `--since REF`, `--files P...` (folder =
   its files), `--full`, `--target NAME...` (exactly these), `--one TARGET TEST` (unrecorded); bare `run`: error.
-  Low priority (`CIDE_TESTS_NORMAL_PRIORITY=1`: normal); a 30 s+ target waits for a free machine; one run per target. `--fresh` reuses nothing; `--plan`; `--json`; `--no-record`.
+  Low priority (`SINTER_TESTS_NORMAL_PRIORITY=1`: normal); a 30 s+ target waits for a free machine; one run per target. `--fresh` reuses nothing; `--plan`; `--json`; `--no-record`.
 - `testing.py status`: runs, times, slowest, flags (`--json`; `--all`).
 - `testing.py check-map`: every file's category; exit 1 while any is unmatched (`--tracked`).
 - `testing.py checked`: records a check (clears CHECK DUE).
@@ -28,9 +28,9 @@ tests, the test lines in its CLAUDE.md, CI test rules. Hands another session's f
 **Map** `.claude/tests.json`, version 1: `full` (`budget_minutes`; no `command` = every target), `targets` (name,
 paths, argv `command`, `one`, `tier: full`, `inputs`, budgets, `junit`), `no_tests`, `full_on` (full tier; keys every id), `shared_inputs`.
 `tier: full`: `inputs` wait for the full tier, `paths` still select. Placeholders: `{python}` = the running Python; `{junit}` = the report file
-(`junit: true`); `{node}` = `CIDE_NODE`, else `node` on PATH, else VS Code's runtime (`ELECTRON_RUN_AS_NODE=1`); none found -> CANNOT RUN.
+(`junit: true`); `{node}` = `SINTER_NODE`, else `node` on PATH, else VS Code's runtime (`ELECTRON_RUN_AS_NODE=1`); none found -> CANNOT RUN.
 
-**Record** (per machine, uncommitted): `{claude}/cide/tests/<repo>/` (`CIDE_TESTS_DIR`). Reuse = same content id, within `reuse_max_age_hours`. `CIDE_TESTS_NOW`: test clock, never in a real run. A pause adds a `kind: paused` line; runs add `peak_rss_bytes`.
+**Record** (per machine, uncommitted): `{claude}/sinter/tests/<repo>/` (`SINTER_TESTS_DIR`). Reuse = same content id, within `reuse_max_age_hours`. `SINTER_TESTS_NOW`: test clock, never in a real run. A pause adds a `kind: paused` line; runs add `peak_rss_bytes`.
 
 **Flags** -> check mode: OVER BUDGET, SLOWER (1.5x
 its recent median), FELL BACK (full_on forced full runs), CHECK DUE (30 days since `checked`, or a raised flag).

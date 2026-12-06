@@ -34,6 +34,6 @@ When the shape of that interface is itself in question (how deep the module is, 
 ## Rules of the loop
 
 - **Red before green.** Write the failing test first, then only enough code to pass it. Don't anticipate future tests or add speculative features.
-- <!-- CIDE local change (third-party/mattpocock/SOURCE.md) --> **A bug that deletes, overwrites or writes outside the test: confine the test before its first run.** The RED run executes the bug, so unconfined it does the damage. Make a temp folder the working directory, redirect every root the code could resolve a path against (the buggy code's, not only the fix's), and add a guard that fails the test if a real path is touched.
+- <!-- Sinter local change (third-party/mattpocock/SOURCE.md) --> **A bug that deletes, overwrites or writes outside the test: confine the test before its first run.** The RED run executes the bug, so unconfined it does the damage. Make a temp folder the working directory, redirect every root the code could resolve a path against (the buggy code's, not only the fix's), and add a guard that fails the test if a real path is touched.
 - **One slice at a time.** One seam, one test, one minimal implementation per cycle.
 - **Refactoring is not part of the loop.** It belongs to the review stage (see the `code-review` skill), not the red → green implementation cycle.

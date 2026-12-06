@@ -391,7 +391,7 @@ def test_record_key_from_a_worktree_is_the_main_repo(repo, tmp_path):
     repo.commit()
     worktree = tmp_path / 'wt'
     repo.git('worktree', 'add', '-q', str(worktree))
-    env = {'CIDE_TESTS_DIR': str(tmp_path / 'records')}
+    env = {'SINTER_TESTS_DIR': str(tmp_path / 'records')}
 
     from_main = testing.record_dir(testing.repo_root(repo.path), env)
     from_worktree_root = testing.repo_root(worktree)
@@ -408,7 +408,7 @@ def test_record_key_from_a_worktree_is_the_main_repo(repo, tmp_path):
     assert key and all(ch.isascii() and (ch.isalnum() or ch == '-') for ch in key)
 
     default = testing.record_dir(repo.path, {'CLAUDE_CONFIG_DIR': str(tmp_path / 'claude')})
-    assert default == tmp_path / 'claude' / 'cide' / 'tests' / key
+    assert default == tmp_path / 'claude' / 'sinter' / 'tests' / key
 
 
 def test_agent_worktrees_change_no_id(repo, simple_map):

@@ -9,12 +9,12 @@ from pathlib import Path
 import pytest
 
 from old_home import PLUGIN_OPTIONS, build_old_home, store_file
-from cidelib import migrate_plugins, migrate_store
-from cidelib.migrate_plugins import (
+from sinterlib import migrate_plugins, migrate_store
+from sinterlib.migrate_plugins import (
     options_refusals, plugin_trigger, rewrite_store_keys, run_plugin_step, scope_refusals, store_name)
-from cidelib.migrate_quiet import claude_dirs
-from cidelib.migrate_store import CreatedList, SavedSources, save_copies
-from cidelib.old_names import MIGRATION_DIR, NEW_MARKETPLACE, OLD_MARKETPLACE
+from sinterlib.migrate_quiet import claude_dirs
+from sinterlib.migrate_store import CreatedList, SavedSources, save_copies
+from sinterlib.old_names import MIGRATION_DIR, NEW_MARKETPLACE, OLD_MARKETPLACE
 
 STAMP = '2026-12-06_120000'
 OLD_FOLDER = Path('C:/Dev/OldName')

@@ -105,8 +105,8 @@ def test_g5_deny_text(home):
     said = verdict('find / -name x', home)
     assert said == (
         'guard G5: `find /` searches a whole drive or home folder. It can run for hours, slows everything on this '
-        "machine, and keeps running after the agent that started it is gone. Search the folder the file is in. CIDE's "
-        'skills are in ~/.gemini/config/plugins/cide/skills/<name>.')
+        "machine, and keeps running after the agent that started it is gone. Search the folder the file is in. Sinter's "
+        'skills are in ~/.gemini/config/plugins/sinter/skills/<name>.')
     assert 'Glob' not in said and '.claude' not in said
 
 
@@ -199,11 +199,11 @@ def test_windows_judges_through_main(home):
 
 def test_opt_in_log(home):
     text = json.dumps(payload('ls'), indent=2) + '\r'  # raw newlines and CR stripped: one valid JSON line
-    log = home / '.gemini' / 'cide' / 'guard-stdin.jsonl'
+    log = home / '.gemini' / 'sinter' / 'guard-stdin.jsonl'
     run_main(text, home)
     assert not log.exists()
-    (home / '.gemini' / 'cide').mkdir(parents=True)
-    (home / '.gemini' / 'cide' / 'guard-log').write_text('')
+    (home / '.gemini' / 'sinter').mkdir(parents=True)
+    (home / '.gemini' / 'sinter' / 'guard-log').write_text('')
     run_main(text, home)
     run_main('x', home)
     lines = log.read_bytes().split(b'\n')

@@ -218,7 +218,7 @@ def test_tracker_keeps_the_specs_rules():
     for words in ('Lead check, first', 'before any connector call', '(j<id>)', 'adopted',
                   'the moment its create returns', 'never closed as done', "Won't Do", 'not planned', '`dropped: `',
                   'not mirrored', 'tools/list', '.claude/templates/tracker.md', 'template: <path>', 'Dropped:',
-                  'Confirm:', 'project p<id> --json', 'never applied to CIDE', 'paste-ready',
+                  'Confirm:', 'project p<id> --json', 'never applied to Sinter', 'paste-ready',
                   'https://mcp.asana.com/v2/mcp', 'at most 30 dependencies', 'a house skill that already pushes plans',
                   'No mapping file', 'history row `tracker: <tool> <url>`',  # final review I1: no twin project
                   'lead.id', 'CLAUDE_CODE_SESSION_ID',  # M2: the lead compared by id, not by a name that changes

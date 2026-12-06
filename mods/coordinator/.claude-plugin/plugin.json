@@ -2,7 +2,7 @@
   "name": "coordinator",
   "version": "0.1.0",
   "description": "The coordinator's heartbeat for /sessions projects: reads the board every two minutes, wakes the coordinator only when something needs it, raises desktop notifications when a session needs you, feeds the dashboard page, and once a day deletes old subagent transcripts.",
-  "author": { "name": "CIDE" },
+  "author": { "name": "Sinter" },
   "types": "./types/index.d.ts",
   "userConfig": {
     "heavyPrograms": {

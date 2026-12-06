@@ -18,7 +18,7 @@ process.removeAllListeners('warning') // stripTypeScriptTypes is experimental: i
 
 const strip = (code: string): string => stripTypeScriptTypes(code, { mode: 'strip' })
 const integrityOf = (bytes: Uint8Array): string => `sha512-${createHash('sha512').update(bytes).digest('base64')}`
-const tempDir = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'cide-build-test-'))
+const tempDir = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'sinter-build-test-'))
 
 test('stripEmit keeps every line and trims only what stripping left', () => {
   const source = "// c\nconst a: string = 'x'\nconst t = `k  \n  `\ntype T = { n: number }\n"
@@ -65,7 +65,7 @@ test('checkIntegrity takes only a matching sha512', () => {
 })
 
 test('cacheDir is keyed by the lock text', () => {
-  assert.equal(cacheDir('/h', 'x'), path.join('/h', '.cache', 'cide-build', hashText('x').slice(0, 12)))
+  assert.equal(cacheDir('/h', 'x'), path.join('/h', '.cache', 'sinter-build', hashText('x').slice(0, 12)))
 })
 
 test('extractTgz strips a non-package top folder', () => {

@@ -1,0 +1,1353 @@
+// The extension against a stand-in for the `vscode` module: what it shows, what it posts, what it watches.
+const { test, beforeEach, afterEach, mock } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const Module = require('node:module')
+
+// ---- A stand-in for `vscode`: just what extension.js calls ----------------------------------------------------------
+
+const fake = {
+  setting: '',
+  roots: [],
+  providers: new Map(),
+  commands: new Map(),
+  opened: [],
+  told: [],
+  tabs: [], // [label, viewType]
+  front: null, // the label of the tab in front
+  ran: [],
+  status: [],
+  notify: '', // the claudeBoard.notify setting
+  remoteName: undefined, // set: a remote window
+  foldersChanged: () => {},
+  terminals: [], // as VS Code lists them
+  created: [], // createTerminal's options, in order
+  terminalsChanged: () => {}, // onDidOpenTerminal / onDidCloseTerminal
+  execs: [], // execFile calls: [file, args, options]
+  answer: { error: null, stdout: 'not running\n' }, // what the next execFile says
+  hold: false, // set: execFile answers only when the test calls `held`
+  held: null,
+  tmux: false, // whether `tmux -V` answers
+  syncs: [], // execFileSync calls: [file, ...args]
+  closed: [], // tabGroups.close calls: the labels of the tabs closed
+  closeAnswer: true, // what tabGroups.close resolves to (false: VS Code kept the tab)
+  throwOnce: false, // set: the next execFile throws at once, as a spawn refused synchronously does
+  focused: false, // vscode.window.state.focused
+  active: true, // vscode.window.state.active: used lately
+  windowStateChanged: () => {}, // onDidChangeWindowState's listener (the latest window's)
+  tabsChanged: () => {}, // tabGroups.onDidChangeTabs' listener (the latest window's)
+  openFails: false, // set: claude-vscode.editor.open rejects
+  openHold: false, // set: claude-vscode.editor.open resolves only when the test calls `openHeld`
+  openHeld: null,
+}
+// execFileSync, for `tmux -V`: missing tmux throws, as spawning a missing program does.
+require('node:child_process').execFileSync = (file, args) => {
+  fake.syncs.push([file, ...args])
+  if (!fake.tmux) throw Object.assign(new Error(`spawn ${file} ENOENT`), { code: 'ENOENT' })
+  return Buffer.from('tmux 3.4\n')
+}
+// execFile as the extension calls it, through the module object, so the stand-in is seen.
+require('node:child_process').execFile = (file, args, options, callback) => {
+  fake.execs.push([file, args, options])
+  if (fake.throwOnce) {
+    fake.throwOnce = false
+    throw Object.assign(new Error('spawn EMFILE'), { code: 'EMFILE' })
+  }
+  const { error, stdout } = fake.answer
+  const reply = () => callback(error, stdout, '')
+  if (fake.hold) fake.held = reply
+  else reply()
+  return {}
+}
+// A terminal: what was shown, and what was typed into it (text, whether Enter followed).
+const terminal = name => ({ name, shown: 0, typed: [], show() { this.shown++ }, sendText(text, enter) { this.typed.push([text, enter]) } })
+class TabInputWebview {
+  constructor(viewType) { this.viewType = viewType }
+}
+const uri = fsPath => ({ fsPath, toString: () => `file:///${fsPath.replace(/\\/g, '/')}` })
+const vscode = {
+  Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(base.fsPath, ...parts)) },
+  workspace: {
+    getConfiguration: () => ({ get: (key, fallback) => (key === 'notify' ? fake.notify : fake.setting) || fallback }),
+    get workspaceFolders() { return fake.roots.map(r => ({ uri: uri(r) })) },
+    onDidChangeConfiguration: () => ({ dispose() {} }),
+    onDidChangeWorkspaceFolders: f => { fake.foldersChanged = f; return { dispose() {} } },
+  },
+  TabInputWebview,
+  window: {
+    get tabGroups() {
+      const tabs = fake.tabs.map(([label, viewType]) => ({ label, input: new TabInputWebview(viewType) }))
+      return { all: [{ tabs }], activeTabGroup: { activeTab: tabs.find(tab => tab.label === fake.front) },
+        close: tab => { fake.closed.push(tab.label); return Promise.resolve(fake.closeAnswer) },
+        onDidChangeTabs: f => { fake.tabsChanged = f; return { dispose() {} } },
+        onDidChangeTabGroups: () => ({ dispose() {} }) }
+    },
+    setStatusBarMessage: text => { fake.status.push(text); return { dispose() {} } },
+    registerWebviewViewProvider: (id, provider) => { fake.providers.set(id, provider); return { dispose() {} } },
+    showInformationMessage: text => { fake.told.push(text); return Promise.resolve() },
+    get terminals() { return fake.terminals },
+    createTerminal: options => {
+      fake.created.push(options)
+      const made = terminal(options.name)
+      fake.terminals.push(made)
+      fake.terminalsChanged()
+      return made
+    },
+    onDidOpenTerminal: f => { fake.terminalsChanged = f; return { dispose() {} } },
+    onDidCloseTerminal: () => ({ dispose() {} }),
+    get state() { return { focused: fake.focused, active: fake.active } },
+    onDidChangeWindowState: f => { fake.windowStateChanged = f; return { dispose() {} } },
+  },
+  commands: {
+    registerCommand: (id, run) => { fake.commands.set(id, run); return { dispose() {} } },
+    executeCommand: (...args) => {
+      fake.ran.push(args)
+      if (args[0] === 'claude-vscode.editor.open' && fake.openFails) return Promise.reject(new Error('no such session'))
+      if (args[0] === 'claude-vscode.editor.open' && fake.openHold) return new Promise(r => { fake.openHeld = r })
+      return Promise.resolve()
+    },
+  },
+  env: {
+    openExternal: target => { fake.opened.push(target.fsPath); return Promise.resolve(true) },
+    get remoteName() { return fake.remoteName },
+  },
+}
+const resolve = Module._resolveFilename
+Module._resolveFilename = function (request, ...rest) {
+  return request === 'vscode' ? 'vscode' : resolve.call(this, request, ...rest)
+}
+require.cache.vscode = { id: 'vscode', filename: 'vscode', loaded: true, exports: vscode }
+const extension = require('../extension.js')
+const { clearLineKeys } = require('../board.js')
+
+// A webview view as VS Code hands one over.
+const makeView = () => {
+  const posted = []
+  let onMessage = () => {}
+  let onDispose = () => {}
+  const view = {
+    webview: {
+      html: '',
+      options: {},
+      cspSource: 'https://webview',
+      asWebviewUri: u => ({ toString: () => `https://webview/${path.basename(u.fsPath)}` }),
+      postMessage: m => { posted.push(m); return Promise.resolve(true) },
+      onDidReceiveMessage: f => { onMessage = f; return { dispose() {} } },
+    },
+    onDidDispose: f => { onDispose = f; return { dispose() {} } },
+  }
+  return { view, posted, say: m => onMessage(m), close: () => onDispose() }
+}
+
+const DATA = { board: { projectName: 'Acme', sessions: [] }, error: null, mod: { writtenAt: '2026-10-13T20:00:00.000Z' } }
+const script = d => `window.__BOARD__ = ${JSON.stringify(d)};\n`
+const PAGE = '<html><head></head><body><link rel="stylesheet" href="style.css">' +
+  '<script src="board-data.js" data-board></script><script src="app.js"></script></body></html>'
+
+let root
+let context
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-board-'))
+  fake.setting = ''
+  fake.roots = [root]
+  fake.providers.clear()
+  fake.commands.clear()
+  fake.opened = []
+  fake.told = []
+  fake.tabs = []
+  fake.front = null
+  fake.ran = []
+  fake.status = []
+  fake.notify = ''
+  fake.remoteName = undefined
+  fake.terminals = []
+  fake.created = []
+  fake.terminalsChanged = () => {}
+  fake.execs = []
+  fake.answer = { error: null, stdout: 'not running\n' }
+  fake.hold = false
+  fake.held = null
+  fake.tmux = false
+  fake.syncs = []
+  fake.closed = []
+  fake.closeAnswer = true
+  fake.throwOnce = false
+  fake.focused = false
+  fake.active = true
+  fake.windowStateChanged = () => {}
+  fake.tabsChanged = () => {}
+  fake.openFails = false
+  fake.openHold = false
+  fake.openHeld = null
+  context = { subscriptions: [] }
+  extension.activate(context)
+})
+afterEach(() => {
+  for (const s of context.subscriptions) s.dispose()
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+const dashboard = () => path.join(root, '.claude', 'session-roles', 'dashboard')
+const writeBoard = (data = DATA) => {
+  fs.mkdirSync(dashboard(), { recursive: true })
+  for (const f of ['index.html', 'style.css', 'app.js']) fs.writeFileSync(path.join(dashboard(), f), f === 'index.html' ? PAGE : '')
+  if (data) fs.writeFileSync(path.join(dashboard(), 'board-data.js'), typeof data === 'string' ? data : script(data))
+}
+const open = () => {
+  const v = makeView()
+  fake.providers.get('claudeBoard.view').resolveWebviewView(v.view)
+  return v
+}
+
+test('no board in the workspace: a note saying where it will be, no scripts', () => {
+  const v = open()
+  assert.equal(v.view.webview.options.enableScripts, false)
+  assert.match(v.view.webview.html, /No session board yet/)
+  assert.match(v.view.webview.html, /session-roles\/dashboard/)
+})
+
+test("the waiting note draws in the board's tokens, for the theme VS Code shows; it has no colour of its own (j105 T3)", () => {
+  const html = open().view.webview.html
+  const [BEGIN, END] = ['/* tokens:begin (generated: make_themes.py) */', '/* tokens:end */']
+  const css = fs.readFileSync(path.join(__dirname, '..', '..', 'coordinator', 'dashboard', 'style.css'), 'utf8')
+  const start = css.indexOf(':root {', css.indexOf(BEGIN))
+  const sinter = css.slice(start, css.indexOf('}', start)).split(';').map(line => line.trim()).filter(line => line.startsWith('--'))
+  assert.ok(sinter.length > 10, 'the page block was read')
+  assert.ok(html.includes(BEGIN) && html.includes(END), 'the generated block is in the note')
+  const block = html.slice(html.indexOf(BEGIN), html.indexOf(END))
+  for (const line of sinter) assert.ok(block.includes(`${line};`), line)
+  assert.ok(block.includes('body.vscode-light {') && block.includes('body[data-vscode-theme-name="Sinter Dark"] {'))
+  // The built note holds the source's whole block: a palette change made without a build fails here, in any theme.
+  const source = fs.readFileSync(path.join(__dirname, '..', 'extension.ts'), 'utf8')
+  assert.ok(source.includes(BEGIN) && source.includes(END), 'the source holds the block')
+  assert.equal(html.slice(html.indexOf(BEGIN), html.indexOf(END)), source.slice(source.indexOf(BEGIN), source.indexOf(END)))
+  const rest = html.slice(0, html.indexOf(BEGIN)) + html.slice(html.indexOf(END))
+  assert.deepEqual(rest.match(/#[0-9a-f]{3,6}/g) || [], [], 'every colour is a token')
+  for (const token of ['--scrim', '--text', '--text-dim', '--text-muted', '--amber', '--outline', '--font', '--bold'])
+    assert.ok(rest.includes(`var(${token})`), token)
+})
+
+test("a board: the project's page, its files from webview URIs, scripts on, no data script", () => {
+  writeBoard()
+  const v = open()
+  const { html, options } = v.view.webview
+  assert.equal(options.enableScripts, true)
+  assert.equal(options.localResourceRoots[0].fsPath, dashboard())
+  assert.match(html, /href="https:\/\/webview\/style\.css"/)
+  assert.match(html, /<script nonce="[0-9a-f]{32}" src="https:\/\/webview\/app\.js"><\/script>/)
+  assert.doesNotMatch(html, /board-data\.js/)
+})
+
+test("the page's ready message gets the data posted in, and how many requests wait", () => {
+  writeBoard()
+  const v = open()
+  v.say({ type: 'ready' })
+  assert.deepEqual(v.posted, [{ type: 'board', data: DATA }, { type: 'pending', count: 0 }, { type: 'terminals', ids: [] }])
+})
+
+const requests = () => path.join(dashboard(), 'requests')
+
+test('a control click writes a request file for the coordinator mod, whole, and the page hears one waits', () => {
+  writeBoard()
+  const v = open()
+  v.say({ type: 'request', atOnce: 4 })
+  const files = fs.readdirSync(requests())
+  assert.equal(files.length, 1)
+  assert.match(files[0], /^\d{13}-[0-9a-f]{4}\.json$/)
+  const body = JSON.parse(fs.readFileSync(path.join(requests(), files[0]), 'utf8'))
+  assert.equal(body.atOnce, 4)
+  assert.ok(Math.abs(body.at - Date.now()) < 5000)
+  assert.deepEqual(v.posted.at(-1), { type: 'pending', count: 1 })
+})
+
+test('a request out of range, or with no board here, writes nothing', () => {
+  writeBoard()
+  const v = open()
+  v.say({ type: 'request', atOnce: 99 })
+  v.say({ type: 'request', weekDays: 6 })
+  assert.equal(fs.existsSync(requests()), false)
+})
+
+test('a data file caught half-written is not posted, and is read again a second later', async () => {
+  const full = script(DATA)
+  writeBoard(full.slice(0, 30))
+  const v = open()
+  v.say({ type: 'ready' })
+  assert.deepEqual(v.posted, [])
+  fs.writeFileSync(path.join(dashboard(), 'board-data.js'), full)
+  await new Promise(r => setTimeout(r, 1300))
+  assert.deepEqual(v.posted.filter(m => m.type === 'board'), [{ type: 'board', data: DATA }])
+})
+
+test('a rewritten data file is posted in without being asked', async () => {
+  writeBoard()
+  const v = open()
+  await new Promise(r => setTimeout(r, 200))
+  const next = { ...DATA, mod: { writtenAt: '2026-10-13T20:02:00.000Z' } }
+  fs.writeFileSync(path.join(dashboard(), 'board-data.js'), script(next))
+  const t = new Date(Date.now() + 5000)
+  fs.utimesSync(path.join(dashboard(), 'board-data.js'), t, t)
+  await new Promise(r => setTimeout(r, 3800))
+  assert.deepEqual(v.posted.filter(m => m.type === 'board').at(-1), { type: 'board', data: next })
+})
+
+test('the browser button opens the index page; with no board it says why', () => {
+  fake.commands.get('claudeBoard.openInBrowser')()
+  assert.deepEqual(fake.opened, [])
+  assert.equal(fake.told.length, 1)
+  writeBoard()
+  open()
+  fake.commands.get('claudeBoard.openInBrowser')()
+  assert.deepEqual(fake.opened, [path.join(dashboard(), 'index.html')])
+})
+
+test("the roadmap button opens the page beside the board's folder in the browser", () => {
+  writeBoard()
+  open()
+  const page = path.join(dashboard(), '..', 'roadmap', 'index.html')
+  fs.mkdirSync(path.dirname(page), { recursive: true })
+  fs.writeFileSync(page, '')
+  fake.commands.get('claudeBoard.openRoadmap')()
+  assert.deepEqual(fake.opened, [page])
+  assert.deepEqual(fake.told, [])
+})
+
+test('the roadmap button with no page yet opens nothing and names the command', () => {
+  writeBoard()
+  open()
+  fake.commands.get('claudeBoard.openRoadmap')()
+  assert.deepEqual(fake.opened, [])
+  assert.equal(fake.told.length, 1)
+  assert.match(fake.told[0], /sessions\.py roadmap/)
+})
+
+test('the setting names the folder instead', () => {
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-board-set-'))
+  try {
+    fs.writeFileSync(path.join(elsewhere, 'index.html'), PAGE)
+    fake.setting = elsewhere
+    const v = open()
+    assert.equal(v.view.webview.options.localResourceRoots[0].fsPath, elsewhere)
+  } finally {
+    fs.rmSync(elsewhere, { recursive: true, force: true })
+  }
+})
+
+const GUNS = '5061669f-b8b8-4b80-be10-20554cbb8a6c'
+
+test("a click on a session open as a Claude tab in this window brings that tab forward", () => {
+  writeBoard()
+  fake.tabs = [['guns', 'mainThreadWebview-claudeVSCodePanel'], ['ships', 'mainThreadWebview-claudeVSCodePanel']]
+  const v = open()
+  v.say({ type: 'open', id: GUNS, name: 'guns' })
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', GUNS]])
+})
+
+test('a session not open in this window is never opened here: a status line says so', () => {
+  writeBoard()
+  fake.tabs = [['guns', 'mainThreadWebview-claudePlanPreview'], ['ships', 'mainThreadWebview-claudeVSCodePanel']]
+  const v = open()
+  v.say({ type: 'open', id: GUNS, name: 'guns' })
+  assert.deepEqual(fake.ran, [])
+  assert.match(fake.status.join(' | '), /guns is not open in this window/)
+})
+
+test('an open request without a proper session id does nothing', () => {
+  writeBoard()
+  fake.tabs = [['guns', 'mainThreadWebview-claudeVSCodePanel']]
+  const v = open()
+  v.say({ type: 'open', id: 'not an id', name: 'guns' })
+  assert.deepEqual(fake.ran, [])
+})
+
+test('a click on a session with no name says why its tab cannot be found', () => {
+  writeBoard()
+  fake.tabs = [['guns', 'mainThreadWebview-claudeVSCodePanel']]
+  const v = open()
+  v.say({ type: 'open', id: GUNS, name: null })
+  assert.deepEqual(fake.ran, [])
+  assert.match(fake.status.join(' | '), /5061669f has no name yet, so its Claude tab cannot be found/)
+})
+
+// ---- Terminals and asks: a session's own terminal, and a command typed into it unrun (stage C) -----------------------
+
+const SHIPS = '73239255-5541-4fe5-a139-c1bcc509206e'
+const ASK = { id: 1, run: 'git push', why: 'pushing needs you', at: '2026-10-14T09:00:00Z' }
+const crew = (asks = [ASK]) => ({
+  ...DATA,
+  board: {
+    projectName: 'Acme',
+    coordinator: null,
+    sessions: [
+      { name: 'guns', id: GUNS, shortId: '5061669f', asks },
+      { name: 'guns two', id: SHIPS, shortId: '73239255', asks: [] },
+    ],
+  },
+})
+const ready = data => {
+  writeBoard(data)
+  const v = open()
+  v.say({ type: 'ready' })
+  return v
+}
+const named = name => fake.terminals.find(t => t.name === name)
+
+test("a session's terminal opens once, named for it, in the project folder; the next click shows the same one", () => {
+  const v = ready(crew())
+  v.say({ type: 'terminal', id: GUNS })
+  assert.deepEqual(fake.created, [{ name: 'guns [5061669f]', cwd: root }])
+  v.say({ type: 'terminal', id: GUNS })
+  assert.equal(fake.created.length, 1)
+  assert.equal(named('guns [5061669f]').shown, 2)
+  assert.deepEqual(v.posted.at(-1), { type: 'terminals', ids: [GUNS] })
+})
+
+test('a renamed session keeps its terminal: it is found by its short id', () => {
+  fake.terminals = [terminal('old name [5061669f]')]
+  const v = ready(crew())
+  assert.deepEqual(v.posted.at(-1), { type: 'terminals', ids: [GUNS] })
+  v.say({ type: 'terminal', id: GUNS })
+  assert.deepEqual(fake.created, [])
+  assert.equal(fake.terminals[0].shown, 1)
+})
+
+test("two sessions whose names share a prefix each get their own terminal", () => {
+  fake.terminals = [terminal('guns [5061669f]')]
+  const v = ready(crew())
+  v.say({ type: 'terminal', id: SHIPS })
+  assert.deepEqual(fake.created.map(o => o.name), ['guns two [73239255]'])
+  assert.equal(fake.terminals[0].shown, 0)
+})
+
+test('a terminal for a session not on the board, or no proper id, opens nothing', () => {
+  const v = ready(crew())
+  v.say({ type: 'terminal', id: '2a9d8f32-98b6-4e76-ba4f-4ad78c78bccc' })
+  v.say({ type: 'terminal', id: 'not an id' })
+  assert.deepEqual(fake.created, [])
+})
+
+test("a run click brings the session's tab forward and types the command into its terminal, unrun", () => {
+  fake.tabs = [['guns', 'mainThreadWebview-claudeVSCodePanel']]
+  const v = ready(crew())
+  v.say({ type: 'run', session: GUNS, ask: { id: 1, at: ASK.at, run: ASK.run } })
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', GUNS]])
+  assert.deepEqual(named('guns [5061669f]').typed, [[clearLineKeys(process.platform, null) + 'git push', false]])
+  assert.equal(named('guns [5061669f]').shown, 1)
+})
+
+test('a run click for a session not open in this window still types the command, and says nothing of the tab', () => {
+  onPlatform('win32', () => { // any non-Windows platform adds a tmux line here: its own tests, "on Linux ..." below
+    const v = ready(crew())
+    v.say({ type: 'run', session: GUNS, ask: { id: 1, at: ASK.at, run: ASK.run } })
+  })
+  assert.deepEqual(fake.ran, [])
+  assert.deepEqual(named('guns [5061669f]').typed, [[clearLineKeys('win32', null) + 'git push', false]])
+  assert.deepEqual(fake.status, [])
+})
+
+// j442: the run click empties what the user had typed first, by the keys of the shell the terminal runs: the one VS Code
+// detected, else the one it was made with, else the default profile's (Windows).
+test("a run click clears the terminal's line with its shell's keys before typing, and never presses Enter", () => {
+  const zsh = { ...terminal('guns [5061669f]'), state: { shell: 'zsh' } }
+  fake.terminals = [zsh]
+  const v = ready(crew())
+  v.say({ type: 'run', session: GUNS, ask: { id: 1, at: ASK.at, run: ASK.run } })
+  assert.deepEqual(zsh.typed, [['\x05\x15git push', false]])
+  const tmux = { ...terminal('guns [5061669f]'), creationOptions: { shellPath: 'tmux' } }
+  fake.terminals = [tmux]
+  v.say({ type: 'run', session: GUNS, ask: { id: 1, at: ASK.at, run: ASK.run } })
+  assert.deepEqual(tmux.typed, [['\x05\x15git push', false]])
+  const pwsh = { ...terminal('guns [5061669f]'), state: { shell: 'pwsh' } }
+  fake.terminals = [pwsh]
+  v.say({ type: 'run', session: GUNS, ask: { id: 1, at: ASK.at, run: ASK.run } })
+  assert.deepEqual(pwsh.typed, [[clearLineKeys(process.platform, 'pwsh') + 'git push', false]])
+})
+
+test('an ask done or changed since the page drew it types nothing: the status line says so', () => {
+  const v = ready(crew())
+  v.say({ type: 'run', session: GUNS, ask: { id: 1, at: ASK.at, run: 'git push --force' } })
+  v.say({ type: 'run', session: GUNS, ask: { id: 1, at: '2026-10-14T09:05:00Z', run: ASK.run } })
+  v.say({ type: 'run', session: SHIPS, ask: { id: 1, at: ASK.at, run: ASK.run } })
+  assert.deepEqual(fake.created, [])
+  assert.deepEqual(fake.status, Array(3).fill('That request changed: look again.'))
+})
+
+test('a command that is not printable ASCII in a hand-edited data file is refused, though it matches', () => {
+  const bad = { ...ASK, run: 'git push\nrm -rf /' }
+  const v = ready(crew([bad]))
+  v.say({ type: 'run', session: GUNS, ask: { id: 1, at: bad.at, run: bad.run } })
+  assert.deepEqual(fake.created, [])
+  assert.match(fake.status.join(' | '), /not printable ASCII/)
+})
+
+test('a terminal opened or closed elsewhere: the page hears which sessions have one', () => {
+  const v = ready(crew())
+  fake.terminals.push(terminal('guns two [73239255]'))
+  fake.terminalsChanged()
+  assert.deepEqual(v.posted.at(-1), { type: 'terminals', ids: [SHIPS] })
+})
+
+// ---- Reopen: a closed session's conversation, only after sessions.py state says it is not running (stage D) ---------
+
+const LOST = '2a9d8f32-98b6-4e76-ba4f-4ad78c78bccc'
+const closedBoard = () => ({
+  ...DATA,
+  board: { projectName: 'Acme', coordinator: null, sessions: [],
+    notRunning: [{ id: LOST, name: 'weapons', open: 1, queued: 0, doing: null }] },
+})
+
+test('a reopen click asks sessions.py state first, and opens the conversation only when it says not running', () => {
+  const v = ready(closedBoard())
+  v.say({ type: 'reopen', id: LOST })
+  assert.equal(fake.execs.length, 1)
+  const [file, args, options] = fake.execs[0]
+  assert.equal(file, process.platform === 'win32' ? 'python' : 'python3')
+  assert.match(args[0], /skills[\\/]sessions[\\/]sessions\.py$/)
+  assert.deepEqual(args.slice(1), ['state', LOST])
+  assert.equal(options.cwd, root)
+  assert.equal(options.timeout, 15000)
+  assert.equal(options.windowsHide, true)
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+})
+
+test('state says running, or cannot tell: nothing opens, and the status line says which', () => {
+  const v = ready(closedBoard())
+  fake.answer = { error: Object.assign(new Error('exit 1'), { code: 1 }), stdout: 'running\n' }
+  v.say({ type: 'reopen', id: LOST })
+  fake.answer = { error: Object.assign(new Error('exit 1'), { code: 1 }), stdout: 'unknown\n' }
+  v.say({ type: 'reopen', id: LOST })
+  fake.answer = { error: Object.assign(new Error('spawn python ENOENT'), { code: 'ENOENT' }), stdout: '' }
+  v.say({ type: 'reopen', id: LOST })
+  assert.deepEqual(fake.ran, [])
+  assert.deepEqual(fake.status, ['weapons is running somewhere: not opened here.',
+    'Could not tell whether weapons is running: not opened.', 'Could not tell whether weapons is running: not opened.'])
+})
+
+test('a second click while state runs, or just after the conversation opened, opens nothing more', () => {
+  const v = ready(closedBoard())
+  fake.hold = true
+  v.say({ type: 'reopen', id: LOST })
+  v.say({ type: 'reopen', id: LOST })
+  assert.equal(fake.execs.length, 1)
+  fake.held()
+  v.say({ type: 'reopen', id: LOST })
+  assert.equal(fake.execs.length, 1)
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+})
+
+test('a session not on the board as closed, or open in a Claude tab here, is refused before state runs', () => {
+  const v = ready(closedBoard())
+  v.say({ type: 'reopen', id: GUNS })
+  fake.tabs = [['weapons', 'mainThreadWebview-claudeVSCodePanel']]
+  v.say({ type: 'reopen', id: LOST })
+  v.say({ type: 'reopen', id: 'not an id' })
+  assert.deepEqual(fake.execs, [])
+  assert.deepEqual(fake.status, ['That session is not on the board as closed: look again.',
+    'weapons is open in this window already.'])
+})
+
+// ---- Close (j161 Part 3): one idle session's Claude tab, after a fresh sessions.py board --json says it may close ----
+
+const PANEL = 'mainThreadWebview-claudeVSCodePanel'
+const closeData = (canClose = true) => ({
+  projectName: 'Acme', coordinator: { name: 'coordinator', id: SHIPS, running: true },
+  sessions: [{ id: GUNS, name: 'weapons', canClose }], notRunning: [], closedBars: [],
+})
+const answerBoard = (canClose = true) => ({ error: null, stdout: JSON.stringify(closeData(canClose)) })
+
+test('test_close_only_can_close: a close click asks a fresh board, then closes that one Claude tab', () => {
+  const v = ready({ ...DATA, board: closeData() })
+  fake.tabs = [['weapons', PANEL], ['coordinator', PANEL], ['weapons', 'mainThreadWebview-other']]
+  fake.answer = answerBoard()
+  v.say({ type: 'close', id: GUNS })
+  assert.equal(fake.execs.length, 1)
+  const [file, args, options] = fake.execs[0]
+  assert.equal(file, process.platform === 'win32' ? 'python' : 'python3')
+  assert.match(args[0], /sessions\.py$/)
+  assert.deepEqual(args.slice(1), ['board', '--json'])
+  assert.equal(options.cwd, root)
+  assert.equal(options.timeout, 60000) // final review M-d: CLOSE_CHECK_TIMEOUT_MS, not state's 15 s
+  assert.equal(options.windowsHide, true)
+  assert.deepEqual(fake.closed, ['weapons'])
+  assert.deepEqual(fake.status, [])
+})
+
+test('test_close_only_can_close: a row without canClose, or not on the board, is refused before anything runs', () => {
+  const v = ready({ ...DATA, board: closeData(false) })
+  fake.tabs = [['weapons', PANEL]]
+  v.say({ type: 'close', id: GUNS })
+  v.say({ type: 'close', id: SHIPS })
+  v.say({ type: 'close', id: 'not an id' })
+  assert.deepEqual(fake.execs, [])
+  assert.deepEqual(fake.closed, [])
+  assert.deepEqual(fake.status, ['weapons has work or was busy lately: not closed.', 'The coordinator is never closed from here.'])
+})
+
+test('test_close_refuses_busy: the fresh board says busy or has work now, or cannot be read: nothing closes, the reason shows', () => {
+  const v = ready({ ...DATA, board: closeData() })
+  fake.tabs = [['weapons', PANEL]]
+  fake.answer = answerBoard(false)
+  v.say({ type: 'close', id: GUNS })
+  fake.answer = { error: Object.assign(new Error('exit 1'), { code: 1 }), stdout: '' }
+  v.say({ type: 'close', id: GUNS })
+  fake.answer = { error: null, stdout: 'not json' }
+  v.say({ type: 'close', id: GUNS })
+  assert.equal(fake.execs.length, 3)
+  assert.deepEqual(fake.closed, [])
+  assert.deepEqual(fake.status, ['weapons has work or was busy lately: not closed.',
+    'Could not check weapons: not closed.', 'Could not check weapons: not closed.'])
+})
+
+test('test_close_refuses_ambiguous_label: two tabs that could be it close nothing, and no board is asked', () => {
+  const v = ready({ ...DATA, board: closeData() })
+  fake.tabs = [['weapons', PANEL], ['weap…', PANEL]]
+  v.say({ type: 'close', id: GUNS })
+  assert.deepEqual(fake.execs, [])
+  assert.deepEqual(fake.closed, [])
+  assert.deepEqual(fake.status, ['More than one Claude tab here could be weapons: close it by hand.'])
+})
+
+test('a second close click while the board is asked runs nothing more', () => {
+  const v = ready({ ...DATA, board: closeData() })
+  fake.tabs = [['weapons', PANEL]]
+  fake.answer = answerBoard()
+  fake.hold = true
+  v.say({ type: 'close', id: GUNS })
+  v.say({ type: 'close', id: GUNS })
+  assert.equal(fake.execs.length, 1)
+  fake.held()
+  assert.deepEqual(fake.closed, ['weapons'])
+})
+
+// Ledger 5 c1: the id leaves the closing set on every path: a synchronous execFile throw must not block Close until reload.
+test('an execFile that throws at once says so, and the next close click asks again', () => {
+  const v = ready({ ...DATA, board: closeData() })
+  fake.tabs = [['weapons', PANEL]]
+  fake.answer = answerBoard()
+  fake.throwOnce = true
+  v.say({ type: 'close', id: GUNS })
+  assert.deepEqual(fake.status, ['Could not check weapons: not closed.'])
+  v.say({ type: 'close', id: GUNS })
+  assert.equal(fake.execs.length, 2)
+  assert.deepEqual(fake.closed, ['weapons'])
+})
+
+// Ledger 5 c3: a close that took says so on the status bar, as Reopen's messages do; one VS Code kept says that.
+test('a tab closed shows Closed NAME on the status bar; one VS Code kept shows Could not close', async () => {
+  const v = ready({ ...DATA, board: closeData() })
+  fake.tabs = [['weapons', PANEL]]
+  fake.answer = answerBoard()
+  v.say({ type: 'close', id: GUNS })
+  await new Promise(r => setImmediate(r))
+  assert.deepEqual(fake.status, ['Closed weapons.'])
+  fake.closeAnswer = false
+  v.say({ type: 'close', id: GUNS })
+  await new Promise(r => setImmediate(r))
+  assert.deepEqual(fake.closed, ['weapons', 'weapons'])
+  assert.deepEqual(fake.status, ['Closed weapons.', 'Could not close weapons.'])
+})
+
+// ---- Notices: the mod's notifications raised in VS Code where the system's cannot reach -----------------------------
+
+const withNotices = (...notices) => ({ ...DATA, mod: { ...DATA.mod, notices } })
+const fresh = (id, title = 'ships needs you', text = 'which map?') => ({ id, at: new Date().toISOString(), title, text })
+const notified = () => path.join(dashboard(), 'notified.json')
+
+test('in a remote window a new notice is raised in VS Code once; one from before the window opened is not', () => {
+  fake.remoteName = 'ssh-remote'
+  writeBoard(withNotices({ id: 1, at: '2020-01-01T00:00:00.000Z', title: 'old', text: 'news' }, fresh(2)))
+  fake.foldersChanged()
+  assert.deepEqual(fake.told, ['ships needs you: which map?'])
+  assert.deepEqual(JSON.parse(fs.readFileSync(notified(), 'utf8')), { last: 2 })
+  fake.foldersChanged()
+  assert.deepEqual(fake.told, ['ships needs you: which map?'])
+})
+
+test('a notice another window already raised is not raised again', () => {
+  fake.remoteName = 'ssh-remote'
+  writeBoard(withNotices(fresh(2)))
+  fs.writeFileSync(notified(), JSON.stringify({ last: 2 }))
+  fake.foldersChanged()
+  assert.deepEqual(fake.told, [])
+})
+
+test('a window on this machine raises nothing by default: the system shows it already; always raises', () => {
+  writeBoard(withNotices(fresh(2)))
+  fake.foldersChanged()
+  assert.deepEqual(fake.told, [])
+  assert.equal(fs.existsSync(notified()), false)
+  fake.notify = 'always'
+  fake.foldersChanged()
+  assert.deepEqual(fake.told, ['ships needs you: which map?'])
+})
+
+test('notices arrive with the data file, the side bar open or not', async () => {
+  fake.remoteName = 'ssh-remote'
+  writeBoard(withNotices())
+  fake.foldersChanged()
+  await new Promise(r => setTimeout(r, 200))
+  fs.writeFileSync(path.join(dashboard(), 'board-data.js'), script(withNotices(fresh(1, 'guns needs you', 'which gun?'))))
+  const t = new Date(Date.now() + 5000)
+  fs.utimesSync(path.join(dashboard(), 'board-data.js'), t, t)
+  await new Promise(r => setTimeout(r, 3800))
+  assert.deepEqual(fake.told, ['guns needs you: which gun?'])
+})
+
+test("term brings the session's Claude tab forward and shows its terminal (Robin 2026-10-14)", () => {
+  fake.tabs = [['guns', 'mainThreadWebview-claudeVSCodePanel']]
+  const v = ready(crew())
+  v.say({ type: 'terminal', id: GUNS })
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', GUNS]])
+  assert.equal(named('guns [5061669f]').shown, 1)
+})
+
+test('term for a session whose tab is not in this window still opens its terminal, and says nothing of the tab', () => {
+  onPlatform('win32', () => { // any non-Windows platform adds a tmux line here: its own tests, "on Linux ..." below
+    const v = ready(crew())
+    v.say({ type: 'terminal', id: GUNS })
+  })
+  assert.deepEqual(fake.ran, [])
+  assert.equal(named('guns [5061669f]').shown, 1)
+  assert.deepEqual(fake.status, [])
+})
+
+// ---- The session pane's Open terminal (Robin, 2026-10-16): the mod's ask beside the board's data --------------------
+
+const askFile = () => path.join(dashboard(), 'open-terminal.json')
+const writeAsk = (id, at = new Date().toISOString()) => fs.writeFileSync(askFile(), JSON.stringify({ id, at }))
+
+test("a fresh ask opens that session's terminal, the side bar closed, and is taken so no other window opens it", () => {
+  writeBoard(crew())
+  writeAsk(GUNS)
+  fake.foldersChanged()
+  assert.deepEqual(fake.created, [{ name: 'guns [5061669f]', cwd: root }])
+  assert.equal(named('guns [5061669f]').shown, 1)
+  assert.equal(fs.existsSync(askFile()), false)
+})
+
+test('a stale ask, or one for a session not on the board, is taken and opens nothing', () => {
+  writeBoard(crew())
+  writeAsk(GUNS, new Date(Date.now() - 60_000).toISOString())
+  fake.foldersChanged()
+  assert.equal(fs.existsSync(askFile()), false)
+  writeAsk('2a9d8f32-98b6-4e76-ba4f-4ad78c78bccc')
+  fake.foldersChanged()
+  assert.equal(fs.existsSync(askFile()), false)
+  assert.deepEqual(fake.created, [])
+})
+
+test('an ask caught mid-write is left for its next change', () => {
+  writeBoard(crew())
+  fs.writeFileSync(askFile(), '{"id": "')
+  fake.foldersChanged()
+  assert.equal(fs.existsSync(askFile()), true)
+  assert.deepEqual(fake.created, [])
+})
+
+test('an ask opens the terminal at once: the folder\'s change events, not the 3 s look (Robin: laggy)', async () => {
+  writeBoard(crew())
+  fake.foldersChanged()
+  await new Promise(r => setTimeout(r, 200))
+  writeAsk(SHIPS)
+  for (let waited = 0; waited < 1000 && fake.created.length === 0; waited += 50) await new Promise(r => setTimeout(r, 50))
+  assert.deepEqual(fake.created.map(o => o.name), ['guns two [73239255]'])
+  assert.equal(fs.existsSync(askFile()), false)
+})
+
+test('where no change events come (a network drive, WSL on a Windows disk), the 3 s look still finds the ask', async () => {
+  const realWatch = fs.watch
+  fs.watch = () => { throw new Error('ENOSYS: no change events here') }
+  try {
+    writeBoard(crew())
+    fake.foldersChanged()
+    await new Promise(r => setTimeout(r, 200))
+    writeAsk(SHIPS)
+    await new Promise(r => setTimeout(r, 3800))
+    assert.deepEqual(fake.created.map(o => o.name), ['guns two [73239255]'])
+    assert.equal(fs.existsSync(askFile()), false)
+  } finally {
+    fs.watch = realWatch
+  }
+})
+
+// ---- The coordinator's reopen ask (j161): reopen.json, claimed by renaming it to reopen.claimed.json ------------------
+
+const CLAUDE_TAB = 'mainThreadWebview-claudeVSCodePanel'
+const reopenFile = () => path.join(dashboard(), 'reopen.json')
+const claimedFile = () => path.join(dashboard(), 'reopen.claimed.json')
+const writeReopen = (id, at = new Date().toISOString()) => {
+  const text = JSON.stringify({ id, at })
+  fs.writeFileSync(reopenFile(), text)
+  return text
+}
+
+test('a fresh reopen ask, the side bar closed: state first, then the conversation opens; the ask is renamed, not deleted', () => {
+  writeBoard(closedBoard())
+  const text = writeReopen(LOST)
+  fake.foldersChanged()
+  assert.equal(fake.execs.length, 1)
+  assert.deepEqual(fake.execs[0][1].slice(1), ['state', LOST])
+  assert.equal(fake.execs[0][2].cwd, root)
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+  assert.equal(fs.existsSync(reopenFile()), false)
+  assert.equal(fs.readFileSync(claimedFile(), 'utf8'), text) // Python holds the place on it until the session registers
+})
+
+test('an old claimed file from an earlier ask is replaced: the new ask still opens once', () => {
+  writeBoard(closedBoard())
+  fs.writeFileSync(claimedFile(), JSON.stringify({ id: GUNS, at: new Date(Date.now() - 3_600_000).toISOString() }))
+  const text = writeReopen(LOST)
+  fake.foldersChanged()
+  assert.equal(fake.execs.length, 1)
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+  assert.equal(fs.existsSync(reopenFile()), false)
+  assert.equal(fs.readFileSync(claimedFile(), 'utf8'), text)
+})
+
+test('two windows see one reopen ask: the one whose rename fails lost the race and opens nothing', () => {
+  const first = fake.foldersChanged
+  const otherContext = { subscriptions: [] }
+  extension.activate(otherContext)
+  const second = fake.foldersChanged
+  const realRename = fs.renameSync
+  try {
+    writeBoard(closedBoard())
+    writeReopen(LOST)
+    let raced = false
+    // The other window reads the ask between this one's read and its rename, and renames first.
+    fs.renameSync = (from, to) => {
+      if (!raced && path.basename(from) === 'reopen.json') {
+        raced = true
+        second()
+      }
+      return realRename(from, to)
+    }
+    first()
+    assert.equal(raced, true)
+    assert.equal(fake.execs.length, 1)
+    assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+    assert.equal(fs.existsSync(claimedFile()), true)
+  } finally {
+    fs.renameSync = realRename
+    for (const s of otherContext.subscriptions) s.dispose()
+  }
+})
+
+test('a stale reopen ask is claimed and opens nothing; one caught mid-write is left for its next change', () => {
+  writeBoard(closedBoard())
+  fs.writeFileSync(reopenFile(), '{"id": "')
+  fake.foldersChanged()
+  assert.equal(fs.existsSync(reopenFile()), true)
+  writeReopen(LOST, new Date(Date.now() - 60_000).toISOString())
+  fake.foldersChanged()
+  assert.equal(fs.existsSync(reopenFile()), false)
+  assert.equal(fs.existsSync(claimedFile()), true)
+  assert.deepEqual(fake.execs, [])
+  assert.deepEqual(fake.ran, [])
+})
+
+test('state refuses a reopen ask (running, or cannot tell): nothing opens and the claimed file stays', () => {
+  writeBoard(closedBoard())
+  fake.answer = { error: Object.assign(new Error('exit 1'), { code: 1 }), stdout: 'running\n' }
+  writeReopen(LOST)
+  fake.foldersChanged()
+  assert.equal(fake.execs.length, 1)
+  assert.deepEqual(fake.ran, [])
+  assert.equal(fs.existsSync(claimedFile()), true)
+})
+
+test('a reopen ask for a session whose conversation file is gone, open here already, or not closed: no state, no open', () => {
+  const gone = closedBoard()
+  gone.board.notRunning[0].transcriptGone = true
+  writeBoard(gone)
+  writeReopen(LOST)
+  fake.foldersChanged()
+  writeBoard(closedBoard())
+  fake.tabs = [['weapons', CLAUDE_TAB]]
+  writeReopen(LOST)
+  fake.foldersChanged()
+  fake.tabs = []
+  writeReopen(GUNS)
+  fake.foldersChanged()
+  assert.deepEqual(fake.execs, [])
+  assert.deepEqual(fake.ran, [])
+  assert.equal(fs.existsSync(claimedFile()), true)
+})
+
+// Ledger 4b m5: an ask naming an id no session has (on the board or not an id at all) is claimed, opens nothing, and
+// the claimed file stays: Python holds the place until REOPEN_WAIT_MINUTES, the mod counts a failed try.
+test('a reopen ask for an id that is no session: claimed, no state, nothing opens, the claimed file stays', () => {
+  writeBoard(closedBoard())
+  const text = writeReopen('00000000-0000-4000-8000-0000000000ff')
+  fake.foldersChanged()
+  assert.deepEqual(fake.execs, [])
+  assert.deepEqual(fake.ran, [])
+  assert.equal(fs.existsSync(reopenFile()), false)
+  assert.equal(fs.readFileSync(claimedFile(), 'utf8'), text)
+  const bad = writeReopen('not an id')
+  fake.foldersChanged()
+  assert.deepEqual(fake.execs, [])
+  assert.deepEqual(fake.ran, [])
+  assert.equal(fs.readFileSync(claimedFile(), 'utf8'), bad)
+})
+
+// ---- open all (Robin, 2026-10-16): after a reload every session tab is back but not loaded until shown -----------
+
+const CLAUDE = 'mainThreadWebview-claudeVSCodePanel'
+const settle = () => new Promise(r => setTimeout(r, 1300))
+
+test('open all shows each board session\'s tab here in turn, the one in front last, and says how far it got', async () => {
+  fake.tabs = [['guns', CLAUDE], ['guns two', CLAUDE], ['notes.md', 'markdown.preview']]
+  fake.front = 'guns'
+  const v = ready(crew())
+  v.say({ type: 'openAll' })
+  await settle()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', SHIPS], ['claude-vscode.editor.open', GUNS]])
+  assert.deepEqual(v.posted.filter(m => m.type === 'openAll'),
+    [{ type: 'openAll', done: 0, total: 2 }, { type: 'openAll', done: 1, total: 2 }, { type: 'openAll', done: 2, total: 2 }])
+})
+
+test('open all leaves a session with no tab here alone, and a second press while it runs does nothing', async () => {
+  fake.tabs = [['guns', CLAUDE]]
+  const v = ready(crew())
+  v.say({ type: 'openAll' })
+  v.say({ type: 'openAll' })
+  await settle()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', GUNS]])
+  assert.deepEqual(v.posted.filter(m => m.type === 'openAll').at(-1), { type: 'openAll', done: 1, total: 1 })
+})
+
+test('open all with no session tab here opens nothing and says so at once', () => {
+  const v = ready(crew())
+  v.say({ type: 'openAll' })
+  assert.deepEqual(fake.ran, [])
+  assert.deepEqual(v.posted.at(-1), { type: 'openAll', done: 0, total: 0 })
+})
+
+// ---- tmux on Linux (Robin, 2026-10-15): a session's terminal outlives the tab, the window and VS Code ------------------
+
+function onPlatform(platform, run) { // a declaration: hoisted, so tests above it may use it
+  const real = Object.getOwnPropertyDescriptor(process, 'platform')
+  Object.defineProperty(process, 'platform', { value: platform })
+  try { run() } finally { Object.defineProperty(process, 'platform', real) }
+}
+
+test("on Linux with tmux, term attaches to the session's tmux session, made in the project folder the first time", () => {
+  fake.tmux = true
+  onPlatform('linux', () => {
+    const v = ready(crew())
+    v.say({ type: 'terminal', id: GUNS })
+  })
+  assert.deepEqual(fake.created, [{ name: 'guns [5061669f]', cwd: root, shellPath: 'tmux',
+    shellArgs: ['new-session', '-A', '-s', 'acme-guns', '-c', root] }])
+  assert.deepEqual(fake.status, [])
+})
+
+test('on Linux without tmux, term opens a plain terminal and the status line says why it will not last', () => {
+  onPlatform('linux', () => {
+    const v = ready(crew())
+    v.say({ type: 'terminal', id: GUNS })
+  })
+  assert.deepEqual(fake.created, [{ name: 'guns [5061669f]', cwd: root }])
+  assert.deepEqual(fake.status, ['tmux not found: a plain terminal, which ends when it is closed.'])
+})
+
+test('on Windows, term never looks for tmux: a plain terminal, as VS Code keeps it', () => {
+  fake.tmux = true
+  onPlatform('win32', () => {
+    const v = ready(crew())
+    v.say({ type: 'terminal', id: GUNS })
+  })
+  assert.deepEqual(fake.syncs, [])
+  assert.deepEqual(fake.created, [{ name: 'guns [5061669f]', cwd: root }])
+})
+
+// ---- j169: presence, what the coordinator's asks opened here, and closing only those --------------------------------
+
+const presenceFile = () => path.join(dashboard(), 'presence.json')
+const openedFile = () => path.join(dashboard(), 'opened.json')
+const closeFile = () => path.join(dashboard(), 'close.json')
+const closeClaimedFile = () => path.join(dashboard(), 'close.claimed.json')
+const writeClose = (id, at = new Date().toISOString()) => fs.writeFileSync(closeFile(), JSON.stringify({ id, at }))
+const tick = () => new Promise(r => setImmediate(r))
+const boardView = () => fake.providers.get('claudeBoard.view')
+// A second window on the same board: its board view and folder-change listener, taken before another activate.
+const otherWindow = () => {
+  const ctx = { subscriptions: [] }
+  extension.activate(ctx)
+  return { view: boardView(), changed: fake.foldersChanged, dispose: () => { for (const s of ctx.subscriptions) s.dispose() } }
+}
+// The board while away: weapons (LOST) running, idle, marked auto close by sessions.py.
+const autoBoard = (autoClose = true) => ({
+  projectName: 'Acme', coordinator: { name: 'coordinator', id: SHIPS, running: true },
+  sessions: [{ id: LOST, name: 'weapons', canClose: true, autoClose }], notRunning: [], closedBars: [],
+})
+const answerAuto = (autoClose = true) => ({ error: null, stdout: JSON.stringify(autoBoard(autoClose)) })
+
+test('presence: written when a focused window starts and when focus comes back; never while unfocused', () => {
+  writeBoard()
+  const blurred = otherWindow()
+  const focused = { dispose() {} }
+  try {
+    assert.equal(fs.existsSync(presenceFile()), false)
+    fake.windowStateChanged({ focused: false, active: true })
+    assert.equal(fs.existsSync(presenceFile()), false)
+    fake.focused = true
+    const before = Date.now()
+    fake.windowStateChanged({ focused: true, active: true })
+    const at = Date.parse(JSON.parse(fs.readFileSync(presenceFile(), 'utf8')).at)
+    assert.ok(at >= before && at <= Date.now())
+    fs.rmSync(presenceFile())
+    Object.assign(focused, otherWindow())
+    assert.equal(fs.existsSync(presenceFile()), true)
+  } finally {
+    blurred.dispose()
+    focused.dispose()
+  }
+})
+
+test('presence: rewritten every 60 s while focused, not while unfocused; the timer ends with the window', () => {
+  writeBoard()
+  mock.timers.enable({ apis: ['setInterval'] })
+  const window = otherWindow()
+  try {
+    mock.timers.tick(60_000)
+    assert.equal(fs.existsSync(presenceFile()), false)
+    fake.focused = true
+    mock.timers.tick(59_999)
+    assert.equal(fs.existsSync(presenceFile()), false)
+    mock.timers.tick(1)
+    assert.equal(fs.existsSync(presenceFile()), true)
+    fs.rmSync(presenceFile())
+    window.dispose()
+    mock.timers.tick(60_000)
+    assert.equal(fs.existsSync(presenceFile()), false)
+  } finally {
+    window.dispose()
+    mock.timers.reset()
+  }
+})
+
+// Final review I1: a window left in front while its user walked away is focused but not active (VS Code turns active
+// false after a short idle): never present.
+test('presence: a focused window nobody has used lately writes nothing: at start, on the timer, on a state change', () => {
+  writeBoard()
+  mock.timers.enable({ apis: ['setInterval'] })
+  fake.focused = true
+  fake.active = false
+  const window = otherWindow()
+  try {
+    assert.equal(fs.existsSync(presenceFile()), false)
+    mock.timers.tick(60_000)
+    assert.equal(fs.existsSync(presenceFile()), false)
+    fake.windowStateChanged({ focused: true, active: false })
+    assert.equal(fs.existsSync(presenceFile()), false)
+    fake.active = true
+    fake.windowStateChanged({ focused: true, active: true })
+    assert.equal(fs.existsSync(presenceFile()), true)
+  } finally {
+    window.dispose()
+    mock.timers.reset()
+  }
+})
+
+// ---- j209: the Claude tab in front, while focused and active, stamped seen for its one board session ---------------
+
+const seenFile = () => path.join(dashboard(), 'seen.json')
+const seenBoard = { ...DATA, board: { projectName: 'Acme', coordinator: null, notRunning: [],
+  sessions: [{ name: 'guns', id: GUNS }, { name: 'guns two', id: LOST }, { name: 'ships', id: SHIPS }] } }
+const seenNow = () => JSON.parse(fs.readFileSync(seenFile(), 'utf8'))
+
+test('seen: the Claude tab in front is stamped for its session only while focused and active; on a tab change too', () => {
+  writeBoard(seenBoard)
+  open().say({ type: 'ready' }) // review M4: the board data this window holds, never a file re-read
+  fake.tabs = [['guns', PANEL], ['ships', PANEL]]
+  fake.front = 'ships'
+  fake.windowStateChanged({ focused: false, active: true })
+  assert.equal(fs.existsSync(seenFile()), false)
+  fake.windowStateChanged({ focused: true, active: false })
+  assert.equal(fs.existsSync(seenFile()), false)
+  fake.tabsChanged() // not focused
+  assert.equal(fs.existsSync(seenFile()), false)
+  const before = Date.now()
+  fake.windowStateChanged({ focused: true, active: true })
+  const stamped = seenNow()
+  assert.deepEqual(Object.keys(stamped), [SHIPS])
+  const at = Date.parse(stamped[SHIPS])
+  assert.ok(at >= before && at <= Date.now())
+  fake.focused = true
+  fake.front = 'guns'
+  fake.tabsChanged()
+  assert.deepEqual(Object.keys(seenNow()).sort(), [GUNS, SHIPS].sort())
+})
+
+test("seen: a cut-short label two sessions could own, a tab not Claude's, or no tab in front stamps nothing", () => {
+  writeBoard(seenBoard)
+  fake.focused = true
+  open().say({ type: 'ready' })
+  fake.tabs = [['guns…', PANEL], ['ships', 'mainThreadWebview-claudePlanPreview']]
+  for (const front of ['guns…', 'ships', null]) {
+    fake.front = front
+    fake.tabsChanged()
+  }
+  assert.equal(fs.existsSync(seenFile()), false)
+})
+
+test('seen: a stamp merges with the entries there; one over 30 days is dropped', () => {
+  writeBoard(seenBoard)
+  const kept = new Date(Date.now() - 2 * 24 * 3_600_000).toISOString()
+  fs.writeFileSync(seenFile(), JSON.stringify({ [GUNS]: kept, [LOST]: new Date(Date.now() - 31 * 24 * 3_600_000).toISOString() }))
+  open().say({ type: 'ready' })
+  fake.focused = true
+  fake.tabs = [['ships', PANEL]]
+  fake.front = 'ships'
+  fake.tabsChanged()
+  const stamped = seenNow()
+  assert.deepEqual(Object.keys(stamped).sort(), [GUNS, SHIPS].sort())
+  assert.equal(stamped[GUNS], kept)
+})
+
+test('seen: no board data held (the board view never opened in this window): board-data.js read once instead', () => {
+  writeBoard(seenBoard)
+  fake.focused = true
+  fake.tabs = [['ships', PANEL]]
+  fake.front = 'ships'
+  fake.tabsChanged()
+  assert.deepEqual(Object.keys(seenNow()), [SHIPS])
+})
+
+test('seen: the presence timer stamps the tab in front too', () => {
+  writeBoard(seenBoard)
+  mock.timers.enable({ apis: ['setInterval'] })
+  fake.tabs = [['ships', PANEL]]
+  fake.front = 'ships'
+  fake.focused = true
+  const window = otherWindow()
+  const view = makeView()
+  window.view.resolveWebviewView(view.view)
+  view.say({ type: 'ready' })
+  try {
+    fs.rmSync(seenFile()) // its start stamped from the file
+    mock.timers.tick(60_000)
+    assert.deepEqual(Object.keys(seenNow()), [SHIPS])
+  } finally {
+    window.dispose()
+    mock.timers.reset()
+  }
+})
+
+test('a coordinator reopen ask that opens records the id: in this window and in opened.json, ms since 1970', async () => {
+  writeBoard(closedBoard())
+  writeReopen(LOST)
+  const before = Date.now()
+  fake.foldersChanged()
+  await tick()
+  const opened = JSON.parse(fs.readFileSync(openedFile(), 'utf8'))
+  assert.deepEqual(Object.keys(opened), [LOST])
+  assert.ok(Number.isInteger(opened[LOST]) && opened[LOST] >= before && opened[LOST] <= Date.now())
+  assert.equal(boardView().openedHere.has(LOST), true)
+})
+
+test('a Reopen click records nothing: only the coordinator ask counts as opened by the coordinator', async () => {
+  const v = ready(closedBoard())
+  v.say({ type: 'reopen', id: LOST })
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+  assert.equal(fs.existsSync(openedFile()), false)
+  assert.equal(boardView().openedHere.has(LOST), false)
+})
+
+test('a coordinator reopen ask whose open fails records nothing', async () => {
+  writeBoard(closedBoard())
+  fake.openFails = true
+  writeReopen(LOST)
+  fake.foldersChanged()
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+  assert.deepEqual(fake.status, ['Could not open weapons.'])
+  assert.equal(fs.existsSync(openedFile()), false)
+  assert.equal(boardView().openedHere.has(LOST), false)
+})
+
+// Review I1: each asked open follows `state` = not running, so it is a new run: an older entry (a session closed by hand,
+// a reload, a quit since) is replaced, else that run is never auto-closed.
+test('opened.json: a coordinator open replaces an older entry of that id and drops entries older than 7 days', async () => {
+  writeBoard(closedBoard())
+  const now = Date.now()
+  const dayOld = now - 86_400_000
+  fs.writeFileSync(openedFile(), JSON.stringify({ [LOST]: now - 3_600_000, [GUNS]: dayOld, [SHIPS]: now - 8 * 86_400_000 }))
+  writeReopen(LOST)
+  const before = Date.now()
+  fake.foldersChanged()
+  await tick()
+  const opened = JSON.parse(fs.readFileSync(openedFile(), 'utf8'))
+  assert.deepEqual(Object.keys(opened).sort(), [LOST, GUNS].sort())
+  assert.equal(opened[GUNS], dayOld)
+  assert.ok(opened[LOST] >= before && opened[LOST] <= Date.now())
+})
+
+// Review M1: the open time is taken once state says not running, before editor.open: a late resolve must not pass
+// the start of the process it made.
+test('opened.json: the open time is taken before editor.open, not when it resolves', async () => {
+  writeBoard(closedBoard())
+  fake.openHold = true
+  writeReopen(LOST)
+  const before = Date.now()
+  fake.foldersChanged()
+  const asked = Date.now()
+  await new Promise(r => setTimeout(r, 40))
+  assert.equal(fs.existsSync(openedFile()), false)
+  fake.openHeld()
+  await tick()
+  const opened = JSON.parse(fs.readFileSync(openedFile(), 'utf8'))
+  assert.ok(opened[LOST] >= before && opened[LOST] <= asked)
+  assert.equal(boardView().openedHere.has(LOST), true)
+})
+
+// Review M2: a session the user reopened by hand is theirs: never auto-closed, though the coordinator opened it before.
+test('a resolved Reopen click forgets an earlier coordinator open of that session: set and opened.json', async () => {
+  const v = ready(closedBoard())
+  boardView().openedHere.add(LOST)
+  fs.writeFileSync(openedFile(), JSON.stringify({ [LOST]: Date.now() - 60_000, [GUNS]: Date.now() - 60_000 }))
+  v.say({ type: 'reopen', id: LOST })
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+  assert.equal(boardView().openedHere.has(LOST), false)
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(openedFile(), 'utf8'))), [GUNS])
+})
+
+test('two windows, one close ask: only the window whose coordinator ask opened it claims and closes it', async () => {
+  const first = fake.foldersChanged
+  const firstView = boardView()
+  const other = otherWindow()
+  try {
+    writeBoard(closedBoard())
+    writeReopen(LOST)
+    first()
+    await tick()
+    assert.equal(firstView.openedHere.has(LOST), true)
+    assert.equal(other.view.openedHere.has(LOST), false)
+    writeBoard({ ...DATA, board: autoBoard() })
+    fake.tabs = [['weapons', PANEL]]
+    fake.answer = answerAuto()
+    fake.execs = []
+    writeClose(LOST)
+    other.changed()
+    assert.equal(fs.existsSync(closeFile()), true) // not its open: left for the window that made it
+    assert.deepEqual(fake.execs, [])
+    first()
+    assert.equal(fs.existsSync(closeFile()), false)
+    assert.equal(fs.existsSync(closeClaimedFile()), true)
+    assert.deepEqual(fake.execs.map(e => e[1].slice(1)), [['board', '--json']])
+    assert.equal(fake.execs[0][2].timeout, 60000)
+    await tick()
+    assert.deepEqual(fake.closed, ['weapons'])
+    assert.equal(fake.status.at(-1), 'Closed weapons (coordinator).')
+    assert.equal(firstView.openedHere.has(LOST), false)
+    assert.deepEqual(JSON.parse(fs.readFileSync(openedFile(), 'utf8')), {}) // seen closed: a later open records anew
+  } finally {
+    other.dispose()
+  }
+})
+
+test('a close ask for a session this window did not open is never taken, though a tab here has its name', () => {
+  writeBoard({ ...DATA, board: autoBoard() })
+  fake.tabs = [['weapons', PANEL]]
+  fake.answer = answerAuto()
+  writeClose(LOST)
+  fake.foldersChanged()
+  assert.equal(fs.existsSync(closeFile()), true)
+  assert.equal(fs.existsSync(closeClaimedFile()), false)
+  assert.deepEqual(fake.execs, [])
+  assert.deepEqual(fake.closed, [])
+})
+
+test('a close ask for a session opened here but with no tab of it here is left for another window', () => {
+  writeBoard({ ...DATA, board: autoBoard() })
+  boardView().openedHere.add(LOST)
+  writeClose(LOST)
+  fake.foldersChanged()
+  assert.equal(fs.existsSync(closeFile()), true)
+  assert.deepEqual(fake.execs, [])
+})
+
+test('the fresh board no longer marks it auto close, or cannot be read: nothing closes, the claimed file stays', async () => {
+  writeBoard({ ...DATA, board: autoBoard() })
+  fake.tabs = [['weapons', PANEL]]
+  boardView().openedHere.add(LOST)
+  fake.answer = answerAuto(false)
+  writeClose(LOST)
+  fake.foldersChanged()
+  await tick()
+  assert.equal(fs.existsSync(closeClaimedFile()), true)
+  fake.answer = { error: Object.assign(new Error('exit 1'), { code: 1 }), stdout: '' }
+  writeClose(LOST)
+  fake.foldersChanged()
+  await tick()
+  assert.equal(fake.execs.length, 2)
+  assert.deepEqual(fake.closed, [])
+  assert.equal(fs.existsSync(closeClaimedFile()), true)
+  assert.deepEqual(fake.status, ['weapons is no longer marked auto close: not closed.', 'Could not check weapons: not closed.'])
+  assert.equal(boardView().openedHere.has(LOST), true)
+})
+
+test('a stale close ask: the window that opened it claims and drops it, another leaves it; one mid-write is left', () => {
+  writeBoard({ ...DATA, board: autoBoard() })
+  fake.tabs = [['weapons', PANEL]]
+  fake.answer = answerAuto()
+  fs.writeFileSync(closeFile(), '{"id": "')
+  fake.foldersChanged()
+  assert.equal(fs.existsSync(closeFile()), true)
+  writeClose(LOST, new Date(Date.now() - 60_000).toISOString())
+  fake.foldersChanged()
+  assert.equal(fs.existsSync(closeFile()), true) // not its open
+  boardView().openedHere.add(LOST)
+  fake.foldersChanged()
+  assert.equal(fs.existsSync(closeFile()), false)
+  assert.equal(fs.existsSync(closeClaimedFile()), true)
+  assert.deepEqual(fake.execs, [])
+  assert.deepEqual(fake.closed, [])
+  assert.deepEqual(fake.status, ['A close ask came too late: not acted on.'])
+})
+
+// Review M4: VS Code keeps the tab: not forgotten (a later ask may try again), and the status bar says so.
+test('a close ask whose tab VS Code keeps says Could not close and keeps the session as opened here', async () => {
+  writeBoard({ ...DATA, board: autoBoard() })
+  fake.tabs = [['weapons', PANEL]]
+  boardView().openedHere.add(LOST)
+  fs.writeFileSync(openedFile(), JSON.stringify({ [LOST]: Date.now() - 60_000 }))
+  fake.answer = answerAuto()
+  fake.closeAnswer = false
+  writeClose(LOST)
+  fake.foldersChanged()
+  await tick()
+  assert.deepEqual(fake.closed, ['weapons'])
+  assert.deepEqual(fake.status, ['Could not close weapons.'])
+  assert.equal(boardView().openedHere.has(LOST), true)
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(openedFile(), 'utf8'))), [LOST])
+})
+
+test('a close ask for the coordinator is never taken, even by a window that lists it as opened', () => {
+  writeBoard({ ...DATA, board: autoBoard() })
+  fake.tabs = [['coordinator', PANEL]]
+  fake.answer = answerAuto()
+  boardView().openedHere.add(SHIPS)
+  writeClose(SHIPS)
+  fake.foldersChanged()
+  assert.equal(fs.existsSync(closeFile()), true)
+  assert.deepEqual(fake.execs, [])
+  assert.deepEqual(fake.closed, [])
+})
+
+test('a Close click on a session the coordinator opened closes it as before and says so plainly', async () => {
+  const v = ready({ ...DATA, board: autoBoard(false) })
+  fake.tabs = [['weapons', PANEL]]
+  boardView().openedHere.add(LOST)
+  fake.answer = answerAuto(false)
+  v.say({ type: 'close', id: LOST })
+  await tick()
+  assert.deepEqual(fake.closed, ['weapons'])
+  assert.deepEqual(fake.status, ['Closed weapons.'])
+})

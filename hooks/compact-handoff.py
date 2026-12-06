@@ -1,13 +1,13 @@
 """Claude Code SessionStart hook, matchers "startup", "resume", "compact" and "clear", and SessionEnd hook, matcher
-"clear". Replaced a PowerShell hook (retired; settings/shared.json `cide:retire` removes its file and entry).
+"clear". Replaced a PowerShell hook (retired; settings/shared.json `sinter:retire` removes its file and entry).
 
 A session compacts on a bare /compact, or by itself at autoCompactWindow (settings.json). It keeps its post-compact
 prompt in handoff.md, rewritten at every task boundary (rules/compacting.md). j143 (d112): Claude Code 2.1.325 lets
-cleanup clear the scratchpad, so the note moved to {config root}/cide/handoffs/<session id>/handoff.md: permanent, one
+cleanup clear the scratchpad, so the note moved to {config root}/sinter/handoffs/<session id>/handoff.md: permanent, one
 per session, outside any repo. Claude does not know its session id, so every SessionStart prints PATH_LINE + that path
 (startup and resume: that line only, no log, no search: it runs on every start). A note still in the scratchpad (a
 session started before the move) is read when the new file is absent. Runs on every SessionStart and on SessionEnd
-clear; compact and clear feed the note. settings/shared.json allows Edit on ~/.claude/cide/handoffs (the scratchpad's
+clear; compact and clear feed the note. settings/shared.json allows Edit on ~/.claude/sinter/handoffs (the scratchpad's
 writes never asked).
 
 Why a subagent's compaction is skipped: it fires this hook with its parent's session id. Until 2026-10-11 the hook fed
@@ -47,16 +47,16 @@ LOG = Path(__file__).resolve().parent / 'compact-handoff.log'
 CLEAR_MINUTES = 10
 CLEAR_RECORDS = '.handoff-on-clear'  # <config root>/<this>/<CLAUDE_PID>: the id the process's last conversation had
 SESSION_ID = re.compile(r'[0-9A-Za-z-]+')
-HANDOFFS = ('cide', 'handoffs')  # <config root>/<these>/<session id>/handoff.md: the user's own folder, outside git;
+HANDOFFS = ('sinter', 'handoffs')  # <config root>/<these>/<session id>/handoff.md: the user's own folder, outside git;
 # settings/shared.json allows Edit on it (a test pins both). The state folder part resolves through state_dir.
-PATH_LINE = 'CIDE handoff file for this session: '  # rules/compacting.md quotes it
+PATH_LINE = 'Sinter handoff file for this session: '  # rules/compacting.md quotes it
 KEEP_USED = 5  # used notes a session folder keeps: recent notes to look back on; every compaction adds one
 IDLE_DAYS = 30  # a session folder untouched this long is over: its used notes go
 IDLE_SCAN_LIMIT = 200  # session folders examined per run: a huge handoffs folder cannot stall a compaction
 USED_NOTE = re.compile(r'handoff\.used-[0-9]{8}-[0-9]{6}\.md')  # the rename's name in main(), no other file
 
 
-STATE_NAME = 'cide'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
+STATE_NAME = 'sinter'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
 OLD_STATE_NAME = 'cide'  # reader: an old install's folder, used until its state is moved
 MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the old folder is no longer read
 
@@ -64,7 +64,7 @@ MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the o
 def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -> Path:
     """The state folder under `parent`: `name` once it holds installed.json or MIGRATED_MARK (an install or the state
     move wrote it), else an old install's `old` while that folder exists, else `name` (a fresh machine). Copied into
-    every script that needs it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    every script that needs it (a script runs alone); tests/test_sinter_data_dir.py keeps the copies equal."""
     current = parent / name
     if (current / 'installed.json').is_file() or (current / MIGRATED_MARK).exists():
         return current
@@ -90,7 +90,7 @@ def roots(env) -> list:
     if os.name != 'nt':
         names += [env.get('TMPDIR'), tempfile.gettempdir(), '/tmp']
     folders = ['claude']
-    if hasattr(os, 'getuid'):  # <temp>/claude-<uid>: where a POSIX host keeps scratchpads (cidelib/settings.py)
+    if hasattr(os, 'getuid'):  # <temp>/claude-<uid>: where a POSIX host keeps scratchpads (sinterlib/settings.py)
         folders.insert(0, f'claude-{os.getuid()}')
     found = []
     for name in names:
@@ -278,7 +278,7 @@ def say(text: str) -> None:
 
 
 def main() -> int:
-    if os.environ.get('CIDE_USAGE_PROBE') == '1':  # a runner name (sessions_usage_probe sets it): no old-name fallback
+    if os.environ.get('SINTER_USAGE_PROBE') == '1':  # a runner name (sessions_usage_probe sets it): no old-name fallback
         return 0  # j74: `sessions.py usage --fable`'s headless claude, no session of the user's: nothing to feed
     try:
         payload = json.loads(sys.stdin.buffer.read().decode('utf-8-sig'))

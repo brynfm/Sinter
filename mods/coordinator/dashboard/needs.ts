@@ -56,7 +56,7 @@ const needsOf = (board: Board): Need[] => {
     if (g.openMe && !g.coordinator && !g.transcriptGone)
       out.push({ id: null, term: null, name: g.name || `(no name) ${String(g.id).slice(0, 8)}`, space: g.space || null,
         question: openMeText(g, board.lineMax), age: null, job: null, closed: g.id })
-  // CIDE work raised from anywhere: yours to take up or drop, no session holds it (j1). A file's or an issue's title.
+  // Sinter work raised from anywhere: yours to take up or drop, no session holds it (j1). A file's or an issue's title.
   for (const r of board.raised ?? []) {
     const age = (Date.now() - ms(r.at)) / MIN
     out.push({ id: null, term: null, name: 'Raised', space: null, question: `${r.where}: ${r.title}`, raised: r.where,

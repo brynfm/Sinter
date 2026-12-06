@@ -84,7 +84,7 @@ def test_brief_template_fallback_root_has_every_d1_group():
 
 def test_design_systems_skill_states_the_edit_rule_and_font_bump():
     text = read(SKILLS / 'design-systems' / 'skill' / 'SKILL.md')
-    assert ("A project's adopted copies are never hand-edited: change the system (its build files; CIDE's: "
+    assert ("A project's adopted copies are never hand-edited: change the system (its build files; Sinter's: "
             'palette.json), release, re-adopt.') in text
     assert 'Generated token files are never hand-edited' not in text
     assert 'adding or removing a font needs a version bump' in text

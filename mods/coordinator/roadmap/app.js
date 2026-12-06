@@ -225,8 +225,8 @@
   }
 
   // j23: the page's theme, this browser's choice.
-  const THEME_KEY = 'cide-theme'
-  const THEMES = [['cide', 'CIDE'], ['light', 'Light'], ['dark', 'Dark']]
+  const THEME_KEY = 'sinter-theme'
+  const THEMES = [['sinter', 'Sinter'], ['light', 'Light'], ['dark', 'Dark']]
   // j33: VS Code's choice, unless this browser picked another while that choice stood (`<picked> <VS Code's then>`).
   const savedTheme = ()         => {
     const known = (name                    )          => THEMES.some(([key]) => key === name)
@@ -238,7 +238,7 @@
     }
     const [picked, when = ''] = saved.split(' ')
     if (known(picked) && when === (window.__THEME__ ?? '')) return picked
-    return known(window.__THEME__) ? window.__THEME__           : 'cide'
+    return known(window.__THEME__) ? window.__THEME__           : 'sinter'
   }
   const themeSwitch = (chosen        , picked                        )              => {
     const box = element('span', 'theme-switch')

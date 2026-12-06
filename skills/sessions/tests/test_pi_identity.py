@@ -48,14 +48,14 @@ def test_env_keep_is_the_spec_list():
 def test_worker_env_exact_keys(tmp_path):
     kept = {key: f'v-{key}' for key in ENV_KEEP if key != 'PATH'}
     source = {**kept, 'Path': 'C:/bin', 'ANTHROPIC_API_KEY': 'k', 'GEMINI_API_KEY': 'k', 'GH_TOKEN': 't',
-              'CLAUDE_PID': '1', 'CLAUDE_CODE_SESSION_ID': A_SESSION, 'CIDE_X': 'x', 'ANTIGRAVITY_Y': 'y'}
+              'CLAUDE_PID': '1', 'CLAUDE_CODE_SESSION_ID': A_SESSION, 'SINTER_X': 'x', 'ANTIGRAVITY_Y': 'y'}
     if sys.platform == 'win32':
         kept['PATH'] = 'C:/bin'  # Windows names are case-insensitive: Path is PATH
     runs = tmp_path / 'runs'
-    added = {'CIDE_PI_RUN': 'j7-1', 'PI_SKIP_VERSION_CHECK': '1', 'GIT_TERMINAL_PROMPT': '0',
+    added = {'SINTER_PI_RUN': 'j7-1', 'PI_SKIP_VERSION_CHECK': '1', 'GIT_TERMINAL_PROMPT': '0',
              'GCM_INTERACTIVE': 'never', 'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'credential.helper',
-             'GIT_CONFIG_VALUE_0': '', 'CIDE_PI_GUARD_CONFIG': str(runs / 'j7-1.guard.json'),
-             'CIDE_TESTS_DIR': str(runs / 'j7-1.tests'), 'PYTHONDONTWRITEBYTECODE': '1'}
+             'GIT_CONFIG_VALUE_0': '', 'SINTER_PI_GUARD_CONFIG': str(runs / 'j7-1.guard.json'),
+             'SINTER_TESTS_DIR': str(runs / 'j7-1.tests'), 'PYTHONDONTWRITEBYTECODE': '1'}
     assert worker_env(source, 'j7-1', tmp_path) == {**kept, **added}
 
 
@@ -78,7 +78,7 @@ def test_state_dir_redirect_does_not_unmark(tmp_path, monkeypatch, capsys):
     empty = tmp_path / 'elsewhere'
     empty.mkdir()
     seams(monkeypatch, ancestors=[os.getpid(), RUNNER], marked=[RUNNER])
-    assert refused(tmp_path, capsys, 'status', '--doing', 'x', CIDE_PI_STATE=str(empty))
+    assert refused(tmp_path, capsys, 'status', '--doing', 'x', SINTER_PI_STATE=str(empty))
 
 
 def test_identity_variables_do_not_unmark(tmp_path, monkeypatch, capsys):
@@ -91,13 +91,13 @@ def test_identity_variables_do_not_unmark(tmp_path, monkeypatch, capsys):
                          ids=['listing', 'status', 'go', 'key', 'pi', 'inbox-external'])
 def test_env_mark_alone_refuses(tmp_path, monkeypatch, capsys, argv):
     calls = seams(monkeypatch)
-    assert refused(tmp_path, capsys, *argv, CIDE_PI_RUN='j7-1')
+    assert refused(tmp_path, capsys, *argv, SINTER_PI_RUN='j7-1')
     assert calls == []  # the env mark answers before any kernel query
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows environment names are case-insensitive')
 def test_env_mark_any_case_on_windows():
-    assert identity.pi_worker_caller({'cide_pi_run': 'j7-1'}, lambda: [], lambda: [], lambda pid: False)
+    assert identity.pi_worker_caller({'sinter_pi_run': 'j7-1'}, lambda: [], lambda: [], lambda pid: False)
 
 
 def test_busy_allowed_for_worker(tmp_path, monkeypatch, capsys):
@@ -106,7 +106,7 @@ def test_busy_allowed_for_worker(tmp_path, monkeypatch, capsys):
         return 0
     patch_all(monkeypatch, 'run_busy', busy)
     seams(monkeypatch, ancestors=[os.getpid(), RUNNER], marked=[RUNNER])
-    assert cli(tmp_path, 'busy', CIDE_PI_RUN='j7-1') == 0
+    assert cli(tmp_path, 'busy', SINTER_PI_RUN='j7-1') == 0
     out = capsys.readouterr().out
     assert 'Free: test' in out and PI_WORKER_ONLY not in out
 

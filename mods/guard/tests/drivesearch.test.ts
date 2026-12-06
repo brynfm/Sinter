@@ -6,7 +6,7 @@ import { drivePath } from '../hooks/drivesearch.ts'
 
 // G5 acts in every project: `sessionsAt` answers false, as outside any /sessions project.
 const verdict = (text: string, shell: Shell = 'bash', linux = false) =>
-  judge(parse(text, shell, linux ? { cwd: '/home/robin/proj', home: '/home/robin' } : { cwd: 'C:/Dev/CIDE', home: 'C:/Users/Robin' }), () => false)
+  judge(parse(text, shell, linux ? { cwd: '/home/robin/proj', home: '/home/robin' } : { cwd: 'C:/Dev/Sinter', home: 'C:/Users/Robin' }), () => false)
 
 describe('G5 a search over a whole drive or home folder', () => {
   const refusedBash = [
@@ -81,7 +81,7 @@ describe('G5 a search over a whole drive or home folder', () => {
   const allowedBash = [
     'find . -name x',
     'find -name x',
-    'find /c/Dev/CIDE -name x',
+    'find /c/Dev/Sinter -name x',
     'find C:/Dev -name x',
     'find ~/.claude -name x',
     'find "$HOME/.claude" -name x',
@@ -145,7 +145,7 @@ describe('G5 a search over a whole drive or home folder', () => {
 
 describe('drivePath', () => {
   const at = (path: string, linux = false) =>
-    linux ? drivePath(path, '/home/robin/proj', '/home/robin') : drivePath(path, 'C:/Dev/CIDE', 'C:/Users/Robin')
+    linux ? drivePath(path, '/home/robin/proj', '/home/robin') : drivePath(path, 'C:/Dev/Sinter', 'C:/Users/Robin')
   for (const path of ['/', '//', 'C:', 'c:\\', 'C:/', 'D:/', '/d', '/cygdrive/d', '/mnt/d', '~', 'C:/Users/Robin', 'c:/users/robin/', 'C:/Users', '../../..', '$env:SystemDrive', '%USERPROFILE%', 'C:/*', '/*']) {
     test(`whole: ${path}`, () => expect(at(path)).toBe(true))
   }
@@ -164,7 +164,7 @@ describe('drivePath', () => {
 const world = (on: On) => {
   const seen: string[] = []
   mock.env(on, { USERPROFILE: 'C:\\Users\\Robin' })
-  on('session.cwd', () => ({ value: 'C:/Dev/CIDE' }))
+  on('session.cwd', () => ({ value: 'C:/Dev/Sinter' }))
   on('tool.call', { tool: 'Glob' }, ($, e) => {
     seen.push(e.pattern)
     return { result: { filenames: [], numFiles: 0, truncated: false, durationMs: 0 } as never }
@@ -200,7 +200,7 @@ describe('Glob and Grep from a whole drive', () => {
   test('a folder, a relative pattern or no path goes through', async ($, on) => {
     const seen = world(on)
     expect((await $.tool.call({ tool: 'Glob', pattern: '**/x.ts' })).deny).toBeUndefined()
-    expect((await $.tool.call({ tool: 'Glob', pattern: '**/y.ts', path: 'C:/Dev/CIDE' })).deny).toBeUndefined()
+    expect((await $.tool.call({ tool: 'Glob', pattern: '**/y.ts', path: 'C:/Dev/Sinter' })).deny).toBeUndefined()
     expect((await $.tool.call({ tool: 'Glob', pattern: 'C:/Dev/**/z.ts' })).deny).toBeUndefined()
     expect((await $.tool.call({ tool: 'Grep', pattern: 'g' })).deny).toBeUndefined()
     expect((await $.tool.call({ tool: 'Grep', pattern: 'h', path: 'C:/Users/Robin/.claude' })).deny).toBeUndefined()

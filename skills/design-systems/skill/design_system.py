@@ -66,9 +66,9 @@ def run_register(options: argparse.Namespace, env: Mapping[str, str]) -> int:
     if name in entries:
         raise core.Refused(f'{name} is already registered at {Path(entries[name]).as_posix()}: '
                            f'forget {name} first to move it')
-    if core.inside_cide_checkout(folder):
-        raise core.Refused(f'{folder.as_posix()} is inside a CIDE checkout: a private design system lives '
-                           'outside CIDE, in its own folder')
+    if core.inside_sinter_checkout(folder):
+        raise core.Refused(f'{folder.as_posix()} is inside a Sinter checkout: a private design system lives '
+                           'outside Sinter, in its own folder')
     if not folder.is_dir():
         raise core.Refused(f'{folder.as_posix()} is not a folder')
     manifest = core.read_manifest(folder)

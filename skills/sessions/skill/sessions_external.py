@@ -594,12 +594,12 @@ def _send_target(root: Path, env: Mapping[str, str], now: datetime, caller: Call
 
 # -- the outbox: a session's reply out, read by the outside agent with inbox --external --------------------------------
 
-PRIVATE_NAMES = 'private-names.local.txt'  # the owner's list in the project root; CIDE's own repo keeps one
+PRIVATE_NAMES = 'private-names.local.txt'  # the owner's list in the project root; Sinter's own repo keeps one
 
 
 def private_names(project: Path) -> list[str]:
-    """The project's private names, stdlib only (the installed skill never imports cidelib). Format source:
-    cidelib/pack.py `_names` and `private_pattern`: one a line, `name = what text says instead`, `#` a comment; a
+    """The project's private names, stdlib only (the installed skill never imports sinterlib). Format source:
+    sinterlib/pack.py `_names` and `private_pattern`: one a line, `name = what text says instead`, `#` a comment; a
     leading `~` (any case, inside words) or `!` (exact case) dropped here: every name matches any case, inside words
     too, stricter than pack and safe for text going outside."""
     try:

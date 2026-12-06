@@ -1,5 +1,5 @@
 """The autonomous mode's store (j68, spec 2026-11-10 D1, D10): the project's switch (`settings` keys `mode`,
-`dayStart`, `share`) and each autonomous project's share of the account's week in {claude}/cide/shares.json.
+`dayStart`, `share`) and each autonomous project's share of the account's week in {claude}/sinter/shares.json.
 Store and files only, no command: sessions_day (grant, the day roll) and sessions_advance read it, below the modules
 that import sessions_handover. Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
@@ -80,7 +80,7 @@ SHARE_SPENT = ('This project used its share of the week ({share}%): nothing star
 
 
 def shares_path(env: Mapping[str, str]) -> Path:
-    """{claude}/cide/shares.json: project -> percent of the account's week (D10); Claude's config folder is the
+    """{claude}/sinter/shares.json: project -> percent of the account's week (D10); Claude's config folder is the
     account's."""
     return state_dir(config_root(env)) / 'shares.json'
 

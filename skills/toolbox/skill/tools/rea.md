@@ -38,7 +38,7 @@ Machine that may use marketplaces (not a sandboxed work machine), Node and npm p
 - `claude plugin marketplace add morluto/rea --scope local --sparse .claude-plugin` (clones only the catalog: 2.5 MB, 2026-10-27)
 - `claude plugin install rea@rea --scope local`
 
-Marketplace blocked by policy (`strictKnownMarketplaces`; CIDE `docs/linux-team-sandbox.md`) but npm reaches its
+Marketplace blocked by policy (`strictKnownMarketplaces`; Sinter `docs/linux-team-sandbox.md`) but npm reaches its
 registry: no plugin. The CLI per command, `npx -y rea-agents@latest <command> --json` (the skill's CLI fallback; its
 skill text is in the package at `skills/reverse-engineer-anything/`, `npm pack rea-agents@latest` in a scratch folder
 to read it). An MCP registration there is the user's to make from their own terminal (README, "manual MCP

@@ -579,7 +579,7 @@ def test_a_healthy_live_site_adds_no_network_findings_and_sends_our_user_agent(t
     live = server().healthy()
     result = run(tmp_path, good_files(), url=live.base)
     assert network_found(result) == set()
-    assert {agent for _, _, agent in live.log} == {'cide-website-check'}
+    assert {agent for _, _, agent in live.log} == {'sinter-website-check'}
     methods = {(method, path) for method, path, _ in live.log}
     assert ('GET', '/robots.txt') in methods and ('GET', '/sitemap.xml') in methods and ('GET', '/llms.txt') in methods
     assert ('HEAD', '/about') in methods and any(path.startswith('/website-check-404-') for _, path in methods)

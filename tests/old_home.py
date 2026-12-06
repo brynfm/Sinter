@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from helpers import ROOT
-from cidelib.old_names import (
+from sinterlib.old_names import (
     NEW_STATE, OLD_AG_PLUGIN, OLD_BEFORE_FIELD, OLD_ENV_PREFIX, OLD_EXTENSION, OLD_FIRST_BACKUP_MARK, OLD_HANDOFF_ALLOW,
     OLD_MACHINE_TOKENS, OLD_MARKETPLACE, OLD_NOTICE_HOOK, OLD_PLACEHOLDER, OLD_PRODUCT, OLD_RECORD_KEY,
     OLD_RETIRED_EXTENSIONS, OLD_SESSION_PREFIX, OLD_STATE, OLD_THEMES)

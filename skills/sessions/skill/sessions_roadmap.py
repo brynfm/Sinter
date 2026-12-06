@@ -178,7 +178,7 @@ def _page_names(source: Path) -> list[Path]:
     """The page's files, relative to `source`; refused whole when one is missing, so nothing half copies."""
     missing = [name for name in PAGE_FILES if not (source / name).is_file()]
     if missing:
-        raise Refusal(f"The roadmap page's files are not in {source} ({', '.join(missing)}): install CIDE again.")
+        raise Refusal(f"The roadmap page's files are not in {source} ({', '.join(missing)}): install Sinter again.")
     fonts = source / FONTS_DIR
     return [Path(name) for name in PAGE_FILES] + sorted(path.relative_to(source) for path in fonts.glob('*')
                                                         if path.is_file())

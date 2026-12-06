@@ -276,7 +276,7 @@ def test_resolve_argv(monkeypatch, tmp_path):
     assert argv[1] == f'--junitxml={junit}'
     assert testing.resolve_argv(['{python}', '{junit}'], env, None) is None
 
-    node_env = dict(env, CIDE_NODE=sys.executable)
+    node_env = dict(env, SINTER_NODE=sys.executable)
     argv, extra = testing.resolve_argv(['{node}', 'x.mjs'], node_env, None)
     assert os.path.normcase(argv[0]) == os.path.normcase(sys.executable) and extra == {}
 

@@ -1,9 +1,9 @@
-"""cide.py uninstall: only what the install record names comes out; the before-CIDE backup's files and values go back."""
+"""sinter.py uninstall: only what the install record names comes out; the before-Sinter backup's files and values go back."""
 import json
 from datetime import datetime
 
 from helpers import World
-from cidelib import plan
+from sinterlib import plan
 
 FIRST = datetime(2026, 10, 15, 9, 30, 0)
 SECOND = datetime(2026, 10, 16, 9, 30, 0)
@@ -12,22 +12,22 @@ HOOK = {'type': 'command', 'command': 'python "{claude}/hooks/h.py"'}
 
 
 def tree(world) -> dict:
-    """Every file and folder under the config dir but cide/ (CIDE's backups stay) and settings.json (read as JSON)."""
+    """Every file and folder under the config dir but sinter/ (Sinter's backups stay) and settings.json (read as JSON)."""
     out = {}
     for path in sorted(world.claude.rglob('*')):
         rel = path.relative_to(world.claude).as_posix()
-        if rel == 'cide' or rel.startswith('cide/') or rel == 'settings.json':
+        if rel == 'sinter' or rel.startswith('sinter/') or rel == 'settings.json':
             continue
         out[rel] = path.read_bytes() if path.is_file() else 'folder'
     return out
 
 
-def cide_with_a_skill(world):
-    world.cide_file('skills/s/skill/SKILL.md', 'S')
-    world.cide_file('skills/s/skill/a.py', 'A')
-    world.cide_file('hooks/h.py', 'H')
+def sinter_with_a_skill(world):
+    world.sinter_file('skills/s/skill/SKILL.md', 'S')
+    world.sinter_file('skills/s/skill/a.py', 'A')
+    world.sinter_file('hooks/h.py', 'H')
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']})
-    world.shared({'env': {'A': '1'}, 'model': 'cide', 'hooks': {'SessionStart': [{'hooks': [HOOK]}]},
+    world.shared({'env': {'A': '1'}, 'model': 'sinter', 'hooks': {'SessionStart': [{'hooks': [HOOK]}]},
                   'enabledPlugins': {'p@m': True}})
 
 
@@ -41,12 +41,12 @@ def test_uninstall_after_two_applies_leaves_the_machine_as_it_was(tmp_path):
     world = World(tmp_path)
     a_users_own_machine(world)
     start, start_settings = tree(world), world.settings()
-    cide_with_a_skill(world)
+    sinter_with_a_skill(world)
     code, out = world.run('install', '--machine', 'home', '--apply', '--discard', 'CLAUDE.md',
                           '--discard', 'settings:model', now=FIRST)
     assert code == 0, out
-    world.cide_file('skills/s/skill/a.py', 'A2')
-    world.shared({'env': {'A': '2'}, 'model': 'cide', 'hooks': {'SessionStart': [{'hooks': [HOOK]}]},
+    world.sinter_file('skills/s/skill/a.py', 'A2')
+    world.shared({'env': {'A': '2'}, 'model': 'sinter', 'hooks': {'SessionStart': [{'hooks': [HOOK]}]},
                   'enabledPlugins': {'p@m': True}})
     code, out = world.run('install', '--apply', now=SECOND)
     assert code == 0, out
@@ -58,12 +58,12 @@ def test_uninstall_after_two_applies_leaves_the_machine_as_it_was(tmp_path):
     assert world.settings() == start_settings
     assert not plan.record_path(world.claude).exists()
     assert 'claude plugin uninstall p@m' in out
-    assert (world.claude / 'cide' / 'backup').is_dir()  # the backups stay: the person's own copies
+    assert (world.claude / 'sinter' / 'backup').is_dir()  # the backups stay: the person's own copies
 
 
 def test_uninstall_keeps_and_names_what_was_changed_since_install(tmp_path):
     world = World(tmp_path)
-    cide_with_a_skill(world)
+    sinter_with_a_skill(world)
     assert world.run('install', '--machine', 'home', '--apply', now=FIRST)[0] == 0
     world.live_file('skills/s/a.py', 'my change')
     world.live_file('skills/s/notes.txt', 'mine, never installed')
@@ -79,12 +79,12 @@ def test_uninstall_keeps_and_names_what_was_changed_since_install(tmp_path):
 
 def test_uninstall_without_apply_writes_nothing(tmp_path):
     world = World(tmp_path)
-    cide_with_a_skill(world)
+    sinter_with_a_skill(world)
     assert world.run('install', '--machine', 'home', '--apply', now=FIRST)[0] == 0
     before, settings = tree(world), world.settings()
     code, out = world.run('uninstall', now=LATER)
     assert code == 0, out
-    assert 'remove   skills/s/SKILL.md' in out and 'cide.py uninstall --apply' in out
+    assert 'remove   skills/s/SKILL.md' in out and 'sinter.py uninstall --apply' in out
     assert tree(world) == before and world.settings() == settings and plan.record_path(world.claude).exists()
 
 
@@ -94,13 +94,13 @@ def test_uninstall_with_no_install_here_says_so(tmp_path):
     assert code == 1 and 'not installed' in out
 
 
-def test_uninstall_restores_from_the_before_cide_backup_not_a_later_one(tmp_path):
+def test_uninstall_restores_from_the_before_sinter_backup_not_a_later_one(tmp_path):
     world = World(tmp_path)
     a_users_own_machine(world)
-    cide_with_a_skill(world)
+    sinter_with_a_skill(world)
     assert world.run('install', '--machine', 'home', '--apply', '--discard', 'CLAUDE.md', '--discard',
                      'settings:model', now=FIRST)[0] == 0
-    world.cide_file('rules/one.md', '# One\n\nNewer.\n')  # the second apply backs up CIDE's own first CLAUDE.md
+    world.sinter_file('rules/one.md', '# One\n\nNewer.\n')  # the second apply backs up Sinter's own first CLAUDE.md
     assert world.run('install', '--apply', now=SECOND)[0] == 0
     assert world.run('uninstall', '--apply', now=LATER)[0] == 0
     assert world.live_bytes('CLAUDE.md') == b'# Mine\n\nMy own rules.\n'
@@ -108,19 +108,19 @@ def test_uninstall_restores_from_the_before_cide_backup_not_a_later_one(tmp_path
 
 
 def installed_before_the_mark(world):
-    """A machine an older CIDE installed: no backup marked as from before CIDE, no folder name in the record."""
-    for marked in (world.claude / 'cide' / 'backup').glob('*/BEFORE-CIDE.txt'):
+    """A machine an older Sinter installed: no backup marked as from before Sinter, no folder name in the record."""
+    for marked in (world.claude / 'sinter' / 'backup').glob('*/BEFORE-SINTER.txt'):
         marked.unlink()
     path = plan.record_path(world.claude)
     data = json.loads(path.read_text(encoding='utf-8'))
-    data.pop('before_cide', None)
+    data.pop('before_sinter', None)
     path.write_text(json.dumps(data), encoding='utf-8')
 
 
 def test_an_install_from_before_the_mark_with_few_backups_restores_from_the_first(tmp_path):
     world = World(tmp_path)
     a_users_own_machine(world)
-    cide_with_a_skill(world)
+    sinter_with_a_skill(world)
     assert world.run('install', '--machine', 'home', '--apply', '--discard', 'CLAUDE.md', '--discard',
                      'settings:model', now=FIRST)[0] == 0
     installed_before_the_mark(world)
@@ -133,12 +133,12 @@ def test_an_install_from_before_the_mark_with_few_backups_restores_from_the_firs
 def test_an_install_from_before_the_mark_with_pruned_backups_restores_nothing(tmp_path):
     world = World(tmp_path)
     a_users_own_machine(world)
-    cide_with_a_skill(world)
+    sinter_with_a_skill(world)
     assert world.run('install', '--machine', 'home', '--apply', '--discard', 'CLAUDE.md', '--discard',
                      'settings:model', now=FIRST)[0] == 0
     installed_before_the_mark(world)
-    for day in range(21):  # CIDE-era backups: an older CIDE pruned the first apply's
-        folder = world.claude / 'cide' / 'backup' / f'2026-09-{day + 1:02d}_000000'
+    for day in range(21):  # Sinter-era backups: an older Sinter pruned the first apply's
+        folder = world.claude / 'sinter' / 'backup' / f'2026-09-{day + 1:02d}_000000'
         folder.mkdir(parents=True)
         (folder / 'settings.json').write_bytes((world.claude / 'settings.json').read_bytes())
         (folder / 'CLAUDE.md').write_bytes(world.live_bytes('CLAUDE.md'))
@@ -150,56 +150,56 @@ def test_an_install_from_before_the_mark_with_pruned_backups_restores_nothing(tm
 
 
 def test_uninstall_prints_the_logon_task_delete_itself_not_a_script_it_removes(tmp_path, monkeypatch):
-    from cidelib import uninstall
+    from sinterlib import uninstall
     monkeypatch.setattr(uninstall, 'WINDOWS', True)
     world = World(tmp_path)
-    world.cide_file('skills/sessions/skill/SKILL.md', 'S')
-    world.cide_file('skills/sessions/skill/sessions.py', 'P')
+    world.sinter_file('skills/sessions/skill/SKILL.md', 'S')
+    world.sinter_file('skills/sessions/skill/sessions.py', 'P')
     world.machine({'root': 'C:/Dev', 'skills': ['sessions'], 'rules': ['one']})
     assert world.run('install', '--machine', 'home', '--apply', now=FIRST)[0] == 0
     for argv in (('uninstall',), ('uninstall', '--apply')):
         code, out = world.run(*argv, now=LATER)
         assert code == 0, out
-        assert 'schtasks /Delete /TN "CIDE restore ' in out and 'restore --task' not in out
+        assert 'schtasks /Delete /TN "Sinter restore ' in out and 'restore --task' not in out
         assert 'sessions.py" ' not in out
 
 
-def test_uninstall_uses_the_before_cide_backup_the_record_names(tmp_path):
+def test_uninstall_uses_the_before_sinter_backup_the_record_names(tmp_path):
     world = World(tmp_path)
     a_users_own_machine(world)
-    cide_with_a_skill(world)
-    early = world.claude / 'cide' / 'backup' / '2026-09-01_000000'  # a failed first attempt's, marked
+    sinter_with_a_skill(world)
+    early = world.claude / 'sinter' / 'backup' / '2026-09-01_000000'  # a failed first attempt's, marked
     early.mkdir(parents=True)
-    (early / 'BEFORE-CIDE.txt').write_text('x', encoding='utf-8')
+    (early / 'BEFORE-SINTER.txt').write_text('x', encoding='utf-8')
     (early / 'CLAUDE.md').write_bytes(b'# Not mine\n')
     assert world.run('install', '--machine', 'home', '--apply', '--discard', 'CLAUDE.md', '--discard',
                      'settings:model', now=FIRST)[0] == 0
     record = json.loads(plan.record_path(world.claude).read_text(encoding='utf-8'))
-    assert record['before_cide'] == '2026-10-15_093000'
+    assert record['before_sinter'] == '2026-10-15_093000'
     assert world.run('uninstall', '--apply', now=LATER)[0] == 0
     assert world.live_bytes('CLAUDE.md') == b'# Mine\n\nMy own rules.\n'
 
 
-def test_a_kept_file_names_where_its_before_cide_copy_is(tmp_path):
+def test_a_kept_file_names_where_its_before_sinter_copy_is(tmp_path):
     world = World(tmp_path)
     a_users_own_machine(world)
-    cide_with_a_skill(world)
+    sinter_with_a_skill(world)
     assert world.run('install', '--machine', 'home', '--apply', '--discard', 'CLAUDE.md', '--discard',
                      'settings:model', now=FIRST)[0] == 0
     world.live_file('CLAUDE.md', '# Edited after install\n')
     code, out = world.run('uninstall', now=LATER)
     assert code == 0, out
-    assert ('kept     CLAUDE.md (changed since install: yours now; before CIDE: '
-            'cide/backup/2026-10-15_093000/CLAUDE.md)') in out
+    assert ('kept     CLAUDE.md (changed since install: yours now; before Sinter: '
+            'sinter/backup/2026-10-15_093000/CLAUDE.md)') in out
 
 
 def test_a_folder_that_cannot_go_is_named_and_uninstall_finishes(tmp_path, monkeypatch):
-    from cidelib import apply
+    from sinterlib import apply
 
     def locked(folder):
         raise PermissionError(f'locked: {folder}')
     world = World(tmp_path)
-    cide_with_a_skill(world)
+    sinter_with_a_skill(world)
     assert world.run('install', '--machine', 'home', '--apply', now=FIRST)[0] == 0
     monkeypatch.setattr(apply.shutil, 'rmtree', locked)
     code, out = world.run('uninstall', '--apply', now=LATER)
@@ -208,36 +208,36 @@ def test_a_folder_that_cannot_go_is_named_and_uninstall_finishes(tmp_path, monke
     assert not plan.record_path(world.claude).exists() and world.live_bytes('hooks/h.py') is None
 
 
-EMPTY_RECORD = ('The install record is empty: nothing to uninstall safely. cide.py install rebuilds the record; '
-                'cide.py status shows what is here.')
+EMPTY_RECORD = ('The install record is empty: nothing to uninstall safely. sinter.py install rebuilds the record; '
+                'sinter.py status shows what is here.')
 
 
 def test_uninstall_refuses_an_empty_record_with_or_without_a_machine_name(tmp_path):
-    # j172 D6: an empty record would restore the before-CIDE copy over a machine it knows nothing of
+    # j172 D6: an empty record would restore the before-Sinter copy over a machine it knows nothing of
     world = World(tmp_path)
     world.live_file('skills/mine/SKILL.md', 'M')
     for machine in ('home', ''):
-        world.live_file('cide/installed.json', plan.record_json(plan.Record(machine=machine)))
+        world.live_file('sinter/installed.json', plan.record_json(plan.Record(machine=machine)))
         for flags in ((), ('--apply',)):
             code, out = world.run('uninstall', *flags, now=LATER)
             assert (code, out.strip()) == (1, EMPTY_RECORD)
-            assert (world.claude / 'cide' / 'installed.json').is_file() and world.live_bytes('skills/mine/SKILL.md')
-    assert not (world.claude / 'cide' / 'backup').exists()
+            assert (world.claude / 'sinter' / 'installed.json').is_file() and world.live_bytes('skills/mine/SKILL.md')
+    assert not (world.claude / 'sinter' / 'backup').exists()
 
 
 def test_uninstall_refuses_a_damaged_record(tmp_path):
     world = World(tmp_path)
-    world.live_file('cide/installed.json', '{"machine": "home", "files": {')
+    world.live_file('sinter/installed.json', '{"machine": "home", "files": {')
     code, out = world.run('uninstall', '--apply', now=LATER)
-    record = (world.claude / 'cide' / 'installed.json').as_posix()
+    record = (world.claude / 'sinter' / 'installed.json').as_posix()
     assert code == 1 and out.startswith(f'The install record cannot be read: {record} (')
-    assert (world.claude / 'cide' / 'installed.json').is_file() and not (world.claude / 'cide' / 'backup').exists()
+    assert (world.claude / 'sinter' / 'installed.json').is_file() and not (world.claude / 'sinter' / 'backup').exists()
 
 
 def test_uninstall_finds_old_logon_task(tmp_path, monkeypatch):
     """A logon task an earlier product name set up is listed and named too (neutral prefixes)."""
     from types import SimpleNamespace
-    from cidelib import uninstall
+    from sinterlib import uninstall
     monkeypatch.setattr(uninstall, 'WINDOWS', True)
     monkeypatch.setattr(uninstall, 'TASK_PREFIX', 'Newp restore ')
     monkeypatch.setattr(uninstall, 'OLD_TASK_PREFIX', 'Oldp restore ')
@@ -251,7 +251,7 @@ def test_uninstall_finds_old_logon_task(tmp_path, monkeypatch):
 
 def test_uninstall_names_one_logon_task_while_the_names_are_equal(tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from cidelib import uninstall
+    from sinterlib import uninstall
     monkeypatch.setattr(uninstall, 'WINDOWS', True)
     monkeypatch.setattr(uninstall, 'OLD_TASK_PREFIX', uninstall.TASK_PREFIX)
     lines = uninstall._by_hand(tmp_path / '.claude', SimpleNamespace(files={'skills/sessions/sessions.py': 'x'}, settings={}))
@@ -262,13 +262,13 @@ def test_uninstall_names_one_logon_task_while_the_names_are_equal(tmp_path, monk
 
 def test_old_before_mark_and_field_read(tmp_path, monkeypatch):
     """A record and backup an old install made: its field names the folder, its mark makes the folder genuine."""
-    from cidelib import apply as applying
-    from cidelib import uninstall
+    from sinterlib import apply as applying
+    from sinterlib import uninstall
     monkeypatch.setattr(applying, 'FIRST_BACKUP_MARK', 'NEWMARK.txt')
     monkeypatch.setattr(applying, 'FORMER_FIRST_BACKUP_MARK', 'OLDMARK.txt')
-    monkeypatch.setattr(plan, 'FORMER_RECORD_FIELDS', {'before_old': 'before_cide'})
+    monkeypatch.setattr(plan, 'FORMER_RECORD_FIELDS', {'before_old': 'before_sinter'})
     world = World(tmp_path)
-    root = world.claude / 'cide' / 'backup'
+    root = world.claude / 'sinter' / 'backup'
     first, later = root / '2026-10-15_093000', root / '2026-10-16_093000'
     for folder in (first, later):
         folder.mkdir(parents=True)
@@ -277,8 +277,8 @@ def test_old_before_mark_and_field_read(tmp_path, monkeypatch):
     path = plan.record_path(world.claude)
     path.write_text(json.dumps({'machine': 'home', 'before_old': first.name}), encoding='utf-8')
     record = plan.load_record(world.claude)
-    assert uninstall.before_cide(world.claude, record) == (first, '')
+    assert uninstall.before_sinter(world.claude, record) == (first, '')
     path.write_text(json.dumps({'machine': 'home'}), encoding='utf-8')
-    assert uninstall.before_cide(world.claude, plan.load_record(world.claude)) == (first, '')  # oldest marked, old mark
+    assert uninstall.before_sinter(world.claude, plan.load_record(world.claude)) == (first, '')  # oldest marked, old mark
     (first / 'OLDMARK.txt').unlink()
-    assert uninstall.before_cide(world.claude, plan.load_record(world.claude)) == (later, '')
+    assert uninstall.before_sinter(world.claude, plan.load_record(world.claude)) == (later, '')

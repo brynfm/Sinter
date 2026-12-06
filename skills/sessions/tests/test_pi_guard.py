@@ -18,7 +18,7 @@ MAIN_TREE = Path(__file__).resolve().parents[3]
 BACKSLASH = chr(92)  # built, never typed: the write layer can halve typed backslashes
 VERBATIM = BACKSLASH * 2 + '?' + BACKSLASH
 WINDOWS = os.name == 'nt'
-UNAVAILABLE = 'CIDE guard unavailable'
+UNAVAILABLE = 'Sinter guard unavailable'
 windows_only = pytest.mark.skipif(not WINDOWS, reason='Windows path form')
 
 
@@ -301,10 +301,10 @@ def test_a_one_letter_name_with_a_stream_is_denied_as_a_drive(guard, tree, raw):
     assert 'one-letter name' in reason and 'outside' not in reason
 
 
-# --- the Pi extension shim (cide-guard.ts), run by node ---
+# --- the Pi extension shim (sinter-guard.ts), run by node ---
 
 NODE = shutil.which('node')
-SHIM_FILE = GUARD_FILE.parent / 'cide-guard.ts'
+SHIM_FILE = GUARD_FILE.parent / 'sinter-guard.ts'
 SHIM_KEYS = ('python', 'guard', 'clone', 'brief')
 SHIM_DRIVER = '''import { pathToFileURL } from "node:url";
 const shim = await import(pathToFileURL(process.argv[2]).href);
@@ -319,7 +319,7 @@ def shim_answer(tmp_path: Path, config: dict) -> dict:
     """One tool call through the shim loaded with `config`; node strips the TypeScript types."""
     (tmp_path / 'guard.json').write_text(json.dumps(config), encoding='utf-8')
     (tmp_path / 'driver.mjs').write_text(SHIM_DRIVER, encoding='utf-8')
-    env = {**os.environ, 'CIDE_PI_GUARD_CONFIG': str(tmp_path / 'guard.json')}
+    env = {**os.environ, 'SINTER_PI_GUARD_CONFIG': str(tmp_path / 'guard.json')}
     assert NODE is not None
     done = subprocess.run([NODE, str(tmp_path / 'driver.mjs'), str(SHIM_FILE)], capture_output=True, text=True,
                           env=env, timeout=60)

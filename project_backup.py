@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent
 RECORD = ROOT / 'docs' / 'backup.md'
 SEVEN_ZIP = Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / '7-Zip' / '7z.exe'
 DROP_FOLDERS = {'__pycache__', '.mypy_cache', '.pytest_cache', '.ruff_cache', 'node_modules'}
-ARCHIVE_PREFIX = 'CIDE-backup_'
+ARCHIVE_PREFIX = 'Sinter-backup_'
 OLD_ARCHIVE_PREFIX = 'CIDE-backup_'  # reader: archives an old install made; the prune keeps counting them
 FORMER_NAMES = ('CIDE',)  # reader: folder names the project had; their `<name>-history-*.bundle` stay in the backup
 VERIFIED = 'VERIFIED'
@@ -214,7 +214,7 @@ def main() -> int:
         print('The passwords differ.')
         return 1
     stamp = datetime.now().strftime('%Y-%m-%d_%H%M%S')
-    with tempfile.TemporaryDirectory(prefix='cide-backup-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='sinter-backup-') as temporary:
         work = Path(temporary)
         staged = work / 'staged'
         warnings = stage(files, staged)

@@ -604,7 +604,7 @@ function loadSchema(schemaPath) {
 function readFileWithinLimit(file) {
   const noFollow = fs.constants.O_NOFOLLOW;
   const nonBlock = fs.constants.O_NONBLOCK;
-  // CIDE local change (third-party/cloudflare/SOURCE.md): Windows has neither flag, and no FIFO at a file path, so
+  // Sinter local change (third-party/cloudflare/SOURCE.md): Windows has neither flag, and no FIFO at a file path, so
   // there a symlink is refused by lstat and the opened file must be the one lstat saw (volume and file id).
   const windows = process.platform === "win32";
   if (!windows && (!Number.isInteger(noFollow) || noFollow === 0 || !Number.isInteger(nonBlock) || nonBlock === 0)) {

@@ -2,22 +2,22 @@ import json
 import pytest
 
 from helpers import World
-from cidelib import config, plan
+from sinterlib import config, plan
 
 
 def items_of(world):
-    context = config.load(world.cide, world.env, 'home')
+    context = config.load(world.sinter, world.env, 'home')
     return {item.id: item for item in plan.build(context, plan.load_record(world.claude))}
 
 
 def recorded(world, files=None, settings=None):
     record = plan.Record(machine='home', files=files or {}, settings=settings or {})
-    world.live_file('cide/installed.json', plan.record_json(record))
+    world.live_file('sinter/installed.json', plan.record_json(record))
 
 
 def test_a_fresh_machine_adds_everything(tmp_path):
     world = World(tmp_path)
-    world.cide_file('hooks/h.py', 'H')
+    world.sinter_file('hooks/h.py', 'H')
     world.shared({'env': {'A': '1'}})
     items = items_of(world)
     assert {i: x.action for i, x in items.items()} == {'hooks/h.py': 'add', 'CLAUDE.md': 'add', 'settings:env.A': 'add'}
@@ -26,13 +26,13 @@ def test_a_fresh_machine_adds_everything(tmp_path):
 def test_same_replace_and_the_three_kinds_of_edited(tmp_path):
     world = World(tmp_path)
     for name in ('same', 'newer', 'edited', 'both', 'norecord'):
-        world.cide_file(f'hooks/{name}.py', 'cide')
-    world.live_file('hooks/same.py', 'cide')
+        world.sinter_file(f'hooks/{name}.py', 'sinter')
+    world.live_file('hooks/same.py', 'sinter')
     world.live_file('hooks/newer.py', 'old')
     world.live_file('hooks/edited.py', 'mine')
     world.live_file('hooks/both.py', 'mine')
     world.live_file('hooks/norecord.py', 'mine')
-    recorded(world, {'hooks/newer.py': plan.sha(b'old'), 'hooks/edited.py': plan.sha(b'cide'),
+    recorded(world, {'hooks/newer.py': plan.sha(b'old'), 'hooks/edited.py': plan.sha(b'sinter'),
                      'hooks/both.py': plan.sha(b'old')})
     items = items_of(world)
     assert items['hooks/same.py'].action == 'same'
@@ -42,7 +42,7 @@ def test_same_replace_and_the_three_kinds_of_edited(tmp_path):
     assert (items['hooks/norecord.py'].action, items['hooks/norecord.py'].why) == ('edited', 'no record')
 
 
-def test_a_recorded_file_cide_dropped_is_removed_unless_edited(tmp_path):
+def test_a_recorded_file_sinter_dropped_is_removed_unless_edited(tmp_path):
     world = World(tmp_path)
     world.live_file('hooks/gone.py', 'x')
     world.live_file('hooks/kept.py', 'mine')
@@ -55,7 +55,7 @@ def test_a_recorded_file_cide_dropped_is_removed_unless_edited(tmp_path):
 
 def test_a_recorded_file_missing_here_is_added_back(tmp_path):
     world = World(tmp_path)
-    world.cide_file('hooks/h.py', 'H')
+    world.sinter_file('hooks/h.py', 'H')
     recorded(world, {'hooks/h.py': plan.sha(b'H')})
     item = items_of(world)['hooks/h.py']
     assert (item.action, item.why) == ('add', 'missing here')
@@ -80,14 +80,14 @@ def test_a_null_settings_value_is_refused_by_name(tmp_path):
 
 
 def test_a_windows_path_setting_matches_written_with_either_slash(tmp_path):
-    # Acceptance: `claude plugin marketplace add C:/Dev/CIDE/mods` writes C:\Dev\CIDE\mods into settings.json.
+    # Acceptance: `claude plugin marketplace add C:/Dev/Sinter/mods` writes C:\Dev\Sinter\mods into settings.json.
     world = World(tmp_path)
-    world.shared({'m': {'path': 'C:/Dev/CIDE/mods'}, 'n': {'path': 'C:/New'}})
-    world.settings({'m': {'path': 'C:\\Dev\\CIDE\\mods'}, 'n': {'path': 'C:\\Old'}})
+    world.shared({'m': {'path': 'C:/Dev/Sinter/mods'}, 'n': {'path': 'C:/New'}})
+    world.settings({'m': {'path': 'C:\\Dev\\Sinter\\mods'}, 'n': {'path': 'C:\\Old'}})
     recorded(world, settings={'n.path': {'path': ['n', 'path'], 'hook': False, 'value': 'C:/Old'}})
     items = items_of(world)
     assert items['settings:m.path'].action == 'same'
-    assert items['settings:n.path'].action == 'replace'  # CIDE moved it; the live one is the recorded one
+    assert items['settings:n.path'].action == 'replace'  # Sinter moved it; the live one is the recorded one
 
 
 def test_settings_entries_follow_the_same_rules(tmp_path):
@@ -106,7 +106,7 @@ def test_settings_entries_follow_the_same_rules(tmp_path):
 
 def test_retired_hook_entries_and_files_are_removed(tmp_path):
     world = World(tmp_path)
-    world.shared({'cide:retire': {'hooks': ['ps "{home}/.claude/hooks/old.ps1"'],
+    world.shared({'sinter:retire': {'hooks': ['ps "{home}/.claude/hooks/old.ps1"'],
                                   'files': ['{claude}/hooks/old.ps1']}})
     command = f'ps "{config.posix(world.home)}/.claude/hooks/old.ps1"'
     world.settings({'hooks': {'SessionStart': [{'matcher': 'compact', 'hooks': [{'type': 'command', 'command': command}]}]}})
@@ -117,15 +117,15 @@ def test_retired_hook_entries_and_files_are_removed(tmp_path):
 
 
 def test_a_retired_settings_key_is_removed_and_the_other_keys_stay(tmp_path):
-    # j96: cide:retire "settings" = dotted key paths; the plan shows the key, absent -> no line.
+    # j96: sinter:retire "settings" = dotted key paths; the plan shows the key, absent -> no line.
     world = World(tmp_path)
-    world.shared({'cide:retire': {'settings': ['extraKnownMarketplaces.ponytail']}})
+    world.shared({'sinter:retire': {'settings': ['extraKnownMarketplaces.ponytail']}})
     world.settings({'extraKnownMarketplaces': {'ponytail': {'source': {'source': 'github', 'repo': 'x/ponytail'}},
-                                               'cide-mods': {'source': {'source': 'directory', 'path': 'p'}}},
+                                               'sinter-mods': {'source': {'source': 'directory', 'path': 'p'}}},
                     'env': {'A': '1'}})
     items = items_of(world)
     assert items['settings:extraKnownMarketplaces.ponytail'].action == 'remove (retired)'
-    assert not [each for each in items if 'cide-mods' in each or each == 'settings:env.A']
+    assert not [each for each in items if 'sinter-mods' in each or each == 'settings:env.A']
     world.settings({'env': {'A': '1'}})
     assert 'settings:extraKnownMarketplaces.ponytail' not in items_of(world)
 
@@ -134,7 +134,7 @@ PONYTAIL = 'extraKnownMarketplaces.ponytail'
 
 
 def ponytail_record(world, repo='x/ponytail'):
-    """The record owns both leaves of the retired marketplace (installed when CIDE still set them)."""
+    """The record owns both leaves of the retired marketplace (installed when Sinter still set them)."""
     recorded(world, settings={
         f'{PONYTAIL}.source.source': {'path': PONYTAIL.split('.') + ['source', 'source'], 'hook': False, 'value': 'github'},
         f'{PONYTAIL}.source.repo': {'path': PONYTAIL.split('.') + ['source', 'repo'], 'hook': False, 'value': repo}})
@@ -143,7 +143,7 @@ def ponytail_record(world, repo='x/ponytail'):
 def test_a_retired_object_whose_every_leaf_is_recorded_goes_by_its_leaves_alone(tmp_path):
     # j96 M2: the covered branch; the recorded leaves are planned, so no second line for the parent.
     world = World(tmp_path)
-    world.shared({'cide:retire': {'settings': [PONYTAIL]}})
+    world.shared({'sinter:retire': {'settings': [PONYTAIL]}})
     ponytail_record(world)
     world.settings({'extraKnownMarketplaces': {'ponytail': {'source': {'source': 'github', 'repo': 'x/ponytail'}}}})
     items = items_of(world)
@@ -154,7 +154,7 @@ def test_a_retired_object_whose_every_leaf_is_recorded_goes_by_its_leaves_alone(
 
 def test_an_edited_recorded_leaf_keeps_the_retired_object_out_of_the_plan(tmp_path):
     world = World(tmp_path)
-    world.shared({'cide:retire': {'settings': [PONYTAIL]}})
+    world.shared({'sinter:retire': {'settings': [PONYTAIL]}})
     ponytail_record(world)
     world.settings({'extraKnownMarketplaces': {'ponytail': {'source': {'source': 'github', 'repo': 'mine/ponytail'}}}})
     items = items_of(world)
@@ -165,7 +165,7 @@ def test_an_edited_recorded_leaf_keeps_the_retired_object_out_of_the_plan(tmp_pa
 def test_a_retired_object_with_a_key_the_record_does_not_own_is_retired_too(tmp_path):
     # j96 M1: {source, autoUpdate}: the leaves go, then the object, else a sourceless stub waits for the next install.
     world = World(tmp_path)
-    world.shared({'cide:retire': {'settings': [PONYTAIL]}})
+    world.shared({'sinter:retire': {'settings': [PONYTAIL]}})
     ponytail_record(world)
     world.settings({'extraKnownMarketplaces': {'ponytail': {'source': {'source': 'github', 'repo': 'x/ponytail'},
                                                             'autoUpdate': True}}})
@@ -175,7 +175,7 @@ def test_a_retired_object_with_a_key_the_record_does_not_own_is_retired_too(tmp_
 
 def test_a_sibling_key_a_non_dict_parent_and_no_settings_file_add_no_retire_line(tmp_path):
     world = World(tmp_path)
-    world.shared({'cide:retire': {'settings': [PONYTAIL]}})
+    world.shared({'sinter:retire': {'settings': [PONYTAIL]}})
     assert not [each for each in items_of(world) if each.startswith('settings:')]  # no settings.json
     world.settings({'extraKnownMarketplaces': {'ponytail-x': {'source': {'source': 'github', 'repo': 'x/y'}}}})
     assert not [each for each in items_of(world) if each.startswith('settings:')]
@@ -189,29 +189,29 @@ def test_a_sibling_key_a_non_dict_parent_and_no_settings_file_add_no_retire_line
 def test_a_retire_settings_field_that_is_not_a_list_of_strings_is_refused_by_name(tmp_path, bad):
     # j96 M3: a string would split into characters, a number would raise AttributeError at split.
     world = World(tmp_path)
-    world.shared({'cide:retire': {'settings': bad}})
-    with pytest.raises(config.Refusal, match='cide:retire.*settings.*list of'):
+    world.shared({'sinter:retire': {'settings': bad}})
+    with pytest.raises(config.Refusal, match='sinter:retire.*settings.*list of'):
         items_of(world)
 
 
 def test_a_retired_file_outside_the_config_dir_is_refused(tmp_path):
     world = World(tmp_path)
-    world.shared({'cide:retire': {'files': ['{home}/elsewhere.txt']}})
+    world.shared({'sinter:retire': {'files': ['{home}/elsewhere.txt']}})
     with pytest.raises(config.Refusal, match='outside'):
         items_of(world)
 
 
 def test_the_plan_text_names_each_change_counts_the_same_and_shows_claude_md_line_endings(tmp_path):
     world = World(tmp_path)
-    world.cide_file('hooks/h.py', 'H')
+    world.sinter_file('hooks/h.py', 'H')
     world.live_file('CLAUDE.md', b'# One\r\n\r\nText.\r\n')
-    context = config.load(world.cide, world.env, 'home')
+    context = config.load(world.sinter, world.env, 'home')
     text = '\n'.join(plan.format_plan(context, plan.build(context, plan.load_record(world.claude))))
     assert 'add      hooks/h.py' in text
     assert 'edited   CLAUDE.md (no record): line endings only (CRLF -> LF)' in text
     assert '--discard CLAUDE.md' in text
     # The first apply has no record to name the machine: the printed command must carry it (acceptance, Task 9).
-    assert 'cide.py install --machine home --apply' in text
+    assert 'sinter.py install --machine home --apply' in text
 
 
 SESSIONS_HOOKS = {'hooks': {
@@ -225,7 +225,7 @@ ASK = 'settings:hooks.PreToolUse.AskUserQuestion:'
 
 def sessions_world(tmp_path, skills):
     world = World(tmp_path)
-    world.cide_file('skills/sessions/skill/SKILL.md', 'S')
+    world.sinter_file('skills/sessions/skill/SKILL.md', 'S')
     world.shared(SESSIONS_HOOKS)
     world.machine({'root': 'C:/Dev', 'skills': skills, 'rules': ['one']})
     return world
@@ -254,8 +254,8 @@ def test_dropping_sessions_plans_its_recorded_hooks_as_removals(tmp_path):
 
 def test_the_plan_notes_a_rule_or_skill_that_runs_sessions_py_without_the_sessions_skill(tmp_path):
     world = sessions_world(tmp_path, ['tracker'])
-    world.cide_file('rules/one.md', '# One\n\nRun `sessions.py busy` first.\n')
-    world.cide_file('skills/tracker/skill/SKILL.md', 'Step: sessions.py project p1 --json')
+    world.sinter_file('rules/one.md', '# One\n\nRun `sessions.py busy` first.\n')
+    world.sinter_file('skills/tracker/skill/SKILL.md', 'Step: sessions.py project p1 --json')
     text = world.run('install', '--machine', 'home')[1]
     assert '  note: rule one needs the sessions skill' in text
     assert '  note: skill tracker needs the sessions skill' in text
@@ -267,33 +267,33 @@ def test_the_machines_own_part_ends_claude_md_and_is_never_recorded(tmp_path):
     world = World(tmp_path)
     without = items_of(world)['CLAUDE.md'].new
     assert without == b'# One\n\nText.\n'  # no own.md: as before, byte for byte
-    world.live_file('cide/own.md', b'# Mine\r\n\r\nMy rules.\r\n')
+    world.live_file('sinter/own.md', b'# Mine\r\n\r\nMy rules.\r\n')
     assert items_of(world)['CLAUDE.md'].new == b'# One\n\nText.\n# Mine\n\nMy rules.\n'
     assert world.run('install', '--machine', 'home', '--apply')[0] == 0
     record = plan.load_record(world.claude)
     assert not any('own' in each for each in record.files)
-    assert world.live_bytes('cide/own.md') == b'# Mine\r\n\r\nMy rules.\r\n'
+    assert world.live_bytes('sinter/own.md') == b'# Mine\r\n\r\nMy rules.\r\n'
 
 
 def test_a_claude_md_with_no_record_names_own_md_as_the_way_to_keep_it(tmp_path):
     world = World(tmp_path)
     world.live_file('CLAUDE.md', '# Mine\n')
     code, out = world.run('install', '--machine', 'home', '--apply')
-    assert code == 1 and 'cide/own.md' in out
-    assert 'cide/own.md' in world.run('install', '--machine', 'home')[1]
+    assert code == 1 and 'sinter/own.md' in out
+    assert 'sinter/own.md' in world.run('install', '--machine', 'home')[1]
 
 
 def test_old_record_field_read(tmp_path, monkeypatch):
-    monkeypatch.setattr(plan, 'FORMER_RECORD_FIELDS', {'before_old': 'before_cide'})
+    monkeypatch.setattr(plan, 'FORMER_RECORD_FIELDS', {'before_old': 'before_sinter'})
     world = World(tmp_path)
     path = plan.record_path(world.claude)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({'machine': 'home', 'before_old': '2026-10-15_093000'}), encoding='utf-8')
-    assert plan.load_record(world.claude).before_cide == '2026-10-15_093000'
-    path.write_text(json.dumps({'machine': 'home', 'before_old': 'old', 'before_cide': 'new'}), encoding='utf-8')
-    assert plan.load_record(world.claude).before_cide == 'new'  # the current field wins
-    record = plan.Record(machine='home', before_cide='2026-10-15_093000')
-    assert json.loads(plan.record_json(record))['before_cide'] == '2026-10-15_093000'  # written under the current name
+    assert plan.load_record(world.claude).before_sinter == '2026-10-15_093000'
+    path.write_text(json.dumps({'machine': 'home', 'before_old': 'old', 'before_sinter': 'new'}), encoding='utf-8')
+    assert plan.load_record(world.claude).before_sinter == 'new'  # the current field wins
+    record = plan.Record(machine='home', before_sinter='2026-10-15_093000')
+    assert json.loads(plan.record_json(record))['before_sinter'] == '2026-10-15_093000'  # written under the current name
     assert 'before_old' not in plan.record_json(record).decode()
 
 

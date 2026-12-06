@@ -2,7 +2,7 @@
 
 Project: <name> · Analysis: <link> · Product: <chosen> · Status: open
 
-> Built-in shape (CIDE project-design). No analysis: Analysis: — (product given by <who>, <date>). Each domain's
+> Built-in shape (Sinter project-design). No analysis: Analysis: — (product given by <who>, <date>). Each domain's
 > detail lives with its owner; this doc links it. No effort, hours or per-task dates.
 
 ## Shape

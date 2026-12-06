@@ -195,7 +195,7 @@ def test_b2_produces_name_used():
 
 def test_b2_dotted_produced_name_used():
     # This repo's own Produces shape (review I2): the name is the dotted chain's last part, before the paren.
-    producer = alpha('1', '**Interfaces ' + chr(0x2014) + ' Produces:** ' + code('pack.names_file(cide: Path) -> Path'))
+    producer = alpha('1', '**Interfaces ' + chr(0x2014) + ' Produces:** ' + code('pack.names_file(sinter: Path) -> Path'))
     text = plan(producer, beta('2', 'Calls names_file on the tree.'))
     number = line_of(text, 'Calls names_file')
     assert only(check(text)) == [f"Batch 1: Task 2's section uses {code('names_file')} at line {number}, which "

@@ -3,10 +3,10 @@
 
 // ---- Header ------------------------------------------------------------------------------------------------------
 
-// j23: the theme the board wears in the side bar. Another light theme gets the light plain theme, else CIDE's.
-const THEMES = [['cide', 'CIDE'], ['light', 'Light'], ['dark', 'Dark']]
+// j23: the theme the board wears in the side bar. Another light theme gets the light plain theme, else Sinter's.
+const THEMES = [['sinter', 'Sinter'], ['light', 'Light'], ['dark', 'Dark']]
 const themeForVsCode = (name: string | undefined, light: boolean): string =>
-  name === 'CIDE Light' ? 'light' : name === 'CIDE Dark' ? 'dark' : light ? 'light' : 'cide'
+  name === 'Sinter Light' ? 'light' : name === 'Sinter Dark' ? 'dark' : light ? 'light' : 'sinter'
 
 // j33: a browser tab's theme. VS Code's choice, unless this browser picked another while that choice stood (`saved`:
 // `<picked> <VS Code's theme then>`). No VS Code here: the pick stands.
@@ -14,7 +14,7 @@ const browserTheme = (follow: string | undefined, saved: string | undefined): st
   const known = (name: string | undefined): boolean => THEMES.some(([key]) => key === name)
   const [picked, when = ''] = (saved ?? '').split(' ')
   if (known(picked) && when === (follow ?? '')) return picked
-  return known(follow) ? follow as string : 'cide'
+  return known(follow) ? follow as string : 'sinter'
 }
 
 // The header's Roadmap link. `missing`: no page yet, the click says so. No board or older data: unknown, it just opens.

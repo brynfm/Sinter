@@ -19,7 +19,7 @@ def _skill_file(name: str) -> str:
         return (Path(__file__).resolve().parent / name).read_text(encoding='utf-8')
     except OSError as error:
         raise Refusal(f'The skill is missing {name} beside {Path(__file__).name} ({error}): install it again '
-                      '(cide.py install).') from error
+                      '(sinter.py install).') from error
 
 
 def _template() -> str:

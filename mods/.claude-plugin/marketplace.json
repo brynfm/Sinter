@@ -1,8 +1,8 @@
 {
-  "name": "cide-mods",
-  "description": "CIDE's Claude Code mods: a guard for shared working trees and subagent context, the /sessions coordinator's heartbeat, and a screen-share mode that hides personal and secret text on screen.",
+  "name": "sinter-mods",
+  "description": "Sinter's Claude Code mods: a guard for shared working trees and subagent context, the /sessions coordinator's heartbeat, and a screen-share mode that hides personal and secret text on screen.",
   "owner": {
-    "name": "CIDE"
+    "name": "Sinter"
   },
   "plugins": [
     {

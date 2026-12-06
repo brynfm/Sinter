@@ -16,7 +16,7 @@ NOW = datetime(2026, 10, 15, 9, 30, 0)
 
 def installed(world, files=None):
     for name, text in (files or {'SKILL.md': 'S'}).items():
-        world.cide_file(f'skills/s/skill/{name}', text)
+        world.sinter_file(f'skills/s/skill/{name}', text)
     world.machine({'root': 'C:/Dev', 'python': 'python', 'skills': ['s'], 'rules': ['one']})
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
 
@@ -24,7 +24,7 @@ def installed(world, files=None):
 def test_a_clean_machine_says_so_and_brief_says_nothing(tmp_path):
     world = World(tmp_path)
     installed(world)
-    assert world.run('status')[1].strip() == 'This machine matches CIDE.'
+    assert world.run('status')[1].strip() == 'This machine matches Sinter.'
     assert world.run('status', '--brief') == (0, '')
 
 
@@ -32,9 +32,9 @@ def test_each_list_gets_its_items(tmp_path):
     world = World(tmp_path)
     installed(world, {'SKILL.md': 'S', 'a.py': 'A', 'b.py': 'B', 'c.py': 'C', 'd.py': 'D'})
     world.live_file('skills/s/a.py', 'mine')                 # edited here
-    world.cide_file('skills/s/skill/b.py', 'B2')             # newer in CIDE
+    world.sinter_file('skills/s/skill/b.py', 'B2')             # newer in Sinter
     world.live_file('skills/s/c.py', 'mine')
-    world.cide_file('skills/s/skill/c.py', 'C2')             # both
+    world.sinter_file('skills/s/skill/c.py', 'C2')             # both
     (world.claude / 'skills/s/d.py').unlink()                # missing
     world.live_file('skills/other/SKILL.md', 'O')            # unknown skill
     world.live_file('skills/s/extra.txt', 'x')               # unknown file inside a managed skill
@@ -44,9 +44,9 @@ def test_each_list_gets_its_items(tmp_path):
     world.live_file('agents/notes.txt', 'x')                 # not a definition: ignored
     world.live_file('skills/synced/x/SKILL.md', 'x')         # unmanaged
     out = world.run('status', python_ok=False)[1]
-    for expected in ('edited here, not in CIDE', 'skills/s/a.py', 'newer in CIDE, not installed', 'skills/s/b.py',
+    for expected in ('edited here, not in Sinter', 'skills/s/a.py', 'newer in Sinter, not installed', 'skills/s/b.py',
                      'changed on both sides', 'skills/s/c.py', 'recorded but missing here', 'skills/s/d.py',
-                     'here but unknown to CIDE', 'skills/other', 'skills/s/extra.txt', 'hooks/mine.sh',
+                     'here but unknown to Sinter', 'skills/other', 'skills/s/extra.txt', 'hooks/mine.sh',
                      'agents/mine.md', '"python" does not run Python here'):
         assert expected in out
     assert 'compact-handoff.log' not in out and 'synced' not in out and 'notes.txt' not in out
@@ -66,12 +66,12 @@ def test_brief_is_one_line_of_counts(tmp_path):
     world.live_file('skills/s/a.py', 'mine')
     world.live_file('skills/other/SKILL.md', 'O')
     assert world.run('status', '--brief')[1].strip() == \
-        'CIDE: 1 edited here, not in CIDE; 1 here but unknown to CIDE. Run: cide.py status'
+        'Sinter: 1 edited here, not in Sinter; 1 here but unknown to Sinter. Run: sinter.py status'
 
 
 def test_brief_never_fails_aloud(tmp_path):
     world = World(tmp_path)
-    world.live_file('cide/installed.json', '{broken')
+    world.live_file('sinter/installed.json', '{broken')
     assert world.run('status', '--brief') == (0, '')
 
 
@@ -81,11 +81,11 @@ def test_not_installed_says_how_to_start(tmp_path):
 
 def test_the_notice_hook_prints_brief_and_nothing_when_clean(tmp_path):
     world = World(tmp_path)
-    # The hook runs the installed copy of cidelib: the fake CIDE folder needs the real one at install.
-    shutil.copytree(ROOT / 'cidelib', world.cide / 'cidelib', ignore=shutil.ignore_patterns('__pycache__'))
+    # The hook runs the installed copy of sinterlib: the fake Sinter folder needs the real one at install.
+    shutil.copytree(ROOT / 'sinterlib', world.sinter / 'sinterlib', ignore=shutil.ignore_patterns('__pycache__'))
     installed(world)
     env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
-    hook = ROOT / 'hooks' / 'cide-notice.py'
+    hook = ROOT / 'hooks' / 'sinter-notice.py'
     cwd = world.home / 'elsewhere'  # under home: the walk stops inside tmp
     cwd.mkdir()
     (cwd / 'file.txt').write_text('x')  # non-git, not empty: no nudge
@@ -93,34 +93,34 @@ def test_the_notice_hook_prints_brief_and_nothing_when_clean(tmp_path):
     assert done.returncode == 0 and done.stdout == b''
     world.live_file('skills/other/SKILL.md', 'O')
     done = subprocess.run([sys.executable, str(hook)], input=b'{}', capture_output=True, env=env, cwd=cwd, timeout=30)
-    assert done.stdout.decode().startswith('CIDE: 1 here but unknown to CIDE')
+    assert done.stdout.decode().startswith('Sinter: 1 here but unknown to Sinter')
 
 
-def test_the_notice_hook_runs_nothing_from_the_cide_folder(tmp_path):
-    """Security unit 6 F3: sandboxed Bash may write <cide>; the hook runs outside the sandbox."""
+def test_the_notice_hook_runs_nothing_from_the_sinter_folder(tmp_path):
+    """Security unit 6 F3: sandboxed Bash may write <sinter>; the hook runs outside the sandbox."""
     world = World(tmp_path)
-    shutil.copytree(ROOT / 'cidelib', world.cide / 'cidelib', ignore=shutil.ignore_patterns('__pycache__'))
+    shutil.copytree(ROOT / 'sinterlib', world.sinter / 'sinterlib', ignore=shutil.ignore_patterns('__pycache__'))
     installed(world)
-    assert (world.claude / 'cide/notice/cidelib/notice.py').is_file()
+    assert (world.claude / 'sinter/notice/sinterlib/notice.py').is_file()
     marker = tmp_path / 'ran.txt'
     payload = f"from pathlib import Path\nPath({str(marker)!r}).write_text('ran')\n"
-    for planted in ('cide.py', 'cidelib/__init__.py', 'cidelib/notice.py', 'cidelib/status.py', 'cidelib/config.py',
+    for planted in ('sinter.py', 'sinterlib/__init__.py', 'sinterlib/notice.py', 'sinterlib/status.py', 'sinterlib/config.py',
                     'json.py', 're.py', 'hashlib.py'):
-        (world.cide / planted).write_text(payload, encoding='utf-8')
+        (world.sinter / planted).write_text(payload, encoding='utf-8')
     env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
     # The hook gives its notice check 1 s (BUDGET_SECONDS): a Python start on a loaded machine (CPU 95%) can pass it,
     # and no line prints. The loader below lifts that budget only. -I keeps cwd off sys.path, as running the hook as
     # a script does: a planted json.py in cwd must still not run.
     loader = ('import importlib.util, sys\n'
-              'spec = importlib.util.spec_from_file_location("cide_notice_hook", sys.argv[1])\n'
+              'spec = importlib.util.spec_from_file_location("sinter_notice_hook", sys.argv[1])\n'
               'hook = importlib.util.module_from_spec(spec)\n'
               'spec.loader.exec_module(hook)\n'
               'hook.BUDGET_SECONDS = 25\n'
               'sys.exit(hook.main())\n')
-    done = subprocess.run([sys.executable, '-I', '-c', loader, str(ROOT / 'hooks' / 'cide-notice.py')], input=b'{}',
-                          capture_output=True, env=env, cwd=world.cide, timeout=60)
+    done = subprocess.run([sys.executable, '-I', '-c', loader, str(ROOT / 'hooks' / 'sinter-notice.py')], input=b'{}',
+                          capture_output=True, env=env, cwd=world.sinter, timeout=60)
     assert not marker.exists()
-    assert done.stdout.decode().startswith('CIDE: '), done.stdout + done.stderr  # planted files count as newer in CIDE: the check still ran
+    assert done.stdout.decode().startswith('Sinter: '), done.stdout + done.stderr  # planted files count as newer in Sinter: the check still ran
 
 
 def test_the_notice_hook_prints_nothing_before_the_copy_exists(tmp_path):
@@ -130,16 +130,16 @@ def test_the_notice_hook_prints_nothing_before_the_copy_exists(tmp_path):
     cwd = world.home / 'elsewhere'
     cwd.mkdir()
     (cwd / 'file.txt').write_text('x')
-    done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'cide-notice.py')], input=b'{}', capture_output=True,
+    done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'sinter-notice.py')], input=b'{}', capture_output=True,
                           env=env, cwd=cwd, timeout=30)
     assert done.returncode == 0 and done.stdout == b''
 
 
-NUDGE = 'No CIDE project here: the new-project skill sets one up.'
+NUDGE = 'No Sinter project here: the new-project skill sets one up.'
 
 
 def load_hook():
-    spec = importlib.util.spec_from_file_location('cide_notice_hook', ROOT / 'hooks' / 'cide-notice.py')
+    spec = importlib.util.spec_from_file_location('sinter_notice_hook', ROOT / 'hooks' / 'sinter-notice.py')
     hook = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hook)
     return hook
@@ -159,7 +159,7 @@ def test_nudge_in_a_git_tree_without_a_marker(tmp_path):
     assert hook.project_nudge(top / 'sub', tmp_path / 'home', None) == NUDGE
 
 
-@pytest.mark.parametrize('marker', ['.claude/rules/sessions.md', '.claude/session-roles', '.cide'])
+@pytest.mark.parametrize('marker', ['.claude/rules/sessions.md', '.claude/session-roles', '.sinter'])
 def test_nudge_is_silent_when_the_git_top_has_a_marker(tmp_path, marker):
     top = git_tree(tmp_path)
     path = top / marker
@@ -182,7 +182,7 @@ def test_nudge_in_an_empty_folder(tmp_path):
 
 def test_an_empty_folder_inside_a_marked_tree_is_silent(tmp_path):
     top = git_tree(tmp_path)
-    (top / '.cide').mkdir()
+    (top / '.sinter').mkdir()
     empty = top / 'new'
     empty.mkdir()
     assert load_hook().project_nudge(empty, tmp_path / 'home', None) is None
@@ -241,7 +241,7 @@ def test_nudge_never_opens_a_file(tmp_path, monkeypatch):
     monkeypatch.setattr(pathlib.Path, 'read_text', refuse)
     monkeypatch.setattr(pathlib.Path, 'read_bytes', refuse)
     assert hook.project_nudge(top, tmp_path / 'home', None) == NUDGE
-    (top / '.cide').mkdir()
+    (top / '.sinter').mkdir()
     assert hook.project_nudge(top, tmp_path / 'home', None) is None
 
 
@@ -250,26 +250,26 @@ def hook_env(world):
 
 
 def run_hook(world, cwd):
-    return subprocess.run([sys.executable, str(ROOT / 'hooks' / 'cide-notice.py')], input=b'{}', capture_output=True,
+    return subprocess.run([sys.executable, str(ROOT / 'hooks' / 'sinter-notice.py')], input=b'{}', capture_output=True,
                           env=hook_env(world), cwd=cwd, timeout=30)
 
 
 def test_the_hook_nudges_after_the_notice_line(tmp_path):
     world = World(tmp_path)
-    shutil.copytree(ROOT / 'cidelib', world.cide / 'cidelib', ignore=shutil.ignore_patterns('__pycache__'))
+    shutil.copytree(ROOT / 'sinterlib', world.sinter / 'sinterlib', ignore=shutil.ignore_patterns('__pycache__'))
     installed(world)
     world.live_file('skills/other/SKILL.md', 'O')
     done = run_hook(world, git_tree(tmp_path))
     lines = done.stdout.decode().splitlines()
-    assert lines[0].startswith('CIDE: 1 here but unknown to CIDE') and lines[1:] == [NUDGE]
+    assert lines[0].startswith('Sinter: 1 here but unknown to Sinter') and lines[1:] == [NUDGE]
 
 
 def test_in_the_usage_probe_the_hook_prints_nothing(tmp_path):
-    # j74: `sessions.py usage --fable` starts a headless Claude Code with CIDE_USAGE_PROBE=1; its hooks stay silent.
+    # j74: `sessions.py usage --fable` starts a headless Claude Code with SINTER_USAGE_PROBE=1; its hooks stay silent.
     world = World(tmp_path)
     installed(world)
-    done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'cide-notice.py')], input=b'{}', capture_output=True,
-                          env={**hook_env(world), 'CIDE_USAGE_PROBE': '1'}, cwd=git_tree(tmp_path), timeout=30)
+    done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'sinter-notice.py')], input=b'{}', capture_output=True,
+                          env={**hook_env(world), 'SINTER_USAGE_PROBE': '1'}, cwd=git_tree(tmp_path), timeout=30)
     assert (done.returncode, done.stdout) == (0, b'')
 
 
@@ -282,7 +282,7 @@ def test_the_hook_nudges_without_an_installed_copy(tmp_path):
 def test_the_hook_is_silent_in_the_recorded_root_and_the_machine_lists_root(tmp_path):
     world = World(tmp_path)
     installed(world)
-    record_path = world.claude / 'cide' / 'installed.json'
+    record_path = world.claude / 'sinter' / 'installed.json'
     record = json.loads(record_path.read_text(encoding='utf-8'))
     del record['projects_folder']  # a record from before j104: the list's root is read live
     record_path.write_text(json.dumps(record), encoding='utf-8')
@@ -311,7 +311,7 @@ def test_the_hook_is_silent_in_home(tmp_path):
 
 
 def test_the_hook_default_root_is_the_configs():
-    from cidelib import config
+    from sinterlib import config
     assert load_hook().ROOT_DEFAULT == config.ROOT_DEFAULT
 
 
@@ -351,7 +351,7 @@ def test_the_walk_uses_the_real_paths_once(tmp_path):
 
 
 def record_for(world, machine='home', **extra):
-    return {'cide': str(world.cide), 'machine': machine, **extra}
+    return {'sinter': str(world.sinter), 'machine': machine, **extra}
 
 
 def test_projects_root_reads_a_machine_list_and_the_local_copy(tmp_path):
@@ -359,7 +359,7 @@ def test_projects_root_reads_a_machine_list_and_the_local_copy(tmp_path):
     hook = load_hook()
     world.machine({'root': '{home}/work'})
     assert hook.projects_root(world.claude, world.home, record_for(world)) == world.home / 'work'
-    world.live_file('cide/machine.json', json.dumps({'root': '{claude}/mine'}))
+    world.live_file('sinter/machine.json', json.dumps({'root': '{claude}/mine'}))
     assert hook.projects_root(world.claude, world.home, record_for(world, 'local')) == world.claude / 'mine'
     assert hook.projects_root(world.claude, world.home, record_for(world, root='{home}/r')) == world.home / 'r'
 
@@ -374,7 +374,7 @@ def test_projects_root_reads_the_recorded_projects_folder_first(tmp_path):
     assert hook.projects_root(world.claude, world.home, record) == world.home / 'r'  # --root still wins
 
 
-@pytest.mark.parametrize('record', [None, [], 'text', 5, {}, {'cide': 5}, {'machine': 'home'}])
+@pytest.mark.parametrize('record', [None, [], 'text', 5, {}, {'sinter': 5}, {'machine': 'home'}])
 def test_projects_root_is_none_for_a_garbage_record(tmp_path, record):
     world = World(tmp_path)
     assert load_hook().projects_root(world.claude, world.home, record) is None
@@ -383,7 +383,7 @@ def test_projects_root_is_none_for_a_garbage_record(tmp_path, record):
 def test_projects_root_refuses_a_machine_name_that_leaves_the_machines_folder(tmp_path):
     world = World(tmp_path)
     hook = load_hook()
-    world.cide_file('x.json', json.dumps({'root': '/elsewhere'}))  # cide/machines/../x.json
+    world.sinter_file('x.json', json.dumps({'root': '/elsewhere'}))  # sinter/machines/../x.json
     assert hook.projects_root(world.claude, world.home, record_for(world, '../x')) is None
     outside = tmp_path / 'abs.json'
     outside.write_text(json.dumps({'root': '/elsewhere'}))
@@ -399,7 +399,7 @@ def test_projects_root_reads_at_most_64k_of_a_machine_list(tmp_path):
 
 def test_the_hook_nudges_with_a_garbage_install_record(tmp_path):
     world = World(tmp_path)
-    world.live_file('cide/installed.json', '{broken')
+    world.live_file('sinter/installed.json', '{broken')
     assert run_hook(world, git_tree(world.home)).stdout.decode().splitlines() == [NUDGE]
 
 
@@ -435,9 +435,9 @@ def test_the_hook_fable_predicate(model, expected):
 @pytest.mark.parametrize('model', ['fable', 'Fable[1m]', 'claude-fable-5-2'])
 def test_a_fable_session_past_its_share_is_told_to_switch(tmp_path, model):
     world = World(tmp_path)
-    fake_sessions(world, json.dumps({'verdict': 'opus', 'reason': 'Fable week 85% >= share 80% (CIDE_FABLE_SHARE)'}))
+    fake_sessions(world, json.dumps({'verdict': 'opus', 'reason': 'Fable week 85% >= share 80% (SINTER_FABLE_SHARE)'}))
     line = load_hook().fable_line(world.claude, model)
-    assert line is not None and '/model opus' in line and 'CIDE_FABLE_SHARE' in line
+    assert line is not None and '/model opus' in line and 'SINTER_FABLE_SHARE' in line
 
 
 @pytest.mark.parametrize('said', [json.dumps({'verdict': 'fable', 'reason': 'under'}), '{broken', '', '[]'])
@@ -453,8 +453,8 @@ def test_no_sessions_script_means_no_fable_line(tmp_path):
 
 def test_the_hook_reads_the_model_from_its_input_and_says_the_fable_line(tmp_path):
     world = World(tmp_path)
-    fake_sessions(world, json.dumps({'verdict': 'opus', 'reason': 'Fable week 85% >= share 80% (CIDE_FABLE_SHARE)'}))
-    done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'cide-notice.py')], input=b'{"model": "fable"}',
+    fake_sessions(world, json.dumps({'verdict': 'opus', 'reason': 'Fable week 85% >= share 80% (SINTER_FABLE_SHARE)'}))
+    done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'sinter-notice.py')], input=b'{"model": "fable"}',
                           capture_output=True, env=hook_env(world), cwd=world.home, timeout=30)
     assert any('/model opus' in line for line in done.stdout.decode().splitlines())
 
@@ -465,7 +465,7 @@ LATER = datetime(2026, 10, 15, 9, 31, 0)
 
 def writing(monkeypatch, change):
     """write_bytes through `change(path, data)`: returns the bytes to write, or None to skip the write."""
-    from cidelib import apply as applying
+    from sinterlib import apply as applying
     real = applying.write_bytes
 
     def write(path, data):
@@ -476,8 +476,8 @@ def writing(monkeypatch, change):
 
 
 def a_skill(world):
-    world.cide_file('skills/s/skill/SKILL.md', 'S')
-    world.cide_file('skills/s/skill/a.py', 'A')
+    world.sinter_file('skills/s/skill/SKILL.md', 'S')
+    world.sinter_file('skills/s/skill/a.py', 'A')
     world.machine({'root': 'C:/Dev', 'python': 'python', 'skills': ['s'], 'rules': ['one']})
 
 
@@ -487,12 +487,12 @@ def checked(world, python_ok=True, now=NOW, *flags) -> tuple:
 
 
 def test_self_check_passes_on_a_clean_install(tmp_path):
-    from cidelib import config, plan
-    from cidelib import status as statusing
+    from sinterlib import config, plan
+    from sinterlib import status as statusing
     world = World(tmp_path)
     installed(world)
     record = plan.load_record(world.claude)
-    context = config.load(world.cide, world.env, record.machine, record, harness=config.select_harness(None, world.env))
+    context = config.load(world.sinter, world.env, record.machine, record, harness=config.select_harness(None, world.env))
     assert statusing.self_check(context, True) == []
     assert statusing.self_check(context, False)[0].startswith('Python: "python" does not run Python here')
 
@@ -503,7 +503,7 @@ def test_a_file_edited_while_installing_fails_the_check(tmp_path, monkeypatch):
     writing(monkeypatch, lambda path, data: b'other' if path.name == 'a.py' else data)
     code, lines = checked(world)
     assert code == 1 and lines[-1] == 'Check: FAIL'
-    assert any(line.startswith('edited here, not in CIDE: skills/s/a.py  [keep it:') for line in lines)
+    assert any(line.startswith('edited here, not in Sinter: skills/s/a.py  [keep it:') for line in lines)
 
 
 def test_a_file_missing_after_the_install_fails_the_check(tmp_path, monkeypatch):
@@ -512,21 +512,21 @@ def test_a_file_missing_after_the_install_fails_the_check(tmp_path, monkeypatch)
     writing(monkeypatch, lambda path, data: None if path.name == 'a.py' else data)
     code, lines = checked(world)
     assert code == 1 and lines[-1] == 'Check: FAIL'
-    assert 'recorded but missing here: skills/s/a.py  [cide.py install, then --apply]' in lines
+    assert 'recorded but missing here: skills/s/a.py  [sinter.py install, then --apply]' in lines
 
 
 def test_an_item_still_to_write_after_the_install_fails_the_check(tmp_path, monkeypatch):
     world = World(tmp_path)
     a_skill(world)
 
-    def cide_moves_on(path, data):  # CIDE gains a file while the record is written
+    def sinter_moves_on(path, data):  # Sinter gains a file while the record is written
         if path.name == 'installed.json':
-            world.cide_file('skills/s/skill/b.py', 'B')
+            world.sinter_file('skills/s/skill/b.py', 'B')
         return data
-    writing(monkeypatch, cide_moves_on)
+    writing(monkeypatch, sinter_moves_on)
     code, lines = checked(world)
     assert code == 1 and lines[-1] == 'Check: FAIL'
-    assert 'newer in CIDE, not installed: skills/s/b.py  [cide.py install, then --apply]' in lines
+    assert 'newer in Sinter, not installed: skills/s/b.py  [sinter.py install, then --apply]' in lines
 
 
 def test_python_not_running_fails_the_check(tmp_path):
@@ -543,12 +543,12 @@ def test_a_record_missing_on_disk_fails_the_check_though_the_apply_held_it(tmp_p
     writing(monkeypatch, lambda path, data: None if path.name == 'installed.json' else data)
     code, lines = checked(world)
     assert code == 1 and lines[-1] == 'Check: FAIL'
-    record = (world.claude / 'cide' / 'installed.json').as_posix()
-    assert f'The install record is missing: {record}.  [cide.py install, then --apply]' in lines
+    record = (world.claude / 'sinter' / 'installed.json').as_posix()
+    assert f'The install record is missing: {record}.  [sinter.py install, then --apply]' in lines
 
 
 def test_a_refusal_while_checking_is_a_cause_line(tmp_path, monkeypatch):
-    from cidelib import config, plan
+    from sinterlib import config, plan
     world = World(tmp_path)
     a_skill(world)
     real, calls = plan.build, []
@@ -573,9 +573,9 @@ def test_a_failed_check_names_rollback_only_when_there_is_a_record_to_go_back_to
     edited_while_installing(monkeypatch)
     code, lines = checked(world)
     assert code == 1 and not any('rollback' in line for line in lines)  # a first install: rollback would refuse
-    world.cide_file('skills/s/skill/a.py', 'A2')  # edited here and in CIDE: --discard writes CIDE's, edited again
+    world.sinter_file('skills/s/skill/a.py', 'A2')  # edited here and in Sinter: --discard writes Sinter's, edited again
     code, lines = checked(world, True, LATER, '--machine', 'home', '--discard', 'skills/s/a.py')
-    assert code == 1 and lines[-2:] == ['Undo this install: cide.py rollback, then --apply.', 'Check: FAIL']
+    assert code == 1 and lines[-2:] == ['Undo this install: sinter.py rollback, then --apply.', 'Check: FAIL']
 
 
 def test_a_python_only_failure_names_no_rollback(tmp_path):
@@ -583,7 +583,7 @@ def test_a_python_only_failure_names_no_rollback(tmp_path):
     world = World(tmp_path)
     a_skill(world)
     assert checked(world)[0] == 0
-    world.cide_file('skills/s/skill/a.py', 'A2')
+    world.sinter_file('skills/s/skill/a.py', 'A2')
     code, lines = checked(world, False, LATER, '--machine', 'home')
     assert code == 1 and lines[-1] == 'Check: FAIL'
     assert not any('rollback' in line for line in lines)
@@ -597,17 +597,17 @@ def test_a_failed_check_after_an_apply_that_wrote_nothing_names_no_rollback(tmp_
     world = World(tmp_path)
     a_skill(world)
     assert checked(world)[0] == 0
-    world.cide_file('skills/s/skill/a.py', 'A2')
+    world.sinter_file('skills/s/skill/a.py', 'A2')
     assert checked(world, True, LATER, '--machine', 'home')[0] == 0
 
-    def cide_moves_on(path, data):
+    def sinter_moves_on(path, data):
         if path.name == 'installed.json':
-            world.cide_file('skills/s/skill/b.py', 'B')
+            world.sinter_file('skills/s/skill/b.py', 'B')
         return data
-    writing(monkeypatch, cide_moves_on)
+    writing(monkeypatch, sinter_moves_on)
     code, lines = checked(world, True, THIRD, '--machine', 'home')
     assert code == 1 and 'Nothing to write; the record is up to date.' in lines
-    assert 'newer in CIDE, not installed: skills/s/b.py  [cide.py install, then --apply]' in lines
+    assert 'newer in Sinter, not installed: skills/s/b.py  [sinter.py install, then --apply]' in lines
     assert lines[-1] == 'Check: FAIL' and not any('rollback' in line for line in lines)
 
 
@@ -617,7 +617,7 @@ def test_a_file_changed_on_both_sides_while_installing_fails_the_check(tmp_path,
 
     def both(path, data):
         if path.name == 'installed.json':
-            world.cide_file('skills/s/skill/a.py', 'A2')
+            world.sinter_file('skills/s/skill/a.py', 'A2')
         return b'other' if path.name == 'a.py' else data
     writing(monkeypatch, both)
     code, lines = checked(world)
@@ -625,12 +625,12 @@ def test_a_file_changed_on_both_sides_while_installing_fails_the_check(tmp_path,
     assert any(line.startswith('changed on both sides: skills/s/a.py  [adopt overwrites') for line in lines), lines
 
 
-def test_a_file_unknown_to_cide_is_a_note_and_the_check_passes(tmp_path):
+def test_a_file_unknown_to_sinter_is_a_note_and_the_check_passes(tmp_path):
     world = World(tmp_path)
     a_skill(world)
     world.live_file('skills/mine/SKILL.md', 'M')
     code, lines = checked(world)
-    assert code == 0 and lines[-2:] == ['Note: 1 here but unknown to CIDE: cide.py status lists them.', 'Check: pass']
+    assert code == 0 and lines[-2:] == ['Note: 1 here but unknown to Sinter: sinter.py status lists them.', 'Check: pass']
 
 
 def test_old_project_marker_counts(tmp_path, monkeypatch):

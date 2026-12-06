@@ -17,7 +17,7 @@ description: Test, lint/build and run-check scripts: exit non-zero, print only f
 - Minimum test count: a vanished suite fails the gate.
 - Run check proves the app starts: throwaway DB + page loads, or dedicated server + clients.
 - Two tiers: targeted tests while working (what a change can affect), the full suite at key gates. The runner
-  (`testing.py`, skill `testing`) is the default selector: it maps changed files to tests. (CIDE runner: tiers,
+  (`testing.py`, skill `testing`) is the default selector: it maps changed files to tests. (Sinter runner: tiers,
   record/reuse, budget and timing tried in a native desktop app, days not weeks, 2026-10-30.)
 - Record and reuse: a run is recorded against the code's id; the same code, same machine, within the age cap is
   REUSED, not re-run.
@@ -36,7 +36,7 @@ description: Test, lint/build and run-check scripts: exit non-zero, print only f
 - Tests that cannot fail prove nothing -> reviewers mutate code to prove a test fails (a trainer web app, 2026-08). Second project: four tests in one branch could not fail, all found by mutation, none by reading (a data web app, 2026-08).
 - Golden fixtures (recorded logs) = highest-value test asset (a trainer web app, 2026-08).
 - Agents re-ran the whole suite after every step: 133 h of test waits in 14 days, 70% of agents re-ran full suites
-  (CIDE, 2026-10) -> targeted while working, full at key gates, a reviewer reads the record.
+  (Sinter, 2026-10) -> targeted while working, full at key gates, a reviewer reads the record.
 - Run check passed with no game code exercised: default map had no game mode, players joined as spectators -> assert from the server log: requested map loaded, expected mode ran, enough players joined and got characters. Process start is never success (a game project, by 2026-10).
 - Gates opened windows, pulled the user out of full-screen games, competed for the machine -> run hidden or offscreen; refuse to start while a named game runs; distinct exit code = paused, not failed (a game project, 2026-09).
 - Blanket stop-on-error catches no failure that raises no error (handle that did nothing, stale report not cleared), replaces the reason with a stack trace -> assert the outcome, print a plain reason, exit non-zero (a game project, by 2026-10).

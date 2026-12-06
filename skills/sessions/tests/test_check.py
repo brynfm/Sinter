@@ -181,8 +181,8 @@ def test_check_in_a_sandbox_names_what_is_read_only_and_the_commands_for_the_use
     assert f'{tmp_path.as_posix()} read-only' in line and f'{(folder / ".claude").as_posix()} read-only' in line
     assert (f"{len(sessions.TERMINAL_ONLY)} commands need the user's own terminal: "
             + '; '.join(sessions.TERMINAL_ONLY)) in line
-    assert line.endswith('(CIDE docs/linux-team-sandbox.md)')
-    assert 'cide.py install --apply' in sessions.TERMINAL_ONLY
+    assert line.endswith('(Sinter docs/linux-team-sandbox.md)')
+    assert 'sinter.py install --apply' in sessions.TERMINAL_ONLY
 
 
 def test_check_in_a_sandbox_fails_while_the_sessions_state_is_read_only(tmp_path, monkeypatch, capsys):
@@ -198,7 +198,7 @@ def test_check_in_a_sandbox_passes_once_the_sessions_state_is_linked_out(tmp_pat
     assert code == 0
 
 
-# -- CIDE #21: the sandbox rules (CIDE rules/sandbox.md) belong in the global CLAUDE.md of a sandboxed machine
+# -- CIDE #21: the sandbox rules (Sinter rules/sandbox.md) belong in the global CLAUDE.md of a sandboxed machine
 
 def test_check_in_a_sandbox_fails_while_the_sandbox_rules_are_missing(tmp_path, monkeypatch, capsys):
     """Found inside a session, where SANDBOX_RUNTIME shows; installed from the user's terminal, where it does not."""
@@ -206,13 +206,13 @@ def test_check_in_a_sandbox_fails_while_the_sandbox_rules_are_missing(tmp_path, 
                                    writable=lambda project: (project / '.claude' / 'session-roles',), rules=None)
     assert code == 1
     assert ('FAIL  ' + sessions.NO_SANDBOX_RULE.format(path=(tmp_path / 'CLAUDE.md').as_posix())) in out
-    assert 'cide.py install --sandbox --apply' in sessions.NO_SANDBOX_RULE
+    assert 'sinter.py install --sandbox --apply' in sessions.NO_SANDBOX_RULE
 
 
 def test_check_in_a_sandbox_says_the_sandbox_rules_are_in_force(tmp_path, monkeypatch, capsys):
     _, code, out = sandboxed_check(tmp_path, monkeypatch, capsys, lambda root, project: (),
                                    writable=lambda project: (project / '.claude' / 'session-roles',))
-    assert f'ok    sandbox rules in {(tmp_path / "CLAUDE.md").as_posix()} (CIDE rules/sandbox.md)' in out
+    assert f'ok    sandbox rules in {(tmp_path / "CLAUDE.md").as_posix()} (Sinter rules/sandbox.md)' in out
     assert code == 0
 
 

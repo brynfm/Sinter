@@ -1,6 +1,6 @@
 """Design systems owner commands: `new` starts a private system from a shipped one, `release` records its edits.
 
-Stdlib only. A private system is never copied into CIDE and never a template: `new` starts only from shipped ones.
+Stdlib only. A private system is never copied into Sinter and never a template: `new` starts only from shipped ones.
 """
 import argparse
 import json
@@ -53,9 +53,9 @@ def _check_new(name: str, to: Path, from_name: str, env: Mapping[str, str]) -> P
     if from_name not in shipped:
         raise core.Refused(f'{from_name} is not shipped: new starts only from a shipped design system '
                            f'({", ".join(shipped) or "none here"})')
-    if core.inside_cide_checkout(to):
-        raise core.Refused(f'{to.as_posix()} is inside a CIDE checkout: a private design system lives '
-                           'outside CIDE, in its own folder')
+    if core.inside_sinter_checkout(to):
+        raise core.Refused(f'{to.as_posix()} is inside a Sinter checkout: a private design system lives '
+                           'outside Sinter, in its own folder')
     if to.exists() and not (to.is_dir() and not any(to.iterdir())):
         raise core.Refused(f'{to.as_posix()} exists and is not empty: give a new or empty folder')
     return core.shipped_root(env) / from_name
@@ -95,7 +95,7 @@ def new_system(name: str, to: Path, from_name: str, env: Mapping[str, str]) -> P
 def release(name: str, env: Mapping[str, str]) -> str:
     kind, folder = core.find_source(name, env)
     if kind == 'shipped':
-        raise core.Refused("CIDE's own is released by mods/build/make_themes.py")
+        raise core.Refused("Sinter's own is released by mods/build/make_themes.py")
     manifest = core.read_manifest(folder)
     version, released = manifest['version'], manifest['released']
     if core.version_key(version) < core.version_key(released):
@@ -142,8 +142,8 @@ def run_release(options: argparse.Namespace, env: Mapping[str, str]) -> int:
 def register_commands(subparsers: argparse._SubParsersAction) -> None:
     new = subparsers.add_parser('new', help='start a private system from a shipped one')
     new.add_argument('name')
-    new.add_argument('--to', required=True, help='a new or empty folder, outside any CIDE checkout')
-    new.add_argument('--from', dest='source', default=core.SHIPPED_DESIGN_SYSTEM, help='a shipped system (default cide)')
+    new.add_argument('--to', required=True, help='a new or empty folder, outside any Sinter checkout')
+    new.add_argument('--from', dest='source', default=core.SHIPPED_DESIGN_SYSTEM, help='a shipped system (default sinter)')
     new.set_defaults(run=run_new)
     release_parser = subparsers.add_parser('release', help="record a private system's edits as its version")
     release_parser.add_argument('name')

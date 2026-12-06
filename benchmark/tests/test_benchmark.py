@@ -27,15 +27,15 @@ def test_each_task_runs_both_arms_and_the_first_arm_alternates():
     commands = run.stage_commands('short', 'b.tar', 'jobs')
     assert len(commands) == 16
     arms = [command[command.index('--job-name') + 1].rsplit('-', 1)[1] for command in commands]
-    assert arms[:4] == ['plain', 'cide', 'cide', 'plain']
-    assert sum(arm == 'cide' for arm in arms) == 8
+    assert arms[:4] == ['plain', 'sinter', 'sinter', 'plain']
+    assert sum(arm == 'sinter' for arm in arms) == 8
 
 
-def test_only_the_cide_arm_gets_the_bundle_and_retries_stay_off():
-    plain, cide = run.stage_commands('smoke', 'b.tar', 'jobs')
-    assert 'cide_bundle=b.tar' not in plain and 'cide_bundle=b.tar' in cide
+def test_only_the_sinter_arm_gets_the_bundle_and_retries_stay_off():
+    plain, sinter = run.stage_commands('smoke', 'b.tar', 'jobs')
+    assert 'sinter_bundle=b.tar' not in plain and 'sinter_bundle=b.tar' in sinter
     assert plain[plain.index('-r') + 1] == '0'
-    assert plain[plain.index('-m') + 1] == cide[cide.index('-m') + 1]
+    assert plain[plain.index('-m') + 1] == sinter[sinter.index('-m') + 1]
 
 
 def test_report_counts_timeout_as_failure_and_excludes_infra(tmp_path):
@@ -47,13 +47,13 @@ def test_report_counts_timeout_as_failure_and_excludes_infra(tmp_path):
 
 
 def test_report_never_carries_an_exception_message(tmp_path):
-    write_trial(tmp_path, 'a', 'fix-git', 'cide', reward=0.0, exception='DockerError')
+    write_trial(tmp_path, 'a', 'fix-git', 'sinter', reward=0.0, exception='DockerError')
     assert 'SECRET' not in run.summarize(run.trial_rows(tmp_path))
 
 
 def test_no_solve_has_no_cost_per_solved(tmp_path):
-    write_trial(tmp_path, 'a', 'fix-git', 'cide', reward=0.0)
-    assert '| cide | 1 | 0 | 0 | 0 | none |' in run.summarize(run.trial_rows(tmp_path))
+    write_trial(tmp_path, 'a', 'fix-git', 'sinter', reward=0.0)
+    assert '| sinter | 1 | 0 | 0 | 0 | none |' in run.summarize(run.trial_rows(tmp_path))
 
 
 def test_preflight_names_what_is_missing():
@@ -65,8 +65,8 @@ def test_preflight_names_what_is_missing():
 
 def test_the_machine_list_leaves_out_the_mods_the_benchmark_does_not_test():
     plugins = json.loads((run.HERE / 'machine.json').read_text(encoding='utf-8'))['settings']['enabledPlugins']
-    assert plugins['guard@cide-mods'] is True
-    assert plugins['coordinator@cide-mods'] is False and plugins['screen-share@cide-mods'] is False
+    assert plugins['guard@sinter-mods'] is True
+    assert plugins['coordinator@sinter-mods'] is False and plugins['screen-share@sinter-mods'] is False
 
 
 class FakeEnvironment:
@@ -84,50 +84,50 @@ class FakeEnvironment:
 
 def arm_class():
     pytest.importorskip('harbor')
-    import cide_arm
-    return cide_arm
+    import sinter_arm
+    return sinter_arm
 
 
 async def fake_install(self, environment):
     return None
 
 
-def make_arm(cide_arm, monkeypatch, tmp_path, **kwargs):
-    monkeypatch.setattr(cide_arm.ClaudeCode, 'install', fake_install)
+def make_arm(sinter_arm, monkeypatch, tmp_path, **kwargs):
+    monkeypatch.setattr(sinter_arm.ClaudeCode, 'install', fake_install)
     async def no_dependencies(self, environment, dependencies):
         environment.commands.append('deps ' + ' '.join(dependencies))
-    monkeypatch.setattr(cide_arm.CideArm, 'ensure_system_dependencies', no_dependencies)
-    return cide_arm.CideArm(tmp_path, model_name=run.MODEL, **kwargs)
+    monkeypatch.setattr(sinter_arm.SinterArm, 'ensure_system_dependencies', no_dependencies)
+    return sinter_arm.SinterArm(tmp_path, model_name=run.MODEL, **kwargs)
 
 
-def test_plain_arm_installs_no_cide_but_the_same_tools(monkeypatch, tmp_path):
-    cide_arm = arm_class()
+def test_plain_arm_installs_no_sinter_but_the_same_tools(monkeypatch, tmp_path):
+    sinter_arm = arm_class()
     environment = FakeEnvironment()
-    asyncio.run(make_arm(cide_arm, monkeypatch, tmp_path, arm='plain').install(environment))
+    asyncio.run(make_arm(sinter_arm, monkeypatch, tmp_path, arm='plain').install(environment))
     assert environment.uploads == []
     assert environment.commands == ['deps python3 git']
 
 
-def test_cide_arm_installs_into_the_session_config_dir(monkeypatch, tmp_path):
-    cide_arm = arm_class()
+def test_sinter_arm_installs_into_the_session_config_dir(monkeypatch, tmp_path):
+    sinter_arm = arm_class()
     bundle = tmp_path / 'b.tar'
     bundle.write_bytes(b'x')
     environment = FakeEnvironment()
-    agent = make_arm(cide_arm, monkeypatch, tmp_path, arm='cide', cide_bundle=str(bundle))
+    agent = make_arm(sinter_arm, monkeypatch, tmp_path, arm='sinter', sinter_bundle=str(bundle))
     asyncio.run(agent.install(environment))
-    assert cide_arm.REMOTE_BUNDLE in environment.uploads and cide_arm.REMOTE_MACHINE in environment.uploads
+    assert sinter_arm.REMOTE_BUNDLE in environment.uploads and sinter_arm.REMOTE_MACHINE in environment.uploads
     assert environment.commands[0] == 'deps python3 git'
-    assert any('cide.py" install --machine-file' in command and '--apply' in command
+    assert any('sinter.py" install --machine-file' in command and '--apply' in command
                for command in environment.commands)
 
 
-def test_cide_arm_refuses_without_a_bundle(monkeypatch, tmp_path):
-    cide_arm = arm_class()
-    with pytest.raises(ValueError, match='cide_bundle'):
-        cide_arm.CideArm(tmp_path, arm='cide', model_name=run.MODEL)
+def test_sinter_arm_refuses_without_a_bundle(monkeypatch, tmp_path):
+    sinter_arm = arm_class()
+    with pytest.raises(ValueError, match='sinter_bundle'):
+        sinter_arm.SinterArm(tmp_path, arm='sinter', model_name=run.MODEL)
 
 
 def test_both_arms_get_the_same_brief(monkeypatch, tmp_path):
-    cide_arm = arm_class()
-    agent = make_arm(cide_arm, monkeypatch, tmp_path, arm='plain')
-    assert agent.render_instruction('do it') == 'do it' + cide_arm.BRIEF
+    sinter_arm = arm_class()
+    agent = make_arm(sinter_arm, monkeypatch, tmp_path, arm='plain')
+    assert agent.render_instruction('do it') == 'do it' + sinter_arm.BRIEF

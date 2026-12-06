@@ -49,7 +49,7 @@ def state_dir(tmp_path):
 
 
 def env_of(tmp_path, **more):
-    return {**me(tmp_path), 'CIDE_AG_STATE': str(state_dir(tmp_path)), **more}
+    return {**me(tmp_path), 'SINTER_AG_STATE': str(state_dir(tmp_path)), **more}
 
 
 def join(tmp_path, role=ROLE, chat=CHAT_A, at=NOW):
@@ -84,8 +84,8 @@ def block(text):
 
 def test_state_dir_from_env_else_home(tmp_path, monkeypatch):
     use_home(monkeypatch, tmp_path / 'home')
-    assert ag_rows.ag_state_dir({'CIDE_AG_STATE': str(tmp_path / 's')}) == tmp_path / 's'
-    assert ag_rows.ag_state_dir({}) == tmp_path / 'home' / '.gemini' / 'cide' / 'antigravity'
+    assert ag_rows.ag_state_dir({'SINTER_AG_STATE': str(tmp_path / 's')}) == tmp_path / 's'
+    assert ag_rows.ag_state_dir({}) == tmp_path / 'home' / '.gemini' / 'sinter' / 'antigravity'
 
 
 def test_chat_state_reads_its_project_only(tmp_path):
@@ -393,7 +393,7 @@ def test_send_to_ag_name_stays_refused(board, tmp_path, monkeypatch):
     session target."""
     join(tmp_path)
     monkeypatch.chdir(board)
-    given = {'CLAUDE_CONFIG_DIR': str(tmp_path), 'CIDE_AG_STATE': str(state_dir(tmp_path))}
+    given = {'CLAUDE_CONFIG_DIR': str(tmp_path), 'SINTER_AG_STATE': str(state_dir(tmp_path))}
     with pytest.raises(sessions.Refusal) as refused:
         sessions.run_send(tmp_path, given, NOW, OTHER, NAME, 'Fit the gun', None, state_of=alive)
     assert str(refused.value) == ag_rows.AG_TARGET.format(name=NAME)
@@ -459,7 +459,7 @@ def test_board_json_antigravity(tmp_path, monkeypatch):
         payload = next(item for item in store.read_sessions(conn) if item['sessionId'] == ROW_A)
         store.write_session(conn, {**payload, 'status': {'doing': 'Planning the build', 'next': [], 'stuck': '',
                                                          'at': STAMP}}, STAMP)
-    env = {**me(tmp_path, sid=SID_C, pid=102), 'CIDE_AG_STATE': str(tmp_path / 'ag-state')}
+    env = {**me(tmp_path, sid=SID_C, pid=102), 'SINTER_AG_STATE': str(tmp_path / 'ag-state')}
 
     def board_of():
         caller = sessions.find_caller(tmp_path, env)

@@ -7,7 +7,7 @@ description: Use when starting a project, or choosing its language, framework, l
 
 A starter stack per kind of app, made of swappable pieces. Each entry = a decision with its reasons: when to pick it,
 pros, cons, lessons, proof, what else was considered. Suggestions, never rules: every project is unique and decides
-for itself. Grows through issues on the CIDE repo from every machine and project that uses it.
+for itself. Grows through issues on the Sinter repo from every machine and project that uses it.
 
 Statuses (how proven an entry is; say it when citing one):
 - `proven`: in real use in one of the user's projects for weeks.
@@ -21,9 +21,9 @@ Files: `${CLAUDE_SKILL_DIR}/INDEX.md` (one line per entry, by realm: read it fir
 Read the mode file for the job, only that one:
 - choosing a stack or a piece: `${CLAUDE_SKILL_DIR}/choose.md`
 - contributing a project's pieces or lessons: `${CLAUDE_SKILL_DIR}/contribute.md`
-- integrating contributions (CIDE's own session only): `${CLAUDE_SKILL_DIR}/integrate.md`
+- integrating contributions (Sinter's own session only): `${CLAUDE_SKILL_DIR}/integrate.md`
 
-Entry rules (contributions and integration follow them; CIDE's `skills/stacks/tests/test_stacks.py` checks them):
+Entry rules (contributions and integration follow them; Sinter's `skills/stacks/tests/test_stacks.py` checks them):
 - Frontmatter: `name` (= file stem), `kind` (`stack` | `piece`), `realm` (`web` | `desktop` | `game` | `tools` |
   `media` | `office` | `any`), `status`, `proven_by` (generic project descriptions, never real names; empty for `suggested` and `gap`),
   `description` (the index line).

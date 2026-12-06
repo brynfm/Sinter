@@ -1,6 +1,6 @@
 """Design systems core: manifest rules, verify, where a system lives (shipped or registered), the machine list.
 
-Stdlib only: runs from an installed skill folder with no cidelib, no git, no network.
+Stdlib only: runs from an installed skill folder with no sinterlib, no git, no network.
 """
 import hashlib
 import json
@@ -11,7 +11,7 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
-# D1's tokens, in the order of the generated `:root` rule (mods/design-system/cide/build/tokens.css).
+# D1's tokens, in the order of the generated `:root` rule (mods/design-system/sinter/build/tokens.css).
 REQUIRED_TOKENS: tuple[str, ...] = (
     '--surface-ground', '--surface-raised', '--surface-sunken', '--surface-hover', '--surface-selected',
     '--line', '--line-strong', '--text-strong', '--text', '--text-muted', '--text-faint',
@@ -50,9 +50,9 @@ def python_name(token: str) -> str:
     return token.removeprefix('--').replace('-', '_').upper()
 
 
-SHIPPED_DESIGN_SYSTEM = 'cide'  # the shipped system's name (its folder under systems/)
+SHIPPED_DESIGN_SYSTEM = 'sinter'  # the shipped system's name (its folder under systems/)
 OLD_DESIGN_SYSTEM = 'cide'  # reader: the shipped system's earlier name, still accepted (find_source, new --from)
-STATE_NAME = 'cide'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
+STATE_NAME = 'sinter'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
 OLD_STATE_NAME = 'cide'  # reader: an old install's folder, used until its state is moved
 MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the old folder is no longer read
 
@@ -60,7 +60,7 @@ MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the o
 def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -> Path:
     """The state folder under `parent`: `name` once it holds installed.json or MIGRATED_MARK (an install or the state
     move wrote it), else an old install's `old` while that folder exists, else `name` (a fresh machine). Copied into
-    every script that needs it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    every script that needs it (a script runs alone); tests/test_sinter_data_dir.py keeps the copies equal."""
     current = parent / name
     if (current / 'installed.json').is_file() or (current / MIGRATED_MARK).exists():
         return current
@@ -99,7 +99,7 @@ def write_machine_list(env: Mapping[str, str], entries: dict[str, str]) -> None:
 
 
 def shipped_root(env: Mapping[str, str]) -> Path:
-    value = env.get('CIDE_DESIGN_SYSTEMS_SHIPPED')
+    value = env.get('SINTER_DESIGN_SYSTEMS_SHIPPED')
     return Path(value) if value else Path(__file__).resolve().parent / 'systems'
 
 
@@ -250,10 +250,10 @@ def find_source(name: str, env: Mapping[str, str]) -> tuple[str, Path]:
     raise Refused(f'no design system named {name} on this machine: list shows them; register adds one')
 
 
-def inside_cide_checkout(path: Path) -> bool:
-    """True when path or an ancestor holds cide.py and a cidelib folder (a CIDE checkout)."""
+def inside_sinter_checkout(path: Path) -> bool:
+    """True when path or an ancestor holds sinter.py and a sinterlib folder (a Sinter checkout)."""
     path = path.resolve()
-    return any((candidate / 'cide.py').is_file() and (candidate / 'cidelib').is_dir()
+    return any((candidate / 'sinter.py').is_file() and (candidate / 'sinterlib').is_dir()
                for candidate in (path, *path.parents))
 
 

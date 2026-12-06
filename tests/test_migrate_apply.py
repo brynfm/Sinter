@@ -17,12 +17,12 @@ import pytest
 from helpers import installer_kwargs, load_installer
 from old_home import SESSIONS_SKILL, TEST_SLUG, build_old_home, store_file
 from test_migrate_plugins import FakeClaude, _checkout
-from cidelib import config, migrate_plan, migrate_plugins, migrate_quiet, migrate_store
-from cidelib.migrate_plan import (
+from sinterlib import config, migrate_plan, migrate_plugins, migrate_quiet, migrate_store
+from sinterlib.migrate_plan import (
     DISK_MARGIN, PLAN_FILE, REHEARSAL_LINE, ROLLBACK_FILE, STEPS, USED_STAMP_FILES, NamesResult, Refused)
-from cidelib.migrate_quiet import Proc
-from cidelib.migrate_store import RECORD_FILE, Record, SavedSources
-from cidelib.old_names import (
+from sinterlib.migrate_quiet import Proc
+from sinterlib.migrate_store import RECORD_FILE, Record, SavedSources
+from sinterlib.old_names import (
     MIGRATED_MARK, MIGRATION_DIR, NEW_AG_PLUGIN, NEW_ENV_PREFIX, NEW_MARKETPLACE, NEW_STATE, OLD_AG_PLUGIN,
     OLD_ENV_PREFIX, OLD_MARKETPLACE, OLD_STATE)
 

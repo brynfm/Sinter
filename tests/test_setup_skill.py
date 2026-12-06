@@ -1,11 +1,11 @@
-"""j786 D3/D4: the setup-cide project skill and the README a colleague installs from stay true to cide.py."""
+"""j786 D3/D4: the setup-sinter project skill and the README a colleague installs from stay true to sinter.py."""
 import json
 import re
 
 from helpers import ROOT
-from cidelib import config, doctor
+from sinterlib import config, doctor
 
-SKILL_DIR = ROOT / '.claude' / 'skills' / 'setup-cide'
+SKILL_DIR = ROOT / '.claude' / 'skills' / 'setup-sinter'
 SKILL_LIMIT = 13798  # characters: the skill loads whole on every setup; detail goes in a file beside it
 # `--flags` the README names that belong to other commands (claude plugin, gh, sessions.py, the board installer,
 # xcode-select, agy)
@@ -37,19 +37,19 @@ def test_setup_skill_fits_its_budget_and_names_no_machine():
 
 
 def a_survey(tmp_path, monkeypatch) -> dict:
-    """A real survey() with no program run: every probe injected, as tests/test_doctor.py does; one repo beside CIDE
+    """A real survey() with no program run: every probe injected, as tests/test_doctor.py does; one repo beside Sinter
     so `folders` holds an entry with its repos."""
     home = tmp_path / 'home'
     (tmp_path / 'some-repo' / '.git').mkdir(parents=True)
-    cide = tmp_path / 'CIDE'
-    cide.mkdir()
+    sinter = tmp_path / 'Sinter'
+    sinter.mkdir()
     (home / '.claude').mkdir(parents=True)
     monkeypatch.setattr(config, 'managed_folders', lambda: [tmp_path / 'managed'])
     probes = doctor.Probes(env={'USERPROFILE': str(home), 'HOME': str(home)}, home=home, platform='win32',
                            run=lambda args, env, timeout: None, which=lambda name: None, drives=lambda: [],
                            clock=lambda: 0.0, python=('3.12.4', 'C:/Tools/Python312/python.exe'),
-                           os_detail='Windows-11', linux_roots=(), cwd=lambda: cide)  # never this repo
-    return doctor.survey(cide, probes)
+                           os_detail='Windows-11', linux_roots=(), cwd=lambda: sinter)  # never this repo
+    return doctor.survey(sinter, probes)
 
 
 def resolve(found, parts: list):
@@ -82,34 +82,34 @@ def test_setup_skill_reads_only_fields_doctor_writes(tmp_path, monkeypatch):
     assert {'.claude_dir.record_machine', '.sandbox', '.marketplace_policy', '.folders[].path'} <= set(named)
 
 
-def cide_flags() -> set:
-    source = (ROOT / 'cide.py').read_text(encoding='utf-8')
+def sinter_flags() -> set:
+    source = (ROOT / 'sinter.py').read_text(encoding='utf-8')
     return set(re.findall(r"add_argument\(\s*'(--[a-z-]+)'", source))
 
 
-def cide_commands() -> set:
-    source = (ROOT / 'cide.py').read_text(encoding='utf-8')
+def sinter_commands() -> set:
+    source = (ROOT / 'sinter.py').read_text(encoding='utf-8')
     return set(re.findall(r"add_parser\(\s*'([a-z-]+)'", source))
 
 
 def named_flags_and_commands(text: str) -> tuple[set, set]:
     flags = set(re.findall(r'(?<![\w-])(--[a-z][a-z-]*)', text))
-    commands = set(re.findall(r'cide\.py"? ([a-z][a-z-]*)', text))
+    commands = set(re.findall(r'sinter\.py"? ([a-z][a-z-]*)', text))
     return flags, commands
 
 
-def test_every_cide_flag_the_readme_names_exists():
+def test_every_sinter_flag_the_readme_names_exists():
     flags, commands = named_flags_and_commands(''.join((ROOT / name).read_text(encoding='utf-8') for name in ('README.md', 'INSTALL.md')))
     assert {'--machine-file', '--root', '--apply', '--discard'} <= flags
-    assert flags - OTHER_FLAGS - cide_flags() == set()
-    assert commands and commands <= cide_commands(), commands - cide_commands()
+    assert flags - OTHER_FLAGS - sinter_flags() == set()
+    assert commands and commands <= sinter_commands(), commands - sinter_commands()
 
 
-def test_every_cide_flag_and_command_the_setup_skill_names_exists():
+def test_every_sinter_flag_and_command_the_setup_skill_names_exists():
     flags, commands = named_flags_and_commands(skill_text())
     assert {'--machine-file', '--root', '--apply', '--discard', '--json'} <= flags
-    assert flags - OTHER_FLAGS - SKILL_OTHER_FLAGS - cide_flags() == set()
-    assert {'doctor', 'install', 'status', 'keep-local'} <= commands <= cide_commands(), commands - cide_commands()
+    assert flags - OTHER_FLAGS - SKILL_OTHER_FLAGS - sinter_flags() == set()
+    assert {'doctor', 'install', 'status', 'keep-local'} <= commands <= sinter_commands(), commands - sinter_commands()
 
 
 def step(number: int) -> str:
@@ -120,7 +120,7 @@ def step(number: int) -> str:
 
 
 def test_python_counts_only_from_3_10():
-    # Review C1: cidelib needs 3.10 (a `str | None` dataclass field); macOS's python3 is 3.9.
+    # Review C1: sinterlib needs 3.10 (a `str | None` dataclass field); macOS's python3 is 3.9.
     assert 'sys.version_info >= (3, 10)' in step(0) and 'python.org' in step(0) and '3.9' in step(0)
 
 
@@ -132,11 +132,11 @@ def test_no_claude_binary_never_stops_the_setup():
 
 def test_copies_path_drops_the_marketplace_entry():
     # j786 T2-L2: under a policy the plan told them to take the copies path they took; settings.json kept a dead
-    # entry. j96: ponytail left shared.json (cide:retire), so only cide-mods is left to drop. The cide-mods path check belongs to the plugins path only (M4).
+    # entry. j96: ponytail left shared.json (sinter:retire), so only sinter-mods is left to drop. The sinter-mods path check belongs to the plugins path only (M4).
     removed = [line for line in step(4).splitlines() if '`settings_remove`' in line and 'Copies path' in line]
     assert len(removed) == 1, removed
-    assert '`extraKnownMarketplaces.cide-mods`' in removed[0] and 'ponytail' not in removed[0]
-    checks = [line for line in step(5).splitlines() if '`cide-mods`' in line]
+    assert '`extraKnownMarketplaces.sinter-mods`' in removed[0] and 'ponytail' not in removed[0]
+    checks = [line for line in step(5).splitlines() if '`sinter-mods`' in line]
     assert len(checks) == 1 and 'Plugins path: check' in checks[0] and 'section. check' not in checks[0], checks
 
 
@@ -162,14 +162,14 @@ SHIPPED_TEXT = ['README.md', 'INSTALL.md', '.claude', 'skills', 'mods', 'rules',
                 'docs/macos-clone.md']
 
 
-def test_no_shipped_text_puts_cide_under_the_projects_folder():
-    # j786 F1/M11: CIDE sits wherever it was cloned or unpacked; `<root>/CIDE` sent issues and installs elsewhere.
+def test_no_shipped_text_puts_sinter_under_the_projects_folder():
+    # j786 F1/M11: Sinter sits wherever it was cloned or unpacked; `<root>/Sinter` sent issues and installs elsewhere.
     for top in SHIPPED_TEXT:
         base = ROOT / top
         for path in [base] if base.is_file() else base.rglob('*'):
             if path.is_file() and path.suffix in {'.md', '.json', '.py', '.ts', '.txt'} and \
                     not {'tests', 'test', 'node_modules', 'worktrees'} & set(path.relative_to(ROOT).parts):
-                assert '<root>/CIDE' not in path.read_text(encoding='utf-8', errors='replace'), path
+                assert '<root>/Sinter' not in path.read_text(encoding='utf-8', errors='replace'), path
 
 
 def test_skills_follow_the_template_less_the_one_project_skill():
@@ -222,4 +222,4 @@ def test_a_survey_reads_no_real_project(tmp_path, monkeypatch):
     # The memory key reads the working project's .claude/settings*.json: a_survey's cwd is a temp folder, never this
     # repo, so the memory folder's key names that temp folder.
     found = a_survey(tmp_path, monkeypatch)['memory']['folder']
-    assert found.split('/')[-2] == re.sub(r'[^A-Za-z0-9]', '-', str(tmp_path / 'CIDE'))
+    assert found.split('/')[-2] == re.sub(r'[^A-Za-z0-9]', '-', str(tmp_path / 'Sinter'))

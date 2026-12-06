@@ -147,9 +147,9 @@ def test_file_exists_on_a_real_folder_is_raised(tmp_path, monkeypatch):
 def test_a_dangling_state_link_says_so(tmp_path, capsys):
     write_record(tmp_path, 100, SID_A)
     write_transcript(tmp_path, SID_A, jsonl(title(SID_A, 'guns')))
-    os.symlink('../.cide/session-roles', roles(tmp_path), target_is_directory=True)
+    os.symlink('../.sinter/session-roles', roles(tmp_path), target_is_directory=True)
     assert doing(tmp_path, 'one') == 1
-    assert capsys.readouterr().out == sessions.DANGLING.format(target='../.cide/session-roles') + '\n'
+    assert capsys.readouterr().out == sessions.DANGLING.format(target='../.sinter/session-roles') + '\n'
 
 
 def read_only_answer(out):

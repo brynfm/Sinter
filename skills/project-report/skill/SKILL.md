@@ -1,6 +1,6 @@
 ---
 name: project-report
-description: Write a status report on one or every open project for people outside the sessions (a boss, a team) from CIDE's numbers - state, % done, due date, done since last, in progress, blocked, decisions, next. Use for "status report", "how is p<id> going", "weekly update for my boss", "all projects".
+description: Write a status report on one or every open project for people outside the sessions (a boss, a team) from Sinter's numbers - state, % done, due date, done since last, in progress, blocked, decisions, next. Use for "status report", "how is p<id> going", "weekly update for my boss", "all projects".
 ---
 
 # project-report: a project's or the portfolio's status, from the numbers

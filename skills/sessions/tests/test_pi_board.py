@@ -1,6 +1,6 @@
 """Pi runs on the board and in agent counts (j240 Task 7b, spec D2 ownership, D7 board): the `pi` line, the board JSON's
 `pi` key, a live run as an agent of its dispatcher (merge refuses it), the dispatcher's unreviewed runs. Temp state
-only: CIDE_PI_STATE is the conftest's temp folder."""
+only: SINTER_PI_STATE is the conftest's temp folder."""
 import os
 from datetime import timedelta
 from pathlib import Path
@@ -23,7 +23,7 @@ TWO_DAYS_AGO = (NOW - timedelta(days=2)).isoformat(timespec='seconds')
 
 @pytest.fixture
 def state():
-    return Path(os.environ['CIDE_PI_STATE'])
+    return Path(os.environ['SINTER_PI_STATE'])
 
 
 def models(state):
@@ -208,7 +208,7 @@ def test_board_uses_the_env_it_is_given(tmp_path, state):
     models(other)
     record(other, 'j7-1', 'running', dispatcher=SID_B, live=True)
     env = {'CLAUDE_CONFIG_DIR': str(tmp_path), 'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100',
-           'CIDE_PI_STATE': str(other)}
+           'SINTER_PI_STATE': str(other)}
     caller = sessions.find_caller(tmp_path, env)
     directory = sessions.build_directory(tmp_path, env, NOW, alive, caller=caller)
     files = sessions.load_session_files(caller.root)

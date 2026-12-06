@@ -59,7 +59,7 @@ def opened(tmp_path, day=DAY, grants=None, **fields):
 
 
 def ag_env(tmp_path):
-    return {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'CIDE_AG_STATE': str(tmp_path / 'ag-state'),
+    return {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'SINTER_AG_STATE': str(tmp_path / 'ag-state'),
             'ANTIGRAVITY_CONVERSATION_ID': CHAT_A}
 
 
@@ -68,7 +68,7 @@ def ag(tmp_path, *argv):
 
 
 def coordinator_env(tmp_path):
-    return {**me(tmp_path, sid=SID_C, pid=102), 'CIDE_AG_STATE': str(tmp_path / 'ag-state')}
+    return {**me(tmp_path, sid=SID_C, pid=102), 'SINTER_AG_STATE': str(tmp_path / 'ag-state')}
 
 
 def ag_job(folder, title, text=''):
@@ -424,7 +424,7 @@ def test_status_to_done_touch_only_the_project(joined, tmp_path, monkeypatch, ca
     opened(tmp_path, grants={ROW_A: ag_grant(1)})
     note = note_file(tmp_path, 'Hull mapped.')
     monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'config'))
-    monkeypatch.setenv('CIDE_AG_STATE', str(tmp_path / 'ag-state'))
+    monkeypatch.setenv('SINTER_AG_STATE', str(tmp_path / 'ag-state'))
     for name in ('find_caller', 'load_records', 'process_state', 'build_directory'):
         patch_all(monkeypatch, name, _no_records)
     before = snapshot(tmp_path)
@@ -592,6 +592,6 @@ def test_hook_reads_the_real_grant_and_go(joined, tmp_path, capsys):
     assert NAME in told()
     assert sessions.run_grant(tmp_path, coordinator_env(tmp_path), NOW, NAME, 1, f'j{first} j{second}',
                               state_of=alive) == 0
-    assert told() == f'CIDE: work cleared: run `{PREFIX} ag go --entry j{first}`'
+    assert told() == f'Sinter: work cleared: run `{PREFIX} ag go --entry j{first}`'
     assert ag(tmp_path, 'go', '--entry', f'j{first}') == 0
     assert told() == ''

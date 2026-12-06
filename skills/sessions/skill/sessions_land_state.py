@@ -1,5 +1,5 @@
 """land's state layer (landing-gate spec G1-G3, j208): git started one way (run_git), the main tree, the batch record
-`<git common dir>/cide/open-batch.json` and the landing lock beside it, lane trees by branch, the printed lines. Every
+`<git common dir>/sinter/open-batch.json` and the landing lock beside it, lane trees by branch, the printed lines. Every
 function that writes takes the folder it writes in (the tests check it lies under their temp folder).
 Part of sessions.py, one module per area (j203)."""
 
@@ -26,7 +26,7 @@ from sessions_lanes import WINDOWS, LaneRules, _fold, glob_match
 from sessions_worktrees import AGENT_PREFIX, BRANCH_PREFIX, _blocks, owner_in_view
 
 RECORD_VERSION = 1
-STATE_FOLDER = 'cide'  # under the git common dir: every worktree of the repo sees the one record and lock
+STATE_FOLDER = 'sinter'  # under the git common dir: every worktree of the repo sees the one record and lock
 OLD_STATE_FOLDER = 'cide'  # reader: an earlier product name's folder; its record is read when the new folder has none
 RECORD_NAME = 'open-batch.json'
 LOCK_NAME = 'land.lock'
@@ -430,7 +430,7 @@ def pid_view(platform: str = sys.platform, readlink: Callable[[str], str] = os.r
 
 @contextlib.contextmanager
 def land_lock(common: Path, command: str, now: datetime) -> Iterator[None]:
-    """<common>/cide/land.lock held for the body (spec G2): created exclusive, holding pid, process start, command,
+    """<common>/sinter/land.lock held for the body (spec G2): created exclusive, holding pid, process start, command,
     time and pid view. Another holder -> LandError 75, unless it is of this pid view, in view (owner_in_view: never
     inside the Bash sandbox) and its process is gone (a reused pid has another start): then taken over, once, and said.
     Every record write runs under it, so a temp record found then is a killed run's leftover: removed. Released only

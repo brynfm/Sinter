@@ -1,0 +1,71 @@
+{
+  "name": "sinter",
+  "displayName": "Sinter",
+  "description": "The coordinator mod's session board in the secondary side bar and the Sinter colour themes; it runs where Claude Code runs, and on a remote host without Sinter gives the themes only.",
+  "publisher": "sinter",
+  "version": "1.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "engines": { "vscode": "^1.94.0" },
+  "categories": ["Themes", "Other"],
+  "main": "./main.js",
+  "extensionKind": ["workspace", "ui"],
+  "activationEvents": ["onView:claudeBoard.view", "onStartupFinished"],
+  "contributes": {
+    "themes": [
+      { "label": "Sinter", "uiTheme": "vs-dark", "path": "./themes/sinter-color-theme.json" },
+      { "label": "Sinter Light", "uiTheme": "vs", "path": "./themes/sinter-light-color-theme.json" },
+      { "label": "Sinter Dark", "uiTheme": "vs-dark", "path": "./themes/sinter-dark-color-theme.json" }
+    ],
+    "viewsContainers": {
+      "secondarySidebar": [
+        { "id": "claudeBoard", "title": "Session board", "icon": "resources/board.svg" }
+      ]
+    },
+    "views": {
+      "claudeBoard": [
+        { "type": "webview", "id": "claudeBoard.view", "name": "Board", "when": "!sinter.boardElsewhere" }
+      ]
+    },
+    "commands": [
+      {
+        "command": "claudeBoard.openInBrowser",
+        "title": "Open the session board in the browser",
+        "category": "Session board",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "claudeBoard.openRoadmap",
+        "title": "Open the roadmap page in the browser",
+        "category": "Session board",
+        "icon": "$(map)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "claudeBoard.openInBrowser", "when": "view == claudeBoard.view", "group": "navigation" },
+        { "command": "claudeBoard.openRoadmap", "when": "view == claudeBoard.view", "group": "navigation" }
+      ],
+      "commandPalette": [
+        { "command": "claudeBoard.openInBrowser", "when": "!sinter.boardElsewhere" },
+        { "command": "claudeBoard.openRoadmap", "when": "!sinter.boardElsewhere" }
+      ]
+    },
+    "configuration": {
+      "title": "Session board",
+      "properties": {
+        "claudeBoard.dashboardFolder": {
+          "type": "string",
+          "default": "",
+          "description": "The folder holding the board (index.html and board-data.js). Empty: .claude/session-roles/dashboard in the first workspace folder that has one."
+        },
+        "claudeBoard.notify": {
+          "type": "string",
+          "enum": ["remote", "always", "never"],
+          "default": "remote",
+          "description": "Raise the coordinator mod's notifications in VS Code: remote = only in a remote window (there the system's own notifications show on the remote machine), always, or never."
+        }
+      }
+    }
+  }
+}

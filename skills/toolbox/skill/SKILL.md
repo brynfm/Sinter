@@ -6,13 +6,13 @@ description: "Outside tools per project: binary, APK or firmware without source 
 # toolbox: outside tools, proposed when the work needs one
 
 A tool here is never installed everywhere: it needs software not every machine has, or costs every session while on.
-CIDE lists it so a session that meets the need proposes it. Installing one is the user's call, per project.
+Sinter lists it so a session that meets the need proposes it. Installing one is the user's call, per project.
 
 | Tool | Use when | Entry |
 |---|---|---|
 | REA (Reverse Engineer Anything) | a claim depends on shipped software with no source to read (binary, installer, Electron app, APK, game build, firmware, capture) | [tools/rea.md](tools/rea.md) |
 | Playwright CLI | the session must see or work a web page itself (click, screenshot, console, network, record a test) | [tools/playwright-cli.md](tools/playwright-cli.md) |
-| claude-code-setup | which Claude Code automations suit a codebase CIDE did not start | [tools/claude-code-setup.md](tools/claude-code-setup.md) |
+| claude-code-setup | which Claude Code automations suit a codebase Sinter did not start | [tools/claude-code-setup.md](tools/claude-code-setup.md) |
 | archify | a diagram or one-page explainer the user will open, keep or send | [tools/archify.md](tools/archify.md) |
 | anatomy | an illustrated isometric figure (interactive SVG, or a printed sheet) that explains a technical idea as a physical object, when hours of work are wanted | [tools/anatomy.md](tools/anatomy.md) |
 | Hallmark | a web page built, redesigned or audited against AI-looking design, with Node | [tools/hallmark.md](tools/hallmark.md) |
@@ -34,9 +34,9 @@ Steps:
    what, and the entry's "Remove" line.
 7. Work finished and not coming back: offer "Remove".
 
-Sandboxed Bash (CIDE `rules/sandbox.md`): a policy usually blocks marketplaces; the entry's Setup says what still
+Sandboxed Bash (Sinter `rules/sandbox.md`): a policy usually blocks marketplaces; the entry's Setup says what still
 works there. A refusal is the policy's answer: report it, never work around it.
 
 A new tool: an entry in `tools/` with the sections `Use when`, `Not for`, `Needs`, `Cost and trust`, `Setup`,
 `Check`, `Update`, `Remove` (`tests/test_toolbox.py` holds that shape), a row above, its use case in the
-description. Through an issue on the CIDE repo, as stacks grows.
+description. Through an issue on the Sinter repo, as stacks grows.

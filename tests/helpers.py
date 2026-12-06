@@ -1,4 +1,4 @@
-"""A fake CIDE folder and a fake home with its Claude config dir, for every cide test."""
+"""A fake Sinter folder and a fake home with its Claude config dir, for every sinter test."""
 import contextlib
 import importlib.util
 import io
@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-INSTALLER_FILE = 'cide.py'  # the installer at the checkout root; the rename makes it sinter.py
+INSTALLER_FILE = 'sinter.py'  # the installer at the checkout root; the rename makes it sinter.py
 INSTALLER_MODULE = 'installer_by_path'  # its module name here: never the file's stem (R2-I9)
 
 
@@ -25,12 +25,12 @@ def load_installer(root: Path = ROOT) -> types.ModuleType:
 
 def installer_kwargs(checkout: Path) -> dict[str, Path]:
     """The installer main()'s checkout keyword, for `import_only` files (R2-I9; the rename renames the key)."""
-    return {'cide_dir': checkout}
+    return {'sinter_dir': checkout}
 
 
 def env_prefixes() -> tuple[str, str]:
     """The product's env-variable prefixes, old then new: test confinement clears root-moving variables under both."""
-    from cidelib.old_names import NEW_ENV_PREFIX, OLD_ENV_PREFIX  # here: only confined test modules need them
+    from sinterlib.old_names import NEW_ENV_PREFIX, OLD_ENV_PREFIX  # here: only confined test modules need them
     return OLD_ENV_PREFIX, NEW_ENV_PREFIX
 
 
@@ -63,8 +63,8 @@ def working_python3(folder: Path) -> None:
 
 
 class World:
-    def __init__(self, tmp: Path, home_name: str = 'home', cide_name: str = 'CIDE'):
-        self.cide = tmp / cide_name
+    def __init__(self, tmp: Path, home_name: str = 'home', sinter_name: str = 'Sinter'):
+        self.sinter = tmp / sinter_name
         self.home = tmp / home_name
         self.claude = self.home / '.claude'
         self.env = {'USERPROFILE': str(self.home), 'HOME': str(self.home)}
@@ -72,15 +72,15 @@ class World:
         self.machine({'system': 'windows', 'root': '{home}/dev', 'python': 'python', 'skills': [],
                       'third_party': [], 'rules': ['one'], 'settings': {}})
         self.shared({})
-        self.cide_file('rules/one.md', '# One\n\nText.\n')
+        self.sinter_file('rules/one.md', '# One\n\nText.\n')
 
     def _write(self, path: Path, data):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data.encode('utf-8') if isinstance(data, str) else data)
         return path
 
-    def cide_file(self, rel, data):
-        return self._write(self.cide / rel, data)
+    def sinter_file(self, rel, data):
+        return self._write(self.sinter / rel, data)
 
     def live_file(self, rel, data):
         return self._write(self.claude / rel, data)
@@ -90,10 +90,10 @@ class World:
         return path.read_bytes() if path.is_file() else None
 
     def machine(self, data, name='home'):
-        self.cide_file(f'machines/{name}.json', json.dumps(data))
+        self.sinter_file(f'machines/{name}.json', json.dumps(data))
 
     def shared(self, data):
-        self.cide_file('settings/shared.json', json.dumps(data))
+        self.sinter_file('settings/shared.json', json.dumps(data))
 
     def settings(self, data=None):
         path = self.claude / 'settings.json'
@@ -102,9 +102,9 @@ class World:
         self._write(path, json.dumps(data, indent=2))
 
     def run(self, *argv, python_ok=True, now=None):
-        import cide  # here, not at the top: cide.py arrives in Task 5
+        import sinter  # here, not at the top: sinter.py arrives in Task 5
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = cide.main(list(argv), env=self.env, cide_dir=self.cide, now=now,
+            code = sinter.main(list(argv), env=self.env, sinter_dir=self.sinter, now=now,
                              python_ok=lambda command: python_ok)
         return code, out.getvalue()

@@ -1,4 +1,4 @@
-"""rename-project (j187): after a project folder rename, CIDE's stores follow. Every root is under tmp_path."""
+"""rename-project (j187): after a project folder rename, Sinter's stores follow. Every root is under tmp_path."""
 import sqlite3
 import sys
 
@@ -65,7 +65,7 @@ def calls(config):
 
 
 def record(config, path):
-    folder = config / 'cide' / 'tests' / sessions_rename_key(path)
+    folder = config / 'sinter' / 'tests' / sessions_rename_key(path)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / 'runs.jsonl').write_text('{"run": 1}\n', encoding='utf-8')
     return folder
@@ -116,7 +116,7 @@ def test_apply_moves_the_testing_record(place, capsys):
     source = record(config, old)
     assert run(place, '--apply') == 0
     assert not source.exists()
-    assert (config / 'cide' / 'tests' / sessions_rename_key(new) / 'runs.jsonl').is_file()
+    assert (config / 'sinter' / 'tests' / sessions_rename_key(new) / 'runs.jsonl').is_file()
 
 
 def test_a_testing_record_already_kept_for_the_new_folder_is_refused(place, capsys):
@@ -135,7 +135,7 @@ def test_apply_with_history_moves_it_and_rewrites_the_tokens_keys_after_a_backup
     assert run(place, '--apply', '--history') == 0
     assert not history(config, old).exists() and (history(config, new) / 's1.jsonl').is_file()
     assert paths(config) == {project_key_of(new)}
-    backups = list((config / 'cide').glob('tokens.db.bak-*'))
+    backups = list((config / 'sinter').glob('tokens.db.bak-*'))
     assert len(backups) == 1
     kept = sqlite3.connect(backups[0])
     assert kept.execute('SELECT COUNT(*) FROM transcripts').fetchone()[0] == 2

@@ -1,6 +1,6 @@
 """`mode` (j68, spec 2026-11-10 D1, D2): autonomous project mode, switched from the user's own terminal only. The switch
 lives in the project's database (`settings` keys `mode`, `dayStart`, `share`; sessions_mode); absent = attended, which
-changes nothing. An autonomous project's share is also registered in {claude}/cide/shares.json, one per account (D10).
+changes nothing. An autonomous project's share is also registered in {claude}/sinter/shares.json, one per account (D10).
 Switching on writes the root CLAUDE.md's decision section from autonomous.md and installs the pre-push secret scan
 hook (prepush_scan.py; both sessions_claude_md); off removes the section when unedited and the hook when it is ours.
 The mode's other parts: sessions_digest (decided, digest), sessions_restore (restore), sessions_day (day roll).

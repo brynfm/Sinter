@@ -3,7 +3,7 @@ name: typescript-committed-js
 kind: piece
 realm: tools
 status: proven
-proven_by: CIDE
+proven_by: Sinter
 description: VS Code extensions and Claude Code plugins in TypeScript, JS output committed so install needs no build.
 ---
 
@@ -26,7 +26,7 @@ None recorded.
 
 ## Proven by
 
-- CIDE: extensions and plugins; since 2026-10.
+- Sinter: extensions and plugins; since 2026-10.
 
 ## Instead
 

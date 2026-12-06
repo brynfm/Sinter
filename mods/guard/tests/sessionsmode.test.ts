@@ -139,7 +139,7 @@ describe('G6 sessions.py mode is the terminal\'s', () => {
     'env -iffy python sessions.py board',
     'python sessions.py ask --run "env -u CLAUDE_CODE_SESSION_ID python sessions.py restore" --why "after the restart"', // the handover path
     "python sessions.py ask --run 'CLAUDE_PID= python sessions.py board' --why x",
-    String.raw`python C:\Dev\CIDE\skills\sessions\skill\sessions.py board`,
+    String.raw`python C:\Dev\Sinter\skills\sessions\skill\sessions.py board`,
     `Start-Process python -ArgumentList 'sessions.py','board'`,
     `Start-Process python -ArgumentList 'other.py' -UseNewEnvironment`,
   ]
@@ -156,7 +156,7 @@ describe('G6 sessions.py mode is the terminal\'s', () => {
 const world = (on: On) => {
   const seen: string[] = []
   mock.env(on, { USERPROFILE: 'C:\Users\Robin' })
-  on('session.cwd', () => ({ value: 'C:/Dev/CIDE' }))
+  on('session.cwd', () => ({ value: 'C:/Dev/Sinter' }))
   for (const tool of ['Bash', 'PowerShell'] as const) {
     on('tool.call', { tool }, ($, e) => {
       seen.push((e as { command: string }).command)

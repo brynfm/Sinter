@@ -30,7 +30,7 @@ from sessions_state import env_value, state_dir as resolve_state_dir
 if TYPE_CHECKING:
     from sessions_pi_local import LocalProvider
 
-STATE_ENV = 'CIDE_PI_STATE'
+STATE_ENV = 'SINTER_PI_STATE'
 TIERS = ('mechanical', 'bounded', 'hard')
 NAME = re.compile(r'[a-z0-9-]{1,32}')
 PROVIDER_PATTERN = r'[a-z0-9][a-z0-9._-]*'  # one pattern for a model id's provider and a budget's (M2.4)
@@ -70,8 +70,8 @@ _HELD: dict[str, int] = {}  # start locks this process holds, by path: a nested 
 
 
 def state_dir(env: Mapping[str, str], platform: str = sys.platform) -> Path:
-    """{pi_state} (spec D1): env's CIDE_PI_STATE, else this process's, else %LOCALAPPDATA%/cide/pi on Windows, else
-    ~/.local/state/cide/pi. An empty value counts as unset."""
+    """{pi_state} (spec D1): env's SINTER_PI_STATE, else this process's, else %LOCALAPPDATA%/sinter/pi on Windows, else
+    ~/.local/state/sinter/pi. An empty value counts as unset."""
     for source in (env, os.environ):
         value = env_value(source, 'PI_STATE')  # STATE_ENV names it in full: the runner writes that one
         if value:

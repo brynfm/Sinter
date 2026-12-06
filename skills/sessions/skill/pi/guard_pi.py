@@ -1,6 +1,6 @@
-"""CIDE guard for Pi workers (spec D5): judge one Pi file-tool call; deny, or allow with the exact path Pi must open.
+"""Sinter guard for Pi workers (spec D5): judge one Pi file-tool call; deny, or allow with the exact path Pi must open.
 
-Called by cide-guard.ts on every tool call: `python -I guard_pi.py --clone C --brief B`, `{toolName, input}` JSON on
+Called by sinter-guard.ts on every tool call: `python -I guard_pi.py --clone C --brief B`, `{toolName, input}` JSON on
 stdin; prints `{"block": true, "reason": R}` or `{"block": false, "path": P}`. Standalone stdlib: runs under the run's
 python from the guard config, imports nothing of sessions_*.
 Why rewrite, not only check (plan review C1): Pi's normalizePath (dist/utils/paths.js) strips `@`, expands `~`, maps
@@ -28,8 +28,8 @@ TOOLS: dict[str, frozenset[str]] = {  # spec D5 key allowlist; any other key -> 
     'find': frozenset({'pattern', 'path', 'limit'}),
     'ls': frozenset({'path', 'limit'}),
 }
-UNAVAILABLE = 'CIDE guard unavailable'
-DENIED = 'CIDE guard denied'
+UNAVAILABLE = 'Sinter guard unavailable'
+DENIED = 'Sinter guard denied'
 SEARCH_TOOLS = frozenset({'grep', 'find', 'ls'})  # no path = the clone root
 FILE_TOOLS = frozenset({'read', 'write', 'edit'})
 WRITE_TOOLS = frozenset({'write', 'edit'})

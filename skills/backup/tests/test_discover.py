@@ -193,11 +193,11 @@ def test_report_first_line_counts_and_every_machine_is_asked_about_its_own_backu
 
 def test_the_machine_record_path_follows_the_environment(machine_record):
     assert backup.machine_record_path() == machine_record
-    assert backup.machine_record_path({}) == Path.home() / '.claude' / 'cide' / 'backup-machine.md'
+    assert backup.machine_record_path({}) == Path.home() / '.claude' / 'sinter' / 'backup-machine.md'
 
 
 def test_the_machine_record_follows_an_antigravity_install(tmp_path, monkeypatch):
-    monkeypatch.delenv('CIDE_BACKUP_MACHINE', raising=False)
-    here = tmp_path.joinpath('.gemini', 'config', 'plugins', 'cide', 'skills', 'backup', 'backup.py')
+    monkeypatch.delenv('SINTER_BACKUP_MACHINE', raising=False)
+    here = tmp_path.joinpath('.gemini', 'config', 'plugins', 'sinter', 'skills', 'backup', 'backup.py')
     monkeypatch.setattr(backup, '__file__', str(here))
-    assert backup.machine_record_path() == tmp_path / '.gemini' / 'cide' / 'backup-machine.md'
+    assert backup.machine_record_path() == tmp_path / '.gemini' / 'sinter' / 'backup-machine.md'

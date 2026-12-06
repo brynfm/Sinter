@@ -1,13 +1,13 @@
-# Installing CIDE by hand
+# Installing Sinter by hand
 
-The guided way is in the [README](README.md). This is the same install, step by step, kept as reference. `"<cide>"` is
-the folder holding `cide.py`, wherever it is; keep the quotes.
+The guided way is in the [README](README.md). This is the same install, step by step, kept as reference. `"<sinter>"` is
+the folder holding `sinter.py`, wherever it is; keep the quotes.
 
 
 1. Install Git, Python 3.10+, Claude Code (VS Code for the side bar). Ubuntu: also tmux (`sudo apt install tmux`),
    so the side bar's `term` keeps each session's shell alive between visits. macOS: Git comes with Apple's
    developer tools (`xcode-select --install`); install Python from python.org (the tools' `python3` is 3.9, too old).
-2. Clone or unpack CIDE, as the README says. macOS without a GitHub sign-in on that machine: docs/macos-clone.md. The first
+2. Clone or unpack Sinter, as the README says. macOS without a GitHub sign-in on that machine: docs/macos-clone.md. The first
    clone of the shared repository opens a GitHub sign-in window.
 
 `python` below is `python3` on Ubuntu and macOS (neither has `python`; Ubuntu gets one from `python-is-python3`).
@@ -15,17 +15,17 @@ The machine list's `"python"` is what the hooks run. A machine whose policy sand
 docs/linux-team-sandbox.md says which steps run from your own terminal. Its CLAUDE.md takes `rules/sandbox.md`. A
 policy kept on the server leaves nothing to find, so pass `--sandbox` to `install` once there.
 
-A machine list says what a machine gets: `--machine <name>` takes one of CIDE's, named by kind (`machines/*.json`:
+A machine list says what a machine gets: `--machine <name>` takes one of Sinter's, named by kind (`machines/*.json`:
 `windows`, `macos`, `linux` for a remote Linux host, `linux-sandbox` for one whose policy sandboxes Bash and blocks
 marketplaces, `cloud` for a Claude Code cloud session, below); `--machine-file "<file>"` takes your own whole list
-(default `"<cide>/machine.local.json"`, which the guided setup writes). `--root "<folder>"` names your projects folder;
-it must exist, and the install records it. A list name CIDE has since renamed installs the list it became, and the plan
+(default `"<sinter>/machine.local.json"`, which the guided setup writes). `--root "<folder>"` names your projects folder;
+it must exist, and the install records it. A list name Sinter has since renamed installs the list it became, and the plan
 says so, once your local list (below) holds that machine's projects folder and profile: until then install refuses,
 writes nothing and shows the file to write. It refuses the same way while the projects folder would move, unless
 `--root` names the new one.
 
 Your own bits on a kind list: a kind list holds no profile (the profile rule's lines stay generic) and no projects
-folder of yours. Put yours in `<cide>/machine.local.json` (gitignored) with `"base"` naming the kind, and install with
+folder of yours. Put yours in `<sinter>/machine.local.json` (gitignored) with `"base"` naming the kind, and install with
 `--machine <kind>`: the file lies over that list, each key it names replacing the list's (a list whole, an object key by
 key). `install --sandbox` records the sandbox rule there; `adopt` writes a key there when the file names it, else into
 the kind list. `"canary": true` there marks the one machine that installs each update first (README, "Home machine
@@ -36,33 +36,33 @@ first"); leave it out everywhere else. An example, placeholders in angle bracket
   "base": "windows",
   "root": "<your projects folder>",
   "profile": {"reviews_code": false, "tier": "full", "languages": ["<language>", "<language>"]},
-  "vscode_extensions": ["anthropic.claude-code", "cide.cide", "<extension id>"],
+  "vscode_extensions": ["anthropic.claude-code", "sinter.sinter", "<extension id>"],
   "settings": {"permissions": {"additionalDirectories": ["{claude}", "<a scratch folder>"]}}
 }
 ```
 
-3. `python "<cide>/cide.py" install --machine <name> --root "<folder>"` (or `--machine-file`). Read the plan.
-4. `python "<cide>/cide.py" install --machine <name> --root "<folder>" --apply` (the plan's last line prints it).
+3. `python "<sinter>/sinter.py" install --machine <name> --root "<folder>"` (or `--machine-file`). Read the plan.
+4. `python "<sinter>/sinter.py" install --machine <name> --root "<folder>" --apply` (the plan's last line prints it).
    A file edited on this machine blocks it, and the plan lists each one with two ways out: `--discard <id>` takes
-   CIDE's, and `adopt <id>` keeps this machine's (only after the first install). With your own list, keep a setting
-   of yours by putting your value in the list's `settings`, or leave CIDE's out with `settings_remove`. To keep a
-   CIDE skill you edited, leave it out of `skills`. A local list laid over a kind adds to or drops from the kind's
+   Sinter's, and `adopt <id>` keeps this machine's (only after the first install). With your own list, keep a setting
+   of yours by putting your value in the list's `settings`, or leave Sinter's out with `settings_remove`. To keep a
+   Sinter skill you edited, leave it out of `skills`. A local list laid over a kind adds to or drops from the kind's
    lists with `<key>_add` and `<key>_remove` (for example `"skills_remove": ["redesign-page"]`), so later additions
    to the kind still reach you. They work only for lists the kind has, and an item named in both ends up removed.
    Your own skills, hooks and agents are never touched; after the
    apply, run `keep-local "<path>"` for each. The apply also installs the VS Code extensions the machine needs
-   (`vscode_extensions`) and lists the others as `extra`: those are yours, never removed for CIDE. `--remove-extension
-   <id>` is for an old CIDE extension the plan names; check first that no other project uses it. The settings set
-   `CIDE_FABLE_SHARE`, the share of the week's Fable allowance after which CIDE moves work off Fable; set your own value in the list's `settings` `env`.
+   (`vscode_extensions`) and lists the others as `extra`: those are yours, never removed for Sinter. `--remove-extension
+   <id>` is for an old Sinter extension the plan names; check first that no other project uses it. The settings set
+   `SINTER_FABLE_SHARE`, the share of the week's Fable allowance after which Sinter moves work off Fable; set your own value in the list's `settings` `env`.
    The apply checks itself and ends with `Check: pass` or `Check: FAIL`. Its "Reload Window" line can wait: reload once,
    after step 5. `install` then `--apply` again after a fix, or
-   `cide.py rollback` then `--apply` to undo the install (it refuses an item you edited since and names it). On a
+   `sinter.py rollback` then `--apply` to undo the install (it refuses an item you edited since and names it). On a
    machine other than the canary, `--apply` refuses a commit the canary has not installed cleanly, and the plan says
-   so. Once the canary has installed it and published it (`python cide.py publish`), `git fetch origin good` lets it
+   so. Once the canary has installed it and published it (`python sinter.py publish`), `git fetch origin good` lets it
    through; `--unproven` installs it anyway, only when you mean to.
 5. `claude plugin marketplace add anthropics/claude-plugins-official` (a fresh Claude Code may not know it yet;
-   harmless when added already); `claude plugin marketplace add "<cide>/mods"`; `claude plugin install guard@cide-mods`;
-   `claude plugin install coordinator@cide-mods`; `claude plugin install <each third-party plugin>` the machine
+   harmless when added already); `claude plugin marketplace add "<sinter>/mods"`; `claude plugin install guard@sinter-mods`;
+   `claude plugin install coordinator@sinter-mods`; `claude plugin install <each third-party plugin>` the machine
    enables (`settings/shared.json` `enabledPlugins`). Coordinator with no heavy programs: leave out `--config`.
    `N userConfig options not yet set` after an install: optional settings, nothing to do now; set one later with
    `/plugin configure <plugin>`.
@@ -76,12 +76,12 @@ first"); leave it out everywhere else. An example, placeholders in angle bracket
    `$C = (Get-ChildItem "$env:USERPROFILE\.vscode\extensions\anthropic.claude-code-*\resources\native-binary\claude.exe" |
    Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName`, then `& $C plugin ...`.
    An account whose managed policy limits marketplaces (`strictKnownMarketplaces`) must allow both, a `directory`
-   entry for `"<cide>/mods"` and `anthropics/claude-plugins-official`: else `marketplace add` and the installs
+   entry for `"<sinter>/mods"` and `anthropics/claude-plugins-official`: else `marketplace add` and the installs
    fail ("No external marketplaces are allowed"), and the mods do not run there though install enables them.
    Such a machine takes the plugins' skills as copies instead: its list names the packs in `third_party` and turns
    the plugins off (`machines/linux-sandbox.json`); only the packs of plugins `shared.json` turns on, the others (off
    by default, such as claude-code-setup) the `toolbox` skill sets up per project. Refresh the copies where the plugins are installed:
-   `cide.py copy-plugins`, then commit `third-party/`. `cide.py packs` says whether every copy in `third-party/`
+   `sinter.py copy-plugins`, then commit `third-party/`. `sinter.py packs` says whether every copy in `third-party/`
    (plugin copies and the GitHub ones: mattpocock, cloudflare, humanizer) is still its source's current text; install
    reminds when that check is a week old or found one behind. With no coordinator mod the VS Code session board stays
    empty: in the coordinator's session run `sessions.py board --publish --loop` as a background command (the board
@@ -89,22 +89,22 @@ first"); leave it out everywhere else. An example, placeholders in angle bracket
    session).
 
    Where an organization's policy refuses mods a user installs, an administrator can approve them instead:
-   `python cide.py admin-kit [--out <folder>]` builds a zip to hand over. It holds the mods, the managed settings, and
+   `python sinter.py admin-kit [--out <folder>]` builds a zip to hand over. It holds the mods, the managed settings, and
    what each mod does and what each policy changes. Check first what the policy sets: `/status`, `/plugin`, and
    `refused by` lines in a debug log. With only the built-in guard the mods run as they are.
    Mods already registered from another folder: install does not move them (the settings path alone changes
-   nothing). Note `pluginConfigs` in settings.json first: `claude plugin marketplace remove cide-mods` deletes the
+   nothing). Note `pluginConfigs` in settings.json first: `claude plugin marketplace remove sinter-mods` deletes the
    mods' options. Then add and install as above, put `pluginConfigs` back, and `/reload-plugins` in open sessions.
-6. VS Code: step 4 installs CIDE's one extension, `cide.cide` (the side bar and the CIDE themes, with JetBrains
+6. VS Code: step 4 installs Sinter's one extension, `sinter.sinter` (the side bar and the Sinter themes, with JetBrains
    Mono), with the other extensions, and removes the two old ones it replaces (`cide.claude-board`,
    `cide.cide-look`); reload each VS Code window. The look sets itself once, only where no theme or chat font was
-   chosen, else pick CIDE in Preferences: Color Theme (`mods/README.md`, "The look"). VS Code on one machine, Claude
+   chosen, else pick Sinter in Preferences: Color Theme (`mods/README.md`, "The look"). VS Code on one machine, Claude
    Code on another (Remote-SSH, any OS either side): the remote host first, steps 1-5 and 7 there, then, when
    step 4 found no `code` there, `--part board` from a VS Code terminal connected to it; then the VS Code machine,
-   `python "<cide>/mods/cide-extension/install.py"`: the extension and the fonts. A remote host's machine list says
+   `python "<sinter>/mods/sinter-extension/install.py"`: the extension and the fonts. A remote host's machine list says
    `"remote": true` and leaves the fonts out (`machines/linux.json`); install there says where they go. An install
    on the remote host alone installs no fonts: they are drawn, and installed, where the window is.
-7. `python "<cide>/cide.py" status` reads clean: done. `recorded but missing here: settings:...` after step 5:
+7. `python "<sinter>/sinter.py" status` reads clean: done. `recorded but missing here: settings:...` after step 5:
    that Claude Code rewrote settings.json without a key it does not know (2.1.146 dropped `attribution.sessionUrl`,
    2.1.296 keeps it). Run step 4 again; a later `claude plugin` command can do it again, so check status
    after one.
@@ -114,76 +114,76 @@ first"); leave it out everywhere else. An example, placeholders in angle bracket
 An install made before the rename keeps its state under the old folder names. Pull first, then migrate and install in
 one sitting, from a terminal, with every Claude window, VS Code and Antigravity closed.
 
-1. `python "<cide>/cide.py" migrate` shows the plan and changes nothing.
-2. `python "<cide>/cide.py" migrate --apply` takes saved copies first, then moves state and settings to the new names.
+1. `python "<sinter>/sinter.py" migrate` shows the plan and changes nothing.
+2. `python "<sinter>/sinter.py" migrate --apply` takes saved copies first, then moves state and settings to the new names.
    `--stamp <id>` names the migration folder (default: the time now). `--moved-from <folder>` names the old checkout
    folder when the clone moved.
-3. `python "<cide>/cide.py" install --apply` as usual.
+3. `python "<sinter>/sinter.py" install --apply` as usual.
 
 A machine that pulled and did not migrate keeps running the old install.
 
 Undo: `migrate --rollback` (the last migration; `--rollback <id>` another). `--rollback --check` lists what it would
 lose and changes nothing; `--rollback --accept-loss` skips the typed yes.
 
-Rollback holds until a later install writes outside the saved set, or Claude Code prunes the orphaned `cide-mods`
+Rollback holds until a later install writes outside the saved set, or Claude Code prunes the orphaned `sinter-mods`
 plugin cache. After that, rollback is refused and the fix goes forward on the new install.
 
 `migrate --end` takes the files as they are now as the end state, with `--check` and `--accept-loss` as for rollback.
-The old `cide` folders stay until `migrate --clean`, which removes them once a set number of days have passed
-since the end state was taken (`CLEAN_AFTER_DAYS` in `cidelib/migrate_end.py`); after a clean, rollback is refused. `--rehearse <folder>` runs any of these against a copy.
+The old `sinter` folders stay until `migrate --clean`, which removes them once a set number of days have passed
+since the end state was taken (`CLEAN_AFTER_DAYS` in `sinterlib/migrate_end.py`); after a clean, rollback is refused. `--rehearse <folder>` runs any of these against a copy.
 
 ## Claude chat
 
-Claude chat (claude.ai in a browser, the Claude desktop app) and Claude Code on the web take CIDE as a pack of its
-skills. The owner builds the pack: `python cide.py chat-pack` on a clone writes a `cide-chat-<date>-<commit>` folder
-next to the CIDE folder, and the owner passes that folder on. You install it as its `HOW-TO.md` (`chat/HOW-TO.md` here)
+Claude chat (claude.ai in a browser, the Claude desktop app) and Claude Code on the web take Sinter as a pack of its
+skills. The owner builds the pack: `python sinter.py chat-pack` on a clone writes a `sinter-chat-<date>-<commit>` folder
+next to the Sinter folder, and the owner passes that folder on. You install it as its `HOW-TO.md` (`chat/HOW-TO.md` here)
 says, which also lists the skills and what to turn on in chat first. A Claude Code cloud session can also take the
 skills by install, as the next section says.
 
 ## Claude Code cloud sessions
 
-A Claude Code cloud session (claude.ai/code) starts on a fresh Linux machine each time, without CIDE's skills. To
-have them there, add CIDE as one of the cloud environment's repositories, and put this line in its setup script:
+A Claude Code cloud session (claude.ai/code) starts on a fresh Linux machine each time, without Sinter's skills. To
+have them there, add Sinter as one of the cloud environment's repositories, and put this line in its setup script:
 
 ```sh
-if [ -d /home/user/cide ]; then python3 /home/user/cide/cide.py install --machine cloud --apply; fi
+if [ -d /home/user/sinter ]; then python3 /home/user/sinter/sinter.py install --machine cloud --apply; fi
 ```
 
-`/home/user/cide` is where a session cloned CIDE so far; run `ls /home/user` in a session to check yours.
+`/home/user/sinter` is where a session cloned Sinter so far; run `ls /home/user` in a session to check yours.
 
-The `cloud` list installs CIDE's skills, the third-party skills, the agents and CLAUDE.md (the rules) into
+The `cloud` list installs Sinter's skills, the third-party skills, the agents and CLAUDE.md (the rules) into
 `~/.claude`. It leaves out hooks, settings.json, plugins, marketplaces and VS Code extensions, and needs no git,
-terminal or answers. The setup script's result is cached, so a CIDE update reaches new sessions once the environment
+terminal or answers. The setup script's result is cached, so a Sinter update reaches new sessions once the environment
 is rebuilt.
 
 Not yet tried in a real session: Claude Code's documentation says a CLAUDE.md the setup script writes is loaded, but
-not whether skills in `~/.claude` are. In a new session, check that `/skills` lists CIDE's skills.
+not whether skills in `~/.claude` are. In a new session, check that `/skills` lists Sinter's skills.
 
 ## Google Antigravity
 
-CIDE can install into Google Antigravity (CLI and IDE) as a plugin. From the CIDE folder, run the command once to see
+Sinter can install into Google Antigravity (CLI and IDE) as a plugin. From the Sinter folder, run the command once to see
 the plan, then again with `--apply`:
 
 ```
-cd "<cide>"
-python3 cide.py install --harness antigravity --machine-file harness/antigravity/machine-example.json
-python3 cide.py install --harness antigravity --machine-file harness/antigravity/machine-example.json --apply
+cd "<sinter>"
+python3 sinter.py install --harness antigravity --machine-file harness/antigravity/machine-example.json
+python3 sinter.py install --harness antigravity --machine-file harness/antigravity/machine-example.json --apply
 ```
 
-Applying writes the plugin to `~/.gemini/config/plugins/cide/` and CIDE's record to `~/.gemini/cide/`. Keep
-`--harness antigravity` on every command: on a machine that also has CIDE for Claude Code, a command without it works
+Applying writes the plugin to `~/.gemini/config/plugins/sinter/` and Sinter's record to `~/.gemini/sinter/`. Keep
+`--harness antigravity` on every command: on a machine that also has Sinter for Claude Code, a command without it works
 on the Claude install. Another machine list works the same way, and can say `"harness": "antigravity"` itself.
 With only the Antigravity install here, a plan without the flag says so and an apply without it refuses.
 
 To check the install:
 
 ```
-python3 cide.py status --harness antigravity
+python3 sinter.py status --harness antigravity
 ```
 
-`python3 cide.py doctor --json` has an `antigravity` block.
+`python3 sinter.py doctor --json` has an `antigravity` block.
 
-What works: CIDE's skills; CIDE's rules, all in one `rules/AGENTS.md`; the guard for bare `python` and whole-drive
+What works: Sinter's skills; Sinter's rules, all in one `rules/AGENTS.md`; the guard for bare `python` and whole-drive
 searches (macOS and Linux only, not yet checked live); `testing.py`.
 
 What does not: mods (side bar, coordinator, screen share), the statusline, Claude Code's own hooks, the sessions
@@ -194,7 +194,7 @@ layout).
 The rules share Antigravity's always-on budget with your other rule files. When they go over it, Antigravity
 replaces the largest file with a pointer.
 
-If you set CIDE up in Antigravity by hand before, move the old plugin folder aside and remove the `~/.claude/skills`
+If you set Sinter up in Antigravity by hand before, move the old plugin folder aside and remove the `~/.claude/skills`
 link first. The install refuses to write through a link.
 
 Set `PYTHON_BASIC_REPL=1` in your shell profile. It is a backstop to the guard: a bare `python` then exits at once
@@ -206,21 +206,21 @@ through there.
 `agy plugin validate --strict` runs after `--apply` when `agy` is on PATH. Its result is shown and never blocks the
 install.
 
-The example list is copied to `~/.gemini/cide/machine.json` (list name `local`) when you apply. That copy is a snapshot
+The example list is copied to `~/.gemini/sinter/machine.json` (list name `local`) when you apply. That copy is a snapshot
 and does not follow the repository: after the example changes, run
 `install --harness antigravity --machine-file ...` again.
 
-To see what the guard receives from Antigravity, create the file `~/.gemini/cide/guard-log`. The guard then records each
-call in `~/.gemini/cide/guard-stdin.jsonl`. The file grows without limit: delete both files when you are done.
+To see what the guard receives from Antigravity, create the file `~/.gemini/sinter/guard-log`. The guard then records each
+call in `~/.gemini/sinter/guard-stdin.jsonl`. The file grows without limit: delete both files when you are done.
 
-Uninstall: delete `~/.gemini/config/plugins/cide` and `~/.gemini/cide`.
+Uninstall: delete `~/.gemini/config/plugins/sinter` and `~/.gemini/sinter`.
 
 Problems: open an issue on the repository, and leave out work details.
 
 ## Coder workspaces
 
-Each time a Coder workspace starts, `scripts/coder-start.sh` fetches CIDE at one commit into `~/cide` and runs
-`cide.py install --machine linux --apply`. Nobody needs to be at a terminal, and the output goes to the script's log in
+Each time a Coder workspace starts, `scripts/coder-start.sh` fetches Sinter at one commit into `~/sinter` and runs
+`sinter.py install --machine linux --apply`. Nobody needs to be at a terminal, and the output goes to the script's log in
 Coder. The install never uses sudo and never writes to `/etc`, so managed settings under `/etc/claude-code` stay under
 the template's control.
 
@@ -228,9 +228,9 @@ For a template, an administrator copies `scripts/coder-start.sh`, taken at the c
 folder and adds:
 
 ```hcl
-resource "coder_script" "cide" {
+resource "coder_script" "sinter" {
   agent_id           = coder_agent.main.id
-  display_name       = "CIDE"
+  display_name       = "Sinter"
   run_on_start       = true
   start_blocks_login = true
   script             = file("${path.module}/coder-start.sh")
@@ -243,42 +243,42 @@ Put the settings on the agent, so the script and every shell see the same values
 resource "coder_agent" "main" {
   # ...
   env = {
-    CIDE_URL = "<the shared repo's git URL>"
-    CIDE_REF = "<the full 40-character commit id>"
+    SINTER_URL = "<the shared repo's git URL>"
+    SINTER_REF = "<the full 40-character commit id>"
     # CLAUDE_CONFIG_DIR = "<folder>"  only if the workspaces use one
   }
 }
 ```
 
-To add CIDE to your own workspace without changing the template, run this once. After that, run the script yourself
-whenever you want CIDE checked or updated.
+To add Sinter to your own workspace without changing the template, run this once. After that, run the script yourself
+whenever you want Sinter checked or updated.
 
 ```sh
-git clone <url> ~/cide && git -C ~/cide checkout <commit> && CIDE_URL=<url> CIDE_REF=<commit> sh ~/cide/scripts/coder-start.sh
+git clone <url> ~/sinter && git -C ~/sinter checkout <commit> && SINTER_URL=<url> SINTER_REF=<commit> sh ~/sinter/scripts/coder-start.sh
 ```
 
-`CIDE_REF` pins a commit, so a new CIDE reaches the workspaces only when that value changes. Take the commit from
+`SINTER_REF` pins a commit, so a new Sinter reaches the workspaces only when that value changes. Take the commit from
 the shared repository's main history, never from a pull request: a commit id from the owner's private repository does
 not exist there. The pin is your own choice, so the workspace installs it even when the canary machine has not
-installed that commit yet. Setting `CIDE_FOLLOW=main` instead takes, on every start, the newest
+installed that commit yet. Setting `SINTER_FOLLOW=main` instead takes, on every start, the newest
 commit the canary machine installed cleanly (the `good` branch), or the newest main when the repository has no `good`
 branch. Whatever reaches that branch then runs in every workspace at its next start, with that workspace's access, and
-following main needs an https or ssh `CIDE_URL`. Two more settings: `CIDE_DIR`, an absolute path (default `~/cide`),
-and `CIDE_MACHINE` (default `linux`).
+following main needs an https or ssh `SINTER_URL`. Two more settings: `SINTER_DIR`, an absolute path (default `~/sinter`),
+and `SINTER_MACHINE` (default `linux`).
 
 For a private repository, sign-in comes from the workspace's git credential helper (Coder's external auth). The script
 refuses a URL with a password in it, or with a user name on anything other than ssh, and a clone whose git config
 holds a credential.
 
 The script stops before installing when its settings are wrong or the checked-out commit is not the pinned one. The
-install itself fails, and Coder shows the script as failed, when a file CIDE installed was edited in the workspace (the
+install itself fails, and Coder shows the script as failed, when a file Sinter installed was edited in the workspace (the
 output names the file and both ways to resolve it), when the clone holds uncommitted files, or when the install's own
 check after writing fails. If the fetch fails, a pinned workspace installs only the pinned commit, and only when the
 clone already has it. A workspace following main installs the copy it already has. On the first start the editor may
 not be installed yet, and the extensions then arrive on the next start.
 
 Claude Code itself comes from the template's claude-code module. Give it a dedicated, empty projects folder as
-`workdir`, never the home folder or the CIDE clone. The module marks that folder as trusted, and any repository cloned
+`workdir`, never the home folder or the Sinter clone. The module marks that folder as trusted, and any repository cloned
 under a trusted folder runs its hooks without asking.
 
 ```hcl
@@ -294,15 +294,15 @@ Give each project its own folder under `workdir` and start Claude there (`cd ~/p
 module's button opens `workdir` itself, and setting up a project there would make the whole projects folder one project.
 
 How Claude signs in is the administrator's choice. An API key helper (Claude Code's `apiKeyHelper` setting) keeps
-keys out of Terraform state. CIDE assumes the administrator also owns the workspace pods' network: an enforced
+keys out of Terraform state. Sinter assumes the administrator also owns the workspace pods' network: an enforced
 NetworkPolicy, `automountServiceAccountToken: false` (without it, Claude can reach the Kubernetes API with the pod's
 token), and the egress rules.
 
-Some things do not work in a workspace, and some have not been tried yet. CIDE's look (its colour theme and font) never
-installs on a headless host. The sandbox stays off unless you ask for it with `cide.py install --sandbox`. Extensions
+Some things do not work in a workspace, and some have not been tried yet. Sinter's look (its colour theme and font) never
+installs on a headless host. The sandbox stays off unless you ask for it with `sinter.py install --sandbox`. Extensions
 for VS Code Server install only when its `code` command is on PATH, as it is in VS Code's own terminal; otherwise the
 install prints the commands to run there by hand. A code-server in `/tmp/code-server` is used only inside a Coder
-workspace. The mods' pane, board and notifications have not been tried in code-server, and CIDE has not been tried on
+workspace. The mods' pane, board and notifications have not been tried in code-server, and Sinter has not been tried on
 WSL or Alpine.
 
 ## A second Claude account
@@ -310,14 +310,14 @@ WSL or Alpine.
 On Windows you can use two Claude accounts on one PC by running a second VS Code window for the second account. Each
 account keeps its own login, settings, sessions database, board and coordinator.
 
-1. Print the shortcut line: `python "<cide>/cide.py" account-window --name b --print`. `b` becomes the end of both
+1. Print the shortcut line: `python "<sinter>/sinter.py" account-window --name b --print`. `b` becomes the end of both
    folder names (`.claude-b`, `Code-b`); use lowercase letters or digits. The line looks like
    `cmd /c "set CLAUDE_CONFIG_DIR=C:\Users\you\.claude-b&& code --user-data-dir "C:\Users\you\AppData\Roaming\Code-b""`.
 2. Make a Windows shortcut with that line as its target. In the shortcut's properties, set **Run** to **Minimized** so
    the Command Prompt window it starts stays out of sight. It starts a separate VS Code with its own settings and
    stored secrets. Extensions are shared, so Claude Code is already there.
-3. Install CIDE for that account once. In a Command Prompt, run `set CLAUDE_CONFIG_DIR=%USERPROFILE%\.claude-b`, then
-   `python "<cide>/cide.py" install --machine <name> --root "<folder>"` to see the plan, and the same command with
+3. Install Sinter for that account once. In a Command Prompt, run `set CLAUDE_CONFIG_DIR=%USERPROFILE%\.claude-b`, then
+   `python "<sinter>/sinter.py" install --machine <name> --root "<folder>"` to see the plan, and the same command with
    `--apply`. Use the same `--root` as for the first account.
 4. Open the shortcut and sign in to Claude Code with the second account. Then open your project in that window with
    **File > Open Folder**.
@@ -343,4 +343,4 @@ the command that removes the task. The first time a session opens this way, VS C
 the link; allow it.
 
 Sessions that come back by themselves after a restart need you to be logged on to Windows. Windows auto-logon makes
-that unattended, but anyone at the PC then gets your desktop. Turning it on is your security choice; CIDE never sets it.
+that unattended, but anyone at the PC then gets your desktop. Turning it on is your security choice; Sinter never sets it.

@@ -265,7 +265,7 @@ def _line_end(text: str) -> str | None:
 
 
 def _project_start(root: Path, path: Path, text: str) -> int:
-    """Where the lines a merge may touch start: an agreement's `## This project` part (its other parts are CIDE's,
+    """Where the lines a merge may touch start: an agreement's `## This project` part (its other parts are Sinter's,
     its Spaces go by the Spaces path), or the whole file."""
     if path != root / AGREEMENT:
         return 0

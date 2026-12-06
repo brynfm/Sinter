@@ -3,7 +3,7 @@ name: electron-node-tests
 kind: piece
 realm: tools
 status: proven
-proven_by: CIDE
+proven_by: Sinter
 description: JS/TS tests run on VS Code's own Electron as Node, so no Node install is needed.
 ---
 
@@ -26,7 +26,7 @@ None recorded.
 
 ## Proven by
 
-- CIDE: extension and plugin tests; since 2026-10.
+- Sinter: extension and plugin tests; since 2026-10.
 
 ## Instead
 

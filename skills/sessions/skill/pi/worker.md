@@ -1,4 +1,4 @@
-# CIDE Pi worker
+# Sinter Pi worker
 
 You are a worker on one task. The brief in the first message is that task.
 

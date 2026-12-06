@@ -25,7 +25,7 @@
   ],
   "vscode_extensions": [
     "anthropic.claude-code",
-    "cide.cide"
+    "sinter.sinter"
   ],
   "rules": [
     "profile",
@@ -44,9 +44,9 @@
   ],
   "settings": {
     "enabledPlugins": {
-      "guard@cide-mods": true,
-      "screen-share@cide-mods": true,
-      "coordinator@cide-mods": true
+      "guard@sinter-mods": true,
+      "screen-share@sinter-mods": true,
+      "coordinator@sinter-mods": true
     },
     "hooks": {
       "WorktreeCreate": [

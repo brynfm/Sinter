@@ -1,4 +1,4 @@
-"""Tests for the token view's store (j743): every transcript read once, incrementally, into {claude}/cide/tokens.db;
+"""Tests for the token view's store (j743): every transcript read once, incrementally, into {claude}/sinter/tokens.db;
 a later read adds to the same rows, a shrunk or rewound transcript is replaced, a gone one keeps its days, a new
 definition version rescans what remains. The command holds while the machine is busy and runs one scan at a time."""
 import argparse
@@ -191,7 +191,7 @@ def test_busy_exits_75_and_writes_nothing(tmp_path, monkeypatch, capsys):
     seed(tmp_path)
     monkeypatch.setattr(store, 'busy_reasons', lambda env: ['CPU at 97%'])
     assert store.run_tokens(tmp_path, env_for(tmp_path), NOW, args()) == sessions_busy.MACHINE_BUSY == 75
-    assert not (tmp_path / 'cide').exists()
+    assert not (tmp_path / 'sinter').exists()
     out = capsys.readouterr().out
     assert out.count('\n') == 1 and 'CPU at 97%' in out
 
@@ -199,7 +199,7 @@ def test_busy_exits_75_and_writes_nothing(tmp_path, monkeypatch, capsys):
 def test_a_running_scan_refuses_a_second_and_a_stale_lock_is_taken(tmp_path, monkeypatch, capsys):
     seed(tmp_path)
     free(monkeypatch)
-    lock = tmp_path / 'cide' / 'tokens.lock'
+    lock = tmp_path / 'sinter' / 'tokens.lock'
     lock.parent.mkdir(parents=True)
     lock.write_text(json.dumps({'pid': 4242, 'start': 7}), encoding='utf-8')
     monkeypatch.setattr(store, 'process_state', lambda pid, start: State.RUNNING)
@@ -216,7 +216,7 @@ def test_a_running_scan_refuses_a_second_and_a_stale_lock_is_taken(tmp_path, mon
 def test_a_lock_being_written_holds_and_old_junk_is_taken(tmp_path, monkeypatch, capsys):
     seed(tmp_path)
     free(monkeypatch)
-    lock = tmp_path / 'cide' / 'tokens.lock'
+    lock = tmp_path / 'sinter' / 'tokens.lock'
     lock.parent.mkdir(parents=True)
     lock.write_text('', encoding='utf-8')  # a scan between creating its lock and writing its pid
     assert store.run_tokens(tmp_path, env_for(tmp_path), NOW, args()) == 0
@@ -234,7 +234,7 @@ def test_the_lock_is_held_while_a_scan_runs(tmp_path, monkeypatch):
     seen = []
 
     def scan(claude, now, warm, backfill=True):
-        seen.append(json.loads((claude / 'cide' / 'tokens.lock').read_text(encoding='utf-8'))['pid'])
+        seen.append(json.loads((claude / 'sinter' / 'tokens.lock').read_text(encoding='utf-8'))['pid'])
         return store.UpdateResult(0, 0, 0, 0)
 
     monkeypatch.setattr(store, 'update', scan)
@@ -325,12 +325,12 @@ def test_a_new_definition_version_rescans_present_and_keeps_gone(tmp_path, monke
 def test_read_store_creates_no_file(tmp_path):
     assert store.read_store(tmp_path) is None
     assert store.last_update(tmp_path) is None
-    assert not (tmp_path / 'cide').exists()
+    assert not (tmp_path / 'sinter').exists()
 
 
 def test_busy_reasons_matches_run_busy(tmp_path, capsys):
     (tmp_path / 'settings.json').write_text(json.dumps(
-        {'pluginConfigs': {'coordinator@cide-mods': {'options': {'heavyPrograms': 'Blender, Resolve-*'}}}}),
+        {'pluginConfigs': {'coordinator@sinter-mods': {'options': {'heavyPrograms': 'Blender, Resolve-*'}}}}),
         encoding='utf-8')
     env = env_for(tmp_path)
     cases = [(['explorer', 'Resolve-Studio'], {'cpu': 10.0, 'memory': 40.0, 'gpu': 3.0}),
@@ -397,7 +397,7 @@ def test_a_failing_transcript_is_counted_logged_and_the_rest_stored(tmp_path, mo
     assert store.last_update(tmp_path) == NOW
     rows = dump(tmp_path)
     assert rows['agents'] == [] and {row[3] for row in rows['buckets']} == {'main'}
-    log = (tmp_path / 'cide' / 'tokens.log').read_text(encoding='utf-8')
+    log = (tmp_path / 'sinter' / 'tokens.log').read_text(encoding='utf-8')
     assert 'agent-abc.jsonl' in log and 'ValueError: reader bug on an odd line' in log
     monkeypatch.setattr(store, 'read_file', real)
     retried = update(tmp_path)  # its row was never written: the next scan reads it
@@ -407,7 +407,7 @@ def test_a_failing_transcript_is_counted_logged_and_the_rest_stored(tmp_path, mo
 
 def test_the_log_keeps_its_last_200_lines(tmp_path, monkeypatch):
     seed(tmp_path)
-    log = tmp_path / 'cide' / 'tokens.log'
+    log = tmp_path / 'sinter' / 'tokens.log'
     log.parent.mkdir(parents=True)
     log.write_text(''.join(f'old {number}\n' for number in range(250)), encoding='utf-8')
     monkeypatch.setattr(store, 'read_file', lambda *a: (_ for _ in ()).throw(RuntimeError('boom')))
@@ -421,7 +421,7 @@ def test_a_failing_update_in_the_command_is_logged(tmp_path, monkeypatch, capsys
     free(monkeypatch)
     monkeypatch.setattr(store, 'update', lambda *a: (_ for _ in ()).throw(sqlite3.DatabaseError('disk image')))
     assert store.run_tokens(tmp_path, env_for(tmp_path), NOW, args()) == 1
-    assert 'DatabaseError: disk image' in (tmp_path / 'cide' / 'tokens.log').read_text(encoding='utf-8')
+    assert 'DatabaseError: disk image' in (tmp_path / 'sinter' / 'tokens.log').read_text(encoding='utf-8')
     assert 'tokens.log' in capsys.readouterr().out
     assert not store.lock_path(tmp_path).exists()
 

@@ -1,4 +1,4 @@
-"""j205 D1: join the two main lines (cidelib/join_lines.py). Temp repos only: a bare origin and a home clone whose
+"""j205 D1: join the two main lines (sinterlib/join_lines.py). Temp repos only: a bare origin and a home clone whose
 local main is a different commit chain with the same tree as origin/main."""
 import os
 import shutil
@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 import helpers  # noqa: F401  (puts the repo root on sys.path)
-from cidelib import join_lines
-from cidelib.config import Refusal
+from sinterlib import join_lines
+from sinterlib.config import Refusal
 
 
 def git(repo, *args, check=True, data=False):
@@ -293,7 +293,7 @@ def test_cited_short_prefix_alone_resolves(lines):
     assert join_lines.cited_unreachable(home, [docs], ours) == {parent}
 
 
-def test_join_commit_has_the_cide_identity_and_no_signature(lines):
+def test_join_commit_has_the_sinter_identity_and_no_signature(lines):
     """T1-m6: global identity is the fixture's other person; a signing config with no signer must not matter."""
     home = lines / 'home'
     git(home, 'config', '--local', 'commit.gpgsign', 'true')

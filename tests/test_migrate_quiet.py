@@ -15,8 +15,8 @@ from pathlib import Path
 import pytest
 
 from old_home import build_old_home
-from cidelib import migrate_quiet
-from cidelib.migrate_quiet import (
+from sinterlib import migrate_quiet
+from sinterlib.migrate_quiet import (
     Proc, _cwd_of, _cwds_lsof, _read_posix, account_dirs, claude_dirs, find_claude, find_editors, open_pi_runs, own_tree, quiet_blockers)
 
 STATE = Path('/oldp/state')

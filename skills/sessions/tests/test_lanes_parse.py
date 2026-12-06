@@ -416,7 +416,7 @@ def test_consumes_bullet_ends_produces():
     ('pack.names_file', 'names_file'),
     ('RUN_LIMIT = 3', 'RUN_LIMIT'),
     # review I2: dotted names and other languages' signatures; a keyword is never the name
-    ('pack.names_file(cide: Path) -> Path', 'names_file'),
+    ('pack.names_file(sinter: Path) -> Path', 'names_file'),
     ('Parser.parse(text)', 'parse'),
     ('sessions_lanes.BATCH_MOST', 'BATCH_MOST'),
     ('export function decide(input: HookInput): Verdict', 'decide'),

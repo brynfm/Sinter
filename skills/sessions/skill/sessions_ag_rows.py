@@ -18,7 +18,7 @@ from sessions_files import load_session_files, _reading, SessionFile
 from sessions_state import env_value, state_dir
 
 AG_BUSY_STALE_S = 1800  # spec D2 proposal: busy only while seenAt is newer; a long run_command sends no hook event
-STATE_ENV = 'CIDE_AG_STATE'  # the chat state folder, for tests and a moved install; else under ~/.gemini
+STATE_ENV = 'SINTER_AG_STATE'  # the chat state folder, for tests and a moved install; else under ~/.gemini
 OUTSIDE = '(outside, unverified)'  # before a status an Antigravity chat wrote itself
 NEVER_SEEN = 'never seen'
 AG_TARGET = ('{name} is an Antigravity chat: this verb acts on Claude Code sessions only. Reach it with grant, queue, '

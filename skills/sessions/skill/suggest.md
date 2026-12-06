@@ -42,7 +42,7 @@ the script in this folder, as in SKILL.md.
    `docs/backup.md`: that session runs the backup skill itself instead.
    **Testing, every project, outside the sizing rule:** a `tests` session in the space holding the project's
    workflow and tools (else its own), owning `.claude/tests.json`, the test budget, slow and flaky tests, the test
-   rules in the project's CLAUDE.md and the CI test rules (CIDE rule `testing`). It never changes what another
+   rules in the project's CLAUDE.md and the CI test rules (Sinter rule `testing`). It never changes what another
    session's feature tests mean; it hands findings to their owners. Starter prompt: the `testing` skill's modes in
    order (adopt if `.claude/tests.json` is missing, then check). A gates-and-perf session already holding this work
    is the role (a `gates & perf` session). One session and no `.claude/tests.json`: that session runs the

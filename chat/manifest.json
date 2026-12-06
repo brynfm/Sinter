@@ -1,5 +1,5 @@
 {
-  "about": "docs/2026-11-06-chat-pack-spec.md, docs/2026-11-07-account-pack-spec.md: what cide.py chat-pack puts in each skill. frontmatter = the packed SKILL.md name and description; variant (body only) or surfaces + the frontmatter generator = its body. pins = sha256 of each source a variant, chat copy or replace edit rewrites: a change refuses the pack until re-read and re-pinned. origins = where a third-party skill came from: its LICENSE.txt and NOTICE.txt. dropped = each skill folder not packed, with why (for = the packed skill that does its job). instructions.pins = sha256 of each rule chat/INSTRUCTIONS.md copies by hand: a rule edit refuses the pack until the copy is re-read.",
+  "about": "docs/2026-11-06-chat-pack-spec.md, docs/2026-11-07-account-pack-spec.md: what sinter.py chat-pack puts in each skill. frontmatter = the packed SKILL.md name and description; variant (body only) or surfaces + the frontmatter generator = its body. pins = sha256 of each source a variant, chat copy or replace edit rewrites: a change refuses the pack until re-read and re-pinned. origins = where a third-party skill came from: its LICENSE.txt and NOTICE.txt. dropped = each skill folder not packed, with why (for = the packed skill that does its job). instructions.pins = sha256 of each rule chat/INSTRUCTIONS.md copies by hand: a rule edit refuses the pack until the copy is re-read.",
   "instructions": {
     "pins": {
       "rules/testing.md": "453bc4a6bc774a3072830b485a890e59300c2e7dcb33404fb71801d5d55de6ce",
@@ -67,7 +67,7 @@
         {
           "source": "skills/website/skill/SOURCE.md",
           "action": "drop",
-          "why": "where the skill's ideas came from, for CIDE's maintainers; no file was copied, so no licence to carry"
+          "why": "where the skill's ideas came from, for Sinter's maintainers; no file was copied, so no licence to carry"
         }
       ]
     },
@@ -187,17 +187,17 @@
         {
           "source": "skills/stacks/skill/choose.md",
           "action": "drop",
-          "why": "steps 6-7 are CIDE-only (/sessions, contribute.md, the toolbox skill): the routing is in the chat SKILL.md"
+          "why": "steps 6-7 are Sinter-only (/sessions, contribute.md, the toolbox skill): the routing is in the chat SKILL.md"
         },
         {
           "source": "skills/stacks/skill/contribute.md",
           "action": "drop",
-          "why": "posting back to the catalogue is a CIDE step (issues on the CIDE repo, sessions.py)"
+          "why": "posting back to the catalogue is a Sinter step (issues on the Sinter repo, sessions.py)"
         },
         {
           "source": "skills/stacks/skill/integrate.md",
           "action": "drop",
-          "why": "the catalogue owner's step, in CIDE's own session"
+          "why": "the catalogue owner's step, in Sinter's own session"
         },
         {
           "source": "skills/stacks/skill/stacks/claude-tooling.md",
@@ -246,7 +246,7 @@
           "path": "pieces/ci-pipelines.md",
           "source": "skills/stacks/skill/pieces/ci-pipelines.md",
           "action": "chat",
-          "why": "names CIDE's testing runner, its tests.json and a design note: those lines reworded",
+          "why": "names Sinter's testing runner, its tests.json and a design note: those lines reworded",
           "surface": "both"
         },
         {
@@ -405,10 +405,10 @@
           "path": "pieces/python.md",
           "source": "skills/stacks/skill/pieces/python.md",
           "action": "copy",
-          "why": "names CIDE's rules/languages.md, which is not packed",
+          "why": "names Sinter's rules/languages.md, which is not packed",
           "replace": [
             {
-              "old": "Language by host: Languages rule (CIDE `rules/languages.md`).",
+              "old": "Language by host: Languages rule (Sinter `rules/languages.md`).",
               "new": "Language by host: where the code runs.",
               "count": 1
             }
@@ -437,7 +437,7 @@
         {
           "source": "skills/stacks/skill/pieces/shared-tree-sessions.md",
           "action": "drop",
-          "why": "several Claude Code sessions in one working tree: CIDE's own way of working"
+          "why": "several Claude Code sessions in one working tree: Sinter's own way of working"
         },
         {
           "path": "pieces/sqlite-sqlalchemy-alembic.md",
@@ -486,7 +486,7 @@
           "path": "pieces/typescript-web.md",
           "source": "skills/stacks/skill/pieces/typescript-web.md",
           "action": "chat",
-          "why": "Proven by names a CIDE command's project type and CIDE's own pages: the author's project template",
+          "why": "Proven by names a Sinter command's project type and Sinter's own pages: the author's project template",
           "surface": "both"
         },
         {
@@ -789,12 +789,12 @@
         {
           "source": "skills/new-project/skill/adopt.md",
           "action": "drop",
-          "why": "adopting a project made without CIDE needs the sessions script and repo access: chat has neither"
+          "why": "adopting a project made without Sinter needs the sessions script and repo access: chat has neither"
         },
         {
           "source": "skills/new-project/skill/design-phase.md",
           "action": "drop",
-          "why": "names CIDE's session, decision-note and review-agent machinery; the chat variant's step 1 carries the phase in chat form"
+          "why": "names Sinter's session, decision-note and review-agent machinery; the chat variant's step 1 carries the phase in chat form"
         }
       ],
       "project_files": {
@@ -825,7 +825,7 @@
         {
           "source": "skills/project-design/skill/handovers.md",
           "action": "drop",
-          "why": "the message shapes between CIDE sessions about task handovers: one conversation has none"
+          "why": "the message shapes between Sinter sessions about task handovers: one conversation has none"
         }
       ]
     },
@@ -850,17 +850,17 @@
         }
       ]
     },
-    "improve-codebase-architecture-cide": {
+    "improve-codebase-architecture-sinter": {
       "frontmatter": {
-        "name": "improve-codebase-architecture-cide",
+        "name": "improve-codebase-architecture-sinter",
         "description": "Find deepening opportunities in a codebase, informed by its domain glossary and recorded decisions. Use to improve architecture, find refactoring opportunities or make code more testable."
       },
       "pins": {
-        "skills/improve-codebase-architecture-cide/skill/SKILL.md": "5afbd6d8c695e949dafdfe8627f4121455c69b8f56c6d7f4b33ee764f495822d",
-        "skills/improve-codebase-architecture-cide/skill/HTML-REPORT.md": "ebe38693cf0c9476a59dbdb1aa5e899ec7a9a17db22f60942301d969bf17c1b0",
-        "skills/improve-codebase-architecture-cide/skill/INTERFACE-DESIGN.md": "678c3e34f1339015053212b3316bf0b676c70aa251050a0613667d4e755fb35e",
-        "skills/improve-codebase-architecture-cide/skill/LANGUAGE.md": "6feca2140439c54a774749e8367f18350899ff69c777144ed2248cd4407949fa",
-        "skills/improve-codebase-architecture-cide/skill/DEEPENING.md": "9577485f4fc32c0267639a9151bb41c8af0f8f6086e4bf8b84d5b236e30604e9"
+        "skills/improve-codebase-architecture-sinter/skill/SKILL.md": "5afbd6d8c695e949dafdfe8627f4121455c69b8f56c6d7f4b33ee764f495822d",
+        "skills/improve-codebase-architecture-sinter/skill/HTML-REPORT.md": "ebe38693cf0c9476a59dbdb1aa5e899ec7a9a17db22f60942301d969bf17c1b0",
+        "skills/improve-codebase-architecture-sinter/skill/INTERFACE-DESIGN.md": "678c3e34f1339015053212b3316bf0b676c70aa251050a0613667d4e755fb35e",
+        "skills/improve-codebase-architecture-sinter/skill/LANGUAGE.md": "6feca2140439c54a774749e8367f18350899ff69c777144ed2248cd4407949fa",
+        "skills/improve-codebase-architecture-sinter/skill/DEEPENING.md": "9577485f4fc32c0267639a9151bb41c8af0f8f6086e4bf8b84d5b236e30604e9"
       },
       "needs": [
         "domain-modeling"
@@ -874,7 +874,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "source": "skills/improve-codebase-architecture-cide/skill/SKILL.md",
+          "source": "skills/improve-codebase-architecture-sinter/skill/SKILL.md",
           "action": "generate",
           "generator": "frontmatter",
           "replace": [
@@ -898,7 +898,7 @@
         },
         {
           "path": "HTML-REPORT.md",
-          "source": "skills/improve-codebase-architecture-cide/skill/HTML-REPORT.md",
+          "source": "skills/improve-codebase-architecture-sinter/skill/HTML-REPORT.md",
           "action": "copy",
           "replace": [
             {
@@ -916,7 +916,7 @@
         },
         {
           "path": "INTERFACE-DESIGN.md",
-          "source": "skills/improve-codebase-architecture-cide/skill/INTERFACE-DESIGN.md",
+          "source": "skills/improve-codebase-architecture-sinter/skill/INTERFACE-DESIGN.md",
           "action": "copy",
           "replace": [
             {
@@ -939,12 +939,12 @@
         },
         {
           "path": "LANGUAGE.md",
-          "source": "skills/improve-codebase-architecture-cide/skill/LANGUAGE.md",
+          "source": "skills/improve-codebase-architecture-sinter/skill/LANGUAGE.md",
           "action": "copy"
         },
         {
           "path": "DEEPENING.md",
-          "source": "skills/improve-codebase-architecture-cide/skill/DEEPENING.md",
+          "source": "skills/improve-codebase-architecture-sinter/skill/DEEPENING.md",
           "action": "copy"
         }
       ],
@@ -1223,12 +1223,12 @@
           "generator": "frontmatter",
           "replace": [
             {
-              "old": "<!-- CIDE local change (third-party/superpowers/SOURCE.md) --> ",
+              "old": "<!-- Sinter local change (third-party/superpowers/SOURCE.md) --> ",
               "new": "",
               "count": 1
             }
           ],
-          "why": "CIDE adds the rule that a test of a bug that deletes or overwrites is confined before its first run"
+          "why": "Sinter adds the rule that a test of a bug that deletes or overwrites is confined before its first run"
         },
         {
           "path": "writing-good-tests.md",
@@ -1245,7 +1245,7 @@
         }
       ],
       "changes": [
-        "Added the rule \"A bug that deletes, overwrites or writes outside the test: confine the test before its first run\" to Verify RED (a CIDE local change).",
+        "Added the rule \"A bug that deletes, overwrites or writes outside the test: confine the test before its first run\" to Verify RED (a Sinter local change).",
         "writing-good-tests.md: the writing-skills mention is cut."
       ]
     },
@@ -1338,11 +1338,11 @@
               "count": 1
             }
           ],
-          "why": "CIDE adds its one-line definition of done where the claim is made"
+          "why": "Sinter adds its one-line definition of done where the claim is made"
         }
       ],
       "changes": [
-        "Added one line, \"Done means proven ...\", after the opening principle (a CIDE local change)."
+        "Added one line, \"Done means proven ...\", after the opening principle (a Sinter local change)."
       ]
     },
     "requesting-code-review": {
@@ -1425,7 +1425,7 @@
         }
       ],
       "changes": [
-        "Claude Code on the web: push and open the pull request in the web UI, no worktree cleanup; a line on AI credit in commits and PR bodies added (CIDE local changes)."
+        "Claude Code on the web: push and open the pull request in the web UI, no worktree cleanup; a line on AI credit in commits and PR bodies added (Sinter local changes)."
       ]
     },
     "subagent-driven-development": {
@@ -1767,17 +1767,17 @@
           "generator": "frontmatter",
           "replace": [
             {
-              "old": "CIDE: with no `node` on PATH, run each validator as `python3 <skill-dir>/run-node.py <validator>.cjs <file>` (Windows: `python`). It uses VS Code Server's or VS Code's own Node and passes the validator's result through; it exits 3 when the machine has none, and the run then ends as (b) below.\n\n",
+              "old": "Sinter: with no `node` on PATH, run each validator as `python3 <skill-dir>/run-node.py <validator>.cjs <file>` (Windows: `python`). It uses VS Code Server's or VS Code's own Node and passes the validator's result through; it exits 3 when the machine has none, and the run then ends as (b) below.\n\n",
               "new": "",
               "count": 1
             },
             {
-              "old": "CIDE: launch hunters and verifiers as parallel Agent calls; use the Workflow tool only when the user opted in.\n\n",
+              "old": "Sinter: launch hunters and verifiers as parallel Agent calls; use the Workflow tool only when the user opted in.\n\n",
               "new": "",
               "count": 1
             }
           ],
-          "why": "the local run-node line is not upstream's and names a file that is not shipped; the validators run with node on PATH; the CIDE framework-mapping lines name validators and agents that chat has not"
+          "why": "the local run-node line is not upstream's and names a file that is not shipped; the validators run with node on PATH; the Sinter framework-mapping lines name validators and agents that chat has not"
         },
         {
           "path": "RECONNAISSANCE.md",
@@ -1785,7 +1785,7 @@
           "action": "copy",
           "replace": [
             {
-              "old": "(no `node`: `python3 <skill-dir>/run-node.py` in its place, CIDE) ",
+              "old": "(no `node`: `python3 <skill-dir>/run-node.py` in its place, Sinter) ",
               "new": "",
               "count": 1
             },
@@ -1795,12 +1795,12 @@
               "count": 1
             },
             {
-              "old": "\nCIDE: framework mapping (optional). When the user names a framework (e.g. OWASP Top 10 2021: `A01`..`A10`; any framework with category ids), list its categories first. Each unit and each `findings.json` record may carry `framework_ids`: a unique array of category-id strings (extra ledger fields already pass the ledger validator; `report-schema.json` allows the field, optional, on all three verdicts). Every category gets at least one unit listing its id, or an `out_of_scope` unit with a source-backed reason naming the category (e.g. dependency scan delegated to a CI job). A hunter brief says to map each check and candidate to category ids. No framework named: skip.\n",
+              "old": "\nSinter: framework mapping (optional). When the user names a framework (e.g. OWASP Top 10 2021: `A01`..`A10`; any framework with category ids), list its categories first. Each unit and each `findings.json` record may carry `framework_ids`: a unique array of category-id strings (extra ledger fields already pass the ledger validator; `report-schema.json` allows the field, optional, on all three verdicts). Every category gets at least one unit listing its id, or an `out_of_scope` unit with a source-backed reason naming the category (e.g. dependency scan delegated to a CI job). A hunter brief says to map each check and candidate to category ids. No framework named: skip.\n",
               "new": "",
               "count": 1
             }
           ],
-          "why": "the run-node.py pointer is not shipped; the validator is called by its path in the skill folder; the CIDE framework-mapping lines name validators and agents that chat has not"
+          "why": "the run-node.py pointer is not shipped; the validator is called by its path in the skill folder; the Sinter framework-mapping lines name validators and agents that chat has not"
         },
         {
           "path": "VALIDATION-AND-REPORTING.md",
@@ -1808,7 +1808,7 @@
           "action": "copy",
           "replace": [
             {
-              "old": "No `node` on PATH: `python3 <skill-dir>/run-node.py` in its place (CIDE; SKILL.md says how).\n\n",
+              "old": "No `node` on PATH: `python3 <skill-dir>/run-node.py` in its place (Sinter; SKILL.md says how).\n\n",
               "new": "",
               "count": 1
             },
@@ -1818,17 +1818,17 @@
               "count": 2
             },
             {
-              "old": "\nCIDE: framework mapping check (only when a framework was named; RECONNAISSANCE.md). Before Phase 6, the parent and the final coverage critic check that every category of the framework appears in `framework_ids` of at least one ledger unit (an `out_of_scope` unit with a reason counts), and that every record's `framework_ids` names a category of that framework. A category with neither a unit nor a reason is a coverage gap: add a unit for it, assigned, or `deferred` with its reason; claim no full-framework coverage.\n",
+              "old": "\nSinter: framework mapping check (only when a framework was named; RECONNAISSANCE.md). Before Phase 6, the parent and the final coverage critic check that every category of the framework appears in `framework_ids` of at least one ledger unit (an `out_of_scope` unit with a reason counts), and that every record's `framework_ids` names a category of that framework. A category with neither a unit nor a reason is a coverage gap: add a unit for it, assigned, or `deferred` with its reason; claim no full-framework coverage.\n",
               "new": "",
               "count": 1
             },
             {
-              "old": "8. CIDE: with a framework named, a table category -> units -> outcome. Outcome is `finding`, `hardening`, `clean`, `unconfirmed`, or `out of scope` (with its reason); derive it from the ledger and final records. A category with only `needs_validation` records: `unconfirmed` (it has an open lead, so neither `finding` nor `clean`). A category with only `rejected` records: `clean` (the leads were disproved). Mark any category with no unit as a gap.\n",
+              "old": "8. Sinter: with a framework named, a table category -> units -> outcome. Outcome is `finding`, `hardening`, `clean`, `unconfirmed`, or `out of scope` (with its reason); derive it from the ledger and final records. A category with only `needs_validation` records: `unconfirmed` (it has an open lead, so neither `finding` nor `clean`). A category with only `rejected` records: `clean` (the leads were disproved). Mark any category with no unit as a gap.\n",
               "new": "",
               "count": 1
             }
           ],
-          "why": "the run-node.py pointer is not shipped; the validators are called by their paths in the skill folder; the CIDE framework-mapping lines name validators and agents that chat has not"
+          "why": "the run-node.py pointer is not shipped; the validators are called by their paths in the skill folder; the Sinter framework-mapping lines name validators and agents that chat has not"
         },
         {
           "path": "AI-AND-LLM.md",
@@ -2100,7 +2100,7 @@
       "why": "messages between Claude Code sessions on one machine: no other sessions in chat or a cloud session"
     },
     "project-tracker": {
-      "why": "mirrors CIDE's own project records into an outside tracker: no such records in the account pack"
+      "why": "mirrors Sinter's own project records into an outside tracker: no such records in the account pack"
     },
     "redesign-page": {
       "why": "redesigns a page of one project's Dash GUI"
@@ -2136,16 +2136,16 @@
       "why": "user-only (disable-model-invocation, a key claude.ai refuses: spec I8)"
     },
     "tdd": {
-      "why": "CIDE's testing rule names test-driven-development: two skills for one loop would compete",
+      "why": "Sinter's testing rule names test-driven-development: two skills for one loop would compete",
       "for": "test-driven-development"
     },
     "diagnosing-bugs": {
-      "why": "systematic-debugging covers the same loop (root cause before a fix) and is the one CIDE turns on in Claude Code: two debugging skills would compete",
+      "why": "systematic-debugging covers the same loop (root cause before a fix) and is the one Sinter turns on in Claude Code: two debugging skills would compete",
       "for": "systematic-debugging"
     },
     "improve-codebase-architecture": {
-      "why": "user-only upstream (disable-model-invocation); CIDE's patched copy is packed",
-      "for": "improve-codebase-architecture-cide"
+      "why": "user-only upstream (disable-model-invocation); Sinter's patched copy is packed",
+      "for": "improve-codebase-architecture-sinter"
     },
     "grill-with-docs": {
       "why": "a user-only pointer (disable-model-invocation); brainstorming holds the design talk",
@@ -2253,7 +2253,7 @@
     },
     {
       "file": "skills/knowledge/knowledge.py",
-      "term": "cide.py",
+      "term": "sinter.py",
       "why": "the module docstring names the sibling script knowledge_decide.py, which holds the term as a substring; scripts are copied unchanged"
     },
     {
@@ -2369,7 +2369,7 @@
     {
       "file": "HOW-TO.md",
       "term": "frontend-design",
-      "why": "Anthropic's own frontend-design skill, which the reader turns off beside design-direction: not a CIDE skill"
+      "why": "Anthropic's own frontend-design skill, which the reader turns off beside design-direction: not a Sinter skill"
     }
   ]
 }

@@ -651,7 +651,7 @@ test("keeps shared helpers aligned with the coverage-ledger validator", () => {
   }
 });
 
-// CIDE local change: optional framework_ids on every verdict branch.
+// Sinter local change: optional framework_ids on every verdict branch.
 test("framework_ids is optional, a unique array of nonempty strings, on each branch", () => {
   for (const factory of [confirmed, needsValidation, rejected]) {
     const withIds = factory();

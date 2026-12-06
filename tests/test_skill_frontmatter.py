@@ -3,7 +3,7 @@ an unquoted value holding `: ` or opening with a YAML indicator is that break. T
 reader."""
 import pytest
 
-from cidelib import chat_pack
+from sinterlib import chat_pack
 from helpers import ROOT
 
 SKILLS = sorted(ROOT.glob('skills/*/skill/SKILL.md'))

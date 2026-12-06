@@ -1,13 +1,13 @@
 # Compacting a session
 
-Compacts two ways: the user types a bare `/compact`, or the app at `autoCompactWindow`: CIDE's own window, set per alias
-under `modelSettings` from CIDE `settings/shared.json` (a top-level one loses to any per-model entry);
-`/autocompact <n>` writes a per-model override: change CIDE instead. A session
+Compacts two ways: the user types a bare `/compact`, or the app at `autoCompactWindow`: Sinter's own window, set per alias
+under `modelSettings` from Sinter `settings/shared.json` (a top-level one loses to any per-model entry);
+`/autocompact <n>` writes a per-model override: change Sinter instead. A session
 reads the window at start: a change needs a restart; `/autocompact` alone shows it. An agent inherits its session's
 window, can only lower it. A session cannot run `/compact`: never hand the user a `/compact` line to
 paste. Each turn re-reads the context; idle past the cache's hour re-writes it.
 
-**Keep `handoff.md` current.** At the path the session-start line `CIDE handoff file for this session: <path>` names
+**Keep `handoff.md` current.** At the path the session-start line `Sinter handoff file for this session: <path>` names
 (one per session, in the Claude config folder; the line comes again after each compaction, resume or clear:
 the latest one wins); your post-compact prompt. Rewrite it when a task finishes (a user request, a plan task, a
 handover entry), so an automatic compaction finds it current.

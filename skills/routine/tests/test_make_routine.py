@@ -15,7 +15,7 @@ SCRIPT = ROUTINE / 'skill' / 'scripts' / 'make_routine.py'
 FIXTURE = HERE / 'fixtures' / 'weekly-note.md'
 sys.path.insert(0, str(ROOT))
 
-from cidelib import chat_pack  # noqa: E402
+from sinterlib import chat_pack  # noqa: E402
 
 TODAY = '2026-11-22'
 SKILL = 'routine-weekly-note'

@@ -10,10 +10,10 @@ export const FABLE_VERDICT_STALE_MS = 10 * 60_000 // I2: a `fable` verdict stand
 const HOUR_MS = 3_600_000
 export const FABLE_NEAR_MS = 5 * 60_000 // D5: the coordinator's reading cadence just under the share
 export const FABLE_NEAR_BAND = 15 // D5: "just under" = within this many points below the share
-export const FABLE_SETTING = 'CIDE_FABLE_SHARE' // texts name the setting, never its value as a constant (M10)
+export const FABLE_SETTING = 'SINTER_FABLE_SHARE' // texts name the setting, never its value as a constant (M10)
 export const FABLE_AGAIN = 'Fable again: the Fable week reset'
 
-// M3, one rule in all four predicates (sessions_fable.py is_fable, cide-notice.py is_fable, guard rules.ts isFable):
+// M3, one rule in all four predicates (sessions_fable.py is_fable, sinter-notice.py is_fable, guard rules.ts isFable):
 // trimmed, lowercase, a trailing `[...]` dropped; then `fable`, `fable-...`, or holding `claude-fable`.
 const SUFFIX = /\[[^\]]*\]$/
 export const isFable = (model: unknown): boolean => {

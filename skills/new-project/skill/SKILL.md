@@ -13,8 +13,8 @@ Nothing is made, moved, renamed or deleted before the survey and the user's yes.
    - what is there (top level: folders, files, rough size);
    - whether it is a repo (`git rev-parse --show-toplevel`; a parent's repo counts);
    - its inner repos (first level: a child folder holding `.git`), each with its last commit date;
-   - leftovers of an earlier setup: recently made empty folders, and every CIDE-made path
-     (`.claude/rules/sessions.md`, `.claude/session-roles/`, `.cide/`, `docs/backup.md`), each with its date, code
+   - leftovers of an earlier setup: recently made empty folders, and every Sinter-made path
+     (`.claude/rules/sessions.md`, `.claude/session-roles/`, `.sinter/`, `docs/backup.md`), each with its date, code
      beside it or not. Say which look like an earlier setup (made in one burst, nothing since). Removal per item,
      only on yes. Unremoved, they make the folder read as an existing project;
    - candidate design documents (top two levels: `*.pdf`, `*.docx`, `*.md` with design, GDD, brief or spec in the
@@ -46,7 +46,7 @@ Then the branch the survey found:
   Design phase: offered, one line, skippable: the short form (one page, or a companion for a found design document;
   `design-phase.md`). Names: the code name is the name the code uses now, the product name what users see now;
   nothing renamed.
-  A repo not made with CIDE (no `.claude/rules/sessions.md`): `${CLAUDE_SKILL_DIR}/adopt.md` has the detect, existing-session and apply steps.
+  A repo not made with Sinter (no `.claude/rules/sessions.md`): `${CLAUDE_SKILL_DIR}/adopt.md` has the detect, existing-session and apply steps.
 - **A folder of repos**, not itself a repo: list the repos and ask which style, one message, no default and no
   recommendation. One plain line each: Per project, for development that needs its own context and parallel
   builders. Workspace, for many small or configuration repos run by one person, or for a colleague new to AI.
@@ -61,7 +61,7 @@ Then the branch the survey found:
     `testing.py run --since`, the guard's worktree checks and backup all work per inner repo, by hand
     (`git -C <repo>`), as one session working across two repos does today. Gain: one board and
     one CLAUDE.md over repos that each still get their own building sessions.
-  - Repos without CIDE: `${CLAUDE_SKILL_DIR}/adopt.md`, once at the folder (workspace) or per repo (per project).
+  - Repos without Sinter: `${CLAUDE_SKILL_DIR}/adopt.md`, once at the folder (workspace) or per repo (per project).
   - Design phase: no folder-level design document; per repo, on the user's word only.
 - Inner repos are never moved, renamed or edited by the setup.
 
@@ -100,11 +100,11 @@ Steps 3-10 only after the user's yes on the design document.
    build / Must-do features / How; companion -> the source section its Source map names. Picks written back: one page
    -> How; companion -> Changes since (the source never edited). Reads the document's How and writes the pick back
    into How. The stacks skill: a starter stack for this kind of app, or the document's How says why not.
-   Language by the Languages rule (CIDE `rules/languages.md`): where the code runs decides. Code name: not a
+   Language by the Languages rule (Sinter `rules/languages.md`): where the code runs decides. Code name: not a
    well-known package name in the stack's registry, re-asked only on a clash. Kind unknown at step 1: completes the
    `.gitignore`.
-4. **Look:** reads Look and feel; a project with screens: adopt a design system: a family one (registered on this machine), CIDE's
-   (`cide`), or its own started from CIDE's (`design_system.py new <name> --to <folder>`); none for a project
+4. **Look:** reads Look and feel; a project with screens: adopt a design system: a family one (registered on this machine), Sinter's
+   (`sinter`), or its own started from Sinter's (`design_system.py new <name> --to <folder>`); none for a project
    without UI. `python "$HOME/.claude/skills/design-systems/design_system.py" list`, then `adopt <name>` (plan),
    then `--apply` (`python3` where `python` is absent); `--to` where the stack's app loads assets (Dash under gui/:
    `--to web=gui/assets --to python=gui`); writes the adopted design system back into Look and feel.
@@ -119,11 +119,11 @@ Steps 3-10 only after the user's yes on the design document.
    starter prompt; the user trims the count, never the coordinator. Building parts come from Features by area in the first build;
    starter prompts cite sections; the project manager's starter prompt names the design document
    (`docs/design/design.md`, and the companion `docs/design/companion.md` when the document is theirs). Each starter prompt also goes in
-   `docs/sessions/<name>.md`: the user pastes it from the file. Without the coordinator mod or CIDE extension (plain
+   `docs/sessions/<name>.md`: the user pastes it from the file. Without the coordinator mod or Sinter extension (plain
    CLI, sandbox, web: no board in a side bar): run `sessions.py board --publish` once, tell the user to open
    `.claude/session-roles/dashboard/index.html` in a browser, and that `--loop` (a background command in this
    session) keeps it fresh. The page is display only, never a ready condition. In a sandboxed Bash, step 10's
-   `sessions.py check` also says whether CIDE's sandbox rules are installed, and gives the user's command when not.
+   `sessions.py check` also says whether Sinter's sandbox rules are installed, and gives the user's command when not.
    Sandboxed: `.cache/` in `.gitignore` (the rules' scratch folder).
 7. **Backup:** the backup skill: machine mode when this machine has no record yet, then project and plan modes
    (`docs/backup.md`), run by the project's session. What it covers: How: data kept.
@@ -137,7 +137,7 @@ Steps 3-10 only after the user's yes on the design document.
    setting, else one constant or string resource); CLAUDE.md `## Names` then points there.
 9. **Test map:** once the first plan's test gate passes, the testing skill's adopt mode: it writes
    `.claude/tests.json` (targets with their paths, the full command, a budget) and records the first full run. From
-   then on: targeted tests while working, the full suite at key gates (CIDE rule `testing`).
+   then on: targeted tests while working, the full suite at key gates (Sinter rule `testing`).
 10. Commit by pathspec. Then list what was set up, one line each, and run `sessions.py check`: ready only when it
     prints `its coordinator section matches` and `coordinator: <name>, running`. `ok    no coordinator`, or a
     section line missing or saying it differs, = not ready: setup with `--coordinator`, register with

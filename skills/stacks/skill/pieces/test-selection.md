@@ -38,7 +38,7 @@ description: Run only the tests a change can affect: the testing skill's map, pl
 
 - A game project built its own router for Unreal; its failure mode is under-selection, so the full run stays at every
   checkpoint (2026-09).
-- 133 h of test waits in 14 days, mostly whole-suite re-runs by agents (CIDE, 2026-10): the cost is in the re-runs,
+- 133 h of test waits in 14 days, mostly whole-suite re-runs by agents (Sinter, 2026-10): the cost is in the re-runs,
   not in any one test.
 - Rust `-p` measured: shared system-bindings crate lost features other crates add, it and dependents recompiled, test binary hash differed from the workspace build's. Cargo's feature-unification setting gave the same hash as without it: not honoured on stable -> compile `--workspace`, run selected binaries; one build for all targets (a native desktop app, cargo 1.99 stable, 2026-10-30).
 - vitest 5 dropped `--findRelatedTests` -> `vitest related <file> --run` (no watch) (a public marketplace web app,

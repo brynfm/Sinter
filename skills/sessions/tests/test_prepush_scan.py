@@ -118,7 +118,7 @@ def test_normalise_url_forms():
              'https://u:t@github.com/a/b']
     assert [prepush_scan.normalise_url(form) for form in forms] == ['github.com/a/b'] * 4
     assert prepush_scan.normalise_url('C:/temp/shared.git') == 'c:/temp/shared'  # a drive letter is no scp host
-    assert prepush_scan.SHARED_URL_KEY == 'cide.sharedUrl'
+    assert prepush_scan.SHARED_URL_KEY == 'sinter.sharedUrl'
 
 
 def test_private_names_follow_the_pack_format(tmp_path):
@@ -219,11 +219,11 @@ def named_commit(folder):
 
 
 def test_prepush_names_only_to_shared(repo, monkeypatch, capsys):
-    """j205 D7: a private repo may hold names; the shared one may not. Names count only when the push URL is cide.sharedUrl."""
+    """j205 D7: a private repo may hold names; the shared one may not. Names count only when the push URL is sinter.sharedUrl."""
     _, folder = repo
     base, head = named_commit(folder)
     entry = f'refs/heads/main {head} refs/heads/main {base}\n'
-    git(folder, 'config', '--local', 'cide.sharedUrl', 'https://github.com/org/shared-repo.git')
+    git(folder, 'config', '--local', 'sinter.sharedUrl', 'https://github.com/org/shared-repo.git')
     assert run_main(monkeypatch, entry, url='git@github.com:Org/other-repo.git') == 0  # the private repo
     assert run_main(monkeypatch, entry, url='https://token@GitHub.com/org/shared-repo/') == 1  # same repo, other spelling
     assert 'notes.md: private name at line 1' in capsys.readouterr().err
@@ -234,7 +234,7 @@ def test_prepush_names_scanned_when_no_shared_url(repo, monkeypatch, capsys):
     """Key unset: as before, names count on every push."""
     _, folder = repo
     base, head = named_commit(folder)
-    assert git(folder, 'config', '--local', '--get', 'cide.sharedUrl').returncode == 1
+    assert git(folder, 'config', '--local', '--get', 'sinter.sharedUrl').returncode == 1
     assert run_main(monkeypatch, f'refs/heads/main {head} refs/heads/main {base}\n', url='https://x.test/any') == 1
     assert 'notes.md: private name at line 1' in capsys.readouterr().err
 
@@ -243,12 +243,12 @@ def test_prepush_names_scanned_when_shared_url_is_blank(repo, monkeypatch, capsy
     """A blank or whitespace-only value is no URL: treated as unset, names count on every push (fail closed)."""
     _, folder = repo
     base, head = named_commit(folder)
-    git(folder, 'config', '--local', 'cide.sharedUrl', '')
-    git(folder, 'config', '--local', '--add', 'cide.sharedUrl', '   ')
+    git(folder, 'config', '--local', 'sinter.sharedUrl', '')
+    git(folder, 'config', '--local', '--add', 'sinter.sharedUrl', '   ')
     entry = f'refs/heads/main {head} refs/heads/main {base}\n'
     assert run_main(monkeypatch, entry, url='https://x.test/any') == 1
     assert 'notes.md: private name at line 1' in capsys.readouterr().err
-    git(folder, 'config', '--local', '--add', 'cide.sharedUrl', 'https://github.com/org/shared-repo.git')
+    git(folder, 'config', '--local', '--add', 'sinter.sharedUrl', 'https://github.com/org/shared-repo.git')
     assert run_main(monkeypatch, entry, url='https://x.test/any') == 0  # a real value alongside blanks still narrows
 
 
@@ -258,7 +258,7 @@ def test_prepush_keys_always(repo, monkeypatch, capsys):
     base = git(folder, 'rev-parse', 'HEAD').stdout.strip()
     commit(folder, 'keys.txt', f'aws = {AWS}\n')
     head = git(folder, 'rev-parse', 'HEAD').stdout.strip()
-    git(folder, 'config', '--local', 'cide.sharedUrl', 'https://github.com/org/shared-repo.git')
+    git(folder, 'config', '--local', 'sinter.sharedUrl', 'https://github.com/org/shared-repo.git')
     entry = f'refs/heads/main {head} refs/heads/main {base}\n'
     assert run_main(monkeypatch, entry, url='https://github.com/org/other.git') == 1
     assert 'keys.txt: AWS access key at line 1' in capsys.readouterr().err
@@ -291,7 +291,7 @@ def test_install_writes_the_marked_hook(repo):
     auto.install_hook(folder)
     hook = folder / '.git' / 'hooks' / 'pre-push'
     lines = hook.read_bytes().decode('utf-8').split('\n')
-    assert lines[:2] == ['#!/bin/sh', '# cide prepush-scan']
+    assert lines[:2] == ['#!/bin/sh', '# sinter prepush-scan']
     scanner = auto.SCANNER_PATH.as_posix()
     assert f'exec {"python" if sys.platform == "win32" else "python3"} \'{scanner}\' "$@"' in lines
     assert b'\r' not in hook.read_bytes() and auto.SCANNER_PATH.is_file()

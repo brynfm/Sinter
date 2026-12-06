@@ -31,7 +31,7 @@ FIX = 'free disk space, or give the task to a Claude agent'
 NOT_A_REPO = '{folder} is not in a git repository: run pi run from the repository the task works in.'
 WORKSPACE_ROOT = ("{root} is a workspace folder: a copy of it holds none of its repositories' code. cd into the "
                   'repository the task works in, then run pi run again.')
-CONTEXT_ABOVE = '{path} sits above the Pi state folder: Pi would load it into every worker. Move it, or set CIDE_PI_STATE elsewhere.'
+CONTEXT_ABOVE = '{path} sits above the Pi state folder: Pi would load it into every worker. Move it, or set SINTER_PI_STATE elsewhere.'
 CLONE_FAILED = 'git {verb} failed for the Pi clone {clone}: {detail}'
 
 

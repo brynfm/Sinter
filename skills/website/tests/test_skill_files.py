@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1] / 'skill'
-CIDE = SKILL.parents[2]
+SINTER = SKILL.parents[2]
 sys.path.insert(0, str(SKILL))
 import website_core  # noqa: E402
 
@@ -63,7 +63,7 @@ def test_no_machine_path():
 
 
 def test_every_machine_installs_the_skill():
-    for machine in sorted((CIDE / 'machines').glob('*.json')):
+    for machine in sorted((SINTER / 'machines').glob('*.json')):
         assert 'website' in json.loads(machine.read_text(encoding='utf-8'))['skills'], machine.stem
 
 

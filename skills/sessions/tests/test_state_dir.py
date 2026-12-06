@@ -15,8 +15,8 @@ from helpers import (FOLDER_MODES, SID_A, START, SYMLINKS, cli, crew, fresh_repo
                      put_file, put_json_file, read_file, write_record)
 from sessions import State
 
-TARGET = '.cide/session-roles'
-LINK = os.path.join('..', '.cide', 'session-roles')  # the platform's separator: '/' where links are made
+TARGET = '.sinter/session-roles'
+LINK = os.path.join('..', '.sinter', 'session-roles')  # the platform's separator: '/' where links are made
 
 
 @pytest.fixture(autouse=True)
@@ -76,7 +76,7 @@ def test_a_folder_inside_claude_is_refused(tmp_path, capsys):
 
 def test_a_file_is_refused(tmp_path, capsys):
     records(tmp_path)
-    (project(tmp_path) / '.cide').mkdir()
+    (project(tmp_path) / '.sinter').mkdir()
     (project(tmp_path) / TARGET).write_text('x', encoding='utf-8')
     assert 'is a file' in refused(tmp_path, capsys)
 
@@ -112,7 +112,7 @@ def test_a_failed_link_leaves_no_folders_behind(tmp_path, monkeypatch, capsys):
         raise PermissionError(13, 'Permission denied')
 
     monkeypatch.setattr(os, 'symlink', refuse)
-    assert 'nothing changed' in refused(tmp_path, capsys, '.cide/deep/state')
+    assert 'nothing changed' in refused(tmp_path, capsys, '.sinter/deep/state')
 
 
 def test_unreadable_records_are_refused(tmp_path, capsys):
@@ -150,8 +150,8 @@ def test_another_disk_is_refused(tmp_path, monkeypatch, capsys):
 def test_an_unwritable_parent_gives_the_sudo_line(tmp_path, monkeypatch, capsys):
     records(tmp_path)
     patch_all(monkeypatch, '_writable', lambda folder: False)
-    out = refused(tmp_path, capsys, '.cide/deep/state')
-    assert f'sudo install -d -o "$USER" {(project(tmp_path) / ".cide" / "deep").resolve().as_posix()}' in out
+    out = refused(tmp_path, capsys, '.sinter/deep/state')
+    assert f'sudo install -d -o "$USER" {(project(tmp_path) / ".sinter" / "deep").resolve().as_posix()}' in out
 
 
 @pytest.mark.parametrize('more', [('--refresh',), ('--coordinator',), ('--no-coordinator',)])
@@ -172,9 +172,9 @@ def test_spellings_inside_the_project_are_one_target(tmp_path):
     folder = project(tmp_path)
     caller = sessions.find_caller(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path)}, need_records=False)
     targets = {sessions.plan_state_dir(tmp_path, caller, folder, spelling).target
-               for spelling in ('./.cide/session-roles/', str(folder / '.cide' / 'session-roles'),
-                                '.claude/../.cide/session-roles')}
-    assert targets == {Path(os.path.realpath(folder / '.cide' / 'session-roles'))}
+               for spelling in ('./.sinter/session-roles/', str(folder / '.sinter' / 'session-roles'),
+                                '.claude/../.sinter/session-roles')}
+    assert targets == {Path(os.path.realpath(folder / '.sinter' / 'session-roles'))}
 
 
 def test_a_dry_run_says_what_it_would_do_and_writes_nothing(tmp_path, capsys):
@@ -367,7 +367,7 @@ def test_already_linked_says_so_and_writes_nothing(tmp_path, monkeypatch, capsys
     records(tmp_path)
     assert moved(tmp_path, monkeypatch, capsys)[0] == 0
     before = everything(project(tmp_path))
-    result, out = moved(tmp_path, monkeypatch, capsys, './.cide/session-roles/')
+    result, out = moved(tmp_path, monkeypatch, capsys, './.sinter/session-roles/')
     assert result == 0 and out == f'.claude/session-roles links to {TARGET} already: nothing to do.\n'
     assert everything(project(tmp_path)) == before
 

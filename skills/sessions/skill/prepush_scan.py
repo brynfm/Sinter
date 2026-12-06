@@ -1,7 +1,7 @@
 """Pre-push secret scan (j68 T3, spec 2026-11-10 D11): git runs this as the body of the pre-push hook `mode autonomous`
 installs, so a session's push is scanned when the user is not looking. Scans the lines a push adds for common keys and
 the owner's private names (`private-names.local.txt` at the worktree root or the main checkout's root; names count
-only on a push to `cide.sharedUrl` when that key is set, keys always). Every pushed commit is scanned on its own (a key
+only on a push to `sinter.sharedUrl` when that key is set, keys always). Every pushed commit is scanned on its own (a key
 added then removed in one push is caught), its message and the names of the files it adds or renames too, plus tag
 messages and a ref that points at a blob or tree. A pattern scan catches common keys, not every secret.
 
@@ -39,7 +39,7 @@ KEYS = [
 ]
 
 
-SHARED_URL_KEY = 'cide.sharedUrl'  # j205: git config key holding the shared repo's URL
+SHARED_URL_KEY = 'sinter.sharedUrl'  # j205: git config key holding the shared repo's URL
 OLD_SHARED_URL_KEY = 'cide.sharedUrl'  # reader: an earlier product name's key, read while SHARED_URL_KEY has no value
 _SCHEME = re.compile(r'[a-z][a-z0-9+.-]*://')
 _SCP = re.compile(r'(?:[^/@:]+@)?([^/:]{2,}):')  # git@host:path; one letter before `:` is a Windows drive
@@ -63,7 +63,7 @@ class GitFailed(Exception):
 
 
 def read_names(root: Path) -> list[str]:
-    """Format as cidelib/pack.py `_names` (the source; not importable here): one a line, `name` or
+    """Format as sinterlib/pack.py `_names` (the source; not importable here): one a line, `name` or
     `name = what text says instead`; `#` a comment. Missing or unreadable file = no names."""
     try:
         lines = (root / PRIVATE_NAMES).read_text(encoding='utf-8').splitlines()
@@ -74,7 +74,7 @@ def read_names(root: Path) -> list[str]:
 
 
 def private_pattern(names: list[str]) -> re.Pattern | None:
-    """As cidelib/pack.py `private_pattern`: `name` any case, whole word; `!name` exact case, whole word; `~name` any
+    """As sinterlib/pack.py `private_pattern`: `name` any case, whole word; `!name` exact case, whole word; `~name` any
     case, inside a longer word too. None for no names (an empty alternation would match everything)."""
     def part(name: str) -> str:
         if name.startswith('~'):

@@ -10,7 +10,7 @@ const HOME = `${PROFILE}\\proj`
 const LINUX_HOME = '/home/samq'
 const SURFACES = ['terminal', 'desktop', 'vscode'] as const
 const slashes = (path: string) => path.replace(/\\/g, '/')
-const flagOf = (home: string) => `${slashes(home)}/.claude/cide/screen-share.json`
+const flagOf = (home: string) => `${slashes(home)}/.claude/sinter/screen-share.json`
 const FLAG = flagOf(PROFILE)
 const LINUX_FLAG = flagOf(LINUX_HOME)
 
@@ -480,11 +480,11 @@ test('on Linux: the command writes the flag under HOME', async ($, on) => {
 
 test('on Linux with CLAUDE_CONFIG_DIR set: the flag is read and written there, not under HOME', async ($, on) => {
   const w = world(on, undefined, LINUX_HOME, { HOME: LINUX_HOME, CLAUDE_CONFIG_DIR: '/srv/cc/' })
-  w.files.set('/srv/cc/cide/screen-share.json', '{"on":true}')
+  w.files.set('/srv/cc/sinter/screen-share.json', '{"on":true}')
   await drawnText($, 'desktop', 'UserMessage', linuxRow)
   expect(w.seen.map(s => s.props.text)).toEqual(['look in /home/[user]/proj'])
   await $.command.run({ command: 'screen-share', args: 'off' } as never)
-  expect(JSON.parse(w.files.get('/srv/cc/cide/screen-share.json')!)).toEqual({ on: false })
+  expect(JSON.parse(w.files.get('/srv/cc/sinter/screen-share.json')!)).toEqual({ on: false })
   expect(w.files.has(LINUX_FLAG)).toBe(false)
 })
 

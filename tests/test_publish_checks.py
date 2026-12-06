@@ -1,5 +1,5 @@
 """j205 D4/D5 (spec docs/2026-11-27-two-repos-spec.md): the outgoing tree of a publish and the checks before its push
-(cidelib/publish_checks.py). Temp repos under tmp_path only; home and git config redirected; the private-names list
+(sinterlib/publish_checks.py). Temp repos under tmp_path only; home and git config redirected; the private-names list
 is a temp file of invented words. Fake keys are built from parts at run time: no key-shaped literal in this file."""
 import gzip
 import io
@@ -16,15 +16,15 @@ from pathlib import Path
 import pytest
 
 import helpers  # noqa: F401  (puts the repo root on sys.path)
-from cidelib import pack, proven, publish
-from cidelib import publish_checks as checks
-from cidelib.config import Refusal
+from sinterlib import pack, proven, publish
+from sinterlib import publish_checks as checks
+from sinterlib.config import Refusal
 
 ROOT = Path(__file__).resolve().parent.parent
 NOW = datetime(2026, 11, 27, 9, 30, 15, tzinfo=timezone.utc)
 EPOCH = int(NOW.timestamp())
 STAMP = '2026-11-27 09:30Z'
-PERSON = 'CIDE <cide@example.invalid>'
+PERSON = 'Sinter <sinter@example.invalid>'
 GITHUB = 'ghp_' + 'a' * 36
 BACKSLASH = chr(92)  # no backslash literal: written test text has lost them before
 NAMES = ['zebulon', '~quiddle']
@@ -33,8 +33,8 @@ NAMES_FILE = 'zebulon\n~quiddle = a stand-in\n# a comment line\n'
 IMAGE = bytes(range(256))
 TEMPLATE_FILES = {
     '.gitignore': 'private-names.local.txt\n',
-    'README.md': 'CIDE readme\n',
-    'cide.py': 'print("cide")\n',
+    'README.md': 'Sinter readme\n',
+    'sinter.py': 'print("sinter")\n',
     'docs/plan.md': 'owner plan\n',
     'docs/sub/deep.md': 'owner deep\n',
     'docs/macos-clone.md': 'colleague doc\n',
@@ -267,10 +267,10 @@ def test_c1_extra_path_refused(repo):
 
 def test_c1_stale_path_refused(repo):
     stale, _ = checks.build_tree(repo, head(repo))
-    good = commit(repo, {'README.md': 'newer readme\n', 'added.txt': 'added\n'}, remove=['cide.py'])
+    good = commit(repo, {'README.md': 'newer readme\n', 'added.txt': 'added\n'}, remove=['sinter.py'])
     reasons = checks.tree_matches(outgoing(repo, good, tree=stale))
     assert 'C1 README.md: differs from good (mode, type or object)' in reasons
-    assert 'C1 cide.py: in the outgoing tree, not in good minus the ignored paths' in reasons
+    assert 'C1 sinter.py: in the outgoing tree, not in good minus the ignored paths' in reasons
     assert 'C1 added.txt: in good, missing from the outgoing tree' in reasons
 
 
@@ -554,7 +554,7 @@ def test_build_tree_refuses_empty_ignored_set_with_owner_docs(repo):
 
 def test_c5_shared_tip_not_a_full_hash(repo):
     o = outgoing(repo, head(repo))
-    reasons = checks.identity_exact(replace(o, shared_tip='refs/cide/shared/main'))
+    reasons = checks.identity_exact(replace(o, shared_tip='refs/sinter/shared/main'))
     assert reasons == ['C5 shared tip: not a full hash']
 
 

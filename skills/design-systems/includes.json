@@ -1,11 +1,11 @@
 {
-  "systems/cide/design-system.json": "mods/design-system/cide/design-system.json",
-  "systems/cide/build/tokens.css": "mods/design-system/cide/build/tokens.css",
-  "systems/cide/build/design_tokens.py": "mods/design-system/cide/build/design_tokens.py",
-  "systems/cide/guidance/principles.md": "mods/design-system/cide/guidance/principles.md",
-  "systems/cide/guidance/components.md": "mods/design-system/cide/guidance/components.md",
-  "systems/cide/guidance/tone.md": "mods/design-system/cide/guidance/tone.md",
-  "systems/cide/fonts/JetBrainsMono-Regular.ttf": "mods/cide-extension/fonts/JetBrainsMono-Regular.ttf",
-  "systems/cide/fonts/JetBrainsMono-Bold.ttf": "mods/cide-extension/fonts/JetBrainsMono-Bold.ttf",
-  "systems/cide/fonts/OFL.txt": "mods/cide-extension/fonts/OFL.txt"
+  "systems/sinter/design-system.json": "mods/design-system/sinter/design-system.json",
+  "systems/sinter/build/tokens.css": "mods/design-system/sinter/build/tokens.css",
+  "systems/sinter/build/design_tokens.py": "mods/design-system/sinter/build/design_tokens.py",
+  "systems/sinter/guidance/principles.md": "mods/design-system/sinter/guidance/principles.md",
+  "systems/sinter/guidance/components.md": "mods/design-system/sinter/guidance/components.md",
+  "systems/sinter/guidance/tone.md": "mods/design-system/sinter/guidance/tone.md",
+  "systems/sinter/fonts/JetBrainsMono-Regular.ttf": "mods/sinter-extension/fonts/JetBrainsMono-Regular.ttf",
+  "systems/sinter/fonts/JetBrainsMono-Bold.ttf": "mods/sinter-extension/fonts/JetBrainsMono-Bold.ttf",
+  "systems/sinter/fonts/OFL.txt": "mods/sinter-extension/fonts/OFL.txt"
 }

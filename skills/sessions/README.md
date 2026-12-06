@@ -1,4 +1,4 @@
-# CIDE sessions skill
+# Sinter sessions skill
 
 Lets the Claude Code sessions working on one project find each other by name and hand each other work.
 A session's message address changes at every restart; its name does not. `/sessions` lists who is
@@ -22,10 +22,10 @@ answer waits without burning usage.
 
 ## Install or update on this machine
 
-CIDE installs it (this folder is `skills/sessions/` in CIDE; see CIDE's README):
+Sinter installs it (this folder is `skills/sessions/` in Sinter; see Sinter's README):
 
-    python "<cide>/cide.py" install
-    python "<cide>/cide.py" install --apply
+    python "<sinter>/sinter.py" install
+    python "<sinter>/sinter.py" install --apply
 
 On Linux use `python3`. Then, from inside a Claude session, check it:
 
@@ -33,7 +33,7 @@ On Linux use `python3`. Then, from inside a Claude session, check it:
 
 ## Take it to another machine
 
-Copy the whole CIDE folder across and follow "Install" in CIDE's README.
+Copy the whole Sinter folder across and follow "Install" in Sinter's README.
 
 ## Change it
 
@@ -42,7 +42,7 @@ same name, so anything in `~/.claude/skills/sessions/` is live in every session 
 then install:
 
     python -m pytest tests -q -p no:cacheprovider
-    python "<cide>/cide.py" install --apply
+    python "<sinter>/sinter.py" install --apply
 
 ## Files
 

@@ -1,5 +1,5 @@
 {
-  "cide-guard": {
+  "sinter-guard": {
     "enabled": true,
     "PreToolUse": [
       {
@@ -10,7 +10,7 @@
       }
     ]
   },
-  "cide-board": {
+  "sinter-board": {
     "enabled": true,
     "PreInvocation": [
       {"type": "command", "command": "{board_command} PreInvocation", "timeout": 5}

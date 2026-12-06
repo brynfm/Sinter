@@ -9,7 +9,7 @@ def _srgb_to_linear(value: float) -> float:
 
 
 def _cube_root(value: float) -> float:
-    """math.cbrt is Python 3.11+; CIDE's floor is 3.10."""
+    """math.cbrt is Python 3.11+; Sinter's floor is 3.10."""
     return math.copysign(abs(value) ** (1 / 3), value)
 
 

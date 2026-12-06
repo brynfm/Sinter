@@ -23,7 +23,7 @@ from test_project_json import setting as dropped_setting
 
 TOP_KEYS = ['schema_version', 'as_of', 'since', 'project', 'dates_rule', 'projects', 'jobs', 'merges',
             'merged_sessions']
-DATES_RULE = ("CIDE holds actual dates only: created, stage changes, closed, and a project's start and due; no "
+DATES_RULE = ("Sinter holds actual dates only: created, stage changes, closed, and a project's start and due; no "
               'planned task dates.')
 PROJECT_KEYS = ['id', 'handle', 'name', 'lead', 'start', 'due', 'state', 'percent', 'done', 'counted', 'phases',
                 'created_at', 'closed_at', 'closed_how', 'rank', 'history']

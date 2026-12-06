@@ -37,7 +37,7 @@ START_TOLERANCE_SECONDS = 5  # judged start = read time - listed age; the list q
 TOOL_CALL = re.compile(r'shell-snapshots[/\\]snapshot-|CLAUDE_CODE_SHELL_LAUNCHER_SCRIPT')
 PROGRAM = re.compile(r'"([^"]+)"|(\S+)')
 EVAL = re.compile(r"eval '(.*?)' \\?<")
-# CIDE's own `board --publish --loop`: a background command for its session's life by design (sessions_publish), so
+# Sinter's own `board --publish --loop`: a background command for its session's life by design (sessions_publish), so
 # never long-running by age; the handle limit still holds.
 PYTHON_PROGRAM = re.compile(r'python[\d.]*|py')
 # What --stop may end with no tool call's mark: a search, its shell gone, past MANY_HANDLES. Never another program.
@@ -182,7 +182,7 @@ def _runs_board_loop(row: Process) -> bool:
 
 
 def _only_the_loop(tree: list[Process], by_id: dict[int, Process]) -> bool:
-    """The tree is a CIDE `board --publish --loop` and what it started, under shells only: anything else in it (a
+    """The tree is a Sinter `board --publish --loop` and what it started, under shells only: anything else in it (a
     command chained beside the loop, a search that quotes it) keeps the age rule."""
     in_tree = {row.pid for row in tree}
     children = _children(tree)

@@ -13,12 +13,12 @@ from helpers import ROOT
 
 SESSION = '12345678-aaaa-bbbb-cccc-1234567890ab'
 NOTE = '# Handoff\n\nNext: ≠ → × done.\n'
-PATH_LINE = 'CIDE handoff file for this session: '
+PATH_LINE = 'Sinter handoff file for this session: '
 
 
 def handoff_file(tmp, session=SESSION):
     """j143: the permanent per-session note, under the (redirected) config root, outside any repo."""
-    return tmp / 'config' / 'cide' / 'handoffs' / session / 'handoff.md'
+    return tmp / 'config' / 'sinter' / 'handoffs' / session / 'handoff.md'
 
 
 def scratchpad_note(tmp, session=SESSION):
@@ -114,13 +114,13 @@ def test_the_new_file_wins_over_an_old_scratchpad_note(tmp_path):
 
 def test_with_no_config_dir_set_the_file_is_under_the_home_claude_folder(tmp_path):
     done, _, _ = run_py(tmp_path, payload(source='startup'), where=None, env_extra={'CLAUDE_CONFIG_DIR': ''})
-    expected = tmp_path / 'home' / '.claude' / 'cide' / 'handoffs' / SESSION / 'handoff.md'
+    expected = tmp_path / 'home' / '.claude' / 'sinter' / 'handoffs' / SESSION / 'handoff.md'
     assert done.stdout.decode('utf-8') == PATH_LINE + str(expected) + '\n'
 
 
 def test_in_the_usage_probe_the_hook_does_nothing(tmp_path):
-    # j74: `sessions.py usage --fable` starts a headless Claude Code with CIDE_USAGE_PROBE=1; its hooks stay silent.
-    done, note, hooks = run_py(tmp_path, payload(), env_extra={'CIDE_USAGE_PROBE': '1'})
+    # j74: `sessions.py usage --fable` starts a headless Claude Code with SINTER_USAGE_PROBE=1; its hooks stay silent.
+    done, note, hooks = run_py(tmp_path, payload(), env_extra={'SINTER_USAGE_PROBE': '1'})
     assert (done.returncode, done.stdout) == (0, b'')
     assert note.exists() and not (hooks / 'compact-handoff.log').exists()
 
@@ -429,7 +429,7 @@ def test_a_symlink_is_no_note(tmp_path, where):
 
 
 def test_the_per_user_temp_folder_is_searched_too(tmp_path, monkeypatch):
-    """`<temp>/claude-<uid>` is where a POSIX host keeps scratchpads (cidelib/settings.py, CIDE #20)."""
+    """`<temp>/claude-<uid>` is where a POSIX host keeps scratchpads (sinterlib/settings.py, CIDE #20)."""
     note, _, env = scene(tmp_path, where='scratchpad')
     monkeypatch.setattr(os, 'getuid', lambda: 1000, raising=False)
     moved = note.parents[4] / 'claude-1000' / 'c--Dev-X' / SESSION / 'scratchpad' / 'handoff.md'

@@ -183,8 +183,8 @@ def kept_days(settings: Mapping[str, object]) -> int:
     return value if valid else CLAUDE_DEFAULT_CLEANUP_DAYS  # type: ignore[return-value]
 
 
-# Claude Code's managed settings files, by system. Twin of MANAGED_FOLDERS in cidelib/config.py: this skill installs
-# alone and cannot import cidelib.
+# Claude Code's managed settings files, by system. Twin of MANAGED_FOLDERS in sinterlib/config.py: this skill installs
+# alone and cannot import sinterlib.
 MANAGED_FOLDERS = {'linux': ('/etc/claude-code',), 'darwin': ('/Library/Application Support/ClaudeCode',),
                    'win32': ('C:/Program Files/ClaudeCode',)}
 REMOTE_SETTINGS = 'remote-settings.json'  # server-managed settings Claude Code caches in its config folder

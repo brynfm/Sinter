@@ -8,7 +8,7 @@ mark (sessions_pi_identity), then assigns itself to a kill-on-close Job Object (
 test command inherit both.
 Record keys it reads (pi run writes them before launch): `job`, `project`, `title` (job title), `model` (model-list
 name), `piModel` (Pi's provider/id), `provider`, `thinking`, `tier`, `clone`, `brief` (copy outside the clone),
-`test` (command), `readOnly`; optional `session` (Pi session id, else `cide-<run>`), `sessionDir` (else
+`test` (command), `readOnly`; optional `session` (Pi session id, else `sinter-<run>`), `sessionDir` (else
 STATE/sessions), `resume` (first round resumes that session). It adds: `runnerPid`, `runnerStart`, `view`, `state`,
 `started`, `ended`, `reason`, `rounds`, `turns`, `tokens`, `costUsd` (every message_end), `costCheck`, `testExit`,
 `testOutput`, `piExit`, `commit`, `report`. Files beside the record: `<run>.guard.json`, `.stop` (pi stop), `.pi.txt`
@@ -48,7 +48,7 @@ from sessions_store import sanitize, title_of
 PI_COMMAND: list[str] | None = None  # test seam: the fake Pi; None -> [node, Pi's cli.js]
 RUNNER_SCRIPT = Path(__file__).resolve()  # test seam: a driver that sets PI_COMMAND, then calls main
 PI_DIR = Path(__file__).resolve().parent / 'pi'
-GUARD_TS = PI_DIR / 'cide-guard.ts'
+GUARD_TS = PI_DIR / 'sinter-guard.ts'
 GUARD_PY = PI_DIR / 'guard_pi.py'
 WORKER_MD = PI_DIR / 'worker.md'
 PI_PACKAGE_NAME = '@earendil-works/pi-coding-agent'
@@ -57,7 +57,7 @@ WORKER_TOOLS = 'read,grep,find,ls,edit,write'
 READ_ONLY_TOOLS = 'read,grep,find,ls'
 TOKEN_KEYS = ('input', 'output', 'cacheRead', 'cacheWrite')
 FAILED_STOPS = ('error', 'aborted', 'length')  # last assistant stopReason that fails a round (D2 I6)
-GUARD_UNAVAILABLE = 'CIDE guard unavailable'  # = pi/guard_pi.py UNAVAILABLE; Pi passes a block reason through as the
+GUARD_UNAVAILABLE = 'Sinter guard unavailable'  # = pi/guard_pi.py UNAVAILABLE; Pi passes a block reason through as the
 #   tool result's whole text (pi-agent-core agent-loop.js createErrorToolResult)
 GUARD_FAILURES_MOST = 3
 API_BILLED = True  # pi models add takes API-key providers only (D1): a zero cost with tokens = catalog miss
@@ -77,10 +77,10 @@ LAUNCH_FAILED = 'The Pi runner did not start (launcher exit {code}): {detail}'
 LAUNCH_REFUSED = 3  # the launcher's exit when it will not start the runner (NO_BREAKAWAY)
 NO_BREAKAWAY = ('this shell sits in a Job Object that keeps its children ({why}): a runner inside it would mark this '
                 'session a Pi worker for the whole run. Run pi run from a shell outside that job.')
-PI_FILES_MISSING = 'the runner cannot find {paths}: the CIDE install is incomplete'
+PI_FILES_MISSING = 'the runner cannot find {paths}: the Sinter install is incomplete'
 PR_SET_PDEATHSIG = 1  # Linux prctl option: a signal for the child when its parent thread ends
 STOP_ASKED = 'pi stop'
-GUARD_DOWN = 'the CIDE guard was unavailable {count} times in a row'
+GUARD_DOWN = 'the Sinter guard was unavailable {count} times in a row'
 PI_ABORTED = 'Pi aborted the round (agent_settled.aborted)'
 PI_STOP_REASON = 'Pi ended the round with stopReason {reason}'
 PI_UNSETTLED = "Pi's event stream ended without agent_settled"
@@ -154,9 +154,9 @@ def _pi_entry() -> list[str]:
 
 
 def pi_argv(record: dict[str, Any], resume: bool, prompt_file: Path) -> list[str]:
-    """Pi's flags (spec D3), all explicit: only the CIDE guard extension (-ne -e), no skills, prompts, themes, MCP or
+    """Pi's flags (spec D3), all explicit: only the Sinter guard extension (-ne -e), no skills, prompts, themes, MCP or
     approvals; the six file tools (read-only: four); the prompt as an @file."""
-    session = record.get('session') or f'cide-{record["run"]}'
+    session = record.get('session') or f'sinter-{record["run"]}'
     tools = READ_ONLY_TOOLS if record.get('readOnly') else WORKER_TOOLS
     return ['--mode', 'json', '-p', '--model', record['piModel'], '--thinking', record['thinking'],
             '--session-dir', str(record['sessionDir']), *(['--session', session] if resume else ['--session-id', session]),
@@ -169,7 +169,7 @@ def _inside(path: Path, folder: Path) -> bool:
 
 
 def write_guard_config(state: Path, run: str, python: str, clone: Path, brief: Path) -> Path:
-    """runs/<run>.guard.json for pi/cide-guard.ts (spec D5): {python, guard, clone, brief}, absolute, none inside the
+    """runs/<run>.guard.json for pi/sinter-guard.ts (spec D5): {python, guard, clone, brief}, absolute, none inside the
     clone (Pi's tools reach only the clone). Rewritten before every Pi round [m6]."""
     path = state / RUNS_FOLDER / f'{run}.guard.json'
     data = {'python': os.path.abspath(python), 'guard': str(GUARD_PY), 'clone': os.path.abspath(clone),
@@ -411,7 +411,7 @@ class _Runner:
         self.record.update({'state': 'running', 'runnerPid': os.getpid(), 'runnerStart': process_creation_time(os.getpid()),
                             'view': pid_view(), 'started': _stamp(), 'rounds': 0, 'turns': 0,
                             'tokens': dict(self.tally.tokens), 'costUsd': 0.0})
-        self.record.setdefault('session', f'cide-{self.run}')
+        self.record.setdefault('session', f'sinter-{self.run}')
         self.record.setdefault('sessionDir', str(self.state / 'sessions'))
         write_record(self.state, self.run, self.record)
         append_ledger(self.state, {'kind': 'start', 'run': self.run, **self.ledger_fields()})

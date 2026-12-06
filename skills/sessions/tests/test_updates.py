@@ -1,4 +1,4 @@
-"""Tests for `updates` (j18): what is new and touches CIDE, once; a failure loses nothing."""
+"""Tests for `updates` (j18): what is new and touches Sinter, once; a failure loses nothing."""
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -32,20 +32,20 @@ def get(url):
     return CHANGELOG if url == updates.CHANGELOG_URL else PAGE
 
 
-def cide_here(tmp_path):
-    (tmp_path / 'cide').mkdir(exist_ok=True)
+def sinter_here(tmp_path):
+    (tmp_path / 'sinter').mkdir(exist_ok=True)
     agreement(tmp_path)
     return tmp_path
 
 
-def agreement(cide):
-    """CIDE's own project set up for /sessions: where its board, which shows raised reports, is read."""
-    rules = cide / '.claude' / 'rules'
+def agreement(sinter):
+    """Sinter's own project set up for /sessions: where its board, which shows raised reports, is read."""
+    rules = sinter / '.claude' / 'rules'
     rules.mkdir(parents=True, exist_ok=True)
     (rules / 'sessions.md').write_text('# Working with the other sessions\n', encoding='utf-8')
 
 
-def test_only_announced_changes_that_touch_cide():
+def test_only_announced_changes_that_touch_sinter():
     lines = dict(updates.versions(CHANGELOG))['2.1.10']
     assert updates.relevant(lines) == ['- Added idle compaction in the terminal']
 
@@ -80,9 +80,9 @@ def test_by_hand_prints_and_records(tmp_path, capsys):
 
 def test_weekly_raises_once_then_waits(tmp_path, monkeypatch):
     raised = []
-    monkeypatch.setattr(updates, 'cide_folder', lambda claude: tmp_path)
+    monkeypatch.setattr(updates, 'sinter_folder', lambda claude: tmp_path)
     monkeypatch.setattr(updates, 'run_raise', lambda *args: raised.append(args))
-    claude = cide_here(tmp_path)
+    claude = sinter_here(tmp_path)
     assert updates.run_updates(claude, NOW, weekly=True, get=get, installed=lambda: None) == 0
     assert len(raised) == 1 and '2.1.10' in raised[0][2]
     assert updates.run_updates(claude, NOW + timedelta(days=6), weekly=True, get=get, installed=lambda: None) == 0
@@ -92,12 +92,12 @@ def test_weekly_raises_once_then_waits(tmp_path, monkeypatch):
 
 
 def test_a_failed_read_records_no_version_and_retries_next_day(tmp_path, monkeypatch):
-    monkeypatch.setattr(updates, 'cide_folder', lambda claude: tmp_path)
+    monkeypatch.setattr(updates, 'sinter_folder', lambda claude: tmp_path)
     def down(url):
         raise OSError('no network')
-    claude = cide_here(tmp_path)
+    claude = sinter_here(tmp_path)
     assert updates.run_updates(claude, NOW, weekly=True, get=down, installed=lambda: None) == 1
-    state = json.loads((claude / 'cide' / 'updates.json').read_text(encoding='utf-8'))
+    state = json.loads((claude / 'sinter' / 'updates.json').read_text(encoding='utf-8'))
     assert 'version' not in state
     assert not updates.is_due(state, NOW + timedelta(hours=23))
     assert updates.is_due(state, NOW + timedelta(days=1))
@@ -109,8 +109,8 @@ def test_a_page_with_no_table_is_a_failure_not_silence(tmp_path, capsys):
     assert 'no status table' in capsys.readouterr().out
 
 
-def test_no_cide_folder_never_reads_the_network(tmp_path, monkeypatch):
-    monkeypatch.setattr(updates, 'cide_folder', lambda claude: None)
+def test_no_sinter_folder_never_reads_the_network(tmp_path, monkeypatch):
+    monkeypatch.setattr(updates, 'sinter_folder', lambda claude: None)
     def forbidden(url):
         raise AssertionError('read the network')
     assert updates.run_updates(tmp_path, NOW, weekly=True, get=forbidden, installed=lambda: None) == 0
@@ -123,9 +123,9 @@ def down(url):
 def test_three_failed_weekly_runs_raise_one_report_and_a_fourth_none(tmp_path, monkeypatch):
     # F13: a failure printed to the detached scan's DEVNULL ended the feature with no notice
     raised = []
-    monkeypatch.setattr(updates, 'cide_folder', lambda claude: tmp_path)
+    monkeypatch.setattr(updates, 'sinter_folder', lambda claude: tmp_path)
     monkeypatch.setattr(updates, 'run_raise', lambda *args: raised.append(args))
-    claude = cide_here(tmp_path)
+    claude = sinter_here(tmp_path)
     for day in range(2):
         assert updates.run_updates(claude, NOW + timedelta(days=day), weekly=True, get=down, installed=lambda: None) == 1
     assert raised == []
@@ -138,11 +138,11 @@ def test_three_failed_weekly_runs_raise_one_report_and_a_fourth_none(tmp_path, m
 def test_the_failure_report_title_is_cut_like_its_body(tmp_path, monkeypatch):
     # M5: an HTTP reason or parse message can be long or carry control characters
     raised = []
-    monkeypatch.setattr(updates, 'cide_folder', lambda claude: tmp_path)
+    monkeypatch.setattr(updates, 'sinter_folder', lambda claude: tmp_path)
     monkeypatch.setattr(updates, 'run_raise', lambda *args: raised.append(args))
     def noisy(url):
         raise OSError('bad \x1b[31m' + 'x' * 1000)
-    claude = cide_here(tmp_path)
+    claude = sinter_here(tmp_path)
     for day in range(3):
         updates.run_updates(claude, NOW + timedelta(days=day), weekly=True, get=noisy, installed=lambda: None)
     title = raised[0][2]
@@ -152,20 +152,20 @@ def test_the_failure_report_title_is_cut_like_its_body(tmp_path, monkeypatch):
 def test_a_cut_short_read_counts_as_a_failure(tmp_path, monkeypatch):
     # M5: http.client.IncompleteRead is no OSError: it escaped the catch and was never counted in the streak
     import http.client
-    monkeypatch.setattr(updates, 'cide_folder', lambda claude: tmp_path)
+    monkeypatch.setattr(updates, 'sinter_folder', lambda claude: tmp_path)
     def short(url):
         raise http.client.IncompleteRead(b'part')
-    claude = cide_here(tmp_path)
+    claude = sinter_here(tmp_path)
     assert updates.run_updates(claude, NOW, weekly=True, get=short, installed=lambda: None) == 1
-    state = json.loads((claude / 'cide' / 'updates.json').read_text(encoding='utf-8'))
+    state = json.loads((claude / 'sinter' / 'updates.json').read_text(encoding='utf-8'))
     assert state['failed']['count'] == 1
 
 
 def test_a_good_run_ends_the_failure_streak(tmp_path, monkeypatch):
     raised = []
-    monkeypatch.setattr(updates, 'cide_folder', lambda claude: tmp_path)
+    monkeypatch.setattr(updates, 'sinter_folder', lambda claude: tmp_path)
     monkeypatch.setattr(updates, 'run_raise', lambda *args: raised.append(args))
-    claude = cide_here(tmp_path)
+    claude = sinter_here(tmp_path)
     for day in range(2):
         updates.run_updates(claude, NOW + timedelta(days=day), weekly=True, get=down, installed=lambda: None)
     assert updates.run_updates(claude, NOW + timedelta(days=2), weekly=True, get=get, installed=lambda: None) == 0
@@ -175,10 +175,10 @@ def test_a_good_run_ends_the_failure_streak(tmp_path, monkeypatch):
     assert raised == []  # two failures since the good run: no streak of three yet
 
 
-def test_a_machine_whose_cide_folder_is_not_set_up_for_sessions_fetches_nothing(tmp_path, monkeypatch):
-    # F13: CIDE's raised reports show only on CIDE's own board, which needs its project set up for /sessions
-    monkeypatch.setattr(updates, 'cide_folder', lambda claude: tmp_path / 'cide-clone')
-    (tmp_path / 'cide-clone').mkdir()
+def test_a_machine_whose_sinter_folder_is_not_set_up_for_sessions_fetches_nothing(tmp_path, monkeypatch):
+    # F13: Sinter's raised reports show only on Sinter's own board, which needs its project set up for /sessions
+    monkeypatch.setattr(updates, 'sinter_folder', lambda claude: tmp_path / 'sinter-clone')
+    (tmp_path / 'sinter-clone').mkdir()
 
     def forbidden(url):
         raise AssertionError('read the network')

@@ -91,7 +91,7 @@ Board commands (T = one line of text, quoted; F = a file):
 - this chat stops working here: {prefix} ag leave"""
 BRIDGE_DUE = 'rules bridge {state}: a Claude session runs sessions.py bridge --apply in {project}'
 PASTE_LEAD = 'Paste this once into the Antigravity chat that takes the role:'
-PASTE_TEXT = 'Run `{prefix} ag join --role {role}` in this main chat, then read the cide-inbox skill and follow it.'
+PASTE_TEXT = 'Run `{prefix} ag join --role {role}` in this main chat, then read the sinter-inbox skill and follow it.'
 
 
 def row_id(conversation: str) -> str:

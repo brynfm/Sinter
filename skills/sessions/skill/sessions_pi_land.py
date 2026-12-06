@@ -34,10 +34,10 @@ PROTECTED_LAND = ('.claude/', 'CLAUDE.md', 'hooks/')  # spec D6; a folder (/) at
 GIT_PREFIX = '.git'  # any path part starting so: .gitattributes, .gitignore, .gitmodules, .github/
 TEST_MAP = '.claude/tests.json'  # the project's test map (testing skill)
 BRANCH = re.compile(r'pi/' + RUN.pattern)
-SESSION = re.compile(r'cide-' + RUN.pattern)
+SESSION = re.compile(r'sinter-' + RUN.pattern)
 LAND_COMMAND = 'pi land'  # the landing lock's holder text
 NO_AUTOSTASH = ('-c', 'merge.autoStash=false')  # a user's autoStash would stash, reset and re-apply main's tree
-MERGE_IDENTITY = ('-c', 'user.name=CIDE pi land', '-c', 'user.email=pi-land@cide.invalid')  # only a repo with none
+MERGE_IDENTITY = ('-c', 'user.name=Sinter pi land', '-c', 'user.email=pi-land@sinter.invalid')  # only a repo with none
 IN_PROGRESS = ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply')  # in the git dir
 DIRTY_SHOWN = 5  # main's changed paths named in DIRTY
 FETCH = ('fetch', '--quiet', '--no-tags', '--no-recurse-submodules')
@@ -648,7 +648,7 @@ def _drop_diff_ref(record: Mapping[str, Any], run: str) -> str | None:
 
 def _transcripts(state: Path, record: Mapping[str, Any], run: str) -> list[Path]:
     """The run's Pi session files: `*_<session>.jsonl` in its session folder, when that lies under {pi_state}."""
-    folder, session = record.get('sessionDir'), record.get('session') or f'cide-{run}'
+    folder, session = record.get('sessionDir'), record.get('session') or f'sinter-{run}'
     if not isinstance(folder, str) or not isinstance(session, str) or not SESSION.fullmatch(session):
         return []
     if not _inside(Path(folder), state):

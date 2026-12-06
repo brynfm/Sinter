@@ -30,7 +30,7 @@ def temp_home(tmp_path, monkeypatch):
     fake.mkdir()
     monkeypatch.setenv('HOME', str(fake))
     monkeypatch.setenv('USERPROFILE', str(fake))
-    monkeypatch.delenv('CIDE_PROBE_DIR', raising=False)
+    monkeypatch.delenv('SINTER_PROBE_DIR', raising=False)
     monkeypatch.delenv('CLAUDE_CONFIG_DIR', raising=False)
     return fake
 
@@ -38,7 +38,7 @@ def temp_home(tmp_path, monkeypatch):
 def run_hook(event, payload, folder, env_extra=None, raw=None):
     """probe_hook.main in process; (exit code, stdout text, sleeps)."""
     out, sleeps = io.StringIO(), []
-    env = {'CIDE_PROBE_DIR': str(folder), 'PATH': 'x', **(env_extra or {})}
+    env = {'SINTER_PROBE_DIR': str(folder), 'PATH': 'x', **(env_extra or {})}
     code = probe_hook.main(['probe_hook.py', event], stdin=json.dumps(payload) if raw is None else raw, env=env,
                            out=out, sleep=sleeps.append, home=folder.parent)
     return code, out.getvalue(), sleeps
@@ -48,9 +48,9 @@ def test_probe_folder_comes_from_the_callers_home(tmp_path):
     home = tmp_path / 'caller-home'
     out = io.StringIO()
     assert probe_hook.main(['probe_hook.py', 'Stop'], stdin='{}', env={'PATH': 'x'}, out=out, home=home) == 0
-    assert (home / '.gemini' / 'cide' / 'probe' / 'hook.log').exists()
-    assert probe_hook.probe_dir({}, home) == home / '.gemini' / 'cide' / 'probe'
-    assert probe_hook.probe_dir({'CIDE_PROBE_DIR': 'elsewhere'}, home) == Path('elsewhere')
+    assert (home / '.gemini' / 'sinter' / 'probe' / 'hook.log').exists()
+    assert probe_hook.probe_dir({}, home) == home / '.gemini' / 'sinter' / 'probe'
+    assert probe_hook.probe_dir({'SINTER_PROBE_DIR': 'elsewhere'}, home) == Path('elsewhere')
     assert not (tmp_path / 'fake-home' / '.gemini').exists()
 
 
@@ -105,10 +105,10 @@ def test_reply_denies_the_probe_file():
     def write(path, name='write_to_file'):
         return {'toolCall': {'name': name, 'args': {'TargetFile': path, 'CodeContent': 'x'}}}
 
-    denied = json.loads(probe_hook.reply('PreToolUse', write('C:/Dev/CIDE/cide-probe-deny.txt'), set()))
+    denied = json.loads(probe_hook.reply('PreToolUse', write('C:/Dev/Sinter/sinter-probe-deny.txt'), set()))
     assert denied['decision'] == 'deny'
-    assert probe_hook.reply('PreToolUse', write('C:/Dev/CIDE/other.txt'), set()) == ''
-    assert probe_hook.reply('PreToolUse', write('cide-probe-deny.txt', 'view_file'), set()) == ''
+    assert probe_hook.reply('PreToolUse', write('C:/Dev/Sinter/other.txt'), set()) == ''
+    assert probe_hook.reply('PreToolUse', write('sinter-probe-deny.txt', 'view_file'), set()) == ''
 
 
 def fail_payload(command):
@@ -121,10 +121,10 @@ def fail_payload(command):
     ('fail-junk', lambda code, out, sleeps: code == 0 and out and not out.lstrip().startswith(('{', '[')))])
 def test_fail_modes(tmp_path, flag, check):
     (tmp_path / flag).write_text('', encoding='utf-8')
-    assert check(*run_hook('PreToolUse', fail_payload('echo cide-probe-fail now'), tmp_path))
+    assert check(*run_hook('PreToolUse', fail_payload('echo sinter-probe-fail now'), tmp_path))
     # a command without the mark, or another tool, is left alone
     assert run_hook('PreToolUse', fail_payload('echo hello'), tmp_path) == (0, '', [])
-    other = {'toolCall': {'name': 'view_file', 'args': {'CommandLine': 'cide-probe-fail'}}}
+    other = {'toolCall': {'name': 'view_file', 'args': {'CommandLine': 'sinter-probe-fail'}}}
     assert run_hook('PreToolUse', other, tmp_path) == (0, '', [])
 
 
@@ -134,7 +134,7 @@ def test_hook_never_raises(tmp_path):
     assert run_hook('SessionStart', {}, tmp_path, raw='{not json')[:2] == (0, '')
     assert run_hook('SessionStart', {}, blocker / 'sub', raw='[1, 2]')[:2] == (0, '')  # unwritable log folder
     ran = subprocess.run([sys.executable, str(PROBE / 'probe_hook.py'), 'PreToolUse'], input=b'\xff\xfe junk',
-                         capture_output=True, env={**os.environ, 'CIDE_PROBE_DIR': str(blocker / 'x')}, timeout=60)
+                         capture_output=True, env={**os.environ, 'SINTER_PROBE_DIR': str(blocker / 'x')}, timeout=60)
     assert (ran.returncode, ran.stdout) == (0, b'')
 
 
@@ -145,16 +145,16 @@ def tree(home):
 
 def test_install_plan_apply_rerun_remove(tmp_path, capsys):
     home = tmp_path / 'home'
-    bystander = home / '.gemini' / 'config' / 'plugins' / 'cide' / 'x'
+    bystander = home / '.gemini' / 'config' / 'plugins' / 'sinter' / 'x'
     bystander.parent.mkdir(parents=True)
     bystander.write_text('keep', encoding='utf-8')
     before = tree(home)
     files = install_probe.plan(home, ROOT, PYTHON)
     names = {p.relative_to(home / '.gemini').as_posix() for p in files}
-    assert {'config/plugins/cide-probe/plugin.json', 'config/plugins/cide-probe/hooks.json',
-            'config/plugins/cide-probe/scripts/probe_hook.py', 'config/sidecars/cide-probe/sidecar.json',
-            'config/sidecars/cide-probe/probe_sidecar.py', 'cide/probe/installed.json'} <= names
-    assert not any(name.startswith('config/plugins/cide/') for name in names)
+    assert {'config/plugins/sinter-probe/plugin.json', 'config/plugins/sinter-probe/hooks.json',
+            'config/plugins/sinter-probe/scripts/probe_hook.py', 'config/sidecars/sinter-probe/sidecar.json',
+            'config/sidecars/sinter-probe/probe_sidecar.py', 'sinter/probe/installed.json'} <= names
+    assert not any(name.startswith('config/plugins/sinter/') for name in names)
 
     argv = ['--home', str(home), '--python', PYTHON]
     assert install_probe.main(argv) == 0  # plan only
@@ -168,12 +168,12 @@ def test_install_plan_apply_rerun_remove(tmp_path, capsys):
     assert install_probe.main(argv + ['--apply']) == 0
     assert 'nothing to write' in capsys.readouterr().out
     assert {p: p.stat().st_mtime_ns for p in files} == stamps
-    record = json.loads((home / '.gemini' / 'cide' / 'probe' / 'installed.json').read_text(encoding='utf-8'))
-    assert (home / '.gemini' / 'config' / 'plugins' / 'cide-probe' / 'plugin.json').as_posix() in record['paths']
+    record = json.loads((home / '.gemini' / 'sinter' / 'probe' / 'installed.json').read_text(encoding='utf-8'))
+    assert (home / '.gemini' / 'config' / 'plugins' / 'sinter-probe' / 'plugin.json').as_posix() in record['paths']
     assert not any(data.startswith(b'\xef\xbb\xbf') for data in files.values())
 
-    (home / '.gemini' / 'cide' / 'probe' / 'hook.log').write_text('{}', encoding='utf-8')
-    for folder in ('config/plugins/cide-probe/scripts', 'config/sidecars/cide-probe'):  # a run's bytecode
+    (home / '.gemini' / 'sinter' / 'probe' / 'hook.log').write_text('{}', encoding='utf-8')
+    for folder in ('config/plugins/sinter-probe/scripts', 'config/sidecars/sinter-probe'):  # a run's bytecode
         cache = home / '.gemini' / folder / '__pycache__'
         cache.mkdir()
         (cache / 'x.pyc').write_bytes(b'x')
@@ -191,7 +191,7 @@ def test_install_refuses_a_symlinked_target(tmp_path, monkeypatch, has_isjunctio
     elsewhere.mkdir()
     plugins = home / '.gemini' / 'config' / 'plugins'
     plugins.mkdir(parents=True)
-    link = plugins / 'cide-probe'
+    link = plugins / 'sinter-probe'
     try:
         os.symlink(elsewhere, link, target_is_directory=True)
     except (OSError, NotImplementedError):
@@ -208,7 +208,7 @@ def test_remove_refuses_a_record_outside_the_home(tmp_path):
     home = tmp_path / 'home'
     victim = tmp_path / 'victim.txt'
     victim.write_text('keep', encoding='utf-8')
-    record = home / '.gemini' / 'cide' / 'probe' / 'installed.json'
+    record = home / '.gemini' / 'sinter' / 'probe' / 'installed.json'
     record.parent.mkdir(parents=True)
     record.write_text(json.dumps({'paths': [victim.as_posix()]}), encoding='utf-8')
     assert install_probe.main(['--home', str(home), '--remove']) == 2
@@ -221,7 +221,7 @@ def test_remove_refuses_a_record_outside_the_home(tmp_path):
 
 def test_remove_with_no_record_says_so_and_lists_what_it_sees(tmp_path, capsys):
     home = tmp_path / 'home'
-    left = home / '.gemini' / 'config' / 'plugins' / 'cide-probe' / 'plugin.json'
+    left = home / '.gemini' / 'config' / 'plugins' / 'sinter-probe' / 'plugin.json'
     left.parent.mkdir(parents=True)
     left.write_text('{}', encoding='utf-8')
     assert install_probe.main(['--home', str(home), '--remove']) == 0
@@ -234,11 +234,11 @@ def test_remove_with_no_record_says_so_and_lists_what_it_sees(tmp_path, capsys):
 
 def test_hooks_template_names_all_six_events(tmp_path):
     files = install_probe.plan(tmp_path, ROOT, PYTHON)
-    hooks = json.loads(files[tmp_path / '.gemini' / 'config' / 'plugins' / 'cide-probe' / 'hooks.json'])
-    assert list(hooks) == ['cide-probe']
-    script = (tmp_path / '.gemini' / 'config' / 'plugins' / 'cide-probe' / 'scripts' / 'probe_hook.py').as_posix()
+    hooks = json.loads(files[tmp_path / '.gemini' / 'config' / 'plugins' / 'sinter-probe' / 'hooks.json'])
+    assert list(hooks) == ['sinter-probe']
+    script = (tmp_path / '.gemini' / 'config' / 'plugins' / 'sinter-probe' / 'scripts' / 'probe_hook.py').as_posix()
     for event in EVENTS:
-        entries = hooks['cide-probe'][event]
+        entries = hooks['sinter-probe'][event]
         handlers = entries[0]['hooks'] if event in ('PreToolUse', 'PostToolUse') else entries
         assert len(handlers) == 1
         assert handlers[0]['command'] == f'{install_probe.hook_command(PYTHON, script)} {event}'
@@ -248,14 +248,14 @@ def test_hooks_template_names_all_six_events(tmp_path):
 
 def test_prompt_and_sidecar_are_filled(tmp_path):
     files = install_probe.plan(tmp_path, ROOT, PYTHON)
-    prompt = files[tmp_path / '.gemini' / 'cide' / 'probe' / 'PROMPT.md'].decode('utf-8')
+    prompt = files[tmp_path / '.gemini' / 'sinter' / 'probe' / 'PROMPT.md'].decode('utf-8')
     sessions = (tmp_path / '.claude' / 'skills' / 'sessions' / 'sessions.py').as_posix()
     assert f'command({PYTHON} {sessions})' in prompt and f'{PYTHON} --version' in prompt
-    assert 'cide-probe-deny.txt' in prompt and '{' not in prompt.replace('{}', '')
+    assert 'sinter-probe-deny.txt' in prompt and '{' not in prompt.replace('{}', '')
     assert prompt.startswith('<!-- Follows ')  # names the doc it follows
-    sidecar = json.loads(files[tmp_path / '.gemini' / 'config' / 'sidecars' / 'cide-probe' / 'sidecar.json'])
+    sidecar = json.loads(files[tmp_path / '.gemini' / 'config' / 'sidecars' / 'sinter-probe' / 'sidecar.json'])
     assert sidecar['command'] == PYTHON and sidecar['args'][0] == '-B'  # no __pycache__ beside the installed files
-    assert sidecar['args'][1].endswith('cide-probe/probe_sidecar.py')
+    assert sidecar['args'][1].endswith('sinter-probe/probe_sidecar.py')
     assert '_comment' not in sidecar
 
 
@@ -285,7 +285,7 @@ def test_sidecar_logs_names_and_exit_codes(tmp_path, monkeypatch):
     assert kinds == ['start', 'heartbeat', 'wake']
     assert lines[2]['exit_code'] == 0 and lines[2]['conversation'] == 'c1'
     logged = (folder / 'sidecar.log').read_text(encoding='utf-8')
-    assert 'CIDE probe wake' not in logged and 'SECRET-TOK' not in logged and 'ANTIGRAVITY_CSRF_TOKEN' in logged
+    assert 'Sinter probe wake' not in logged and 'SECRET-TOK' not in logged and 'ANTIGRAVITY_CSRF_TOKEN' in logged
     assert not (folder / 'wake-target').exists()
     probe_sidecar.run(folder, loops=1, clock=lambda: float(next(ticks)), sleep=lambda seconds: None, env={})
     assert calls.read_text(encoding='utf-8').split().count('send-message') == 1  # no target left: no second call
@@ -305,7 +305,7 @@ def test_prompt_sessions_path_honours_claude_config_dir(tmp_path, monkeypatch):
     config = tmp_path / 'elsewhere' / 'claude-config'
     monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(config))
     files = install_probe.plan(tmp_path, ROOT, PYTHON)
-    prompt = files[tmp_path / '.gemini' / 'cide' / 'probe' / 'PROMPT.md'].decode('utf-8')
+    prompt = files[tmp_path / '.gemini' / 'sinter' / 'probe' / 'PROMPT.md'].decode('utf-8')
     assert (config / 'skills' / 'sessions' / 'sessions.py').as_posix() in prompt
     assert '.claude/skills' not in prompt
 
@@ -419,16 +419,16 @@ def test_record_bypass_key():
 
 def test_prompt_l1_is_installed_and_filled(tmp_path):
     files = install_probe.plan(tmp_path, ROOT, PYTHON)
-    prompt = files[tmp_path / '.gemini' / 'cide' / 'probe' / 'PROMPT-L1.md'].decode('utf-8')
+    prompt = files[tmp_path / '.gemini' / 'sinter' / 'probe' / 'PROMPT-L1.md'].decode('utf-8')
     sessions = (tmp_path / '.claude' / 'skills' / 'sessions' / 'sessions.py').as_posix()
     assert f'{PYTHON} {sessions} external' in prompt
     root = ROOT.as_posix()
     assert (f'& "{PYTHON}" "{root}/harness/antigravity/probe/sandbox_probe.py" --workspace "{root}"'
-            in prompt)  # PowerShell form: quoted paths, the CIDE root as the workspace
-    assert 'CIDE probe:' in prompt and 'cide-probe-fail' in prompt and 'ANTIGRAVITY_' in prompt
+            in prompt)  # PowerShell form: quoted paths, the Sinter root as the workspace
+    assert 'Sinter probe:' in prompt and 'sinter-probe-fail' in prompt and 'ANTIGRAVITY_' in prompt
     assert '{' not in prompt and '40%' in prompt
-    record = json.loads(files[tmp_path / '.gemini' / 'cide' / 'probe' / 'installed.json'])
-    assert (tmp_path / '.gemini' / 'cide' / 'probe' / 'PROMPT-L1.md').as_posix() in record['paths']
+    record = json.loads(files[tmp_path / '.gemini' / 'sinter' / 'probe' / 'installed.json'])
+    assert (tmp_path / '.gemini' / 'sinter' / 'probe' / 'PROMPT-L1.md').as_posix() in record['paths']
 
 
 def test_sandbox_probe_keeps_files_it_did_not_make(tmp_path, monkeypatch):

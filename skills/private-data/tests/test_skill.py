@@ -10,7 +10,7 @@ PRIVATE_DATA = HERE.parent
 ROOT = PRIVATE_DATA.parent.parent
 sys.path.insert(0, str(ROOT))
 
-from cidelib import chat_pack  # noqa: E402
+from sinterlib import chat_pack  # noqa: E402
 
 SKILL = PRIVATE_DATA / 'skill'
 SKILL_MD = SKILL / 'SKILL.md'

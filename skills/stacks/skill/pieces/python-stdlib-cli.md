@@ -3,7 +3,7 @@ name: python-stdlib-cli
 kind: piece
 realm: tools
 status: proven
-proven_by: CIDE
+proven_by: Sinter
 description: CLI tools in Python standard library only, SQLite via sqlite3, pytest: run on any machine.
 ---
 
@@ -24,11 +24,11 @@ description: CLI tools in Python standard library only, SQLite via sqlite3, pyte
 
 ## Lessons
 
-- Windows text writes turned LF into CRLF -> write binary with LF (CIDE, 2026-10).
+- Windows text writes turned LF into CRLF -> write binary with LF (Sinter, 2026-10).
 
 ## Proven by
 
-- CIDE: every script and CLI of the tooling repo; several machines; since 2026-10.
+- Sinter: every script and CLI of the tooling repo; several machines; since 2026-10.
 
 ## Instead
 

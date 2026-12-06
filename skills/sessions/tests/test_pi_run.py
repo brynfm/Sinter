@@ -53,7 +53,7 @@ sys.exit(sessions.main(sys.argv[2:], {**os.environ, **seams['env']}))
 
 class Pi:
     def __init__(self, tmp_path, monkeypatch, jobs=7, fix_rounds=1):
-        self.root, self.state = tmp_path, Path(os.environ['CIDE_PI_STATE'])
+        self.root, self.state = tmp_path, Path(os.environ['SINTER_PI_STATE'])
         self.project = git_project(tmp_path, monkeypatch)
         (tmp_path / '.gitconfig').write_text('[user]\n\tname = Pi Test\n\temail = pi@example.invalid\n', encoding='utf-8')
         (self.project / 'app.txt').write_text('old', encoding='utf-8')
@@ -386,9 +386,9 @@ def test_resume_same_clone_same_session(tmp_path, monkeypatch):
         assert pi.run(wait=True, extra=('--resume', 'j7-1')) == 0
         first, second = pi.record('j7-1'), pi.record('j7-2')
         assert (second['clone'], second['session'], second['resumeOf'], second['branch']) == (
-            first['clone'], 'cide-j7-1', 'j7-1', 'pi/j7-1')
+            first['clone'], 'sinter-j7-1', 'j7-1', 'pi/j7-1')
         calls = pi.calls()
-        assert calls[1]['argv'][calls[1]['argv'].index('--session') + 1] == 'cide-j7-1'
+        assert calls[1]['argv'][calls[1]['argv'].index('--session') + 1] == 'sinter-j7-1'
         assert '--session-id' not in calls[1]['argv'] and os.path.samefile(calls[0]['cwd'], calls[1]['cwd'])
         assert git(Path(first['clone']), 'log', '--format=%s', '-1') == 'pi j7-2: Fix the parser'
     finally:

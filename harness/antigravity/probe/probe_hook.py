@@ -1,11 +1,11 @@
-"""CIDE probe hook for Antigravity (S0a): logs NAMES only, never values, to learn how hooks behave (stdlib only).
+"""Sinter probe hook for Antigravity (S0a): logs NAMES only, never values, to learn how hooks behave (stdlib only).
 Follows agy-customizations/docs/hooks.md (Antigravity builtin skill): JSON on stdin, JSON on stdout, camelCase.
 Logs: event, payload key names, tool name, env variable NAMES, conversation id, ancestor process names, duration,
 start_ms (own process start to body start; Windows only), bypass_sandbox (tool args hold a BypassSandbox key: the
 value is never read), outcome. Never: lastUserInput, tool args values, env values, paths.
-Behaviour switches = empty flag files in the probe folder (CIDE_PROBE_DIR, else <home>/.gemini/cide/probe):
+Behaviour switches = empty flag files in the probe folder (SINTER_PROBE_DIR, else <home>/.gemini/sinter/probe):
   inject-on -> SessionStart/PreInvocation print injectSteps; fail-timeout / fail-exit1 / fail-junk -> misbehave on a
-  run_command whose command holds `cide-probe-fail`. PreToolUse on a write tool naming `cide-probe-deny.txt` -> deny.
+  run_command whose command holds `sinter-probe-fail`. PreToolUse on a write tool naming `sinter-probe-deny.txt` -> deny.
 Always exits 0 and prints nothing on any error, except the deliberate fail-exit1 (exit 1)."""
 import json
 import os
@@ -18,8 +18,8 @@ HOOK_TIMEOUT_SECONDS = 5  # same as hooks.json
 LOG_NAME = 'hook.log'
 FLAG_NAMES = ('inject-on', 'fail-timeout', 'fail-exit1', 'fail-junk')
 INJECT_EVENTS = ('SessionStart', 'PreInvocation')
-DENY_MARK = 'cide-probe-deny.txt'
-FAIL_MARK = 'cide-probe-fail'
+DENY_MARK = 'sinter-probe-deny.txt'
+FAIL_MARK = 'sinter-probe-fail'
 WRITE_TOOL_WORDS = ('write', 'replace', 'edit', 'create')  # unverified: Antigravity's write tool names
 COMMAND_KEYS = ('CommandLine', 'commandLine', 'command', 'cmd')
 MAX_ANCESTORS = 12
@@ -27,9 +27,9 @@ PS_TIMEOUT_SECONDS = 2  # under the hook's budget: a slow `ps` must not eat it
 
 
 def probe_dir(env, home):
-    """The probe folder: CIDE_PROBE_DIR, else under `home`, which the caller names (tests pass a temp one)."""
-    given = env.get('CIDE_PROBE_DIR')
-    return Path(given) if given else Path(home) / '.gemini' / 'cide' / 'probe'
+    """The probe folder: SINTER_PROBE_DIR, else under `home`, which the caller names (tests pass a temp one)."""
+    given = env.get('SINTER_PROBE_DIR')
+    return Path(given) if given else Path(home) / '.gemini' / 'sinter' / 'probe'
 
 
 def read_flags(folder):
@@ -118,13 +118,13 @@ def _fail_mode(payload, flags):
 def reply(event, payload, flags):
     """stdout text for the event; '' = print nothing."""
     if event in INJECT_EVENTS and 'inject-on' in flags:
-        text = f'CIDE probe: injected at {event}.'
+        text = f'Sinter probe: injected at {event}.'
         return json.dumps({'injectSteps': [{'systemMessage': {'systemMessage': text}}]})
     if event == 'PreToolUse':
         name = _tool_call(payload).get('name')
         if isinstance(name, str) and any(word in name.lower() for word in WRITE_TOOL_WORDS):
             if any(isinstance(value, str) and DENY_MARK in value for value in _args(payload).values()):
-                return json.dumps({'decision': 'deny', 'reason': 'CIDE probe: this file is the deny test.'})
+                return json.dumps({'decision': 'deny', 'reason': 'Sinter probe: this file is the deny test.'})
     return ''
 
 

@@ -48,7 +48,7 @@ def job_kind(title: str, plan_file: str | None, plan_total: int | None) -> str:
 
 def project_key_of(root: PurePath) -> str:
     """The folder under {claude}/projects Claude Code keeps a project's transcripts in: its path with every character
-    but a letter or digit as '-' (C:/Dev/CIDE -> C--Dev-CIDE)."""
+    but a letter or digit as '-' (C:/Dev/Sinter -> C--Dev-Sinter)."""
     return re.sub(r'[^A-Za-z0-9]', '-', str(root))
 
 

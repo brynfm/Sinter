@@ -38,7 +38,7 @@ def snapshot(root):
 
 
 def handoff(root, sid, text='Where I stand.'):
-    path = root / 'cide' / 'handoffs' / sid / 'handoff.md'
+    path = root / 'sinter' / 'handoffs' / sid / 'handoff.md'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding='utf-8')
     return path

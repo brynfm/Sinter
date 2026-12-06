@@ -255,10 +255,10 @@ const cacheText = (s              , board       )         => {
 
 // ---- Header ------------------------------------------------------------------------------------------------------
 
-// j23: the theme the board wears in the side bar. Another light theme gets the light plain theme, else CIDE's.
-const THEMES = [['cide', 'CIDE'], ['light', 'Light'], ['dark', 'Dark']]
+// j23: the theme the board wears in the side bar. Another light theme gets the light plain theme, else Sinter's.
+const THEMES = [['sinter', 'Sinter'], ['light', 'Light'], ['dark', 'Dark']]
 const themeForVsCode = (name                    , light         )         =>
-  name === 'CIDE Light' ? 'light' : name === 'CIDE Dark' ? 'dark' : light ? 'light' : 'cide'
+  name === 'Sinter Light' ? 'light' : name === 'Sinter Dark' ? 'dark' : light ? 'light' : 'sinter'
 
 // j33: a browser tab's theme. VS Code's choice, unless this browser picked another while that choice stood (`saved`:
 // `<picked> <VS Code's theme then>`). No VS Code here: the pick stands.
@@ -266,7 +266,7 @@ const browserTheme = (follow                    , saved                    )    
   const known = (name                    )          => THEMES.some(([key]) => key === name)
   const [picked, when = ''] = (saved ?? '').split(' ')
   if (known(picked) && when === (follow ?? '')) return picked
-  return known(follow) ? follow           : 'cide'
+  return known(follow) ? follow           : 'sinter'
 }
 
 // The header's Roadmap link. `missing`: no page yet, the click says so. No board or older data: unknown, it just opens.
@@ -884,7 +884,7 @@ const fableText = (fable                          , guard                   , no
   if (!guard) return used === null ? null : head
   // sessions_fable.py's wording: the setting named, what it fell back to
   const share = guard.shareSource === 'setting' ? `share ${guard.share}%`
-    : `CIDE_FABLE_SHARE ${guard.shareSource === 'default' ? 'not set' : 'unreadable'}: ${guard.share}`
+    : `SINTER_FABLE_SHARE ${guard.shareSource === 'default' ? 'not set' : 'unreadable'}: ${guard.share}`
   // j108 owner change: the pace note is an indication from the board (sessions_fable.ahead_of_even_pace), no verdict reads it
   return `${head} (${share})${opus}${guard.aheadOfPace ? ', ahead of even pace' : ''}`
 }
@@ -1283,7 +1283,7 @@ const needsOf = (board       )         => {
     if (g.openMe && !g.coordinator && !g.transcriptGone)
       out.push({ id: null, term: null, name: g.name || `(no name) ${String(g.id).slice(0, 8)}`, space: g.space || null,
         question: openMeText(g, board.lineMax), age: null, job: null, closed: g.id })
-  // CIDE work raised from anywhere: yours to take up or drop, no session holds it (j1). A file's or an issue's title.
+  // Sinter work raised from anywhere: yours to take up or drop, no session holds it (j1). A file's or an issue's title.
   for (const r of board.raised ?? []) {
     const age = (Date.now() - ms(r.at)) / MIN
     out.push({ id: null, term: null, name: 'Raised', space: null, question: `${r.where}: ${r.title}`, raised: r.where,
@@ -2488,7 +2488,7 @@ const accept = (next         )       => {
 // Board page part, the entry (last): the test's exports, then the page's start.
 // Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
 
-// Loaded by a test (cide-extension/test/page.test.js): hand over the pure parts and draw nothing.
+// Loaded by a test (sinter-extension/test/page.test.js): hand over the pure parts and draw nothing.
 if (typeof module === 'object' && module.exports)
   module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, boardNeedsCount, askSummaryText, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
     doingOf,
@@ -2542,7 +2542,7 @@ const start = ()       => {
     follow()
     new MutationObserver(follow).observe(document.body, { attributes: true, attributeFilter: ['class', 'data-vscode-theme-name'] })
   } else {
-    const kept = keptChoice('theme', 'cide-theme')
+    const kept = keptChoice('theme', 'sinter-theme')
     const box = document.createElement('span')
     box.className = 'theme-switch'
     box.setAttribute('role', 'group')

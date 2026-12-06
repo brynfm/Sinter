@@ -3,7 +3,7 @@ name: claude-tooling
 kind: stack
 realm: tools
 status: proven
-proven_by: CIDE
+proven_by: Sinter
 description: Tools for Claude sessions: stdlib Python CLIs, TypeScript plugins with committed JS, Electron-run tests.
 ---
 
@@ -35,15 +35,15 @@ A map to propose from; each opens when its first real work arrives. Backup, test
 
 Skills, plugins and mods that suit this kind of app; status as entries, `declined` = considered, not to be proposed (why given). Outside tools: the toolbox skill sets them up, per project, on the user's yes.
 
-- superpowers plugin (proven): design, plans, test-first builds and reviews of CIDE's own skills and mods.
+- superpowers plugin (proven): design, plans, test-first builds and reviews of Sinter's own skills and mods.
 - plugin-authoring skill (proven): mods (panes, hooks, slash commands) for Claude Code.
 - writing-for-agents skill (suggested): skills and agent instructions.
 - humanizer skill (proven): text people read (README, guides, PR descriptions); never text for Claude.
-- claude-code-setup, toolbox (suggested): which Claude Code automations suit a codebase CIDE did not start.
+- claude-code-setup, toolbox (suggested): which Claude Code automations suit a codebase Sinter did not start.
 
 ## Proven by
 
-- CIDE: Claude tooling repo, skills + plugins installed on several machines; since 2026-10.
+- Sinter: Claude tooling repo, skills + plugins installed on several machines; since 2026-10.
 
 ## Gaps
 

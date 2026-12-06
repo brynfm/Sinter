@@ -7,15 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from cidelib import process
+from sinterlib import process
 
 ROOT = Path(__file__).resolve().parents[1]
-CALL = ("import sys; sys.path.insert(0, sys.argv[1]); import cide; from cidelib.process import run_bounded; "
+CALL = ("import sys; sys.path.insert(0, sys.argv[1]); import sinter; from sinterlib.process import run_bounded; "
         "print(run_bounded(['git', '--version'], timeout=30)[1])")
 
 
 @pytest.mark.skipif(sys.platform != 'win32' or shutil.which('git') is None, reason='Windows lookup, needs git')
-def test_cide_never_runs_a_git_exe_in_the_starting_folder(tmp_path):
+def test_sinter_never_runs_a_git_exe_in_the_starting_folder(tmp_path):
     shutil.copy(Path(os.environ['SystemRoot']) / 'System32' / 'whoami.exe', tmp_path / 'git.exe')
     env = {key: value for key, value in os.environ.items() if key.lower() != 'nodefaultcurrentdirectoryinexepath'}
     done = subprocess.run([sys.executable, '-c', CALL, str(ROOT)], cwd=tmp_path, env=env, capture_output=True,

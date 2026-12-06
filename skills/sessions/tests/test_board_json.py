@@ -561,7 +561,7 @@ def test_the_board_carries_the_context_size_a_session_compacts_at(tmp_path):
 
 
 def test_the_sessions_models_auto_window_beats_the_top_level_one(tmp_path):
-    """j255: CIDE sets its window per alias; sessions run opus, so that entry wins; `auto` (Claude Code's own
+    """j255: Sinter sets its window per alias; sessions run opus, so that entry wins; `auto` (Claude Code's own
     prompt writes it) reads as Claude Code's tuned window."""
     crew(tmp_path)
     for settings, cap in (({'modelSettings': {'opus': {'autoCompactWindow': 'auto'}}}, sessions_board.AUTO_WINDOW_TOKENS),
@@ -579,13 +579,13 @@ def test_the_board_carries_how_long_a_cache_stays_warm(tmp_path):
     assert board_json(tmp_path)['warmMinutes'] == sessions.WARM_MINUTES
 
 
-def test_only_cides_own_board_carries_what_was_raised(tmp_path, monkeypatch):
+def test_only_sinters_own_board_carries_what_was_raised(tmp_path, monkeypatch):
     crew(tmp_path)
     monkeypatch.setattr('sessions_raised._start_detached', lambda: True)
     assert board_json(tmp_path)['raised'] == []
     folder = project(tmp_path)
-    (tmp_path / 'cide').mkdir()
-    (tmp_path / 'cide' / 'installed.json').write_text(json.dumps({'cide': str(folder)}), encoding='utf-8')
+    (tmp_path / 'sinter').mkdir()
+    (tmp_path / 'sinter' / 'installed.json').write_text(json.dumps({'sinter': str(folder)}), encoding='utf-8')
     (folder / 'issues').mkdir()
     (folder / 'issues' / 'one.md').write_text('# Fix the hook\nbody', encoding='utf-8')
     rows = board_json(tmp_path)['raised']
@@ -641,7 +641,7 @@ def test_board_carries_tokens_from_the_store_without_scanning(tmp_path, monkeypa
 def test_board_without_a_store_has_null_tokens_and_creates_no_file(tmp_path):
     crew(tmp_path)
     assert board_json(tmp_path)['tokens'] is None
-    assert not (tmp_path / 'cide' / 'tokens.db').exists()
+    assert not (tmp_path / 'sinter' / 'tokens.db').exists()
 
 
 def test_board_answers_while_an_update_holds_a_write_lock(tmp_path):
@@ -665,7 +665,7 @@ def test_board_answers_while_an_update_holds_a_write_lock(tmp_path):
 
 
 def _tests_record(tmp, key='a1b2c3', **changes):
-    """A testing.py status.json (plan Shared interfaces) under CIDE_TESTS_DIR/<key>/, for the project in `tmp`."""
+    """A testing.py status.json (plan Shared interfaces) under SINTER_TESTS_DIR/<key>/, for the project in `tmp`."""
     status = {'version': 1, 'root': project(tmp).resolve().as_posix(), 'updated': '2026-10-06T11:00:00Z',
               'budget_minutes': 5,
               'last_full': {'time': '2026-10-06T10:50:00Z', 'seconds': 251, 'passed': False, 'head': 'abc1234'},
@@ -673,7 +673,7 @@ def _tests_record(tmp, key='a1b2c3', **changes):
               'flags': {'over_budget': ['full'], 'slower': ['sessions'], 'fell_back': 2,
                         'fell_back_top': ['skill/x.py'], 'check_due': True}}
     status.update(changes)
-    folder = Path(os.environ['CIDE_TESTS_DIR']) / key
+    folder = Path(os.environ['SINTER_TESTS_DIR']) / key
     folder.mkdir(parents=True, exist_ok=True)
     (folder / 'status.json').write_text(json.dumps(status), encoding='utf-8')
 
@@ -709,7 +709,7 @@ def test_board_tests_status_absent(tmp_path):
 def test_board_tests_status_corrupt_is_none(tmp_path):
     """Bad JSON or a missing key: skipped (None with no other), and the board still answers."""
     crew(tmp_path)
-    folder = Path(os.environ['CIDE_TESTS_DIR']) / 'broken'
+    folder = Path(os.environ['SINTER_TESTS_DIR']) / 'broken'
     folder.mkdir(parents=True)
     (folder / 'status.json').write_text('{"root": ', encoding='utf-8')
     assert board_json(tmp_path)['tests'] is None

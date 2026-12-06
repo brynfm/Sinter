@@ -1,4 +1,4 @@
-"""cide.py doctor --json (j786 D2): a read-only survey before any install. Every probe is injected (runner, which,
+"""sinter.py doctor --json (j786 D2): a read-only survey before any install. Every probe is injected (runner, which,
 drives, clock, Linux roots), so these tests start no program and touch no network."""
 import dataclasses
 import io
@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from helpers import World
-from cidelib import config, doctor
-from cidelib.doctor import Probes, Ran
+from sinterlib import config, doctor
+from sinterlib.doctor import Probes, Ran
 
 
 class FakeRunner:
@@ -54,10 +54,10 @@ def probes(tmp_path, monkeypatch, *, answers=None, which=None, drives=(), platfo
     return made, runner
 
 
-def a_zip(tmp_path, name='CIDE', version=None):
+def a_zip(tmp_path, name='Sinter', version=None):
     folder = tmp_path / name
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / 'cide.py').write_text('', encoding='utf-8')
+    (folder / 'sinter.py').write_text('', encoding='utf-8')
     if version:
         (folder / 'VERSION').write_text(version, encoding='utf-8')
     return folder
@@ -172,7 +172,7 @@ def test_marketplace_policy_skips_a_hidden_drop_in(tmp_path, monkeypatch):
     assert doctor.survey(a_zip(tmp_path), made)['marketplace_policy'] is None
 
 
-# cide
+# sinter
 
 
 def clone(tmp_path):
@@ -182,16 +182,16 @@ def clone(tmp_path):
 
 
 CLONE_ANSWERS = {'log -1': Ran(0, '0123456789abcdef0123456789abcdef01234567 2026-10-29\n', ''),
-                 'remote get-url origin': Ran(0, 'https://example.com/team/CIDE.git\n', '')}
+                 'remote get-url origin': Ran(0, 'https://example.com/team/Sinter.git\n', '')}
 
 
 def test_a_clone_reports_its_commit_remote_and_reachable_remote(tmp_path, monkeypatch):
     made, runner = probes(tmp_path, monkeypatch, answers={**CLONE_ANSWERS, 'ls-remote': Ran(0, 'abc\tHEAD\n', '')})
     folder = clone(tmp_path)
-    found = doctor.survey(folder, made)['cide']
+    found = doctor.survey(folder, made)['sinter']
     assert found == {'folder': folder.as_posix(), 'kind': 'clone',
                      'version': '0123456789abcdef0123456789abcdef01234567 2026-10-29',
-                     'remote': 'https://example.com/team/CIDE.git', 'remote_reachable': True}
+                     'remote': 'https://example.com/team/Sinter.git', 'remote_reachable': True}
 
 
 def test_ls_remote_can_never_open_a_credential_prompt_and_has_a_ten_second_timeout(tmp_path, monkeypatch):
@@ -206,23 +206,23 @@ def test_ls_remote_can_never_open_a_credential_prompt_and_has_a_ten_second_timeo
 def test_ls_remote_refused_is_false_and_no_answer_is_unknown(tmp_path, monkeypatch):
     refused = Ran(128, '', 'remote: Repository not found.\nfatal: repository not found\n')
     made, _ = probes(tmp_path, monkeypatch, answers={**CLONE_ANSWERS, 'ls-remote': refused})
-    assert doctor.survey(clone(tmp_path), made)['cide']['remote_reachable'] is False
+    assert doctor.survey(clone(tmp_path), made)['sinter']['remote_reachable'] is False
     proxy = Ran(128, '', 'fatal: unable to access: Received HTTP code 407 from proxy after CONNECT\n')
     made, _ = probes(tmp_path, monkeypatch, answers={**CLONE_ANSWERS, 'ls-remote': proxy})
-    assert doctor.survey(clone(tmp_path), made)['cide']['remote_reachable'] == 'unknown'
+    assert doctor.survey(clone(tmp_path), made)['sinter']['remote_reachable'] == 'unknown'
     made, _ = probes(tmp_path, monkeypatch, answers=CLONE_ANSWERS)  # ls-remote timed out or git is gone
-    assert doctor.survey(clone(tmp_path), made)['cide']['remote_reachable'] == 'unknown'
+    assert doctor.survey(clone(tmp_path), made)['sinter']['remote_reachable'] == 'unknown'
 
 
 def test_a_zip_reads_version_and_tries_no_remote(tmp_path, monkeypatch):
     made, runner = probes(tmp_path, monkeypatch)
     folder = a_zip(tmp_path / 'My Files', version='0123456789abcdef0123456789abcdef01234567 2026-10-30\n')
-    found = doctor.survey(folder, made)['cide']
+    found = doctor.survey(folder, made)['sinter']
     assert found == {'folder': folder.as_posix(), 'kind': 'zip',
                      'version': '0123456789abcdef0123456789abcdef01234567 2026-10-30',
                      'remote': None, 'remote_reachable': 'unknown'}
     assert not [call for call in runner.calls if 'ls-remote' in call[0]]
-    assert doctor.survey(a_zip(tmp_path / 'GitHub zip'), made)['cide']['version'] is None
+    assert doctor.survey(a_zip(tmp_path / 'GitHub zip'), made)['sinter']['version'] is None
 
 
 # claude_dir
@@ -231,7 +231,7 @@ def test_claude_dir_reports_settings_record_plugins_and_unrecorded_parts(tmp_pat
     made, _ = probes(tmp_path, monkeypatch)
     claude = made.home / '.claude'
     write_json(claude / 'settings.json', {})
-    write_json(claude / 'cide' / 'installed.json', {
+    write_json(claude / 'sinter' / 'installed.json', {
         'machine': 'work', 'files': {'skills/ours/SKILL.md': 'x', 'hooks/ours.py': 'x', 'agents/ours.md': 'x'},
         'keep_local': ['skills/kept']})
     write_json(claude / 'plugins' / 'installed_plugins.json', {'version': 2, 'plugins': {
@@ -281,11 +281,11 @@ def test_named_home_children_are_candidates_in_any_case_with_their_repos(tmp_pat
     assert (made.home / 'Music').as_posix() not in [one['path'] for one in found['folders']]
 
 
-def test_the_cide_folders_parent_is_a_candidate_unless_it_is_home(tmp_path, monkeypatch):
+def test_the_sinter_folders_parent_is_a_candidate_unless_it_is_home(tmp_path, monkeypatch):
     made, _ = probes(tmp_path, monkeypatch)
     parent = tmp_path / 'Team Work'
     found = doctor.survey(a_zip(parent), made)
-    assert entry(found, parent)['why'] == "the CIDE folder's parent"
+    assert entry(found, parent)['why'] == "the Sinter folder's parent"
     in_home = doctor.survey(a_zip(made.home), made)
     assert made.home.as_posix() not in [one['path'] for one in in_home['folders']]
 
@@ -293,14 +293,14 @@ def test_the_cide_folders_parent_is_a_candidate_unless_it_is_home(tmp_path, monk
 def test_a_drive_root_parent_is_no_candidate(tmp_path, monkeypatch):
     made, _ = probes(tmp_path, monkeypatch)
     anchor = Path(tmp_path.anchor)
-    found = doctor.survey(anchor / 'CIDE-not-here', made)
+    found = doctor.survey(anchor / 'Sinter-not-here', made)
     assert anchor.as_posix() not in [one['path'] for one in found['folders']]
 
 
 def test_a_parent_that_is_also_a_named_home_child_is_one_entry_with_both_reasons(tmp_path, monkeypatch):
     made, _ = probes(tmp_path, monkeypatch)
     found = doctor.survey(a_zip(made.home / 'github'), made)
-    assert entry(found, made.home / 'github')['why'] == "the CIDE folder's parent; in home"
+    assert entry(found, made.home / 'github')['why'] == "the Sinter folder's parent; in home"
 
 
 def test_windows_takes_the_names_at_each_fixed_drive_root(tmp_path, monkeypatch):
@@ -327,7 +327,7 @@ def test_the_recorded_root_is_a_candidate(tmp_path, monkeypatch):
     made, _ = probes(tmp_path, monkeypatch)
     root = tmp_path / 'projects-two'
     root.mkdir()
-    write_json(made.home / '.claude' / 'cide' / 'installed.json', {'machine': 'work', 'root': root.as_posix()})
+    write_json(made.home / '.claude' / 'sinter' / 'installed.json', {'machine': 'work', 'root': root.as_posix()})
     assert entry(doctor.survey(a_zip(tmp_path / 'x'), made), root)['why'] == 'the recorded root'
 
 
@@ -336,7 +336,7 @@ def test_the_recorded_machine_lists_root_counts_when_the_record_has_none(tmp_pat
     folder = a_zip(tmp_path / 'x')
     write_json(folder / 'machines' / 'work.json', {'root': '{home}/src'})
     (made.home / 'src').mkdir()
-    write_json(made.home / '.claude' / 'cide' / 'installed.json', {'machine': 'work'})
+    write_json(made.home / '.claude' / 'sinter' / 'installed.json', {'machine': 'work'})
     assert entry(doctor.survey(folder, made), made.home / 'src')['why'] == 'the recorded root; in home'
 
 
@@ -344,7 +344,7 @@ def test_the_recorded_projects_folder_counts_when_the_list_file_is_gone(tmp_path
     # j104 review M1: a machine recorded under an old name, its root in the local list
     made, _ = probes(tmp_path, monkeypatch)
     (made.home / 'src').mkdir()
-    write_json(made.home / '.claude' / 'cide' / 'installed.json', {'machine': 'home', 'projects_folder': '{home}/src'})
+    write_json(made.home / '.claude' / 'sinter' / 'installed.json', {'machine': 'home', 'projects_folder': '{home}/src'})
     assert entry(doctor.survey(a_zip(tmp_path / 'x'), made), made.home / 'src')['why'] == 'the recorded root; in home'
 
 
@@ -400,7 +400,7 @@ def test_a_candidate_past_the_budget_gets_no_folder_check(tmp_path, monkeypatch)
     """A recorded root on a dead network share: even is_dir can hang, so past the budget it is not checked."""
     made, _ = probes(tmp_path, monkeypatch, step=2.0)  # the budget is spent by the first candidate's check
     dead = tmp_path / 'dead-share' / 'projects'
-    write_json(made.home / '.claude' / 'cide' / 'installed.json', {'machine': 'work', 'root': dead.as_posix()})
+    write_json(made.home / '.claude' / 'sinter' / 'installed.json', {'machine': 'work', 'root': dead.as_posix()})
     checked = []
     real = doctor.os.path.isdir
     monkeypatch.setattr(doctor.os.path, 'isdir', lambda path: checked.append(Path(path)) or real(path))
@@ -500,31 +500,31 @@ def test_ls_remote_returns_within_its_timeout_when_a_grandchild_holds_the_pipe(t
     made, _ = probes(tmp_path, monkeypatch)
     made = dataclasses.replace(made, run=runner)
     started = time.monotonic()
-    found = doctor.survey(clone(tmp_path), made)['cide']
+    found = doctor.survey(clone(tmp_path), made)['sinter']
     assert time.monotonic() - started < 4  # 1 s timeout + the tree kill; the holder sleeps 8 s
     assert found['remote_reachable'] == 'unknown'
 
 
-# through cide.py
+# through sinter.py
 
 def run_doctor(world: World, monkeypatch):
-    import cide
+    import sinter
     real = doctor.default_probes
     project = world.home.parent / 'project'  # cwd: never this repo's settings
     project.mkdir(exist_ok=True)
     monkeypatch.setattr(doctor, 'default_probes', lambda env: dataclasses.replace(
         real(env), run=FakeRunner(), which=lambda name: None, drives=lambda: [], linux_roots=(),
         cwd=lambda: project))
-    monkeypatch.setattr(cide, '_context', lambda *args: (_ for _ in ()).throw(AssertionError('doctor used _context')))
+    monkeypatch.setattr(sinter, '_context', lambda *args: (_ for _ in ()).throw(AssertionError('doctor used _context')))
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = cide.main(['doctor', '--json'], env=world.env, cide_dir=world.cide)
+        code = sinter.main(['doctor', '--json'], env=world.env, sinter_dir=world.sinter)
     return code, out.getvalue()
 
 
 def test_an_unexpected_error_is_one_plain_line_and_exit_1(tmp_path, monkeypatch):
     world = World(tmp_path)
-    monkeypatch.setattr(doctor, 'survey', lambda cide, probes: {}['no such key'])
+    monkeypatch.setattr(doctor, 'survey', lambda sinter, probes: {}['no such key'])
     code, out = run_doctor(world, monkeypatch)
     assert code == 1
     assert len(out.splitlines()) == 1 and out.startswith('doctor could not finish: ') and 'Traceback' not in out
@@ -539,26 +539,26 @@ def test_doctor_on_an_empty_config_dir_exits_0_and_prints_one_object(tmp_path, m
     assert code == 0
     found = json.loads(out)
     assert found['claude_dir']['exists'] is False and found['claude_dir']['record_machine'] is None
-    assert set(found) == {'os', 'python', 'git', 'claude', 'code', 'sandbox', 'marketplace_policy', 'cide',
+    assert set(found) == {'os', 'python', 'git', 'claude', 'code', 'sandbox', 'marketplace_policy', 'sinter',
                           'claude_dir', 'folders', 'memory', 'antigravity'}
 
 
 # antigravity block (j56 D5)
 
 def gemini_plugin(home: Path) -> Path:
-    return home / '.gemini' / 'config' / 'plugins' / 'cide'
+    return home / '.gemini' / 'config' / 'plugins' / 'sinter'
 
 
 def installed_antigravity(tmp_path, monkeypatch):
     """A World with one real Antigravity apply under it (interpreter and agy stubbed); returns the World."""
-    from cidelib import antigravity
+    from sinterlib import antigravity
     from helpers import ROOT
     monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: '/usr/bin/python3')
     monkeypatch.setattr(antigravity, 'validate', lambda root: [])
     world = World(tmp_path)
-    for name in ('guard.py', 'guard_windows.py', 'ag_hook.py', 'hooks.json', 'skills/cide-inbox/SKILL.md'):
-        world.cide_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
-    world.cide_file('skills/s/skill/SKILL.md', 'S')
+    for name in ('guard.py', 'guard_windows.py', 'ag_hook.py', 'hooks.json', 'skills/sinter-inbox/SKILL.md'):
+        world.sinter_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
+    world.sinter_file('skills/s/skill/SKILL.md', 'S')
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one'], 'harness': 'antigravity'})
     code, out = world.run('install', '--machine', 'home', '--apply')
     assert code == 0, out
@@ -569,11 +569,11 @@ def test_doctor_old_keys_unchanged(tmp_path, monkeypatch):
     made, _ = probes(tmp_path, monkeypatch)
     before = doctor.survey(a_zip(tmp_path), made)
     assert list(before)[-1] == 'antigravity'
-    assert set(before) == {'os', 'python', 'git', 'claude', 'code', 'sandbox', 'marketplace_policy', 'cide',
+    assert set(before) == {'os', 'python', 'git', 'claude', 'code', 'sandbox', 'marketplace_policy', 'sinter',
                            'claude_dir', 'folders', 'memory', 'antigravity'}
-    (made.home / '.gemini' / 'config' / 'plugins' / 'cide').mkdir(parents=True)
-    (made.home / '.gemini' / 'cide').mkdir(parents=True)
-    (made.home / '.gemini' / 'cide' / 'installed.json').write_text('{"machine": "m"}', encoding='utf-8')
+    (made.home / '.gemini' / 'config' / 'plugins' / 'sinter').mkdir(parents=True)
+    (made.home / '.gemini' / 'sinter').mkdir(parents=True)
+    (made.home / '.gemini' / 'sinter' / 'installed.json').write_text('{"machine": "m"}', encoding='utf-8')
     after = doctor.survey(a_zip(tmp_path), made)
     assert after['claude_dir'] == before['claude_dir']
     assert {key: after[key] for key in before if key != 'antigravity'} == \
@@ -582,11 +582,11 @@ def test_doctor_old_keys_unchanged(tmp_path, monkeypatch):
 
 def test_doctor_antigravity_bad_record_json(tmp_path, monkeypatch):
     made, _ = probes(tmp_path, monkeypatch)
-    (made.home / '.gemini' / 'cide').mkdir(parents=True)
-    (made.home / '.gemini' / 'cide' / 'installed.json').write_text('not json', encoding='utf-8')
+    (made.home / '.gemini' / 'sinter').mkdir(parents=True)
+    (made.home / '.gemini' / 'sinter' / 'installed.json').write_text('not json', encoding='utf-8')
     found = doctor.survey(a_zip(tmp_path), made)['antigravity']
     assert found['record'] is None and found['plugin'] == 'missing' and found['plugin_differing'] == 0
-    write_json(made.home / '.gemini' / 'cide' / 'installed.json', {'machine': 'm', 'files': {'a\u0000b': 'x'}})
+    write_json(made.home / '.gemini' / 'sinter' / 'installed.json', {'machine': 'm', 'files': {'a\u0000b': 'x'}})
     found = doctor.survey(a_zip(tmp_path), made)['antigravity']  # a NUL in a path: ValueError, never a failure
     assert found['record'] == {'machine': 'm', 'commit': None} and found['plugin_differing'] == 1
 
@@ -625,8 +625,8 @@ def test_doctor_json_carries_the_antigravity_block(tmp_path, monkeypatch):
 @pytest.mark.parametrize('record', ['not json', json.dumps({'machine': 'm', 'files': {'a\u0000b': 'x'}})])
 def test_doctor_json_exits_0_with_a_bad_antigravity_record(tmp_path, monkeypatch, record):
     world = World(tmp_path)
-    (world.home / '.gemini' / 'cide').mkdir(parents=True)
-    (world.home / '.gemini' / 'cide' / 'installed.json').write_text(record, encoding='utf-8')
+    (world.home / '.gemini' / 'sinter').mkdir(parents=True)
+    (world.home / '.gemini' / 'sinter' / 'installed.json').write_text(record, encoding='utf-8')
     code, out = run_doctor(world, monkeypatch)
     assert code == 0 and 'plugin_differing' in json.loads(out)['antigravity'], out
 
@@ -647,7 +647,7 @@ def memory_world(tmp_path, monkeypatch, env=None):
 
 
 def memory_of(made):
-    from cidelib import doctor_memory
+    from sinterlib import doctor_memory
     return doctor_memory.memory_state(made, config.config_dir(made.env))
 
 
@@ -783,7 +783,7 @@ def test_unwritable_folder_is_writable_false(tmp_path, monkeypatch):
 def test_writable_is_null_when_no_folder_or_parent_exists(tmp_path, monkeypatch):
     made, claude, project = memory_world(tmp_path, monkeypatch)
     write_json(claude / 'settings.json', {'autoMemoryDirectory': 'Q:/no/such/drive/memory'})
-    from cidelib import doctor_memory
+    from sinterlib import doctor_memory
     monkeypatch.setattr(doctor_memory, '_nearest_existing', lambda path: None)
     assert memory_of(made)['writable'] is None
 
@@ -815,10 +815,10 @@ def test_memory_check_writes_nothing(tmp_path, monkeypatch):
     write_json(project / '.claude' / 'settings.local.json', {'autoMemoryEnabled': False})
     (project / '.claude' / 'settings.json').write_text('{bad', encoding='utf-8')
     write_json(tmp_path / 'managed' / 'managed-settings.d' / 'a.json', {'other': 1})
-    cide = a_zip(tmp_path)
+    sinter = a_zip(tmp_path)
     before = tree(tmp_path)
     memory_of(made)
-    doctor.survey(cide, made)
+    doctor.survey(sinter, made)
     assert tree(tmp_path) == before
 
 
@@ -831,7 +831,7 @@ def test_survey_carries_the_memory_key_after_folders(tmp_path, monkeypatch):
 
 
 def _sessions_project_key_of():
-    """sessions' own project_key_of, compiled from its source: cidelib never imports sessions code, nor does this."""
+    """sessions' own project_key_of, compiled from its source: sinterlib never imports sessions code, nor does this."""
     import ast
     from pathlib import PurePath
     from helpers import ROOT
@@ -845,9 +845,9 @@ def _sessions_project_key_of():
 
 def test_memory_folder_key_matches_sessions_project_key_of():
     from pathlib import PurePosixPath, PureWindowsPath
-    from cidelib import doctor_memory
+    from sinterlib import doctor_memory
     theirs = _sessions_project_key_of()
-    for sample in (PureWindowsPath('C:/Dev/CIDE'), PureWindowsPath('D:/a b/c_d.e'), PurePosixPath('/home/u/my.repo'),
+    for sample in (PureWindowsPath('C:/Dev/Sinter'), PureWindowsPath('D:/a b/c_d.e'), PurePosixPath('/home/u/my.repo'),
                    PurePosixPath('/srv/x-y/Z9')):
         assert doctor_memory.project_key(sample) == theirs(sample)
 
@@ -924,7 +924,7 @@ def _sessions_main_tree():
 
 
 def test_memory_main_tree_matches_sessions_main_tree(tmp_path):
-    from cidelib import doctor_memory
+    from sinterlib import doctor_memory
     theirs = _sessions_main_tree()
     main = tmp_path / 'main'
     admin = main / '.git' / 'worktrees' / 'side'

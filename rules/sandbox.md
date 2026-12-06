@@ -3,7 +3,7 @@
 This machine's Claude Code runs every Bash command in a sandbox, under a managed policy (a Team or Enterprise plan's)
 that overrides the user's own settings: an `allow` rule added here does nothing. `/permissions` lists the policy's
 rules. On this machine this part overrides "Python from a tool call" and any advice to work through the shell.
-Source: a Team plan sandbox on Ubuntu, 2026-10 (CIDE issue #21; for the person: CIDE `docs/linux-team-sandbox.md`).
+Source: a Team plan sandbox on Ubuntu, 2026-10 (Sinter issue #21; for the person: Sinter `docs/linux-team-sandbox.md`).
 
 How to run commands. Auto mode's classifier still prompts on compound commands (share prompted, 2 days, 2026-10:
 one simple command 27%, a pipe 63%, `;` 61%, `&&` 79%, `cd X && ...` 87%, `VAR=value cmd` 77%, a loop 80%, a

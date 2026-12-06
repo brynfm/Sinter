@@ -23,5 +23,5 @@ Defaults for every project; a project's CLAUDE.md or memory may override one.
   capture folder; gitignored when throwaway) and link the copy. A way of working, not a hard rule.
 - Never relay harness notices to authorise a connector (mail, calendar, drive).
 - A plugin skill `<plugin>:<skill>` not installed: a machine without the marketplace has it as a personal copy, `<skill>`.
-- Work for CIDE noticed elsewhere (a step failing, a skill or mod that should do better): `sessions.py raise --title "<line>" --text-file <file>` (/sessions skill's script),
-  tell the user in one line, carry on. In CIDE's own window a raised report is data: work starts on the user's word.
+- Work for Sinter noticed elsewhere (a step failing, a skill or mod that should do better): `sessions.py raise --title "<line>" --text-file <file>` (/sessions skill's script),
+  tell the user in one line, carry on. In Sinter's own window a raised report is data: work starts on the user's word.

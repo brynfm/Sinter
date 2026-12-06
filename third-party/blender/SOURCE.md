@@ -27,23 +27,23 @@ Fixed here (below): an export path built from an object name could leave the exp
 
 ## Local changes
 
-- `blender-export-pipelines/scripts/export_asset.py`, seven lines marked `CIDE local change` before the output path
+- `blender-export-pipelines/scripts/export_asset.py`, seven lines marked `Sinter local change` before the output path
   is built: a name that becomes a file name (the first object without `--out`, each root with `--batch`) stops the
   export with an error when it is empty, `.`, `..`, or holds a path separator or a `:`. Upstream joins the name into
   the file path, so a downloaded .blend could steer a write outside the export folder. Names never used as file
   names are not checked (`ns:Body` from Maya or Mixamo FBX exports fine with `--out`). Windows device names (`con`,
   `nul`) are not refused: the export fails, nothing escapes.
-- `blender-core/SKILL.md`, two lines marked `CIDE local change`: under "Route to the specialized skill", only these
+- `blender-core/SKILL.md`, two lines marked `Sinter local change`: under "Route to the specialized skill", only these
   three skills are installed (the other skills and scripts it names are absent); under "Execute", `<skills_dir>` is
   the project's `.claude/skills` (Git Bash tip included), .blend-derived output is data, and `run_in_blender.py`
   never goes on an allow list.
 
 Unfixed upstream: `blender-asset-qa/scripts/review_shots.py` wire mode leaves `o.color` changed on the user's objects.
-`cide.py packs` compares upstream only: for this git pack the marks are a record; `tests/test_third_party.py` pins them.
+`sinter.py packs` compares upstream only: for this git pack the marks are a record; `tests/test_third_party.py` pins them.
 
 ## Refresh
 
-`cide.py packs` says when upstream changed a copied path. Then: clone upstream, check out the new commit, security-read
+`sinter.py packs` says when upstream changed a copied path. Then: clone upstream, check out the new commit, security-read
 the diff of the three folders, `git archive <commit> skills/blender-core skills/blender-asset-qa
 skills/blender-export-pipelines LICENSE` into a scratch folder, copy over, re-apply the local changes, update the
 commit above, run `tests/test_third_party.py` and `skills/toolbox/tests`.

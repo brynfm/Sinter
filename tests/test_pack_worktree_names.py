@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from cidelib import pack
+from sinterlib import pack
 
 pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not installed')
 
@@ -76,7 +76,7 @@ def test_not_a_repo_reads_folder(tmp_path):
 
 def fake_git(answers, calls):
     """pack._git answering from a table, recording each call's arguments."""
-    def run(cide, *args, stdin=None):
+    def run(sinter, *args, stdin=None):
         calls.append(args)
         return answers[args]
     return run

@@ -12,5 +12,5 @@ def test_root_licence_is_the_apache_2_0_text():
 
 
 def test_extension_package_declares_apache_2_0():
-    package = json.loads((ROOT / 'mods/cide-extension/package.json').read_text(encoding='utf-8'))
+    package = json.loads((ROOT / 'mods/sinter-extension/package.json').read_text(encoding='utf-8'))
     assert package['license'] == 'Apache-2.0'

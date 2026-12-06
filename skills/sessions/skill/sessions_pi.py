@@ -224,7 +224,7 @@ def _resumed(state: Path, job: str, raw: str) -> dict[str, Any]:
     if count >= RESUME_LIMIT_COUNT:
         raise Refusal(RESUME_LIMIT.format(run=raw, count=count, limit=RESUME_LIMIT_COUNT))
     name, email = sessions_pi_state.commit_identity(record)  # its branch holds commits by that identity already
-    return {'clone': clone, 'branch': record.get('branch') or f'pi/{raw}', 'session': record.get('session') or f'cide-{raw}',
+    return {'clone': clone, 'branch': record.get('branch') or f'pi/{raw}', 'session': record.get('session') or f'sinter-{raw}',
             'base': record.get('base'), 'resume': True, 'resumeOf': raw, 'commitName': name, 'commitEmail': email}
 
 
@@ -296,7 +296,7 @@ def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: a
         run = claim_run(state, job, record)
         brief_copy = Path(os.path.abspath(state)) / RUNS_FOLDER / f'{run}.brief.md'
         clone = Path(os.path.abspath(state)) / 'work' / run
-        where = resumed or {'clone': str(clone), 'branch': f'pi/{run}', 'session': f'cide-{run}'}
+        where = resumed or {'clone': str(clone), 'branch': f'pi/{run}', 'session': f'sinter-{run}'}
         failure = None
         try:
             brief_copy.write_bytes(brief)

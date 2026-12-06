@@ -1,6 +1,6 @@
 """The testing skill's text: SKILL.md short (its description sits in every session), a file per mode, every command
 the text names exists, exit codes and the node order said, nothing names a user or a machine path; every machine
-installs it; CIDE's own map loads and leaves no tracked file unmatched."""
+installs it; Sinter's own map loads and leaves no tracked file unmatched."""
 import argparse
 import io
 import json
@@ -9,7 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent.parent / 'skill'
-CIDE = SKILL.parents[2]
+SINTER = SKILL.parents[2]
 MODES = ('adopt', 'check')
 TEXTS = ['SKILL.md', *(f'{mode}.md' for mode in MODES)]
 
@@ -77,15 +77,15 @@ def test_a_wrong_command_or_flag_is_caught_in_either_form():
     assert unknown_words(planted) == ({'chek-map'}, {'--trackd'})
 
 
-ROUTES = [('mods/cide-extension/tsconfig.json', 'build'),  # build.test.mts copies it into its tree
+ROUTES = [('mods/sinter-extension/tsconfig.json', 'build'),  # build.test.mts copies it into its tree
           ('skills/sessions/docs/x.md', 'root'),  # tests/test_third_party.py: rglob('*.md') over skills/
           ('skills/sessions/tests/x.py', 'sessions'),
           ('mods/coordinator/hooks/board.ts', 'sessions')]  # board_contract.py reads it
 
 
-def test_cide_map_routes_outside_reads_to_their_target():
+def test_sinter_map_routes_outside_reads_to_their_target():
     import testing
-    config = testing.load_config(CIDE)
+    config = testing.load_config(SINTER)
     for path, target in ROUTES:
         assert target in testing.select(config, [path]).targets, (path, target)
 
@@ -98,49 +98,49 @@ def test_exit_codes_explained():
 
 def test_no_user_name_no_machine_path():
     texts = {name: read(name) for name in TEXTS}
-    texts['.claude/tests.json'] = (CIDE / '.claude' / 'tests.json').read_text(encoding='utf-8')
+    texts['.claude/tests.json'] = (SINTER / '.claude' / 'tests.json').read_text(encoding='utf-8')
     for name, text in texts.items():
         assert not re.search(r'robin', text, re.IGNORECASE), name
         assert not re.search(r'\b[A-Za-z]:[\\/]|/home/|/Users/|AppData', text), name
 
 
 def test_every_machine_installs_the_skill():
-    paths = sorted((CIDE / 'machines').glob('*.json'))
+    paths = sorted((SINTER / 'machines').glob('*.json'))
     assert paths
     for path in paths:
         skills = json.loads(path.read_text(encoding='utf-8'))['skills']
         assert 'testing' in skills and skills.index('testing') == skills.index('backup') + 1, path.name
 
 
-def test_cide_map_loads_and_is_clean(monkeypatch):
+def test_sinter_map_loads_and_is_clean(monkeypatch):
     import testing
-    config = testing.load_config(CIDE)
+    config = testing.load_config(SINTER)
     assert config.targets and config.full.command is None  # the full tier runs every target
-    monkeypatch.chdir(CIDE)
+    monkeypatch.chdir(SINTER)
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
         code = testing.main(['check-map', '--tracked'])  # tracked only: another session's untracked file is theirs
     assert code == 0, out.getvalue() + err.getvalue()
 
 
-def test_cide_map_has_every_test_folder_and_file():
+def test_sinter_map_has_every_test_folder_and_file():
     """Explicit file lists go stale: every skill with tests has a target of its name, every node test file is in a
     command, and every file a command names exists."""
     import testing
-    config = testing.load_config(CIDE)
+    config = testing.load_config(SINTER)
     names = {target.name for target in config.targets}
-    assert {path.parent.name for path in (CIDE / 'skills').glob('*/tests')} <= names
+    assert {path.parent.name for path in (SINTER / 'skills').glob('*/tests')} <= names
     argv = [element for target in config.targets for element in target.command]
-    node_tests = [path.relative_to(CIDE).as_posix() for pattern in ('*.test.js', '*.test.mts')
-                  for path in (CIDE / 'mods').glob(f'*/**/{pattern}') if 'node_modules' not in path.parts]
+    node_tests = [path.relative_to(SINTER).as_posix() for pattern in ('*.test.js', '*.test.mts')
+                  for path in (SINTER / 'mods').glob(f'*/**/{pattern}') if 'node_modules' not in path.parts]
     assert node_tests and set(node_tests) <= set(argv), set(node_tests) - set(argv)
     for element in argv:
         if '/' in element and not element.startswith(('{', '-')):
-            assert (CIDE / element).exists(), element
+            assert (SINTER / element).exists(), element
 
 
 def test_skill_names_the_node_order():
     text = read('SKILL.md')
-    order = [text.index('CIDE_NODE'), text.index('`node` on PATH'), text.index('VS Code')]
+    order = [text.index('SINTER_NODE'), text.index('`node` on PATH'), text.index('VS Code')]
     assert order == sorted(order)
-    assert 'ELECTRON_RUN_AS_NODE=1' in text and 'CIDE_TESTS_NOW' in text
+    assert 'ELECTRON_RUN_AS_NODE=1' in text and 'SINTER_TESTS_NOW' in text

@@ -76,7 +76,7 @@ def test_transcript_cwd_decodes_escapes(tmp_path):
 
 def test_transcript_folder_name():
     from pathlib import PureWindowsPath
-    assert sessions_closed.transcript_folder_name(PureWindowsPath('C:\\Dev\\CIDE')) == 'C--Dev-CIDE'
+    assert sessions_closed.transcript_folder_name(PureWindowsPath('C:\\Dev\\Sinter')) == 'C--Dev-Sinter'
 
 
 def test_sibling_prefix_folder_is_not_listed(claude, tmp_path, app):

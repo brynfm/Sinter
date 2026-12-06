@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from helpers import INSTALLER_FILE, installer_kwargs, load_installer
-from cidelib import old_names
+from sinterlib import old_names
 
 
 def test_every_old_new_pair_differs():

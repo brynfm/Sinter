@@ -1,0 +1,241 @@
+"""`sinter.py packs`: is each copy in third-party/ still its source's current text? (the user, 2026-10-29)
+
+Plugin packs (plugin_copies.PACKS): rebuilt from the plugin installed here and compared, SOURCE.md aside; a plugin
+not installed here is not checked. A file SOURCE.md's "Local changes" names is compared with its lines marked
+`Sinter local change` left out (blank runs as one): the documented change reads current, any other difference behind. Git packs: SOURCE.md names the origin, the pinned commit and the upstream paths
+copied; upstream's head is compared with the pin over those paths only (a blobless clone, read-only). Each run
+records its date and result beside the install record; `install` reminds when that is a week old or found a pack
+behind.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from sinterlib import plugin_copies, process
+
+STALE_DAYS = 7
+GIT_TIMEOUT_S = 300
+GIT_COMMAND = ('git',)  # a test puts a stand-in here
+COMMIT = re.compile(r'[Uu]pstream commit ([0-9a-f]{40})')
+ORIGIN = re.compile(r'^Origin: (\S+)', re.MULTILINE)
+FIELD = re.compile(r'^[A-Z][A-Za-z ]*: ')
+LOCAL_MARK = b'Sinter local change'
+NAMED_PATH = re.compile(r'`([^`\s]+/[^`\s]+)`')
+
+
+@dataclass
+class Source:
+    url: str
+    commit: str
+    paths: list[str]
+
+
+def parse_source(text: str) -> Source | None:
+    """Origin URL, pinned commit and upstream paths from a git pack's SOURCE.md; None when it names none."""
+    origin, commit = ORIGIN.search(text), COMMIT.search(text)
+    lines = text.splitlines()
+    start = next((index for index, line in enumerate(lines) if line.startswith('Upstream paths: ')), None)
+    if not (origin and commit) or start is None:
+        return None
+    block = [lines[start][len('Upstream paths: '):]]
+    for line in lines[start + 1:]:  # wrapped lines, up to a blank line or the next `Field: ` line
+        if not line.strip() or FIELD.match(line):
+            break
+        block.append(line)
+    pairs = ' '.join(' '.join(block).split()).split(',')
+    paths = [pair.split('->')[0].strip() for pair in pairs if '->' in pair]
+    return Source(origin.group(1).rstrip('.,;'), commit.group(1), paths)
+
+
+def _git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
+    # A private or moved repo fails at once: no credential helper (Git Credential Manager opens a login window), no
+    # terminal prompt. Upstreams here are public.
+    # process.run_bounded (E-F5): git-remote-https, a grandchild, can hold the pipe past subprocess.run's timeout.
+    env = {**os.environ, **process.NO_PROMPT_ENV}
+    command = [*GIT_COMMAND, '-c', 'credential.helper=', *args]
+    done = process.run_bounded(command, timeout=GIT_TIMEOUT_S, env=env, cwd=cwd)
+    if done is None:
+        return subprocess.CompletedProcess(['git', *args], -1, '',
+                                           f'git did not start, or did not finish within {GIT_TIMEOUT_S} s')
+    return subprocess.CompletedProcess(['git', *args], done.code, done.out, done.err)
+
+
+def _first_line(text: str) -> str:
+    return next((line.strip() for line in text.splitlines() if line.strip()), 'no message')
+
+
+def _remove(path: Path) -> None:
+    """rmtree that also takes git's read-only object files on Windows."""
+    def writable(function, target, _info):
+        os.chmod(target, stat.S_IWRITE)
+        function(target)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=writable)
+    else:
+        shutil.rmtree(path, onerror=writable)
+
+
+def check_git_pack(name: str, source: Source) -> tuple[bool, str]:
+    listed = _git('ls-remote', '--', source.url, 'HEAD')
+    if listed.returncode != 0 or not listed.stdout.strip():
+        return False, f'{name}: could not reach upstream {source.url}: {_first_line(listed.stderr)}'
+    head = listed.stdout.split()[0]
+    if head == source.commit:
+        return True, f'{name}: current (upstream {head[:12]}).'
+    work = Path(tempfile.mkdtemp(prefix='sinter-packs-'))
+    try:
+        clone = work / 'upstream'
+        cloned = _git('clone', '--quiet', '--filter=blob:none', '--no-checkout', '--', source.url, str(clone))
+        if cloned.returncode != 0:
+            return False, f'{name}: could not fetch upstream {source.url}: {_first_line(cloned.stderr)}'
+        head = _git('rev-parse', 'HEAD', cwd=clone).stdout.strip()
+        if _git('cat-file', '-e', f'{source.commit}^{{commit}}', cwd=clone).returncode != 0:
+            return False, (f'{name}: pinned commit {source.commit[:12]} is not upstream any more (history '
+                           'rewritten?): look by hand.')
+        changed = []
+        for path in source.paths:
+            listing = _git('ls-tree', 'HEAD', '--', path, cwd=clone)  # trees only: no blob fetch, no network
+            if listing.returncode != 0:
+                return False, f'{name}: could not list {path} upstream: {_first_line(listing.stderr)}'
+            if not listing.stdout.strip():
+                changed.append(f'{path} (gone upstream)')
+                continue
+            files = _git('diff', '--name-only', '--no-renames', source.commit, 'HEAD', '--', path, cwd=clone)
+            if files.returncode != 0:
+                return False, f'{name}: git diff failed: {_first_line(files.stderr)}'
+            count = len(files.stdout.split())
+            if count:
+                changed.append(f'{path} ({count} file{"s" if count != 1 else ""} changed)')
+        moved = f'{source.commit[:12]} -> {head[:12]}'
+        if changed:
+            return False, (f'{name}: BEHIND upstream {moved}: {", ".join(changed)}. Refresh as '
+                           f'third-party/{name}/SOURCE.md says.')
+        commits = _git('rev-list', '--count', f'{source.commit}..HEAD', cwd=clone).stdout.strip() or '?'
+        return True, (f'{name}: current; upstream moved {moved} ({commits} commit{"s" if commits != "1" else ""}), '
+                      'nothing copied changed.')
+    finally:
+        _remove(work)
+
+
+def _files(folder: Path) -> dict[str, bytes]:
+    # Line endings aside: git may check text out with CRLF while the plugin cache holds LF.
+    return {path.relative_to(folder).as_posix(): path.read_bytes().replace(b'\r\n', b'\n')
+            for path in sorted(folder.rglob('*'))
+            if path.is_file() and path.name != 'SOURCE.md' and not plugin_copies.SKIPPED & set(path.parts)}
+
+
+def local_change_paths(source: str) -> set[str]:
+    """Pack-relative paths (`dir/file`, backticked) named under SOURCE.md's `## Local changes`."""
+    _, found, rest = source.partition('\n## Local changes')
+    return set(NAMED_PATH.findall(rest.split('\n## ', 1)[0])) if found else set()
+
+
+def _unmarked(data: bytes) -> bytes:
+    """The text less its `Sinter local change` lines, each run of blank lines as one."""
+    kept: list[bytes] = []
+    for line in data.split(b'\n'):
+        if LOCAL_MARK in line or (not line.strip() and kept and not kept[-1].strip()):
+            continue
+        kept.append(line)
+    return b'\n'.join(kept)
+
+
+def _same(built: dict[str, bytes], copy: dict[str, bytes], documented: set[str]) -> bool:
+    if built.keys() != copy.keys():
+        return False
+    return all(data == copy[path] or (path in documented and _unmarked(data) == _unmarked(copy[path]))
+               for path, data in built.items())
+
+
+def _version(text: str) -> tuple[int, ...] | None:
+    """A dotted numeric version as a tuple; None for anything else (a commit id, a label)."""
+    return tuple(int(part) for part in text.split('.')) if re.fullmatch(r'\d+(\.\d+)*', text) else None
+
+
+def check_plugin_pack(name: str, key: str, claude: Path, folder: Path) -> tuple[bool, str]:
+    try:
+        source, version = plugin_copies.installed(claude, key)
+    except (OSError, ValueError, KeyError, IndexError):
+        return True, f'{name}: {key} is not installed here: not checked.'
+    work = Path(tempfile.mkdtemp(prefix='sinter-packs-'))
+    try:
+        built = work / name
+        plugin_copies.build_pack(source, key, version, built, 'today')
+        same = _same(_files(built), _files(folder), local_change_paths(_read(folder / 'SOURCE.md')))
+    except (OSError, ValueError) as error:  # a recorded install folder since removed, a plugin with no skills/
+        return False, f'{name}: the installed plugin {key} {version} could not be read ({error}): not checked.'
+    finally:
+        _remove(work)
+    if same:
+        return True, f'{name}: current (plugin {key} {version}).'
+    copied = re.search(r'version (\S+?),', _read(folder / 'SOURCE.md'))
+    label = copied.group(1) if copied else ''
+    installed, copy = _version(version), _version(label)
+    if installed and copy and installed < copy:  # the copy came from a newer install elsewhere: never copy over it
+        return False, (f'{name}: the installed plugin {key} {version} is older than the copy ({label}): '
+                       f'claude plugin update {key}, then check again.')
+    return False, f'{name}: BEHIND the installed plugin {key} {version}: python sinter.py copy-plugins.'
+
+
+def _read(path: Path) -> str:
+    """A SOURCE.md as text: a BOM dropped, bytes not in UTF-8 replaced, a missing file empty."""
+    try:
+        return path.read_bytes().decode('utf-8-sig', errors='replace')
+    except OSError:
+        return ''
+
+
+def stamp_path(claude: Path) -> Path:
+    return claude / 'sinter' / 'packs-checked.json'
+
+
+def check_all(claude: Path, third_party: Path, now: datetime) -> tuple[list[str], bool]:
+    """One line per pack and whether all are current; the result is recorded for install's reminder."""
+    lines, ok = [], True
+    folders = sorted(path for path in third_party.iterdir() if path.is_dir() and not path.name.startswith(
+        ('.', '_'))) if third_party.is_dir() else []
+    for folder in folders:
+        if folder.name in plugin_copies.PACKS:
+            fine, line = check_plugin_pack(folder.name, plugin_copies.PACKS[folder.name], claude, folder)
+        else:
+            source = parse_source(_read(folder / 'SOURCE.md'))
+            if source is None:
+                fine, line = False, f'{folder.name}: no upstream commit and paths in its SOURCE.md: cannot be checked.'
+            else:
+                fine, line = check_git_pack(folder.name, source)
+        ok = ok and fine
+        lines.append(line)
+    stamp = stamp_path(claude)
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.write_text(json.dumps({'checked': now.isoformat(timespec='seconds'), 'ok': ok}) + '\n',
+                         encoding='utf-8')
+    except OSError as error:  # the lines still stand; install keeps reminding from the older record
+        lines.append(f'Could not record this check ({error}): install keeps reminding.')
+        ok = False
+    return lines, ok
+
+
+def reminder(claude: Path, now: datetime) -> list[str]:
+    """install's line when the last check is older than STALE_DAYS, found one behind, or never ran here."""
+    try:
+        record = json.loads(stamp_path(claude).read_text(encoding='utf-8'))
+        checked = datetime.fromisoformat(record['checked'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ['Third-party copies never checked against their sources here: python sinter.py packs.']
+    if not record.get('ok', False):
+        return ['Third-party copies: the last check found one behind or unchecked: python sinter.py packs.']
+    if now - checked > timedelta(days=STALE_DAYS):
+        return [f'Third-party copies last checked against their sources {(now - checked).days} days ago: '
+                'python sinter.py packs.']
+    return []

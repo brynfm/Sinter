@@ -28,10 +28,10 @@ from sessions_project_commands import PROJECT_HANDLE, _project_row, _project_vie
 EXPORT_VERSION = 2  # the contract's version (D14); unrelated to the database's SCHEMA_VERSION. 2: merge tables (j219)
 # A stamp as stored and as --since takes it; [0-9], never the Unicode digit class: other scripts' digits are no stamp.
 STAMP_TEXT = re.compile('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z')
-DATES_RULE = ("CIDE holds actual dates only: created, stage changes, closed, and a project's start and due; no "
+DATES_RULE = ("Sinter holds actual dates only: created, stage changes, closed, and a project's start and due; no "
               'planned task dates.')
 EXPORT_USAGE = 'export prints data: sessions.py export --json [--project p<id>] [--since STAMP] [--with-text].'
-SNAPSHOT_NAME = 'cide-export.json'  # one file, the latest (design S1)
+SNAPSHOT_NAME = 'sinter-export.json'  # one file, the latest (design S1)
 OLD_SNAPSHOT_NAME = 'cide-export.json'  # reader: outside readers know this name; the same bytes are written under it
 # too until the removal job (remove_old_snapshot then takes the file away)
 EXPORT_KEYS = ('schema_version', 'as_of', 'since', 'project', 'dates_rule', 'projects', 'jobs', 'merges',
@@ -284,7 +284,7 @@ def _waits_of(conn: store.Connection, file: SessionFile, names: Mapping[int, str
 # -- snapshot (j201, design docs/2026-11-27-export-snapshot-design.md) ---------------------------------------------
 
 def run_snapshot(root: Path, env: Mapping[str, str], now: datetime, folder: str | None, where: bool) -> int:
-    """`snapshot`: the default export written to <folder>/cide-export.json, read back and checked before it replaces
+    """`snapshot`: the default export written to <folder>/sinter-export.json, read back and checked before it replaces
     the previous file (S1, S3); `--folder` sets the folder first (S2), `--where` prints the path only. Exit 1 on a
     failed check, the previous file kept. Inside or outside a session, as export."""
     caller = find_caller(root, env, need_records=False)
@@ -337,7 +337,7 @@ def _write_checked(target: Path, data: dict, make_folder: bool) -> int:
     try:
         if make_folder:
             target.parent.mkdir(parents=True, exist_ok=True)
-        handle, name = tempfile.mkstemp(dir=target.parent, prefix='.cide-export-', suffix='.tmp')
+        handle, name = tempfile.mkstemp(dir=target.parent, prefix='.sinter-export-', suffix='.tmp')
         temp = Path(name)
         with os.fdopen(handle, 'wb') as file:
             _write_all(file, (json.dumps(data) + '\n').encode('ascii'))

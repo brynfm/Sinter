@@ -36,7 +36,7 @@ def repo(tmp_path):
     (root / 'base.txt').write_text('base\n', encoding='utf-8')
     git(root, 'add', '.')
     git(root, 'commit', '-q', '-m', 'base')
-    # ignored in every worktree of this repository: a report folder and a build folder, as CIDE's temp/ and target/
+    # ignored in every worktree of this repository: a report folder and a build folder, as Sinter's temp/ and target/
     (root / '.git' / 'info' / 'exclude').write_text('temp/\ntarget/\n', encoding='utf-8')
     return root
 
@@ -60,7 +60,7 @@ PLENTY_GIB = 1024
 
 def hook(script: Path, run_in: Path, disk_free_gib: float | None = None, **payload) -> subprocess.CompletedProcess:
     """A hook run as Claude Code runs it, its process in run_in (a tmp folder): a payload missing a field never
-    reaches the CIDE checkout through the process's own folder. disk_free_gib: the create hook with that much free."""
+    reaches the Sinter checkout through the process's own folder. disk_free_gib: the create hook with that much free."""
     command = [sys.executable, str(script)] if disk_free_gib is None else \
         [sys.executable, '-c', FIXED_DISK, str(script), str(disk_free_gib)]
     return subprocess.run(command, input=json.dumps(payload).encode('utf-8'), capture_output=True, timeout=60,
@@ -122,10 +122,10 @@ def test_create_refuses_a_name_that_is_not_one_plain_folder_name(repo, name):
     assert not (repo / '.claude').exists() and branches(repo) == {'main'}
 
 
-def test_create_says_a_name_with_a_slash_is_not_supported_by_the_cide_hook(repo):
+def test_create_says_a_name_with_a_slash_is_not_supported_by_the_sinter_hook(repo):
     done = create(repo, 'feat/x')
     assert done.returncode == 1 and done.stdout == b''
-    assert b'not supported by the CIDE worktree hook' in done.stderr
+    assert b'not supported by the Sinter worktree hook' in done.stderr
 
 
 def test_create_outside_a_repository_fails_with_nothing_on_stdout(tmp_path):
@@ -258,7 +258,7 @@ def test_a_size_refusal_goes_to_stderr_under_the_hooks_prefix_with_nothing_on_st
     monkeypatch.setattr(sys, 'stdin', io.TextIOWrapper(io.BytesIO(payload.encode('utf-8'))))
     assert hook_module.main() == 1
     out, err = capsys.readouterr()
-    assert out == '' and err.startswith('CIDE worktree-create: refused: the checkout of HEAD is estimated at 1.5 MB')
+    assert out == '' and err.startswith('Sinter worktree-create: refused: the checkout of HEAD is estimated at 1.5 MB')
 
 
 def test_create_refuses_when_the_tree_would_leave_its_disk_under_the_free_floor(repo):
@@ -382,7 +382,7 @@ def assert_workspace_refused(workspace: Path, name: str) -> None:
     done = create(workspace, name)
     assert done.returncode == 1 and done.stdout == b''
     text = done.stderr.decode('utf-8')
-    assert text.startswith('CIDE worktree-create: ') and WORKSPACE_REFUSAL in text
+    assert text.startswith('Sinter worktree-create: ') and WORKSPACE_REFUSAL in text
     assert str(Path(git(workspace, 'rev-parse', '--show-toplevel').strip())) in text
     assert not (workspace / '.claude' / 'worktrees').exists() and branches(workspace) == {'main'}
     assert len(git(workspace, 'worktree', 'list').splitlines()) == 1

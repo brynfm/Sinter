@@ -17,20 +17,20 @@ def test_record_key_read_old_when_new_absent(tmp_path, monkeypatch):
     old = tmp_path / 'oldname'
     old.mkdir()
     (old / 'installed.json').write_text(json.dumps({'oldkey': str(tmp_path / 'checkout')}), encoding='utf-8')
-    assert raised.cide_folder(tmp_path) == tmp_path / 'checkout'
+    assert raised.sinter_folder(tmp_path) == tmp_path / 'checkout'
     new = tmp_path / 'newname'
     new.mkdir()
     (new / '.migrated').write_text('', encoding='utf-8')
     (new / 'installed.json').write_text(json.dumps({'newkey': 'here', 'oldkey': 'there'}), encoding='utf-8')
-    assert raised.cide_folder(tmp_path) == raised.Path('here')  # the moved state wins, and its own key first
+    assert raised.sinter_folder(tmp_path) == raised.Path('here')  # the moved state wins, and its own key first
 
 
 def test_record_missing_or_unreadable_is_none(tmp_path, monkeypatch):
     use_neutral_names(monkeypatch)
-    assert raised.cide_folder(tmp_path) is None
+    assert raised.sinter_folder(tmp_path) is None
     (tmp_path / 'oldname').mkdir()
     (tmp_path / 'oldname' / 'installed.json').write_text('[1]', encoding='utf-8')
-    assert raised.cide_folder(tmp_path) is None
+    assert raised.sinter_folder(tmp_path) is None
 
 
 def test_machine_label_kept_in_the_old_folder_until_moved(tmp_path, monkeypatch):

@@ -81,12 +81,12 @@
   },
   {
     "prompt": "Find refactoring opportunities in this codebase",
-    "skill": "improve-codebase-architecture-cide",
+    "skill": "improve-codebase-architecture-sinter",
     "keyword": "refactoring opportunities"
   },
   {
     "prompt": "Look for deepening opportunities in the billing code",
-    "skill": "improve-codebase-architecture-cide",
+    "skill": "improve-codebase-architecture-sinter",
     "keyword": "deepening"
   },
   {

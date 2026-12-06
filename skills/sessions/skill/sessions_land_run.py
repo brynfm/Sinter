@@ -368,7 +368,7 @@ def _git_line(folder: Path, *args: str) -> str:
 
 def runner_candidates(env: Mapping[str, str], here: Path | None = None) -> tuple[Path, Path]:
     """Step 8's testing.py, in lookup order: installed beside the sessions skill (`here` = its folder, unresolved:
-    linked skills), then in the Claude config's skills. Never the CIDE repo's copy: tests never reach the real runner."""
+    linked skills), then in the Claude config's skills. Never the Sinter repo's copy: tests never reach the real runner."""
     here = here or Path(os.path.abspath(__file__)).parent
     return here.parent / 'testing' / 'testing.py', config_root(env) / 'skills' / 'testing' / 'testing.py'
 

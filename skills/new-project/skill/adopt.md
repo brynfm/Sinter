@@ -1,8 +1,8 @@
-# Adopt a project not made with CIDE
+# Adopt a project not made with Sinter
 
 ## When
 - Code present, no `.claude/rules/sessions.md`.
-- Folder of repos without CIDE: SKILL.md's style question first, then adopt per style: workspace -> once, at the folder; per project -> once per repo.
+- Folder of repos without Sinter: SKILL.md's style question first, then adopt per style: workspace -> once, at the folder; per project -> once per repo.
 
 ## Who runs it
 - Setup runs in a fresh session opened for it; that session becomes the coordinator (step 6).

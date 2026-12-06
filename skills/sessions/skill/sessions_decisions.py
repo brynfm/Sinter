@@ -14,7 +14,7 @@ from types import ModuleType
 DECISIONS_HEADER = ('Decisions on this (work that redoes or contradicts one -> ask the user first; '
                     'knowledge.py show <path>):')
 _SKILL_FOLDER = Path(os.path.abspath(__file__)).parent  # `..` folded lexically, never resolved (linked skills)
-SEARCH_MODULE = 'cide_knowledge_search_for_sessions'
+SEARCH_MODULE = 'sinter_knowledge_search_for_sessions'
 SIBLING = 'knowledge_notes'  # knowledge_search's own import: found in sys.modules while it loads
 
 
@@ -22,7 +22,7 @@ def _config_folder(env: Mapping[str, str]) -> Path:
     return Path(env.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
 
 
-# Where knowledge.py may be, first found wins: installed beside this skill, the CIDE repo's layout, the config folder's.
+# Where knowledge.py may be, first found wins: installed beside this skill, the Sinter repo's layout, the config folder's.
 KNOWLEDGE_CANDIDATES: list[Callable[[Mapping[str, str]], Path]] = [
     lambda env: _SKILL_FOLDER.parent / 'knowledge' / 'knowledge.py',
     lambda env: _SKILL_FOLDER.parent.parent / 'knowledge' / 'skill' / 'knowledge.py',

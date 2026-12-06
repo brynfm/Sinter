@@ -13,7 +13,7 @@ import pytest
 from helpers import env_prefixes
 from old_home import (LLAMA_BUILD, LLAMA_MODEL, OldHome, PI_RUN, TEST_SLUG_EXTRA, TOKENS_DB, WAL_ONLY_ROW, build_old_home,
                       store_file)
-from cidelib.old_names import NEW_STATE, OLD_EXTENSION, OLD_MARKETPLACE, OLD_STATE
+from sinterlib.old_names import NEW_STATE, OLD_EXTENSION, OLD_MARKETPLACE, OLD_STATE
 
 TEMP_AT_IMPORT = {name: os.environ.get(name) for name in ('TEMP', 'TMP', 'TMPDIR')}
 ROOT_MOVERS = ('ACCOUNTS', 'AG_STATE', 'BACKUP_MACHINE', 'DESIGN_SYSTEMS_SHIPPED', 'PI_GUARD_CONFIG', 'PI_STATE',

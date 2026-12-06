@@ -1,13 +1,13 @@
-"""j151 review M2: the sessions skill's MANAGED_FOLDERS twin (it installs alone, cannot import cidelib) stays equal to
-cidelib's."""
+"""j151 review M2: the sessions skill's MANAGED_FOLDERS twin (it installs alone, cannot import sinterlib) stays equal to
+sinterlib's."""
 import importlib.util
 import sys
 
 from helpers import ROOT
-from cidelib import config
+from sinterlib import config
 
 
-def test_the_skills_managed_folders_equal_cidelibs():
+def test_the_skills_managed_folders_equal_sinterlibs():
     spec = importlib.util.spec_from_file_location('sessions_setup_twin', ROOT / 'skills/sessions/skill/sessions_setup.py')
     before = set(sys.modules)
     sys.path.insert(0, str(ROOT / 'skills/sessions/skill'))

@@ -4,7 +4,7 @@ Project: <name> · Period: <from> to <to> (first report: to date) · State: <sta
 Reported: <UTC stamp>
 Progress: <done>/<counted>
 
-> Built-in shape (CIDE project-report). The `Reported:` and `Progress:` lines keep this fixed form: the next report
+> Built-in shape (Sinter project-report). The `Reported:` and `Progress:` lines keep this fixed form: the next report
 > reads them. No effort, no estimate, no ETA, no task dates beyond `done_on`.
 
 ## Headline

@@ -25,7 +25,7 @@
               "minLength": 1,
               "visibleContent": true
             },
-            "description": "CIDE local change: optional category ids of the framework the user named (e.g. A01 of OWASP Top 10 2021)."
+            "description": "Sinter local change: optional category ids of the framework the user named (e.g. A01 of OWASP Top 10 2021)."
           },
           "title": {
             "type": "string",
@@ -274,7 +274,7 @@
               "minLength": 1,
               "visibleContent": true
             },
-            "description": "CIDE local change: optional category ids of the framework the user named (e.g. A01 of OWASP Top 10 2021)."
+            "description": "Sinter local change: optional category ids of the framework the user named (e.g. A01 of OWASP Top 10 2021)."
           },
           "title": {
             "type": "string",
@@ -401,7 +401,7 @@
               "minLength": 1,
               "visibleContent": true
             },
-            "description": "CIDE local change: optional category ids of the framework the user named (e.g. A01 of OWASP Top 10 2021)."
+            "description": "Sinter local change: optional category ids of the framework the user named (e.g. A01 of OWASP Top 10 2021)."
           },
           "title": {
             "type": "string",

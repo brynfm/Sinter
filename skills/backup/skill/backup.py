@@ -1,9 +1,9 @@
-"""The backup skill's reads (spec CIDE docs/2026-10-21-backup-role-design.md D3, D5). Reads only; writes nothing.
+"""The backup skill's reads (spec Sinter docs/2026-10-21-backup-role-design.md D3, D5). Reads only; writes nothing.
 
   backup.py discover   this machine's candidate backup resources, the project's git state, and what to ask the user
   backup.py check      the project's docs/backup.md record block against what exists: a report, never a gate
-  backup.py where      the machine record's path (CIDE_BACKUP_MACHINE, else <data folder>/backup-machine.md:
-                       ~/.claude/cide, or ~/.gemini/cide inside an Antigravity plugin)
+  backup.py where      the machine record's path (SINTER_BACKUP_MACHINE, else <data folder>/backup-machine.md:
+                       ~/.claude/sinter, or ~/.gemini/sinter inside an Antigravity plugin)
 
 Each finder is a function of its inputs (environment, paths, command output), so every OS's finder is tested on fake
 trees on any OS. A finder that could not look says UNREADABLE: never the same as finding nothing. Never a client's
@@ -67,10 +67,10 @@ class Unreadable:
 Found = Candidate | Ask | Unreadable
 
 
-STATE_NAME = 'cide'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
+STATE_NAME = 'sinter'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
 OLD_STATE_NAME = 'cide'  # reader: an old install's folder, used until its state is moved
 MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the old folder is no longer read
-ENV_PREFIX = 'CIDE_'
+ENV_PREFIX = 'SINTER_'
 OLD_ENV_PREFIX = 'CIDE_'  # reader: a setting an old install's user set by hand keeps working
 _NOTED_OLD_ENV: set[str] = set()  # old names already reported on stderr in this process
 
@@ -78,7 +78,7 @@ _NOTED_OLD_ENV: set[str] = set()  # old names already reported on stderr in this
 def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -> Path:
     """The state folder under `parent`: `name` once it holds installed.json or MIGRATED_MARK (an install or the state
     move wrote it), else an old install's `old` while that folder exists, else `name` (a fresh machine). Copied into
-    every script that needs it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    every script that needs it (a script runs alone); tests/test_sinter_data_dir.py keeps the copies equal."""
     current = parent / name
     if (current / 'installed.json').is_file() or (current / MIGRATED_MARK).exists():
         return current
@@ -109,14 +109,14 @@ def env_value(env: Mapping[str, str], suffix: str, prefix: str = ENV_PREFIX, old
 
 
 def antigravity_data_dir(here: Path | None = None) -> Path | None:
-    """CIDE's data folder when this script runs inside an Antigravity plugin
-    (<home>/.gemini/config/plugins/cide/skills/<skill>/<script>): <home>/.gemini/cide; else None (a Claude install).
+    """Sinter's data folder when this script runs inside an Antigravity plugin
+    (<home>/.gemini/config/plugins/sinter/skills/<skill>/<script>): <home>/.gemini/sinter; else None (a Claude install).
     Absolute, never resolved: a linked skills folder must not hide the layout. Copied into every script that needs
-    it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    it (a script runs alone); tests/test_sinter_data_dir.py keeps the copies equal."""
     here = Path(__file__).absolute() if here is None else here
     if len(here.parents) < 6:
         return None
-    if tuple(here.parents[index].name for index in range(1, 6)) == ('skills', 'cide', 'plugins', 'config', '.gemini'):
+    if tuple(here.parents[index].name for index in range(1, 6)) == ('skills', 'sinter', 'plugins', 'config', '.gemini'):
         return state_dir(here.parents[5])
     return None
 

@@ -13,9 +13,9 @@ sys.path.insert(0, str(SKILL))
 
 @pytest.fixture(autouse=True)
 def confined(tmp_path, monkeypatch):
-    """A test that forgets env or --project still never reaches the real ~/.claude or CIDE's own files."""
+    """A test that forgets env or --project still never reaches the real ~/.claude or Sinter's own files."""
     monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'config'))
-    monkeypatch.setenv('CIDE_DESIGN_SYSTEMS_SHIPPED', str(tmp_path / 'shipped'))
+    monkeypatch.setenv('SINTER_DESIGN_SYSTEMS_SHIPPED', str(tmp_path / 'shipped'))
     monkeypatch.setenv('HOME', str(tmp_path / 'home'))
     monkeypatch.setenv('USERPROFILE', str(tmp_path / 'home'))
     monkeypatch.chdir(tmp_path)
@@ -24,7 +24,7 @@ def confined(tmp_path, monkeypatch):
 @pytest.fixture
 def env(tmp_path) -> dict[str, str]:
     return {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'),
-            'CIDE_DESIGN_SYSTEMS_SHIPPED': str(tmp_path / 'shipped')}
+            'SINTER_DESIGN_SYSTEMS_SHIPPED': str(tmp_path / 'shipped')}
 
 
 def includes() -> dict[str, str]:
@@ -34,7 +34,7 @@ def includes() -> dict[str, str]:
 @pytest.fixture
 def shipped(env) -> Path:
     """The shipped root as an install lays it out: each includes entry under systems/, copied from the repo."""
-    root = Path(env['CIDE_DESIGN_SYSTEMS_SHIPPED'])
+    root = Path(env['SINTER_DESIGN_SYSTEMS_SHIPPED'])
     for inner, source in includes().items():
         if not inner.startswith('systems/'):
             continue
@@ -46,9 +46,9 @@ def shipped(env) -> Path:
 
 @pytest.fixture
 def sample(tmp_path, shipped) -> Path:
-    """A private system: the shipped cide folder copied, renamed `sample`, not shipped, version 0.1.0."""
+    """A private system: the shipped sinter folder copied, renamed `sample`, not shipped, version 0.1.0."""
     folder = tmp_path / 'own' / 'sample'
-    shutil.copytree(shipped / 'cide', folder)
+    shutil.copytree(shipped / 'sinter', folder)
     path = folder / 'design-system.json'
     manifest = json.loads(path.read_text(encoding='utf-8'))
     manifest.update(name='sample', shipped=False, version='0.1.0', released='0.1.0')

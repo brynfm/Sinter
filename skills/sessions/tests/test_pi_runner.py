@@ -74,14 +74,14 @@ def test_argv_exact(tmp_path):
     brief, fix = tmp_path / 'runs' / f'{RUN}.brief.md', tmp_path / 'runs' / f'{RUN}.fix-1.md'
     head = ['--mode', 'json', '-p', '--model', 'anthropic/claude-haiku-5-5', '--thinking', 'off',
             '--session-dir', str(tmp_path / 'sessions')]
-    middle = ['-ne', '-e', str(SKILL / 'pi' / 'cide-guard.ts'), '-ns', '-np', '--no-themes', '--no-mcp', '-na',
+    middle = ['-ne', '-e', str(SKILL / 'pi' / 'sinter-guard.ts'), '-ns', '-np', '--no-themes', '--no-mcp', '-na',
               '--append-system-prompt', str(SKILL / 'pi' / 'worker.md'), '--tools']
     assert runner.pi_argv(record, False, brief) == [
-        *head, '--session-id', 'cide-j7-1', *middle, 'read,grep,find,ls,edit,write', f'@{brief}']
+        *head, '--session-id', 'sinter-j7-1', *middle, 'read,grep,find,ls,edit,write', f'@{brief}']
     assert runner.pi_argv(record, True, fix) == [
-        *head, '--session', 'cide-j7-1', *middle, 'read,grep,find,ls,edit,write', f'@{fix}']
-    assert runner.pi_argv({**record, 'readOnly': True, 'session': 'cide-j7-0'}, True, fix) == [
-        *head, '--session', 'cide-j7-0', *middle, 'read,grep,find,ls', f'@{fix}']
+        *head, '--session', 'sinter-j7-1', *middle, 'read,grep,find,ls,edit,write', f'@{fix}']
+    assert runner.pi_argv({**record, 'readOnly': True, 'session': 'sinter-j7-0'}, True, fix) == [
+        *head, '--session', 'sinter-j7-0', *middle, 'read,grep,find,ls', f'@{fix}']
 
 
 def test_guard_config_absolute_outside_clone(tmp_path):
@@ -102,7 +102,7 @@ def test_guard_unavailable_text_matches_the_guard():
     guard = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guard)
     assert runner.GUARD_UNAVAILABLE == guard.UNAVAILABLE
-    assert f'"{runner.GUARD_UNAVAILABLE}"' in (SKILL / 'pi' / 'cide-guard.ts').read_text(encoding='utf-8')
+    assert f'"{runner.GUARD_UNAVAILABLE}"' in (SKILL / 'pi' / 'sinter-guard.ts').read_text(encoding='utf-8')
 
 
 def test_feed_sums_usage_from_sample_fixture():
@@ -166,11 +166,11 @@ def test_status_failed_no_settled():
 
 def test_guard_failures_three_in_row_failed():
     tally = runner.Tally()
-    down = 'CIDE guard unavailable: exit 1'
+    down = 'Sinter guard unavailable: exit 1'
     for text in (down, down, 'alpha\n', down, down):
         runner.feed(tally, tool_result(text), 1.0)
     assert tally.guard_failures_in_row == 2  # a good result in between starts the count again
-    runner.feed(tally, tool_result('CIDE guard denied: outside the clone'), 1.0)
+    runner.feed(tally, tool_result('Sinter guard denied: outside the clone'), 1.0)
     assert tally.guard_failures_in_row == 0  # a judged deny is the guard working
     for _ in range(3):
         runner.feed(tally, tool_result(down), 1.0)
@@ -214,7 +214,7 @@ def test_caps_left_out_cap_nothing():
 def test_session_total(tmp_path):
     path = tmp_path / 'session.jsonl'
     lines = [json.dumps(entry) for entry in (
-        {'type': 'session', 'id': 'cide-j7-1'}, session_entry(0.25), session_entry(0.5, role='user'),
+        {'type': 'session', 'id': 'sinter-j7-1'}, session_entry(0.25), session_entry(0.5, role='user'),
         {'type': 'message', 'message': {'role': 'toolResult', 'details': {'results': [{'usage': {'cost': 0.125}}]}}},
         session_entry(0.125))]
     path.write_text('\n'.join(lines) + '\n{"torn', encoding='utf-8')
@@ -284,7 +284,7 @@ class Rig:
     Pi's script and the driver the runner process starts from."""
 
     def __init__(self, tmp_path, rounds, fix_rounds=1, want='good', **budget):
-        self.tmp, self.state = tmp_path, Path(os.environ['CIDE_PI_STATE'])
+        self.tmp, self.state = tmp_path, Path(os.environ['SINTER_PI_STATE'])
         caps = {'monthly_usd': 10.0, 'max_run_usd': 5.0, 'max_turns': 50, 'max_minutes': 10, 'idle_minutes': 5}
         pi_state.save_models(self.state, Models(
             {'haiku': ModelEntry('haiku', 'anthropic/claude-haiku-5-5', 'off', ('mechanical',), 1, (), '')},
@@ -383,7 +383,7 @@ def test_loop_pass_commits_once(tmp_path):
     assert call['argv'] == runner.pi_argv(record, False, rig.brief)
     assert os.path.samefile(call['cwd'], rig.clone)
     assert call['run'] == RUN and call['guard'] == str(rig.file('guard.json'))
-    assert 'CIDE_PI_STATE' not in call['env'] and not any(key.startswith('CLAUDE') for key in call['env'])
+    assert 'SINTER_PI_STATE' not in call['env'] and not any(key.startswith('CLAUDE') for key in call['env'])
 
 
 def test_loop_fail_resume_then_pass(tmp_path):
@@ -392,8 +392,8 @@ def test_loop_fail_resume_then_pass(tmp_path):
     assert record['state'] == 'done' and record['rounds'] == 2
     first, second = rig.calls()
     fix = rig.file('fix-1.md')
-    assert first['argv'][first['argv'].index('--session-id') + 1] == 'cide-j7-1'
-    assert second['argv'][second['argv'].index('--session') + 1] == 'cide-j7-1' and '--session-id' not in second['argv']
+    assert first['argv'][first['argv'].index('--session-id') + 1] == 'sinter-j7-1'
+    assert second['argv'][second['argv'].index('--session') + 1] == 'sinter-j7-1' and '--session-id' not in second['argv']
     assert second['argv'][-1] == f'@{fix}'
     lines = set(fix.read_text(encoding='utf-8').splitlines())
     assert {'line 42', 'line 100', 'app.txt = bad'} <= lines and 'line 41' not in lines  # the last 60 lines
@@ -575,7 +575,7 @@ ENV_DUMP = ("import os\n(here / ('env' + sys.argv[1] + '.json')).write_text(json
             "encoding='utf-8')\n")
 DISPATCHER_ENV = {'CLAUDE_CODE_SESSION_ID': '0b6c5c1e-1111-4222-8333-444455556666', 'CLAUDE_PID': '100',
                   'CLAUDE_CONFIG_DIR': 'c:/x', 'ANTHROPIC_API_KEY': 'k', 'GEMINI_API_KEY': 'k', 'GH_TOKEN': 't',
-                  'CIDE_OTHER': 'x'}
+                  'SINTER_OTHER': 'x'}
 
 
 def with_driver_lines(rig, lines):
@@ -585,13 +585,13 @@ def with_driver_lines(rig, lines):
 
 def test_runner_env_holds_no_dispatcher_identity(tmp_path):
     """I1: the runner, parent of worker test code, gets the allowlist and its state folder; never the dispatcher's
-    session identity, CLAUDE_*, provider keys or other CIDE_* (worker code can read a parent's environment)."""
+    session identity, CLAUDE_*, provider keys or other SINTER_* (worker code can read a parent's environment)."""
     rig = Rig(tmp_path, [[edit('good'), {'sample': True}]])
     with_driver_lines(rig, ENV_DUMP)
     parent, launched = launch_from_parent(rig, tmp_path, env={**os.environ, **DISPATCHER_ENV})
     try:
         rig.wait_for(lambda: rig.record().get('state') in pi_state.ENDED_STATES, 'the run ended')
-        kept = {key.upper() for key in (*sessions_pi_identity.ENV_KEEP, 'CIDE_PI_STATE')}
+        kept = {key.upper() for key in (*sessions_pi_identity.ENV_KEEP, 'SINTER_PI_STATE')}
         runner_env = json.loads((rig.driver.parent / 'env--run.json').read_text(encoding='utf-8'))
         assert {key.upper() for key in runner_env} <= kept, runner_env
         assert rig.record()['state'] == 'done'
@@ -624,7 +624,7 @@ def test_launcher_outside_or_breaking_away_starts(tmp_path, monkeypatch, stance,
     monkeypatch.setattr(runner, 'job_stance', lambda: stance, raising=False)
     assert runner._start_runner(tmp_path, RUN) == 0
     [options] = started
-    assert options['creationflags'] == runner.runner_flags(bool(flags)) and options['env']['CIDE_PI_STATE'] == str(tmp_path)
+    assert options['creationflags'] == runner.runner_flags(bool(flags)) and options['env']['SINTER_PI_STATE'] == str(tmp_path)
 
 
 def test_runner_that_lost_the_start_marker_leaves_the_run(tmp_path):

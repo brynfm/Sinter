@@ -228,7 +228,7 @@ def test_an_opener_exit_code_counts_as_a_failure(here, capsys):
     assert capsys.readouterr().out == 'guns (fe81d7a0) did not open: code exited 4\n'
 
 
-SCRIPT = 'C:\\CIDE\\sessions.py'
+SCRIPT = 'C:\\Sinter\\sessions.py'
 PYTHON_EXE = 'C:\\Py\\python.exe'
 
 
@@ -247,7 +247,7 @@ def test_task_on_prints_the_windows_logon_task(here, capsys, windows):
     assert restore(root, calls, task='on') == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0] == 'Run in cmd.exe (not PowerShell):'
-    assert out[1] == (f'schtasks /Create /TN "CIDE restore Acme" /SC ONLOGON /RL LIMITED /F /TR "cmd /c cd /d '
+    assert out[1] == (f'schtasks /Create /TN "Sinter restore Acme" /SC ONLOGON /RL LIMITED /F /TR "cmd /c cd /d '
                       f'\\"{folder}\\" && \\"{PYTHON_EXE}\\" \\"{SCRIPT}\\" restore --at-logon"')
     assert 'auto-logon' in out[-1] and 'your own security choice' in out[-1]
     assert calls.seen == []
@@ -259,7 +259,7 @@ def test_task_on_for_a_second_account_sets_its_config_dir_and_names_it(here, cap
     env = terminal(root, CLAUDE_CONFIG_DIR='C:\\U\\.claude-b', APPDATA='C:\\U\\AppData\\Roaming')
     assert restore(root, Calls(), env=env, task='on') == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[1] == (f'schtasks /Create /TN "CIDE restore Acme (b)" /SC ONLOGON /RL LIMITED /F /TR "cmd /c '
+    assert out[1] == (f'schtasks /Create /TN "Sinter restore Acme (b)" /SC ONLOGON /RL LIMITED /F /TR "cmd /c '
                       f'set CLAUDE_CONFIG_DIR=C:\\U\\.claude-b&& cd /d \\"{folder}\\" && \\"{PYTHON_EXE}\\" '
                       f'\\"{SCRIPT}\\" restore --at-logon"')
 
@@ -267,7 +267,7 @@ def test_task_on_for_a_second_account_sets_its_config_dir_and_names_it(here, cap
 def test_task_off_for_a_second_account_deletes_its_own_task(here, capsys, windows):
     root, _ = here
     assert restore(root, Calls(), env=terminal(root, CLAUDE_CONFIG_DIR='C:\\U\\.claude-b'), task='off') == 0
-    assert capsys.readouterr().out.splitlines()[0] == 'schtasks /Delete /TN "CIDE restore Acme (b)" /F'
+    assert capsys.readouterr().out.splitlines()[0] == 'schtasks /Delete /TN "Sinter restore Acme (b)" /F'
 
 
 def test_task_on_of_exactly_261_characters_is_taken_and_262_refused(here, capsys, monkeypatch, windows):
@@ -379,7 +379,7 @@ def test_task_off_prints_the_delete(here, capsys, monkeypatch):
     root, _ = here
     monkeypatch.setattr(sessions_restore, '_is_windows', lambda: True)
     assert cli(root, 'restore', '--task', 'off') == 0
-    assert capsys.readouterr().out.splitlines()[0] == 'schtasks /Delete /TN "CIDE restore Acme" /F'
+    assert capsys.readouterr().out.splitlines()[0] == 'schtasks /Delete /TN "Sinter restore Acme" /F'
 
 
 def test_task_elsewhere_is_not_built(here, capsys, monkeypatch):

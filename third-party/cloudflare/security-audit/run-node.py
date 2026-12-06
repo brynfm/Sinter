@@ -1,4 +1,4 @@
-"""CIDE's addition to this skill (not upstream): run one of its validators with whatever Node runtime this machine
+"""Sinter's addition to this skill (not upstream): run one of its validators with whatever Node runtime this machine
 has, so an audit validates where Node is not installed. In order: `node` on PATH; VS Code Server's bundled node (a VS
 Code Remote host); VS Code itself run as Node (ELECTRON_RUN_AS_NODE=1). Python 3 alone, any system.
 

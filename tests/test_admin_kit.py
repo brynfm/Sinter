@@ -1,4 +1,4 @@
-"""cide.py admin-kit (j38): what an admin receives. Real git over the real mods and .gitattributes; claude is stubbed,
+"""sinter.py admin-kit (j38): what an admin receives. Real git over the real mods and .gitattributes; claude is stubbed,
 so the validate step's own run is a key-gate check by hand. The text's claims about the mods are held to the source."""
 import hashlib
 import json
@@ -13,9 +13,9 @@ from pathlib import Path
 import pytest
 
 from helpers import ROOT, World
-import cide
-from cidelib import admin_kit, process
-from cidelib.config import Refusal
+import sinter
+from sinterlib import admin_kit, process
+from sinterlib.config import Refusal
 
 pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not installed')
 
@@ -35,7 +35,7 @@ def git(cwd: Path, *args: str) -> str:
 
 
 def repo(tmp_path) -> Path:
-    folder = tmp_path / 'Team Folder' / 'CIDE'
+    folder = tmp_path / 'Team Folder' / 'Sinter'
     (folder / 'mods').mkdir(parents=True)
     shutil.copytree(ROOT / 'mods' / '.claude-plugin', folder / 'mods' / '.claude-plugin')
     for name in PLUGINS:
@@ -57,8 +57,8 @@ def built(tmp_path, claude=None) -> tuple[dict, str]:
     folder = repo(tmp_path)
     sha = git(folder, 'rev-parse', 'HEAD')[:7]
     admin_kit.build(folder, tmp_path / 'out', NOW, claude)
-    prefix = f'cide-admin-kit-2026-11-02-{sha}/'
-    with zipfile.ZipFile(tmp_path / 'out' / f'cide-admin-kit-2026-11-02-{sha}.zip') as archive:
+    prefix = f'sinter-admin-kit-2026-11-02-{sha}/'
+    with zipfile.ZipFile(tmp_path / 'out' / f'sinter-admin-kit-2026-11-02-{sha}.zip') as archive:
         assert all(name.startswith(prefix) for name in archive.namelist())
         return {name.removeprefix(prefix): archive.read(name) for name in archive.namelist()}, sha
 
@@ -78,9 +78,9 @@ def test_the_kit_holds_the_text_settings_and_listed_plugins_only(tmp_path):
 def test_settings_give_the_organization_route_for_every_system(tmp_path):
     files, _ = built(tmp_path)
     for system, folder in admin_kit.FOLDERS.items():
-        main = json.loads(files[f'settings/{system}/10-cide-mods.json'])
-        assert main['extraKnownMarketplaces'] == {'cide-mods': {'source': {'source': 'directory', 'path': folder}}}
-        assert main['enabledPlugins'] == {f'{name}@cide-mods': True for name in PLUGINS}
+        main = json.loads(files[f'settings/{system}/10-sinter-mods.json'])
+        assert main['extraKnownMarketplaces'] == {'sinter-mods': {'source': {'source': 'directory', 'path': folder}}}
+        assert main['enabledPlugins'] == {f'{name}@sinter-mods': True for name in PLUGINS}
         assert folder.startswith(('C:\\', '/'))
         # an allowlist where none exists locks out every marketplace; dropping the built-in guard is never advised
         assert set(main) == {'extraKnownMarketplaces', 'enabledPlugins'}
@@ -123,7 +123,7 @@ def test_sums_cover_every_other_file(tmp_path):
 
 def test_refused_while_a_shipped_path_is_changed_and_inside_the_clone(tmp_path):
     folder = repo(tmp_path)
-    with pytest.raises(Refusal, match='inside the CIDE folder'):
+    with pytest.raises(Refusal, match='inside the Sinter folder'):
         admin_kit.build(folder, folder / 'out', NOW, None)
     (folder / 'mods' / 'guard' / 'hooks' / 'register.ts').write_text('changed\n', encoding='utf-8')
     with pytest.raises(Refusal, match='uncommitted'):
@@ -182,7 +182,7 @@ def test_clear_allow_plans_then_backs_up_and_keeps_the_machine_list_and_all_else
                    'rules': ['one'], 'settings': {'permissions': {'allow': ['Keep(this)']}}})
 
     def run(*args):
-        return cide.main(list(args), env=world.env, cide_dir=world.cide, now=NOW)
+        return sinter.main(list(args), env=world.env, sinter_dir=world.sinter, now=NOW)
 
     assert run('install', '--machine', 'home', '--apply') == 0
     path = world.claude / 'settings.json'
@@ -253,13 +253,13 @@ def test_the_text_names_what_an_admin_must_weigh():
         assert f'## {name}' in mods and f'`{name}`' in readme
 
 
-def test_the_command_runs_through_cide_py(tmp_path, capsys, monkeypatch):
+def test_the_command_runs_through_sinter_py(tmp_path, capsys, monkeypatch):
     folder = repo(tmp_path)
     monkeypatch.setattr(admin_kit, 'find_claude', lambda: None)
-    code = cide.main(['admin-kit', '--out', str(tmp_path / 'given')], env=World(tmp_path / 'w').env, cide_dir=folder,
+    code = sinter.main(['admin-kit', '--out', str(tmp_path / 'given')], env=World(tmp_path / 'w').env, sinter_dir=folder,
                      now=NOW)
     assert code == 0
-    assert list((tmp_path / 'given').glob('cide-admin-kit-*.zip'))
+    assert list((tmp_path / 'given').glob('sinter-admin-kit-*.zip'))
     assert 'NOT validated' in capsys.readouterr().out
 
 

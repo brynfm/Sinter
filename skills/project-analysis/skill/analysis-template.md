@@ -2,7 +2,7 @@
 
 Project: p<id> · Task: j<id> · Status: draft · Decided: —
 
-> Built-in shape (CIDE project-analysis). Required: 1-5, 12, 13; the rest may read —. No effort, hours or per-task
+> Built-in shape (Sinter project-analysis). Required: 1-5, 12, 13; the rest may read —. No effort, hours or per-task
 > dates. Money in the workspace's currency; — when unknown.
 
 ## 1 Summary

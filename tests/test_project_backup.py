@@ -16,18 +16,18 @@ import project_backup as backup  # noqa: E402
 
 
 def world(tmp_path):
-    project = tmp_path / 'CIDE'
+    project = tmp_path / 'Sinter'
     for name in ('docs/x.md', 'temp/y.txt', '.git/objects/a', '.git/HEAD', '__pycache__/z.pyc', 'skills/.ruff_cache/q'):
         (project / name).parent.mkdir(parents=True, exist_ok=True)
         (project / name).write_text(name, encoding='utf-8')
-    (tmp_path / 'CIDE-history-1.bundle').write_text('b', encoding='utf-8')
+    (tmp_path / 'Sinter-history-1.bundle').write_text('b', encoding='utf-8')
     return project
 
 
 def test_plan_keeps_ignored_work_git_and_the_bundle_drops_caches(tmp_path):
     project = world(tmp_path)
     names = [name for _, name in backup.plan(project, tmp_path / 'home')]
-    assert {'project/docs/x.md', 'project/temp/y.txt', 'outside/CIDE-history-1.bundle'} <= set(names)
+    assert {'project/docs/x.md', 'project/temp/y.txt', 'outside/Sinter-history-1.bundle'} <= set(names)
     assert not any('__pycache__' in name or '.ruff_cache' in name for name in names)
     assert names.index('project/.git/objects/a') < names.index('project/.git/HEAD')
 
@@ -121,7 +121,7 @@ def test_a_db_that_is_not_sqlite_is_copied_as_bytes_and_the_backup_goes_on(tmp_p
 
 def test_the_archive_is_hashed_in_chunks_never_read_whole(tmp_path, monkeypatch):
     destination = tmp_path / 'dest'
-    archive = tmp_path / 'CIDE-backup_1.7z'
+    archive = tmp_path / 'Sinter-backup_1.7z'
     archive.write_bytes(b'x' * (3 * backup.HASH_CHUNK_BYTES + 5))
     monkeypatch.setattr(Path, 'read_bytes', lambda self: pytest.fail('whole-file read'))
     backup.deliver(archive, destination, 2, 'log')
@@ -146,15 +146,15 @@ def test_prune_deletes_only_its_own_verified_archives_and_keeps_keep(tmp_path):
     destination = tmp_path / 'dest'
     destination.mkdir()
     for day in ('1', '2', '3'):
-        (destination / f'CIDE-backup_{day}.7z').write_bytes(b'x')
-        (destination / f'CIDE-backup_{day}.7z.log').write_text('VERIFIED\n', encoding='utf-8')
-    (destination / 'CIDE-backup_0.7z').write_bytes(b'not ours: no log')
+        (destination / f'Sinter-backup_{day}.7z').write_bytes(b'x')
+        (destination / f'Sinter-backup_{day}.7z.log').write_text('VERIFIED\n', encoding='utf-8')
+    (destination / 'Sinter-backup_0.7z').write_bytes(b'not ours: no log')
     (destination / 'other.7z').write_bytes(b'x')
-    new = tmp_path / 'CIDE-backup_4.7z'
+    new = tmp_path / 'Sinter-backup_4.7z'
     new.write_bytes(b'new')
     backup.deliver(new, destination, 2, 'log')
-    assert sorted(path.name for path in destination.glob('*.7z')) == ['CIDE-backup_0.7z', 'CIDE-backup_3.7z',
-                                                                       'CIDE-backup_4.7z', 'other.7z']
+    assert sorted(path.name for path in destination.glob('*.7z')) == ['Sinter-backup_0.7z', 'Sinter-backup_3.7z',
+                                                                       'Sinter-backup_4.7z', 'other.7z']
 
 
 def test_a_session_is_refused_before_any_password():

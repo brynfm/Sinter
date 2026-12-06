@@ -6,7 +6,7 @@ import json
 import pytest
 
 from helpers import ROOT
-from cidelib import chat_pack
+from sinterlib import chat_pack
 
 DESCRIPTION_CAP = 300  # chars; the chat pack's descriptions (<= 200) proved this ample
 SKILLS = sorted(ROOT.glob('skills/*/skill/SKILL.md')) + sorted(ROOT.glob('.claude/skills/*/SKILL.md'))

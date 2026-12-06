@@ -669,17 +669,17 @@ def _writing(project: Path) -> Iterator[store.Connection]:
     _move_imported(project, imported)
 
 
-WORKING_TREE = (Path(__file__).resolve().parents[3] / 'cide.py').is_file()  # CIDE repo, not the installed skill
+WORKING_TREE = (Path(__file__).resolve().parents[3] / 'sinter.py').is_file()  # Sinter repo, not the installed skill
 
 
 def _refuse_working_tree_schema(conn: store.Connection, project: Path) -> None:
-    """j237: code run from a CIDE working tree never makes or upgrades a database outside the temp folder; the
-    installed copy would then refuse it (2026-12-01: a probe outside pytest upgraded CIDE's real db)."""
+    """j237: code run from a Sinter working tree never makes or upgrades a database outside the temp folder; the
+    installed copy would then refuse it (2026-12-01: a probe outside pytest upgraded Sinter's real db)."""
     if not WORKING_TREE or store.version(conn) >= store.SCHEMA_VERSION:
         return
     if project.resolve().is_relative_to(Path(tempfile.gettempdir()).resolve()):
         return
-    raise store.StoreError(conn.path, 'this sessions.py runs from a CIDE working tree and would change the '
+    raise store.StoreError(conn.path, 'this sessions.py runs from a Sinter working tree and would change the '
                                       'database schema; use the installed sessions.py (install the change first)')
 
 

@@ -132,7 +132,7 @@ def test_a_plan_inside_the_project_is_kept_relative_with_slashes_and_one_outside
 
 @pytest.mark.skipif(sys.platform != 'win32', reason="Git Bash's drive paths are Windows'")
 def test_a_git_bash_drive_path_is_a_windows_path():
-    assert jobs.windows_path('/c/Dev/CIDE/plan.md') == 'C:/Dev/CIDE/plan.md'
+    assert jobs.windows_path('/c/Dev/Sinter/plan.md') == 'C:/Dev/Sinter/plan.md'
 
 
 def test_a_relative_plan_the_folder_cannot_read_is_read_from_the_root(tmp_path):

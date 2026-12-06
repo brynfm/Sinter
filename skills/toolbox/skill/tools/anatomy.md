@@ -1,6 +1,6 @@
 # anatomy: hand-crafted isometric SVG figures that explain an idea as a machine
 
-github `wheresryan22/anatomy`, MIT, small team (13 contributors), last release v1.1.0 (2026-10-12); CIDE checked
+github `wheresryan22/anatomy`, MIT, small team (13 contributors), last release v1.1.0 (2026-10-12); Sinter checked
 commit `1482e84` (2026-10-18, newer than the release). A skill, not a plugin: SKILL.md, references, `kit/` (plain
 ESM that writes SVG and HTML) and Node scripts that check the result in headless Chrome. The session writes a Node build
 script per figure; it prints a standalone HTML page (dark and light), with motion, a live readout and optional WebGL
@@ -23,7 +23,7 @@ every request, and its smallest figure takes 30 to 90 minutes. A figure nobody a
 
 - Node.js 20.10 or newer (SKILL.md `compatibility`; on `1482e84`). Check: `node --version`.
 - Chrome, Chromium or Edge for the checks (its scripts look for each, and `CHROME_PATH`; Windows always has Edge).
-- git and Python (every CIDE machine has them), to fetch and copy it.
+- git and Python (every Sinter machine has them), to fetch and copy it.
 
 ## Cost and trust
 
@@ -34,7 +34,7 @@ every request, and its smallest figure takes 30 to 90 minutes. A figure nobody a
   dependencies, no install scripts.
 - Network: none in the kit. The check scripts start headless Chrome on a temporary profile (deleted after) and talk to
   it on `127.0.0.1` only.
-- Never copied (CIDE security, 2026-11-29, `1482e84`): `scripts/publish.mjs` and `references/publish.md` (push a figure
+- Never copied (Sinter security, 2026-11-29, `1482e84`): `scripts/publish.mjs` and `references/publish.md` (push a figure
   to the community gallery `wheresryan22/anatomy-community` and open a pull request there with the user's GitHub login:
   an outward write), `scripts/session.mjs` (reads the user's Claude Code transcripts under `~/.claude/projects` to
   count minutes and tokens for that pull request), tests, evals, other agents' config, and the built PDFs and HTML of
@@ -64,7 +64,7 @@ HTML page beside the script that opens. `.claude/skills/anatomy/scripts/` holds 
 
 ## Update
 
-The installed version: the commit in this page (CHANGELOG.md in the copy). A newer commit: CIDE security checks it
+The installed version: the commit in this page (CHANGELOG.md in the copy). A newer commit: Sinter security checks it
 first; then delete `.claude/skills/anatomy/`, run Setup with the new commit, restart the session.
 
 ## Remove

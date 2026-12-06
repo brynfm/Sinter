@@ -49,7 +49,7 @@ def main() -> int:
     rounds = data['rounds']
     steps = rounds[min(index, len(rounds) - 1)]
     call = {'round': index, 'argv': argv, 'cwd': os.getcwd(), 'env': sorted(os.environ),
-            'run': os.environ.get('CIDE_PI_RUN'), 'guard': os.environ.get('CIDE_PI_GUARD_CONFIG')}
+            'run': os.environ.get('SINTER_PI_RUN'), 'guard': os.environ.get('SINTER_PI_GUARD_CONFIG')}
     with open(script.with_name(script.name + '.calls.jsonl'), 'a', encoding='utf-8') as calls:
         calls.write(json.dumps(call) + '\n')
     session = flag(argv, '--session-id') or flag(argv, '--session')

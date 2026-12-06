@@ -25,7 +25,7 @@ from sessions_key import is_key, key_sessions
 from sessions_mode import AUTONOMOUS, read_mode
 from sessions_state import env_value
 
-SHARE_SETTING = 'CIDE_FABLE_SHARE'  # percent of the Fable meter (D1); shipped in settings/shared.json `env`
+SHARE_SETTING = 'SINTER_FABLE_SHARE'  # percent of the Fable meter (D1); shipped in settings/shared.json `env`
 SHARE_DEFAULT = 80  # absent or unreadable setting
 SHARE_ASKS = 100  # I4: at this share an attended session keeps Fable past the meter: Claude Code asks before credits
 FRESH = timedelta(hours=2)  # FABLE_FRESH: a reading this young counts (D2)
@@ -38,7 +38,7 @@ _WHOLE = re.compile(r'\d{1,3}')
 
 
 def is_fable(model: object) -> bool:
-    """M3, one rule in all four predicates (fable.ts isFable, guard rules.ts isFable, cide-notice.py is_fable):
+    """M3, one rule in all four predicates (fable.ts isFable, guard rules.ts isFable, sinter-notice.py is_fable):
     trimmed, lowercase, a trailing `[...]` dropped; then `fable`, `fable-...`, or holding `claude-fable`."""
     if not isinstance(model, str):
         return False
@@ -325,7 +325,7 @@ def _hook_answer(root: Path, env: Mapping[str, str], now: datetime, text: str,
     result, _ = verdict(root, env, now, arguments_of=arguments_of, with_key=False)
     if result['verdict'] != 'opus':
         return None
-    why = (f"CIDE's Fable guard ({SHARE_SETTING}): {result['reason']}. Stay on Opus: /model opus; the share is read "
+    why = (f"Sinter's Fable guard ({SHARE_SETTING}): {result['reason']}. Stay on Opus: /model opus; the share is read "
            'at session start.')
     return json.dumps({'hookSpecificOutput': {'hookEventName': 'PreModelSwitch', 'permissionDecision': 'deny',
                                               'permissionDecisionReason': why}})

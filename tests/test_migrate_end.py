@@ -17,17 +17,17 @@ from old_home import TOKENS_DB
 from test_migrate_apply import STAMP, _home, _link_folder, seams  # noqa: F401 (autouse)
 from test_migrate_rollback import _foreign, _never, _rollback, undo_seams  # noqa: F401 (autouse)
 from test_migrate_steps import NOW, Crash, _apply, _old_folders, _stamp_dir, _tree, crash  # noqa: F401 (autouse)
-from cidelib import apply as applying
-from cidelib import config, migrate, migrate_end as end_side, migrate_plan
-from cidelib import plan as planning
-from cidelib import rollback as rolling
-from cidelib.config import Refusal
-from cidelib.migrate import PENDING_FILE
-from cidelib.migrate_end import CLEAN_AFTER_DAYS, CLEAN_FAILED
-from cidelib.migrate_plan import REHEARSAL_LINE, Refused
-from cidelib.migrate_rollback import MARKERS_POINT, NOTHING_TO_UNDO, RollbackRecord
-from cidelib.migrate_store import CLEANING_DIR, END_FILE, INSTALLED_FILE, RECORD_FILE, read_end
-from cidelib.old_names import MIGRATED_MARK, MIGRATION_DIR, NEW_STATE, OLD_STATE
+from sinterlib import apply as applying
+from sinterlib import config, migrate, migrate_end as end_side, migrate_plan
+from sinterlib import plan as planning
+from sinterlib import rollback as rolling
+from sinterlib.config import Refusal
+from sinterlib.migrate import PENDING_FILE
+from sinterlib.migrate_end import CLEAN_AFTER_DAYS, CLEAN_FAILED
+from sinterlib.migrate_plan import REHEARSAL_LINE, Refused
+from sinterlib.migrate_rollback import MARKERS_POINT, NOTHING_TO_UNDO, RollbackRecord
+from sinterlib.migrate_store import CLEANING_DIR, END_FILE, INSTALLED_FILE, RECORD_FILE, read_end
+from sinterlib.old_names import MIGRATED_MARK, MIGRATION_DIR, NEW_STATE, OLD_STATE
 
 LATER_STAMP = '20261216-120000'
 STRAY_STAMP = '20261101-120000'  # a stamp folder no marker names

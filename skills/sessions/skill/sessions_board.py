@@ -1021,7 +1021,7 @@ AUTO_WINDOW_TOKENS = 400_000
 
 def _context_cap(root: Path) -> int | None:
     """The context size a session compacts at (j382): `modelSettings.opus.autoCompactWindow` (sessions run opus; j255:
-    CIDE sets its window there) over the top-level one, as Claude Code reads them. None when unset, unreadable or odd."""
+    Sinter sets its window there) over the top-level one, as Claude Code reads them. None when unset, unreadable or odd."""
     _, settings, _ = read_settings(root)
     if not isinstance(settings, dict):
         return None
@@ -1079,8 +1079,8 @@ def _refuse_constant(name: str) -> object:
 
 
 def _tests_status(claude: Path, project: Path) -> dict | None:
-    """The project's test status (j752 D7): the status.json under the record base ($CIDE_TESTS_DIR, else
-    {claude}/cide/tests) whose `root` is this project; read only. An unreadable or malformed record is skipped, so
+    """The project's test status (j752 D7): the status.json under the record base ($SINTER_TESTS_DIR, else
+    {claude}/sinter/tests) whose `root` is this project; read only. An unreadable or malformed record is skipped, so
     the board always answers: None when no readable one matches."""
     try:
         base = Path(env_value(os.environ, 'TESTS_DIR') or state_dir(claude) / 'tests')
@@ -1167,7 +1167,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     data['jobs'], data['projects'] = _board_jobs(root, caller.root, directory, files, now)
     data['stuck'] = [item.data() for item in _stuck_work(coordinator, directory, files,
                                                          {job['id']: job for job in data['jobs']}, now)]
-    # CIDE's own board only, else empty; every board reader passes here, the mod's and `--publish`'s (j1)
+    # Sinter's own board only, else empty; every board reader passes here, the mod's and `--publish`'s (j1)
     start_refresh_when_due(root, caller.root, now)
     data['raised'] = raised_data(root, caller.root, [job for job in data['jobs'] if not job['closedAt']])
     works = session_work(caller.root, directory, coordinator, now, files)  # j161: work, ready, open me, can close

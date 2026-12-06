@@ -3,8 +3,8 @@
   "command": "{python}",
   "args": ["-B", "{script}", "{probe_dir}"],
   "restart_policy": "always",
-  "display_name": "CIDE probe",
-  "description": "CIDE probe: logs a heartbeat and sends one wake message when asked. Temporary.",
+  "display_name": "Sinter probe",
+  "description": "Sinter probe: logs a heartbeat and sends one wake message when asked. Temporary.",
   "agent_permissions": {
     "access_grants": ["command(agentapi send-message)"]
   }

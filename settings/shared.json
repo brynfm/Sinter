@@ -1,7 +1,7 @@
 {
   "env": {
     "PYTHON_BASIC_REPL": "1",
-    "CIDE_FABLE_SHARE": "100",
+    "SINTER_FABLE_SHARE": "100",
     "CLAUDE_CODE_SUBAGENT_EFFORT": "high"
   },
   "attribution": {
@@ -11,7 +11,7 @@
   },
   "permissions": {
     "allow": [
-      "Edit(~/.claude/cide/handoffs/**)"
+      "Edit(~/.claude/sinter/handoffs/**)"
     ]
   },
   "hooks": {
@@ -41,7 +41,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "{python} \"{claude}/hooks/cide-notice.py\"",
+            "command": "{python} \"{claude}/hooks/sinter-notice.py\"",
             "timeout": 5
           },
           {
@@ -127,10 +127,10 @@
     ]
   },
   "extraKnownMarketplaces": {
-    "cide-mods": {
+    "sinter-mods": {
       "source": {
         "source": "directory",
-        "path": "{cide}/mods"
+        "path": "{sinter}/mods"
       }
     }
   },
@@ -154,7 +154,7 @@
     "haiku": {"autoCompactWindow": 400000}
   },
   "outputStyle": "Concise",
-  "cide:retire": {
+  "sinter:retire": {
     "hooks": [
       "powershell -NoProfile -ExecutionPolicy Bypass -File {home}/.claude/hooks/compact-handoff.ps1"
     ],

@@ -110,10 +110,10 @@ def account_label(account: Account) -> str:
     return account.name or PLAN_LABELS.get(account.plan or '') or account_key(account.anchor)
 
 
-STATE_NAME = 'cide'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
+STATE_NAME = 'sinter'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
 OLD_STATE_NAME = 'cide'  # reader: an old install's folder, used until its state is moved
 MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the old folder is no longer read
-ENV_PREFIX = 'CIDE_'
+ENV_PREFIX = 'SINTER_'
 OLD_ENV_PREFIX = 'CIDE_'  # reader: a setting an old install's user set by hand keeps working
 _NOTED_OLD_ENV: set[str] = set()  # old names already reported on stderr in this process
 
@@ -121,7 +121,7 @@ _NOTED_OLD_ENV: set[str] = set()  # old names already reported on stderr in this
 def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -> Path:
     """The state folder under `parent`: `name` once it holds installed.json or MIGRATED_MARK (an install or the state
     move wrote it), else an old install's `old` while that folder exists, else `name` (a fresh machine). Copied into
-    every script that needs it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    every script that needs it (a script runs alone); tests/test_sinter_data_dir.py keeps the copies equal."""
     current = parent / name
     if (current / 'installed.json').is_file() or (current / MIGRATED_MARK).exists():
         return current
@@ -152,21 +152,21 @@ def env_value(env: Mapping[str, str], suffix: str, prefix: str = ENV_PREFIX, old
 
 
 def antigravity_data_dir(here: Path | None = None) -> Path | None:
-    """CIDE's data folder when this script runs inside an Antigravity plugin
-    (<home>/.gemini/config/plugins/cide/skills/<skill>/<script>): <home>/.gemini/cide; else None (a Claude install).
+    """Sinter's data folder when this script runs inside an Antigravity plugin
+    (<home>/.gemini/config/plugins/sinter/skills/<skill>/<script>): <home>/.gemini/sinter; else None (a Claude install).
     Absolute, never resolved: a linked skills folder must not hide the layout. Copied into every script that needs
-    it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    it (a script runs alone); tests/test_sinter_data_dir.py keeps the copies equal."""
     here = Path(__file__).absolute() if here is None else here
     if len(here.parents) < 6:
         return None
-    if tuple(here.parents[index].name for index in range(1, 6)) == ('skills', 'cide', 'plugins', 'config', '.gemini'):
+    if tuple(here.parents[index].name for index in range(1, 6)) == ('skills', 'sinter', 'plugins', 'config', '.gemini'):
         return state_dir(here.parents[5])
     return None
 
 
 def accounts_path(env: Mapping[str, str] | None = None) -> Path:
     """The machine-wide registry (D2): never under config_root, so a config folder per account cannot split it.
-    `CIDE_ACCOUNTS` moves it (tests set it); inside an Antigravity plugin: ~/.gemini/cide/accounts.json."""
+    `SINTER_ACCOUNTS` moves it (tests set it); inside an Antigravity plugin: ~/.gemini/sinter/accounts.json."""
     chosen = env_value(env or {}, 'ACCOUNTS') or env_value(os.environ, 'ACCOUNTS')
     return Path(chosen) if chosen else (antigravity_data_dir() or state_dir(Path.home() / '.claude')) / 'accounts.json'
 
@@ -246,7 +246,7 @@ def load(path: Path) -> Registry:
 
 def load_for_write(path: Path) -> Registry:
     """The registry a writer saves back whole (review C-F5): missing -> empty; unreadable, not JSON, the wrong
-    shape or any entry _account cannot parse (a newer CIDE's) -> Refusal, so the file and every tracked account in
+    shape or any entry _account cannot parse (a newer Sinter's) -> Refusal, so the file and every tracked account in
     it stay as they are."""
     def unreadable(why: str) -> RegistryUnreadable:
         return RegistryUnreadable(f'The accounts registry {path} cannot be read ({why}): nothing written; fix or delete it.')

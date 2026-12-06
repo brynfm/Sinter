@@ -58,13 +58,13 @@ Design: docs/ in the source folder.
     sessions.py check                                 does it work on this machine?
     sessions.py worktrees [--clean] [NAME ...] [--brief] [--into BRANCH]   agent worktrees; --clean removes merged,
                                                       clean ones: NAME (its agent done), else those idle a day
-    sessions.py updates                               Anthropic's changes that touch CIDE, new since the last look (j18)
+    sessions.py updates                               Anthropic's changes that touch Sinter, new since the last look (j18)
     sessions.py strays [--json] [--stop PID ...]      Tool calls running long, anything holding many handles; --stop ends one (CIDE #23)
     sessions.py rename-names --from-prefix P --to-prefix Q [--apply] [--json] [--projects-folder DIR | --project DIR]   session names, see -h
-    sessions.py raise --title "<line>" --text-file F  CIDE work noticed here: a report in <cide>/issues/
+    sessions.py raise --title "<line>" --text-file F  Sinter work noticed here: a report in <sinter>/issues/
     sessions.py raised [--post FILE] [--refresh]      what was raised; --post makes a file a GitHub issue (the user runs it)
     sessions.py busy [--json]                         free for costly work? exit 75 while a heavy program runs or load
-    sessions.py fable [--unattended] [--json] [--refresh]   Fable or opus now (CIDE_FABLE_SHARE); --hook: PreModelSwitch
+    sessions.py fable [--unattended] [--json] [--refresh]   Fable or opus now (SINTER_FABLE_SHARE); --hook: PreModelSwitch
     sessions.py permission --hook                     PermissionRequest hook: autonomous project, a prompt is refused (j123)
     sessions.py key [<session> on|off]                the key sessions and why; on|off flags one (j108)
     sessions.py tokens [--json] [--weeks N] [--project NAME] [--no-update]   where input tokens go, weekly ratio
@@ -121,16 +121,16 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_spaces             space, survey
     sessions_merge_files        merge's file planner: Spaces with former names, routing lines, mentions, prompts (j219)
     sessions_style              check: the work-style lines, split-board warnings (j226)
-    sessions_raised             raise, raised: CIDE work noticed in any project (j1)
+    sessions_raised             raise, raised: Sinter work noticed in any project (j1)
     sessions_gh_closed          ask --check-closed; the board's clearing of asks for closed GitHub issues (j189)
     sessions_busy               busy
-    sessions_updates            updates: Anthropic's changelog and model table against what CIDE relies on (j18)
+    sessions_updates            updates: Anthropic's changelog and model table against what Sinter relies on (j18)
     sessions_strays             strays: tool calls running long, anything holding many handles (CIDE #23)
     sessions_worktrees          worktrees: agent worktrees, cleaned once merged (CIDE #22)
-    sessions_rename             rename-project: CIDE's stores follow a project folder rename (j187)
+    sessions_rename             rename-project: Sinter's stores follow a project folder rename (j187)
     sessions_rename_names       rename-names: session names in each project's sessions.db take a new prefix (j285)
     sessions_tokens_read        tokens: transcript lines -> input token sums per category (j743)
-    sessions_tokens             tokens: the store, cide/tokens.db, its update, the weekly summary, the view (j743)
+    sessions_tokens             tokens: the store, sinter/tokens.db, its update, the weekly summary, the view (j743)
     sessions_tokens_jobs        tokens --jobs: tokens per finished job, its kind, look: flags (j71)
     sessions_usage_probe        usage --fable: the Fable weekly window, asked of a headless claude (j74)
     sessions_key                key: the key sessions of an autonomous project, their flag (j108)
@@ -338,7 +338,7 @@ def _spaces_checks(project: Path, text: str) -> list[tuple[bool, str]]:
 
 def _sandbox_checks(root: Path, env: Mapping[str, str], project: Path, set_up: bool) -> list[tuple[bool, str]]:
     """CIDE #9: inside Claude Code's Bash sandbox (SANDBOX_RUNTIME=1), which .claude folders it mounts read-only, the
-    commands that then need the user's own terminal, whether the global CLAUDE.md holds CIDE's sandbox rules (#21:
+    commands that then need the user's own terminal, whether the global CLAUDE.md holds Sinter's sandbox rules (#21:
     seen only from inside, installed from outside), and, in a set-up project, whether the sessions state can be
     written (a link out of .claude: setup --state-dir). Nothing outside a sandbox."""
     if env.get('SANDBOX_RUNTIME') != '1':
@@ -347,13 +347,13 @@ def _sandbox_checks(root: Path, env: Mapping[str, str], project: Path, set_up: b
     folders = ', '.join(f'{folder.as_posix()} {"writable" if writable(folder) else "read-only"}'
                         for folder in (root, project / '.claude'))
     results = [(True, f'Bash sandboxed (SANDBOX_RUNTIME=1): {folders}; {len(TERMINAL_ONLY)} commands need the '
-                      f'user\'s own terminal: {"; ".join(TERMINAL_ONLY)} (CIDE docs/linux-team-sandbox.md)')]
+                      f'user\'s own terminal: {"; ".join(TERMINAL_ONLY)} (Sinter docs/linux-team-sandbox.md)')]
     rules = root / 'CLAUDE.md'
     try:
         has_rules = SANDBOX_RULE_HEADING in rules.read_text(encoding='utf-8').splitlines()
     except (OSError, UnicodeDecodeError):
         has_rules = False
-    results.append((True, f'sandbox rules in {rules.as_posix()} (CIDE rules/sandbox.md)') if has_rules
+    results.append((True, f'sandbox rules in {rules.as_posix()} (Sinter rules/sandbox.md)') if has_rules
                    else (False, NO_SANDBOX_RULE.format(path=rules.as_posix())))
     if set_up:
         state = project / FILES_DIR
@@ -833,7 +833,7 @@ def build_parser() -> argparse.ArgumentParser:
     saving.add_argument('--fable', action='store_true', help='read the Fable weekly window from a headless claude (no '
                                                              'model call) and record it on its account')
     guarding = commands.add_parser('fable', help='Fable or opus for a Fable request now: the Fable week against '
-                                                 'CIDE_FABLE_SHARE (j116); exit 0 on any verdict')
+                                                 'SINTER_FABLE_SHARE (j116); exit 0 on any verdict')
     guarding.add_argument('--unattended', action='store_true',
                           help='no person to answer the credit prompt: an unknown reading reads opus')
     guarding.add_argument('--json', action='store_true', help='one JSON object: verdict, state, percentUsed, share, '
@@ -1154,11 +1154,11 @@ def build_parser() -> argparse.ArgumentParser:
     busy = commands.add_parser('busy', help='is this machine free for costly work? exit 75 when a heavy program runs '
                                             'or CPU, memory or GPU is loaded')
     busy.add_argument('--json', action='store_true', help='one JSON line: busy, running, cpu, memory, gpu, reasons')
-    commands.add_parser('updates', help="Anthropic's changes that touch CIDE, new since the last look")
+    commands.add_parser('updates', help="Anthropic's changes that touch Sinter, new since the last look")
     strays = commands.add_parser('strays', help='Claude tool calls running long after anyone reads them, and anything holding many handles')
     strays.add_argument('--json', action='store_true', help='one JSON line: pid, what, seconds, handles, session')
     strays.add_argument('--stop', type=int, nargs='+', metavar='PID', help='stop these, each only if it still is one')
-    raising = commands.add_parser('raise', help="CIDE work noticed here: a report in CIDE's issues folder, for its board")
+    raising = commands.add_parser('raise', help="Sinter work noticed here: a report in Sinter's issues folder, for its board")
     raising.add_argument('--title', required=True, help='one line')
     raising.add_argument('--text-file', required=True, help='the detail: what was run, the error, what was expected '
                                                             '(a scratch file: deleted after; one outside the temp '
@@ -1187,7 +1187,7 @@ def build_parser() -> argparse.ArgumentParser:
                                                               'report the rest')
     worktrees.add_argument('--brief', action='store_true', help='one line when any need attention, else nothing')
     worktrees.add_argument('--into', help="the branch agents' work goes to (default: the main tree's)")
-    rename = commands.add_parser('rename-project', help="after a project folder rename: CIDE's stores follow "
+    rename = commands.add_parser('rename-project', help="after a project folder rename: Sinter's stores follow "
                                                      '(dry run unless --apply; j187)')
     rename.add_argument('--from', dest='old', required=True, help='the old folder, absolute (gone)')
     rename.add_argument('--to', dest='new', required=True, help='the new folder, absolute (there)')
@@ -1216,7 +1216,7 @@ def build_parser() -> argparse.ArgumentParser:
                                                            'YYYY-MM-DDTHH:MM:SSZ (a previous as_of)')
     exporting.add_argument('--with-text', action='store_true', help='free text too: job text, history notes, '
                                                                    'project changes, due reasons, docs')
-    snapshot = commands.add_parser('snapshot', help='write the export to <folder>/cide-export.json, checked '
+    snapshot = commands.add_parser('snapshot', help='write the export to <folder>/sinter-export.json, checked '
                                                    '(export.md, Snapshot file; the mod, daily)')
     placing = snapshot.add_mutually_exclusive_group()
     placing.add_argument('--folder', metavar='PATH', help='set the folder (absolute, or relative to the project; '

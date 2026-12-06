@@ -464,12 +464,12 @@ def test_a_request_keeps_an_entry_this_version_cannot_parse(path):
 
 
 def test_accounts_path_prefers_env_then_process_then_home(monkeypatch, tmp_path):
-    assert accounts.accounts_path({'CIDE_ACCOUNTS': str(tmp_path / 'a.json')}) == tmp_path / 'a.json'
-    monkeypatch.setenv('CIDE_ACCOUNTS', str(tmp_path / 'b.json'))
+    assert accounts.accounts_path({'SINTER_ACCOUNTS': str(tmp_path / 'a.json')}) == tmp_path / 'a.json'
+    monkeypatch.setenv('SINTER_ACCOUNTS', str(tmp_path / 'b.json'))
     assert accounts.accounts_path({}) == tmp_path / 'b.json'
     assert accounts.accounts_path() == tmp_path / 'b.json'
-    monkeypatch.delenv('CIDE_ACCOUNTS')
-    assert accounts.accounts_path({}) == Path.home() / '.claude' / 'cide' / 'accounts.json'
+    monkeypatch.delenv('SINTER_ACCOUNTS')
+    assert accounts.accounts_path({}) == Path.home() / '.claude' / 'sinter' / 'accounts.json'
 
 
 def test_no_test_reaches_the_real_registry(tmp_path):
@@ -477,7 +477,7 @@ def test_no_test_reaches_the_real_registry(tmp_path):
 
 
 def test_accounts_path_in_antigravity_layout(tmp_path, monkeypatch):
-    monkeypatch.delenv('CIDE_ACCOUNTS', raising=False)
-    here = tmp_path.joinpath('.gemini', 'config', 'plugins', 'cide', 'skills', 'sessions', 'sessions_accounts.py')
+    monkeypatch.delenv('SINTER_ACCOUNTS', raising=False)
+    here = tmp_path.joinpath('.gemini', 'config', 'plugins', 'sinter', 'skills', 'sessions', 'sessions_accounts.py')
     monkeypatch.setattr(accounts, '__file__', str(here))
-    assert accounts.accounts_path({}) == tmp_path / '.gemini' / 'cide' / 'accounts.json'
+    assert accounts.accounts_path({}) == tmp_path / '.gemini' / 'sinter' / 'accounts.json'

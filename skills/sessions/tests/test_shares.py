@@ -1,5 +1,5 @@
 """Usage share (j68 T9, spec 2026-11-10 D10): autonomous projects on one account share its week. `mode autonomous
---share N` registers the project's percent in {claude}/cide/shares.json (sum <= 100); the budget reading keeps the
+--share N` registers the project's percent in {claude}/sinter/shares.json (sum <= 100); the budget reading keeps the
 project's week-to-date use (`weekUsed`); advance and grant start nothing in an autonomous project whose use
 reached its share. Attended projects take no part."""
 import json
@@ -33,7 +33,7 @@ def put(folder, key, value):
 
 
 def shares_file(root):
-    return root / 'cide' / 'shares.json'
+    return root / 'sinter' / 'shares.json'
 
 
 def shares(root):

@@ -27,7 +27,7 @@ A starter stack per kind of app, made of swappable pieces. Each entry = when to 
 what else was considered. Suggestions, never rules: the user's project decides for itself.
 
 Statuses (say it when citing an entry). "Proven" = in the catalogue author's own projects, not the reader's: the
-reader's org, hosting and rules may differ. In entries, "the user" and "CIDE" = the catalogue author and the
+reader's org, hosting and rules may differ. In entries, "the user" and "Sinter" = the catalogue author and the
 author's tooling repo.
 - `proven`: in real use in one of the author's projects for weeks.
 - `tried`: used in one project, early or small.

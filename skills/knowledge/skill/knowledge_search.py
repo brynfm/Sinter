@@ -51,8 +51,8 @@ def _singular(word: str) -> str:
 
 
 # Words a decision lookup drops from the query: a job title of everyday words must find no decision (j194). Three
-# groups: common English function words; the decision template's headings; CIDE work words. `board` stays out: a
-# real CIDE topic, its decisions must stay findable.
+# groups: common English function words; the decision template's headings; Sinter work words. `board` stays out: a
+# real Sinter topic, its decisions must stay findable.
 RAW_STOPWORDS = ('a an the and or of for to in on at by with from is are be this that it as not no all any each next '
                  'then than so '
                  'decision why options weighed consequences reopen when where '

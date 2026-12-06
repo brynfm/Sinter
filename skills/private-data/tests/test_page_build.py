@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(PRIVATE_DATA))
 
 import build_page  # noqa: E402
-from cidelib import chat_pack  # noqa: E402
+from sinterlib import chat_pack  # noqa: E402
 
 PAGE = ROOT / 'skills' / 'private-data' / 'skill' / 'stand-in-maker.html'
 PAGE_JSON = ROOT / 'skills' / 'private-data' / 'skill' / 'page.json'

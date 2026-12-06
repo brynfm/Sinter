@@ -1,12 +1,12 @@
 """j104/j106: machine lists named by kind (windows, macos, linux, linux-sandbox; cloud, j131), none holding a
-person's profile or projects folder; a machine's own bits in its local list <cide>/machine.local.json, laid over the
+person's profile or projects folder; a machine's own bits in its local list <sinter>/machine.local.json, laid over the
 kind its `base` names; an old list name maps to its kind with a notice."""
 import json
 from datetime import datetime
 
 from helpers import ROOT, World
-from cidelib import config
-from cidelib.config import posix
+from sinterlib import config
+from sinterlib.config import posix
 
 NOW = datetime(2026, 11, 12, 9, 0, 0)
 KINDS = {'windows', 'macos', 'linux', 'linux-sandbox', 'cloud'}
@@ -18,21 +18,21 @@ NOTICE = 'Machine list "home" is now "windows".'
 
 
 def kind_world(tmp_path, own=None):
-    """A World as CIDE is now: the windows kind list, home.json gone; `own` as <cide>/machine.local.json."""
+    """A World as Sinter is now: the windows kind list, home.json gone; `own` as <sinter>/machine.local.json."""
     world = World(tmp_path)
-    (world.cide / 'machines' / 'home.json').unlink()
+    (world.sinter / 'machines' / 'home.json').unlink()
     world.machine(KIND, 'windows')
     (world.home / 'projects').mkdir()
     if own is not None:
-        world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps(own))
+        world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps(own))
     return world
 
 
 def read(world, rel):
-    return json.loads((world.cide / rel).read_text(encoding='utf-8'))
+    return json.loads((world.sinter / rel).read_text(encoding='utf-8'))
 
 
-def test_cide_ships_one_list_per_kind_and_none_named_for_a_place():
+def test_sinter_ships_one_list_per_kind_and_none_named_for_a_place():
     names = {path.stem for path in (ROOT / 'machines').glob('*.json')}
     assert names == KINDS
     assert not [name for name in names if 'work' in name]
@@ -46,7 +46,7 @@ def test_no_kind_list_holds_a_persons_profile_or_projects_folder():
         assert 'base' not in listed, path.name
 
 
-def test_each_old_name_maps_to_a_kind_list_cide_ships():
+def test_each_old_name_maps_to_a_kind_list_sinter_ships():
     assert config.LIST_RENAMES == {'home': 'windows', 'work-windows': 'windows', 'macbook': 'macos',
                                    'work-ubuntu': 'linux-sandbox'}
     for old, new in config.LIST_RENAMES.items():
@@ -55,12 +55,12 @@ def test_each_old_name_maps_to_a_kind_list_cide_ships():
 
 
 def old_root_here(monkeypatch, root='{home}/projects'):
-    """The old `home` list's projects folder as this test's world has it (the table holds CIDE's real old lists)."""
+    """The old `home` list's projects folder as this test's world has it (the table holds Sinter's real old lists)."""
     monkeypatch.setitem(config.OLD_LISTS['home'], 'root', root)
 
 
 def nothing_written(world):
-    return not (world.claude / 'CLAUDE.md').exists() and not (world.claude / 'cide' / 'installed.json').exists()
+    return not (world.claude / 'CLAUDE.md').exists() and not (world.claude / 'sinter' / 'installed.json').exists()
 
 
 def test_the_old_lists_table_holds_each_old_lists_own_bits_and_nothing_else():
@@ -78,7 +78,7 @@ def test_an_old_list_name_maps_to_its_kind_with_a_notice(tmp_path, monkeypatch):
     lines = out.splitlines()
     assert lines[0] == NOTICE and out.count('is now') == 1, out
     assert lines[1].startswith('Machine "windows" (machines/windows.json + '), out
-    assert 'Write it: cide.py install --machine windows --apply' in out
+    assert 'Write it: sinter.py install --machine windows --apply' in out
 
 
 def test_an_old_name_with_no_local_list_is_refused_and_nothing_written(tmp_path):
@@ -88,9 +88,9 @@ def test_an_old_name_with_no_local_list_is_refused_and_nothing_written(tmp_path)
         code, out = world.run(*argv, now=NOW)
         assert code == 1 and nothing_written(world), (argv, out)
         assert out.startswith('Machine list "home" is now "windows"'), out
-        assert f'{posix(world.cide)}/{config.LOCAL_LIST_DEFAULT}' in out and 'Nothing was written.' in out, out
+        assert f'{posix(world.sinter)}/{config.LOCAL_LIST_DEFAULT}' in out and 'Nothing was written.' in out, out
         assert '"base": "windows"' in out and '"root": "C:/Dev"' in out and '"tier": "full"' in out, out
-        assert 'then: cide.py install --machine windows' in out, out
+        assert 'then: sinter.py install --machine windows' in out, out
     code, out = world.run('install', '--machine', 'windows')  # a new name with no local list: generic, no refusal
     assert code == 0 and out.startswith('Machine "windows": '), out
 
@@ -114,11 +114,11 @@ def test_a_list_kept_under_an_old_name_still_wins(tmp_path):
 def test_a_machine_recorded_under_an_old_name_installs_its_kind(tmp_path, monkeypatch):
     world = World(tmp_path)
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0  # recorded "home", root {home}/dev
-    (world.cide / 'machines' / 'home.json').rename(world.cide / 'machines' / 'windows.json')
+    (world.sinter / 'machines' / 'home.json').rename(world.sinter / 'machines' / 'windows.json')
     for argv in (('install',), ('install', '--machine', 'windows')):  # recorded old name, no local list: refused
         code, out = world.run(*argv)
         assert code == 1 and out.startswith('Machine list "home" is now "windows"'), (argv, out)
-    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({**OWN, 'root': '{home}/projects'}))
+    world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps({**OWN, 'root': '{home}/projects'}))
     old_root_here(monkeypatch, '{home}/dev')  # the fake old list's folder, where the recorded machine's projects are
     code, out = world.run('install')  # it would move: refused
     assert code == 1 and f'from {posix(world.home)}/dev to {posix(world.home)}/projects' in out, out
@@ -135,13 +135,13 @@ def test_a_machine_recorded_under_an_old_name_installs_its_kind(tmp_path, monkey
 def test_the_local_list_lies_over_the_kind_its_base_names(tmp_path):
     world = kind_world(tmp_path, OWN)
     for name in ('windows', 'home'):
-        ctx = config.load(world.cide, world.env, name)
+        ctx = config.load(world.sinter, world.env, name)
         assert ctx.machine_name == 'windows' and ctx.machine['profile'] == PROFILE, name
         assert ctx.machine['rules'] == KIND['rules'] and ctx.values['root'] == f'{posix(world.home)}/projects', name
-    local = f'{posix(world.cide)}/{config.LOCAL_LIST_DEFAULT}'
+    local = f'{posix(world.sinter)}/{config.LOCAL_LIST_DEFAULT}'
     code, out = world.run('install', '--machine', 'windows')
     assert code == 0, out
-    assert out.splitlines()[0] == (f'Machine "windows" (machines/windows.json + {local}): CIDE {posix(world.cide)} -> '
+    assert out.splitlines()[0] == (f'Machine "windows" (machines/windows.json + {local}): Sinter {posix(world.sinter)} -> '
                                    f'{posix(world.claude)}; projects folder {posix(world.home)}/projects (from {local})')
     assert world.run('install', '--machine', 'windows', '--apply', now=NOW)[0] == 0
     assert '- Languages the user knows: Python.' in world.live_bytes('CLAUDE.md').decode('utf-8')
@@ -150,7 +150,7 @@ def test_the_local_list_lies_over_the_kind_its_base_names(tmp_path):
 def test_a_local_list_on_another_base_or_none_is_left_out(tmp_path):
     for own in ({**OWN, 'base': 'linux'}, {'root': '{home}/projects', 'profile': PROFILE}):
         world = kind_world(tmp_path / own.get('base', 'none'), own)
-        ctx = config.load(world.cide, world.env, 'windows')
+        ctx = config.load(world.sinter, world.env, 'windows')
         assert 'profile' not in ctx.machine and ctx.root_source == f'the default {config.ROOT_DEFAULT}', own
 
 
@@ -161,7 +161,7 @@ def test_adopt_writes_the_kind_list_without_the_local_bits_and_the_local_list_it
     assert world.run('adopt', 'skills/new')[0] == 0
     assert read(world, 'machines/windows.json') == {**KIND, 'skills': ['new']}
     world.settings({**world.settings(), 'env': {'X': '2'}})
-    local = f'{posix(world.cide)}/{config.LOCAL_LIST_DEFAULT}'
+    local = f'{posix(world.sinter)}/{config.LOCAL_LIST_DEFAULT}'
     assert world.run('adopt', 'settings:env.X')[1].strip() == f'Adopted env.X into {local}.'
     assert read(world, config.LOCAL_LIST_DEFAULT) == {**OWN, 'settings': {'env': {'X': '2'}}}
     assert read(world, 'machines/windows.json') == {**KIND, 'skills': ['new']}
@@ -170,19 +170,19 @@ def test_adopt_writes_the_kind_list_without_the_local_bits_and_the_local_list_it
 def test_install_sandbox_records_the_rule_in_the_local_list_not_the_kind(tmp_path, monkeypatch):
     monkeypatch.setattr(config, 'managed_folders', lambda: [tmp_path / 'managed'])  # no real policy file
     world = kind_world(tmp_path, OWN)
-    world.cide_file('rules/sandbox.md', '# Sandboxed\n\nText.\n')
+    world.sinter_file('rules/sandbox.md', '# Sandboxed\n\nText.\n')
     code, out = world.run('install', '--machine', 'windows', '--sandbox', '--apply', now=NOW)
     assert code == 0, out
     assert read(world, 'machines/windows.json') == KIND
     assert read(world, config.LOCAL_LIST_DEFAULT) == {**OWN, 'rules_add': ['sandbox']}
     world.machine({**KIND, 'rules': ['profile', 'one', 'later']}, 'windows')  # a rule added to the kind later
-    assert config.load(world.cide, world.env, 'windows').machine['rules'] == ['profile', 'one', 'later', 'sandbox']
+    assert config.load(world.sinter, world.env, 'windows').machine['rules'] == ['profile', 'one', 'later', 'sandbox']
 
 
 def test_install_sandbox_leaves_a_rules_key_the_local_list_already_has(tmp_path, monkeypatch):
     monkeypatch.setattr(config, 'managed_folders', lambda: [tmp_path / 'managed'])
     world = kind_world(tmp_path, {**OWN, 'rules': ['one']})
-    world.cide_file('rules/sandbox.md', '# Sandboxed\n\nText.\n')
+    world.sinter_file('rules/sandbox.md', '# Sandboxed\n\nText.\n')
     assert world.run('install', '--machine', 'windows', '--sandbox', '--apply', now=NOW)[0] == 0
     assert read(world, config.LOCAL_LIST_DEFAULT) == {**OWN, 'rules': ['one', 'sandbox']}
 
@@ -195,26 +195,26 @@ def test_an_old_name_with_the_local_list_plans_what_its_old_list_did(tmp_path, m
     world.machine({**KIND, 'root': '{home}/projects', 'profile': PROFILE})
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     before = world.run('install', '--machine', 'home')[1].splitlines()
-    (world.cide / 'machines' / 'home.json').unlink()
+    (world.sinter / 'machines' / 'home.json').unlink()
     world.machine(KIND, 'windows')
-    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps(OWN))
+    world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps(OWN))
     after = world.run('install', '--machine', 'home')[1].splitlines()
     assert after[0] == NOTICE, after
-    assert [line for line in after[2:] if 'cide.py install' not in line] == \
-        [line for line in before[1:] if 'cide.py install' not in line], (before, after)
+    assert [line for line in after[2:] if 'sinter.py install' not in line] == \
+        [line for line in before[1:] if 'sinter.py install' not in line], (before, after)
     assert any(line.startswith('  same ') for line in after), after
 
 
 # -- Fix 2 (review M2, M3, M5, M7, M8, M9)
 
 def old_world(tmp_path, old='home', root=None):
-    """A World installed under an old list name, then that list renamed to its kind (as CIDE did)."""
+    """A World installed under an old list name, then that list renamed to its kind (as Sinter did)."""
     world = World(tmp_path)
     if old != 'home':
-        (world.cide / 'machines' / 'home.json').rename(world.cide / 'machines' / f'{old}.json')
+        (world.sinter / 'machines' / 'home.json').rename(world.sinter / 'machines' / f'{old}.json')
     flags = ('--root', str(root)) if root is not None else ()
     assert world.run('install', '--machine', old, *flags, '--apply', now=NOW)[0] == 0
-    (world.cide / 'machines' / f'{old}.json').rename(world.cide / 'machines' / 'windows.json')
+    (world.sinter / 'machines' / f'{old}.json').rename(world.sinter / 'machines' / 'windows.json')
     return world
 
 
@@ -223,14 +223,14 @@ def test_an_old_name_with_a_local_list_holding_no_profile_is_refused(tmp_path, m
     world = kind_world(tmp_path, {'base': 'windows', 'root': '{home}/projects'})
     code, out = world.run('install', '--machine', 'home')
     assert code == 1 and nothing_written(world) and '"profile"' in out and 'Nothing was written.' in out, out
-    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps(OWN))
+    world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps(OWN))
     assert world.run('install', '--machine', 'home')[0] == 0
 
 
 def test_a_broken_or_baseless_local_list_is_never_laid_over_a_kind(tmp_path):
     for name, text in (('broken', '{not json'), ('list', '[1]'), ('baseless', json.dumps({'root': '{home}/x'}))):
         world = kind_world(tmp_path / name)
-        world.cide_file(config.LOCAL_LIST_DEFAULT, text)
+        world.sinter_file(config.LOCAL_LIST_DEFAULT, text)
         code, out = world.run('install', '--machine', 'windows')
         assert code == 0 and out.startswith('Machine "windows": '), (name, out)
 
@@ -241,7 +241,7 @@ def test_adopt_of_an_edited_profile_names_the_local_list(tmp_path):
     live = world.live_bytes('CLAUDE.md').decode('utf-8')
     world.live_file('CLAUDE.md', live.replace('knows: Python.', 'knows: Rust.'))
     out = world.run('adopt', 'CLAUDE.md')[1]
-    assert f'rendered from "profile" in {posix(world.cide)}/{config.LOCAL_LIST_DEFAULT}' in out, out
+    assert f'rendered from "profile" in {posix(world.sinter)}/{config.LOCAL_LIST_DEFAULT}' in out, out
 
 
 def test_one_old_name_passes_on_a_machine_recorded_under_another_of_the_same_kind(tmp_path, monkeypatch):
@@ -250,7 +250,7 @@ def test_one_old_name_passes_on_a_machine_recorded_under_another_of_the_same_kin
             monkeypatch.setitem(config.OLD_LISTS[each], 'root', '{home}/projects')
         world = old_world(tmp_path / old, old)
         (world.home / 'projects').mkdir()
-        world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps(OWN))
+        world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps(OWN))
         code, out = world.run('install', '--machine', given)
         assert code == 0 and out.startswith(f'Machine list "{given}" is now "windows".'), out
 
@@ -267,7 +267,7 @@ def test_a_recorded_root_wins_over_a_local_list_on_another_folder(tmp_path):
     projects = tmp_path / 'projects'
     projects.mkdir()
     world = old_world(tmp_path / 'w', root=projects)
-    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({**OWN, 'root': '{home}/other'}))
+    world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps({**OWN, 'root': '{home}/other'}))
     code, out = world.run('install')
     assert code == 0 and f'projects folder {posix(projects)} (from the install record)' in out, out
 
@@ -285,14 +285,14 @@ def test_status_and_adopt_on_an_old_name_record_with_no_local_list(tmp_path):
 
 def merged(world, **own):
     """The machine dict as load builds it: the windows kind with the local list (OWN + `own`) laid over."""
-    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({**OWN, **own}))
-    return config.load(world.cide, world.env, 'windows').machine
+    world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps({**OWN, **own}))
+    return config.load(world.sinter, world.env, 'windows').machine
 
 
 def refusal(world, **own):
-    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({**OWN, **own}))
+    world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps({**OWN, **own}))
     try:
-        config.load(world.cide, world.env, 'windows')
+        config.load(world.sinter, world.env, 'windows')
     except config.Refusal as error:
         return str(error)
     raise AssertionError('no Refusal')
@@ -341,7 +341,7 @@ def test_a_suffix_key_that_is_not_a_list_of_strings_is_refused_naming_key_and_fi
     world = kind_world(tmp_path)
     for bad in ('one', [1], {'a': 'b'}):
         text = refusal(world, rules_add=bad)
-        assert '"rules_add"' in text and posix(world.cide / config.LOCAL_LIST_DEFAULT) in text, text
+        assert '"rules_add"' in text and posix(world.sinter / config.LOCAL_LIST_DEFAULT) in text, text
     assert '"rules_remove"' in refusal(world, rules_remove='one')
 
 
@@ -362,7 +362,7 @@ def test_a_machine_file_with_a_suffix_key_is_refused(tmp_path):
     source = tmp_path / 'mine.json'
     source.write_text(json.dumps({**KIND, 'rules_add': ['a']}), encoding='utf-8')
     try:
-        config.load(world.cide, world.env, 'local', machine_file=source)
+        config.load(world.sinter, world.env, 'local', machine_file=source)
     except config.Refusal as error:
         assert 'only a local list laid over its kind' in str(error) and '"rules_add"' in str(error), error
         assert '--machine <kind>' in str(error) and 'machine.local.json' in str(error), error
@@ -377,7 +377,7 @@ def adopt_world(tmp_path, own, kind=None):
     world = kind_world(tmp_path, own)
     world.machine(kind or {**KIND, 'skills': ['a', 'b']}, 'windows')
     for name in ('a', 'b', 'mine'):
-        world.cide_file(f'skills/{name}/skill/SKILL.md', name)
+        world.sinter_file(f'skills/{name}/skill/SKILL.md', name)
     assert world.run('install', '--machine', 'windows', '--apply', now=NOW)[0] == 0
     world.live_file('skills/new/SKILL.md', 'N')
     return world
@@ -385,18 +385,18 @@ def adopt_world(tmp_path, own, kind=None):
 
 def test_adopt_new_skill_goes_to_the_local_skills_add_and_never_into_the_kind_list(tmp_path):
     world = adopt_world(tmp_path, {**OWN, 'skills_add': ['mine']})
-    kind_before = (world.cide / 'machines' / 'windows.json').read_bytes()
+    kind_before = (world.sinter / 'machines' / 'windows.json').read_bytes()
     assert world.run('adopt', 'skills/new')[0] == 0
-    assert (world.cide / 'machines' / 'windows.json').read_bytes() == kind_before
+    assert (world.sinter / 'machines' / 'windows.json').read_bytes() == kind_before
     assert read(world, config.LOCAL_LIST_DEFAULT) == {**OWN, 'skills_add': ['mine', 'new']}
-    assert config.load(world.cide, world.env, 'windows').machine['skills'] == ['a', 'b', 'mine', 'new']
+    assert config.load(world.sinter, world.env, 'windows').machine['skills'] == ['a', 'b', 'mine', 'new']
 
 
 def test_adopt_new_skill_comes_out_of_the_local_skills_remove(tmp_path):
     world = adopt_world(tmp_path, {**OWN, 'skills_remove': ['new', 'b']})
-    kind_before = (world.cide / 'machines' / 'windows.json').read_bytes()
+    kind_before = (world.sinter / 'machines' / 'windows.json').read_bytes()
     assert world.run('adopt', 'skills/new')[0] == 0
-    assert (world.cide / 'machines' / 'windows.json').read_bytes() == kind_before
+    assert (world.sinter / 'machines' / 'windows.json').read_bytes() == kind_before
     assert read(world, config.LOCAL_LIST_DEFAULT) == {**OWN, 'skills_add': ['new'], 'skills_remove': ['b']}
     only = adopt_world(tmp_path / 'again', {**OWN, 'skills_remove': ['new']})
     assert only.run('adopt', 'skills/new')[0] == 0
@@ -405,22 +405,22 @@ def test_adopt_new_skill_comes_out_of_the_local_skills_remove(tmp_path):
 
 def test_adopt_new_skill_with_no_local_skills_key_goes_to_the_kind_alone(tmp_path):
     world = adopt_world(tmp_path, {**OWN, 'rules_add': ['one']})
-    local_before = (world.cide / config.LOCAL_LIST_DEFAULT).read_bytes()
+    local_before = (world.sinter / config.LOCAL_LIST_DEFAULT).read_bytes()
     assert world.run('adopt', 'skills/new')[0] == 0
     assert read(world, 'machines/windows.json') == {**KIND, 'skills': ['a', 'b', 'new']}
-    assert (world.cide / config.LOCAL_LIST_DEFAULT).read_bytes() == local_before
+    assert (world.sinter / config.LOCAL_LIST_DEFAULT).read_bytes() == local_before
 
 
 def test_adopt_claude_md_with_a_local_rules_add_writes_rules_to_the_local_list(tmp_path):
     world = kind_world(tmp_path, {**OWN, 'rules_add': ['two']})
-    world.cide_file('rules/two.md', '# Two\n\nB.\n')
+    world.sinter_file('rules/two.md', '# Two\n\nB.\n')
     assert world.run('install', '--machine', 'windows', '--apply', now=NOW)[0] == 0
-    kind_before = (world.cide / 'machines' / 'windows.json').read_bytes()
+    kind_before = (world.sinter / 'machines' / 'windows.json').read_bytes()
     live = (world.claude / 'CLAUDE.md').read_text(encoding='utf-8')
     assert '# Two' in live
     world.live_file('CLAUDE.md', live[:live.index('# Two')])  # the Two section deleted
     assert world.run('adopt', 'CLAUDE.md')[0] == 0
-    assert (world.cide / 'machines' / 'windows.json').read_bytes() == kind_before
+    assert (world.sinter / 'machines' / 'windows.json').read_bytes() == kind_before
     own = read(world, config.LOCAL_LIST_DEFAULT)
     assert 'rules_add' not in own and 'two' not in own['rules'] and 'one' in own['rules'], own
 
@@ -428,7 +428,7 @@ def test_adopt_claude_md_with_a_local_rules_add_writes_rules_to_the_local_list(t
 def test_a_second_install_sandbox_leaves_rules_add_as_it_is(tmp_path, monkeypatch):
     monkeypatch.setattr(config, 'managed_folders', lambda: [tmp_path / 'managed'])
     world = kind_world(tmp_path, OWN)
-    world.cide_file('rules/sandbox.md', '# Sandboxed\n\nText.\n')
+    world.sinter_file('rules/sandbox.md', '# Sandboxed\n\nText.\n')
     for _ in range(2):
         assert world.run('install', '--machine', 'windows', '--sandbox', '--apply', now=NOW)[0] == 0
     assert read(world, config.LOCAL_LIST_DEFAULT) == {**OWN, 'rules_add': ['sandbox']}

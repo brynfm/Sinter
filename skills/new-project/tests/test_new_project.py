@@ -170,10 +170,10 @@ def test_steps_in_spec_order():
     assert places == sorted(places)
 
 
-def test_look_step_offers_family_cide_own_none():
+def test_look_step_offers_family_sinter_own_none():
     text = skill_text()
     step = text[text.index('4. **Look:**'):text.index('5. **Knowledge:**')]
-    for word in ('design_system.py', 'cide', 'new', 'none', 'adopt'):
+    for word in ('design_system.py', 'sinter', 'new', 'none', 'adopt'):
         assert word in step, word
 
 
@@ -196,7 +196,7 @@ def test_survey_offers_each_leftover_and_branches_three_ways():
     # j786 D5: an earlier failed setup left folders behind; the survey names them, removal only on a yes
     text = skill_text()
     survey = text[text.index('**Survey**'):text.index('**Empty or near-empty**')]
-    for leftover in ('.claude/rules/sessions.md', '.claude/session-roles/', '.cide/', 'docs/backup.md'):
+    for leftover in ('.claude/rules/sessions.md', '.claude/session-roles/', '.sinter/', 'docs/backup.md'):
         assert leftover in survey, leftover
     assert 'on yes' in survey
     places = [text.index(mark) for mark in ('**Empty or near-empty**', '**An existing repo**', '**A folder of repos**')]
@@ -226,7 +226,7 @@ def test_repo_safety_rules_stand():
     assert '`Style: workspace`' in repos
 
 
-def test_survey_lists_every_cide_made_path_with_its_date():
+def test_survey_lists_every_sinter_made_path_with_its_date():
     # j786 review M2: in a folder of repos every leftover has code beside it; list them all, dated
     text = skill_text()
     survey = text[text.index('**Survey**'):text.index('**Empty or near-empty**')]
@@ -365,11 +365,11 @@ def test_chat_step_1_runs_the_design_phase_in_chat_form():
 
 
 def test_without_the_mod_the_board_is_published_and_prompts_are_kept_in_files():
-    # spec j257 §2: a surface without the coordinator mod or CIDE extension still gets the board page
+    # spec j257 §2: a surface without the coordinator mod or Sinter extension still gets the board page
     text = skill_text()
     step = flat(text[text.index('6. **Sessions and board:**'):text.index('7. **Backup:**')])
     assert '`docs/sessions/<name>.md`' in step
-    assert 'Without the coordinator mod or CIDE extension' in step and '`sessions.py board --publish` once' in step
+    assert 'Without the coordinator mod or Sinter extension' in step and '`sessions.py board --publish` once' in step
     assert '`--loop`' in step and 'never a ready condition' in step
     assert '`.claude/session-roles/dashboard/index.html`' in step
 
@@ -388,7 +388,7 @@ ADOPT_POINTER = '`${CLAUDE_SKILL_DIR}/adopt.md`'
 
 
 def test_existing_repo_branch_points_to_adopt():
-    # j257 step 2: a project not made with CIDE is adopted by adopt.md, from both branches
+    # j257 step 2: a project not made with Sinter is adopted by adopt.md, from both branches
     text = flat(skill_text())
     existing = text[text.index('**An existing repo**'):text.index('**A folder of repos**')]
     assert ADOPT_POINTER in existing

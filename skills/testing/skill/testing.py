@@ -433,7 +433,7 @@ def record_key(main: Path) -> str:
     return re.sub(r'[^A-Za-z0-9]', '-', os.path.normcase(os.path.realpath(main)))
 
 
-STATE_NAME = 'cide'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
+STATE_NAME = 'sinter'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
 OLD_STATE_NAME = 'cide'  # reader: an old install's folder, used until its state is moved
 MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the old folder is no longer read
 
@@ -441,7 +441,7 @@ MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the o
 def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -> Path:
     """The state folder under `parent`: `name` once it holds installed.json or MIGRATED_MARK (an install or the state
     move wrote it), else an old install's `old` while that folder exists, else `name` (a fresh machine). Copied into
-    every script that needs it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    every script that needs it (a script runs alone); tests/test_sinter_data_dir.py keeps the copies equal."""
     current = parent / name
     if (current / 'installed.json').is_file() or (current / MIGRATED_MARK).exists():
         return current
@@ -450,14 +450,14 @@ def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -
 
 
 def antigravity_data_dir(here: Path | None = None) -> Path | None:
-    """CIDE's data folder when this script runs inside an Antigravity plugin
-    (<home>/.gemini/config/plugins/cide/skills/<skill>/<script>): <home>/.gemini/cide; else None (a Claude install).
+    """Sinter's data folder when this script runs inside an Antigravity plugin
+    (<home>/.gemini/config/plugins/sinter/skills/<skill>/<script>): <home>/.gemini/sinter; else None (a Claude install).
     Absolute, never resolved: a linked skills folder must not hide the layout. Copied into every script that needs
-    it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    it (a script runs alone); tests/test_sinter_data_dir.py keeps the copies equal."""
     here = Path(__file__).absolute() if here is None else here
     if len(here.parents) < 6:
         return None
-    if tuple(here.parents[index].name for index in range(1, 6)) == ('skills', 'cide', 'plugins', 'config', '.gemini'):
+    if tuple(here.parents[index].name for index in range(1, 6)) == ('skills', 'sinter', 'plugins', 'config', '.gemini'):
         return state_dir(here.parents[5])
     return None
 
@@ -468,14 +468,14 @@ def config_root(env: Mapping[str, str]) -> Path:
 
 
 def record_base(env: Mapping[str, str]) -> Path:
-    """Every project's record folders: env CIDE_TESTS_DIR, else <data folder>/tests: ~/.gemini/cide inside an
-    Antigravity plugin, else <config root>/cide."""
+    """Every project's record folders: env SINTER_TESTS_DIR, else <data folder>/tests: ~/.gemini/sinter inside an
+    Antigravity plugin, else <config root>/sinter."""
     base = env_value(env, 'TESTS_DIR')
     return Path(base) if base else (antigravity_data_dir() or state_dir(config_root(env))) / 'tests'
 
 
 def _sessions_script(env: Mapping[str, str]) -> Path:
-    """sessions.py beside this skill (an installed copy, either harness), else the config dir's: a run from the CIDE
+    """sessions.py beside this skill (an installed copy, either harness), else the config dir's: a run from the Sinter
     repo (or a test with its own CLAUDE_CONFIG_DIR) still finds the busy gate."""
     sibling = Path(__file__).absolute().parent.parent / 'sessions' / 'sessions.py'
     return sibling if sibling.is_file() else config_root(env) / 'skills' / 'sessions' / 'sessions.py'
@@ -1006,7 +1006,7 @@ def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout:
     stem = f'{name}-{os.getpid()}-{int(time.time() * 1000)}'  # one file per run: parallel runs never share one
     junit_path = work / 'junit' / f'{stem}.xml' if junit else None
     # Per target, under the system temp folder: tests guarding real data accept only temp paths (sessions_files).
-    basetemp = Path(tempfile.gettempdir()) / 'cide-tests' / work.name / name
+    basetemp = Path(tempfile.gettempdir()) / 'sinter-tests' / work.name / name
     if any('{basetemp}' in element for element in argv):
         basetemp.parent.mkdir(parents=True, exist_ok=True)  # pytest makes --basetemp without parents
     resolved = resolve_argv(argv, os.environ, junit_path, root, basetemp)
@@ -1627,7 +1627,7 @@ def _run(args: argparse.Namespace) -> int:
         return report.finish(0)
 
     recordable = not args.no_record
-    with tempfile.TemporaryDirectory(prefix='cide-tests-') as temp:
+    with tempfile.TemporaryDirectory(prefix='sinter-tests-') as temp:
         work = folder
         try:
             if not recordable or not to_run:
@@ -1734,7 +1734,7 @@ def _run_one(config: Config, root: Path, args: argparse.Namespace, report: _Repo
         outcome = Outcome(name, 'CANNOT RUN', None, 0.0, now_utc(), _cannot_start_reason(argv, os.environ))
         report.say(f'{"CANNOT RUN":<11}{name}  ({outcome.reason})')
         return report.finish(3)
-    with tempfile.TemporaryDirectory(prefix='cide-tests-') as temp:
+    with tempfile.TemporaryDirectory(prefix='sinter-tests-') as temp:
         work = Path(temp)
         for sub in ('logs', 'junit'):
             (work / sub).mkdir(exist_ok=True)

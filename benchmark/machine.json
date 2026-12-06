@@ -16,9 +16,9 @@
   ],
   "settings": {
     "enabledPlugins": {
-      "guard@cide-mods": true,
-      "screen-share@cide-mods": false,
-      "coordinator@cide-mods": false,
+      "guard@sinter-mods": true,
+      "screen-share@sinter-mods": false,
+      "coordinator@sinter-mods": false,
       "playwright@claude-plugins-official": false,
       "superpowers@claude-plugins-official": false,
       "frontend-design@claude-plugins-official": false,

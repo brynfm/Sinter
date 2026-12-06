@@ -49,7 +49,7 @@ def same_path(first: str, second: str) -> bool:
 
 def build_rule():
     """sessions_worktrees._is_build, the one rule for ignored build output: the sessions skill installed beside this
-    hook's folder (<config>/skills/sessions), or in a CIDE checkout (skills/sessions/skill). None when neither loads:
+    hook's folder (<config>/skills/sessions), or in a Sinter checkout (skills/sessions/skill). None when neither loads:
     then every ignored file keeps the tree."""
     base = Path(__file__).resolve().parent.parent / 'skills' / 'sessions'
     for folder in (base, base / 'skill'):
@@ -82,7 +82,7 @@ def target(path: str) -> tuple:
     if (not NAME.fullmatch(name) or name == '.' or '..' in name
             or not same_path(folder, os.path.join(top, *FOLDER))):
         raise Refused(f'{path} is not under <top level>/.claude/worktrees/: never removed here (a worktree name with '
-                      f'"/" is not supported by the CIDE worktree hook)')
+                      f'"/" is not supported by the Sinter worktree hook)')
     if not os.path.isdir(top):
         raise Refused(f'{top} is gone: {path} left for git worktree prune by hand')
     blocks = worktree_blocks(top)
@@ -165,12 +165,12 @@ def main() -> int:
         cwd = payload.get('cwd')
         if not isinstance(cwd, str) or not cwd:
             raise Refused('hook input has no cwd: nothing removed')
-        sys.stderr.write(f"CIDE worktree-remove: {remove(str(payload.get('worktree_path') or ''))}\n")
+        sys.stderr.write(f"Sinter worktree-remove: {remove(str(payload.get('worktree_path') or ''))}\n")
     except Refused as refusal:
-        sys.stderr.write(f'CIDE worktree-remove: refused: {one_line(str(refusal))}\n')
+        sys.stderr.write(f'Sinter worktree-remove: refused: {one_line(str(refusal))}\n')
         return 1
     except Exception as error:  # nothing removed past the failing step; the rest is left for --clean
-        sys.stderr.write(f'CIDE worktree-remove: {type(error).__name__}: {one_line(str(error))}\n')
+        sys.stderr.write(f'Sinter worktree-remove: {type(error).__name__}: {one_line(str(error))}\n')
         return 1
     return 0
 

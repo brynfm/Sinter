@@ -76,10 +76,10 @@ def test_a_text_file_in_the_temp_folder_or_session_roles_is_deleted_once_saved(t
 
 
 def test_raise_keeps_a_text_file_outside_the_scratch_folders_and_deletes_one_in_temp(tmp_path, temp_root, capsys):
-    claude, cide = tmp_path / 'claude', tmp_path / 'CIDE'
-    (claude / 'cide').mkdir(parents=True)
-    (claude / 'cide' / 'installed.json').write_text(f'{{"cide": "{cide.as_posix()}"}}', encoding='utf-8')
-    cide.mkdir()
+    claude, sinter = tmp_path / 'claude', tmp_path / 'Sinter'
+    (claude / 'sinter').mkdir(parents=True)
+    (claude / 'sinter' / 'installed.json').write_text(f'{{"sinter": "{sinter.as_posix()}"}}', encoding='utf-8')
+    sinter.mkdir()
     report = written(tmp_path / 'docs' / 'report.md', 'What failed.')
     assert raised.run_raise(claude, NOW, 'Board: a row is cut off', str(report)) == 0
     assert report.exists()
@@ -161,13 +161,13 @@ def test_a_text_file_reached_through_a_folder_link_in_temp_to_outside_it_is_kept
 
 def test_raise_reads_a_utf16_body_whole_and_refuses_a_cp1252_one_keeping_it(tmp_path, temp_root):
     """review M5: no mojibake in the issue, and no delete of a body that was not read."""
-    claude, cide = tmp_path / 'claude', tmp_path / 'CIDE'
-    (claude / 'cide').mkdir(parents=True)
-    (claude / 'cide' / 'installed.json').write_text(f'{{"cide": "{cide.as_posix()}"}}', encoding='utf-8')
-    cide.mkdir()
+    claude, sinter = tmp_path / 'claude', tmp_path / 'Sinter'
+    (claude / 'sinter').mkdir(parents=True)
+    (claude / 'sinter' / 'installed.json').write_text(f'{{"sinter": "{sinter.as_posix()}"}}', encoding='utf-8')
+    sinter.mkdir()
     body = written(temp_root / 'body.md', '﻿What failed: café.', 'utf-16-le')
     assert raised.run_raise(claude, NOW, 'Board: utf16', str(body)) == 0
-    issue = next((cide / 'issues').glob('*.md'))
+    issue = next((sinter / 'issues').glob('*.md'))
     assert 'What failed: café.' in issue.read_text(encoding='utf-8')
     bad = written(temp_root / 'bad.md', 'What failed: café.', 'cp1252')
     with pytest.raises(sessions.Refusal, match='is not UTF-8 text'):

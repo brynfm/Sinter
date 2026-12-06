@@ -1,6 +1,6 @@
 ---
 name: project-tracker
-description: Mirror a CIDE project one way into an outside tracker (Asana, Jira, GitHub Projects, Linear) through the session's connector, and report what colleagues changed there. Use for "put p<id> in Asana", "sync the tracker", "push the project to Jira". Run by the project's lead.
+description: Mirror a Sinter project one way into an outside tracker (Asana, Jira, GitHub Projects, Linear) through the session's connector, and report what colleagues changed there. Use for "put p<id> in Asana", "sync the tracker", "push the project to Jira". Run by the project's lead.
 ---
 
 # project-tracker: the project, mirrored one way into the workspace's tracker
@@ -13,7 +13,7 @@ Facts: `export --json --project p<id> --with-text`, read once (exit code first: 
 busy: retry): `start`, `due`, `due_why`, `docs`, project history `change` (the `tracker:` row), `jobs` with
 `handle`, `title`, `phase`, `stage`, `owner`, `counted`, `closed_how`, `after`. `--with-text` also returns job `text`
 and history `note`: read, never pushed.
-CIDE is the source of truth whatever the tracker shows: a change made there is never applied to CIDE by itself.
+Sinter is the source of truth whatever the tracker shows: a change made there is never applied to Sinter by itself.
 Never write an estimate, an effort field or a task date, whatever the tool offers; the project's start and due are
 the only dates pushed.
 
@@ -54,7 +54,7 @@ the only dates pushed.
    needed call (delete, dependency): the fallback above, said in the table.
 7. **Drift.** Read the tracker project back: items completed, reopened, deleted or renamed there; dependencies
    changed there; items with no row and no `(j<id>)` (a colleague added them). Each is a finding for the user, never
-   applied to CIDE by itself: this session's task, offer the change here (`job j<id> done` from intake or build
+   applied to Sinter by itself: this session's task, offer the change here (`job j<id> done` from intake or build
    only); another session's, ask its owner (`/sessions`); a new outside item, add it here as a task (whose?) or
    leave it.
 8. **First push**: `project p<id> --note "tracker: <tool> <url>"`. `Last push: <date>` in the mapping each time.

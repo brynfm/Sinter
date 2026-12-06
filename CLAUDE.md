@@ -1,10 +1,10 @@
-# CIDE
+# Sinter
 
 Claude Code setup kit. Ships rules (`rules/`), skills (`skills/*/skill/`), hooks (`hooks/`), agents (`agents/`),
-mods (`mods/`), settings (`settings/`), chat pack (`chat/`); `cide.py` installs them into a machine's Claude config.
+mods (`mods/`), settings (`settings/`), chat pack (`chat/`); `sinter.py` installs them into a machine's Claude config.
 People: README.md (what, daily use), INSTALL.md (install steps), mods/README.md (mods, build).
 
-Installing CIDE on a machine (`setup-cide` skill): this file is for changing CIDE; skip it.
+Installing Sinter on a machine (`setup-sinter` skill): this file is for changing Sinter; skip it.
 
 ## Principles
 - Every Claude surface: CLI, VS Code, desktop Code tab, Claude Code on the web, claude.ai chat, remote workspaces;
@@ -12,7 +12,7 @@ Installing CIDE on a machine (`setup-cide` skill): this file is for changing CID
   every piece that can work there, adapt the rest.
 - Mod first, never mod only: logic where every setup has it (sessions.py, skills, hooks); mod calls it
   automatically; no-mod path = one cheap command; tests cover both. Why: sandbox sessions load no mods.
-- Marketplaces: only `anthropics/claude-plugins-official` + CIDE's `cide-mods`. Third-party skill -> vetted copy under
+- Marketplaces: only `anthropics/claude-plugins-official` + Sinter's `sinter-mods`. Third-party skill -> vetted copy under
   `third-party/` after a security check, never an `extraKnownMarketplaces` entry.
 - Script editing a tracked or shared file: compute whole new text, check every replacement matched, then write (or
   temp file + replace). Never `open(path, "w")` before applying: once emptied a file, lost another session's

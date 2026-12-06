@@ -305,7 +305,7 @@ def test_every_line_fits_100_characters(tmp_path):
 
 
 def test_a_project_key_is_its_path_with_every_other_character_a_dash():
-    assert report.project_key_of(PureWindowsPath('C:/Dev/CIDE')) == 'C--Dev-CIDE'
+    assert report.project_key_of(PureWindowsPath('C:/Dev/Sinter')) == 'C--Dev-Sinter'
     assert report.project_key_of(PurePosixPath('/home/a/my.project')) == '-home-a-my-project'
 
 

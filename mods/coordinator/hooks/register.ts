@@ -373,7 +373,7 @@ export const register: Register = (on, options) => {
   live.holdDone = options.holdDone !== false
   on('session.start', async ($, e, next) => {
     // j74: `usage --fable`'s headless claude is no session of the user's: no tick, status line or tool there.
-    if ((await $.env.get('CIDE_USAGE_PROBE')) === '1') return next(e)
+    if ((await $.env.get('SINTER_USAGE_PROBE')) === '1') return next(e)
     ensureStarted($)
     refreshStatusLine($)
     registerSessionsTool($)

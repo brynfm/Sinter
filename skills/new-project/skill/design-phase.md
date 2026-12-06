@@ -105,7 +105,7 @@ When step 1's source is gitignored, or the user calls the idea confidential:
 ## Resume
 
 - Trigger: `docs/design/design.md` or `docs/design/companion.md` holds a line starting exactly `Status: draft (` or `Status: v1 agreed`. Any other `Status:` line (an adopted repo's own document) is not a setup draft: no resume.
-- `.claude/rules/sessions.md` absent: an unfinished setup (the SKILL.md survey offers it); code older than the document = an adopt that stopped: `adopt.md` beside this file, at its Design phase (`draft`) or Apply (`v1 agreed`). Present (an existing CIDE repo offered the phase): a `draft` line = the phase stopped: resume the document only.
+- `.claude/rules/sessions.md` absent: an unfinished setup (the SKILL.md survey offers it); code older than the document = an adopt that stopped: `adopt.md` beside this file, at its Design phase (`draft`) or Apply (`v1 agreed`). Present (an existing Sinter repo offered the phase): a `draft` line = the phase stopped: resume the document only.
 - `Status: draft (...)`: read `<depth>` and `<k>` from the line, re-read this file and the document, and continue at the first open section. Do not re-ask what the document answers.
 - `Status: v1 agreed`: setup from step 3 (an adopt: Apply). Each step checks its own output first and skips what is done.
 - Done steps are checked, not redone: never overwrite an existing `docs/design/design.md`, nor any other file that exists.

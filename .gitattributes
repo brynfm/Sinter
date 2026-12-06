@@ -1,6 +1,6 @@
 * text=auto eol=lf
 
-# cide.py pack: the owner's docs and every test stay out of a colleague's zip (j786 D2). Each folder twice: the
+# sinter.py pack: the owner's docs and every test stay out of a colleague's zip (j786 D2). Each folder twice: the
 # folder itself, so git archive skips it whole (no empty folder left), and /** so check-attr marks each file inside
 # (pack's dirty check reads it per path).
 # publish-ignore: never published to the shared repo (j205 spec D5); only on these docs lines.
@@ -18,7 +18,7 @@
 /skills/*/tests/** export-ignore
 /mods/*/tests export-ignore
 /mods/*/tests/** export-ignore
-# The mods' node tests use test/ (cide-extension).
+# The mods' node tests use test/ (sinter-extension).
 /mods/*/test export-ignore
 /mods/*/test/** export-ignore
 # A machine's own list: gitignored; if ever force-added, still never shipped.
@@ -32,7 +32,7 @@
 # Byte-exact on every checkout: both are sha256-pinned (page.json, the vendored copy's record).
 /third-party/sheetjs/xlsx.mini.min.js -text
 /skills/private-data/skill/stand-in-maker.html -text
-# CIDE's own development rules: never in a colleague's zip (setup-cide ships from .claude/skills).
+# Sinter's own development rules: never in a colleague's zip (setup-sinter ships from .claude/skills).
 /CLAUDE.md export-ignore
 /.claude/rules/knowledge.md export-ignore
 /.claude/rules/areas export-ignore
@@ -40,7 +40,7 @@
 # Committed build output of the mods' TypeScript (mods/build/built.json lists it): `testing.py sizes` skips it.
 /mods/coordinator/dashboard/app.js linguist-generated
 /mods/coordinator/roadmap/app.js linguist-generated
-/mods/cide-extension/board.js linguist-generated
-/mods/cide-extension/extension.js linguist-generated
-/mods/cide-extension/look.js linguist-generated
-/mods/cide-extension/main.js linguist-generated
+/mods/sinter-extension/board.js linguist-generated
+/mods/sinter-extension/extension.js linguist-generated
+/mods/sinter-extension/look.js linguist-generated
+/mods/sinter-extension/main.js linguist-generated

@@ -218,7 +218,7 @@ def run_usage(root: Path, env: Mapping[str, str], now: datetime, seven_day: floa
 
 
 def _probe_usage(env: Mapping[str, str]) -> dict:
-    """The newest Claude Code's `get_usage` reply, asked in CIDE's own folder beside the accounts registry."""
+    """The newest Claude Code's `get_usage` reply, asked in Sinter's own folder beside the accounts registry."""
     program = usage_probe.claude_program(env)
     if program is None:
         raise usage_probe.ProbeFailed('no claude program found (VS Code extension or PATH)')

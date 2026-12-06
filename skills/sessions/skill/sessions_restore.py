@@ -32,7 +32,7 @@ RESTORE_TASK_LIMIT = 261  # schtasks' cap on the /TR text
 RESTORE_SCRIPT = str(Path(__file__).with_name('sessions.py').resolve())  # the logon task's script
 RESTORE_PYTHON = sys.executable or PYTHON  # the logon task's python: the task's PATH may not find ours
 _CMD_SPECIAL = '&^%"'  # cmd.exe reads these in a path as its own: the task's command would break
-_ACCOUNT_DIR = re.compile(r'\.claude-([a-z0-9]{1,16})')  # cidelib/account_window.py's rule, D9 (no import: standalone)
+_ACCOUNT_DIR = re.compile(r'\.claude-([a-z0-9]{1,16})')  # sinterlib/account_window.py's rule, D9 (no import: standalone)
 NOTHING_LISTED = f'restore: no live list ({LIVE_LIST.as_posix()}): nothing to open'
 ATTENDED_RESTORE = 'attended: opens nothing; open them from the list or switch the project to autonomous'
 TASK_NOT_BUILT = 'restore --task: not built on this system'
@@ -127,7 +127,7 @@ def _restore_task(project: Path, env: Mapping[str, str], task: str) -> int:
         print(TASK_NOT_BUILT)
         return 1
     account = _account_name(env)
-    name = f'CIDE restore {project.name}' + (f' ({account})' if account else '')
+    name = f'Sinter restore {project.name}' + (f' ({account})' if account else '')
     if task == 'off':
         print(f'schtasks /Delete /TN "{name}" /F')
         print(TASK_PRINTED)
@@ -143,7 +143,7 @@ def _restore_task(project: Path, env: Mapping[str, str], task: str) -> int:
     run = f'cmd /c {setting}cd /d "{project}" && "{RESTORE_PYTHON}" "{RESTORE_SCRIPT}" restore --at-logon'
     if len(run) > RESTORE_TASK_LIMIT:
         print(f"restore --task: the task's command is {len(run)} characters, over the {RESTORE_TASK_LIMIT} schtasks "
-              f'allows: move the project or CIDE to a shorter path')
+              f'allows: move the project or Sinter to a shorter path')
         return 1
     print('Run in cmd.exe (not PowerShell):')
     escaped = run.replace('"', '\\"')

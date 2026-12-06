@@ -147,7 +147,7 @@ def style_is_workspace(text: str) -> bool:
 
 def workspace_reader():
     """The sessions code's own style read (design D2, as worktree-remove.py's build_rule loads _is_build): the skill
-    installed beside this hook's folder (<config>/skills/sessions), or a CIDE checkout's (skills/sessions/skill);
+    installed beside this hook's folder (<config>/skills/sessions), or a Sinter checkout's (skills/sessions/skill);
     style_is_workspace when neither loads."""
     base = Path(__file__).resolve().parent.parent / 'skills' / 'sessions'
     for folder in (base, base / 'skill'):
@@ -183,7 +183,7 @@ def create(cwd: str, name: str, max_tree_mb: float = MAX_TREE_MB, min_free_gb: f
     """(the worktree's absolute path, made or found; notes for stderr); Refused when neither. The cap, the floor and
     the disk reader are parameters for tests; the hook runs with the module's constants."""
     if '/' in name or '\\' in name:
-        raise Refused(f'worktree name {name!r} refused: a name with "/" is not supported by the CIDE worktree hook')
+        raise Refused(f'worktree name {name!r} refused: a name with "/" is not supported by the Sinter worktree hook')
     if not NAME.fullmatch(name) or name == '.' or '..' in name:
         raise Refused(f'worktree name {name!r} refused: letters, digits, ".", "_", "-" only, 1-64, no ".."')
     top = git(cwd, 'rev-parse', '--show-toplevel')
@@ -233,13 +233,13 @@ def main() -> int:
             raise Refused('hook input has no cwd: nothing made (never the process folder)')
         path, notes = create(cwd, str(payload.get('name') or ''))
     except Refused as refusal:
-        sys.stderr.write(f'CIDE worktree-create: {refusal}\n')
+        sys.stderr.write(f'Sinter worktree-create: {refusal}\n')
         return 1
     except Exception as error:  # anything else: still no path, so still a failure Claude Code reports
-        sys.stderr.write(f'CIDE worktree-create: {type(error).__name__}: {error}\n')
+        sys.stderr.write(f'Sinter worktree-create: {type(error).__name__}: {error}\n')
         return 1
     for note in notes:
-        sys.stderr.write(f'CIDE worktree-create: warning: {note}\n')
+        sys.stderr.write(f'Sinter worktree-create: warning: {note}\n')
     sys.stdout.buffer.write(path.encode('utf-8'))  # the path alone: Claude Code reads stdout whole
     sys.stdout.buffer.flush()
     return 0

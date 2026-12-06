@@ -396,7 +396,7 @@ def test_notebook_prompt(tmp_path):
 
 def test_handoff_paths_by_id(tmp_path):
     board(tmp_path)
-    note = put(tmp_path / 'config' / 'cide' / 'handoffs' / 'sid-sfx-0' / 'handoff.md', 'Handoff.\n')
+    note = put(tmp_path / 'config' / 'sinter' / 'handoffs' / 'sid-sfx-0' / 'handoff.md', 'Handoff.\n')
     assert plan(tmp_path).prompts == [f'handoff note of SFX: {note.as_posix()}']
 
 
@@ -404,7 +404,7 @@ def test_handoff_of_a_source_with_no_name_left_reads_a_neutral_label(tmp_path):
     """T5-m8: an untitled source keeps no name after the id-start filter: its prompt names it neutrally, never by an
     empty name nor its id's start."""
     board(tmp_path)
-    note = put(tmp_path / 'config' / 'cide' / 'handoffs' / 'sid-vfx' / 'handoff.md', 'Handoff.\n')
+    note = put(tmp_path / 'config' / 'sinter' / 'handoffs' / 'sid-vfx' / 'handoff.md', 'Handoff.\n')
     assert plan(tmp_path, sources=[SourceNames((), ('sid-vfx',))]).prompts == [
         f'handoff note of an unnamed session: {note.as_posix()}']
 

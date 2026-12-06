@@ -78,10 +78,10 @@ test('heldVerdict (I2): a failed run keeps opus until its reset, fable at most F
 })
 
 test('opusLine names the setting and the share in force; no reading says why; headless says so', () => {
-  expect(opusLine(parseVerdict(JSON.stringify(OVER)))).toBe('Fable -> opus: Fable week 85.3% >= share 80% (CIDE_FABLE_SHARE)')
+  expect(opusLine(parseVerdict(JSON.stringify(OVER)))).toBe('Fable -> opus: Fable week 85.3% >= share 80% (SINTER_FABLE_SHARE)')
   expect(opusLine(parseVerdict(JSON.stringify({ ...OVER, state: 'unknown', percentUsed: null, reason: 'share 0: opus always' }))))
-    .toBe('Fable -> opus: share 0: opus always (CIDE_FABLE_SHARE)')
-  expect(opusLine(null)).toBe('Fable -> opus: no Fable verdict (sessions.py fable failed) in an unattended session (CIDE_FABLE_SHARE)')
+    .toBe('Fable -> opus: share 0: opus always (SINTER_FABLE_SHARE)')
+  expect(opusLine(null)).toBe('Fable -> opus: no Fable verdict (sessions.py fable failed) in an unattended session (SINTER_FABLE_SHARE)')
   expect(opusLine(null, 'headless')).toBe("Fable -> opus: headless session, no one to answer Claude Code's credit prompt")
 })
 
@@ -214,7 +214,7 @@ test('telling with no cause, or not in an autonomous project, is j116 telling by
   // A cause outside an autonomous project: j116's key and line, no cause on either (M-3: literal, not self-compared).
   for (const presence of ['attended', 'unattended'] as const) {
     expect(telling(null, 'opus', share, RESET - 1000, presence, false)).toEqual({
-      line: 'Fable -> opus: Fable week 85.3% >= share 80% (CIDE_FABLE_SHARE)',
+      line: 'Fable -> opus: Fable week 85.3% >= share 80% (SINTER_FABLE_SHARE)',
       told: { key: '2026-10-17T08:00:00.000Z', resetsAt: RESET },
     })
   }

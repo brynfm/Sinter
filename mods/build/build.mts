@@ -23,7 +23,7 @@ type Checked = { problems: string[]; outputs: Output[] }
 const BUILD = path.dirname(fileURLToPath(import.meta.url))
 const MODS = path.dirname(BUILD)
 const BUILD_CONFIG = 'build/tsconfig.json'
-const EMITTING = ['cide-extension/tsconfig.json', 'coordinator/dashboard/tsconfig.json', 'coordinator/roadmap/tsconfig.json']
+const EMITTING = ['sinter-extension/tsconfig.json', 'coordinator/dashboard/tsconfig.json', 'coordinator/roadmap/tsconfig.json']
 const PROGRAMS = [BUILD_CONFIG, ...EMITTING]
 // A program of classic-script parts -> the one file its page loads (joinParts); parts in its tsconfig `files` order.
 const JOINED: Record<string, string> = { 'coordinator/dashboard/tsconfig.json': 'app.js' }

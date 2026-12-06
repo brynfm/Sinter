@@ -150,13 +150,13 @@ def run(preset="gltf", objects=None, collection=None, out="", batch=False, no_an
             kw["export_anim_single_armature"] = False
             warn.append(f"skipped actions that animate non-exported objects: {foreign[:10]}; only the "
                         "exported objects' active action + NLA strips are exported (bake_action adds strips)")
-    # CIDE local change: a name used as a file name (no --out: the first; --batch: each root) stays in the folder
-    named = [obs[0]] if not out else []  # CIDE local change
-    if batch:  # CIDE local change
-        named += [o for o in obs if o.parent is None or o.parent not in obs]  # CIDE local change
-    for o in named:  # CIDE local change
-        if o.name in ("", ".", "..") or os.path.basename(o.name) != o.name or ":" in o.name:  # CIDE local change
-            raise ValueError(f"object name {o.name!r} cannot be a file name: rename it")  # CIDE local change
+    # Sinter local change: a name used as a file name (no --out: the first; --batch: each root) stays in the folder
+    named = [obs[0]] if not out else []  # Sinter local change
+    if batch:  # Sinter local change
+        named += [o for o in obs if o.parent is None or o.parent not in obs]  # Sinter local change
+    for o in named:  # Sinter local change
+        if o.name in ("", ".", "..") or os.path.basename(o.name) != o.name or ":" in o.name:  # Sinter local change
+            raise ValueError(f"object name {o.name!r} cannot be a file name: rename it")  # Sinter local change
     out = bpy.path.abspath(out) if out else os.path.join(
         os.path.dirname(bpy.data.filepath) or os.getcwd(), "export", f"{obs[0].name}{EXT[fmt]}")
     if fmt == "usd" and not out.endswith((".usd", ".usda", ".usdc", ".usdz")):

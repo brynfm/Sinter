@@ -1,4 +1,4 @@
-"""tokens (j743): the token store, {claude}/cide/tokens.db, and its incremental update over every transcript on this
+"""tokens (j743): the token store, {claude}/sinter/tokens.db, and its incremental update over every transcript on this
 machine. Each transcript's contribution is kept apart (rows keyed by its path), so a shrunk or rewound transcript, or
 a new definition version, replaces only its own rows; a transcript gone from disk keeps its rows. Reading the lines:
 sessions_tokens_read. Then the weekly summary read from the store (the text view and `board --json`'s `tokens`).

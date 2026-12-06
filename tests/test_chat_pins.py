@@ -5,7 +5,7 @@ import json
 import pytest
 
 from helpers import ROOT
-from cidelib import chat_pack
+from sinterlib import chat_pack
 
 VERSION = '2026.11.6'
 PIN_ROOTS = ('skills/', 'third-party/', 'rules/')  # the folders the map's chat-pins target lists as inputs
@@ -58,7 +58,7 @@ def test_lane_rules_manifest_row_is_the_pin_list():
     assert rows[0]['from'] == sorted(pins_of(manifest)), 'a pin was added or dropped: refresh the row'
 
 
-def test_lane_rules_cide_rows():
+def test_lane_rules_sinter_rows():
     rules = lane_rules()
     assert [(row['file'], row['from']) for row in rules['derived'][1:]] == [
         ('skills/sessions/skill/sessions.py', ['skills/sessions/skill/sessions_*.py']),

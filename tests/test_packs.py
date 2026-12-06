@@ -1,4 +1,4 @@
-"""`cide.py packs` (the user, 2026-10-29): is each copy in third-party/ still its source's current text?"""
+"""`sinter.py packs` (the user, 2026-10-29): is each copy in third-party/ still its source's current text?"""
 import json
 import subprocess
 from datetime import datetime, timedelta
@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from helpers import ROOT, World
-from cidelib import packs
+from sinterlib import packs
 
 NOW = datetime(2026, 10, 29, 9, 0)
 
@@ -41,15 +41,15 @@ def commit(repo: Path, files: dict, gone=()) -> str:
 
 
 def git_pack(world: World, repo: Path, pin: str, name='pack', paths='skills/eng/x\n-> x'):
-    world.cide_file(f'third-party/{name}/LICENSE', 'MIT\n')
-    world.cide_file(f'third-party/{name}/x/SKILL.md', 'x v1\n')
-    world.cide_file(f'third-party/{name}/SOURCE.md', (
+    world.sinter_file(f'third-party/{name}/LICENSE', 'MIT\n')
+    world.sinter_file(f'third-party/{name}/x/SKILL.md', 'x v1\n')
+    world.sinter_file(f'third-party/{name}/SOURCE.md', (
         f'# {name}\n\nOrigin: {repo.as_uri()}. Upstream commit {pin}\n(date), copied.\n'
         f'Upstream paths: {paths}\n\n## Local changes\n\nNone.\n'))
 
 
 def check(world: World):
-    return packs.check_all(world.claude, world.cide / 'third-party', NOW)
+    return packs.check_all(world.claude, world.sinter / 'third-party', NOW)
 
 
 def test_a_git_pack_at_upstreams_head_is_current(tmp_path):
@@ -106,8 +106,8 @@ def test_a_pin_upstream_no_longer_has_is_not_called_current(tmp_path):
 
 def test_a_pack_with_no_upstream_record_says_it_cannot_be_checked(tmp_path):
     world = World(tmp_path)
-    world.cide_file('third-party/odd/LICENSE', 'MIT\n')
-    world.cide_file('third-party/odd/SOURCE.md', '# odd\n\nOrigin: somewhere.\n')
+    world.sinter_file('third-party/odd/LICENSE', 'MIT\n')
+    world.sinter_file('third-party/odd/SOURCE.md', '# odd\n\nOrigin: somewhere.\n')
     lines, ok = check(world)
     assert not ok and lines == ['odd: no upstream commit and paths in its SOURCE.md: cannot be checked.']
 
@@ -124,16 +124,16 @@ def plugin(world: World, text: str, version='1.0.0'):
 
 
 def plugin_pack(world: World, text: str, version='0.9', local=''):
-    world.cide_file('third-party/superpowers/LICENSE', 'MIT\n')
-    world.cide_file('third-party/superpowers/brainstorming/SKILL.md', text)
-    world.cide_file('third-party/superpowers/SOURCE.md', (
+    world.sinter_file('third-party/superpowers/LICENSE', 'MIT\n')
+    world.sinter_file('third-party/superpowers/brainstorming/SKILL.md', text)
+    world.sinter_file('third-party/superpowers/SOURCE.md', (
         f'# superpowers\n\nOrigin: plugin `superpowers@claude-plugins-official`, version {version}, copied from an '
         'installed plugin.\n' + local))
 
 
-LOCAL_CHANGE = ('\n## Local changes\n\n- `brainstorming/SKILL.md`, step two: a rule added, marked `CIDE local change`.'
+LOCAL_CHANGE = ('\n## Local changes\n\n- `brainstorming/SKILL.md`, step two: a rule added, marked `Sinter local change`.'
                 '\n')
-MARKED = 'Step one.\n\n<!-- CIDE local change --> Confine the test.\n\nStep two.\n'
+MARKED = 'Step one.\n\n<!-- Sinter local change --> Confine the test.\n\nStep two.\n'
 
 
 def test_a_plugin_pack_whose_only_difference_is_a_documented_local_change_is_current(tmp_path):
@@ -174,7 +174,7 @@ def test_a_plugin_pack_whose_text_differs_from_the_installed_plugin_is_behind(tm
     plugin_pack(world, 'Old text.\n')
     lines, ok = check(world)
     assert not ok and lines == ['superpowers: BEHIND the installed plugin superpowers@claude-plugins-official 7.0.1: '
-                                'python cide.py copy-plugins.']
+                                'python sinter.py copy-plugins.']
 
 
 def test_a_plugin_not_installed_here_is_said_and_not_counted_as_behind(tmp_path):
@@ -193,7 +193,7 @@ def test_a_plugin_whose_install_folder_is_gone_is_said_and_the_other_packs_still
     lines, ok = check(world)
     assert not ok and lines[0].startswith('pack: current') and lines[1].startswith(
         'superpowers: the installed plugin superpowers@claude-plugins-official 7.0.0 could not be read')
-    assert json.loads((world.claude / 'cide' / 'packs-checked.json').read_text(encoding='utf-8'))['ok'] is False
+    assert json.loads((world.claude / 'sinter' / 'packs-checked.json').read_text(encoding='utf-8'))['ok'] is False
 
 
 def test_an_installed_plugin_older_than_the_copy_says_update_the_plugin_not_copy_over_it(tmp_path):
@@ -237,8 +237,8 @@ def test_a_source_note_with_a_bom_and_crlf_parses_and_one_not_in_utf8_is_said(tm
     text = ('Origin: https://github.com/o/r. Upstream commit ' + 'c' * 40 + '\r\nUpstream paths: skills/a -> a\r\n')
     assert packs.parse_source(('﻿' + text).encode('utf-8').decode('utf-8-sig')).paths == ['skills/a']
     world = World(tmp_path)
-    world.cide_file('third-party/odd/LICENSE', 'MIT\n')
-    world.cide_file('third-party/odd/SOURCE.md', b'Origin: \xff\xfe bad\n')
+    world.sinter_file('third-party/odd/LICENSE', 'MIT\n')
+    world.sinter_file('third-party/odd/SOURCE.md', b'Origin: \xff\xfe bad\n')
     lines, ok = check(world)
     assert not ok and lines == ['odd: no upstream commit and paths in its SOURCE.md: cannot be checked.']
 
@@ -258,7 +258,7 @@ def test_git_never_asks_for_a_login(monkeypatch):
 
 def test_a_record_that_cannot_be_written_is_said_and_the_lines_kept(tmp_path):
     world = World(tmp_path)
-    (world.claude / 'cide' / 'packs-checked.json').mkdir(parents=True)  # a folder where the file goes
+    (world.claude / 'sinter' / 'packs-checked.json').mkdir(parents=True)  # a folder where the file goes
     lines, ok = check(world)
     assert not ok and lines[-1].startswith('Could not record this check')
 
@@ -268,13 +268,13 @@ def test_a_record_that_cannot_be_written_is_said_and_the_lines_kept(tmp_path):
 def test_a_check_records_its_date_and_install_reminds_only_when_a_week_has_passed(tmp_path):
     world = World(tmp_path)
     assert packs.reminder(world.claude, NOW) == [
-        'Third-party copies never checked against their sources here: python cide.py packs.']
+        'Third-party copies never checked against their sources here: python sinter.py packs.']
     check(world)
-    stamp = json.loads((world.claude / 'cide' / 'packs-checked.json').read_text(encoding='utf-8'))
+    stamp = json.loads((world.claude / 'sinter' / 'packs-checked.json').read_text(encoding='utf-8'))
     assert stamp['checked'] == NOW.isoformat(timespec='seconds') and stamp['ok'] is True
     assert packs.reminder(world.claude, NOW + timedelta(days=packs.STALE_DAYS)) == []
     assert packs.reminder(world.claude, NOW + timedelta(days=packs.STALE_DAYS, hours=1)) == [
-        'Third-party copies last checked against their sources 7 days ago: python cide.py packs.']
+        'Third-party copies last checked against their sources 7 days ago: python sinter.py packs.']
 
 
 def test_a_failed_check_is_reminded_at_once(tmp_path):
@@ -282,7 +282,7 @@ def test_a_failed_check_is_reminded_at_once(tmp_path):
     git_pack(world, tmp_path / 'no-such-repo', 'a' * 40)
     check(world)
     assert packs.reminder(world.claude, NOW) == [
-        'Third-party copies: the last check found one behind or unchecked: python cide.py packs.']
+        'Third-party copies: the last check found one behind or unchecked: python sinter.py packs.']
 
 
 def test_the_cli_prints_each_pack_and_fails_when_one_is_behind(tmp_path):

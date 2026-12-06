@@ -699,7 +699,7 @@ def _coordinator_line(root: Path, caller: Caller,
 
 
 def _coordinator_instructions() -> str:
-    """The coordinator's instructions: beside this script, where cide install puts them."""
+    """The coordinator's instructions: beside this script, where sinter install puts them."""
     return (Path(__file__).resolve().parent / 'coordinator.md').as_posix()
 
 

@@ -16,8 +16,8 @@ from test_ag_join import ROLE, ag, board  # noqa: F401  (board: the fixture)
 
 ROOT = Path(__file__).resolve().parents[3]
 RULES = Path('.agents') / 'rules'
-ALWAYS = RULES / 'cide-claude-md.md'
-MARK = re.compile(r'^<!-- cide bridge: generated; source sha256 [0-9a-f]{64} -->$', re.MULTILINE)
+ALWAYS = RULES / 'sinter-claude-md.md'
+MARK = re.compile(r'^<!-- sinter bridge: generated; source sha256 [0-9a-f]{64} -->$', re.MULTILINE)
 BACKSLASH = chr(92)
 
 
@@ -71,7 +71,7 @@ def test_plan_writes_nothing_and_names_each_output(tmp_path, capsys):
     assert bridge(tmp_path) == 0
     out = capsys.readouterr().out
     assert tree(folder) == before
-    assert 'add' in out and '.agents/rules/cide-claude-md.md' in out and '.agents/rules/cide-areas-web.md' in out
+    assert 'add' in out and '.agents/rules/sinter-claude-md.md' in out and '.agents/rules/sinter-areas-web.md' in out
     assert '20,000-token budget' in out and 'bytes/4' in out
     assert '--apply' in out
 
@@ -85,7 +85,7 @@ def test_apply_writes_the_always_on_file_with_exact_frontmatter_header_and_sourc
     text = read(folder, ALWAYS)
     assert text.startswith('---\ntrigger: always_on\n---\n')
     assert len(MARK.findall(text)) == 1
-    for word in ('cide-inbox', '`ag`', 'push', 'install', 'publish', 'settings', 'CLAUDE.md', '`.claude/`', '`.agents/`'):
+    for word in ('sinter-inbox', '`ag`', 'push', 'install', 'publish', 'settings', 'CLAUDE.md', '`.claude/`', '`.agents/`'):
         assert word in text.split('# From', 1)[0], word
     assert text.index('# From CLAUDE.md') < text.index('# From .claude/rules/alpha.md') < text.index(
         '# From .claude/rules/zeta.md')
@@ -98,7 +98,7 @@ def test_the_agreement_is_left_out(tmp_path, capsys):
     put(folder, '.claude/rules/sessions.md', '# Working with the other sessions\nAgreementOnlyWord\n')
     assert bridge(tmp_path, '--apply') == 0
     assert 'AgreementOnlyWord' not in read(folder, ALWAYS)
-    assert sorted(path.name for path in (folder / RULES).iterdir()) == ['cide-claude-md.md']
+    assert sorted(path.name for path in (folder / RULES).iterdir()) == ['sinter-claude-md.md']
 
 
 def test_no_source_refuses(tmp_path, capsys):
@@ -143,7 +143,7 @@ def test_a_match_on_a_continuation_line_drops_the_whole_bullet_and_its_sub_bulle
 
 @pytest.mark.parametrize('text, gone', [
     ('- After each job, commit by pathspec, then git\n  push origin main so the work PC pulls.\n', 'pathspec'),
-    ('- Then `python cide.py\n  install --machine home` on this machine.\n', 'on this machine'),
+    ('- Then `python sinter.py\n  install --machine home` on this machine.\n', 'on this machine'),
     ('Before you finish, always push your work with\n`git push`.\n', 'always push your work'),
     ('- run git -C . push origin main\n  when done\n', 'when done'),
 ])
@@ -181,7 +181,7 @@ def test_the_install_rewrite_is_applied(tmp_path, capsys):
     put(folder, 'CLAUDE.md', 'Run python ~/.claude/skills/testing/testing.py run.\n')
     assert bridge(tmp_path, '--apply') == 0
     text = read(folder, ALWAYS)
-    assert '~/.gemini/config/plugins/cide/skills/testing/testing.py' in text and '~/.claude/skills/' not in text
+    assert '~/.gemini/config/plugins/sinter/skills/testing/testing.py' in text and '~/.claude/skills/' not in text
 
 
 def test_the_leftover_refusal_lists_every_hit_and_writes_nothing(tmp_path, capsys):
@@ -213,7 +213,7 @@ def test_a_paths_rule_becomes_a_glob_file_with_brace_patterns_expanded_and_quote
     put(folder, '.claude/rules/areas/web.md',
         '---\npaths:\n  - "src/**/*.{ts,tsx}"\n  - docs/*.md\n---\nWebOnlyRule.\n')
     assert bridge(tmp_path, '--apply') == 0
-    text = read(folder, RULES / 'cide-areas-web.md')
+    text = read(folder, RULES / 'sinter-areas-web.md')
     assert text.startswith('---\ntrigger: glob\nglobs: "src/**/*.ts,src/**/*.tsx,docs/*.md"\n---\n')
     assert len(MARK.findall(text)) == 1 and 'WebOnlyRule.' in text
     assert 'WebOnlyRule' not in read(folder, ALWAYS)
@@ -224,7 +224,7 @@ def test_each_paths_form_is_read(tmp_path, capsys, front):
     folder = repo()
     put(folder, '.claude/rules/p.md', f'---\n{front}\n---\nP.\n')
     assert bridge(tmp_path, '--apply') == 0
-    assert 'globs: "a/**,*.py"\n' in read(folder, RULES / 'cide-p.md')
+    assert 'globs: "a/**,*.py"\n' in read(folder, RULES / 'sinter-p.md')
 
 
 @pytest.mark.parametrize('pattern', ['src' + BACKSLASH + '*.ts', 'a{b,c', 'a"b'])
@@ -242,7 +242,7 @@ def test_a_root_claude_md_with_paths_stays_in_the_always_on_file(tmp_path, capsy
     folder = repo()
     put(folder, 'CLAUDE.md', '---\npaths:\n  - src/**\n---\nRootRule.\n')
     assert bridge(tmp_path, '--apply') == 0
-    assert sorted(path.name for path in (folder / RULES).iterdir()) == ['cide-claude-md.md']
+    assert sorted(path.name for path in (folder / RULES).iterdir()) == ['sinter-claude-md.md']
     body = read(folder, ALWAYS).split('# From CLAUDE.md', 1)[1]
     assert 'RootRule.' in body and 'paths' not in body
 
@@ -254,14 +254,14 @@ def test_nested_braces_expand():
 
 # -- ownership --------------------------------------------------------------------------------------------------------
 
-def test_an_unmarked_cide_file_refuses_and_nothing_is_written(tmp_path, capsys):
+def test_an_unmarked_sinter_file_refuses_and_nothing_is_written(tmp_path, capsys):
     folder = repo()
     put(folder, 'CLAUDE.md', 'Acme rules.\n')
-    put(folder, '.agents/rules/cide-mine.md', 'my own\n')
+    put(folder, '.agents/rules/sinter-mine.md', 'my own\n')
     put(folder, '.agents/rules/own.md', 'not ours\n')
     before = tree(folder)
     assert bridge(tmp_path, '--apply') == 2
-    assert 'cide-mine.md' in capsys.readouterr().out
+    assert 'sinter-mine.md' in capsys.readouterr().out
     assert tree(folder) == before
 
 
@@ -269,10 +269,10 @@ def test_a_marker_quoted_off_its_line_does_not_make_a_file_owned(tmp_path, capsy
     folder = repo()
     put(folder, 'CLAUDE.md', 'Acme rules.\n')
     quoted = sessions_bridge.MARKER.format(sha='0' * 64)
-    put(folder, '.agents/rules/cide-notes.md', f'# My notes\nThe bridge marks its files so:\n{quoted}\n')
+    put(folder, '.agents/rules/sinter-notes.md', f'# My notes\nThe bridge marks its files so:\n{quoted}\n')
     before = tree(folder)
     assert bridge(tmp_path, '--apply') == 2
-    assert 'cide-notes.md' in capsys.readouterr().out
+    assert 'sinter-notes.md' in capsys.readouterr().out
     assert tree(folder) == before
 
 
@@ -281,7 +281,7 @@ def test_the_marker_is_the_first_line_after_the_frontmatter(tmp_path, capsys):
     put(folder, 'CLAUDE.md', 'Acme rules.\n')
     put(folder, '.claude/rules/web.md', '---\npaths: src/**\n---\nWeb.\n')
     assert bridge(tmp_path, '--apply') == 0
-    for name in ('cide-claude-md.md', 'cide-web.md'):
+    for name in ('sinter-claude-md.md', 'sinter-web.md'):
         lines = read(folder, RULES / name).splitlines()
         assert MARK.fullmatch(lines[lines.index('---', 1) + 1]), name
 
@@ -292,14 +292,14 @@ def test_a_marked_file_whose_source_is_gone_is_removed_and_other_files_stay(tmp_
     rule = put(folder, '.claude/rules/web.md', '---\npaths: src/**\n---\nWeb.\n')
     put(folder, '.agents/rules/own.md', 'not ours\n')
     assert bridge(tmp_path, '--apply') == 0
-    assert (folder / RULES / 'cide-web.md').is_file()
+    assert (folder / RULES / 'sinter-web.md').is_file()
     rule.unlink()
     capsys.readouterr()
     assert bridge(tmp_path) == 0
-    assert re.search(r'remove\s+\.agents/rules/cide-web\.md', capsys.readouterr().out)
-    assert (folder / RULES / 'cide-web.md').is_file()
+    assert re.search(r'remove\s+\.agents/rules/sinter-web\.md', capsys.readouterr().out)
+    assert (folder / RULES / 'sinter-web.md').is_file()
     assert bridge(tmp_path, '--apply') == 0
-    assert not (folder / RULES / 'cide-web.md').exists()
+    assert not (folder / RULES / 'sinter-web.md').exists()
     assert read(folder, RULES / 'own.md') == 'not ours\n'
 
 
@@ -324,13 +324,13 @@ def test_a_leftover_temp_file_is_excluded_and_removed_by_the_next_apply(tmp_path
     folder = repo()
     put(folder, 'CLAUDE.md', 'Acme rules.\n')
     assert bridge(tmp_path, '--apply') == 0
-    put(folder, '.agents/rules/cide-claude-md.md.bridge-tmp', 'half written\n')
+    put(folder, '.agents/rules/sinter-claude-md.md.bridge-tmp', 'half written\n')
     assert git(folder, 'status', '--porcelain', '--untracked-files=all', '--', '.agents') == ''
     capsys.readouterr()
     assert bridge(tmp_path) == 0
-    assert re.search(r'remove\s+\.agents/rules/cide-claude-md\.md\.bridge-tmp', capsys.readouterr().out)
+    assert re.search(r'remove\s+\.agents/rules/sinter-claude-md\.md\.bridge-tmp', capsys.readouterr().out)
     assert bridge(tmp_path, '--apply') == 0
-    assert sorted(path.name for path in (folder / RULES).iterdir()) == ['cide-claude-md.md']
+    assert sorted(path.name for path in (folder / RULES).iterdir()) == ['sinter-claude-md.md']
 
 
 def test_in_a_worktree_the_exclude_line_goes_to_the_common_git_dir(tmp_path, capsys, monkeypatch):
@@ -374,7 +374,7 @@ def test_a_second_apply_with_nothing_changed_writes_nothing(tmp_path, capsys):
     assert 'bridge current' in capsys.readouterr().out
     assert tree(folder) == before
     assert bridge(tmp_path) == 0
-    assert re.search(r'same\s+\.agents/rules/cide-claude-md\.md', capsys.readouterr().out)
+    assert re.search(r'same\s+\.agents/rules/sinter-claude-md\.md', capsys.readouterr().out)
 
 
 # -- stale state and `ag join` ----------------------------------------------------------------------------------------
@@ -435,7 +435,7 @@ def test_an_antigravity_chat_cannot_run_bridge(tmp_path, capsys):
 
 def test_the_install_and_the_bridge_share_one_table(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT))
-    from cidelib import antigravity
+    from sinterlib import antigravity
     for name in ('ANTIGRAVITY_REWRITES', 'CLAUDE_PATH_LEFTOVER', 'RULES_LIMIT_BYTES', 'rewrite_for_antigravity',
                  'leftover_lines'):
         assert getattr(antigravity, name) is getattr(sessions_ag_text, name), name

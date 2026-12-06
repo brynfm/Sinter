@@ -21,7 +21,7 @@ sys.path.insert(0, str(SKILL / 'scripts'))
 
 import check_stand_in  # noqa: E402
 import hand_out  # noqa: E402
-from cidelib import chat_pack  # noqa: E402
+from sinterlib import chat_pack  # noqa: E402
 
 DAMAGED = ('This copy of the page is damaged or changed. Do not use it. '
            'Take stand-in-maker.html from the pack folder, beside HOW-TO.md.')

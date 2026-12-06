@@ -1,11 +1,11 @@
-"""Installs / removes the CIDE probe (S0a) into an Antigravity home. Temporary: the probe plugin `cide-probe`, its
-sidecar and PROMPT.md, PROMPT-L1.md for the owner; never touches plugins/cide.
+"""Installs / removes the Sinter probe (S0a) into an Antigravity home. Temporary: the probe plugin `sinter-probe`, its
+sidecar and PROMPT.md, PROMPT-L1.md for the owner; never touches plugins/sinter.
   python install_probe.py --home <home>            plan only (what would be written)
   python install_probe.py --home <home> --apply    write; a rerun writes nothing
   python install_probe.py --home <home> --remove   delete every recorded file and the record (--keep-logs keeps logs)
-Layout under <home>/.gemini: config/plugins/cide-probe/{plugin.json,hooks.json,scripts/probe_hook.py},
-config/sidecars/cide-probe/{sidecar.json,probe_sidecar.py,probe_hook.py},
-cide/probe/{PROMPT.md,PROMPT-L1.md,installed.json} plus the logs and flag files the probe makes. A symlink or junction on any target path refuses with nothing written.
+Layout under <home>/.gemini: config/plugins/sinter-probe/{plugin.json,hooks.json,scripts/probe_hook.py},
+config/sidecars/sinter-probe/{sidecar.json,probe_sidecar.py,probe_hook.py},
+sinter/probe/{PROMPT.md,PROMPT-L1.md,installed.json} plus the logs and flag files the probe makes. A symlink or junction on any target path refuses with nothing written.
 plugin.json follows agy-customizations/docs/plugins.md (name, displayName, description, version). The sessions.py
 path in the prompts is <CLAUDE_CONFIG_DIR when set at install time, else <home>/.claude>/skills/sessions/sessions.py."""
 import argparse
@@ -15,9 +15,9 @@ import shutil
 import sys
 from pathlib import Path
 
-CIDE_ROOT = Path(__file__).resolve().parents[3]
+SINTER_ROOT = Path(__file__).resolve().parents[3]
 SOURCE = Path('harness') / 'antigravity' / 'probe'
-PLUGIN_ID = 'cide-probe'
+PLUGIN_ID = 'sinter-probe'
 RECORD = 'installed.json'
 PROBE_PRODUCED = ('hook.log', 'sidecar.log', 'inject-on', 'fail-timeout', 'fail-exit1', 'fail-junk', 'wake-target')
 
@@ -27,16 +27,16 @@ class ProbeRefusal(Exception):
 
 
 def hook_command(interpreter, script):
-    """Same quoting as cidelib.antigravity.hook_command: a path is quoted only when it holds whitespace."""
+    """Same quoting as sinterlib.antigravity.hook_command: a path is quoted only when it holds whitespace."""
     return ' '.join(f'"{path}"' if any(char.isspace() for char in path) else path for path in (interpreter, script))
 
 
 def default_python():
-    """The machine's Python as an absolute posix path: cidelib's find_interpreter when importable, else this one."""
+    """The machine's Python as an absolute posix path: sinterlib's find_interpreter when importable, else this one."""
     try:
-        if str(CIDE_ROOT) not in sys.path:
-            sys.path.insert(0, str(CIDE_ROOT))
-        from cidelib.antigravity import find_interpreter
+        if str(SINTER_ROOT) not in sys.path:
+            sys.path.insert(0, str(SINTER_ROOT))
+        from sinterlib.antigravity import find_interpreter
         found = find_interpreter('python')
         if found:
             return found
@@ -45,8 +45,8 @@ def default_python():
     return Path(sys.executable).as_posix()
 
 
-def _text(cide, name):
-    return (Path(cide) / SOURCE / name).read_text(encoding='utf-8')
+def _text(sinter, name):
+    return (Path(sinter) / SOURCE / name).read_text(encoding='utf-8')
 
 
 def _fill(node, values):
@@ -65,40 +65,40 @@ def _json_bytes(data):
     return (json.dumps(data, indent=2) + '\n').encode('utf-8')  # no BOM: Antigravity v2.33 fixed BOM only on read
 
 
-def plan(home, cide, python, claude_config=None):
+def plan(home, sinter, python, claude_config=None):
     """{absolute path: bytes} for every file the probe installs, the record last. Pure: writes nothing."""
-    home, cide = Path(home), Path(cide)
+    home, sinter = Path(home), Path(sinter)
     gemini = home / '.gemini'
     plugin = gemini / 'config' / 'plugins' / PLUGIN_ID
     sidecar = gemini / 'config' / 'sidecars' / PLUGIN_ID
-    probe = gemini / 'cide' / 'probe'
+    probe = gemini / 'sinter' / 'probe'
     hook_script = (plugin / 'scripts' / 'probe_hook.py').as_posix()
     sidecar_script = (sidecar / 'probe_sidecar.py').as_posix()
     config = Path(claude_config or os.environ.get('CLAUDE_CONFIG_DIR') or home / '.claude')
     claude_sessions = (config / 'skills' / 'sessions' / 'sessions.py').as_posix()
     values = {'command': hook_command(python, hook_script), 'python': python, 'script': sidecar_script,
               'probe_dir': probe.as_posix()}
-    plugin_json = {'name': PLUGIN_ID, 'displayName': 'CIDE probe',
-                   'description': 'Temporary CIDE probe: logs hook behaviour by name. Remove after the check.',
+    plugin_json = {'name': PLUGIN_ID, 'displayName': 'Sinter probe',
+                   'description': 'Temporary Sinter probe: logs hook behaviour by name. Remove after the check.',
                    'version': '0.0.0-probe'}
     allow_rule = f'command({python} {claude_sessions})'  # unverified: path form and quoting of a Windows command rule
     prompt_values = {'allow_rule': allow_rule, 'python': python, 'sessions': claude_sessions,
-                     'probe_dir': probe.as_posix(), 'cide': cide.as_posix(),
+                     'probe_dir': probe.as_posix(), 'sinter': sinter.as_posix(),
                      'sessions_command': f'{python} {claude_sessions}'}
 
     def prompt_text(name):
-        text = _text(cide, name)
+        text = _text(sinter, name)
         for key, value in prompt_values.items():
             text = text.replace('{' + key + '}', value)
         return text
 
     files = {
         plugin / 'plugin.json': _json_bytes(plugin_json),
-        plugin / 'hooks.json': _json_bytes(_fill(json.loads(_text(cide, 'hooks.json')), values)),
-        plugin / 'scripts' / 'probe_hook.py': _text(cide, 'probe_hook.py').encode('utf-8'),
-        sidecar / 'sidecar.json': _json_bytes(_fill(json.loads(_text(cide, 'sidecar.json')), values)),
-        sidecar / 'probe_sidecar.py': _text(cide, 'probe_sidecar.py').encode('utf-8'),
-        sidecar / 'probe_hook.py': _text(cide, 'probe_hook.py').encode('utf-8'),
+        plugin / 'hooks.json': _json_bytes(_fill(json.loads(_text(sinter, 'hooks.json')), values)),
+        plugin / 'scripts' / 'probe_hook.py': _text(sinter, 'probe_hook.py').encode('utf-8'),
+        sidecar / 'sidecar.json': _json_bytes(_fill(json.loads(_text(sinter, 'sidecar.json')), values)),
+        sidecar / 'probe_sidecar.py': _text(sinter, 'probe_sidecar.py').encode('utf-8'),
+        sidecar / 'probe_hook.py': _text(sinter, 'probe_hook.py').encode('utf-8'),
         probe / 'PROMPT.md': prompt_text('PROMPT.md').encode('utf-8'),
         probe / 'PROMPT-L1.md': prompt_text('PROMPT-L1.md').encode('utf-8'),
     }
@@ -158,7 +158,7 @@ def remove(home, keep_logs=False):
     __pycache__ folders a run left, then the emptied probe folders. Returns the removed paths; None when no record."""
     home = Path(home)
     gemini = home / '.gemini'
-    probe = gemini / 'cide' / 'probe'
+    probe = gemini / 'sinter' / 'probe'
     record = probe / RECORD
     check_links(home, [record])
     if not record.exists():
@@ -187,7 +187,7 @@ def remove(home, keep_logs=False):
         cache = folder / '__pycache__'
         if cache.is_dir() and not _is_link(cache):
             shutil.rmtree(cache)
-    for folder in (plugin / 'scripts', plugin, sidecar, config / 'sidecars', probe, gemini / 'cide'):
+    for folder in (plugin / 'scripts', plugin, sidecar, config / 'sidecars', probe, gemini / 'sinter'):
         if folder.is_dir() and not _is_link(folder) and not any(folder.iterdir()):
             folder.rmdir()
     return removed
@@ -198,20 +198,20 @@ def visible_probe_files(home):
     gemini = Path(home) / '.gemini'
     found = []
     for folder in (gemini / 'config' / 'plugins' / PLUGIN_ID, gemini / 'config' / 'sidecars' / PLUGIN_ID,
-                   gemini / 'cide' / 'probe'):
+                   gemini / 'sinter' / 'probe'):
         if folder.is_dir() and not _is_link(folder):
             found.extend(path for path in sorted(folder.rglob('*')) if path.is_file())
     return found
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Install or remove the CIDE probe in an Antigravity home.')
+    parser = argparse.ArgumentParser(description='Install or remove the Sinter probe in an Antigravity home.')
     parser.add_argument('--home', required=True, help='the home folder (its .gemini is used)')
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--remove', action='store_true')
     parser.add_argument('--keep-logs', action='store_true')
     parser.add_argument('--python', help='absolute interpreter for the hook line (default: the machine Python)')
-    parser.add_argument('--cide', default=str(CIDE_ROOT), help='CIDE checkout holding the probe sources')
+    parser.add_argument('--sinter', default=str(SINTER_ROOT), help='Sinter checkout holding the probe sources')
     args = parser.parse_args(argv)
     home = Path(args.home)
     try:
@@ -224,7 +224,7 @@ def main(argv=None):
                 return 0
             print(f'removed {len(removed)} file(s)')
             return 0
-        files = plan(home, Path(args.cide), args.python or default_python())
+        files = plan(home, Path(args.sinter), args.python or default_python())
         check_links(home, files)
         if not args.apply:
             for path, data in files.items():

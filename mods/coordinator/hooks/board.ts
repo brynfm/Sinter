@@ -229,7 +229,7 @@ export type BoardProjectPhase = { phase: string | null; done: number; counted: n
 
 export type BoardProjectChange = { at: string; by: string; change: string }
 
-// CIDE work raised from anywhere (sessions.py raised): `where` a file's name or `#24`; `at` a stamp, '' when unknown.
+// Sinter work raised from anywhere (sessions.py raised): `where` a file's name or `#24`; `at` a stamp, '' when unknown.
 export type BoardRaised = { where: string; title: string; at: string }
 
 // Work nobody picked up past its age (sessions.py, j42 T3): a grant unstarted, a handover unmoved, a wait unanswered.
@@ -276,7 +276,7 @@ export type Board = {
   // session's job to gates
   jobs?: BoardJob[] // open, closed today, the newest 50 closed (sessions.py board --json)
   projects?: BoardProject[] // open, closed today, closed with an open task linked; by due date
-  raised?: BoardRaised[] // only on CIDE's own board; absent in older data
+  raised?: BoardRaised[] // only on Sinter's own board; absent in older data
   stuck?: BoardStuck[] // absent in older data
   // The context size a session compacts at: the top-level `autoCompactWindow` in the user's settings; null when unset.
   contextCap?: number | null
@@ -494,7 +494,7 @@ export type RequestResult = { id: string; ok: boolean; said: string; at: string 
 export type Usage = { percentUsed: number; resetsAt: string | null }
 
 // j116 D2: `sessions.py fable --json`'s verdict on the Fable meter (percent of the in-plan Fable allowance) against the
-// share (CIDE_FABLE_SHARE). Steps and spawns read it per session (hooks/fable.ts); the board carries the attended one.
+// share (SINTER_FABLE_SHARE). Steps and spawns read it per session (hooks/fable.ts); the board carries the attended one.
 export type FableCause = 'share' | 'unknown' | 'zero' | 'headless' // j108 owner change: every cause hard
 export type BoardFableGuard = {
   verdict: 'fable' | 'opus'

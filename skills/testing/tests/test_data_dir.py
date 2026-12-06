@@ -6,8 +6,8 @@ import testing
 
 
 def layout(tmp_path, *parts):
-    """<tmp>/.gemini/config/plugins/cide/skills/<parts>"""
-    return tmp_path.joinpath('.gemini', 'config', 'plugins', 'cide', 'skills', *parts)
+    """<tmp>/.gemini/config/plugins/sinter/skills/<parts>"""
+    return tmp_path.joinpath('.gemini', 'config', 'plugins', 'sinter', 'skills', *parts)
 
 
 def fake_sessions(path, line):
@@ -17,13 +17,13 @@ def fake_sessions(path, line):
 
 def test_record_base_in_antigravity_layout(tmp_path, monkeypatch):
     monkeypatch.setattr(testing, '__file__', str(layout(tmp_path, 'testing', 'testing.py')))
-    monkeypatch.delenv('CIDE_TESTS_DIR', raising=False)
-    assert testing.record_base(os.environ) == tmp_path / '.gemini' / 'cide' / 'tests'
+    monkeypatch.delenv('SINTER_TESTS_DIR', raising=False)
+    assert testing.record_base(os.environ) == tmp_path / '.gemini' / 'sinter' / 'tests'
 
 
 def test_record_base_outside_antigravity_is_the_config_dir(tmp_path, monkeypatch):
-    monkeypatch.delenv('CIDE_TESTS_DIR', raising=False)
-    assert testing.record_base(os.environ) == tmp_path / 'claude' / 'cide' / 'tests'
+    monkeypatch.delenv('SINTER_TESTS_DIR', raising=False)
+    assert testing.record_base(os.environ) == tmp_path / 'claude' / 'sinter' / 'tests'
 
 
 def test_busy_uses_sibling_sessions(tmp_path, monkeypatch):

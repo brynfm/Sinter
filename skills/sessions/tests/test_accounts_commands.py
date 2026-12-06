@@ -94,7 +94,7 @@ def test_usage_saves_its_row_when_the_registry_is_unwritable(tmp_path, monkeypat
     crew(tmp_path)
     blocked = tmp_path / 'blocked'
     blocked.mkdir()
-    monkeypatch.setenv('CIDE_ACCOUNTS', str(blocked))  # a folder where the file belongs
+    monkeypatch.setenv('SINTER_ACCOUNTS', str(blocked))  # a folder where the file belongs
     assert usage(tmp_path, seven_day=42.0, seven_day_resets=RESETS) == 0
     out = capsys.readouterr().out  # the registry refusal is told, the row still saved
     assert 'cannot be read' in out and 'nothing written' in out
@@ -173,7 +173,7 @@ def test_an_account_request_with_an_unwritable_registry_is_refused_not_a_crash(t
     anchor = seed(tmp_path).anchor
     blocked = tmp_path / 'blocked'
     blocked.mkdir()
-    monkeypatch.setenv('CIDE_ACCOUNTS', str(blocked))
+    monkeypatch.setenv('SINTER_ACCOUNTS', str(blocked))
     ask(tmp_path, f'{NOW_MS}-a1b2', {'at': NOW_MS, 'account': {'action': 'never', 'anchor': anchor}})
     [reply] = requests(tmp_path, capsys)
     assert reply['ok'] is False and reply['said'].startswith('refused: ')

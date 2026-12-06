@@ -1,12 +1,12 @@
-"""The toolbox skill: outside tools CIDE knows but installs only per project, on the user's yes. Every entry is in
+"""The toolbox skill: outside tools Sinter knows but installs only per project, on the user's yes. Every entry is in
 the skill's table, carries the sections a session needs to propose and set it up, and is set up per project, never
 user-wide; every machine installs the skill (the user, 2026-10-27: not every project or PC needs each tool)."""
 import json
 import re
 from pathlib import Path
 
-CIDE = Path(__file__).resolve().parents[3]
-SKILL = CIDE / 'skills' / 'toolbox' / 'skill'
+SINTER = Path(__file__).resolve().parents[3]
+SKILL = SINTER / 'skills' / 'toolbox' / 'skill'
 SECTIONS = ['## Use when', '## Not for', '## Needs', '## Cost and trust', '## Setup', '## Check', '## Update',
             '## Remove']
 ROW = re.compile(r'^\| [^|]+ \| [^|]+ \| \[tools/([a-z0-9-]+)\.md\]\(tools/\1\.md\) \|$', re.MULTILINE)
@@ -91,18 +91,18 @@ def test_no_machine_path():
 
 
 def test_every_machine_installs_the_toolbox_and_no_tool_is_on_by_default():
-    shared = json.loads((CIDE / 'settings' / 'shared.json').read_text(encoding='utf-8'))
+    shared = json.loads((SINTER / 'settings' / 'shared.json').read_text(encoding='utf-8'))
     tools = {plugin for path in entries()
              for plugin in re.findall(r'claude plugin (?:install|enable) (\S+)', setup(path))}
     assert tools
-    for machine in sorted((CIDE / 'machines').glob('*.json')):
+    for machine in sorted((SINTER / 'machines').glob('*.json')):
         listed = json.loads(machine.read_text(encoding='utf-8'))
         assert 'toolbox' in listed['skills'], machine.stem
         plugins = {**shared.get('enabledPlugins', {}), **listed.get('settings', {}).get('enabledPlugins', {})}
         assert not [plugin for plugin in tools if plugins.get(plugin)], machine.stem
 
 
-def test_blender_skills_copies_cides_checked_folders_and_never_runs_upstreams_installer():
+def test_blender_skills_copies_sinters_checked_folders_and_never_runs_upstreams_installer():
     # j247: upstream's installers write ~/.claude/skills and delete same-named folders there first
     text = setup(SKILL / 'tools' / 'blender-skills.md')
     assert 'third-party/blender/' in text and '.git/info/exclude' in text

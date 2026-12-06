@@ -3,7 +3,7 @@ name: python
 kind: piece
 realm: any
 status: proven
-proven_by: data web app, trainer web app, CIDE
+proven_by: data web app, trainer web app, Sinter
 description: Python: proven language for local apps, data work, tools that run anywhere, editor scripts.
 ---
 
@@ -12,7 +12,7 @@ description: Python: proven language for local apps, data work, tools that run a
 - Data, backend, local GUI (Dash), tests, scripts.
 - Tool must run on any machine (server, WSL, work PC): Python is there, Node is not.
 - Unreal or Blender scripting: those hosts run only Python.
-- Language by host: Languages rule (CIDE `rules/languages.md`).
+- Language by host: Languages rule (Sinter `rules/languages.md`).
 
 ## Pros
 
@@ -39,7 +39,7 @@ description: Python: proven language for local apps, data work, tools that run a
 - A data web app: 3.13 on Windows, global interpreter, no venv, `pip install -r requirements.txt`; ~448 test files
   (2026-10-21). CI matrix 3.10-3.12 configured, never run (no git remote), and 3.13 in daily use sits outside it.
 - A trainer web app: pyproject with a dev extra, a venv (unconfirmed: inferred from its .gitignore); 2026-08.
-- CIDE: standard-library tools; since 2026-10.
+- Sinter: standard-library tools; since 2026-10.
 
 ## Instead
 

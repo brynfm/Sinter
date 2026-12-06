@@ -25,7 +25,7 @@ REQUEST_ID = '1'
 # skip_behaviors: no transcript scan (cost); the reply's limits come from the server all the same.
 REQUEST = json.dumps({'type': 'control_request', 'request_id': REQUEST_ID,
                       'request': {'subtype': 'get_usage', 'skip_behaviors': True}}, separators=(',', ':')) + '\n'
-PROBE_ENV = 'CIDE_USAGE_PROBE'  # CIDE's SessionStart hooks and the coordinator mod see it and stay silent
+PROBE_ENV = 'SINTER_USAGE_PROBE'  # Sinter's SessionStart hooks and the coordinator mod see it and stay silent
 # The caller's session ids: the probe is no session of the caller's (a hook keyed on them would mistake it).
 DROPPED_ENV = ('CLAUDE_PID', 'CLAUDE_CODE_SESSION_ID')
 EXIT_WAIT_SECONDS = 10  # after the reply and stdin closed: the program ends by itself, else killed
@@ -117,7 +117,7 @@ def _stop(process: Any, wait: float, kill: Callable[[Any], None]) -> None:
 
 def probe(program: Path, folder: Path, env: Mapping[str, str], timeout: float = 60,
           run: Callable[..., Any] = subprocess.Popen, kill: Callable[[Any], None] = kill_tree) -> dict:
-    """`get_usage`'s reply (`response.response`). `folder` is CIDE's own (never a project's: a project's hooks would
+    """`get_usage`'s reply (`response.response`). `folder` is Sinter's own (never a project's: a project's hooks would
     register a session there). Stdin stays open until the reply comes: closed at once, the program may exit first.
     Raises ProbeFailed on no start, no reply in `timeout` seconds (the process killed), an exit, an error or bad JSON."""
     folder.mkdir(parents=True, exist_ok=True)

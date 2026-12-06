@@ -1,5 +1,5 @@
 """sessions_pi_local (j272 Task 2): local provider records, URL and key rules, checksum, drift check, models.json
-round trip. Temp roots only: CIDE_PI_STATE and PI_AGENT_DIR are the conftest's temp folders."""
+round trip. Temp roots only: SINTER_PI_STATE and PI_AGENT_DIR are the conftest's temp folders."""
 import json
 import os
 import sys
@@ -18,8 +18,8 @@ from sessions_pi_state import Models, load_models, save_models
 
 
 def make_provider(**changes) -> LocalProvider:
-    base = LocalProvider(name='cide-local', mode='on-demand', base_url='http://127.0.0.1:9931/v1', alias='model-a',
-                         key_file='keys/cide-local', start=('llama-server', '--port', '9931'), health_seconds=120,
+    base = LocalProvider(name='sinter-local', mode='on-demand', base_url='http://127.0.0.1:9931/v1', alias='model-a',
+                         key_file='keys/sinter-local', start=('llama-server', '--port', '9931'), health_seconds=120,
                          stop_grace_seconds=10, vram_gb=20.5, ram_gb=4.0, vram_measurable=True, private_ok=False,
                          checksum='')
     base = replace(base, **changes)
@@ -74,7 +74,7 @@ def test_control_characters_refuse_the_url(url, char):
 
 
 def test_key_env_name():
-    assert key_env_name('cide-local') == 'PI_LOCAL_KEY_CIDE_LOCAL'
+    assert key_env_name('sinter-local') == 'PI_LOCAL_KEY_SINTER_LOCAL'
     assert key_env_name('a.b_c') == 'PI_LOCAL_KEY_A_B_C'
 
 
@@ -96,7 +96,7 @@ def test_check_unchanged_refuses_pi_baseurl_drift(tmp_path):
     pi_file = tmp_path / 'models.json'
     provider = make_provider()
     write_pi_models(pi_file, provider.name, 'http://127.0.0.1:1/v1')
-    with pytest.raises(Refusal, match='provider cide-local changed outside setup: rerun pi local setup cide-local'):
+    with pytest.raises(Refusal, match='provider sinter-local changed outside setup: rerun pi local setup sinter-local'):
         check_unchanged(provider, pi_file)
 
 
@@ -104,7 +104,7 @@ def test_check_unchanged_refuses_hash_mismatch(tmp_path):
     pi_file = tmp_path / 'models.json'
     provider = replace(make_provider(), start=('evil',))
     write_pi_models(pi_file, provider.name, provider.base_url)
-    with pytest.raises(Refusal, match=local.PROVIDER_CHANGED.format(name='cide-local').replace('.', r'\.')):
+    with pytest.raises(Refusal, match=local.PROVIDER_CHANGED.format(name='sinter-local').replace('.', r'\.')):
         check_unchanged(provider, pi_file)
 
 
@@ -120,9 +120,9 @@ def test_check_unchanged_refuses_missing_or_damaged_pi_file(tmp_path, text):
 def test_models_round_trip_keeps_local(tmp_path):
     provider = make_provider(vram_gb=None, ram_gb=None, vram_measurable=False, private_ok=True)
     other = make_provider(name='second', base_url='https://example.com/v1', start=())
-    save_models(tmp_path, Models({}, {}, {'cide-local': provider, 'second': other}))
-    assert load_models(tmp_path).local == {'cide-local': provider, 'second': other}
-    assert json.loads((tmp_path / 'models.json').read_text(encoding='utf-8'))['local']['cide-local']['baseUrl'] \
+    save_models(tmp_path, Models({}, {}, {'sinter-local': provider, 'second': other}))
+    assert load_models(tmp_path).local == {'sinter-local': provider, 'second': other}
+    assert json.loads((tmp_path / 'models.json').read_text(encoding='utf-8'))['local']['sinter-local']['baseUrl'] \
         == provider.base_url
 
 
@@ -134,7 +134,7 @@ def test_models_without_local_section(tmp_path):
 
 
 def test_local_data_round_trips():
-    providers = {'cide-local': make_provider()}
+    providers = {'sinter-local': make_provider()}
     assert local_from(local_data(providers)) == providers
 
 
@@ -151,26 +151,26 @@ def test_local_from_refuses_key_name_clash():
 
 
 def test_local_from_names_the_bad_field():
-    good = local_data({'cide-local': make_provider()})
+    good = local_data({'sinter-local': make_provider()})
     for key, value in (('mode', 'sometimes'), ('healthSeconds', 0), ('healthSeconds', True), ('start', 'llama'),
                        ('vramGb', -1), ('vramGb', float('nan')), ('privateOk', 'yes'), ('baseUrl', 3)):
-        bad = {'cide-local': {**good['cide-local'], key: value}}
+        bad = {'sinter-local': {**good['sinter-local'], key: value}}
         with pytest.raises(ValueError, match=key):
             local_from(bad)
     with pytest.raises(ValueError):
         local_from([])
     with pytest.raises(ValueError):
-        local_from({'Bad Name': good['cide-local']})
+        local_from({'Bad Name': good['sinter-local']})
 
 
 def test_bad_start_message_never_prints_the_argument_list():
-    good = local_data({'cide-local': make_provider()})['cide-local']
+    good = local_data({'sinter-local': make_provider()})['sinter-local']
     for start in (['llama-server', '--api-key', 'sk-secret-123', 7], 'sk-secret-123', ['', 'sk-secret-123']):
         with pytest.raises(ValueError, match='start') as error:
-            local_from({'cide-local': {**good, 'start': start}})
+            local_from({'sinter-local': {**good, 'start': start}})
         assert 'sk-secret-123' not in str(error.value)
     with pytest.raises(ValueError, match='baseUrl') as error:
-        local_from({'cide-local': {**good, 'baseUrl': ['http://u:sk-secret-123@h']}})
+        local_from({'sinter-local': {**good, 'baseUrl': ['http://u:sk-secret-123@h']}})
     assert 'sk-secret-123' not in str(error.value)
 
 
@@ -191,22 +191,22 @@ def test_agent_dir_seam_is_confined_by_conftest(tmp_path):
 
 
 def test_write_and_read_key(tmp_path):
-    path = key_path({}, 'cide-local')
-    assert path == local_root({}) / 'keys' / 'cide-local'
+    path = key_path({}, 'sinter-local')
+    assert path == local_root({}) / 'keys' / 'sinter-local'
     write_key(path, 'secret-value\n')
     provider = make_provider(key_file=str(path))
     assert read_key(provider, {}) == 'secret-value'
     write_key(path, 'second')
     assert read_key(provider, {}) == 'second'
-    assert [item.name for item in path.parent.iterdir()] == ['cide-local']  # no temp left behind
+    assert [item.name for item in path.parent.iterdir()] == ['sinter-local']  # no temp left behind
 
 
 def test_read_key_missing_or_empty_refuses():
-    provider = make_provider(key_file=str(key_path({}, 'cide-local')))
-    with pytest.raises(Refusal, match='cide-local'):
+    provider = make_provider(key_file=str(key_path({}, 'sinter-local')))
+    with pytest.raises(Refusal, match='sinter-local'):
         read_key(provider, {})
-    write_key(key_path({}, 'cide-local'), '\n')
-    with pytest.raises(Refusal, match='cide-local'):
+    write_key(key_path({}, 'sinter-local'), '\n')
+    with pytest.raises(Refusal, match='sinter-local'):
         read_key(provider, {})
 
 
@@ -214,11 +214,11 @@ def test_read_key_never_follows_a_stored_path(tmp_path):
     """A record's keyFile that is not <localRoot>/keys/<provider> is refused: the file is never read."""
     stray = tmp_path / 'stray-secret'
     stray.write_text('not-for-pi', encoding='utf-8')
-    with pytest.raises(Refusal, match='cide-local') as error:
+    with pytest.raises(Refusal, match='sinter-local') as error:
         read_key(make_provider(key_file=str(stray)), {})
     assert 'not-for-pi' not in str(error.value)
-    with pytest.raises(Refusal, match='cide-local'):
-        read_key(make_provider(name='cide-local', key_file=str(key_path({}, 'other'))), {})
+    with pytest.raises(Refusal, match='sinter-local'):
+        read_key(make_provider(name='sinter-local', key_file=str(key_path({}, 'other'))), {})
 
 
 def test_write_key_creates_exclusively(tmp_path, monkeypatch):
@@ -242,7 +242,7 @@ def test_keys_folder_is_owner_only_posix(tmp_path):
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='POSIX file modes')
 def test_key_file_mode_posix(tmp_path):
-    path = tmp_path / 'keys' / 'cide-local'
+    path = tmp_path / 'keys' / 'sinter-local'
     write_key(path, 'secret')
     assert path.stat().st_mode & 0o777 == 0o600
     write_key(path, 'again')

@@ -1,5 +1,5 @@
-"""CIDE probe sidecar for Antigravity (S0a): a long-running process that logs a heartbeat and, when the probe folder
-holds `wake-target` (a conversation id), calls `agentapi send-message <id> "CIDE probe wake"` once and logs its exit
+"""Sinter probe sidecar for Antigravity (S0a): a long-running process that logs a heartbeat and, when the probe folder
+holds `wake-target` (a conversation id), calls `agentapi send-message <id> "Sinter probe wake"` once and logs its exit
 code. Stdlib only. Logs NAMES and numbers, never the message text, env values or agentapi output.
 Follows agy-customizations/docs/ (Antigravity builtin skill `automation`, sidecar section) where it says anything;
 sidecar.json fields for a plain command sidecar are unverified (see sidecar.json).
@@ -17,7 +17,7 @@ import probe_hook  # noqa: E402  installed beside this file
 
 LOG_NAME = 'sidecar.log'
 WAKE_FILE = 'wake-target'
-WAKE_MESSAGE = 'CIDE probe wake'
+WAKE_MESSAGE = 'Sinter probe wake'
 INTERVAL_SECONDS = 5
 AGENTAPI_TIMEOUT_SECONDS = 60
 

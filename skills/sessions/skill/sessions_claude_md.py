@@ -29,7 +29,7 @@ EDITED_REFUSED = 'edited by hand: run with --rewrite to replace it'
 EDITED_KEPT = 'edited by hand: remove it yourself'
 SCANNER_PATH = Path(__file__).with_name('prepush_scan.py')
 HOOK_NAME = 'pre-push'
-HOOK_MARKER = '# cide prepush-scan'  # line 2 of our hook: install overwrites and attended removes only a marked hook
+HOOK_MARKER = '# sinter prepush-scan'  # line 2 of our hook: install overwrites and attended removes only a marked hook
 NO_PUSH_SCAN = ' (no push scan)'
 PYTHON = 'python' if sys.platform == 'win32' else 'python3'  # as the hook's sh finds it on PATH
 NO_GIT = ('mode autonomous needs git: the project is not a git repository, or git is missing; the pre-push secret '
@@ -81,11 +81,11 @@ def chain_line(scanner: Path = SCANNER_PATH) -> str:
     """The lines a foreign pre-push hook takes, right after its shebang, to run the scan first (final review I4): the
     ref lines are saved, fed to the scan, then replayed as the hook's stdin (heredoc), so its own work (git-lfs
     reads them) still gets them. Unindented: the heredoc's closing word must start its line."""
-    return ('cide_refs=$(cat)\n'
-            f'printf \'%s\\n\' "$cide_refs" | {PYTHON} {_sh_quoted(scanner)} "$@" || exit 1\n'
-            'exec 0<<CIDE_REFS\n'
-            '$cide_refs\n'
-            'CIDE_REFS')
+    return ('sinter_refs=$(cat)\n'
+            f'printf \'%s\\n\' "$sinter_refs" | {PYTHON} {_sh_quoted(scanner)} "$@" || exit 1\n'
+            'exec 0<<SINTER_REFS\n'
+            '$sinter_refs\n'
+            'SINTER_REFS')
 
 
 def _marked(hook: Path) -> bool | None:

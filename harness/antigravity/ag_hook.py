@@ -39,7 +39,7 @@ REPLACE_PAUSE_S = 0.05
 NOTIFIED_MAX = 200  # keys a chat file keeps: every still-pending one, then the newest others
 PRE_INVOCATION, STOP, PRE_TOOL_USE = 'PreInvocation', 'Stop', 'PreToolUse'
 # D7: L1 saw write_file, edit_file live; the docs name the rest (ruling B6-M2). hooks.json's PreToolUse matcher is
-# built from this list at install (cidelib/antigravity.board_matcher).
+# built from this list at install (sinterlib/antigravity.board_matcher).
 WRITE_TOOLS = ('write_file', 'edit_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content')
 # Path: write_file, edit_file (L1); TargetFile: write_to_file (probe) and the replace tools. Rename, delete go through
 # run_command (v1: unjudged).
@@ -52,7 +52,7 @@ AG_PREFIX = 'ag-'
 ROW_ID_MAX = 61
 _ROW_ID_PART = re.compile(rf'[0-9A-Za-z-]{{1,{ROW_ID_MAX}}}')  # sessions_ag.row_id
 HARNESS = 'antigravity:'  # sessions_ag.HARNESS: a bound row's name starts so
-STATE_ENV = 'CIDE_AG_STATE'  # sessions_ag_rows.STATE_ENV
+STATE_ENV = 'SINTER_AG_STATE'  # sessions_ag_rows.STATE_ENV
 SESSION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # sessions_base.SESSION_ID: the coordinator's holder
 STAMP_FORMAT = '%Y-%m-%dT%H:%M:%SZ'  # sessions_base.STAMP_FORMAT
 GRANTED_JOB = re.compile(r'\bj([1-9][0-9]{0,8})\b')  # sessions_go.GRANTED_JOB: the jobs a grant names
@@ -64,13 +64,13 @@ _PROTECTED_FOLDED = frozenset(name.casefold() for name in _PROTECTED_NAMES)
 _LONG_PREFIXES = tuple(ntpath.sep * 2 + mark + ntpath.sep for mark in '?.')  # long-path, device (`_plain`)
 _LONG_UNC = _LONG_PREFIXES[0] + 'UNC' + ntpath.sep
 
-BRIEFING = ("CIDE: this chat is on the project's board as {name}.\n"
+BRIEFING = ("Sinter: this chat is on the project's board as {name}.\n"
             'Every turn, first, before other work: {prefix} ag inbox\n'
             '{main_thread}\n'
-            'The cide-inbox skill lists the other board commands.')
-NEW_LINE = 'CIDE: {count} new for you: run `{prefix} ag inbox`'
-WORK_LINE = 'CIDE: work cleared: run `{prefix} ag go --entry j{job}`'
-REFUSAL = ('CIDE: protected path, not written: {path}. A chat on the board never writes {protected} '
+            'The sinter-inbox skill lists the other board commands.')
+NEW_LINE = 'Sinter: {count} new for you: run `{prefix} ag inbox`'
+WORK_LINE = 'Sinter: work cleared: run `{prefix} ag go --entry j{job}`'
+REFUSAL = ('Sinter: protected path, not written: {path}. A chat on the board never writes {protected} '
            '(each a whole name, at any depth in the project).')
 
 
@@ -99,10 +99,10 @@ def row_id(conversation: str) -> str:
     return AG_PREFIX + hashlib.sha256(conversation.encode('utf-8', 'surrogatepass')).hexdigest()[:ROW_ID_MAX]
 
 
-STATE_NAME = 'cide'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
+STATE_NAME = 'sinter'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
 OLD_STATE_NAME = 'cide'  # reader: an old install's folder, used until its state is moved
 MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the old folder is no longer read
-ENV_PREFIX = 'CIDE_'
+ENV_PREFIX = 'SINTER_'
 OLD_ENV_PREFIX = 'CIDE_'  # reader: a setting an old install's user set by hand keeps working
 _NOTED_OLD_ENV: set[str] = set()  # old names already reported on stderr in this process
 
@@ -110,7 +110,7 @@ _NOTED_OLD_ENV: set[str] = set()  # old names already reported on stderr in this
 def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -> Path:
     """The state folder under `parent`: `name` once it holds installed.json or MIGRATED_MARK (an install or the state
     move wrote it), else an old install's `old` while that folder exists, else `name` (a fresh machine). Copied into
-    every script that needs it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    every script that needs it (a script runs alone); tests/test_sinter_data_dir.py keeps the copies equal."""
     current = parent / name
     if (current / 'installed.json').is_file() or (current / MIGRATED_MARK).exists():
         return current

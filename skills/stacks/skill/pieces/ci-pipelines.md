@@ -48,7 +48,7 @@ None recorded.
 
 ## Proven by
 
-Not yet proven by a CIDE project: no pipeline here has run it. Written from CIDE's test strategy
+Not yet proven by a Sinter project: no pipeline here has run it. Written from Sinter's test strategy
 and the CI tools' documented options. Record the first project that
 runs it.
 

@@ -52,8 +52,8 @@ def stamp(moment: datetime) -> str:
 
 
 def now_utc() -> datetime:
-    # CIDE_TESTS_NOW exists for tests only: an ISO stamp used instead of the clock (record times, ages, flags).
-    injected = parse_time(os.environ.get('CIDE_TESTS_NOW'))
+    # SINTER_TESTS_NOW exists for tests only: an ISO stamp used instead of the clock (record times, ages, flags).
+    injected = parse_time(os.environ.get('SINTER_TESTS_NOW'))
     return injected if injected is not None else datetime.now(timezone.utc)
 
 
@@ -64,9 +64,9 @@ def _number(value: Any) -> float | None:
 
 
 def _who() -> dict[str, str | None]:
-    """The record's `who`; a Pi worker's test command (CIDE_PI_RUN set) adds `pi`: its run id."""
+    """The record's `who`; a Pi worker's test command (SINTER_PI_RUN set) adds `pi`: its run id."""
     who = {'session': os.environ.get('CLAUDE_CODE_SESSION_ID') or None, 'pid': os.environ.get('CLAUDE_PID') or None}
-    run = os.environ.get('CIDE_PI_RUN')
+    run = os.environ.get('SINTER_PI_RUN')
     if run:
         who['pi'] = run
     return who

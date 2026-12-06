@@ -12,7 +12,7 @@ LOW = {'cpu': 10.0, 'memory': 40.0, 'gpu': 3.0}
 
 def settings(root, programs=None, text=None):
     options = {} if programs is None else {'heavyPrograms': programs}
-    body = text if text is not None else json.dumps({'pluginConfigs': {'coordinator@cide-mods': {'options': options}}})
+    body = text if text is not None else json.dumps({'pluginConfigs': {'coordinator@sinter-mods': {'options': options}}})
     (root / 'settings.json').write_text(body, encoding='utf-8')
 
 

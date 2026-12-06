@@ -2,33 +2,33 @@
 
 Anthropic's plugin `claude-code-setup@claude-plugins-official`, Apache-2.0: one skill, `claude-automation-recommender`.
 Reads a codebase and recommends the top one or two of each kind: hooks, subagents, skills, plugins, MCP servers.
-Read-only: it changes nothing. CIDE keeps a copy for machines without the marketplace, `third-party/claude-code-setup`
-(`cide.py copy-plugins` refreshes it, `cide.py packs` says when it is behind). Off by default everywhere since
+Read-only: it changes nothing. Sinter keeps a copy for machines without the marketplace, `third-party/claude-code-setup`
+(`sinter.py copy-plugins` refreshes it, `sinter.py packs` says when it is behind). Off by default everywhere since
 2026-10-29 (the user).
 
 ## Use when
 
-The user asks how to set Claude Code up for a codebase CIDE did not start (someone else's repo, a work project), or
+The user asks how to set Claude Code up for a codebase Sinter did not start (someone else's repo, a work project), or
 which automations an existing project would gain from.
 
 ## Not for
 
-A new project: CIDE's `new-project` and `stacks` set it up. CIDE's own setup (machine lists, rules, mods). Building
+A new project: Sinter's `new-project` and `stacks` set it up. Sinter's own setup (machine lists, rules, mods). Building
 a hook, skill or mod: `plugin-authoring`, `writing-for-agents`.
 
 ## Needs
 
-Nothing beyond Claude Code. The plugin route needs the marketplace; without it, CIDE's copy.
+Nothing beyond Claude Code. The plugin route needs the marketplace; without it, Sinter's copy.
 
 ## Cost and trust
 
 - Anthropic's own, read-only. While on: its skill's description in each session of the project.
-- Its picks suggest installs and may come from a web search: each is the user's call, and CIDE's rules (agents
+- Its picks suggest installs and may come from a web search: each is the user's call, and Sinter's rules (agents
   table, usage budget) stand over them.
 
 ## Setup
 
-One run, nothing installed: read CIDE's copy, `<cide>/third-party/claude-code-setup/claude-automation-recommender/SKILL.md`,
+One run, nothing installed: read Sinter's copy, `<sinter>/third-party/claude-code-setup/claude-automation-recommender/SKILL.md`,
 and follow it (its `references/` beside it). A sandbox that refuses a read outside the project: the user copies that
 folder into the project's `.claude/skills/` from their own terminal, listed in `.git/info/exclude`.
 
@@ -44,7 +44,7 @@ listed.
 ## Update
 
 `claude plugin marketplace update claude-plugins-official`, then `claude plugin update
-claude-code-setup@claude-plugins-official`. CIDE's copy: `cide.py packs`, then `cide.py copy-plugins` where it says
+claude-code-setup@claude-plugins-official`. Sinter's copy: `sinter.py packs`, then `sinter.py copy-plugins` where it says
 behind.
 
 ## Remove

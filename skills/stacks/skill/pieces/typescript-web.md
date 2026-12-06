@@ -28,7 +28,7 @@ None recorded.
 
 ## Proven by
 
-Not yet used by a project of the user's. Default from new-project's web type. Nearest: CIDE's board pages, small
+Not yet used by a project of the user's. Default from new-project's web type. Nearest: Sinter's board pages, small
 TypeScript web views (2026-10).
 
 ## Instead

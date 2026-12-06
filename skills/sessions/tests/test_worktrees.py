@@ -560,7 +560,7 @@ def merged_with_notes(repo, name):
 
 
 def test_a_bulk_clean_keeps_a_tree_with_ignored_files_that_are_not_build_output_and_names_them(repo, capsys):
-    # F7: a report or evidence under an ignored folder (CIDE: docs/, temp/) would go with the tree unseen
+    # F7: a report or evidence under an ignored folder (Sinter: docs/, temp/) would go with the tree unseen
     path = merged_with_notes(repo, 'agent-i2')
     assert run(repo, now=LATER) == 0
     listing = capsys.readouterr().out

@@ -10,7 +10,7 @@ from typing import Mapping, Sequence
 
 WINDOWS = os.name == 'nt'
 
-ENV_PREFIX = 'CIDE_'
+ENV_PREFIX = 'SINTER_'
 OLD_ENV_PREFIX = 'CIDE_'  # reader: a setting an old install's user set by hand keeps working
 _NOTED_OLD_ENV: set[str] = set()  # old names already reported on stderr in this process
 
@@ -88,7 +88,7 @@ def _resolve_node(env: Mapping[str, str]) -> tuple[str, dict[str, str]] | None:
 
 
 def _find_bash(env: Mapping[str, str]) -> str | None:
-    """Git's bash on Windows: CIDE_BASH, else next to git (…/Git/cmd/git.exe -> …/Git/bin/bash.exe), else a bash on
+    """Git's bash on Windows: SINTER_BASH, else next to git (…/Git/cmd/git.exe -> …/Git/bin/bash.exe), else a bash on
     PATH that is not the WSL launcher in System32 (it runs a Linux distribution, not this checkout)."""
     explicit = env_value(env, 'BASH')
     if explicit:
@@ -123,7 +123,7 @@ def resolve_argv(argv: Sequence[str], env: Mapping[str, str], junit: Path | None
             if junit is None:
                 return None
             element = element.replace('{junit}', str(junit))
-        if '{basetemp}' in element:  # the target's own pytest temp folder: <temp>/cide-tests/<project>/<target>
+        if '{basetemp}' in element:  # the target's own pytest temp folder: <temp>/sinter-tests/<project>/<target>
             if basetemp is None:
                 return None
             element = element.replace('{basetemp}', str(basetemp))
@@ -155,7 +155,7 @@ def resolve_argv(argv: Sequence[str], env: Mapping[str, str], junit: Path | None
 
 def cannot_start_reason(argv: Sequence[str], env: Mapping[str, str]) -> str:
     if any('{node}' in element for element in argv) and _resolve_node(env) is None:
-        return 'node not found: set CIDE_NODE or put node on PATH'
+        return 'node not found: set SINTER_NODE or put node on PATH'
     if WINDOWS and argv[0].lower().endswith('.sh'):
-        return 'bash not found: set CIDE_BASH to Git for Windows\'s bash.exe'
+        return 'bash not found: set SINTER_BASH to Git for Windows\'s bash.exe'
     return f'program not found: {argv[0]}'
