@@ -232,6 +232,23 @@ def test_refusals_before_any_write(tmp_path, seams, capsys, case):
     assert _rollback(built, checkout, check=True) == 1 and capsys.readouterr().out == ''
 
 
+def test_pruned_version_folder_refused_before_any_write(tmp_path, capsys):
+    """T10-M2: Claude Code prunes per version folder; a saved old-marketplace plugin's installPath gone while its
+    marketplace folder survives is refused too (a state check)."""
+    built, checkout = _home(tmp_path)
+    assert _apply(built, checkout) == 0
+    cache = built.claude / 'plugins' / 'cache' / OLD_MARKETPLACE
+    versions = sorted(path for path in cache.glob('*/*') if path.is_dir())
+    assert versions
+    shutil.rmtree(versions[0])
+    capsys.readouterr()
+    before = _tree(tmp_path)
+    assert _rollback(built, checkout, accept=True) == 1
+    out = capsys.readouterr().out
+    assert f'{versions[0]} is gone (pruned)' in out and 'fix forward' in out and str(cache) + ' is gone' not in out
+    assert _tree(tmp_path) == before and not (_stamp_dir(built) / ROLLBACK_FILE).exists()
+
+
 @pytest.mark.parametrize('marketplace', [False, True])
 def test_no_plugin_machine_and_same_commit_not_refused(tmp_path, marketplace):
     built, checkout = _home(tmp_path, marketplace=marketplace, plugins={})

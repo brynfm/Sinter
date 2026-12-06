@@ -178,11 +178,24 @@ def plugin_step_ran(claude: Path, saved: SavedSet) -> bool:
     return migrate_plugins.plugin_trigger(claude, saved=saved)  # carry 8: the saved copies, never the live files
 
 
+def _saved_installed(claude: Path, saved: SavedSet) -> dict:
+    return migrate_plugins._Saved(saved).json(claude / 'plugins' / 'installed_plugins.json')
+
+
 def _old_cache_used(claude: Path, saved: SavedSet) -> bool:
     """The step ran with a plugin from the old marketplace: only then did a cache folder exist to be pruned (a machine
     with no plugins rolls back: S M6 rev 5.2 I-2)."""
-    installed = migrate_plugins._Saved(saved).json(claude / 'plugins' / 'installed_plugins.json')
-    return plugin_step_ran(claude, saved) and bool(migrate_plugins._old_plugins(installed))
+    return plugin_step_ran(claude, saved) and bool(migrate_plugins._old_plugins(_saved_installed(claude, saved)))
+
+
+def _old_install_paths(claude: Path, saved: SavedSet) -> list[Path]:
+    """Each saved old-marketplace plugin entry's absolute `installPath` (Claude Code prunes per version folder:
+    T10-M2)."""
+    plugins = _saved_installed(claude, saved).get('plugins')
+    entries = [entry for key, value in (plugins.items() if isinstance(plugins, dict) else [])
+               if str(key).endswith('@' + OLD_MARKETPLACE) and isinstance(value, list) for entry in value]
+    paths = [entry.get('installPath') for entry in entries if isinstance(entry, dict)]
+    return plan_side._dedupe(Path(path) for path in paths if isinstance(path, str) and Path(path).is_absolute())
 
 
 def _new_record_commit(env: Mapping[str, str]) -> str | None:
@@ -211,8 +224,11 @@ def rollback_refusals(stamp_dir: Path, env: Mapping[str, str]) -> list[str]:
     if saved is not None:
         for claude in _claude_dirs(env, saved):
             cache = claude / 'plugins' / 'cache' / OLD_MARKETPLACE
-            if _old_cache_used(claude, saved) and not cache.is_dir():
-                refusals.append(f'{cache} is gone (pruned) while the plugin step ran: ' + FIX_FORWARD)
+            if not _old_cache_used(claude, saved):
+                continue
+            gone = [cache] if not cache.is_dir() else [path for path in _old_install_paths(claude, saved)
+                                                         if not path.is_dir()]
+            refusals += [f'{path} is gone (pruned) while the plugin step ran: ' + FIX_FORWARD for path in gone]
     return refusals
 
 
