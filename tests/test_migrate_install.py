@@ -9,6 +9,8 @@ import contextlib
 import hashlib
 import io
 import json
+import os
+import shutil
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,17 +19,22 @@ import pytest
 
 from helpers import ROOT, installer_kwargs, load_installer
 from old_home import build_old_home
+from test_migrate_apply import FakeSessions
+from test_migrate_plugins import FakeClaude, _checkout
 from test_rename_after import MAP, rename
-from sinterlib import antigravity, config, doctor, extensions, migrate_plan, migrate_plugins, migrate_quiet
+from sinterlib import antigravity, config, doctor, extensions, migrate, migrate_plan, migrate_plugins, migrate_quiet
 from sinterlib import apply as applying
-from sinterlib import migrate_rollback, packs
+from sinterlib import migrate_rollback, migrate_store, migrate_view, packs
 from sinterlib import plan as planning
 from sinterlib import rollback as rolling
 from sinterlib import status as statusing
 from sinterlib import uninstall as uninstalling
 from sinterlib.migrate import PENDING_FILE
+from sinterlib.migrate_quiet import Proc
 from sinterlib.migrate_store import RECORD_FILE
-from sinterlib.old_names import MIGRATED_MARK, MIGRATION_DIR, NEW_INSTALLER, NEW_STATE, OLD_STATE
+from sinterlib.old_names import (
+    MIGRATED_MARK, MIGRATION_DIR, NEW_AG_PLUGIN, NEW_ENV_PREFIX, NEW_INSTALLER, NEW_RECORD_KEY, NEW_STATE, OLD_AG_PLUGIN,
+    OLD_ENV_PREFIX, OLD_STATE)
 
 LINE = f'old install: run `{NEW_INSTALLER} migrate`'  # the setup skill and README point to this text (carry 6)
 NOW = datetime(2026, 12, 6, 12, 0, 0)
@@ -221,3 +228,145 @@ def test_rollback_advice_names_migrate_rollback(tmp_path, monkeypatch):
     assert applying.undo_command(ctx, made) == f'{NEW_INSTALLER} rollback'
     _write(claude / MIGRATION_DIR / STAMP / PENDING_FILE, {'harnesses': [config.CLAUDE]})
     assert applying.undo_command(ctx, made) == wanted  # its install has not finished yet
+
+
+# --- T13b: the coming install seen at plan time (M2a, M3 last line, M5) ---
+
+@pytest.fixture
+def plan_seams(monkeypatch, tmp_path):
+    """migrate's call-outs faked as test_migrate_apply fakes them; install's view stays real (INSTALL_REFUSALS,
+    INSTALL_PREDICTED: the seams under test)."""
+    faked = SimpleNamespace(sessions=FakeSessions(), claude=FakeClaude())
+    monkeypatch.setattr(migrate_plan, 'RUN_SESSIONS', faked.sessions)
+    monkeypatch.setattr(migrate_plugins, 'RUN_CLAUDE', faked.claude)
+    monkeypatch.setattr(migrate_quiet, 'LIST_PROCESSES', lambda: [Proc(os.getpid(), 0, 'python.exe', 'python', None)])
+    monkeypatch.setattr(migrate_plan, 'REAL_HOME', lambda: tmp_path / 'real' / 'home')
+    monkeypatch.setattr(migrate_plan, 'FREE_DISK', lambda path: ('one volume', 1 << 50))
+    monkeypatch.setattr(migrate_plan, 'FIND_CLAUDE', lambda env: tmp_path / 'bin' / 'claude')
+    return faked
+
+
+def _view_home(root: Path):
+    """_home's old home and checkout, the checkout serving the new marketplace too: migrate could run on it."""
+    built, checkout = _home(root)
+    shutil.copytree(ROOT / antigravity.HARNESS_SOURCE, checkout / antigravity.HARNESS_SOURCE)  # Antigravity's source
+    plugin = built.gemini / 'config' / 'plugins' / OLD_AG_PLUGIN
+    record_file = built.gemini / OLD_STATE / 'installed.json'
+    record = json.loads(record_file.read_text(encoding='utf-8'))
+    record['files'] = {path.name: _sha(path.read_bytes()) for path in plugin.iterdir()}  # as its install recorded
+    _write(record_file, record)
+    return built, _checkout(checkout, built.plugins)
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _under(path: Path, folder: Path) -> bool:
+    return path == folder or folder in path.parents
+
+
+def test_plan_refuses_edited_item_nothing_moved(tmp_path, plan_seams):
+    built, checkout = _view_home(tmp_path / 'machine')
+    old = built.claude / OLD_STATE / 'installed.json'
+    record = json.loads(old.read_text(encoding='utf-8'))
+    record['files'] = {'rules/one.md': _sha(b'# One\n\nAs installed.\n')}
+    _write(old, record)
+    _write(built.claude / 'rules' / 'one.md', b'# One\n\nEdited by hand.\n')
+    before = _tree(built.root)
+    _lines, refusals = migrate_plan.migrate_plan(built.env, checkout, None)
+    assert any('rules/one.md' in line and 'edited' in line for line in refusals), refusals
+    assert _tree(built.root) == before
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert migrate.migrate_apply(built.env, checkout, NOW, STAMP, None) == 1
+    assert 'rules/one.md' in out.getvalue() and _tree(built.root) == before  # nothing moved, no stamp folder
+
+
+def test_install_predicted_covers_both_harnesses(tmp_path):
+    built, checkout = _view_home(tmp_path / 'machine')
+    assert built.antigravity
+    predicted = migrate_plan.INSTALL_PREDICTED(built.env, checkout)
+    plugin = built.gemini / 'config' / 'plugins' / NEW_AG_PLUGIN
+    write_roots = {config.CLAUDE: (built.claude, built.claude / NEW_STATE), config.ANTIGRAVITY: (plugin, None)}
+    for harness, (root, state) in write_roots.items():
+        items = [path for path in predicted if _under(path, root) and not (state and _under(path, state))]
+        assert items, (harness, predicted)
+    assert built.claude / config.CLAUDE_MD in predicted  # the install adds it (the rules render into it)
+    for parent in (built.claude, built.gemini):  # every apply writes its record under <data parent>/<new state>/
+        assert planning.record_path(parent) in predicted and _under(planning.record_path(parent), parent / NEW_STATE)
+    assert not any(_under(path, built.claude / OLD_STATE) or _under(path, built.gemini / OLD_STATE)
+                   for path in predicted)
+
+
+def test_saved_set_includes_install_predicted_files(tmp_path, plan_seams):
+    built, checkout = _view_home(tmp_path / 'machine')
+    predicted = migrate_plan.INSTALL_PREDICTED(built.env, checkout)
+    assert predicted
+    plan = migrate_plan.build_plan(built.env, checkout, STAMP)
+    assert plan.refusals == [] and set(predicted) <= set(plan.sources.files)
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert migrate.migrate_apply(built.env, checkout, NOW, STAMP, None) == 0
+    saved = migrate_store.read_saved(built.claude / MIGRATION_DIR / STAMP)
+    assert all(str(path) in saved.files for path in predicted), predicted
+    for absent in (built.claude / config.CLAUDE_MD, planning.record_path(built.claude),
+                   planning.record_path(built.gemini)):
+        assert saved.files[str(absent)].present is False, absent  # absent at save: recorded absent (rollback deletes)
+
+
+def _migrated_claude(root: Path) -> tuple[dict[str, str], Path]:
+    """A Claude home as migrate and install leave it: the current record, the marker, the old folder kept (frozen)."""
+    home = root / 'home'
+    claude = home / '.claude'
+    env = {'USERPROFILE': str(home), 'HOME': str(home), 'CLAUDE_CONFIG_DIR': str(claude),
+           'LOCALAPPDATA': str(root / 'local'), 'APPDATA': str(root / 'appdata')}
+    _write(claude / NEW_STATE / 'installed.json', {'machine': 'home', NEW_RECORD_KEY: (root / 'checkout').as_posix(),
+                                                   'commit': OLD_COMMIT, 'files': {'rules/one.md': 'x'},
+                                                   'settings': {}})
+    _write(claude / NEW_STATE / MIGRATED_MARK, STAMP.encode('utf-8'))
+    _write(claude / 'rules' / 'one.md', b'# One\n')
+    _write(claude / 'settings.json', {'env': {NEW_ENV_PREFIX + 'SHARE': '1'}})
+    _write(claude / OLD_STATE / 'installed.json', {'machine': 'home'})  # the old folder, kept until clean
+    _write(claude / NEW_STATE / 'backup' / STAMP / f'{OLD_STATE}-notes.md', b'frozen\n')  # a backup: frozen
+    _write(claude / 'rules' / f'de{OLD_STATE}.md', b'# a word holding the letters, not the name\n')
+    return env, claude
+
+
+def test_verify_lists_old_paths_under_claude(tmp_path):
+    env, claude = _migrated_claude(tmp_path)
+    assert migrate_view.verify_after_install(env) == []
+    recorded = f'skills/setup-{OLD_STATE}/SKILL.md'
+    record = json.loads((claude / NEW_STATE / 'installed.json').read_text(encoding='utf-8'))
+    record['files'][recorded] = 'y'
+    _write(claude / NEW_STATE / 'installed.json', record)
+    _write(claude / recorded, b'# the old setup skill\n')
+    stray = claude / 'rules' / f'{OLD_STATE}-extra.md'
+    _write(stray, b'# left over\n')
+    _write(claude / 'settings.json', {'env': {OLD_ENV_PREFIX + 'SHARE': '1'}})
+    lines = migrate_view.verify_after_install(env)
+    assert any(recorded in line for line in lines), lines  # recorded, and live under {claude}
+    assert any(str(stray) in line for line in lines), lines
+    assert any(str(claude / 'settings.json') in line and OLD_ENV_PREFIX in line for line in lines), lines
+    assert not any(f'de{OLD_STATE}' in line or 'backup' in line or str(claude / OLD_STATE) in line
+                   for line in lines), lines
+
+
+def test_rehearse_verify_refuses_root_outside_dir(tmp_path, monkeypatch):
+    folder = tmp_path / 'rehearse'
+    built, checkout = _home(folder / 'machine')
+    monkeypatch.setattr(migrate_plan, 'REAL_HOME', lambda: tmp_path / 'real' / 'home')
+    opened: list[Path] = []
+    monkeypatch.setattr(migrate_view, 'OPEN_DATABASE', opened.append)
+    outside = tmp_path / 'real-projects'
+    record = json.loads((built.claude / OLD_STATE / 'installed.json').read_text(encoding='utf-8'))
+    shutil.rmtree(built.claude / OLD_STATE)  # cleaned: the record is read from the new folder (R3 I-1)
+    for parent in (built.claude, built.gemini):
+        _write(parent / NEW_STATE / MIGRATED_MARK, STAMP.encode('utf-8'))
+    tokens = _write(built.claude / NEW_STATE / 'tokens.db', b'')
+    _write(built.claude / NEW_STATE / 'installed.json', {**record, 'projects_folder': outside.as_posix()})
+    code, out = _run(built, checkout, 'migrate', '--verify', '--rehearse', str(folder))
+    assert code == 1 and str(outside) in out and opened == [], out  # refused before any database opens
+    _write(built.claude / NEW_STATE / 'installed.json', {**record, 'projects_folder': built.projects.as_posix()})
+    monkeypatch.setattr(migrate_plan, 'RUN_SESSIONS', lambda args, env: (0, '[]'))
+    code, out = _run(built, checkout, 'migrate', '--verify', '--rehearse', str(folder))
+    assert opened == [tokens] and 'REHEARSAL' in out.splitlines()[0], out

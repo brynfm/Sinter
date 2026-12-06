@@ -49,7 +49,7 @@ def load_record(claude: Path) -> Record:
     path = record_path(claude)
     if not path.exists():
         return old_record(claude) or Record()
-    return _record_from(read_json(path, 'The install record'))
+    return record_from(read_json(path, 'The install record'))
 
 
 def old_record(data_parent: Path) -> Record | None:
@@ -58,10 +58,10 @@ def old_record(data_parent: Path) -> Record | None:
     path = old_install.old_record_file(data_parent)
     if path is None:
         return None
-    return _record_from(old_install.translated_record(read_json(path, 'The old install record')))
+    return record_from(old_install.translated_record(read_json(path, 'The old install record')))
 
 
-def _record_from(data: dict) -> Record:
+def record_from(data: dict) -> Record:
     for former, current in FORMER_RECORD_FIELDS.items():
         if former in data and current not in data:
             data[current] = data[former]
@@ -142,7 +142,8 @@ def full_record_prefixes() -> tuple:
     return (*FULL_RECORD_PREFIXES, *FORMER_RECORD_PREFIXES)
 
 
-def build(ctx, record: Record) -> list:
+def build(ctx, record: Record, live_settings: dict | None = None) -> list:
+    """`live_settings`: settings.json as migrate will leave it (migrate_view, M2a); None = read it here."""
     if files_only(ctx) and (record.settings or any(item_id.startswith(full_record_prefixes())
                                                    for item_id in record.files)):
         # j131 review: removing the hooks while settings.json (no longer owned) still runs them breaks every session
@@ -174,7 +175,7 @@ def build(ctx, record: Record) -> list:
         if live is not None and item_id not in wants:
             items.append(Item(item_id, RETIRE, live))
 
-    live_settings = owned_settings.load(ctx.claude / 'settings.json')
+    live_settings = owned_settings.load(ctx.claude / 'settings.json') if live_settings is None else live_settings
     entries = owned_settings.owned(desired_settings(ctx))
     for entry in entries.values():
         live = owned_settings.read(live_settings, entry)

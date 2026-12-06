@@ -75,11 +75,11 @@ def _disk(faked, path) -> tuple[str, int]:
 @pytest.fixture(autouse=True)
 def seams(monkeypatch, tmp_path):
     """Every seam migrate calls out through, faked: names verb, claude, process list, real home, free disk, claude
-    lookup, install's predicted writes, managed folders."""
+    lookup, install's predicted writes and refusals (the real view: test_migrate_install), managed folders."""
     faked = SimpleNamespace(sessions=FakeSessions(), claude=FakeClaude(), procs=[Proc(os.getpid(), 0, 'python.exe',
                                                                                        'python', None)],
                             real_home=tmp_path / 'real' / 'home', free=1 << 50, disks={},
-                            claude_exe=tmp_path / 'bin' / 'claude', predicted=[], managed=[])
+                            claude_exe=tmp_path / 'bin' / 'claude', predicted=[], install_refusals=[], managed=[])
     monkeypatch.setattr(migrate_plan, 'RUN_SESSIONS', faked.sessions)
     monkeypatch.setattr(migrate_plugins, 'RUN_CLAUDE', faked.claude)
     monkeypatch.setattr(migrate_quiet, 'LIST_PROCESSES', lambda: list(faked.procs))
@@ -87,6 +87,7 @@ def seams(monkeypatch, tmp_path):
     monkeypatch.setattr(migrate_plan, 'FREE_DISK', lambda path: _disk(faked, path))
     monkeypatch.setattr(migrate_plan, 'FIND_CLAUDE', lambda env: faked.claude_exe)
     monkeypatch.setattr(migrate_plan, 'INSTALL_PREDICTED', lambda env, checkout: list(faked.predicted))
+    monkeypatch.setattr(migrate_plan, 'INSTALL_REFUSALS', lambda env, checkout: list(faked.install_refusals))
     monkeypatch.setattr(config, 'managed_folders', lambda: list(faked.managed))
     return faked
 

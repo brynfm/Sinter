@@ -30,8 +30,6 @@ from sinterlib.old_names import (
 PENDING_FILE = 'pending.json'  # stamp folder: {"harnesses": [...]}, install pending per recorded harness (T13 reads
 # and clears it); outside every state folder, so never hashed
 AG_MANIFEST = 'plugin.json'  # the Antigravity plugin's manifest; its `name` is the plugin's name
-LATER_MODES = ('verify',)  # args attributes T13 builds (rollback: migrate_rollback; end, clean: migrate_end)
-LATER_TEXT = 'not built yet (T13)'
 STOP_LINE = 'stopped at {step}: run `migrate --rollback {stamp}`, then start over'
 SETTINGS_FILES = ('settings.json', 'settings.local.json')
 RECORD_SETTINGS_FILE = 'settings.json'  # the file the install record's settings entries track
@@ -149,7 +147,7 @@ def rename_settings(data: dict) -> tuple[dict, dict[str, str], bool]:
     return renamed, names, swapped
 
 
-def _record_settings(settings: dict, names: Mapping[str, str], swapped: bool) -> dict:
+def translate_record_settings(settings: dict, names: Mapping[str, str], swapped: bool) -> dict:
     """Record ids follow the live keys moved: `env.<old>` -> `env.<new>` with its path, the recorded value kept (an
     edit stays an edit: M4.4 ruling); `permissions.allow` recorded list swapped as the live one was."""
     translated = {}
@@ -181,7 +179,7 @@ def step_settings(run: Run) -> list[str]:
         record = claude / NEW_STATE / INSTALLED_FILE
         data = _read_object(record) if record.is_file() else None
         if data is not None and isinstance(data.get('settings'), dict) and (moved[0] or moved[1]):
-            _write_object(record, {**data, 'settings': _record_settings(data['settings'], *moved)})
+            _write_object(record, {**data, 'settings': translate_record_settings(data['settings'], *moved)})
     return []
 
 
@@ -335,11 +333,10 @@ def migrate_apply(env: Mapping[str, str], checkout: Path, now, stamp: str | None
 
 
 def run_cli(args, env: Mapping[str, str], checkout: Path, now) -> int:
-    """Every `migrate` mode but the plan (migrate_plan.run_cli calls here). --verify is not built (T13)."""
-    later = [mode for mode in LATER_MODES if getattr(args, mode, None) not in (None, False)]
-    if later:
-        print(f'migrate --{later[0].replace("_", "-")}: {LATER_TEXT}')
-        return 2
+    """Every `migrate` mode but the plan (migrate_plan.run_cli calls here)."""
+    if args.verify:
+        from sinterlib import migrate_view  # imports this module: loaded when called
+        return migrate_view.run_cli(args, env, checkout)
     if args.end or args.clean:
         from sinterlib import migrate_end as end_side  # imports this module: loaded when called
         return end_side.run_cli(args, env, checkout, now)

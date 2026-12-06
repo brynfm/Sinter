@@ -92,12 +92,14 @@ def _free_disk(path: Path) -> tuple[str, int]:
     return str(path.stat().st_dev), shutil.disk_usage(path).free
 
 
-def _nothing_predicted(env: Mapping[str, str], checkout: Path) -> list[Path]:
-    return []
+def _install_predicted(env: Mapping[str, str], checkout: Path) -> list[Path]:
+    from sinterlib import migrate_view  # imports migrate, which imports this module: loaded when called
+    return migrate_view.predicted_writes(env, checkout)
 
 
-def _no_install_refusals(env: Mapping[str, str], checkout: Path) -> list[str]:
-    return []
+def _install_refusals(env: Mapping[str, str], checkout: Path) -> list[str]:
+    from sinterlib import migrate_view  # T13b: install's view, refusals (M2a)
+    return migrate_view.install_refusals(env, checkout)
 
 
 RUN_SESSIONS: Callable[[list[str], Mapping[str, str]], tuple[int, str]] = _run_sessions
@@ -105,8 +107,8 @@ REAL_HOME: Callable[[], Path] = _real_home
 FREE_DISK: Callable[[Path], tuple[str, int]] = _free_disk
 PLATFORM = sys.platform  # vscode_base and _under follow it; tests name another OS
 FIND_CLAUDE: Callable[[Mapping[str, str]], Path | None] = migrate_quiet.find_claude
-INSTALL_PREDICTED: Callable[[Mapping[str, str], Path], list[Path]] = _nothing_predicted  # M3 I-11: T13 sets it
-INSTALL_REFUSALS: Callable[[Mapping[str, str], Path], list[str]] = _no_install_refusals  # M2a: T13 sets it
+INSTALL_PREDICTED: Callable[[Mapping[str, str], Path], list[Path]] = _install_predicted  # M3 I-11
+INSTALL_REFUSALS: Callable[[Mapping[str, str], Path], list[str]] = _install_refusals  # M2a
 
 
 # --- data ---

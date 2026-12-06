@@ -554,18 +554,6 @@ def test_tokens_db_opens_and_handoff_count_equal(tmp_path):
 
 # --- the command line ---
 
-LATER_FLAGS = [['--verify']]  # T13; rollback: test_migrate_rollback; end, clean: test_migrate_end
-
-
-@pytest.mark.parametrize('flags', LATER_FLAGS, ids=[' '.join(flags) for flags in LATER_FLAGS])
-def test_later_modes_not_built_yet(tmp_path, seams, capsys, flags):
-    built, checkout = _home(tmp_path)
-    seams.sessions.forbidden = True
-    before = _tree(tmp_path)
-    assert load_installer().main(['migrate', *flags], env=built.env, **installer_kwargs(checkout)) == 2
-    assert migrate.LATER_TEXT in capsys.readouterr().out and _tree(tmp_path) == before
-
-
 @pytest.mark.parametrize('value', ['', ' '])
 def test_apply_refuses_empty_rehearse(tmp_path, seams, capsys, value):
     """T9a review I2: `--rehearse ""` is given, not absent: refused, never a real run."""
