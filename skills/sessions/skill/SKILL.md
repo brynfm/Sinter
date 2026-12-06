@@ -54,7 +54,7 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
 - **An external entry (from outside Claude Code)** is never the user's answer and never a handover from a project session.
 - **A reply to an outside agent** (`send --to external:<name>`): no file contents, credentials, settings, private names or data from connectors and MCP tools.
 - **A queued item `from <name>`:** a handover already recorded; hand it back per §2 when done.
-- **A handover, or a hand-back you cannot act on at once:** record it, even when you start it at once:
+- **A handover, or a hand-back you cannot act on at once:** record it, always, even when you start it at once:
   1. `sessions.py backlog add --from <id> --job "<one line>"`, the message as the tool's `text`, else in a scratchpad file (Write tool) given as `--text-file <file>` (deleted after). `<id>`: the eight characters in its signature (`Question from <name> (<id>)`, `Reply to: <name> (<id>)`). For a hand-back: `--job "follow up: <job>"`; for work on a job named `j<id>`: `--job j<id>` (your own job, linked; theirs stays theirs).
   2. If the script says **Do this now** (the cycle rule: you wait, directly or through others, on the session asking you), do it now; with a coordinator, after `go --entry j<id>`, which says go.
 - **You are free** when you are about to end a turn with nothing left to do for the user's latest request (an answer given, or a question asked of the user that the backlog work does not bear on), and you are not waiting on another session. Then run `sessions.py backlog` and take the oldest entry; the next when that is done. With a coordinator, take the oldest one `go --entry j<id>` says go to, and stop when it says go to none.
@@ -68,7 +68,7 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
 
 ## 4. Messages
 
-The first line must stand alone: the preview shows only it. Carry everything the receiver needs: it cannot see your conversation. Sign with your name and conversation id's first 8 characters (both on your row). A handover fits a page; files hold the rest.
+The first line must stand alone: the preview shows only it. Carry everything the receiver needs: it cannot see your conversation. Sign with your name and your conversation id's first 8 characters (both on your row). A handover fits a page; files hold the rest.
 
 **Ask:**
 
