@@ -177,7 +177,7 @@ def _text(path: Path) -> str:
 def _record(built: OldHome, harness: str = '') -> str:
     record = {'machine': 'home', OLD_RECORD_KEY: built.checkout.as_posix(), 'commit': '0' * 40, 'files': {},
               'settings': {}, 'keep_local': [], OLD_BEFORE_FIELD: BACKUP_STAMP,
-              'projects_folder': built.projects.as_posix()}
+              'projects_folder': built.projects.as_posix(), 'root': built.projects.as_posix()}
     if harness:
         record['harness'] = harness
     return json.dumps(record, indent=2) + '\n'
@@ -271,6 +271,8 @@ def _antigravity(built: OldHome) -> None:
     _write(plugin / 'hooks.json', json.dumps({'hooks': {}}))
     _write(built.gemini / 'antigravity' / 'plugin_data' / OLD_AG_PLUGIN / 'state.json', json.dumps({'kept': True}))
     _write(built.gemini / OLD_STATE / 'installed.json', _record(built, harness='antigravity'))
+    # its install takes the list made for it (--machine-file): a copy beside the record, as a real install leaves it
+    _write(built.gemini / OLD_STATE / 'machine.json', json.dumps({'harness': 'antigravity', 'python': 'python'}))
     _write(built.gemini / OLD_STATE / 'backup' / BACKUP_STAMP / OLD_FIRST_BACKUP_MARK, 'first apply\n')
 
 
