@@ -30,8 +30,8 @@ from sinterlib.migrate_store import (
     BULK_FILE, CRASH_BULK, CRASH_CREATED, CRASH_INSTALLED, CRASH_MARKER, CRASH_NEW_DIR, CREATED_FILE, NEW_DIRS_FILE,
     RECORD_FILE, SAVED_FILE, update_end)
 from sinterlib.old_names import (
-    MIGRATION_DIR, NEW_EXTENSION, NEW_SESSION_PREFIX, NEW_STATE, OLD_ENV_PREFIX, OLD_MARKETPLACE, OLD_SESSION_PREFIX,
-    OLD_STATE)
+    MIGRATION_DIR, NEW_EXTENSION, NEW_SESSION_PREFIX, NEW_STATE, OLD_ENV_PREFIX, OLD_EXTENSION, OLD_MARKETPLACE,
+    OLD_SESSION_PREFIX, OLD_STATE)
 
 STORE_POINTS = [(CRASH_CREATED, 'after'), (CRASH_NEW_DIR, 'after'), (CRASH_BULK, 'after'),  # listed, not made yet
                 (CRASH_INSTALLED, 'before'), (CRASH_MARKER, 'before')]  # the new record, then the marker, not written
@@ -312,6 +312,12 @@ def test_last_step_printed(tmp_path, capsys, undo_seams, holds):
     out = capsys.readouterr().out
     assert f'checkout {"0" * 40}' in out and 'install --machine home --apply' in out
     assert (f'--remove-extension {NEW_EXTENSION}' in out) == holds and 'install --harness antigravity --apply' in out
+    claude = [line for line in out.splitlines() if 'install --machine home' in line]
+    plan, apply = [line for line in claude if '--apply' not in line], [line for line in claude if '--apply' in line]
+    assert len(plan) == 1 and len(apply) == 1, claude
+    # M3: the old installer refuses --remove-extension without --apply; M2: without it NEW is never a remove item
+    assert '--remove-extension' not in plan[0] and ('--remove-extension' in apply[0]) == holds, claude
+    assert f'remove {NEW_EXTENSION}' not in plan[0] and f'install (or update) {OLD_EXTENSION}' in plan[0], plan
 
 
 @pytest.mark.parametrize('flags', [['--check'], ['--accept-loss'], ['--apply', '--rollback']])

@@ -381,10 +381,11 @@ def last_step_lines(env: Mapping[str, str]) -> list[str]:
              f'  git -C "{checkout}" checkout {record.get("commit") or "RECORDED_COMMIT"}']
     if config.CLAUDE in harnesses:  # M-4: an Antigravity-only machine never had the Claude install
         flag = f' --remove-extension {NEW_EXTENSION}' if _editor_holds_new(env) else ''
-        # the plan line carries no flag: the old installer refuses --remove-extension without --apply (T14)
-        lines += [f'  python "{installer}" install --machine {machine}   (its plan may list only: install '
-                  f'{OLD_EXTENSION}, remove {NEW_EXTENSION}; reminder and policy lines aside; any other item: stop, '
-                  'report)', f'  python "{installer}" install --machine {machine} --apply{flag}']
+        # the plan line carries no flag: the old installer refuses --remove-extension without --apply (T14); without
+        # it NEW never shows as a remove item, only as `extra`
+        lines += [f'  python "{installer}" install --machine {machine}   (its plan may list only: install (or update) '
+                  f'{OLD_EXTENSION}; extra, reminder and policy lines aside; any other item: stop, report)',
+                  f'  python "{installer}" install --machine {machine} --apply{flag}']
     for harness in harnesses:
         if harness != config.CLAUDE:
             lines += [f'  python "{installer}" install --harness {harness}   (its plan must list no item, else stop '

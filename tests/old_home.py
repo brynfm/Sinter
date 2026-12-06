@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from helpers import ROOT
+from sinterlib import config
 from sinterlib.old_names import (
     NEW_STATE, OLD_AG_PLUGIN, OLD_BEFORE_FIELD, OLD_ENV_PREFIX, OLD_EXTENSION, OLD_FIRST_BACKUP_MARK, OLD_HANDOFF_ALLOW,
     OLD_MACHINE_TOKENS, OLD_MARKETPLACE, OLD_NOTICE_HOOK, OLD_PLACEHOLDER, OLD_PRODUCT, OLD_RECORD_KEY,
@@ -112,11 +113,12 @@ class OldHome:
 
 def build_old_home(root: Path, *, plugins: dict[str, bool] = DEFAULT_PLUGINS, marketplace: bool = True,
                    scope: str = 'user', accounts: tuple[str, ...] = (), antigravity: bool = True,
-                   moved_from: Path | None = None) -> OldHome:
+                   moved_from: Path | None = None, record_root: bool = True) -> OldHome:
     """An old home under `root`: `plugins` name -> enabled, registered under OLD_MARKETPLACE (`scope` in
     installed_plugins.json); `marketplace` False leaves the marketplace unregistered; `accounts` adds
     <home>/.claude-<name> config folders holding the same plugin state; `moved_from` = the old checkout folder (the
-    record's checkout, the marketplace source, the plugin store keys), else <root>/checkout."""
+    record's checkout, the marketplace source, the plugin store keys), else <root>/checkout; `record_root` False
+    leaves `root` out of the records (an install never given --root)."""
     home = root / 'home'
     built = OldHome(root=root, home=home, claude=home / '.claude', gemini=home / '.gemini', local=root / 'local',
                     appdata=root / 'appdata', projects=root / 'projects', env={},
@@ -125,14 +127,14 @@ def build_old_home(root: Path, *, plugins: dict[str, bool] = DEFAULT_PLUGINS, ma
                     antigravity=antigravity)
     built.env = {'USERPROFILE': str(home), 'HOME': str(home), 'CLAUDE_CONFIG_DIR': str(built.claude),
                  'LOCALAPPDATA': str(built.local), 'APPDATA': str(built.appdata)}
-    _state(built)
+    _state(built, record_root)
     _settings(built.claude, built, hook=True)
     _plugins(built.claude, built, scope)
     for account in built.account_dirs:
         _settings(account, built, hook=False)
         _plugins(account, built, scope)
     if antigravity:
-        _antigravity(built)
+        _antigravity(built, record_root)
     _write(built.local / OLD_STATE / 'pi' / 'models.json', json.dumps({'models': []}))
     _write(built.local / OLD_STATE / 'pi' / 'ledger.jsonl', json.dumps({'run': 'r1', 'state': 'done'}) + '\n')
     _write(built.local / OLD_STATE / 'pi' / 'work' / PI_RUN / 'out.txt', 'a run folder file\n')
@@ -174,18 +176,20 @@ def _text(path: Path) -> str:
         return ''
 
 
-def _record(built: OldHome, harness: str = '') -> str:
-    record = {'machine': 'home', OLD_RECORD_KEY: built.checkout.as_posix(), 'commit': '0' * 40, 'files': {},
+def _record(built: OldHome, harness: str = '', record_root: bool = True, machine: str = 'home') -> str:
+    record = {'machine': machine, OLD_RECORD_KEY: built.checkout.as_posix(), 'commit': '0' * 40, 'files': {},
               'settings': {}, 'keep_local': [], OLD_BEFORE_FIELD: BACKUP_STAMP,
-              'projects_folder': built.projects.as_posix(), 'root': built.projects.as_posix()}
+              'projects_folder': built.projects.as_posix()}
+    if record_root:
+        record['root'] = built.projects.as_posix()
     if harness:
         record['harness'] = harness
     return json.dumps(record, indent=2) + '\n'
 
 
-def _state(built: OldHome) -> None:
+def _state(built: OldHome, record_root: bool = True) -> None:
     state = built.claude / OLD_STATE
-    _write(state / 'installed.json', _record(built))
+    _write(state / 'installed.json', _record(built, record_root=record_root))
     plugin_ids = [f'{name}@{OLD_MARKETPLACE}' for name in built.plugins] or [f'guard@{OLD_MARKETPLACE}']
     machine = {'system': 'windows', 'extensions': [OLD_EXTENSION, *OLD_RETIRED_EXTENSIONS], 'plugins': plugin_ids,
                'settings': {'mods': {'path': '{' + OLD_PLACEHOLDER + '}/mods'}}}
@@ -264,14 +268,16 @@ def _plugins(claude: Path, built: OldHome, scope: str) -> None:
     _write(folder / 'installed_plugins.json', json.dumps(installed, indent=2))
 
 
-def _antigravity(built: OldHome) -> None:
+def _antigravity(built: OldHome, record_root: bool = True) -> None:
     plugin = built.gemini / 'config' / 'plugins' / OLD_AG_PLUGIN
     _write(plugin / 'plugin.json', json.dumps({'name': OLD_AG_PLUGIN, 'displayName': OLD_PRODUCT,
                                                'version': '1.0.0'}, indent=2))
     _write(plugin / 'hooks.json', json.dumps({'hooks': {}}))
     _write(built.gemini / 'antigravity' / 'plugin_data' / OLD_AG_PLUGIN / 'state.json', json.dumps({'kept': True}))
-    _write(built.gemini / OLD_STATE / 'installed.json', _record(built, harness='antigravity'))
-    # its install takes the list made for it (--machine-file): a copy beside the record, as a real install leaves it
+    # its install takes the list made for it (--machine-file): the record names config.LOCAL and the list's copy sits
+    # beside it, as a real install leaves them (that copy cut to the keys a migrate reads)
+    _write(built.gemini / OLD_STATE / 'installed.json',
+           _record(built, harness='antigravity', record_root=record_root, machine=config.LOCAL))
     _write(built.gemini / OLD_STATE / 'machine.json', json.dumps({'harness': 'antigravity', 'python': 'python'}))
     _write(built.gemini / OLD_STATE / 'backup' / BACKUP_STAMP / OLD_FIRST_BACKUP_MARK, 'first apply\n')
 

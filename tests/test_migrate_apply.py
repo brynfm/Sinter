@@ -633,12 +633,15 @@ def test_rehearse_refuses_write_set_path_outside_dir(tmp_path, seams):
                                                for part, line in zip(named, refusals))
 
 
-def test_old_record_roots_fallback_order(tmp_path, seams):
-    built, checkout, folder = _rehearsal(tmp_path)
+@pytest.mark.parametrize('record_root', [True, False])  # M5: an install given --root records it; one without, none
+def test_old_record_roots_fallback_order(tmp_path, seams, record_root):
+    folder = tmp_path / 'dir'
+    built, checkout = _home(folder, record_root=record_root)
     outside = (tmp_path / 'outside').as_posix()
     _write_json(built.claude / NEW_STATE / 'installed.json', {'projects_folder': outside, 'root': outside})
-    projects = built.projects.as_posix()  # old_home records --root too, as a real install does
-    assert migrate_plan.old_record_roots(built.claude) == migrate_plan.RecordRoots(projects, projects)
+    projects = built.projects.as_posix()
+    assert (migrate_plan.old_record_roots(built.claude)
+            == migrate_plan.RecordRoots(projects if record_root else '', projects))  # the old record, never the new
     shutil.rmtree(built.claude / OLD_STATE)  # cleaned: only the new folder's record left
     assert migrate_plan.old_record_roots(built.claude) == migrate_plan.RecordRoots(outside, outside)
     seams.sessions.forbidden = True

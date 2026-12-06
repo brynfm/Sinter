@@ -2,9 +2,10 @@
 
 Each commit fixtures/migrate/README lists installs itself: a local clone in tmp, its own installer as a subprocess,
 every root under tmp and the outside programs (`code`, `claude`, `agy`, `schtasks`) faked first on PATH, each logging
-its argv. Then the clone is pulled to this tree's commit (what a user's pull does to the checkout) and this tree's
-migrate, install and rollback run on that home in process, their call-outs bound to the same fakes. Slow (a real old
-install per test): target `migrate-machines`, full tier."""
+its argv; a child's registry writes (the old fonts) go to the same log, never the real registry. Then the clone is
+pulled to this tree's commit (what a user's pull does to the checkout) and this tree's migrate, install and rollback
+run on that home in process, their call-outs bound to the same fakes. The clone takes HEAD: a test refuses while files
+outside tests/ are uncommitted. Slow (a real old install per test): target `migrate-machines`, full tier."""
 from __future__ import annotations
 
 import contextlib
@@ -35,7 +36,7 @@ from sinterlib.migrate_quiet import Proc
 from sinterlib.proven import ORIGIN_GOOD
 from sinterlib.old_names import (
     MIGRATED_MARK, MIGRATION_DIR, NEW_EXTENSION, NEW_INSTALLER, NEW_STATE, OLD_EXTENSION, OLD_FIRST_BACKUP_MARK,
-    OLD_INSTALLER, OLD_MARKETPLACE, OLD_NOTICE_HOOK, OLD_RETIRED_EXTENSIONS, OLD_STATE)
+    OLD_INSTALLER, OLD_MARKETPLACE, OLD_NOTICE_HOOK, OLD_PRODUCT, OLD_RETIRED_EXTENSIONS, OLD_STATE)
 
 README = Path(__file__).resolve().parent / 'fixtures' / 'migrate' / 'README'
 COMMIT_LINE = re.compile(r'^([0-9a-f]{40}) ([\w-]+):', re.MULTILINE)
@@ -96,6 +97,78 @@ listing.parent.mkdir(parents=True, exist_ok=True)
 listing.write_text(json.dumps(entries, indent=2), encoding='utf-8')
 '''
 
+# I1: the old extension installer (install.py, run by the old installer as `python install.py`, site on) registers its
+# fonts in the real HKCU. Every child Python loads this from PYTHONPATH: a registry write opens a fake key and becomes a
+# `winreg` line in the fakes' log; reads stay real.
+REGISTRY_FAKE = '''"""Registry writes of this test's child processes: logged to LOG, never made."""
+import json
+import sys
+
+LOG = {log!r}
+WRITE_ACCESS = 0x0002 | 0x0004 | 0x0020 | 0x00010000 | 0x00040000 | 0x00080000  # set, create, link, delete, dac, owner
+
+
+def _log(*args):
+    with open(LOG, 'a', encoding='utf-8') as log:
+        print(json.dumps(['winreg', *[str(arg) for arg in args]]), file=log)
+
+
+if sys.platform == 'win32':
+    import winreg
+
+    class FakeKey:
+        def __init__(self, path):
+            self.path = path
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def Close(self):
+            pass
+
+    def _path(key, sub_key):
+        return (key.path if isinstance(key, FakeKey) else str(key)) + '\\\\' + (sub_key or '')
+
+    def _create(key, sub_key, *args, **kwargs):
+        _log('CreateKey', _path(key, sub_key))
+        return FakeKey(_path(key, sub_key))
+
+    real_open, real_open_ex = winreg.OpenKey, winreg.OpenKeyEx
+
+    def _opener(real):
+        def open_key(key, sub_key, reserved=0, access=winreg.KEY_READ):
+            if isinstance(key, FakeKey) or access & WRITE_ACCESS:
+                return FakeKey(_path(key, sub_key))
+            return real(key, sub_key, reserved, access)
+        return open_key
+
+    def _set_value_ex(key, name, reserved, kind, value):
+        _log('SetValueEx', key.path if isinstance(key, FakeKey) else key, name, value)
+
+    def _set_value(key, sub_key, kind, value):
+        _log('SetValue', _path(key, sub_key), value)
+
+    def _delete(what):
+        return lambda key, *args: _log(what, key.path if isinstance(key, FakeKey) else key, *args)
+
+    real_close = winreg.CloseKey
+    winreg.CloseKey = lambda key: None if isinstance(key, FakeKey) else real_close(key)
+    winreg.CreateKey = winreg.CreateKeyEx = _create
+    winreg.OpenKey, winreg.OpenKeyEx = _opener(real_open), _opener(real_open_ex)
+    winreg.SetValueEx, winreg.SetValue = _set_value_ex, _set_value
+    winreg.DeleteValue, winreg.DeleteKey, winreg.DeleteKeyEx = (
+        _delete('DeleteValue'), _delete('DeleteKey'), _delete('DeleteKeyEx'))
+'''
+REGISTRY_FAKED = ('import sys, winreg; names = ("CreateKey", "CreateKeyEx", "OpenKey", "OpenKeyEx", "SetValue", '
+                  '"SetValueEx", "DeleteValue", "DeleteKey", "DeleteKeyEx"); '
+                  'real = [name for name in names if getattr(winreg, name).__module__ != "sitecustomize"]; '
+                  'print("real winreg writers:", real); sys.exit(1 if real else 0)')
+FONT_KEY = r'Software\Microsoft\Windows NT\CurrentVersion\Fonts'
+OLD_FONTS = ('JetBrains Mono Regular (TrueType)', 'JetBrains Mono Bold (TrueType)')  # old install.py FONTS
+
 
 def listed_commits() -> list[tuple[str, str]]:
     return [(label, commit) for commit, label in COMMIT_LINE.findall(README.read_text(encoding='utf-8'))]
@@ -108,6 +181,16 @@ def _git(*args: str) -> str:
     done = subprocess.run(['git', *args], capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, (args, done.stdout, done.stderr)
     return done.stdout.strip()
+
+
+def uncommitted_inputs(root: Path) -> list[str]:
+    """M6: files outside tests/ whose working copy differs from HEAD, or new and not ignored. The clone checks out HEAD,
+    so these would never reach it while the runner's record covers them. End-of-line-only changes do not count."""
+    outside_tests = ['--', '.', ':(exclude)tests']
+    changed = [line.split('\t', 2)[2] for line in _git('-C', str(root), 'diff', '--numstat', 'HEAD', *outside_tests)
+               .splitlines() if line and not line.startswith('0\t0\t')]
+    new = _git('-C', str(root), 'ls-files', '--others', '--exclude-standard', *outside_tests).splitlines()
+    return sorted(changed + new)
 
 
 def _has_commit(commit: str) -> bool:
@@ -142,6 +225,7 @@ class Machine:
     commit: str
     bin: Path
     child_env: dict[str, str]
+    registry_before: dict[str, str] | None = None  # the real HKCU font list before the old installs (read only)
 
     @property
     def source(self) -> Path:
@@ -203,7 +287,8 @@ def build_machine(base: Path, commit: str) -> Machine:
         pytest.skip(f'CANNOT RUN: commit {commit} is not in this clone (the shared repo has no old history)')
     source = base / 'src'
     common = _git('-C', str(ROOT), 'rev-parse', '--path-format=absolute', '--git-common-dir')
-    _git('clone', '-q', '--local', '--no-checkout', common, str(source))  # I4: never a write to the real .git
+    # I4: never a write to the real .git; M1: --shared borrows its objects (alternates), nothing hard-linked
+    _git('clone', '-q', '--shared', '--no-checkout', common, str(source))
     _git('-C', str(source), 'checkout', '-q', '--detach', commit)
     home_dir = base / 'home'
     home = OldHome(root=base, home=home_dir, claude=home_dir / '.claude', gemini=home_dir / '.gemini',
@@ -217,12 +302,20 @@ def build_machine(base: Path, commit: str) -> Machine:
     listing.parent.mkdir(parents=True)
     listing.write_text('[]', encoding='utf-8')  # VS Code here, nothing installed yet
     _write_fakes(base / 'bin')
+    site = base / 'site'
+    site.mkdir()
+    (site / 'sitecustomize.py').write_text(REGISTRY_FAKE.format(log=str(base / 'bin' / 'calls.jsonl')),
+                                           encoding='utf-8')
     child_env: dict[str, str] = {}
     for name in CHILD_ENV_KEEP:
         if name in os.environ and name.casefold() not in {kept.casefold() for kept in child_env}:
             child_env[name] = os.environ[name]
-    child_env.update(home.env, PATH=_fake_path(base / 'bin'), GIT_TERMINAL_PROMPT='0', PYTHONDONTWRITEBYTECODE='1')
+    child_env.update(home.env, PATH=_fake_path(base / 'bin'), GIT_TERMINAL_PROMPT='0', PYTHONDONTWRITEBYTECODE='1',
+                     PYTHONPATH=str(site))
     machine = Machine(home, commit, base / 'bin', child_env)
+    if sys.platform == 'win32':  # before any old install: a child's registry writes go to the log
+        code, out = machine.run([sys.executable, '-c', REGISTRY_FAKED])
+        assert code == 0, out
     machine.prove(commit)
     # the kind's rules overflow Antigravity's limit: the list made for it, naming this machine's Python as a user would
     listed = json.loads((source / AG_MACHINE_FILE).read_text(encoding='utf-8'))
@@ -253,12 +346,26 @@ def seams(monkeypatch):
         monkeypatch.setattr(module, name, never)
 
 
+def _removed(base: Path) -> None:
+    """M1: the machine's folder goes whole (a leftover = something under it a plain delete cannot remove)."""
+    shutil.rmtree(base, ignore_errors=True)
+    assert not base.exists(), f'left behind: {base}'
+
+
 @pytest.fixture(params=[commit for _, commit in COMMITS], ids=[label for label, _ in COMMITS])
-def old_machine(request, tmp_path, monkeypatch) -> Machine:
+def old_machine(request, tmp_path, monkeypatch, font_registry) -> Machine:
+    dirty = uncommitted_inputs(ROOT)
+    if dirty:  # M6: the run would test HEAD while its record names this tree
+        pytest.fail(f'uncommitted outside tests/ (the clone checks out HEAD, never these): {dirty[:10]}; commit first',
+                    pytrace=False)
     # under TEMP, never the runner's basetemp: its project slug holds the old name, which migrate --verify reports
     base = Path(tempfile.mkdtemp(prefix='old-machine-'))
-    request.addfinalizer(lambda: shutil.rmtree(base, ignore_errors=True))
+    request.addfinalizer(lambda: _removed(base))
+    registry_before = font_registry.values()
+    # I1: no child wrote the real font list (checked before confine_roots' restore, which would hide a write)
+    request.addfinalizer(lambda: _same(font_registry.values(), registry_before))
     machine = build_machine(base / 'machine', request.param)
+    machine.registry_before = registry_before
     source = machine.source
 
     def run_command(command, timeout=None) -> int:
@@ -429,6 +536,49 @@ def test_old_home_builder_matches_real_install(old_machine, tmp_path):
                 == sorted(json.loads((built_state / 'installed.json').read_text(encoding='utf-8')))), parent
         assert {child.name for child in real_state.iterdir()} <= {child.name for child in built_state.iterdir()}, parent
         assert list((real_state / 'backup').glob(f'*/{OLD_FIRST_BACKUP_MARK}')), parent
+    # M5: Antigravity's install from its own list (--machine-file) records that list's machine name
+    real_record, built_record = (json.loads((home.gemini / OLD_STATE / 'installed.json').read_text(encoding='utf-8'))
+                                 for home in (real, built))
+    assert built_record['machine'] == real_record['machine'], real_record['machine']
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='fonts are registered in the registry on Windows only')
+def test_old_installs_write_no_real_registry(old_machine, font_registry):
+    """I1: the old installs' font registrations (old install.py, a child of the old installer) reach the fakes' log,
+    paths under the machine's local folder; the real HKCU font list is as it was (read only)."""
+    written = {call[2]: call[3] for call in old_machine.calls('winreg')
+               if call[0] == 'SetValueEx' and call[1].endswith('\\' + FONT_KEY)}
+    assert sorted(written) == sorted(OLD_FONTS), old_machine.calls('winreg')
+    assert all(Path(path).is_relative_to(old_machine.home.local) for path in written.values()), written
+    assert font_registry.values() == old_machine.registry_before
+
+
+def test_clone_holds_no_object_copies(old_machine):
+    """M1: the clone borrows the real repository's objects (alternates): no file there is a hard link to a read-only
+    object of the real .git, so the machine's folder is removed whole after the test."""
+    objects = old_machine.source / '.git' / 'objects'
+    files = sorted(path.relative_to(objects).as_posix() for path in objects.rglob('*') if path.is_file())
+    assert files == ['info/alternates'], files[:5]
+
+
+def test_uncommitted_inputs_listed(tmp_path):
+    """M6: the clone holds committed files only: a changed or new file outside tests/ is listed (old_machine then
+    refuses); tests/ (run from this tree) and an end-of-line-only change are not."""
+    repo = tmp_path / 'repo'
+    for path, text in (('skills/a.py', 'a\n'), ('skills/eol.py', 'e\n'), ('tests/t.py', 't\n')):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_bytes(text.encode())
+    identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'core.autocrlf=true']
+    _git('-C', str(repo), 'init', '-q')
+    _git('-C', str(repo), *identity, 'add', '-A')
+    _git('-C', str(repo), *identity, 'commit', '-q', '-m', 'one')
+    _git('-C', str(repo), 'config', 'core.autocrlf', 'true')  # this tmp repo only: a checkout's CRLF copies
+    assert uncommitted_inputs(repo) == []
+    (repo / 'skills' / 'eol.py').write_bytes(b'e\r\n')
+    (repo / 'skills' / 'a.py').write_text('changed\n', encoding='utf-8')
+    (repo / 'skills' / 'new.py').write_text('new\n', encoding='utf-8')
+    (repo / 'tests' / 't.py').write_text('changed\n', encoding='utf-8')
+    assert uncommitted_inputs(repo) == ['skills/a.py', 'skills/new.py']
 
 
 # --- per commit: migrate on the real old home ---
@@ -466,8 +616,10 @@ def test_apply_then_install_passes(old_machine):
     _migrate_install(old_machine)
     code, out = _new(old_machine, 'install', '--machine', MACHINE, '--apply')
     assert code == 0 and out.splitlines()[-1] == statusing.CHECK_PASS, out
-    code, out = _new(old_machine, 'status')
-    assert code == 0 and out.splitlines()[-1] == statusing.format_status({name: [] for name in statusing.LISTS})[0], out
+    matches = statusing.format_status({name: [] for name in statusing.LISTS})[0]
+    for argv in ([], ['--harness', config.ANTIGRAVITY]):  # M4: both harnesses, nothing to do
+        code, out = _new(old_machine, 'status', *argv)
+        assert code == 0 and out.splitlines()[-1] == matches, (argv, out)
 
 
 def test_apply_install_rollback_original(old_machine):
@@ -534,6 +686,19 @@ def _resolved(machine: Machine, folder: Path, module: str) -> Path:
     return Path(out.strip())
 
 
+def _old_notice(machine: Machine) -> str:
+    """The installed notice copy's line (old status.brief: `<product>: <counts>. Run: <installer> status`), run as
+    the old hook runs it (-I, the record's checkout) but with no time limit; stderr must stay empty."""
+    notices = list((machine.home.claude / OLD_STATE / 'notice').glob('*/notice.py'))
+    assert len(notices) == 1, notices
+    done = subprocess.run([sys.executable, '-I', str(notices[0]), str(machine.source)], capture_output=True, text=True,
+                          encoding='utf-8', errors='replace', env=machine.child_env, cwd=machine.home.home,
+                          timeout=OLD_INSTALL_SECONDS)
+    assert done.returncode == 0 and done.stderr == '', done
+    assert done.stdout.strip().endswith(f'Run: {OLD_INSTALLER} status'), done
+    return done.stdout.strip()
+
+
 def test_pulled_unmigrated_machine_plans_migrate(old_machine):
     """Plan check 5: pulled, not migrated. The installed notice hook keeps working; the pulled tree's testing.py and
     sessions.py read the old folder; install refuses naming migrate; migrate plans every step; nothing made
@@ -543,6 +708,9 @@ def test_pulled_unmigrated_machine_plans_migrate(old_machine):
     machine.pull()
     code, out = machine.run([sys.executable, str(home.claude / 'hooks' / OLD_NOTICE_HOOK)], cwd=home.home, stdin='{}')
     assert code == 0, out
+    # I2: the hook hides every failure and drops a slow answer; its notice copy, run as the hook runs it but with no
+    # time limit, names the pulled checkout's difference from the record
+    assert _old_notice(machine).startswith(f'{OLD_PRODUCT}: ')
     skills = machine.source / 'skills'
     assert _resolved(machine, skills / 'testing' / 'skill', 'testing') == home.claude / OLD_STATE
     assert _resolved(machine, skills / 'sessions' / 'skill', 'sessions_state') == home.claude / OLD_STATE
