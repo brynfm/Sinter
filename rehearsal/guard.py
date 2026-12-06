@@ -98,7 +98,11 @@ GIT_SAFE_GLOBALS = frozenset({'-C', '--no-pager', '-P'})
 GIT_SAFE_CONFIG = ('color.', 'user.', 'advice.', 'init.defaultbranch', 'core.autocrlf', 'core.quotepath')  # C1: lower
 GIT_CONFIG_READS = frozenset({'--get', '--get-all', '--get-regexp', '--list', '-l', '--show-origin'})
 GIT_CONFIG_WRITES = frozenset({'--unset', '--unset-all', '--remove-section', '--rename-section', '--add',
-                               '--replace-all', '--edit', '-e'})
+                               '--replace-all', '--edit', '-e',
+                               'edit', 'set', 'unset', 'rename-section', 'remove-section'})  # T8 fix4 K4: subcommands
+GIT_CONFIG_READ_FORMS = ('get', 'list')  # T8 fix4 K4: `git config get|list` as its first name
+GIT_VARIABLE = 'GIT_'  # T8 fix4 K3: any word naming one (any case: Windows) steers git
+GIT_SAFE_VARIABLES = frozenset({'GIT_TERMINAL_PROMPT=0', 'GIT_PAGER=CAT'})  # upper-cased whole words
 GIT_VALUE_GLOBALS = frozenset({'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env'})
 GIT_UNSAFE_OPTIONS = ('--output', '--separate-git-dir', '--upload-pack', '--receive-pack', '--template', '--exec')
 GIT_CLONE_VALUE_OPTIONS = frozenset({'-b', '--branch', '-o', '--origin', '--depth', '-c', '--config', '--reference',
@@ -1070,7 +1074,7 @@ def _find_starts(effective: list[str]) -> list[str] | None:
 def _git_findings(effective: list[str]) -> list:
     """T8 fix3 C1: a `-c`/`--config-env` key (`git clone -c`/`--config` too) off GIT_SAFE_CONFIG -> review; `git config`
     but a read -> review. T8 fix4 K2: clone's `--c...` = `--config` (any abbreviation); a short cluster holding `c`
-    (`-qc`) takes the rest of the word, else the next word."""
+    (`-qc`) takes the rest of the word, else the next word. K4: `git config edit|set|unset|...` writes."""
     if not effective or _program_name(effective[0]) != 'git':
         return []
     findings, index, keys = [], 1, []
@@ -1089,8 +1093,10 @@ def _git_findings(effective: list[str]) -> list:
                 keys.append(word.split('c', 1)[1] or following)
     findings.extend((REVIEW, f'git config {key.split("=", 1)[0]} may run a program or change git')
                     for key in keys if key is not None and not key.lower().startswith(GIT_SAFE_CONFIG))
-    if subcommand == 'config' and (GIT_CONFIG_WRITES.intersection(arguments) or not GIT_CONFIG_READS.intersection(
-            arguments) and sum(not word.startswith('-') for word in arguments) != 1):
+    names = [word for word in arguments if not word.startswith('-')]
+    reads = GIT_CONFIG_READS.intersection(arguments) or names[:1] and names[0] in GIT_CONFIG_READ_FORMS \
+        or len(names) == 1
+    if subcommand == 'config' and (GIT_CONFIG_WRITES.intersection(arguments) or not reads):
         findings.append((REVIEW, 'git config writes a setting'))
     return findings
 
@@ -1180,7 +1186,9 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
         remote_ok = _git_reads_remote(unit, effective, running, policy)
         changes_folder = _changes_folder(effective)  # T8 fix M4, R3, R4: `cd x` writes nothing; its redirections do
         tree_write = _tree_write(effective)
-        findings.extend(_git_findings(effective))  # T8 fix3 G1, C1; fix4 K2
+        findings.extend(_git_findings(effective))  # T8 fix3 G1, C1; fix4 K2, K4
+        findings.extend((REVIEW, f'{word.split("=", 1)[0]} steers git') for word in words  # T8 fix4 K3
+                        if GIT_VARIABLE in word.upper() and word.upper() not in GIT_SAFE_VARIABLES)
         for _, token in unit.tokens:  # T8 fix3 U1: a substitution runs wherever it sits, a URL word included
             try:
                 spans = _substitutions(token)

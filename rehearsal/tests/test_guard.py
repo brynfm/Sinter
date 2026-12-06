@@ -517,6 +517,22 @@ SHELL_FORM_ROWS = [
     ('git clone --conf color.ui=never R d', guard.ALLOW),
     ('git clone -qc core.fsmonitor=x R d', guard.REVIEW),
     ('git clone R d --c', guard.REVIEW),
+    # K3: a word naming a GIT_* variable (assignment, env, export, cmd set, read) steers git -> review, but
+    # GIT_TERMINAL_PROMPT=0 and GIT_PAGER=cat. K4: git config edit/set/unset/rename-section/remove-section -> review.
+    ('GIT_SSH_COMMAND=x git fetch', guard.REVIEW),
+    ('env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=x git status', guard.REVIEW),
+    ('GIT_TERMINAL_PROMPT=0 git clone R d', guard.ALLOW),
+    ('GIT_PAGER=cat git log', guard.ALLOW),
+    ('export GIT_SSH_COMMAND=x', guard.REVIEW),
+    ('cmd /c set GIT_SSH_COMMAND=x', guard.REVIEW),
+    ('read GIT_PAGER <<EOF\nx\nEOF', guard.REVIEW),
+    ('git_external_diff=x git diff', guard.REVIEW),
+    ('git config edit', guard.REVIEW),
+    ('git config set core.hooksPath x', guard.REVIEW),
+    ('git config unset user.name', guard.REVIEW),
+    ('git config remove-section user', guard.REVIEW),
+    ('git config get user.name', guard.ALLOW),
+    ('git config list', guard.ALLOW),
 ]
 
 
