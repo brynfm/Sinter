@@ -177,7 +177,7 @@ def _gone_within(pid: int, start: int | None, seconds: float) -> bool:
 
 def _signal(pid: int, number: int) -> None:
     try:
-        os.killpg(pid, number)  # the launcher made it a session (and group) leader
+        getattr(os, 'killpg')(pid, number)  # the launcher made it a session (and group) leader; POSIX only
     except (ProcessLookupError, PermissionError):
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.kill(pid, number)
@@ -190,7 +190,7 @@ def _posix_kill(pid: int, start: int | None, grace_seconds: float) -> None:
     _signal(pid, signal.SIGTERM)
     if _gone_within(pid, start, grace_seconds) or process_state(pid, start) is State.GONE:
         return
-    _signal(pid, signal.SIGKILL)
+    _signal(pid, getattr(signal, 'SIGKILL'))
     _gone_within(pid, start, KILL_WAIT_SECONDS)
 
 

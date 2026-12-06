@@ -212,6 +212,11 @@ def _leases(record: dict[str, Any]) -> list[dict[str, Any]]:
     return [lease for lease in leases if isinstance(lease, dict)] if isinstance(leases, list) else []
 
 
+def _holder_of(record: dict[str, Any]) -> dict[str, Any]:
+    held = record.get('holder')
+    return held if isinstance(held, dict) else {}
+
+
 def _key_of(lease: dict[str, Any]) -> tuple[str, str]:
     return str(lease.get('root', '')), str(lease.get('job', ''))
 
@@ -260,7 +265,7 @@ def _clear(env: Mapping[str, str], name: str, record: dict[str, Any], now: datet
     """server.json and the pidfile go, then the GPU hold; every waiter is freed (D2b), the hold recorded or not."""
     _remove(server_json(env, name))
     _remove(_pidfile(env, name))
-    held = record.get('holder') if isinstance(record.get('holder'), dict) else {}
+    held = _holder_of(record)
     try:
         return server_gone(env, str(held.get('root', '')), str(held.get('session', '')), str(held.get('job', '')),
                            str(held.get('what', SERVER_WHAT + name)), now)
@@ -645,7 +650,7 @@ def live_servers(env: Mapping[str, str]) -> list[Holder]:
         record, name = _read(path), path.stem
         if not record or not _record_up(env, name, record):
             continue
-        held = record.get('holder') if isinstance(record.get('holder'), dict) else {}
+        held = _holder_of(record)
         since, view = str(record.get('since', '')), str(record.get('view', ''))
         pid, start = _int(record.get('pid')), _int(record.get('start'))
         live = [lease for lease in _leases(record) if _lease_live(state, lease, None)]
