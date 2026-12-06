@@ -637,7 +637,8 @@ def test_old_record_roots_fallback_order(tmp_path, seams):
     built, checkout, folder = _rehearsal(tmp_path)
     outside = (tmp_path / 'outside').as_posix()
     _write_json(built.claude / NEW_STATE / 'installed.json', {'projects_folder': outside, 'root': outside})
-    assert migrate_plan.old_record_roots(built.claude) == migrate_plan.RecordRoots('', built.projects.as_posix())
+    projects = built.projects.as_posix()  # old_home records --root too, as a real install does
+    assert migrate_plan.old_record_roots(built.claude) == migrate_plan.RecordRoots(projects, projects)
     shutil.rmtree(built.claude / OLD_STATE)  # cleaned: only the new folder's record left
     assert migrate_plan.old_record_roots(built.claude) == migrate_plan.RecordRoots(outside, outside)
     seams.sessions.forbidden = True
