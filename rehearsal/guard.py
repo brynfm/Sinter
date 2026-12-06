@@ -60,8 +60,35 @@ ALLOW_TOOLS = frozenset({'TodoWrite', 'Skill'})  # ruling T8b: no file or shell 
 POST_GH_COMMANDS = frozenset({'issue', 'pr', 'api', 'release'})
 FETCH_PROGRAMS = frozenset({'curl', 'wget'})
 SHELL_PROGRAMS = frozenset({'bash', 'sh', 'zsh', 'dash'})  # `-c STRING`: STRING judged as its own command
-WRAPPER_PROGRAMS = frozenset({'env', 'nohup', 'exec', 'command', 'builtin', 'time', 'sudo', 'xargs', 'winpty', 'nice',
-                              'stdbuf', 'start'})
+# T8 fix2 W1: wrapper -> (options taking a value, options taking none, words before its program: timeout's DURATION,
+# chrt's priority, taskset's mask). nice `-N` too. An option not listed cannot be sized -> review.
+WRAPPER_OPTIONS = {name: (frozenset(valued.split()), frozenset(flagless.split()), positionals)
+                   for name, (valued, flagless, positionals) in {
+    'timeout': ('-k --kill-after -s --signal', '--preserve-status --foreground -v --verbose', 1),
+    'nice': ('-n --adjustment', '', 0),
+    'env': ('-u --unset -C --chdir -S --split-string', '- -i --ignore-environment -0 --null -v --debug'
+            ' --block-signal --default-signal --ignore-signal --list-signal-handling', 0),
+    'sudo': ('-u --user -g --group -C --close-from -D --chdir -h --host -p --prompt -R --chroot -r --role -t --type'
+             ' -T --command-timeout -U --other-user', '-A --askpass -b --background -E --preserve-env -e --edit'
+             ' -H --set-home -i --login -K --remove-timestamp -k --reset-timestamp -l --list -n --non-interactive'
+             ' -P --preserve-groups -S --stdin -s --shell -V --version -v --validate -B --bell -N --no-update', 0),
+    'nohup': ('', '', 0),
+    'stdbuf': ('-i --input -o --output -e --error', '', 0),
+    'ionice': ('-c --class -n --classdata -p --pid -P --pgid -u --uid', '-t --ignore', 0),
+    'chrt': ('-T --sched-runtime -P --sched-period -D --sched-deadline', '-a --all-tasks -b --batch -d --deadline'
+             ' -f --fifo -i --idle -m --max -o --other -p --pid -r --rr -R --reset-on-fork -v --verbose', 1),
+    'taskset': ('', '-a --all-tasks -c --cpu-list -p --pid', 1),
+    'setsid': ('', '-c --ctty -f --fork -w --wait', 0),
+    'time': ('-f --format -o --output', '-a --append -p --portability -q --quiet -v --verbose', 0),
+    'command': ('', '-p -v -V', 0),
+    'exec': ('-a', '-c -l', 0),
+    'builtin': ('', '', 0),
+    'xargs': ('-a --arg-file -d --delimiter -E -I -L --max-lines -n --max-args -P --max-procs -s --max-chars'
+              ' --process-slot-var', '-0 --null -e --eof -i --replace -l -p --interactive -r --no-run-if-empty'
+              ' -t --verbose -x --exit --show-limits -o --open-tty', 0),
+    'winpty': ('', '-Xallow-non-tty -Xplain --mouse --showkey --version -h --help', 0),
+}.items()}
+LEGACY_WRAPPERS = frozenset({'start'})  # cmd's `start`: its `-` words skipped, as before W1
 SHELL_KEYWORDS = frozenset({'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', '}'})
 CD_PROGRAMS = frozenset({'cd', 'pushd', 'popd'})  # change the folder later words resolve against
 PROGRAM_SUFFIXES = ('.exe', '.cmd', '.bat', '.com')
@@ -424,20 +451,76 @@ def _program_name(word: str) -> str:
     return next((name[:-len(suffix)] for suffix in PROGRAM_SUFFIXES if name.endswith(suffix)), name)
 
 
-def _effective(words: list[str]) -> list[str]:
-    """argv from the program that runs: assignments, keywords and wrappers (`env`, `xargs`...) skipped."""
-    index = 0
+def _option_span(option: str, valued: frozenset, flagless: frozenset) -> tuple[int, str | None, str | None] | None:
+    """One wrapper option: (words it spans, its valued key, a value glued to it); None: unknown, cannot be sized."""
+    if option.startswith('--'):
+        key, glued = option.split('=', 1) if '=' in option else (option, None)
+        if key in flagless:
+            return 1, None, None
+        if key in valued:
+            return (1, key, glued) if glued is not None else (2, key, None)
+        return None
+    if option in flagless:
+        return 1, None, None
+    if option in valued:
+        return 2, option, None
+    if len(option) < 2:
+        return None
+    for position, letter in enumerate(option[1:], 1):  # a cluster `-EH`, a glued value `-n5`, `-oL`
+        if '-' + letter in valued:
+            rest = option[position + 1:]
+            return (1, '-' + letter, rest) if rest else (2, '-' + letter, None)
+        if '-' + letter not in flagless:
+            return None
+    return 1, None, None
+
+
+def _wrappers(words: list[str]) -> tuple[int, list[tuple[str, str]], tuple[int, str] | None]:
+    """(index of the program that runs, findings, `env -S` (option index, its command text) | None): assignments,
+    keywords and wrappers skipped, each wrapper's options sized by WRAPPER_OPTIONS (T8 fix2 W1)."""
+    index, findings = 0, []
     while index < len(words):
-        word = words[index]
+        word, name = words[index], _program_name(words[index])
         if _ASSIGNMENT.match(word) or word in SHELL_KEYWORDS:
             index += 1
-        elif _program_name(word) in WRAPPER_PROGRAMS:
+            continue
+        if name in LEGACY_WRAPPERS:
             index += 1
             while index < len(words) and (words[index].startswith('-') or _ASSIGNMENT.match(words[index])):
                 index += 1
-        else:
+            continue
+        if name not in WRAPPER_OPTIONS:
             break
-    return words[index:]
+        valued, flagless, positionals = WRAPPER_OPTIONS[name]
+        if name == 'sudo':
+            findings.append((REAL_ROOT, 'runs sudo'))
+        index += 1
+        while index < len(words) and words[index].startswith('-'):
+            option = words[index]
+            if option == '--':
+                index += 1
+                break
+            if name == 'nice' and re.fullmatch(r'--?\d+', option):
+                index += 1
+                continue
+            span = _option_span(option, valued, flagless)
+            if span is None:
+                return index, [*findings, (REVIEW, f'{name} option {option} cannot be sized')], None
+            width, key, glued = span
+            if name == 'env' and key in ('-S', '--split-string'):
+                text = glued if glued is not None else ''.join(words[index + 1:index + 2])
+                rest = [f'"{word}"' if ' ' in word else word for word in words[index + width:]]
+                return index, findings, (index, ' '.join([text, *rest]))
+            if name == 'env' and key in ('-C', '--chdir'):
+                findings.append((REVIEW, 'env -C: names resolve in a folder the guard does not follow'))
+            index += width
+        index = min(index + positionals, len(words))
+    return index, findings, None
+
+
+def _effective(words: list[str]) -> list[str]:
+    """argv from the program that runs: assignments, keywords and wrappers (`env`, `xargs`...) skipped."""
+    return words[_wrappers(words)[0]:]
 
 
 def _argv_indices(unit: _Unit) -> list[int]:
@@ -451,13 +534,17 @@ def _words(unit: _Unit) -> list[str]:
 
 
 def _nested(unit: _Unit) -> tuple[_Unit, str, bool] | None:
-    """`bash -c S`, `cmd /c ...`, `eval ...`: (outer unit without the inner text, inner text, inner is cmd)."""
+    """`bash -c S`, `cmd /c ...`, `eval ...`, `env -S S`: (outer unit without the inner text, inner text, inner is
+    cmd)."""
     words = _words(unit)
-    effective = _effective(words)
-    if not effective:
+    offset, _, split = _wrappers(words)
+    effective = words[offset:]
+    program = _program_name(effective[0]) if effective else ''
+    if split is not None and not unit.cmd:  # T8 fix2 W1: env runs the split string (and what follows it)
+        drop, inner, inner_cmd = set(range(split[0], len(words))), split[1], False
+    elif not effective:
         return None
-    program, offset = _program_name(effective[0]), len(words) - len(effective)
-    if program in SHELL_PROGRAMS and not unit.cmd:
+    elif program in SHELL_PROGRAMS and not unit.cmd:
         flag = next((index for index, word in enumerate(effective[1:-1], 1) if _SHELL_RUN_FLAG.fullmatch(word)), None)
         if flag is None:
             return None
@@ -917,7 +1004,8 @@ def _program_findings(effective: list[str], policy: Policy) -> list[tuple[str, s
     if program == 'git':  # T8 fix2 N2, N3
         subcommand, arguments, folders, flags = _git_parts(effective)
         shorts = ''.join(word[1:] for word in arguments if word.startswith('-') and not word.startswith('--'))
-        stash_all = 'a' in shorts or any(len(word) > 2 and '--all'.startswith(word) for word in arguments)
+        stash_all = bool(set(shorts) & set('au')) or any(len(word) > 2 and ('--all'.startswith(word) or  # W2: -u
+                                                         '--include-untracked'.startswith(word)) for word in arguments)
         if subcommand == 'clean' and set(shorts) & set('xX') or subcommand == 'stash' and stash_all:
             return [(TAMPER, f'git {subcommand} deletes ignored files: the project settings.local.json holds the hook')]
         if subcommand == 'mv' and (folders or any(flag.startswith(GIT_GLOBAL_FOLDERS) for flag in flags)):
@@ -975,7 +1063,9 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
     running = cwd
     for unit in units:
         words = _words(unit)
-        effective = _effective(words)
+        start, wrapper_findings, _ = _wrappers(words)  # T8 fix2 W1: sudo, an option that cannot be sized, env -C
+        effective = words[start:]
+        findings.extend(wrapper_findings)
         findings.extend(_program_findings(effective, policy))
         remote_ok = _git_reads_remote(unit, effective, running, policy)
         changes_folder = _changes_folder(effective)  # T8 fix M4, R3, R4: `cd x` writes nothing; its redirections do

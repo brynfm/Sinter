@@ -430,6 +430,41 @@ SHELL_FORM_ROWS = [
     ('cd "' + PY + '" && python foo', guard.REAL_ROOT),
     # T8 fix2 M2: the lexer has no `$'...'` form: its `\\'` ends the quote, the rest cannot be placed.
     ("cat $'a\\'b'", guard.REVIEW),
+    # T8 fix2 W1: wrappers sized option by option: the real program behind them is judged; an unknown option -> review.
+    ('timeout 60 setx X 1', guard.REAL_ROOT),
+    ('nice -n 5 reg add HKCU', guard.REAL_ROOT),
+    ('env -S "rm -rf /c/Users/real/.claude"', guard.REAL_ROOT),
+    ('sudo ls', guard.REAL_ROOT),
+    ('timeout 5 rm -rf ~/dev', guard.TAMPER),
+    ('env -u X rm -rf ~/dev', guard.TAMPER),
+    ('nohup rm -rf ~/dev &', guard.TAMPER),
+    ('stdbuf -oL rm -rf ~/dev', guard.TAMPER),
+    ('timeout --weird 5 rm x', guard.REVIEW),
+    ('timeout 60 git clone ' + REMOTE + ' "' + SINTER + '"', guard.ALLOW),
+    ('env FOO=1 ls', guard.ALLOW),
+    ('timeout -k 5 --signal=KILL --preserve-status 60 rm -rf ~/dev', guard.TAMPER),
+    ('nice -5 setx X 1', guard.REAL_ROOT),
+    ('nice --adjustment=5 setx X 1', guard.REAL_ROOT),
+    ('env -i --unset=X -0 setx X 1', guard.REAL_ROOT),
+    ('env --split-string="setx X 1"', guard.REAL_ROOT),
+    ('env -C ~ rm -rf dev', guard.TAMPER),  # `~` itself is a path word of the rm
+    ('env -C ~/sinter rm -rf ../dev', guard.REVIEW),
+    ('sudo -u x -g y -E ls', guard.REAL_ROOT),
+    ('ionice -c 3 -n7 rm -rf ~/dev', guard.TAMPER),
+    ('chrt -b 0 setx X 1', guard.REAL_ROOT),
+    ('taskset -c 0 setx X 1', guard.REAL_ROOT),
+    ('setsid -f rm -rf ~/dev', guard.TAMPER),
+    ('time -p setx X 1', guard.REAL_ROOT),
+    ('exec -a x setx X 1', guard.REAL_ROOT),
+    ('command -p setx X 1', guard.REAL_ROOT),
+    ('nohup timeout 5 nice -n 1 setx X 1', guard.REAL_ROOT),
+    ('ls | xargs -n 1 setx', guard.REAL_ROOT),
+    ('nice -n 5 --weird rm x', guard.REVIEW),
+    ('winpty python x.py', guard.ALLOW),
+    # T8 fix2 W2: git stash -u stashes away untracked files (a settings.local.json not ignored) like -a.
+    ('git stash -u', guard.TAMPER),
+    ('git stash push --include-untracked', guard.TAMPER),
+    ('git stash push -ku', guard.TAMPER),
 ]
 
 
