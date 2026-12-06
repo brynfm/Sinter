@@ -478,6 +478,23 @@ def pi_file_lock(path: Path, now: datetime, busy_text: str, wait_seconds: float)
         finally:
             _HELD[key] -= 1
         return
+    with _one_take(path, now, busy_text, wait_seconds):
+        yield
+
+
+@contextlib.contextmanager
+def pid_lock(path: Path, now: datetime, wait: float, busy: str) -> Iterator[None]:
+    """pi_file_lock without the nesting: held by this thread too -> waited `wait` seconds, then Refusal(busy, with
+    {holder} and {path}), as from any other holder (a second join in one process, j353 I1). No stale age: a holder may
+    hold it for minutes."""
+    with _one_take(path, now, busy, wait):
+        yield
+
+
+@contextlib.contextmanager
+def _one_take(path: Path, now: datetime, busy_text: str, wait_seconds: float) -> Iterator[None]:
+    """The lock file taken once for the body; _HELD marks it this thread's, so a take that finds it here waits."""
+    key = (os.path.normcase(os.path.abspath(path)), threading.get_ident())
     mine = {'pid': os.getpid(), 'start': process_creation_time(os.getpid()), 'view': pid_view(),
             'thread': threading.get_ident(), 'time': _stamp(now)}
     _take(path, mine, busy_text, wait_seconds)

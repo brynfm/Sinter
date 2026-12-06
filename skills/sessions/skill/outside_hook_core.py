@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -47,6 +48,7 @@ COST_DAY_FORMAT = '%Y-%m-%d'  # COST_BY_DAY keys: local calendar day
 COST_MONTH_FORMAT = '%Y-%m'  # COST_BY_MONTH_PROVIDER keys: local calendar month
 STAMP_FORMAT = '%Y-%m-%dT%H:%M:%SZ'  # sessions_base.STAMP_FORMAT
 SESSIONS_FOLDER = 'sessions'
+SCRATCH_FOLDER = 'sinter-pi'  # under the OS temp folder: a bound Pi row's second write root (Pi spec D6)
 
 # -- lock and write: ag_hook's values (spec D5 proposals), copied; ag_hook keeps its own until j361 -------------------
 LOCK_WAIT_S = 0.2
@@ -174,6 +176,14 @@ def state_file(state_folder: Path, row: str) -> Path:
     if not ROW_ID.fullmatch(row):
         raise ValueError(f'not a row id: {row!r}')
     return state_folder / SESSIONS_FOLDER / f'{row}.json'
+
+
+def scratch_dir(row: str) -> Path:
+    """A bound Pi row's scratch folder, <OS temp>/sinter-pi/<row id> (spec D6: write and edit allowed there besides
+    its tree). A name that is not a row id -> ValueError, as state_file."""
+    if not ROW_ID.fullmatch(row):
+        raise ValueError(f'not a row id: {row!r}')
+    return Path(tempfile.gettempdir()) / SCRATCH_FOLDER / row
 
 
 def lock_file(state: Path) -> Path:

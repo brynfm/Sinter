@@ -263,6 +263,18 @@ def test_the_plan_notes_a_rule_or_skill_that_runs_sessions_py_without_the_sessio
     assert 'needs the sessions skill' not in world.run('install', '--machine', 'home')[1]
 
 
+def test_the_plan_notes_the_worktree_hook_without_the_sessions_skill(tmp_path):
+    """T4b-M6: hooks/worktree-create.py loads the sessions skill's room check; without the skill it refuses every tree."""
+    world = World(tmp_path)
+    world.sinter_file('skills/sessions/skill/SKILL.md', 'S')
+    world.shared({'hooks': {'WorktreeCreate': [{'hooks': [
+        {'type': 'command', 'command': '{python} "{claude}/hooks/worktree-create.py"'}]}]}})
+    world.machine({'root': 'C:/Dev', 'skills': [], 'rules': ['one']})
+    assert '  note: hook worktree-create needs the sessions skill' in world.run('install', '--machine', 'home')[1]
+    world.machine({'root': 'C:/Dev', 'skills': ['sessions'], 'rules': ['one']})
+    assert 'needs the sessions skill' not in world.run('install', '--machine', 'home')[1]
+
+
 def test_the_machines_own_part_ends_claude_md_and_is_never_recorded(tmp_path):
     world = World(tmp_path)
     without = items_of(world)['CLAUDE.md'].new

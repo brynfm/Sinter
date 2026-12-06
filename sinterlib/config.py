@@ -721,11 +721,13 @@ def _without_absent_skills(ctx: Context, merged: dict) -> dict:
 
 
 SESSIONS_SCRIPT = b'sessions.py'
+WORKTREE_HOOK = 'hooks/worktree-create.py'  # loads the sessions skill's room check (sessions_room.py, j353 R7)
 
 
 def sessions_notes(ctx: Context) -> list[str]:
     """A-F2: each rule or skill (SKILL.md) of the list that names sessions.py while the list installs no sessions
-    skill, as `rule <name>` / `skill <name>`; the Claude plan shows each as a note."""
+    skill, as `rule <name>` / `skill <name>`; the WorktreeCreate hook too (`hook worktree-create`: without the skill
+    it refuses every tree, T4b-M6). The Claude plan shows each as a note."""
     if ctx.harness != CLAUDE or 'sessions' in skill_names(ctx):
         return []
     found = [f'rule {name}' if name != OWN_PART else f'sinter/{OWN_RULES_FILE}'
@@ -734,6 +736,12 @@ def sessions_notes(ctx: Context) -> list[str]:
         parts = path.split('/')
         if len(parts) == 3 and parts[2] == 'SKILL.md' and SESSIONS_SCRIPT in want.data:
             found.append(f'skill {parts[1]}')
+    hooks = desired_settings(ctx).get('hooks')
+    commands = [hook.get('command') for groups in (hooks.values() if isinstance(hooks, dict) else ())
+                if isinstance(groups, list) for group in groups if isinstance(group, dict)
+                for hook in group.get('hooks') or () if isinstance(hook, dict)]
+    if any(isinstance(command, str) and WORKTREE_HOOK in command.replace('\\', '/') for command in commands):
+        found.append('hook worktree-create')
     return found
 
 

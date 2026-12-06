@@ -4,6 +4,7 @@ same-user writable: every print path sanitises again. Part of sessions.py, one m
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
@@ -17,7 +18,7 @@ from typing import Any
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (  # TEXT_MAX: one cap for every filed text; the mod's FILED_TEXT_MAX matches (test_mod_parity)
     AGREEMENT, _clock, JOB_HANDLE, NOT_SET_UP, process_state, Refusal, ROLE_UNREADABLE, State, _stamp, TEXT_MAX, Who)
-from sessions_outside_rows import harness_of, is_outside, PI, PI_HARNESS, state_folder, write_bound
+from sessions_outside_rows import harness_of, is_outside, PI, PI_HARNESS, state_folder
 from sessions_coordination import Coordinator, holder_record, _holds_role, project_coordinator, _tidied_queue
 from sessions_day import _take_back
 from sessions_directory import build_directory, Caller, find_caller, _session_caller
@@ -508,16 +509,17 @@ def run_release(root: Path, env: Mapping[str, str], now: datetime, name: str, fo
         if started is not None and not force:
             raise Refusal(RELEASE_RUNNING.format(name=wanted, id=started))
         taken = _take_back(coordinator, directory, Who(wanted, bound['sessionId']), now)  # reads only
-        if harness_of(bound['sessionId']) == PI:  # R5, T2b-M3: `bound` cleared before the first write
-            write_bound(state_folder(PI, env), bound['sessionId'], project, None)
-        store.write_session(conn, {**bound, 'name': None, 'updatedAt': stamp}, stamp)
-        data = {**coordinator.data, **(taken.changes if taken.grant is not None or taken.removed else {})}
-        queue = _tidied_queue(data, files, now)
-        store.write_coordinator(conn, {**{key: value for key, value in data.items() if key != 'queue'},
-                                       **({'queue': queue} if queue else {})}, stamp)
-        into = store.party(conn, caller.session_id, None)
-        mine = directory.display.get(caller.session_id) or caller.session_id[:8]
-        moved = store.reown_open_jobs(conn, gone, into, stamp, owner_name=mine) if gone is not None else []
+        import sessions_pi_session as trees  # call time: it sits above this module
+        with trees.bound_cleared(state_folder(PI, env), bound['sessionId'], project) \
+                if harness_of(bound['sessionId']) == PI else contextlib.nullcontext():  # R5, T2b-M3, T4b-M1
+            store.write_session(conn, {**bound, 'name': None, 'updatedAt': stamp}, stamp)
+            data = {**coordinator.data, **(taken.changes if taken.grant is not None or taken.removed else {})}
+            queue = _tidied_queue(data, files, now)
+            store.write_coordinator(conn, {**{key: value for key, value in data.items() if key != 'queue'},
+                                           **({'queue': queue} if queue else {})}, stamp)
+            into = store.party(conn, caller.session_id, None)
+            mine = directory.display.get(caller.session_id) or caller.session_id[:8]
+            moved = store.reown_open_jobs(conn, gone, into, stamp, owner_name=mine) if gone is not None else []
     released = RELEASED_PI if harness_of(bound['sessionId']) == PI else RELEASED
     print('\n'.join([released.format(
         name=wanted, role=wanted.split(':', 1)[1],

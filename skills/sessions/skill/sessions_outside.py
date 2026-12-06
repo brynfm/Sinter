@@ -35,7 +35,7 @@ from sessions_files import (_claim, _input_text, load_session_files, _payload, p
                             Start, _writing)
 from sessions_mode import SHARE_SPENT
 from sessions_park import Park, park_of
-from sessions_pi_caller import PI_BOTH_MARKERS, PI_NO_SESSION_ID, PI_SESSION_ENV, pi_project
+from sessions_pi_caller import PI_NO_SESSION_ID, PI_SESSION_ENV, pi_project
 from sessions_store import Connection, sanitize, title_of
 
 CONVERSATION_MAX = 256  # an outside id's cap (ANTIGRAVITY_CONVERSATION_ID measured: a 36-character UUID)
@@ -96,6 +96,7 @@ class Harness:
     locate: Callable[[Mapping[str, str], Path], Path] | None = None  # (env, cwd) -> project, with its own set-up and
     # coordinator checks; None: cwd's project root
     own_tree: bool = False  # Pi spec D3 [I5]: join makes the row's worktree and writes state `bound` (R5)
+    branch: str = ''  # an own-tree row's branch, {role} filled: the briefing's {branch}
 
     @property
     def busy_stale_s(self) -> int:
@@ -164,9 +165,11 @@ PI = Harness(
     env_id=PI_SESSION_ENV,
     prefix_file=Path(__file__).with_name('pi-command.json'),  # sinter.py install writes it (plan R6), never a verb
     protected=AG.protected + ('.pi/', 'AGENTS.md'),
-    locate=pi_project, own_tree=True,
+    locate=pi_project, own_tree=True, branch=PI_BRANCH,
     texts=Texts(
-        only=PI_BOTH_MARKERS, no_id=PI_NO_SESSION_ID,
+        only=('`pi session` verbs are for a Pi session; this runs under Claude Code (CLAUDE_CODE_SESSION_ID is set, or '
+              'Claude Code runs above this process). A Claude session uses the other sessions.py verbs.'),
+        no_id=PI_NO_SESSION_ID,
         other_name=('This Pi session is joined as {held}: one session, one name. To take {name} instead, run `pi '
                     'session leave` first (refused while {held} owns open jobs).'),
         bound=('{name} is bound to another Pi session. It frees when that session runs `pi session leave`, or when '
@@ -192,20 +195,22 @@ PI = Harness(
         no_prefix=('No pi-command.json beside sessions.py, so the exact command line is unknown: ask the user to run '
                    'sinter.py install, which writes the line there.'),
         briefing="""You joined this project's board as {name} (project {project}).
-Your own tree: {tree}, branch {branch}. Start Pi in that folder; change and commit files only there (the board still
-resolves to the project). When you next start work after a landing, rebase your tree onto main first.
+Your own tree: {tree}, branch {branch}. Work in that folder: give write and edit paths inside it, start each bash
+command with a cd into it; change and commit files only there (the board still resolves to the project). When you next
+start work after a landing, rebase your tree onto main first.
+Your scratch folder: {scratch}, for files that are not the work (a done report): never in the tree, never committed.
 Protected: inside your tree, never change {protected} (each a whole path part, at any depth below the tree).
-With Sinter's Pi extension, write and edit stay inside your own tree. bash and powershell, and other tools (MCP, other
-extensions' tools), are not checked: they can write anywhere, so keep their writes inside your tree yourself. A
-session restarted with -ne (no extensions) stays joined, but then nothing is checked and no Sinter lines arrive: when
-a turn starts without Sinter lines, run {prefix} pi session inbox first.
+With Sinter's Pi extension, write and edit stay inside your own tree and your scratch folder. bash and powershell, and
+other tools (MCP, other extensions' tools), are not checked: they can write anywhere, so keep their writes inside those
+two folders yourself. A session restarted with -ne (no extensions) stays joined, but then nothing is checked and no
+Sinter lines arrive: when a turn starts without Sinter lines, run {prefix} pi session inbox first.
 {main_thread}
 Board commands (T = one line of text, quoted; F = a file):
 - every turn, first, before other work: {prefix} pi session inbox
 - what you are doing: {prefix} pi session status --doing T
 - a question for the user, or what blocks you: {prefix} pi session status --stuck T --on user
 - before you start a job: {prefix} pi session go --entry j<id>
-- a job finished, your report in F (name your branch and commit): {prefix} pi session done j<id> --note-file F
+- a job finished, report in F (scratch folder; name branch and commit): {prefix} pi session done j<id> --note-file F
 - this session stops working here: {prefix} pi session leave""",
         added=("Added {name}: a Pi session with Sinter's Pi extension joins the board as it (pi session join); you "
                "clear each report it files."),
@@ -285,13 +290,15 @@ def command_prefix(path: Path) -> str | None:
 
 
 def briefing(name: str, prefix: str | None, harness: Harness, project: Path | None = None,
-             tree: Path | None = None) -> str:
+             tree: Path | None = None, scratch: Path | None = None) -> str:
     """What join prints: the name, the protected set, the main-thread rule and the exact command lines (an own-tree
-    harness: its project, tree and branch too); no prefix -> a bare sessions.py and the harness's no_prefix line."""
+    harness: its project, tree, branch and scratch folder too); no prefix -> a bare sessions.py and the harness's
+    no_prefix line."""
     texts, role = harness.texts, name[len(harness.name_prefix):]
     text = texts.briefing.format(name=name, protected=', '.join(harness.protected), main_thread=texts.main_thread,
                                  prefix=prefix or BARE_PREFIX, project=project.as_posix() if project else '',
-                                 tree=tree.as_posix() if tree else '', branch=PI_BRANCH.format(role=role))
+                                 tree=tree.as_posix() if tree else '', branch=harness.branch.format(role=role),
+                                 scratch=scratch.as_posix() if scratch else '')
     return text if prefix is not None else f'{text}\n{texts.no_prefix}'
 
 
@@ -329,7 +336,8 @@ def run_join(caller: OutsideCaller, role: str, now: datetime, harness: Harness) 
     if not valid_name(name):
         raise Refusal(BAD_ROLE.format(role=_one_line(role)))
     if harness.own_tree:
-        return _join_own_tree(caller, name, now, harness)
+        import sessions_pi_session as trees  # call time: it sits above this part
+        return trees.join_own_tree(caller, name, now, harness)
     stamp = _stamp(now)
     with _writing(caller.project) as conn:
         if name not in store.externals(conn):
@@ -355,64 +363,11 @@ def _state_of(caller: OutsideCaller) -> Path:
     return caller.state
 
 
-class _NameBound(Refusal):
-    """The name bound to another row (texts.bound): a join losing that race keeps the role's tree (the winner's)."""
-
-
-def _join_checks(row: str, name: str, kept: Collection[str], payloads: list[dict], harness: Harness) -> None:
-    """run_join's refusals, in its order: no such role, another name held by this row, the name bound elsewhere."""
-    if name not in kept:
-        raise Refusal(UNKNOWN_ROLE.format(name=name))
-    held = (_own_payload(payloads, row) or {}).get('name')
-    if isinstance(held, str) and held and held != name:
-        raise Refusal(harness.texts.other_name.format(held=_one_line(held), name=name))
-    if any(payload.get('name') == name and payload['sessionId'] != row for payload in payloads):
-        raise _NameBound(harness.texts.bound.format(name=name))
-
-
-def _join_own_tree(caller: OutsideCaller, name: str, now: datetime, harness: Harness) -> int:
-    """Pi join (ruling T4b-b): the checks on a read; the extension seen (R4); the tree (git under no DB write); then
-    the row in its own write transaction, the checks again, `bound` written under the state lock before it commits
-    (R5). A failure after the tree removes what this join made (not when another row won the name: its tree). Same
-    session, same name: the tree kept or remade, `bound` rewritten, no row write."""
-    with _reading(caller.project) as conn:
-        kept, payloads = (store.externals(conn), store.read_sessions(conn)) if conn is not None else ([], [])
-    _join_checks(caller.row_id, name, kept, payloads, harness)
-    folder = _state_of(caller)
-    if outside_rows.row_state(folder, caller.row_id, caller.project).extension_seen is None:
-        raise Refusal(NO_EXTENSION)
-    import sessions_pi_session as trees  # call time: it sits above this part; tests replace make_tree
-    role, made = name[len(harness.name_prefix):], list[str]()
-    tree = trees.make_tree(caller.project, role, made)
-    bound, written = outside_rows.Bound(name, str(tree)), False
-    try:
-        if caller.name == name:
-            outside_rows.write_bound(folder, caller.row_id, caller.project, bound)
-        else:
-            stamp = _stamp(now)
-            with _writing(caller.project) as conn:
-                payloads = store.read_sessions(conn)
-                _join_checks(caller.row_id, name, store.externals(conn), payloads, harness)
-                own = _own_payload(payloads, caller.row_id) or _payload(None, caller.row_id)
-                store.write_session(conn, {**own, 'name': name, 'pid': None, 'procStart': None,
-                                           'cwd': str(caller.project), 'updatedAt': stamp}, stamp)
-                outside_rows.write_bound(folder, caller.row_id, caller.project, bound)
-                written = True
-    except BaseException as error:
-        if written:  # the commit failed after `bound`: take it back
-            with contextlib.suppress(Refusal):
-                outside_rows.write_bound(folder, caller.row_id, caller.project, None)
-        if not isinstance(error, _NameBound):
-            trees.drop_tree(caller.project, role, made)
-        raise
-    _print_briefing(name, caller.project, harness, tree)
-    return 0
-
-
-def _print_briefing(name: str, project: Path, harness: Harness, tree: Path | None = None) -> None:
+def _print_briefing(name: str, project: Path, harness: Harness, tree: Path | None = None,
+                    scratch: Path | None = None) -> None:
     """The briefing, then (AG: the bridge feeds Antigravity's rules) one line when the project's rules bridge is
     missing or stale (an outside session cannot run bridge: it names who does)."""
-    print(briefing(name, command_prefix(harness.prefix_file), harness, project, tree))
+    print(briefing(name, command_prefix(harness.prefix_file), harness, project, tree, scratch))
     if harness.key != outside_rows.AG:
         return
     try:
@@ -436,9 +391,10 @@ def run_leave(caller: OutsideCaller, now: datetime, harness: Harness) -> int:
             raise Refusal(harness.texts.leave_open.format(name=caller.name,
                                                           jobs=', '.join(f"j{job['id']}" for job in jobs)))
         own = _own_payload(store.read_sessions(conn), caller.row_id) or _payload(None, caller.row_id)
-        if harness.own_tree:  # R5, T2b-M3: `bound` cleared before the write; a refused lock changes nothing
-            outside_rows.write_bound(_state_of(caller), caller.row_id, caller.project, None)
-        store.write_session(conn, {**own, 'name': None, 'updatedAt': stamp}, stamp)
+        import sessions_pi_session as trees  # call time: it sits above this part
+        with trees.bound_cleared(_state_of(caller), caller.row_id, caller.project) if harness.own_tree \
+                else contextlib.nullcontext():  # R5, T2b-M3, T4b-M1: `bound` cleared before the write, back if it fails
+            store.write_session(conn, {**own, 'name': None, 'updatedAt': stamp}, stamp)
     print(harness.texts.left.format(name=caller.name))
     return 0
 

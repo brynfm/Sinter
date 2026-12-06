@@ -144,7 +144,7 @@ def project_main_tree(folder: Path) -> Path:
     """`folder`'s place in its repository's main tree (plan R3: sessions_land_state.main_tree refuses a linked
     worktree; this maps one): the first block of `git worktree list --porcelain` joined with `folder`'s path below
     its own tree's top. Not a folder, not in a repository, or a bare main -> `folder` itself (absolute). git
-    unreachable -> refused."""
+    unreachable, or its `worktree list` failing -> refused."""
     from sessions_worktrees import _blocks, _unquote  # function level: sessions_worktrees sits above this part
     place = Path(os.path.abspath(folder))
     if not place.is_dir():
@@ -153,7 +153,9 @@ def project_main_tree(folder: Path) -> Path:
     if top.returncode != 0 or not top.stdout.strip():
         return place
     listed = _pi_git(place, 'worktree', 'list', '--porcelain')
-    blocks = _blocks(listed.stdout) if listed.returncode == 0 else []
+    if listed.returncode != 0:  # T4b-M10: unanswered, never read as "not a linked tree"
+        raise Refusal(PI_GIT_FAILED.format(folder=place.as_posix(), error=listed.stderr.strip()))
+    blocks = _blocks(listed.stdout)
     if not blocks or 'worktree' not in blocks[0] or 'bare' in blocks[0]:
         return place
     try:

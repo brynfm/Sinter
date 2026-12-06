@@ -1,23 +1,30 @@
 """`pi session <verb>` (j353 spec D3): sessions_outside's verbs under its `PI` Harness, the PREFIX_FILE seam, the
-paste-once text `external add pi:<role>` prints, and a joined row's own worktree (make_tree: `.claude/worktrees/pi-<role>`
-on branch `pi/<role>`, through the WorktreeCreate hook's room check). Part of sessions.py, one module per area."""
+paste-once text `external add pi:<role>` prints, Pi's join (one lock per role, ruling T4b-d) with the row's own worktree
+(make_tree: `.claude/worktrees/pi-<role>` on branch `pi/<role>`, through the WorktreeCreate hook's room check), and
+`bound` cleared for leave and release. Part of sessions.py, one module per area."""
 
 from __future__ import annotations
 
 import argparse
 import contextlib
 import dataclasses
+import hashlib
 import os
 import shutil
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Collection, Iterator, Mapping
 from datetime import datetime
 from pathlib import Path
 
+import outside_hook_core as core
 import sessions_outside as outside
+import sessions_outside_rows as outside_rows
 import sessions_room
-from sessions_base import NO_WINDOW, Refusal
+import sessions_store as store
+from sessions_base import NO_WINDOW, Refusal, _stamp
+from sessions_files import _payload, _reading, _writing
 from sessions_pi_clone import MAX_TREE_MB, MIN_FREE_GB, SKIP_LFS  # parity-tested copies of the hook's values
+from sessions_pi_state import pid_lock
 from sessions_worktrees import _blocks, _unquote
 
 PREFIX_FILE = outside.PI.prefix_file  # the seam tests replace: each verb reads it at call time (harness())
@@ -25,7 +32,14 @@ TREE_GIT_SECONDS = 600  # a worktree add on a large repository; past it -> refus
 TREE_FIX = 'free disk space, or ask the coordinator for another way; the role stays unjoined'
 TREE_GIT_FAILED = 'Cannot make the tree {tree}: git {step} failed ({error}).'
 TREE_TAKEN = '{tree} is there but is no worktree of branch {branch}: ask the user to move it, then join again.'
+TREE_LOCKED = ('{tree} is locked ({reason}), maybe an add stopped part way: ask the user to look in it; if nothing there '
+               'is wanted, git worktree unlock "{tree}", then git worktree remove "{tree}"; then join again.')
+TREE_GONE = ('{tree} is a registered worktree with its folder gone: ask the user to run git worktree prune, then join '
+             'again.')
 BRANCH_ELSEWHERE = 'Branch {branch} is checked out in {where}: a joined Pi session needs it in {tree}.'
+JOIN_WAIT_SECONDS = 2.0  # a join of the same role holding its lock: waited this long, then JOIN_BUSY
+JOINS_FOLDER = 'joins'  # under the Pi state folder: the join locks
+JOIN_BUSY = 'Another join of {name} is under way ({holder}): join again when it ends. Its lock: {path}.'
 
 
 def harness() -> outside.Harness:
@@ -40,6 +54,113 @@ def added_text(name: str) -> str:
 def run_session(env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
     """`pi session <verb>`."""
     return outside.run_verb(env, now, args, harness())
+
+
+# -- join: one lock per role, the checks, the tree, the row ------------------------------------------------------------
+
+
+class NameBound(Refusal):
+    """The name bound to another row (texts.bound): a join losing that race keeps the role's tree (the winner's)."""
+
+
+def _join_checks(row: str, name: str, kept: Collection[str], payloads: list[dict], harness: outside.Harness) -> None:
+    """run_join's refusals, in its order: no such role, another name held by this row, the name bound elsewhere."""
+    if name not in kept:
+        raise Refusal(outside.UNKNOWN_ROLE.format(name=name))
+    held = (outside._own_payload(payloads, row) or {}).get('name')
+    if isinstance(held, str) and held and held != name:
+        raise Refusal(harness.texts.other_name.format(held=outside._one_line(held), name=name))
+    if any(payload.get('name') == name and payload['sessionId'] != row for payload in payloads):
+        raise NameBound(harness.texts.bound.format(name=name))
+
+
+def join_lock_file(state: Path, project: Path, role: str) -> Path:
+    """The role's join lock (ruling T4b-d, review I1): <pi state>/joins/<project key>-<role>.lock. Keyed by project
+    and role, the pair two joins race on (each joining session has a row id of its own)."""
+    key = hashlib.sha256(os.path.normcase(os.path.realpath(project)).encode('utf-8')).hexdigest()[:16]
+    return state / JOINS_FOLDER / f'{key}-{role}.lock'
+
+
+def join_own_tree(caller: outside.OutsideCaller, name: str, now: datetime, harness: outside.Harness) -> int:
+    """Pi join (rulings T4b-b, T4b-d): the role's join lock held from the read checks to the commit or the drop (a
+    second join meanwhile: refused, JOIN_BUSY, before any git); under it the checks on a read, the extension seen
+    (R4), the tree (git under no DB write), then the row in its own write transaction, the checks again, `bound`
+    written under the state lock before it commits (R5). Same session, same name: the tree kept or remade, `bound`
+    rewritten, no row write."""
+    folder, role = outside._state_of(caller), name[len(harness.name_prefix):]
+    busy = JOIN_BUSY.replace('{name}', name)  # pid_lock fills {holder} and {path}
+    with pid_lock(join_lock_file(folder, caller.project, role), now, JOIN_WAIT_SECONDS, busy):
+        tree = _join_locked(caller, name, now, harness, folder, role)
+    outside._print_briefing(name, caller.project, harness, tree, core.scratch_dir(caller.row_id))
+    return 0
+
+
+def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harness: outside.Harness, folder: Path,
+                 role: str) -> Path:
+    """join_own_tree's work under its lock. A failure after the tree removes what this join made, unless another row
+    won the name (its tree) or the row reads as committed (an error after the commit, T4b-M3)."""
+    with _reading(caller.project) as conn:
+        kept, payloads = (store.externals(conn), store.read_sessions(conn)) if conn is not None else ([], [])
+    _join_checks(caller.row_id, name, kept, payloads, harness)
+    if outside_rows.row_state(folder, caller.row_id, caller.project).extension_seen is None:
+        raise Refusal(outside.NO_EXTENSION)
+    made: list[str] = []
+    tree = make_tree(caller.project, role, made)
+    bound, written = outside_rows.Bound(name, str(tree)), False
+    try:
+        if caller.name == name:
+            outside_rows.write_bound(folder, caller.row_id, caller.project, bound)
+        else:
+            stamp = _stamp(now)
+            with _writing(caller.project) as conn:
+                payloads = store.read_sessions(conn)
+                _join_checks(caller.row_id, name, store.externals(conn), payloads, harness)
+                own = outside._own_payload(payloads, caller.row_id) or _payload(None, caller.row_id)
+                store.write_session(conn, {**own, 'name': name, 'pid': None, 'procStart': None,
+                                           'cwd': str(caller.project), 'updatedAt': stamp}, stamp)
+                outside_rows.write_bound(folder, caller.row_id, caller.project, bound)
+                written = True
+    except BaseException as error:
+        if written and _committed_name(caller.project, caller.row_id) == name:
+            raise  # committed: the join stands
+        if written:  # the commit failed after `bound`: take it back
+            with contextlib.suppress(Refusal):
+                outside_rows.write_bound(folder, caller.row_id, caller.project, None)
+        if not isinstance(error, NameBound):
+            drop_tree(caller.project, role, made)
+        raise
+    return tree
+
+
+def _committed_name(project: Path, row: str) -> str | None:
+    """The row's name as the database holds it now; None when unnamed, or unreadable (a failed commit, likelier)."""
+    try:
+        with _reading(project) as conn:
+            own = outside._own_payload(store.read_sessions(conn) if conn is not None else [], row) or {}
+    except Exception:  # noqa: BLE001 -- unreadable now: the caller undoes, as for a failed commit
+        return None
+    name = own.get('name')
+    return name if isinstance(name, str) else None
+
+
+@contextlib.contextmanager
+def bound_cleared(folder: Path, row: str, project: Path) -> Iterator[None]:
+    """Leave and release (R5, T2b-M3, T4b-M1), inside their write transaction: the row's `bound` removed under the core
+    lock (refused -> nothing changed), then the body (the row write and what follows it); the body failing -> `bound`
+    put back, best effort. A commit failing at the command's end (sessions_files._finish) is not seen here: accepted,
+    rare; the row stays named with `bound` gone until leave runs again."""
+    before = outside_rows.row_state(folder, row, project).bound
+    outside_rows.write_bound(folder, row, project, None)
+    try:
+        yield
+    except BaseException:
+        if before is not None:
+            with contextlib.suppress(Refusal):
+                outside_rows.write_bound(folder, row, project, before)
+        raise
+
+
+# -- the row's own worktree ------------------------------------------------------------------------------------------
 
 
 def _git(folder: Path, *args: str, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -57,7 +178,8 @@ def _same(one: Path, other: str) -> bool:
 
 def make_tree(project: Path, role: str, made: list[str] | None = None) -> Path:
     """The row's own worktree (spec D3 [I5]): <repository top>/.claude/worktrees/pi-<role> on branch pi/<role>. One
-    there on that branch: kept. A lone branch: attached. Else the branch made from the main tree's HEAD. A new tree
+    there on that branch, unlocked, its folder present: kept (locked or folder gone: refused, as the hook,
+    hooks/worktree-create.py). A lone branch: attached. Else the branch made from the main tree's HEAD. A new tree
     passes sessions_room.check_room first (cap, floor: sessions_pi_clone's parity-tested copies of the hook's);
     LFS files stay pointers. `made` gains 'tree' and 'branch' for what this call created (drop_tree removes them)."""
     top_run = _git(project, 'rev-parse', '--show-toplevel')
@@ -68,17 +190,23 @@ def make_tree(project: Path, role: str, made: list[str] | None = None) -> Path:
     listed = _git(top, 'worktree', 'list', '--porcelain')
     blocks = _blocks(listed.stdout) if listed.returncode == 0 else []
     here = next((block for block in blocks if _same(tree, _unquote(block.get('worktree', '')))), None)
-    if here is not None or tree.exists():
-        if here is not None and here.get('branch') == f'refs/heads/{branch}':
-            return tree
+    if here is not None:
+        if 'locked' in here:  # git locks `initializing` during add and leaves it when the add is killed
+            raise Refusal(TREE_LOCKED.format(tree=tree.as_posix(), reason=here['locked'] or 'no reason'))
+        if here.get('branch') != f'refs/heads/{branch}':
+            raise Refusal(TREE_TAKEN.format(tree=tree.as_posix(), branch=branch))
+        if not tree.is_dir():
+            raise Refusal(TREE_GONE.format(tree=tree.as_posix()))
+        return tree
+    if tree.exists():
         raise Refusal(TREE_TAKEN.format(tree=tree.as_posix(), branch=branch))
     elsewhere = next((block for block in blocks if block.get('branch') == f'refs/heads/{branch}'), None)
     if elsewhere is not None:
         raise Refusal(BRANCH_ELSEWHERE.format(branch=branch, where=_unquote(elsewhere.get('worktree', '')),
                                               tree=tree.as_posix()))
     lone = _git(top, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}').returncode == 0
-    refused = sessions_room.check_room(str(top), branch if lone else 'HEAD', MAX_TREE_MB, MIN_FREE_GB, TREE_FIX,
-                                       shutil.disk_usage)
+    refused = sessions_room.check_room(str(top), f'refs/heads/{branch}' if lone else 'HEAD', MAX_TREE_MB, MIN_FREE_GB,
+                                       TREE_FIX, shutil.disk_usage)
     if refused is not None:
         raise Refusal(refused)
     added = _git(top, 'worktree', 'add', *([str(tree), branch] if lone else ['-b', branch, str(tree), 'HEAD']),
@@ -93,14 +221,16 @@ def make_tree(project: Path, role: str, made: list[str] | None = None) -> Path:
 
 
 def drop_tree(project: Path, role: str, made: list[str]) -> None:
-    """Remove what make_tree made ('tree', 'branch'), best effort: a join that failed after it leaves nothing."""
+    """Remove what make_tree made ('tree', 'branch'), best effort: a join that failed after it leaves nothing. Called
+    under the role's join lock only, so the tree is this join's: `--force` twice removes it even locked (an add
+    stopped part way)."""
     if not made:
         return
     top_run = _git(project, 'rev-parse', '--show-toplevel')
     top = Path(top_run.stdout.strip()) if top_run.returncode == 0 and top_run.stdout.strip() else project
     tree = top / '.claude' / 'worktrees' / outside.PI_TREE.format(role=role)
     if 'tree' in made:
-        _git(top, 'worktree', 'remove', '--force', str(tree))
+        _git(top, 'worktree', 'remove', '--force', '--force', str(tree))
         with contextlib.suppress(OSError):
             shutil.rmtree(tree)
         _git(top, 'worktree', 'prune')

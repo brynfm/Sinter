@@ -291,7 +291,7 @@ def format_plan(ctx, items: list, vscode=None, command=None) -> list:
     flags that name this plan's list and root (default --machine <name>)."""
     command = f'--machine {ctx.machine_name}' if command is None else command
     out = [heading(ctx)]
-    out += [f'  note: {each} needs the sessions skill (it runs sessions.py; add "sessions" to "skills")'
+    out += [f'  note: {each} needs the sessions skill (it runs the skill\'s scripts; add "sessions" to "skills")'
             for each in sessions_notes(ctx)]
     listed = local_list_item(ctx)
     if listed is not None:

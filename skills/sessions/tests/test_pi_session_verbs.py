@@ -7,6 +7,8 @@ import importlib.util
 import json
 import os
 import shutil
+import sqlite3
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -16,9 +18,11 @@ import sessions_external as external
 import sessions_files
 import sessions_outside
 import sessions_outside_rows as outside_rows
+import sessions_pi_caller
 import sessions_pi_clone as pi_clone
 import sessions_pi_session
 import sessions_room
+from sessions_base import Refusal
 from helpers import (NOW, SID_C, START, alive, coordinated, coordinator_file, crew, git, git_project, me, sessions,
                      store, use_home)
 from outside_cases import pi_env
@@ -247,6 +251,9 @@ def test_briefing_names_tree_and_q4_line(pi_board, tmp_path, capsys):
     flat = ' '.join(out.split())  # the briefing wraps its lines
     assert tree_of(pi_board).resolve().as_posix() in out and 'branch pi/mapper' in flat
     assert 'write and edit stay inside your own tree' in flat
+    scratch = core.scratch_dir('pi-' + CHAT_A)  # T4b-M5: D6's second write root, from its source
+    assert scratch.as_posix() in flat and scratch.parent.name == 'sinter-pi'
+    assert 'Start Pi in that folder' not in flat and 'cd into it' in flat  # T4b-M12: what the model can do
     assert 'bash and powershell' in flat and 'MCP' in flat and 'other extensions' in flat and 'not checked' in flat
     assert 'restarted with -ne' in flat and 'stays joined' in flat
     assert f'{PREFIX} pi session inbox' in out and f'{PREFIX} pi session done j<id> --note-file F' in out
@@ -262,3 +269,194 @@ def test_briefing_no_prefix_file(pi_board, tmp_path, capsys, monkeypatch):
     assert 'sessions.py pi session inbox' in out and sessions_outside.PI.texts.no_prefix in out
     assert 'sinter.py install' in sessions_outside.PI.texts.no_prefix
     assert not missing.exists() and shipped.exists() == there  # R6: no verb writes the prefix file
+
+
+# -- fix round 1 (T4b review I1, I2, M1-M4, M10, M11) -------------------------------------------------------------------
+
+CHAT_B = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'
+
+
+def second_join_in_make_tree(tmp_path, monkeypatch, then=None):
+    """Join B runs while join A is inside make_tree (A's tree made, its row not written); then `then`. B's exit codes."""
+    real, codes, started = sessions_pi_session.make_tree, [], []
+
+    def racing(project, role, made=None):
+        tree = real(project, role, made)
+        if not started:  # A's call only: B's own make_tree (when it gets that far) runs plain
+            started.append(True)
+            codes.append(pi(tmp_path, 'join', '--role', ROLE, chat=CHAT_B))
+            if then is not None:
+                then()
+        return tree
+    monkeypatch.setattr(sessions_pi_session, 'make_tree', racing)
+    monkeypatch.setattr(sessions_pi_session, 'JOIN_WAIT_SECONDS', 0.05, raising=False)
+    return codes
+
+
+def test_second_join_of_a_role_refused_while_the_first_holds_its_lock(pi_board, tmp_path, capsys, monkeypatch):
+    """I1, ruling T4b-d: one lock per role, held from the read checks to the commit: a join arriving meanwhile is
+    refused before any git and removes nothing of the first's."""
+    second = second_join_in_make_tree(tmp_path, monkeypatch)
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    assert second == [2] and 'Another join of pi:mapper' in capsys.readouterr().out
+    assert named(pi_board) == NAME and named(pi_board, CHAT_B) is None and 'bound' not in state(CHAT_B)
+    assert (tree_of(pi_board) / 'a.txt').is_file() and has_branch(pi_board) and 'bound' in state()
+
+
+def test_join_failing_after_another_tried_leaves_no_row_without_its_tree(pi_board, tmp_path, capsys, monkeypatch):
+    """I1 scenario B: A's write fails (its bound refused) after B tried the role: B never committed meanwhile, so the
+    tree A removes is its own, held by no row."""
+    pi_env(CHAT_A)
+    monkeypatch.setattr(outside_rows, 'STATE_LOCK_WAIT_S', 0.05)
+    second = second_join_in_make_tree(
+        tmp_path, monkeypatch, then=lambda: core.lock_file(state_path()).write_text('', encoding='utf-8'))
+    assert pi(tmp_path, 'join', '--role', ROLE) == 2
+    assert second == [2] and 'stays locked' in capsys.readouterr().out
+    assert named(pi_board) is None and named(pi_board, CHAT_B) is None
+    assert not tree_of(pi_board).exists() and not has_branch(pi_board)
+
+
+def add_tree(board):
+    tree = tree_of(board)
+    assert git(board, 'worktree', 'add', '-q', '-b', 'pi/mapper', str(tree), 'HEAD').returncode == 0
+    return tree
+
+
+def half_checkout(board):
+    """What a killed `worktree add` leaves: registered, locked `initializing`, files missing."""
+    tree = add_tree(board)
+    assert git(board, 'worktree', 'lock', '--reason', 'initializing', str(tree)).returncode == 0
+    (tree / 'a.txt').unlink()
+    return tree
+
+
+def test_join_refuses_a_locked_tree(pi_board, tmp_path, capsys):
+    """I2: as hooks/worktree-create.py, a locked registration is refused, never bound; nothing removed."""
+    tree = half_checkout(pi_board)
+    assert pi(tmp_path, 'join', '--role', ROLE) == 2
+    flat = ' '.join(capsys.readouterr().out.split())
+    assert 'is locked (initializing)' in flat and 'git worktree unlock' in flat
+    assert named(pi_board) is None and 'bound' not in state()
+    assert tree.is_dir() and has_branch(pi_board)
+
+
+def test_join_refuses_a_registered_tree_whose_folder_is_gone(pi_board, tmp_path, capsys):
+    shutil.rmtree(add_tree(pi_board))
+    assert pi(tmp_path, 'join', '--role', ROLE) == 2
+    assert 'its folder gone' in ' '.join(capsys.readouterr().out.split())
+    assert named(pi_board) is None and 'bound' not in state()
+
+
+def test_drop_tree_removes_a_locked_half_checkout(pi_board):
+    """I2: `remove --force --force`: a locked tree this call made goes, its registration and branch with it."""
+    tree = half_checkout(pi_board)
+    sessions_pi_session.drop_tree(pi_board, ROLE, ['tree', 'branch'])
+    assert not tree.exists() and not has_branch(pi_board)
+    assert git(pi_board, 'worktree', 'list', '--porcelain').stdout.count('worktree ') == 1
+
+
+def run_failing(call):
+    try:
+        return call()
+    except sqlite3.Error:
+        return None
+
+
+def failing_write(*args, **kwargs):
+    raise sqlite3.OperationalError('disk I/O error')
+
+
+def test_leave_puts_bound_back_when_its_row_write_fails(pi_board, tmp_path, monkeypatch):
+    """M1: `bound` cleared inside the write transaction comes back when the row write fails."""
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    monkeypatch.setattr(store, 'write_session', failing_write)
+    assert run_failing(lambda: pi(tmp_path, 'leave')) != 0
+    assert named(pi_board) == NAME and state()['bound']['name'] == NAME
+
+
+def test_release_puts_bound_back_when_its_row_write_fails(pi_board, tmp_path, monkeypatch):
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    env = {**me(tmp_path), 'CLAUDE_CODE_SESSION_ID': SID_C, 'CLAUDE_PID': '102'}
+    monkeypatch.setattr(store, 'write_session', failing_write)
+    assert run_failing(lambda: sessions_files._in_scope(lambda: external.run_release(
+        tmp_path, env, NOW, NAME, False, state_of=alive, in_chain=lambda pid: pid == 102))) != 0
+    assert named(pi_board) == NAME and state()['bound']['name'] == NAME
+
+
+def test_join_commit_failure_takes_everything_back(pi_board, tmp_path, monkeypatch):
+    """M2: the commit fails after `bound` was written: `bound` cleared, the new tree and branch removed, row unnamed."""
+    real, failed = store.commit, []
+
+    def commit(conn):
+        row = conn.execute('SELECT name FROM sessions WHERE conversation_id = ?', ('pi-' + CHAT_A,)).fetchone()
+        if row is not None and row['name'] == NAME and not failed:
+            failed.append(True)
+            raise sqlite3.OperationalError('disk I/O error')
+        return real(conn)
+    monkeypatch.setattr(store, 'commit', commit)
+    assert run_failing(lambda: pi(tmp_path, 'join', '--role', ROLE)) != 0
+    assert failed and named(pi_board) is None and 'bound' not in state()
+    assert not tree_of(pi_board).exists() and not has_branch(pi_board)
+
+
+def test_join_losing_the_name_at_its_write_keeps_the_tree(pi_board, tmp_path, capsys, monkeypatch):
+    """M2: another row holds the name by the write's re-check: the tree stays (the holder's), this row unnamed."""
+    real = sessions_pi_session.make_tree
+
+    def raced(project, role, made=None):
+        tree = real(project, role, made)
+        with sessions._writing(pi_board) as conn:
+            store.write_session(conn, {**sessions_files._payload(None, 'pi-' + CHAT_B), 'name': NAME,
+                                       'updatedAt': STAMP}, STAMP)
+        return tree
+    monkeypatch.setattr(sessions_pi_session, 'make_tree', raced)
+    assert pi(tmp_path, 'join', '--role', ROLE) == 2
+    assert 'bound to another Pi session' in capsys.readouterr().out
+    assert named(pi_board) is None and named(pi_board, CHAT_B) == NAME and 'bound' not in state()
+    assert tree_of(pi_board).is_dir() and has_branch(pi_board)
+
+
+def test_join_error_after_its_commit_keeps_the_join(pi_board, tmp_path, monkeypatch):
+    """M3: an error after the commit (moving imported files) is no failed commit: row, `bound` and tree stay."""
+    def broken(*args):
+        raise OSError('cannot move')
+    monkeypatch.setattr(sessions_files, '_move_imported', broken)
+    with pytest.raises(OSError):
+        pi(tmp_path, 'join', '--role', ROLE)
+    assert named(pi_board) == NAME and state()['bound']['name'] == NAME and tree_of(pi_board).is_dir()
+
+
+def test_pi_verb_under_claude_code_says_so(pi_board, tmp_path, capsys):
+    """M4: a Claude Code session without Pi markers is told the verb is a Pi session's, not about two markers."""
+    env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'CLAUDE_CODE_SESSION_ID': SID_C}
+    assert sessions.main(['pi', 'session', 'status', '--doing', 'x'], env, NOW) == 2
+    out = capsys.readouterr().out
+    assert sessions_outside.PI.texts.only in out and 'both Pi and Claude Code markers' not in out
+    assert 'Claude Code' in sessions_outside.PI.texts.only
+
+
+def test_project_main_tree_refuses_when_worktree_list_fails(repo, monkeypatch):
+    """M10: `worktree list` failing is PI_GIT_FAILED, never read as "not a linked tree"."""
+    real = sessions_pi_caller._pi_git
+
+    def failing(folder, *args):
+        if args[:2] == ('worktree', 'list'):
+            return subprocess.CompletedProcess(args, 128, '', 'fatal: list broken')
+        return real(folder, *args)
+    monkeypatch.setattr(sessions_pi_caller, '_pi_git', failing)
+    with pytest.raises(Refusal) as refused:
+        sessions_pi_caller.project_main_tree(repo)
+    assert 'fatal: list broken' in str(refused.value)
+
+
+def test_lone_branch_sized_by_its_full_ref(pi_board, monkeypatch):
+    """M11: a lone branch's checkout is sized by refs/heads/..., as the hook does (a same-named tag never)."""
+    asked, real = [], sessions_room.check_room
+
+    def spied(*args, **kwargs):
+        asked.append(args[1])
+        return real(*args, **kwargs)
+    monkeypatch.setattr(sessions_room, 'check_room', spied)
+    assert git(pi_board, 'branch', 'pi/mapper').returncode == 0
+    sessions_pi_session.make_tree(pi_board, ROLE, [])
+    assert asked == ['refs/heads/pi/mapper']
