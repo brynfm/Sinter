@@ -248,10 +248,12 @@ def _changed(step: Step) -> dict:
     return {'id': item['id'], 'kind': FILE, 'action': action, 'old_sha': step.live, 'new_sha': step.goal}
 
 
-def main(claude: Path, data: Path, cide: Path, apply: bool, discard: list, now, canary: bool = False) -> list:
-    migrate_end.refuse_open_rollback(claude)  # M6, review T10a: before the record the resolver now reads
+def main(claude: Path, data: Path, cide: Path, apply: bool, discard: list, now, canary: bool = False, *,
+         migration: Path, harness: str) -> list:
+    """`migration` = migrate's own root (config.config_dir), whatever harness `claude` writes for (review T10b I-1)."""
+    migrate_end.refuse_open_rollback(migration)  # M6, review T10a: before the record the resolver now reads
     folder, manifest, skipped = _target(data)
-    migrate_end.refuse_migration_install(claude, data, manifest)  # M6: the migration's own install
+    migrate_end.refuse_migration_install(migration, data, manifest, harness)  # M6: the migration's own install
     planned = _plan(claude, data, folder, manifest)
     steps = planned['steps']
     unknown = [each for each in discard if each not in {step.item['id'] for step in steps}]

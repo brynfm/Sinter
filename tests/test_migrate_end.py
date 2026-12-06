@@ -5,6 +5,7 @@ migration install. Homes from old_home only (assert_old() first, in _home); seam
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from datetime import timedelta
 from pathlib import Path
@@ -17,21 +18,22 @@ from test_migrate_apply import STAMP, _home, _link_folder, seams  # noqa: F401 (
 from test_migrate_rollback import _foreign, _never, _rollback, undo_seams  # noqa: F401 (autouse)
 from test_migrate_steps import NOW, Crash, _apply, _old_folders, _stamp_dir, _tree, crash  # noqa: F401 (autouse)
 from cidelib import apply as applying
-from cidelib import migrate, migrate_end as end_side, migrate_plan
+from cidelib import config, migrate, migrate_end as end_side, migrate_plan
 from cidelib import plan as planning
 from cidelib import rollback as rolling
 from cidelib.config import Refusal
 from cidelib.migrate import PENDING_FILE
-from cidelib.migrate_end import CLEAN_AFTER_DAYS
+from cidelib.migrate_end import CLEAN_AFTER_DAYS, CLEAN_FAILED
 from cidelib.migrate_plan import REHEARSAL_LINE, Refused
-from cidelib.migrate_rollback import MARKERS_POINT
-from cidelib.migrate_store import END_FILE, INSTALLED_FILE, read_end
+from cidelib.migrate_rollback import MARKERS_POINT, NOTHING_TO_UNDO, RollbackRecord
+from cidelib.migrate_store import CLEANING_DIR, END_FILE, INSTALLED_FILE, RECORD_FILE, read_end
 from cidelib.old_names import MIGRATED_MARK, MIGRATION_DIR, NEW_STATE, OLD_STATE
 
 LATER_STAMP = '20261216-120000'
 STRAY_STAMP = '20261101-120000'  # a stamp folder no marker names
 INSTALL_FOLDER = '2026-12-07_100000'  # an install's backup folder name, after old_home's BACKUP_STAMP
 LATER_COMMIT = 'f' * 40
+REAL_RMTREE = shutil.rmtree  # the fakes below call through to it
 
 
 def _end(built, checkout, check=False, accept=False, confirm=_never, rehearse=None, stamp=STAMP, now=NOW) -> int:
@@ -42,8 +44,50 @@ def _clean(built, days: int, rehearse=None) -> list[str]:
     return end_side.migrate_clean(built.env, NOW + timedelta(days=days), rehearse)
 
 
-def _main(built, checkout, *flags: str) -> int:
-    return load_installer().main(['migrate', *flags], env=built.env, now=NOW, **installer_kwargs(checkout))
+def _main(built, checkout, *flags: str, now=NOW) -> int:
+    return load_installer().main(['migrate', *flags], env=built.env, now=now, **installer_kwargs(checkout))
+
+
+class PartRemove:
+    """shutil.rmtree as clean calls it: the first path `arm` takes loses `doomed(path)` files, then PermissionError
+    (a file held open, a read-only copy); every other call is the real rmtree. `calls` = each path asked."""
+
+    def __init__(self, arm, doomed) -> None:
+        self.arm, self.doomed, self.calls, self.fired = arm, doomed, [], False
+
+    def __call__(self, path, *args, **kwargs):
+        self.calls.append(Path(path))
+        if not self.fired and self.arm(Path(path)):
+            self.fired = True
+            for each in self.doomed(Path(path)):
+                each.unlink()
+            raise PermissionError(13, 'held by another process', str(path))
+        return REAL_RMTREE(path, *args, **kwargs)
+
+
+def _cleaning(built) -> Path:
+    return built.claude / MIGRATION_DIR / CLEANING_DIR
+
+
+def _news(built) -> dict[Path, dict]:
+    """Each new state folder (beside an old one) and its whole tree."""
+    return {old.parent / NEW_STATE: _tree(old.parent / NEW_STATE) for old in _old_folders(built)
+            if (old.parent / NEW_STATE).is_dir()}
+
+
+def _out_of_reach(built, checkout, capsys, root: Path) -> None:
+    """C-1: a stamp clean has started on is no rollback's: no half run, no open rollback, bare and named rollback
+    (and --check) find nothing to undo, nothing written."""
+    assert migrate_plan.half_runs(built.env) == []
+    assert not any(MIGRATION_DIR in line for line in migrate_plan.old_install(built.env))
+    end_side.refuse_open_rollback(built.claude)
+    before = _tree(root)
+    capsys.readouterr()
+    for stamp in (None, STAMP):
+        assert _rollback(built, checkout, stamp=stamp) == 0
+        assert _rollback(built, checkout, check=True, stamp=stamp) == 0
+    out = capsys.readouterr().out
+    assert out.count(NOTHING_TO_UNDO) == 2 and out.count('LISTED 0') == 2 and _tree(root) == before
 
 
 def _open_rollback(built, checkout, crash, point=(MARKERS_POINT, 'after')) -> None:
@@ -101,6 +145,20 @@ def test_end_check_stdout_protocol_rehearsal(tmp_path, capsys):
     assert capsys.readouterr().out.splitlines() == [REHEARSAL_LINE.format(dir=folder.resolve()), 'LISTED 1',
                                                     f'  - {foreign}']
     assert _tree(tmp_path) == before
+
+
+def test_end_names_default_stamp(tmp_path, capsys):
+    """M-8 since 7fd723c: no --stamp = the last used one: one line names it (stderr under --check: stdout = LISTED)."""
+    built, checkout = _home(tmp_path)
+    assert _apply(built, checkout) == 0
+    capsys.readouterr()
+    assert _end(built, checkout, check=True, stamp=None) == 0
+    out = capsys.readouterr()
+    assert out.out == 'LISTED 0\n' and out.err.splitlines() == [f'stamp {STAMP}: the last used (another: '
+                                                                 f'`migrate --end --stamp <stamp>`)']
+    assert _end(built, checkout, stamp=None) == 0
+    assert capsys.readouterr().out.splitlines()[0] == end_side.DEFAULT_STAMP.format(stamp=STAMP)
+    assert _end(built, checkout) == 0 and f'stamp {STAMP}:' not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize('case', ['no_migration', 'half_run', 'rollback_open', 'rolled_back'])
@@ -174,6 +232,8 @@ def test_clean_ignores_rolled_back_stamp(tmp_path):
     assert _apply(built, checkout) == 0 and _rollback(built, checkout) == 0  # stamp A, rolled back at NOW
     assert migrate.migrate_apply(built.env, checkout, NOW + timedelta(days=10), LATER_STAMP, None) == 0  # B live
     olds = _present(_old_folders(built))
+    lines = _clean(built, CLEAN_AFTER_DAYS - 1)  # review T10b M-2: kept before its days from the finish
+    assert _stamp_dir(built).is_dir() and any(line.startswith(f'kept {_stamp_dir(built)}') for line in lines)
     _clean(built, CLEAN_AFTER_DAYS)
     assert not _stamp_dir(built).exists()
     assert _stamp_dir(built, LATER_STAMP).is_dir() and _present(olds) == olds
@@ -198,16 +258,129 @@ def test_clean_counts_from_marker_stamp_end(tmp_path):
     assert not _stamp_dir(built).exists() and _present(olds) == [] and stray.is_dir()
 
 
-def test_clean_never_removes_through_a_link(tmp_path):
+def test_clean_never_removes_through_a_link(tmp_path, monkeypatch):
+    """Review T10b M-1: rmtree is never asked for a linked folder (nor anything else of that stamp); a recorder pins
+    the guard, since rmtree itself refuses a top-level link."""
     built, checkout = _home(tmp_path / 'home')
     assert _apply(built, checkout) == 0
     linked, target = built.local / OLD_STATE, tmp_path / 'elsewhere'
     shutil.move(str(linked), str(target))
     _link_folder(linked, target)
     kept = sorted(path.relative_to(target) for path in target.rglob('*'))
+    remover = PartRemove(lambda path: False, list)
+    monkeypatch.setattr(end_side.shutil, 'rmtree', remover)
     lines = _clean(built, CLEAN_AFTER_DAYS)
+    assert linked not in remover.calls and remover.calls == []
     assert sorted(path.relative_to(target) for path in target.rglob('*')) == kept and kept
     assert any(str(linked) in line and 'link' in line for line in lines) and _stamp_dir(built).is_dir()
+    assert _present(_old_folders(built)) == _old_folders(built)
+
+
+def test_clean_leaves_half_run_stamp_a_marker_names(tmp_path, crash):
+    """Review T10b M-2: a half run the new folders' marker names is left, one line naming its rollback."""
+    built, checkout = _home(tmp_path)
+    crash.armed = ('end', 'before')
+    with pytest.raises(Crash):
+        _apply(built, checkout)
+    assert any(new.joinpath(MIGRATED_MARK).is_file() for new in _news(built))
+    before = _tree(tmp_path)
+    lines = _clean(built, CLEAN_AFTER_DAYS * 3)
+    assert _tree(tmp_path) == before and any(f'migrate --rollback {STAMP}' in line for line in lines)
+
+
+def test_clean_failing_in_old_folder_leaves_no_rollback(tmp_path, monkeypatch, capsys, undo_seams):
+    """Review T10b C-1 (a), M-2: rmtree fails part way inside an old folder: the stamp is already out of every
+    rollback reader's reach, --clean exits 2, the new folders untouched; the next clean finishes."""
+    built, checkout = _home(tmp_path)
+    assert _apply(built, checkout) == 0
+    olds, news = _present(_old_folders(built)), _news(built)
+    first = olds[0]
+    remover = PartRemove(lambda path: path == first,
+                         lambda path: [sorted(each for each in path.rglob('*') if each.is_file())[0]])
+    monkeypatch.setattr(end_side.shutil, 'rmtree', remover)
+    capsys.readouterr()
+    assert _main(built, checkout, '--clean', now=NOW + timedelta(days=CLEAN_AFTER_DAYS)) == 2
+    out = capsys.readouterr().out
+    assert remover.fired and any(line.startswith(f'{CLEAN_FAILED} {first}') for line in out.splitlines())
+    assert not _stamp_dir(built).exists() and (_cleaning(built) / STAMP).is_dir() and first.is_dir()
+    assert 'migrate --rollback' not in out
+    _out_of_reach(built, checkout, capsys, tmp_path)
+    lines = _clean(built, CLEAN_AFTER_DAYS)
+    assert not any(line.startswith(CLEAN_FAILED) for line in lines) and _present(olds) == []
+    assert not _cleaning(built).exists() and not (built.claude / MIGRATION_DIR / STAMP).exists()
+    assert {new: _tree(new) for new in news} == news and migrate_plan.half_runs(built.env) == []
+
+
+def test_clean_failing_in_moved_stamp_names_no_rollback(tmp_path, monkeypatch, capsys, undo_seams):
+    """Review T10b C-1 (b): rmtree fails inside the stamp folder after its record and end went: no line names
+    `migrate --rollback`, no rollback takes it; the next clean finishes."""
+    built, checkout = _home(tmp_path)
+    assert _apply(built, checkout) == 0
+    olds, news = _present(_old_folders(built)), _news(built)
+    remover = PartRemove(lambda path: path.parent.name == CLEANING_DIR,
+                         lambda path: [path / RECORD_FILE, path / END_FILE])
+    monkeypatch.setattr(end_side.shutil, 'rmtree', remover)
+    lines = _clean(built, CLEAN_AFTER_DAYS)
+    assert remover.fired and any(line.startswith(CLEAN_FAILED) for line in lines) and _present(olds) == []
+    assert not any('migrate --rollback' in line for line in lines) and migrate_plan.half_runs(built.env) == []
+    _out_of_reach(built, checkout, capsys, tmp_path)
+    lines = _clean(built, CLEAN_AFTER_DAYS)
+    assert not any('migrate --rollback' in line or line.startswith(CLEAN_FAILED) for line in lines)
+    assert not _cleaning(built).exists() and {new: _tree(new) for new in news} == news
+
+
+def test_clean_rename_failing_removes_nothing(tmp_path, monkeypatch, capsys):
+    """C-1 ruling: the stamp folder cannot be moved out of reach -> nothing removed, exit 2, the next clean retries."""
+    built, checkout = _home(tmp_path)
+    assert _apply(built, checkout) == 0
+    real_rename = os.rename
+
+    def rename(source, target):
+        if Path(source) == _stamp_dir(built):
+            raise PermissionError(13, 'held by another process', str(source))
+        return real_rename(source, target)
+    monkeypatch.setattr(os, 'rename', rename)
+    before = _tree(tmp_path)
+    capsys.readouterr()
+    assert _main(built, checkout, '--clean', now=NOW + timedelta(days=CLEAN_AFTER_DAYS)) == 2
+    assert f'{CLEAN_FAILED} {_stamp_dir(built)}' in capsys.readouterr().out and _tree(tmp_path) == before
+    monkeypatch.setattr(os, 'rename', real_rename)
+    assert _main(built, checkout, '--clean', now=NOW + timedelta(days=CLEAN_AFTER_DAYS)) == 0
+    assert not _stamp_dir(built).exists() and _present(_old_folders(built)) == []
+
+
+def test_clean_counts_a_folder_gone_as_removed(tmp_path, monkeypatch, capsys):
+    """Review T10b M-3: a folder gone since judging (another spelling of one parent, a removal by hand) counts as
+    removed: no failure line, the stamp folder goes, exit 0."""
+    built, checkout = _home(tmp_path)
+    assert _apply(built, checkout) == 0
+    olds = _present(_old_folders(built))
+    first, second = olds[0], olds[1]
+
+    def remove(path, *args, **kwargs):
+        REAL_RMTREE(path, *args, **kwargs)
+        if Path(path) == first:
+            REAL_RMTREE(second)  # gone before its own turn
+    monkeypatch.setattr(end_side.shutil, 'rmtree', remove)
+    capsys.readouterr()
+    assert _main(built, checkout, '--clean', now=NOW + timedelta(days=CLEAN_AFTER_DAYS)) == 0
+    assert CLEAN_FAILED not in capsys.readouterr().out
+    assert _present(olds) == [] and not _stamp_dir(built).exists() and not _cleaning(built).exists()
+
+
+def test_stamp_readers_skip_dot_folders(tmp_path, crash, capsys, undo_seams):
+    """C-1 ruling: a dot-folder in the migration folder (clean's CLEANING_DIR is one) is no stamp: no half run, no
+    open rollback, never the default stamp, never judged by clean; here one holds an open rollback's files."""
+    built, checkout = _home(tmp_path)
+    assert _apply(built, checkout) == 0
+    _open_rollback(built, checkout, crash)
+    os.rename(_stamp_dir(built), built.claude / MIGRATION_DIR / '.hidden')
+    before = _tree(tmp_path)
+    assert migrate_plan.half_runs(built.env) == []
+    end_side.refuse_open_rollback(built.claude)
+    capsys.readouterr()
+    assert _rollback(built, checkout, stamp=None) == 0 and NOTHING_TO_UNDO in capsys.readouterr().out
+    assert _clean(built, CLEAN_AFTER_DAYS * 3) == [] and _tree(tmp_path) == before
 
 
 @pytest.mark.parametrize('verb', ['clean', 'end'])
@@ -268,13 +441,14 @@ def test_plain_rollback_refused_while_migrate_rollback_open(tmp_path, crash, poi
     _open_rollback(built, checkout, crash, point)
     before = _tree(tmp_path)
     with pytest.raises(Refusal) as refused:
-        rolling.main(built.claude, built.claude, checkout, False, [], NOW)
+        rolling.main(built.claude, built.claude, checkout, False, [], NOW, migration=built.claude,
+                     harness=config.CLAUDE)
     assert f'migrate --rollback {STAMP}' in str(refused.value) and _tree(tmp_path) == before
 
 
-def _install_folder(built, from_commit: str) -> Path:
+def _install_folder(built, from_commit: str, data: Path | None = None) -> Path:
     """A backup folder as an install writes it, where the current installer reads (the record's folder)."""
-    record = planning.record_path(built.claude)
+    record = planning.record_path(data or built.claude)
     folder = record.parent / 'backup' / INSTALL_FOLDER
     folder.mkdir(parents=True)
     manifest = {'record_before': record.read_text(encoding='utf-8'), 'from_commit': from_commit,
@@ -294,14 +468,47 @@ def test_plain_rollback_names_migrate_rollback(tmp_path, capsys):
         if not pending:
             (_stamp_dir(built) / PENDING_FILE).unlink()
         with pytest.raises(Refusal) as refused:
-            rolling.main(built.claude, built.claude, checkout, False, [], NOW)
+            rolling.main(built.claude, built.claude, checkout, False, [], NOW, migration=built.claude,
+                         harness=config.CLAUDE)
         assert wanted in str(refused.value)
     capsys.readouterr()
     assert load_installer().main(['rollback'], env=built.env, now=NOW, **installer_kwargs(checkout)) == 1
     assert wanted in capsys.readouterr().out
-    end_side.refuse_migration_install(built.claude, built.claude, {'from_commit': LATER_COMMIT})  # a later install
+    later = {'from_commit': LATER_COMMIT}
+    end_side.refuse_migration_install(built.claude, built.claude, later, config.CLAUDE)  # a later install
     assert _rollback(built, checkout, accept=True) == 0
-    end_side.refuse_migration_install(built.claude, built.claude, {'from_commit': old_commit})  # rolled back
+    end_side.refuse_migration_install(built.claude, built.claude, {'from_commit': old_commit}, config.CLAUDE)
+
+
+@pytest.mark.parametrize('case', ['pending', 'old_commit', 'rollback_open'])
+def test_plain_rollback_antigravity_names_migrate_rollback(tmp_path, capsys, case):
+    """Review T10b I-1: Antigravity's write root is its plugin folder; both guards read migrate's own root and check
+    Antigravity in pending.json: (a) its install pending, (b) its newest manifest from the old commit, (c) a migrate
+    rollback open (killed right after it started). The command line takes no `rollback --harness` and refuses
+    Antigravity first (CLAUDE_ONLY, with the Claude record set aside so Antigravity is the one recorded): pinned."""
+    built, checkout = _home(tmp_path)
+    assert _apply(built, checkout) == 0
+    pending = json.loads((_stamp_dir(built) / PENDING_FILE).read_text(encoding='utf-8'))['harnesses']
+    assert config.ANTIGRAVITY in pending
+    old_commit = json.loads((built.gemini / OLD_STATE / INSTALLED_FILE).read_text(encoding='utf-8'))['commit']
+    _install_folder(built, old_commit, built.gemini)
+    if case != 'pending':
+        (_stamp_dir(built) / PENDING_FILE).unlink()
+    if case == 'rollback_open':
+        RollbackRecord(_stamp_dir(built)).start(NOW)
+    before = _tree(tmp_path)
+    write_root, data = config.harness_dirs(built.env, config.ANTIGRAVITY)
+    with pytest.raises(Refusal) as refused:
+        rolling.main(write_root, data, checkout, False, [], NOW, migration=config.config_dir(built.env),
+                     harness=config.ANTIGRAVITY)
+    assert f'migrate --rollback {STAMP}' in str(refused.value) and _tree(tmp_path) == before
+    claude_record = planning.record_path(built.claude)
+    claude_record.rename(claude_record.with_name(claude_record.name + '.aside'))
+    assert config.select_harness(None, built.env).name == config.ANTIGRAVITY
+    capsys.readouterr()
+    before = _tree(tmp_path)
+    assert load_installer().main(['rollback'], env=built.env, now=NOW, **installer_kwargs(checkout)) == 1
+    assert capsys.readouterr().out == config.CLAUDE_ONLY.format(what='rollback') + '\n' and _tree(tmp_path) == before
 
 
 # --- the command line ---

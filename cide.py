@@ -361,7 +361,7 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                 raise config.Refusal('--discard goes with --apply.')
             claude_dir, data = config.harness_dirs(env, choice.name)
             lines = rolling.main(claude_dir, data, cide_dir, args.apply, args.discard, now,
-                                 _canary(cide_dir, env, choice))
+                                 _canary(cide_dir, env, choice), migration=config.config_dir(env), harness=choice.name)
             failed = args.apply and lines[-1] == statusing.CHECK_FAIL
         elif args.command == 'copy-plugins':
             lines = plugin_copies.copy_all(config.config_dir(env), cide_dir / 'third-party', now.date().isoformat())

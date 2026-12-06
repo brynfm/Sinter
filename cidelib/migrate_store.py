@@ -43,6 +43,7 @@ NEW_DIRS_FILE = 'new_dirs.json'
 BULK_FILE = 'bulk.json'
 RECORD_FILE = 'record.json'
 END_FILE = 'end.json'
+CLEANING_DIR = '.cleaning'  # in the migration folder: stamp folders clean is removing; a dot name, so no stamp (C-1)
 INSTALLED_FILE = 'installed.json'  # copied last, just before the marker: the resolver switches on either (P24)
 END_STEP = 'end'  # the step whose mark closes a run: a record without it = a half run (M7)
 REPLACE_TRIES = 10
@@ -493,6 +494,14 @@ def copy_state(old: Path, new: Path, bulk: list[Path], skip: list[Path], created
     CRASH_POINT(CRASH_MARKER, 'before')
     make(new / MIGRATED_MARK)
     write_atomic(new / MIGRATED_MARK, stamp_dir.name.encode('utf-8'))
+
+
+def stamp_folders(migration: Path) -> list[Path]:
+    """The stamp folders in the migration folder, sorted. A dot-folder (CLEANING_DIR) is none: rollback, end, clean,
+    half runs, plan and apply never take what clean has started removing (review T10b C-1)."""
+    if not migration.is_dir():
+        return []
+    return sorted(each for each in migration.iterdir() if each.is_dir() and not each.name.startswith('.'))
 
 
 # --- step record (M7) ---

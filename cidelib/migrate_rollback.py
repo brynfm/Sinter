@@ -26,7 +26,7 @@ from cidelib.migrate_plan import (
     StateFolder)
 from cidelib.migrate_store import (
     INSTALLED_FILE, RECORD_FILE, SAVED_DIR, SAVED_FILE, BulkList, CreatedList, NewDirs, Record, SavedSet, copy_back,
-    format_listed, listing, read_end, read_saved, verb_restored, write_atomic)
+    format_listed, listing, read_end, read_saved, stamp_folders, verb_restored, write_atomic)
 from cidelib.process import which_outside_start
 from cidelib.old_names import (
     MIGRATED_MARK, MIGRATION_DIR, NEW_EXTENSION, NEW_SESSION_PREFIX, NEW_STATE, OLD_EXTENSION, OLD_INSTALLER,
@@ -402,8 +402,7 @@ def _stamp_dir(env: Mapping[str, str], stamp: str | None) -> tuple[Path | None, 
             return None, f'stamp {stamp!r}: not a migration folder name'
         return folder / stamp, None
     names = (RECORD_FILE, SAVED_FILE, ROLLBACK_FILE)
-    used = [each for each in folder.iterdir() if each.is_dir() and any(
-        (each / name).is_file() for name in names)] if folder.is_dir() else []
+    used = [each for each in stamp_folders(folder) if any((each / name).is_file() for name in names)]
     timed = [(when, each) for each in used if (when := _stamp_time(each.name)) is not None]
     if timed:
         return max(timed)[1], None

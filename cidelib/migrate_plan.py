@@ -21,7 +21,7 @@ from cidelib import config, migrate_plugins, migrate_quiet
 from cidelib.config import config_dir, home_dir
 from cidelib.migrate_store import (
     CLI_VOLATILE, COPY_SKIPPED, END_FILE, INSTALLED_FILE, RECORD_FILE, SAVED_DIR, SAVED_FILE, Record, SavedSources,
-    bulk_in, not_copied_in, write_atomic)
+    bulk_in, not_copied_in, stamp_folders, write_atomic)
 from cidelib.old_names import (
     MIGRATED_MARK, MIGRATION_DIR, NEW_AG_PLUGIN, NEW_BEFORE_FIELD, NEW_ENV_PREFIX, NEW_HANDOFF_ALLOW, NEW_INSTALLER,
     NEW_MARKETPLACE, NEW_RECORD_KEY, NEW_SESSION_PREFIX, NEW_STATE, OLD_AG_PLUGIN, OLD_BEFORE_FIELD, OLD_ENV_PREFIX,
@@ -271,10 +271,7 @@ def _rolled_back(stamp_dir: Path) -> bool:
 
 def half_runs(env: Mapping[str, str]) -> list[Path]:
     """Stamp folders whose record lacks the end mark or whose rollback is open (R2-I5); rollback not finished."""
-    folder = config_dir(env) / MIGRATION_DIR
-    if not folder.is_dir():
-        return []
-    return [stamp for stamp in sorted(folder.iterdir()) if stamp.is_dir() and not _rolled_back(stamp)
+    return [stamp for stamp in stamp_folders(config_dir(env) / MIGRATION_DIR) if not _rolled_back(stamp)
             and (Record(stamp).half_run() or (stamp / ROLLBACK_FILE).exists())]
 
 
