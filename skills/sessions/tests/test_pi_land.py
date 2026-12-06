@@ -323,6 +323,7 @@ def test_clean_removes_tests_dir(rig, capsys):
     rig.work({'app.txt': 'new\n'})
     tests = rig.state / 'runs' / 'j7-1.tests'
     write(tests, {'record.json': '{}'})
+    write(rig.state / 'runs', {'j7-1.guard.json': '{}'})
     sessions = rig.state / 'sessions'
     write(sessions, {'2026-12-02T10-00-00_sinter-j7-1.jsonl': '{}\n', '2026-12-02T10-00-00_sinter-j7-10.jsonl': '{}\n'})
     git(rig.project, 'branch', 'pi/j7-1', rig.base)
@@ -330,6 +331,7 @@ def test_clean_removes_tests_dir(rig, capsys):
     assert rig.clean() == 0
     assert not tests.exists() and not rig.clone.exists()
     assert sorted(path.name for path in sessions.iterdir()) == ['2026-12-02T10-00-00_sinter-j7-10.jsonl']
+    assert not (rig.state / 'runs' / 'j7-1.guard.json').exists()  # j342: guard config goes with the run's files
     assert git(rig.project, 'branch', '--list', 'pi/j7-1') == ''
     record = pi_state.read_run(rig.state, 'j7-1').record
     assert record['cleaned'] and record['commit']  # the record stays: its cost and verdict are history

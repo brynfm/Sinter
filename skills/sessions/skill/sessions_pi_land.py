@@ -715,6 +715,10 @@ def _clean(state: Path, run: str, force: bool, caller: Collection[str], now: dat
         if os.path.lexists(tests):
             remove_tree(str(tests))
             removed.append(f'tests folder {tests.name}')
+        guard = state / RUNS_FOLDER / f'{other.run}.guard.json'  # else read as a run record by globs (j342)
+        if guard.is_file():
+            guard.unlink()
+            removed.append(f'guard config {guard.name}')
     stamp = _stamp(now)
     for other in group:
         current = read_run(state, other.run)

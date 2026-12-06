@@ -331,6 +331,18 @@ def test_f1_lists_several_blockers_at_once(fake, monkeypatch, capsys):
     assert code == 1 and len(listed) == 7, out
 
 
+def test_check_skips_pi_guard_config_files(fake, capsys):
+    """j342: runs/<run>.guard.json is the run's guard config, not a run record: never read as one."""
+    runs = fake.roots.pi_state(fake.env) / 'runs'
+    runs.mkdir(parents=True)
+    (runs / 'j1-1.guard.json').write_text(json.dumps({'python': 'python', 'guard': 'g'}), encoding='utf-8')
+
+    code, out = run_check(fake, capsys)
+
+    assert code == 0, out
+    assert 'Pi run' not in out
+
+
 def _listing(*roots: Path) -> list[tuple]:
     found = []
     for root in roots:

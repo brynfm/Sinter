@@ -47,6 +47,7 @@ STORE_GLOB = 'coordinator_cide-mods-*.json'
 PI_STATE_ENV = 'CIDE_PI_STATE'
 TESTS_DIR_ENV = 'CIDE_TESTS_DIR'
 PI_ENDED = ('done', 'failed', 'stopped', 'over-budget')
+PI_GUARD_SUFFIX = '.guard.json'  # sessions_pi_runner's per-run guard config, not a run record
 DISK_MARGIN_BYTES = 1 << 30  # free disk asked beyond the snapshot estimate (M3)
 LISTED_MAX = 10  # a blocker names at most this many items, then a count
 GIT_TIMEOUT = 60
@@ -627,6 +628,8 @@ def _pi_blockers(roots: Roots, env: Mapping[str, str]) -> list[str]:
             verdicts[line['run']] = str(line.get('verdict'))
     blockers = []
     for path in sorted(runs_folder.glob('*.json')):
+        if path.name.endswith(PI_GUARD_SUFFIX):  # the run's guard config beside its record (j342)
+            continue
         try:
             record = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
