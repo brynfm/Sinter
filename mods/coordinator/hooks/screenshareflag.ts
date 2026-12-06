@@ -20,7 +20,8 @@ export const OLD_STATE_NAME = 'cide' // reader: an old install's folder, used un
 export const MIGRATED_MARK = '.migrated' // in the new folder: the state move finished
 
 // `name` under `parent` once it holds installed.json or MIGRATED_MARK, else an old install's `old` while that folder
-// exists, else `name` (a fresh machine). Same rule as state_dir in the Python scripts (tests/test_cide_data_dir.py).
+// exists, else `name` (a fresh machine). Same rule as state_dir in the Python scripts (tests/test_cide_data_dir.py),
+// except the old name counts when it exists as a file too: $.fs has no stat (Python needs a folder).
 export async function stateDir($: EngineInterface, parent: string, name = STATE_NAME, old = OLD_STATE_NAME): Promise<string> {
   for (const mark of ['installed.json', MIGRATED_MARK]) {
     if (await $.fs.exists(`${parent}/${name}/${mark}`).catch(() => false)) return `${parent}/${name}`

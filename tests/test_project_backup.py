@@ -253,3 +253,17 @@ def test_a_db_another_program_holds_exclusively_is_warned_and_the_backup_goes_on
     warnings = backup.stage([(source / 'held.db', 'project/held.db'), (source / 'z.txt', 'project/z.txt')], tmp_path / 'staged')
     assert (tmp_path / 'staged' / 'project' / 'z.txt').read_text(encoding='utf-8') == 'after'
     assert any('not in the backup' in line and str(source / 'held.db') in line for line in warnings)
+
+
+def test_prune_sees_archives_an_old_install_made_under_the_old_prefix(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup, 'ARCHIVE_PREFIX', 'newp_')
+    monkeypatch.setattr(backup, 'OLD_ARCHIVE_PREFIX', 'oldp_')
+    destination = tmp_path / 'dest'
+    destination.mkdir()
+    for name in ('oldp_1', 'oldp_2', 'newp_3'):
+        (destination / f'{name}.7z').write_bytes(b'x')
+        (destination / f'{name}.7z.log').write_text('VERIFIED\n', encoding='utf-8')
+    new = tmp_path / 'newp_4.7z'
+    new.write_bytes(b'new')
+    backup.deliver(new, destination, 2, 'log')
+    assert sorted(path.name for path in destination.glob('*.7z')) == ['newp_3.7z', 'newp_4.7z']  # oldest by stamp go first

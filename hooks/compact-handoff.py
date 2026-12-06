@@ -33,7 +33,6 @@ import stat
 import sys
 import tempfile
 import time
-from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -60,9 +59,6 @@ USED_NOTE = re.compile(r'handoff\.used-[0-9]{8}-[0-9]{6}\.md')  # the rename's n
 STATE_NAME = 'cide'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
 OLD_STATE_NAME = 'cide'  # reader: an old install's folder, used until its state is moved
 MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the old folder is no longer read
-ENV_PREFIX = 'CIDE_'
-OLD_ENV_PREFIX = 'CIDE_'  # reader: a setting an old install's user set by hand keeps working
-_NOTED_OLD_ENV: set[str] = set()  # old names already reported on stderr in this process
 
 
 def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -> Path:
@@ -74,28 +70,6 @@ def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -
         return current
     previous = parent / old
     return previous if previous.is_dir() else current
-
-
-def env_value(env: Mapping[str, str], suffix: str, prefix: str = ENV_PREFIX, old: str = OLD_ENV_PREFIX) -> str | None:
-    """A setting a person sets by hand: `prefix`+`suffix`, else an old install's `old`+`suffix` (one stderr line per
-    process per name). Runner-internal and test-only names are read directly, never through here."""
-    def find(name: str) -> str | None:
-        if name in env:
-            return env[name]
-        if os.name == 'nt':  # Windows names are case-insensitive; a plain dict may hold `Path` for `PATH`
-            for key, found in env.items():
-                if key.upper() == name.upper():
-                    return found
-        return None
-
-    value = find(prefix + suffix)
-    if value is not None or old == prefix:
-        return value
-    value = find(old + suffix)
-    if value is not None and old + suffix not in _NOTED_OLD_ENV:
-        _NOTED_OLD_ENV.add(old + suffix)
-        print(f'{old}{suffix} is the old name of {prefix}{suffix}: set {prefix}{suffix} instead.', file=sys.stderr)
-    return value
 
 
 def config_root(env) -> Path:
@@ -302,7 +276,7 @@ def say(text: str) -> None:
 
 
 def main() -> int:
-    if env_value(os.environ, 'USAGE_PROBE') == '1':
+    if os.environ.get('CIDE_USAGE_PROBE') == '1':  # a runner name (sessions_usage_probe sets it): no old-name fallback
         return 0  # j74: `sessions.py usage --fable`'s headless claude, no session of the user's: nothing to feed
     try:
         payload = json.loads(sys.stdin.buffer.read().decode('utf-8-sig'))

@@ -27,8 +27,17 @@ RECORD = ROOT / 'docs' / 'backup.md'
 SEVEN_ZIP = Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / '7-Zip' / '7z.exe'
 DROP_FOLDERS = {'__pycache__', '.mypy_cache', '.pytest_cache', '.ruff_cache', 'node_modules'}
 ARCHIVE_PREFIX = 'CIDE-backup_'
+OLD_ARCHIVE_PREFIX = 'CIDE-backup_'  # reader: archives an old install made; the prune keeps counting them
 VERIFIED = 'VERIFIED'
 HASH_CHUNK_BYTES = 1 << 20
+
+
+def archive_stamp(path: Path) -> str:
+    """The stamp after the archive's prefix (new or old): archives sort by when they were made."""
+    for prefix in (ARCHIVE_PREFIX, OLD_ARCHIVE_PREFIX):
+        if path.name.startswith(prefix):
+            return path.name[len(prefix):]
+    return path.name
 
 
 def memory_folder(project: Path, home: Path) -> Path:
@@ -164,7 +173,8 @@ def deliver(archive: Path, destination: Path, keep: int, log_text: str) -> None:
         copy.unlink()
         raise RuntimeError('the copy at the destination differs')
     copy.with_name(copy.name + '.log').write_text(f'{VERIFIED}\n{log_text}', encoding='utf-8')
-    ours = [path for path in sorted(destination.glob(f'{ARCHIVE_PREFIX}*.7z'))
+    found = {path for prefix in (ARCHIVE_PREFIX, OLD_ARCHIVE_PREFIX) for path in destination.glob(f'{prefix}*.7z')}
+    ours = [path for path in sorted(found, key=archive_stamp)
             if path.with_name(path.name + '.log').is_file()
             and path.with_name(path.name + '.log').read_text(encoding='utf-8').startswith(VERIFIED)]
     for old in ours[:-keep]:

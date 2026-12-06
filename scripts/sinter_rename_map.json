@@ -123,10 +123,9 @@
   ["skills/backup/skill/backup.py", "OLD_ENV_PREFIX", "ENV_PREFIX"],
   ["skills/sessions/skill/sessions_accounts.py", "OLD_ENV_PREFIX", "ENV_PREFIX"],
   ["skills/sessions/skill/sessions_state.py", "OLD_ENV_PREFIX", "ENV_PREFIX"],
-  ["hooks/compact-handoff.py", "OLD_ENV_PREFIX", "ENV_PREFIX"],
-  ["hooks/cide-notice.py", "OLD_ENV_PREFIX", "ENV_PREFIX"],
   ["harness/antigravity/ag_hook.py", "OLD_ENV_PREFIX", "ENV_PREFIX"],
   ["skills/sessions/skill/sessions_raised.py", "OLD_RECORD_KEY", "RECORD_KEY"],
+  ["project_backup.py", "OLD_ARCHIVE_PREFIX", "ARCHIVE_PREFIX"],
   ["mods/screen-share/hooks/screenshareflag.ts", "OLD_STATE_NAME", "STATE_NAME"],
   ["mods/coordinator/hooks/screenshareflag.ts", "OLD_STATE_NAME", "STATE_NAME"]
  ],
@@ -160,7 +159,7 @@
   ["CIDE_TESTS_NORMAL_PRIORITY", "convenience", "a person sets it on a CI box: env_value in testing.py"],
   ["CIDE_TESTS_NOW", "test", "tests inject the clock; read directly"],
   ["CIDE_URL", "convenience", "shell: scripts/coder-start.sh; T12 adds the shell fallback"],
-  ["CIDE_USAGE_PROBE", "convenience", "the usage probe sets it for its headless child; Python hooks read both names (env_value); the coordinator mod reads the current name only (the engine needs a literal variable name): T12 decides"],
+  ["CIDE_USAGE_PROBE", "runner", "the usage probe sets it for its headless child; the hooks and the coordinator mod read the current name directly"],
   ["CIDE_X", "test", "a test fixture name: proves other product variables are not passed on"]
  ],
  "state_sites": [
@@ -202,6 +201,7 @@
   ["skills/sessions/skill/sessions_land_state.py", "STATE_FOLDER = 'cide'", "T3: land state"],
   ["skills/sessions/skill/sessions_ag_text.py", "'~/.claude/cide/'", "text only: rewritten shown paths, never read"],
   ["hooks/compact-handoff.py", "HANDOFFS = \\('cide', 'handoffs'\\)", "pins settings/shared.json's allow rule (a test); the path itself resolves through state_dir"],
-  ["skills/design-systems/skill/design_system_owner.py", "default='cide'", "T3: design system alias"]
+  ["skills/design-systems/skill/design_system_owner.py", "default='cide'", "T3: design system alias"],
+  ["project_backup.py", "OLD_ARCHIVE_PREFIX = ", "backup archive names, not a state folder: the prune reads both prefixes"]
  ]
 }

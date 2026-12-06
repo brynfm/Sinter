@@ -27,7 +27,6 @@ STATE_COPIES = (SCRIPTS[0], SCRIPTS[1], SCRIPTS[2], SESSIONS_STATE,
                 ROOT / 'skills' / 'design-systems' / 'skill' / 'design_system_core.py',
                 ROOT / 'harness' / 'antigravity' / 'ag_hook.py', ROOT / 'harness' / 'antigravity' / 'guard.py')
 ENV_COPIES = (ROOT / 'skills' / 'testing' / 'skill' / 'testing_argv.py', SCRIPTS[1], SCRIPTS[2], SESSIONS_STATE,
-              ROOT / 'hooks' / 'compact-handoff.py', ROOT / 'hooks' / 'cide-notice.py',
               ROOT / 'harness' / 'antigravity' / 'ag_hook.py')
 STATE_PIECES = ('STATE_NAME', 'OLD_STATE_NAME', 'MIGRATED_MARK', 'state_dir')
 ENV_PIECES = ('ENV_PREFIX', 'OLD_ENV_PREFIX', '_NOTED_OLD_ENV', 'env_value')
@@ -57,10 +56,27 @@ def pieces(path: Path, wanted: tuple[str, ...]) -> dict[str, str]:
     return found
 
 
+def module_imports(path: Path) -> list[str]:
+    """Source of the module's own top-level standard-library imports: what a copied piece runs with."""
+    text = path.read_text(encoding='utf-8')
+    found = []
+    for node in ast.parse(text).body:
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module != '__future__':
+            names = [node.module]
+        else:
+            continue
+        if all(name.split('.')[0] in sys.stdlib_module_names for name in names):
+            found.append(ast.get_source_segment(text, node))
+    return found
+
+
 def helper_namespace(path: Path, wanted: tuple[str, ...]) -> dict:
-    """The copied pieces of `path`, run alone: a script's helper must work without the rest of its file."""
-    namespace = {'Path': Path, 'Mapping': Mapping, 'os': os, 'sys': sys, '__name__': 'copied_pieces'}
-    for source in pieces(path, wanted).values():
+    """The copied pieces of `path`, run alone with only the imports its module has: a copy whose module lacks an
+    import its piece uses fails here, as it would in the script."""
+    namespace = {'__name__': 'copied_pieces'}
+    for source in (*module_imports(path), *pieces(path, wanted).values()):
         exec(source, namespace)
     return namespace
 
@@ -197,16 +213,35 @@ def test_env_census_names_every_product_variable():
     assert all(len(entry) == 3 and entry[1] in ('convenience', 'runner', 'test', 'identifier') for entry in map_env_census())
 
 
+def env_read_patterns(prefix: str):
+    """(a call through the fallback reader: its suffix argument; a direct read of a product name)."""
+    call = re.compile(r"""\b(?:env_value|envValue)\((?:[^()]|\([^()]*\))*?,\s*['"]([A-Z][A-Z0-9_]*)['"]""")  # an argument may call
+    direct = re.compile(r"""\b(?:environ|env)(?:\.get\(|\[)\s*['"](""" + re.escape(prefix) + r"""[A-Z][A-Z0-9_]*)['"]""")
+    return call, direct
+
+
+def test_the_env_read_patterns_see_a_call_with_parentheses_and_a_direct_read():
+    call, direct = env_read_patterns('NEWP_')
+    assert call.findall("env_value(dict(os.environ), 'PI_RUN')") == ['PI_RUN']
+    assert call.findall("envValue($, 'X')") == ['X']
+    assert direct.findall("os.environ.get('NEWP_THING')") == ['NEWP_THING']
+    assert direct.findall('await $.env.get("NEWP_THING")') == ['NEWP_THING']
+    assert direct.findall("env['NEWP_THING']") == ['NEWP_THING']
+    assert direct.findall("env.get('OTHER_THING')") == []
+
+
 def test_runner_internal_names_have_no_fallback():
     """Only a name a person sets by hand reads through env_value / envValue; runner and test names are read directly."""
     from cidelib.old_names import OLD_ENV_PREFIX
     by_suffix = {entry[0][len(OLD_ENV_PREFIX):]: entry[1] for entry in map_env_census()
                  if entry[0].startswith(OLD_ENV_PREFIX)}
-    call = re.compile(r"""\b(?:env_value|envValue)\([^()]*?,\s*['"]([A-Z][A-Z0-9_]*)['"]""")
+    call, direct = env_read_patterns(OLD_ENV_PREFIX)
     used: set[str] = set()
     for path, text in tracked_text():
         if path.startswith(('tests/', 'scripts/')) or '/tests/' in path or path.endswith(('.test.js', '.test.ts')):
             continue
+        for name in direct.findall(text):
+            assert by_suffix.get(name[len(OLD_ENV_PREFIX):]) != 'convenience', f'{path} reads {name} past env_value'
         for suffix in call.findall(text):
             used.add(suffix)
             assert by_suffix.get(suffix) == 'convenience', f'{path} reads {suffix} through the old-name fallback'
@@ -243,10 +278,53 @@ def test_a_linked_skill_folder_keeps_the_layout(tmp_path):
     assert module.antigravity_data_dir() == tmp_path / '.gemini' / 'cide'
 
 
+def rename_tools():
+    """scripts/sinter_rename.py (R never rewrites it nor its MAP) and the shipped map: the tree as R would leave it."""
+    module = load_from(ROOT / 'scripts' / 'sinter_rename.py', 'sinter_rename_for_state_sites')
+    return module, module.load_map(ROOT / 'scripts' / 'sinter_rename_map.json')
+
+
+def site_line_found(root: Path, name: str, pattern: str, module, rename_map) -> bool:
+    """A state_sites entry before or after R: the file under its listed path, else its mapped path; the raw pattern,
+    else the pattern R rewrites (the entry's line_pattern passes through rewrite_text)."""
+    listed = root / name
+    path = listed if listed.is_file() else root / rename_map.map_path(name)
+    text = path.read_text(encoding='utf-8')
+    return bool(re.search(pattern, text) or re.search(module.rewrite_text(pattern, rename_map, name)[0], text))
+
+
+def state_sites():
+    return json.loads((ROOT / 'scripts' / 'sinter_rename_map.json').read_text(encoding='utf-8'))['state_sites']
+
+
 def test_state_sites_name_a_real_line():
     """MAP state_sites: each entry's pattern still matches a line of its file (a moved site must be re-listed)."""
-    sites = json.loads((ROOT / 'scripts' / 'sinter_rename_map.json').read_text(encoding='utf-8'))['state_sites']
+    module, rename_map = rename_tools()
+    sites = state_sites()
     assert sites and all(len(site) == 3 and site[2] for site in sites)
     for name, pattern, _how in sites:
+        assert site_line_found(ROOT, name, pattern, module, rename_map), f'{name}: no line matches {pattern}'
+
+
+def test_state_sites_still_match_after_the_rename_moved_and_rewrote_their_files(tmp_path):
+    """No test flips at R (binding): the same check on a tree as R leaves it (mapped paths, rewritten text)."""
+    module, rename_map = rename_tools()
+    for name, _pattern, _how in state_sites():
         text = (ROOT / name).read_text(encoding='utf-8')
-        assert re.search(pattern, text), f'{name}: no line matches {pattern}'
+        moved = tmp_path / rename_map.map_path(name)
+        moved.parent.mkdir(parents=True, exist_ok=True)
+        moved.write_text(module.rewrite_text(text, rename_map, name)[0], encoding='utf-8', newline='')
+    assert any(rename_map.map_path(name) != name for name, _p, _h in state_sites()), 'the map moves no site file'
+    for name, pattern, _how in state_sites():
+        assert site_line_found(tmp_path, name, pattern, module, rename_map), f'{name}: no line matches {pattern} after R'
+
+
+def test_a_copy_runs_on_its_own_modules_imports(tmp_path):
+    """The copies run with what their file imports, nothing the test adds: a copy missing `import os` fails."""
+    source = SESSIONS_STATE.read_text(encoding='utf-8')
+    assert source.count('\nimport os\n') == 1
+    broken = tmp_path / 'broken.py'
+    broken.write_text(source.replace('\nimport os\n', '\n'), encoding='utf-8')
+    env_value = helper_namespace(broken, ENV_PIECES)['env_value']
+    with pytest.raises(NameError):
+        env_value({}, 'THING', 'NEWP_', 'OLDP_')
