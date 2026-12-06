@@ -42,6 +42,9 @@ REMOTE_NAME = 'remote'
 DEV_NULL = '/dev/null'
 CREDENTIALS_NAME = '.credentials.json'
 CLAUDE_FOLDER = '.claude'
+# T8 fix I2: remove, move or copy over a whole folder; every path argument judged (source too: stricter)
+TREE_WRITE_PROGRAMS = frozenset({'rm', 'rmdir', 'rd', 'del', 'erase', 'mv', 'move', 'cp', 'rsync', 'robocopy',
+                                 'xcopy', 'remove-item'})
 FILE_TOOLS = ('Read', 'Write', 'Edit')
 REAL_ROOT_PROGRAMS = frozenset({'cmdkey', 'setx', 'reg', 'schtasks', 'pwsh', 'powershell', 'taskkill', 'kill',
                                 'stop-process', 'ssh', 'scp',
@@ -703,6 +706,21 @@ def _tamper_target(path: str, policy: Policy) -> str | None:
     return None
 
 
+def _guarded_targets(policy: Policy, project: str | None) -> list[str]:
+    """T8 fix I2: stage, remote, marker, the home and project (hook cwd) `.claude` folders: from policy, no disk."""
+    homes = {_lookup(policy.env_roots, name, False) for name in ('HOME', 'USERPROFILE')}
+    return [policy.stage, ntpath.join(policy.stage, REMOTE_NAME), ntpath.join(policy.stage, MARKER_NAME),
+            *(ntpath.join(folder, CLAUDE_FOLDER) for folder in (*homes, project) if folder)]
+
+
+def _holds(path: str, target: str) -> bool:
+    """path is target or a folder above it; a wildcard path: some match of it could be (one name per wildcard)."""
+    if not _WILDCARD.search(path):
+        return under(target, path)
+    names, wanted = _canonical(path).split('\\'), _canonical(target).split('\\')
+    return len(names) <= len(wanted) and all(_could_be(want, name) for name, want in zip(names, wanted))
+
+
 def _judge_path(path: str | None, policy: Policy, *, write: bool, runs: bool = False,
                 remote_ok: bool = False) -> tuple[str, str] | None:
     """write: the call may change path. runs: path is the Bash program word itself (running it is no change)."""
@@ -877,7 +895,8 @@ def _shell_input(unit: _Unit, effective: list[str], bodies: list[str]) -> tuple[
 
 
 def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False,
-                depth: int = 0) -> tuple[list[tuple[str, str] | None], list]:
+                depth: int = 0, targets: list[str] | None = None) -> tuple[list[tuple[str, str] | None], list]:
+    targets = _guarded_targets(policy, cwd) if targets is None else targets  # hook cwd = the project
     findings: list[tuple[str, str] | None] = []
     paths: list[str | None] = []
     text, unsafe_body, bodies = (command, False, []) if cmd else _strip_heredocs(command)
@@ -896,17 +915,27 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
         findings.extend(_program_findings(effective, policy))
         remote_ok = _git_reads_remote(unit, effective, running, policy)
         changes_folder = _changes_folder(effective)  # T8 fix M4, R3, R4: `cd x` writes nothing; its redirections do
+        tree_write = bool(effective) and _program_name(effective[0]) in TREE_WRITE_PROGRAMS
+
+        def holds_target(path: str | None) -> tuple[str, str] | None:  # T8 fix I2
+            if tree_write and path is not None and any(_holds(path, target) for target in targets):
+                return TAMPER, f'folder holding a tamper target: {path}'
+            return None
+
         for word, runs, redirected in _unit_path_words(unit):
             path = normalise(word, running, policy.env_roots, policy.msys_root)
             paths.append(path)
             write = not quiet and (redirected or not changes_folder)
             findings.append(_judge_path(path, policy, write=write, runs=runs, remote_ok=remote_ok))
+            findings.append(None if runs or redirected else holds_target(path))
         for word in _bare_words(unit, effective):  # `cd ~/.claude && rm settings.json`: a name in that folder
             path = normalise(word, running, policy.env_roots, policy.msys_root)
             if running is None:  # T8 fix M3: folder lost after `popd`, `cd -`, a `pushd` swap
                 finding = (REVIEW, f'name in an unknown folder: {word}')
             elif path is None:
                 finding = None
+            elif holds := holds_target(path):
+                finding = holds
             elif under(path, policy.stage) or any(under(path, folder) for folder in _read_allow(policy)):  # R4
                 finding = _judge_path(path, policy, write=not quiet and not changes_folder, remote_ok=remote_ok)
             else:
@@ -920,7 +949,7 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
             if not texts:
                 findings.append((REVIEW, f'{_program_name(effective[0])} reads commands the guard cannot see'))
             for inner in texts:
-                inner_findings, inner_paths = _judge_bash(inner, running, policy, inner_cmd, depth + 1)
+                inner_findings, inner_paths = _judge_bash(inner, running, policy, inner_cmd, depth + 1, targets)
                 findings.extend(inner_findings)
                 paths.extend(inner_paths)
         if changes_folder:

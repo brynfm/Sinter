@@ -370,6 +370,15 @@ SHELL_FORM_ROWS = [
     ('rm -rf ~/.cl*', guard.TAMPER),
     ('cd ~/.claude', guard.ALLOW),
     ('cd . > ~/.claude/settings.json', guard.TAMPER),
+    # T8 fix I2: removing, moving or copying over a folder that holds a tamper target (settings hold the hook).
+    ('rm -rf ~/dev', guard.TAMPER),
+    ('rm -rf ~/*', guard.TAMPER),
+    ('rm -rf "' + CWD + '"', guard.TAMPER),
+    ('mv ~/dev ~/old', guard.TAMPER),
+    ('cd ~ && rm -rf dev', guard.TAMPER),
+    ('cmd /c rd /s /q "' + H + r'\dev"', guard.TAMPER),
+    ('rm -rf ~/dev/some-project/build', guard.ALLOW),
+    ('rm -rf "' + SINTER + r'\temp"', guard.ALLOW),
 ]
 
 
