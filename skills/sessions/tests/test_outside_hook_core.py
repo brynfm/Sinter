@@ -1,0 +1,322 @@
+"""j362 T1b (Pi sessions plan R1, R2, R5; spec D1, D5): outside_hook_core, the stdlib core the Pi hook loads alone.
+Its copied rules equal their sources ({pi_state}: sessions_pi_state.state_dir; row id: sessions_ag.row_id) and its
+lock, atomic write and notify keys equal ag_hook's over the same fixtures (ag_hook keeps its own copy until j361).
+The parity test loads harness/antigravity/ag_hook.py by path (the `sessions` target lists it as an input)."""
+import ast
+import hashlib
+import importlib.util
+import json
+import ntpath
+import os
+import subprocess
+import sys
+import textwrap
+import time
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+import outside_hook_core as core
+import sessions_ag
+import sessions_base
+import sessions_pi_state
+from sessions_base import NO_WINDOW
+
+HERE = Path(__file__).resolve().parent
+CORE_PATH = HERE.parent / 'skill' / 'outside_hook_core.py'
+HOOK_PATH = HERE.parents[2] / 'harness' / 'antigravity' / 'ag_hook.py'
+FIXTURE = HERE / 'golden' / 'pi-state.json'
+FLAGS = NO_WINDOW if sys.platform == 'win32' else 0
+UUID = '3f9c2b1e-7d4a-4e8b-9a6c-1b2d3e4f5a6b'
+CONVERSATIONS = (
+    UUID,  # Antigravity's and Pi's ids: a 36-character UUID, kept as given
+    'a' * 61,  # the longest kept
+    'a' * 62,  # one past: the sha256 form
+    '',  # empty: the sha256 form
+    ntpath.join('C:', 'Users', 'someone', '.pi', 'agent', 'sessions', 'x.jsonl'),  # path-like
+    'id with spaces', 'na' + chr(0xEF) + 've', 'id_underscore', 'x/../y', '-', chr(0xD800),  # bad characters
+)
+LOCK_CONSTANTS = ('LOCK_WAIT_S', 'LOCK_STALE_S', 'REPLACE_TRIES', 'LOCK_POLL_S', 'REPLACE_PAUSE_S', 'NOTIFIED_MAX')
+
+
+def load_hook():
+    spec = importlib.util.spec_from_file_location('ag_hook_for_core', HOOK_PATH)
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    return hook
+
+
+def fixture() -> dict:
+    return json.loads(FIXTURE.read_text(encoding='utf-8'))
+
+
+def refuse_replace(monkeypatch) -> list[float]:
+    """Every os.replace fails (a reader holds the file); the pauses are recorded, never slept."""
+    def refuse(source, target):
+        raise PermissionError(5, 'Access is denied')
+
+    pauses: list[float] = []
+    monkeypatch.setattr(os, 'replace', refuse)
+    monkeypatch.setattr(time, 'sleep', pauses.append)
+    return pauses
+
+
+# -- {pi_state}: sessions_pi_state.state_dir, copied ----------------------------------------------------------------
+
+STATE_CASES = {
+    # case: (env given, process env, folders made, marks made, platform, expected); paths under the test's temp folder
+    'sinter': ({'SINTER_PI_STATE': 'mine'}, {}, (), (), 'win32', 'mine'),
+    'cide-old-prefix': ({'CIDE_PI_STATE': 'mine'}, {}, (), (), 'win32', 'mine'),
+    'sinter-before-cide': ({'SINTER_PI_STATE': 'mine', 'CIDE_PI_STATE': 'other'}, {}, (), (), 'win32', 'mine'),
+    'empty-value-is-unset': ({'SINTER_PI_STATE': ''}, {'SINTER_PI_STATE': 'machine'}, (), (), 'win32', 'machine'),
+    'process-env': ({}, {'SINTER_PI_STATE': 'machine'}, (), (), 'win32', 'machine'),
+    'process-env-cide': ({}, {'CIDE_PI_STATE': 'machine'}, (), (), 'win32', 'machine'),
+    'empty': ({}, {}, (), (), 'win32', 'home/.local/state/sinter/pi'),
+    'localappdata': ({'LOCALAPPDATA': 'local'}, {}, (), (), 'win32', 'local/sinter/pi'),
+    'localappdata-process': ({}, {'LOCALAPPDATA': 'local'}, (), (), 'win32', 'local/sinter/pi'),
+    'localappdata-not-windows': ({'LOCALAPPDATA': 'local'}, {}, (), (), 'linux', 'home/.local/state/sinter/pi'),
+    'old-folder': ({'LOCALAPPDATA': 'local'}, {}, ('local/cide',), (), 'win32', 'local/cide/pi'),
+    'old-folder-migrated': ({'LOCALAPPDATA': 'local'}, {}, ('local/cide', 'local/sinter'), ('local/sinter/.migrated',),
+                            'win32', 'local/sinter/pi'),
+    'old-folder-installed': ({'LOCALAPPDATA': 'local'}, {}, ('local/cide', 'local/sinter'),
+                             ('local/sinter/installed.json',), 'win32', 'local/sinter/pi'),
+    'old-home-folder': ({}, {}, ('home/.local/state/cide',), (), 'linux', 'home/.local/state/cide/pi'),
+}
+
+
+@pytest.mark.parametrize('case', STATE_CASES)
+def test_pi_state_dir_matches_sessions_pi_state(case, tmp_path, monkeypatch, capsys):
+    given, process, folders, marks, platform, expected = STATE_CASES[case]
+    home = tmp_path / 'home'
+    monkeypatch.setenv('HOME', str(home))  # Path.home() on every platform
+    monkeypatch.setenv('USERPROFILE', str(home))
+    for name in ('SINTER_PI_STATE', 'CIDE_PI_STATE', 'LOCALAPPDATA'):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in process.items():
+        monkeypatch.setenv(name, str(tmp_path / value))
+    for folder in folders:
+        (tmp_path / folder).mkdir(parents=True)
+    for mark in marks:
+        (tmp_path / mark).write_text('', encoding='utf-8')
+    env = {name: (str(tmp_path / value) if value else '') for name, value in given.items()}
+    found = core.pi_state_dir(env, platform)
+    assert found == sessions_pi_state.state_dir(env, platform)
+    assert found == tmp_path / expected
+    capsys.readouterr()  # the old-prefix note, once per module
+
+
+# -- Pi's agent folder (plan R2) --------------------------------------------------------------------------------------
+
+def test_pi_agent_dir(tmp_path, monkeypatch):
+    windows, other = tmp_path / 'win-home', tmp_path / 'posix-home'
+    both = {'USERPROFILE': str(windows), 'HOME': str(other)}
+    given = tmp_path / 'agent'
+    assert core.pi_agent_dir({**both, 'PI_CODING_AGENT_DIR': str(given)}, 'win32') == given
+    assert core.pi_agent_dir({**both, 'PI_CODING_AGENT_DIR': ''}, 'win32') == windows / '.pi' / 'agent'
+    assert core.pi_agent_dir(both, 'win32') == windows / '.pi' / 'agent'
+    assert core.pi_agent_dir(both, 'linux') == other / '.pi' / 'agent'
+    assert core.pi_agent_dir({'HOME': str(other)}, 'win32') == other / '.pi' / 'agent'
+    assert core.pi_agent_dir({'USERPROFILE': str(windows)}, 'linux') == windows / '.pi' / 'agent'
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('USERPROFILE', str(tmp_path))
+    assert core.pi_agent_dir({}) == Path.home() / '.pi' / 'agent'
+    # Pi's getAgentDir expands a leading ~ (and ~ plus a backslash on Windows) and a shell drive path on Windows
+    assert core.pi_agent_dir({**both, 'PI_CODING_AGENT_DIR': '~'}, 'linux') == other
+    assert core.pi_agent_dir({**both, 'PI_CODING_AGENT_DIR': '~/pi-agent'}, 'linux') == other / 'pi-agent'
+    assert core.pi_agent_dir({**both, 'PI_CODING_AGENT_DIR': '~' + ntpath.sep + 'pi'}, 'win32') == windows / 'pi'
+    assert core.pi_agent_dir({**both, 'PI_CODING_AGENT_DIR': '~' + ntpath.sep + 'pi'}, 'linux') == \
+        Path('~' + ntpath.sep + 'pi')
+    assert core.pi_agent_dir({'PI_CODING_AGENT_DIR': '/c/Users/someone/pi'}, 'win32') == \
+        Path('C:' + ntpath.sep + ntpath.sep.join(('Users', 'someone', 'pi')))
+    assert core.pi_agent_dir({'PI_CODING_AGENT_DIR': '/mnt/d/pi'}, 'win32') == Path('D:' + ntpath.sep + 'pi')
+    assert core.pi_agent_dir({'PI_CODING_AGENT_DIR': '/cygdrive/e'}, 'win32') == Path('E:' + ntpath.sep)
+    assert core.pi_agent_dir({'PI_CODING_AGENT_DIR': '/c/Users/someone/pi'}, 'linux') == Path('/c/Users/someone/pi')
+    assert core.pi_agent_dir({'PI_CODING_AGENT_DIR': '//server/share'}, 'win32') == Path('//server/share')
+
+
+# -- row id: sessions_ag.row_id, copied and given a prefix -----------------------------------------------------------
+
+def test_row_id_matches_sessions_ag_rule():
+    for conversation in CONVERSATIONS:
+        assert core.row_id(conversation, core.AG_PREFIX) == sessions_ag.row_id(conversation), repr(conversation)
+    assert core.AG_PREFIX == sessions_base.AG_PREFIX
+    assert core.row_id(UUID, core.PI_PREFIX) == 'pi-' + UUID
+    long = 'b' * 62
+    assert core.row_id(long, core.PI_PREFIX) == 'pi-' + hashlib.sha256(long.encode('utf-8')).hexdigest()[:61]
+    for conversation in CONVERSATIONS:
+        for prefix in core.ROW_PREFIXES:
+            row = core.row_id(conversation, prefix)
+            assert sessions_base.SESSION_ID.fullmatch(row) and core.ROW_ID.fullmatch(row), row
+    with pytest.raises(ValueError):
+        core.row_id(UUID, 'claude-')
+
+
+def test_state_file_names_only_a_row_id(tmp_path):
+    """<pi state>/sessions/<row id>.json (spec D1); a name that is not a row id never becomes a path."""
+    row = core.row_id(UUID, core.PI_PREFIX)
+    assert core.state_file(tmp_path, row) == tmp_path / 'sessions' / f'{row}.json'
+    assert core.lock_file(core.state_file(tmp_path, row)) == tmp_path / 'sessions' / f'{row}.json.lock'
+    for bad in ('../x', 'pi-' + 'a' * 62, 'claude-1', 'pi-a/b', 'pi-', UUID):
+        with pytest.raises(ValueError):
+            core.state_file(tmp_path, bad)
+
+
+# -- the lock and the atomic write ----------------------------------------------------------------------------------
+
+HOLD = textwrap.dedent('''
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, sys.argv[1])
+    import outside_hook_core
+    lock = Path(sys.argv[2])
+    print(outside_hook_core.lock(lock), flush=True)
+    sys.stdin.read()
+    outside_hook_core.unlock(lock)
+''')
+
+
+def test_lock_and_atomic_write(tmp_path, monkeypatch):
+    state = core.state_file(tmp_path / 'pi-state', core.row_id(UUID, core.PI_PREFIX))
+    lock = core.lock_file(state)
+    assert core.lock(lock) and lock.is_file()  # the folders are made
+    assert not core.lock(lock)  # held: refused within LOCK_WAIT_S
+    old = time.time() - core.LOCK_STALE_S - 5
+    os.utime(lock, (old, old))
+    assert core.lock(lock)  # a killed hook's lock: taken over
+    core.unlock(lock)
+    core.unlock(lock)  # gone already: no error
+    assert not lock.exists()
+    with core.locked(lock) as taken:
+        assert taken and lock.is_file()
+    assert not lock.exists()
+    lock.write_text('', encoding='utf-8')  # another holder's
+    with core.locked(lock) as taken:
+        assert not taken
+    assert lock.is_file()  # never removed by one that did not take it
+    lock.unlink()
+    # another process holds it: refused until it lets go
+    child = subprocess.Popen([sys.executable, '-I', '-c', HOLD, str(CORE_PATH.parent), str(lock)],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             creationflags=FLAGS)
+    try:
+        assert child.stdout.readline().strip() == 'True'
+        assert not core.lock(lock)
+    finally:
+        out, err = child.communicate('', timeout=60)
+    assert child.returncode == 0, err
+    assert core.lock(lock)
+    core.unlock(lock)
+    # the write: whole file or nothing, no temp file left
+    data = fixture()
+    assert core.write_atomic(state, data)
+    assert json.loads(state.read_text(encoding='utf-8')) == data
+    changed = {**data, core.KEY_BUSY: False}
+    assert core.write_atomic(state, changed)
+    assert json.loads(state.read_text(encoding='utf-8')) == changed
+    assert sorted(path.name for path in state.parent.iterdir()) == [state.name]
+    pauses = refuse_replace(monkeypatch)
+    assert not core.write_atomic(state, data)
+    assert pauses == [core.REPLACE_PAUSE_S] * (core.REPLACE_TRIES - 1)
+    assert json.loads(state.read_text(encoding='utf-8')) == changed  # the old file stands
+    assert sorted(path.name for path in state.parent.iterdir()) == [state.name]
+    assert not core.write_atomic(tmp_path / 'missing' / 'x.json', data)  # no folder: False, nothing raised
+
+
+def test_lock_refused_when_its_folder_cannot_be_made(tmp_path):
+    blocker = tmp_path / 'file'
+    blocker.write_text('', encoding='utf-8')
+    assert not core.lock(blocker / 'sessions' / 'x.json.lock')
+
+
+# -- the state file's keys --------------------------------------------------------------------------------------------
+
+def test_state_fixture_round_trip(tmp_path):
+    """golden/pi-state.json holds one full state file, every key in STATE_KEYS order; the core writes it back whole."""
+    data = fixture()
+    assert tuple(data) == core.STATE_KEYS
+    assert len(set(core.STATE_KEYS)) == len(core.STATE_KEYS) == 11
+    assert set(data[core.KEY_BOUND]) == {core.BOUND_NAME, core.BOUND_TREE}
+    assert set(data[core.KEY_WAKES]) == {core.WAKES_DATE, core.WAKES_COUNT}
+    assert set(data[core.KEY_COST]) == {core.COST_OFFSET, core.COST_BY_DAY, core.COST_BY_MONTH_PROVIDER}
+    for key in (core.KEY_SEEN_AT, core.KEY_ENDED_AT, core.KEY_EXTENSION_SEEN_AT):
+        datetime.strptime(data[key], core.STAMP_FORMAT)
+    assert core.STAMP_FORMAT == sessions_base.STAMP_FORMAT
+    assert core.ROW_ID.fullmatch(data[core.KEY_SUCCESSOR])
+    state = core.state_file(tmp_path, core.row_id(UUID, core.PI_PREFIX))
+    state.parent.mkdir(parents=True)
+    assert core.write_atomic(state, data)
+    assert json.loads(state.read_text(encoding='utf-8')) == data
+    assert state.read_text(encoding='utf-8') == FIXTURE.read_text(encoding='utf-8')  # the fixture is the core's form
+
+
+# -- parity with ag_hook (ruling R1: ag_hook keeps its copy until j361) ---------------------------------------------
+
+def test_core_parity_with_ag_hook(tmp_path, monkeypatch):
+    hook = load_hook()
+    for name in LOCK_CONSTANTS + ('STAMP_FORMAT', 'ROW_ID_MAX', 'AG_PREFIX'):
+        assert getattr(core, name) == getattr(hook, name), name
+    for conversation in CONVERSATIONS:
+        assert core.row_id(conversation, core.AG_PREFIX) == hook.row_id(conversation), repr(conversation)
+    # write: byte-equal files for the Pi fixture and an Antigravity chat file
+    chat = {'project': str(tmp_path), 'seenAt': '2026-10-06T20:00:00Z', 'busy': True, 'notified': ['briefing:x']}
+    for number, data in enumerate((fixture(), chat)):
+        mine, theirs = tmp_path / f'core-{number}.json', tmp_path / f'hook-{number}.json'
+        assert core.write_atomic(mine, data) and hook._write_state(theirs, data)
+        assert mine.read_bytes() == theirs.read_bytes()
+    # notify keys: the same kept list, past NOTIFIED_MAX too
+    many = [f'job:{number}' for number in range(core.NOTIFIED_MAX + 50)]
+    cases = (([], set()), (['a', 'b', 'a'], {'a'}), (['b', 'a'], set()), (many, set()), (many, set(many[:10])),
+             (many + many[:5], set(many[-3:])), (fixture()[core.KEY_NOTIFIED], {'job:12'}))
+    for keys, pending in cases:
+        assert core.kept_keys(list(keys), set(pending)) == hook._kept(list(keys), set(pending))
+    # lock: the same answers, fresh, held, stale, and with no folder to make
+    blocker = tmp_path / 'file'
+    blocker.write_text('', encoding='utf-8')
+    answers = {}
+    for name, take in (('core', core.lock), ('hook', hook._lock)):
+        lock = tmp_path / name / 'x.json.lock'
+        fresh, held = take(lock), take(lock)
+        old = time.time() - core.LOCK_STALE_S - 5
+        os.utime(lock, (old, old))
+        answers[name] = (fresh, held, take(lock), take(blocker / name / 'x.lock'))
+    assert answers['core'] == answers['hook'] == (True, False, True, False)
+    # write refused: both False after the same pauses, the temp file removed
+    pauses = refuse_replace(monkeypatch)
+    for name, write in (('core', core.write_atomic), ('hook', hook._write_state)):
+        target = tmp_path / f'refused-{name}.json'
+        assert not write(target, chat)
+        assert not target.exists() and not target.with_name(target.name + '.tmp').exists()
+    assert pauses == [core.REPLACE_PAUSE_S] * (2 * (core.REPLACE_TRIES - 1))
+
+
+# -- the core stands alone (the Pi hook loads it with `python -I`) ---------------------------------------------------
+
+def test_core_stands_alone(tmp_path):
+    """Imports only the standard library, never a sessions module; runs from a folder holding nothing else."""
+    tree = ast.parse(CORE_PATH.read_text(encoding='utf-8'))
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported |= {alias.name.split('.')[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, 'relative import'
+            imported.add(node.module.split('.')[0])
+    assert imported <= set(sys.stdlib_module_names) | {'__future__'}, imported
+    alone = tmp_path / 'alone'
+    alone.mkdir()
+    (alone / CORE_PATH.name).write_bytes(CORE_PATH.read_bytes())
+    script = textwrap.dedent('''
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, sys.argv[1])
+        import outside_hook_core as core
+        state = core.state_file(core.pi_state_dir({'SINTER_PI_STATE': sys.argv[2]}), core.row_id('x', core.PI_PREFIX))
+        with core.locked(core.lock_file(state)) as taken:
+            print(taken, core.write_atomic(state, {core.KEY_BUSY: True}), flush=True)
+        print(sorted(name for name in sys.modules if name.startswith('sessions')))
+    ''')
+    ran = subprocess.run([sys.executable, '-I', '-c', script, str(alone), str(tmp_path / 'state')],
+                         capture_output=True, text=True, timeout=60, creationflags=FLAGS)
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.split('\n')[:2] == ['True True', '[]']

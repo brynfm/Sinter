@@ -20,13 +20,15 @@ SCRIPTS = (ROOT / 'skills' / 'testing' / 'skill' / 'testing.py',
 
 # The state folder resolver and the env reader are copied into every script that runs alone; the copies stay equal.
 SESSIONS_STATE = ROOT / 'skills' / 'sessions' / 'skill' / 'sessions_state.py'
+OUTSIDE_HOOK_CORE = ROOT / 'skills' / 'sessions' / 'skill' / 'outside_hook_core.py'  # the Pi hook loads it alone
 STATE_COPIES = (SCRIPTS[0], SCRIPTS[1], SCRIPTS[2], SESSIONS_STATE,
                 ROOT / 'hooks' / 'compact-handoff.py', ROOT / 'hooks' / 'knowledge-nudge.py',
                 ROOT / 'skills' / 'token-audit' / 'skill' / 'audit.py',
                 ROOT / 'skills' / 'design-systems' / 'skill' / 'design_system_core.py',
-                ROOT / 'harness' / 'antigravity' / 'ag_hook.py', ROOT / 'harness' / 'antigravity' / 'guard.py')
+                ROOT / 'harness' / 'antigravity' / 'ag_hook.py', ROOT / 'harness' / 'antigravity' / 'guard.py',
+                OUTSIDE_HOOK_CORE)
 ENV_COPIES = (ROOT / 'skills' / 'testing' / 'skill' / 'testing_argv.py', SCRIPTS[1], SCRIPTS[2], SESSIONS_STATE,
-              ROOT / 'harness' / 'antigravity' / 'ag_hook.py')
+              ROOT / 'harness' / 'antigravity' / 'ag_hook.py', OUTSIDE_HOOK_CORE)
 STATE_PIECES = ('STATE_NAME', 'OLD_STATE_NAME', 'MIGRATED_MARK', 'state_dir')
 ENV_PIECES = ('ENV_PREFIX', 'OLD_ENV_PREFIX', '_NOTED_OLD_ENV', 'env_value')
 
