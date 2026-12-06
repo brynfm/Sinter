@@ -2,6 +2,7 @@
 import contextlib
 import importlib.util
 import io
+import functools
 import json
 import sys
 import types
@@ -21,6 +22,13 @@ def load_installer(root: Path = ROOT) -> types.ModuleType:
     sys.modules[INSTALLER_MODULE] = module  # dataclasses and pickling look a module up by name
     spec.loader.exec_module(module)
     return module
+
+
+@functools.cache
+def installer() -> types.ModuleType:
+    """The installer loaded once by path and shared, as one `import` would be (m5: tests never import it by name;
+    a monkeypatch on it reaches World.run)."""
+    return load_installer()
 
 
 def installer_kwargs(checkout: Path) -> dict[str, Path]:
@@ -102,7 +110,7 @@ class World:
         self._write(path, json.dumps(data, indent=2))
 
     def run(self, *argv, python_ok=True, now=None):
-        import sinter  # here, not at the top: sinter.py arrives in Task 5
+        sinter = installer()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = sinter.main(list(argv), env=self.env, sinter_dir=self.sinter, now=now,

@@ -101,12 +101,17 @@
   ["skills/sessions/skill/pi/cide-guard.ts", "skills/sessions/skill/pi/sinter-guard.ts"],
   ["tests/test_cide_data_dir.py", "tests/test_sinter_data_dir.py"]
  ],
- "exclude_paths": ["docs/", "temp/", ".git/", "*.bundle", "skills/*/docs/", "mods/docs/", "scripts/sinter_window.py", "tests/test_sinter_window.py", "tests/sinter_window_fakes.py", "tests/test_rename_map.py", "scripts/sinter_rename.py", "scripts/sinter_rename_map.json", "cidelib/old_names.py"],
+ "exclude_paths": ["docs/", "temp/", ".git/", "*.bundle", "skills/*/docs/", "mods/docs/", "scripts/sinter_window.py", "tests/test_sinter_window.py", "tests/sinter_window_fakes.py", "tests/test_rename_map.py", "scripts/sinter_rename.py", "scripts/sinter_rename_map.json", "cidelib/old_names.py", "cide.p[y]"],
  "include_paths": ["docs/macos-clone.md", "docs/linux-team-sandbox.md"],
  "exclude_patterns": ["CIDE #\\d+", "CIDE j\\d+"],
  "frozen": [
   ["*", "cide.claude-board"],
-  ["*", "cide.cide-look"]
+  ["*", "cide.cide-look"],
+  ["scripts/coder-start.sh", "CIDE_URL"],
+  ["scripts/coder-start.sh", "CIDE_REF"],
+  ["scripts/coder-start.sh", "CIDE_FOLLOW"],
+  ["scripts/coder-start.sh", "CIDE_DIR"],
+  ["scripts/coder-start.sh", "CIDE_MACHINE"]
  ],
  "readers": [
   ["skills/testing/skill/testing.py", "OLD_STATE_NAME", "STATE_NAME"],

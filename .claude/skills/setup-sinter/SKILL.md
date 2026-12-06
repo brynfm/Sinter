@@ -6,8 +6,8 @@ description: Use when the user asks to set up or install Sinter on this machine;
 # setup-sinter: install Sinter on a colleague's machine, guided
 
 Session runs in the Sinter folder (`<sinter>` = folder holding `sinter.py`; unpacking can nest it: a `sinter.py pack` zip
-extracts to `Sinter-<date>-<sha7>/Sinter/`, GitHub's Download ZIP to `Sinter-main/Sinter-main/`). Doctor fields are written jq-style: `.claude_dir.record_machine` = that key of
-`doctor --json`.
+extracts to `Sinter-<date>-<sha7>/Sinter/`, GitHub's Download ZIP to `Sinter-main/Sinter-main/`). Doctor fields are
+jq-style: `.claude_dir.record_machine` = that key of `doctor --json`.
 
 Talking to the user: plain words, short; ONE decision per message (4e's preferences: one list), each with a
 recommendation and why (from the probe). Every path quoted in commands (`"<sinter>"`, `"<root>"`: a space is likely).
@@ -52,8 +52,8 @@ policy (`.marketplace_policy` not null); Sinter `.sinter.kind` (clone or zip) at
 
 ## 3. Path: plugins or copies
 
-- Sandboxed, or `.marketplace_policy` not null (`[]` = a policy allowing no marketplace): copies path (no marketplace can be added; plugins' skills come as copies
-  in `third_party`). Say so; no question.
+- Sandboxed, or `.marketplace_policy` not null (`[]` = a policy allowing no marketplace): copies path (no
+  marketplace can be added; plugin skills come as `third_party` copies). Say so; no question.
 - Else ask (the try writes `~/.claude/plugins`): "Try installing Sinter's mods and the official plugins?" Recommend
   yes.
   - Yes: `"<claude>" plugin marketplace add "<sinter>/mods"`. Succeeds: plugins path. Says "No external marketplaces
@@ -74,7 +74,7 @@ b. Projects folder `<root>`. List doctor's `.folders[].path` with `.folders[].wh
    inside. New folder: made on yes, before the plan (`--root` must exist). Not sandboxed: `mkdir` it now.
    Sandboxed: hand them `mkdir -p "<root>"` as its own command for their terminal; wait until they say it ran.
 c. VS Code: "Is VS Code on this machine, or on another (Remote-SSH)?" Another = `"remote": true` (fonts install
-   where the window is: INSTALL.md step 6). Extensions: the template's `vscode_extensions` (Sinter's extension `sinter.sinter`,
+   where the window is: INSTALL.md step 6). Extensions: the template's `vscode_extensions` (Sinter's `sinter.sinter`,
    `anthropic.claude-code`); any other id in the template: ask.
 d. Mods (plugins path only; copies path: none run, skip), one question: `guard` yes (agent context cap);
    `coordinator` when they will run several sessions on one project; `screen-share` when they present. With
@@ -110,7 +110,7 @@ f. Fields the template fixes; name each and its answer in one message:
    - `skills`: as the template, less `redesign-page` (one project's Dash GUI).
 g. Working language: "Which language should Claude write to you in?" English = left out. Another: `settings.language`
    = its English name, lowercase (`"french"`), Claude Code's own setting: replies and text for them in it; code,
-   commits and Sinter's docs stay English; the humanizer pass is skipped on it.
+   commits and Sinter's docs stay English; the humanizer pass skips it.
 h. Profile (the profile rule renders from it): ONE message, three questions, into `profile`:
    - "Do you read or review code Claude writes?" -> `"reviews_code"`: true or false.
    - "Which Claude plan: Pro, Max 5x, Max 20x, Team (standard or premium seat), Enterprise or API?" -> `"tier"`:
@@ -142,9 +142,8 @@ Existing config: each `edited ... (no record)` line = theirs differs from Sinter
   become `keep-local "<path>"` (step 6).
 
 Run, once the plan shows no unanswered `edited` line:
-- Not sandboxed: on yes, `<py> "<sinter>/sinter.py" install --harness claude --machine-file "<sinter>/machine.local.json" --root "<root>" --apply`
-  plus each `--discard <id>`.
-- Sandboxed (`~/.claude` is read-only to this Bash): give ONE command for their own terminal:
+- Not sandboxed: on yes, step 5's plan command plus `--apply` and each `--discard <id>`.
+- Sandboxed (`~/.claude` is read-only to this Bash): give ONE command for their terminal:
   `<py> "<sinter>/sinter.py" install --harness claude --machine-file "<sinter>/machine.local.json" --root "<root>" --apply --discard <id>`.
   Wait for them to say it ran; ask for its last lines.
 
@@ -154,7 +153,7 @@ Run, once the plan shows no unanswered `edited` line:
   step 3), `"<claude>" plugin marketplace add anthropics/claude-plugins-official` (a fresh Claude Code may lack
   it), `"<claude>" plugin install guard@sinter-mods`, the coordinator (`--config "heavyPrograms=<programs>"` only
   with d's list) and screen-share when chosen, and each official plugin `settings/shared.json` `enabledPlugins` turns
-  on. Copies path: skip all of it; with no coordinator mod the board needs `sessions.py board --publish --loop` (INSTALL.md
+  on. Copies path: skip it all; with no coordinator mod the board needs `sessions.py board --publish --loop` (INSTALL.md
   step 5).
 - `N userConfig options not yet set` after a plugin install: optional settings, nothing to do now (`/plugin configure
   <plugin>` later); say so.

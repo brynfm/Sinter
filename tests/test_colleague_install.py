@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import ROOT, World
+from helpers import ROOT, World, installer
 from sinterlib import apply as applying
 from sinterlib import config, plan
 
@@ -710,13 +710,13 @@ def test_no_policy_line_when_the_list_leaves_the_mods_marketplace_out(tmp_path, 
 # sinter.py's own text (review M9, M10)
 
 def test_sinter_py_usage_names_the_colleague_flags():
-    import sinter
+    sinter = installer()
     assert 'install --machine-file [PATH]' in sinter.__doc__ and '--root FOLDER' in sinter.__doc__
 
 
 def test_sinter_py_usage_names_every_command():
     import re
-    import sinter
+    sinter = installer()
     source = (ROOT / 'sinter.py').read_text(encoding='utf-8')
     commands = re.findall(r"sub\.add_parser\('([a-z-]+)'", source)
     assert 'clear-allow' in commands and 'admin-kit' in commands and 'account-window' in commands

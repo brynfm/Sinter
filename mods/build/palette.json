@@ -61,7 +61,7 @@
   },
   "design-system": {
     "name": "sinter",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Sinter's look: quiet surfaces, steel-blue accent for state, amber only for what waits on a person; three themes.",
     "tokens": {
       "--surface-ground": "ground", "--surface-raised": "raised", "--surface-sunken": "chrome",

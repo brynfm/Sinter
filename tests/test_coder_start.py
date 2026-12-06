@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from helpers import ROOT, working_python3
+from sinterlib.old_names import OLD_ENV_PREFIX
 
 SCRIPT = ROOT / 'scripts' / 'coder-start.sh'
 NOTHING = 'Nothing to write; the record is up to date.'
@@ -517,3 +518,39 @@ def test_an_edited_installed_file_fails_with_the_adopt_line(workspace, origin):
     assert run.returncode == 1, said(run)
     assert 'Edited on this machine, so nothing was written' in run.stdout
     assert 'adopt <id>' in run.stdout and '--discard <id>' in run.stdout
+
+
+def old(name: str) -> str:
+    """A variable's name before the rename (T12 shell fallback): only through old_names, never a literal."""
+    return OLD_ENV_PREFIX + name
+
+
+def test_old_url_variable_still_read(workspace, origin):
+    mark = workspace.spy_on_git()
+    run = workspace.start(SINTER_URL=None, SINTER_REF=origin[1], **{old('URL'): 'https://u:x@example.invalid/s.git'})
+    assert run.returncode == 2, said(run)
+    assert 'SINTER_URL holds a user name or token' in run.stdout
+    assert not mark.exists()
+
+
+@pytest.mark.parametrize('name, value, said_line', [('FOLLOW', 'master', 'SINTER_FOLLOW takes only main.'),
+                                                    ('DIR', 'relative/old', 'SINTER_DIR must be an absolute path')])
+def test_old_variables_still_read(workspace, origin, name, value, said_line):
+    mark = workspace.spy_on_git()
+    run = workspace.start(SINTER_REF=origin[1], **{old(name): value})
+    assert run.returncode == 2, said(run)
+    assert said_line in run.stdout and not mark.exists()
+
+
+def test_old_ref_variable_still_read(workspace, origin):
+    mark = workspace.spy_on_git()  # past the ref check: git is called and its clone fails (exit 4)
+    run = workspace.start(SINTER_REF=None, **{old('REF'): origin[1]})
+    assert run.returncode == 4, said(run)
+    assert mark.exists()
+
+
+def test_new_variable_wins_over_old(workspace, origin):
+    mark = workspace.spy_on_git()
+    run = workspace.start(SINTER_REF=origin[1], SINTER_DIR='relative/new', **{old('DIR'): str(workspace.home)})
+    assert run.returncode == 2, said(run)
+    assert 'SINTER_DIR must be an absolute path' in run.stdout and not mark.exists()

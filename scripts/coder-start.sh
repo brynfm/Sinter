@@ -41,6 +41,13 @@ refuses_userinfo() {  # $1 a URL: true when its user part holds a password, or n
     return 0
 }
 
+# 0. A workspace set up before the rename keeps its variables: each old name is read when the new one is unset or empty.
+SINTER_URL=${SINTER_URL:-${CIDE_URL:-}}
+SINTER_REF=${SINTER_REF:-${CIDE_REF:-}}
+SINTER_FOLLOW=${SINTER_FOLLOW:-${CIDE_FOLLOW:-}}
+SINTER_DIR=${SINTER_DIR:-${CIDE_DIR:-}}
+SINTER_MACHINE=${SINTER_MACHINE:-${CIDE_MACHINE:-}}
+
 # 1. The URL: set, not an option, no user or token in it.
 url=${SINTER_URL:-}
 if [ -z "$url" ]; then

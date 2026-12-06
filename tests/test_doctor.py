@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import World
+from helpers import World, installer
 from sinterlib import config, doctor
 from sinterlib.doctor import Probes, Ran
 
@@ -508,7 +508,7 @@ def test_ls_remote_returns_within_its_timeout_when_a_grandchild_holds_the_pipe(t
 # through sinter.py
 
 def run_doctor(world: World, monkeypatch):
-    import sinter
+    sinter = installer()
     real = doctor.default_probes
     project = world.home.parent / 'project'  # cwd: never this repo's settings
     project.mkdir(exist_ok=True)

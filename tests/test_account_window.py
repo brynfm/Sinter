@@ -4,10 +4,11 @@ from pathlib import Path
 
 import pytest
 
-import sinter
+from helpers import installer
 from sinterlib import account_window
 from sinterlib.config import Refusal
 
+sinter = installer()
 HERE = Path(__file__).resolve().parent.parent
 ENV = {'USERPROFILE': r'C:\Users\someone', 'APPDATA': r'C:\Users\someone\AppData\Roaming'}
 

@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from helpers import ROOT, World
-import sinter
+from helpers import ROOT, World, installer
 from sinterlib import admin_kit, process
 from sinterlib.config import Refusal
 
+sinter = installer()
 pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not installed')
 
 NOW = datetime(2026, 11, 2, 9, 0, 0)

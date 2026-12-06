@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import ROOT, World
+from helpers import ROOT, World, installer
 from sinterlib import admin_kit, chat_pack, config, process
 
 pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not installed')
@@ -2021,7 +2021,7 @@ def test_the_chat_pack_target_covers_every_path_the_pack_reads(seed, listed):
 
 
 def test_sinter_py_chat_pack_takes_out(tmp_path, seed, monkeypatch):
-    import sinter
+    sinter = installer()
     folder = repo(tmp_path, seed)
     sha = git(folder, 'rev-parse', 'HEAD')
     monkeypatch.setattr(admin_kit, 'find_claude', lambda: None)

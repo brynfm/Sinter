@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import ROOT, World
+from helpers import ROOT, World, installer
 from sinterlib import config, pack
 
 pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not installed')
@@ -203,7 +203,7 @@ def test_a_folder_that_is_no_clone_refuses(tmp_path):
 
 
 def test_sinter_py_pack_takes_out(tmp_path):
-    import sinter
+    sinter = installer()
     folder = repo(tmp_path)
     sha = git(folder, 'rev-parse', 'HEAD')
     world = World(tmp_path / 'w')
