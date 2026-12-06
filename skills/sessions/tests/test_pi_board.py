@@ -374,7 +374,8 @@ def test_board_freed_lines_follow_gpu_line_and_precede_servers(tmp_path, state):
         'leases': [{'root': 'x', 'job': 'j7', 'run': '', 'keepUp': True, 'session': SID_A, 'sessionPid': None}]}),
         encoding='utf-8')
     lines = lines_of(state, root=alpha)
-    assert lines[1] == 'GPU: free' and lines[2].startswith('GPU free: ') and lines[3].startswith('Local model: ')
+    assert lines[1] == 'GPU: local, server sinter-local, started by hand'  # final review M2: never `GPU: free` here
+    assert lines[2].startswith('GPU free: ') and lines[3].startswith('Local model: ')
 
 
 def test_board_no_freed_waiter_adds_no_line(tmp_path, state):

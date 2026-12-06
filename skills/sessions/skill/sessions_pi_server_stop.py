@@ -16,7 +16,7 @@ from typing import Any, TypeVar
 
 import sessions_pi_server_os
 from sessions_base import REPLACE_PAUSE_SECONDS, REPLACE_TRIES, Refusal
-from sessions_gpu import GpuUnreachable, Waiter, server_gone
+from sessions_gpu import SERVER_WHAT, GpuBusy, GpuUnreachable, Waiter, server_gone
 from sessions_land_state import pid_view
 from sessions_pi_local import LocalProvider, is_local_name, local_root
 from sessions_pi_state import _alive, _write_atomic
@@ -24,7 +24,6 @@ from sessions_pi_state import _alive, _write_atomic
 KILL_TREE = sessions_pi_server_os.kill_tree
 PROCESS_ARGUMENTS = sessions_pi_server_os.command_argv
 
-SERVER_WHAT = 'server '
 SERVER_FILE_UNREADABLE = '{path} cannot be read ({detail}): run again in a moment.'
 NOT_OURS = ('Not stopped: pid {pid} in {path} is not the server Sinter started for {provider} (its command line '
             'differs). Its record was cleared; end that program by hand if it is yours.')
@@ -171,14 +170,16 @@ def _ownership(record: dict[str, Any], pid: int, view: object, p: LocalProvider 
 
 def _clear(env: Mapping[str, str], name: str, record: dict[str, Any], now: datetime,
            keep: Waiter | None = None) -> list[Waiter]:
-    """server.json and the pidfile go, then the GPU hold; every waiter but `keep` is freed (D2b), held or not."""
+    """server.json and the pidfile go, then the GPU hold; every waiter but `keep` is freed (D2b), held or not. The
+    GPU record unreachable or gpu.lock busy (final review M4): nothing freed now; the hold ends at the next locked read
+    of gpu.json, its server being gone (sessions_gpu._ended), and that read frees the waiters."""
     _remove_server_file(server_json(env, name))
     _remove_server_file(_pidfile(env, name))
     held = _holder_of(record)
     try:
         return server_gone(env, str(held.get('root', '')), str(held.get('session', '')), str(held.get('job', '')),
                            str(held.get('what', SERVER_WHAT + name)), now, keep)
-    except GpuUnreachable:
+    except (GpuUnreachable, GpuBusy):
         return []
 
 

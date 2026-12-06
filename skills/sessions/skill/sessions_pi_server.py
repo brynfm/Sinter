@@ -701,6 +701,14 @@ def live_servers(env: Mapping[str, str]) -> list[Holder]:
     return found
 
 
+def server_up(env: Mapping[str, str], provider: str) -> bool:
+    """Whether `provider`'s server holds the GPU now (final review M2: its hold ends once not), read without
+    server.lock by gpu.lock holders: up or starting (_record_up); a record that cannot be read now counts as up. No
+    record, or a name no provider can have: not up."""
+    record = _read_file(server_json(env, provider)) if is_local_name(provider) else None
+    return record is not None and (record == {} or _record_up(env, provider, record))
+
+
 def status_lines(env: Mapping[str, str], now: datetime) -> list[str]:
     """`pi local status` and the board: `Local model: <provider> up, started by <run|hand>[, kept up by <session>
     j<id>][, runs: ...][, orphan: ...]`, or `starting`."""

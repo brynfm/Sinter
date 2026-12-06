@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -1210,3 +1211,64 @@ def test_gpu_lock_busy_is_a_wait_for_a_run(tmp_path, machine, monkeypatch):
             with pytest.raises(server.MachineBusy, match='changing the GPU record'):
                 start(p, lease(tmp_path))
         assert machine.spawned == [] and not is_up(p)
+
+
+# -- final fix pass, part 2 (j352: final review M1, M2, M4) --------------------------------------------------------
+
+
+def test_hand_server_hold_never_goes_stale_and_the_gpu_line_names_it(tmp_path, machine):
+    """Final review M2: a hand start from a terminal holds with no process; past engineStepMaxMinutes its hold stays
+    while its server is up (no stale note, no false wake) and the GPU line names it."""
+    p = set_up(provider())
+    start(p, None, 'hand', env={})
+    later = NOW + timedelta(minutes=gpu.DEFAULT_MAX_MINUTES + 1)
+    root = project(tmp_path)
+    taken, _ = gpu.take(ENV_B, 'engine', root, SID_B, 'j9', 'engine step', later, server.live_servers(ENV_B), [],
+                        opened, None)
+    data = json.loads(gpu.gpu_path(ENV).read_text(encoding='utf-8'))
+    assert not taken and [each['what'] for each in data['holders']] == ['server sinter-local'] and data['stale'] == []
+    assert gpu.gpu_line(ENV, later) == 'GPU: local, server sinter-local'
+
+
+def test_board_gpu_line_names_a_live_server_without_a_hold(tmp_path, machine):
+    """Final review M2: a server holding the GPU through server.json alone (its starter's hold gone) shows on the GPU
+    line too, never `GPU: free` beside it."""
+    p = set_up(provider())
+    start(p, None, 'hand', env={})
+    gpu.gpu_path(ENV).write_text(json.dumps({'holders': []}), encoding='utf-8')
+    assert gpu.gpu_line(ENV, NOW) == 'GPU: local, server sinter-local, started by hand'
+
+
+def test_server_hold_ends_once_its_server_is_down(tmp_path, machine, monkeypatch):
+    """Final review M4 (+M2): a stop whose GPU write meets a busy gpu.lock still ends; the hold it left ends at the
+    next locked read, as its server is not up, and that read frees the waiters."""
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    assert not engine_take(tmp_path)[0]
+
+    def busy(*args):
+        raise gpu.GpuBusy('Another command is changing the GPU record (pid 1).')
+
+    seam(monkeypatch, 'server_gone', busy)
+    assert server.stop_server(ENV, p.name, NOW, lambda run: None) == []
+    assert not is_up(p) and [each['what'] for each in holders()] == ['server sinter-local']
+    blocker, woken = gpu.blocking_holder(ENV, 'engine', NOW, [], [], opened)
+    assert blocker is None and [(each.session, each.job) for each in woken] == [(SID_B, 'j9')]
+    assert holders() == []
+
+
+def test_gpu_release_and_free_keep_a_server_hold_while_it_is_up(tmp_path, machine, capsys):
+    """Final review M1: bare gpu release and gpu free leave an up server's hold (the model stays loaded) and name
+    pi local stop; once that server is down the hold is released as any other."""
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    session = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}
+    assert cli(tmp_path, 'gpu', 'release', **session) == 0
+    kept = gpu.SERVER_KEPT.format(provider='sinter-local')
+    assert capsys.readouterr().out == f'GPU holds released: 0.\n{kept}\n'
+    with pytest.raises(Refusal, match='pi local stop sinter-local'):
+        gpu.free(ENV, gpu.job_key(project(tmp_path), 'j7'), NOW)
+    assert [each['what'] for each in holders()] == ['server sinter-local']
+    machine.running.discard((FIRST_SERVER_PID, FIRST_SERVER_PID * 10))  # its process ended unseen
+    assert cli(tmp_path, 'gpu', 'release', **session) == 0
+    assert capsys.readouterr().out == 'GPU holds released: 1.\n' and holders() == []
