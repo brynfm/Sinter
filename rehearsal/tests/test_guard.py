@@ -434,7 +434,7 @@ SHELL_FORM_ROWS = [
     ('git stash --all', guard.TAMPER),
     ('git stash push --al', guard.TAMPER),
     ('git stash push -qa', guard.TAMPER),
-    ('git clean -fd', guard.ALLOW),
+    ('git clean -fd', guard.TAMPER),  # T8 fix3 G2: deletes an untracked settings.local.json not ignored
     ('git stash push -m wip', guard.ALLOW),
     # T8 fix2 M1: after `cd` into a read-allow folder a read-only program's bare words are reads; writes stay real-root.
     ('cd "' + PY + '" && cat x', guard.ALLOW),
@@ -482,6 +482,21 @@ SHELL_FORM_ROWS = [
     ('git stash -u', guard.TAMPER),
     ('git stash push --include-untracked', guard.TAMPER),
     ('git stash push -ku', guard.TAMPER),
+    # T8 fix3 G1: a `-c` key that makes git run a program; G2: git clean but a dry run; X1: xargs but a read-only program.
+    ('git -c alias.st=!rm status', guard.REVIEW),
+    ('git -c core.hooksPath=x status', guard.REVIEW),
+    ('git -c Core.sshCommand=x log', guard.REVIEW),
+    ('git --config-env=core.fsmonitor=X status', guard.REVIEW),
+    ('git -c color.ui=never log', guard.ALLOW),
+    ('git clean -f', guard.TAMPER),
+    ('git clean --force -d', guard.TAMPER),
+    ('git clean -f -enode', guard.TAMPER),
+    ('git clean -n', guard.ALLOW),
+    ('git clean -nd', guard.ALLOW),
+    ('ls | xargs sed -i s/a/b/', guard.REVIEW),
+    ('ls | xargs truncate -s 0', guard.REVIEW),
+    ('ls | xargs cp -t x', guard.REVIEW),
+    ('ls | xargs cat', guard.ALLOW),
 ]
 
 

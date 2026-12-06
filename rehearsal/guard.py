@@ -95,6 +95,7 @@ PROGRAM_SUFFIXES = ('.exe', '.cmd', '.bat', '.com')
 GIT_READ_COMMANDS = frozenset({'log', 'show', 'cat-file', 'rev-parse', 'for-each-ref'})
 GIT_FETCH_COMMANDS = frozenset({'clone', 'fetch', 'ls-remote'})
 GIT_SAFE_GLOBALS = frozenset({'-C', '--no-pager', '-P'})
+GIT_PROGRAM_CONFIG = ('alias.', 'core.')  # T8 fix3 G1: `-c` keys that run a program (lower case)
 GIT_VALUE_GLOBALS = frozenset({'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env'})
 GIT_UNSAFE_OPTIONS = ('--output', '--separate-git-dir', '--upload-pack', '--receive-pack', '--template', '--exec')
 GIT_CLONE_VALUE_OPTIONS = frozenset({'-b', '--branch', '-o', '--origin', '--depth', '-c', '--config', '--reference',
@@ -1045,6 +1046,31 @@ def _find_starts(effective: list[str]) -> list[str] | None:
     return starts or ['.']
 
 
+def _git_findings(effective: list[str], running: str | None, policy: Policy, targets: list[str]) -> list:
+    """T8 fix3 G1: `-c`/`--config-env` key in GIT_PROGRAM_CONFIG -> review. G2: `git clean` but a dry run -> tamper
+    in an unknown folder, one holding a target, or one under a folder holding `.claude` (`:/` reaches the repo root)."""
+    if not effective or _program_name(effective[0]) != 'git':
+        return []
+    findings, index = [], 1
+    while index < len(effective) and effective[index].startswith('-'):
+        word = effective[index]
+        value = (effective[index + 1] if index + 1 < len(effective) else '') if word in ('-c', '--config-env') \
+            else word.split('=', 1)[1] if word.startswith('--config-env=') else ''
+        if value.lower().startswith(GIT_PROGRAM_CONFIG):
+            findings.append((REVIEW, f'git config {value.split("=", 1)[0]} can run a program'))
+        index += 2 if word in GIT_VALUE_GLOBALS else 1
+    subcommand, arguments, folders, flags = _git_parts(effective)
+    shorts = ''.join(word[1:].split('e', 1)[0] for word in arguments if word.startswith('-') and word[1:2] != '-')
+    if subcommand != 'clean' or 'n' in shorts or any(len(word) > 2 and '--dry-run'.startswith(word) for word in arguments):
+        return findings
+    folder = None if len(folders) > 1 or any(flag.startswith(GIT_GLOBAL_FOLDERS) for flag in flags) else \
+        normalise(folders[0], running, policy.env_roots, policy.msys_root) if folders else running
+    if folder is None or any(_holds(folder, target) or ntpath.basename(target) == CLAUDE_FOLDER
+                             and under(folder, ntpath.dirname(target)) for target in targets):
+        findings.append((TAMPER, f'git clean deletes untracked files: a settings.local.json holds the hook: {folder}'))
+    return findings
+
+
 def _program_findings(effective: list[str], policy: Policy) -> list[tuple[str, str]]:
     if not effective:
         return []
@@ -1130,9 +1156,10 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
         remote_ok = _git_reads_remote(unit, effective, running, policy)
         changes_folder = _changes_folder(effective)  # T8 fix M4, R3, R4: `cd x` writes nothing; its redirections do
         tree_write = _tree_write(effective)
-        if any(_program_name(word) == 'xargs' for word in words[:len(words) - len(effective)]) \
-                and any(_tree_write(effective[index:]) for index in range(len(effective))):  # T8 fix2 N2
-            findings.append((REVIEW, 'xargs feeds a tree write paths the guard cannot see'))
+        findings.extend(_git_findings(effective, running, policy, targets))  # T8 fix3 G1, G2
+        if any(_program_name(word) == 'xargs' for word in words[:start]) and effective \
+                and _program_name(effective[0]) not in CHAIN_READ_ONLY_COMMANDS:  # T8 fix2 N2, fix3 X1
+            findings.append((REVIEW, f'xargs runs {_program_name(effective[0])} on input the guard cannot see'))
         starts = _find_starts(effective)
         if starts is not None:  # T8 fix2 N2: acts on whatever it finds under its start folders
             places = [normalise(word, running, policy.env_roots, policy.msys_root) for word in starts]
