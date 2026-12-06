@@ -319,7 +319,7 @@ def test_same_sha_twice_refused_as_landed(repo):
     landed(repo, later)
     assert (subjects(repo).count('pi work'), subjects(repo).count('later work')) == (1, 1)
     assert content(repo.main, 'tools/tests/test_alpha.py') == 'later' + NL
-    assert stored(repo)['landed'] == [sha, later]
+    assert stored(repo)['landed'] == [later]  # sha landed through later (review M11)
 
 
 def test_killed_after_merge_rerun_finishes_once(repo, monkeypatch):
@@ -452,9 +452,10 @@ def test_main_tree_changed_during_tests_refused(repo):
     assert content(repo.main, 'tools/beta.py') == 'saved meanwhile' + NL
 
 
-def test_main_moved_during_tests_refused(repo):
-    """Review M10: main committed to while the tests ran -> refused 1 `Main moved`, no merge, nothing written."""
+def test_main_moved_during_tests_refused(repo, monkeypatch):
+    """Review M10: main committed to while the tests ran -> refused 1 `Main moved` before any merge, nothing written."""
     sha = pi_commit(repo)
+    merged, _ = spy_merge(monkeypatch)
     moved = []
 
     def runner(tree, since, output, env):
@@ -462,7 +463,7 @@ def test_main_moved_during_tests_refused(repo):
         return 0, PASSED
     with pytest.raises(LandError) as caught:
         landed(repo, sha, runner=runner)
-    assert caught.value.code == 1 and 'Main moved' in str(caught.value)
+    assert caught.value.code == 1 and 'Main moved' in str(caught.value) and merged == []
     assert head_of(repo.main) == moved[0] and stored(repo) is None and only_main_and_pi(repo)
 
 
@@ -560,6 +561,22 @@ def test_test_output_beside_the_record(repo):
     assert seen == [(record_file(repo).parent / 'land-pi-builder.txt').resolve()]
 
 
+def test_landed_keeps_only_what_later_landings_need(repo):
+    """Review M11: the record keeps one sha per line of work still on the Pi branch, so a landing's checks stay a few
+    git calls: an ancestor of a later landed sha counts as landed through it (ruling 3); a sha the branch no longer
+    holds (the Pi session rebased past it) never matches a commit on it again."""
+    first = pi_commit(repo)
+    landed(repo, first)
+    second = pi_commit(repo, 'tools/tests/test_alpha.py', 'later', 'later work')
+    landed(repo, second)
+    assert stored(repo)['landed'] == [second]
+    assert first in refused(repo, first)  # landed through second
+    git_ok(repo.tree, 'reset', '-q', '--hard', 'main')  # the Pi session took main: its old shas left the branch
+    third = pi_commit(repo, 'tools/gamma.py', 'third', 'third work')
+    landed(repo, third)
+    assert stored(repo)['landed'] == [third] and content(repo.main, 'tools/gamma.py') == 'third' + NL
+
+
 def test_ancestor_of_landed_refused(repo):
     """Ruling 3: a commit whose change arrived with a landed child counts as landed."""
     first = pi_commit(repo)
@@ -581,7 +598,7 @@ def test_child_lands_only_its_own_change(repo):
     second = pi_commit(repo, 'tools/gamma.py', NL.join(['pi', *LINES[1:7], 'pib']), 'later work')
     landed(repo, second)
     assert content(repo.main, 'tools/gamma.py') == NL.join(['main', *LINES[1:3], 'm4', *LINES[4:7], 'pib']) + NL
-    assert subjects(repo).count('pi work') == 1 and stored(repo)['landed'] == [first, second]
+    assert subjects(repo).count('pi work') == 1 and stored(repo)['landed'] == [second]  # first through it (M11)
 
 
 def test_commit_already_on_main_refused(repo):
@@ -609,6 +626,46 @@ def test_landing_tree_changed_by_tests_refused(repo):
         return 0, PASSED
     text = refused(repo, sha, runner=runner)
     assert text.startswith(BRANCH + ': ') and 'landing tree changed' in text and 'resume' not in text
+
+
+def test_main_detached_refused(repo):
+    """Review M10: main with no branch checked out has no target."""
+    sha = pi_commit(repo)
+    git_ok(repo.main, 'checkout', '-q', '--detach')
+    assert 'detached' in refused(repo, sha)
+
+
+def test_no_shared_history_refused(repo):
+    """Review M10: pi/<role> made an orphan: nothing to rebase onto."""
+    git_ok(repo.tree, 'checkout', '-q', '--orphan', 'orphan')
+    sha = pi_commit(repo, message='orphan work')
+    git_ok(repo.main, 'branch', '-f', BRANCH, sha)
+    assert 'share no history' in refused(repo, sha)
+
+
+def test_change_already_on_main_leaves_nothing_refused(repo):
+    """Review M10: main made the same change: the rebase drops the commit, nothing left to land."""
+    sha = pi_commit(repo)
+    main_commit(repo, 'tools/alpha.py', 'pi', 'same change')
+    assert 'leaves nothing to land' in refused(repo, sha)
+
+
+def test_leftover_tree_not_removable_refused(repo, monkeypatch):
+    """Review M10: a killed run's landing tree that cannot be removed refuses 2 naming it."""
+    sha = pi_commit(repo)
+    monkeypatch.setattr(branch_land, '_drop_tree', lambda main, tree: False)
+    assert str(branch_land.landing_tree_path(common(repo), ROLE)) in refused(repo, sha, 2)
+
+
+@pytest.mark.parametrize('raw', [b'{', b'[]', b'{"landed": ["abc"], "pending": null}',
+                                 b'{"landed": [], "pending": {"sha": "x"}}'])
+def test_malformed_record_refused(repo, raw):
+    """Review M10: a record that is not one refuses 2 naming it; never repaired."""
+    sha = pi_commit(repo)
+    path = record_file(repo)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(raw)
+    assert str(path) in refused(repo, sha, 2)
 
 
 @pytest.mark.parametrize('left', ['listed', 'folder only', 'listed, folder gone'])

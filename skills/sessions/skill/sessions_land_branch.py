@@ -214,7 +214,7 @@ def _merged(main: Path, common: Path, who: tuple[str, str, str], record: BranchR
     merged = run_git(main, *NO_AUTOSTASH, 'merge', '--ff-only', pending.head, mutating=True)
     head = _git_line(main, 'rev-parse', '--verify', 'HEAD')
     if head == pending.head or _is_ancestor(main, pending.head, head):
-        record.landed.append(pending.sha)
+        record.landed = _pruned(main, branch, [*record.landed, pending.sha])
         record.pending = None
         write_branch_record(common, role, record)
         return None
@@ -242,7 +242,7 @@ def _recovered(main: Path, common: Path, role: str, names: tuple[str, str], reco
     branch, target = names
     path = branch_record_path(common, role)
     if head == pending.head or _is_ancestor(main, pending.head, head):
-        record.landed.append(pending.sha)
+        record.landed = _pruned(main, branch, [*record.landed, pending.sha])
         record.pending = None
         write_branch_record(common, role, record)
         return FINISHED.format(branch=branch, commit=pending.sha, target=target, base=pending.base, head=pending.head,
@@ -315,6 +315,18 @@ def _last_landed(main: Path, landed: list[str], commit: str) -> str | None:
         if _is_ancestor(main, done, commit) and (best is None or _is_ancestor(main, best, done)):
             best = done
     return best
+
+
+def _pruned(main: Path, branch: str, landed: list[str]) -> list[str]:
+    """Review M11: `landed` cut to what a later landing needs, so its checks stay a few git calls: the shas still on
+    the Pi branch (one it rebased away never matches a commit on it again), of those only the newest of each line of
+    work (an ancestor of another counts as landed through it, ruling 3). git failing -> kept as they are."""
+    kept = [sha for sha in landed if _is_ancestor(main, sha, 'refs/heads/' + branch)]
+    if len(kept) < 2:
+        return kept
+    found = run_git(main, 'merge-base', '--independent', *kept)
+    newest = set(_text(found.stdout).split()) if found.returncode == 0 else set(kept)
+    return [sha for sha in kept if sha in newest]
 
 
 def _merge_base(main: Path, head: str, commit: str, target: str) -> str:
