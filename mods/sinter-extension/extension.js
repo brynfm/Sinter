@@ -89,6 +89,7 @@ class BoardView                                   {
 
 
                                     // coordinator opens whose focus back is pending (focusback.ts): SeenStamp skips them
+                                      // those waits' end functions (focusback.ts), run on deactivate
 
 
   constructor() {
@@ -103,6 +104,7 @@ class BoardView                                   {
     // reload, as the processes it opened are.
     this.openedHere = new Set()
     this.frontPending = new Set()
+    this.focusBacks = new Set()
     this.openingAll = false // open all is going through the tabs
   }
 
@@ -311,14 +313,15 @@ class BoardView                                   {
         this.reopening.set(id, openedAt + REOPEN_HOLD_MS)
         const before = asked ? frontTab() : null
         if (asked) this.frontPending.add(id) // m1: not stamped seen while its tab passes the front
-        void Promise.resolve(vscode.commands.executeCommand('claude-vscode.editor.open', id)).then(() => {
+        // In a promise: a synchronous throw is a failed open too (T6 re-review M2).
+        void new Promise(resolve => resolve(vscode.commands.executeCommand('claude-vscode.editor.open', id))).then(() => {
           if (asked) {
             this.recordOpened(id, folder, openedAt)
             // R5 focus back (focusback.ts). By name, not tabOwner: the data lists it closed; reopenAllowed saw no Claude
             // tab of that name here, so one now is this open's.
             const name = allowed.name
             putBackAfterOpen(before, tab => isClaudeTab(tab) && Boolean(name) && tabNames(tab.label, name),
-              () => this.frontPending.delete(id))
+              () => this.frontPending.delete(id), this.focusBacks)
           } else this.forgetOpened(id, folder) // reopened by hand: the user's, never auto-closed (review M2)
         }, () => {
           this.frontPending.delete(id)
@@ -991,6 +994,7 @@ function activate(context                     )       {
     vscode.window.onDidOpenTerminal(() => board.postTerminals()),
     vscode.window.onDidCloseTerminal(() => board.postTerminals()),
     { dispose: () => board.stop() },
+    { dispose: () => { for (const end of [...board.focusBacks]) end() } },
     { dispose: () => notices.stop() },
     { dispose: () => asks.stop() },
     { dispose: () => reopens.stop() },

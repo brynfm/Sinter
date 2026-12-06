@@ -43,6 +43,13 @@ const indexNow = (tabs                   , before       )         => {
   if (there && sameTab(there, before.tab)) return before.index
   return tabs.findIndex(tab => sameTab(tab, before.tab))
 }
+// The recorded tab's index now in the group of its column; -1 when that group or the tab is gone.
+const beforeIndex = (before       )         => {
+  const group = vscode.window.tabGroups.all.find(g => g.viewColumn === before.column)
+  return group ? indexNow(group.tabs, before) : -1
+}
+// The tab in front is still the recorded one: the tab putBack would give the front back to.
+const isBefore = (now       , before       )          => now.column === before.column && beforeIndex(before) === now.index
 
 // The opened tab is in front: its group focused first when another, then workbench.action.openEditorAtIndex (the
 // active group's editor at that index; any tab kind, webviews too). Both commands checked in the installed VS Code's
@@ -50,8 +57,7 @@ const indexNow = (tabs                   , before       )         => {
 const putBack = async (before       , opened                          )                => {
   const now = frontTab()
   if (!now || !opened(now.tab)) return
-  const group = vscode.window.tabGroups.all.find(g => g.viewColumn === before.column)
-  const index = group ? indexNow(group.tabs, before) : -1
+  const index = beforeIndex(before)
   if (index < 0) return
   if (now.column !== before.column) {
     const ordinal = GROUP_ORDINALS[before.column - 1]
@@ -61,29 +67,35 @@ const putBack = async (before       , opened                          )         
   await vscode.commands.executeCommand('workbench.action.openEditorAtIndex', index)
 }
 
-// After editor.open resolved: looks now and on each tab event. The opened tab (`opened`) in front -> put back once
-// (`before` null: nothing to give back); seen but not in front (the user or Claude Code kept the front elsewhere) ->
-// stop; neither within PUT_BACK_WAIT_MS -> stop. `done` runs once, at the end of each path (SeenStamp waits on it).
-const putBackAfterOpen = (before              , opened                          , done            )       => {
+// After editor.open resolved: looks now and on each tab event. VS Code reports a tab opened into an existing group in two
+// events, present behind the front, then in front (T6 re-review N1). The opened tab (`opened`) in front -> put back once
+// (`before` null: nothing to give back); another tab in front, neither `before` nor opened (the user moved) -> stop;
+// `before` or no tab in front -> wait, at most PUT_BACK_WAIT_MS. `done` runs once, at the end of each path (SeenStamp
+// waits on it). `ends`: the caller's pending waits, each its end function while it waits (run on deactivate).
+const putBackAfterOpen = (before              , opened                          , done            ,
+  ends                 )       => {
   let state                                 = 'waiting'
   const listeners                  = []
   const finish = ()       => {
     if (state === 'over') return
     state = 'over'
+    ends.delete(finish)
     clearTimeout(timer)
     for (const listener of listeners) listener.dispose()
     done()
   }
+  ends.add(finish)
   const timer = setTimeout(finish, PUT_BACK_WAIT_MS)
   timer.unref() // never holds a process open (tests)
   const look = ()       => {
     if (state !== 'waiting') return
     const now = frontTab()
-    if (now && opened(now.tab)) {
+    if (!now) return
+    if (opened(now.tab)) {
       if (!before) return finish()
       state = 'putting'
       void putBack(before, opened).catch(() => {}).finally(finish) // best effort: the open itself took
-    } else if (vscode.window.tabGroups.all.some(group => group.tabs.some(opened))) finish()
+    } else if (!before || !isBefore(now, before)) finish()
   }
   listeners.push(vscode.window.tabGroups.onDidChangeTabs(look), vscode.window.tabGroups.onDidChangeTabGroups(look))
   look()

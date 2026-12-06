@@ -40,6 +40,7 @@ const fake = {
   tabListeners: [], // tabGroups.onDidChangeTabs / onDidChangeTabGroups listeners, every window's
   tabsChanged: () => { for (const f of [...fake.tabListeners]) f() },
   openFails: false, // set: claude-vscode.editor.open rejects
+  openThrows: false, // set: claude-vscode.editor.open throws at once
   openHold: false, // set: claude-vscode.editor.open resolves only when the test calls `openHeld`
   openHeld: null,
   frontColumn: 1, // the viewColumn of the active tab group
@@ -48,12 +49,26 @@ const fake = {
   openFirst: false, // set: the tab is in front before editor.open resolves (a window's first Claude group); else showOpened()
   groupFront: {}, // column -> label of the active tab of a group not in front
 }
-// The opened tab arrives (Claude Code's common path: after editor.open resolved), with its tab event.
+// The opened tab arrives after editor.open resolved, present and in front in one tab event (VS Code rebuilding the
+// whole model: a group new to the extension host).
 const showOpened = () => {
   fake.groupFront[fake.frontColumn] = fake.front
   fake.frontColumn = fake.openColumn || fake.frontColumn
   fake.tabs.push([fake.openShows, 'mainThreadWebview-claudeVSCodePanel', fake.frontColumn])
   fake.front = fake.openShows
+  fake.tabsChanged()
+}
+// The same in two events, as VS Code reports a tab opened into an existing group: addOpened = present, behind the front;
+// then click(fake.openShows) = in front.
+const addOpened = () => {
+  fake.tabs.push([fake.openShows, 'mainThreadWebview-claudeVSCodePanel', fake.openColumn || fake.frontColumn])
+  fake.tabsChanged()
+}
+// A tab brought to the front (its group focused too), with its tab event.
+const click = (label, column = fake.frontColumn) => {
+  fake.groupFront[fake.frontColumn] = fake.front
+  fake.frontColumn = column
+  fake.front = label
   fake.tabsChanged()
 }
 const ORDINALS = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth']
@@ -133,6 +148,7 @@ const vscode = {
     executeCommand: (...args) => {
       fake.ran.push(args)
       if (args[0] === 'claude-vscode.editor.open' && fake.openFails) return Promise.reject(new Error('no such session'))
+      if (args[0] === 'claude-vscode.editor.open' && fake.openThrows) throw new Error('command failed')
       if (args[0] === 'claude-vscode.editor.open' && fake.openHold) return new Promise(r => { fake.openHeld = r })
       if (args[0] === 'claude-vscode.editor.open' && fake.openShows && fake.openFirst) showOpened()
       const focused = ORDINALS.findIndex(n => args[0] === `workbench.action.focus${n}EditorGroup`)
@@ -220,6 +236,7 @@ beforeEach(() => {
   fake.openFirst = false
   fake.groupFront = {}
   fake.openFails = false
+  fake.openThrows = false
   fake.openHold = false
   fake.openHeld = null
   fake.frontColumn = 1
@@ -1239,6 +1256,103 @@ test('another Claude tab coming to the front is not the open: nothing put back',
   assert.equal(fake.front, 'ships')
 })
 
+// T6 re-review N1: VS Code reports a tab opened into an existing group twice: present behind the front, then in front.
+test('the opened tab shows behind first, then in front: put back once, at the second event', async () => {
+  writeBoard(closedBoard())
+  fake.tabs = [['notes', NOTES], ['ships', PANEL]]
+  fake.front = 'notes'
+  fake.openShows = 'weapons'
+  writeReopen(LOST)
+  fake.foldersChanged()
+  await tick()
+  addOpened()
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+  assert.equal(fake.tabListeners.length, 4) // still waiting
+  click('weapons')
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST], ['workbench.action.openEditorAtIndex', 0]])
+  assert.equal(fake.front, 'notes')
+  assert.equal(fake.tabListeners.length, 2)
+})
+
+test('a click on another tab between the two events: nothing put back, the wait ends', async () => {
+  writeBoard(closedBoard())
+  fake.tabs = [['notes', NOTES], ['ships', PANEL]]
+  fake.front = 'notes'
+  fake.openShows = 'weapons'
+  writeReopen(LOST)
+  fake.foldersChanged()
+  await tick()
+  addOpened()
+  click('ships')
+  await tick()
+  assert.equal(fake.tabListeners.length, 2)
+  assert.equal(boardView().frontPending.has(LOST), false)
+  click('weapons')
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+  assert.equal(fake.front, 'weapons')
+})
+
+test('a click into another group between the two events: nothing put back, the wait ends', async () => {
+  writeBoard(closedBoard())
+  fake.tabs = [['notes', NOTES, 1], ['plan', NOTES, 2]]
+  fake.front = 'notes'
+  fake.groupFront = { 2: 'plan' }
+  fake.openShows = 'weapons'
+  writeReopen(LOST)
+  fake.foldersChanged()
+  await tick()
+  addOpened()
+  click('plan', 2)
+  await tick()
+  assert.equal(fake.tabListeners.length, 2)
+  click('weapons', 1)
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+  assert.equal(fake.front, 'weapons')
+})
+
+test('the opened tab stays behind: nothing put back, the wait ends at the bound', async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  writeBoard(closedBoard())
+  fake.tabs = [['notes', NOTES]]
+  fake.front = 'notes'
+  fake.openShows = 'weapons'
+  writeReopen(LOST)
+  fake.foldersChanged()
+  await tick()
+  addOpened()
+  await tick()
+  mock.timers.tick(4_999)
+  assert.equal(fake.tabListeners.length, 4)
+  mock.timers.tick(1)
+  assert.equal(fake.tabListeners.length, 2)
+  assert.equal(boardView().frontPending.has(LOST), false)
+  click('weapons')
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+})
+
+// T6 re-review M2: a wait still pending when the extension stops ends with it.
+test('a pending focus back ends when the extension stops: its listeners gone, nothing pending', async () => {
+  writeBoard(closedBoard())
+  fake.tabs = [['notes', NOTES]]
+  fake.front = 'notes'
+  fake.openShows = 'weapons'
+  writeReopen(LOST)
+  fake.foldersChanged()
+  await tick()
+  assert.equal(fake.tabListeners.length, 4)
+  const view = boardView()
+  for (const s of context.subscriptions) s.dispose()
+  context = { subscriptions: [] }
+  assert.deepEqual(fake.tabListeners, [])
+  assert.equal(view.frontPending.has(LOST), false)
+})
+
 // Review m1: a coordinator open passing the front of a focused, active window is not the user using it.
 test('a coordinator open is not stamped seen while its tab passes the front', async () => {
   const board = { ...closedBoard(), board: { ...closedBoard().board, sessions: [{ id: LOST, name: 'weapons' }] } }
@@ -1359,6 +1473,19 @@ test('a coordinator reopen ask whose open fails records nothing', async () => {
   assert.deepEqual(fake.status, ['Could not open weapons.'])
   assert.equal(fs.existsSync(openedFile()), false)
   assert.equal(boardView().openedHere.has(LOST), false)
+})
+
+// T6 re-review M2: a command that throws at once is a failed open too.
+test('a coordinator reopen ask whose open throws at once: said, nothing pending', async () => {
+  writeBoard(closedBoard())
+  fake.openThrows = true
+  writeReopen(LOST)
+  fake.foldersChanged()
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+  assert.deepEqual(fake.status, ['Could not open weapons.'])
+  assert.equal(boardView().frontPending.has(LOST), false)
+  assert.ok(boardView().reopening.get(LOST) < Infinity) // held as after a failed open, not for ever
 })
 
 // Review I1: each asked open follows `state` = not running, so it is a new run: an older entry (a session closed by hand,
