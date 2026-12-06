@@ -6,8 +6,10 @@ Pi's tree is a fake path (no git): the git forms live in test_pi_session_verbs.p
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -24,6 +26,7 @@ import sessions_pi_session
 ROW_ID = outside_hook_core.row_id  # taken before any test spies it: the env's own lookups stay out of its calls
 EXTENSION_SEEN = '2026-10-06T19:00:00Z'
 PI_STARTED = '2026-10-06T19:00:00.000Z'  # a Pi header's timestamp (new Date().toISOString())
+PI_ID = re.compile('[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9])?')  # Pi's assertValidSessionId, length capped
 
 
 def ag_env(chat: str) -> dict[str, str]:
@@ -32,8 +35,10 @@ def ag_env(chat: str) -> dict[str, str]:
 
 def pi_session_file(chat: str) -> Path:
     """Where Pi keeps session `chat`'s file: `<timestamp, ':' and '.' as '-'>_<session id>.jsonl` (Pi's
-    SessionManager naming), under conftest's temp folder. Pi writes it only once the session holds a message."""
-    name = PI_STARTED.replace(':', '-').replace('.', '-') + f'_{chat}.jsonl'
+    SessionManager naming), under conftest's temp folder. Pi writes it only once the session holds a message. An id
+    Pi never makes (a forged env's): a hashed name, never the id as given."""
+    part = chat if PI_ID.fullmatch(chat) else hashlib.sha256(chat.encode('utf-8', 'surrogatepass')).hexdigest()[:16]
+    name = PI_STARTED.replace(':', '-').replace('.', '-') + f'_{part}.jsonl'
     return Path(os.environ['SINTER_PI_STATE']).parent / 'pi-sessions' / name
 
 
