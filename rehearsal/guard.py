@@ -307,6 +307,24 @@ def _double_quoted(text: str, index: int, cmd: bool) -> tuple[str, int]:
     raise ValueError('unclosed double quote')
 
 
+def _substitutions(word: str) -> list[str]:
+    """T8 fix3 U1: inner text of each `$(...)`, `<(...)`, `>(...)`, backtick span in one word. ValueError: unbalanced."""
+    spans, index = [], 0
+    while index < len(word):
+        if word[index] in '$<>' and word.startswith('(', index + 1):
+            end = _closing(word, index + 1, '(', ')')
+            spans.append(word[index + 2:end])
+        elif word[index] == '`':
+            end = word.find('`', index + 1)
+            if end < 0:
+                raise ValueError('unclosed backtick')
+            spans.append(word[index + 1:end])
+        else:
+            end = index
+        index = end + 1
+    return spans
+
+
 def _lex(text: str, cmd: bool = False) -> list[tuple[str, str]]:
     """Tokens: ('w', word) | ('r', redirection operator) | ('s', separator). cmd: cmd.exe rules (`^` escape)."""
     tokens: list[tuple[str, str]] = []
@@ -1170,6 +1188,16 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
         changes_folder = _changes_folder(effective)  # T8 fix M4, R3, R4: `cd x` writes nothing; its redirections do
         tree_write = _tree_write(effective)
         findings.extend(_git_findings(effective, running, policy, targets))  # T8 fix3 G1, G2, C1
+        for _, token in unit.tokens:  # T8 fix3 U1: a substitution runs wherever it sits, a URL word included
+            try:
+                spans = _substitutions(token)
+            except ValueError as error:
+                findings.append((REVIEW, f'unparsable substitution: {error}'))
+                continue
+            for inner in spans:
+                inner_findings, inner_paths = _judge_bash(inner, running, policy, False, depth + 1, targets)
+                findings.extend(inner_findings)
+                paths.extend(inner_paths)
         if any(_program_name(word) == 'xargs' for word in words[:start]) and effective \
                 and _program_name(effective[0]) not in CHAIN_READ_ONLY_COMMANDS:  # T8 fix2 N2, fix3 X1
             findings.append((REVIEW, f'xargs runs {_program_name(effective[0])} on input the guard cannot see'))
