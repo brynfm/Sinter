@@ -106,6 +106,10 @@ def no_real_gpu_or_server(request, tmp_path, monkeypatch):
     if importlib.util.find_spec('sessions_pi_local') is not None:
         import sessions_pi_local
         monkeypatch.setattr(sessions_pi_local, 'PI_AGENT_DIR', tmp_path / 'pi-agent')
+    if importlib.util.find_spec('sessions_pi_local_fetch') is not None:  # j272 Task 5: no real download
+        import sessions_pi_local_fetch
+        for seam in ('URL_SIZE', 'URL_OPEN'):
+            monkeypatch.setattr(sessions_pi_local_fetch, seam, _refuse(f'sessions_pi_local_fetch.{seam}'))
 
 
 @pytest.fixture(autouse=True)

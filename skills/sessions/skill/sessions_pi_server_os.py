@@ -81,15 +81,16 @@ def _launch(pidfile: Path, log: Path, argv: list[str]) -> int:
     env = server_env(os.environ)
     with open(log, 'ab') as output:
         if sys.platform != 'win32':
-            process = subprocess.Popen(argv, cwd=pidfile.parent, stdin=subprocess.DEVNULL, stdout=output,
-                                       stderr=subprocess.STDOUT, start_new_session=True, env=env)
+            process = subprocess.Popen(argv, executable=argv[0], cwd=pidfile.parent, stdin=subprocess.DEVNULL,
+                                       stdout=output, stderr=subprocess.STDOUT, start_new_session=True, env=env)
         else:
             stance = job_stance()
             if stance == TRAPPED:
                 print(NO_BREAKAWAY.format(why='no breakaway allowed, or its limits cannot be read'), file=sys.stderr)
                 return LAUNCH_REFUSED
             try:
-                process = subprocess.Popen(argv, cwd=pidfile.parent, stdin=subprocess.DEVNULL, stdout=output,
+                process = subprocess.Popen(argv, executable=argv[0], cwd=pidfile.parent,  # no PATH lookup
+                                           stdin=subprocess.DEVNULL, stdout=output,
                                            stderr=subprocess.STDOUT, creationflags=runner_flags(stance == BREAKAWAY),
                                            env=env)
             except OSError as error:

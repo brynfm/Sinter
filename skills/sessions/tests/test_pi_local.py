@@ -249,13 +249,47 @@ def test_key_file_mode_posix(tmp_path):
     assert path.stat().st_mode & 0o777 == 0o600
 
 
-def test_recipe_argv0_must_sit_under_local_root(tmp_path):
-    root = tmp_path / 'llama'
-    inside = make_provider(start=(str(root / 'bin' / 'llama-server'), '--port', '1'))
-    outside = make_provider(start=(str(tmp_path / 'elsewhere' / 'llama-server'),))
-    sneaky = make_provider(start=(str(root / '..' / 'elsewhere' / 'llama-server'),))
-    assert start_refusal(inside, root, recipe=True) is None
-    assert start_refusal(outside, root, recipe=True) is not None
-    assert start_refusal(sneaky, root, recipe=True) is not None
-    assert start_refusal(make_provider(start=()), root, recipe=True) is not None
-    assert start_refusal(outside, root, recipe=False) is None  # a user's own command: their choice
+def test_start_refusal_needs_an_absolute_existing_program(tmp_path):
+    """No recipe (ruling T5-a): every start command is the user's; its program is a full path to a file, never looked
+    up on PATH, and its arguments are non-empty."""
+    program = tmp_path / 'llama' / 'bin' / 'llama-server'
+    program.parent.mkdir(parents=True)
+    program.write_bytes(b'MZ')
+    assert start_refusal((str(program), '--port', '1')) is None
+    assert start_refusal(()) == local.START_EMPTY
+    assert start_refusal(('llama-server', '--port', '1')) is not None
+    assert start_refusal(('bin/llama-server',)) is not None
+    assert start_refusal((str(program.parent),)) is not None  # a folder
+    assert start_refusal((str(tmp_path / 'missing'),)) is not None
+    assert start_refusal((str(program), '')) is not None
+
+
+@pytest.mark.parametrize('name', ['con', 'CON', 'nul', 'aux', 'prn', 'com1', 'com9', 'lpt1', 'lpt9', 'con.json',
+                                  'nul.local', 'aux.x.y', 'com3.txt'])
+def test_provider_from_refuses_windows_device_names(name):
+    """T2-R2: Windows opens these as devices in any folder, any case, with any extension."""
+    data = local_data({'sinter-local': make_provider()})['sinter-local']
+    with pytest.raises(ValueError, match='device'):
+        local.provider_from(name.lower() if local.NAME.fullmatch(name.lower()) else name, data)
+    assert local.device_name(name)
+    assert local.name_refusal(name) is not None
+
+
+@pytest.mark.parametrize('name', ['console', 'nulls', 'com10', 'lpt', 'auxiliary', 'sinter-local', 'con-local'])
+def test_device_name_only_the_reserved_ones(name):
+    assert not local.device_name(name)
+
+
+def test_name_refusal():
+    assert local.name_refusal('sinter-local') is None
+    for bad in ('', 'Upper', '../x', 'a/b', 'anthropic', 'con'):
+        assert local.name_refusal(bad) is not None, bad
+
+
+@pytest.mark.parametrize('url', ['http://user:hun/ter2@127.0.0.1/v1', 'http://user:hun?ter2@127.0.0.1/v1',
+                                 'http://user:hun#ter2@127.0.0.1/v1', 'http://a@b:hun/ter2@127.0.0.1/v1',
+                                 'mailto:user:hunter2@example.com'])
+def test_refusal_never_echoes_malformed_userinfo(url):
+    """T2-M1b: userinfo holding an unencoded / ? or # is never shown, not even in part."""
+    text = url_refusal(url, True)
+    assert text is not None and 'ter2' not in text and 'hun' not in text

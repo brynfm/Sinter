@@ -1025,6 +1025,47 @@ def test_launcher_starts_the_server_with_that_env(tmp_path, monkeypatch):
     assert seen['env'] == server_os.server_env(os.environ) and 'LLAMA_API_KEY' not in seen['env']
 
 
+def test_launcher_runs_the_approved_path_only(tmp_path, monkeypatch):
+    """T2 warning (T5): the program is argv[0] itself (Popen executable=): no PATH or extension lookup."""
+    seen = {}
+
+    class Started:
+        pid = os.getpid()
+
+    def popen(argv, **kwargs):
+        seen.update(kwargs, argv=list(argv))
+        return Started()
+
+    monkeypatch.setattr(server_os.subprocess, 'Popen', popen)
+    monkeypatch.setattr(sessions_pi_job, 'job_stance', lambda: sessions_pi_job.FREE)
+    program = str(tmp_path / 'bin' / 'llama-server.exe')
+    assert server_os._launch(tmp_path / 'server.pid', tmp_path / 'server.log', [program, '--port', '1']) == 0
+    assert seen['executable'] == program and seen['argv'] == [program, '--port', '1']
+
+
+def test_force_passes_an_engine_hold_never_another_server(tmp_path, machine):
+    """M9 (T5): --force overrides a live engine holder only; one on-demand server per machine stays."""
+    p, other = provider(), provider(name='other-local', port=9932)
+    set_up(p, other)
+    assert engine_take(tmp_path)[0]
+    with pytest.raises(server.MachineBusy, match='GPU held by engine'):
+        server.acquire(ENV, p, None, 'hand', NOW, opened)
+    server.acquire(ENV, p, None, 'hand', NOW, opened, force=True)
+    assert is_up(p) and [each['kind'] for each in holders()] == ['engine', 'local']
+    with pytest.raises(server.MachineBusy, match='sinter-local'):
+        server.acquire(ENV, other, None, 'hand', NOW, opened, force=True)
+
+
+def test_stop_module_shadows_no_earlier_part():
+    """T4-R2-M1: sessions.<name> answers with the first part holding it (_PARTS order): the stop module's own
+    helpers carry names no other part holds."""
+    import sessions
+    assert not {'UNREADABLE', '_remove', '_int'} & set(vars(stop))
+    for name in ('SERVER_FILE_UNREADABLE', '_remove_server_file', '_server_int'):
+        holders_of = [part.__name__ for part in (sessions, *sessions._PARTS) if name in vars(part)]
+        assert holders_of == ['sessions_pi_server_stop'], (name, holders_of)
+
+
 def test_server_env_keeps_the_loader_path():
     """N6: LD_LIBRARY_PATH is a loader path, not a secret: a Linux CUDA build outside the default paths needs it."""
     assert server_os.server_env({'LD_LIBRARY_PATH': '/opt/cuda/lib64', 'PATH': 'p'}) == {

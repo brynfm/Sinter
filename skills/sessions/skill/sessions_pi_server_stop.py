@@ -25,7 +25,7 @@ KILL_TREE = sessions_pi_server_os.kill_tree
 PROCESS_ARGUMENTS = sessions_pi_server_os.command_argv
 
 SERVER_WHAT = 'server '
-UNREADABLE = '{path} cannot be read ({detail}): run again in a moment.'
+SERVER_FILE_UNREADABLE = '{path} cannot be read ({detail}): run again in a moment.'
 NOT_OURS = ('Not stopped: pid {pid} in {path} is not the server Sinter started for {provider} (its command line '
             'differs). Its record was cleared; end that program by hand if it is yours.')
 UNCHECKABLE = ('Not stopped: Sinter cannot check from here that pid {pid} in {path} is the server it started for '
@@ -89,7 +89,7 @@ def _read_file(path: Path, locked: bool = False) -> dict[str, Any] | None:
                 time.sleep(REPLACE_PAUSE_SECONDS)
                 continue
             if locked:
-                raise Refusal(UNREADABLE.format(path=path, detail=error)) from None
+                raise Refusal(SERVER_FILE_UNREADABLE.format(path=path, detail=error)) from None
             return {}
     try:
         data = json.loads(text)
@@ -102,7 +102,7 @@ def _write(path: Path, record: dict[str, Any]) -> None:
     _write_atomic(path, json.dumps(record, indent=2) + '\n')
 
 
-def _remove(path: Path) -> None:
+def _remove_server_file(path: Path) -> None:
     for attempt in range(REPLACE_TRIES):
         try:
             path.unlink()
@@ -115,20 +115,20 @@ def _remove(path: Path) -> None:
             time.sleep(REPLACE_PAUSE_SECONDS)
 
 
-def _int(value: object) -> int | None:
+def _server_int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _pidfile_process(env: Mapping[str, str], name: str, locked: bool = False) -> tuple[int | None, int | None, object]:
     data = _read_file(_pidfile(env, name), locked) or {}
-    return _int(data.get('pid')), _int(data.get('start')), data.get('view')
+    return _server_int(data.get('pid')), _server_int(data.get('start')), data.get('view')
 
 
 def _process_of(env: Mapping[str, str], name: str, record: dict[str, Any],
                 locked: bool = False) -> tuple[int | None, int | None, object]:
     """The recorded server process; a start that never finished: its pidfile's."""
-    pid = _int(record.get('pid'))
-    return (pid, _int(record.get('start')), record.get('view')) if pid is not None else \
+    pid = _server_int(record.get('pid'))
+    return (pid, _server_int(record.get('start')), record.get('view')) if pid is not None else \
         _pidfile_process(env, name, locked)
 
 
@@ -158,8 +158,8 @@ def _ownership(record: dict[str, Any], pid: int, view: object, p: LocalProvider 
 def _clear(env: Mapping[str, str], name: str, record: dict[str, Any], now: datetime,
            keep: Waiter | None = None) -> list[Waiter]:
     """server.json and the pidfile go, then the GPU hold; every waiter but `keep` is freed (D2b), held or not."""
-    _remove(server_json(env, name))
-    _remove(_pidfile(env, name))
+    _remove_server_file(server_json(env, name))
+    _remove_server_file(_pidfile(env, name))
     held = _holder_of(record)
     try:
         return server_gone(env, str(held.get('root', '')), str(held.get('session', '')), str(held.get('job', '')),

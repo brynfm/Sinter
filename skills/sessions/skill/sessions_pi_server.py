@@ -37,9 +37,9 @@ from sessions_gpu import (STAMP_FORMAT, GpuUnreachable, Holder, Waiter, blocked_
 from sessions_land_state import pid_view
 from sessions_pi_local import (PROVIDER_CHANGED, LocalProvider, is_loopback, local_root, provider_checksum, read_key,
                                url_refusal)
-from sessions_pi_server_stop import (HOST_VIEWS, SERVER_WHAT, UNKNOWN, NotOurs, _clear, _holder_of, _int, _ownership,
-                                     _pidfile, _pidfile_process, _process_of, _read_file, _remove, _servers, _stop_locked,
-                                     _write, carrying, server_json, woken_of)
+from sessions_pi_server_stop import (HOST_VIEWS, SERVER_WHAT, UNKNOWN, NotOurs, _clear, _holder_of, _ownership,
+                                     _pidfile, _pidfile_process, _process_of, _read_file, _remove_server_file,
+                                     _server_int, _servers, _stop_locked, _write, carrying, server_json, woken_of)
 from sessions_pi_state import ENDED_STATES, _alive, load_models, pi_file_lock, read_run, state_dir
 
 LOG_ROTATE_BYTES = 5 * 1024 * 1024
@@ -140,7 +140,7 @@ def _lock_wait(p: LocalProvider | None) -> float:
 
 
 def _server_live(record: dict[str, Any]) -> bool:
-    pid = _int(record.get('pid'))
+    pid = _server_int(record.get('pid'))
     return pid is not None and _alive(pid, record.get('start'), record.get('view'))
 
 
@@ -175,14 +175,14 @@ def _run_live(state: Path, lease: dict[str, Any]) -> bool:
         except OSError:  # unreadable now (M4): live; a later reconcile reads it again
             return True
         return view is not None and view.record.get('state') not in ENDED_STATES
-    pid = _int(lease.get('pid'))
+    pid = _server_int(lease.get('pid'))
     return pid is not None and _alive(pid, lease.get('start'), lease.get('view'))
 
 
 def _kept_up(lease: dict[str, Any], job_open_of: Callable[[str, str], bool] | None) -> bool:
     if lease.get('keepUp') is not True:
         return False
-    pid = _int(lease.get('sessionPid'))
+    pid = _server_int(lease.get('sessionPid'))
     if pid is not None and not _alive(pid, lease.get('sessionStart'), lease.get('view')):
         return False
     return job_open_of is None or job_open_of(*_key_of(lease))
@@ -403,7 +403,7 @@ def _check_room(env: Mapping[str, str], p: LocalProvider) -> None:
 
 def _join(env: Mapping[str, str], p: LocalProvider, record: dict[str, Any], lease: Lease | None,
           started_by: str, key: str) -> None:
-    process = (int(record['pid']), _int(record.get('start')), record.get('view'))
+    process = (int(record['pid']), _server_int(record.get('start')), record.get('view'))
     try:
         _verify(p, key, process, MONOTONIC() + p.health_seconds)
     except _Unverified as failure:
@@ -416,7 +416,7 @@ def _join(env: Mapping[str, str], p: LocalProvider, record: dict[str, Any], leas
 
 
 def _start(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, started_by: str, key: str,
-           now: datetime, servers: list[Holder], job_open_of: Callable[[str, str], bool]) -> None:
+           now: datetime, servers: list[Holder], job_open_of: Callable[[str, str], bool], force: bool) -> None:
     path, pidfile, log = server_json(env, p.name), _pidfile(env, p.name), _log(env, p.name)
     _rotate(log)
     root, session, job = (lease.root, lease.session, lease.job) if lease is not None else ('', '', '')
@@ -434,7 +434,7 @@ def _start(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, starte
         _write(path, record)  # the intent (rev 2)
         # gpu.lock check-and-set: an engine holder, or another server's intent (I4); a local take reads no probes
         taken, holder = take(env, 'local', root, session, job, what, now, servers, [], job_open_of, waiter,
-                             lambda: _other_holder(env, p.name))
+                             lambda: _other_holder(env, p.name), force=force)
         if not taken:
             raise _busy(holder)
         try:
@@ -449,7 +449,7 @@ def _start(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, starte
               'start': start}
     try:
         _write(path, record)
-        _remove(pidfile)
+        _remove_server_file(pidfile)
         _verify(p, key, (pid, start, record['view']), MONOTONIC() + p.health_seconds)
     except Exception as failure:  # any failure after spawn: stop what this process started
         reported = _failure(env, p, failure) if isinstance(failure, _Unverified) else failure
@@ -463,12 +463,13 @@ def _start(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, starte
 
 
 def acquire(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, started_by: Literal['run', 'hand'],
-            now: datetime, job_open_of: Callable[[str, str], bool]) -> None:
+            now: datetime, job_open_of: Callable[[str, str], bool], force: bool = False) -> None:
     """The provider's server up and verified, `lease` held on it (none for a hand start or --measure). A live one:
     verify, add the lease. Else: the port answering -> Refusal(PORT_FOREIGN); another server up or an engine holder
     -> MachineBusy, the run's waiter recorded under gpu.lock; busy, memory short, server.lock busy past its wait (M6)
     -> MachineBusy; then spawn, record, verify; any failure after spawn stops it (resource sign or busy now ->
-    MachineBusy, else Refusal with the log tail)."""
+    MachineBusy, else Refusal with the log tail). `force` (pi local start --force, M9): a live engine holder does not
+    refuse the start; another server still does."""
     refusal = _start_refusal(p)
     if refusal is not None:
         raise Refusal(refusal)
@@ -497,7 +498,7 @@ def acquire(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, start
             raise Refusal(PORT_FOREIGN.format(port=urlsplit(p.base_url).port, url=p.base_url, provider=p.name))
         _wait_or_free(env, p, lease, now, job_open_of)
         _check_room(env, p)
-        _start(env, p, lease, started_by, key, now, servers, job_open_of)
+        _start(env, p, lease, started_by, key, now, servers, job_open_of, force)
 
 
 # -- leases, reconcile, stop ----------------------------------------------------------------------------------------
@@ -630,7 +631,7 @@ def live_servers(env: Mapping[str, str]) -> list[Holder]:
             continue
         held = _holder_of(record)
         since, view = str(record.get('since', '')), str(record.get('view', ''))
-        pid, start = _int(record.get('pid')), _int(record.get('start'))
+        pid, start = _server_int(record.get('pid')), _server_int(record.get('start'))
         live = [lease for lease in _leases(record) if _lease_live(state, lease, None)]
         if _starting(record):
             found.append(Holder('local', str(held.get('root', '')), str(held.get('session', '')), None, None, view,

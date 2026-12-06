@@ -11,7 +11,7 @@ import json
 import math
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -27,6 +27,8 @@ NAME = re.compile(r'[a-z0-9][a-z0-9._-]*')  # same shape as sessions_pi_state.PR
 LOOPBACK_V4 = ipaddress.ip_network('127.0.0.0/8')
 PRIVATE_NETWORKS = tuple(ipaddress.ip_network(text) for text in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16',
                                                                  'fc00::/7'))
+DEVICE_NAMES = frozenset(('con', 'prn', 'aux', 'nul', 'clock$', 'conin$', 'conout$', *(f'com{n}' for n in range(10)),
+                          *(f'lpt{n}' for n in range(10))))  # Windows devices: any folder, any case, any extension
 
 PROVIDER_CHANGED = 'provider {name} changed outside setup: rerun pi local setup {name}.'
 NOT_LOOPBACK_HTTP = ('{url} is not a loopback address and not https: plain http goes only to 127.0.0.0/8, ::1, or a '
@@ -37,8 +39,13 @@ KEY_PATH_CHANGED = ('The key file recorded for {name} is not {expected}: rerun p
 KEY_NAME_CLASH = ('{name} and {other} both map to the key variable {variable}: rename one (a provider name keeps '
                   'letters and digits apart).')
 LOCAL_NAME_TAKEN = '{name} is a provider Pi workers already know (PROVIDER_ENV): name the local provider otherwise.'
-START_OUTSIDE_ROOT = 'The recipe start command {argv0} is not under {root}: a recipe runs only what pi local fetch put there.'
-START_EMPTY = 'The recipe start command is empty.'
+START_EMPTY = 'The start command is empty: give the server program first, then its arguments.'
+START_EMPTY_ARGUMENT = 'The start command holds an empty argument: drop it.'
+START_NOT_ABSOLUTE = ('The start command begins with {argv0}, not a full path: the server is started by that path, '
+                      'never looked up on PATH.')
+START_MISSING = 'The start command begins with {argv0}, which is not a file here.'
+BAD_NAME = ('{name} is not a provider name: lowercase letters, digits, . _ -, starting with a letter or digit, and '
+            'not a Windows device name (con, nul, aux, prn, com1-9, lpt1-9, with or without an extension).')
 KEY_MISSING = 'The key file for {name} ({path}) is missing or empty: rerun pi local setup {name}.'
 
 
@@ -79,8 +86,25 @@ def _has_control(text: str) -> bool:
 
 
 def _without_userinfo(url: str) -> str:
-    """The URL as a refusal text may show it: no user or password."""
-    return re.sub(r'(?<=//)[^/?#]*@', '', url)
+    """The URL as a refusal text may show it: no user or password, even one holding an unencoded / ? or # (T2-M1b):
+    all up to the last @ goes, the scheme stays."""
+    if '@' not in url:
+        return url
+    head, separator, _ = url.partition('//')
+    return (head + separator if separator else '') + url.rpartition('@')[2]
+
+
+def device_name(name: str) -> bool:
+    """Windows opens these names as devices in any folder, any case, with any extension (con, con.json, NUL.x)."""
+    return name.split('.', 1)[0].rstrip(' ').casefold() in DEVICE_NAMES
+
+
+def name_refusal(name: str) -> str | None:
+    """Why `name` cannot name a local provider, else None: checked before any path is built from it (T2-R1)."""
+    if not NAME.fullmatch(name) or device_name(name):
+        return BAD_NAME.format(name=repr(name))
+    from sessions_pi_models import PROVIDER_ENV  # lazy: that module imports sessions_pi_state
+    return LOCAL_NAME_TAKEN.format(name=name) if name in PROVIDER_ENV else None
 
 
 def _host_address(url: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
@@ -139,21 +163,17 @@ def url_refusal(url: str, private_ok: bool) -> str | None:
     return NOT_LOOPBACK_HTTP.format(url=shown)
 
 
-def start_refusal(provider: LocalProvider, root: Path, recipe: bool = False) -> str | None:
-    """A recipe's start command runs only a file under <localRoot> (what fetch put there). A user's own --start is
-    theirs: not checked here (its checksum pins it instead)."""
-    if not recipe:
-        return None
-    if not provider.start:
+def start_refusal(start: Sequence[str]) -> str | None:
+    """Setup's check of an on-demand start command (no recipe: every one is the user's, its checksum pins it): the
+    program a full path to a file here, never looked up on PATH; no empty argument."""
+    if not start:
         return START_EMPTY
-    argv0 = provider.start[0]
-    base = os.path.normcase(os.path.realpath(root))
-    target = os.path.normcase(os.path.realpath(root / argv0 if not os.path.isabs(argv0) else argv0))
-    try:
-        inside = os.path.commonpath([base, target]) == base and target != base
-    except ValueError:  # another drive
-        inside = False
-    return None if inside else START_OUTSIDE_ROOT.format(argv0=argv0, root=root)
+    if not all(start):
+        return START_EMPTY_ARGUMENT
+    argv0 = start[0]
+    if not os.path.isabs(argv0):
+        return START_NOT_ABSOLUTE.format(argv0=argv0)
+    return None if os.path.isfile(argv0) else START_MISSING.format(argv0=argv0)
 
 
 def provider_checksum(provider: LocalProvider) -> str:
@@ -247,6 +267,8 @@ def _flag(data: dict[str, Any], key: str, name: str) -> bool:
 def provider_from(name: object, data: object) -> LocalProvider:
     if not isinstance(name, str) or not NAME.fullmatch(name):
         raise ValueError(f'local {name!r}: a provider name, lowercase letters, digits, . _ -')
+    if device_name(name):
+        raise ValueError(f'local {name!r}: a Windows device name (con, nul, aux, prn, com1-9, lpt1-9), not a provider')
     if not isinstance(data, dict):
         raise ValueError(f'local {name}: not an object')
     mode = data.get('mode')
