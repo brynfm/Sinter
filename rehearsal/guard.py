@@ -1010,7 +1010,8 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
             elif holds := holds_target(path):
                 finding = holds
             elif under(path, policy.stage) or any(under(path, folder) for folder in _read_allow(policy)):  # R4
-                finding = _judge_path(path, policy, write=not quiet and not changes_folder, remote_ok=remote_ok)
+                reads = changes_folder or _program_name(effective[0]) in CHAIN_READ_ONLY_COMMANDS  # T8 fix2 M1
+                finding = _judge_path(path, policy, write=not quiet and not reads, remote_ok=remote_ok)
             else:
                 finding = None
             if finding:

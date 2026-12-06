@@ -422,6 +422,14 @@ SHELL_FORM_ROWS = [
     ('git stash push -qa', guard.TAMPER),
     ('git clean -fd', guard.ALLOW),
     ('git stash push -m wip', guard.ALLOW),
+    # T8 fix2 M1: after `cd` into a read-allow folder a read-only program's bare words are reads; writes stay real-root.
+    ('cd "' + PY + '" && cat x', guard.ALLOW),
+    ('cd "' + PY + '" && ls Lib', guard.ALLOW),
+    ('cd "' + PY + '" && rm python.exe', guard.REAL_ROOT),
+    ('cd "' + PY + '" && cat x > y', guard.REAL_ROOT),
+    ('cd "' + PY + '" && python foo', guard.REAL_ROOT),
+    # T8 fix2 M2: the lexer has no `$'...'` form: its `\\'` ends the quote, the rest cannot be placed.
+    ("cat $'a\\'b'", guard.REVIEW),
 ]
 
 
