@@ -82,11 +82,12 @@ def test_valid_conversation_takes_a_uuid_and_the_cap():
 
 
 def test_join_refused_for_claude(harness, board, tmp_path, capsys, monkeypatch):
+    refused = harness.under_claude or harness.texts.only
     assert ag(harness, tmp_path, 'join', '--role', ROLE, CLAUDE_CODE_SESSION_ID=SID_A) == 2
-    assert harness.texts.only in capsys.readouterr().out
+    assert refused in capsys.readouterr().out
     monkeypatch.setattr(sessions_directory, '_markers_above', lambda: {'claude'})
     assert ag(harness, tmp_path, 'join', '--role', ROLE) == 2
-    assert harness.texts.only in capsys.readouterr().out
+    assert refused in capsys.readouterr().out
     assert row(board, harness.row(CHAT_A)) is None
     env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), **harness.env(CHAT_A)}
     sessions.main(['status', '--doing', 'x'], env, NOW)

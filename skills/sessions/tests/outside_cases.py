@@ -65,6 +65,7 @@ class Case:
     paste_follow: str  # a word the paste-once text names after the join line
     outside_verbs: str  # the gate's refusal of a Claude-only verb from the harness's session
     touched: tuple[str, ...] = ()  # tmp_path folders a verb may change besides the project (Pi: state, session files)
+    under_claude: str | None = None  # a verb from the harness's shell with Claude Code markers too; None: texts.only
 
     @property
     def texts(self) -> sessions_outside.Texts:
@@ -97,7 +98,7 @@ AG_CASE = Case(sessions_outside.AG, (sessions_ag, 'PREFIX_FILE'), 'antigravity',
                sessions_external.NO_COORDINATOR, 'plugin', 'sinter-inbox', sessions_directory.OUTSIDE_VERBS)
 PI_CASE = Case(sessions_outside.PI, (sessions_pi_session, 'PREFIX_FILE'), 'piSessions', 'pi-', pi_env,
                sessions_pi_caller.PI_NO_COORDINATOR, 'sinter.py install', 'briefing', sessions_pi_caller.PI_ONLY,
-               ('pi-state', 'pi-sessions'))
+               ('pi-state', 'pi-sessions'), sessions_pi_caller.PI_BOTH_MARKERS)  # Pi's gate answers first
 CASES = (AG_CASE, PI_CASE)
 
 
