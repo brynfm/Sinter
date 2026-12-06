@@ -30,7 +30,7 @@ from cidelib.old_names import (
 PENDING_FILE = 'pending.json'  # stamp folder: {"harnesses": [...]}, install pending per recorded harness (T13 reads
 # and clears it); outside every state folder, so never hashed
 AG_MANIFEST = 'plugin.json'  # the Antigravity plugin's manifest; its `name` is the plugin's name
-LATER_MODES = ('rollback', 'end', 'check', 'accept_loss', 'clean', 'verify')  # args attributes T10 builds
+LATER_MODES = ('end', 'clean', 'verify')  # args attributes T10b builds (rollback: cidelib.migrate_rollback)
 LATER_TEXT = 'not built yet (T10)'
 STOP_LINE = 'stopped at {step}: run `migrate --rollback {stamp}`, then start over'
 SETTINGS_FILES = ('settings.json', 'settings.local.json')
@@ -340,6 +340,17 @@ def run_cli(args, env: Mapping[str, str], checkout: Path, now) -> int:
     if later:
         print(f'migrate --{later[0].replace("_", "-")}: {LATER_TEXT}')
         return 2
+    if args.rollback is not None:
+        if args.apply or args.moved_from:
+            print('migrate: --rollback goes alone (with --check or --accept-loss); nothing done')
+            return 1
+        from cidelib import migrate_rollback as rollback_side  # imports this module: loaded when called
+        return rollback_side.migrate_rollback(
+            env, checkout, args.rollback or args.stamp or None, args.check, args.accept_loss, rollback_side.ask,
+            Path(args.rehearse) if args.rehearse is not None else None, now=now)
+    if args.check or args.accept_loss:
+        print('migrate: --check and --accept-loss go with --rollback (or --end); nothing done')
+        return 1
     if not args.apply:
         print('migrate: --moved-from goes with --apply (the plan takes no old checkout folder); nothing done')
         return 1

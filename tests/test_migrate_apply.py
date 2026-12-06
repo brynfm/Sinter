@@ -51,12 +51,14 @@ class FakeSessions:
         if self.reply is not None:
             return self.reply
         flags = list(args[2:])
-        folder = flags[flags.index('--projects-folder') + 1]
+        folder = flags[flags.index('--projects-folder') + 1] if '--projects-folder' in flags else None
+        only = flags[flags.index('--project') + 1] if '--project' in flags else None  # rollback: one db each (M-7)
         said: list[str] = []
         try:
             code = sessions_rename_names.run_rename_names(
-                Path(folder), folder, flags[flags.index('--from-prefix') + 1], flags[flags.index('--to-prefix') + 1],
-                '--apply' in flags, '--json' in flags, say=said.append)
+                Path(only or folder), folder, flags[flags.index('--from-prefix') + 1],
+                flags[flags.index('--to-prefix') + 1], '--apply' in flags, '--json' in flags, say=said.append,
+                only=only)
         except sessions_base.Refusal as error:
             return 2, json.dumps({'error': str(error)})
         return code, '\n'.join(said)

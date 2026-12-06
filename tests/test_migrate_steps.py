@@ -554,8 +554,7 @@ def test_tokens_db_opens_and_handoff_count_equal(tmp_path):
 
 # --- the command line ---
 
-LATER_FLAGS = [['--rollback'], ['--rollback', STAMP], ['--end'], ['--check'], ['--accept-loss'], ['--clean'],
-               ['--verify'], ['--apply', '--rollback']]
+LATER_FLAGS = [['--end'], ['--end', '--check'], ['--clean'], ['--verify']]  # T10b; rollback: test_migrate_rollback
 
 
 @pytest.mark.parametrize('flags', LATER_FLAGS, ids=[' '.join(flags) for flags in LATER_FLAGS])
