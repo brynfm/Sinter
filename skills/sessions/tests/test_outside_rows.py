@@ -156,8 +156,8 @@ def test_board_json_pi_sessions_keys(board, tmp_path):
     [item] = data['piSessions']
     assert set(item) == AG_KEYS | {'model', 'costToday'}
     assert item == {'name': NAME, 'id': PI_ROW, 'status': '(outside, unverified) "Fitting the guns"',
-                    'seenAt': '2026-10-06T19:55:00Z', 'busy': True, 'quietSeconds': None, 'open': 0, 'place': None,
-                    'model': MODEL, 'costToday': 1.5}
+                    'seenAt': '2026-10-06T19:55:00Z', 'busy': True, 'quietSeconds': None, 'open': 0, 'place': 'busy',
+                    'model': MODEL, 'costToday': 1.5}  # busy holds a place (D7, T2b)
     assert data['antigravity'] == [] and data['pi'] is None  # the workers' key unchanged: None without models.json
     assert PI_ROW not in json.dumps(data['sessions'])
 

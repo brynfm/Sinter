@@ -15,7 +15,7 @@ from sessions_files import asks_on_user, load_session_files, once_saved, _readin
 from sessions_coordination import (_coordinator_from, Coordinator, Day, _grant, grant_for, _pause_text,
                                    _plan_named as _named, plan_items, _queued_of, _save_coordinator)
 from sessions_directory import build_directory, Directory, _holder_name, Row, send_address
-from sessions_ag_rows import AG_KIND, seen_minutes
+from sessions_outside_rows import OUTSIDE_KINDS, seen_minutes
 from sessions_resolve import resolve_session
 from sessions_decisions import print_decisions
 from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row, _grant_words, _ids_of, _item_row,
@@ -416,8 +416,8 @@ def place_holders(coordinator: Coordinator, directory: Directory, holder, caller
                   env: Mapping[str, str] | None = None) -> dict[str, int]:
     """Cleared sessions idle HOLD_IDLE_MINUTES+ with no wait, ask or stuck line, holding a place while another session
     waits for one (every place held, another `_ready`, as step 4 reads it): session id -> idle minutes. An open day,
-    not paused, only. `holder`: the coordinator's record, which holds no place. An Antigravity chat (B3a-M4): idle or
-    quiet, its minutes since its hook last saw it."""
+    not paused, only. `holder`: the coordinator's record, which holds no place. An outside row (B3a-M4, Pi D7): idle
+    or quiet, its minutes since its hook last saw it."""
     day = coordinator.day
     if day is None or not day.open or day.paused_at(now):
         return {}
@@ -445,10 +445,10 @@ def place_holders(coordinator: Coordinator, directory: Directory, holder, caller
         return {}
     files, spent_share = load_session_files(caller.root), past_share(caller.root, now)
     out = {}
-    chats = {chat.session_id: chat for chat in directory.antigravity}
+    chats = {chat.session_id: chat for chat in [*directory.antigravity, *directory.pi_sessions]}
     for row in holding:
         record, file = row.record, directory.files.get(row.session_id)
-        if row.kind == AG_KIND:
+        if row.kind in OUTSIDE_KINDS:
             idle = seen_minutes(chats[row.session_id], now) if row.status != 'busy' else None
             if idle is None or not _clearance_of(coordinator, row, file)[1]:
                 continue

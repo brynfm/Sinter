@@ -25,9 +25,9 @@ from sessions_coordination import (
     Budget, _budget, clearance, Coordinator, Day, _day_data, Grant, grant_for, holder_record, _pause_text,
     plan_items, _plan_named, project_coordinator, _save_coordinator, _spent_text, _tomorrow)
 from sessions_directory import (
-    ag_stand_ins, build_directory, Caller, Directory, find_caller, _holder_name, _mine, Row, _session_caller)
+    build_directory, Caller, Directory, find_caller, _holder_name, _mine, outside_stand_ins, Row, _session_caller)
 from sessions_resolve import resolve_session
-from sessions_ag_rows import AG_KIND, GRANT_AG_LINE, is_ag
+from sessions_outside_rows import OUTSIDE_KINDS, outside_grant_line
 from sessions_park import park_found, park_key, park_of, parks, parks_data
 from sessions_workload import _ids_of  # j161: moved there, beside the work counts it serves
 from sessions_mode import AUTONOMOUS, read_day_start, read_mode, read_share, SHARE_SPENT
@@ -277,9 +277,9 @@ def _spoken(file: SessionFile | None, now: datetime) -> datetime | None:
 def _place(coordinator: Coordinator, row: Row, directory: Directory, now: datetime) -> str | None:
     """Why a running session holds a place at once: 'busy' (a turn running), 'cleared' (clearance left), 'spoken'
     (the user prompted it lately; a release does not undo that); None: it holds none. Parked (j55): busy or spoken
-    only, never its clearance. An Antigravity stand-in (spec D2): fresh busy or clearance left, never spoken."""
+    only, never its clearance. An outside stand-in (AG spec D2, Pi D7): fresh busy or clearance left, never spoken."""
     file = directory.files.get(row.session_id)
-    if row.kind == AG_KIND:
+    if row.kind in OUTSIDE_KINDS:
         return 'busy' if row.status == 'busy' else 'cleared' if _clearance_of(coordinator, row, file)[1] else None
     if row.record is None:
         return 'reopening'  # j161 R11: _working's stand-in for a fresh reopen ask
@@ -300,7 +300,7 @@ def _working(coordinator: Coordinator, directory: Directory, holder: Record | No
             continue  # an empty tab: hidden from the board, so never working
         if _place(coordinator, row, directory, now) is not None:
             working.append(row)
-    working += [row for row in ag_stand_ins(directory) if _place(coordinator, row, directory, now) is not None]
+    working += [row for row in outside_stand_ins(directory) if _place(coordinator, row, directory, now) is not None]
     pending = reopen_pending(directory, now)
     if pending is not None:
         sid = pending['id']
@@ -311,10 +311,10 @@ def _working(coordinator: Coordinator, directory: Directory, holder: Record | No
     return working
 
 
-def ag_places(coordinator: Coordinator | None, directory: Directory, now: datetime) -> dict[str, str | None]:
-    """Each bound Antigravity row's `_place`, by row id; none without a coordinator."""
+def outside_places(coordinator: Coordinator | None, directory: Directory, now: datetime) -> dict[str, str | None]:
+    """Each bound outside row's `_place` (Antigravity, Pi), by row id; none without a coordinator."""
     return {row.session_id: _place(coordinator, row, directory, now)
-            for row in ag_stand_ins(directory)} if coordinator is not None else {}
+            for row in outside_stand_ins(directory)} if coordinator is not None else {}
 
 
 def _dashboard_json(project: Path, name: str) -> Any:
@@ -385,8 +385,8 @@ def _place_name(coordinator: Coordinator, row: Row, directory: Directory, now: d
 
 def _grant_row(coordinator: Coordinator, grant: Grant, directory: Directory) -> Row | None:
     """The running session a grant belongs to, by conversation or (after a /clear) by process, else the bound
-    Antigravity row it was given to, or None."""
-    return next((row for row in [*directory.running, *ag_stand_ins(directory)]
+    outside row it was given to, or None."""
+    return next((row for row in [*directory.running, *outside_stand_ins(directory)]
                  if grant_for(coordinator, row.session_id, row.record) == grant), None)
 
 
@@ -482,8 +482,8 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     what = 'its next task' if count == 1 else f'its next {count} tasks'
     _save_coordinator(caller, {**coordinator.data, 'grants': grants, 'released': released},
                       f'clear {who.name} for {what}', now)
-    print(GRANT_AG_LINE.format(name=who.name, what=what, line=line) if is_ag(who.session_id)
-          else f'{who.name} is cleared for {what}: {line}. Send it the handover now.')
+    print(outside_grant_line(who.session_id, who.name, what, line)
+          or f'{who.name} is cleared for {what}: {line}. Send it the handover now.')
     once_saved(lambda: print_decisions(caller.root, env, _grant_words(caller.root, line)))  # never changes the grant
     return 0
 
@@ -547,7 +547,7 @@ def _take_back(coordinator: Coordinator, directory: Directory, row: Row | Who, n
     """A session's grant taken back (grant --count 0, park, plan drop). Its granted plan items go with it (j55 D3):
     done when their jobs are closed (advance's sync rule), else removed, so no advance grants them again once the
     hand release lapses. No write, no print."""
-    running = next((other for other in [*directory.running, *ag_stand_ins(directory)]
+    running = next((other for other in [*directory.running, *outside_stand_ins(directory)]
                     if other.session_id == row.session_id), None)
     name = row.name or row.session_id[:8]
     current = grant_for(coordinator, row.session_id, running.record if running is not None else None)

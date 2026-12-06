@@ -8,7 +8,7 @@ from collections.abc import Iterable, Mapping
 
 from sessions_base import Refusal, Who
 from sessions_files import SessionFile
-from sessions_ag_rows import AG_TARGET, is_ag
+from sessions_outside_rows import is_outside, outside_target
 from sessions_directory import Directory
 
 
@@ -36,11 +36,13 @@ def name_alias(text: str, new: str = NAME_PREFIX, old: str = OLD_NAME_PREFIX) ->
 def resolve_session(directory: Directory, text: str, include_closed: bool = False,
                     files: Mapping[str, SessionFile] | None = None, antigravity: bool = False,
                     follow_merged: bool = False) -> Who:
-    """`_resolve_any`'s session; a bound Antigravity row only with `antigravity` (grant, queue), else AG_TARGET.
-    A merged session's retired name or id: `follow_merged` (routing callers) its target, else MERGED_INTO."""
+    """`_resolve_any`'s session; a bound outside row (Antigravity, Pi) only with `antigravity` (grant, queue, status
+    --on), else its harness's TARGET refusal. A merged session's retired name or id: `follow_merged` (routing
+    callers) its target, else MERGED_INTO."""
     who = _resolve_any(directory, text, include_closed, files, follow_merged)
-    if is_ag(who.session_id) and not antigravity:
-        raise Refusal(AG_TARGET.format(name=who.name))
+    refused = outside_target(who.session_id, who.name)
+    if refused is not None and not antigravity:
+        raise Refusal(refused)
     return who
 
 
@@ -48,13 +50,13 @@ def _resolve_any(directory: Directory, text: str, include_closed: bool,
                  files: Mapping[str, SessionFile] | None, follow_merged: bool = False, aliased: bool = False) -> Who:
     """A session named as the listing names it, or by the start of its conversation id (at least eight
     characters). Never by address: addresses change at every restart. With `files`, also any closed session with a
-    file, past the listing's two weeks (queue, adopt, forget: review S10). An unbound AG row: no one. A merged
+    file, past the listing's two weeks (queue, adopt, forget: review S10). An unbound outside row: no one. A merged
     conversation is never a candidate; a merge's new name is its target's (j219 M7)."""
     key = text.strip()
     merged = directory.merged
     candidates = [(row.name, row.session_id, row.address) for row in directory.running
                   if row.session_id not in merged.ids]
-    candidates += [(row.name, row.session_id, None) for row in directory.antigravity]
+    candidates += [(row.name, row.session_id, None) for row in [*directory.antigravity, *directory.pi_sessions]]
     if include_closed or files is not None:
         candidates += [(entry.name, entry.session_id, None) for entry in (*directory.dormant, *directory.old)
                        if entry.session_id not in merged.ids]
@@ -63,7 +65,7 @@ def _resolve_any(directory: Directory, text: str, include_closed: bool,
     # running session's name ambiguous.
     extra: list[tuple[str | None, str, str | None]] = [
         (file.name, sid, None) for sid, file in (files or {}).items()
-        if sid not in known and not is_ag(sid) and sid not in merged.ids]
+        if sid not in known and not is_outside(sid) and sid not in merged.ids]
     for pool in (candidates, candidates + extra) if extra else (candidates,):
         if len(key) >= 8:
             by_id = [c for c in pool if c[1].casefold().startswith(key.casefold())]

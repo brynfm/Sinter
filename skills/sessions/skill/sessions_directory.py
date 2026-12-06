@@ -23,7 +23,7 @@ from sessions_base import (
     SHARED_ADDRESS, this_machine_stamp, UNKNOWN_ADDRESS, Warmth, warmth)
 from sessions_files import (
     _claim, _continued, _key, load_session_files, merge_lookup, MergeLookup, project_root, _reading, SessionFile)
-from sessions_outside_rows import (AG_HEADING, AG_KIND, ag_cells, ag_rows, is_outside, outside_rows, OutsideRow, PI,
+from sessions_outside_rows import (AG, AG_HEADING, ag_cells, ag_rows, is_outside, KIND, outside_rows, OutsideRow, PI,
                                    PI_HEADING, pi_cells)
 from sessions_agreement import _coordinator_part, _heading_at
 from sessions_strays import agy_above, claude_above, Process, read_processes
@@ -404,13 +404,13 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
                      antigravity=bound, pi_sessions=pi_bound, merged=merged)
 
 
-def ag_stand_ins(directory: Directory) -> list[Row]:
-    """A Row per bound Antigravity row, no record (AG_KIND, status busy, quiet or idle): what the grant and place
-    helpers walk beside `running` (spec D2 [I2])."""
+def outside_stand_ins(directory: Directory) -> list[Row]:
+    """A Row per bound outside row, Antigravity then Pi, no record (KIND by harness, status busy, quiet or idle): what
+    the grant and place helpers walk beside `running` (AG spec D2 [I2], Pi spec D7)."""
     return [Row(name=row.name, address=None, status='busy' if row.busy else 'idle' if row.quiet is None else 'quiet',
                 short_id=row.session_id[:11], session_id=row.session_id, note=None, is_you=False, changed=False,
-                folder=directory.root.name or str(directory.root), kind=AG_KIND, open=row.open, waiting_on=None)
-            for row in directory.antigravity]
+                folder=directory.root.name or str(directory.root), kind=KIND[harness], open=row.open, waiting_on=None)
+            for harness, rows in ((AG, directory.antigravity), (PI, directory.pi_sessions)) for row in rows]
 
 
 def _with_open_jobs(project: Path, session_ids: list[str]) -> set[str]:

@@ -34,12 +34,20 @@ OUTSIDE = '(outside, unverified)'  # before a status an Antigravity chat wrote i
 NEVER_SEEN = 'never seen'
 AG_TARGET = ('{name} is an Antigravity chat: this verb acts on Claude Code sessions only. Reach it with grant, queue, '
              'send --to external:{name}, or external release.')
-AG_KIND = 'antigravity'  # a stand-in Row's kind (sessions_directory.ag_stand_ins): no record, walked beside running
+PI_TARGET = ('{name} is a Pi session: this verb acts on Claude Code sessions only. Reach it with grant, queue, '
+             'send --to external:{name}, or external release.')
+TARGET = {AG: AG_TARGET, PI: PI_TARGET}  # a Claude-only verb naming an outside row: refused so (Pi spec D1)
+AG_KIND = 'antigravity'  # a stand-in Row's kind (sessions_directory.outside_stand_ins): no record, beside running
+PI_KIND = 'pi'
+KIND = {AG: AG_KIND, PI: PI_KIND}
+OUTSIDE_KINDS = (AG_KIND, PI_KIND)
 AG_HEADING = 'Antigravity ({count}, outside Claude Code: grant, queue, send --to external:<name>):'
 PI_HEADING = 'Pi sessions ({count}, outside Claude Code: grant, queue, send --to external:<name>):'
 PI_SESSIONS_MONTH = 'Pi sessions this month, by provider (shown only: never in worker spend or caps):'  # D8, Q2
 # spec D4: no message to send it; its next model call (the user's next message, or later in a turn) reads its backlog
 GRANT_AG_LINE = '{name} is cleared for {what}: {line}. An Antigravity chat: it sees it at its next turn.'
+GRANT_PI_LINE = '{name} is cleared for {what}: {line}. A Pi session: it sees it at its next turn.'  # T5: by wake
+GRANT_LINE = {AG: GRANT_AG_LINE, PI: GRANT_PI_LINE}
 _SPAN_BASE = datetime(2000, 1, 1, tzinfo=timezone.utc)  # any moment: _age's units for a span
 SEEN_GRACE = timedelta(minutes=1)  # a seenAt this far ahead of now is a clock a little ahead; further: never seen
 
@@ -91,9 +99,9 @@ class OutsideRow(AgRow):
 
 def harness_of(row_id: str) -> str | None:
     """The harness an outside row's id names by its prefix (HARNESS_PREFIX); None: a Claude conversation id (a UUID:
-    never such a prefix) or a bare prefix."""
+    never such a prefix) or a bare `pi-`. A bare `ag-` stays AG's, as is_ag always read it (AG byte-equal)."""
     return next((harness for prefix, harness in HARNESS_PREFIX.items()
-                 if row_id.startswith(prefix) and len(row_id) > len(prefix)), None)
+                 if row_id.startswith(prefix) and (len(row_id) > len(prefix) or harness == AG)), None)
 
 
 def is_outside(row_id: str) -> bool:
@@ -103,6 +111,18 @@ def is_outside(row_id: str) -> bool:
 def is_ag(session_id: str) -> bool:
     """An Antigravity row's id (a Claude conversation id is a UUID: never this prefix)."""
     return session_id.startswith(AG_PREFIX)
+
+
+def outside_target(row_id: str, name: str | None) -> str | None:
+    """The refusal a Claude-only verb gives naming this outside row (TARGET); None: not an outside row."""
+    harness = harness_of(row_id)
+    return TARGET[harness].format(name=name) if harness is not None else None
+
+
+def outside_grant_line(row_id: str, name: str | None, what: str, line: str) -> str | None:
+    """grant's line for an outside row (GRANT_LINE): no handover to send; None: not an outside row."""
+    harness = harness_of(row_id)
+    return GRANT_LINE[harness].format(name=name, what=what, line=line) if harness is not None else None
 
 
 def ag_state_dir(env: Mapping[str, str]) -> Path:
@@ -153,7 +173,7 @@ def chat_state(state_dir: Path, row_id: str, project: Path) -> ChatState:
     return row_state(state_dir, row_id, project)
 
 
-def _usd(value: object) -> float | None:
+def _kept_usd(value: object) -> float | None:
     """A cost as kept: a finite number, not below zero; else None."""
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
         return None
@@ -166,7 +186,7 @@ def _cost_on(data: dict, day: str | None) -> float | None:
     by_day = cost.get(core.COST_BY_DAY) if isinstance(cost, dict) else None
     if day is None or not isinstance(by_day, dict):
         return None
-    return _usd(by_day.get(day, 0.0))
+    return _kept_usd(by_day.get(day, 0.0))
 
 
 def _bounded(state: ChatState, now: datetime) -> ChatState:
@@ -303,7 +323,7 @@ def pi_sessions_month(state: Path, now: datetime) -> dict[str, float]:
         by_month = cost.get(core.COST_BY_MONTH_PROVIDER) if isinstance(cost, dict) else None
         spent = by_month.get(month) if isinstance(by_month, dict) else None
         for provider, value in spent.items() if isinstance(spent, dict) else ():
-            usd, shown = _usd(value), _one_line(store.sanitize(str(provider)))
+            usd, shown = _kept_usd(value), _one_line(store.sanitize(str(provider)))
             if usd is not None and shown:
                 totals[shown] = totals.get(shown, 0.0) + usd
     return dict(sorted(totals.items()))

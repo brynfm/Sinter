@@ -84,8 +84,8 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_accounts           Claude accounts by weekly reset: the machine-wide registry, in use, prompts, requests
     sessions_pace               the places at once the week's pace allows (day --pace on)
     sessions_spend              which tracked account to be on: spend order, switch advice
-    sessions_outside_rows       outside rows (Antigravity, Pi) on the listing: state, busy or quiet, the rows, AG_TARGET,
-                                Pi sessions' month cost; per-harness constants
+    sessions_outside_rows       outside rows (Antigravity, Pi) on the listing: state, busy or quiet, the rows; by harness
+                                the Claude-verb refusal and grant line; Pi sessions' month cost; per-harness constants
     sessions_ag_rows            sessions_outside_rows' old name: its Antigravity names, re-exported
     sessions_directory          who is calling; the listing (no command, all)
     sessions_resolve            name -> session: the resolver, a merged session's retired names (j219)

@@ -31,8 +31,8 @@ from sessions_coordination import (
     _budget, _budget_data, clearance, Coordinator, Grant, grant_for, holder_record, holder_running, plan_items,
     plan_line, _plan_named, _spent_text, project_coordinator, _queued_of, _today_start, _tomorrow)
 from sessions_directory import (
-    ag_stand_ins, build_directory, Caller, _columns, _coordinator_instructions, Directory, Dormant, find_caller,
-    former_names, _holder_name, _mine, _owner_name, Row, _session_caller)
+    build_directory, Caller, _columns, _coordinator_instructions, Directory, Dormant, find_caller,
+    former_names, _holder_name, _mine, outside_stand_ins, _owner_name, Row, _session_caller)
 from sessions_resolve import resolve_session
 from sessions_merge_proof import BOARD_ORPHANS, board_orphans
 from sessions_merge_suggest import brief_line as merge_brief_line
@@ -58,7 +58,7 @@ import sessions_tokens  # the token view's summary (j743): read from its store, 
 from sessions_pi_board import PiSnapshot, pi_snapshot
 from sessions_outside_rows import AG_HEADING, ag_cells, ag_item
 from sessions_board_outside import pi_block, pi_items
-from sessions_day import (ag_places, _clearance_of, _dashboard_json, _item_row, past_share, _place, _place_name, _releases, reopen_failed,
+from sessions_day import (outside_places, _clearance_of, _dashboard_json, _item_row, past_share, _place, _place_name, _releases, reopen_failed,
                           reopen_pending, _spoken, _started_today, weighted_used, _working)
 from sessions_advance import _hand_releases, not_offered, place_holders, _room
 from sessions_seen import read_seen
@@ -468,11 +468,11 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
                                           unoffered.get(row.session_id), row in unseen)
             lines += closed
     if directory.antigravity:  # spec D2: the third class, under the sessions
-        held = ag_places(coordinator, directory, now)
+        held = outside_places(coordinator, directory, now)
         lines.append(AG_HEADING.format(count=len(directory.antigravity)))
         lines += _columns([ag_cells(row, held.get(row.session_id)) for row in directory.antigravity])
     if directory.pi_sessions:  # Pi spec D1: under the Antigravity rows
-        lines += pi_block(directory.pi_sessions, ag_places(coordinator, directory, now))
+        lines += pi_block(directory.pi_sessions, outside_places(coordinator, directory, now))
     if unseen:  # j209 U4: one line under the sessions
         lines.append(f'{len(unseen)} finished, not seen: ' + ', '.join(row.name or row.short_id for row in unseen))
     if folded:
@@ -481,7 +481,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         lines.append(f'{empty} empty Claude tab{"s" if empty > 1 else ""} (nothing typed since opened or cleared): '
                      f'use or close {"them" if empty > 1 else "it"}.')
     if coordinator is not None:  # j78: a place held idle while another waits for one; the release that frees it
-        by_id = {row.session_id: row for row in [*directory.running, *ag_stand_ins(directory)]}  # B3a-M4: chats too
+        by_id = {row.session_id: row for row in [*directory.running, *outside_stand_ins(directory)]}  # B3a-M4, Pi D7
         for session_id, idle in place_holders(coordinator, directory, holder, caller, now, env).items():
             name = by_id[session_id].name or by_id[session_id].short_id
             lines.append(f'{name} cleared and idle {idle} min, holding a place: grant {name} --count 0 frees it')
@@ -1218,7 +1218,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                  if key not in ('accounts', 'spentReported')}  # the per-account days stay in the ledger
         data['budget'] = {**plain, 'budget': ledger.share,
                           'usedToday': used if ledger.date == data['today']['date'] else 0.0}
-    held = ag_places(coordinator, directory, now)  # spec D2 [I1]: beside sessions[], never in it
+    held = outside_places(coordinator, directory, now)  # spec D2 [I1]: beside sessions[], never in it
     data['antigravity'] = [ag_item(row, held.get(row.session_id)) for row in directory.antigravity]
     data['piSessions'] = pi_items(directory.pi_sessions, held)  # Pi spec D1 [m5]: AG keys + model, costToday
     for row in directory.running:
@@ -1450,7 +1450,8 @@ def _here_text(root: Path, env: Mapping[str, str], now: datetime, state_of: Call
         waiting = sum(1 for row in directory.running if (row.record is None or row.record.pid != holder.pid)
                       and (_stuck_on_user(directory.files.get(row.session_id))
                            or _asks_of(directory.files.get(row.session_id))))  # CIDE #17: as the board counts
-        waiting += sum(1 for row in directory.antigravity if row.stuck and row.stuck_on == 'user')  # as kept
+        waiting += sum(1 for row in [*directory.antigravity, *directory.pi_sessions]
+                       if row.stuck and row.stuck_on == 'user')  # as kept; Pi rows too (Pi spec D1)
         day = coordinator.day
         done, running = (_day_done_and_running(coordinator, directory, holder, now, files) if day is not None and day.open
                          else (0, 0))

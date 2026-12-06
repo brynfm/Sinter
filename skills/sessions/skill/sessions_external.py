@@ -17,7 +17,7 @@ from typing import Any
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (  # TEXT_MAX: one cap for every filed text; the mod's FILED_TEXT_MAX matches (test_mod_parity)
     AGREEMENT, _clock, JOB_HANDLE, NOT_SET_UP, process_state, Refusal, ROLE_UNREADABLE, State, _stamp, TEXT_MAX, Who)
-from sessions_ag_rows import is_ag
+from sessions_outside_rows import harness_of, is_outside, PI, PI_HARNESS
 from sessions_coordination import Coordinator, holder_record, _holds_role, project_coordinator, _tidied_queue
 from sessions_day import _take_back
 from sessions_directory import build_directory, Caller, find_caller, _session_caller
@@ -319,11 +319,16 @@ def markers_here() -> set[str]:
 ADMIN_ONLY = ("external add, remove, show, clear, drop and release are the coordinator's: run them in the coordinator's "
               "own window; add, remove and release on the user's word.")
 REMOVE_BOUND = '{name} is bound to an Antigravity chat here: external release {name} first, then remove it.'
+REMOVE_BOUND_PI = '{name} is bound to a Pi session here: external release {name} first, then remove it.'
 NOT_BOUND = ('{name} is no Antigravity chat bound here: external release takes antigravity:<role>, as the listing '
              'shows it under Antigravity.')
+NOT_BOUND_PI = ('{name} is no Pi session bound here: external release takes pi:<role>, as the listing shows it under '
+                'Pi sessions.')
 RELEASE_RUNNING = ('{name} has started j{id}: release it once that job is done, or add --force to move it to your '
                    'backlog too (its start stays counted).')
 RELEASED = 'Released {name}: its row kept, the name free for a new chat (ag join --role {role}); {jobs}; {grant}.'
+RELEASED_PI = ('Released {name}: its row kept, the name free for a new Pi session (pi session join --role {role}); '
+               '{jobs}; {grant}.')
 RELEASE_JOBS = 'moved {ids} to your backlog'
 RELEASE_NO_JOBS = 'no open jobs to move'
 RELEASE_GRANT = 'its grant taken back'
@@ -403,8 +408,10 @@ def run_external(root: Path, env: Mapping[str, str], now: datetime, action: str 
             return 0
         if name not in kept:
             raise Refusal(f'{name} is not kept here (sessions.py external lists the names).')
-        if any(is_ag(each['sessionId']) and each.get('name') == name for each in store.read_sessions(conn)):
-            raise Refusal(REMOVE_BOUND.format(name=name))  # N2: else a working row that files nothing more
+        bound = next((each['sessionId'] for each in store.read_sessions(conn)
+                      if is_outside(each['sessionId']) and each.get('name') == name), None)
+        if bound is not None:  # N2: else a working row that files nothing more
+            raise Refusal((REMOVE_BOUND_PI if harness_of(bound) == PI else REMOVE_BOUND).format(name=name))
         store.remove_external(conn, name)
     print(f'Removed {name}: it files nothing more here.')
     return 0
@@ -474,10 +481,10 @@ def _coordinator_caller(root: Path, env: Mapping[str, str], state_of: Callable[[
 def run_release(root: Path, env: Mapping[str, str], now: datetime, name: str, force: bool,
                 state_of: Callable[[int, int | None], State] = process_state,
                 in_chain: Callable[[int], bool] = in_process_chain) -> int:
-    """`external release antigravity:<role>` (spec D2), the coordinator's on the user's word: the bound Antigravity
-    row's name cleared, the row kept, its grant taken back, its open jobs to the coordinator's backlog. Refused while
-    one has started (a start row naming its title or handle), unless `force`: then it moves too, its start kept.
-    Reads first; in the write, the refusal before any write (main commits what a refusal follows), then the name
+    """`external release antigravity:<role>` or `pi:<role>` (AG spec D2, Pi D7), the coordinator's on the user's word:
+    the bound outside row's name cleared, the row kept, its grant taken back, its open jobs to the coordinator's
+    backlog. Refused while one has started (a start row naming its title or handle), unless `force`: then it moves
+    too, its start kept. Reads first; in the write, the refusal before any write (main commits what a refusal follows), then the name
     clear (write_session rewrites the backlog: after the move it would bring handover jobs back), then the
     coordinator's record with its queue (a stale queue would queue the moved jobs back), then the move."""
     caller = _coordinator_caller(root, env, state_of, in_chain)
@@ -488,10 +495,11 @@ def run_release(root: Path, env: Mapping[str, str], now: datetime, name: str, fo
     directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(project)
     with _writing(project) as conn:
-        bound = next((each for each in store.read_sessions(conn) if is_ag(each['sessionId']) and wanted
+        bound = next((each for each in store.read_sessions(conn) if is_outside(each['sessionId']) and wanted
                       and each.get('name') == wanted), None)
         if bound is None:
-            raise Refusal(NOT_BOUND.format(name=_one_line(wanted) or 'Nothing'))
+            refused = NOT_BOUND_PI if wanted.startswith(PI_HARNESS) else NOT_BOUND
+            raise Refusal(refused.format(name=_one_line(wanted) or 'Nothing'))
         gone = store.key_of(conn, bound['sessionId'])
         jobs = store.open_jobs(conn, gone) if gone is not None else []
         started = _started(jobs, bound.get('starts') or [])
@@ -506,7 +514,8 @@ def run_release(root: Path, env: Mapping[str, str], now: datetime, name: str, fo
         into = store.party(conn, caller.session_id, None)
         mine = directory.display.get(caller.session_id) or caller.session_id[:8]
         moved = store.reown_open_jobs(conn, gone, into, stamp, owner_name=mine) if gone is not None else []
-    print('\n'.join([RELEASED.format(
+    released = RELEASED_PI if harness_of(bound['sessionId']) == PI else RELEASED
+    print('\n'.join([released.format(
         name=wanted, role=wanted.split(':', 1)[1],
         jobs=RELEASE_JOBS.format(ids=', '.join(f'j{number}' for number in moved)) if moved else RELEASE_NO_JOBS,
         grant=RELEASE_GRANT if taken.grant is not None else RELEASE_NO_GRANT), *(line for _, line in taken.removed)]))
