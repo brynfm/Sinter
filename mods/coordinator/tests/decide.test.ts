@@ -2246,7 +2246,7 @@ describe('reopen on grant', () => {
     expect(target(reopenBoard({ day: null }))).toBe(null)
   })
 
-  // j169 rev 3 R1: every project reopens as autonomous did; remote off and nobody away changes nothing.
+  // j169 rev 3 R1: every project mode reopens, remote on or off.
   test('attended, remote off: a planned ready session not running -> reopen ask, under the same caps', () => {
     const attended = reopenBoard({ projectMode: { mode: 'attended', dayStart: '08:00', label: 'attended' } })
     expect(target(attended)).toBe('ui-0000')
@@ -2394,7 +2394,7 @@ describe('close of an idle reopened session', () => {
   // T2 t2m1: kept only while the row is closeByCoordinator, plus one tick of grace after the last ask.
   test('news: an asked row no longer closeByCoordinator is dropped after one tick of grace; the user closing it later says nothing', () => {
     const closes = closeAsked({}, 'ui-0000', STARTED) // tick N: asked
-    const back = closeBoard([closing('ui', { closeByCoordinator: false })]) // the user came back and works in it
+    const back = closeBoard([closing('ui', { closeByCoordinator: false })]) // no longer marked: used again
     let told = closedNews(back, { 'ui-0000': 'ui' }, closes, [])
     expect(told.asked).toEqual({ 'ui-0000': 'ui' }) // tick N+1: grace
     const after = closeChoice(back, closes, NOW).closes

@@ -803,8 +803,7 @@ export const decide = (inputs: Inputs): Decision => {
 // target: the first pending plan item whose session is not running and is openMe in closedBars (never the coordinator,
 // never held-only: openMe false), while the coordinator's own board, the day open and not paused, room, a place
 // free, no ask pending (board.reopening, or one of ours still inside the wait and not registered), under
-// REOPEN_ATTEMPTS since it last ran and REOPEN_ATTEMPTS_TOTAL today. Every project, autonomous or attended (j169 rev 3
-// R1: the same at the PC and away).
+// REOPEN_ATTEMPTS since it last ran and REOPEN_ATTEMPTS_TOTAL today. Every project mode (j169 rev 3 R1).
 // failed: {id: day} for sessions whose last of REOPEN_ATTEMPTS today passed the wait unregistered: sessions.py reads it
 // (reopen-failed.json) and shows `opened NAME, it did not start` in Needs you, no mod needed to read it.
 // reopens: memory with today's entries only.
@@ -862,9 +861,9 @@ export const reopenWritten = (reopens: ReopenMemory, id: string, day: string, no
 }
 
 // j169 D6 (close when idle): which running session the coordinator's tick asks `sessions.py close-ask` to close. Pure;
-// the rule is the board's (`closeByCoordinator`: sessions_board.close_by_coordinator, the same at the PC and away),
-// never copied here; an older board's `autoClose` is never read (j169 rev 3 R3). target: the first running row
-// (board order) marked closeByCoordinator, never the coordinator, under CLOSE_ATTEMPTS for its process run; only on the
+// the rule is the board's (`closeByCoordinator`: sessions_board.close_by_coordinator), never copied here; an older
+// board's `autoClose` is never read (j169 rev 3 R3). target: the first running row (board order) marked
+// closeByCoordinator, never the coordinator, under CLOSE_ATTEMPTS for its process run; only on the
 // coordinator's own board. closes: memory without entries whose row is gone or whose startedAt changed (review I5: a
 // new process run starts fresh), and without `justAsked` (closedNews read it first). `now` unused: the board carries
 // every time rule.

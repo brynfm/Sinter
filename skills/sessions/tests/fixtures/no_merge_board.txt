@@ -51,7 +51,6 @@ VFX: closed, 1 held
   },
   "open": 1
  },
- "away": false,
  "budget": {
   "at": null,
   "budget": 20.0,
@@ -528,7 +527,6 @@ VFX: closed, 1 held
  "outsideMore": 0,
  "pi": null,
  "planNotRunning": [],
- "present": false,
  "project": "<root>\\work\\Acme",
  "projectMode": {
   "dayStart": "08:00",
@@ -539,7 +537,6 @@ VFX: closed, 1 held
  "projects": [],
  "raised": [],
  "remote": false,
- "reopenAttended": false,
  "reopenWaitMinutes": 10,
  "reopening": null,
  "roadmapAt": null,
@@ -562,9 +559,9 @@ VFX: closed, 1 held
      "why": "Question 1?"
     }
    ],
-   "autoClose": false,
    "canClose": false,
    "cleared": null,
+   "closeByCoordinator": false,
    "cold": false,
    "context": null,
    "countsAsWorking": false,

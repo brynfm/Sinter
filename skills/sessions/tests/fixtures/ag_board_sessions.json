@@ -42,7 +42,7 @@
   "ready": 0,
   "canClose": false,
   "startedAt": 1791309622527,
-  "autoClose": false,
+  "closeByCoordinator": false,
   "triage": false,
   "finishedUnseen": false
  },
@@ -80,7 +80,7 @@
   "ready": 0,
   "canClose": false,
   "startedAt": 1791309622527,
-  "autoClose": false,
+  "closeByCoordinator": false,
   "triage": false,
   "finishedUnseen": true
  }
