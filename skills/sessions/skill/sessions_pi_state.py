@@ -58,6 +58,7 @@ FALLBACK_COMMIT_NAME = 'Pi worker'  # a run's commit identity when its project h
 FALLBACK_COMMIT_EMAIL = 'pi-worker@localhost'
 
 MODELS_DAMAGED = '{path} cannot be read ({detail}): fix it, or move it aside to start an empty model list.'
+MODELS_NOT_SAVED = 'Not saved: {detail}. {path} is unchanged.'
 START_BUSY = 'Another pi command is starting a run ({holder}): run again when it ends. Its lock: {path}.'
 
 def commit_identity(record: Mapping[str, Any]) -> tuple[str, str]:
@@ -235,13 +236,24 @@ def load_models(state: Path) -> Models:
         raise Refusal(MODELS_DAMAGED.format(path=path, detail=error)) from None
 
 
-def save_models(state: Path, models: Models) -> None:
+def models_text(state: Path, models: Models) -> str:
+    """models.json's text for `models`, read back as load_models reads it: what it would refuse (a USD cap on a local
+    provider, I1) -> Refusal(MODELS_NOT_SAVED), so no write ever leaves a file every pi verb refuses."""
     data = {'entries': [entry_data(models.entries[name]) for name in sorted(models.entries)],
             'budgets': {provider: budget_data(models.budgets[provider]) for provider in sorted(models.budgets)}}
     if models.local:
         from sessions_pi_local import local_data  # lazy: that module imports nothing from here
         data['local'] = local_data(models.local)
-    _write_atomic(state / MODELS_FILE, json.dumps(data, indent=2) + '\n')
+    text = json.dumps(data, indent=2) + '\n'
+    try:
+        models_from(json.loads(text))
+    except ValueError as error:
+        raise Refusal(MODELS_NOT_SAVED.format(detail=error, path=state / MODELS_FILE)) from None
+    return text
+
+
+def save_models(state: Path, models: Models) -> None:
+    _write_atomic(state / MODELS_FILE, models_text(state, models))
 
 
 def _write_atomic(path: Path, text: str, mode: int | None = None) -> None:

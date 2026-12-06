@@ -84,6 +84,8 @@ NOT_LOCAL = '{provider} is on-demand, so its server runs on this machine: its ba
 LOG_FAILED = 'The server log {path} cannot be rotated ({detail}): close what holds it open, then run again.'
 NOT_UP = 'No local model server of {provider} is up.'
 LEASE_GONE = 'The local model server of {provider} holds no lease for {job} now (stopped meanwhile): run again.'
+JOB_HELD = ('{job} already holds the local model server of {provider}: another pi run of {job} is starting. Wait '
+            'for it (pi status).')
 NOT_YOURS = "Not stopped: other sessions use {provider} ({uses}): only the user's terminal stops it."
 
 
@@ -405,12 +407,17 @@ def _check_room(env: Mapping[str, str], p: LocalProvider) -> None:
 
 def _join(env: Mapping[str, str], p: LocalProvider, record: dict[str, Any], lease: Lease | None,
           started_by: str, key: str) -> None:
+    mine = (root_key(lease.root), lease.job) if lease is not None else None
+    state = state_dir(env)
+    if lease is not None and any(_key_of(item) == mine and _server_int(item.get('pid')) != lease.pid
+                                 and _run_live(state, item) for item in _leases(record)):
+        raise Refusal(JOB_HELD.format(job=lease.job, provider=p.name))  # M1: never another run's lease of the job
     process = (int(record['pid']), _server_int(record.get('start')), record.get('view'))
     try:
         _verify(p, key, process, MONOTONIC() + p.health_seconds)
     except _Unverified as failure:
         raise Refusal(UNVERIFIED.format(provider=p.name, why=failure, tail=_tail(_log(env, p.name)))) from None
-    leases = [item for item in _leases(record) if lease is None or _key_of(item) != (root_key(lease.root), lease.job)]
+    leases = [item for item in _leases(record) if _key_of(item) != mine]
     if lease is not None:
         leases.append(_lease_data(lease, env))
     _write(server_json(env, p.name), {**record, 'leases': leases,
@@ -521,11 +528,11 @@ def update_lease(env: Mapping[str, str], provider: str, lease_key: tuple[str, st
 
 
 def drop_lease(env: Mapping[str, str], provider: str, lease_key: tuple[str, str], now: datetime,
-               job_open_of: Callable[[str, str], bool] = job_open) -> list[Waiter]:
-    """A run ended: its lease goes (a keep-up one keeps its keep-up part); a run-started server with no live lease
-    left stops, after its exit the waiters are freed and returned. server.lock busy past its wait: the lease stays for
-    reconcile_local (its run record has ended) and [] returns; a Refusal under it is printed, the waiters it carries
-    return (NotOurs: the record went)."""
+               job_open_of: Callable[[str, str], bool] = job_open, whole: bool = False) -> list[Waiter]:
+    """A run ended: its lease goes (a keep-up one keeps its keep-up part; `whole`, a run that never started, M2: not
+    even that); a run-started server with no live lease left stops, after its exit the waiters are freed and returned.
+    server.lock busy past its wait: the lease stays for reconcile_local (its run record has ended) and [] returns; a
+    Refusal under it is printed, the waiters it carries return (NotOurs: the record went)."""
     p, wanted = _provider(env, provider), (root_key(lease_key[0]), lease_key[1])
     answering = _unverified_answers(env, provider, p)
     with contextlib.ExitStack() as stack:
@@ -534,7 +541,7 @@ def drop_lease(env: Mapping[str, str], provider: str, lease_key: tuple[str, str]
         except Refusal:
             return []
         try:
-            return _drop_locked(env, provider, p, wanted, now, job_open_of, answering)
+            return _drop_locked(env, provider, p, wanted, now, job_open_of, answering, whole)
         except Refusal as failure:  # record unreadable, a stop that cannot end or check the process, or NotOurs
             print(failure, file=sys.stderr)
             return woken_of(failure)
@@ -546,11 +553,12 @@ def _released(lease: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _drop_locked(env: Mapping[str, str], provider: str, p: LocalProvider | None, wanted: tuple[str, str],
-                 now: datetime, job_open_of: Callable[[str, str], bool], answering: bool | None) -> list[Waiter]:
+                 now: datetime, job_open_of: Callable[[str, str], bool], answering: bool | None,
+                 whole: bool = False) -> list[Waiter]:
     record = _read_file(server_json(env, provider), locked=True)
     if not record or _starting(record):
         return []
-    leases = [_released(lease) if _key_of(lease) == wanted else lease for lease in _leases(record)]
+    leases = [(None if whole else _released(lease)) if _key_of(lease) == wanted else lease for lease in _leases(record)]
     kept = [lease for lease in leases if lease is not None]
     record = {**record, 'leases': kept}
     _write(server_json(env, provider), record)

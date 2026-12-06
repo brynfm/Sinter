@@ -21,7 +21,7 @@ import sessions_pi_state
 from helpers import NOW, SID_A, SID_B, cli, crew
 from sessions_land_state import pid_view
 from sessions_pi_local import key_env_name, key_path, local_root
-from sessions_pi_state import load_models, state_dir, write_record
+from sessions_pi_state import Budget, Models, load_models, save_models, state_dir, write_record
 from test_pi_server import (ENV, FIRST_SERVER_PID, KEY, Machine, engine_take, exits, is_up, key_of, lease, provider,
                             record, seam, set_up)
 
@@ -123,13 +123,16 @@ def test_written_pi_provider_shape(tmp_path):
 def test_setup_without_pi_file_writes_the_least_provider(tmp_path):
     assert pi_local(*setup_args(tmp_path)) == 0
     written = json.loads(pi_models_path().read_text(encoding='utf-8'))['providers']['sinter-local']
-    assert written == {'api': 'openai-completions', 'authHeader': True, 'models': [{'id': 'model-a'}],
-                       'baseUrl': URL, 'apiKey': '$PI_LOCAL_KEY_SINTER_LOCAL'}
+    assert written == {'api': 'openai-completions', 'authHeader': True,
+                       'models': [{'id': 'model-a',
+                                   'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0}}],
+                       'baseUrl': URL, 'apiKey': '$PI_LOCAL_KEY_SINTER_LOCAL'}  # Ruling T6-b: cost 0 (spec D4)
 
 
 @pytest.mark.parametrize('fields', [[1], {**PI_FIELDS, 'baseUrl': 'http://127.0.0.1:1/v1'},
                                     {**PI_FIELDS, 'apiKey': 'secret'}, {**PI_FIELDS, 'models': [{'id': 'other'}]},
-                                    {**PI_FIELDS, 'models': 'model-a'}])
+                                    {**PI_FIELDS, 'models': 'model-a'},
+                                    {**PI_FIELDS, 'models': [{**PI_FIELDS['models'][0], 'cost': {'input': 3}}]}])
 def test_setup_refuses_a_bad_pi_file(tmp_path, capsys, fields):
     pi_file = tmp_path / 'pi.json'
     pi_file.write_text(json.dumps(fields), encoding='utf-8')
@@ -551,3 +554,14 @@ def test_stop_from_the_terminal_ends_any_run(tmp_path, machine, capsys, monkeypa
     assert (ended['state'], ended['reason']) == ('failed', local_cli.LOCAL_STOPPED)
     assert ended['ended'] == NOW.astimezone(timezone.utc).isoformat()
     assert machine.events == [('runner', 210), ('exit', FIRST_SERVER_PID)]
+
+
+def test_setup_over_a_usd_budget_refused(tmp_path, capsys):
+    """I1: setup never leaves a budget the loader refuses (a USD cap on a now local provider): nothing written."""
+    state = state_dir(ENV)
+    save_models(state, Models({}, {'sinter-local': Budget(5.0, None, None, None, None, 1)}, {}))
+    before = (state / 'models.json').read_bytes()
+    assert pi_local(*setup_args(tmp_path)) == 2
+    assert 'monthlyUsd' in capsys.readouterr().out
+    assert (state / 'models.json').read_bytes() == before
+    assert not pi_models_path().exists() and not key_path(ENV, 'sinter-local').exists()

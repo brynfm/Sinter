@@ -31,7 +31,7 @@ from sessions_pi_local_fetch import run_fetch
 from sessions_pi_run_local import project_of
 from sessions_pi_server import NOT_LOCAL, MachineBusy, acquire, reconcile_local, status_lines, stop_server
 from sessions_pi_server_stop import _pidfile, _read_file, server_json, server_names, woken_of
-from sessions_pi_state import _write_atomic, end_run_forced, load_models, save_models, state_dir
+from sessions_pi_state import _write_atomic, end_run_forced, load_models, models_text, save_models, state_dir
 
 DEFAULT_HEALTH_SECONDS = 120
 DEFAULT_STOP_GRACE_SECONDS = 10
@@ -48,6 +48,7 @@ BAD_START = 'The start command must be a JSON list of arguments, the program fir
 NO_KEY = 'always-on needs --key-file FILE: a file holding the key the server takes.'
 BAD_KEY = 'The key in {path} must be one line of printable characters without spaces.'
 BAD_PI_FILE = '--pi-file {path}: {why}.'
+ZERO_COST = {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0}  # spec D4: each local model's cost in Pi
 PI_NOT_FILE = "{path} is not a regular file: setup never overwrites it. Move it away, then run again."
 PI_DAMAGED = "{path} cannot be read ({detail}): fix it or move it away; setup never overwrites it."
 PI_NOT_OURS = ("{path} has a provider {name} Sinter did not set up: setup never replaces it. Choose another name, or "
@@ -163,9 +164,17 @@ def _pi_entry(args: argparse.Namespace, name: str) -> dict[str, Any]:
     elif not isinstance(fields.get('models'), list) or not any(
             isinstance(model, dict) and model.get('id') == args.alias for model in fields['models']):
         why = f'models must be a list holding a model with id {args.alias} (the alias)'
+    elif not all(_no_cost(model) for model in fields['models']):
+        why = "a local model costs 0 (cost is setup's own): leave cost out, or give it 0"
     if why is not None:
         raise Refusal(BAD_PI_FILE.format(path=args.pi_file, why=why))
-    return {**fields, **own}
+    models = [{**model, 'cost': dict(ZERO_COST)} if isinstance(model, dict) else model for model in fields['models']]
+    return {**fields, 'models': models, **own}
+
+
+def _no_cost(model: Any) -> bool:
+    cost = model.get('cost', {}) if isinstance(model, dict) else {}
+    return isinstance(cost, dict) and all(value == 0 and not isinstance(value, bool) for value in cost.values())
 
 
 def _pi_models() -> tuple[Path, dict[str, Any], int]:
@@ -222,10 +231,12 @@ def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.
                       stop_grace_seconds=max(0, args.stop_grace_seconds), vram_gb=None, ram_gb=None,
                       vram_measurable=False, private_ok=args.private_ok, checksum='')
     p = replace(p, checksum=provider_checksum(p))
+    models = replace(models, local={**models.local, name: p})
+    models_text(state, models)  # I1: refused (an existing USD budget for `name`) before any write
     write_key(key, secret)
     pi_data = {**pi_data, 'providers': {**pi_data.get('providers', {}), name: entry}}
     _write_atomic(pi_path, json.dumps(pi_data, indent=2) + '\n', mode=pi_mode)
-    save_models(state, replace(models, local={**models.local, name: p}))
+    save_models(state, models)
     print(f'Local provider {name} set up: {p.mode}, {p.base_url}, serves {p.alias}. Key: {key} (Pi reads it as '
           f'${key_env_name(name)}). Pi provider written to {pi_path}.')
     return _measure(project, env, now, p) if args.measure else 0

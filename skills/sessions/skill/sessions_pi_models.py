@@ -44,6 +44,8 @@ NOT_API_KEY = ('{provider} logs in to Pi by {kind}, not an API key: Pi workers b
                'subscription login.')
 ENV_KEY = ("{provider}'s key is in the environment ({names}): a Pi worker's key comes from Pi's own login only. Unset "
            'it, then log in to Pi with the key (pi, then /login).')
+ENV_KEY_LOCAL = ("{variable} is in the environment: a local provider's key goes from its key file to Pi's process "
+                 'only. Unset it, then run again.')
 PROJECTS_NEEDED = ('{model} sends code to {provider}, outside Anthropic: name each project it may work on '
                    '(--project PATH, once each).')
 ENTRY_REFUSED = 'Model entry refused: {detail}.'
@@ -159,7 +161,7 @@ def _check_local_entry(entry: ModelEntry, env: Mapping[str, str], local: LocalPr
         raise Refusal(PROJECTS_NEEDED.format(model=entry.model, provider=entry.provider))
     variable = key_env_name(local.name)
     if env.get(variable):
-        raise Refusal(ENV_KEY.format(provider=entry.provider, names=variable))
+        raise Refusal(ENV_KEY_LOCAL.format(variable=variable))
     auth_check(entry.provider, local)
     model_id = entry.model.split('/', 1)[1]
     pi_file = PI_AGENT_DIR / PI_MODELS_FILE  # auth_check read it whole: its provider entry is there

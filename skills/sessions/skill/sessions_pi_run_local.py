@@ -27,11 +27,12 @@ from sessions_pi_models import HOME_PROVIDER
 from sessions_pi_server import (MODELS_ROUTE, Lease, MachineBusy, _get, acquire, drop_lease, reconcile_local,
                                 update_lease)
 from sessions_pi_server_stop import server_file, woken_of
-from sessions_pi_state import RunView, _write_atomic, load_models, state_dir
+from sessions_pi_state import (ENDED_STATES, RUNS_FOLDER, RunView, _write_atomic, load_models, read_run, reconcile,
+                               state_dir)
 
-DOWN_SUFFIX = '.down'  # <localRoot>/servers/<provider>.down: the job an always-on endpoint was last found down for
+DOWN_SUFFIX = '.down'  # <localRoot>/servers/<provider>.down: the jobs an always-on endpoint was found down for (M3)
 
-KEEP_UP_ON_DEMAND = '--keep-up keeps an on-demand local model server up: {model} runs on none.'
+KEEP_UP_ON_DEMAND = '--keep-up keeps an on-demand local model server up: {model} runs on {provider}, not one.'
 AT_ONCE_PROVIDER = ('{provider} is an on-demand local provider: one run on it at once ({runs} runs on it now): wait '
                     'for it to end (pi status).')
 DISPATCHER_KEY = ("{variable} is in this session's environment: a local provider's key goes to Pi's process only. "
@@ -43,6 +44,9 @@ STUCK_DOWN = 'pi run {job}: local endpoint {provider} down ({url})'
 STUCK_BUSY = 'pi run {job}: {why}'
 NO_STUCK = '(No stuck line set: {why})'
 PROVIDER_GONE = 'The local provider {name} is gone from models.json: rerun pi local setup {name}.'
+MARKER_HELD = ('The endpoint of {provider} answers, but its down marker {path} cannot be removed ({detail}): close '
+               'what holds it, then run again.')
+MODELS_CHANGED = 'The model list changed while this run started (pi local setup or pi models set): run again.'
 NOT_LEASED = ('Pi run {run} started, but its hold on the local model server of {provider} did not move to its runner '
               '({why}): asked the run to stop (pi status {run}).')
 
@@ -77,6 +81,13 @@ def local_refusals(env: Mapping[str, str], local: LocalProvider, live: list[RunV
 def record_fields(local: LocalProvider) -> dict[str, Any]:
     """The run record's `local` field: which provider, which mode (the runner, the ends and the board read it)."""
     return {'local': {'provider': local.name, 'mode': local.mode}}
+
+
+def same_local(fields: Mapping[str, Any], local: LocalProvider | None) -> None:
+    """M7: the claim's model list against the one the run started from (its lease, or none, was taken by that):
+    changed between (pi local setup, pi models set) -> Refusal."""
+    if fields.get('local') != (record_fields(local)['local'] if local is not None else None):
+        raise Refusal(MODELS_CHANGED)
 
 
 def run_lease(project: Path, session: str, job: str, keep_up: bool) -> Lease:
@@ -136,27 +147,36 @@ def bring_up(env: Mapping[str, str], now: datetime, local: LocalProvider, lease:
     return None
 
 
-def _marker(path: Path) -> object:
+def _down_jobs(path: Path) -> list[Any]:
     try:
-        return json.loads(path.read_text(encoding='utf-8'))
+        found = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
-        return None
+        return []
+    return found if isinstance(found, list) else []
+
+
+def _clear_marker(marker: Path, provider: str) -> None:
+    try:
+        marker.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as error:  # Windows: a reader holds it
+        raise Refusal(MARKER_HELD.format(provider=provider, path=marker, detail=error.strerror or error)) from None
 
 
 def _endpoint(env: Mapping[str, str], now: datetime, local: LocalProvider, lease: Lease) -> int | None:
     """D1 always-on: never started or stopped here. Up (the models route answers 200 with the key) -> its down marker
-    removed. Down -> exit 75 + stuck line (no waiter: no release event exists, D2b), the marker naming this job; down
-    again while the marker names this job -> Refusal."""
+    removed. Down -> exit 75 + stuck line (no waiter: no release event exists, D2b), this job added to the marker;
+    down again while the marker names this job -> Refusal (M3: one 75 per job, whichever ran between)."""
     marker = server_file(env, local.name, DOWN_SUFFIX)
     if _get(local.base_url.rstrip('/') + MODELS_ROUTE, read_key(local, env))[0] == 200:
-        with contextlib.suppress(FileNotFoundError):
-            marker.unlink()
+        _clear_marker(marker, local.name)
         return None
-    mine = {'root': root_key(lease.root), 'job': lease.job}
-    if _marker(marker) == mine:
+    mine, found = {'root': root_key(lease.root), 'job': lease.job}, _down_jobs(marker)
+    if mine in found:
         raise Refusal(ENDPOINT_DOWN.format(provider=local.name, url=local.base_url, job=lease.job))
     marker.parent.mkdir(parents=True, exist_ok=True)
-    _write_atomic(marker, json.dumps(mine))
+    _write_atomic(marker, json.dumps(found + [mine]))
     print(ENDPOINT_WAIT.format(provider=local.name, url=local.base_url, job=lease.job))
     _stuck(Path(lease.root), env, now, lease.job, STUCK_DOWN.format(job=lease.job, provider=local.name,
                                                                     url=local.base_url))
@@ -167,10 +187,10 @@ def _endpoint(env: Mapping[str, str], now: datetime, local: LocalProvider, lease
 
 
 def hand_to_runner(env: Mapping[str, str], now: datetime, local: LocalProvider, lease: Lease, view: RunView,
-                   stop_file: Path) -> int | None:
+                   state: Path) -> int | None:
     """Rev 2.1: the lease moves from this pi run to the runner (its pid + start). When it cannot (the server stopped
     meanwhile, server.lock busy past its wait), the run is asked to stop: a lease left on this process would end when
-    it exits. None: moved; 1: not."""
+    it exits. None: moved; 1: not. M4: the runner ended the run first (and dropped the lease): its summary, its code."""
     if local.mode != 'on-demand':
         return None
     record = view.record
@@ -178,17 +198,27 @@ def hand_to_runner(env: Mapping[str, str], now: datetime, local: LocalProvider, 
         update_lease(env, local.name, lease_key(lease.root, lease.job), view.run, int(record['runnerPid']),
                      record.get('runnerStart'), now)
     except (Refusal, KeyError, TypeError, ValueError) as error:
-        stop_file.write_text('', encoding='utf-8')
+        ended = read_run(state, view.run)
+        if ended is not None and ended.record.get('state') in ENDED_STATES:
+            from sessions_pi import summary  # lazy: the caller's module, loaded
+            print(summary(ended))
+            return 0 if ended.record.get('state') == 'done' else 1
+        (state / RUNS_FOLDER / f'{view.run}.stop').write_text('', encoding='utf-8')
         print(NOT_LEASED.format(run=view.run, provider=local.name, why=error))
         return 1
     return None
 
 
 def release(env: Mapping[str, str], now: datetime, provider: str, project: str | os.PathLike[str], job: str,
-            wake_to: str | os.PathLike[str] | None) -> list[Waiter]:
-    """A run on an on-demand provider ended, or never started: its lease dropped (a run-started server with no live
-    lease left stops). The waiters freed are printed to `wake_to`'s output when the end has a caller (R2)."""
-    woken = drop_lease(env, provider, lease_key(project, job), now, job_open)
+            wake_to: str | os.PathLike[str] | None, whole: bool = False) -> list[Waiter]:
+    """A run on an on-demand provider ended, or never started (`whole`: its keep-up part goes too, M2): its lease
+    dropped (a run-started server with no live lease left stops). The waiters freed are printed to `wake_to`'s output
+    when the end has a caller (R2). The GPU record unreachable (M9): said, [] returned."""
+    try:
+        woken = drop_lease(env, provider, lease_key(project, job), now, job_open, whole)
+    except GpuUnreachable as error:
+        print(error)
+        return []
     if wake_to is not None:
         _wake(woken, wake_to)
     return woken
@@ -217,9 +247,13 @@ def runner_ended(record: Mapping[str, Any]) -> None:
 
 
 def settle(project: str | os.PathLike[str], env: Mapping[str, str], now: datetime,
-           woken: Iterable[Waiter] = ()) -> None:
+           woken: Iterable[Waiter] = (), state: Path | None = None) -> None:
     """D2c in a pi verb (pi status, pi stop, the dispatcher's wait): dead leases dropped and orphans stopped
-    (reconcile_local), then one wake line per waiter a release freed (R2: freed ones stay until their next go)."""
+    (reconcile_local), then one wake line per waiter a release freed (R2: freed ones stay until their next go).
+    `state` (M5): the runs reconciled first, so a runner gone outside Sinter no longer keeps its lease live."""
+    if state is not None:
+        with contextlib.suppress(Refusal):
+            reconcile(state, now)
     found = list(woken)
     with contextlib.suppress(Refusal, GpuUnreachable):
         found += reconcile_local(env, now, job_open)

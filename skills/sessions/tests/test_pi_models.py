@@ -221,3 +221,19 @@ def test_models_apply_keeps_local_provider_records(state, probe, tmp_path):
     assert pi('apply', str(_apply_file(tmp_path, [haiku], {}))) == 0
     loaded = load_models(state)
     assert sorted(loaded.entries) == ['haiku'] and loaded.local == {'sinter-local': provider}
+
+
+@pytest.mark.parametrize('budget', [
+    {'maxRunUsd': 1, 'maxTurns': 9, 'maxMinutes': 9, 'idleMinutes': 9, 'fixRounds': 1},  # a USD cap: no spend
+    {'maxTurns': 9, 'fixRounds': 1}])  # maxMinutes, idleMinutes missing
+def test_models_apply_local_budget_checked_as_local(state, probe, tmp_path, capsys, budget):
+    """I1: a budget the loader refuses for a local provider is never saved: models.json unchanged, still readable."""
+    from sessions_pi_local import LocalProvider, provider_checksum
+    provider = LocalProvider('sinter-local', 'on-demand', 'http://127.0.0.1:9931/v1', 'model-a', 'k', ('llama-server',),
+                             120, 10, None, None, False, False, '')
+    provider = LocalProvider(**{**provider.__dict__, 'checksum': provider_checksum(provider)})
+    save_models(state, Models({}, {}, {'sinter-local': provider}))
+    before = (state / 'models.json').read_bytes()
+    assert pi('apply', str(_apply_file(tmp_path, [], {'sinter-local': budget}))) == 2
+    assert 'is unchanged' in capsys.readouterr().out
+    assert (state / 'models.json').read_bytes() == before and load_models(state).budgets == {}
