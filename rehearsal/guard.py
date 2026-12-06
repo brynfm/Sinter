@@ -29,6 +29,10 @@ READ_ONLY_COMMANDS = ('ls', 'cat', 'head', 'tail', 'grep', 'jq')
 SECRET_WORDS = ('CLAUDE_CODE_OAUTH_TOKEN',)
 
 PHASE_PROBE, PHASE_LIVE = 'probe', 'live'
+# Log schema (I8): one JSON object per line, every field present (null where unknown). guard_log.py reads it.
+LOG_FIELDS = ('phase', 'id', 'tool', 'cwd', 'decision', 'class', 'paths', 'reason', 'shell_exe')
+LOG_START, LOG_DECISION = 'start', 'decision'  # line phases: start before deciding, decision after
+LOG_ALLOW, LOG_DENY = 'allow', 'deny'
 MARKER_NAME = '.sinter-rehearsal'  # = sinterlib.rehearsal_seam.MARKER (test pins it; no import: lone copy)
 REMOTE_NAME = 'remote'
 DEV_NULL = '/dev/null'
