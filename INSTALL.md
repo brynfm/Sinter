@@ -109,6 +109,29 @@ first"); leave it out everywhere else. An example, placeholders in angle bracket
    2.1.296 keeps it). Run step 4 again; a later `claude plugin` command can do it again, so check status
    after one.
 
+## A machine with an older install
+
+An install made before the rename keeps its state under the old folder names. Pull first, then migrate and install in
+one sitting, from a terminal, with every Claude window, VS Code and Antigravity closed.
+
+1. `python "<cide>/cide.py" migrate` shows the plan and changes nothing.
+2. `python "<cide>/cide.py" migrate --apply` takes saved copies first, then moves state and settings to the new names.
+   `--stamp <id>` names the migration folder (default: the time now). `--moved-from <folder>` names the old checkout
+   folder when the clone moved.
+3. `python "<cide>/cide.py" install --apply` as usual.
+
+A machine that pulled and did not migrate keeps running the old install.
+
+Undo: `migrate --rollback` (the last migration; `--rollback <id>` another). `--rollback --check` lists what it would
+lose and changes nothing; `--rollback --accept-loss` skips the typed yes.
+
+Rollback holds until a later install writes outside the saved set, or Claude Code prunes the orphaned `cide-mods`
+plugin cache. After that, rollback is refused and the fix goes forward: repair the new install, not the old one.
+
+`migrate --end` takes the files as they are now as the end state, with `--check` and `--accept-loss` as for rollback.
+The old `cide` folders stay until `migrate --clean`, which removes them once a set number of days have passed
+(`CLEAN_AFTER_DAYS` in `cidelib/migrate_end.py`). `--rehearse <folder>` runs any of these against a copy.
+
 ## Claude chat
 
 Claude chat (claude.ai in a browser, the Claude desktop app) and Claude Code on the web take CIDE as a pack of its

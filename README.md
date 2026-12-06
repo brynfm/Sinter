@@ -85,6 +85,11 @@ session board and the sessions the project needs.
 The same install step by step, for a machine with no session to run it or an AI session asked to follow it:
 [INSTALL.md](INSTALL.md).
 
+A machine that already has an older CIDE installed (the state folders and settings carry the old name): after the
+pull, run `python cide.py migrate` (it shows a plan and changes nothing), then `python cide.py migrate --apply`, then the
+install, in one sitting. Close every Claude window first, VS Code and Antigravity too. A machine that pulled and did
+not migrate keeps working on the old install until it does. [INSTALL.md](INSTALL.md) has the rollback.
+
 An AI session told to install CIDE follows the `setup-cide` skill in `.claude/skills/`, which this folder
 provides when Claude Code opens here. It changes nothing until the user answers, and never reads or copies login or credential files.
 

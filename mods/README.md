@@ -211,6 +211,9 @@ the two pages (a disabled control is the one exception). To change a colour, edi
 
 ## Updating
 
+A machine with an older install runs `python cide.py migrate` (plan, then `--apply`) before reinstalling the mods:
+`../INSTALL.md`, "A machine with an older install".
+
 A marketplace added from a folder is read from the folder itself: replace or edit the folder, then
 `/reload-plugins`. For the extension, run `python cide-extension/install.py` again; for /sessions, its `install.py`.
 

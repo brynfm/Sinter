@@ -38,6 +38,7 @@ was found and that it is too old.
   `xcode-select --install` (its `python3` is 3.9: step 0 still needs python.org). Stop.
 - `.claude.present` false: no `claude` binary found for `marketplace add` (this session is Claude Code): copies path,
   or ask where their `claude` is (that path = `<claude>`, then step 3 as usual). Say which; never end the setup here.
+- Old install (`.cide` state folder): close every window; terminal `cide.py migrate`, `--apply`, then install.
 - Sandboxed = `.sandbox` set, or `SANDBOX_RUNTIME` is `1`.
 - `<claude>` = `.claude.path` when its `.claude.source` is `vscode-extension` or `local-bin`, else `claude`.
 
