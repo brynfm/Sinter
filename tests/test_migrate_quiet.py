@@ -8,6 +8,8 @@ checked; the per-OS lists in find_claude are doctor.py's (PATH, `~/.local/bin`, 
 npm and package-manager places, and only the first two are seen on a real machine so far.
 """
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -15,7 +17,7 @@ import pytest
 from old_home import build_old_home
 from cidelib import migrate_quiet
 from cidelib.migrate_quiet import (
-    Proc, account_dirs, claude_dirs, find_claude, find_editors, open_pi_runs, own_tree, quiet_blockers)
+    Proc, _cwd_of, _cwds_lsof, _read_posix, account_dirs, claude_dirs, find_claude, find_editors, open_pi_runs, own_tree, quiet_blockers)
 
 STATE = Path('/oldp/state')
 LLAMA = Path('/oldp/local/llama')
@@ -161,3 +163,128 @@ def test_account_dir_equal_to_config_dir_listed_once(tmp_path):
 
 def test_list_processes_real_reader_is_a_seam():
     assert migrate_quiet.LIST_PROCESSES is migrate_quiet.read_processes
+
+
+@pytest.mark.parametrize('name, command', [
+    ('Code - Insiders.exe', 'Code - Insiders.exe'),
+    ('Code - Insiders Helper (Renderer)', '/Applications/Code - Insiders.app/x'),
+    ('Code Helper (Renderer)', '/Applications/Code.app/x'),
+    ('Antigravity Helper (GPU)', '/Applications/Antigravity.app/x'),
+    ('code-insiders', 'code-insiders --wait'),
+    ('code.cmd', 'code.cmd'),
+    ('Antigravity.exe', 'Antigravity.exe'),
+])
+def test_editor_names_with_spaces_helpers_and_insiders_block(name, command):
+    assert any('pid 50' in line for line in blockers([proc(50, name, command)]))
+
+
+@pytest.mark.parametrize('name, command', [
+    ('node.exe', 'node C:/n/node_modules/@anthropic-ai/claude-code/cli.js --resume'),
+    ('node', 'node /h/.vscode/extensions/anthropic.claude-code-2.0.30-linux-x64/resources/x.js'),
+    ('2.0.5', '/home/u/.local/bin/claude --resume'),
+    ('2.0.5', '"C:/Program Files/Claude/claude.exe" --flag'),
+])
+def test_claude_code_found_by_first_token_and_package_marker(name, command):
+    assert any('pid 51' in line for line in blockers([proc(51, name, command)]))
+
+
+def test_claude_code_node_run_in_own_tree_is_exempt():
+    procs = [proc(1, 'python', parent=0), proc(2, 'node', 'node @anthropic-ai/claude-code/cli.js', parent=1)]
+    assert blockers(procs, own=own_tree(procs, 1)) == []
+
+
+def test_look_alike_names_do_not_block():
+    procs = [proc(52, 'python', 'python code_review.py'), proc(53, 'bash', 'bash -c echo claudette'),
+             proc(54, 'code-server', 'code-server --port 1'), proc(55, 'Electron', 'Electron')]
+    assert blockers(procs) == []
+
+
+def test_empty_process_list_is_unreadable():
+    found = quiet_blockers([], set(), [STATE], [])
+    assert len(found) == 1 and 'cannot' in found[0].lower()
+
+
+def test_scope_must_be_absolute_and_not_a_root(tmp_path):
+    for bad in (Path(''), Path('relative/dir'), Path(Path.cwd().anchor)):
+        with pytest.raises(ValueError):
+            blockers([proc(60, 'claude.exe')], scope=bad)
+    with pytest.raises(ValueError):
+        quiet_blockers(None, set(), [], [], Path('relative'))
+    assert blockers([proc(60, 'claude.exe')], scope=tmp_path) == []
+
+
+def test_pi_blocker_names_how_to_clear_a_run():
+    found = quiet_blockers([proc(1, 'python')], set(), [], ['j9-1'])
+    assert len(found) == 1 and 'j9-1' in found[0] and 'pi status' in found[0] and 'pi stop j9-1' in found[0]
+
+
+def test_folder_named_by_its_resolved_spelling(tmp_path):
+    (tmp_path / 'real').mkdir()
+    spelled = tmp_path / 'real' / '..' / 'real'
+    found = blockers([proc(70, 'python', f'python "{(tmp_path / "real").as_posix()}/x.py"')], folders=[spelled])
+    assert any('pid 70' in line for line in found)
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='the /c/ spelling is a Windows shell form')
+def test_folder_named_in_the_msys_spelling(tmp_path):
+    posix = tmp_path.as_posix()
+    msys = '/' + posix[0].lower() + posix[2:]
+    found = blockers([proc(71, 'bash', f'bash {msys}/x.sh')], folders=[tmp_path])
+    assert any('pid 71' in line for line in found)
+
+
+def test_find_claude_old_local_install_spot(tmp_path):
+    home = tmp_path / 'home'
+    spot = home / '.claude' / 'local' / 'claude'
+    spot.parent.mkdir(parents=True)
+    spot.write_text('')
+    assert find_claude({'HOME': str(home)}, which=lambda name: None, windows=False) == spot
+
+
+def test_find_editors_reads_env_case_insensitively_on_windows(tmp_path):
+    code = tmp_path / 'pf' / 'Microsoft VS Code' / 'bin' / 'code.cmd'
+    code.parent.mkdir(parents=True)
+    code.write_text('')
+    env = {'LOCALAPPDATA': str(tmp_path / 'local'), 'PROGRAMFILES': str(tmp_path / 'pf')}
+    assert find_editors(env, which=lambda name: None, windows=True) == [('vscode', code)]
+
+
+class _Done:
+    def __init__(self, stdout, returncode=0):
+        self.stdout, self.returncode = stdout, returncode
+
+
+def test_read_posix_joins_both_ps_calls_and_reads_cwds(monkeypatch):
+    heads = ['  1     0 init', ' 20     1 Code Helper (Renderer)', ' 21    20 /usr/bin/bash', 'junk', ' x y z']
+    commands = ['  1 /sbin/init', ' 20 /Applications/Code.app/Contents/Frameworks/Code Helper (Renderer) --type=r',
+                ' 21 bash -c "echo hi"']
+    monkeypatch.setattr(migrate_quiet, '_ps', lambda columns: heads if columns == 'pid=,ppid=,comm=' else commands)
+    monkeypatch.setattr(migrate_quiet.os, 'readlink', lambda path: (_ for _ in ()).throw(OSError()))
+    monkeypatch.setattr(migrate_quiet, '_cwds_lsof', lambda: {20: '/mac/cwd'})
+    found = {each.pid: each for each in _read_posix(macos=True)}
+    assert sorted(found) == [1, 20, 21]
+    assert found[20].name == 'Code Helper (Renderer)' and found[20].parent == 1
+    assert found[20].cwd == '/mac/cwd' and found[21].cwd is None
+    assert found[21].name == 'bash' and found[21].command == 'bash -c "echo hi"'
+    monkeypatch.setattr(migrate_quiet, '_ps', lambda columns: None)
+    assert _read_posix(macos=False) is None
+
+
+def test_cwd_of_prefers_proc_then_lsof(monkeypatch):
+    monkeypatch.setattr(migrate_quiet.os, 'readlink', lambda path: '/proc/says' if path == '/proc/5/cwd' else (
+        _ for _ in ()).throw(OSError()))
+    assert _cwd_of(5, {5: '/lsof'}) == '/proc/says'
+    assert _cwd_of(6, {6: '/lsof'}) == '/lsof'
+    assert _cwd_of(7, {}) is None
+
+
+def test_cwds_lsof_parses_p_and_n_lines(monkeypatch):
+    seen = {}
+
+    def fake_run(argv, **kwargs):
+        seen['argv'] = argv
+        return _Done('p10\nn/one\np11\nn/two with space\nfjunk\n')
+
+    monkeypatch.setattr(migrate_quiet.subprocess, 'run', fake_run)
+    assert _cwds_lsof() == {10: '/one', 11: '/two with space'}
+    assert seen['argv'][0] == 'lsof'

@@ -22,11 +22,14 @@ from cidelib.old_names import OLD_MARKETPLACE, OLD_STATE
 
 LIST_TIMEOUT_SECONDS = 30
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-# Process names (case-folded, extension dropped) that block a migration; spec M1 "process names per OS".
+# Process names that block a migration (spec M1 "process names per OS"): compared case-folded, extension dropped,
+# spaces and hyphens removed (`Code - Insiders.exe` -> `codeinsiders`). macOS names a helper `<App> Helper (<kind>)`.
 CLAUDE_NAMES = frozenset({'claude'})
-VSCODE_NAMES = frozenset({'code', 'code-insiders'})
-VSCODE_HELPER_PREFIX = 'code helper'  # macOS: Code Helper (Renderer) and its kin
+VSCODE_NAMES = frozenset({'code', 'codeinsiders'})
 ANTIGRAVITY_NAMES = frozenset({'antigravity', 'agy'})
+HELPER_PREFIXES = {'VS Code': ('codehelper', 'codeinsidershelper'), 'Antigravity': ('antigravityhelper',)}
+CLAUDE_MARKERS = ('@anthropic-ai/claude-code', 'anthropic.claude-code')  # a node-run or extension-hosted Claude Code
+PI_CLEAR_HINT = ('`sessions.py pi status` ends a run whose runner is gone; `sessions.py pi stop {run}` stops a live one')
 PI_ENDED_STATES = ('done', 'failed', 'stopped', 'over-budget')  # sessions_pi_state.ENDED_STATES: kept in step by hand
 PI_FOLDER = 'pi'
 PI_RUNS_FOLDER = 'runs'
@@ -102,7 +105,7 @@ def _cwd_of(pid: int, lsof: dict[int, str]) -> str | None:
         return lsof.get(pid)
 
 
-def _read_posix() -> list[Proc] | None:
+def _read_posix(macos: bool | None = None) -> list[Proc] | None:
     heads = _ps('pid=,ppid=,comm=')
     commands = _ps('pid=,args=')
     if heads is None or commands is None:
@@ -113,7 +116,7 @@ def _read_posix() -> list[Proc] | None:
         if pid.isdigit():
             command_of[int(pid)] = text.strip()
     try:
-        lsof = _cwds_lsof() if sys.platform == 'darwin' else {}
+        lsof = _cwds_lsof() if (sys.platform == 'darwin' if macos is None else macos) else {}
     except (OSError, subprocess.SubprocessError):
         lsof = {}
     found = []
@@ -176,29 +179,71 @@ def _cwd_in(cwd: str | None, folder: Path | str) -> bool:
     return here == wanted or here.startswith(wanted + '/')
 
 
+def _spellings(folder: Path | str) -> list[str]:
+    """The folder as given, resolved, and (Windows) in the MSYS `/c/...` form a bash command line uses."""
+    found = [str(folder)]
+    try:
+        found.append(str(Path(folder).resolve()))
+    except OSError:
+        pass
+    if os.name == 'nt':
+        found += [f'/{each[0]}/{each[3:]}' for each in map(_norm, list(found)) if re.match(r'[a-z]:/', each)]
+    return list(dict.fromkeys(_norm(each) for each in found))
+
+
 def _names(each: Proc, folder: Path | str) -> bool:
-    return _names_folder(each.command, folder) or _cwd_in(each.cwd, folder)
+    return any(_names_folder(each.command, spelling) or _cwd_in(each.cwd, spelling) for spelling in _spellings(folder))
 
 
-def _kind(each: Proc) -> str | None:
-    name = _norm(each.name).rsplit('/', 1)[-1]
-    stem = name.rsplit('.', 1)[0] if name.endswith(('.exe', '.cmd', '.bat')) else name
+def _stem(name: str) -> str:
+    base = _norm(name).rsplit('/', 1)[-1]
+    base = base.rsplit('.', 1)[0] if base.endswith(('.exe', '.cmd', '.bat')) else base
+    return base.replace(' ', '').replace('-', '')
+
+
+def _first_token(command: str) -> str:
+    """argv[0] of a command line: quote-aware, else up to the first space."""
+    text = command.strip()
+    if text[:1] in ('"', "'"):
+        end = text.find(text[0], 1)
+        return text[1:end] if end > 0 else text[1:]
+    return text.split(None, 1)[0] if text else ''
+
+
+def _kind_of(stem: str) -> str | None:
     if stem in CLAUDE_NAMES:
         return 'Claude Code'
-    if stem in VSCODE_NAMES or stem.startswith(VSCODE_HELPER_PREFIX):
+    if stem in VSCODE_NAMES:
         return 'VS Code'
     if stem in ANTIGRAVITY_NAMES:
         return 'Antigravity'
+    for kind, prefixes in HELPER_PREFIXES.items():
+        if stem.startswith(prefixes):
+            return kind
     return None
+
+
+def _kind(each: Proc) -> str | None:
+    """Which blocking program a process is: by its name, by argv[0] (macOS `ps` shows a version-named binary), or a
+    Claude Code package path in its command line (`node .../@anthropic-ai/claude-code/cli.js`)."""
+    kind = _kind_of(_stem(each.name)) or _kind_of(_stem(_first_token(each.command)))
+    if kind:
+        return kind
+    text = _norm(each.command)
+    return 'Claude Code' if any(marker in text for marker in CLAUDE_MARKERS) else None
 
 
 def quiet_blockers(procs: list[Proc] | None, own: set[int], folders: list[Path], pi_runs_open: list[str],
                    scope: Path | None = None) -> list[str]:
     """Every blocker as one line; empty = quiet. `procs` None (list unreadable) = one blocker. `scope` (a rehearsal's
     folder, passed by the caller, never read from the environment): only processes whose command or working folder
-    names it count. Pi runs count whatever the scope: the caller passes the runs of the state it checks."""
-    runs = [f'a Pi run is open: {run}' for run in pi_runs_open]
-    if procs is None:
+    names it count (it must be an absolute folder, not a filesystem root: ValueError). Pi runs count whatever the
+    scope: the caller passes the runs of the state it checks. An empty list counts as unreadable (a real list holds at
+    least the caller)."""
+    if scope is not None and (not scope.is_absolute() or scope == Path(scope.anchor)):
+        raise ValueError(f'scope must be an absolute folder, not a filesystem root: {scope}')
+    runs = [f'a Pi run is open: {run} ({PI_CLEAR_HINT.format(run=run)})' for run in pi_runs_open]
+    if not procs:
         return ['cannot read the process list: cannot tell whether Claude Code, VS Code, Antigravity or a state-folder '
                 'process runs'] + runs
     found = []
@@ -216,8 +261,10 @@ def quiet_blockers(procs: list[Proc] | None, own: set[int], folders: list[Path],
 
 
 def open_pi_runs(local_state: Path) -> list[str]:
-    """Run ids under `<local_state>/pi/runs/` whose record is not in an ended state (sessions_pi_state: a record is
-    `<run>.json`; liveness there comes from pids, here any unended or unreadable record blocks: it may be live)."""
+    """The caller passes the resolved Pi state (sessions_pi_state.state_dir, which honours the Pi state override)
+    as `local_state / 'pi'`: this reads `<local_state>/pi/runs/` and guesses no other place. Returns the run ids whose
+    record is not in an ended state. A record is `<run>.json`; liveness there comes from pids, here any unended or
+    unreadable record blocks: it may be live (the refusal line says how to clear a dead one)."""
     folder = local_state / PI_FOLDER / PI_RUNS_FOLDER
     if not folder.is_dir():
         return []
@@ -237,6 +284,13 @@ def _windows(windows: bool | None) -> bool:
     return os.name == 'nt' if windows is None else windows
 
 
+def _env_get(env: Mapping[str, str], key: str, windows: bool) -> str | None:
+    """One variable; on Windows the name is case-insensitive (`dict(os.environ)` upper-cases its keys)."""
+    if not windows:
+        return env.get(key)
+    return next((value for name, value in env.items() if name.casefold() == key.casefold()), None)
+
+
 def _number_key(folder: Path) -> tuple:
     found = re.search(r'claude-code-(\d+(?:\.\d+)*)', folder.name)
     return tuple(int(part) for part in found.group(1).split('.')) if found else ()
@@ -252,10 +306,10 @@ def find_claude(env: Mapping[str, str], which: Callable[[str], str | None] = shu
     is_windows = _windows(windows)
     home = home_dir(env)
     exe = 'claude.exe' if is_windows else 'claude'
-    spots = [home / '.local' / 'bin' / exe]
+    spots = [home / '.local' / 'bin' / exe, home / '.claude' / 'local' / exe]
     if is_windows:
-        if env.get('APPDATA'):
-            spots.append(Path(env['APPDATA']) / 'npm' / 'claude.cmd')
+        if _env_get(env, 'APPDATA', True):
+            spots.append(Path(_env_get(env, 'APPDATA', True)) / 'npm' / 'claude.cmd')
     else:
         spots += [Path(place) for place in CLAUDE_PLACES_POSIX]
     for spot in spots:
@@ -276,10 +330,11 @@ def find_editors(env: Mapping[str, str], which: Callable[[str], str | None] = sh
     if not code:
         key = 'win32' if _windows(windows) else 'darwin' if sys.platform == 'darwin' else 'linux'
         for place in VSCODE_PLACES[key]:
-            try:
-                path = Path(place.format(**env))
-            except (KeyError, IndexError):
+            names = re.findall(r'\{(\w+)\}', place)
+            values = {name: _env_get(env, name, _windows(windows)) for name in names}
+            if not all(values.values()):
                 continue
+            path = Path(place.format(**values))
             if path.is_file():
                 code = str(path)
                 break
