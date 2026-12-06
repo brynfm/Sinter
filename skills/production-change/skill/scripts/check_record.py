@@ -56,8 +56,8 @@ REQUIRED_SECTIONS = [
     "Backout Plan",
 ]
 
-# Headings of the earlier record shape: a draft still using one is told its new name. Risk and Impact once
-# carried a parenthesised label, matched by pattern so the label itself never sits in this file.
+# Headings of the earlier record shape: a draft still using one is told its new name. The old Risk and Impact
+# heading carried a parenthesised label: any such label maps to the plain heading.
 RENAMED_SECTIONS = {
     "Summary and Services": "Identity",
     "Implementation Plan": "Implementation Shape",
