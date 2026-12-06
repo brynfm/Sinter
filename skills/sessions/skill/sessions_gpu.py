@@ -1,0 +1,617 @@
+"""The machine-wide GPU record (j272, spec D2b-D2d, D5b): gpu.json beside {pi_state} (R3) holds the card's holders
+(an engine step from `gpu take`, a local model run or server), the waiters they stopped, the waiters a release freed
+(R2), each job's GPU need (R1) and settings (R5). Same kind beside same kind shares the card; engine and local
+exclude each other. Liveness is lazy (D2c): a holder whose session process ended, an engine step past
+engineStepMaxMinutes, or a job no longer open counts as released when next read under the lock. No timer, no polling.
+Lock order (D2d): server.lock, then gpu.lock, never the reverse; servers and probes are read by the caller before any
+lock. Never imports sessions_pi_server at module level (it imports this module): `gpu take` reads it lazily.
+Part of sessions.py, one module per area (j207)."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import re
+import sqlite3
+import time
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Literal, cast
+
+from sessions_base import (DATABASE, REPLACE_PAUSE_SECONDS, REPLACE_TRIES, Refusal, State, process_creation_time,
+                           process_state)
+from sessions_land_state import pid_view
+from sessions_pi_state import JOB, _alive, _write_atomic, file_lock, state_dir
+
+Kind = Literal['engine', 'local']
+KINDS: tuple[Kind, ...] = ('engine', 'local')
+GPU_FILE = 'gpu.json'
+LOCK_FILE = 'gpu.lock'
+LOCK_WAIT_SECONDS = 10.0  # the record's critical sections take milliseconds: probes and database reads run outside
+MAX_MINUTES_KEY = 'engineStepMaxMinutes'
+DEFAULT_MAX_MINUTES = 120  # R5: written into settings on first use
+KEEP_HOURS = 24  # R2: a freed waiter stays until its next go / gpu take, or this long; a stale note too
+JOB_READ_SECONDS = 1.0  # a project database busy longer: its job reads as unknown, so the hold stays
+SHORT_ID = 8  # a session id's first characters name it in texts; sessions.py resolves them
+STAMP_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
+PID = re.compile(r'[1-9][0-9]*')
+
+GPU_BUSY = 'Another command is changing the GPU record ({holder}): run again in a moment. Its lock: {path}.'
+UNREACHABLE = 'GPU record unreachable: {path} ({detail})'
+NOT_CHECKED = '{error}: not checked.'
+HELD_BY = 'GPU held by {kind}: {holder}. Wait: you will be told when it is free.'
+TAKEN = 'GPU taken: {kind} for {holder}. Run sessions.py gpu release right after the step.'
+RELEASED = 'GPU holds released: {count}.'
+FREED = 'GPU hold of {job} ({project}) freed.'
+NO_HOLD = 'No GPU hold for {job} ({project}): sessions.py gpu shows the holds.'
+NEED_SET = '{job} needs gpu:{kind}: go checks the GPU for it.'
+NEED_CLEARED = '{job} has no GPU need now.'
+BAD_JOB = '{job} is not a job handle: j<id>.'
+BLOCKED_FOLDER = 'a file stands where its folder should be'
+
+
+class GpuUnreachable(Exception):
+    """gpu.json or its lock cannot be read or written (a sandbox, a file where its folder should be). Callers decide:
+    go answers unchecked, an on-demand pi run refuses."""
+
+    def __init__(self, path: Path, detail: str) -> None:
+        super().__init__(UNREACHABLE.format(path=path, detail=detail))
+        self.path = path
+
+
+@dataclass(frozen=True)
+class Holder:
+    kind: Kind
+    root: str  # root_key of its project; '' for an endpoint a probe found
+    session: str  # Claude Code session id; '' from a terminal
+    pid: int | None  # the session's process; None: held until gpu release, engineStepMaxMinutes or gpu free
+    start: int | None
+    view: str
+    job: str
+    since: str
+    what: str  # "engine step", "pi run j7-1", "server sinter-local", "local model at <url>"
+
+
+@dataclass(frozen=True)
+class Waiter:
+    root: str
+    session: str
+    job: str
+    kind: str
+
+
+@dataclass
+class _Record:
+    """gpu.json read; entries it cannot read are dropped at the next write."""
+    settings: dict[str, Any]
+    needs: dict[str, str]
+    holders: list[Holder]
+    waiters: list[Waiter]
+    freed: list[tuple[Waiter, str]]  # with the moment its release freed it
+    stale: list[dict[str, Any]]  # engine steps read as stale: the coordinator's board shows each once
+
+
+# -- keys, paths, the lock ------------------------------------------------------------------------------------------
+
+
+def root_key(path: str | os.PathLike[str]) -> str:
+    """The one spelling of a project root in gpu.json: real path, the OS's case."""
+    text = os.fspath(path)
+    return os.path.normcase(os.path.realpath(text)) if text else ''
+
+
+def job_key(root: str | os.PathLike[str], job: str) -> str:
+    """R1: a need's key, `<root_key>|j<id>`; also what `gpu free` names."""
+    return f'{root_key(root)}|{job}'
+
+
+def gpu_path(env: Mapping[str, str]) -> Path:
+    """R3: gpu.json beside {pi_state}, on every OS."""
+    return state_dir(env).parent / GPU_FILE
+
+
+@contextlib.contextmanager
+def gpu_lock(env: Mapping[str, str], now: datetime) -> Iterator[None]:
+    """gpu.lock beside gpu.json (file_lock): re-entrant in one thread; a lock that cannot be made -> GpuUnreachable."""
+    path = gpu_path(env).with_name(LOCK_FILE)
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(file_lock(path, now, GPU_BUSY, LOCK_WAIT_SECONDS))
+        except OSError as error:
+            raise GpuUnreachable(path, _detail(error)) from error
+        yield
+
+
+def _detail(error: OSError) -> str:
+    return error.strerror or str(error)
+
+
+# -- the record -----------------------------------------------------------------------------------------------------
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime(STAMP_FORMAT)
+
+
+def _moment(text: object) -> datetime | None:
+    try:
+        return datetime.strptime(text, STAMP_FORMAT).replace(tzinfo=timezone.utc) if isinstance(text, str) else None
+    except ValueError:
+        return None
+
+
+def _blocked(path: Path) -> bool:
+    """A regular file stands where one of the path's folders should be (Windows reads that as plain not-found)."""
+    for folder in path.parents:
+        if folder.exists():
+            return not folder.is_dir()
+    return False
+
+
+def _read(path: Path) -> str | None:
+    """gpu.json's text; None when there is none yet. Windows: a writer replacing it this moment -> retried."""
+    for attempt in range(REPLACE_TRIES):
+        try:
+            return path.read_text(encoding='utf-8')
+        except FileNotFoundError:
+            if _blocked(path):
+                raise GpuUnreachable(path, BLOCKED_FOLDER) from None
+            return None
+        except PermissionError as error:
+            if attempt + 1 == REPLACE_TRIES:
+                raise GpuUnreachable(path, _detail(error)) from error
+            time.sleep(REPLACE_PAUSE_SECONDS)
+        except OSError as error:  # POSIX: NotADirectoryError under a file
+            raise GpuUnreachable(path, _detail(error)) from error
+    return None
+
+
+def _items(value: object) -> list[dict[str, Any]]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _optional_int(value: object) -> bool:
+    return value is None or (isinstance(value, int) and not isinstance(value, bool))
+
+
+def _holder_from(item: Mapping[str, Any]) -> Holder | None:
+    texts = ('root', 'session', 'view', 'job', 'since', 'what')
+    if (item.get('kind') not in KINDS or not all(isinstance(item.get(key), str) for key in texts)
+            or not _optional_int(item.get('pid')) or not _optional_int(item.get('start'))):
+        return None
+    return Holder(cast(Kind, item['kind']), item['root'], item['session'], item.get('pid'), item.get('start'),
+                  item['view'], item['job'], item['since'], item['what'])
+
+
+def _waiter_from(item: Mapping[str, Any]) -> Waiter | None:
+    if item.get('kind') not in KINDS or not all(isinstance(item.get(key), str) for key in ('root', 'session', 'job')):
+        return None
+    return Waiter(item['root'], item['session'], item['job'], item['kind'])
+
+
+def _load(path: Path) -> _Record:
+    text = _read(path)
+    data: object = {}
+    if text is not None:
+        try:
+            data = json.loads(text)
+        except ValueError as error:
+            raise GpuUnreachable(path, f'not JSON: {error}') from error
+    if not isinstance(data, dict):
+        raise GpuUnreachable(path, 'not a JSON object')
+    settings, needs = data.get('settings'), data.get('needs')
+    freed = [(waiter, item['at']) for item in _items(data.get('freed'))
+             if (waiter := _waiter_from(item)) is not None and isinstance(item.get('at'), str)]
+    return _Record(settings=dict(settings) if isinstance(settings, dict) else {},
+                   needs={key: value for key, value in needs.items() if isinstance(key, str) and value in KINDS}
+                   if isinstance(needs, dict) else {},
+                   holders=[holder for holder in map(_holder_from, _items(data.get('holders'))) if holder is not None],
+                   waiters=[waiter for waiter in map(_waiter_from, _items(data.get('waiters'))) if waiter is not None],
+                   freed=freed, stale=[item for item in _items(data.get('stale')) if isinstance(item.get('at'), str)])
+
+
+def _save(path: Path, record: _Record, now: datetime) -> None:
+    """gpu.json written whole (temp + replace). Freed waiters and stale notes older than KEEP_HOURS are dropped; the
+    default engineStepMaxMinutes is written on first use (R5)."""
+    cutoff = now - timedelta(hours=KEEP_HOURS)
+    record.freed = [(waiter, at) for waiter, at in record.freed if (_moment(at) or cutoff) > cutoff]
+    record.stale = [note for note in record.stale if (_moment(note['at']) or cutoff) > cutoff]
+    record.settings.setdefault(MAX_MINUTES_KEY, DEFAULT_MAX_MINUTES)
+    data = {'settings': record.settings, 'needs': record.needs,
+            'holders': [asdict(holder) for holder in record.holders],
+            'waiters': [asdict(waiter) for waiter in record.waiters],
+            'freed': [{**asdict(waiter), 'at': at} for waiter, at in record.freed], 'stale': record.stale}
+    try:
+        _write_atomic(path, json.dumps(data, indent=2) + '\n')
+    except OSError as error:
+        raise GpuUnreachable(path, _detail(error)) from error
+
+
+def _max_minutes(record: _Record) -> int:
+    value = record.settings.get(MAX_MINUTES_KEY)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else DEFAULT_MAX_MINUTES
+
+
+# -- liveness and releases ------------------------------------------------------------------------------------------
+
+
+def _parent_pid() -> int:
+    """This command's parent process; the seam tests replace."""
+    return os.getppid()
+
+
+def holder_process(env: Mapping[str, str]) -> tuple[int | None, int | None]:
+    """Whose life a hold follows (pid, start): the Claude session's process (CLAUDE_PID); without one (a gate script
+    in a terminal) this command's parent while it can be read; else none. Never this process: it ends at once."""
+    own = env.get('CLAUDE_PID', '')
+    if PID.fullmatch(own):
+        return int(own), process_creation_time(int(own))
+    parent = _parent_pid()
+    if parent > 1 and parent != os.getpid():
+        start = process_creation_time(parent)
+        if start is not None:
+            return parent, start
+    return None, None
+
+
+def _ended(holder: Holder, now: datetime, max_minutes: int,
+           job_open: Callable[[str, str], bool] | None) -> str | None:
+    """Why a stored holder counts as released (D2c, D5b), None while it holds: its session process ended; an engine
+    step older than max_minutes (stale); its job no longer open (done, dropped, set aside, waiting)."""
+    if holder.pid is not None and not _alive(holder.pid, holder.start, holder.view):
+        return 'session ended'
+    if holder.kind == 'engine':
+        since = _moment(holder.since)
+        if since is None or now - since > timedelta(minutes=max_minutes):
+            return 'stale'
+    if job_open is not None and holder.root and holder.job and not job_open(holder.root, holder.job):
+        return 'job not open'
+    return None
+
+
+def _wake(record: _Record, now: datetime) -> list[Waiter]:
+    """A release (D2b, R2): every waiter moves to freed, once; they re-check at their next go or gpu take."""
+    woken, record.waiters = record.waiters, []
+    known = {waiter for waiter, _ in record.freed}
+    record.freed += [(waiter, _stamp(now)) for waiter in woken if waiter not in known]
+    return woken
+
+
+def _prune(record: _Record, now: datetime, job_open: Callable[[str, str], bool] | None) -> tuple[list[Waiter], bool]:
+    """Releases the holders _ended names; a stale engine step leaves a note. Returns (waiters freed, changed)."""
+    kept: list[Holder] = []
+    for holder in record.holders:
+        reason = _ended(holder, now, _max_minutes(record), job_open)
+        if reason is None:
+            kept.append(holder)
+        elif reason == 'stale':
+            record.stale.append({'kind': holder.kind, 'root': holder.root, 'session': holder.session,
+                                 'job': holder.job, 'what': holder.what, 'since': holder.since, 'at': _stamp(now)})
+    if len(kept) == len(record.holders):
+        return [], False
+    record.holders = kept
+    return _wake(record, now), True
+
+
+def _probed(url: str) -> Holder:
+    return Holder('local', '', '', None, None, '', '', '', f'local model at {url}')
+
+
+def _blocker(record: _Record, kind: str, servers: list[Holder], probed: list[str]) -> Holder | None:
+    """The first holder of the other kind: stored holders, then live servers and answering loopback endpoints (both
+    local)."""
+    other = 'local' if _kind(kind) == 'engine' else 'engine'
+    found = [holder for holder in record.holders if holder.kind == other]
+    if other == 'local':
+        found += [*servers, *map(_probed, probed)]
+    return found[0] if found else None
+
+
+def _kind(kind: str) -> Kind:
+    if kind not in KINDS:
+        raise ValueError(f'GPU kind {kind!r}: engine or local')
+    return cast(Kind, kind)
+
+
+def _add_waiter(record: _Record, waiter: Waiter) -> bool:
+    """Internal (rev 2): recorded only inside the check that refused it, so no release falls between."""
+    waiter = Waiter(root_key(waiter.root), waiter.session, waiter.job, waiter.kind)
+    if waiter in record.waiters:
+        return False
+    record.waiters.append(waiter)
+    return True
+
+
+# -- the checks and their writes ------------------------------------------------------------------------------------
+
+
+def blocking_holder(env: Mapping[str, str], kind: str, now: datetime, servers: list[Holder], probed: list[str],
+                    job_open: Callable[[str, str], bool]) -> tuple[Holder | None, list[Waiter]]:
+    """The first live holder of the other kind, and the waiters freed by the releases this read found (dead
+    session, stale step, job not open). `servers` and `probed` (loopback URLs answering) gathered before the lock."""
+    path = gpu_path(env)
+    with gpu_lock(env, now):
+        record = _load(path)
+        freed, changed = _prune(record, now, job_open)
+        if changed:
+            _save(path, record, now)
+        return _blocker(record, kind, servers, probed), freed
+
+
+def take(env: Mapping[str, str], kind: str, root: str | os.PathLike[str], session: str, job: str, what: str,
+         now: datetime, servers: list[Holder], probed: list[str], job_open: Callable[[str, str], bool],
+         waiter: Waiter | None) -> tuple[bool, Holder]:
+    """One check-and-set under gpu.lock (D2d): no live holder of the other kind -> (True, the holder written; one
+    of the same kind, root, session and job is replaced); else (False, the blocker), `waiter` recorded in the same
+    critical section. The hold follows holder_process(env)."""
+    path = gpu_path(env)
+    with gpu_lock(env, now):
+        record = _load(path)
+        _, changed = _prune(record, now, job_open)
+        blocker = _blocker(record, kind, servers, probed)
+        if blocker is not None:
+            if waiter is not None and _add_waiter(record, waiter):
+                changed = True
+            if changed:
+                _save(path, record, now)
+            return False, blocker
+        pid, start = holder_process(env)
+        holder = Holder(_kind(kind), root_key(root), session, pid, start, pid_view(), job, _stamp(now), what)
+        record.holders = [held for held in record.holders
+                          if (held.kind, held.root, held.session, held.job) != (kind, holder.root, session, job)]
+        record.holders.append(holder)
+        _save(path, record, now)
+        return True, holder
+
+
+def gpu_wait(env: Mapping[str, str], kind: str, now: datetime, servers: list[Holder], probed: list[str],
+             job_open: Callable[[str, str], bool], waiter: Waiter) -> Holder | None:
+    """go's check (rev 2): the blocker, with `waiter` recorded in the same critical section; None when free. Writes
+    no holder, and nothing at all when free and nothing was released."""
+    path = gpu_path(env)
+    with gpu_lock(env, now):
+        record = _load(path)
+        _, changed = _prune(record, now, job_open)
+        blocker = _blocker(record, kind, servers, probed)
+        if blocker is not None and _add_waiter(record, waiter):
+            changed = True
+        if changed:
+            _save(path, record, now)
+        return blocker
+
+
+def _release(env: Mapping[str, str], root: str | os.PathLike[str], session: str, job: str | None,
+             now: datetime) -> tuple[int, list[Waiter]]:
+    key, path = root_key(root), gpu_path(env)
+    with gpu_lock(env, now):
+        record = _load(path)
+        kept = [holder for holder in record.holders
+                if not (holder.root == key and holder.session == session and job in (None, holder.job))]
+        count = len(record.holders) - len(kept)
+        record.holders = kept
+        woken = _wake(record, now)
+        if count or woken:
+            _save(path, record, now)
+        return count, woken
+
+
+def release(env: Mapping[str, str], root: str | os.PathLike[str], session: str, job: str | None,
+            now: datetime) -> list[Waiter]:
+    """`gpu release`: this session's holds in this project (one job's when `job`) end; every waiter moves to freed
+    (R2) and is returned, once."""
+    return _release(env, root, session, job, now)[1]
+
+
+def free(env: Mapping[str, str], job_key_text: str, now: datetime) -> list[Waiter]:
+    """The coordinator's override (D5b): every hold of `<root_key>|j<id>` ends, its waiters freed; Refusal when that
+    job holds nothing. The caller checks it is the coordinator."""
+    path = gpu_path(env)
+    with gpu_lock(env, now):
+        record = _load(path)
+        kept = [holder for holder in record.holders if f'{holder.root}|{holder.job}' != job_key_text]
+        if len(kept) == len(record.holders):
+            root, _, job = job_key_text.rpartition('|')
+            raise Refusal(NO_HOLD.format(job=job, project=_project(root)))
+        record.holders = kept
+        woken = _wake(record, now)
+        _save(path, record, now)
+        return woken
+
+
+def consume_freed(env: Mapping[str, str], root: str | os.PathLike[str], session: str,
+                  now: datetime | None = None) -> list[Waiter]:
+    """The freed entries of this session in this project, taken off (go and gpu take call it first). None there ->
+    no lock, no write."""
+    key, path = root_key(root), gpu_path(env)
+    if not any(waiter.root == key and waiter.session == session for waiter, _ in _load(path).freed):
+        return []
+    moment = now or datetime.now(timezone.utc)
+    with gpu_lock(env, moment):
+        record = _load(path)
+        mine = [waiter for waiter, _ in record.freed if waiter.root == key and waiter.session == session]
+        record.freed = [(waiter, at) for waiter, at in record.freed if waiter not in mine]
+        _save(path, record, moment)
+        return mine
+
+
+def freed_waiters(env: Mapping[str, str]) -> list[Waiter]:
+    """Waiters a release freed that have not run go or gpu take since (boards and `sessions.py gpu` show them)."""
+    return [waiter for waiter, _ in _load(gpu_path(env)).freed]
+
+
+# -- needs ----------------------------------------------------------------------------------------------------------
+
+
+def job_state(root: str, job: str) -> str:
+    """A job's state in its project's database, read-only: 'closed' (done, dropped, merged), 'aside' (set aside),
+    'waiting' (its owner recorded a wait), 'open'; 'unknown' when the database cannot say (none, busy, older, no such
+    job): only a sure answer releases a hold."""
+    if not root or not JOB.fullmatch(job):
+        return 'unknown'
+    path = Path(root) / DATABASE
+    if not path.is_file():
+        return 'unknown'
+    try:
+        conn = sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=JOB_READ_SECONDS)
+    except (sqlite3.Error, OSError, ValueError):
+        return 'unknown'
+    try:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute('SELECT owner, closed_at, set_aside FROM jobs WHERE id = ?', (int(job[1:]),)).fetchone()
+        if row is None:
+            return 'unknown'
+        if row['closed_at'] is not None:
+            return 'closed'
+        if row['set_aside'] is not None:
+            return 'aside'
+        waits = conn.execute('SELECT 1 FROM waits WHERE session = ?', (row['owner'],)).fetchone()
+        return 'waiting' if waits is not None else 'open'
+    except sqlite3.Error:
+        return 'unknown'
+    finally:
+        conn.close()
+
+
+def job_open(root: str, job: str) -> bool:
+    """`job_open` for the checks: False only for a job surely done, dropped, set aside or waiting."""
+    return job_state(root, job) not in ('closed', 'aside', 'waiting')
+
+
+def set_need(env: Mapping[str, str], root: str | os.PathLike[str], job: str, kind: str | None,
+             now: datetime | None = None) -> None:
+    """R1: a job's GPU need, which go checks (`gpu need`); None clears it. Needs of closed jobs are pruned in this
+    write (their databases read before the lock)."""
+    moment, path, key = now or datetime.now(timezone.utc), gpu_path(env), job_key(root, job)
+    closed = {other for other in _load(path).needs
+              if other != key and job_state(*other.rsplit('|', 1)) == 'closed'}
+    with gpu_lock(env, moment):
+        record = _load(path)
+        record.needs = {other: need for other, need in record.needs.items() if other != key and other not in closed}
+        if kind is not None:
+            record.needs[key] = _kind(kind)
+        _save(path, record, moment)
+
+
+def need_of(env: Mapping[str, str], root: str | os.PathLike[str], job: str) -> str | None:
+    return _load(gpu_path(env)).needs.get(job_key(root, job))
+
+
+# -- texts ----------------------------------------------------------------------------------------------------------
+
+
+def _project(root: str) -> str:
+    return Path(root).name or root
+
+
+def _who(session: str, job: str, root: str) -> str:
+    named = ' '.join([session[:SHORT_ID] if session else 'a terminal', *([job] if job else [])])
+    return f'{named} ({_project(root)})' if root else named
+
+
+def holder_text(holder: Holder) -> str:
+    """How texts name a holder: `<session> <job> (<project>)`; one with neither session nor job by what it is."""
+    if holder.session or holder.job:
+        return _who(holder.session, holder.job, holder.root)
+    return f'{holder.what} ({_project(holder.root)})' if holder.root else holder.what
+
+
+def gpu_line(env: Mapping[str, str], now: datetime) -> str:
+    """The board's line (D5b): `GPU: free` | `GPU: <kind>, <session> <job> (<project>)`, then `; waiting: ...`.
+    Read only: a holder a lock-holding read would release is left out, never removed here."""
+    record = _load(gpu_path(env))
+    live = [holder for holder in record.holders if _ended(holder, now, _max_minutes(record), None) is None]
+    held = '; '.join(f'{kind}, ' + ', '.join(holder_text(holder) for holder in live if holder.kind == kind)
+                     for kind in KINDS if any(holder.kind == kind for holder in live))
+    line = f'GPU: {held or "free"}'
+    if record.waiters:
+        line += '; waiting: ' + ', '.join(f'{_who(waiter.session, waiter.job, waiter.root)} for {waiter.kind}'
+                                          for waiter in record.waiters)
+    return line
+
+
+def wake_lines(waiters: list[Waiter], root: str | os.PathLike[str]) -> list[str]:
+    """R2: one line per freed waiter; a same-project one asks the reader to send it one line."""
+    here = root_key(root)
+    return [f'GPU free: {_who(waiter.session, waiter.job, waiter.root)} waits'
+            + (' - send it one line' if root_key(waiter.root) == here else '') for waiter in waiters]
+
+
+# -- the command ----------------------------------------------------------------------------------------------------
+
+
+def add_gpu_parser(commands: argparse._SubParsersAction) -> None:
+    """`gpu` and its verbs, on sessions.py's command parser."""
+    gpu = commands.add_parser('gpu', help="the machine-wide GPU record: holds, waits, needs; bare: the board's line")
+    verbs = gpu.add_subparsers(dest='gpu_verb')
+    taking = verbs.add_parser('take', help='hold the GPU for one step; exit 75 while the other kind holds it')
+    taking.add_argument('--kind', required=True, choices=KINDS)
+    taking.add_argument('--job', help='j<id>: the job the step serves')
+    releasing = verbs.add_parser('release', help="end this session's GPU holds here (one job's with --job)")
+    releasing.add_argument('--job', help='j<id>')
+    freeing = verbs.add_parser('free', help="the coordinator's override: end a job's GPU hold")
+    freeing.add_argument('job', help='j<id>')
+    freeing.add_argument('--project', help='the holding project root (default: this one)')
+    needing = verbs.add_parser('need', help="record a job's GPU need, which go checks")
+    needing.add_argument('job', help='j<id>')
+    needing.add_argument('kind', choices=(*KINDS, 'none'))
+
+
+def _gathered(env: Mapping[str, str]) -> tuple[list[Holder], list[str]]:
+    """Live server.json servers and the loopback endpoints answering, read before any lock (D2d). sessions_pi_server
+    (j272 Task 4) brings both; before it exists there are none. Imported here: it imports this module."""
+    try:
+        import sessions_pi_server
+    except ModuleNotFoundError as error:
+        if error.name != 'sessions_pi_server':
+            raise
+        return [], []
+    return sessions_pi_server.live_servers(env), sessions_pi_server.probe_endpoints(env)
+
+
+def run_gpu(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace,
+            state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`gpu [take | release | free | need]`. Record unreachable: the line, take and release say so and exit 0 (the
+    step goes ahead unchecked, as go answers); free and need refuse."""
+    from sessions_busy import MACHINE_BUSY  # the command's own imports: the runner imports this module
+    from sessions_directory import find_caller
+    verb, job = getattr(args, 'gpu_verb', None), getattr(args, 'job', None)
+    if job is not None and not JOB.fullmatch(job):
+        raise Refusal(BAD_JOB.format(job=job))
+    caller = find_caller(root, env, need_records=False)
+    project, session = caller.root, caller.session_id
+    if verb == 'free':
+        from sessions_day import _as_coordinator
+        _as_coordinator(root, env, state_of, writes=False, what='gpu free')
+    try:
+        if verb == 'take':
+            consume_freed(env, project, session, now)
+            servers, probed = _gathered(env)
+            taken, holder = take(env, args.kind, project, session, job or '', f'{args.kind} step', now, servers,
+                                 probed, job_open, Waiter(root_key(project), session, job or '', args.kind))
+            print((TAKEN if taken else HELD_BY).format(kind=holder.kind, holder=holder_text(holder)))
+            return 0 if taken else MACHINE_BUSY
+        if verb == 'release':
+            count, woken = _release(env, project, session, job, now)
+            print('\n'.join([RELEASED.format(count=count), *wake_lines(woken, project)]))
+            return 0
+        if verb == 'free':
+            where = root_key(args.project or project)
+            woken = free(env, f'{where}|{job}', now)
+            print('\n'.join([FREED.format(job=job, project=_project(where)), *wake_lines(woken, project)]))
+            return 0
+        if verb == 'need':
+            kind = None if args.kind == 'none' else args.kind
+            set_need(env, project, job or '', kind, now)
+            print(NEED_SET.format(job=job, kind=kind) if kind else NEED_CLEARED.format(job=job))
+            return 0
+        print('\n'.join([gpu_line(env, now), *wake_lines(freed_waiters(env), project)]))
+        return 0
+    except GpuUnreachable as error:
+        if verb in ('free', 'need'):
+            raise Refusal(str(error)) from error
+        print(NOT_CHECKED.format(error=error))
+        return 0

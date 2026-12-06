@@ -167,6 +167,8 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_pi_land            pi verdict, land, clean: the track record line, the merge under the landing lock (j240)
     sessions_pi_board           Pi runs on the board and in agent counts: the pi line, the board key, live runs per dispatcher (j240)
     sessions_pi                 pi: the parser; run, status, stop, report, the wait (j240)
+    sessions_gpu                gpu: the machine-wide GPU record gpu.json: holds, waiters, freed, needs; take, release,
+                                free, the go check; the gpu command (j272)
 """
 
 from __future__ import annotations
@@ -258,6 +260,7 @@ import sessions_pi_clone
 import sessions_pi_land
 import sessions_pi_board
 import sessions_pi
+import sessions_gpu
 from sessions_busy import run_busy
 from sessions_closed import run_closed
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
@@ -636,6 +639,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return sessions_bridge.run_bridge(Path.cwd(), args.apply)
     if args.command == 'pi':
         return sessions_pi.run_pi(root, env, now, args)
+    if args.command == 'gpu':
+        return sessions_gpu.run_gpu(root, env, now, args)
     if args.command == 'queue':
         return run_queue(root, env, now, args.session, args.job, args.text_file, args.drop, project=args.project,
                          phase=args.phase, text=args.text)
@@ -972,6 +977,7 @@ def build_parser() -> argparse.ArgumentParser:
     sessions_ag.add_ag_parser(commands)
     sessions_bridge.add_bridge_parser(commands)
     sessions_pi.add_pi_parser(commands)
+    sessions_gpu.add_gpu_parser(commands)
     working = commands.add_parser('job', help="this session's current job, or one by handle; correct its stage, "
                                               'close, start, switch or merge jobs')
     working.add_argument('words', nargs='*', help='[j<id>] [done | drop | current], or new "<title>"')

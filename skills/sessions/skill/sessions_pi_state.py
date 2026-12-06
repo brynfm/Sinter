@@ -16,6 +16,7 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
@@ -66,7 +67,7 @@ def commit_identity(record: Mapping[str, Any]) -> tuple[str, str]:
     return FALLBACK_COMMIT_NAME, FALLBACK_COMMIT_EMAIL
 
 
-_HELD: dict[str, int] = {}  # start locks this process holds, by path: a nested start_lock does not wait on itself
+_HELD: dict[tuple[str, int], int] = {}  # file locks held, by (path, thread): a nested take in one thread does not wait on itself
 
 
 def state_dir(env: Mapping[str, str], platform: str = sys.platform) -> Path:
@@ -371,9 +372,9 @@ def _busy(path: Path) -> str | None:
     return None
 
 
-def _take(path: Path, mine: dict[str, Any]) -> None:
+def _take(path: Path, mine: dict[str, Any], busy_text: str, wait_seconds: float) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    deadline = time.monotonic() + START_WAIT_SECONDS
+    deadline = time.monotonic() + wait_seconds
     while True:
         try:
             handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | BINARY)
@@ -387,7 +388,7 @@ def _take(path: Path, mine: dict[str, Any]) -> None:
         if holder is None:
             continue
         if time.monotonic() >= deadline:
-            raise Refusal(START_BUSY.format(holder=holder, path=path)) from None
+            raise Refusal(busy_text.format(holder=holder, path=path)) from None
         time.sleep(LOCK_PAUSE_SECONDS)
     try:
         os.write(handle, json.dumps(mine).encode('utf-8'))
@@ -402,17 +403,16 @@ def _take(path: Path, mine: dict[str, Any]) -> None:
 def _holds(path: Path, mine: dict[str, Any]) -> bool:
     seen = _seen(path)
     holder = _holder(seen[0]) if seen is not None else None
-    return holder is not None and all(holder.get(key) == mine[key] for key in ('pid', 'start', 'view'))
+    return holder is not None and all(holder.get(key) == mine[key] for key in ('pid', 'start', 'view', 'thread'))
 
 
 @contextlib.contextmanager
-def start_lock(state: Path, now: datetime) -> Iterator[None]:
-    """{pi_state}/start.lock held for the body (spec D2 p-I2): created exclusive, holding pid, process start, pid view
-    and time. Held by a live process -> waited START_WAIT_SECONDS, then Refusal(START_BUSY); left by one that ended (a
-    reused pid has another start) -> taken over. Nested in this process -> no second take. Released only while the
-    file still holds this process."""
-    path = state / LOCK_FILE
-    key = os.path.normcase(os.path.abspath(path))
+def file_lock(path: Path, now: datetime, busy_text: str, wait_seconds: float) -> Iterator[None]:
+    """A lock file held for the body: created exclusive, holding pid, process start, pid view, thread and time. Held
+    by a live process (or another thread of this one) -> waited `wait_seconds`, then Refusal(busy_text, formatted with
+    holder and path); left by one that ended (a reused pid has another start) -> taken over. Nested in the same thread
+    -> no second take. Released only while the file still holds this thread."""
+    key = (os.path.normcase(os.path.abspath(path)), threading.get_ident())
     if _HELD.get(key):
         _HELD[key] += 1
         try:
@@ -421,8 +421,8 @@ def start_lock(state: Path, now: datetime) -> Iterator[None]:
             _HELD[key] -= 1
         return
     mine = {'pid': os.getpid(), 'start': process_creation_time(os.getpid()), 'view': pid_view(),
-            'time': _stamp(now)}
-    _take(path, mine)
+            'thread': threading.get_ident(), 'time': _stamp(now)}
+    _take(path, mine, busy_text, wait_seconds)
     _HELD[key] = 1
     try:
         yield
@@ -431,6 +431,14 @@ def start_lock(state: Path, now: datetime) -> Iterator[None]:
         with contextlib.suppress(OSError):
             if _holds(path, mine):
                 os.remove(path)
+
+
+@contextlib.contextmanager
+def start_lock(state: Path, now: datetime) -> Iterator[None]:
+    """{pi_state}/start.lock held for the body (spec D2 p-I2), a file_lock: waited START_WAIT_SECONDS, then
+    Refusal(START_BUSY)."""
+    with file_lock(state / LOCK_FILE, now, START_BUSY, START_WAIT_SECONDS):
+        yield
 
 
 # -- run records ------------------------------------------------------------------------------------
