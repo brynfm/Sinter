@@ -69,6 +69,12 @@ def test_board_json_has_no_presence_fields_nor_the_old_names(tmp_path):
     assert 'autoClose' not in ships(tmp_path) and 'closeByCoordinator' in ships(tmp_path)
 
 
+def test_board_json_carries_user_quiet_minutes(tmp_path):
+    # final review I1: the mod waits this long after its last close ask before asking again; no TS copy of the number
+    scene(tmp_path)
+    assert data(tmp_path)['userQuietMinutes'] == USER_QUIET_MINUTES
+
+
 def test_remote_off_and_no_presence_file_closes_by_coordinator(tmp_path):
     scene(tmp_path)
     assert not (dashboard(tmp_path) / 'presence.json').exists() and data(tmp_path)['remote'] is False
@@ -328,6 +334,16 @@ def test_close_ask_says_why_it_refuses(tmp_path, capsys, blocker, why):
         close_ask(tmp_path, 'ships', capsys)
     assert 'away' not in str(refused.value)
     assert not (dashboard(tmp_path) / CLOSE_FILE).exists()
+
+
+def test_close_ask_names_a_user_opened_session_before_its_use(tmp_path, capsys):
+    # final review M3 (t4m2): reasons follow the predicate's order; a session the user opened and used lately is
+    # told the coordinator did not reopen it
+    scene(tmp_path)
+    opened(tmp_path, {})
+    seen(tmp_path, NOW - timedelta(minutes=1))
+    with pytest.raises(Refusal, match=re.escape('ships is not marked auto close: the coordinator did not reopen it.')):
+        close_ask(tmp_path, 'ships', capsys)
 
 
 def test_close_ask_refuses_an_unknown_name_or_the_coordinator(tmp_path, capsys):

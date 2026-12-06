@@ -1121,6 +1121,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         'usage': None, 'accounts': [], 'jobs': [], 'projects': [], 'contextCap': _context_cap(root),
         'warmMinutes': WARM_MINUTES, 'lineMax': BOARD_LINE_MAX,  # j161: the text board's cut, for the page's open-me text
         'closeIdleMinutes': CLOSE_IDLE_MINUTES,  # j161 4c: the mod's finished-not-closed wait, no TS copy
+        'userQuietMinutes': USER_QUIET_MINUTES,  # j169 final I1: the mod's wait before re-asking a refused close
         # j161 Part 2: the mod's reopen choice reads these, no TS copy. reopening: the fresh ask holding a place
         # (reopen_pending); planNotRunning: pending plan items whose session is not running (advance's blocker
         # 'not running'), in order.
@@ -1527,12 +1528,15 @@ def run_close_ask(root: Path, env: Mapping[str, str], now: datetime, session: st
         raise Refusal(f'{who.name} is the coordinator: never closed by close-ask.')
     row = next((item for item in data['sessions'] if item['id'] == who.session_id), None)
     if row is None or not row['closeByCoordinator']:
+        # the first failing check in close_by_coordinator's order (final review M3)
+        facts = close_facts_of(caller.root)
+        running = next((item for item in directory.running if item.session_id == who.session_id), None)
+        started = running.record.started_at if running is not None and running.record is not None else None
         why = ('it is not a session on the board' if row is None
                else 'it cannot close now (work, agents, a grant, an ask, or idle too briefly)' if not row['canClose']
                else 'it has a stuck line or a question open' if row['waitingFor'] or (row['status'] or {}).get('stuck')
-               else f'the user looked at it in the last {USER_QUIET_MINUTES} minutes'
-               if used_lately(close_facts_of(caller.root), who.session_id, now)
-               else 'the coordinator did not reopen it')
+               else 'the coordinator did not reopen it' if not coordinator_opened(facts, who.session_id, started)
+               else f'the user looked at it in the last {USER_QUIET_MINUTES} minutes')
         raise Refusal(f'{who.name} is not marked auto close: {why}.')
     stamp = now.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
     write_atomic(caller.root / FILES_DIR / 'dashboard' / CLOSE_FILE, json.dumps({'id': who.session_id, 'at': stamp}))

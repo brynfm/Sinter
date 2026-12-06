@@ -83,3 +83,8 @@ def test_the_real_board_ts_types_the_j161_work_fields():
         assert types['BoardGone'][1][name] == (True, ('ref', 'number'))
     assert types['BoardSession'][1]['canClose'] == (True, ('ref', 'boolean'))
     assert types['BoardGone'][1]['openMe'] == (True, ('ref', 'boolean'))
+
+
+def test_the_real_board_ts_types_user_quiet_minutes():
+    # j169 final review I1: the mod's close retry wait (sessions.py USER_QUIET_MINUTES), optional for older boards
+    assert contract.board_types()['Board'][1]['userQuietMinutes'] == (True, ('ref', 'number'))

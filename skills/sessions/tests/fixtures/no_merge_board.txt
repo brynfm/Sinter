@@ -630,5 +630,6 @@ VFX: closed, 1 held
  },
  "tokens": null,
  "usage": null,
+ "userQuietMinutes": 30,
  "warmMinutes": 55
 }
