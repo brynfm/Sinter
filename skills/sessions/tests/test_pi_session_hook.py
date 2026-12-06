@@ -260,7 +260,7 @@ def test_claude_config_and_pi_dirs_blocked(fence):
     inside = {**env, 'PI_CODING_AGENT_DIR': str(fence.tree / 'agent'), 'CLAUDE_CONFIG_DIR': str(fence.scratch / 'cfg')}
     roots = core.write_deny_roots(inside)
     reason = denied(judge(fence, os.path.join('agent', 'extensions', 'x.ts'), roots=roots))
-    assert str(fence.tree / 'agent') in reason or 'agent' in reason
+    assert 'which a Pi session on the board never writes' in reason, reason  # the deny-root rule, not another
     denied(judge(fence, str(fence.scratch / 'cfg' / 'settings.json'), roots=roots))
     denied(judge(fence, 'agent', roots=roots))  # the root itself
     assert judge(fence, 'src/a.py', roots=roots)[0] is True  # the rest of the tree stays writable
@@ -326,6 +326,105 @@ def test_windows_forms_denied(fence, name):
     short = short_name(fence.tree / name)
     if short is not None:
         denied(judge(fence, os.path.basename(short) + tail))
+
+
+def share_form(fence, form: str) -> str:
+    """Another drive or share, built from the tree's own path; network forms name localhost or a made-up host."""
+    drive, rest = os.path.splitdrive(str(fence.tree))
+    other = 'Q:' if drive.upper() != 'Q:' else 'R:'
+    admin = 'localhost' + BACKSLASH + drive[0] + '$' + rest + BACKSLASH + 'src' + BACKSLASH + 'a.py'
+    return {'unc host': BACKSLASH * 2 + 'host' + BACKSLASH + 'share' + BACKSLASH + 'x',
+            'unc admin share': BACKSLASH * 2 + admin,
+            'verbatim unc': VERBATIM + 'UNC' + BACKSLASH + admin,
+            'device': BACKSLASH * 2 + '.' + BACKSLASH + str(fence.tree / 'src' / 'a.py'),
+            'forward device': '//./' + str(fence.tree / 'src' / 'a.py').replace(BACKSLASH, '/'),
+            'other drive relative': other + 'x.py',
+            'other drive absolute': other + BACKSLASH + 'x.py'}[form]
+
+
+def no_network_realpath(monkeypatch) -> list[str]:
+    """realpath refuses (and records) any UNC or device path: resolving one would open a connection to the named host
+    with the user's credentials. The judge must refuse these before resolving."""
+    original, touched = os.path.realpath, list[str]()
+
+    def guarded(path, *args, **kwargs):
+        text = os.fspath(path)
+        if text[:2] in (BACKSLASH * 2, '//'):
+            touched.append(text)
+            raise AssertionError(f'realpath reached {text}')
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(os.path, 'realpath', guarded)
+    return touched
+
+
+@windows_only
+@pytest.mark.parametrize('form', ['unc host', 'unc admin share', 'verbatim unc', 'device', 'forward device',
+                                  'other drive relative', 'other drive absolute'])
+def test_other_drive_or_share_denied_before_resolving(fence, monkeypatch, form):
+    """Windows (review I1): a path on another drive or share is refused with its reason before realpath touches it."""
+    touched = no_network_realpath(monkeypatch)
+    raw = share_form(fence, form)
+    reason = denied(judge(fence, raw))
+    assert f'{raw} is on another drive or share: write in {real(fence.tree)}' in reason, reason
+    assert touched == []
+
+
+@windows_only
+def test_drive_name_inside_path_denied_and_own_drive_relative_allowed(fence, monkeypatch):
+    """`src/c:x`: a one-letter name before ':' reads as a drive, refused by name; `C:src/a.py` on the tree's own drive
+    joins the session folder and stays writable."""
+    touched = no_network_realpath(monkeypatch)
+    for raw in ('src/c:x', 'src/Q:x', 'src' + BACKSLASH + 'c:'):
+        reason = denied(judge(fence, raw))
+        assert 'reads as a drive on Windows' in reason, (raw, reason)
+    drive = os.path.splitdrive(str(fence.tree))[0]
+    for given in (drive.upper(), drive.lower()):
+        assert judge(fence, given + 'src' + BACKSLASH + 'a.py') == (True, real(fence.tree / 'src' / 'a.py')), given
+    assert touched == []
+
+
+@windows_only
+def test_tree_on_a_subst_drive_stays_writable(fence, monkeypatch):
+    """Review M1: a tree given on a subst (or mapped) drive settles to its target on another drive or a share. The
+    given drive stays writable; what is written is still judged against the settled tree."""
+    drive = os.path.splitdrive(str(fence.tree))[0]
+    given = ('X:' if drive.upper() != 'X:' else 'Y:') + BACKSLASH + 'proj'
+    original_realpath, original_isdir = os.path.realpath, os.path.isdir
+
+    def through_subst(path):
+        text = os.fspath(path)
+        return str(fence.tree) + text[len(given):] if text[:len(given)].upper() == given.upper() else text
+
+    monkeypatch.setattr(os.path, 'realpath', lambda path, *args, **kwargs: original_realpath(through_subst(path)))
+    monkeypatch.setattr(os.path, 'isdir', lambda path: original_isdir(through_subst(path)))
+
+    def judge_given(raw):
+        return core.judge_write(raw, given, given, str(fence.scratch), fence.roots, core.PI_PROTECTED)
+
+    assert judge_given('src/a.py') == (True, real(fence.tree / 'src' / 'a.py'))
+    assert judge_given(given + BACKSLASH + 'new.txt') == (True, real(fence.tree / 'new.txt'))
+    assert judge_given(str(fence.scratch / 'notes.txt')) == (True, real(fence.scratch / 'notes.txt'))
+    assert 'protected path' in denied(judge_given('.claude/x'))
+    assert 'outside your tree' in denied(judge_given(str(fence.main / 'src' / 'x.py')))
+    other = 'Q:' if drive.upper() != 'Q:' else 'R:'
+    assert 'on another drive or share' in denied(judge_given(other + 'x.py'))
+
+
+def test_deny_root_case_folded_on_macos(fence):
+    """Review M2: macOS volumes fold case by default, so a deny root inside the tree is matched case-blind there (Pi's
+    agent folder at <tree>/agent: `AGENT/x` lands in it). Linux keeps exact case (`AGENT` is another folder)."""
+    roots = core.write_deny_roots({**fence.env, 'PI_CODING_AGENT_DIR': str(fence.tree / 'agent')})
+
+    def judge_on(platform, raw):
+        return core.judge_write(raw, str(fence.tree), str(fence.tree), str(fence.scratch), roots, core.PI_PROTECTED,
+                                platform=platform)
+
+    for raw in ('AGENT/extensions/x.ts', 'Agent/x.ts', 'agent/x.ts'):
+        assert 'which a Pi session on the board never writes' in denied(judge_on('darwin', raw)), raw
+    assert judge_on('darwin', 'src/a.py')[0] is True
+    assert judge_on('linux', 'AGENT/extensions/x.ts')[0] is True
+    assert 'which a Pi session on the board never writes' in denied(judge_on('linux', 'agent/x.ts'))
 
 
 def test_other_temp_blocked_own_temp_allowed(fence):

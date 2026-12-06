@@ -292,7 +292,9 @@ def locked(path: Path, wait: float | None = None) -> Iterator[None]:
 def _broken(path: Path) -> bool:
     """Remove a stale lock under its breaker (`<lock>.break`, O_EXCL), only while it is still stale when re-read there:
     two contenders that both saw it stale never both take it, the second finds the first's fresh lock (T1b-M1). A
-    breaker past LOCK_STALE_S was a killed contender's: removed, this round still refused."""
+    breaker past LOCK_STALE_S was a killed contender's: removed, this round still refused. Limit (review M3, accepted):
+    that removal is itself check-then-unlink, so with a contender killed inside its breaker and four more racing, one
+    may delete a fresh breaker and two may hold the lock once: at worst one lost update (each write stays atomic)."""
     breaker = path.with_name(path.name + BREAK_SUFFIX)
     try:
         os.close(os.open(breaker, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
@@ -651,7 +653,8 @@ def judge_write(raw: object, cwd: str | os.PathLike[str], tree: str | os.PathLik
     existing parent, junctions and symlinks followed, Windows trims and 8.3 names). Doubt or any error -> denied."""
     windows = platform == 'win32'
     try:
-        return True, _allowed_write(raw, cwd, tree, temp_root, deny_roots, deny_names, windows)
+        return True, _allowed_write(raw, cwd, tree, temp_root, deny_roots, deny_names, windows,
+                                    fold_case=windows or platform == 'darwin')
     except Denied as refusal:
         return False, f'{WRITE_REFUSED}: {refusal}'[:WRITE_REASON_MAX]
     except Exception as error:  # fail closed on anything
@@ -661,7 +664,7 @@ def judge_write(raw: object, cwd: str | os.PathLike[str], tree: str | os.PathLik
 
 def _allowed_write(raw: object, cwd: str | os.PathLike[str], tree: str | os.PathLike[str],
                    temp_root: str | os.PathLike[str], deny_roots: Iterable[str | os.PathLike[str]],
-                   deny_names: Iterable[str], windows: bool) -> str:
+                   deny_names: Iterable[str], windows: bool, fold_case: bool) -> str:
     if not isinstance(raw, str) or not raw:
         raise Denied('write and edit need a path')
     _check_session_raw(raw, windows)
@@ -673,15 +676,17 @@ def _allowed_write(raw: object, cwd: str | os.PathLike[str], tree: str | os.Path
         raise Denied(f'your tree is missing: {places["tree"]}')
     joined = os.path.join(places['session folder'], raw)
     tree_root, scratch = settle(places['tree'], windows), settle(places['scratch folder'], windows)
-    if windows:
+    if windows:  # before realpath: resolving a UNC path connects to its host with the user's credentials
         drive = fold(os.path.splitdrive(strip_verbatim(joined))[0], True)
-        if drive not in {fold(os.path.splitdrive(root)[0], True) for root in (tree_root, scratch)}:
+        given = (places['tree'], places['scratch folder'])  # subst/mapped drive: realpath gives its target (M1)
+        drives = {fold(os.path.splitdrive(strip_verbatim(root))[0], True) for root in (*given, tree_root, scratch)}
+        if not drive or drive not in drives:
             raise Denied(f'{raw} is on another drive or share: write in {tree_root}')
         check_drive_names(raw)
     resolved = settle(joined, windows)
     for root in deny_roots:
         for form in {settle(os.path.abspath(root), windows), os.path.abspath(root)}:
-            if names_below(resolved, form, windows) is not None:
+            if _at_or_below(resolved, form, fold_case):
                 raise Denied(f'{resolved} is in {form}, which a Pi session on the board never writes')
     names = {name.rstrip('/') for name in deny_names}
     folded = frozenset(name.casefold() for name in names)
@@ -701,6 +706,15 @@ def _allowed_write(raw: object, cwd: str | os.PathLike[str], tree: str | os.Path
     if bad_character(resolved):
         raise Denied('the resolved path holds a control, format or non-ASCII space character')
     return resolved
+
+
+def _at_or_below(resolved: str, root: str, fold_case: bool) -> bool:
+    """`resolved` is `root` or below it. fold_case (Windows, macOS: volumes fold case by default; M2): casefold + NFC
+    both sides; may merge names a case-sensitive volume keeps apart: more refusals only (fail closed)."""
+    if fold_case:
+        resolved, root = (unicodedata.normalize('NFC', text.casefold()) for text in (resolved, root))
+    prefix = root if root.endswith(os.sep) else root + os.sep
+    return resolved == root or resolved.startswith(prefix)
 
 
 def _check_session_raw(raw: str, windows: bool) -> None:
