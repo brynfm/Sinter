@@ -24,6 +24,9 @@ COMMAND = re.compile(r"""(?:['"]|^\s*(?:&\s*)?)claude(?:\.exe)?\s+(?P<rest>\S[^\
 # claude's subcommands that call no model; `config` is none (guard G8 CLAUDE_SUBCOMMANDS: it runs as a prompt).
 NO_MODEL = re.compile(r"""['"]?(?:plugin|mcp|doctor|update|auth|install|--version|-v|--help|-h)['"\s,]""")
 PROBE = ('skills/sessions/skill/sessions_usage_probe.py', '*ARGUMENTS')
+# j347 D2: restore's fallback starts claude --resume in a NEW console window (a terminal, no prompt): interactive, no
+# model turn until the user types. Exactly this line; any other start still fails.
+RESUME = ('skills/sessions/skill/sessions_restore.py', "'--resume', str(row['id'])])")
 
 
 def sources() -> list[str]:
@@ -39,7 +42,7 @@ def starts(rel: str, text: str) -> list[str]:
     for pattern in (ARGV, COMMAND):
         for match in pattern.finditer(text):
             rest = match.group('rest')
-            if NO_MODEL.match(rest) or (rel, rest.split(']')[0].strip()) == PROBE:
+            if NO_MODEL.match(rest) or (rel, rest.split(']')[0].strip()) == PROBE or (rel, rest.strip()) == RESUME:
                 continue
             if pattern is COMMAND and not re.match(r"""-|['"]""", rest):
                 continue  # prose ("claude did not start"), not a command
