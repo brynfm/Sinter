@@ -41,8 +41,9 @@ from sessions_land_state import pid_view
 from sessions_pi_identity import hold_runner_mark, runner_env, worker_env
 from sessions_pi_job import (BREAKAWAY, BREAKAWAY_FROM_JOB, NEW_PROCESS_GROUP, TRAPPED, assign_self_to_new_job,
                              end_own_job, job_stance)
-from sessions_pi_state import (RUNS_FOLDER, Budget, _write_atomic, append_ledger, claim_start, commit_identity,
-                               load_models, provider_spend, read_ledger, read_run, runs, start_lock, write_record)
+from sessions_pi_state import (RUNS_FOLDER, Budget, Models, _write_atomic, append_ledger, claim_start,
+                               commit_identity, load_models, provider_spend, read_ledger, read_run, runs, start_lock,
+                               write_record)
 from sessions_store import sanitize, title_of
 
 PI_COMMAND: list[str] | None = None  # test seam: the fake Pi; None -> [node, Pi's cli.js]
@@ -60,7 +61,6 @@ FAILED_STOPS = ('error', 'aborted', 'length')  # last assistant stopReason that 
 GUARD_UNAVAILABLE = 'Sinter guard unavailable'  # = pi/guard_pi.py UNAVAILABLE; Pi passes a block reason through as the
 #   tool result's whole text (pi-agent-core agent-loop.js createErrorToolResult)
 GUARD_FAILURES_MOST = 3
-API_BILLED = True  # pi models add takes API-key providers only (D1): a zero cost with tokens = catalog miss
 CAP_STATUS = {'max-run-usd': 'over-budget', 'monthly-usd': 'over-budget', 'max-turns': 'over-budget',
               'max-minutes': 'over-budget', 'idle': 'stopped', 'catalog-miss': 'stopped'}
 POLL_SECONDS = 2.0
@@ -279,6 +279,11 @@ def round_status(tally: Tally) -> tuple[str, str]:
     return 'ok', ''
 
 
+def api_billed(provider: str, models: Models) -> bool:
+    """An API provider bills per token (D1): a zero cost with tokens = catalog miss. A local one never spends (D5)."""
+    return provider not in models.local
+
+
 def cap_hit(tally: Tally, budget: Budget, provider_other: float, started: float, now: float,
             api: bool) -> str | None:
     """The first cap reached (spec D2 C4), else None. `provider_other` = the provider's month spend without this run;
@@ -380,6 +385,7 @@ class _Runner:
         self.record: dict[str, Any] = {}
         self.tally = Tally()
         self.budget: Budget | None = None
+        self.billed = True  # api_billed of the run's provider, set by loop()
         self.provider_other = 0.0
         self.started = time.monotonic()
         self.session_base = 0.0
@@ -389,6 +395,11 @@ class _Runner:
 
     def file(self, suffix: str) -> Path:
         return self.runs / f'{self.run}.{suffix}'
+
+    def pi_env(self) -> dict[str, str]:
+        """Pi's env alone: a local run's key added (D1); the test command and git keep self.env without it."""
+        import sessions_pi_run_local  # j272: lazy, it imports parts after this one
+        return sessions_pi_run_local.pi_env(self.env, self.record, os.environ)
 
     def go(self) -> int:
         view = read_run(self.state, self.run)
@@ -405,6 +416,8 @@ class _Runner:
         except Exception as error:  # noqa: BLE001 - any failure still ends the run with a record and an end line
             status, reason = 'failed', RUNNER_ERROR.format(detail=_cut(f'{type(error).__name__}: {error}'))
         self.finish(status, reason)
+        import sessions_pi_run_local  # j272: lazy, it imports parts after this one
+        sessions_pi_run_local.runner_ended(self.record)  # an on-demand run's lease dropped (R2: waiters kept freed)
         return 0 if status == 'done' else 1
 
     def start(self) -> None:
@@ -420,8 +433,8 @@ class _Runner:
         return {key: self.record.get(key) for key in ('job', 'project', 'model', 'provider', 'tier')}
 
     def loop(self) -> tuple[str, str]:
-        provider = str(self.record.get('provider'))
-        self.budget = load_models(self.state).budgets.get(provider)
+        provider, models = str(self.record.get('provider')), load_models(self.state)
+        self.budget, self.billed = models.budgets.get(provider), api_billed(provider, models)
         if self.budget is None:
             return 'failed', NO_BUDGET.format(provider=provider)
         self.started = time.monotonic()
@@ -463,7 +476,7 @@ class _Runner:
             raise _Ended(*round_status(self.tally))
         assert self.budget is not None
         tally = self.tally if idle else dataclasses.replace(self.tally, last_event_at=now)
-        cap = cap_hit(tally, self.budget, self.provider_other, self.started, now, API_BILLED)
+        cap = cap_hit(tally, self.budget, self.provider_other, self.started, now, self.billed)
         if cap is not None:
             raise _Ended(CAP_STATUS[cap], cap)
 
@@ -489,8 +502,8 @@ class _Runner:
         tally.last_event_at = time.monotonic()
         argv = [*_pi_entry(), *pi_argv(self.record, resume, prompt)]
         with open(self.file('pi.txt'), 'ab') as errors:
-            process = subprocess.Popen(argv, cwd=clone, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                       stderr=errors, creationflags=_NO_WINDOW, preexec_fn=self.preexec)
+            process = subprocess.Popen(argv, cwd=clone, env=self.pi_env(), stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=errors, creationflags=_NO_WINDOW, preexec_fn=self.preexec)
         try:
             self.read_events(process)
         except BaseException:

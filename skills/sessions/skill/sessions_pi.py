@@ -31,7 +31,7 @@ from sessions_pi_clone import make_clone, preflight, project_identity, repo_head
 from sessions_pi_identity import alias_program
 from sessions_pi_job import KILL_SECONDS, kill_tree
 from sessions_pi_land import VERDICTS, caller_ids, run_clean, run_diff, run_land, run_verdict, stopper_ids
-from sessions_pi_models import HOME_PROVIDER, add_models_parser, auth_check, run_models
+from sessions_pi_models import add_models_parser, auth_check, run_models
 from sessions_pi_state import (ENDED_STATES, RUNNER_GONE, RUNS_FOLDER, TIERS, RunView, claim_run, end_run_forced,
                                load_models, provider_spend, read_run, reconcile, runs, start_lock, state_dir,
                                write_record)
@@ -83,6 +83,7 @@ def add_pi_parser(commands: argparse._SubParsersAction) -> None:
     run.add_argument('--read-only', action='store_true', help='read, grep, find, ls only')
     run.add_argument('--resume', metavar='RUN', help='the same clone and Pi session as RUN')
     run.add_argument('--no-wait', action='store_true', help='print the run id and return')
+    run.add_argument('--keep-up', action='store_true', help="an on-demand local model's server stays up after the run")
     status = verbs.add_parser('status', help='Pi runs on this machine; one in full')
     status.add_argument('run', nargs='?')
     stop = verbs.add_parser('stop', help="end a run (its dispatcher or the user); --force: the user's terminal")
@@ -118,7 +119,7 @@ def run_pi(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Nam
     if args.pi_verb == 'run':
         return _run(root, env, now, state, args)
     if args.pi_verb == 'status':
-        return _status(state, now, args.run)
+        return _status(root, env, state, now, args.run)
     if args.pi_verb == 'stop':
         return _stop(root, env, now, state, args.run, args.force)
     if args.pi_verb == 'report':
@@ -142,7 +143,11 @@ def after_command(args: argparse.Namespace, code: int) -> int:
     if code != 0 or waiting is None:
         return code
     sys.stdout.flush()
-    return wait_run(waiting[0], waiting[1], WAIT_POLL)
+    code = wait_run(waiting[0], waiting[1], WAIT_POLL)
+    if len(waiting) > 2:  # a local run: (state, run, project, env); its end's wake lines to this caller (R2)
+        import sessions_pi_run_local
+        sessions_pi_run_local.settle(waiting[2], waiting[3], datetime.now(timezone.utc))
+    return code
 
 
 # -- pi run ---------------------------------------------------------------------------------------------------------
@@ -179,17 +184,22 @@ def _live_runs(state: Path) -> list[RunView]:
     return [view for view in runs(state) if view.live and view.record.get('state') not in ENDED_STATES]
 
 
-def _refusals(state: Path, now: datetime, args: argparse.Namespace, job: str, repo: Path) -> dict[str, Any]:
-    """Spec D2's refusals, under the start lock; the model entry's fields for the record when none applies."""
+def _refusals(state: Path, now: datetime, args: argparse.Namespace, job: str, repo: Path,
+              env: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Spec D2's refusals, under the start lock; the model entry's fields for the record when none applies. `env`:
+    the dispatcher's (a local provider's key refused in it, D1)."""
+    import sessions_pi_run_local as run_local  # j272: lazy, it imports parts after this one
     if sessions_pi_runner.PI_COMMAND is None:
         sessions_pi_runner.pi_cli()
     models = load_models(state)
     entry = models.entries.get(args.model)
     if entry is None:
         raise Refusal(UNKNOWN_MODEL.format(name=args.model))
+    local = models.local.get(entry.provider)
     if args.tier not in entry.tiers:
         raise Refusal(TIER_NOT_TRUSTED.format(name=entry.name, tier=args.tier, tiers=', '.join(entry.tiers) or 'none'))
-    if (entry.projects or entry.provider != HOME_PROVIDER) and not any(_within(repo, Path(p)) for p in entry.projects):
+    if (entry.projects or run_local.needs_projects(entry.provider, local)) \
+            and not any(_within(repo, Path(p)) for p in entry.projects):
         raise Refusal(PROJECT_NOT_ALLOWED.format(name=entry.name, provider=entry.provider, repo=repo,
                                                  projects=', '.join(entry.projects) or 'none'))
     program = alias_program(args.test, os.environ.get('PATH'))  # the PATH the runner inherits
@@ -202,6 +212,8 @@ def _refusals(state: Path, now: datetime, args: argparse.Namespace, job: str, re
     same = [view.run for view in live if view.record.get('model') == entry.name]
     if len(same) >= entry.at_once:
         raise Refusal(AT_ONCE_FULL.format(name=entry.name, count=len(same), most=entry.at_once, runs=', '.join(same)))
+    if local is not None:
+        run_local.local_refusals(env or os.environ, local, live)
     budget = models.budgets.get(entry.provider)
     if budget is None:
         raise Refusal(NO_BUDGET.format(provider=entry.provider))
@@ -211,8 +223,9 @@ def _refusals(state: Path, now: datetime, args: argparse.Namespace, job: str, re
     problems = _agent_dir_problems(Path.home() / '.pi' / 'agent')
     if problems:
         raise Refusal(PI_SETTINGS.format(found='; '.join(problems)))
-    auth_check(entry.provider)  # last: one Pi start (N8)
-    return {'model': entry.name, 'piModel': entry.model, 'provider': entry.provider, 'thinking': entry.thinking}
+    auth_check(entry.provider, local)  # last: one Pi start (N8)
+    return {'model': entry.name, 'piModel': entry.model, 'provider': entry.provider, 'thinking': entry.thinking,
+            **(run_local.record_fields(local) if local is not None else {})}
 
 
 def _resumed(state: Path, job: str, raw: str) -> dict[str, Any]:
@@ -267,6 +280,11 @@ def _git_cleans(value: str) -> bool:
 
 
 def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: argparse.Namespace) -> int:
+    import sessions_pi_run_local as run_local  # j272: lazy, it imports parts after this one
+    local = run_local.provider_for(state, args.model)
+    held = local.name if local is not None and local.mode == 'on-demand' else None  # a server this run leases
+    if args.keep_up and held is None:
+        raise Refusal(run_local.KEEP_UP_ON_DEMAND.format(model=_one_line(args.model)))
     caller = _session_caller(root, env, writes=False)
     mine, _ = _mine(caller, load_session_files(caller.root))
     try:
@@ -289,43 +307,73 @@ def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: a
         brief = Path(args.brief).read_bytes()
     except OSError as error:
         raise Refusal(BRIEF_UNREADABLE.format(path=args.brief, detail=error.strerror or error)) from None
-    with start_lock(state, now):
-        fields = _refusals(state, now, args, job, repo)
-        resumed = _resumed(state, job, args.resume) if args.resume else None
-        preflight(repo, rev, state, resume=resumed is not None)
-        record = {**fields, 'title': title, 'project': str(caller.root), 'repo': str(repo), 'base': rev,
-                  'dispatcher': mine.session_id if mine is not None else caller.session_id,
-                  'dispatcherName': (mine.name if mine is not None else None) or (caller.own.address if caller.own else None) or '',
-                  'tier': args.tier, 'test': args.test, 'readOnly': bool(args.read_only),
-                  'commitName': name, 'commitEmail': email,
-                  'sessionDir': str(Path(os.path.abspath(state)) / 'sessions')}
-        run = claim_run(state, job, record)
-        brief_copy = Path(os.path.abspath(state)) / RUNS_FOLDER / f'{run}.brief.md'
-        clone = Path(os.path.abspath(state)) / 'work' / run
-        where = resumed or {'clone': str(clone), 'branch': f'pi/{run}', 'session': f'sinter-{run}'}
-        failure = None
-        try:
-            brief_copy.write_bytes(brief)
-            if resumed is None:
-                make_clone(repo, clone, rev, dict(os.environ), room=False)  # preflight checked it under this lock
-            claimed = read_run(state, run)
-            write_record(state, run, {**(claimed.record if claimed else record), **where, 'brief': str(brief_copy),
-                                      'launchedAt': time.time()})
-            sessions_pi_runner.launch(state, run)
-        except (OSError, subprocess.SubprocessError, Refusal) as error:  # launch: TimeoutExpired past LAUNCH_SECONDS
-            failure = _one_line(error)
-        if failure is None and not _await_runner(state, run):
-            failure = RUNNER_NOT_STARTED.format(seconds=sessions_pi_state.RUNNER_START_SECONDS)
-        if failure is not None and _end_unstarted(state, run, failure, now):
-            print(NOT_STARTED.format(run=run, reason=failure))
-            return 1
-        view = read_run(state, run)
+    dispatcher = mine.session_id if mine is not None else caller.session_id
+    lease = None
+    if local is not None:  # D2: refused before any server; acquire and probes outside start.lock (D2d)
+        run_local.settle(caller.root, env, now)
+        with start_lock(state, now):
+            _refusals(state, now, args, job, repo, env)
+            resumed = _resumed(state, job, args.resume) if args.resume else None
+            preflight(repo, rev, state, resume=resumed is not None)
+        lease = run_local.run_lease(caller.root, dispatcher, job, args.keep_up)
+        code = run_local.bring_up(env, now, local, lease)
+        if code is not None:
+            return code
+    unstarted = False
+    view: RunView | None = None
+    try:
+        with start_lock(state, now):  # the claim: refusals again (an on-demand run's lease held since bring_up)
+            fields = _refusals(state, now, args, job, repo, env)
+            resumed = _resumed(state, job, args.resume) if args.resume else None
+            preflight(repo, rev, state, resume=resumed is not None)
+            record = {**fields, 'title': title, 'project': str(caller.root), 'repo': str(repo), 'base': rev,
+                      'dispatcher': dispatcher,
+                      'dispatcherName': (mine.name if mine is not None else None)
+                      or (caller.own.address if caller.own else None) or '',
+                      'tier': args.tier, 'test': args.test, 'readOnly': bool(args.read_only),
+                      'commitName': name, 'commitEmail': email,
+                      'sessionDir': str(Path(os.path.abspath(state)) / 'sessions')}
+            run = claim_run(state, job, record)
+            brief_copy = Path(os.path.abspath(state)) / RUNS_FOLDER / f'{run}.brief.md'
+            clone = Path(os.path.abspath(state)) / 'work' / run
+            where = resumed or {'clone': str(clone), 'branch': f'pi/{run}', 'session': f'sinter-{run}'}
+            failure = None
+            try:
+                brief_copy.write_bytes(brief)
+                if resumed is None:
+                    make_clone(repo, clone, rev, dict(os.environ), room=False)  # preflight checked it under this lock
+                claimed = read_run(state, run)
+                write_record(state, run, {**(claimed.record if claimed else record), **where,
+                                          'brief': str(brief_copy), 'launchedAt': time.time()})
+                sessions_pi_runner.launch(state, run)
+            except (OSError, subprocess.SubprocessError, Refusal) as error:  # launch: TimeoutExpired (LAUNCH_SECONDS)
+                failure = _one_line(error)
+            if failure is None and not _await_runner(state, run):
+                failure = RUNNER_NOT_STARTED.format(seconds=sessions_pi_state.RUNNER_START_SECONDS)
+            if failure is not None and _end_unstarted(state, run, failure, now):
+                print(NOT_STARTED.format(run=run, reason=failure))
+                unstarted = True
+            else:
+                view = read_run(state, run)
+    except BaseException:
+        if held is not None:  # refused or failed holding the lease: dropped outside start.lock (D2d)
+            with contextlib.suppress(Exception):  # a lease left behind ends with this process (reconcile_local)
+                run_local.release(env, now, held, caller.root, job, caller.root)
+        raise
+    if held is not None and (view is None or view.record.get('state') in ENDED_STATES):
+        run_local.release(env, now, held, caller.root, job, caller.root)
+    if unstarted:
+        return 1
     if view is not None and view.record.get('state') in ENDED_STATES:  # its runner ended it already
         print(summary(view))
         return 0 if view.record.get('state') == 'done' else 1
+    if lease is not None and local is not None and view is not None:  # the lease moves to the runner
+        code = run_local.hand_to_runner(env, now, local, lease, view, state / RUNS_FOLDER / f'{run}.stop')
+        if code is not None:
+            return code
     print(f'{run}: Pi run started ({fields["model"]}, {args.tier}) on {where["branch"]} in {where["clone"]}.')
     if not args.no_wait:
-        args.pi_wait = (state, run)
+        args.pi_wait = (state, run) if local is None else (state, run, caller.root, env)
     return 0
 
 
@@ -377,11 +425,13 @@ def wait_run(state: Path, run: str, poll: float = 2.0) -> int:
         time.sleep(poll)
 
 
-def _status(state: Path, now: datetime, run: str | None) -> int:
+def _status(root: Path, env: Mapping[str, str], state: Path, now: datetime, run: str | None) -> int:
     try:
         reconcile(state, now)
     except Refusal as busy:
         print(f'(Not reconciled now: {busy})')
+    import sessions_pi_run_local as run_local  # j272: lazy, it imports parts after this one
+    run_local.settle(run_local.project_of(root, env), env, now)  # D2c: dead leases ended, freed waiters named
     if run is not None:
         view = read_run(state, run)
         if view is None:
@@ -405,21 +455,25 @@ def _stop(root: Path, env: Mapping[str, str], now: datetime, state: Path, run: s
     caller = stopper_ids(root, env, force)  # None: the user's terminal
     if caller is not None and view.record.get('dispatcher') not in caller:
         raise Refusal(NOT_DISPATCHER.format(run=run))
+    import sessions_pi_run_local as run_local  # j272: lazy, it imports parts after this one
+    code = 0
+    woken: list[run_local.Waiter] = []
+    stop_file = state / RUNS_FOLDER / f'{run}.stop'
     if view.record.get('state') in ENDED_STATES or not view.live:
         print(f'Pi run {run} is not running ({view.record.get("state")}).')
-        return 0
-    stop_file = state / RUNS_FOLDER / f'{run}.stop'
-    if not force:
+    elif not force:
         stop_file.write_text('', encoding='utf-8')
         print(f'Asked Pi run {run} to stop: its runner ends it within seconds (pi status {run}).')
-        return 0
     # killed first: a stop file now could let the runner end it as `pi stop`
-    if not end_run_forced(state, run, now, 'stopped', STOP_FORCED, kill_tree, KILL_SECONDS):
+    elif not end_run_forced(state, run, now, 'stopped', STOP_FORCED, kill_tree, KILL_SECONDS):
         stop_file.write_text('', encoding='utf-8')  # the kill failed: the runner's own poll is left
         print(f'Pi run {run} is still running after the kill: asked its runner to stop (pi status {run}).')
-        return 1
-    print(f'Pi run {run} stopped (forced).')
-    return 0
+        code = 1
+    else:
+        print(f'Pi run {run} stopped (forced).')
+        woken = run_local.run_ended(env, now, view.record)  # an on-demand run's lease dropped (D2)
+    run_local.settle(run_local.project_of(root, env), env, now, woken)
+    return code
 
 
 def _report(state: Path, run: str) -> int:

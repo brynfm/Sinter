@@ -28,6 +28,7 @@ from sessions_pi_local import (KEY_NAME_CLASH, MODES, PI_MODELS_FILE, LocalProvi
                                write_key)
 from sessions_pi_land import stopper_ids
 from sessions_pi_local_fetch import run_fetch
+from sessions_pi_run_local import project_of
 from sessions_pi_server import NOT_LOCAL, MachineBusy, acquire, reconcile_local, status_lines, stop_server
 from sessions_pi_server_stop import _pidfile, _read_file, server_json, server_names, woken_of
 from sessions_pi_state import _write_atomic, end_run_forced, load_models, save_models, state_dir
@@ -101,18 +102,19 @@ def run_local(root: Path, env: Mapping[str, str], now: datetime, args: argparse.
         if args.name is not None and not _known(env, args.name):  # C1: before any path is built from it
             raise Refusal(NO_SUCH.format(name=args.name))
         caller = stopper_ids(root, env)  # I1: None = the user's terminal
-    _wake(reconcile_local(env, now, job_open), root)
+    project = project_of(root, env)  # ruling T6-a: wake lines name a same-project waiter by it
+    _wake(reconcile_local(env, now, job_open), project)
     if verb == 'setup':
-        return _setup(root, env, now, args)
+        return _setup(project, env, now, args)
     if verb == 'start':
-        return _start(root, env, now, args.name, args.force)
+        return _start(project, env, now, args.name, args.force)
     if verb == 'stop':
-        return _stop(root, env, now, args.name, caller)
+        return _stop(project, env, now, args.name, caller)
     return _status(env, now)
 
 
-def _wake(waiters: list[Waiter], root: Path) -> None:
-    for line in wake_lines(waiters, root):
+def _wake(waiters: list[Waiter], project: Path) -> None:
+    for line in wake_lines(waiters, project):
         print(line)
 
 
@@ -186,7 +188,7 @@ def _pi_models() -> tuple[Path, dict[str, Any], int]:
     return path, data, stat.S_IMODE(mode)
 
 
-def _setup(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
+def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
     name = args.name
     refusal = name_refusal(name)  # first: no path is built from an unchecked name (T2-R1)
     if refusal is None:
@@ -226,18 +228,18 @@ def _setup(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Nam
     save_models(state, replace(models, local={**models.local, name: p}))
     print(f'Local provider {name} set up: {p.mode}, {p.base_url}, serves {p.alias}. Key: {key} (Pi reads it as '
           f'${key_env_name(name)}). Pi provider written to {pi_path}.')
-    return _measure(root, env, now, p) if args.measure else 0
+    return _measure(project, env, now, p) if args.measure else 0
 
 
-def _measure(root: Path, env: Mapping[str, str], now: datetime, p: LocalProvider) -> int:
+def _measure(project: Path, env: Mapping[str, str], now: datetime, p: LocalProvider) -> int:
     """One start by hand: free video memory and memory before and after the load, recorded as vramGb / ramGb."""
     vram_before, ram_before = sessions_busy.free_vram_gb(), sessions_busy.available_ram_gb()
     try:
         acquire(env, p, None, 'hand', now, job_open)
         vram_after, ram_after = sessions_busy.free_vram_gb(), sessions_busy.available_ram_gb()
-        _wake(stop_server(env, p.name, now, _end_run(state_dir(env), now)), root)
+        _wake(stop_server(env, p.name, now, _end_run(state_dir(env), now)), project)
     except (MachineBusy, Refusal) as error:
-        _wake(woken_of(error), root)
+        _wake(woken_of(error), project)
         print(f'{error}\nNot measured: the provider is set up without vramGb and ramGb.')
         return sessions_busy.MACHINE_BUSY if isinstance(error, MachineBusy) else 2
 
@@ -264,16 +266,16 @@ def _provider(env: Mapping[str, str], name: str) -> LocalProvider:
     return found
 
 
-def _start(root: Path, env: Mapping[str, str], now: datetime, name: str, force: bool) -> int:
+def _start(project: Path, env: Mapping[str, str], now: datetime, name: str, force: bool) -> int:
     p = _provider(env, name)
     try:
         acquire(env, p, None, 'hand', now, job_open, force=force)
     except MachineBusy as busy:
-        _wake(woken_of(busy), root)
+        _wake(woken_of(busy), project)
         print(busy)
         return sessions_busy.MACHINE_BUSY
     except Refusal as refusal:
-        _wake(woken_of(refusal), root)
+        _wake(woken_of(refusal), project)
         raise
     print(f'Local model {name} up (started by hand): {p.base_url}, serves {p.alias}. Stop: pi local stop {name}.')
     return 0
@@ -294,7 +296,7 @@ def _known(env: Mapping[str, str], name: str) -> bool:
     return name in load_models(state_dir(env)).local or name in server_names(env)
 
 
-def _stop(root: Path, env: Mapping[str, str], now: datetime, name: str | None, caller: frozenset[str] | None) -> int:
+def _stop(project: Path, env: Mapping[str, str], now: datetime, name: str | None, caller: frozenset[str] | None) -> int:
     """Each named server, else every one; `caller` (stopper_ids): a session's ids, refused per server while another
     session's live lease is on it (I1, ruling T5-d); None = the user's terminal. Exit 2 when any was refused."""
     names = [name] if name else server_names(env)
@@ -306,12 +308,12 @@ def _stop(root: Path, env: Mapping[str, str], now: datetime, name: str | None, c
         try:
             woken = stop_server(env, each, now, _end_run(state_dir(env), now), caller, job_open)
         except (MachineBusy, Refusal) as error:  # NotOurs too: its record went; never killed
-            _wake(woken_of(error), root)
+            _wake(woken_of(error), project)
             print(error)
             code = 2 if isinstance(error, Refusal) else code or sessions_busy.MACHINE_BUSY
             continue
         print(f'Local model {each} stopped.')
-        _wake(woken, root)
+        _wake(woken, project)
     return code
 
 

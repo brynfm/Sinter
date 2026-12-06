@@ -35,9 +35,6 @@ COUNTS = {'monthly_usd': None, 'max_run_usd': None, 'max_turns': 50, 'max_minute
           'fix_rounds': 1}
 TERMINAL = {}  # no CLAUDE_CODE_SESSION_ID: the user's terminal
 REMOTE = 'https://models.example.org/v1'
-# j272 T6 part 1 (BLOCKED at the builder's context cap): the hooks in sessions_pi.py and sessions_pi_runner.py are
-# not built yet. Drop this mark when they are: every test here must then pass.
-pytestmark = pytest.mark.xfail(reason='j272 T6: sessions_pi / runner hooks pending', strict=False)
 
 
 def local_provider(mode='on-demand', **changes):
@@ -356,3 +353,14 @@ def test_runner_end_release_leaves_waiter_visible(rig, tmp_path, capsys):
     capsys.readouterr()
     assert cli(rig.root, 'pi', 'status', **ME) == 0
     assert 'GPU free:' in capsys.readouterr().out
+
+
+def test_local_stop_wakes_same_project_waiter(rig, tmp_path, capsys):
+    """Ruling T6-a: pi local names a freed waiter by the caller's project, so a same-project one gets its line."""
+    install(rig.state, local_provider())
+    assert cli(rig.root, 'pi', 'local', 'start', LOCAL, **ME) == 0
+    taken, holder = engine_take(tmp_path, env={'CLAUDE_PID': '101'}, session=SID_B, job='j9')
+    assert not taken and holder.kind == 'local'
+    capsys.readouterr()
+    assert cli(rig.root, 'pi', 'local', 'stop', LOCAL, **ME) == 0
+    assert 'waits - send it one line' in capsys.readouterr().out
