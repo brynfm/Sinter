@@ -11,16 +11,19 @@ import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import NamedTuple
 
 from sessions_base import FILES_DIR, _parse_moment, process_state, record_state, Refusal, State
 from sessions_files import merge_lookup
 from sessions_directory import find_caller, merged_target_name, _terminal_caller
 from sessions_mode import AUTONOMOUS, read_mode
 from sessions_claude_md import PYTHON
+import sessions_routes
 
 # the coordinator mod's list of the project's running sessions (steps.ts writeLiveList)
 LIVE_LIST = FILES_DIR / 'live.json'
 RESTORE_URI = 'vscode://anthropic.claude-code/open?session='  # the extension opens that session (2.1.322)
+CREATE_NEW_CONSOLE = getattr(subprocess, 'CREATE_NEW_CONSOLE', 0x00000010)  # Windows: `claude --resume` in its own window
 RESTORE_GAP_SECONDS = 3
 RESTORE_STALE = timedelta(hours=24)
 RESTORE_SKEW = timedelta(minutes=5)  # a row stamped later than this ahead of now is not fresh (final review I2)
@@ -114,6 +117,37 @@ def _open_failure(open_one: Callable[[list[str], Path], int], command: list[str]
     return '' if exit_code == 0 else f'code exited {exit_code}'
 
 
+def _resume_in_console(command: list[str], cwd: Path) -> int:
+    """j347 D2 (Windows): starts `claude --resume <id>` in a new console window in `cwd`; waits for nothing."""
+    found = shutil.which(command[0])
+    if found is None:
+        raise OSError(f'{command[0]} is not on PATH')
+    subprocess.Popen([found, *command[1:]], cwd=cwd, creationflags=CREATE_NEW_CONSOLE)
+    return 0
+
+
+def _route_check(env: Mapping[str, str], now: datetime) -> Callable[[], sessions_routes.Check]:
+    return lambda: sessions_routes.current(env, Path.home(), now)
+
+
+def _by_link(check: Callable[[], sessions_routes.Check]) -> bool:
+    """j347 D2: whether restore opens by the link; False when the installed Claude Code lacks it. No extension found:
+    the link, as before, said in one line."""
+    try:
+        found = check()
+    except OSError as error:  # the record could not be written: the link, as before
+        print(f'Claude Code route check failed ({error}): opening by link as before')
+        return True
+    if found.routes is None:
+        print(f'Claude Code extension not found in {found.folder.as_posix()}: opening by link as before')
+        return True
+    if not found.routes.open_link:
+        print(f'Claude Code {found.routes.version} has no open link: each session opens by claude --resume in a '
+              f'terminal')
+        return False
+    return True
+
+
 def _shown(command: list[str]) -> str:
     return ' '.join(f'"{part}"' if ' ' in part else part for part in command)
 
@@ -156,9 +190,12 @@ def _restore_task(project: Path, env: Mapping[str, str], task: str) -> int:
 def run_restore(root: Path, env: Mapping[str, str], now: datetime, dry_run: bool, task: str | None,
                 opener: Callable[[list[str], Path], int] | None = None,
                 sleeper: Callable[[float], None] = time.sleep,
-                state_of: Callable[[int, int | None], State] = process_state, at_logon: bool = False) -> int:
+                state_of: Callable[[int, int | None], State] = process_state, at_logon: bool = False,
+                routes_of: Callable[[], sessions_routes.Check] | None = None,
+                resumer: Callable[[list[str], Path], int] | None = None) -> int:
     """`restore` (j68 D8), the user's terminal or the logon task only: reopens the sessions on the coordinator mod's
-    live list that are not running, each by `code --open-url vscode://anthropic.claude-code/open?session=<id>`,
+    live list that are not running, each by `code --open-url vscode://anthropic.claude-code/open?session=<id>`
+    (j347 D2: by `claude --resume <id>` in a console when the installed Claude Code lacks that link, `routes_of`),
     coordinator last, RESTORE_GAP_SECONDS apart. Attended: prints the list, opens nothing. A row older than
     RESTORE_STALE (re-review N1: each row's own `at`) is listed, not opened; none younger: dry run only. `task`: prints the logon task's commands.
     `at_logon` (the task's own run): first `code .` in the project (its account's window), RESTORE_TASK_WAIT_SECONDS
@@ -181,7 +218,15 @@ def run_restore(root: Path, env: Mapping[str, str], now: datetime, dry_run: bool
                 window_failed = 1
                 print(f'VS Code did not open: {why}')
             sleeper(RESTORE_TASK_WAIT_SECONDS)
-    return max(window_failed, _reopen(root, env, project, now, dry_run, open_one, sleeper, state_of))
+    openers = Openers(open_one, resumer or _resume_in_console, routes_of or _route_check(env, now))
+    return max(window_failed, _reopen(root, env, project, now, dry_run, openers, sleeper, state_of))
+
+
+class Openers(NamedTuple):
+    """How a session opens: `code` by link, `claude --resume` in a console, and the route check choosing between."""
+    by_link: Callable[[list[str], Path], int]
+    by_resume: Callable[[list[str], Path], int]
+    routes_of: Callable[[], sessions_routes.Check]
 
 
 def _open_window(command: list[str], cwd: Path) -> int:
@@ -201,7 +246,7 @@ def _name_and_short_id(row: Mapping[str, object]) -> str:
 
 
 def _reopen(root: Path, env: Mapping[str, str], project: Path, now: datetime, dry_run: bool,
-            open_one: Callable[[list[str], Path], int], sleeper: Callable[[float], None],
+            openers: Openers, sleeper: Callable[[float], None],
             state_of: Callable[[int, int | None], State]) -> int:
     """run_restore's reopening of the live list's sessions; 1 when any open failed."""
     rows = _live_list(project)
@@ -242,18 +287,24 @@ def _reopen(root: Path, env: Mapping[str, str], project: Path, now: datetime, dr
                 print(f'older than 24 h: not opened: {_name_and_short_id(row)}')
         waiting = young
     extra = _account_window(env)
+    by_link = _by_link(openers.routes_of)
     failed = False
     for index, row in enumerate(waiting):
-        command = ['code', *extra, '--open-url', f'{RESTORE_URI}{row["id"]}']
+        command = (['code', *extra, '--open-url', f'{RESTORE_URI}{row["id"]}'] if by_link
+                   else ['claude', '--resume', str(row['id'])])
+        where = '' if by_link else ' in a terminal'
         if dry_run:
-            print(f'would open {_restore_label(row)}: {_shown(command)}')
+            print(f'would open {_restore_label(row)}{where}: {_shown(command)}')
+            continue
+        if not by_link and not _is_windows():  # no terminal launched elsewhere: the user runs it
+            print(f'{_restore_label(row)}: in {project}, run: {_shown(command)}')
             continue
         if index:
             sleeper(RESTORE_GAP_SECONDS)
-        why = _open_failure(open_one, command, project)
+        why = _open_failure(openers.by_link if by_link else openers.by_resume, command, project)
         if why:
             failed = True
             print(f'{_restore_label(row)} did not open: {why}')
         else:
-            print(f'opened {_restore_label(row)}')
+            print(f'opened {_restore_label(row)}{where}')
     return 1 if failed else 0

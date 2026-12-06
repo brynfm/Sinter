@@ -13,6 +13,7 @@ import pytest
 import sessions
 import sessions_directory
 import sessions_restore
+import sessions_routes
 from sessions_strays import Process
 import sessions_store as store
 from sessions_base import Refusal, State
@@ -68,10 +69,28 @@ class Calls:
     def sleeper(self, seconds):
         self.seen.append(('sleep', seconds))
 
+    def resumer(self, command, cwd):
+        self.seen.append(('resume', command))
+        self.cwds.append(cwd)
+        for sid in self.fail:
+            if command[-1] == sid:
+                raise OSError('claude is not on PATH')
+        return 0
 
-def restore(root, calls, env=None, dry_run=False, task=None, at_logon=False, state_of=alive):
+
+def routes_check(editor_open=True, open_link=True, version='2.1.337'):
+    """j347: the route check as sessions_routes.current answers it; None both: no extension found."""
+    folder = Path('/home/.vscode/extensions')
+    if editor_open is None:
+        return lambda: sessions_routes.Check(folder, None, None)
+    found = sessions_routes.Routes(version, editor_open, open_link, '2026-10-06T19:00:00Z')
+    return lambda: sessions_routes.Check(folder, found, None)
+
+
+def restore(root, calls, env=None, dry_run=False, task=None, at_logon=False, state_of=alive, routes=None):
     return sessions.run_restore(root, env or terminal(root), NOW, dry_run, task, opener=calls.opener,
-                                sleeper=calls.sleeper, state_of=state_of, at_logon=at_logon)
+                                sleeper=calls.sleeper, state_of=state_of, at_logon=at_logon,
+                                routes_of=routes or routes_check(), resumer=calls.resumer)
 
 
 def test_a_session_is_refused(here, capsys):
@@ -224,7 +243,7 @@ def test_an_opener_exit_code_counts_as_a_failure(here, capsys):
     set_mode(folder, 'autonomous')
     put_list(folder, rows=LIST[1:2])
     assert sessions.run_restore(root, terminal(root), NOW, False, None, opener=lambda command, cwd: 4,
-                                sleeper=lambda seconds: None, state_of=alive) == 1
+                                sleeper=lambda seconds: None, state_of=alive, routes_of=routes_check()) == 1
     assert capsys.readouterr().out == 'guns (fe81d7a0) did not open: code exited 4\n'
 
 
@@ -338,7 +357,7 @@ def test_an_opener_timeout_is_a_failure_and_the_rest_open(here, capsys, monkeypa
     monkeypatch.setattr(sessions_restore.shutil, 'which', lambda name: 'C:\\VS\\code.cmd')
     monkeypatch.setattr(sessions_restore.subprocess, 'run', blocking)
     assert sessions.run_restore(root, terminal(root), NOW, False, None, sleeper=lambda seconds: None,
-                                state_of=alive) == 1
+                                state_of=alive, routes_of=routes_check()) == 1
     assert [timeout for _, timeout in ran] == [30, 30]
     assert capsys.readouterr().out == ('guns (fe81d7a0) did not open: timed out after 30 s\n'
                                        'opened terrain (2a9d8f32), coordinator\n')
@@ -394,7 +413,8 @@ def test_cli_dry_run_reads_the_list(here, capsys):
     set_mode(folder, 'autonomous')
     put_list(folder, rows=LIST[1:2])
     assert cli(root, 'restore', '--dry-run') == 0
-    assert capsys.readouterr().out == f'would open guns (fe81d7a0): code --open-url {URI}{SID_A}\n'
+    assert capsys.readouterr().out == (f'{NOT_FOUND}{root.as_posix()}/.vscode/extensions: opening by link as before\n'
+                                       f'would open guns (fe81d7a0): code --open-url {URI}{SID_A}\n')
 
 
 def test_the_list_is_fresh_just_under_a_day(here, capsys):
@@ -447,7 +467,7 @@ def test_the_logon_window_waits_120_s_and_each_session_30(here, capsys, monkeypa
     monkeypatch.setattr(sessions_restore.shutil, 'which', lambda name: 'C:\\VS\\code.cmd')
     monkeypatch.setattr(sessions_restore.subprocess, 'run', slow)
     assert sessions.run_restore(root, terminal(root), NOW, False, None, sleeper=lambda seconds: None,
-                                state_of=alive, at_logon=True) == 1
+                                state_of=alive, at_logon=True, routes_of=routes_check()) == 1
     assert timeouts == [120, 30]
     assert capsys.readouterr().out == ('VS Code did not open: timed out after 120 s\n'
                                        'guns (fe81d7a0) did not open: timed out after 30 s\n')
@@ -459,6 +479,7 @@ def test_cli_at_logon_dry_run_names_the_window_then_the_sessions(here, capsys):
     put_list(folder, rows=LIST[1:2])
     assert cli(root, 'restore', '--at-logon', '--dry-run') == 0
     assert capsys.readouterr().out == ('would open VS Code: code .\n'
+                                       f'{NOT_FOUND}{root.as_posix()}/.vscode/extensions: opening by link as before\n'
                                        f'would open guns (fe81d7a0): code --open-url {URI}{SID_A}\n')
 
 
@@ -487,3 +508,139 @@ def test_a_row_stamped_in_the_future_is_not_opened(here, capsys):
     assert calls.seen == [['code', '--open-url', URI + SID_C]]
     assert capsys.readouterr().out == ('older than 24 h: not opened: guns fe81d7a0\n'
                                        'opened terrain (2a9d8f32), coordinator\n')
+
+
+# ---- j347 D2: the open link gone from the installed Claude Code: each session by `claude --resume` in a terminal ----
+
+NOT_FOUND = 'Claude Code extension not found in '
+LINK_GONE = 'Claude Code 2.1.400 has no open link: each session opens by claude --resume in a terminal\n'
+
+
+def gone(version='2.1.400'):
+    return routes_check(open_link=False, version=version)
+
+
+def test_link_gone_on_windows_opens_each_by_resume_in_a_console_in_the_project(here, capsys, monkeypatch):
+    root, folder = here
+    monkeypatch.setattr(sessions_restore, '_is_windows', lambda: True)
+    set_mode(folder, 'autonomous')
+    put_list(folder)
+    calls = Calls()
+    assert restore(root, calls, routes=gone()) == 0
+    assert calls.seen == [('resume', ['claude', '--resume', SID_A]), ('sleep', 3),
+                          ('resume', ['claude', '--resume', SID_B]), ('sleep', 3),
+                          ('resume', ['claude', '--resume', SID_C])]
+    assert calls.cwds == [folder] * 3
+    assert capsys.readouterr().out == (LINK_GONE + 'opened guns (fe81d7a0) in a terminal\n'
+                                       'opened 73239255 in a terminal\n'
+                                       'opened terrain (2a9d8f32), coordinator in a terminal\n')
+
+
+def test_link_gone_elsewhere_prints_each_command_and_launches_nothing(here, capsys, monkeypatch):
+    root, folder = here
+    monkeypatch.setattr(sessions_restore, '_is_windows', lambda: False)
+    set_mode(folder, 'autonomous')
+    put_list(folder, rows=LIST[1:2])
+    calls = Calls()
+    assert restore(root, calls, routes=gone()) == 0
+    assert calls.seen == []
+    assert capsys.readouterr().out == (LINK_GONE + f'guns (fe81d7a0): in {folder}, run: claude --resume {SID_A}\n')
+
+
+def test_link_gone_dry_run_names_the_terminal_route(here, capsys):
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    put_list(folder, rows=LIST[1:2])
+    calls = Calls()
+    assert restore(root, calls, dry_run=True, routes=gone()) == 0
+    assert calls.seen == []
+    assert capsys.readouterr().out == (LINK_GONE + f'would open guns (fe81d7a0) in a terminal: claude --resume {SID_A}\n')
+
+
+def test_link_gone_still_skips_a_running_session_first(here, capsys, monkeypatch):
+    """A resume of a running session starts a copy: the not-running filter stays first."""
+    root, folder = here
+    monkeypatch.setattr(sessions_restore, '_is_windows', lambda: True)
+    set_mode(folder, 'autonomous')
+    put_list(folder)
+    write_record(root, 100, SID_A)
+    calls = Calls()
+    assert restore(root, calls, routes=gone()) == 0
+    assert ('resume', ['claude', '--resume', SID_A]) not in calls.seen
+    assert capsys.readouterr().out.startswith('guns (fe81d7a0): running already, skipped\n')
+
+
+def test_a_failed_resume_is_reported_the_rest_open_and_it_exits_1(here, capsys, monkeypatch):
+    root, folder = here
+    monkeypatch.setattr(sessions_restore, '_is_windows', lambda: True)
+    set_mode(folder, 'autonomous')
+    put_list(folder, rows=LIST[1:3])
+    calls = Calls(fail=(SID_A,))
+    assert restore(root, calls, routes=gone()) == 1
+    assert capsys.readouterr().out == (LINK_GONE + 'guns (fe81d7a0) did not open: claude is not on PATH\n'
+                                       'opened 73239255 in a terminal\n')
+
+
+def test_only_the_open_command_gone_still_opens_by_link(here, capsys):
+    """Restore uses the link alone: the command is the extension's route."""
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    put_list(folder, rows=LIST[1:2])
+    calls = Calls()
+    assert restore(root, calls, routes=routes_check(editor_open=False)) == 0
+    assert calls.seen == [['code', '--open-url', URI + SID_A]]
+    assert capsys.readouterr().out == 'opened guns (fe81d7a0)\n'
+
+
+def test_no_extension_found_opens_by_link_as_before_and_says_so(here, capsys):
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    put_list(folder, rows=LIST[1:2])
+    calls = Calls()
+    assert restore(root, calls, routes=routes_check(editor_open=None)) == 0
+    assert calls.seen == [['code', '--open-url', URI + SID_A]]
+    assert capsys.readouterr().out == (NOT_FOUND + '/home/.vscode/extensions: opening by link as before\n'
+                                       'opened guns (fe81d7a0)\n')
+
+
+def test_nothing_to_open_checks_no_route(here, capsys):
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    put_list(folder, rows=LIST[1:2])
+    write_record(root, 100, SID_A)
+
+    def refuse():
+        raise AssertionError('route checked with nothing to open')
+
+    assert restore(root, Calls(), routes=refuse) == 0
+
+
+def test_cli_reads_the_installed_extension_and_falls_back(here, capsys):
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    put_list(folder, rows=LIST[1:2])
+    place = root / '.vscode' / 'extensions' / 'anthropic.claude-code-2.1.400-win32-x64'
+    place.mkdir(parents=True)
+    (place / 'package.json').write_text('{"contributes": {"commands": []}}', encoding='utf-8')
+    assert cli(root, 'restore', '--dry-run') == 0
+    assert capsys.readouterr().out == (LINK_GONE + f'would open guns (fe81d7a0) in a terminal: claude --resume {SID_A}\n')
+    assert json.loads((root / 'sinter' / 'claude-routes.json').read_text(encoding='utf-8'))['openLink'] is False
+
+
+def test_the_console_opener_starts_claude_in_a_new_console_and_waits_for_nothing(tmp_path, monkeypatch):
+    started = []
+
+    class Started:
+        def __init__(self, command, cwd, creationflags):
+            started.append((command, cwd, creationflags))
+
+    monkeypatch.setattr(sessions_restore.shutil, 'which', lambda name: f'C:/bin/{name}.exe')
+    monkeypatch.setattr(sessions_restore.subprocess, 'Popen', Started)
+    assert sessions_restore._resume_in_console(['claude', '--resume', SID_A], tmp_path) == 0
+    assert started == [(['C:/bin/claude.exe', '--resume', SID_A], tmp_path, 0x00000010)]
+
+
+def test_the_console_opener_with_no_claude_on_path_is_an_os_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(sessions_restore.shutil, 'which', lambda name: None)
+    with pytest.raises(OSError, match='claude is not on PATH'):
+        sessions_restore._resume_in_console(['claude', '--resume', SID_A], tmp_path)
