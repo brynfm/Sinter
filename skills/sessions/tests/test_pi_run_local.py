@@ -27,7 +27,7 @@ from sessions_land_state import pid_view
 from sessions_pi_land import stopper_ids
 from sessions_pi_local import key_env_name, key_path, write_key
 from sessions_pi_state import Budget, ModelEntry, Models
-from test_pi_run import ME, Pi, stand_in
+from test_pi_run import ME, SHIPS, Pi, stand_in
 from test_pi_runner import tally_of
 from test_pi_server import KEY, engine_take, machine, provider  # noqa: F401 - machine: the fake PC fixture
 
@@ -362,6 +362,22 @@ def test_keep_up_outlives_job_aside_or_waiting(rig, state):
     assert exits(rig.machine) == []
     [lease] = server_record()['leases']
     assert lease['keepUp'] is True
+
+
+@pytest.mark.parametrize('state', ['aside', 'waiting'])
+def test_stop_by_other_session_refused_under_aside_keep_up(rig, state, capsys):
+    """j352 T10 F4 (ruling T5-d): a keep-up lease on an aside or waiting job is live, so another session's
+    `pi local stop` is refused with nothing killed; the dispatching session's own stop stops the server."""
+    install(rig.state, local_provider())
+    assert run(rig, extra=('--keep-up',)) == 0
+    move_job(rig, state)
+    end_runner(rig)
+    assert cli(rig.root, 'pi', 'local', 'stop', LOCAL, **SHIPS) != 0
+    refused = capsys.readouterr().out
+    assert 'Not stopped' in refused and 'kept up by' in refused and 'j7' in refused
+    assert exits(rig.machine) == [] and server_record() is not None
+    assert cli(rig.root, 'pi', 'local', 'stop', LOCAL, **ME) == 0, capsys.readouterr().out
+    assert len(exits(rig.machine)) == 1 and server_record() is None
 
 
 def test_keep_up_ends_on_job_close(rig):
