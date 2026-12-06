@@ -849,6 +849,18 @@ def test_reconcile_of_a_record_from_another_view(tmp_path, machine):
     assert not is_up(p) and exits(machine) == []
 
 
+def test_a_sandbox_never_clears_a_record_of_another_view(tmp_path, machine, monkeypatch):
+    """I3: from a nested pid view (the Bash sandbox: each command its own namespace, maybe its own loopback) a silent
+    port proves nothing about the host's server: never cleared nor probed from there."""
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    machine.up, calls = False, len(machine.calls)
+    monkeypatch.setattr(server, 'pid_view', lambda: 'pid:[4026532999]')
+    with pytest.raises(Refusal, match='cannot check'):
+        server.stop_server(ENV, p.name, NOW, lambda run: None)
+    assert is_up(p) and exits(machine) == [] and len(machine.calls) == calls
+
+
 def test_other_server_up_records_the_waiter_its_stop_wakes(tmp_path, machine):
     """I4 (D2b): a run blocked by another on-demand server waits on it; that server's stop wakes it."""
     first, second = provider(), provider(name='second', port=9932)

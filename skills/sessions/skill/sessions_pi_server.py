@@ -87,6 +87,7 @@ NOT_LOCAL = '{provider} is on-demand, so its server runs on this machine: its ba
 LOG_FAILED = 'The server log {path} cannot be rotated ({detail}): close what holds it open, then run again.'
 UNREADABLE = '{path} cannot be read ({detail}): run again in a moment.'
 OURS, OTHER, UNKNOWN = 'ours', 'other', 'unknown'  # _ownership's answers
+HOST_VIEWS = ('host', 'pid:[4026531836]')  # pid_view() outside a nested pid namespace (Linux PROC_PID_INIT_INO)
 STOP_FAILED = 'The local model server of {provider} (pid {pid}) did not end: end it by hand, then run again.'
 NOT_UP = 'No local model server of {provider} is up.'
 LEASE_GONE = 'The local model server of {provider} holds no lease for {job} now (stopped meanwhile): run again.'
@@ -300,19 +301,21 @@ def _ownership(record: dict[str, Any], pid: int, view: object, p: LocalProvider 
 
 def _unverified_answers(env: Mapping[str, str], name: str, p: LocalProvider | None) -> bool | None:
     """Lock-free, before server.lock (probes outside every lock): for a live recorded process whose ownership is
-    UNKNOWN, whether its base URL answers (a URL off this machine: taken as answering, never probed); else None."""
+    UNKNOWN, whether its base URL answers; taken as answering, never probed: a URL off this machine, or another
+    view's record seen from a nested one (the Bash sandbox may not reach the host's server). Else None."""
     record = _read(server_json(env, name)) or {}
     pid, start, view = _process_of(env, name, record)
     if pid is None or not _alive(pid, start, view) or _ownership(record, pid, view, p) != UNKNOWN:
         return None
+    if view != pid_view() and pid_view() not in HOST_VIEWS:
+        return True
     url = p.base_url if p is not None else str(record.get('baseUrl', ''))
     return not is_loopback(url) or _get(url.rstrip('/') + MODELS_ROUTE, None)[0] is not None
 
 
 def _clear(env: Mapping[str, str], name: str, record: dict[str, Any], now: datetime,
            keep: Waiter | None = None) -> list[Waiter]:
-    """server.json and the pidfile go, then the GPU hold; every waiter but `keep` is freed (D2b), the hold recorded
-    or not."""
+    """server.json and the pidfile go, then the GPU hold; every waiter but `keep` is freed (D2b), held or not."""
     _remove(server_json(env, name))
     _remove(_pidfile(env, name))
     held = _holder_of(record)
@@ -566,8 +569,7 @@ def _start(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, starte
     # reader counted on the starting record; this run's own waiter stays (D2d, I2). A crash leaves an own orphan.
     try:
         _write(path, record)  # the intent (rev 2)
-        # One check-and-set under gpu.lock: an engine holder, or another server whose intent is on disk (I4: two
-        # starts serialize there, intents first). A local take reads no probes (_blocker counts them for engine only).
+        # gpu.lock check-and-set: an engine holder, or another server's intent (I4); a local take reads no probes
         taken, holder = take(env, 'local', root, session, job, what, now, servers, [], job_open_of, waiter,
                              lambda: _other_holder(env, p.name))
         if not taken:
