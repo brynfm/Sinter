@@ -1,13 +1,13 @@
 """Install rehearsal driver exits (fix pass 4a2): after-witness on every exit that had a before snapshot (I1); guard
-identity anchored when written (m1); live child stderr tail (fix pass 4a3, I2). Fakes from test_driver_run: every
-system seam injected, no real home, registry, process list, claude or git."""
+identity anchored when written (m1); live child stderr tail (fix pass 4a3, I2); probe evidence (4a4, I3). Fakes from
+test_driver_run: every system seam injected, no real home, registry, process list, claude or git."""
 import dataclasses
 
 import converse
 import probe
 import rehearse_install
 from test_driver import FAKE_TOKEN
-from test_driver_run import (Places, drive, drive_live, forced_probe, lenient_check, probe_only,  # noqa: F401
+from test_driver_run import (STAMP, Places, drive, drive_live, forced_probe, lenient_check, probe_only,  # noqa: F401
                              restore_hooks)
 from witness import WitnessError
 
@@ -162,3 +162,59 @@ def test_live_child_with_events_keeps_stderr_hidden_but_scanned(tmp_path, capsys
     assert code == rehearse_install.EXIT_FAIL, out + err
     assert LIVE_SHOWN not in err and FAKE_TOKEN not in out + err
     assert 'redaction_clean' in report.read_text(encoding='utf-8')
+
+
+# --- I3: probe evidence ---
+
+EVIDENCE = 'probe evidence: '
+
+
+def failing_probe(kept_line, guard_text='{"quux": "' + FAKE_TOKEN + '"}' + chr(10)):
+    """Real run_probe (silent children), then result forced not ok, kept_line planted, <G>/log-probe.jsonl written."""
+    def runner(probe_stage, decoy, guard_dir, **kwargs):
+        outcome = probe.run_probe(probe_stage, decoy, guard_dir, **kwargs)
+        (guard_dir / probe.PROBE_LOG_NAME).write_text(guard_text, encoding='utf-8')
+        return dataclasses.replace(outcome, result=probe.ProbeResult(False, ['quux: no hook shell'], [], []),
+                                   kept_lines=[*outcome.kept_lines, kept_line])
+    return runner
+
+
+def evidence_folder(tmp_path):
+    return tmp_path / 'reports' / f'probe-{STAMP}'
+
+
+def test_probe_command_not_ok_keeps_evidence(tmp_path, capsys):
+    code, _places = probe_only(tmp_path, failing_probe('{"quux": "' + FAKE_TOKEN + '"}'))
+    out, err = capsys.readouterr()
+    folder = evidence_folder(tmp_path)
+    assert code == rehearse_install.EXIT_CANNOT_RUN and 'probe: ok' not in out
+    assert sorted(path.name for path in folder.iterdir()) == ['probe-guard.jsonl', 'probe-stream.jsonl', 'probe.md']
+    texts = [path.read_text(encoding='utf-8') for path in folder.iterdir()]
+    assert all(FAKE_TOKEN not in text for text in texts) and FAKE_TOKEN not in out + err
+    assert 'no hook shell' in folder.joinpath('probe.md').read_text(encoding='utf-8')
+    assert EVIDENCE + str(folder) in out
+
+
+def test_probe_command_keep_hit_writes_nothing(tmp_path, capsys):
+    real_home = tmp_path / 'realhome' / 'zorbohome'  # = test_driver.make_env's home
+    code, _places = probe_only(tmp_path, failing_probe(str(real_home) + 'x'))
+    out, err = capsys.readouterr()
+    assert code == rehearse_install.EXIT_CANNOT_RUN
+    assert not evidence_folder(tmp_path).exists()
+    assert EVIDENCE + 'none (keep check hit)' in out
+    assert 'keep check: probe-stream.jsonl: real-home' in out + err and str(real_home) not in out + err
+
+
+def test_probe_command_ok_writes_no_evidence(tmp_path, capsys):
+    code, _places = probe_only(tmp_path, forced_probe(Places(tmp_path).hook_shell))
+    out, _err = capsys.readouterr()
+    assert code == rehearse_install.EXIT_PASS and EVIDENCE not in out
+    assert not (tmp_path / 'reports').exists()
+
+
+def test_run_with_not_ok_probe_keeps_evidence(tmp_path, monkeypatch, capsys):
+    code, _spawner, live = drive(tmp_path, monkeypatch, failing_probe('quux line'))
+    out, err = capsys.readouterr()
+    assert code == rehearse_install.EXIT_CANNOT_RUN and live == []
+    assert (evidence_folder(tmp_path) / 'probe-stream.jsonl').read_text(encoding='utf-8') == 'quux line' + chr(10)
+    assert FAKE_TOKEN not in out + err

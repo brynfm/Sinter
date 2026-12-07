@@ -26,13 +26,15 @@ if str(REPO_ROOT) not in sys.path:  # script run: sys.path[0] = KIT; sinterlib (
 
 import child  # noqa: E402  (module attrs: tests swap the argv checks)
 import live_phase  # noqa: E402
+import probe_report  # noqa: E402
 import token_store  # noqa: E402
 from converse import REHEARSAL_BUDGET_USD, WALL_MINUTES  # noqa: E402
 from driver_facts import default_snapshot  # noqa: E402
 from guard import settings_json, write_policy  # noqa: E402
 from job import Watchdog, list_processes, spawn_in_job, survivors  # noqa: E402
-from probe import (GUARD_COPY_NAME, HOOK_SHELL_UNKNOWN, MISSING, POLICY_NAME, PROBE_SETTINGS_NAMES,  # noqa: E402
-                   SETTINGS_NAME, ProbeOutcome, guard_files, identity, live_policy, run_probe)
+from probe import (GUARD_COPY_NAME, HOOK_SHELL_UNKNOWN, MISSING, POLICY_NAME, PROBE_LOG_NAME,  # noqa: E402
+                   PROBE_SETTINGS_NAMES, SETTINGS_NAME, ProbeOutcome, guard_files, identity, live_policy,
+                   run_probe)
 from redact import (Redactor, ScrubRoots, install_redacting_hooks, keep_hits, name_collisions, safe_spawn,  # noqa: E402
                     scan_tree, scrub)
 from remote import RemoteInfo, RemoteRefused, make_remote  # noqa: E402
@@ -232,7 +234,7 @@ def live_run(checked: Preflight, *, variant: str, good: str, url: str | None, wa
         _remote_and_guard(staged, checked, good, remote_maker)
         before = take()  # one witness window over probe + live: probe children run the model with the token
         outcome = _probe(staged, checked, url=url, now=now, run_tool=run_tool, spawner=spawner, processes=processes,
-                         probe_runner=probe_runner, watchdog_factory=watchdog_factory)
+                         probe_runner=probe_runner, watchdog_factory=watchdog_factory, report_parent=report_parent)
         ready = _ready(staged, checked, outcome, before)
         the_child = safe_spawn(spawner, ready.argv, ready.env, staged.made.project, checked.redactor)
     except Exception as error:
@@ -275,7 +277,6 @@ def probe_command(good: str, claude: Path | None, *, parent: Path | None = None,
     """`probe` subcommand: preflight (no url), stage, remote, guard, witness before, probe; then the stage goes and
     the after witness runs (I1). Real machine changed -> FAIL; 'probe: ok' only once the stage went and nothing
     changed. report_parent: probe evidence folder parent (I3)."""
-    del report_parent  # probe evidence lands with I3
     try:
         checked = preflight(None, claude, env=env, which=which, managed=managed, python=python)
     except CannotRun as refusal:  # already redacted
@@ -289,7 +290,8 @@ def probe_command(good: str, claude: Path | None, *, parent: Path | None = None,
         _remote_and_guard(staged, checked, good, remote_maker)
         before = take()  # probe children run the model with the token: witnessed like a live run
         outcome = _probe(staged, checked, url=None, now=now, run_tool=run_tool, spawner=spawner,
-                         processes=processes, probe_runner=probe_runner, watchdog_factory=watchdog_factory)
+                         processes=processes, probe_runner=probe_runner, watchdog_factory=watchdog_factory,
+                         report_parent=report_parent)
     except Exception as error:
         return _stop_before_live(staged, _error_text(error), keep=False, processes=processes, sleep=sleep,
                                  witness=(before, take))
@@ -384,8 +386,9 @@ def _anchor_changes(staged: _Staged, now: dict[str, str]) -> list[str]:
 
 
 def _probe(staged: _Staged, checked: Preflight, *, url: str | None, now: Callable[[], datetime], run_tool, spawner,
-           processes, probe_runner, watchdog_factory) -> ProbeOutcome:
-    """<P> (sharing <G>) and <S2> beside <S>, the guard probe; not ok, no hook shell or anything left -> CannotRun."""
+           processes, probe_runner, watchdog_factory, report_parent: Path) -> ProbeOutcome:
+    """<P> (sharing <G>) and <S2> beside <S>, the guard probe; not ok, no hook shell or anything left -> CannotRun.
+    Not ok -> evidence first: report_parent/probe-<stamp>/ (probe_report, I3)."""
     made = staged.made
     try:
         probe_stage = make_stage(made.root.parent, now(), checked.env, run_tool, suffix=PROBE_SUFFIX,
@@ -405,6 +408,8 @@ def _probe(staged: _Staged, checked: Preflight, *, url: str | None, now: Callabl
                            url_allow=checked.url_allow, https_url=url, spawner=spawner,
                            watchdog_factory=watchdog_factory, processes=processes)
     if not outcome.result.ok:
+        probe_report.keep_probe_evidence(report_parent / f'probe-{made.root.name}', outcome,
+                                         made.guard / PROBE_LOG_NAME, staged.scrub, staged.keep_check)
         kept = [f'kept {path}' for path in outcome.kept]
         raise CannotRun('guard probe: ' + '; '.join(outcome.result.cannot_run + outcome.result.fail + kept))
     if outcome.hook_shell is None:
