@@ -9,6 +9,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -703,6 +704,36 @@ def test_landing_tree_over_the_cap_refused_before_any_tree(repo, monkeypatch):
     text = refused(repo, sha, 2)
     assert 'MAX_TREE_MB' in text and 'land again' in text
     assert not branch_land.landing_tree_path(common(repo), ROLE).exists() and only_main_and_pi(repo)
+
+
+LFS_GB = 30
+LFS_POINTER = NL.join(['version https://git-lfs.github.com/spec/v1', 'oid sha256:' + 'ab' * 32,
+                       f'size {LFS_GB * 1024 ** 3}', ''])
+
+
+def fake_disk(free_gb):
+    """A free-disk reader for the landing tree's room check: `free_gb` GiB free, whatever the path."""
+    return lambda _path: SimpleNamespace(free=free_gb * 1024 ** 3)  # check_room reads .free only
+
+
+def test_landing_tree_counts_lfs_files_at_full_size(repo, monkeypatch):
+    """N-M3: the landing tree smudges LFS (T11-f): a pointer of 30 GiB counts 30 GiB, not its own bytes; 40 GiB free
+    leaves 10, under the floor (cap raised: the floor alone). The refusal names both ways out; no tree."""
+    sha = pi_commit(repo, 'assets/big.bin', LFS_POINTER.rstrip(NL))
+    monkeypatch.setattr(branch_land, 'MAX_TREE_MB', 1 << 30)
+    monkeypatch.setattr(branch_land.shutil, 'disk_usage', fake_disk(40))
+    text = refused(repo, sha, 2)
+    assert 'MIN_FREE_GB' in text and text.endswith(branch_land.ROOM_FIX)
+    assert 'free disk space' in branch_land.ROOM_FIX and 'LFS files too large for this disk' in branch_land.ROOM_FIX
+    assert not branch_land.landing_tree_path(common(repo), ROLE).exists() and only_main_and_pi(repo)
+
+
+def test_landing_tree_lfs_over_the_cap_refused(repo, monkeypatch):
+    """N-M3: the same 30 GiB pointer is over the cap (MAX_TREE_MB) with any free disk."""
+    sha = pi_commit(repo, 'assets/big.bin', LFS_POINTER.rstrip(NL))
+    monkeypatch.setattr(branch_land.shutil, 'disk_usage', fake_disk(10_000))
+    text = refused(repo, sha, 2)
+    assert 'MAX_TREE_MB' in text and 'LFS' in text and text.endswith(branch_land.ROOM_FIX)
 
 
 def test_landing_tree_smudges_lfs(repo, monkeypatch):

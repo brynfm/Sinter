@@ -66,7 +66,9 @@ MERGE_REFUSED = '{branch}: merge into {target} refused: {why}'
 MERGE_LEFT = 'Main tree left changed by a failed merge: stop for the owner.'
 TREE_LEFT = ('Landing tree {tree} from an earlier run could not be removed: git worktree remove --force {tree}, then '
              'land again.')
-ROOM_FIX = 'free disk space, then land again; nothing landed.'  # sessions_room.check_room's refusal ends so
+# sessions_room.check_room's refusal ends so; two causes (N-M3): the disk short of free space, or LFS files too large
+ROOM_FIX = ('nothing landed. Either free disk space, then land again, or, with LFS files too large for this disk (or '
+            'over the cap), land from a machine with room or split the change.')
 TREE_KEPT = ('Landing tree {tree} could not be removed after this landing: the next landing removes it (else git '
              'worktree remove --force {tree}).')
 LANDED = '{branch}: landed {commit} on {target} as {base}..{head}; tests: {tests}'
@@ -345,8 +347,9 @@ def _merge_base(main: Path, head: str, commit: str, target: str) -> str:
 def _add_tree(main: Path, tree: Path, commit: str) -> None:
     """The landing tree, detached at the branch-side commit: the Pi branch never checked out, never moved. As join's
     tree (B2-M1): sessions_room.check_room first (the hook's cap and floor). LFS smudged, unlike join's tree: tests
-    here may read LFS content (ruling T11-f)."""
-    refused = sessions_room.check_room(str(main), commit, MAX_TREE_MB, MIN_FREE_GB, ROOM_FIX, shutil.disk_usage)
+    here may read LFS content (ruling T11-f); so the estimate counts each LFS file at its full size (N-M3)."""
+    refused = sessions_room.check_room(str(main), commit, MAX_TREE_MB, MIN_FREE_GB, ROOM_FIX, shutil.disk_usage,
+                                       lfs=True)
     if refused is not None:
         raise LandError(2, refused)
     try:
