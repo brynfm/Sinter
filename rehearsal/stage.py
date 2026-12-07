@@ -1,6 +1,8 @@
 """Rehearsal stage (spec install-from-link §5 Confinement, host mode; plan Task 10): `<S>` under the fixed parent,
-guard folder `<G>` beside it, fake home with a 1-commit project, marker-gated removal. Refusals happen before anything
-is created. `<S>`, `<G>` (and a new parent) get a user-only ACL (M3).
+guard folder `<G>` beside it, fake home with a 1-commit project, marker-gated removal. Path-text refusals come before
+anything is created; parent, `<S>`, `<G>` are created first and an existing one found by FileExistsError (no
+check-then-create race), whatever this call made is removed again. `<S>`, `<G>` (and a new parent) get a user-only ACL
+(M3).
 """
 from __future__ import annotations
 
@@ -15,12 +17,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Mapping
 
-from acl import Run, restrict_to_user, system32_tool, user_name
-from sinterlib.rehearsal_seam import HOME_NAME, MARKER, rehearsal_parent
+from acl import Run, restrict_to_user, system32_tool, user_sid
+from sinterlib.rehearsal_seam import DRIVES_NAME, HOME_NAME, MARKER, rehearsal_parent
 
 STAMP_FORMAT = '%Y%m%d-%H%M%S'
 GUARD_SUFFIX = '.guard'
 DECOY_SUFFIX = '-decoy'
+OWNER_PATH_VARIABLE = 'SINTER_REHEARSAL_ACL_PATH'  # path reaches PowerShell by env, never in command text
+OWNER_SID_COMMAND = (f'(Get-Acl -LiteralPath $env:{OWNER_PATH_VARIABLE})'
+                     '.GetOwner([Security.Principal.SecurityIdentifier]).Value')
 REAL_ROOT_VARIABLES = ('USERPROFILE', 'HOME', 'TEMP', 'TMP')
 PROJECT_PARTS = ('dev', 'some-project')
 FAKE_DRIVE_PARTS = ('C', 'dev')
@@ -66,23 +71,29 @@ def _is_within(path: Path, ancestor: Path) -> bool:
 
 
 def owner_is_user(path: Path, run: Run, env: Mapping[str, str], platform: str = sys.platform) -> bool:
-    """win32: Get-Acl owner == whoami user (casefold); off win32: st_uid. Any tool failure -> False (refuse)."""
+    """win32: owner SID (Get-Acl, path via env var) == whoami SID; off win32: st_uid. Any failure -> False (refuse)."""
     if platform != 'win32':
         return os.stat(path).st_uid == getattr(os, 'getuid')()
-    quoted = str(path).replace("'", "''")
-    argv = [system32_tool(env, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), '-NoProfile', '-Command',
-            f"(Get-Acl -LiteralPath '{quoted}').Owner"]
     try:
-        result = run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        argv = [system32_tool(env, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), '-NoProfile', '-Command',
+                OWNER_SID_COMMAND]
+        result = run(argv, env={**env, OWNER_PATH_VARIABLE: str(path)}, capture_output=True, text=True,
+                     stdin=subprocess.DEVNULL)
         if result.returncode != 0:
             return False
         owner = (result.stdout or '').strip()
-        return bool(owner) and owner.casefold() == user_name(run, env).casefold()
+        return bool(owner) and owner.casefold() == user_sid(run, env).strip().casefold()
     except (OSError, RuntimeError):
         return False
 
 
-def _refusal(parent: Path, root: Path, guard: Path, guard_given: bool, real_env: Mapping[str, str]) -> str | None:
+def _is_link(path: Path) -> bool:
+    """Symlink or junction (Path.is_symlink is False for a junction)."""
+    return path.is_symlink() or getattr(os.path, 'isjunction', lambda _path: False)(path)
+
+
+def _refusal(parent: Path, root: Path, real_env: Mapping[str, str]) -> str | None:
+    """Refusals read from path text and ancestors only; existence is settled by create-first in make_stage."""
     if ' ' in str(parent) or ' ' in root.name:
         return f'parent path holds a space: {parent}'
     for folder in (parent, *parent.parents):
@@ -92,13 +103,24 @@ def _refusal(parent: Path, root: Path, guard: Path, guard_given: bool, real_env:
         value = real_env.get(variable)
         if value and _is_within(parent, Path(value)):
             return f'parent under real {variable}: {parent}'
-    if root.exists():
-        return f'stage exists: {root}'
-    if not guard_given and guard.exists():
-        return f'guard folder exists: {guard}'
-    if parent.exists() and not parent.is_dir():
-        return f'parent is not a folder: {parent}'
     return None
+
+
+def _claim_parent(parent: Path, run: Run, env: Mapping[str, str]) -> None:
+    """New parent -> user-only ACL (failure removes it again); existing -> must be our own real folder."""
+    try:
+        parent.mkdir(parents=True)
+    except FileExistsError:
+        if _is_link(parent) or not parent.is_dir():
+            raise StageRefused(f'parent is not a folder: {parent}') from None
+        if not owner_is_user(parent, run, env):
+            raise StageRefused(f'parent owned by another account: {parent}') from None
+        return
+    try:
+        restrict_to_user(parent, run, env)
+    except BaseException:
+        parent.rmdir()
+        raise
 
 
 def _git_env(home: Path) -> dict[str, str]:
@@ -134,31 +156,36 @@ def make_stage(parent: Path | None = None, now: datetime | None = None,
     parent = Path(os.path.abspath(str(parent)))
     stamp = (now or datetime.now()).strftime(STAMP_FORMAT)
     root = parent / f'{stamp}{suffix}'
-    guard_path = guard if guard is not None else parent / f'{stamp}{GUARD_SUFFIX}'
-    refusal = _refusal(parent, root, guard_path, guard is not None, real_env)
-    if refusal is None and parent.exists() and not owner_is_user(parent, run, real_env):
-        refusal = f'parent owned by another account: {parent}'
+    # own guard = `<root.name>.guard`: the name remove_stage accepts (a passed live guard never matches a probe)
+    guard_path = guard if guard is not None else parent / f'{root.name}{GUARD_SUFFIX}'
+    refusal = _refusal(parent, root, real_env)
     if refusal:
         raise StageRefused(refusal)
 
-    if not parent.exists():
-        parent.mkdir(parents=True)
-        restrict_to_user(parent, run, real_env)
-    root.mkdir()
+    _claim_parent(parent, run, real_env)
+    try:
+        root.mkdir()
+    except FileExistsError:
+        raise StageRefused(f'stage exists: {root}') from None
+    nonce = secrets.token_hex(16)
     try:
         restrict_to_user(root, run, real_env)
+        (root / MARKER).write_text(nonce, encoding='utf-8')
     except BaseException:
-        root.rmdir()  # still empty: no marker yet
+        (root / MARKER).unlink(missing_ok=True)
+        root.rmdir()  # empty again: nothing but the marker was ever written
         raise
-    nonce = secrets.token_hex(16)
-    (root / MARKER).write_text(nonce, encoding='utf-8')
-    guard_created = not guard_path.exists()
+    guard_created = False
     try:
-        guard_path.mkdir(parents=True, exist_ok=True)
+        try:
+            guard_path.mkdir(parents=True, exist_ok=guard is not None)
+        except FileExistsError:
+            raise StageRefused(f'guard folder exists: {guard_path}') from None
+        guard_created = guard is None
         restrict_to_user(guard_path, run, real_env)
         home = root / HOME_NAME
         made = Stage(root=root, home=home, guard=guard_path, temp=root / 'temp',
-                     project=home.joinpath(*PROJECT_PARTS), remote=root / 'remote', drives=root / 'drives',
+                     project=home.joinpath(*PROJECT_PARTS), remote=root / 'remote', drives=root / DRIVES_NAME,
                      nonce=nonce)
         for folder in (made.temp, made.remote, made.project, made.drives.joinpath(*FAKE_DRIVE_PARTS)):
             folder.mkdir(parents=True)
@@ -166,7 +193,7 @@ def make_stage(parent: Path | None = None, now: datetime | None = None,
         _init_project(made.project, home, run)
     except BaseException:
         remove_marked(root, nonce)
-        if guard_created and guard_path.is_dir() and not any(guard_path.iterdir()):
+        if guard_created and not _is_link(guard_path) and not any(guard_path.iterdir()):
             guard_path.rmdir()
         raise
     return made
@@ -182,8 +209,19 @@ def make_decoy(parent: Path, now: datetime) -> Decoy:
     return Decoy(root=root, nonce=nonce)
 
 
-def _make_writable_and_retry(function: Callable, path: str, _error: object) -> None:
-    os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+RETRIED_REMOVALS = (os.unlink, os.remove, os.rmdir)
+
+
+def _make_writable_and_retry(function: Callable, path: str, error: object) -> None:
+    """Read-only file or folder: clear the flag (never through a link), retry once. Any other failure re-raises
+    (rmtree's own link refusal included: swallowing it would report a tree removed that is still there)."""
+    exception = error[1] if isinstance(error, tuple) else error  # onerror passes exc_info, onexc the exception
+    if function not in RETRIED_REMOVALS:
+        raise exception
+    if os.chmod in os.supports_follow_symlinks:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD, follow_symlinks=False)
+    elif not os.path.islink(path):
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
     function(path)
 
 
@@ -195,8 +233,9 @@ def _remove_tree(path: Path) -> None:
 
 
 def remove_marked(root: Path, nonce: str) -> bool:
-    """Deletes `root` only when its marker holds exactly `nonce` (non-empty); read-only files included."""
-    if not nonce or root.is_symlink() or not root.is_dir():
+    """Deletes `root` only when its marker holds exactly `nonce` (non-empty) and root is a real folder (no symlink,
+    no junction); read-only files included. True only when root is gone."""
+    if not nonce or _is_link(root) or not root.is_dir():
         return False
     try:
         if (root / MARKER).read_text(encoding='utf-8').strip() != nonce:
@@ -204,7 +243,7 @@ def remove_marked(root: Path, nonce: str) -> bool:
     except (OSError, UnicodeError):
         return False
     _remove_tree(root)
-    return True
+    return not os.path.lexists(root)
 
 
 def remove_stage(made: Stage) -> bool:
@@ -213,7 +252,7 @@ def remove_stage(made: Stage) -> bool:
         return False
     own_guard = (made.guard.name == made.root.name + GUARD_SUFFIX
                  and _key(made.guard.parent) == _key(made.root.parent))
-    if own_guard and made.guard.is_dir() and not made.guard.is_symlink():
+    if own_guard and made.guard.is_dir() and not _is_link(made.guard):
         _remove_tree(made.guard)
     return True
 

@@ -26,14 +26,16 @@ ICACLS = ntpath.join(SYSTEM_ROOT, 'System32', 'icacls.exe')
 class FakeRun:
     """Records argv; whoami and powershell answer canned text, every other command (git, icacls) exits `code`."""
 
-    def __init__(self, owner='EXAMPLE-PC\\Someone\r\n', owner_code=0, code=0):
+    def __init__(self, owner=f'{SID.lower()}\r\n', owner_code=0, code=0):
         self.calls = []
+        self.envs = []
         self.owner = owner
         self.owner_code = owner_code
         self.code = code
 
     def __call__(self, argv, **kwargs):
         self.calls.append(list(argv))
+        self.envs.append(kwargs.get('env'))
         if argv[0] == WHOAMI:
             return subprocess.CompletedProcess(argv, 0, f'"example-pc\\someone","{SID}"\n', '')
         if argv[0] == POWERSHELL:
@@ -93,6 +95,7 @@ def test_make_stage_layout(tmp_path, restricted):
 def test_marker_name_matches_seam():
     from sinterlib import rehearsal_seam
     assert stage.MARKER == rehearsal_seam.MARKER and stage.HOME_NAME == rehearsal_seam.HOME_NAME
+    assert stage.DRIVES_NAME == rehearsal_seam.DRIVES_NAME
 
 
 def test_refuses_parent_with_space(tmp_path, restricted):
@@ -156,19 +159,76 @@ def test_restrict_to_user_argv():
         stage.restrict_to_user(Path('X:/parent'), FakeRun(code=1), {'SystemRoot': SYSTEM_ROOT}, platform='win32')
 
 
-def test_owner_is_user_win32_compares_get_acl_owner_with_whoami():
+def test_owner_is_user_win32_compares_owner_sid_with_whoami_sid():
     env = {'SystemRoot': SYSTEM_ROOT}
     run = FakeRun()
-    assert stage.owner_is_user(Path("X:/it's"), run, env, platform='win32') is True
-    command = f"(Get-Acl -LiteralPath '{Path('X:/it')}''s').Owner"
-    assert [POWERSHELL, '-NoProfile', '-Command', command] in run.calls
-    assert stage.owner_is_user(Path('X:/p'), FakeRun(owner='BUILTIN\\Administrators'), env, platform='win32') is False
+    path = Path("X:/it's \u2018odd\u201b")
+    assert stage.owner_is_user(path, run, env, platform='win32') is True
+    command = ('(Get-Acl -LiteralPath $env:SINTER_REHEARSAL_ACL_PATH)'
+               '.GetOwner([Security.Principal.SecurityIdentifier]).Value')
+    assert run.calls[0] == [POWERSHELL, '-NoProfile', '-Command', command]
+    assert run.envs[0]['SINTER_REHEARSAL_ACL_PATH'] == str(path) and run.envs[0]['SystemRoot'] == SYSTEM_ROOT
+    assert 'SINTER_REHEARSAL_ACL_PATH' not in env
+    assert stage.owner_is_user(Path('X:/p'), FakeRun(owner='S-1-5-32-544'), env, platform='win32') is False
     assert stage.owner_is_user(Path('X:/p'), FakeRun(owner_code=1), env, platform='win32') is False
+    assert stage.owner_is_user(Path('X:/p'), FakeRun(owner=''), env, platform='win32') is False
 
 
 @pytest.mark.skipif(not hasattr(os, 'getuid'), reason='POSIX owner check')
 def test_owner_is_user_posix_uses_stat(tmp_path):
     assert stage.owner_is_user(tmp_path, FakeRun(), {}, platform='linux') is True
+
+
+def test_fresh_parent_removed_when_its_restrict_fails(tmp_path, monkeypatch, restricted):
+    parent = tmp_path / 'parent'
+
+    def refuse_parent(path, run, env):
+        if path == parent:
+            raise acl.AclError('icacls exited 5')
+
+    monkeypatch.setattr(stage, 'restrict_to_user', refuse_parent)
+    with pytest.raises(acl.AclError):
+        make(parent)
+    assert not parent.exists()
+
+
+def test_refuses_parent_that_is_a_file(tmp_path, restricted):
+    parent = tmp_path / 'parent'
+    parent.write_text('', encoding='utf-8')
+    with pytest.raises(stage.StageRefused, match='not a folder'):
+        make(parent)
+
+
+def test_refuses_existing_guard_and_leaves_no_stage(tmp_path, restricted):
+    parent = tmp_path / 'parent'
+    (parent / f'{STAMP}.guard').mkdir(parents=True)
+    with pytest.raises(stage.StageRefused, match='guard'):
+        make(parent)
+    assert sorted(path.name for path in parent.iterdir()) == [f'{STAMP}.guard']
+
+
+def test_suffix_stage_removal_takes_its_own_guard(tmp_path, restricted):
+    parent = tmp_path / 'parent'
+    live = make(parent)
+    solo = make(parent, suffix='-probe')
+    assert solo.guard == parent / f'{STAMP}-probe.guard'
+    assert stage.remove_stage(solo) is True
+    assert not solo.root.exists() and not solo.guard.exists() and live.guard.is_dir()
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='junction made by mklink /J')
+def test_remove_marked_refuses_a_junction_root(tmp_path):
+    target = tmp_path / 'target'
+    target.mkdir()
+    (target / '.sinter-rehearsal').write_text('a' * 32, encoding='utf-8')
+    (target / 'keep.txt').write_text('keep', encoding='utf-8')
+    junction = tmp_path / 'stage-link'
+    comspec = ntpath.join(os.environ.get('SystemRoot', SYSTEM_ROOT), 'System32', 'cmd.exe')
+    made = subprocess.run([comspec, '/c', 'mklink', '/J', str(junction), str(target)], capture_output=True, text=True)
+    assert made.returncode == 0, made.stderr
+    assert stage.remove_marked(junction, 'a' * 32) is False
+    assert (target / 'keep.txt').read_text(encoding='utf-8') == 'keep' and (target / '.sinter-rehearsal').exists()
+    os.rmdir(junction)
 
 
 def test_remove_needs_marker_nonce(tmp_path, restricted):
