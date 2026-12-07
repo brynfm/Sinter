@@ -100,8 +100,11 @@ def _remove(main: Path, into: str, tree: PiTree) -> None:
         return
     own = PI_BRANCH.format(role=tree.role)
     why = _landed(main, into, own)  # read again: a commit since the judging keeps the branch
-    deleted = _git(main, 'branch', '-D', own) if not why else None
-    tree.outcome = f'removed; branch {own} kept: {why}' if why else 'removed' if deleted.returncode == 0 else \
+    if why:
+        tree.outcome = f'removed; branch {own} kept: {why}'
+        return
+    deleted = _git(main, 'branch', '-D', own)
+    tree.outcome = 'removed' if deleted.returncode == 0 else \
         f'removed; branch delete failed: {deleted.stderr.strip()[:120]}'
 
 
