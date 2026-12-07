@@ -135,7 +135,7 @@ def _path_pattern(path: str) -> re.Pattern[str] | None:
     if not path:
         return None
     forms = sorted(path_forms(path), key=len, reverse=True)
-    # IGNORECASE per form (M-1), never a casefolded index; no letter or digit right after (`C:\Users\al` != `...\a colleague`)
+    # IGNORECASE per form (M-1), never a casefolded index; no letter or digit right after (`C:\Users\zor` != `...\zorbo`)
     return re.compile('(?:' + '|'.join(re.escape(form) for form in forms) + ')(?![A-Za-z0-9])', re.IGNORECASE)
 
 

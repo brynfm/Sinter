@@ -21,7 +21,7 @@ PROGRAMS = {
 }
 
 
-def _roots(user: str = 'a colleague', machine: str = 'a colleague-DESK', real_home: str = REAL_HOME) -> redact.ScrubRoots:
+def _roots(user: str = 'zorbo', machine: str = 'ZORBO-DESK', real_home: str = REAL_HOME) -> redact.ScrubRoots:
     return redact.ScrubRoots(stage=STAGE, guard=GUARD, real_home=real_home, programs=PROGRAMS, user=user,
                              machine=machine)
 
@@ -124,7 +124,7 @@ def test_scan_tree_finds_token_in_any_file(tmp_path, redactor):
 
 def test_scan_tree_ignores_real_home_in_policy(tmp_path, redactor):
     policy = {'read_allow': [r'C:\Users\real\AppData\Local\Programs\Python\Python312', r'C:\Users\real\.local\bin'],
-              'user': 'a colleague'}
+              'user': 'zorbo'}
     (tmp_path / 'policy.json').write_text(json.dumps(policy), encoding='utf-8')
     assert redact.scan_tree(tmp_path, redactor) == []
 
@@ -155,8 +155,8 @@ def test_keep_hits_real_home_user_machine(redactor):
     roots = _roots()
     assert redact.keep_hits(r'opened C:\Users\real\notes.txt', redactor, roots) == ['real-home']
     assert redact.keep_hits('opened /c/users/REAL/notes.txt', redactor, roots) == ['real-home']
-    assert redact.keep_hits('signed in as a colleague', redactor, roots) == ['user']
-    assert redact.keep_hits('host a colleague-desk.local', redactor, roots) == ['user', 'machine']
+    assert redact.keep_hits('signed in as zorbo', redactor, roots) == ['user']
+    assert redact.keep_hits('host zorbo-desk.local', redactor, roots) == ['user', 'machine']
     assert redact.keep_hits(f'all {FAKE_TOKEN}', redactor, roots) == ['exact', 'sk-ant']
 
 
@@ -190,18 +190,18 @@ def test_scrub_guard_path_before_stage_path():
 
 
 def test_keep_hits_match_whole_words_only(redactor):
-    roots = _roots(user='a colleague', machine='')
-    assert redact.keep_hits('a colleagueandra wrote this', redactor, roots) == []
-    assert redact.keep_hits(r'C:\Users\a colleague\x', redactor, roots) == ['user']
-    assert redact.keep_hits('a colleague was here', redactor, roots) == ['user']
-    assert redact.scrub_paths('a colleagueandra and a colleague', roots) == 'a colleagueandra and <user-name>'
+    roots = _roots(user='zorbo', machine='')
+    assert redact.keep_hits('zorbonaut wrote this', redactor, roots) == []
+    assert redact.keep_hits(r'C:\Users\zorbo\x', redactor, roots) == ['user']
+    assert redact.keep_hits('ZORBO was here', redactor, roots) == ['user']
+    assert redact.scrub_paths('zorbonaut and Zorbo', roots) == 'zorbonaut and <user-name>'
 
 
 def test_name_collisions_lists_fixed_vocabulary_hits():
     for name in ('dev', 'home', 'some', 'rehearsal'):
-        assert redact.name_collisions(_roots(user=name, machine='a colleague-DESK')) == [name]
-    assert redact.name_collisions(_roots(user='a colleague', machine='SINTER')) == ['SINTER']
-    assert redact.name_collisions(_roots(user='a colleague')) == []
+        assert redact.name_collisions(_roots(user=name, machine='ZORBO-DESK')) == [name]
+    assert redact.name_collisions(_roots(user='zorbo', machine='SINTER')) == ['SINTER']
+    assert redact.name_collisions(_roots(user='zorbo')) == []
 
 
 def test_name_collisions_include_placeholders():
