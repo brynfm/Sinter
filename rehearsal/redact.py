@@ -121,7 +121,8 @@ class ScrubRoots:
 
 
 def path_forms(path: str) -> list[str]:
-    """As given, `/`-separated, MSYS `/c/...`, JSON-escaped `\\\\`; duplicates dropped."""
+    """As given, `/`-separated, MSYS `/c/...`, JSON-escaped (each `\\` doubled), JSON inside JSON (each `\\` four
+    times); duplicates dropped."""
     trimmed = path.rstrip('\\/') if len(path.rstrip('\\/')) > 2 else path
     slashed = trimmed.replace('\\', '/')
     forms = [trimmed, slashed]
@@ -129,7 +130,7 @@ def path_forms(path: str) -> list[str]:
     if drive:
         forms.append('/' + drive.group(1).lower() + slashed[2:])
     if '\\' in trimmed:
-        forms.append(trimmed.replace('\\', '\\\\'))
+        forms += [trimmed.replace('\\', '\\\\'), trimmed.replace('\\', '\\\\\\\\')]
     unique: list[str] = []
     for form in forms:
         if form and form not in unique:
@@ -152,13 +153,17 @@ def _word_pattern(name: str) -> re.Pattern[str] | None:
 
 
 def scrub_paths(text: str, roots: ScrubRoots) -> str:
-    """Order (M-1): programs -> `<G>` -> `<S>` -> real home -> user -> machine; `<G>` = `<S>` + `.guard`."""
+    """Order (M-1): programs -> `<G>` -> `<S>` -> real home -> user and machine; `<G>` = `<S>` + `.guard`. User and
+    machine longest first: machine `ZORBO-X` with user `zorbo` never leaves `<user-name>-X`.
+    Residual (stated): 8.3 short names (`C:\\SINTER~1`, `LONGNA~1`) are not covered."""
     steps: list[tuple[re.Pattern[str] | None, str]] = []
     for placeholder, folder in sorted(roots.programs.items(), key=lambda item: len(item[1]), reverse=True):
         steps.append((_path_pattern(folder), placeholder))
     steps += [(_path_pattern(roots.guard), GUARD_PLACEHOLDER), (_path_pattern(roots.stage), STAGE_PLACEHOLDER),
-              (_path_pattern(roots.real_home), HOME_PLACEHOLDER), (_word_pattern(roots.user), USER_PLACEHOLDER),
-              (_word_pattern(roots.machine), MACHINE_PLACEHOLDER)]
+              (_path_pattern(roots.real_home), HOME_PLACEHOLDER)]
+    names = sorted([(roots.user, USER_PLACEHOLDER), (roots.machine, MACHINE_PLACEHOLDER)],
+                   key=lambda item: len(item[0]), reverse=True)
+    steps += [(_word_pattern(name), placeholder) for name, placeholder in names]
     for pattern, placeholder in steps:
         if pattern is not None:
             text = pattern.sub(lambda _match, value=placeholder: value, text)

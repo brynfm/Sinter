@@ -181,8 +181,25 @@ def test_scan_tree_missing_root_is_a_hit(tmp_path, redactor):
 
 def test_path_forms():
     assert redact.path_forms(r'C:\Users\real') == [
-        r'C:\Users\real', 'C:/Users/real', '/c/Users/real', r'C:\\Users\\real']
+        r'C:\Users\real', 'C:/Users/real', '/c/Users/real', r'C:\\Users\\real', r'C:\\\\Users\\\\real']
     assert redact.path_forms('C:/Users/real') == ['C:/Users/real', '/c/Users/real']
+
+
+def test_scrub_double_escaped_home(redactor):
+    """JSON inside JSON: each `\\` as four; a home folder unlike the user name is caught by its path forms only."""
+    roots = _roots(real_home=r'C:\Users\z.qwerty')
+    text = json.dumps(json.dumps(r'C:\Users\z.qwerty\notes.txt'))
+    assert r'C:\\\\Users' in text
+    scrubbed = redact.scrub(text, redactor, roots)
+    assert '<home-folder>' in scrubbed
+    assert redact.keep_hits(scrubbed, redactor, roots) == []
+
+
+def test_scrub_user_and_machine_longest_first():
+    machine_longer = _roots(user='zorbo', machine='ZORBO-QUUXBOX')
+    assert redact.scrub_paths('on ZORBO-QUUXBOX as zorbo', machine_longer) == 'on <machine-name> as <user-name>'
+    user_longer = _roots(user='zorbo-admin', machine='ZORBO')
+    assert redact.scrub_paths('zorbo-admin on ZORBO', user_longer) == '<user-name> on <machine-name>'
 
 
 def test_scrub_then_keep_check_passes_program_paths_under_real_home(redactor):
