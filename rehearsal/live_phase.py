@@ -88,12 +88,16 @@ def live(staged, checked, ready, the_child, *, first: str, variant: str, wall_mi
 
 
 def driver_error(staged, text: str, *, alive: Callable[[], list[str] | None], keep: bool, variant: str,
-                 claude: Path, report_folder: Path) -> str:
+                 claude: Path, report_folder: Path,
+                 witness: tuple[dict[str, str], Callable[[], dict[str, str]]] | None = None) -> str:
     """A raise after the live spawn (child tree already ended): CANNOT RUN report, empty conversation; the stage left
-    as the live phase would, unless that phase removed it already (no second removal)."""
+    as the live phase would, unless that phase removed it already (no second removal). witness = (before, take):
+    after-witness row in the report (I1); verdict stays CANNOT RUN."""
     made, remote = staged.made, staged.remote
     found = alive()
     rows = [Criterion('driver_error', False, staged.redactor.redact(text)), survivor_row(found)]
+    if witness is not None:
+        rows.append(witness_after(staged, *witness))
     leave = None
     if os.path.lexists(made.root) or os.path.lexists(made.guard):
         scan = scan_row(made, staged.redactor)
@@ -217,6 +221,21 @@ def _witness(before: dict[str, str], take: Callable[[], dict[str, str]], staged,
         return []
     rows.append(Criterion('witness', True))
     return screen_witness_lines(lines, staged.redactor, staged.roots)
+
+
+def witness_after(staged, before: dict[str, str], take: Callable[[], dict[str, str]]) -> Criterion:
+    """I1: after snapshot on an exit with a before snapshot (tree ended). Changes -> count + screened lines on stderr,
+    row 'witness_unchanged'; take raised -> row 'witness' not ok, named (caller prints it)."""
+    try:
+        lines = changes(before, take())
+    except Exception as error:  # noqa: BLE001  any snapshot failure: named, never fatal on an exit path
+        named = str(error) if isinstance(error, WitnessError) else f'{type(error).__name__}: {error}'
+        return Criterion('witness', False, staged.redactor.redact(f'witness failed: {named}'))
+    screened = screen_witness_lines(lines, staged.redactor, staged.roots)
+    print(f'witness: {len(screened)} change(s) since the before snapshot', file=sys.stderr)
+    for line in screened:
+        print(line, file=sys.stderr)
+    return Criterion('witness_unchanged', not screened, '; '.join(screened))
 
 
 def _init_fields(kept_lines: Sequence[str]) -> tuple[str, str]:

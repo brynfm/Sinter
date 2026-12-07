@@ -262,7 +262,6 @@ def test_probe_stage_removed_and_live_settings_clean_before_live(tmp_path, monke
     assert 'settings.json' in err and not places.stage.exists()
 
 
-@pytest.mark.skip(reason='4a2: probe_command takes report_parent and take_snapshot (I1)')
 def test_probe_command_ok(tmp_path, capsys):
     places = Places(tmp_path)
     env, programs = make_env(tmp_path), Programs(tmp_path)
@@ -562,7 +561,6 @@ def test_keep_on_early_stop_scans_stage(tmp_path, monkeypatch, capsys):
     assert places.stage.is_dir() and places.guard.is_dir()
 
 
-@pytest.mark.skip(reason='4a2: probe_command takes report_parent and take_snapshot (I1)')
 @pytest.mark.parametrize('where', ['make_stage', '_system_root'])
 def test_refusal_after_token_read_is_redacted(tmp_path, monkeypatch, capsys, where):
     """B3: a stage refusal after the token read passes the redactor (run and probe)."""
@@ -620,7 +618,6 @@ def test_end_to_end_real_check_passes(tmp_path, monkeypatch, capsys):
     assert not places.stage.exists()
 
 
-@pytest.mark.skip(reason='4a2: probe_command takes report_parent and take_snapshot (I1)')
 def test_probe_ok_printed_only_after_clear(tmp_path, capsys):
     """B6: 'probe: ok' only once the stage is cleared; probe notes printed."""
     places = Places(tmp_path)
