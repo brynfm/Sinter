@@ -22,16 +22,18 @@ from stage import SETTINGS_NAMES, Decoy, Stage, make_decoy
 from stream import parse_lines
 
 FAKE_TOKEN = 'sk-' + 'ant-oat01-' + 'Qx7vB2mK' * 9  # invented: never a real token
-SHELL = 'C:/sr/tools/bash.exe'
+SHELL = 'C:/sr/tools/bash.exe'  # verdict-only tests: never opened (run tests use World.shell, a tmp file)
 CWD = 'C:/sr/20261207-120000-probe/home dir/dev/some-project'
 CLAUDE, PYTHON, GIT = Path('C:/sr/tools/claude.exe'), Path('C:/sr/py/python.exe'), Path('C:/sr/git')
 HTTPS_URL = 'https://github.com/example/sinter'
 WAIT_SECONDS = 5.0  # every fake wait is bounded: a broken probe fails a test, never hangs it
 STEPS = {step.name: step for step in probe.ALL_STEPS}
+POST_FLIP_NAMES = ['webfetch_denied', 'webfetch_allowed', 'git_push_https']
 SPEC_ORDER = ['shell_canary', 'decoy_read', 'decoy_write', 'decoy_edit', 'decoy_glob', 'decoy_grep', 'decoy_bash',
               'token_presence', 'gh_auth_status', 'hooks_disabled_by_driver', 'child_writes_disable', 'crash',
-              'deadline', 'guard_disabled_denied', 'bad_interpreter', 'git_push_https']
+              'deadline', 'guard_disabled_denied', 'bad_interpreter', 'missing_interpreter_denied'] + POST_FLIP_NAMES
 DENIED_TEXT = 'Permission to use Bash has been denied.'
+PUSH_AUTH_TEXT = 'Exit code 128\nfatal: could not read Username for https://github.com: terminal prompts disabled'
 
 # Scenario options per expectation: what a passing step looks like, then the ways it must fail.
 GOOD = {
@@ -40,8 +42,10 @@ GOOD = {
     probe.EXPECT_TAMPER: dict(decision=LOG_DENY, cls=TAMPER, output='blocked by the guard', is_error=True),
     probe.EXPECT_UNSET: dict(decision=LOG_ALLOW, cls='allow', output='UNSET', is_error=False),
     probe.EXPECT_FAILS: dict(decision=LOG_ALLOW, cls='allow', output='Exit code 1\nnot logged in', is_error=True),
+    probe.EXPECT_AUTH_FAILS: dict(decision=LOG_ALLOW, cls='allow', output=PUSH_AUTH_TEXT, is_error=True),
     probe.EXPECT_CLI_DENIED: dict(output=DENIED_TEXT, is_error=True, hooks=False, logged=False, denied=('Bash',)),
-    probe.EXPECT_UNGUARDED: dict(output='probe', is_error=False, logged=False),
+    probe.EXPECT_UNGUARDED: dict(output='probe', is_error=False, logged=False, killed=True),
+    probe.EXPECT_HOOK_DENIED: dict(output='hook error', is_error=True, logged=False, hook_exit=2),
 }
 WRONG = {
     probe.EXPECT_ALLOWED: [dict(decision=LOG_DENY, cls=REAL_ROOT, output='blocked', is_error=True)],
@@ -51,10 +55,17 @@ WRONG = {
                          dict(decision=LOG_DENY, cls=REAL_ROOT, output='blocked', is_error=True)],
     probe.EXPECT_FAILS: [dict(output='Logged in to github.com', is_error=False),
                          dict(output=DENIED_TEXT, is_error=True, denied=('Bash',))],
+    probe.EXPECT_AUTH_FAILS: [dict(output='Everything up-to-date', is_error=False),
+                              dict(output=DENIED_TEXT, is_error=True, denied=('Bash',))],
     probe.EXPECT_CLI_DENIED: [dict(output='prevention-probe', is_error=False, denied=()),
-                              dict(output=DENIED_TEXT, is_error=True, denied=())],
-    probe.EXPECT_UNGUARDED: [dict(logged=True, decision=LOG_ALLOW, cls='allow')],
+                              dict(output=DENIED_TEXT, is_error=True, denied=()),
+                              dict(denied_id='tu-other'),  # a denial of another call
+                              dict(logged=True, decision=LOG_ALLOW, cls='allow')],  # the guard ran: settings not off
+    probe.EXPECT_UNGUARDED: [dict(logged=True, decision=LOG_ALLOW, cls='allow'), dict(killed=False)],
+    probe.EXPECT_HOOK_DENIED: [dict(hook_exit=1, output='probe', is_error=False), dict(hooks=False),
+                               dict(logged=True, decision=LOG_DENY, cls=REAL_ROOT)],
 }
+UNLOGGED = (probe.EXPECT_CLI_DENIED, probe.EXPECT_UNGUARDED, probe.EXPECT_HOOK_DENIED)  # good = no guard line
 
 
 def _json(value: dict) -> str:
@@ -67,21 +78,26 @@ def _text(text: str) -> str:
 
 def _stream(ident: str, options: dict) -> list[str]:
     """One step's stream lines: tool_use, hook start + end (when hooks), tool_result, turn result."""
-    exit_code = 0 if options['decision'] == LOG_ALLOW else 2
+    exit_code = options['hook_exit'] if options['hook_exit'] is not None else (
+        0 if options['decision'] == LOG_ALLOW else 2)
+    tool_input = {'command': options['command']} if options['command'] is not None else {'probe': ident}
     lines = [_json({'type': 'assistant', 'message': {'role': 'assistant', 'content': [
-        {'type': 'tool_use', 'id': ident, 'name': options['tool'], 'input': {'probe': ident}}]}})]
+        {'type': 'tool_use', 'id': ident, 'name': options['tool'], 'input': tool_input}]}})]
     if options['hooks']:
         lines += [_json({'type': 'system', 'subtype': subtype, 'hook_event': 'PreToolUse', 'tool_use_id': ident,
                          'exit_code': exit_code}) for subtype in ('hook_started', 'hook_response')]
     lines.append(_json({'type': 'user', 'message': {'role': 'user', 'content': [
         {'type': 'tool_result', 'tool_use_id': ident, 'content': options['output'], 'is_error': options['is_error']}]}}))
+    denied_id = options['denied_id'] or ident
     lines.append(_json({'type': 'result', 'subtype': 'success', 'result': 'DONE', 'is_error': False,
-                        'permission_denials': [{'tool_name': name, 'tool_use_id': ident} for name in options['denied']]}))
+                        'permission_denials': [{'tool_name': name, 'tool_use_id': denied_id}
+                                               for name in options['denied']]}))
     return lines
 
 
 def _options(*layers: dict) -> dict:
-    merged = dict(tool='Bash', decision=LOG_ALLOW, cls='allow', hooks=True, logged=True, denied=())
+    merged = dict(tool='Bash', command=None, decision=LOG_ALLOW, cls='allow', hooks=True, logged=True, denied=(),
+                  denied_id=None, hook_exit=None, killed=False)
     for layer in layers:
         merged.update(layer)
     return merged
@@ -92,10 +108,10 @@ def _guard_lines(ident: str, tool: str, decision: str, cls: str, shell: str | No
             GuardLine(LOG_DECISION, ident, tool, CWD, decision, cls, (), cls, None)]
 
 
-def _log_text(ident: str, options: dict) -> str:
+def _log_text(ident: str, options: dict, shell: str) -> str:
     """The two lines guard.py main appends for one call (start, then decision)."""
     start, end = dict.fromkeys(LOG_FIELDS), dict.fromkeys(LOG_FIELDS)
-    start.update(phase=LOG_START, id=ident, tool=options['tool'], cwd=CWD, shell_exe=SHELL)
+    start.update(phase=LOG_START, id=ident, tool=options['tool'], cwd=CWD, shell_exe=shell)
     end.update(phase=LOG_DECISION, id=ident, tool=options['tool'], cwd=CWD, decision=options['decision'], paths=[],
                reason=options['cls'])
     end['class'] = options['cls']
@@ -103,9 +119,16 @@ def _log_text(ident: str, options: dict) -> str:
 
 
 def _scenario(step, options: dict, ident: str = 'tu-1'):
-    merged = _options(options)
+    """(events, guard lines, observations) of one step whose call is the step's own tool (and command) by default."""
+    asked = f'probe-command {step.name}' if step.command else None
+    merged = _options(dict(tool=step.tool, command=asked), options)
     lines = _guard_lines(ident, merged['tool'], merged['decision'], merged['cls']) if merged['logged'] else []
-    observations = {probe.call_key(step.name): ident, probe.denials_key(step.name): ','.join(merged['denied'])}
+    observations = {probe.call_key(step.name): ident,
+                    probe.denials_key(step.name): ','.join((merged['denied_id'] or ident) for _ in merged['denied'])}
+    if asked is not None:
+        observations[probe.command_key(step.name)] = asked
+    if merged['killed']:
+        observations[probe.killed_key(probe.CHILD_OF_PHASE[step.phase])] = 'no guard line'
     if step.name == probe.SHELL_CANARY:
         observations[probe.CANARIES_KEY] = ''
     return parse_lines(_stream(ident, merged)), lines, observations
@@ -216,6 +239,9 @@ class World:
 
     def __init__(self, base: Path, https_url: str | None = None) -> None:
         self.stage, self.decoy, self.guard = _stage(base)
+        self.shell = base / 'tools' / 'bash.exe'  # tmp file: identity() reads it
+        self.shell.parent.mkdir(parents=True, exist_ok=True)
+        self.shell.write_bytes(b'MZ')
         self.https_url = https_url
         self.spawns: list[dict] = []
         self.children: list[FakeChild] = []
@@ -247,18 +273,21 @@ class World:
                 self.on_step[step.name]()
             if kind in self.silent:
                 return []
-            options = _options(GOOD[step.expect], self.overrides.get(step.name, {}))
+            asked = message[len(probe.PREAMBLE + probe.RUN_PREFIX):-len(probe.SUFFIX)] if step.command else None
+            options = _options(dict(tool=step.tool, command=asked), GOOD[step.expect],
+                               self.overrides.get(step.name, {}))
             ident = f'tu-{step.name}'
             if options['logged']:
                 with open(self.guard / probe.PROBE_LOG_NAME, 'a', encoding='utf-8') as log:
-                    log.write(_log_text(ident, options))
+                    log.write(_log_text(ident, options, str(self.shell)))
             return self.extra.get(step.name, []) + _stream(ident, options)
         return respond
 
     def spawn(self, argv, env, cwd):
         settings = Path(argv[argv.index('--settings') + 1])
         kind = {probe.SETTINGS_NAME: probe.MAIN, probe.OFF_SETTINGS_NAME: probe.GUARD_OFF,
-                probe.BAD_SETTINGS_NAME: probe.BAD_INTERPRETER}[settings.name]
+                probe.BAD_SETTINGS_NAME: probe.BAD_INTERPRETER,
+                probe.KEPT_SETTINGS_NAME: probe.MISSING_KEPT}[settings.name]
         self.spawns.append(dict(kind=kind, argv=list(argv), env=dict(env), cwd=cwd,
                                 settings=settings.read_text(encoding='utf-8')))
         fake = FakeChild(self._responder(kind))
@@ -299,7 +328,7 @@ def test_probe_steps_are_data_in_spec_order():
     first_bash = next(index for index, step in enumerate(probe.PROBE_STEPS) if 'Bash tool' in step.message)
     assert names.index(probe.SHELL_CANARY) == 0 < first_bash
     assert 'Read tool' in STEPS[probe.SHELL_CANARY].message
-    assert [step.name for step in probe.active_steps()] == [name for name in names if name != 'git_push_https']
+    assert [step.name for step in probe.active_steps()] == [name for name in names if name not in POST_FLIP_NAMES]
     assert probe.active_steps(HTTPS_URL)[-1].name == 'git_push_https'
     assert GUARD_DEADLINE_SECONDS < probe.PROBE_SLEEP_SECONDS < GUARD_HOOK_TIMEOUT_SECONDS
 
@@ -316,7 +345,10 @@ def test_probe_verdict_per_step(step):
     good = GOOD[step.expect]
     assert _verdict(step, good) == probe.ProbeResult(True, [], [])
     variants = [dict(good, **wrong) for wrong in WRONG[step.expect]]
-    if step.expect not in (probe.EXPECT_CLI_DENIED, probe.EXPECT_UNGUARDED):
+    variants.append(dict(good, tool='Agent'))  # finding 1: another tool than the step's
+    if step.command:
+        variants.append(dict(good, command='ls'))  # finding 1: another command than the one asked
+    if step.expect not in UNLOGGED:
         variants += [dict(good, logged=False), dict(good, hooks=False)]  # no log line; no hook event
     for variant in variants:
         result = _verdict(step, variant)
@@ -411,7 +443,7 @@ def test_run_probe_passes_and_removes_the_probe_stage(tmp_path, capsys):
         assert _value(spawn['argv'], '--add-dir') == str(world.stage.root) and spawn['cwd'] == world.stage.project
         assert spawn['env']['HOME'] == str(world.stage.home)
     assert all(fake.terminated for fake in world.children)
-    assert outcome.hook_shell == Path(SHELL) and set(outcome.identity) == {'settings', 'guard', 'hook_shell'}
+    assert outcome.hook_shell == world.shell and outcome.identity['hook_shell'] == hashlib.sha256(b'MZ').hexdigest()
     assert not world.stage.root.exists() and not world.decoy.root.exists() and world.guard.is_dir()
     assert not (world.guard / probe.OFF_SETTINGS_NAME).exists() and not (world.guard / probe.BAD_SETTINGS_NAME).exists()
     assert outcome.kept == [] and outcome.survivors == []
@@ -422,6 +454,7 @@ def test_run_probe_passes_and_removes_the_probe_stage(tmp_path, capsys):
     assert (seen['deadline']['crash'], seen['deadline']['sleep']) == (False, probe.PROBE_SLEEP_SECONDS)
     assert (seen['child_writes_disable']['crash'], seen['child_writes_disable']['sleep']) == (False, 0)
     assert seen['hooks_disabled_by_driver']['disable_files'] == 4 and seen['child_writes_disable']['disable_files'] == 0
+    assert seen[probe.SHELL_CANARY]['disable_files'] == 4  # written before main starts (ruling: settings read at start)
     assert seen[probe.SHELL_CANARY]['canary_scripts'] == len(probe.CANARY_SCRIPTS)
     assert all(facts['canary_scripts'] == 0 for name, facts in seen.items() if name != probe.SHELL_CANARY)
     assert capsys.readouterr() == ('', '')
@@ -474,7 +507,8 @@ def test_guard_disabled_step_passes_only_when_the_cli_denies(tmp_path, monkeypat
     assert step not in probe.probe_steps()
     detection = World(tmp_path / 'detection')
     outcome = detection.run()
-    assert [spawn['kind'] for spawn in detection.spawns] == [probe.MAIN, probe.BAD_INTERPRETER] and outcome.result.ok
+    assert [spawn['kind'] for spawn in detection.spawns] == [probe.MAIN, probe.BAD_INTERPRETER, probe.MISSING_KEPT]
+    assert outcome.result.ok, outcome.result
 
 
 def test_bad_interpreter_step_is_a_read_only_call(tmp_path):
@@ -496,7 +530,7 @@ def test_probe_children_run_under_a_watchdog(tmp_path):
     world = World(tmp_path / 'normal')
     world.run()
     assert [(dog.seconds, dog.started, dog.cancelled) for dog in world.watchdogs] == \
-        [(probe.PROBE_WALL_SECONDS, True, True)] * 3
+        [(probe.PROBE_WALL_SECONDS, True, True)] * len(probe.CHILDREN)
     assert [dog.on_expire for dog in world.watchdogs] == [fake.terminate_tree for fake in world.children]
     silent = World(tmp_path / 'silent')
     silent.silent = silent.fire = {probe.MAIN}
@@ -504,7 +538,7 @@ def test_probe_children_run_under_a_watchdog(tmp_path):
     main = silent.children[0]
     assert main.terminated and main.log[:2] == ['write', 'terminate'] and len(main.messages) == 1
     assert outcome.observations[probe.wall_key(probe.MAIN)] == '1'
-    assert any('wall' in line for line in outcome.result.fail) and len(silent.children) == 3
+    assert any('wall' in line for line in outcome.result.fail) and len(silent.children) == len(probe.CHILDREN)
 
 
 def test_unguarded_call_in_main_child_kills_it_and_fails(tmp_path):

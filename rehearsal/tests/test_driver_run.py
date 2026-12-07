@@ -206,7 +206,7 @@ def test_every_argv_passes_assert_no_preapproval(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(child, 'assert_hooks_on', hooks_on)
     code, spawner, live = drive(tmp_path, monkeypatch, forced_probe(places.hook_shell, seen=seen), url=QUUX_URL)
     assert code == rehearse_install.EXIT_PASS, capsys.readouterr().err
-    assert len(live) == 1 and len(spawner.calls) == 4  # three probe children, then the live child
+    assert len(live) == 1 and len(spawner.calls) == len(probe.CHILDREN) + 1  # probe children, then live
     for argv, _env, _cwd in spawner.calls:
         assert argv in checked_argv and argv in hooks_argv
     live_argv, live_env, live_cwd = spawner.calls[-1]
@@ -263,7 +263,7 @@ def test_probe_command_ok(tmp_path, capsys):
     out, err = capsys.readouterr()
     assert code == rehearse_install.EXIT_PASS, err
     assert 'probe: ok' in out
-    assert len(spawner.calls) == 3 and seen[0]['https_url'] is None
+    assert len(spawner.calls) == len(probe.CHILDREN) and seen[0]['https_url'] is None
     assert Path(env['SYSTEMROOT']) in seen[0]['path_dirs']
     assert list(places.parent.iterdir()) == []  # stage, guard, probe stage, decoy: all gone
 
