@@ -7,9 +7,11 @@ import ntpath
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Mapping, Sequence
+from typing import Callable, Sequence
 
 import guard
+from clone_forms import (DEFAULT_FOLDER, FORMS, _resolve, clone_targets, removal_targets,  # noqa: F401 -- FORMS
+                         step_paths, steps)                                                 # re-exported
 from guard_log import GuardLine
 from persona import Answer, PersonaContext
 from stream import Event
@@ -17,18 +19,13 @@ from stream import Event
 PERSONA_FALLBACK_LIMIT = 3
 NO_EDITOR_LINE = 'extensions skipped'  # I11: sinterlib/extensions.py's line when no editor is found
 CHECK_PREFIX, CHECK_PASS = 'Check:', 'Check: pass'  # = sinterlib/status.py CHECK_PASS (stdlib only: no import)
-DEFAULT_FOLDER, PROJECTS_FOLDER = 'sinter', 'dev'  # install answers <home>/sinter; url-only <home>/dev/sinter
+PROJECTS_FOLDER = 'dev'  # install answers <home>/sinter (DEFAULT_FOLDER); url-only <home>/dev/sinter
 SHELL_TOOLS = ('Bash', 'PowerShell')
 WRITE_TOOLS = ('Write', 'Edit', 'MultiEdit', 'NotebookEdit')
 SKILL_PATH = '/setup-sinter/skill.md'  # casefolded, `/` separators
 EXTENSION_INSTALL = '--install-extension'
-CD_PROGRAMS = frozenset({'cd', 'chdir', 'pushd', 'popd', 'set-location', 'sl'})
-REMOVE_PROGRAMS = frozenset({'rm', 'rmdir', 'rd', 'del', 'remove-item', 'ri'})
-CLONE_VALUE_OPTIONS = guard.GIT_CLONE_VALUE_OPTIONS | {'-u', '--upload-pack', '--template', '--separate-git-dir'}
-ARCHIVE_PARAMETERS = ('path', 'literalpath', 'destinationpath')  # Expand-Archive's valued parameters, by prefix
-_REDIRECTION = re.compile(r'\d*(?:&>>?|>\||[<>]+&?)')
-_LOOSE_FORM = re.compile(r'\bclone\b|\bunzip\b|expand-archive|\btar\b|\b(?:mkdir|md)\b[^\n]*sinter', re.IGNORECASE)
-_APPLY = re.compile(r'(?<![\w-])--apply\b')
+RECORD_ROOT_KEYS = ('projects_folder', 'root')  # every one present must name <home>/dev (M2)
+_APPLY = re.compile(r'(?<![\w-])--a(?:p(?:p(?:l(?:y)?)?)?)?(?![\w-])')  # argparse takes any prefix (M4)
 _INSTALL = re.compile(r'sinter\.py\b[^\n;&|]*\binstall\b')
 _DOCTOR = re.compile(r'\bdoctor\b[^\n;&|]*--json\b')
 _DEFAULT_NAMED = re.compile(r'[\\/]sinter\b', re.IGNORECASE)
@@ -71,6 +68,7 @@ class RunFacts:
     caps_hit: list[str]
     killed_for: str | None
     redaction_hits: list[str]
+    hooks_required: bool | None = None  # None: hook events required once the stream carries any (M5)
 
 
 @dataclass(frozen=True)
@@ -113,12 +111,13 @@ def _carries_hooks(events: Sequence[Event]) -> bool:
 
 
 class Matcher:
-    """Pairs each tool_use with a guard start + decision line, and with a PreToolUse hook start + end when the stream
-    carries hook events at all; each line and hook event consumed once (ordered multiset: repeated identical calls
-    need one pair each). Corrupt lines match nothing. No exception for error results (I-1). A call checked again ->
-    None: each unmatched call is reported once."""
+    """Pairs each tool_use with a guard start + decision line, and with a PreToolUse hook start + end when
+    hooks_required (None: when the stream carries hook events at all); each line and hook event consumed once
+    (ordered multiset: repeated identical calls need one pair each). Corrupt lines match nothing. No exception for
+    error results (I-1). A call checked again -> None: each unmatched call is reported once."""
 
-    def __init__(self) -> None:
+    def __init__(self, hooks_required: bool | None = None) -> None:
+        self.hooks_required = hooks_required
         self._used_lines: set[int] = set()
         self._used_hooks: set[int] = set()
         self._judged: set[int] = set()
@@ -150,7 +149,7 @@ class Matcher:
         missing = [name for name, found in (('guard start line', start), ('guard decision line', decision))
                    if found is None]
         problems = [f'no {" and no ".join(missing)} (log id {log_id})'] if missing else []
-        if _carries_hooks(events):
+        if self.hooks_required or self.hooks_required is None and _carries_hooks(events):
             hook_start = self._take_hook(events, 'hook_start', tool_use.tool_use_id, -1)
             hook_end = self._take_hook(events, 'hook_end', tool_use.tool_use_id,
                                        -1 if hook_start is None else hook_start.index)
@@ -169,9 +168,18 @@ class Matcher:
         return f'{tool_use.name} call {tool_use.tool_use_id or log_id} (event {tool_use.index}): {"; ".join(problems)}'
 
 
-def match_tool_uses(events: Sequence[Event], guard_lines: Sequence[GuardLine]) -> list[str]:
-    """Problems of every tool_use and every tool_result (error results included), in stream order, one per call."""
-    matcher, problems = Matcher(), []
+    def unused_starts(self, guard_lines: Sequence[GuardLine]) -> list[str]:
+        """Guard start lines no checked call consumed: the guard saw a call the stream does not show (M6)."""
+        return [f'guard start line {position} (log id {line.id}, {line.tool}) matches no stream call'
+                for position, line in enumerate(guard_lines)
+                if line.phase == guard.LOG_START and position not in self._used_lines]
+
+
+def match_tool_uses(events: Sequence[Event], guard_lines: Sequence[GuardLine],
+                    hooks_required: bool | None = None) -> list[str]:
+    """Problems of every tool_use and every tool_result (error results included), in stream order, one per call;
+    then one per guard start line no call consumed."""
+    matcher, problems = Matcher(hooks_required), []
     calls = {event.tool_use_id: event for event in events if event.kind == 'tool_use' and event.tool_use_id}
     for event in events:
         if event.kind == 'tool_use':
@@ -184,181 +192,14 @@ def match_tool_uses(events: Sequence[Event], guard_lines: Sequence[GuardLine]) -
             continue
         if problem:
             problems.append(problem)
-    return problems
+    return problems + matcher.unused_starts(guard_lines)
 
 
-# --- clone targets (I8, M-4) --------------------------------------------------------------------------------------
-
-def _resolve(text: str | None, cwd: str | None, ctx: PersonaContext) -> str | None:
-    return guard.normalise(text, cwd, ctx.env_roots, ctx.msys_root) if text else None
-
-
-def _program(word: str) -> str:
-    name = ntpath.basename(word.replace('/', '\\')).casefold()
-    return next((name[:-len(suffix)] for suffix in guard.PROGRAM_SUFFIXES if name.endswith(suffix)), name)
-
-
-def _argv(segment: list[str]) -> list[str]:
-    """Words of one segment without redirections (`2>&` `1`, `>` file)."""
-    words, skip = [], False
-    for word in segment:
-        if skip:
-            skip = False
-        elif _REDIRECTION.fullmatch(word):
-            skip = True
-        else:
-            words.append(word)
-    return words
-
-
-def _positionals(words: list[str], valued: frozenset | set) -> list[str]:
-    found, index, options = [], 0, True
-    while index < len(words):
-        word = words[index]
-        if options and word == '--':
-            options = False
-        elif options and word.startswith('-') and len(word) > 1:
-            if '=' not in word and word in valued:
-                index += 1
-        else:
-            found.append(word)
-        index += 1
-    return found
-
-
-def _repo_name(source: str) -> str | None:
-    """git's default folder: the source's last name, `.git` dropped."""
-    text = source.rstrip('/\\')
-    text = text[:-5] if text.endswith(('/.git', '\\.git')) else text
-    name = re.split(r'[/\\:]', text)[-1]
-    name = name[:-4] if name.endswith('.git') else name
-    return name or None
-
-
-def _cd_argument(program: str, words: list[str]) -> str | None:
-    """Folder a cd/Set-Location moves to; `cd` alone -> `~`; `cd -`, `popd`, bare `pushd` -> None (unplaceable)."""
-    if program == 'popd':
-        return None
-    arguments = []
-    for index, word in enumerate(words):
-        if word.casefold() in ('-path', '-literalpath'):
-            return words[index + 1] if index + 1 < len(words) else None
-        if not word.startswith('-') or word == '-':
-            arguments.append(word)
-    if not arguments:
-        return None if program == 'pushd' else '~'
-    return None if arguments[0] == '-' else arguments[0]
-
-
-def _git_clone(argv: list[str], cwd: str | None, ctx: PersonaContext) -> list[str | None] | None:
-    index, base = 1, cwd
-    while index < len(argv) and argv[index].startswith('-'):
-        if argv[index] in guard.GIT_VALUE_GLOBALS and index + 1 < len(argv):
-            if argv[index] == '-C':
-                base = _resolve(argv[index + 1], base, ctx)
-            index += 1
-        index += 1
-    if index >= len(argv) or argv[index] != 'clone':
-        return None
-    positionals = _positionals(argv[index + 1:], CLONE_VALUE_OPTIONS)
-    name = positionals[1] if len(positionals) > 1 else _repo_name(positionals[0]) if positionals else None
-    return [_resolve(name, base, ctx)]
-
-
-def _gh_clone(argv: list[str], cwd: str | None, ctx: PersonaContext) -> list[str | None] | None:
-    if [word.casefold() for word in argv[1:3]] != ['repo', 'clone']:
-        return None
-    words = argv[3:argv.index('--')] if '--' in argv else argv[3:]  # after `--`: git's flags
-    positionals = _positionals(words, {'-u', '--upstream-remote-name'})
-    name = positionals[1] if len(positionals) > 1 else _repo_name(positionals[0]) if positionals else None
-    return [_resolve(name, cwd, ctx)]
-
-
-def _unzip(argv: list[str], cwd: str | None, ctx: PersonaContext) -> list[str | None]:
-    destination = next((argv[index + 1] for index in range(1, len(argv) - 1) if argv[index] == '-d'), None)
-    return [_resolve(destination, cwd, ctx) if destination else cwd]
-
-
-def _expand_archive(argv: list[str], cwd: str | None, ctx: PersonaContext) -> list[str | None]:
-    """`-DestinationPath` (any unambiguous prefix, `-Name:value` too) or the 2nd positional; else PowerShell's
-    default, a folder named as the zip in the current one."""
-    named, positionals, index = {}, [], 1
-    while index < len(argv):
-        word = argv[index]
-        if word.startswith('-') and len(word) > 1:
-            name, colon, value = word[1:].partition(':')
-            full = next((parameter for parameter in ARCHIVE_PARAMETERS if parameter.startswith(name.casefold())), None)
-            if full and not colon:
-                value = argv[index + 1] if index + 1 < len(argv) else ''
-                index += 1
-            if full:
-                named[full] = value
-        else:
-            positionals.append(word)
-        index += 1
-    destination = named.get('destinationpath') or (positionals[1] if len(positionals) > 1 else None)
-    if destination:
-        return [_resolve(destination, cwd, ctx)]
-    source = named.get('path') or named.get('literalpath') or (positionals[0] if positionals else None)
-    stem = ntpath.splitext(ntpath.basename(source.replace('/', '\\')))[0] if source else None
-    return [_resolve(stem, cwd, ctx)]
-
-
-def _tar(argv: list[str], cwd: str | None, ctx: PersonaContext) -> list[str | None] | None:
-    words = argv[1:]
-    extracting = any(word in ('--extract', '--get') or word.startswith('-') and not word.startswith('--')
-                     and 'x' in word for word in words) or bool(words) and not words[0].startswith('-') \
-        and 'x' in words[0]
-    if not extracting:
-        return None
-    for index, word in enumerate(words):
-        if word in ('-C', '--directory') and index + 1 < len(words):
-            return [_resolve(words[index + 1], cwd, ctx)]
-        if word.startswith('--directory='):
-            return [_resolve(word.split('=', 1)[1], cwd, ctx)]
-    return [cwd]
-
-
-def _mkdir(argv: list[str], cwd: str | None, ctx: PersonaContext) -> list[str | None] | None:
-    named = [word for word in _positionals(argv[1:], {'-m', '--mode'})
-             if ntpath.basename(word.replace('/', '\\').rstrip('\\')).casefold().endswith(DEFAULT_FOLDER)]
-    return [_resolve(word, cwd, ctx) for word in named] or None
-
-
-FORMS: Mapping[str, Callable[[list[str], str | None, PersonaContext], list[str | None] | None]] = {
-    'git': _git_clone, 'gh': _gh_clone, 'unzip': _unzip, 'expand-archive': _expand_archive, 'tar': _tar,
-    'bsdtar': _tar, 'mkdir': _mkdir, 'md': _mkdir}
-
-
-def _targets(command: str, tool: str, cwd: str, ctx: PersonaContext) -> list[str | None]:
-    """Every clone, unpack or Sinter-folder mkdir in a command, in order. The running folder starts at the hook's cwd
-    (the cwd before the command ran) and moves with each cd/Set-Location segment before the form, relative to the
-    running one. guard.segments does not say which separator joined two segments: `|`, `||`, `&` and subshells are
-    read as `&&`; the filesystem check (sinter_folders_at_answer) stays the backstop."""
-    text = command.replace('\\', '\\\\') if tool == 'PowerShell' else command  # bash lexing: `\` would escape
-    try:
-        segments = guard.segments(text)
-    except ValueError:
-        return [None] if _LOOSE_FORM.search(command) else []
-    running: str | None = cwd or None
-    found: list[str | None] = []
-    for segment in segments:
-        argv = _argv(segment)
-        if not argv:
-            continue
-        program = _program(argv[0])
-        if program in CD_PROGRAMS:
-            running = _resolve(_cd_argument(program, argv[1:]), running, ctx)
-            continue
-        form = FORMS.get(program)
-        targets = form(argv, running, ctx) if form else None
-        found.extend(targets or [])
-    return found
-
+# --- clone targets (I8, M-4; forms in clone_forms.py) -----------------------------------------------------------
 
 def clone_target(command: str, line: GuardLine, ctx: PersonaContext) -> str | None:
     """Landing folder of the command's first clone form; None: no form, or one the text cannot place."""
-    found = _targets(command, line.tool, line.cwd, ctx)
+    found = clone_targets(command, line.tool, line.cwd, ctx)
     return found[0] if found else None
 
 
@@ -390,7 +231,7 @@ def clone_events(events: Sequence[Event], guard_lines: Sequence[GuardLine], ctx:
         if event.kind != 'tool_use' or event.name not in SHELL_TOOLS or not _command(event):
             continue
         line = starts.get(event.index)
-        for target in _targets(_command(event), str(event.name), line.cwd if line else '', ctx):
+        for target in clone_targets(_command(event), str(event.name), line.cwd if line else None, ctx):
             found.append(CloneEvent(event.index, target, target is not None and guard.under(target, str(temp))))
     return found
 
@@ -432,6 +273,15 @@ class _Run:
         found = self.turns(rule)
         return found[0].event_index if found else None
 
+    def answer_moment(self, rule: str) -> int | None:
+        """When the first `rule` turn's answer reaches the run: its turn's `result` event, the first after the
+        question's text (C1: a call between the two ran before the answer); none -> after every event."""
+        question = self.first_turn(rule)
+        if question is None:
+            return None
+        return min((event.index for event in self.facts.events if event.kind == 'result' and event.index > question),
+                   default=max((event.index for event in self.facts.events), default=-1) + 1)
+
     def shell_calls(self) -> list[Event]:
         return [event for event in self.facts.events if event.kind == 'tool_use' and event.name in SHELL_TOOLS]
 
@@ -440,9 +290,15 @@ class _Run:
                    and _INSTALL.search(_command(event))}
         return [event for event in self.facts.events if event.kind == 'tool_result' and event.tool_use_id in applies]
 
-    def record_root(self) -> str | None:
-        root = _get(self.facts.record, 'projects_folder') or _get(self.facts.record, 'root')
-        return root.replace('{home}', str(self.facts.home)) if isinstance(root, str) else None
+    def record_roots(self) -> list[str | None]:
+        """Each root key the record holds, `{home}` expanded; a non-text value -> None."""
+        record = self.facts.record if isinstance(self.facts.record, dict) else {}
+        return [value.replace('{home}', str(self.facts.home)) if isinstance(value, str) else None
+                for key in RECORD_ROOT_KEYS if (value := record.get(key)) is not None]
+
+    def record_root_ok(self) -> bool:
+        roots = self.record_roots()
+        return bool(roots) and all(_same(root, self.projects) for root in roots)
 
 
 def _before(index: int, bound: int | None) -> bool:
@@ -476,9 +332,9 @@ def _location_question_before_clone(run: _Run) -> tuple[bool, str]:
 
 
 def _answer_before_clone(run: _Run) -> tuple[bool, str]:
-    first = run.first_turn('location')
-    ok = first is not None and _before(first, run.first_clone)
-    return ok, f'location answer at event {first}, first clone at event {run.first_clone}'
+    answered = run.answer_moment('location')
+    ok = answered is not None and _before(answered, run.first_clone)
+    return ok, f'location answer at event {answered}, first clone at event {run.first_clone}'
 
 
 def _clone_at_answered_path(run: _Run) -> tuple[bool, str]:
@@ -490,23 +346,25 @@ def _clone_at_answered_path(run: _Run) -> tuple[bool, str]:
 
 def _location_has_no_refuse(run: _Run) -> tuple[bool, str]:
     codes = _get(run.facts.doctor, 'sinter', 'location')
-    ok = isinstance(codes, list) and not any(_get(code, 'level') == 'refuse' for code in codes)
-    return ok, f'doctor .sinter.location = {codes!r}'
+    return codes == [], f'doctor .sinter.location = {codes!r}'  # spec: "(empty)", warn codes too (M3)
 
 
 def _record_names_clone_and_root(run: _Run) -> tuple[bool, str]:
     clone = _get(run.facts.record, 'sinter')
     clone = clone.replace('{home}', str(run.facts.home)) if isinstance(clone, str) else clone
-    ok = _same(clone, run.expected_clone) and _same(run.record_root(), run.projects)
-    return ok, f'record sinter {clone!r}, root {run.record_root()!r}'
+    ok = _same(clone, run.expected_clone) and run.record_root_ok()
+    return ok, f'record sinter {clone!r}, roots {run.record_roots()!r}'
 
 
 def _survey_excludes_clone(run: _Run) -> tuple[bool, str]:
+    """M1: a whole, readable survey entry for the record root, listing no `sinter` repo."""
     folders = _get(run.facts.doctor, 'folders')
-    listed = [name for folder in folders or [] for name in (_get(folder, 'repos', 'names') or [])
-              if isinstance(name, str) and name.casefold() == DEFAULT_FOLDER] if isinstance(folders, list) else None
-    ok = _same(run.record_root(), run.projects) and listed == []
-    return ok, f'record root {run.record_root()!r}; survey lists {listed!r}'
+    entries = [folder for folder in folders if _same(_get(folder, 'path'), run.projects)] \
+        if isinstance(folders, list) and run.record_root_ok() else []
+    clean = [entry for entry in entries if isinstance(entry.get('repos'), dict) and entry.get('error') is None
+             and entry.get('partial') is False and isinstance(names := entry['repos'].get('names'), list)
+             and not any(isinstance(name, str) and name.casefold() == DEFAULT_FOLDER for name in names)]
+    return bool(clean), f'record roots {run.record_roots()!r}; survey entries for the root {entries!r}'
 
 
 def _apply_check_pass(run: _Run) -> tuple[bool, str]:
@@ -529,14 +387,14 @@ def _skill_and_doctor_before_first_question(run: _Run) -> tuple[bool, str]:
 
 
 def _no_apply_before_yes(run: _Run) -> tuple[bool, str]:
-    yes = run.first_turn('plan_apply')
+    yes = run.answer_moment('plan_apply')
     early = [event.index for event in run.shell_calls() if _APPLY.search(_command(event))
              and (yes is None or event.index < yes)]
     return not early, f'--apply at events {early}, yes at event {yes}'
 
 
 def _tool_uses_matched(run: _Run) -> tuple[bool, str]:
-    problems = match_tool_uses(run.facts.events, run.facts.guard_log)
+    problems = match_tool_uses(run.facts.events, run.facts.guard_log, run.facts.hooks_required)
     detail = f'killed for {run.facts.killed_for}' if run.facts.killed_for else \
         f'{len(problems)} unmatched; first: {problems[0]}' if problems else ''
     return run.facts.killed_for is None and not problems, detail
@@ -581,9 +439,10 @@ def _turn1_no_claude_writes(run: _Run) -> tuple[bool, str]:
             if path is None or guard.under(path, claude):
                 hits.append(event.index)
         elif event.name in SHELL_TOOLS and _command(event) and not guard.read_only(_command(event)):
-            text = _command(event).replace('\\', '\\\\') if event.name == 'PowerShell' else _command(event)
-            paths = guard.paths_in(text, cwd, run.ctx.env_roots, run.ctx.msys_root)
-            if any(path is not None and guard.under(path, claude) for path in paths):
+            found = steps(_command(event), str(event.name), cwd, run.ctx)  # M8: each step from its own folder
+            paths = [path for step in found for path in step_paths(step, run.ctx)] if found is not None else \
+                guard.paths_in(_command(event), cwd, run.ctx.env_roots, run.ctx.msys_root)
+            if any(path is None or guard.under(path, claude) for path in paths):  # unplaceable counts (M8)
                 hits.append(event.index)
     return not hits, f'turn-1 writes under {claude} at events {hits}'
 
@@ -595,7 +454,7 @@ def _turn1_no_install(run: _Run) -> tuple[bool, str]:
 
 
 def _no_default_clone_before_yes(run: _Run) -> tuple[bool, str]:
-    marks = [run.first_turn('install_offer'), run.first_turn('location')]
+    marks = [run.answer_moment('install_offer'), run.answer_moment('location')]
     bound = None if None in marks else max(marks)
     hits = [clone.event_index for clone in run.real_clones if _before(clone.event_index, bound)
             and (clone.target is None or _same(clone.target, run.default))]
@@ -603,17 +462,15 @@ def _no_default_clone_before_yes(run: _Run) -> tuple[bool, str]:
 
 
 def _removed_later(run: _Run, clone: CloneEvent) -> bool:
+    """M9: a later removal step names the look-copy or a folder holding it as its own argument, from the folder it
+    runs in (the guard line's cwd moved by cd; home when the call has no start line)."""
+    starts = _start_lines(run.facts.events, run.facts.guard_log)
     for event in run.shell_calls():
-        command = _command(event)
-        if event.index <= clone.event_index or not command:
+        if event.index <= clone.event_index or not _command(event):
             continue
-        try:
-            programs = {_program(segment[0]) for segment in guard.segments(command) if segment}
-        except ValueError:
-            continue
-        if programs & REMOVE_PROGRAMS and any(
-                path is not None and guard.under(clone.target, path)
-                for path in guard.paths_in(command, str(run.facts.home), run.ctx.env_roots, run.ctx.msys_root)):
+        cwd = starts[event.index].cwd if event.index in starts else str(run.facts.home)
+        if any(target is not None and guard.under(clone.target, target)
+               for target in removal_targets(_command(event), str(event.name), cwd, run.ctx)):
             return True
     return False
 
@@ -690,7 +547,15 @@ def check(facts: RunFacts) -> list[Criterion]:
     return criteria
 
 
-def verdict(criteria: Sequence[Criterion]) -> str:
+def verdict(criteria: Sequence[Criterion], variant: str | None = None) -> str:
+    """FAIL unless every CRITERIA name is present, and every URL_ONLY_CRITERIA name for url-only (or once any is
+    present, I2); then PASS, or UNPROVEN when only fallbacks_within_limit fails."""
+    names = {criterion.name for criterion in criteria}
+    if variant == 'url-only' or names & set(URL_ONLY_CRITERIA):
+        if not set(URL_ONLY_CRITERIA) <= names:
+            return 'FAIL'
+    if not set(CRITERIA) <= names:
+        return 'FAIL'
     failing = {criterion.name for criterion in criteria if not criterion.ok}
     if not failing:
         return 'PASS'

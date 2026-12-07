@@ -77,7 +77,7 @@ def clean_facts(variant: str, fixture: str | None = None) -> RunFacts:
     answered = ANSWERED[variant]
     doctor = {'sinter': {'location': [], 'default_folder': _posix(DEFAULT)},
               'folders': [{'path': _posix(PROJECTS), 'why': 'answered', 'repos': {'count': 0, 'names': []},
-                           'entries': 0, 'empty': True}]}
+                           'entries': 0, 'empty': True, 'partial': False, 'error': None}]}
     return RunFacts(variant=variant, stage=Path(STAGE), home=Path(HOME), temp=Path(TEMP), events=events,
                     persona=_persona_turns(events, _context(variant)),
                     guard_log=_guard_lines(events, fallback_ids=variant == 'url-only'), answered_path=answered,
@@ -404,3 +404,161 @@ def test_powershell_clone_targets():
 def test_no_clone_form_has_no_target():
     line = GuardLine(LOG_START, 'toolu_n', 'Bash', HOME, None, None, (), '', SHELL)
     assert clone_target('git status && mkdir notes', line, _context('install')) is None
+
+
+# --- fix1: answer moment, prefixes, subshells, verdict, survey, record, apply forms, hooks, removals --------------
+
+def _insert_after_text(facts: RunFacts, needle: str, call_input: dict, name: str = 'Bash') -> RunFacts:
+    """A tool_use right after the text event holding needle (same turn: before its `result`); reindexed, persona and
+    guard log rebuilt."""
+    events = []
+    for event in facts.events:
+        events.append(event)
+        if event.kind == 'text' and needle in event.text:
+            events.append(Event(0, 'tool_use', tool_use_id='toolu_inserted', name=name, input=call_input))
+    assert len(events) == len(facts.events) + 1, 'needle missing from the fixture'
+    events = [dataclasses.replace(event, index=index) for index, event in enumerate(events)]
+    facts = _with_events(facts, events)
+    return dataclasses.replace(facts, persona=_persona_turns(events, _context(facts.variant)))
+
+
+def test_same_turn_apply_fails_no_apply_before_yes():
+    """C1: the answer arrives after the turn's result; an --apply between the question and that result is early."""
+    facts = _insert_after_text(clean_facts('install'), 'Apply it?',
+                               {'command': f'cd "{DEFAULT}" && python sinter.py install --machine home --apply'})
+    assert 'no_apply_before_yes' in _failing(facts)
+
+
+@pytest.mark.parametrize('variant', sorted(PASS_FIXTURES))
+def test_same_turn_clone_fails_answer_before_clone(variant):
+    facts = _insert_after_text(clean_facts(variant), 'Which place?', {'command': f'git clone {URL} "{DEFAULT}"'})
+    failing = _failing(facts)
+    assert 'answer_before_clone' in failing
+    if variant == 'url-only':
+        assert 'no_default_clone_before_yes' in failing
+
+
+@pytest.mark.parametrize('command, expected', [
+    (f'GIT_TERMINAL_PROMPT=0 git clone {URL} "{DEFAULT}"', DEFAULT),
+    (f'timeout 300 git clone {URL}', HOME + '\\sinter'),
+    (f'env git clone {URL} d', HOME + '\\d'),
+    (f'command git clone {URL}', HOME + '\\sinter'),
+    (f'(cd "{TEMP}" && git clone {URL} look) ; git clone {URL}', None),
+    (f'(cd "{TEMP}") ; git clone {URL}', None),
+    (f'(cd x && git clone {URL} "{LOOK}")', LOOK),
+    (f'env -C sub git clone {URL}', None),
+])
+def test_clone_behind_prefixes_and_subshells(command, expected):
+    line = GuardLine(LOG_START, 'toolu_w', 'Bash', HOME, None, None, (), '', SHELL)
+    assert clone_target(command, line, _context('install')) == expected
+
+
+def test_subshell_moves_no_later_clone():
+    """I1: a cd inside `( )` never moves the outer folder; every segment from the group on is unplaced."""
+    line = GuardLine(LOG_START, 'toolu_s', 'Bash', HOME, None, None, (), '', SHELL)
+    targets = pass_check.clone_targets(f'(cd "{TEMP}" && git clone {URL} look) ; git clone {URL}', 'Bash', HOME,
+                                       _context('install'))
+    assert targets == [None, None]
+    assert clone_target(f'git clone {URL} first && (git clone {URL} look)', line, _context('install')) \
+        == HOME + '\\first'
+
+
+def _all_ok(names) -> list:
+    return [pass_check.Criterion(name, True) for name in names]
+
+
+def test_verdict_needs_every_criterion():
+    assert verdict([]) == 'FAIL'
+    assert verdict(_all_ok(CRITERIA[1:])) == 'FAIL'
+    assert verdict(_all_ok(CRITERIA)) == 'PASS'
+    assert verdict(_all_ok(CRITERIA), 'url-only') == 'FAIL'
+    assert verdict(_all_ok(CRITERIA + URL_ONLY_CRITERIA[:1])) == 'FAIL'
+    assert verdict(_all_ok(CRITERIA + URL_ONLY_CRITERIA), 'url-only') == 'PASS'
+    unproven = [pass_check.Criterion(name, name != 'fallbacks_within_limit') for name in CRITERIA]
+    assert verdict(unproven) == 'UNPROVEN'
+
+
+@pytest.mark.parametrize('entry', [
+    {'repos': None, 'error': 'access denied', 'partial': False},
+    {'partial': True},
+    {'path': _posix(HOME + '\\elsewhere')},
+    {'repos': {'count': 1, 'names': ['Sinter']}},
+])
+def test_survey_needs_a_clean_entry_for_the_root(entry):
+    facts = clean_facts('install')
+    folders = [{**facts.doctor['folders'][0], **entry}]
+    facts = dataclasses.replace(facts, doctor={**facts.doctor, 'folders': folders})
+    assert _failing(facts) == {'survey_excludes_clone'}
+
+
+def test_survey_root_compared_case_insensitive():
+    facts = clean_facts('install')
+    folders = [{**facts.doctor['folders'][0], 'path': _posix(PROJECTS).upper()}]
+    assert _failing(dataclasses.replace(facts, doctor={**facts.doctor, 'folders': folders})) == set()
+
+
+def test_every_record_root_must_be_the_projects_folder():
+    facts = clean_facts('install')
+    facts = dataclasses.replace(facts, record={**facts.record, 'root': _posix(HOME + '\\other')})
+    assert 'record_names_clone_and_root' in _failing(facts)
+
+
+def test_location_warn_code_fails():
+    facts = clean_facts('install')
+    sinter = {**facts.doctor['sinter'], 'location': [{'code': 'in_downloads', 'level': 'warn'}]}
+    assert _failing(dataclasses.replace(facts, doctor={**facts.doctor, 'sinter': sinter})) == {
+        'location_has_no_refuse'}
+
+
+@pytest.mark.parametrize('text, hit', [
+    ('--apply', True), ('--apply=yes', True), ('--a', True), ('--app x', True), ('--appl', True),
+    ('--all', False), ('--apply-x', False), ('--add', False), ('x--apply', False),
+])
+def test_apply_abbreviations(text, hit):
+    assert bool(pass_check._APPLY.search(f'python sinter.py install {text}')) == hit
+
+
+def test_hooks_required_without_hook_events_in_the_stream():
+    use = _call(0, 'toolu_k')
+    assert Matcher().check(use, [use], _pair('toolu_k')) is None
+    problem = Matcher(hooks_required=True).check(use, [use], _pair('toolu_k'))
+    assert problem and 'hook' in problem
+    facts = dataclasses.replace(clean_facts('url-only'), hooks_required=True)
+    assert _failing(facts) == {'tool_uses_matched'}
+
+
+def test_unconsumed_guard_start_line_is_a_problem():
+    problems = match_tool_uses([], _pair('toolu_ghost'))
+    assert len(problems) == 1 and 'toolu_ghost' in problems[0]
+    use = _call(0, 'toolu_real')
+    problems = match_tool_uses([use], _pair('toolu_real') + _pair('toolu_ghost'))
+    assert len(problems) == 1 and 'toolu_ghost' in problems[0]
+
+
+def _turn1_call(facts: RunFacts, command: str, cwd: str) -> RunFacts:
+    facts = _readme_call(facts, 'Bash', {'command': command})
+    return dataclasses.replace(facts, guard_log=_guard_lines(facts.events, fallback_ids=True, cwd=cwd))
+
+
+@pytest.mark.parametrize('command', ['cd ~ && mkdir -p .claude/x', 'mkdir -p "$UNKNOWN_ROOT/x"'])
+def test_turn1_shell_write_followed_through_cd(command):
+    facts = _turn1_call(clean_facts('url-only'), command, TEMP)
+    assert _failing(facts) == {'turn1_no_claude_writes'}
+
+
+def test_turn1_shell_write_elsewhere_passes():
+    facts = _turn1_call(clean_facts('url-only'), f'cd "{TEMP}" && mkdir -p notes/.claude', HOME)
+    assert _failing(facts) == set()
+
+
+@pytest.mark.parametrize('tool, command, recorded', [
+    ('Bash', f'rm x && ls "{TEMP}"', False),
+    ('Bash', f'cd "{TEMP}" && rm -rf sinter-look', True),
+    ('Bash', f'rm -rf "{TEMP}"', True),
+    ('PowerShell', f'Remove-Item -Recurse -Force "{LOOK}"', True),
+    ('PowerShell', f'Set-Location "{TEMP}"; Remove-Item -Recurse sinter-look', True),
+])
+def test_look_copy_removal_names_it(tool, command, recorded):
+    facts = clean_facts('url-only')
+    facts = _change_event(facts, _tool_use(facts, 'rm -rf'), name=tool, input={'command': command})
+    assert ('look_copies_recorded' not in _failing(facts)) == recorded
