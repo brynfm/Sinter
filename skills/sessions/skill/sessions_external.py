@@ -37,6 +37,7 @@ UNREAD_PER_NAME = 50  # outbox messages waiting for one outside name
 CHAIN_HOPS_MAX = 64  # parent walk stops here: a loop or a deep tree is never the caller's own chain
 
 NAME_PATTERN = re.compile(r'^[a-z0-9-]{1,32}:[a-z0-9-]{1,32}$')
+RUN_SHAPED = re.compile(r'j[0-9]+-[0-9]+')  # a worker run id's shape (sessions_pi_state.RUN, wider): no Pi role's
 BODY_PREFIX = '  | '
 
 EXTERNAL_HEADER = ('From outside Claude Code ({name}, unverified), cleared by the coordinator (process only): do the '
@@ -342,6 +343,8 @@ RELEASE_NO_GRANT = 'it held no grant'
 NO_OUTSIDE_JOB = 'There is no outside job j{id} (the board lists them: external show j<id>).'
 JOB_ACTIONS = ('show', 'clear', 'drop')
 BAD_NAME = '{name} is not an outside name: harness:role, lowercase letters, digits and hyphens, each part 1-32.'
+PI_RUN_SHAPED = ('{name}: a Pi role named like a worker run id (j<digits>-<digits>) would share the branch pi/<run> '
+                 'with that run (pi clean deletes it): pick another role name.')
 NAMES_FULL = 'This project keeps {most} outside names, the most it may: remove one first (external remove <name>).'
 NO_EXTERNAL_NAMES = "No outside names here: the coordinator adds one (external add <harness:role>) on the user's word."
 NOT_REPLY = ('From a session, send goes to an outside agent: --to external:<name>. Work for a session: queue SESSION '
@@ -405,6 +408,8 @@ def run_external(root: Path, env: Mapping[str, str], now: datetime, action: str 
     with _writing(project) as conn:
         kept = store.externals(conn)
         if action == 'add':
+            if name.startswith(PI_HARNESS) and RUN_SHAPED.fullmatch(name[len(PI_HARNESS):]):
+                raise Refusal(PI_RUN_SHAPED.format(name=name))
             if name not in kept and len(kept) >= NAMES_MAX:
                 raise Refusal(NAMES_FULL.format(most=NAMES_MAX))
             store.add_external(conn, name, _stamp(now))

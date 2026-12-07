@@ -307,6 +307,21 @@ def test_join_leave_touch_only_the_project(harness, board, tmp_path, monkeypatch
 
 # -- the paste-once text ---------------------------------------------------------------------------------------------
 
+@pytest.mark.parametrize('role', ['j12-1', 'j0-0', 'j7-12'])
+def test_pi_role_shaped_like_a_run_id_refused(crewed, capsys, role):
+    """A Pi role's branch is pi/<role>, a worker run's pi/j<n>-<k>: a role named like a run id would let `pi clean
+    <run> --force` delete the role's branch. Refused at add, nothing kept; other harnesses and other shapes pass."""
+    def add(name):
+        return external.run_external(crewed, me(crewed, sid=SID_C, pid=102), NOW, 'add', name, state_of=alive,
+                                     in_chain=lambda pid: pid == 102)
+    with pytest.raises(external.Refusal) as refused:
+        add(f'pi:{role}')
+    assert str(refused.value) == external.PI_RUN_SHAPED.format(name=f'pi:{role}')
+    with sessions_directory._reading(project(crewed)) as conn:
+        assert f'pi:{role}' not in external.store.externals(conn)
+    assert not external.RUN_SHAPED.fullmatch('j12-builder')
+
+
 def test_external_add_prints_paste_text(harness, crewed, capsys, monkeypatch):
     prefix = crewed / 'skill' / harness.harness.prefix_file.name
     prefix.parent.mkdir()
