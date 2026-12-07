@@ -1,7 +1,9 @@
 """T4b-M8: `worktrees` and a left Pi role's tree (`.claude/worktrees/pi-<role>` on `pi/<role>`, as join makes it):
 listed `left` once pi:<role> is off the externals list; `--clean pi-<role>` removes it and its branch only when the tree
 is clean and the branch tip is landed (on main, or recorded landed by land --branch); else kept with why; a role still
-listed refuses; a bare --clean never touches it. Real git repositories; the database in the temp folder."""
+listed refuses; a bare --clean never touches it. Ignored files are named as agent trees' are (j380 M1): a listing keeps
+a tree holding ignored files that are not build output, a named clean lists them, then removes them with it. Real git
+repositories; the database in the temp folder."""
 import json
 import subprocess
 from datetime import datetime, timezone
@@ -12,6 +14,8 @@ import pytest
 import sessions
 import sessions_land_branch as branch_land
 import sessions_store as store
+import sessions_worktrees
+import sessions_worktrees_pi
 
 NOW = datetime.now(timezone.utc)
 STAMP = '2026-12-07T09:00:00Z'
@@ -29,7 +33,7 @@ def repo(tmp_path):
     git(root, 'config', 'user.email', 'test@example.com')
     git(root, 'config', 'user.name', 'test')
     git(root, 'config', 'core.autocrlf', 'false')
-    (root / '.gitignore').write_text('.claude/\n', encoding='utf-8')
+    (root / '.gitignore').write_text('.claude/\ntemp/\ntarget/\n', encoding='utf-8')
     git(root, 'add', '.')
     git(root, 'commit', '-q', '-m', 'base')
     with sessions._writing(root) as conn:
@@ -117,3 +121,103 @@ def test_a_role_still_listed_refuses(repo, capsys):
     with pytest.raises(sessions.Refusal, match='pi:keeper is still on the externals list'):
         run(repo, clean=True, names=['pi-keeper'])
     assert path.exists() and 'pi/keeper' in branches(repo)
+
+
+def landed_tree(repo: Path, role: str = 'mapper') -> Path:
+    """A left role's tree whose branch is on main, clean."""
+    path = pi_tree(repo, role, 'map\n')
+    git(repo, 'merge', '-q', '--ff-only', f'pi/{role}')
+    leave(repo, role)
+    return path
+
+
+def pi_line(out: str, folder: str = 'pi-mapper') -> str:
+    return next(line for line in out.splitlines() if line.lstrip().startswith(folder))
+
+
+def test_ignored_notes_named_in_the_listing_and_listed_before_a_named_clean_deletes_them(repo, capsys):
+    """j380 M1: as agent trees: ignored files that are not build output keep the tree in a listing, named; a named
+    clean lists them (count, bytes, paths), then removes them with the tree."""
+    path = landed_tree(repo)
+    (path / 'temp').mkdir()
+    (path / 'temp' / 'notes.md').write_bytes(b'kept notes\n')  # 11 bytes on every platform
+    assert run(repo) == 0
+    line = pi_line(capsys.readouterr().out)
+    assert 'kept: ignored files that are not build output: temp/' in line and '--clean pi-mapper' in line, line
+    assert run(repo, names=['pi-mapper']) == 0  # named, no --clean: what would go, measured
+    line = pi_line(capsys.readouterr().out)
+    assert 'removable (ignored content goes with it: 1 file, 11 bytes: temp/)' in line, line
+    assert path.exists()
+    assert run(repo, clean=True, names=['pi-mapper']) == 0
+    out = capsys.readouterr().out
+    assert 'ignored files deleted with pi-mapper: 1 file, 11 bytes' in out and '    temp/' in out, out
+    assert 'removed (ignored content deleted: temp/)' in pi_line(out), out
+    assert not path.exists() and 'pi/mapper' not in branches(repo)
+
+
+def test_build_output_alone_does_not_keep_the_tree_and_is_named(repo, capsys):
+    path = landed_tree(repo)
+    (path / 'target').mkdir()
+    (path / 'target' / 'x.o').write_bytes(b'obj')
+    assert run(repo) == 0
+    line = pi_line(capsys.readouterr().out)
+    assert 'removable (ignored content goes with it: target/): --clean pi-mapper' in line, line
+
+
+def test_a_pending_landing_keeps_the_tree_and_branch(repo, capsys):
+    """j380 M4: the record names the tip landed, but a landing is in flight (pending): not landed, nothing removed."""
+    path = pi_tree(repo, 'mapper', 'map\n')
+    tip = git(repo, 'rev-parse', 'pi/mapper').strip()
+    base = git(repo, 'rev-parse', 'main').strip()
+    git(repo, 'cherry-pick', '-x', 'pi/mapper')
+    record = branch_land.branch_record_path(repo / '.git', 'mapper')
+    record.parent.mkdir(parents=True, exist_ok=True)
+    pending = {'sha': tip, 'head': tip, 'base': base, 'at': STAMP}
+    record.write_text(json.dumps({'landed': [tip], 'pending': pending}), encoding='utf-8')
+    leave(repo, 'mapper')
+    assert run(repo, clean=True, names=['pi-mapper']) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and 'pi/mapper' in branches(repo)
+    assert 'kept' in out and 'not landed' in out and 'removed' not in out, out
+
+
+def test_a_tree_on_another_branch_is_kept(repo, capsys):
+    path = landed_tree(repo)
+    git(path, 'switch', '-q', '-c', 'other')
+    assert run(repo, clean=True, names=['pi-mapper']) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and {'pi/mapper', 'other'} <= branches(repo)
+    assert 'kept: on other, not its own pi/mapper' in out, out
+
+
+def test_a_commit_after_the_judging_keeps_the_branch(repo, capsys, monkeypatch):
+    """j380 M4: landed when judged; a commit reaches pi/mapper while the tree goes: the second check keeps the
+    branch (its tip is no longer landed)."""
+    path = landed_tree(repo)
+    real_git = sessions_worktrees_pi._git
+
+    def git_then_commit(cwd, *args, **kwargs):
+        ran = real_git(cwd, *args, **kwargs)
+        if args[:2] == ('worktree', 'remove'):
+            tree = git(repo, 'rev-parse', 'pi/mapper^{tree}').strip()
+            late = git(repo, 'commit-tree', tree, '-p', 'pi/mapper', '-m', 'late').strip()
+            git(repo, 'update-ref', 'refs/heads/pi/mapper', late)
+        return ran
+    monkeypatch.setattr(sessions_worktrees_pi, '_git', git_then_commit)
+    assert run(repo, clean=True, names=['pi-mapper']) == 0
+    out = capsys.readouterr().out
+    assert not path.exists() and 'pi/mapper' in branches(repo)
+    assert 'removed; branch pi/mapper kept' in out and 'not landed' in out, out
+
+
+def test_workspace_route_cleans_a_named_left_tree(repo, capsys):
+    """j380 M4: from a workspace board root (`Style: workspace` agreement) a named pi-<role> goes to run_named too."""
+    rules = repo / '.claude' / 'rules'
+    rules.mkdir(parents=True, exist_ok=True)
+    (rules / 'sessions.md').write_text('<!-- /sessions agreement for: Robin -->\nStyle: workspace\n# Working\n',
+                                       encoding='utf-8')
+    assert sessions_worktrees.workspace_root(repo) == repo  # the workspace route, not the one-repository one
+    path = landed_tree(repo)
+    assert run(repo, clean=True, names=['pi-mapper']) == 0
+    assert not path.exists() and 'pi/mapper' not in branches(repo)
+    assert 'removed' in pi_line(capsys.readouterr().out)
