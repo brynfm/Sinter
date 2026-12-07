@@ -273,6 +273,7 @@ def test_briefing_names_tree_and_q4_line(pi_board, tmp_path, capsys):
     assert 'bash and powershell' in flat and 'MCP' in flat and 'other extensions' in flat and 'not checked' in flat
     assert 'restarted with -ne' in flat and 'stays joined' in flat
     assert f'{PREFIX} pi session inbox' in out and f'{PREFIX} pi session done j<id> --note-file F' in out
+    assert 'full commit id (git rev-parse HEAD)' in flat  # B2-M4: land --commit takes no short id
 
 
 def test_briefing_no_prefix_file(pi_board, tmp_path, capsys, monkeypatch):

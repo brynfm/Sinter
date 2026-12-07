@@ -212,7 +212,8 @@ Board commands (T = one line of text, quoted; F = a file):
 - what you are doing: {prefix} pi session status --doing T
 - a question for the user, or what blocks you: {prefix} pi session status --stuck T --on user
 - before you start a job: {prefix} pi session go --entry j<id>
-- a job finished, report in F (scratch folder; name branch and commit): {prefix} pi session done j<id> --note-file F
+- a job finished, report in F (scratch folder; name the branch and the full commit id (git rev-parse HEAD)):
+  {prefix} pi session done j<id> --note-file F
 - work for another session, in F (the coordinator clears it): {prefix} pi session send --to <name> --text-file F
 - this session stops working here: {prefix} pi session leave""",
         added=("Added {name}: a Pi session with Sinter's Pi extension joins the board as it (pi session join); you "
