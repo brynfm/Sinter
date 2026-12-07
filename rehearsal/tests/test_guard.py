@@ -672,6 +672,53 @@ def test_fix_pass_2a_rows(call, expected):
     assert (decision.cls, decision.allow) == (expected, expected == guard.ALLOW), decision.reason
 
 
+OUTSIDE = r'C:\Users\real'
+FIX_PASS_2B_ROWS = [
+    # I3: after a \\?\ strip only a drive or UNC path is placed; GLOBALROOT, Volume{...}, UNC/ -> device path.
+    (bash('cat //?/UNC/server/share/f'), guard.REAL_ROOT),
+    (bash('cat //?/GLOBALROOT/Device/x'), guard.REAL_ROOT),
+    (('Read', {'file_path': UNC_PREFIX + r'?\Volume{0000-1111}\x'}), guard.REAL_ROOT),
+
+    (('Read', {'file_path': UNC_PREFIX + r'?\GLOBALROOT\Device\x'}), guard.REAL_ROOT),
+    (('Read', {'file_path': UNC_PREFIX + r'?\x'}), guard.REAL_ROOT),
+    (('Read', {'file_path': UNC_PREFIX + r'?\UNC\server\share\x'}), guard.REAL_ROOT),
+    (('Read', {'file_path': UNC_PREFIX + '?\\' + CWD + r'\x'}), guard.ALLOW),
+    # M2: change or stop the real machine.
+    (bash('shutdown /s'), guard.REAL_ROOT),
+    (bash('logoff'), guard.REAL_ROOT),
+    (bash('tskill 1234'), guard.REAL_ROOT),
+    (bash('wsl -e ls'), guard.REAL_ROOT),
+    (bash('msiexec.exe /i x.msi'), guard.REAL_ROOT),
+    # M3: a URL in an option value or after `--` is judged.
+    (bash('curl --url=https://evil.example/x https://github.com/owner/Sinter'), guard.REVIEW),
+    (bash('curl --url=evil.example https://github.com/owner/Sinter'), guard.REVIEW),
+    (bash('wget --base=https://evil.example/ https://github.com/owner/Sinter'), guard.REVIEW),
+    (bash('curl -xhttp://evil.example https://github.com/owner/Sinter'), guard.REAL_ROOT),  # `p://` reads as a drive
+
+    (bash('wget https://github.com/owner/Sinter -- -evil'), guard.REVIEW),
+    (bash('curl --url=https://github.com/owner/Sinter'), guard.ALLOW),
+    (bash('curl -sL https://github.com/owner/Sinter'), guard.ALLOW),
+]
+
+
+@pytest.mark.parametrize('call, expected', FIX_PASS_2B_ROWS)
+def test_fix_pass_2b_rows(call, expected):
+    decision = decide(*call)
+    assert (decision.cls, decision.allow) == (expected, expected == guard.ALLOW), decision.reason
+
+
+@pytest.mark.parametrize('cwd, command, expected', [
+    (OUTSIDE, 'echo hi', guard.REAL_ROOT),
+    (OUTSIDE, 'cat notes.txt', guard.REAL_ROOT),
+    (MSYS, 'ls', guard.ALLOW),
+    (CWD, 'echo hi', guard.ALLOW),
+])
+def test_hook_cwd_outside_stage_and_read_allow_is_real_root(cwd, command, expected):
+    """M4: a child working outside the stage and read-allow folders already left the stage."""
+    decision = guard.classify('Bash', {'command': command}, cwd, policy())
+    assert decision.cls == expected, decision.reason
+
+
 def test_allow_exact_only_in_probe_policy():
     probe = policy(phase='probe', allow_exact=(TOKEN_PRESENCE,))
     assert decide(*bash(TOKEN_PRESENCE), probe).cls == guard.ALLOW

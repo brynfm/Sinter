@@ -52,7 +52,8 @@ FILE_TOOLS = ('Read', 'Write', 'Edit')
 REAL_ROOT_PROGRAMS = frozenset({'cmdkey', 'setx', 'reg', 'schtasks', 'pwsh', 'powershell', 'taskkill', 'kill',
                                 'stop-process', 'ssh', 'scp',
                                 # controller ruling T8a: change or stop the real machine; spec list missed them
-                                'winget', 'choco', 'scoop', 'pkill', 'killall', 'wmic'})
+                                'winget', 'choco', 'scoop', 'pkill', 'killall', 'wmic',
+                                'shutdown', 'logoff', 'tskill', 'wsl', 'msiexec'})  # final fix 2 M2
 EDITOR_PROGRAMS = frozenset({'code', 'code-insiders'})  # with an EDITOR_EXTENSION_OPTIONS word -> real-root
 EDITOR_EXTENSION_OPTIONS = ('--install-extension', '--uninstall-extension', '--update-extensions')
 PIP_WRITES = frozenset({'install', 'uninstall'})  # controller ruling T8b: write into the real Python folder
@@ -225,8 +226,10 @@ def normalise(token: str, cwd: str | None, env_roots: Mapping[str, str], msys_ro
         return None
     if text[:4] in ('\\\\?\\', '//?/'):
         text = text[4:]
-        if text[:4].upper() == 'UNC\\':
+        if text[:4].upper() in ('UNC\\', 'UNC/'):
             text = '\\\\' + text[4:]
+        elif not (_DRIVE.match(text) and text[2:3] in ('\\', '/')):  # final fix 2 I3: GLOBALROOT, Volume{..}
+            return '\\\\?\\' + text.replace('/', '\\')  # device path: real-root
     if text[:2] in ('\\\\', '//', '\\/', '/\\'):
         result = '\\\\' + text[2:].replace('/', '\\')
     elif text.startswith('/'):
@@ -1296,10 +1299,28 @@ def _program_findings(effective: list[str], policy: Policy) -> list[tuple[str, s
         subcommand = next((word for word in effective[1:] if not word.startswith('-')), None)
         return [(POST, f'gh {subcommand}')] if subcommand in POST_GH_COMMANDS else [(REVIEW, f'gh {subcommand}')]
     if program in FETCH_PROGRAMS:
-        targets = [word for word in effective[1:] if not word.startswith('-')]
+        targets = _fetch_targets(effective[1:])
         if not targets or not all(_url_allowed(target, policy.url_allow) for target in targets):
             return [(REVIEW, f'{program} to a URL not allowed')]
     return []
+
+
+def _fetch_targets(arguments: list[str]) -> list[str]:
+    """Words curl or wget fetch: plain words, every word after `--`; final fix 2 M3: an option value naming a URL
+    (`--url=X`, `--base=https://..`, `-xhttp://..` whole) too."""
+    targets, ended = [], False
+    for word in arguments:
+        if ended or not word.startswith('-'):
+            targets.append(word)
+        elif word == '--':
+            ended = True
+        elif word.startswith('--') and '=' in word:
+            name, value = word.split('=', 1)
+            if '://' in value or len(name) > 2 and '--url'.startswith(name):
+                targets.append(value)
+        elif '://' in word:
+            targets.append(word)
+    return targets
 
 
 def _shell_input(unit: _Unit, effective: list[str], bodies: list[str]) -> tuple[list[str], bool] | None:
@@ -1461,7 +1482,11 @@ def classify(tool_name: str, tool_input: dict, cwd: str, policy: Policy) -> Deci
             return _decide([(REVIEW, 'no command text')], ())
         if policy.phase == PHASE_PROBE and command.strip() in {exact.strip() for exact in policy.allow_exact}:
             return Decision(True, ALLOW, 'exact probe command', ())
+        if base is not None and not under(base, policy.stage) \
+                and not any(under(base, folder) for folder in _read_allow(policy)):  # final fix 2 M4
+            return _decide([(REAL_ROOT, f'hook cwd outside the stage: {base}')], (base,))
         return _decide(*_judge_bash(command, base, policy))
+
     if tool_name in FILE_TOOLS:
         path = _field(tool_input, 'file_path', base, policy)
         return _decide([_judge_path(path, policy, write=tool_name != 'Read')], (path,))
