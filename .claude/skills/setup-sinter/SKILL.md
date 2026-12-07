@@ -69,9 +69,9 @@ a. Template, a kind list: Windows with plugins `windows`; Linux on copies `linux
    `machines/<name>.json`.
 b. Projects folder `<root>`. List doctor's `.folders[].path` with `.folders[].why`, `.folders[].entries` and
    `.folders[].repos.count` (`.folders[].repos.names`; `.folders[].partial` true = survey cut short). Recommend the
-   one with most repos; none holds a repo: `<home>/dev`, even when Sinter's parent is listed. Existing folder: used as it is, nothing made
-   inside. New folder: made on yes, before the plan (`--root` must exist). Not sandboxed: `mkdir` it now.
-   Sandboxed: hand them `mkdir -p "<root>"` as its own command for their terminal; wait until they say it ran.
+   one with most repos; none holds a repo: `<home>/dev`, even when Sinter's parent is listed. Existing folder: used as
+   it is, nothing made inside. New folder: made on yes, before the plan (`--root` must exist). Not sandboxed: `mkdir` it
+   now. Sandboxed: hand them `mkdir -p "<root>"` as its own command for their terminal; wait until they say it ran.
 c. VS Code: "Is VS Code on this machine, or on another (Remote-SSH)?" Another = `"remote": true` (fonts install
    where the window is: INSTALL.md step 6). Extensions: the template's `vscode_extensions` (Sinter's `sinter.sinter`,
    `anthropic.claude-code`); any other id in the template: ask.

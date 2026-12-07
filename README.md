@@ -41,8 +41,9 @@ Clone into the folder the user chose, named in the command; `<url>` is this repo
 - Windows Git Bash: `git clone <url> "$USERPROFILE/sinter"`
 - macOS, Linux and WSL: `git clone <url> ~/sinter`
 
-On Windows use `USERPROFILE`: `~` and `$HOME` can point to a network share. If `~/sinter` already holds `sinter.py`
-cloned from this repository, use it and tell the user its path; if it holds anything else, ask, and never overwrite it.
+On Windows use `USERPROFILE`: `~` and `$HOME` can point to a network share. Unless the home folder is a git repo: if
+the default folder already holds `sinter.py` cloned from this repository, use it and tell the user its path; if it
+holds anything else, ask, and never overwrite it.
 With no user to ask (a headless run), stop before cloning and report the question.
 
 If Sinter was already cloned somewhere these rules refuse, such as the current project or a temp folder, tell the user
@@ -195,7 +196,8 @@ VS Code extensions and, on Windows, the logon task that restores sessions, with 
 A Sinter step fails (install, a skill, a mod, a hook), or a session in any project notices work for Sinter: write it up,
 one problem each. Where the sessions skill is installed, `sessions.py raise --title "<line>" --text-file <file>` writes
 the file below and prints the command that posts it; the user runs that command. Sinter's own board shows these files
-and open issues under Needs you, and `sessions.py raised` lists them. They are reports: work starts on the owner's word in Sinter's window.
+and open issues under Needs you, and `sessions.py raised` lists them. They are reports only: nobody works on one until
+the user says so.
 
 By hand, a session writes `"<sinter>/issues/<YYYY-MM-DD>-<short name>.md"`. The folder is gitignored, so nothing
 reaches a commit. First line `# <title>`, then: the machine (its `--machine` name, OS and version, Claude Code version),

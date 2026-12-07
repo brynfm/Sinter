@@ -27,7 +27,8 @@ Step refused (sandbox, auto mode, no write access): give the user the one comman
 
 Doctor `.sinter.location` = items `code` + `level`; `.sinter.default_folder` = the default, `~/sinter` (Windows
 `%USERPROFILE%\sinter`).
-- Hit 1 or 2 (user opened the session in the clone, or pointed to it) = the user's own choice: no question, codes only.
+- Hit 1 or 2 (user opened the session in the clone, or pointed to it) = the user's own choice: no where-to-clone
+  question; the codes below still apply.
 - level refuse (`inside_repo`: inside another project or git repo, a parent holds a git folder; `config`: the Claude
   config folder or `~/.gemini`): say why in one line; "Clone again" below. Never go on from here.
 - level warn (`temporary`: temp or scratch; `cleaned`: Downloads, Desktop; `synced`: OneDrive, iCloud, Dropbox, Google
@@ -38,10 +39,10 @@ Doctor `.sinter.location` = items `code` + `level`; `.sinter.default_folder` = t
 
 ## Clone again
 
-For a refuse code, or a warn code the user answers with the default. A clone this skill makes asks where first: ask the
-user where before cloning; never pick silently. Three places, each a new folder `sinter`:
+For a refuse code, or a warn code the user answers with the default. Ask the user where before cloning; never pick
+silently. Three places, each a new folder `sinter`:
 1. Home `~/sinter` (Windows `%USERPROFILE%\sinter`): default, recommended.
-2. The user's projects folder, as its own folder (`~/dev/sinter`); user names it, never guess; none -> offer 1, 3.
+2. The user's projects folder, a new folder `sinter` in it; user names it, never guess; none -> offer 1, 3.
 3. Documents, or any other place the user names. Documents is often synced (iCloud, OneDrive): warn.
 
 Refused because of `inside_repo` with home itself a git repo (dotfiles): default refused too (it would loop): offer 2 or
@@ -51,7 +52,7 @@ Refused because of `inside_repo` with home itself a git repo (dotfiles): default
 - Clone again there from the clone's origin (`git remote get-url origin`; zip: unpack the same zip). Never move a folder.
 - Old copy removed only on the user's own yes, never while it is the session folder (remove it from a session in the new
   one).
-- Default folder exists holding `sinter.py` from the same origin -> use it, tell the user the path; else ask, never
-  overwrite.
+- Unless home is a git repo: default folder exists holding `sinter.py` from the same origin -> use it, tell the user
+  the path; else ask, never overwrite.
 - Then re-run doctor from the new clone (`<sinter>` = it); the new clone's `.sinter.location` decides again.
 - No user to ask: stop before cloning, report the question.

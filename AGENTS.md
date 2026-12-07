@@ -9,7 +9,7 @@ Sinter = setup kit for Claude Code and Google Antigravity; nothing on its own in
 
 - Ask the user where to clone before cloning; never pick silently. Three places, each a new folder `sinter`:
   1. home `~/sinter`: default, recommended.
-  2. user's projects folder, as its own folder (`~/dev/sinter`); user names it, never guess; none -> offer 1, 3.
+  2. user's projects folder, a new folder `sinter` in it; user names it, never guess; none -> offer 1, 3.
   3. Documents, or any other place the user names. Documents is often synced (iCloud, OneDrive): warn.
 - Refuse (say why in one line, ask again): inside another project or git repo (a parent holds `.git`), the Claude
   config folder, `~/.gemini`. Home itself a git repo (dotfiles) -> default refused too: offer projects folder or
@@ -22,7 +22,8 @@ Sinter = setup kit for Claude Code and Google Antigravity; nothing on its own in
   - Windows Git Bash: `git clone <url> "$USERPROFILE/sinter"`
   - macOS, Linux, WSL: `git clone <url> ~/sinter`
   - Windows: `USERPROFILE`, never `~` or `$HOME` (may be a network share).
-- `~/sinter` holds `sinter.py` from the same origin -> use it, tell the user the path; else ask, never overwrite.
+- Unless home is a git repo: the default folder holds `sinter.py` from the same origin -> use it, tell the user the
+  path; else ask, never overwrite.
 - No user to ask (headless): stop before cloning, report the question.
 - Already cloned where refused (cwd project, temp): say why; ask where again (three places); clone again there from the
   same origin (zip: unpack the same zip); never move a folder; old copy removed only on the user's yes, never while it

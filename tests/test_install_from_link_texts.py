@@ -6,6 +6,7 @@ from pathlib import Path
 
 from helpers import ROOT
 from sinterlib.location import DEFAULT_FOLDER, LEVELS
+from test_setup_skill import SKILL_LIMIT  # one source: never raised
 
 README = ROOT / 'README.md'
 INSTALL = ROOT / 'INSTALL.md'
@@ -204,9 +205,6 @@ def test_coder_default_is_default_folder():
     assert '(default `~/' + DEFAULT_FOLDER + '`)' in coder
     script = (ROOT / 'scripts' / 'coder-start.sh').read_text(encoding='utf-8')
     assert 'dir=$HOME/' + DEFAULT_FOLDER in script
-
-
-SKILL_LIMIT = 13798  # tests/test_setup_skill.py: never raised
 
 
 def elsewhere() -> str:

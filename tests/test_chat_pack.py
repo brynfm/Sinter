@@ -1939,7 +1939,7 @@ def test_no_private_names_list_builds_and_says_the_scan_was_skipped(tmp_path, se
     (folder / 'private-names.local.txt').unlink()
     lines = chat_pack.build(folder, tmp_path / 'out', NOW, None)
     assert SKIP_LINE in lines
-    assert 'Not run' in lines[0] and lines[1].startswith('SHA-256 sinter-chat.zip ')
+    assert any(line.startswith('SHA-256 sinter-chat.zip ') for line in lines)  # validate's line: other tests
     assert len(list((tmp_path / 'out').iterdir())) == 1
 
 
