@@ -10,7 +10,6 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
-import os
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -18,7 +17,7 @@ from pathlib import Path
 import outside_hook_core as core
 import sessions_store as store
 from outside_hook_core import PI_PREFIX
-from sessions_base import _age, AG_PREFIX, _one_line, _parse_moment, Refusal, _stamp, STUCK_ON_WORDS
+from sessions_base import _age, AG_PREFIX, _one_line, _parse_moment, _real, Refusal, _stamp, STUCK_ON_WORDS
 from sessions_files import load_session_files, _reading, SessionFile
 from sessions_state import env_value, state_dir
 
@@ -176,10 +175,21 @@ def row_state(folder: Path, row_id: str, project: Path, today: str | None = None
     return _state_from(data, project, today)
 
 
+def ours(data: dict, project: Path) -> bool:
+    """Whether a state's `project` names `project`: both as real paths (A-M8: the hook writes its realpath; a caller
+    may reach the folder through a junction, subst drive or 8.3 name). Not a path: False."""
+    written = data.get(core.KEY_PROJECT)
+    if not isinstance(written, str):
+        return False
+    try:
+        return written == str(project) or _real(Path(written)) == _real(project)
+    except (OSError, ValueError):
+        return False
+
+
 def _state_from(data: object, project: Path, today: str | None) -> ChatState:
     """row_state's reading of a state file's parsed text."""
-    if not isinstance(data, dict) or not isinstance(data.get(core.KEY_PROJECT), str) \
-            or os.path.normcase(data[core.KEY_PROJECT]) != os.path.normcase(str(project)):
+    if not isinstance(data, dict) or not ours(data, project):
         return UNSEEN
     seen, model, extension, successor, ended = (
         value if isinstance(value, str) else None for value in (data.get(key) for key in (
@@ -208,13 +218,12 @@ def write_bound(folder: Path, row_id: str, project: Path, bound: Bound | None,
                 data = None
             if check is not None and not check(_state_from(data, project, None)):
                 return False
-            ours = isinstance(data, dict) and isinstance(data.get(core.KEY_PROJECT), str) \
-                and os.path.normcase(data[core.KEY_PROJECT]) == os.path.normcase(str(project))
+            mine = isinstance(data, dict) and ours(data, project)
             if bound is None:
-                if not ours or core.KEY_BOUND not in data:
+                if not mine or core.KEY_BOUND not in data:
                     return True
                 data = {key: value for key, value in data.items() if key != core.KEY_BOUND}
-            elif ours:
+            elif mine:
                 data = {**data, core.KEY_BOUND: {core.BOUND_NAME: bound.name, core.BOUND_TREE: bound.tree}}
             else:
                 raise Refusal(STATE_UNWRITTEN.format(path=path.as_posix()))

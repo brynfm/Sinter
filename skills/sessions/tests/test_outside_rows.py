@@ -4,6 +4,7 @@ on the board (`piSessions[]`, a text block) and never a closed Claude session; i
 Every run on a temp project, a temp {pi_state} (conftest) and a temp AG state folder; never ~/.pi or ~/.gemini."""
 import hashlib
 import json
+import os
 from datetime import timedelta
 
 import pytest
@@ -128,6 +129,31 @@ def test_pi_busy_quiet_stale(board, tmp_path):
     path.write_text('{', encoding='utf-8')
     assert outside.row_state(pi_state(tmp_path), PI_ROW, board) == outside.UNSEEN
     assert outside.row_state(pi_state(tmp_path), 'not a row', board) == outside.UNSEEN
+
+
+def linked(target, link):
+    """`link` a junction (Windows: no privilege needed) or symlink to `target`; the test skips when neither can be
+    made."""
+    try:
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            os.symlink(target, link, target_is_directory=True)
+    except (OSError, ImportError, AttributeError) as error:
+        pytest.skip(f'no junction or symlink here: {error}')
+    return link
+
+
+def test_project_through_another_spelling_reads_the_row(board, tmp_path):
+    """A-M8: the hook writes `project` as its realpath; a Claude caller whose root is spelled another way (a junction,
+    subst drive, 8.3 name) still reads the row, and write_bound(None) clears its `bound`."""
+    other = linked(board, tmp_path / 'acme-link')
+    state_file(tmp_path, os.path.realpath(board), seenAt=moment(NOW), busy=True,
+               bound={core.BOUND_NAME: NAME, core.BOUND_TREE: str(board)})
+    assert outside.row_state(pi_state(tmp_path), PI_ROW, other).busy is True
+    assert outside.write_bound(pi_state(tmp_path), PI_ROW, other, None) is True
+    assert core.KEY_BOUND not in json.loads(core.state_file(pi_state(tmp_path), PI_ROW).read_text(encoding='utf-8'))
 
 
 def test_row_state_reads_pi_keys(board, tmp_path):
