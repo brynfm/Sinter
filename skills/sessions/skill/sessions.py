@@ -133,6 +133,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_updates            updates: Anthropic's changelog and model table against what Sinter relies on (j18)
     sessions_strays             strays: tool calls running long, anything holding many handles (CIDE #23)
     sessions_worktrees          worktrees: agent worktrees, cleaned once merged (CIDE #22)
+    sessions_worktrees_pi       worktrees: left Pi role trees, cleaned once clean and landed (T4b-M8)
     sessions_rename             rename-project: Sinter's stores follow a project folder rename (j187)
     sessions_rename_names       rename-names: session names in each project's sessions.db take a new prefix (j285)
     sessions_tokens_read        tokens: transcript lines -> input token sums per category (j743)
@@ -1357,7 +1358,7 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
           sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
-          sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_pi_board, sessions_pi,
+          sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_pi_board, sessions_pi, sessions_worktrees_pi,
           sessions_pi_server_stop)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 

@@ -622,8 +622,9 @@ def _open_verdict(tree: AgentWorktree, now: float) -> str:
 
 
 def _report(main: Path, into: str, trees: list[AgentWorktree], checked_out: set[str], stamp: float, clean: bool,
-            names: Sequence[str]) -> None:
-    """One repository's block: --clean's work, each tree with its verdict, then agent branches with no worktree."""
+            names: Sequence[str], boards: Sequence[Path] = ()) -> None:
+    """One repository's block: --clean's work, each tree with its verdict, agent branches with no worktree, then left
+    Pi role trees (sessions_worktrees_pi; never cleaned here). `boards`: databases beside main's to read roles from."""
     if clean:
         _clean(main, into, trees, stamp)
     if trees:
@@ -645,6 +646,9 @@ def _report(main: Path, into: str, trees: list[AgentWorktree], checked_out: set[
         orphans = _orphans(main, into, checked_out)
         if orphans:
             print(f"Agent branches with no worktree: {'; '.join(orphans)}. A merged one can go: git branch -D NAME.")
+        from sessions_worktrees_pi import left_lines  # function level: it imports the land modules
+        for line in left_lines(main, into, [main, *boards]):
+            print(line)
 
 
 def workspace_root(cwd: Path) -> Path | None:
@@ -696,6 +700,13 @@ def _run_workspace(root: Path, stamp: float, clean: bool, brief: bool, into: str
     own main-tree branch; a name goes to the repository holding it (_holders), and one none holds refuses before any
     work. Exit 2 when a named tree's repository could not be scanned, as per project."""
     from sessions_spaces import find_repositories  # function level: sessions_spaces pulls in setup and more
+    from sessions_worktrees_pi import is_pi_name, run_named  # T4b-M8: join makes pi-<role> under the board's repo
+    if any(is_pi_name(name) for name in names):
+        main, branch, _, _ = scan(root, stamp, into, ())
+        run_named(main, branch, [name for name in names if is_pi_name(name)], clean, [main, root])
+        names = [name for name in names if not is_pi_name(name)]
+        if not names:
+            return 0
     repos = [repo for repo in find_repositories(root)[0] if repo.joinpath(*AGENT_FOLDER).is_dir()]
     wanted: dict[Path, list[str]] = {}
     if names:
@@ -734,7 +745,7 @@ def _run_workspace(root: Path, stamp: float, clean: bool, brief: bool, into: str
                 print(f'{relative}: {line}')
             continue
         print(f'{relative}:')
-        _report(main, branch, trees, checked_out, stamp, clean, wanted.get(repo, ()))
+        _report(main, branch, trees, checked_out, stamp, clean, wanted.get(repo, ()), [root])
     return 2 if names and skipped else 0
 
 
@@ -744,7 +755,14 @@ def run_worktrees(cwd: Path, now: datetime, clean: bool = False, brief: bool = F
     root = workspace_root(cwd)
     if root is not None:
         return _run_workspace(root, stamp, clean, brief, into, names)
+    from sessions_worktrees_pi import is_pi_name, run_named  # T4b-M8: pi-<role> trees, named only
+    pi_names = [name for name in names if is_pi_name(name)]
+    names = [name for name in names if not is_pi_name(name)]
     main, into, trees, checked_out = scan(cwd, stamp, into, names)
+    if pi_names:  # refusals before any removal; agent trees untouched unless named too
+        run_named(main, into, pi_names, clean, [main])
+        if not names:
+            return 0
     if brief:
         line = brief_line(trees, stamp)
         if line:
