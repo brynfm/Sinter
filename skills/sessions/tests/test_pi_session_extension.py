@@ -19,6 +19,7 @@ ROW = 'pi-1a2b3c4d5e6f'
 PREFIX = 'PFX'
 WAKE_TEXT = f'Sinter: new work or a message for you: run `{PREFIX} pi session inbox`'
 UNAVAILABLE = 'Sinter session hook unavailable'
+HOOK_GONE = 'Sinter session hook missing: restart Pi; if it stays, run `python sinter.py install --apply`.'
 needs_node = pytest.mark.skipif(NODE is None, reason='no node on PATH')
 
 FAKE_HOOK = '''import json
@@ -115,6 +116,7 @@ for (const step of script.steps) {
   } else if (step.do === "exists") results.push({ exists: fs.existsSync(step.path) });
   else if (step.do === "unlinkFail") unlinkFailures.splice(0, unlinkFailures.length, ...step.codes);
   else if (step.do === "sendThrows") sendThrows = step.count;
+  else if (step.do === "remove") realUnlink(step.path);
 }
 process.stdout.write(JSON.stringify({ results, sent, watches, unlinks }));
 process.exit(0);
@@ -291,6 +293,17 @@ def test_tool_call_blocks_on_exit_2(tmp_path, tool):
     out = pi.run([tool_call(tool, 'src/x.py')], {'path': {'stdout': reason + NEWLINE, 'exit': 2}})
     assert out['results'][0]['result'] == {'block': True, 'reason': reason}
     assert pi.calls() == [pi.head('path') + ['--', 'src/x.py']]
+
+
+@needs_node
+def test_hook_gone_after_load_says_restart(tmp_path):
+    """N-M2: the hook file removed under a running Pi (uninstall): Python exits 2, nothing on stdout -> the block says
+    restart Pi, then install; exit 2 with text stays the hook's own refusal (test_tool_call_blocks_on_exit_2)."""
+    pi = FakePi(tmp_path)
+    out = pi.run([{'do': 'remove', 'path': str(pi.ext / 'pi_session_hook.py')}, tool_call('write'), tool_call('edit')],
+                 {'path': {'stdout': str(tmp_path / 'x') + NEWLINE, 'exit': 0}})
+    assert [step['result'] for step in out['results']] == [{'block': True, 'reason': HOOK_GONE}] * 2
+    assert pi.calls() == []
 
 
 @needs_node

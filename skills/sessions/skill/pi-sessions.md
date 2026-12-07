@@ -46,6 +46,7 @@ Row = outside row like an Antigravity chat (`ag`): one implementation, `sessions
 - Pi write/edit allowed only in the row's own tree and `<OS temp>/sinter-pi/<row id>/` (folder name: `SCRATCH_FOLDER` in `outside_hook_core.py`). Main tree target = blocked ("write in <tree path>").
 - Denied everywhere: Claude config dir, Pi agent dir, `<pi state>`. Inside the tree: `PI_PROTECTED` in `outside_hook_core.py` (any depth, case-insensitive on Windows). Judged on the resolved path (symlinks, junctions followed).
 - Hook cannot run (Python moved, config missing, timeout) -> every Pi write/edit blocked; the reason says run `sinter.py install --apply`; a notice shows at session start.
+- Hook file removed under a running Pi (uninstall, sessions skill dropped) -> write/edit blocked "Sinter session hook missing": restart Pi; still so -> install again.
 - NOT checked, v1: bash/powershell commands (can write anywhere on disk), other extensions' and MCP tools, Pi subagent children. Landing gate sees the repo only. Briefing says: keep commands inside the tree, each starts with a `cd` into it.
 
 ## Landing a Pi session's work

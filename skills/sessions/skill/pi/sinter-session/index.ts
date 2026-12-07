@@ -25,6 +25,8 @@ const BARE_PREFIX = "sessions.py"; // sessions_outside.BARE_PREFIX: no prefix in
 const UNAVAILABLE = "Sinter session hook unavailable";
 const INSTALL_HINT = "run sinter.py install --apply"; // what mends a hook that cannot run (A-I2)
 const NO_CONFIG = `no usable session-command.json beside it: ${INSTALL_HINT}`;
+// exit 2 + empty stdout = Python found no hook file (`can't open file`): extension removed under this Pi (N-M2)
+const HOOK_GONE = "Sinter session hook missing: restart Pi; if it stays, run `python sinter.py install --apply`.";
 const NOTICE = "Sinter: write and edit are blocked in this Pi session until its session hook runs: {why}";
 const WAKE_TEXT = "Sinter: new work or a message for you: run `{prefix} pi session inbox`";
 const TAKE_TRIES = 3; // A-M1: an unlink refused for a moment (a writer's handle, an antivirus scan) is tried again
@@ -222,7 +224,7 @@ export default function (pi: ExtensionAPI): void {
     const run = callHook(config, "path", session, raw);
     if (run.error) return unavailable(runFault(config.python, run.error));
     const stdout = typeof run.stdout === "string" ? run.stdout : "";
-    if (run.status === 2) return { block: true, reason: stdout.trim() || `${UNAVAILABLE}: exit 2` };
+    if (run.status === 2) return { block: true, reason: stdout.trim() || HOOK_GONE };
     if (run.status !== 0) return unavailable(`exit ${run.status ?? run.signal}`);
     const resolved = stdout.replace(/\r?\n$/, "");
     if (resolved === "") {
