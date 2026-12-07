@@ -772,10 +772,10 @@ def adopt(ctx, record, item_id: str) -> list:
 
 
 def _generated(ctx, wants: dict, rel: str) -> bool:
-    """Made by install from no Sinter file: wanted as GENERATED, or (Claude) the prefix copy whose plugin copy went, the
-    record still holding it (review M7: else it reads as a new file of the sessions skill)."""
+    """Made by install from no Sinter file: wanted as GENERATED, or (Claude) a prefix copy no install wants now (the
+    plugin copy or Pi went), the record still holding it (review M7: else it reads as a new file of the sessions skill)."""
     return (rel in wants and wants[rel].source == config.GENERATED) or \
-        (ctx.harness == CLAUDE and rel == config.AG_PREFIX_COPY)
+        (ctx.harness == CLAUDE and rel in (config.AG_PREFIX_COPY, config.PI_PREFIX_COPY))
 
 
 def keep_local(ctx, record, path: str) -> list:

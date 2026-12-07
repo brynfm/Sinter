@@ -65,6 +65,7 @@ from sinterlib import notice  # noqa: E402
 from sinterlib import old_install  # noqa: E402
 from sinterlib import pack as packing  # noqa: E402
 from sinterlib import packs  # noqa: E402
+from sinterlib import pi_session  # noqa: E402
 from sinterlib import plan as planning  # noqa: E402
 from sinterlib import plugin_copies  # noqa: E402
 from sinterlib import proven  # noqa: E402
@@ -325,6 +326,8 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
                 lines += antigravity.approval_lines(items) + antigravity.claude_copy_lines(context, items)
             else:  # final review I1: the plugin's hook pins the database schema; read only
                 lines += antigravity.plugin_hook_lines(context)
+            if full:  # Pi plan R2: the session extension; a plan writes nothing
+                lines += pi_session.install_lines(context, items, args.apply)
             policy = config.marketplace_policy(context) if full else None
             if policy:
                 lines.insert(0, policy)
@@ -366,8 +369,10 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
             claude_dir, data = config.harness_dirs(env, choice.name)
             if old_line:  # M1: a live old record's before-Sinter backup sits in its old folder: migrate first;
                 lines = [old_install.UNINSTALL_WAITS] if old.record is not None else []  # a half run: its line only
-            else:
+            else:  # Pi plan R2: the session extension too; a plan's line before its closing `Remove it:` line
                 lines = uninstalling.main(claude_dir, data, record, args.apply, now)
+                pi_lines = pi_session.uninstall_lines(env, args.apply)
+                lines = lines + pi_lines if args.apply else lines[:-1] + pi_lines + lines[-1:]
         elif args.command == 'rollback':  # D5: the newest backup's manifest alone; the list may be gone
             if args.discard and not args.apply:
                 raise config.Refusal('--discard goes with --apply.')

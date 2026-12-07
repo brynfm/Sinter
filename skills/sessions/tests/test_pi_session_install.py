@@ -70,6 +70,17 @@ def test_install_takes_prefix_copy_beside_sessions_py(tmp_path, agent):
     assert install.verb_prefix(skill, 'C:/Other/python.exe') == f'C:/Other/python.exe {skill.as_posix()}/sessions.py'
 
 
+@pytest.mark.parametrize('python, skill', [('C:/Program Files/Py/python.exe', 'C:/c/skills/sessions'),
+                                           ('C:/Py/python.exe', 'C:/my config/skills/sessions'),
+                                           ('C:/Py/python.exe', '~/skills/sessions')])
+def test_verb_fallback_prefix_refuses_unsafe_path(python, skill):
+    """Ruling T9-d: no pi-command.json -> the fallback prefix; a path a pasted shell line breaks on refuses, never
+    quoted (sinterlib's rule: tests/test_sinter_pi_session.py checks they agree)."""
+    with pytest.raises(install.InstallRefused) as refused:
+        install.verb_prefix(Path(skill), python)
+    assert str(refused.value).startswith('Pi session extension not installed: the command prefix')
+
+
 def test_skip_when_no_agent_dir(tmp_path, capsys):
     """Pi not set up (no agent folder): one line, nothing made, exit 0."""
     missing = tmp_path / 'no-pi' / 'agent'

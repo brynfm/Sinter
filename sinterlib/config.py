@@ -84,6 +84,7 @@ class Refusal(Exception):
 
 GENERATED = 'generated'  # Want.source of a file install makes from no Sinter file: adopt never takes it
 AG_PREFIX_COPY = 'skills/sessions/ag-command.json'  # Antigravity's command prefix beside sessions.py (spec D1 m3)
+PI_PREFIX_COPY = 'skills/sessions/pi-command.json'  # Pi sessions' command prefix beside sessions.py (Pi plan R6)
 
 
 @dataclass(frozen=True)
@@ -111,6 +112,8 @@ class Context:
     renamed_from: str = ''  # the old list name asked for (LIST_RENAMES), shown as RENAMED
     overlay_path: Path | None = None  # <sinter>/machine.local.json laid over the repo list (overlay_source)
     tokens_mapped: str = ''  # the list file(s) whose old product tokens map_old_tokens replaced, comma-separated
+    pi_agent: Path | None = None  # Claude: Pi's agent folder (pi_session.agent_dir), there or not; None: not known
+    pi_agent_problem: str = ''  # Claude: why PI_CODING_AGENT_DIR gives no agent folder, as install's line
 
 
 @dataclass(frozen=True)
@@ -637,11 +640,15 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
     if selected == ANTIGRAVITY:  # {claude} is the plugin there; the board commands run the Claude tree's sessions.py
         values['claude_config'] = posix(config_dir(env))
     values['root'], root_source = _root(machine, values, record, root, root_label)
+    pi_agent, pi_agent_problem = None, ''
+    if selected == CLAUDE:
+        from sinterlib import pi_session  # here: pi_session imports config (a cycle at the top)
+        pi_agent, pi_agent_problem = pi_session.agent_dir(env)
     return Context(sinter, claude, machine_name, machine, shared,
                    {'hooks': list(retire.get('hooks', [])), 'files': list(retire.get('files', [])),
                     'settings': list(retire.get('settings', []))}, values, sandbox,
                    path, root_source, root is not None, selected, data, profile_added, renamed_from,
-                   overlay[0] if overlay is not None else None, ', '.join(mapped))
+                   overlay[0] if overlay is not None else None, ', '.join(mapped), pi_agent, pi_agent_problem)
 
 
 def _without(node: dict, dotted: str) -> dict:
@@ -910,10 +917,10 @@ def skills_wanted(ctx: Context) -> dict:
 
 def desired(ctx: Context) -> dict:
     """Installed path (relative to {claude}, `/`) -> Want, in write order."""
-    from sinterlib import antigravity  # here: antigravity imports config (a cycle at the top)
+    from sinterlib import antigravity, pi_session  # here: both import config (a cycle at the top)
     if ctx.harness == ANTIGRAVITY:
         return antigravity.desired(ctx)
-    out = antigravity.with_claude_prefix_copy(ctx, skills_wanted(ctx))
+    out = pi_session.with_prefix_copy(ctx, antigravity.with_claude_prefix_copy(ctx, skills_wanted(ctx)))
     # Before the hooks: sinter-notice.py runs this copy, never <sinter>'s (sandboxed Bash may write <sinter>; hooks run
     # outside the sandbox). A files-only install has neither.
     for module in [] if files_only(ctx) else sorted((ctx.sinter / 'sinterlib').glob('*.py')):

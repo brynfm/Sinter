@@ -1045,7 +1045,8 @@ def inbox_expected(world):
 
 # --- j215 T7: the board hook, one command prefix, the Claude tree's copy (spec D1) ---
 
-BEFORE_T7_PLAN = (  # the Claude plan below, taken before j215 T7 (the plugin's ag-command.json present)
+BEFORE_T7_PLAN = (  # the Claude plan below, taken before j215 T7 (the plugin's ag-command.json present); last line:
+    # Pi sessions plan T9 (the sessions skill installs, Pi not set up in the temp home)
     'Machine "box": Sinter <tmp>/Sinter -> <tmp>/home/.claude; projects folder C:/Dev (from machines/box.json)\n'
     '  add      skills/sessions/sessions.py\n'
     '  add      skills/sessions/SKILL.md\n'
@@ -1053,7 +1054,8 @@ BEFORE_T7_PLAN = (  # the Claude plan below, taken before j215 T7 (the plugin's 
     '  same     0 files, 0 settings entries\n'
     'Write it: sinter.py install --machine box --harness claude --apply (a backup of everything replaced or removed goes '
     'to <tmp>/home/.claude/sinter/backup/ first).\n'
-    'Third-party copies never checked against their sources here: python sinter.py packs.\n')
+    'Third-party copies never checked against their sources here: python sinter.py packs.\n'
+    'Pi session extension: skipped, Pi is not set up here (no agent folder <tmp>/home/.pi/agent).\n')
 
 
 def claude_list(world):

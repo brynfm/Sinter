@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -25,6 +26,8 @@ SOURCES = {'outside_hook_core.py': 'outside_hook_core.py', 'outside_hook_cost.py
 INSTALLED = ('outside_hook_core.py', 'outside_hook_cost.py', 'pi_session_hook.py', COMMAND_FILE, 'index.ts')
 STORE_ALIAS_PARTS = ('appdata', 'local', 'microsoft', 'windowsapps')  # sinterlib/antigravity.STORE_STUB_PARTS
 TEMP_SUFFIX = '.tmp'
+# ruling T9-d: the prefix is pasted unquoted into shell lines; each path keeps to characters a shell takes as they are
+PATH_CHARACTER = re.compile(r'[\w.:/~-]')  # = sinterlib/antigravity.PATH_CHARACTER (a root test checks they agree)
 
 PI_ABSENT = 'Pi session extension: skipped, Pi is not set up here (no agent folder {agent}).'
 CURRENT = 'Pi session extension ({folder}): current.'
@@ -38,6 +41,10 @@ PYTHON_RELATIVE = ('Pi session extension not installed: the Python path "{python
 PYTHON_STORE = ('Pi session extension not installed: "{python}" is the Microsoft Store alias (WindowsApps). Give the '
                 'full path of a real interpreter, or install Python from python.org.')
 SOURCE_MISSING = 'Pi session extension not installed: this Sinter has no {path}.'
+PREFIX_UNSAFE = ('Pi session extension not installed: the command prefix {prefix} holds {character}: Pi sessions '
+                 'paste it unquoted into shell lines, so each of its two paths may hold only letters, digits, _ . / : - '
+                 'and ~ past its first character. Use an interpreter and a Claude config path made of those (an 8.3 '
+                 'short name avoids a space).')
 WRITE_FAILED = 'Pi session extension: could not write {path} ({error}). Files written before it: {names}.'
 
 
@@ -67,7 +74,7 @@ def command_json(python: str, prefix: str) -> bytes:
 
 def verb_prefix(skill: Path, python: str) -> str:
     """The verb's prefix: pi-command.json's beside sessions.py (sinter.py install wrote it), else this Python and
-    this sessions.py."""
+    this sessions.py (checked_prefix)."""
     try:
         data = json.loads((skill / PREFIX_COPY).read_text(encoding='utf-8'))
     except (OSError, ValueError):
@@ -75,7 +82,26 @@ def verb_prefix(skill: Path, python: str) -> str:
     prefix = data.get('prefix') if isinstance(data, dict) else None
     if isinstance(prefix, str) and prefix.strip() and prefix.isprintable():
         return prefix.strip()
-    return f'{Path(python).as_posix()} {(skill / "sessions.py").as_posix()}'
+    return checked_prefix(Path(python).as_posix(), (skill / 'sessions.py').as_posix())
+
+
+def unsafe_character(path: str) -> str | None:
+    """The first character of `path` a shell line breaks on with the path pasted unquoted; a leading `~` too (a
+    native program never sees it expanded). None when clean. Same rule as sinterlib/antigravity.unsafe_character."""
+    if path.startswith('~'):
+        return '~'
+    return next((character for character in path if not PATH_CHARACTER.fullmatch(character)), None)
+
+
+def checked_prefix(python: str, script: str) -> str:
+    """`python script`, both paths clean (unsafe_character), else InstallRefused: never quoted (ruling T9-d)."""
+    prefix = f'{python} {script}'
+    for path in (python, script):
+        character = unsafe_character(path)
+        if character is not None:
+            shown = 'a space' if character == ' ' else f'`{character}`' if character.isprintable() else repr(character)
+            raise InstallRefused(PREFIX_UNSAFE.format(prefix=prefix, character=shown))
+    return prefix
 
 
 def wanted(skill: Path, python: str, prefix: str) -> dict[str, bytes]:
