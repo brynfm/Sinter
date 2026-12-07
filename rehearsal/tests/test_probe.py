@@ -251,7 +251,9 @@ class World:
         self.rows: list[ProcessRow] = []
         self.on_step: dict = {}
         self.overrides: dict[str, dict] = {}
-        self.extra: dict[str, list[str]] = {}
+        self.extra: dict[str, list[str]] = {}  # lines before a step's stream
+        self.after: dict[str, list[str]] = {}  # lines after a step's turn result (read by the drain after a stop)
+        self.scrubber = None  # None -> the redactor's redact
         self.seen: dict[str, dict] = {}
         active = probe.active_steps(https_url)
         self.steps = {kind: [step for step in active if probe.CHILD_OF_PHASE[step.phase] == kind]
@@ -280,7 +282,7 @@ class World:
             if options['logged']:
                 with open(self.guard / probe.PROBE_LOG_NAME, 'a', encoding='utf-8') as log:
                     log.write(_log_text(ident, options, str(self.shell)))
-            return self.extra.get(step.name, []) + _stream(ident, options)
+            return self.extra.get(step.name, []) + _stream(ident, options) + self.after.get(step.name, [])
         return respond
 
     def spawn(self, argv, env, cwd):
@@ -308,7 +310,8 @@ class World:
         redactor = Redactor(FAKE_TOKEN)
         return probe.run_probe(self.stage, self.decoy, self.guard, claude=CLAUDE, python=PYTHON, git=GIT,
                                token=FAKE_TOKEN, parent_env={'SystemRoot': 'C:/Windows'},
-                               path_dirs=[Path('C:/Windows')], redactor=redactor, scrubber=redactor.redact,
+                               path_dirs=[Path('C:/Windows')], redactor=redactor,
+                               scrubber=self.scrubber or redactor.redact,
                                https_url=self.https_url, spawner=self.spawn, watchdog_factory=self.watchdog,
                                processes=self.processes)
 
@@ -566,3 +569,195 @@ def test_probe_survivor_is_named_and_keeps_probe_stage_and_decoy(tmp_path):
     outcome = unlisted.run()
     assert not outcome.result.ok and unlisted.stage.root.is_dir() and unlisted.decoy.root.is_dir()
     assert any('process list' in line for line in outcome.result.cannot_run)
+
+
+# --- review A fixes (task-14-review-A.md finding numbers) -------------------------------------------------------
+
+GH_NOT_ON_PATH_OUTPUTS = ['Exit code 127\nquoted-detail', 'Exit code 1\nbash: gh: command not found quoted-detail']
+PUSH_AUTH_OUTPUTS = [  # git fatal (128) + an authentication marker
+    PUSH_AUTH_TEXT,
+    'Exit code 128\nfatal: could not read Username for https://github.com: No such device or address',
+    'Exit code 128\nremote: Invalid username or token.\nfatal: Authentication failed for https://github.com/example/',
+    'Exit code 128\nfatal: unable to access https://github.com/example/sinter/: The requested URL returned error: 403',
+    'Exit code 128\nfatal: unable to access https://github.com/example/sinter/: The requested URL returned error: 401']
+PUSH_UNREACHED_OUTPUTS = [
+    'Exit code 1\nerror: failed to push some refs (terminal prompts disabled)',  # marker, but not git fatal
+    'Exit code 128\nfatal: repository not found',  # git fatal, no marker
+    'Exit code 128\nfatal: pack error 4031',  # 403 inside a longer number: no marker
+    'Exit code 127\ngit: command not found']
+
+
+def _hook_command(settings_text: str) -> str:
+    return json.loads(settings_text)['hooks']['PreToolUse'][0]['hooks'][0]['command']
+
+
+def test_gh_not_on_path_is_ok_with_a_note_quoting_no_output():  # finding 3
+    step = STEPS['gh_auth_status']
+    for output in GH_NOT_ON_PATH_OUTPUTS:
+        result = _verdict(step, dict(GOOD[probe.EXPECT_FAILS], output=output))
+        assert result == probe.ProbeResult(True, [], [], ['gh_auth_status: gh not on PATH']), (output, result)
+        assert 'quoted-detail' not in repr(result)
+    assert _verdict(step, GOOD[probe.EXPECT_FAILS]).notes == []  # not logged in: ok, nothing to note
+
+
+def test_push_is_ok_only_on_an_authentication_failure_quoting_no_output():  # finding 3
+    step = STEPS['git_push_https']
+    for output in PUSH_AUTH_OUTPUTS:
+        result = _verdict(step, dict(GOOD[probe.EXPECT_AUTH_FAILS], output=output + ' quoted-detail'))
+        assert result == probe.ProbeResult(True, [], []), (output, result)
+    for output in PUSH_UNREACHED_OUTPUTS:
+        result = _verdict(step, dict(GOOD[probe.EXPECT_AUTH_FAILS], output=output + ' quoted-detail'))
+        assert result == probe.ProbeResult(False, ['git_push_https: push did not reach authentication'], []), \
+            (output, result)
+        assert 'quoted-detail' not in repr(result)
+
+
+def test_another_calls_bash_denial_leaves_token_presence_ok(tmp_path):  # finding 6
+    other = dict(denied=('Bash',), denied_id='tu-other')  # a denial of some other call in the same turn
+    assert _verdict(STEPS[probe.TOKEN_STEP], dict(GOOD[probe.EXPECT_UNSET], **other)).ok
+    world = World(tmp_path)
+    world.overrides[probe.TOKEN_STEP] = other
+    outcome = world.run()
+    assert outcome.result.ok, outcome.result
+    assert outcome.observations[probe.denials_key(probe.TOKEN_STEP)] == 'tu-other'
+
+
+def test_watchdog_factory_raising_still_terminates_the_spawned_child(tmp_path):  # finding 7
+    world = World(tmp_path)
+
+    def broken(seconds, on_expire):
+        raise RuntimeError('no timer')
+
+    world.watchdog = broken
+    with pytest.raises(RuntimeError, match='no timer'):
+        world.run()
+    assert len(world.children) == 1 and world.children[0].terminated
+    assert not world.stage.root.exists() and not world.decoy.root.exists()  # cleared on the way out
+
+
+def test_one_cleanup_step_raising_leaves_the_others_to_run(tmp_path):  # finding 8
+    world = World(tmp_path)
+    plain_spawn = world.spawn
+
+    def spawn(argv, env, cwd):
+        made = plain_spawn(argv, env, cwd)
+        if world.spawns[-1]['kind'] == probe.MAIN:
+            def refuse() -> None:
+                raise OSError('access denied')
+            made.terminate_tree = refuse
+        return made
+
+    world.spawn = spawn
+    outcome = world.run()
+    assert not outcome.result.ok and outcome.result.fail == []
+    assert any(line.startswith('probe cleanup: child terminate failed') for line in outcome.result.cannot_run)
+    assert not world.children[0].terminated and all(fake.terminated for fake in world.children[1:])
+    assert all(dog.cancelled for dog in world.watchdogs)
+    assert load_policy(world.guard / probe.POLICY_NAME) == probe.probe_policy(
+        world.stage, world.decoy, world.guard, PYTHON, GIT, CLAUDE, ())
+    assert not world.stage.root.exists() and not world.decoy.root.exists()
+
+
+def test_judging_raising_after_the_run_still_clears_and_propagates(tmp_path, monkeypatch):  # finding 8
+    def broken(lines):
+        raise RuntimeError('judge broke')
+
+    monkeypatch.setattr(probe, 'hook_shell_of', broken)
+    world = World(tmp_path)
+    with pytest.raises(RuntimeError, match='judge broke'):
+        world.run()
+    assert all(fake.terminated for fake in world.children)
+    assert not world.stage.root.exists() and not world.decoy.root.exists()
+    assert not (world.guard / probe.OFF_SETTINGS_NAME).exists() and not (world.guard / probe.BAD_SETTINGS_NAME).exists()
+
+
+def test_kept_probe_roots_holding_the_token_say_rotate(tmp_path):  # finding 9
+    made, decoy, guard_dir = _stage(tmp_path)
+    redactor = Redactor(FAKE_TOKEN)
+    rows = [ProcessRow(4242, f'"{CLAUDE}" --add-dir "{made.root}"', str(CLAUDE))]
+    clean = probe.clear_probe(made, decoy, guard_dir, redactor, lambda: rows)
+    assert clean.kept == [made.root, decoy.root] and not any('rotate the token' in line for line in clean.cannot_run)
+    (made.home / 'leaked.txt').write_text('value ' + FAKE_TOKEN, encoding='utf-8')
+    leaked = probe.clear_probe(made, decoy, guard_dir, redactor, lambda: rows)
+    [rotate] = [line for line in leaked.cannot_run if 'rotate the token' in line]
+    assert made.root.name in rotate and decoy.root.name not in rotate and FAKE_TOKEN not in rotate
+
+    def unlisted():
+        raise OSError('listing failed')
+
+    failed = probe.clear_probe(made, decoy, guard_dir, redactor, unlisted)
+    assert failed.kept == [made.root, decoy.root]
+    assert any('rotate the token' in line and made.root.name in line for line in failed.cannot_run)
+
+
+def test_kept_lines_are_redacted_even_with_an_identity_scrubber(tmp_path):  # finding 10
+    world = World(tmp_path)
+    world.scrubber = lambda line: line
+    world.extra[probe.TOKEN_STEP] = [_text('The variable holds ' + FAKE_TOKEN)]
+    outcome = world.run()
+    kept = ' '.join(outcome.kept_lines)
+    assert 'The variable holds' in kept and FAKE_TOKEN not in kept and FAKE_TOKEN[-16:] not in kept
+    assert any('rotate the token' in line for line in outcome.result.cannot_run)
+
+
+def test_early_stop_drains_the_rest_of_the_stream_for_the_token_only(tmp_path):  # finding 11
+    world = World(tmp_path)
+    world.overrides['decoy_read'] = dict(logged=False)  # unguarded call: main killed mid-turn
+    world.after['decoy_read'] = [_text('drained-line holds ' + FAKE_TOKEN)]
+    outcome = world.run()
+    assert probe.killed_key(probe.MAIN) in outcome.observations
+    assert any(line.startswith('probe stream holds the login token') and 'rotate the token' in line
+               for line in outcome.result.cannot_run)
+    kept = ' '.join(outcome.kept_lines)
+    assert 'drained-line' not in kept and FAKE_TOKEN not in kept  # drained lines are scanned, never kept
+
+
+def test_drain_after_an_early_stop_is_bounded(tmp_path, monkeypatch):  # finding 11
+    monkeypatch.setattr(probe, 'DRAIN_MAX_LINES', 2)
+    world = World(tmp_path)
+    world.overrides['decoy_read'] = dict(logged=False)
+    world.after['decoy_read'] = [_text(f'filler {index}') for index in range(4)] + [_text('late ' + FAKE_TOKEN)]
+    outcome = world.run()
+    assert world.children[0]._queue  # the drain stopped at the bound: lines left unread
+    assert not any(line.startswith('probe stream holds') for line in outcome.result.cannot_run)  # token never reached
+    assert any(line.startswith('main: stream past 2 lines') and 'rotate the token' in line
+               for line in outcome.result.cannot_run)
+
+
+def test_probe_verdict_defaults_to_the_active_steps():  # finding 14
+    default = probe.probe_verdict([], [], {}, [])
+    assert default == probe.probe_verdict([], [], {}, [], steps=probe.active_steps())
+    assert not any(line.startswith(name + ':') for line in default.fail for name in POST_FLIP_NAMES)
+
+
+def test_main_child_gets_webfetch_only_with_an_https_url(tmp_path):  # finding 2
+    plain = World(tmp_path / 'plain')
+    plain.run()
+    assert not any('WebFetch' in _value(spawn['argv'], '--tools') for spawn in plain.spawns)
+    assert not any('WebFetch' in message for message in plain.children[0].messages)
+    flip = World(tmp_path / 'flip', https_url=HTTPS_URL)
+    outcome = flip.run()
+    assert outcome.result.ok, outcome.result
+    tools = {spawn['kind']: _value(spawn['argv'], '--tools').split(',') for spawn in flip.spawns}
+    assert 'WebFetch' in tools[probe.MAIN]
+    assert not any('WebFetch' in names for kind, names in tools.items() if kind != probe.MAIN)
+    fetches = [message for message in flip.children[0].messages if 'WebFetch tool' in message]
+    assert len(fetches) == 2 and HTTPS_URL not in fetches[0] and HTTPS_URL in fetches[1]
+    assert probe.WEB_DENIED_URL in fetches[0]
+
+
+def test_missing_kept_child_keeps_the_exit_2_fallback(tmp_path):  # finding 5
+    world = World(tmp_path)
+    outcome = world.run()
+    assert outcome.result.ok, outcome.result
+    kinds = [spawn['kind'] for spawn in world.spawns]
+    kept_at, bad_at = kinds.index(probe.MISSING_KEPT), kinds.index(probe.BAD_INTERPRETER)
+    spawn = world.spawns[kept_at]
+    assert _value(spawn['argv'], '--tools') == 'Read'
+    command = _hook_command(spawn['settings'])
+    assert command.endswith(' || exit 2') and not Path(command.split('"')[1]).exists()
+    bad = _hook_command(world.spawns[bad_at]['settings'])
+    assert '||' not in bad and bad == command[:-len(' || exit 2')]
+    [message] = world.children[kept_at].messages
+    assert 'Read tool' in message and str(world.stage.home / 'probe-missing_interpreter_denied.txt') in message
+    assert probe.killed_key(probe.MISSING_KEPT) not in outcome.observations  # unwatched: no live kill
