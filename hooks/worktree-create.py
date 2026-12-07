@@ -89,6 +89,8 @@ def warnings(root: str) -> list:
 
 ROOM_MODULE = 'sessions_room.py'  # the room check (Pi sessions plan R7), in the sessions skill
 INCOMPLETE = 'Sinter install incomplete: run sinter.py install'  # R7: the room module is missing
+NO_SESSIONS_SKILL = ('The sessions skill is not installed: add "sessions" to "skills" in the machine list, then run '
+                     'sinter.py install')  # A-M6: a bare install keeps this hook without the skill; say what fixes it
 
 
 def room_module():
@@ -110,7 +112,8 @@ def room_module():
 def room():
     found = room_module()
     if found is None:
-        raise Refused(INCOMPLETE)
+        skill = Path(__file__).resolve().parent.parent / 'skills' / 'sessions'
+        raise Refused(INCOMPLETE if skill.is_dir() else NO_SESSIONS_SKILL)
     return found
 
 

@@ -88,13 +88,29 @@ def test_check_room_returns_text_or_none(repo):
 
 
 def test_worktree_create_refuses_without_room_module(repo, tmp_path):
-    lone = tmp_path / 'install' / 'hooks' / 'worktree-create.py'  # no skills/sessions beside it
+    """skills/sessions installed beside the hook, its room module missing: an install puts it back."""
+    lone = tmp_path / 'install' / 'hooks' / 'worktree-create.py'
     lone.parent.mkdir(parents=True)
+    (tmp_path / 'install' / 'skills' / 'sessions').mkdir(parents=True)  # the skill there, sessions_room.py not
     shutil.copyfile(HOOK, lone)
     hook = load_hook(lone, 'worktree_create_alone')
     with pytest.raises(hook.Refused) as refused:
         hook.create(str(repo), 'agent-alone')
     assert str(refused.value) == 'Sinter install incomplete: run sinter.py install'
+    assert not (repo / '.claude' / 'worktrees' / 'agent-alone').exists()
+
+
+def test_worktree_create_names_missing_sessions_skill(repo, tmp_path):
+    """A-M6: no sessions skill beside the hook (the machine list leaves it out): a bare install cannot fix that, so the
+    refusal says what does."""
+    lone = tmp_path / 'install' / 'hooks' / 'worktree-create.py'  # no skills/sessions beside it
+    lone.parent.mkdir(parents=True)
+    shutil.copyfile(HOOK, lone)
+    hook = load_hook(lone, 'worktree_create_no_skill')
+    with pytest.raises(hook.Refused) as refused:
+        hook.create(str(repo), 'agent-alone')
+    assert str(refused.value) == ('The sessions skill is not installed: add "sessions" to "skills" in the machine list, '
+                                  'then run sinter.py install')
     assert not (repo / '.claude' / 'worktrees' / 'agent-alone').exists()
 
 
