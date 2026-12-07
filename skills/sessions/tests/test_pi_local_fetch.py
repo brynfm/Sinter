@@ -21,6 +21,7 @@ import pytest
 import sessions
 import sessions_busy
 import sessions_pi_local_fetch as fetch
+import sessions_pi_local_fit
 from helpers import NOW
 from sessions_base import Refusal, process_creation_time
 from sessions_land_state import pid_view
@@ -249,7 +250,9 @@ def test_fetch_checks_room_for_the_unzipped_files(net, monkeypatch, capsys):
 
 
 def test_limits_file_is_shipped_and_read():
-    data = json.loads(fetch.LIMITS_FILE.read_text(encoding='utf-8'))
+    """j374 D1: one shared reader of pi/local-limits.json (sessions_pi_local_fit) gives fetch its diskFloorGb."""
+    assert not hasattr(fetch, 'LIMITS_FILE')
+    data = json.loads(sessions_pi_local_fit.LIMITS_FILE.read_text(encoding='utf-8'))
     assert data['schema'] == 1 and fetch.disk_floor_gb() == data['diskFloorGb'] > 0
 
 
@@ -260,7 +263,7 @@ def test_fetch_refuses_without_a_usable_disk_floor(net, tmp_path, monkeypatch, c
     limits = tmp_path / 'local-limits.json'
     if text is not None:
         limits.write_text(text, encoding='utf-8')
-    monkeypatch.setattr(fetch, 'LIMITS_FILE', limits)
+    monkeypatch.setattr(sessions_pi_local_fit, 'LIMITS_FILE', limits)
     assert pi_fetch('--url', MODEL_URL, '--sha256', sha(MODEL), '--yes') == 2
     assert 'diskFloorGb' in capsys.readouterr().out and net.opened() == []
 

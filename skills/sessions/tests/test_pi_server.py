@@ -591,6 +591,39 @@ def test_stop_ends_live_runs_first(tmp_path, machine):
     assert woken == [] and exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
 
 
+def test_load_failures_tell_did_not_load_from_other_refusals(tmp_path, machine):
+    """j374 D1: a fit tells a load that did not load (out of memory; exited or not ready, no sign, not busy) from a
+    wait (busy now) and a wrong server (another model): OutOfMemory and NotLoaded; the others stay as they were."""
+    p = set_up(provider())
+    machine.never_ready, machine.log_text = True, 'loading\n'
+    with pytest.raises(server.NotLoaded):
+        start(p, None, 'hand')
+    machine.log_text = 'ggml_cuda: CUDA error: out of memory\n'  # the log is appended: the sign is now in its tail
+    with pytest.raises(server.OutOfMemory):
+        start(p, None, 'hand')
+    server._log(ENV, p.name).unlink()
+    machine.busy = ['CPU 90%']
+    busy = server._failure(ENV, p, server._Unverified(server.EXITED, resource=True))
+    assert isinstance(busy, server.MachineBusy) and not isinstance(busy, server.OutOfMemory)
+    machine.busy = []
+    other = server._failure(ENV, p, server._Unverified('it serves x, not model-a', resource=False))
+    assert type(other) is Refusal
+
+
+def test_stop_with_an_unsaved_provider_stops_its_trial_server(tmp_path, machine):
+    """j374 D2: a trial load runs an unsaved provider object (its own -c, its own checksum). Stopped with the saved
+    record, the checksum differs: UNCHECKABLE, the server stays. Stopped with the trial object: it ends, the record goes,
+    the hold ends."""
+    saved = set_up(provider())
+    trial = provider(start=(saved.start[0], '-c', '65536', *saved.start[1:]))  # the fake serves the last item's port
+    start(trial, None, 'hand')
+    with pytest.raises(Refusal, match='cannot check'):
+        server.stop_server(ENV, saved.name, NOW, lambda run: None)
+    assert is_up(saved) and exits(machine) == []
+    assert server.stop_server(ENV, saved.name, NOW, lambda run: None, unsaved=trial) == []
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(saved) and holders() == []
+
+
 def test_stop_of_nothing_refuses(machine):
     p = set_up(provider())
     with pytest.raises(Refusal, match='No local model server'):

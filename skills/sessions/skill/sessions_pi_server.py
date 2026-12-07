@@ -46,6 +46,8 @@ from sessions_pi_state import ENDED_STATES, _alive, load_models, pi_file_lock, r
 LOG_ROTATE_BYTES = 5 * 1024 * 1024
 LOCK_SLACK_SECONDS = 10.0  # server.lock wait = healthSeconds + stopGraceSeconds + this (rev 2)
 UNKNOWN_LOCK_WAIT = 60.0  # a provider no longer in models.json
+# Run-time start check: free video memory beyond the recorded vramGb. Differs on purpose from local-limits.json
+# vramReserveGb (setup --fit: card memory the server may not take; budget = card total - reserve).
 VRAM_SPARE_GB, RAM_SPARE_GB = 1.0, 2.0
 PROBE_SECONDS = sessions_pi_server_os.PROBE_SECONDS
 HEALTH_PAUSE_SECONDS = 0.5
@@ -94,6 +96,16 @@ NOT_YOURS = "Not stopped: other sessions use {provider} ({uses}): only the user'
 class MachineBusy(Exception):
     """The machine cannot take the server now (busy, memory short, another server up, a GPU holder): exit 75
     (sessions_busy.MACHINE_BUSY); the message names why."""
+
+
+class OutOfMemory(MachineBusy):
+    """A start whose log tail shows the load ran out of memory: a wait for a run (75); a fit's trial load did not
+    load (j374 D1)."""
+
+
+class NotLoaded(Refusal):
+    """A start that exited or was not ready within healthSeconds, no resource sign in its log, the machine not busy:
+    a fit's trial load did not load (j374 D1); for every other caller a Refusal as before."""
 
 
 class _Unverified(Exception):
@@ -324,10 +336,11 @@ def _failure(env: Mapping[str, str], p: LocalProvider, failure: _Unverified) -> 
     if failure.resource:
         sign = next((line.strip() for line in tail.splitlines() if RESOURCE_SIGN.search(line)), None)
         if sign is not None:
-            return MachineBusy(OUT_OF_MEMORY.format(provider=p.name, line=sign))
+            return OutOfMemory(OUT_OF_MEMORY.format(provider=p.name, line=sign))
         reasons = sessions_busy.busy_reasons(env)
         if reasons:
             return MachineBusy(BUSY_NOW.format(reasons='; '.join(reasons)))
+        return NotLoaded(UNVERIFIED.format(provider=p.name, why=failure, tail=tail))
     return Refusal(UNVERIFIED.format(provider=p.name, why=failure, tail=tail))
 
 
@@ -654,14 +667,16 @@ def _refuse_others(state: Path, provider: str, record: dict[str, Any], caller: f
 
 
 def stop_server(env: Mapping[str, str], provider: str, now: datetime, end_run: Callable[[str], None],
-                caller: frozenset[str] | None = None,
-                job_live_of: Callable[[str, str], bool] = job_not_closed) -> list[Waiter]:
+                caller: frozenset[str] | None = None, job_live_of: Callable[[str, str], bool] = job_not_closed,
+                unsaved: LocalProvider | None = None) -> list[Waiter]:
     """`pi local stop`: live runs on it end first through `end_run` (the existing stop path, outside server.lock),
     then the server stops; returns the waiters freed. Refusal(NOT_UP) with none. NotOurs when the recorded pid is
     another program (its record went, never killed): it carries the waiters freed (woken_of); the caller prints
     their wake lines and the refusal, and exits non-zero (M5, N3). `caller`: a session's ids is refused before any
     kill, and again under server.lock, while another session's live lease is on it (_refuse_others); None (default)
-    = the user's terminal, never refused: a session-facing caller passes its ids (ledger T5-N5)."""
+    = the user's terminal, never refused: a session-facing caller passes its ids (ledger T5-N5). `unsaved`: the
+    provider object the server was started with when it is not the saved record (a fit's trial load, j374 D2): its
+    probe and ownership check use it; with the saved record its checksum differs (UNCHECKABLE, the server stays)."""
     record = _read_file(server_json(env, provider))
     if record is None and not _pidfile(env, provider).exists():
         raise Refusal(NOT_UP.format(provider=provider))
@@ -670,7 +685,7 @@ def stop_server(env: Mapping[str, str], provider: str, now: datetime, end_run: C
     for lease in _leases(record or {}):
         if isinstance(lease.get('run'), str) and lease['run'] and _run_live(state, lease):
             end_run(lease['run'])
-    p = _provider(env, provider)
+    p = unsaved if unsaved is not None else _provider(env, provider)
     answering = _unverified_answers(env, provider, p)
     with server_lock(env, provider, now, _lock_wait(p)):
         record = _read_file(server_json(env, provider), locked=True)

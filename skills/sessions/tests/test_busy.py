@@ -215,7 +215,7 @@ def test_available_ram_unreadable_source_is_none():
 
 
 def test_the_stubs_refuse_the_real_readers_by_default():
-    for reader in (sessions_busy.free_vram_gb, sessions_busy.available_ram_gb):
+    for reader in (sessions_busy.free_vram_gb, sessions_busy.available_ram_gb, sessions_busy.gpu_cards):
         with pytest.raises(AssertionError, match='test touched the real'):
             reader()
 
@@ -228,3 +228,34 @@ def test_free_vram_skips_an_unreadable_gpu_row():
 
     free = sessions_busy.free_vram_gb(run=run, which=lambda name: 'nvidia-smi')
     assert free is not None and abs(free - 22.6) < 0.1
+
+
+def _smi(stdout, code=0):
+    return lambda command, **options: type('Done', (), {'returncode': code, 'stdout': stdout})()
+
+
+@pytest.mark.real_machine_readers
+def test_gpu_cards_reads_total_and_used_per_card():
+    """j374 D1: (total GiB, used GiB) per NVIDIA card, from free_vram_gb's nvidia-smi query."""
+    seen = []
+
+    def run(command, **options):
+        seen.append(command)
+        return _smi('24564, 565\n')(command, **options)
+
+    assert sessions_busy.gpu_cards(run=run, which=lambda name: 'nvidia-smi') == [(23.99, 0.55)]
+    assert '--query-gpu=memory.total,memory.used' in seen[0]
+    assert sessions_busy.gpu_cards(run=_smi('8192, 100\n24564, 565\n'), which=lambda name: 'nvidia-smi') == [
+        (8.0, 0.1), (23.99, 0.55)]
+
+
+@pytest.mark.real_machine_readers
+def test_gpu_cards_none_when_any_card_cannot_be_read():
+    """A fit sizes against every card: one row answering N/A, no tool or a failing tool -> None; no rows -> []."""
+    def which(name):
+        return 'nvidia-smi'
+
+    assert sessions_busy.gpu_cards(run=_smi('N/A, N/A\n24564, 565\n'), which=which) is None
+    assert sessions_busy.gpu_cards(run=_smi('24564, 565\n', code=9), which=which) is None
+    assert sessions_busy.gpu_cards(run=_smi(''), which=which) == []
+    assert sessions_busy.gpu_cards(run=_smi('x'), which=lambda name: None) is None

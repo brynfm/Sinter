@@ -1,1 +1,1 @@
-{"schema": 1, "diskFloorGb": 20}
+{"schema": 1, "diskFloorGb": 20, "vramReserveGb": 2.5, "othersVramMaxGb": 2.0, "contextFloor": 32768, "contextStep": 4096}

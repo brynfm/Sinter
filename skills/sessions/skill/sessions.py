@@ -167,6 +167,8 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_pi_local           pi local: local-model provider records, URL and key rules, checksum, drift check (j272)
     sessions_pi_local_cli       pi local: setup, start, stop, status: records, key, Pi's provider, measure (j272)
     sessions_pi_local_fetch     pi local fetch: one file over https, size + yes, disk floor, resume, sha256, unzip (j272)
+    sessions_pi_local_fit       pi local setup --fit: local-limits.json reader, the start's -c, the fit rule, trial
+                                loads through acquire / stop_server (j374)
     sessions_pi_identity        pi: a worker's env allowlist; the kernel-state worker mark (runner mutex, ancestors,
                                 own Job Object; POSIX session leader) every verb but busy refuses (j240)
     sessions_pi_models          pi models: the list, month spend, track record, TIER_UP; add, set, remove, budget,

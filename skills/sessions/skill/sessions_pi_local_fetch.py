@@ -11,7 +11,6 @@ import argparse
 import contextlib
 import hashlib
 import http.client
-import json
 import math
 import os
 import re
@@ -29,9 +28,9 @@ from urllib.parse import unquote, urlsplit
 import sessions_busy
 from sessions_base import Refusal
 from sessions_pi_local import _has_control, _without_userinfo, device_name, local_root
+from sessions_pi_local_fit import local_limit
 from sessions_pi_state import pi_file_lock
 
-LIMITS_FILE = Path(__file__).resolve().parent / 'pi' / 'local-limits.json'
 GB = 1 << 30
 CHUNK_BYTES = 1 << 20
 READ_SECONDS = 60  # one socket read; a stalled download fails and resumes on the next call
@@ -48,8 +47,6 @@ BAD_FILE_NAME = 'The URL names no usable file ({name!r}): letters, digits, . _ +
 BAD_FOLDER = '--unzip-to {folder!r}: a folder under <localRoot>, plain names only, none of {reserved}.'
 TO_NOT_MODELS = '--to places model files only: runner zips (--unzip-to) stay under <localRoot>.'
 TO_NOT_ABSOLUTE = '--to {to!r}: a drive (D:) or a full folder path.'
-LIMITS_UNUSABLE = ('{path} gives no usable diskFloorGb ({detail}): schema 1, a number of GB, 0 or more. pi local '
-                   'fetch checks the disk with it.')
 BUSY = 'Machine busy: {reasons}. Not fetched: run again when it is free.'
 NO_SIZE = 'The server does not say how big {name} is: Sinter cannot check the disk, so it does not fetch it.'
 NO_ROOM = ('{folder} has {free:.2f} GB free; {name} needs {need:.2f} GB and diskFloorGb {floor} GB stays free. '
@@ -136,15 +133,9 @@ ASK = input
 
 
 def disk_floor_gb() -> float:
-    """diskFloorGb from pi/local-limits.json, the one place it lives; Refusal when missing or not usable."""
-    try:
-        data = json.loads(LIMITS_FILE.read_text(encoding='utf-8'))
-    except (OSError, ValueError) as error:
-        raise Refusal(LIMITS_UNUSABLE.format(path=LIMITS_FILE, detail=error)) from None
-    value = data.get('diskFloorGb') if isinstance(data, dict) and data.get('schema') == 1 else None
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
-        raise Refusal(LIMITS_UNUSABLE.format(path=LIMITS_FILE, detail=f'diskFloorGb {value!r}'))
-    return float(value)
+    """diskFloorGb from pi/local-limits.json through the shared reader (sessions_pi_local_fit.local_limit); Refusal
+    when missing or not usable."""
+    return float(local_limit('diskFloorGb'))
 
 
 def to_folder(to: str, platform: str = sys.platform) -> Path:

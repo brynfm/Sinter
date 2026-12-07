@@ -96,10 +96,11 @@ def _refuse(seam):
 def no_real_gpu_or_server(request, tmp_path, monkeypatch):
     """j272: no test reaches the real GPU, RAM, a local-model server or Pi's agent folder: each seam raises. A test that
     needs one sets its own. Modules a later task creates are patched only once importlib finds them. Tests marked
-    `real_machine_readers` call the real VRAM/RAM readers with injected fakes: only those two stay unstubbed."""
+    `real_machine_readers` call the real VRAM/RAM/card readers with injected fakes: only those stay unstubbed."""
     if request.node.get_closest_marker('real_machine_readers') is None:
         monkeypatch.setattr(sessions_busy, 'free_vram_gb', _refuse('sessions_busy.free_vram_gb'))
         monkeypatch.setattr(sessions_busy, 'available_ram_gb', _refuse('sessions_busy.available_ram_gb'))
+        monkeypatch.setattr(sessions_busy, 'gpu_cards', _refuse('sessions_busy.gpu_cards'))  # j374 fit
     for module, seam in ((sessions_pi_server, 'SPAWN'), (sessions_pi_server, 'HTTP_GET'),
                          (sessions_pi_server_stop, 'KILL_TREE'), (sessions_pi_server_stop, 'PROCESS_ARGUMENTS')):
         monkeypatch.setattr(module, seam, _refuse(f'{module.__name__}.{seam}'))

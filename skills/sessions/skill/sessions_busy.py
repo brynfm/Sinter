@@ -162,28 +162,50 @@ def _gpu_load() -> float | None:
 GIB = 1024 ** 3
 
 
-def free_vram_gb(run: Callable[..., Any] | None = subprocess.run,
-                 which: Callable[[str], str | None] = shutil.which) -> float | None:
-    """Free video memory in GiB of the NVIDIA GPU with most free (nvidia-smi memory.total - memory.used, MiB); None
-    without nvidia-smi or when it answers nothing readable. `run` and `which` are test seams."""
+def _memory_rows(run: Callable[..., Any] | None,
+                 which: Callable[[str], str | None]) -> list[tuple[float, float] | None] | None:
+    """nvidia-smi memory.total, memory.used (MiB) per card, None for a row it answers unreadably (N/A); None without
+    nvidia-smi or when it fails."""
     tool = which('nvidia-smi')
     if tool is None or run is None:
         return None
     try:
         ran = run([tool, '--query-gpu=memory.total,memory.used', '--format=csv,noheader,nounits'],
                   capture_output=True, text=True, timeout=10, creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
-        if ran.returncode != 0:
-            return None
-        free = []
-        for line in ran.stdout.splitlines():
-            try:  # T1-M4: one card answering N/A skips its row, never the others
-                total, used = (float(part) for part in line.split(','))
-            except ValueError:
-                continue
-            free.append(total - used)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
+    if ran.returncode != 0:
+        return None
+    rows: list[tuple[float, float] | None] = []
+    for line in ran.stdout.splitlines():
+        if not line.strip():
+            continue
+        try:
+            total, used = (float(part) for part in line.split(','))
+        except ValueError:
+            rows.append(None)
+            continue
+        rows.append((total, used))
+    return rows
+
+
+def free_vram_gb(run: Callable[..., Any] | None = subprocess.run,
+                 which: Callable[[str], str | None] = shutil.which) -> float | None:
+    """Free video memory in GiB of the NVIDIA GPU with most free (nvidia-smi memory.total - memory.used, MiB); None
+    without nvidia-smi or when it answers nothing readable. `run` and `which` are test seams."""
+    rows = _memory_rows(run, which)
+    free = [total - used for total, used in (row for row in rows or [] if row is not None)]  # T1-M4: N/A row skipped
     return round(max(free) / 1024, 2) if free else None
+
+
+def gpu_cards(run: Callable[..., Any] | None = subprocess.run,
+              which: Callable[[str], str | None] = shutil.which) -> list[tuple[float, float]] | None:
+    """(total GiB, used GiB) of each NVIDIA card, from free_vram_gb's query (j374 fit); [] when it lists none. None
+    without nvidia-smi, when it fails, or when any card's row cannot be read: a fit must see every card."""
+    rows = _memory_rows(run, which)
+    if rows is None or any(row is None for row in rows):
+        return None
+    return [(round(total / 1024, 2), round(used / 1024, 2)) for total, used in (row for row in rows if row is not None)]
 
 
 def _linux_available_gb(text: str) -> float | None:
