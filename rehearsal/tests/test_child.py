@@ -6,7 +6,7 @@ import pytest
 
 import child
 
-FAKE_TOKEN = 'sk-ant-oat01-FAKEFAKEFAKEFAKEFAKEFAKE-not-a-real-token'
+FAKE_TOKEN = 'sk-' + 'ant-oat01-FAKEFAKEFAKEFAKEFAKEFAKE-not-a-real-token'  # split: no token-shaped tracked literal
 NONCE = 'nonce-1234'
 STAGE = Path('C:/sinter-rehearsal/20261207-1')
 GUARD_SETTINGS = Path('C:/sinter-rehearsal/20261207-1.guard/settings.json')

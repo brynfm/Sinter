@@ -2,15 +2,19 @@
 import base64
 import gc
 import json
+import shutil
+import subprocess
 import sys
 import threading
 import warnings
+from pathlib import Path
 
 import pytest
 
 import redact
 
-FAKE_TOKEN = 'sk-ant-oat01-' + 'Ab3dEf6hIj9lMn2pQr5tUv8xYz1bCd4fGh7jKl0n'
+PUBLIC = 'sk-' + 'ant-oat01-'  # split: no tracked file holds a token-shaped literal (scan_tree on a clone)
+FAKE_TOKEN = PUBLIC + 'Ab3dEf6hIj9lMn2pQr5tUv8xYz1bCd4fGh7jKl0n'
 REAL_HOME = r'C:\Users\real'
 STAGE = r'C:\sr\20261205-1'
 GUARD = r'C:\sr\20261205-1.guard'
@@ -71,11 +75,33 @@ def test_base64_and_url_forms_redacted(redactor):
 
 
 def test_sk_ant_prefix_redacted(redactor):
-    other = 'sk-ant-api03-ZZZZzzzz9999'
-    assert redactor.hits(f'key {other} end') == ['sk-ant']
+    other = 'sk-' + 'ant-api03-ZZZZzzzz9999'
     assert redactor.redact(f'key {other} end') == f'key {redact.MARK} end'
-    assert redactor.hits('sk-ant-short') == []  # 5 token characters: below the 8 the rule needs
-    assert 'sk-ant' in redactor.hits(FAKE_TOKEN)
+    assert redactor.hits(f'key {other} end') == []  # another key's shape is no leak of this token
+    assert redactor.redact('sk-ant-short') == 'sk-ant-short'  # 5 token characters: below the 8 the rule needs
+    assert redactor.hits(FAKE_TOKEN) == ['exact']
+
+
+def test_public_prefix_windows_masked_but_no_hit(redactor):
+    assert redact.PUBLIC_PREFIX == PUBLIC
+    for text in (f'docs say {PUBLIC}...', f'docs say {PUBLIC[:-1]} tokens', f'x{PUBLIC}'):
+        assert redactor.hits(text) == []
+        assert PUBLIC[:redact.WINDOW] not in redactor.redact(text)
+    assert redactor.hits(f'{PUBLIC}{FAKE_TOKEN[13:16]}') == ['window']  # a window holding token characters still hits
+    assert 'sk-ant' not in redact.LABELS
+
+
+def test_no_tracked_file_holds_a_token_shape():
+    """The publish tree reaches the child's clone under <S>: a token-shaped literal there would FAIL scan_tree."""
+    git = shutil.which('git')
+    if git is None:
+        pytest.skip('git missing')
+    root = Path(__file__).resolve().parents[2]
+    public = PUBLIC[:-2] + '[' + PUBLIC[-2] + ']'  # bracket: this file never holds the prefix text itself
+    found = subprocess.run([git, '-C', str(root), 'grep', '-I', '-l', '-E', '-e', redact.SK_ANT.pattern,
+                            '-e', public, '--', '.', ':!docs'], capture_output=True, text=True)
+    assert found.returncode in (0, 1), found.stderr  # 1 = no match
+    assert found.stdout.split() == []
 
 
 def test_failing_spawner_message_holds_no_token_or_env(redactor):
@@ -157,7 +183,7 @@ def test_keep_hits_real_home_user_machine(redactor):
     assert redact.keep_hits('opened /c/users/REAL/notes.txt', redactor, roots) == ['real-home']
     assert redact.keep_hits('signed in as zorbo', redactor, roots) == ['user']
     assert redact.keep_hits('host zorbo-desk.local', redactor, roots) == ['user', 'machine']
-    assert redact.keep_hits(f'all {FAKE_TOKEN}', redactor, roots) == ['exact', 'sk-ant']
+    assert redact.keep_hits(f'all {FAKE_TOKEN}', redactor, roots) == ['exact']
 
 
 def test_scrub_redacts_token_before_paths(redactor):

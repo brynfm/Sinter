@@ -15,8 +15,10 @@ from urllib.parse import quote, quote_plus
 
 WINDOW = 12
 MARK = '[REDACTED]'
-SK_ANT = re.compile(r'sk-ant-[A-Za-z0-9_-]{8,}')
-LABELS = ('exact', 'window', 'base64-0', 'base64-1', 'base64-2', 'url', 'sk-ant')
+SK_ANT = re.compile(r'sk-ant-[A-Za-z0-9_-]{8,}')  # masked by redact, never a hit: other keys' shape, no leak
+PUBLIC_PREFIX = 'sk-' + 'ant-oat01-'  # every OAuth token's public start; split: no tracked token-shaped literal
+LABELS = ('exact', 'window', 'base64-0', 'base64-1', 'base64-2', 'url')
+_MASK_ONLY = ('public-window', 'sk-ant')
 FIXED_NAMES = ('dev', 'home dir', 'some-project', 'sinter-rehearsal', 'rehearsal', 'rehearsal-pc', 'sinter', 'users')
 GUARD_PLACEHOLDER = '<G>'
 STAGE_PLACEHOLDER = '<S>'
@@ -48,7 +50,8 @@ def _literal_pattern(forms: list[str]) -> re.Pattern[str] | None:
 
 class Redactor:
     """Redaction rule (I-5): exact value, every WINDOW-char window, base64 at 3 byte offsets (standard and URL-safe
-    alphabets), URL-encoded forms, `sk-ant-` + 8 or more token chars -> MARK."""
+    alphabets), URL-encoded forms, `sk-ant-` + 8 or more token chars -> MARK. `hits` labels LABELS only: a window
+    wholly inside PUBLIC_PREFIX and the `sk-ant-` shape are masked but never a hit (any doc names the prefix)."""
 
     def __init__(self, secret: str) -> None:
         if not secret:
@@ -57,6 +60,8 @@ class Redactor:
         self._window_width = width
         self._exact = re.compile(re.escape(secret))
         windows = {secret[index:index + width] for index in range(len(secret) - width + 1)}
+        public = PUBLIC_PREFIX if secret.startswith(PUBLIC_PREFIX) else ''
+        self._public_windows = {public[index:index + width] for index in range(len(public) - width + 1)}
         # lookahead: overlapping windows all found, so a run of them merges into one span
         self._windows = re.compile('(?=(' + '|'.join(re.escape(window) for window in sorted(windows)) + '))')
         raw = secret.encode('utf-8')
@@ -73,12 +78,15 @@ class Redactor:
         self._url = _literal_pattern([form for form in url_forms if form != secret])
 
     def _spans(self, text: str) -> dict[str, list[tuple[int, int]]]:
-        found: dict[str, list[tuple[int, int]]] = {label: [] for label in LABELS}
+        found: dict[str, list[tuple[int, int]]] = {label: [] for label in (*LABELS, *_MASK_ONLY)}
         found['exact'] = [match.span() for match in self._exact.finditer(text)]
         exact = found['exact']
         for match in self._windows.finditer(text):
             span = (match.start(), match.start() + self._window_width)
-            found['window'].append(span)
+            if match.group(1) in self._public_windows:
+                found['public-window'].append(span)
+            elif not any(start <= span[0] and span[1] <= end for start, end in exact):  # inside exact = that hit
+                found['window'].append(span)
         found['window'] = _merge(found['window'])
         for label, pattern in self._base64:
             if pattern is not None:
@@ -86,8 +94,6 @@ class Redactor:
         if self._url is not None:
             found['url'] = [match.span() for match in self._url.finditer(text)]
         found['sk-ant'] = [match.span() for match in SK_ANT.finditer(text)]
-        # a window run equal to an exact match is that match, not a separate window hit
-        found['window'] = [span for span in found['window'] if span not in exact]
         return found
 
     def hits(self, text: str) -> list[str]:
