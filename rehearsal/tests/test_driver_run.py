@@ -195,7 +195,8 @@ def test_hook_shell_none_is_cannot_run(tmp_path, monkeypatch, capsys):
 def test_probe_survivor_keeps_probe_stage(tmp_path, monkeypatch, capsys):
     places = Places(tmp_path)
     rows = [ProcessRow(4242, f'bash.exe --login {places.probe}', 'C:/quux/bash.exe')]
-    code, _spawner, live = drive(tmp_path, monkeypatch, probe.run_probe, processes=lambda: rows)
+    settled = lambda *args, **kwargs: probe.run_probe(*args, sleep=no_sleep, **kwargs)  # survivor settle: no real wait
+    code, _spawner, live = drive(tmp_path, monkeypatch, settled, processes=lambda: rows)
     err = capsys.readouterr().err
     assert code == rehearse_install.EXIT_CANNOT_RUN and live == []
     assert places.probe.is_dir() and str(places.probe) in err  # kept and named

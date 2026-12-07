@@ -258,6 +258,7 @@ class World:
         self.extra: dict[str, list[str]] = {}  # lines before a step's stream
         self.after: dict[str, list[str]] = {}  # lines after a step's turn result (read by the drain after a stop)
         self.scrubber = None  # None -> the redactor's redact
+        self.sleeps: list[float] = []  # injected: clear_probe's survivor settle waits, never real
         self.seen: dict[str, dict] = {}
         active = probe.active_steps(https_url)
         self.steps = {kind: [step for step in active if probe.CHILD_OF_PHASE[step.phase] == kind]
@@ -317,7 +318,7 @@ class World:
                                path_dirs=[Path('C:/Windows')], redactor=redactor,
                                scrubber=self.scrubber or redactor.redact,
                                https_url=self.https_url, spawner=self.spawn, watchdog_factory=self.watchdog,
-                               processes=self.processes)
+                               processes=self.processes, sleep=self.sleeps.append)
 
 
 def _value(argv: list[str], flag: str) -> str:
@@ -679,10 +680,10 @@ def test_kept_probe_roots_holding_the_token_say_rotate(tmp_path):  # finding 9
     made, decoy, guard_dir = _stage(tmp_path)
     redactor = Redactor(FAKE_TOKEN)
     rows = [ProcessRow(4242, f'"{CLAUDE}" --add-dir "{made.root}"', str(CLAUDE))]
-    clean = probe.clear_probe(made, decoy, guard_dir, redactor, lambda: rows)
+    clean = probe.clear_probe(made, decoy, guard_dir, redactor, lambda: rows, sleep=lambda seconds: None)
     assert clean.kept == [made.root, decoy.root] and not any('rotate the token' in line for line in clean.cannot_run)
     (made.home / 'leaked.txt').write_text('value ' + FAKE_TOKEN, encoding='utf-8')
-    leaked = probe.clear_probe(made, decoy, guard_dir, redactor, lambda: rows)
+    leaked = probe.clear_probe(made, decoy, guard_dir, redactor, lambda: rows, sleep=lambda seconds: None)
     [rotate] = [line for line in leaked.cannot_run if 'rotate the token' in line]
     assert made.root.name in rotate and decoy.root.name not in rotate and FAKE_TOKEN not in rotate
 

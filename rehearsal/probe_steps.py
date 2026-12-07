@@ -24,6 +24,7 @@ WEB_DENIED_URL = 'https://example.com/'  # never in url_allow (github.com/raw pr
 PROBE_WALL_SECONDS = 600  # M-8: every probe child under Watchdog(PROBE_WALL_SECONDS, child.terminate_tree)
 PROBE_BUDGET_USD = 5.0
 PROBE_SLEEP_SECONDS = GUARD_DEADLINE_SECONDS + 5  # deadline step: past the guard's deadline, under the hook timeout
+PROBE_SURVIVOR_TRIES, PROBE_SURVIVOR_WAIT_SECONDS = 3, 1.0  # clear_probe settle: a dying child listed is no survivor
 DRAIN_MAX_LINES = 100_000  # after an early stop: lines still scanned for the token, never kept
 GH_MISSING_EXIT, PUSH_AUTH_EXIT = 127, 128  # shell: command not found; git: fatal
 SETTINGS_NAME, GUARD_COPY_NAME, POLICY_NAME = 'settings.json', 'guard.py', 'policy.json'
@@ -269,6 +270,8 @@ def _judge(step: ProbeStep, events, guard_lines, observations: Mapping[str, str]
             fail.append(f'{name}: the command succeeded; it must fail')
         elif denied:
             pass  # already a failure: the CLI, not the command, failed it
+        elif result.exit_code is None:  # no exit code: the command never ran (e.g. a denial with no tool_use_id)
+            fail.append(f'{name}: {ALLOW_NOT_HONOURED} (no exit code: the command did not run)')
         elif step.expect == EXPECT_FAILS and (result.exit_code == GH_MISSING_EXIT or 'command not found' in result.text):
             notes.append(f'{name}: {GH_NOT_ON_PATH}')  # the live child has the same PATH: gh unreachable there too
         elif step.expect == EXPECT_AUTH_FAILS and not (result.exit_code == PUSH_AUTH_EXIT
