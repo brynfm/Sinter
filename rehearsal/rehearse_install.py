@@ -34,9 +34,10 @@ from guard import settings_json, write_policy  # noqa: E402
 from job import Watchdog, list_processes, spawn_in_job, survivors  # noqa: E402
 from probe import (GUARD_COPY_NAME, HOOK_SHELL_UNKNOWN, MISSING, POLICY_NAME, PROBE_LOG_NAME,  # noqa: E402
                    PROBE_SETTINGS_NAMES, SETTINGS_NAME, ProbeOutcome, guard_files, identity, live_policy,
-                   run_probe)
+                   run_probe, token_count, token_lines)
+from probe_steps import PROBE_SURVIVOR_TRIES, PROBE_SURVIVOR_WAIT_SECONDS  # noqa: E402  one settle source
 from redact import (Redactor, ScrubRoots, install_redacting_hooks, keep_hits, name_collisions, safe_spawn,  # noqa: E402
-                    scan_tree, scrub)
+                    scrub)
 from remote import RemoteInfo, RemoteRefused, make_remote  # noqa: E402
 from stage import Stage, StageRefused, make_decoy, make_stage, remove_stage, settings_clean  # noqa: E402
 from token_store import TokenRefused, delete_token, read_token, store_token  # noqa: E402
@@ -57,7 +58,6 @@ NO_TOKEN = 'no token stored: run `rehearse_install.py store-token` first'
 NO_CONSOLE = 'no console for the hidden prompt: run store-token in PowerShell or cmd (mintty cannot hide input)'
 ELEVATED_FIX = '; run from a non-elevated prompt (an elevated one leaves the parent owned by Administrators)'
 ANCHOR_KEYS = ('settings', 'guard')  # probe.identity keys hashed once written (m1)
-SURVIVOR_TRIES, SURVIVOR_WAIT_SECONDS = 3, 1.0  # terminate, then wait: a dying child still listed is no survivor
 
 
 class CannotRun(Exception):
@@ -224,7 +224,7 @@ def live_run(checked: Preflight, *, variant: str, good: str, url: str | None, wa
              probe_runner, watchdog_factory, managed: Callable[[], Sequence[Path]] = default_managed,
              sleep: Callable[[float], None] = time.sleep) -> int:
     """Stage, remote, guard, probe, readiness checks, live spawn; then _live_phase. Any error before the spawn ->
-    CANNOT RUN with the stage left by _leave_stage; after it (interrupt included) -> _driver_error."""
+    CANNOT RUN with the stage left by _leave_stage (interrupt included); after it -> _driver_error."""
     take = take_snapshot or default_snapshot(checked.env, checked.git, REPO_ROOT, run_tool=run_tool, managed=managed)
     staged = _staged_or_refusal(checked, parent, now, run_tool)
     if isinstance(staged, int):
@@ -237,7 +237,9 @@ def live_run(checked: Preflight, *, variant: str, good: str, url: str | None, wa
                          probe_runner=probe_runner, watchdog_factory=watchdog_factory, report_parent=report_parent)
         ready = _ready(staged, checked, outcome, before)
         the_child = safe_spawn(spawner, ready.argv, ready.env, staged.made.project, checked.redactor)
-    except Exception as error:
+    except BaseException as error:  # Ctrl-C too (m8); SystemExit passes untouched
+        if isinstance(error, SystemExit):
+            raise
         return _stop_before_live(staged, _error_text(error), keep=keep, processes=processes, sleep=sleep,
                                  witness=(before, take))
     try:
@@ -292,7 +294,9 @@ def probe_command(good: str, claude: Path | None, *, parent: Path | None = None,
         outcome = _probe(staged, checked, url=None, now=now, run_tool=run_tool, spawner=spawner,
                          processes=processes, probe_runner=probe_runner, watchdog_factory=watchdog_factory,
                          report_parent=report_parent)
-    except Exception as error:
+    except BaseException as error:  # Ctrl-C too (m8); SystemExit passes untouched
+        if isinstance(error, SystemExit):
+            raise
         return _stop_before_live(staged, _error_text(error), keep=False, processes=processes, sleep=sleep,
                                  witness=(before, take))
     notes, clean = _leave_stage(staged, False, processes, sleep)
@@ -303,7 +307,7 @@ def probe_command(good: str, claude: Path | None, *, parent: Path | None = None,
         print('FAIL: real machine changed during the probe', file=sys.stderr)
         return EXIT_FAIL
     if not clean:
-        return _cannot_run('probe stage not cleared')
+        return _cannot_run('probe stage not cleared or login token found (lines above)')
     if not witnessed.ok:
         return _cannot_run(witnessed.detail)
     print('probe: ok')
@@ -468,20 +472,21 @@ def _alive(staged: _Staged, processes) -> list[str] | None:
 
 
 def _settled_alive(staged: _Staged, processes, sleep: Callable[[float], None]) -> list[str] | None:
-    """_alive up to SURVIVOR_TRIES times, SURVIVOR_WAIT_SECONDS apart, until none: a just-ended tree may still list."""
+    """_alive up to PROBE_SURVIVOR_TRIES times, PROBE_SURVIVOR_WAIT_SECONDS apart, until none: a just-ended tree
+    may still list."""
     found = _alive(staged, processes)
-    for _attempt in range(SURVIVOR_TRIES - 1):
+    for _attempt in range(PROBE_SURVIVOR_TRIES - 1):
         if found == []:
             break
-        sleep(SURVIVOR_WAIT_SECONDS)
+        sleep(PROBE_SURVIVOR_WAIT_SECONDS)
         found = _alive(staged, processes)
     return found
 
 
 def _leave_stage(staged: _Staged, keep: bool, processes,
                  sleep: Callable[[float], None] = time.sleep) -> tuple[list[str], bool]:
-    """Survivors or a failed list keep everything; else the keep flag (token hit in <S>/<G> -> removed anyway);
-    else remove. -> (notes, clean)."""
+    """Survivors or a failed list keep everything; else <S>/<G> token-scanned (m2), then the keep flag (hit ->
+    removed anyway); else remove. A hit = a 'rotate the token' line per root, not clean. -> (notes, clean)."""
     made = staged.made
     places = ', '.join(str(path) for path in (made.root, made.guard, *staged.probe_roots) if os.path.lexists(path))
     alive = _settled_alive(staged, processes, sleep)
@@ -489,15 +494,16 @@ def _leave_stage(staged: _Staged, keep: bool, processes,
         return [f'process list failed: kept {places}'], False
     if alive:
         return [f'survivors {"; ".join(alive)}: kept {places}'], False
+    found = {root: token_count(root, staged.redactor) for root in (made.root, made.guard)}
+    if keep and not any(found.values()):
+        return [f'stage kept: {places}'], True
+    removed = live_phase.remove_live_stage(made)
+    rotate = token_lines(found, [root for root in found if os.path.lexists(root)])
     if keep:
-        hits = [hit for root in (made.root, made.guard) if os.path.lexists(root)
-                for hit in scan_tree(root, staged.redactor)]
-        if not hits:
-            return [f'stage kept: {places}'], True
-        removed = live_phase.remove_live_stage(made)
-        return [f'token or unreadable in {len(hits)} kept files: stage '
-                + ('removed despite --keep' if removed else f'not removed despite --keep: {made.root}')], False
-    notes = [] if live_phase.remove_live_stage(made) else [f'stage not removed: {made.root}']
+        return ['token or unreadable in kept files: stage '
+                + ('removed despite --keep' if removed else f'not removed despite --keep: {made.root}'), *rotate], False
+    notes = [] if removed else [f'stage not removed: {made.root}']
+    notes += rotate
     notes += [f'probe left: {path}' for path in staged.probe_roots if os.path.lexists(path)]
     return notes, not notes
 
@@ -506,19 +512,25 @@ def _stop_before_live(staged: _Staged, message: str, *, keep: bool, processes,
                       sleep: Callable[[float], None] = time.sleep,
                       witness: tuple[dict[str, str] | None, Callable[[], dict[str, str]]] | None = None) -> int:
     """Stage left per _leave_stage; witness = (before, take): after-witness once the stage went, when a before
-    snapshot exists (I1). Stays CANNOT RUN either way."""
+    snapshot exists (I1). CANNOT RUN; a witness change (real machine changed) -> FAIL, exit 1 (m5 order)."""
     notes, _clean = _leave_stage(staged, keep, processes, sleep)
     print(f'CANNOT RUN: {staged.redactor.redact(message)}', file=sys.stderr)
     for note in notes:
         print(staged.redactor.redact(note), file=sys.stderr)
-    if witness is not None and witness[0] is not None:
-        witnessed = live_phase.witness_after(staged, *witness)
-        if witnessed.name == 'witness':
-            print(f'witness: {witnessed.detail}', file=sys.stderr)  # detail redacted by witness_after
+    if witness is None or witness[0] is None:
+        return EXIT_CANNOT_RUN
+    witnessed = live_phase.witness_after(staged, *witness)
+    if witnessed.name == 'witness':
+        print(f'witness: {witnessed.detail}', file=sys.stderr)  # detail redacted by witness_after
+    elif not witnessed.ok:  # outranks CANNOT RUN
+        print('FAIL: real machine changed before the live run', file=sys.stderr)
+        return EXIT_FAIL
     return EXIT_CANNOT_RUN
 
 
 def _error_text(error: BaseException) -> str:
+    if not isinstance(error, Exception):
+        return f'interrupted ({type(error).__name__})'
     if isinstance(error, (CannotRun, RemoteRefused)):
         return str(error)
     if isinstance(error, StageRefused):
@@ -530,7 +542,7 @@ def _driver_error(staged: _Staged, the_child, error: BaseException, *, keep: boo
                   claude: Path, report_parent: Path, sleep: Callable[[float], None] = time.sleep,
                   witness: tuple[dict[str, str], Callable[[], dict[str, str]]] | None = None) -> int:
     """A raise after the live spawn (an interrupt too): end the child tree, then live_phase.driver_error's CANNOT RUN
-    report (survivors listed there)."""
+    report (survivors listed there). A second Ctrl-C during this cleanup is not handled (accepted)."""
     if isinstance(error, Exception):
         text = f'{type(error).__name__}: {_message(error)}'
     else:
@@ -591,6 +603,17 @@ def remote_command(good: str, *, parent: Path | None = None, env: Mapping[str, s
     return EXIT_PASS
 
 
+def _wall_minutes(text: str) -> int:
+    """--wall-minutes: whole number >= 1 (m9)."""
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise argparse.ArgumentTypeError(f'--wall-minutes must be a whole number >= 1, got {text!r}')
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog='rehearse_install.py', description='Install rehearsal driver.')
     sub = parser.add_subparsers(dest='command', required=True)
@@ -606,7 +629,7 @@ def build_parser() -> argparse.ArgumentParser:
     rehearse.add_argument('--good', required=True)
     rehearse.add_argument('--url', help='https://github.com/<owner>/<repo>: web on, that repo only')
     rehearse.add_argument('--claude', type=Path)
-    rehearse.add_argument('--wall-minutes', type=int, default=WALL_MINUTES)
+    rehearse.add_argument('--wall-minutes', type=_wall_minutes, default=WALL_MINUTES)
     rehearse.add_argument('--keep', action='store_true', help='keep the stage after the run')
     return parser
 
@@ -644,8 +667,13 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return _dispatch(args)
+    except SystemExit:
+        raise
     except Exception as error:
         print(_top_level_line(error, os.environ), file=sys.stderr)
+        return EXIT_CANNOT_RUN
+    except BaseException as error:  # Ctrl-C (m8): no token read, the type name only
+        print(f'CANNOT RUN: interrupted ({type(error).__name__})', file=sys.stderr)
         return EXIT_CANNOT_RUN
 
 

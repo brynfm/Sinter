@@ -28,7 +28,7 @@ REPO_STATUS_SECONDS = 60.0
 URL_ONLY = 'url-only'  # pass_check: url-only lands the clone under <home>/PROJECTS_FOLDER
 PROJECTS_ROOT_KEY = 'projects-root'  # digest of the sorted names beside the repo: names stay out (private projects)
 REPO_STATUS_KEY = 'repo-status'  # digest of the repo's `git status --porcelain`: another session's edit = a change
-STATUS_MATCHES = statusing.format_status(dict.fromkeys(statusing.LISTS, []))[0]  # `sinter.py status`, nothing differs
+STATUS_UNKNOWN = 'status: status format unknown'
 WITHHELD = 'witness key changed (withheld: {labels})'
 WITHHELD_KEY = 'witness key changed: {key} (withheld: {labels})'  # m7: plain key category kept
 KEY_CATEGORY = re.compile(r'changed ([a-z][a-z-]*):')
@@ -36,6 +36,16 @@ SPAN_KEYS = (PROJECTS_ROOT_KEY, REPO_STATUS_KEY)
 SPAN_HINT = ' (spans probe + live: another session changing the main tree also counts; rerun with none)'
 
 Run = Callable[..., subprocess.CompletedProcess]
+
+
+def status_matches_line(format_status: Callable[[dict], list] = statusing.format_status) -> str | None:
+    """`sinter.py status` line when nothing differs, from this tree's sinterlib (drift HEAD vs --good accepted);
+    an empty or blank format -> None (status_ok false, STATUS_UNKNOWN), never an import crash (m6)."""
+    lines = format_status(dict.fromkeys(statusing.LISTS, []))
+    return lines[0] if lines and lines[0].strip() else None
+
+
+STATUS_MATCHES = status_matches_line()
 
 
 @dataclass(frozen=True)
@@ -127,7 +137,9 @@ def post_facts(*, python: Path, git: Path, home: Path, project: Path, clone: Pat
         if ran is not None and doctor is None:
             commands.problems.append(f'doctor --json: no JSON object (exit {ran.returncode})')
         status_out = _ok_output(commands.run('status', [python, script, 'status']))
-        status_ok = status_out is not None and STATUS_MATCHES in status_out.splitlines()
+        if not STATUS_MATCHES:
+            commands.problems.append(STATUS_UNKNOWN)
+        status_ok = bool(STATUS_MATCHES) and status_out is not None and STATUS_MATCHES in status_out.splitlines()
     else:
         commands.problems.append('clone: no sinter.py at the clone folder')
     if clone.is_dir():

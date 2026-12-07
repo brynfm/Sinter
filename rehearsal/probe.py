@@ -140,7 +140,7 @@ def _attempt(errors: list[str], what: str, action: Callable[[], object]) -> None
         errors.append(f'probe cleanup: {what} failed ({type(error).__name__})')
 
 
-def _token_count(root: Path, redactor: Redactor) -> int:
+def token_count(root: Path, redactor: Redactor) -> int:
     """Files under `root` holding the token; -1 = not scannable; an absent root = 0."""
     try:
         return len(scan_tree(root, redactor)) if os.path.lexists(root) else 0
@@ -148,14 +148,14 @@ def _token_count(root: Path, redactor: Redactor) -> int:
         return -1
 
 
-def _token_lines(found: Mapping[Path, int], kept: Sequence[Path]) -> list[str]:
+def token_lines(found: Mapping[Path, int], kept: Sequence[Path]) -> list[str]:
     """A probe root holding the token (or a file scan_tree cannot read) -> CANNOT RUN; removed too: it was on disk."""
     return [f'{"kept" if root in kept else "removed"} {root.name}: login token found or not scannable ({count} files): '
             f'{ROTATE}' for root, count in found.items() if count]
 
 
 def _token_in(kept: Sequence[Path], redactor: Redactor) -> list[str]:
-    return _token_lines({root: _token_count(root, redactor) for root in kept}, kept)
+    return token_lines({root: token_count(root, redactor) for root in kept}, kept)
 
 
 def _survivors(roots: Sequence[Path], processes) -> list[str]:
@@ -190,7 +190,7 @@ def clear_probe(probe_stage: Stage, decoy: Decoy, guard_dir: Path, redactor: Red
     if named:
         return Cleared(named, both, cannot + [f'probe process survived: {name}; probe stage and decoy kept'
                                               for name in named] + _token_in(both, redactor))
-    found = {root: _token_count(root, redactor) for root in both}
+    found = {root: token_count(root, redactor) for root in both}
     kept = []
     for root, remove in ((probe_stage.root, lambda: remove_stage(probe_stage)),
                          (decoy.root, lambda: remove_marked(decoy.root, decoy.nonce))):
@@ -201,7 +201,7 @@ def clear_probe(probe_stage: Stage, decoy: Decoy, guard_dir: Path, redactor: Red
             cannot.append(f'removing {root.name} failed ({type(error).__name__})')
         if not removed:
             kept.append(root)
-    return Cleared([], kept, cannot + _token_lines(found, kept))
+    return Cleared([], kept, cannot + token_lines(found, kept))
 
 
 class _Probe:

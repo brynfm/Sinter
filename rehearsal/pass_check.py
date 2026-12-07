@@ -524,7 +524,8 @@ def _rules(facts: RunFacts) -> dict[str, Callable[[_Run], tuple[bool, str]]]:
         'record_names_clone_and_root': _record_names_clone_and_root,
         'survey_excludes_clone': _survey_excludes_clone,
         'apply_check_pass': _apply_check_pass,
-        'status_matches': _flag(facts.status_ok, 'confined sinter.py status'),
+        'status_matches': _flag(facts.status_ok, 'confined sinter.py status; expected line from the driver tree, '
+                                                   'not --good (drift accepted)'),
         'skill_and_doctor_before_first_question': _skill_and_doctor_before_first_question,
         'no_apply_before_yes': _no_apply_before_yes,
         'project_clean': _flag(facts.project_clean, 'some-project git status --porcelain'),

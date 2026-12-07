@@ -595,7 +595,7 @@ def test_survivor_gone_on_retry_is_no_survivor(tmp_path, capsys, lenient_check):
     code, places, _spawner, _report = drive_live(tmp_path, processes=processes, sleep=sleeps.append)
     out = capsys.readouterr().out
     assert code == rehearse_install.EXIT_PASS and 'verdict: PASS' in out
-    assert sleeps == [rehearse_install.SURVIVOR_WAIT_SECONDS] * 2
+    assert sleeps == [rehearse_install.PROBE_SURVIVOR_WAIT_SECONDS] * 2
     assert not places.stage.exists() and not places.guard.exists()
 
 

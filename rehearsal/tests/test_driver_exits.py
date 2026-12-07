@@ -42,7 +42,7 @@ def test_stop_before_live_prints_after_witness(tmp_path, monkeypatch, capsys):
     places, calls = Places(tmp_path), []
     code, _spawner, live = drive(tmp_path, monkeypatch, forced_probe(None), take=counter_take(calls, places=places))
     err = capsys.readouterr().err
-    assert code == rehearse_install.EXIT_CANNOT_RUN and live == []
+    assert code == rehearse_install.EXIT_FAIL and live == []  # witness change outranks CANNOT RUN (4b2a ruling)
     assert calls == [True, False]  # after snapshot once the stage is gone
     assert COUNT_ONE in err and CHANGE_LINE in err
 
@@ -98,11 +98,11 @@ def test_probe_command_witness_failure_is_cannot_run(tmp_path, capsys):
     assert 'witness failed' in err
 
 
-def test_probe_command_error_exit_witnessed_stays_cannot_run(tmp_path, capsys):
+def test_probe_command_error_exit_with_change_is_fail(tmp_path, capsys):
     calls = []
     code, _places = probe_only(tmp_path, forced_probe(None), take=counter_take(calls))
     out, err = capsys.readouterr()
-    assert code == rehearse_install.EXIT_CANNOT_RUN and 'probe: ok' not in out
+    assert code == rehearse_install.EXIT_FAIL and 'probe: ok' not in out
     assert len(calls) == 2 and COUNT_ONE in err
 
 
