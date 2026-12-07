@@ -413,3 +413,40 @@ def test_keep_hits_json_escaped_non_ascii_names(redactor):
         assert redact.keep_hits(f'cwd {text} here', redactor, roots) == ['real-home', 'user'], text
     for name in (machine, machine.lower()):
         assert redact.keep_hits('host ' + json.dumps(name)[1:-1], redactor, roots) == ['machine'], name
+
+
+def test_scrub_paths_outside_stage_and_home():
+    """Spec §Token: paths outside <S> scrubbed before kept; root placeholders stay."""
+    roots, out = _roots(), redact.OUTSIDE_PLACEHOLDER
+    cases = {
+        r'opened D:\zorbo\x.txt now': f'opened {out} now',
+        'opened D:/zorbo/x.txt': f'opened {out}',
+        'cd /d/zorbo/x && ls': f'cd {out} && ls',
+        r'ran C:\quux\tool.exe -v': f'ran {out} -v',
+        r'C:\quux dir\notes.txt then more': f'{out} then more',
+        r'C:\sr\20261205-1\home dir\x': r'<S>\home dir\x',
+        r'C:\Program Files\Git\cmd\git.exe': r'<git-dir>\cmd\git.exe',
+        'see https://x/y and http://quux.example/a/b': 'see https://x/y and http://quux.example/a/b',
+        'file:///C:/quux/a.txt': f'file:///{out}',
+        'drive C:' + BACKSLASH + ' alone': 'drive C:' + BACKSLASH + ' alone',
+    }
+    for text, scrubbed in cases.items():
+        assert redact.scrub_paths(text, roots) == scrubbed, text
+
+
+BACKSLASH = chr(92)  # built, never typed: tool layers halve typed backslashes
+
+
+def test_scrub_outside_path_keeps_json_valid():
+    """Trailing backslashes stay outside the match: a JSON escape is never cut in half."""
+    roots, out = _roots(), redact.OUTSIDE_PLACEHOLDER
+    line = json.dumps({'command': 'type "' + r'D:\zorbo\x' + BACKSLASH + '"', 'cwd': r'E:\quux' + BACKSLASH,
+                       'home': REAL_HOME + r'\x'})
+    scrubbed = redact.scrub_paths(line, roots)
+    assert json.loads(scrubbed) == {'command': 'type "' + out + BACKSLASH + '"', 'cwd': out + BACKSLASH,
+                                    'home': '<home-folder>' + r'\x'}
+    assert 'zorbo' not in scrubbed and 'quux' not in scrubbed
+
+
+def test_name_collisions_include_the_outside_placeholder():
+    assert redact.name_collisions(_roots(user='outside', machine='ZORBO-DESK')) == ['outside']

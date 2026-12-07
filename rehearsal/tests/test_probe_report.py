@@ -63,7 +63,7 @@ def test_guard_log_absent_writes_two_files(tmp_path, capsys):
 
 
 def test_keep_hit_writes_nothing_and_names_labels(tmp_path, capsys):
-    secret_line = REAL_HOME + 'x\\quux'  # scrub skips (no path boundary), keep check sees the real home
+    secret_line = 'x' + REAL_HOME + 'x\\quux'  # letters both sides: scrub skips, keep check sees the real home
     folder, written = evidence(tmp_path, ['quux', secret_line], '{"quux": 1}\n')
     out, err = capsys.readouterr()
     assert written is None and not folder.exists() and not (tmp_path / 'reports').exists()

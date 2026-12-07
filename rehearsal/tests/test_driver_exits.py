@@ -197,7 +197,7 @@ def test_probe_command_not_ok_keeps_evidence(tmp_path, capsys):
 
 def test_probe_command_keep_hit_writes_nothing(tmp_path, capsys):
     real_home = tmp_path / 'realhome' / 'zorbohome'  # = test_driver.make_env's home
-    code, _places = probe_only(tmp_path, failing_probe(str(real_home) + 'x'))
+    code, _places = probe_only(tmp_path, failing_probe('x' + str(real_home) + 'x'))
     out, err = capsys.readouterr()
     assert code == rehearse_install.EXIT_CANNOT_RUN
     assert not evidence_folder(tmp_path).exists()
@@ -218,3 +218,21 @@ def test_run_with_not_ok_probe_keeps_evidence(tmp_path, monkeypatch, capsys):
     assert code == rehearse_install.EXIT_CANNOT_RUN and live == []
     assert (evidence_folder(tmp_path) / 'probe-stream.jsonl').read_text(encoding='utf-8') == 'quux line' + chr(10)
     assert FAKE_TOKEN not in out + err
+
+
+def test_live_scans_drained_lines_and_keeps_their_hits(tmp_path, monkeypatch, capsys, lenient_check):
+    """M6: live hands converse the redactor's hits; the drain's hits and UNSCANNED reach redaction_clean."""
+    real, seen = converse.converse, {}
+
+    def spy(*args, **kwargs):
+        seen['token_hits'] = kwargs.get('token_hits')
+        talk = real(*args, **kwargs)
+        talk.redaction_hits.append(converse.UNSCANNED)
+        return talk
+
+    monkeypatch.setattr(converse, 'converse', spy)
+    code, _places, _spawner, report = drive_live(tmp_path)
+    out, err = capsys.readouterr()
+    assert code == rehearse_install.EXIT_FAIL, out + err
+    assert seen['token_hits'] is not None and seen['token_hits']('quux ' + FAKE_TOKEN)
+    assert 'redaction_clean' in report.read_text(encoding='utf-8') and 'not scanned' in report.read_text(encoding='utf-8')

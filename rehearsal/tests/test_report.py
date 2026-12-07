@@ -105,7 +105,7 @@ def test_report_keeps_program_paths_scrubbed_not_failed(tmp_path, scrubber, keep
 
 @pytest.mark.parametrize('weak_scrub, kept_text', [
     (True, f'echo {USER} was here'),                              # user name the weak scrubber leaves
-    (False, f'cd "{REAL_HOME}x\\work"'),                          # real home glued to a letter: scrub misses, keep hits
+    (False, f'cd "x{REAL_HOME}x\\work"'),                          # real home glued to letters: scrub misses, keep hits
 ])
 def test_keep_hit_writes_nothing(tmp_path, scrubber, keep_check, redactor, weak_scrub, kept_text):
     folder = tmp_path / 'kept'

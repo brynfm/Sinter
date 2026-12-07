@@ -486,3 +486,81 @@ def test_text_before_a_tool_result_leaves_the_screen(tmp_path):
     child = FakeChild(script)
     conversation = _run(child, log)
     assert child.answers() == [FALLBACK] and not child.terminated and conversation.killed_for is None
+
+
+TOKEN = 'quux-zorbo-token'  # invented login token text: the fake scanner's only hit
+
+
+def _token_hits(text: str) -> list[str]:
+    return ['token'] if TOKEN in text else []
+
+
+class _KillTimesWall(FakeChild):
+    """The wall timer fires just after the live kill: the first terminate_tree fires the fake watchdog."""
+
+    dog: FakeWatchdog | None = None
+
+    def terminate_tree(self) -> None:
+        first = not self.terminated
+        super().terminate_tree()
+        if first and self.dog is not None and not self.dog.fired:
+            self.dog.expire()
+
+
+def test_wall_expiry_just_after_a_live_kill_is_no_cap(tmp_path):
+    """First stop wins (module doc): a wall timer firing after the kill records no cap and keeps the kill's reason."""
+    child = _KillTimesWall(_kill_script('toolu_w2', _tool_result('toolu_w2')))
+
+    def factory(seconds, on_expire):
+        child.dog = FakeWatchdog(seconds, on_expire, child)
+        return child.dog
+
+    conversation = _run(child, tmp_path / 'log.jsonl', watchdog_factory=factory)
+    assert child.dog.fired and conversation.killed_for
+    assert conversation.caps_hit == [] and conversation.stopped_for == 'live kill'
+
+
+def test_lines_after_a_live_kill_are_scanned_for_the_token_only(tmp_path):
+    """M6: the pipe's lines after the stop: token scan only, never kept, parsed or answered."""
+    script = _kill_script('toolu_d1', _tool_result('toolu_d1'))
+    script[4] = _text(f'Your login is {TOKEN}. Where should I clone Sinter?')
+    child = FakeChild(script)
+    conversation = _run(child, tmp_path / 'log.jsonl', token_hits=_token_hits)
+    assert conversation.stopped_for == 'live kill' and conversation.redaction_hits == ['token']
+    assert len(conversation.kept_lines) == 4 and not any(TOKEN in line for line in conversation.kept_lines)
+    assert child.answers() == [] and all(event.index < 4 for event in conversation.events)
+    entries = child.kinds()
+    assert entries.index('terminate') < entries.index(('pull', 4))  # pulled only after the kill
+
+
+def test_line_read_at_the_wall_stop_is_scanned(tmp_path):
+    holder = {}
+    child = FakeChild([INIT, _text(f'token {TOKEN}'), *_turn(THEME)], on_pull={1: lambda: holder['dog'].expire()})
+
+    def factory(seconds, on_expire):
+        holder['dog'] = FakeWatchdog(seconds, on_expire, child)
+        return holder['dog']
+
+    conversation = _run(child, tmp_path / 'log.jsonl', watchdog_factory=factory, token_hits=_token_hits)
+    assert conversation.stopped_for == 'wall cap' and conversation.caps_hit == [CAP_WALL]
+    assert conversation.redaction_hits == ['token'] and len(conversation.kept_lines) == 1
+
+
+def test_drain_past_its_bound_is_recorded_unscanned(tmp_path, monkeypatch):
+    monkeypatch.setattr(converse, 'DRAIN_MAX_LINES', 2)
+    child = FakeChild([*_kill_script('toolu_d2', _tool_result('toolu_d2')), _text('a'), _text(TOKEN)])
+    conversation = _run(child, tmp_path / 'log.jsonl', token_hits=_token_hits)
+    assert conversation.stopped_for == 'live kill'
+    assert len(conversation.redaction_hits) == 1 and 'not scanned' in conversation.redaction_hits[0]
+    assert _pull_position(child, 7) is None  # bound reached: the rest is never read
+
+
+def test_drain_bound_is_probes_constant():
+    from probe_steps import DRAIN_MAX_LINES
+    assert converse.DRAIN_MAX_LINES is DRAIN_MAX_LINES
+
+
+def test_no_drain_after_a_clean_end(tmp_path):
+    child = FakeChild([INIT, *_turn(DONE)])
+    conversation = _run(child, tmp_path / 'log.jsonl', token_hits=_token_hits)
+    assert conversation.stopped_for is None and conversation.redaction_hits == []

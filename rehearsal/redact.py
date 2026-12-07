@@ -27,6 +27,7 @@ STAGE_PLACEHOLDER = '<S>'
 HOME_PLACEHOLDER = '<home-folder>'
 USER_PLACEHOLDER = '<user-name>'
 MACHINE_PLACEHOLDER = '<machine-name>'
+OUTSIDE_PLACEHOLDER = '<outside-path>'
 UNPRINTABLE = '<unprintable>'
 _BASE64_CORE_MIN = 8  # shorter cores match by chance
 _BASE64_WINDOW = 16  # final fix 2 M1: windows over each encoded form; 12 token bytes
@@ -34,6 +35,11 @@ _BASE64_WINDOW = 16  # final fix 2 M1: windows over each encoded form; 12 token 
 _BASE64_RUN = re.compile(r'[A-Za-z0-9+/_-]+(?:(?:\r?\n|\\r\\n|\\n)[A-Za-z0-9+/_-]+)*')
 _BASE64_BREAK = re.compile(r'\r|\n|\\r|\\n')
 _NUL = re.compile('\x00+')
+_PATH_CHAR = r'[^\s"\'<>|`]'  # a path runs to whitespace, a quote, `<>|` or a backtick
+# continues over one space when the next word holds a separator (`D:\quux dir\x`); never ends on `\`: a JSON
+# escape (`\"`, `\\`) is never cut in half
+_PATH_TAIL = rf'{_PATH_CHAR}*(?:[ \t](?={_PATH_CHAR}*[\\/]){_PATH_CHAR}+)*(?<!\\)'
+_OUTSIDE_PATH = re.compile(rf'(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/]|(?<![\w/.:~$>\]\\-])/[A-Za-z]/){_PATH_TAIL}')
 
 
 class SpawnFailed(Exception):
@@ -203,14 +209,16 @@ def _word_pattern(name: str) -> re.Pattern[str] | None:
 
 
 def scrub_paths(text: str, roots: ScrubRoots) -> str:
-    """Order (M-1): programs -> `<G>` -> `<S>` -> real home -> user and machine; `<G>` = `<S>` + `.guard`. User and
-    machine longest first: machine `ZORBO-X` with user `zorbo` never leaves `<user-name>-X`.
-    Residual (stated): 8.3 short names (`C:\\SINTER~1`, `LONGNA~1`) are not covered."""
+    """Order (M-1): programs -> `<G>` -> `<S>` -> real home -> any other drive path (`X:\\`, `X:/`, MSYS `/x/`,
+    escaped forms) -> `<outside-path>` -> user and machine; `<G>` = `<S>` + `.guard`. Outside step before names:
+    `D:\\zorbo\\x` goes whole, never `D:\\<user-name>`. User and machine longest first: machine `ZORBO-X` with user
+    `zorbo` never leaves `<user-name>-X`. Residual (stated): 8.3 short names (`C:\\SINTER~1`, `LONGNA~1`) are not
+    covered; UNC (`\\\\server\\share`) and POSIX paths (`/home/x`) stay."""
     steps: list[tuple[re.Pattern[str] | None, str]] = []
     for placeholder, folder in sorted(roots.programs.items(), key=lambda item: len(item[1]), reverse=True):
         steps.append((path_pattern(folder), placeholder))
     steps += [(path_pattern(roots.guard), GUARD_PLACEHOLDER), (path_pattern(roots.stage), STAGE_PLACEHOLDER),
-              (path_pattern(roots.real_home), HOME_PLACEHOLDER)]
+              (path_pattern(roots.real_home), HOME_PLACEHOLDER), (_OUTSIDE_PATH, OUTSIDE_PLACEHOLDER)]
     names = sorted([(roots.user, USER_PLACEHOLDER), (roots.machine, MACHINE_PLACEHOLDER)],
                    key=lambda item: len(item[0]), reverse=True)
     steps += [(_word_pattern(name), placeholder) for name, placeholder in names]
@@ -247,8 +255,8 @@ def keep_hits(text: str, redactor: Redactor, roots: ScrubRoots) -> list[str]:
 
 
 def _vocabulary(roots: ScrubRoots) -> list[str]:
-    placeholders = [*roots.programs, GUARD_PLACEHOLDER, STAGE_PLACEHOLDER, HOME_PLACEHOLDER, USER_PLACEHOLDER,
-                    MACHINE_PLACEHOLDER, MARK]
+    placeholders = [*roots.programs, GUARD_PLACEHOLDER, STAGE_PLACEHOLDER, HOME_PLACEHOLDER, OUTSIDE_PLACEHOLDER,
+                    USER_PLACEHOLDER, MACHINE_PLACEHOLDER, MARK]
     return [*FIXED_NAMES, *(placeholder.strip('<>[]') for placeholder in placeholders)]
 
 

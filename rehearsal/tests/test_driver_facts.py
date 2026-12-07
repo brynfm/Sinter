@@ -112,7 +112,7 @@ def test_screen_witness_lines_scrubs_and_withholds(tmp_path):
              f'changed sessions-db:{Path(real_home).as_posix()}/repo: size=1 -> absent',
              'changed home:zorbo: present -> missing',
              f'changed registry:HKCU\\Environment\\{FAKE_TOKEN}: absent -> sha256:x',
-             f'changed appdata:{Path(real_home).as_posix()}x: present -> missing']  # scrub skips, keep check hits
+             f'changed appdata:x{Path(real_home).as_posix()}x: present -> missing']  # letters both sides: scrub skips
     screened = driver_facts.screen_witness_lines(lines, Redactor(FAKE_TOKEN), roots)
     assert screened[0] == lines[0]
     assert real_home not in screened[1] and '<home-folder>' in screened[1]
@@ -181,7 +181,7 @@ def test_screen_witness_lines_name_the_key(tmp_path):
     """m7: a withheld line keeps its key category when plain; span keys carry the hint."""
     real_home = str(tmp_path / 'realhome')
     roots = ScrubRoots(stage='', guard='', real_home=real_home, programs={}, user='zorbo', machine='ZORBO-PC')
-    lines = [f'changed {Path(real_home).as_posix()}x: present -> missing',
+    lines = [f'changed x{Path(real_home).as_posix()}x: present -> missing',
              f'changed {driver_facts.PROJECTS_ROOT_KEY}: sha256:a -> sha256:b',
              f'changed {driver_facts.REPO_STATUS_KEY}: sha256:a -> sha256:b']
     screened = driver_facts.screen_witness_lines(lines, Redactor(FAKE_TOKEN), roots)

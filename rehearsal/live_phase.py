@@ -57,8 +57,10 @@ def live(staged, checked, ready, the_child, *, first: str, variant: str, wall_mi
     started = time.monotonic()
     talk = converse.converse(the_child, ctx, first, made.guard / LIVE_LOG_NAME, scrubber,
                              lambda: [str(path) for path in sinter_folders(made)], wall_minutes * 60.0,
-                             watchdog_factory=watchdog_factory, hooks_required=hooks_required)
+                             watchdog_factory=watchdog_factory, hooks_required=hooks_required,
+                             token_hits=staged.redactor.hits)  # lines after a stop: token scan only (M6)
     wall_seconds = time.monotonic() - started
+    hits.extend(talk.redaction_hits)
     the_child.terminate_tree()  # whole tree ended before survivors and the after snapshot
     hits.extend(child_stderr(the_child, staged.redactor, staged.scrub, show=not talk.events, what='live child'))
     found = alive()
