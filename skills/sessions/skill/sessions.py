@@ -301,6 +301,7 @@ from sessions_strays import run_strays
 from sessions_updates import run_updates
 from sessions_tokens import run_tokens
 from sessions_worktrees import run_worktrees
+import sessions_worktrees_pi  # noqa: F401  (a part: its tuple below)
 from sessions_rename import run_rename_project
 from sessions_rename_names import run_rename_names
 from sessions_base import (
