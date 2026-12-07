@@ -35,6 +35,7 @@ WOULD_WRITE = 'Pi session extension ({folder}): would write {names}.'
 WROTE = 'Pi session extension ({folder}): wrote {names}.'
 WOULD_REMOVE = 'Pi session extension ({folder}): would remove {names}.'
 REMOVED = 'Pi session extension ({folder}): removed {names}.'
+NOT_REMOVED = 'Pi session extension ({folder}): could not remove {names} (in use?): delete by hand.'
 PYTHON_RELATIVE = ('Pi session extension not installed: the Python path "{python}" is not absolute, and the extension '
                    "would run whatever that name finds from the session's folder. Give the full path of a real "
                    'interpreter.')
@@ -159,13 +160,19 @@ def uninstall(agent: Path, *, apply: bool) -> list[str]:
         return []
     if not apply:
         return [WOULD_REMOVE.format(folder=folder.as_posix(), names=', '.join(present))]
+    left = []
     for name in present:
-        (folder / name).unlink(missing_ok=True)
+        try:
+            (folder / name).unlink(missing_ok=True)
+        except OSError:  # A-M7, T9-M1: a line, never a raise (sinter.py uninstall's own lines still print)
+            left.append(name)
     try:
         folder.rmdir()
     except OSError:
         pass
-    return [REMOVED.format(folder=folder.as_posix(), names=', '.join(present))]
+    removed = [name for name in present if name not in left]
+    return ([REMOVED.format(folder=folder.as_posix(), names=', '.join(removed))] if removed else []) + (
+        [NOT_REMOVED.format(folder=folder.as_posix(), names=', '.join(left))] if left else [])
 
 
 def run_verb(env: Mapping[str, str], skill: Path, python: str, *, plan: bool, remove: bool) -> list[str]:

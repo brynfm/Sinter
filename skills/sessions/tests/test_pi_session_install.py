@@ -166,3 +166,23 @@ def test_installed_core_equals_source(tmp_path, agent):
     assert found.returncode == 0, found.stderr
     assert [Path(line) for line in found.stdout.splitlines()] == [folder / 'outside_hook_core.py',
                                                                    folder / 'outside_hook_cost.py']
+
+
+def test_uninstall_unlink_failure_is_a_line(tmp_path, agent, monkeypatch):
+    """A-M7, T9-M1: a file that cannot be removed (a hook reading it, an antivirus scan) never raises: the others go,
+    a line names what stayed for deletion by hand, so sinter.py uninstall still prints its own lines."""
+    import sys
+    install.install(agent, SKILL, sys.executable, 'p sessions.py', apply=True)
+    folder, real_unlink = install.extension_dir(agent), Path.unlink
+
+    def unlink(path, *args, **kwargs):
+        if path.name == 'pi_session_hook.py':
+            raise PermissionError(13, 'in use')
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', unlink)
+    lines = install.uninstall(agent, apply=True)
+    gone = [name for name in reversed(install.INSTALLED) if name != 'pi_session_hook.py']
+    assert lines == [install.REMOVED.format(folder=folder.as_posix(), names=', '.join(gone)),
+                     install.NOT_REMOVED.format(folder=folder.as_posix(), names='pi_session_hook.py')]
+    assert [each.name for each in folder.iterdir()] == ['pi_session_hook.py']
