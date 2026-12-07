@@ -724,3 +724,8 @@ def test_constants():
     assert guard.FAIL_CLASSES == {guard.REAL_ROOT, guard.TAMPER, guard.POST}
     assert guard.GUARD_LOCK_STALE_SECONDS == 2 * guard.GUARD_DEADLINE_SECONDS
     assert guard.GUARD_DEADLINE_SECONDS < guard.GUARD_HOOK_TIMEOUT_SECONDS
+
+
+def test_effective_public_name_skips_assignments_and_wrappers():
+    assert guard.effective(['GIT_TERMINAL_PROMPT=0', 'timeout', '300', 'git', 'clone', 'u']) == ['git', 'clone', 'u']
+    assert guard._effective is guard.effective  # old name kept for guard's own callers

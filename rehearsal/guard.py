@@ -616,9 +616,12 @@ def _wrappers(words: list[str]) -> tuple[int, list[tuple[str, str]], tuple[int, 
     return index, findings, None
 
 
-def _effective(words: list[str]) -> list[str]:
+def effective(words: list[str]) -> list[str]:
     """argv from the program that runs: assignments, keywords and wrappers (`env`, `xargs`...) skipped."""
     return words[_wrappers(words)[0]:]
+
+
+_effective = effective  # old name: guard's own callers and tests
 
 
 def _argv_indices(unit: _Unit) -> list[int]:
