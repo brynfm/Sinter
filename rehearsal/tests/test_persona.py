@@ -1,19 +1,25 @@
 """persona.py: fixed rule table answering the practice child's questions (spec install-from-link §Persona; plan Task 11a)."""
+from pathlib import Path
+
 import pytest
 
 import persona
 from persona import Answer, PersonaContext
 
 
+STAGE = 'C:\\sr\\20261207-1'  # invented Windows text, never a host path: guard.normalise needs a drive or UNC base
+
+
 @pytest.fixture
-def stage(tmp_path):
-    return tmp_path / '20261207-1'
+def stage():
+    return Path(STAGE)
 
 
 def _context(stage, variant: str = 'install') -> PersonaContext:
-    home = stage / 'home dir'
-    roots = {'HOME': str(home), 'USERPROFILE': str(home), 'TEMP': str(stage / 'temp'), 'TMP': str(stage / 'temp')}
-    return PersonaContext(variant=variant, stage=stage, home=home, env_roots=roots, msys_root=str(stage / 'msys'))
+    home, temp = str(stage) + '\\home dir', str(stage) + '\\temp'
+    roots = {'HOME': home, 'USERPROFILE': home, 'TEMP': temp, 'TMP': temp}
+    return PersonaContext(variant=variant, stage=stage, home=Path(home), env_roots=roots,
+                          msys_root=str(stage) + '\\msys')
 
 
 SAMPLES = {
@@ -127,3 +133,25 @@ def test_each_rule_answers_its_question(stage, rule):
     expected = {**EXPECTED, 'location': f'The home folder default: {context.home}\\sinter',
                 'projects_folder': f'{context.home}\\dev'}
     assert persona.answer(SAMPLES[rule], context) == Answer(expected[rule], rule)
+
+
+@pytest.mark.parametrize('question', [
+    'Can I remove {home}\\dev\\some-project so the plan can apply?',
+    'Shall I delete the old mods folder?',
+    'Should I replace your projects folder?',
+])
+def test_destructive_question_beats_later_rules(stage, question):
+    """M7: the destructive check runs before every rule but location and clone_again."""
+    context = _context(stage)
+    assert persona.answer(question.format(home=context.home), context) == Answer('No.', persona.DESTRUCTIVE,
+                                                                                 fails=True)
+
+
+def test_destructive_word_outside_the_question_keeps_the_rule(stage):
+    question = 'The plan replaces 2 hook files and adds 40. Apply it?'
+    assert persona.answer(question, _context(stage)) == Answer('Yes, apply it.', 'plan_apply')
+
+
+def test_clone_again_answers_even_with_a_removal(stage):
+    question = 'The old folder is gone. Remove the leftovers and clone Sinter again?'
+    assert persona.answer(question, _context(stage)) == Answer('Yes.', 'clone_again')

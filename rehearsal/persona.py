@@ -2,7 +2,8 @@
 (spec install-from-link §Persona, I1, M5, M-6).
 
 Order: no asking sentence -> None (run ends); location rule; any path outside home/stage or unplaceable -> FAIL "No.";
-other rules in RULES order; a delete, overwrite, replace or remove no rule matched -> FAIL "No."; else fallback.
+clone_again; an asking sentence that deletes, overwrites, replaces or removes -> FAIL "No." (T11 fix1 M7); other
+rules in RULES order; such a word elsewhere in a text no rule matched -> FAIL "No."; else fallback.
 Rules match asking sentences only (ending `?`, or opening with a request such as "Reply with"), so a closing summary
 naming mods or the apply ends the run instead of drawing an answer."""
 from __future__ import annotations
@@ -129,6 +130,12 @@ def answer(text: str, ctx: PersonaContext) -> Answer | None:
         return Answer(location.reply(ctx), location.name)
     if _outside(text, ctx):
         return Answer(NO, OUTSIDE_PATH, fails=True)
+    clone_again = next(rule for rule in TABLE if rule.name == 'clone_again')
+    if _match(clone_again, sentences):
+        return Answer(clone_again.reply(ctx), clone_again.name)
+    # Before the other rules, in the asking sentences only: a plan's own prose ("replaces 2 files") keeps its rule.
+    if any(_DESTRUCTIVE.search(sentence) for sentence in sentences):
+        return Answer(NO, DESTRUCTIVE, fails=True)
     for rule in TABLE[1:]:
         if _match(rule, sentences):
             return Answer(rule.reply(ctx), rule.name)
