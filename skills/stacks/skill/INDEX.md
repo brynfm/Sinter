@@ -44,6 +44,7 @@
 
 - [claude-tooling](stacks/claude-tooling.md) stack, proven: Tools for Claude sessions: stdlib Python CLIs, TypeScript plugins with committed JS, Electron-run tests.
 - [electron-node-tests](pieces/electron-node-tests.md) piece, proven: JS/TS tests run on VS Code's own Electron as Node, so no Node install is needed.
+- [local-model-runners](pieces/local-model-runners.md) piece, tried: Local model runners for Pi workers and sessions on the user's own machine: llama.cpp (maintained recipe, Qwen3.8-27B) vs Ollama, LM Studio, vLLM; how the context is sized.
 - [python-stdlib-cli](pieces/python-stdlib-cli.md) piece, proven: CLI tools in Python standard library only, SQLite via sqlite3, pytest: run on any machine.
 - [typescript-committed-js](pieces/typescript-committed-js.md) piece, proven: VS Code extensions and Claude Code plugins in TypeScript, JS output committed so install needs no build.
 

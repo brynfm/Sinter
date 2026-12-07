@@ -12,7 +12,7 @@ SECTIONS = {
     'piece': ['## Pick it when', '## Pros', '## Cons', '## Lessons', '## Proven by', '## Instead'],
     'stack': ['## Pick it when', '## Not for', '## Pieces', '## Sessions', '## Tools', '## Proven by', '## Gaps'],
 }
-MACHINE_PATH = re.compile(r'[A-Za-z]:[\\/]|/home/|Users/')  # as new-project's test_templates_hold_no_machine_path
+MACHINE_PATH = re.compile(r'(?<![A-Za-z])[A-Za-z]:[\\/]|/home/|Users/')  # a drive letter, not a URL's scheme
 ROLE = re.compile(r'^- [^(\n]+ \((proven|tried|suggested)\): ', re.MULTILINE)
 TOOL = re.compile(r'^- [^(\n]+ \((proven|tried|suggested|declined)(, \d{4}-\d{2})?\): ', re.MULTILINE)
 PIECE_LINK = re.compile(r'\]\(\.\./pieces/([a-z0-9-]+)\.md\)')
