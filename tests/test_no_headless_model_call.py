@@ -31,6 +31,9 @@ RESUME = ('skills/sessions/skill/sessions_restore.py', "'--resume', str(row['id'
 # turn until the user types. Exactly this sendText line, source and built; any other start still fails.
 RESUME_TERMINAL = (('mods/sinter-extension/extension.ts', "--resume ' + id)"),
                    ('mods/sinter-extension/extension.js', "--resume ' + id)"))
+# j310: the install rehearsal's live child is a model-calling `claude -p` by design: owner-run only (never in
+# tests.json), budget-capped, --no-session-persistence. Exactly this argv line in child_argv; any other start fails.
+LIVE_CHILD = ('rehearsal/child.py', "'-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',")
 
 
 def sources() -> list[str]:
@@ -47,7 +50,7 @@ def starts(rel: str, text: str) -> list[str]:
         for match in pattern.finditer(text):
             rest = match.group('rest')
             if (NO_MODEL.match(rest) or (rel, rest.split(']')[0].strip()) == PROBE or (rel, rest.strip()) == RESUME
-                    or (rel, rest.strip()) in RESUME_TERMINAL):
+                    or (rel, rest.strip()) in RESUME_TERMINAL or (rel, rest.strip()) == LIVE_CHILD):
                 continue
             if pattern is COMMAND and not re.match(r"""-|['"]""", rest):
                 continue  # prose ("claude did not start"), not a command
@@ -74,7 +77,7 @@ def test_the_scan_catches_a_start_with_or_without_print():
 
 
 def test_each_resume_exception_matches_exactly_once_in_its_file():
-    for rel, rest in (RESUME, *RESUME_TERMINAL):
+    for rel, rest in (RESUME, *RESUME_TERMINAL, LIVE_CHILD):
         text = (ROOT / rel).read_text(encoding='utf-8')
         hits = [m for pattern in (ARGV, COMMAND) for m in pattern.finditer(text) if m.group('rest').strip() == rest]
         assert len(hits) == 1, f'{rel}: {len(hits)} copies of the allowed resume line'
@@ -86,6 +89,13 @@ def test_the_terminal_resume_exception_is_that_one_line_in_that_one_file():
     assert starts('mods/sinter-extension/board.ts', allowed)
     for text in ("terminal.sendText('claude --resume ' + id + ' -p hi')", "terminal.sendText('claude -p ' + id)"):
         assert starts('mods/sinter-extension/extension.ts', text), text
+
+
+def test_the_live_child_exception_keeps_no_session_persistence():
+    text = (ROOT / LIVE_CHILD[0]).read_text(encoding='utf-8')
+    body = text[text.index('def child_argv('):text.index('return argv', text.index('def child_argv('))]
+    assert LIVE_CHILD[1] in body and "'--no-session-persistence'" in body
+    assert starts('rehearsal/stage.py', '[str(claude), ' + LIVE_CHILD[1])  # that line elsewhere still fails
 
 
 def test_the_usage_probe_makes_no_model_call():

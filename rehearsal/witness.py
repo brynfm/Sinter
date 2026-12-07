@@ -202,8 +202,9 @@ def _names(out: dict[str, str], category: str, folder: Path, typed: bool = False
 def _records(out: dict[str, str], label: str, data: Path) -> None:
     """The install record files sinterlib writes in <data>/sinter/ + the newest backup folder's name; nothing else
     there (handoffs/ and the rest: live sessions write them)."""
+    folder = plan.record_path(data).parent  # sinterlib's own record folder: one source
     for name in record_files(data):
-        out[f'record:{label}/sinter/{name}'] = _file_digest(data / 'sinter' / name)
+        out[f'record:{label}/sinter/{name}'] = _file_digest(folder / name)
     try:
         backups = applying.backup_folders(data)
     except OSError as error:

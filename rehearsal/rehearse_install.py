@@ -148,7 +148,7 @@ def preflight(url: str | None, claude: Path | None, *, env: Mapping[str, str] = 
               which: Callable[[str], str | None] = shutil.which, platform: str = sys.platform,
               managed: Callable[[], Sequence[Path]] = default_managed, python: Path | None = None) -> Preflight:
     """Order: env copy -> token (absent or unreadable: CannotRun) -> Redactor + redacting hooks -> managed policy ->
-    claude -> git -> user/machine name collisions -> url. Raises CannotRun; stages nothing."""
+    claude program -> git -> user/machine name collisions -> url. Raises CannotRun; stages nothing."""
     captured = dict(env)
     try:
         token = read_token(captured)

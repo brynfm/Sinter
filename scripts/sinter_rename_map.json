@@ -230,6 +230,7 @@
   ["cidelib/publish.py", "SHARED_REF = 'refs/cide/shared/main'", "a git ref, not a state folder: shared_ref reads the old ref while the new is absent"],
   ["cidelib/publish.py", "NO_URL = .Set the shared URL first: git config --local cide\\.sharedUrl", "text naming the git key, not a state folder"],
   ["harness/antigravity/probe/install_probe.py", "probe, gemini / 'cide'\\)", "probe, run by hand on a test home"],
+  ["rehearsal/witness.py", "roots.localappdata / 'cide'", "rehearsal witness: lists the installer's new-name folder on the real machine, names only, never writes"],
   ["skills/sessions/skill/sessions_export.py", "SNAPSHOT_NAME = 'cide-export.json'", "a file name, not a state folder: the same bytes are written under the old name too"]
  ]
 }
