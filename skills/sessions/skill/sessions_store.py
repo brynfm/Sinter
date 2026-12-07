@@ -773,6 +773,16 @@ def _merge(conn: Connection, gone: int, into: int, stamp: str, carried_asks: Map
     conn.execute('DELETE FROM sessions WHERE id = ?', (gone,))
 
 
+def repoint_waits(conn: Connection, old_id: str, new_id: str) -> None:
+    """Every status line stuck on conversation `old_id`, and every wait on it, now on `new_id` (a Pi takeover: the
+    role moved rows). Both together: wait --done clears a line only while it names the wait's row."""
+    with classified(conn.path):
+        into = _key_of(conn, new_id)
+        conn.execute('UPDATE statuses SET stuck_on = ? WHERE stuck_on = ?', (new_id, old_id))
+        conn.execute('UPDATE waits SET on_id = ?, on_session = COALESCE(?, on_session) WHERE on_id = ?',
+                     (new_id, into, old_id))
+
+
 def reown_open_jobs(conn: Connection, gone: int, into: int, stamp: str, owner_name: str | None = None) -> list[int]:
     """Row `gone`'s open jobs become row `into`'s (external release, spec D2), _merge's job lines on open jobs only:
     ranked after `into`'s; a current one set aside at `stamp` (never `into`'s current work); `owner_name`, when given,

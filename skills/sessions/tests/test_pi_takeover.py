@@ -124,6 +124,27 @@ def test_takeover_moves_the_status_line(board, tmp_path):
     assert payload(board, NEW)['status'] == before and payload(board, OLD)['status'] is None
 
 
+def test_takeover_repoints_a_session_stuck_on_the_old_row(board, tmp_path):
+    """Re-review Outside scope 1: a Claude session's status --on the old Pi row (and its wait, which the line pairs
+    with: wait --done clears a line on the wait's row) names the new row after the takeover; others untouched."""
+    waiting = {'on': NAME, 'onId': row(OLD), 'job': 'needs the map', 'then': 'draw it', 'since': STAMP}
+    status = {'doing': 'Routes', 'next': [], 'stuck': 'needs the map', 'stuckOn': row(OLD), 'at': STAMP}
+    with sessions._writing(board) as conn:
+        store.write_session(conn, {**sessions_files._payload(None, CLAUDE), 'name': 'guns', 'cwd': str(board),
+                                   'status': status, 'waiting': waiting, 'updatedAt': STAMP}, STAMP)
+        store.write_session(conn, {**sessions_files._payload(None, EARLIER), 'name': 'ships', 'cwd': str(board),
+                                   'status': {**status, 'stuckOn': 'user'}, 'updatedAt': STAMP}, STAMP)
+    mark()
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    with sessions._reading(board) as conn:
+        found = {each['sessionId']: each for each in store.read_sessions(conn)}
+        on_session = conn.execute('SELECT conversation_id FROM sessions WHERE id = (SELECT on_session FROM waits '
+                                  'JOIN sessions ON sessions.id = waits.session WHERE conversation_id = ?)',
+                                  (CLAUDE,)).fetchone()['conversation_id']
+    assert found[CLAUDE]['status']['stuckOn'] == row(NEW) and found[CLAUDE]['waiting']['onId'] == row(NEW)
+    assert on_session == row(NEW) and found[EARLIER]['status']['stuckOn'] == 'user'
+
+
 def test_fork_takes_over_after_mark(board, tmp_path):
     """Pi's own /fork (the old runtime ends): the mark names the fork's row id, the hashed form past 61 characters."""
     assert row(FORK) != 'pi-' + FORK and len(row(FORK)) == 64
