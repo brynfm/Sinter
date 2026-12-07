@@ -577,6 +577,32 @@ def test_landed_keeps_only_what_later_landings_need(repo):
     assert stored(repo)['landed'] == [third] and content(repo.main, 'tools/gamma.py') == 'third' + NL
 
 
+def test_prune_keeps_landed_shas_when_git_fails(repo, monkeypatch):
+    """B-M7 (T6-N1): `--is-ancestor` exits 1 for no; any other exit (a transient git error) keeps the sha, so the same
+    unchanged commit is still refused as landed."""
+    first = pi_commit(repo)
+    landed(repo, first)
+    second = pi_commit(repo, 'tools/gamma.py', 'second', 'second work')
+    real_git, real_pruned = branch_land.run_git, branch_land._pruned
+
+    def flaky(folder, *args, **kwargs):
+        if args[:3] == ('merge-base', '--is-ancestor', second) and args[3].startswith('refs/heads/'):
+            return subprocess.CompletedProcess(['git', *args], 128, b'', b'fatal: transient')
+        return real_git(folder, *args, **kwargs)
+
+    def pruned_with_git_failing(main, branch, shas):
+        monkeypatch.setattr(branch_land, 'run_git', flaky)
+        try:
+            return real_pruned(main, branch, shas)
+        finally:
+            monkeypatch.setattr(branch_land, 'run_git', real_git)
+
+    monkeypatch.setattr(branch_land, '_pruned', pruned_with_git_failing)
+    landed(repo, second)
+    assert stored(repo)['landed'] == [second]  # first through second; second not dropped
+    assert second in refused(repo, second)
+
+
 def test_ancestor_of_landed_refused(repo):
     """Ruling 3: a commit whose change arrived with a landed child counts as landed."""
     first = pi_commit(repo)

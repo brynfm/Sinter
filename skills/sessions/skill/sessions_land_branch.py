@@ -320,8 +320,10 @@ def _last_landed(main: Path, landed: list[str], commit: str) -> str | None:
 def _pruned(main: Path, branch: str, landed: list[str]) -> list[str]:
     """Review M11: `landed` cut to what a later landing needs, so its checks stay a few git calls: the shas still on
     the Pi branch (one it rebased away never matches a commit on it again), of those only the newest of each line of
-    work (an ancestor of another counts as landed through it, ruling 3). git failing -> kept as they are."""
-    kept = [sha for sha in landed if _is_ancestor(main, sha, 'refs/heads/' + branch)]
+    work (an ancestor of another counts as landed through it, ruling 3). git failing -> kept as they are: only exit 1
+    (git's no) drops a sha (B-M7), so a transient error never weakens ALREADY."""
+    kept = [sha for sha in landed
+            if run_git(main, 'merge-base', '--is-ancestor', sha, 'refs/heads/' + branch).returncode != 1]
     if len(kept) < 2:
         return kept
     found = run_git(main, 'merge-base', '--independent', *kept)
