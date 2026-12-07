@@ -104,8 +104,10 @@ def pi_row_named(conn: Connection, name: str) -> str | None:
 
 def grant_line_for(row: outside_rows.OutsideRow, wrote: bool, what: str, line: str) -> str:
     """grant's line for a Pi row (spec D4 [m5]): busy, or idle and seen within PI_BUSY_STALE_S, with its wake written
-    -> GRANT_PI_AWAKE; quiet, never seen, or no wake -> GRANT_PI_LINE (it sees it when it next runs)."""
-    awake = wrote and row.seen_at is not None and row.quiet is None
+    -> GRANT_PI_AWAKE; quiet, never seen, ended cleanly since last seen (B-I1: no process reads the wake), or no wake
+    -> GRANT_PI_LINE (it sees it when it next runs). A runtime killed without its end reads idle-recent until stale."""
+    awake = wrote and row.seen_at is not None and row.quiet is None \
+        and not outside_rows.ended_since_seen(row.ended_at, row.seen_at)
     template = outside_rows.GRANT_PI_AWAKE if awake else outside_rows.GRANT_PI_LINE
     return template.format(name=row.name, what=what, line=line)
 

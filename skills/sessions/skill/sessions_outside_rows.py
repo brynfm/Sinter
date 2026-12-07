@@ -104,6 +104,14 @@ class OutsideRow(AgRow):
     """A bound outside row, any harness: AgRow + what a Pi row's state adds (None for an AG chat)."""
     model: str | None = None  # one line, sanitised
     cost_today: float | None = None
+    ended_at: str | None = None  # the state's endedAt: the runtime's clean end (ended_since_seen)
+
+
+def ended_since_seen(ended_at: str | None, seen_at: str | None) -> bool:
+    """A runtime ended cleanly and not seen since: `endedAt` a moment not before the last `seenAt` (the hook's `end`
+    may stamp both in one write, the same second). A stamp present but not a moment: False."""
+    ended, seen = _parse_moment(ended_at), _parse_moment(seen_at)
+    return ended is not None and (seen_at is None or (seen is not None and ended >= seen))
 
 
 def harness_of(row_id: str) -> str | None:
@@ -303,7 +311,7 @@ def outside_rows(project: Path, env: Mapping[str, str], now: datetime, files: Ma
                                quiet=quiet_for(state, now, stale), open=counts[file.session_id], stuck=stuck or None,
                                stuck_on=file.status.stuck_on if file.status is not None and stuck else '',
                                stuck_on_name=_stuck_on_shown(file, files) if stuck else '', model=model or None,
-                               cost_today=state.cost_today))
+                               cost_today=state.cost_today, ended_at=state.ended_at))
     return rows
 
 

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import sessions_outside_rows as outside_rows
 import sessions_store as store
-from sessions_base import _parse_moment, Refusal
+from sessions_base import Refusal
 from sessions_coordination import _coordinator_from
 from sessions_store import Connection
 
@@ -27,9 +27,7 @@ def marks(state: outside_rows.ChatState, successor: str) -> bool:
     """Whether a row's state marks `successor` as the session that took it over: `successor` names it and `endedAt` is
     not before the last `seenAt` (no hook call since the end; hook `end` may stamp both in one write, the same
     second). A stamp present but not a moment (review M4): False, fail closed."""
-    ended, seen = _parse_moment(state.ended_at), _parse_moment(state.seen_at)
-    return state.successor == successor and ended is not None \
-        and (state.seen_at is None or (seen is not None and ended >= seen))
+    return state.successor == successor and outside_rows.ended_since_seen(state.ended_at, state.seen_at)
 
 
 def succeeded_by(folder: Path, row: str, successor: str, project: Path) -> bool:

@@ -357,23 +357,35 @@ def test_wake_write_failure_keeps_verb(board, tmp_path, monkeypatch, capsys):
 
 # -- the grant line by the row's state (D4 [m5]) ----------------------------------------------------------------------
 
-def pi_row(busy=False, seen_at='2026-10-06T19:55:00Z', quiet=None):
+def pi_row(busy=False, seen_at='2026-10-06T19:55:00Z', quiet=None, ended_at=None):
     return outside_rows.OutsideRow(name=MAPPER, session_id=row(M_CHAT), status=None, seen_at=seen_at, busy=busy,
-                                   quiet=quiet, open=0)
+                                   quiet=quiet, open=0, ended_at=ended_at)
 
 
 def test_grant_line_not_running():
     not_running = outside_rows.GRANT_PI_LINE.format(name=MAPPER, what='its next task', line='j1')
     assert 'not running: it sees it when it next runs' in not_running
-    for each in (pi_row(seen_at=None), pi_row(quiet=timedelta(hours=2))):
+    for each in (pi_row(seen_at=None), pi_row(quiet=timedelta(hours=2)),
+                 pi_row(ended_at='2026-10-06T19:55:00Z'), pi_row(ended_at='2026-10-06T19:56:00Z')):
         assert wake_file.grant_line_for(each, True, 'its next task', 'j1') == not_running
     assert wake_file.grant_line_for(pi_row(busy=True), False, 'its next task', 'j1') == not_running  # no wake
+
+
+def test_grant_to_cleanly_ended_row_says_not_running(board, tmp_path, capsys):
+    """B-I1: the hook stamped endedAt at the runtime's clean end (seen 1 min ago): no process reads the wake."""
+    set_state(M_CHAT, **{core.KEY_SEEN_AT: (NOW - timedelta(minutes=1)).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                         core.KEY_BUSY: False,
+                         core.KEY_ENDED_AT: (NOW - timedelta(minutes=1)).strftime('%Y-%m-%dT%H:%M:%SZ')})
+    capsys.readouterr()
+    assert sessions.run_grant(tmp_path, claude(tmp_path), NOW, MAPPER, 1, 'j1', state_of=alive) == 0
+    assert outside_rows.GRANT_PI_LINE.format(name=MAPPER, what='its next task', line='j1') in capsys.readouterr().out
+    assert wake(M_CHAT).exists()
 
 
 def test_grant_line_busy_or_recent():
     awake = outside_rows.GRANT_PI_AWAKE.format(name=MAPPER, what='its next 2 tasks', line='j1, j2')
     assert 'it starts at once if idle, else at its next turn' in awake
-    for each in (pi_row(busy=True), pi_row()):
+    for each in (pi_row(busy=True), pi_row(), pi_row(ended_at='2026-10-06T19:54:59Z')):  # seen since its end
         assert wake_file.grant_line_for(each, True, 'its next 2 tasks', 'j1, j2') == awake
 
 
