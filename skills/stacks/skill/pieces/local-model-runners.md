@@ -12,7 +12,8 @@ description: Local model runners for Pi workers and sessions on the user's own m
 - A model should run on the user's own machine: data stays local, no API spend. Pi workers or sessions talk to it
   over an OpenAI-compatible endpoint.
 - The machine has one NVIDIA card with enough video memory (the fit decides; a 24 GB card is the measured case).
-- Below the floor, or no NVIDIA card: use an API model (see Instead).
+- Below the floor, or a machine that is not one NVIDIA card: an API model, or the plain setup by hand (see Lessons and
+  Instead).
 
 ### Sinter's recipe
 
@@ -25,32 +26,49 @@ test before moving off the tested build.
 - Model: Hugging Face `unsloth/Qwen3.8-27B-GGUF`, file `Qwen3.8-27B-UD-Q4_K_XL.gguf` (Unsloth Dynamic V3.1),
   17,659,407,264 bytes, sha256 `2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211`. Unsloth
   re-uploads under the same name: take size and sha256 from the repo's file page (LFS oid) and compare.
-- Server argv (a JSON list in the start file):
+- Server argv (a JSON list in the start file; the first element is the server program, a full path
+  `<localRoot>/<runner subfolder>/llama-server.exe`):
 
   ```
-  -m <model file> --alias <id> --host 127.0.0.1 --port <port> --api-key-file <key file>
+  <program> -m <model file> --alias <id> --host 127.0.0.1 --port <port> --api-key-file <key file>
   -c 131072 -ngl 999 -fa on -ctk q8_0 -ctv q8_0 --jinja --parallel 1 --no-webui -lm none
   --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0 --repeat-penalty 1.0
   ```
 
   `{keyFile}` in the start file = the key file path setup fills in. `-c` is the most the fit tries; `--parallel 1`
   because llama.cpp splits `-c` over its slots.
-- Pi entry (the `--pi-file` JSON, models list): `id` = the alias, `maxTokens` 8192, `reasoning` true, `input`
-  `["text"]`, `compat` `{"thinkingFormat": "qwen-chat-template", "supportsDeveloperRole": false}`. `contextWindow` is
-  written by the fit, never by hand.
+- Pi entry: the whole `--pi-file` JSON object. `--pi-file` replaces setup's default object (`api`
+  `openai-completions`, `authHeader` true, one model with only the alias), so a file with just a models list loses
+  `api` and `authHeader`. Tested on one PC, 2026-12-07:
+
+  ```json
+  {"api": "openai-completions", "authHeader": true,
+   "models": [{"id": "<id>", "name": "<display name>", "contextWindow": 131072, "maxTokens": 8192,
+               "reasoning": true, "input": ["text"],
+               "compat": {"thinkingFormat": "qwen-chat-template", "supportsDeveloperRole": false}}]}
+  ```
+
+  `id` = the alias. `contextWindow` is rewritten by `--fit` (the number here is a placeholder), never set by hand.
+  `baseUrl`, `apiKey` and `cost` are setup's own: never in the file (setup refuses a different `baseUrl`/`apiKey` or a
+  cost above 0).
 - Setup lines (verify flags with `-h` on each verb first; `<name>` = provider name, `<localRoot>` = Sinter's local
   folder):
 
   ```
-  sessions.py pi local fetch --url <runner zip url> --sha256 <hex> --unzip-to <runner folder>
-  sessions.py pi local fetch --url <model url> --sha256 2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211 --to <drive or folder>
+  sessions.py pi local fetch --url <runner zip url> --sha256 <hex> --unzip-to <runner subfolder> --yes
+  sessions.py pi local fetch --url <cudart zip url> --sha256 <hex> --unzip-to <cudart subfolder> --yes
+  sessions.py pi local fetch --url <model url> --sha256 2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211 --to <drive or folder> --yes
   sessions.py pi local setup <name> --mode on-demand --alias <id> --base-url http://127.0.0.1:<port>/v1 --start-file <file> --pi-file <file> --fit
   sessions.py pi models add <worker> --model <name>/<id>
   ```
 
   `pi models add` for a local model defaults thinking to off: the recipe's level for workers (see Lessons).
-  `pi local fetch` unzips only into an empty folder of its own, so the cudart zip goes to a folder of its own and
-  its DLLs are copied beside `llama-server.exe`.
+  `--unzip-to` takes a plain new subfolder name under `<localRoot>` (no drive or `\`; not keys, logs, servers,
+  downloads or models), one per zip and per build; fetch unzips only into an empty folder. The cudart zip goes to its
+  own subfolder and its DLLs are copied by hand beside `llama-server.exe`: without them the runner falls back to the
+  processor and `--fit` refuses ("did not load onto the graphics card"). `--to <drive>` puts the model in
+  `<drive>/sinter-models/`; the start file's `-m` names that file. With no terminal (a tool call) fetch refuses
+  without `--yes`: show the user the size first (the model is 17.7 GB), then pass `--yes`.
 
 ## Pros
 
@@ -87,16 +105,21 @@ Others (SGLang, MLX on Apple, anything OpenAI-compatible): through `--start`; no
 
 ## Lessons
 
-- What decides the size: `--fit` loads the model with the largest context asked (`-c`), measures the card's
-  video-memory footprint, and steps down in `contextStep` tokens until what is left stays above `vramReserveGb`. It
-  refuses to measure when other programs hold more than `othersVramMaxGb`, and refuses a machine that cannot hold
-  `contextFloor`. The keys live in `pi/local-limits.json` (`diskFloorGb` is fetch's disk check).
+- What decides the size: `--fit` loads the model with the context asked (`-c`) and measures the card's video-memory
+  footprint; if what is left would be under `vramReserveGb`, it loads at `contextFloor`, estimates the largest context
+  that stays above the reserve from the footprint's slope (a second trial load when the first points do not give
+  one), rounds down to `contextStep`, and verifies that size by a load. It refuses to measure when other programs hold
+  more than `othersVramMaxGb`. The keys live in `pi/local-limits.json` (`diskFloorGb` is fetch's disk check).
+- Reading its refusals: only "cannot run ... use an API model" means below the floor. A named start failure
+  (`did not start ... for a reason other than memory`, "did not load onto the graphics card") is a setup error: the
+  refusal shows the failed start's log tail; fix the model file, the runner's files or a flag, then rerun. "GPU held" =
+  exit 75: another program holds the card, run again. Nothing is written on any refusal.
 - Measured 2026-12-07 (RTX 4090 24,564 MiB, desktop idle 565 MiB, b12971, UD-Q4_K_XL, q8_0 KV): free video memory
   with the server up: 40K 5.8 GiB, 64K 4.9, 96K 3.7, 128K 2.5. At 128K about 2.5 GiB stays free: one load, no
   step down on a 24 GB card.
 - Below the floor the fit answers none: use an API model; never a smaller context than the floor.
-- Unified memory (Apple, shared-memory PCs) and two or more cards: the fit does not read them, setup falls back to the
-  plain path; not maintained here, run `--start` by hand.
+- No NVIDIA card reader, unified memory (Apple, shared-memory PCs) or two or more cards: the fit does not read them
+  and setup falls back to the plain path; not maintained here: a smaller `-c` by hand, else an API model.
 - The old 40K context cap came from a llama.cpp issue about another model (Qwen3-Coder-Next on Vulkan, closed): not
   a Qwen3.8 limit. Qwen's agentic runs used 256K and its card advises keeping at least 128K to preserve thinking.
 - `-lm none` (no memory-mapped load): default mmap load held a 16 GB working set and left 0.3 GB of RAM free; `-lm
@@ -110,7 +133,8 @@ Others (SGLang, MLX on Apple, anything OpenAI-compatible): through `--start`; no
   docs. One unconfirmed report of q8_0 decoding slower than f16 on this GPU family: A/B on the target card.
 - Thinking: Pi with `thinkingFormat: "qwen-chat-template"` sends only `enable_thinking` (on or off) and replays past
   reasoning each request; any level but off runs the model's default (highest). Bounded tasks at 128K, 8 tasks x2:
-  off 16/16 (20 s mean), low 16/16 (49 s), on 15/16 (56 s, one stop on length) -> workers thinking off (2026-12-07).
+  off 16/16 (20 s mean), low 16/16 (49 s, low sent by hand, not by Pi), on 15/16 (56 s, one stop on length) ->
+  workers thinking off (2026-12-07).
   Without `reasoning` and `compat` in the Pi entry, Pi sends no thinking setting and the model thinks at maximum.
 - Known issues, 2026-12-07 (issue text, mostly not reproduced here): silent EOS at some very long prompts (past ~96K,
   unfixed, non-monotonic); a tool call returned as content with `finish_reason: stop`; stray `<think>` after a
@@ -133,6 +157,6 @@ Others (SGLang, MLX on Apple, anything OpenAI-compatible): through `--start`; no
 
 ## Instead
 
-- An API model: no local card, below the floor, or a task longer than local speed allows.
+- An API model: no NVIDIA card or several, below the floor, or a task longer than local speed allows.
 - Ollama or LM Studio: a user who wants a GUI and accepts slower tool calls; add through `--start`.
 - vLLM: a Linux CUDA machine.
