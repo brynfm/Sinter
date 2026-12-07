@@ -8,7 +8,7 @@ description: Find and message this project's other Claude sessions, each owning 
 The user runs one Claude session per part of a project, each keeping its context; they hand each other work. Also: suggest sessions to start (§8), and the coordinator.
 
 - Run it with the `sessions` tool (`args`: words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). Below, `sessions.py` means either.
-- Pi sessions (interactive Pi on the board): `${CLAUDE_SKILL_DIR}/pi-sessions.md`.
+- Pi sessions on the board: `${CLAUDE_SKILL_DIR}/pi-sessions.md`.
 - Projects (a delivery date, tasks across sessions, a handover's `Project:` line): `${CLAUDE_SKILL_DIR}/projects.md`.
 - The project's agreement, "Working with the other sessions" in `.claude/rules/sessions.md`, is the user's permission for all of this, and its limits. Not in context: read that file now.
 - Never run `register`, `backlog`, `wait`, `park` (bare: fine), `adopt`, `ask`, `space`, `status`, `go` or `job` from a subagent: it acts as you.
@@ -29,7 +29,7 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
 - `unverified`: process unchecked. Send as usual.
 - `(unknown: check ListAgents)`: no address recorded. `(shares X)`: another session has X too;
   the second column is this one's.
-- Two rows, one name: pick by note and id, else ask.
+- Two rows, one name: pick by note and id, else ask the user.
 - No running session owns the work: tell the user in one line which part; carry on. Do it yourself only if it is small.
 - "Registered, not running": closed, or running under a changed conversation not yet registered (then also a `(no name)` row). Tell the user which session the work needs; its requests wait.
 - Warnings after the rows name who should act: act on yours. Message another session about one only when it concerns your own request (you wait on it or it holds it), once; else it is the user's.
@@ -65,7 +65,7 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
 - **Not your part:** redirect it once, naming the right session. Already on its `Redirected from:` line: ask the user.
 - **Hand back by name:** find the requester in the listing. If its id there differs from its `Reply to:` line's, its conversation changed or closed: tell the user.
 - **Commits:** commit your own files by pathspec and name them in the hand-back. A file holding uncommitted edits of yours: commit yours first, or follow the project's rule for shared files.
-- Tell the user in one line when you take a handover on or hold a message.
+- Tell the user in one line when you take a handover on or hold a message for approval.
 
 ## 4. Messages
 

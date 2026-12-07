@@ -524,3 +524,9 @@ def test_suggested_session_names_use_the_code_name():
     suggest = ' '.join(text('suggest.md').split())
     assert "the coordinator is the project's short name, then `coordinator`" in suggest
     assert 'the short name = the code name' in suggest
+
+
+def test_skill_md_says_whom_to_ask_and_why_a_message_is_held():  # T10-M5: trims kept the meaning
+    skill = ' '.join(text('SKILL.md').split())
+    assert 'pick by note and id, else ask the user.' in skill
+    assert 'hold a message for approval.' in skill
