@@ -20,7 +20,7 @@ from typing import Any
 
 import sessions_busy
 from sessions_base import Refusal
-from sessions_gpu import GpuBusy, GpuUnreachable, Waiter, _server_of, blocking_holder, holder_text, job_open
+from sessions_gpu import GpuBusy, GpuUnreachable, Waiter, blocking_holder, holder_text, job_open, server_of
 from sessions_pi_local import LocalProvider, provider_checksum
 from sessions_pi_server import (RAM_SPARE_GB, MachineBusy, NotLoaded, NotReady, OutOfMemory, acquire, live_servers,
                                 stop_server)
@@ -290,7 +290,7 @@ def _held_elsewhere(env: Mapping[str, str], name: str, wake: Callable[[list[Wait
         raise Refusal(str(error)) from None
     wake(freed)
     if holder is None:
-        holder = next((server for server in live_servers(env) if _server_of(server) != name), None)
+        holder = next((server for server in live_servers(env) if server_of(server) != name), None)
     if holder is not None:
         raise MachineBusy(FIT_GPU_HELD.format(kind=holder.kind, holder=holder_text(holder)))
 

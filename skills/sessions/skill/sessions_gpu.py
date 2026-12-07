@@ -276,7 +276,7 @@ def holder_process(env: Mapping[str, str]) -> tuple[int | None, int | None]:
 ServerUp = Callable[[str], bool]  # a provider's server up now, read lock-free (sessions_pi_server.server_up)
 
 
-def _server_of(holder: Holder) -> str | None:
+def server_of(holder: Holder) -> str | None:
     """The provider of an on-demand server's hold, or of a live_servers entry (`server <name>[, ...| (...)]`)."""
     if holder.kind != 'local' or not holder.what.startswith(SERVER_WHAT):
         return None
@@ -296,7 +296,7 @@ def _ended(holder: Holder, now: datetime, max_minutes: int, job_open_of: Callabl
     aside, waiting)."""
     if holder.pid is not None and not _alive(holder.pid, holder.start, holder.view):
         return 'session ended'
-    provider = _server_of(holder)
+    provider = server_of(holder)
     if provider is not None:
         if server_up is not None and not server_up(provider):
             return 'server gone'
@@ -469,7 +469,7 @@ def _ending(holders: list[Holder], hit: Callable[[Holder], bool],
     an up server's hold ends with pi local stop only; its server down, it goes as any other)."""
     ending, kept = [], []
     for holder in filter(hit, holders):
-        provider = _server_of(holder)
+        provider = server_of(holder)
         if provider is not None and server_up(provider):
             kept.append(provider)
         else:
@@ -685,8 +685,8 @@ def _line(env: Mapping[str, str], record: _Record, now: datetime) -> str:
     import sessions_pi_server  # lazy: it imports this module
     server_up = _server_up(env)
     live = [holder for holder in record.holders if _ended(holder, now, _max_minutes(record), None, server_up) is None]
-    with_hold = {_server_of(holder) for holder in live}
-    live += [server for server in sessions_pi_server.live_servers(env) if _server_of(server) not in with_hold]
+    with_hold = {server_of(holder) for holder in live}
+    live += [server for server in sessions_pi_server.live_servers(env) if server_of(server) not in with_hold]
     held = '; '.join(f'{kind}, ' + ', '.join(holder_text(holder) for holder in live if holder.kind == kind)
                      for kind in KINDS if any(holder.kind == kind for holder in live))
     line = f'GPU: {held or "free"}'

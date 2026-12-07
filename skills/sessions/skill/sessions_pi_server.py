@@ -326,15 +326,24 @@ def _verify(p: LocalProvider, key: str, process: tuple[int, int | None, object],
         raise _Unverified(KEY_NOT_ENFORCED.format(route=route, without=without, with_key=with_key), resource=False)
 
 
-def _tail(log: Path) -> str:
+def _tail(log: Path, since: int = 0) -> str:
+    """The log's last lines from byte `since` on: a start passes the size noted before its spawn (the log is appended
+    across starts), so an earlier start's lines never count for this one (T1 re-review A-1)."""
     try:
         with open(log, 'rb') as handle:
             handle.seek(0, os.SEEK_END)
-            handle.seek(max(0, handle.tell() - TAIL_BYTES))
+            handle.seek(max(since, handle.tell() - TAIL_BYTES))
             raw = handle.read()
     except OSError:
         return '(no log)'
     return '\n'.join(raw.decode('utf-8', 'replace').splitlines()[-TAIL_LINES:]) or '(empty)'
+
+
+def _log_size(log: Path) -> int:
+    try:
+        return log.stat().st_size
+    except OSError:
+        return 0
 
 
 def _failure(env: Mapping[str, str], p: LocalProvider, failure: _Unverified, tail: str | None = None) -> Exception:
@@ -482,6 +491,7 @@ def _start(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, starte
         raise carrying(MachineBusy(str(busy)), _clear(env, p.name, record, now, waiter)) from None
     except Exception as error:
         raise carrying(error, _clear(env, p.name, record, now, waiter))
+    logged = _log_size(log)
     try:
         pid, start = SPAWN(list(p.start), log, pidfile)
     except OSError as error:  # ledger T4-OS1: a launcher failing after the server started: stop its pidfile's
@@ -500,7 +510,7 @@ def _start(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, starte
         _remove_server_file(pidfile)
         _verify(p, key, (pid, start, record['view']), MONOTONIC() + p.health_seconds)
     except Exception as failure:  # any failure after spawn: stop what this process started
-        tail = _tail(_log(env, p.name)) if isinstance(failure, _Unverified) else ''  # what the failed start logged
+        tail = _tail(log, logged) if isinstance(failure, _Unverified) else ''  # what this start logged
         try:
             woken = _stop_locked(env, p.name, record, p, now)
         except Refusal as unstopped:  # N5: why the start failed first, then why its process was left

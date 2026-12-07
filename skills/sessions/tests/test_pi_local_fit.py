@@ -436,6 +436,25 @@ def test_setup_fit_names_a_start_that_fails_for_another_reason(tmp_path, machine
     assert 'use an API model' not in out and nothing_written()
 
 
+def test_setup_fit_reads_only_the_failed_starts_own_log_lines(tmp_path, machine, card, capsys, monkeypatch):
+    """T1 re-review A-1: the log is appended across starts; the asked size ran out of memory, then the floor fails for
+    a reason that is no memory sign: the tail starts where that start began, so FIT_START_FAILED, never 'none'."""
+    card.total = CARD_21
+    first_spawn = card.spawn
+
+    def spawn_then_fail_otherwise(argv, log, pidfile):
+        result = first_spawn(argv, log, pidfile)
+        card.fail_line = BAD_MODEL_LOG  # every later start fails with no memory sign
+        return result
+
+    seam(monkeypatch, 'SPAWN', spawn_then_fail_otherwise)
+    assert fit_setup(tmp_path) == 2
+    out = capsys.readouterr().out
+    assert card.sizes == [131072, FLOOR]
+    assert BAD_MODEL_LOG.strip() in out and 'cudaMalloc' not in out and 'use an API model' not in out
+    assert 'Nothing was set up' in out and nothing_written()
+
+
 def test_setup_fit_tries_a_load_not_ready_in_time_once_more(tmp_path, machine, card, capsys):
     """Spec 2.2 D1: a health-check timeout (a cold first load) is tried once more at that size before it counts."""
     card.not_ready = 1
