@@ -9,6 +9,7 @@ import json
 import ntpath
 import os
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
@@ -38,6 +39,8 @@ from stream import Event, parse_lines_counted
 ENV_ROOT_NAMES = ('HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME',
                   'XDG_CACHE_HOME', 'TEMP', 'TMP', 'TMPDIR', 'CLAUDE_CONFIG_DIR', 'GIT_CONFIG_GLOBAL', 'GH_CONFIG_DIR',
                   child.STAGE_VARIABLE)
+STDERR_SHOWN_LINES = 10  # last non-blank stderr lines shown for a child that ended with no result
+STDERR_TOKEN = f'child stderr holds the login token: {ROTATE}'
 
 
 # --- policies ------------------------------------------------------------------------------------------------------
@@ -191,6 +194,7 @@ class _Probe:
         self.events: list[Event] = []
         self.kept_lines: list[str] = []
         self.hits: list[str] = []
+        self.stderr_hits: list[str] = []  # redactor hits in children's stderr tails
         self.unscanned: list[str] = []  # child kinds whose drain hit DRAIN_MAX_LINES
         self.observations: dict[str, str] = {}
 
@@ -376,6 +380,7 @@ def run_probe(probe_stage: Stage, decoy: Decoy, guard_dir: Path, *, claude: Path
     unscanned = [f'{kind}: stream past {DRAIN_MAX_LINES} lines after the stop not scanned: {ROTATE}'
                  for kind in run.unscanned]
     cannot_run = (verdict.cannot_run + ([HOOK_SHELL_UNKNOWN] if hook_shell is None else []) + tidy + unscanned
+                  + ([STDERR_TOKEN] if run.stderr_hits else [])
                   + cleared.cannot_run)
     cannot_run = [redactor.redact(line) for line in cannot_run]
     fail = [redactor.redact(line) for line in verdict.fail]
@@ -415,5 +420,25 @@ def _run_child(run: _Probe, kind: str, steps: Sequence[ProbeStep], the_child, st
     else:
         the_child.terminate_tree()
         run.drain(kind, stream)
-    if getattr(watchdog, 'fired', False):
+    fired = getattr(watchdog, 'fired', False)
+    if fired:
         run.observations[wall_key(kind)] = '1'
+    ended = not completed and killed_key(kind) not in run.observations and not fired  # died: no result line
+    run.stderr_hits += child_stderr(the_child, run.redactor, run.scrubber, show=ended, what=f'probe child {kind}')
+
+
+def child_stderr(the_child, redactor: Redactor, scrubber: Callable[[str], str], *, show: bool, what: str) -> list[str]:
+    """Whole stderr tail -> redactor hits. show -> its last lines, redacted then scrubbed, to stderr only: never a
+    report or file. Unreadable tail -> named, no hits."""
+    try:
+        tail = the_child.stderr_tail()
+    except Exception as error:  # noqa: BLE001  the verdict outranks a broken pipe
+        if show:
+            print(f'{what} ended with no result; stderr unreadable ({type(error).__name__})', file=sys.stderr)
+        return []
+    if show:
+        lines = [line for line in tail.splitlines() if line.strip()][-STDERR_SHOWN_LINES:]
+        print(f'{what} ended with no result; stderr:' + ('' if lines else ' (empty)'), file=sys.stderr)
+        for line in lines:
+            print('  ' + scrubber(redactor.redact(line)), file=sys.stderr)
+    return redactor.hits(tail)

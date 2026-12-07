@@ -1,12 +1,14 @@
 """Install rehearsal driver exits (fix pass 4a2): after-witness on every exit that had a before snapshot (I1); guard
-identity anchored when written (m1). Fakes from test_driver_run: every system seam injected, no real home, registry,
-process list, claude or git."""
+identity anchored when written (m1); live child stderr tail (fix pass 4a3, I2). Fakes from test_driver_run: every
+system seam injected, no real home, registry, process list, claude or git."""
 import dataclasses
 
 import converse
 import probe
 import rehearse_install
-from test_driver_run import Places, drive, drive_live, forced_probe, probe_only, restore_hooks  # noqa: F401
+from test_driver import FAKE_TOKEN
+from test_driver_run import (Places, drive, drive_live, forced_probe, lenient_check, probe_only,  # noqa: F401
+                             restore_hooks)
 from witness import WitnessError
 
 COUNT_ONE = 'witness: 1 change(s) since the before snapshot'
@@ -139,3 +141,24 @@ def test_ready_compares_with_anchor(tmp_path, monkeypatch, capsys):
     err = capsys.readouterr().err
     assert code == rehearse_install.EXIT_CANNOT_RUN and live == []
     assert 'guard identity changed since it was written: settings' in err
+
+
+# --- I2: live child stderr tail ---
+
+LIVE_SHOWN = 'live child ended with no result; stderr:'
+
+
+def test_live_child_with_no_events_shows_stderr(tmp_path, capsys):
+    code, _places, _spawner, report = drive_live(tmp_path, script=[], stderr='quux: unknown flag --zorbo' + chr(10))
+    out, err = capsys.readouterr()
+    assert code != rehearse_install.EXIT_PASS
+    assert LIVE_SHOWN in err and 'quux: unknown flag --' in err and 'flag --zorbo' not in err  # scrubbed
+    assert not report.exists() or 'unknown flag' not in report.read_text(encoding='utf-8')
+
+
+def test_live_child_with_events_keeps_stderr_hidden_but_scanned(tmp_path, capsys, lenient_check):
+    code, _places, _spawner, report = drive_live(tmp_path, stderr='quux ' + FAKE_TOKEN + chr(10))
+    out, err = capsys.readouterr()
+    assert code == rehearse_install.EXIT_FAIL, out + err
+    assert LIVE_SHOWN not in err and FAKE_TOKEN not in out + err
+    assert 'redaction_clean' in report.read_text(encoding='utf-8')

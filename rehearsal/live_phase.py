@@ -20,7 +20,7 @@ from guard_log import GuardLine, read_log
 from pass_check import Criterion
 from persona import PersonaContext
 from probe import (ENV_ROOT_NAMES, GUARD_COPY_NAME, HOOK_SHELL_UNKNOWN, LIVE_LOG_NAME, MISSING, SETTINGS_NAME,
-                   guard_files, hook_shell_of, identity)
+                   child_stderr, guard_files, hook_shell_of, identity)
 from redact import Redactor, scan_tree
 from report import ReportMeta, keep_hit_lines, permission_denials, review_denials, report_texts, write_report
 from stage import Stage, remove_stage, sinter_folders
@@ -60,6 +60,7 @@ def live(staged, checked, ready, the_child, *, first: str, variant: str, wall_mi
                              watchdog_factory=watchdog_factory, hooks_required=hooks_required)
     wall_seconds = time.monotonic() - started
     the_child.terminate_tree()  # whole tree ended before survivors and the after snapshot
+    hits.extend(child_stderr(the_child, staged.redactor, staged.scrub, show=not talk.events, what='live child'))
     found = alive()
     rows = [survivor_row(found)]
     if ready.probe.result.notes:  # facts with no verdict weight

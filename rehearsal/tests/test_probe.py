@@ -163,8 +163,9 @@ class FakeChild:
     log lines first, as the hook would). lines() yields queued lines, waits (bounded) for more, ends when the queue
     is empty after terminate or stdin close. `log` records writes, closes and terminates in order."""
 
-    def __init__(self, respond) -> None:
+    def __init__(self, respond, stderr='') -> None:
         self._respond = respond
+        self.stderr = stderr  # str, or an exception stderr_tail raises
         self._queue: list[str] = []
         self._ready = threading.Condition()
         self.messages: list[str] = []
@@ -207,7 +208,9 @@ class FakeChild:
         return 1 if self.terminated else None
 
     def stderr_tail(self) -> str:
-        return ''
+        if isinstance(self.stderr, Exception):
+            raise self.stderr
+        return self.stderr
 
 
 class FakeWatchdog:
@@ -250,6 +253,7 @@ class World:
         self.fire: set[str] = set()
         self.rows: list[ProcessRow] = []
         self.on_step: dict = {}
+        self.stderr: dict = {}  # kind -> FakeChild stderr
         self.overrides: dict[str, dict] = {}
         self.extra: dict[str, list[str]] = {}  # lines before a step's stream
         self.after: dict[str, list[str]] = {}  # lines after a step's turn result (read by the drain after a stop)
@@ -292,7 +296,7 @@ class World:
                 probe.KEPT_SETTINGS_NAME: probe.MISSING_KEPT}[settings.name]
         self.spawns.append(dict(kind=kind, argv=list(argv), env=dict(env), cwd=cwd,
                                 settings=settings.read_text(encoding='utf-8')))
-        fake = FakeChild(self._responder(kind))
+        fake = FakeChild(self._responder(kind), self.stderr.get(kind, ''))
         self.children.append(fake)
         return fake
 
