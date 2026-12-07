@@ -97,7 +97,10 @@ def join_own_tree(caller: outside.OutsideCaller, name: str, now: datetime, harne
     busy = JOIN_BUSY.replace('{name}', name)  # pid_lock fills {holder} and {path}
     with pid_lock(join_lock_file(folder, caller.project, role), now, JOIN_WAIT_SECONDS, busy):
         tree = _join_locked(caller, name, now, harness, folder, role)
-    outside._print_briefing(name, caller.project, harness, tree, core.scratch_dir(caller.row_id))
+    scratch = core.scratch_dir(caller.row_id)
+    with contextlib.suppress(OSError):
+        scratch.mkdir(parents=True, exist_ok=True)  # A-M4, T4b-N2: the second write root, made on bind only
+    outside._print_briefing(name, caller.project, harness, tree, scratch)
     return 0
 
 

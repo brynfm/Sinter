@@ -22,6 +22,7 @@ CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`
   error -> exit 2."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -45,6 +46,9 @@ PATH_EVENT = 'path'
 PREFIX_FILES = (Path(_HERE) / 'session-command.json', Path(_HERE).parent / 'pi-command.json')  # Pi install; repo/Claude
 AGREEMENT = Path('.claude') / 'rules' / 'sessions.md'  # sessions_base.AGREEMENT
 SUCCESSOR_SCAN_S = 600  # start reads only state files written this recently for a mark naming it: end ran just before
+# A-M4: a start drops another row's unbound state file not written this long; past a month, so no file it drops holds
+# this month's cost (sessions_outside_rows.pi_sessions_month)
+PRUNE_AFTER_S = 40 * 86400
 BRIEFING = ("Sinter: this session is on the project's board as {name}.\n"
             'Every turn, first, before other work: `{prefix} pi session inbox`\n'
             'Run board commands in this main session only, never from a subagent.')  # sessions_outside.PI main_thread
@@ -267,8 +271,8 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
         if prefix is not None and name is not None:
             answer['lines'] = _lines(fresh, name, prefix)
             notified += [key for key, _ in fresh]
-        if prefix is not None and event == 'start':
-            answer['lines'] = _takeover(folder, row, project, prefix) + answer['lines']
+        if event == 'start':
+            answer['lines'] = _start_scan(folder, row, project, prefix) + answer['lines']
         notified = core.kept_keys(notified, {key for key, _ in keys})
     if emit is not None:
         emit(answer)
@@ -279,10 +283,6 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
     if event == 'start':  # the session runs: a mark it left at an earlier end no longer holds (spec D3)
         data.pop(core.KEY_SUCCESSOR, None)
         data.pop(core.KEY_ENDED_AT, None)
-        try:
-            core.scratch_dir(row).mkdir(parents=True, exist_ok=True)  # T4b-N2: where join's briefing points
-        except OSError:
-            pass
     elif event == 'idle':
         models: list[tuple[object, object]] = []
 
@@ -305,6 +305,9 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
             data.pop(core.KEY_SUCCESSOR, None)
     if not (unknown and found is None):  # the binding still unknown: the next event tries again
         core.write_atomic(state, data)
+    if bound_of(data) is not None and not placeholder(data):  # A-M4, T4b-N2: made on bind only (join, a bound reply)
+        with contextlib.suppress(OSError):
+            core.scratch_dir(row).mkdir(parents=True, exist_ok=True)
     return answer
 
 
@@ -338,18 +341,40 @@ def _lines(fresh: list[tuple[str, str]], name: str, prefix: str) -> list[str]:
     return lines
 
 
-def _takeover(folder: Path, row: str, project: Path, prefix: str) -> list[str]:
-    """The join line when a recent Pi row's state, this project's, marks this row its successor (sessions_outside_
-    takeover.marks: endedAt not before seenAt) while bound to a pi: name."""
-    since = time.time() - SUCCESSOR_SCAN_S
+def _start_scan(folder: Path, row: str, project: Path, prefix: str | None) -> list[str]:
+    """One listing of the Pi state files at start: old unbound ones dropped (_prune), then the recent ones read for a
+    takeover line (_takeover; none without a prefix)."""
+    now = time.time()
     try:
-        entries = [each for each in os.scandir(folder / core.SESSIONS_FOLDER) if each.name.startswith(core.PI_PREFIX)
-                   and each.name.endswith('.json') and each.stat().st_mtime >= since]
+        entries = [(Path(each.path), each.stat().st_mtime) for each in os.scandir(folder / core.SESSIONS_FOLDER)
+                   if each.name.startswith(core.PI_PREFIX) and each.name.endswith('.json')]
     except OSError:
         return []
-    for each in entries:
+    for path, written in entries:
+        if written < now - PRUNE_AFTER_S and path.stem != row:
+            _prune(path, now)
+    recent = [path for path, written in entries if written >= now - SUCCESSOR_SCAN_S]
+    return _takeover(recent, row, project, prefix) if prefix is not None else []
+
+
+def _prune(path: Path, now: float) -> None:
+    """Drop a row's state file still unbound and old under its own lock (a writer meanwhile wins); a `bound` of any
+    shape, a damaged file, a name that is no row id, a busy lock: kept."""
+    if not core.ROW_ID.fullmatch(path.stem):
+        return
+    with contextlib.suppress(OSError, ValueError):
+        with core.locked(core.lock_file(path), 0):
+            data = read_state(path)
+            if data and core.KEY_BOUND not in data and path.stat().st_mtime < now - PRUNE_AFTER_S:
+                path.unlink()
+
+
+def _takeover(paths: Iterable[Path], row: str, project: Path, prefix: str) -> list[str]:
+    """The join line when a recent Pi row's state, this project's, marks this row its successor (sessions_outside_
+    takeover.marks: endedAt not before seenAt) while bound to a pi: name."""
+    for path in paths:
         try:
-            data = read_state(Path(each.path))
+            data = read_state(path)
         except (OSError, ValueError):  # T7b-N1: a sibling's garbage never aborts this start
             continue
         bound = bound_of(data)

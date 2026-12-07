@@ -622,9 +622,9 @@ def test_start_marks_extension_seen(harness, board, hook, tmp_path, capsys):
     assert data[core.KEY_EXTENSION_SEEN_AT] == data[core.KEY_SEEN_AT] == stamp(NOW) and data[core.KEY_BUSY] is False
     assert os.path.normcase(data[core.KEY_PROJECT]) == os.path.normcase(os.path.realpath(board))
     scratch = core.scratch_dir(row)
-    assert scratch.is_dir() and scratch.parent.parent == tmp_path  # T4b-N2: start makes it
+    assert not scratch.exists() and scratch.parent.parent == tmp_path  # A-M4, T4b-N2: made on bind only
     assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
-    assert scratch.as_posix() in capsys.readouterr().out  # T4b-N5: the folder join names
+    assert scratch.is_dir() and scratch.as_posix() in capsys.readouterr().out  # T4b-N5: the folder join names
     later = NOW + timedelta(minutes=5)
     answer = call(hook, harness, tmp_path, 'start', now=later)
     data = state(tmp_path)
@@ -692,7 +692,7 @@ def test_end_successor_from_header_else_pi_file_name(harness, joined, hook, tmp_
 @PI_ONLY
 def test_fresh_session_without_its_file_is_seen(harness, board, hook, tmp_path, capsys):
     """I2 (ruling T7-d): before the first message Pi has no session file; the project is then the hook's cwd (Pi's
-    ctx.cwd, the header's cwd to be). start and turn mark extensionSeenAt, start makes the scratch folder: the
+    ctx.cwd, the header's cwd to be). start and turn mark extensionSeenAt (join makes the scratch folder): the
     model's turn-1 join is not refused NO_EXTENSION."""
     for chat, event in ((CHAT_A, 'start'), (THIRD_CHAT, 'turn')):
         assert not session_path(tmp_path, chat).exists()
@@ -701,9 +701,9 @@ def test_fresh_session_without_its_file_is_seen(harness, board, hook, tmp_path, 
         assert data[core.KEY_EXTENSION_SEEN_AT] == data[core.KEY_SEEN_AT] == stamp(NOW)
         assert os.path.normcase(data[core.KEY_PROJECT]) == os.path.normcase(os.path.realpath(board))
     scratch = core.scratch_dir(harness.row(CHAT_A))
-    assert scratch.is_dir()
+    assert not scratch.exists()  # A-M4: an unjoined session gets none
     assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0  # a tool's shell: Pi has written the file by then
-    assert scratch.as_posix() in capsys.readouterr().out
+    assert scratch.is_dir() and scratch.as_posix() in capsys.readouterr().out
 
 
 def same(path) -> str:
@@ -898,6 +898,43 @@ def test_unknown_binding_rewritten_by_the_database(harness, board, hook, tmp_pat
     assert call(hook, harness, tmp_path, 'idle')['bound'] is True
     data = state(tmp_path)
     assert core.KEY_BOUND not in data and data[core.KEY_WAKES] == wakes  # the rest of an own state kept
+
+
+@PI_ONLY
+def test_scratch_made_on_bind_and_by_a_bound_reply(harness, joined, hook, tmp_path):
+    """A-M4, T4b-N2: the scratch folder comes with a binding: join makes it; a bound row's event makes it again when
+    gone (an OS temp clean-up); a placeholder (no tree) makes none."""
+    scratch = core.scratch_dir(harness.row(CHAT_A))
+    assert scratch.is_dir()
+    scratch.rmdir()
+    assert call(hook, harness, tmp_path, 'idle')['bound'] is True and scratch.is_dir()
+    scratch.rmdir()
+    state_path = core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A))
+    placeholder = {core.BOUND_NAME: harness.name(ROLE), core.BOUND_TREE: ''}
+    state_path.write_text(json.dumps({**state(tmp_path), core.KEY_BOUND: placeholder}), encoding='utf-8')
+    assert call(hook, harness, tmp_path, 'turn')['bound'] is True and not scratch.exists()
+
+
+@PI_ONLY
+def test_start_prunes_old_unbound_state_files(harness, board, hook, tmp_path):
+    """A-M4: a start's scan drops another row's state file that is unbound and not written for PRUNE_AFTER_S (past a
+    month: its cost is no longer this month's); bound, damaged, recent and the starting row's own files stay."""
+    folder = tmp_path / 'pi-state'
+    old = time.time() - hook.PRUNE_AFTER_S - 60
+    files = {}
+    for chat, data in (('old-unbound', {core.KEY_PROJECT: 'x'}),
+                       ('old-bound', {core.KEY_BOUND: {core.BOUND_NAME: 'pi:x', core.BOUND_TREE: 'C:/t'}}),
+                       ('old-damaged', None), ('recent-unbound', {core.KEY_PROJECT: 'x'}), (CHAT_A, {})):
+        path = core.state_file(folder, harness.row(chat))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{damaged' if data is None else json.dumps(data), encoding='utf-8')
+        if chat != 'recent-unbound':
+            os.utime(path, (old, old))
+        files[chat] = path
+    call(hook, harness, tmp_path, 'start')
+    assert not files['old-unbound'].exists() and not core.lock_file(files['old-unbound']).exists()
+    assert all(files[chat].exists() for chat in ('old-bound', 'old-damaged', 'recent-unbound', CHAT_A))
+    assert hook.PRUNE_AFTER_S > 31 * 86400
 
 
 @PI_ONLY
