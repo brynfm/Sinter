@@ -49,6 +49,8 @@ def store_token(read_secret: Callable[[str], str] = getpass.getpass, env: Mappin
     secret = read_secret(PROMPT).strip()
     if not secret:
         raise TokenRefused('empty token: nothing stored')
+    content = _encode(secret)
+    del secret
     folder = path.parent
     if not folder.exists():
         folder.mkdir(parents=True)
@@ -68,7 +70,7 @@ def store_token(read_secret: Callable[[str], str] = getpass.getpass, env: Mappin
         raise TokenRefused(f'could not restrict {staging} to the current user: {error}') from None
     try:
         with open(staging, 'wb') as handle:
-            handle.write(secret.encode('utf-8'))
+            handle.write(content)
         os.replace(staging, path)
     except OSError as error:
         staging.unlink(missing_ok=True)
@@ -76,12 +78,33 @@ def store_token(read_secret: Callable[[str], str] = getpass.getpass, env: Mappin
     return path
 
 
-def read_token(env: Mapping[str, str] = os.environ) -> str | None:
-    """Stored value, stripped; absent or empty -> None."""
+def _encode(secret: str) -> bytes:
+    """UTF-8 bytes. UnicodeError's `.object` holds the value: raised outside the handler, no __context__ carries it."""
+    content = None
     try:
-        text = token_path(env).read_text(encoding='utf-8')
+        content = secret.encode('utf-8')
+    except UnicodeError:
+        pass
+    if content is None:
+        raise TokenRefused('token holds characters UTF-8 cannot encode: nothing stored')
+    return content
+
+
+def read_token(env: Mapping[str, str] = os.environ) -> str | None:
+    """Stored value, stripped; absent or empty -> None; not UTF-8 -> TokenRefused (no __context__: the decode
+    error's `.object` holds the file bytes)."""
+    try:
+        data = token_path(env).read_bytes()
     except FileNotFoundError:
         return None
+    text = None
+    try:
+        text = data.decode('utf-8')
+    except UnicodeError:
+        pass
+    del data
+    if text is None:
+        raise TokenRefused('token file is not UTF-8: run store-token again')
     return text.strip() or None
 
 

@@ -103,6 +103,29 @@ def test_read_token_strips_and_refuses_empty(tmp_path):
     assert token_store.read_token(env) is None
 
 
+def test_store_token_unencodable_secret_refused_without_context(tmp_path):
+    secret = SECRET + '\ud800'
+    with pytest.raises(token_store.TokenRefused) as caught:
+        store(tmp_path, FakeRun(), secret=secret)
+    error = caught.value
+    assert error.__context__ is None and error.__cause__ is None
+    assert SECRET not in repr(error) and SECRET not in str(error)
+    assert not (tmp_path / 'LocalAppData' / 'sinter-rehearsal' / 'token.new').exists()
+    assert not (tmp_path / 'LocalAppData' / 'sinter-rehearsal' / 'token').exists()
+
+
+def test_read_token_refuses_invalid_utf8_without_context(tmp_path):
+    env = env_for(tmp_path)
+    path = token_store.token_path(env)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b'\xff' + SECRET.encode('ascii'))
+    with pytest.raises(token_store.TokenRefused) as caught:
+        token_store.read_token(env)
+    error = caught.value
+    assert error.__context__ is None and error.__cause__ is None
+    assert SECRET not in repr(error) and SECRET not in str(error)
+
+
 def test_read_token_none_when_absent(tmp_path):
     assert token_store.read_token(env_for(tmp_path)) is None
 
