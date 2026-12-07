@@ -610,6 +610,29 @@ def test_load_failures_tell_did_not_load_from_other_refusals(tmp_path, machine):
     assert type(other) is Refusal
 
 
+def test_busy_is_read_once_the_failed_server_stopped(tmp_path, machine, monkeypatch):
+    """j374 T1 review M-2: a server still loading when its check fails keeps the machine busy itself; busy is read
+    after its stop, so its own load never turns a did-not-load into a wait."""
+    p = set_up(provider())
+    monkeypatch.setattr(sessions_busy, 'busy_reasons', lambda env: ['CPU 95%'] if any(
+        pid in machine.argv_of for pid, _ in machine.running) else [])  # busy while a spawned server runs
+    machine.never_ready, machine.log_text = True, 'loading\n'
+    with pytest.raises(server.NotLoaded):
+        start(p, None, 'hand')
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)]
+
+
+def test_a_timeout_is_told_from_an_exit(tmp_path, machine):
+    """j374 spec 2.2 D1: not ready within healthSeconds (a cold first load may need longer) is NotReady, which a fit
+    tries once more; an exit is NotLoaded only."""
+    p = set_up(provider())
+    machine.never_ready, machine.log_text = True, 'loading\n'
+    with pytest.raises(server.NotReady):
+        start(p, None, 'hand')
+    exited = server._failure(ENV, p, server._Unverified(server.EXITED, resource=True))
+    assert isinstance(exited, server.NotLoaded) and not isinstance(exited, server.NotReady)
+
+
 def test_stop_with_an_unsaved_provider_stops_its_trial_server(tmp_path, machine):
     """j374 D2: a trial load runs an unsaved provider object (its own -c, its own checksum). Stopped with the saved
     record, the checksum differs: UNCHECKABLE, the server stays. Stopped with the trial object: it ends, the record goes,

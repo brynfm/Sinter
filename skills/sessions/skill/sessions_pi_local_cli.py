@@ -315,7 +315,8 @@ def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalPro
                 made = True
             named = _model_file(p.start)
             result = run_fit(env, p, argument, total, limits, Path(named).name if named else p.alias,
-                             _end_run(state_dir(env), now), lambda waiters: _wake(waiters, project))
+                             _model_file_gb(p.start), _end_run(state_dir(env), now),
+                             lambda waiters: _wake(waiters, project))
             fitted = _fitted(p, argument, result)
             _save_setup(_setup_files(env, fitted), fitted, _sized_entry(entry, result.context), key, secret)
             print(result.line(p.name))

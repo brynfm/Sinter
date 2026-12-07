@@ -104,14 +104,20 @@ class OutOfMemory(MachineBusy):
 
 
 class NotLoaded(Refusal):
-    """A start that exited or was not ready within healthSeconds, no resource sign in its log, the machine not busy:
-    a fit's trial load did not load (j374 D1); for every other caller a Refusal as before."""
+    """A start that exited or was not ready within healthSeconds, no resource sign in its log, the machine not busy
+    once it stopped: a fit's trial load did not load (j374 D1); for every other caller a Refusal as before."""
+
+
+class NotReady(NotLoaded):
+    """NotLoaded by the healthSeconds timeout: a cold first load may need longer, so a fit tries that size once more
+    (j374 spec 2.2 D1)."""
 
 
 class _Unverified(Exception):
-    def __init__(self, why: str, resource: bool) -> None:
+    def __init__(self, why: str, resource: bool, timed_out: bool = False) -> None:
         super().__init__(why)
         self.resource = resource  # not ready or exited: a resource sign or busy now makes it MachineBusy
+        self.timed_out = timed_out
 
 
 @dataclass(frozen=True)
@@ -309,7 +315,7 @@ def _verify(p: LocalProvider, key: str, process: tuple[int, int | None, object],
         if not _alive(*process):
             raise _Unverified(EXITED, resource=True)
         if MONOTONIC() >= deadline:
-            raise _Unverified(NOT_READY.format(seconds=p.health_seconds), resource=True)
+            raise _Unverified(NOT_READY.format(seconds=p.health_seconds), resource=True, timed_out=True)
         SLEEP(HEALTH_PAUSE_SECONDS)
     served = _ids(body)
     if p.alias not in served:
@@ -331,8 +337,10 @@ def _tail(log: Path) -> str:
     return '\n'.join(raw.decode('utf-8', 'replace').splitlines()[-TAIL_LINES:]) or '(empty)'
 
 
-def _failure(env: Mapping[str, str], p: LocalProvider, failure: _Unverified) -> Exception:
-    tail = _tail(_log(env, p.name))
+def _failure(env: Mapping[str, str], p: LocalProvider, failure: _Unverified, tail: str | None = None) -> Exception:
+    """`tail` read before the failed server's stop; the caller stops it first, so busy now never counts that server's
+    own load (j374 T1 review M-2)."""
+    tail = _tail(_log(env, p.name)) if tail is None else tail
     if failure.resource:
         sign = next((line.strip() for line in tail.splitlines() if RESOURCE_SIGN.search(line)), None)
         if sign is not None:
@@ -340,7 +348,8 @@ def _failure(env: Mapping[str, str], p: LocalProvider, failure: _Unverified) -> 
         reasons = sessions_busy.busy_reasons(env)
         if reasons:
             return MachineBusy(BUSY_NOW.format(reasons='; '.join(reasons)))
-        return NotLoaded(UNVERIFIED.format(provider=p.name, why=failure, tail=tail))
+        did_not_load = NotReady if failure.timed_out else NotLoaded
+        return did_not_load(UNVERIFIED.format(provider=p.name, why=failure, tail=tail))
     return Refusal(UNVERIFIED.format(provider=p.name, why=failure, tail=tail))
 
 
@@ -491,14 +500,15 @@ def _start(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, starte
         _remove_server_file(pidfile)
         _verify(p, key, (pid, start, record['view']), MONOTONIC() + p.health_seconds)
     except Exception as failure:  # any failure after spawn: stop what this process started
-        reported = _failure(env, p, failure) if isinstance(failure, _Unverified) else failure
+        tail = _tail(_log(env, p.name)) if isinstance(failure, _Unverified) else ''  # what the failed start logged
         try:
             woken = _stop_locked(env, p.name, record, p, now)
         except Refusal as unstopped:  # N5: why the start failed first, then why its process was left
+            reported = _failure(env, p, failure, tail) if isinstance(failure, _Unverified) else failure
             raise carrying(Refusal(f'{reported}\n{unstopped}'), woken_of(unstopped)) from None
-        if reported is failure:
+        if not isinstance(failure, _Unverified):
             raise carrying(failure, woken)
-        raise carrying(reported, woken) from None
+        raise carrying(_failure(env, p, failure, tail), woken) from None  # busy read with it stopped (M-2)
 
 
 def acquire(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, started_by: Literal['run', 'hand'],

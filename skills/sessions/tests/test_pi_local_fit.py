@@ -6,6 +6,7 @@ import json
 import pytest
 
 import sessions_busy
+import sessions_pi_local_cli as local_cli
 import sessions_pi_local_fit as fit
 import sessions_pi_server as server
 from helpers import NOW
@@ -15,7 +16,7 @@ from sessions_pi_server_stop import _pidfile, server_file, server_json
 from sessions_pi_state import load_models, state_dir
 from test_pi_local_cli import (URL, machine, nothing_written, pi_agent_in_temp, pi_local,  # noqa: F401 (fixtures)
                                pi_models_path, program)
-from test_pi_server import ENV, FIRST_SERVER_PID, KEY, exits, seam
+from test_pi_server import ENV, FIRST_SERVER_PID, KEY, engine_take, exits, seam
 
 GIB_PER_TOKEN = 39 / 1024 / 1024  # evidence: ~39 KiB of video memory per context token
 AT_128K = 20.94  # evidence: GiB the server took at 131072 on a 24 GB card
@@ -124,8 +125,9 @@ def test_context_argument_refused(argv):
         fit.context_argument(argv, FLOOR)
 
 
-@pytest.mark.parametrize('flag', [['--parallel', '2'], ['-np', '4'], ['--parallel=2'], ['-np=3']])
-def test_more_than_one_slot_refused(flag):
+@pytest.mark.parametrize('flag', [['--parallel', '2'], ['-np', '4'], ['--parallel=2'], ['-np=3'], ['-np', '-1'],
+                                  ['--parallel', 'auto'], ['--parallel', '0'], ['-np=1.5'], ['--parallel']])
+def test_more_than_one_slot_refused(flag):  # T1 review M-6: anything but one slot, -1 (auto in newer builds) too
     with pytest.raises(Refusal, match='parallel 1'):
         fit.context_argument([PROGRAM, '-c', '131072', *flag], FLOOR)
 
@@ -228,17 +230,20 @@ def test_unsettled_with_nothing_verified_is_raised():
 NAME = 'sinter-local'
 RAM_TAKEN = 4.5  # GiB of memory the fake server takes while up
 OUT_OF_MEMORY_LOG = 'llama_init: cudaMalloc failed: out of memory\n'
+BAD_MODEL_LOG = 'llama_model_load: error loading model: tensor data is not within the file bounds\n'
 
 
 class Card:
     """The one fake NVIDIA card of a fit: `total` GiB; used = the desktop + the linear footprint of the server up (the
     -c of its last spawn); a start past the card logs llama.cpp's out-of-memory line and exits. `stuck` GiB stay used
-    after the first start. Records each spawn's size, whether the key file was there, and whether server.lock was
-    held at each card read."""
+    after the first start. `fail_line`: every start logs it and exits (no memory sign); `on_card` False: the server
+    runs on the processor (footprint 0); the first `not_ready` starts never answer. Records each spawn's size, whether
+    the key file was there, and whether server.lock was held at each card read."""
 
     def __init__(self, machine):
         self.machine, self.total, self.desktop = machine, CARD_24, DESKTOP
         self.taken, self.stuck, self.left = 0.0, 0.0, 0.0
+        self.fail_line, self.on_card, self.not_ready = None, True, 0
         self.sizes, self.keys, self.locked = [], [], []
         self.machine_spawn = machine.spawn
 
@@ -246,15 +251,17 @@ class Card:
         size = int(fit._flag_values(argv, fit.CONTEXT_FLAGS)[0][2])
         self.sizes.append(size)
         self.keys.append(key_path(ENV, NAME).exists())
-        taken = footprint(size)
+        taken = footprint(size) if self.on_card else 0.0
         out_of_memory = taken > self.total - self.desktop
-        self.machine.log_text = OUT_OF_MEMORY_LOG if out_of_memory else 'llama server listening\n'
+        exited = out_of_memory or self.fail_line is not None
+        self.machine.log_text = OUT_OF_MEMORY_LOG if out_of_memory else self.fail_line or 'llama server listening\n'
+        self.machine.never_ready = len(self.sizes) <= self.not_ready
         self.left = self.stuck
         pid, start = self.machine_spawn(argv, log, pidfile)
-        if out_of_memory:
+        if exited:
             self.machine.up = False
             self.machine.running.discard((pid, start))
-        self.taken = 0.0 if out_of_memory else taken
+        self.taken = 0.0 if exited else taken
         return pid, start
 
     def cards(self):
@@ -304,7 +311,8 @@ def test_setup_fit_on_a_24gb_card_keeps_the_asked_context_after_one_load(tmp_pat
     assert card.sizes == [131072] and card.keys == [True]  # the key written before the first load
     assert p.start[1:3] == ('-c', '131072') and p.checksum == provider_checksum(p)
     assert (p.vram_gb, p.ram_gb, p.vram_measurable) == (20.9, RAM_TAKEN, True)
-    assert 'Fit sinter-local: context 131072 (asked 131072); server 20.94 GiB of 23.99 GiB, 3.05 GiB left ' \
+    # left = the card's memory free with the server up (the desktop's share counted), T1 review M-1
+    assert 'Fit sinter-local: context 131072 (asked 131072); server 20.94 GiB of 23.99 GiB, 2.50 GiB left ' \
            '(reserve 2.5 GiB).' in out
     assert out.index('Local provider sinter-local set up') < out.index('Fit sinter-local')
     assert [model.get('contextWindow') for model in pi_entry()['models']] == [131072]
@@ -353,6 +361,10 @@ def test_setup_fit_reads_both_files_after_the_fit(tmp_path, machine, card, capsy
     ('no memory', 2, 'GiB of memory left', [131072]),
     ('interrupt reading', None, '', [131072]),
     ('interrupt spawn', None, '', [131072]),
+    ('start failed', 2, 'failed its check: it exited', [131072, FLOOR]),
+    ('not on card', 2, 'did not load onto the graphics card', [131072]),
+    ('busy at load 2', 75, 'Machine busy: a game runs', [131072]),
+    ('engine woken', 75, 'GPU held by engine', [131072]),
 ])
 def test_setup_fit_non_success_leaves_everything_as_it_was(tmp_path, machine, card, capsys, monkeypatch, earlier,
                                                           case, code, said, sizes):
@@ -362,8 +374,29 @@ def test_setup_fit_non_success_leaves_everything_as_it_was(tmp_path, machine, ca
         assert fit_setup(tmp_path, ('-c', '65536'), fit_flag=False) == 0
     before = files_now()
     assert (before[2] is not None) is earlier
+    context = ('-c', '131072')
     if case in ('nothing fits', 'unstable'):
         card.total, card.stuck = CARD_16, (1.0 if case == 'unstable' else 0.0)
+    elif case == 'start failed':
+        card.fail_line = BAD_MODEL_LOG
+    elif case == 'not on card':  # a 1 KiB model file: 0.1 GiB rounded up, the CPU server takes nothing
+        model = tmp_path / 'model.gguf'
+        model.write_bytes(b'0' * 1024)
+        card.on_card, context = False, ('-c', '131072', '-m', str(model))
+    elif case in ('busy at load 2', 'engine woken'):  # after load 1 (out of memory on a 16 GB card) and its stop
+        card.total, reads, done = CARD_16, card.cards, []
+
+        def after_load_one():
+            if len(card.sizes) == 1 and not machine.up and not done:
+                done.append(True)
+                if case == 'engine woken':  # a waiter the trial stop woke takes the GPU and 3 GiB of it (M-4)
+                    assert engine_take(tmp_path)[0]
+                    card.desktop += 3.0
+                else:
+                    machine.busy = ['a game runs']
+            return reads()
+
+        monkeypatch.setattr(sessions_busy, 'gpu_cards', after_load_one)
     elif case == 'gpu busy':
         card.desktop = 2.5
     elif case == 'machine busy':
@@ -384,13 +417,71 @@ def test_setup_fit_non_success_leaves_everything_as_it_was(tmp_path, machine, ca
     capsys.readouterr()
     if code is None:
         with pytest.raises(KeyboardInterrupt):
-            fit_setup(tmp_path)
+            fit_setup(tmp_path, context)
         assert exits(machine) == [('exit', FIRST_SERVER_PID)]  # the trial server stopped
     else:
-        assert fit_setup(tmp_path) == code
+        assert fit_setup(tmp_path, context) == code
         assert said in capsys.readouterr().out
     assert card.sizes == sizes and all(card.keys)
     assert files_now() == before and no_server()
+
+
+def test_setup_fit_names_a_start_that_fails_for_another_reason(tmp_path, machine, card, capsys):
+    """Spec 2.2 D1 (T1 review I-1): the floor did not load for a reason other than memory (model file, runner files, a
+    start flag) -> FIT_START_FAILED with that start's failure and log tail, never 'use an API model'."""
+    card.fail_line = BAD_MODEL_LOG
+    assert fit_setup(tmp_path) == 2
+    out = capsys.readouterr().out
+    assert 'failed its check: it exited' in out and BAD_MODEL_LOG.strip() in out and 'Nothing was set up' in out
+    assert 'use an API model' not in out and nothing_written()
+
+
+def test_setup_fit_tries_a_load_not_ready_in_time_once_more(tmp_path, machine, card, capsys):
+    """Spec 2.2 D1: a health-check timeout (a cold first load) is tried once more at that size before it counts."""
+    card.not_ready = 1
+    assert fit_setup(tmp_path) == 0, capsys.readouterr().out
+    assert card.sizes == [131072, 131072]
+    assert load_models(state_dir(ENV)).local[NAME].start[1:3] == ('-c', '131072')
+    assert no_server() and exits(machine) == [('exit', FIRST_SERVER_PID), ('exit', FIRST_SERVER_PID + 1)]
+
+
+def test_setup_fit_counts_a_second_timeout_as_did_not_load(tmp_path, machine, card, capsys):
+    card.not_ready = 99
+    assert fit_setup(tmp_path) == 2
+    out = capsys.readouterr().out
+    assert card.sizes == [131072, 131072, FLOOR, FLOOR]
+    assert 'not ready within' in out and 'use an API model' not in out
+    assert nothing_written() and no_server()
+
+
+def test_setup_fit_wakes_the_waiters_after_each_trial_stop(tmp_path, machine, card, monkeypatch):
+    """D1 / D2b (T1 review M-5): each trial stop ends the trial's GPU hold and wakes what it held back: here an engine
+    step refused while each trial server was up."""
+    card.total, reads, woken = CARD_21, card.cards, []
+    monkeypatch.setattr(local_cli, '_wake', lambda waiters, project: woken.append(list(waiters)))
+
+    def engine_waits():
+        if machine.up:
+            assert not engine_take(tmp_path)[0]  # refused: the trial server holds the GPU; its waiter recorded
+        return reads()
+
+    monkeypatch.setattr(sessions_busy, 'gpu_cards', engine_waits)
+    assert fit_setup(tmp_path) == 0
+    assert card.sizes == [131072, FLOOR, 2 * FLOOR, 61440]  # 131072 out of memory, the other three came up
+    assert len([waiters for waiters in woken if any(waiter.kind == 'engine' for waiter in waiters)]) == 3
+
+
+def test_setup_fit_replaces_an_earlier_provider_of_the_name(tmp_path, machine, card, capsys):
+    """T1 review M-5: trial loads beside a saved record of another checksum are stopped by their own object; the
+    fitted provider then replaces the earlier one, as setup does today."""
+    assert fit_setup(tmp_path, ('-c', '65536'), fit_flag=False) == 0
+    earlier = load_models(state_dir(ENV)).local[NAME]
+    assert fit_setup(tmp_path) == 0, capsys.readouterr().out
+    p = load_models(state_dir(ENV)).local[NAME]
+    assert p.start[1:3] == ('-c', '131072') and p.checksum == provider_checksum(p) != earlier.checksum
+    assert card.sizes == [131072] and card.keys == [True] and key_path(ENV, NAME).exists()
+    assert [model.get('contextWindow') for model in pi_entry()['models']] == [131072]
+    assert no_server() and exits(machine) == [('exit', FIRST_SERVER_PID)]
 
 
 @pytest.mark.parametrize('cards, said', [
