@@ -1,0 +1,157 @@
+"""j362 T9 (Pi sessions spec D5 install; plan R2; rulings T9-a, T9-b): `sessions.py pi install-session` puts Sinter's
+Pi session extension into Pi's agent folder: index.ts, the hook and both core files in one folder, a generated
+session-command.json {python, prefix}, no package.json. Pi absent -> skipped; uninstall removes; refused for Pi
+callers; workers never load it (-ne). Every agent folder here is a temp one (PI_CODING_AGENT_DIR), never ~/.pi."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import sessions_pi_caller as caller
+import sessions_pi_runner as runner
+import sessions_pi_session_install as install
+from helpers import cli
+from sessions_base import NO_WINDOW
+
+SKILL = Path(__file__).resolve().parents[1] / 'skill'
+PI_ENV = {'PI_CODING_AGENT': 'true', 'PI_SESSION_ID': '7c1e9a20-3b4d-4f5e-8a6b-9c0d1e2f3a4b'}
+COPIES = {'index.ts': SKILL / 'pi' / 'sinter-session' / 'index.ts',
+          'pi_session_hook.py': SKILL / 'pi' / 'pi_session_hook.py',
+          'outside_hook_core.py': SKILL / 'outside_hook_core.py', 'outside_hook_cost.py': SKILL / 'outside_hook_cost.py'}
+
+
+@pytest.fixture
+def agent(tmp_path):
+    """Pi's agent folder, set up (Pi made it), in the temp folder."""
+    folder = tmp_path / 'pi-agent'
+    folder.mkdir()
+    return folder
+
+
+def verb(tmp_path, agent, *more, **env):
+    return cli(tmp_path, 'pi', 'install-session', *more, PI_CODING_AGENT_DIR=str(agent), **env)
+
+
+def installed(agent):
+    folder = install.extension_dir(agent)
+    return sorted(path.name for path in folder.iterdir()) if folder.is_dir() else []
+
+
+def test_install_copies_index_hook_core(tmp_path, agent, capsys):
+    """--plan writes nothing; the install writes the four copies and session-command.json (absolute python, the
+    prefix), no package.json; a second run finds it current."""
+    folder = agent / 'extensions' / 'sinter-session'
+    assert verb(tmp_path, agent, '--plan') == 0
+    assert capsys.readouterr().out.strip() == install.WOULD_WRITE.format(
+        folder=folder.as_posix(), names=', '.join(install.INSTALLED))
+    assert not (agent / 'extensions').exists()
+    assert verb(tmp_path, agent) == 0
+    assert capsys.readouterr().out.strip() == install.WROTE.format(folder=folder.as_posix(),
+                                                                    names=', '.join(install.INSTALLED))
+    assert installed(agent) == sorted([*COPIES, 'session-command.json']) and 'package.json' not in installed(agent)
+    command = json.loads((folder / 'session-command.json').read_text(encoding='utf-8'))
+    assert command == {'python': sys.executable,
+                       'prefix': f'{Path(sys.executable).as_posix()} {(SKILL / "sessions.py").as_posix()}'}
+    assert Path(command['python']).is_absolute()
+    assert verb(tmp_path, agent) == 0
+    assert capsys.readouterr().out.strip() == install.CURRENT.format(folder=folder.as_posix())
+
+
+def test_install_takes_prefix_copy_beside_sessions_py(tmp_path, agent):
+    """pi-command.json beside sessions.py (sinter.py install wrote it) gives the prefix; a damaged one is passed over."""
+    skill = tmp_path / 'skill'
+    skill.mkdir()
+    (skill / install.PREFIX_COPY).write_text(json.dumps({'prefix': 'C:/Py/python.exe C:/c/sessions.py'}) + '\n',
+                                             encoding='utf-8')
+    assert install.verb_prefix(skill, 'C:/Other/python.exe') == 'C:/Py/python.exe C:/c/sessions.py'
+    (skill / install.PREFIX_COPY).write_text('{"prefix": 5}', encoding='utf-8')
+    assert install.verb_prefix(skill, 'C:/Other/python.exe') == f'C:/Other/python.exe {skill.as_posix()}/sessions.py'
+
+
+def test_skip_when_no_agent_dir(tmp_path, capsys):
+    """Pi not set up (no agent folder): one line, nothing made, exit 0."""
+    missing = tmp_path / 'no-pi' / 'agent'
+    for more in ((), ('--plan',)):
+        assert verb(tmp_path, missing, *more) == 0
+        assert capsys.readouterr().out.strip() == install.PI_ABSENT.format(agent=missing.as_posix())
+    assert not missing.exists() and not missing.parent.exists()
+
+
+def test_uninstall_removes(tmp_path, agent, capsys):
+    """--uninstall --plan names the files and removes none; --uninstall removes them, index.ts first, and the folder;
+    a file of the user's there keeps the folder; nothing installed -> no line."""
+    folder = install.extension_dir(agent)
+    assert verb(tmp_path, agent) == 0
+    capsys.readouterr()
+    order = ', '.join(reversed(install.INSTALLED))
+    assert verb(tmp_path, agent, '--uninstall', '--plan') == 0
+    assert capsys.readouterr().out.strip() == install.WOULD_REMOVE.format(folder=folder.as_posix(), names=order)
+    assert len(installed(agent)) == len(install.INSTALLED)
+    assert verb(tmp_path, agent, '--uninstall') == 0
+    assert capsys.readouterr().out.strip() == install.REMOVED.format(folder=folder.as_posix(), names=order)
+    assert not folder.exists() and (agent / 'extensions').is_dir()
+    assert verb(tmp_path, agent, '--uninstall') == 0 and capsys.readouterr().out.strip() == ''
+    assert verb(tmp_path, agent) == 0
+    (folder / 'notes.md').write_text('mine\n', encoding='utf-8')
+    assert verb(tmp_path, agent, '--uninstall') == 0
+    assert installed(agent) == ['notes.md']
+
+
+def test_pi_caller_refused_install(tmp_path, agent, capsys):
+    """Plan R2 [I5]: a Pi session never installs or removes its own extension."""
+    for more in ((), ('--plan',), ('--uninstall',)):
+        assert verb(tmp_path, agent, *more, **PI_ENV) == 2, more
+        assert caller.PI_ONLY in capsys.readouterr().out
+    assert not (agent / 'extensions').exists()
+
+
+@pytest.mark.parametrize('python', ['python', 'bin/python3', '',
+                                    'C:/Users/u/AppData/Local/Microsoft/WindowsApps/python.exe',
+                                    'C:/Users/u/AppData/Local/Microsoft/WindowsApps/PythonSoftwareFoundation.Python.3.13'
+                                    '_qbz5n2kfra8p0/python.exe'])
+def test_python_relative_or_store_alias_refused(tmp_path, agent, python):
+    """Ruling T9-b: session-command.json's python is absolute and never the WindowsApps alias; nothing written."""
+    with pytest.raises(install.InstallRefused):
+        install.install(agent, SKILL, python, 'p sessions.py', apply=True)
+    assert not (agent / 'extensions').exists()
+
+
+def test_store_install_real_path_accepted():
+    """A real Store install lives under Program Files\\WindowsApps: not the alias."""
+    real = 'C:/Program Files/WindowsApps/PythonSoftwareFoundation.Python.3.13_x64/python.exe'
+    if Path(real).is_absolute():
+        assert install.checked_python(real) == real
+
+
+def test_missing_source_refused(tmp_path, agent):
+    with pytest.raises(install.InstallRefused, match='this Sinter has no'):
+        install.install(agent, tmp_path / 'empty', sys.executable, 'p', apply=True)
+    assert not (agent / 'extensions').exists()
+
+
+def test_worker_argv_keeps_ne(tmp_path):
+    """Spec D5: workers never load the session extension: every argv form keeps -ne, and its one -e is the guard."""
+    record = {'run': 'j7-1', 'piModel': 'anthropic/m', 'thinking': 'off', 'sessionDir': str(tmp_path / 's')}
+    for argv in (runner.pi_argv(record, False, tmp_path / 'b.md'), runner.pi_argv(record, True, tmp_path / 'f.md'),
+                 runner.pi_argv({**record, 'readOnly': True}, True, tmp_path / 'f.md')):
+        assert '-ne' in argv and argv.count('-e') == 1
+        assert argv[argv.index('-e') + 1] == str(SKILL / 'pi' / 'sinter-guard.ts')
+        assert not any(install.EXTENSION in part for part in argv)
+
+
+def test_installed_core_equals_source(tmp_path, agent):
+    """Each installed copy equals its source, both core files included (T9-a); the installed hook, run alone under
+    `python -I`, loads both core files from its own folder."""
+    assert verb(tmp_path, agent) == 0
+    folder = install.extension_dir(agent)
+    for name, source in COPIES.items():
+        assert (folder / name).read_bytes() == source.read_bytes(), name
+    script = ('import runpy, sys; runpy.run_path(sys.argv[1]); '
+              "print(sys.modules['outside_hook_core'].__file__); print(sys.modules['outside_hook_cost'].__file__)")
+    found = subprocess.run([sys.executable, '-I', '-c', script, str(folder / 'pi_session_hook.py')],
+                           capture_output=True, text=True, cwd=tmp_path, timeout=60, creationflags=NO_WINDOW)
+    assert found.returncode == 0, found.stderr
+    assert [Path(line) for line in found.stdout.splitlines()] == [folder / 'outside_hook_core.py',
+                                                                   folder / 'outside_hook_cost.py']

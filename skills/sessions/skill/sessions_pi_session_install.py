@@ -1,0 +1,168 @@
+"""`sessions.py pi install-session [--plan] [--uninstall]` (Pi sessions spec D5 install; plan R2, R6; rulings T9-a,
+T9-b): Sinter's Pi session extension into <Pi agent dir>/extensions/sinter-session/: index.ts, pi_session_hook.py,
+outside_hook_core.py, outside_hook_cost.py, all in one folder (the hook finds both core files beside itself), and a
+generated session-command.json {python, prefix}. No package.json: Pi then loads index.ts as it is. Pi absent (no agent
+folder) -> skipped, one line. sinterlib/pi_session.py calls the same functions for sinter.py install and uninstall
+(python and prefix: the machine list's interpreter and the Claude tree's sessions.py); the verb takes the Python that
+runs it and pi-command.json beside sessions.py. Refused for Pi callers (sessions_pi_caller.pi_allowed).
+
+Stdlib plus outside_hook_core only, never a sessions module: sinterlib loads this file from its checkout."""
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Mapping
+from pathlib import Path
+
+import outside_hook_core as core
+
+EXTENSION = 'sinter-session'
+COMMAND_FILE = 'session-command.json'  # pi/sinter-session/index.ts CONFIG; pi_session_hook.PREFIX_FILES[0]
+PREFIX_COPY = 'pi-command.json'  # beside sessions.py: sinter.py install writes it (plan R6); sessions_outside reads it
+SOURCES = {'outside_hook_core.py': 'outside_hook_core.py', 'outside_hook_cost.py': 'outside_hook_cost.py',
+           'pi_session_hook.py': 'pi/pi_session_hook.py', 'index.ts': 'pi/sinter-session/index.ts'}  # below the skill
+# write order: what index.ts runs before index.ts itself (Pi loads it: it goes live last); uninstall takes it first
+INSTALLED = ('outside_hook_core.py', 'outside_hook_cost.py', 'pi_session_hook.py', COMMAND_FILE, 'index.ts')
+STORE_ALIAS_PARTS = ('appdata', 'local', 'microsoft', 'windowsapps')  # sinterlib/antigravity.STORE_STUB_PARTS
+TEMP_SUFFIX = '.tmp'
+
+PI_ABSENT = 'Pi session extension: skipped, Pi is not set up here (no agent folder {agent}).'
+CURRENT = 'Pi session extension ({folder}): current.'
+WOULD_WRITE = 'Pi session extension ({folder}): would write {names}.'
+WROTE = 'Pi session extension ({folder}): wrote {names}.'
+WOULD_REMOVE = 'Pi session extension ({folder}): would remove {names}.'
+REMOVED = 'Pi session extension ({folder}): removed {names}.'
+PYTHON_RELATIVE = ('Pi session extension not installed: the Python path "{python}" is not absolute, and the extension '
+                   "would run whatever that name finds from the session's folder. Give the full path of a real "
+                   'interpreter.')
+PYTHON_STORE = ('Pi session extension not installed: "{python}" is the Microsoft Store alias (WindowsApps). Give the '
+                'full path of a real interpreter, or install Python from python.org.')
+SOURCE_MISSING = 'Pi session extension not installed: this Sinter has no {path}.'
+WRITE_FAILED = 'Pi session extension: could not write {path} ({error}). Files written before it: {names}.'
+
+
+class InstallRefused(Exception):
+    """The extension cannot be installed as asked; the message says why and what to do."""
+
+
+def extension_dir(agent: Path) -> Path:
+    return agent / 'extensions' / EXTENSION
+
+
+def checked_python(python: str) -> str:
+    """`python` when absolute and not the Store alias (index.ts runs it with spawnSync: a bare name would resolve
+    against PATH or the session's folder, which the model writes); else InstallRefused."""
+    if not python or not os.path.isabs(python):
+        raise InstallRefused(PYTHON_RELATIVE.format(python=python))
+    parts = [part.casefold().strip('/\\') for part in Path(python).parts]
+    if any(tuple(parts[at:at + len(STORE_ALIAS_PARTS)]) == STORE_ALIAS_PARTS for at in range(len(parts))):
+        raise InstallRefused(PYTHON_STORE.format(python=python))
+    return python
+
+
+def command_json(python: str, prefix: str) -> bytes:
+    """session-command.json: the two keys index.ts reads, {python, prefix}, and a newline."""
+    return (json.dumps({'python': checked_python(python), 'prefix': prefix}) + '\n').encode('utf-8')
+
+
+def verb_prefix(skill: Path, python: str) -> str:
+    """The verb's prefix: pi-command.json's beside sessions.py (sinter.py install wrote it), else this Python and
+    this sessions.py."""
+    try:
+        data = json.loads((skill / PREFIX_COPY).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        data = None
+    prefix = data.get('prefix') if isinstance(data, dict) else None
+    if isinstance(prefix, str) and prefix.strip() and prefix.isprintable():
+        return prefix.strip()
+    return f'{Path(python).as_posix()} {(skill / "sessions.py").as_posix()}'
+
+
+def wanted(skill: Path, python: str, prefix: str) -> dict[str, bytes]:
+    """Installed name -> bytes, in INSTALLED order: the four copies from `skill` (the sessions skill folder, repo or
+    Claude install: the same layout) and session-command.json. InstallRefused: a bad python or a missing source."""
+    command = command_json(python, prefix)
+    files = {}
+    for name in INSTALLED:
+        if name == COMMAND_FILE:
+            files[name] = command
+            continue
+        try:
+            files[name] = (skill / SOURCES[name]).read_bytes()
+        except OSError:
+            raise InstallRefused(SOURCE_MISSING.format(path=(skill / SOURCES[name]).as_posix())) from None
+    return files
+
+
+def absent_line(agent: Path) -> str | None:
+    """PI_ABSENT when Pi's agent folder is not there; else None."""
+    return None if agent.is_dir() else PI_ABSENT.format(agent=agent.as_posix())
+
+
+def install(agent: Path, skill: Path, python: str, prefix: str, *, apply: bool) -> list[str]:
+    """The extension's plan (apply False: writes nothing) or install; one line. Only files that differ are written, each
+    whole (temp file, then replace). InstallRefused: a bad python, a missing source, a failed write."""
+    absent = absent_line(agent)
+    if absent is not None:
+        return [absent]
+    files = wanted(skill, python, prefix)
+    folder = extension_dir(agent)
+    due = [name for name, data in files.items() if _read(folder / name) != data]
+    if not due:
+        return [CURRENT.format(folder=folder.as_posix())]
+    if not apply:
+        return [WOULD_WRITE.format(folder=folder.as_posix(), names=', '.join(due))]
+    written: list[str] = []
+    for name in due:
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            _write(folder / name, files[name])
+        except OSError as error:
+            raise InstallRefused(WRITE_FAILED.format(path=(folder / name).as_posix(), error=error.strerror or error,
+                                                     names=', '.join(written) or 'none')) from None
+        written.append(name)
+    return [WROTE.format(folder=folder.as_posix(), names=', '.join(written))]
+
+
+def uninstall(agent: Path, *, apply: bool) -> list[str]:
+    """The extension's files out (index.ts first, so Pi stops loading it before its hook goes), then its folder when
+    empty; another file there keeps the folder. Nothing installed -> no line."""
+    folder = extension_dir(agent)
+    present = [name for name in reversed(INSTALLED) if (folder / name).is_file()]
+    if not present:
+        return []
+    if not apply:
+        return [WOULD_REMOVE.format(folder=folder.as_posix(), names=', '.join(present))]
+    for name in present:
+        (folder / name).unlink(missing_ok=True)
+    try:
+        folder.rmdir()
+    except OSError:
+        pass
+    return [REMOVED.format(folder=folder.as_posix(), names=', '.join(present))]
+
+
+def run_verb(env: Mapping[str, str], skill: Path, python: str, *, plan: bool, remove: bool) -> list[str]:
+    """`pi install-session`: Pi's agent folder from env (core.pi_agent_dir); ValueError for an unusable
+    PI_CODING_AGENT_DIR, InstallRefused as install."""
+    agent = core.pi_agent_dir(env)
+    if remove:
+        return uninstall(agent, apply=not plan)
+    return install(agent, skill, python, verb_prefix(skill, python), apply=not plan)
+
+
+def _read(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
+def _write(path: Path, data: bytes) -> None:
+    temp = path.with_name(path.name + TEMP_SUFFIX)
+    try:
+        temp.write_bytes(data)
+        os.replace(temp, path)
+    finally:
+        if temp.exists():
+            temp.unlink(missing_ok=True)

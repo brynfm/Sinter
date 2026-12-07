@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import sessions_pi_runner
+import sessions_pi_session_install
 import sessions_pi_state
 import sessions_store as store
 from sessions_ag_rows import OUTSIDE
@@ -108,12 +109,18 @@ def add_pi_parser(commands: argparse._SubParsersAction) -> None:
     import sessions_pi_local_cli  # j272: lazy, it imports parts after this one
     sessions_pi_local_cli.add_local_parser(verbs)
     add_session_parser(verbs)  # j353 T4b: `pi session <verb>`
+    setup = verbs.add_parser('install-session', help="Sinter's Pi session extension into Pi's agent folder "
+                             '(sinter.py install runs it too)')
+    setup.add_argument('--plan', action='store_true', help='say what it would write or remove; change nothing')
+    setup.add_argument('--uninstall', action='store_true', help='remove the extension')
 
 
 def run_pi(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
     """`pi <verb>`; {pi_state} from env (sessions_pi_state.state_dir)."""
     if args.pi_verb == 'session':
         return run_session(env, now, args)
+    if args.pi_verb == 'install-session':  # plan R2: outside the `pi session` group, refused for Pi callers
+        return _install_session(env, args)
     state = state_dir(env)
     if args.pi_verb == 'models':
         return run_models(state, env, args, now=now)
@@ -139,6 +146,18 @@ def run_pi(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Nam
     except Refusal:  # the user's terminal, or no set-up project: no dispatcher
         caller = frozenset()
     return run_clean(state, env, args.run, args.force, caller)
+
+
+def _install_session(env: Mapping[str, str], args: argparse.Namespace) -> int:
+    """`pi install-session`: this skill folder's files, the Python running this, Pi's agent folder from env."""
+    try:
+        lines = sessions_pi_session_install.run_verb(env, Path(__file__).resolve().parent, sys.executable,
+                                                     plan=args.plan, remove=args.uninstall)
+    except (ValueError, sessions_pi_session_install.InstallRefused) as error:
+        raise Refusal(str(error)) from None
+    if lines:
+        print('\n'.join(lines))
+    return 0
 
 
 def after_command(args: argparse.Namespace, code: int) -> int:
