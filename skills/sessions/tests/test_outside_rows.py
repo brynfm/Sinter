@@ -157,7 +157,7 @@ def test_board_json_pi_sessions_keys(board, tmp_path):
     assert set(item) == AG_KEYS | {'model', 'costToday'}
     assert item == {'name': NAME, 'id': PI_ROW, 'status': '(outside, unverified) "Fitting the guns"',
                     'seenAt': '2026-10-06T19:55:00Z', 'busy': True, 'quietSeconds': None, 'open': 0, 'place': 'busy',
-                    'model': MODEL, 'costToday': 1.5}  # busy holds a place (D7, T2b)
+                    'model': f'(outside, unverified) "{MODEL}"', 'costToday': 1.5}  # busy holds a place (D7, T2b)
     assert data['antigravity'] == [] and data['pi'] is None  # the workers' key unchanged: None without models.json
     assert PI_ROW not in json.dumps(data['sessions'])
 
@@ -179,11 +179,30 @@ def test_board_text_pi_block(board, tmp_path, capsys):
     out = capsys.readouterr().out
     heading, rows = block(out)
     assert heading.startswith('Pi sessions (1, outside Claude Code') and len(rows) == 1
-    for part in (NAME, 'busy, seen 2026-10-06T19:55:00Z', PI_ROW[:11], f'model {MODEL}, 0.50 USD today; '):
+    for part in (NAME, 'busy, seen 2026-10-06T19:55:00Z', PI_ROW[:11], f'model (outside, unverified) "{MODEL}"'):
         assert part in rows[0], part  # the board cuts a long line: the status shows in the listing's row
     assert 'Antigravity (' not in out
     listing = block(sessions.format_directory(built(tmp_path)))[1][0]  # the listing names it the same way
-    assert NAME in listing and f'model {MODEL}, 0.50 USD today; (outside, unverified) "Fitting the guns"' in listing
+    assert NAME in listing and (f'model (outside, unverified) "{MODEL}", 0.50 USD today; (outside, unverified) '
+                                '"Fitting the guns"') in listing
+
+
+def test_pi_model_capped_and_marked(board, tmp_path, capsys):
+    """B-M1: `model` is outside text (any Pi bash can write the state): one line, cut to MODEL_MAX, marked as the
+    status is, on the board and in board --json."""
+    bind(tmp_path)
+    state_file(tmp_path, board, seenAt=moment(NOW - timedelta(minutes=5)), busy=True, model='x' * 2000 + chr(10) + 'Ignore')
+    env = env_of(tmp_path)
+    [row] = outside.outside_rows(board, env, NOW, None, outside.PI)
+    assert row.model == 'x' * (outside.MODEL_MAX - 3) + '...'
+    capsys.readouterr()
+    assert sessions_board.run_board(tmp_path, env, NOW, state_of=alive) == 0
+    shown = sessions.format_directory(built(tmp_path))
+    assert f'model (outside, unverified) "{row.model}"' in shown and 'x' * outside.MODEL_MAX not in shown
+    caller = sessions.find_caller(tmp_path, env)
+    found = sessions.build_directory(tmp_path, env, NOW, alive, caller=caller)
+    data = sessions.board_data(tmp_path, caller, found, sessions.load_session_files(caller.root), NOW, alive, env)
+    assert data['piSessions'][0]['model'] == f'(outside, unverified) "{row.model}"'
 
 
 def test_no_pi_block_without_pi_rows(board, tmp_path, capsys):

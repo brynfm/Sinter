@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from sessions_directory import _columns
-from sessions_outside_rows import ag_item, OutsideRow, PI_HEADING, pi_cells
+from sessions_outside_rows import ag_item, model_quoted, OutsideRow, PI_HEADING, pi_cells
 
 
 def pi_block(rows: list[OutsideRow], held: Mapping[str, str | None]) -> list[str]:
@@ -16,8 +16,8 @@ def pi_block(rows: list[OutsideRow], held: Mapping[str, str | None]) -> list[str
 
 def pi_item(row: OutsideRow, place: str | None) -> dict:
     """board --json `piSessions[]` (spec D1 [m5]): an `antigravity[]` item's keys + `model`, `costToday` (USD today,
-    shown only: Q2)."""
-    return {**ag_item(row, place), 'model': row.model, 'costToday': row.cost_today}
+    shown only: Q2); `model` marked as outside text, as `status` is (B-M1)."""
+    return {**ag_item(row, place), 'model': model_quoted(row), 'costToday': row.cost_today}
 
 
 def pi_items(rows: list[OutsideRow], held: Mapping[str, str | None]) -> list[dict]:

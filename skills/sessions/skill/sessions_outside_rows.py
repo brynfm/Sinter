@@ -31,6 +31,7 @@ PI_BUSY_STALE_S = AG_BUSY_STALE_S  # Pi spec D1 proposal: AG's
 BUSY_STALE_S = {AG: AG_BUSY_STALE_S, PI: PI_BUSY_STALE_S}
 STATE_ENV = 'SINTER_AG_STATE'  # the chat state folder, for tests and a moved install; else under ~/.gemini
 OUTSIDE = '(outside, unverified)'  # before a status an Antigravity chat wrote itself
+MODEL_MAX = 80  # a Pi state's `model` shown so far (B-M1: outside text; Pi's provider/id is far shorter)
 NEVER_SEEN = 'never seen'
 AG_TARGET = ('{name} is an Antigravity chat: this verb acts on Claude Code sessions only. Reach it with grant, queue, '
              'send --to external:{name}, or external release.')
@@ -305,7 +306,7 @@ def outside_rows(project: Path, env: Mapping[str, str], now: datetime, files: Ma
         state = _bounded(row_state(folder, file.session_id, project, today), now)
         doing = _one_line(store.sanitize(file.status.doing)) if file.status is not None else ''
         stuck = _one_line(store.sanitize(file.status.stuck)) if file.status is not None else ''
-        model = _one_line(store.sanitize(state.model)) if state.model else ''
+        model = _capped(_one_line(store.sanitize(state.model))) if state.model else ''
         rows.append(OutsideRow(name=file.name or '', session_id=file.session_id, status=doing or None,
                                seen_at=state.seen_at, busy=busy_now(state, now, stale),
                                quiet=quiet_for(state, now, stale), open=counts[file.session_id], stuck=stuck or None,
@@ -313,6 +314,15 @@ def outside_rows(project: Path, env: Mapping[str, str], now: datetime, files: Ma
                                stuck_on_name=_stuck_on_shown(file, files) if stuck else '', model=model or None,
                                cost_today=state.cost_today, ended_at=state.ended_at))
     return rows
+
+
+def _capped(text: str) -> str:
+    return text if len(text) <= MODEL_MAX else text[:MODEL_MAX - 3] + '...'
+
+
+def model_quoted(row: OutsideRow) -> str | None:
+    """A Pi row's model as shown (B-M1): marked as outside text, as its status is; None: the state keeps none."""
+    return f'{OUTSIDE} "{row.model}"' if row.model else None
 
 
 def _stuck_on_shown(file: SessionFile, files: Mapping[str, SessionFile]) -> str:
@@ -359,7 +369,7 @@ def ag_item(row: AgRow, place: str | None) -> dict:
 def pi_cells(row: OutsideRow, place: str | None = None) -> tuple[str, ...]:
     """ag_cells, its last column led by the model and today's cost when the state keeps them."""
     name, state, short, rest = ag_cells(row, place)
-    extra = ([f'model {row.model}'] if row.model else []) + (
+    extra = ([f'model {model_quoted(row)}'] if row.model else []) + (
         [f'{row.cost_today:.2f} USD today'] if row.cost_today is not None else [])
     return name, state, short, (', '.join(extra) + '; ' if extra else '') + rest
 
