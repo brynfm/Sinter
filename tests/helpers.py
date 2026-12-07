@@ -4,6 +4,7 @@ import importlib.util
 import io
 import functools
 import json
+import os
 import sys
 import types
 from pathlib import Path
@@ -34,6 +35,17 @@ def installer() -> types.ModuleType:
 def installer_kwargs(checkout: Path) -> dict[str, Path]:
     """The installer main()'s checkout keyword, for `import_only` files (R2-I9; the rename renames the key)."""
     return {'sinter_dir': checkout}
+
+
+def confined_exists(root: Path):
+    """A location `exists` probe: the real disk below `root` only; anything above it (real parents, home) is False."""
+    base = os.path.normcase(os.path.abspath(root)).rstrip(os.sep)
+    real_lexists = os.path.lexists  # taken now: a test may guard os.path.lexists later
+
+    def exists(text: str) -> bool:
+        here = os.path.normcase(os.path.abspath(text))
+        return (here == base or here.startswith(base + os.sep)) and real_lexists(text)
+    return exists
 
 
 def env_prefixes() -> tuple[str, str]:

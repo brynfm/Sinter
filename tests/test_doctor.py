@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import World, installer
+from helpers import World, confined_exists, installer
 from sinterlib import config, doctor
 from sinterlib.doctor import Probes, Ran
 
@@ -49,8 +49,8 @@ def probes(tmp_path, monkeypatch, *, answers=None, which=None, drives=(), platfo
     monkeypatch.setattr(config, 'managed_folders', lambda: [tmp_path / 'managed'])
     runner = FakeRunner(answers)
     made = Probes(env={'USERPROFILE': str(home), 'HOME': str(home), **(env or {})}, home=home, platform=platform,
-                  network=lambda path: False, temp_roots=(),
-                  run=runner, which=lambda name: (which or {}).get(name), drives=lambda: list(drives),
+                  network=lambda path: False, temp_roots=(), exists=confined_exists(tmp_path),
+                  realpath=lambda text: text, run=runner, which=lambda name: (which or {}).get(name), drives=lambda: list(drives),
                   clock=FakeClock(step), python=('3.12.4', 'C:/Tools/Python312/python.exe'),
                   os_detail='Windows-11-10.0.26100-SP0', linux_roots=tuple(linux_roots), cwd=lambda: project)
     return made, runner
@@ -364,6 +364,9 @@ def test_session_folder_parent_skips_home_and_drive_root(tmp_path, monkeypatch):
     anchor = Path(tmp_path.anchor)
     rooted = dataclasses.replace(made, cwd=lambda: anchor)  # parent of the anchor is itself
     assert anchor.as_posix() not in [one['path'] for one in doctor.survey(a_zip(tmp_path / 'Other'), rooted)['folders']]
+    assert not doctor._is_candidate_parent(anchor, made)  # the survey half alone passes with no rule at all
+    assert not doctor._is_candidate_parent(made.home, made)
+    assert doctor._is_candidate_parent(tmp_path, made)
 
 
 def test_session_folder_that_is_the_sinter_folder_adds_no_candidate(tmp_path, monkeypatch):
@@ -614,7 +617,8 @@ def run_doctor(world: World, monkeypatch):
     project.mkdir(exist_ok=True)
     monkeypatch.setattr(doctor, 'default_probes', lambda env: dataclasses.replace(
         real(env), run=FakeRunner(), which=lambda name: None, drives=lambda: [], linux_roots=(),
-        cwd=lambda: project))
+        cwd=lambda: project, network=lambda path: False, temp_roots=(), exists=confined_exists(world.home.parent),
+        realpath=lambda text: text))
     monkeypatch.setattr(sinter, '_context', lambda *args: (_ for _ in ()).throw(AssertionError('doctor used _context')))
     out = io.StringIO()
     with contextlib.redirect_stdout(out):

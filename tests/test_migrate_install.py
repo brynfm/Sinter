@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from helpers import ROOT, installer_kwargs, load_installer
+from helpers import ROOT, confined_exists, installer_kwargs, load_installer
 from old_home import build_old_home
 from test_migrate_apply import FakeSessions
 from test_migrate_plugins import FakeClaude, _checkout
@@ -108,7 +108,9 @@ def _tree(root: Path) -> dict[str, bytes | None]:
 
 def _doctor(built) -> dict:
     probes = doctor.Probes(env=built.env, home=built.home, run=lambda args, env, timeout: None,
-                           which=lambda name: None, drives=lambda: [], linux_roots=(), cwd=lambda: built.project)
+                           which=lambda name: None, drives=lambda: [], linux_roots=(), cwd=lambda: built.project,
+                           network=lambda path: False, temp_roots=(), exists=confined_exists(built.root),
+                           realpath=lambda text: text)  # no real mount, parent or symlink lookup
     return doctor.survey(built.checkout, probes)
 
 

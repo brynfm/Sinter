@@ -2,7 +2,7 @@
 import json
 import re
 
-from helpers import ROOT
+from helpers import ROOT, confined_exists
 from sinterlib import config, doctor
 
 SKILL_DIR = ROOT / '.claude' / 'skills' / 'setup-sinter'
@@ -56,7 +56,8 @@ def a_survey(tmp_path, monkeypatch) -> dict:
                            run=lambda args, env, timeout: None, which=lambda name: None, drives=lambda: [],
                            clock=lambda: 0.0, python=('3.12.4', 'C:/Tools/Python312/python.exe'),
                            os_detail='Windows-11', linux_roots=(), cwd=lambda: sinter,  # never this repo
-                           network=lambda path: False, temp_roots=())
+                           network=lambda path: False, temp_roots=(), exists=confined_exists(tmp_path),
+                           realpath=lambda text: text)
     return doctor.survey(sinter, probes)
 
 

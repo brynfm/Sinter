@@ -1,8 +1,10 @@
 """Clone-location rule (spec install-from-link, Location codes): where Sinter's own folder may live.
 `codes` = what is wrong with a path, in table order; `report` pairs each with its level. refuse = ask again with the
 default; warn = say why, the user may keep it. Path text by the platform's flavour (`probes.platform`), never the
-host's; the filesystem (realpath, `.git`) only when the platform is the host's. Every input injected: `env`, `home`,
-`claude_dir`, `probes` (`.platform`, `.network(Path) -> bool | None`, `.temp_roots` or None for the platform default)."""
+host's; the filesystem (`.realpath`, `.exists` for `.git`) only when the platform is the host's and never on a UNC
+path (network stall). Every input injected: `env`, `home`, `claude_dir`, `probes` (`.platform`,
+`.network(Path) -> bool | None`, `.temp_roots` or None for the platform default, `.exists(str) -> bool`,
+`.realpath(str) -> str`)."""
 import ntpath
 import os
 import posixpath
@@ -43,12 +45,17 @@ def _normal(text: str | Path, probes) -> str:
     """Absolute, normalised text; symlinks resolved only where the filesystem is the platform's own."""
     flavour = _flavour(probes.platform)
     text = flavour.normpath(str(text))
-    if probes.platform != sys.platform or _is_unc(text, probes):  # a UNC path is never touched: it would hit the network
+    if not _on_host_disk(text, probes):
         return text
     try:
-        return flavour.realpath(text)
+        return probes.realpath(text)
     except (OSError, ValueError):
         return text
+
+
+def _on_host_disk(text: str, probes) -> bool:
+    """The filesystem may be asked: host platform's path, not UNC (a lookup there would hit the network)."""
+    return probes.platform == sys.platform and not _is_unc(text, probes)
 
 
 def _fold(text: str, platform: str) -> str:
@@ -76,8 +83,11 @@ def _parents(path: str, flavour) -> list[str]:
 
 
 def _inside_repo(path: str, probes) -> bool:
+    """A parent holds `.git`; False unasked off the host disk (a UNC clone still warns `network`)."""
+    if not _on_host_disk(path, probes):
+        return False
     flavour = _flavour(probes.platform)
-    return any(os.path.lexists(flavour.join(parent, '.git')) for parent in _parents(path, flavour))
+    return any(probes.exists(flavour.join(parent, '.git')) for parent in _parents(path, flavour))
 
 
 def _is_unc(path: str, probes) -> bool:

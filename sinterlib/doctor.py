@@ -66,6 +66,8 @@ class Probes:
     cwd: Callable[[], Path] = Path.cwd  # the working project, for the memory key
     network: Callable[[Path], bool | None] = location.network_mount  # Sinter folder on a network mount? (spec Clone location)
     temp_roots: tuple[str, ...] | None = None  # None = the platform's default temporary roots
+    exists: Callable[[str], bool] = os.path.lexists  # location's `.git` probe
+    realpath: Callable[[str], str] = os.path.realpath  # location's symlink resolve
 
 
 def default_probes(env: Mapping[str, str]) -> Probes:
@@ -177,6 +179,7 @@ def _sinter(probes: Probes, sinter: Path, claude: Path) -> dict:
 
 
 def _sinter_version(probes: Probes, sinter: Path) -> dict:
+    """A clone (.git, a folder or a worktree's file): version `<sha> <date>` from git; a zip: VERSION's first line."""
     if (sinter / '.git').exists():
         log = probes.run(['git', '-C', str(sinter), 'log', '-1', '--format=%H %cs'], None, TOOL_TIMEOUT_S)
         remote = probes.run(['git', '-C', str(sinter), 'remote', 'get-url', 'origin'], None, TOOL_TIMEOUT_S)
@@ -298,7 +301,8 @@ def _session_folder(probes: Probes, sinter: Path) -> Path | None:
 
 
 def _candidates(probes: Probes, sinter: Path, claude: Path, record: dict, budget: _Budget) -> list[tuple[Path, str]]:
-    """Strongest first, so the budget reaches them: the recorded root, the Sinter folder's parent, then the names."""
+    """Strongest first, so the budget reaches them: the recorded root, the Sinter folder's parent, the session
+    folder's parent, then the names."""
     found: list[tuple[Path, str]] = []
     root = _recorded_root(probes, sinter, claude, record)
     if root is not None:

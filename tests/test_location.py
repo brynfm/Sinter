@@ -1,18 +1,41 @@
 """Clone-location rule (spec Location codes): codes, levels, default folder. Text by explicit platform; the
 filesystem only through tmp_path."""
+import os
 import sys
 import types
 from pathlib import Path
 
 import pytest
 
+from helpers import confined_exists
 from sinterlib import location
 from sinterlib.location import (DEFAULT_FOLDER, LEVELS, POSIX_TEMP_ROOTS, REFUSE, WARN, codes, default_folder,
                                 default_temp_roots, mount_type_of, report)
 
 
-def probes(platform, network=lambda path: False, temp_roots=()):
-    return types.SimpleNamespace(platform=platform, network=network, temp_roots=temp_roots)
+def probes(platform, network=lambda path: False, temp_roots=(), exists=lambda text: False, realpath=lambda text: text):
+    """Fakes for every filesystem touch: a test reaches the real disk only through `confined_exists(tmp_path)`."""
+    return types.SimpleNamespace(platform=platform, network=network, temp_roots=temp_roots, exists=exists,
+                                 realpath=realpath)
+
+
+def recorder(answer=lambda text: False):
+    calls = []
+
+    def exists(text):
+        calls.append(text)
+        return answer(text)
+    exists.calls = calls
+    return exists
+
+
+def real_reached(*args):
+    raise AssertionError(f'real filesystem reached: {args}')
+
+
+def on_disk(tmp_path):
+    """Host platform, the real disk below tmp_path only: no real parent's `.git` counts."""
+    return probes(sys.platform, exists=confined_exists(tmp_path))
 
 
 WIN = dict(home=r'C:\Users\a', claude_dir=r'C:\Users\a\.claude')
@@ -33,7 +56,7 @@ def test_levels_refuse_inside_repo_and_config_warn_the_rest():
 
 def test_clean_default_has_no_codes(tmp_path):
     home = tmp_path / 'home'
-    assert codes(default_folder(home), {}, home, home / '.claude', probes(sys.platform)) == []
+    assert codes(default_folder(home), {}, home, home / '.claude', on_disk(tmp_path)) == []
 
 
 @pytest.mark.parametrize('kind', ['dir', 'file'])
@@ -44,26 +67,26 @@ def test_inside_repo_when_a_parent_holds_git(tmp_path, kind):
         (project / '.git').mkdir()
     else:
         (project / '.git').write_text('gitdir: elsewhere')
-    result = codes(project / 'deep' / 'sinter', {}, tmp_path / 'h', tmp_path / 'h' / '.claude', probes(sys.platform))
+    result = codes(project / 'deep' / 'sinter', {}, tmp_path / 'h', tmp_path / 'h' / '.claude', on_disk(tmp_path))
     assert result == ['inside_repo']
 
 
 def test_own_git_folder_is_not_inside_repo(tmp_path):
     clone = tmp_path / 'sinter'
     (clone / '.git').mkdir(parents=True)
-    assert codes(clone, {}, tmp_path / 'h', tmp_path / 'h' / '.claude', probes(sys.platform)) == []
+    assert codes(clone, {}, tmp_path / 'h', tmp_path / 'h' / '.claude', on_disk(tmp_path)) == []
 
 
 def test_clone_directly_in_non_repo_projects_folder_is_clean(tmp_path):
     root = tmp_path / 'dev'
     (root / 'other' / '.git').mkdir(parents=True)
-    assert codes(root / 'sinter', {}, tmp_path / 'h', tmp_path / 'h' / '.claude', probes(sys.platform)) == []
+    assert codes(root / 'sinter', {}, tmp_path / 'h', tmp_path / 'h' / '.claude', on_disk(tmp_path)) == []
 
 
 def test_clone_inside_repo_under_projects_folder_is_inside_repo(tmp_path):
     root = tmp_path / 'dev'
     (root / 'proj' / '.git').mkdir(parents=True)
-    result = codes(root / 'proj' / 'sinter', {}, tmp_path / 'h', tmp_path / 'h' / '.claude', probes(sys.platform))
+    result = codes(root / 'proj' / 'sinter', {}, tmp_path / 'h', tmp_path / 'h' / '.claude', on_disk(tmp_path))
     assert result == ['inside_repo']
 
 
@@ -120,6 +143,24 @@ def test_network_unc_and_wsl_bridge_on_windows():
     win = probes('win32')
     for path in (r'\\server\share\sinter', r'\\wsl$\Ubuntu\home\a\sinter', r'\\wsl.localhost\Ubuntu\a\sinter'):
         assert codes(path, {}, probes=win, **WIN) == ['network'], path
+
+
+def test_repo_probe_goes_through_the_injected_exists(tmp_path, monkeypatch):
+    monkeypatch.setattr(os.path, 'lexists', real_reached)
+    seen = recorder()
+    target = tmp_path / 'proj' / 'sinter'
+    assert codes(target, {}, tmp_path / 'h', tmp_path / 'h' / '.claude', probes(sys.platform, exists=seen)) == []
+    assert seen.calls == [str(parent / '.git') for parent in target.parents]
+
+
+def test_repo_probe_never_runs_for_unc_or_a_foreign_platform(monkeypatch):
+    monkeypatch.setattr(os.path, 'lexists', real_reached)
+    seen = recorder(answer=lambda text: True)
+    assert codes(r'\\server\share\sinter', {}, probes=probes('win32', exists=seen), **WIN) == ['network']
+    foreign, rows = ('linux', LIN) if sys.platform == 'win32' else ('win32', WIN)
+    folder = rows['home'] + ('/sinter' if foreign == 'linux' else r'\sinter')
+    assert codes(folder, {}, probes=probes(foreign, exists=seen), **rows) == []
+    assert seen.calls == []
 
 
 def test_network_probe_true_raises_none_does_not():
