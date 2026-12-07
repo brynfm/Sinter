@@ -208,9 +208,16 @@ def _file_texts(data: bytes) -> list[str]:
 
 def scan_tree(root: Path, redactor: Redactor) -> list[Path]:
     """Files under `root` holding the token by the token rule only (`<S>`/`<G>` hold real program paths, I6).
-    An unreadable file counts as a hit: fail closed."""
+    Fail closed: an unreadable file, a folder it cannot list, a root that is not a folder -> that path is a hit.
+    Residual (stated): compressed content (git objects, packs, zip) is not inflated: a token inside is unseen."""
+    if not root.is_dir():
+        return [root]
     found: list[Path] = []
-    for folder, _dirs, files in os.walk(root):
+
+    def listing_failed(error: OSError) -> None:
+        found.append(Path(error.filename) if error.filename else root)
+
+    for folder, _dirs, files in os.walk(root, onerror=listing_failed):
         for name in files:
             path = Path(folder) / name
             try:

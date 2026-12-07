@@ -2,6 +2,7 @@
 import base64
 import gc
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -153,6 +154,29 @@ def test_scan_tree_ignores_real_home_in_policy(tmp_path, redactor):
               'user': 'zorbo'}
     (tmp_path / 'policy.json').write_text(json.dumps(policy), encoding='utf-8')
     assert redact.scan_tree(tmp_path, redactor) == []
+
+
+def test_scan_tree_reports_a_folder_it_cannot_list(tmp_path, redactor, monkeypatch):
+    locked = tmp_path / 'locked'
+    locked.mkdir()
+    (locked / 'inside.txt').write_text('unseen', encoding='utf-8')
+    real_scandir = os.scandir
+
+    def scandir(path='.'):
+        if Path(path) == locked:
+            raise PermissionError(13, 'Access is denied', str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, 'scandir', scandir)
+    assert redact.scan_tree(tmp_path, redactor) == [locked]
+
+
+def test_scan_tree_missing_root_is_a_hit(tmp_path, redactor):
+    missing = tmp_path / 'gone'
+    assert redact.scan_tree(missing, redactor) == [missing]
+    a_file = tmp_path / 'file.txt'
+    a_file.write_text('x', encoding='utf-8')
+    assert redact.scan_tree(a_file, redactor) == [a_file]
 
 
 def test_path_forms():
