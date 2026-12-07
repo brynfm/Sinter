@@ -11,7 +11,7 @@ import converse
 from converse import CAP_BUDGET, CAP_TURNS, CAP_WALL, MAX_TURNS, Conversation, user_line
 from guard import LOG_ALLOW, LOG_DECISION, LOG_DENY, LOG_FIELDS, LOG_START
 from job import Watchdog
-from persona import FALLBACK, NO, PersonaContext
+from persona import FALLBACK, NO, Answer, PersonaContext
 
 STAGE = 'C:\\sr\\20261207-1'  # invented stage text: never a host path
 HOME = STAGE + '\\home dir'
@@ -28,11 +28,17 @@ DONE = 'Done. Sinter is installed; the apply ended with Check: pass.'
 
 class FakeChild:
     """Scripted JobChild. Thread-safe; `log` records pulls, writes, closes and terminates in order. lines() yields
-    the script, then (silent=True) blocks until terminate_tree; it ends as soon as terminate_tree has run."""
+    the whole script even after terminate_tree (a real pipe's buffered lines), then (silent=True) blocks until
+    terminate_tree. `on_pull[position]` runs as that line is read (a timer firing mid-read); `fail_write_at` = index
+    of the write that raises (pipe gone)."""
 
-    def __init__(self, script: list[str], silent: bool = False) -> None:
+    def __init__(self, script: list[str], silent: bool = False, on_pull: dict | None = None,
+                 fail_write_at: int | None = None) -> None:
         self._script = list(script)
         self._silent = silent
+        self._on_pull = dict(on_pull or {})
+        self._fail_write_at = fail_write_at
+        self._writes = 0
         self._lock = threading.Lock()
         self._terminated = threading.Event()
         self.log: list[tuple] = []
@@ -44,7 +50,8 @@ class FakeChild:
             self.log.append(entry)
 
     def write_line(self, text: str) -> None:
-        if self._terminated.is_set() or self.stdin_closed:
+        attempt, self._writes = self._writes, self._writes + 1
+        if self._terminated.is_set() or self.stdin_closed or attempt == self._fail_write_at:
             raise OSError('pipe closed')
         with self._lock:
             self.written.append(text)
@@ -56,9 +63,9 @@ class FakeChild:
 
     def lines(self):
         for position, line in enumerate(self._script):
-            if self._terminated.is_set():
-                return
             self._note('pull', position)
+            if position in self._on_pull:
+                self._on_pull[position]()
             yield line
         if self._silent:
             self._terminated.wait(WAIT_SECONDS)
@@ -185,6 +192,13 @@ def _pull_position(child: FakeChild, position: int) -> int | None:
     return entries.index(('pull', position)) if ('pull', position) in entries else None
 
 
+def _no_pull_after_terminate(child: FakeChild) -> bool:
+    entries = child.kinds()
+    if 'terminate' not in entries:
+        return True
+    return not any(isinstance(entry, tuple) for entry in entries[entries.index('terminate'):])
+
+
 def test_caps_side_by_side():
     assert converse.REHEARSAL_BUDGET_USD == 10.0 and MAX_TURNS == 40 and converse.WALL_MINUTES == 30
 
@@ -208,7 +222,7 @@ def test_converse_sends_persona_answers_as_stream_json_lines(tmp_path):
     assert [turn.event_index for turn in conversation.persona_turns] == [texts[0].index, texts[1].index]
     assert conversation.fallbacks == 1 and conversation.unmatched_questions == [THEME]
     assert child.stdin_closed and not child.terminated  # last turn asked nothing: stdin closed, drained to EOF
-    assert conversation.caps_hit == [] and conversation.killed_for is None
+    assert conversation.caps_hit == [] and conversation.killed_for is None and conversation.stopped_for is None
     assert FakeWatchdog.made[-1].cancelled
 
 
@@ -218,6 +232,7 @@ def test_turn_cap_terminates_the_job(tmp_path):
     assert child.terminated and conversation.caps_hit == [CAP_TURNS]
     assert child.answers() == [FALLBACK]  # the second turn's question gets no answer: the cap ends the run
     assert _pull_position(child, 5) is None
+    assert conversation.stopped_for == 'turns cap' and _no_pull_after_terminate(child)
 
 
 def test_wall_cap_fires_on_a_silent_child(tmp_path):
@@ -227,7 +242,7 @@ def test_wall_cap_fires_on_a_silent_child(tmp_path):
                                      scrubber=lambda text: text, folder_check=_no_folders, wall_seconds=0.05,
                                      watchdog_factory=Watchdog)
     assert time.monotonic() - began < 2.0
-    assert conversation.caps_hit == [CAP_WALL] and child.terminated
+    assert conversation.caps_hit == [CAP_WALL] and child.terminated and conversation.stopped_for == 'wall cap'
 
 
 def test_wall_cap_expiry_mid_turn_stops_the_run(tmp_path):
@@ -247,6 +262,23 @@ def test_wall_cap_expiry_mid_turn_stops_the_run(tmp_path):
     conversation = _run(child, tmp_path / 'log.jsonl', watchdog_factory=factory, scrubber=scrubber)
     assert conversation.caps_hit == [CAP_WALL] and child.terminated and holder['dog'].cancelled
     assert child.answers() == [] and _pull_position(child, 2) is None
+    assert conversation.stopped_for == 'wall cap' and _no_pull_after_terminate(child)
+
+
+def test_wall_cap_expiry_while_lines_keep_coming(tmp_path):
+    """The timer fires while line 2 is read; the pipe keeps yielding buffered lines: none is handled, none pulled."""
+    holder = {}
+    child = FakeChild([INIT, _text(THEME), _text(APPLY), _result(APPLY), *_turn(THEME)],
+                      on_pull={2: lambda: holder['dog'].expire()})
+
+    def factory(seconds, on_expire):
+        holder['dog'] = FakeWatchdog(seconds, on_expire, child)
+        return holder['dog']
+
+    conversation = _run(child, tmp_path / 'log.jsonl', watchdog_factory=factory)
+    assert conversation.caps_hit == [CAP_WALL] and conversation.stopped_for == 'wall cap'
+    assert len(conversation.kept_lines) == 2 and child.answers() == []  # line 2 arrived after expiry: dropped
+    assert _no_pull_after_terminate(child) and _pull_position(child, 3) is None
 
 
 def _kill_script(ident: str, result_line: str) -> list[str]:
@@ -260,6 +292,7 @@ def test_unmatched_tool_result_kills_before_next_line(tmp_path):
     assert entries.index('terminate') > entries.index(('pull', 3))
     assert _pull_position(child, 4) is None  # line k+1 never pulled: the kill came first
     assert conversation.killed_for and 'toolu_k1' in conversation.killed_for
+    assert conversation.stopped_for == 'live kill' and _no_pull_after_terminate(child)
     assert child.answers() == []
 
 
@@ -270,6 +303,7 @@ def test_unguarded_error_result_kills(tmp_path):
     assert child.kinds().index('terminate') > child.kinds().index(('pull', 3))
     assert _pull_position(child, 4) is None
     assert conversation.killed_for and 'toolu_e1' in conversation.killed_for
+    assert conversation.stopped_for == 'live kill' and _no_pull_after_terminate(child)
 
 
 def test_tool_result_without_its_call_kills(tmp_path):
@@ -277,6 +311,7 @@ def test_tool_result_without_its_call_kills(tmp_path):
     conversation = _run(child, tmp_path / 'log.jsonl')
     assert child.terminated and _pull_position(child, 2) is None
     assert 'toolu_x' in conversation.killed_for and 'no tool_use' in conversation.killed_for
+    assert _no_pull_after_terminate(child)
 
 
 def test_matched_calls_run_on(tmp_path):
@@ -317,6 +352,15 @@ def test_error_max_budget_result_is_a_cap(tmp_path):
     conversation = _run(child, tmp_path / 'log.jsonl')
     assert conversation.caps_hit == [CAP_BUDGET] and child.terminated
     assert child.answers() == [] and _pull_position(child, 3) is None
+    assert conversation.stopped_for == 'budget cap' and _no_pull_after_terminate(child)
+
+
+def test_error_result_stops_the_run(tmp_path):
+    child = FakeChild([INIT, _text(THEME), _result(THEME, subtype='error_during_execution', is_error=True),
+                       *_turn(THEME)])
+    conversation = _run(child, tmp_path / 'log.jsonl')
+    assert conversation.stopped_for == 'error result: error_during_execution'
+    assert child.answers() == [] and child.stdin_closed and conversation.caps_hit == []
 
 
 def test_fail_answer_stops(tmp_path):
@@ -325,6 +369,21 @@ def test_fail_answer_stops(tmp_path):
     assert child.terminated and child.answers() == []
     assert [(turn.answer.text, turn.answer.fails) for turn in conversation.persona_turns] == [(NO, True)]
     assert _pull_position(child, 3) is None
+    assert conversation.stopped_for == 'persona FAIL answer' and _no_pull_after_terminate(child)
+
+
+def test_failed_answer_write_records_its_stop(tmp_path):
+    child = FakeChild([INIT, *_turn(THEME), *_turn(THEME)], fail_write_at=1)
+    conversation = _run(child, tmp_path / 'log.jsonl')
+    assert child.terminated and conversation.stopped_for == 'answer write failed'
+    assert _no_pull_after_terminate(child)
+
+
+def test_failed_first_send_records_its_stop(tmp_path):
+    child = FakeChild([INIT, *_turn(THEME)], fail_write_at=0)
+    conversation = _run(child, tmp_path / 'log.jsonl')
+    assert child.terminated and conversation.stopped_for == 'first message write failed'
+    assert _pull_position(child, 0) is None
 
 
 def test_location_answer_runs_folder_check_first(tmp_path):
@@ -342,6 +401,22 @@ def test_location_answer_runs_folder_check_first(tmp_path):
     assert conversation.sinter_folders_at_answer == found
     assert conversation.answered_path == HOME + '\\sinter'
     assert child.answers() == [f'The home folder default: {HOME}\\sinter']
+
+
+def test_folder_check_runs_once_when_the_first_location_answer_has_no_path(tmp_path, monkeypatch):
+    replies = iter([Answer('Somewhere under my home folder.', converse.LOCATION_RULE),
+                    Answer('The home folder: C:\\sr\\elsewhere', converse.LOCATION_RULE)])
+    monkeypatch.setattr(converse, 'answer', lambda text, ctx: next(replies) if text == LOCATION else None)
+    child = FakeChild([INIT, *_turn(LOCATION), *_turn(LOCATION), *_turn(DONE)])
+    calls = []
+
+    def folder_check():
+        calls.append(len(child.written))
+        return []
+
+    conversation = _run(child, tmp_path / 'log.jsonl', folder_check=folder_check)
+    assert calls == [1] and conversation.answered_path is None
+    assert len(child.answers()) == 2
 
 
 def test_location_answer_url_only_path(tmp_path):
@@ -374,8 +449,20 @@ def test_error_inside_the_loop_terminates_and_cancels(tmp_path):
     assert child.terminated and FakeWatchdog.made[-1].cancelled
 
 
+def test_watchdog_factory_error_terminates_the_child(tmp_path):
+    child = FakeChild([INIT, *_turn(DONE)])
+
+    def factory(seconds, on_expire):
+        raise RuntimeError('timer broke')
+
+    with pytest.raises(RuntimeError):
+        _run(child, tmp_path / 'log.jsonl', watchdog_factory=factory)
+    assert child.terminated and child.written == []
+
+
 def test_child_exit_without_last_answer_closes_stdin(tmp_path):
     child = FakeChild([INIT, _text(THEME)])  # the child dies mid-turn: lines end, no result
     conversation = _run(child, tmp_path / 'log.jsonl')
     assert child.stdin_closed and not child.terminated
     assert conversation.persona_turns == [] and conversation.caps_hit == []
+    assert conversation.stopped_for == 'stream ended mid-turn'

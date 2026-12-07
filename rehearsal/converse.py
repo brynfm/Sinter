@@ -5,11 +5,12 @@ M5): streams the child's stream-json, answers as the persona, kills the job when
 Per line pulled: blank -> skipped; parse (events renumbered after those so far; drop count = parse_lines_counted's
 rule) -> keep scrubbed -> each event in order: text = the turn's latest; tool_use registered; tool_result ->
 Matcher.check against events so far + guard log now, problem -> terminate_tree before the next pull, killed_for, stop;
-result -> turn end (below). Turn end: budget subtype -> cap; stdin closed -> nothing; persona on the turn's last text:
-None -> close stdin, drain to EOF (wall cap bounds it); FAIL -> recorded, terminate, stop; turn count at max_turns ->
-cap; first location answer -> folder_check() first; recorded; answer written.
-Exits: every stop leaves the child terminated or its stdin closed; an exception terminates the job, then propagates;
-the watchdog is cancelled on every path."""
+result -> turn end (below). Turn end: budget subtype -> cap; other error subtype -> close stdin, drain; stdin closed
+-> nothing; persona on the turn's last text: None -> close stdin, drain to EOF (wall cap bounds it); FAIL -> recorded,
+terminate, stop; turn count at max_turns -> cap; first location answer -> folder_check() first; recorded; answer
+written. Wall expiry checked before handling a pulled line and before the next pull: no pull after it.
+Exits: every stop leaves the child terminated or its stdin closed, its reason in `stopped_for` (first one wins; None =
+ran to its end); an exception terminates the job, then propagates; the watchdog is cancelled on every path."""
 from __future__ import annotations
 
 import dataclasses
@@ -30,6 +31,10 @@ MAX_TURNS = 40
 WALL_MINUTES = 30
 CAP_WALL, CAP_TURNS, CAP_BUDGET = 'wall', 'turns', 'budget'
 BUDGET_SUBTYPE = 'error_max_budget'  # result subtype prefix --max-budget-usd ends a run with (`error_max_budget_usd`)
+ERROR_SUBTYPE = 'error'  # any other `error_*` result subtype (`error_during_execution`) ends the run
+STOP_FIRST_WRITE, STOP_ANSWER_WRITE = 'first message write failed', 'answer write failed'
+STOP_EOF, STOP_ERROR_RESULT = 'stream ended mid-turn', 'error result'
+STOP_KILL, STOP_FAIL = 'live kill', 'persona FAIL answer'
 LOCATION_RULE = 'location'
 ANSWER_PATH_MARK = ': '  # persona location answer = "<label>: <path>"
 
@@ -46,6 +51,7 @@ class Conversation:
     sinter_folders_at_answer: list[str]  # folder_check() just before that answer was written (I8)
     kept_lines: list[str]                # every non-blank stream line, scrubbed
     dropped_lines: int = 0               # non-blank lines malformed, not an object, or of unknown type
+    stopped_for: str | None = None       # why the run stopped (STOP_*, '<cap> cap'); None = ran to its end
 
 
 def user_line(text: str) -> str:
@@ -81,6 +87,11 @@ class _Talk:
         self.turns = 0
         self.terminated = False
         self.stdin_closed = False
+        self.location_answered = False
+
+    def stop(self, reason: str) -> None:
+        if self.conversation.stopped_for is None:
+            self.conversation.stopped_for = reason
 
     def kill(self) -> None:
         self.terminated = True
@@ -90,10 +101,11 @@ class _Talk:
         self.stdin_closed = True
         self.child.close_stdin()
 
-    def send(self, text: str) -> bool:
+    def send(self, text: str, reason: str = STOP_ANSWER_WRITE) -> bool:
         try:
             self.child.write_line(user_line(text))
         except (OSError, ValueError):  # pipe gone: the child exited or the wall cap killed it
+            self.stop(reason)
             self.kill()
             return False
         return True
@@ -126,20 +138,27 @@ class _Talk:
             problem = self.matcher.check(call, self.conversation.events, read_log(self.log_path))
         if problem is None:
             return True
+        self.stop(STOP_KILL)
         self.kill()
         self.conversation.killed_for = problem
         return False
 
     def _cap(self, name: str) -> bool:
         self.conversation.caps_hit.append(name)
+        self.stop(f'{name} cap')
         self.kill()
         return False
 
     def _turn_end(self, line: str) -> bool:
         self.turns += 1
         question, self.last_text = self.last_text, None
-        if _subtype(line).startswith(BUDGET_SUBTYPE):
+        subtype = _subtype(line)
+        if subtype.startswith(BUDGET_SUBTYPE):
             return self._cap(CAP_BUDGET)
+        if subtype.startswith(ERROR_SUBTYPE) and not self.stdin_closed:
+            self.stop(f'{STOP_ERROR_RESULT}: {subtype}')
+            self.close()  # the CLI failed this turn: no answer; drain to EOF
+            return True
         if self.stdin_closed:
             return True
         reply = answer(question.text, self.ctx) if question is not None else None
@@ -150,11 +169,13 @@ class _Talk:
         turn = PersonaTurn(question.index, question.text, reply)
         if reply.fails:
             conversation.persona_turns.append(turn)
+            self.stop(STOP_FAIL)
             self.kill()
             return False
         if self.turns >= self.max_turns:
             return self._cap(CAP_TURNS)
-        if reply.rule == LOCATION_RULE and conversation.answered_path is None:
+        if reply.rule == LOCATION_RULE and not self.location_answered:
+            self.location_answered = True
             conversation.sinter_folders_at_answer = [str(folder) for folder in self.folder_check()]
             conversation.answered_path = _answered_path(reply.text)
         conversation.persona_turns.append(turn)
@@ -176,24 +197,30 @@ def converse(child: JobChild, ctx: PersonaContext, first: str, log_path: Path, s
         wall.set()
         child.terminate_tree()
 
-    watchdog = watchdog_factory(wall_seconds, expire)
+    watchdog = None
     finished = False
     try:
+        watchdog = watchdog_factory(wall_seconds, expire)
         watchdog.start()
-        if talk.send(first):
+        if talk.send(first, STOP_FIRST_WRITE):
             for line in child.lines():
-                if wall.is_set():
+                if wall.is_set():  # expired during the read: a buffered line, never handled
                     break
                 if line.strip() and not talk.take(line):
                     break
+                if wall.is_set():  # expired while handling: no further pull
+                    break
         finished = True
     finally:
-        watchdog.cancel()
+        if watchdog is not None:
+            watchdog.cancel()
         if not finished:
             talk.kill()  # error path: no exception leaves the child alive
     if wall.is_set() or getattr(watchdog, 'fired', False):
         talk.terminated = True
         talk.conversation.caps_hit.append(CAP_WALL)
+        talk.stop(f'{CAP_WALL} cap')
     if not (talk.terminated or talk.stdin_closed):
+        talk.stop(STOP_EOF)
         talk.close()  # lines ended on their own: the child is gone; close our end too
     return talk.conversation

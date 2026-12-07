@@ -1,6 +1,7 @@
 """Rehearsal report (spec install-from-link §Pass "Report", §Token keep check; plan Task 13, I6, F5): `report.md` +
 `stream.jsonl`. Order: each list item scrubbed, then shortened; each whole text scrubbed; keep check on the final
-texts; any hit -> nothing written. Writes go to `.partial` names first, renamed once both are on disk. Stdlib only."""
+texts; any hit -> nothing written. Writes go to `.partial` names first, renamed once both are on disk; a failed write
+or rename removes the partials, any target already renamed and any folder this write made. Stdlib only."""
 from __future__ import annotations
 
 import json
@@ -31,7 +32,7 @@ class ReportMeta:
     commit: str
     tree: str
     review_denials: list[str]      # review_denials(guard log)
-    permission_denials: list[str]  # permission_denials(stream lines)
+    permission_denials: list[str]  # permission_denials(conversation.kept_lines): the scrubbed lines
 
 
 def _one_line(text: str) -> str:
@@ -47,15 +48,16 @@ def review_denials(guard_lines: Sequence[GuardLine]) -> list[str]:
 
 def _denial_text(item: object) -> str:
     if not isinstance(item, dict):
-        return _one_line(json.dumps(item))
-    tool_input = json.dumps(item.get('tool_input'), sort_keys=True)
+        return _one_line(json.dumps(item, ensure_ascii=False))
+    # ensure_ascii=False: an escaped non-ASCII name is invisible to the scrubber and the keep check (I1)
+    tool_input = json.dumps(item.get('tool_input'), sort_keys=True, ensure_ascii=False)
     return _one_line(f'{item.get("tool_name") or "?"} {item.get("tool_use_id") or "?"}: {tool_input}')
 
 
 def permission_denials(raw_lines: Iterable[str]) -> list[str]:
     """One line per entry of stream `result` lines' `permission_denials`, first seen order; an entry repeated by a
-    later result (same tool_use_id, else same text) listed once. Malformed lines skipped. Raw text: write_report
-    scrubs it."""
+    later result (same tool_use_id, else same text) listed once. Malformed lines skipped. Pass
+    `conversation.kept_lines` (scrubbed); write_report scrubs the items again."""
     found: list[str] = []
     seen: set[str] = set()
     for line in raw_lines:
@@ -93,6 +95,7 @@ def _report_text(verdict: str, criteria: Sequence[Criterion], conversation: Conv
     lines += ['', '## Run', '',
               f'- Caps hit: {", ".join(conversation.caps_hit) or "none"}',
               f'- Killed for: {_item(conversation.killed_for, scrubber) if conversation.killed_for else "none"}',
+              f'- Stopped for: {_item(conversation.stopped_for, scrubber) if conversation.stopped_for else "none"}',
               f'- Persona turns: {len(conversation.persona_turns)}',
               f'- Stream lines kept: {len(conversation.kept_lines)}',
               f'- Dropped stream lines: {conversation.dropped_lines}',
@@ -112,10 +115,29 @@ def _report_text(verdict: str, criteria: Sequence[Criterion], conversation: Conv
     return '\n'.join(lines)
 
 
+def _missing_folders(folder: Path) -> list[Path]:
+    """Folders mkdir(parents=True) would make, deepest first."""
+    missing: list[Path] = []
+    while not folder.exists() and folder.parent != folder:
+        missing.append(folder)
+        folder = folder.parent
+    return missing
+
+
+def _remove_quietly(paths: Iterable[Path], remove: Callable[[Path], None]) -> None:
+    for path in paths:
+        try:
+            remove(path)
+        except OSError:  # cleanup never hides the write's own error
+            pass
+
+
 def _write_all(folder: Path, texts: dict[str, str]) -> None:
-    folder.mkdir(parents=True, exist_ok=True)
+    made = _missing_folders(folder)
     partials: list[tuple[Path, Path]] = []
+    replaced: list[Path] = []
     try:
+        folder.mkdir(parents=True, exist_ok=True)
         for name, text in texts.items():
             partial = folder / (name + PARTIAL_SUFFIX)
             partials.append((partial, folder / name))
@@ -123,9 +145,10 @@ def _write_all(folder: Path, texts: dict[str, str]) -> None:
                 handle.write(text)
         for partial, final in partials:
             os.replace(partial, final)
+            replaced.append(final)
     except BaseException:
-        for partial, _final in partials:
-            partial.unlink(missing_ok=True)
+        _remove_quietly([partial for partial, _final in partials] + replaced, lambda path: path.unlink(missing_ok=True))
+        _remove_quietly(made, Path.rmdir)  # deepest first; a folder holding anything else stays
         raise
 
 

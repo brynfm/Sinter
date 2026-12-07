@@ -1,6 +1,7 @@
 """report.py: scrubbed report.md + stream.jsonl, keep check before any write (spec install-from-link §Pass Report,
 §Token; plan Task 13, I6, F5). Invented paths and names; the fake token is built by concatenation."""
 import json
+import os
 
 import pytest
 
@@ -141,6 +142,59 @@ def test_report_lists_each_criterion_and_meta(tmp_path, scrubber, keep_check):
         assert value in report, value
     assert stream == '{"type": "system", "subtype": "init"}\n'
     assert sorted(item.name for item in path.parent.iterdir()) == sorted([REPORT_NAME, STREAM_NAME])
+
+
+def test_report_shows_why_the_run_stopped_scrubbed(tmp_path, scrubber, keep_check):
+    conversation = _conversation([], stopped_for=f'error result: error_during_execution in {OUTSIDE}')
+    path = write_report(tmp_path / 'kept', 'FAIL', CRITERIA, conversation, _meta(), scrubber, keep_check)
+    report = path.read_text(encoding='utf-8')
+    assert '- Stopped for: error result: error_during_execution in <home-folder>' in report
+    assert 'quillon' not in report.casefold()
+    path = write_report(tmp_path / 'ended', 'PASS', CRITERIA, _conversation([]), _meta(), scrubber, keep_check)
+    assert '- Stopped for: none' in path.read_text(encoding='utf-8')
+
+
+def test_non_ascii_home_in_a_denial_never_leaks(tmp_path):
+    name = 'Z\u00f8rbo'  # invented non-ASCII user name, written escaped so the source stays ASCII
+    home = 'C:\\Users\\' + name
+    roots = redact.ScrubRoots(stage=STAGE, guard=GUARD, real_home=home, programs={}, user=name, machine=MACHINE)
+    redactor = redact.Redactor(FAKE_TOKEN)
+    denial = {'tool_name': 'Read', 'tool_use_id': 'toolu_n1', 'tool_input': {'file_path': home + '\\plan.txt'}}
+    raw = _line({'type': 'result', 'subtype': 'success', 'permission_denials': [denial]})
+    meta = _meta(permission_denials=permission_denials([raw]))
+    path = write_report(tmp_path / 'kept', 'FAIL', CRITERIA, _conversation([]), meta,
+                        lambda value: redact.scrub(value, redactor, roots),
+                        lambda value: redact.keep_hits(value, redactor, roots))
+    escaped = json.dumps(name)[1:-1].casefold()  # the escaped form ensure_ascii would write
+    if path is None:  # keep check hit: nothing written
+        assert not (tmp_path / 'kept').exists()
+        return
+    report, _stream = _texts(path)
+    assert name.casefold() not in report.casefold() and escaped not in report.casefold()
+    assert 'Read toolu_n1' in report and 'plan.txt' in report
+
+
+def test_failed_rename_leaves_nothing(tmp_path, scrubber, keep_check, monkeypatch):
+    real_replace, calls = os.replace, []
+
+    def second_fails(source, target):
+        calls.append(target)
+        if len(calls) == 2:
+            raise OSError('disk full')
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, 'replace', second_fails)
+    with pytest.raises(OSError):
+        write_report(tmp_path / 'runs' / 'r1', 'PASS', CRITERIA, _conversation(['{}']), _meta(), scrubber,
+                     keep_check)
+    assert not (tmp_path / 'runs').exists()  # folders this write made are gone with the files
+    folder = tmp_path / 'there'
+    folder.mkdir()
+    (folder / 'other.txt').write_text('kept', encoding='utf-8')
+    calls.clear()
+    with pytest.raises(OSError):
+        write_report(folder, 'PASS', CRITERIA, _conversation(['{}']), _meta(), scrubber, keep_check)
+    assert [item.name for item in folder.iterdir()] == ['other.txt']
 
 
 def test_long_item_is_shortened_after_scrubbing(tmp_path, scrubber, keep_check):
