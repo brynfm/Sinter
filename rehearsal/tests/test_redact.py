@@ -1,0 +1,276 @@
+"""redact.py: token redaction, path scrub, keep check, spawn and crash hooks (spec install-from-link §5 Token; plan Task 9, I5, I6, M-1..M-3)."""
+import base64
+import gc
+import json
+import sys
+import threading
+import warnings
+
+import pytest
+
+import redact
+
+FAKE_TOKEN = 'sk-ant-oat01-' + 'Ab3dEf6hIj9lMn2pQr5tUv8xYz1bCd4fGh7jKl0n'
+REAL_HOME = r'C:\Users\real'
+STAGE = r'C:\sr\20261205-1'
+GUARD = r'C:\sr\20261205-1.guard'
+PROGRAMS = {
+    '<claude-dir>': r'C:\Users\real\.local\bin',
+    '<python-dir>': r'C:\Users\real\AppData\Local\Programs\Python\Python312',
+    '<git-dir>': r'C:\Program Files\Git',
+}
+
+
+def _roots(user: str = 'a colleague', machine: str = 'a colleague-DESK', real_home: str = REAL_HOME) -> redact.ScrubRoots:
+    return redact.ScrubRoots(stage=STAGE, guard=GUARD, real_home=real_home, programs=PROGRAMS, user=user,
+                             machine=machine)
+
+
+@pytest.fixture
+def redactor() -> redact.Redactor:
+    return redact.Redactor(FAKE_TOKEN)
+
+
+@pytest.fixture
+def restored_hooks():
+    """Every hook install_redacting_hooks replaces comes back after the test."""
+    saved = (sys.excepthook, threading.excepthook, sys.unraisablehook, warnings.showwarning)
+    yield
+    sys.excepthook, threading.excepthook, sys.unraisablehook, warnings.showwarning = saved
+
+
+def test_exact_and_window_redacted(redactor):
+    text = f'token={FAKE_TOKEN};'
+    assert redactor.redact(text) == f'token={redact.MARK};'
+    assert 'exact' in redactor.hits(text)
+    window = FAKE_TOKEN[20:20 + redact.WINDOW]
+    partial = f'tail {window} end'
+    assert redactor.redact(partial) == f'tail {redact.MARK} end'
+    assert redactor.hits(partial) == ['window']
+    assert redactor.hits('nothing here') == []
+    assert redactor.hits(FAKE_TOKEN[20:20 + redact.WINDOW - 1]) == []
+
+
+def test_base64_and_url_forms_redacted(redactor):
+    for offset in range(3):
+        encoded = base64.b64encode(b'z' * offset + FAKE_TOKEN.encode()).decode()
+        text = f'header {encoded} trailer'
+        assert f'base64-{offset}' in redactor.hits(text)
+        cleaned = redactor.redact(text)
+        assert redact.MARK in cleaned
+        assert cleaned.startswith('header ') and cleaned.endswith(' trailer')
+        assert len(cleaned) < len(text) - 40  # the token's core gone, at most a few edge characters left
+    percent = ''.join(f'%{ord(char):02X}' for char in FAKE_TOKEN)
+    assert redactor.hits(f'q={percent}') == ['url']
+    assert redactor.redact(f'q={percent}') == f'q={redact.MARK}'
+    assert redactor.hits(f'q={percent.lower()}') == ['url']
+    slashy = redact.Redactor('pass word/with+chars=and&more')
+    quoted = 'pass%20word%2Fwith%2Bchars%3Dand%26more'
+    assert slashy.hits(f'?p={quoted}') == ['url']
+    assert slashy.redact(f'?p={quoted}') == f'?p={redact.MARK}'
+
+
+def test_sk_ant_prefix_redacted(redactor):
+    other = 'sk-ant-api03-ZZZZzzzz9999'
+    assert redactor.hits(f'key {other} end') == ['sk-ant']
+    assert redactor.redact(f'key {other} end') == f'key {redact.MARK} end'
+    assert redactor.hits('sk-ant-short') == []  # 5 token characters: below the 8 the rule needs
+    assert 'sk-ant' in redactor.hits(FAKE_TOKEN)
+
+
+def test_failing_spawner_message_holds_no_token_or_env(redactor):
+    env = {'CLAUDE_CODE_OAUTH_TOKEN': FAKE_TOKEN, 'DIRTY_NAME': 'dirty-value-42'}
+
+    def spawner(argv, env_given, cwd):
+        raise RuntimeError(f'cannot start {argv[0]} with token {env_given["CLAUDE_CODE_OAUTH_TOKEN"]}')
+
+    with pytest.raises(redact.SpawnFailed) as failed:
+        redact.safe_spawn(spawner, ['claude.exe'], env, 'C:/stage', redactor)
+    message = str(failed.value)
+    assert message.startswith('RuntimeError: cannot start claude.exe with token ')
+    assert redact.MARK in message
+    assert FAKE_TOKEN not in message
+    assert 'DIRTY_NAME' not in message and 'dirty-value-42' not in message
+    assert failed.value.__cause__ is None and failed.value.__context__ is None
+
+
+def test_safe_spawn_returns_the_child(redactor):
+    assert redact.safe_spawn(lambda argv, env, cwd: ('child', cwd), ['x'], {}, 'C:/s', redactor) == ('child', 'C:/s')
+
+
+def test_failing_spawner_with_unprintable_message(redactor):
+    class Broken(Exception):
+        def __str__(self):
+            raise RuntimeError(FAKE_TOKEN)
+
+    def spawner(argv, env, cwd):
+        raise Broken()
+
+    with pytest.raises(redact.SpawnFailed) as failed:
+        redact.safe_spawn(spawner, ['x'], {}, 'C:/s', redactor)
+    assert str(failed.value) == 'Broken: <unprintable>'
+
+
+def test_scan_tree_finds_token_in_any_file(tmp_path, redactor):
+    (tmp_path / 'clean.txt').write_text('nothing to see', encoding='utf-8')
+    deep = tmp_path / 'a' / 'b'
+    deep.mkdir(parents=True)
+    (deep / 'log.jsonl').write_text(f'{{"t": "{FAKE_TOKEN[5:30]}"}}', encoding='utf-8')
+    (tmp_path / 'wide.txt').write_bytes(f'x {FAKE_TOKEN} y'.encode('utf-16-le'))
+    (tmp_path / 'blob.bin').write_bytes(b'\x00\xff' + base64.b64encode(FAKE_TOKEN.encode()) + b'\x00')
+    found = redact.scan_tree(tmp_path, redactor)
+    assert found == sorted([deep / 'log.jsonl', tmp_path / 'wide.txt', tmp_path / 'blob.bin'])
+
+
+def test_scan_tree_ignores_real_home_in_policy(tmp_path, redactor):
+    policy = {'read_allow': [r'C:\Users\real\AppData\Local\Programs\Python\Python312', r'C:\Users\real\.local\bin'],
+              'user': 'a colleague'}
+    (tmp_path / 'policy.json').write_text(json.dumps(policy), encoding='utf-8')
+    assert redact.scan_tree(tmp_path, redactor) == []
+
+
+def test_path_forms():
+    assert redact.path_forms(r'C:\Users\real') == [
+        r'C:\Users\real', 'C:/Users/real', '/c/Users/real', r'C:\\Users\\real']
+    assert redact.path_forms('C:/Users/real') == ['C:/Users/real', '/c/Users/real']
+
+
+def test_scrub_then_keep_check_passes_program_paths_under_real_home(redactor):
+    roots = _roots()
+    text = '\n'.join([
+        r'ran C:\Users\real\.local\bin\claude.exe --version',
+        'ran C:/Users/real/AppData/Local/Programs/Python/Python312/python.exe -I',
+        json.dumps({'command': r'C:\Users\real\.local\bin\claude.exe -p'}),
+        r'git at c:\program files\git\cmd\git.exe',
+    ])
+    scrubbed = redact.scrub(text, redactor, roots)
+    assert r'<claude-dir>\claude.exe --version' in scrubbed
+    assert '<python-dir>/python.exe -I' in scrubbed
+    assert r'<claude-dir>\\claude.exe -p' in scrubbed
+    assert r'<git-dir>\cmd\git.exe' in scrubbed
+    assert redact.keep_hits(scrubbed, redactor, roots) == []
+
+
+def test_keep_hits_real_home_user_machine(redactor):
+    roots = _roots()
+    assert redact.keep_hits(r'opened C:\Users\real\notes.txt', redactor, roots) == ['real-home']
+    assert redact.keep_hits('opened /c/users/REAL/notes.txt', redactor, roots) == ['real-home']
+    assert redact.keep_hits('signed in as a colleague', redactor, roots) == ['user']
+    assert redact.keep_hits('host a colleague-desk.local', redactor, roots) == ['user', 'machine']
+    assert redact.keep_hits(f'all {FAKE_TOKEN}', redactor, roots) == ['exact', 'sk-ant']
+
+
+def test_scrub_redacts_token_before_paths(redactor):
+    roots = _roots(real_home=r'C:\Users\real')
+    glued = REAL_HOME + FAKE_TOKEN  # path scrub first: a letter follows the home, no match, home kept
+    text = f'{REAL_HOME}\\x {FAKE_TOKEN} {glued}'
+    scrubbed = redact.scrub(text, redactor, roots)
+    assert scrubbed == f'<home-folder>\\x {redact.MARK} <home-folder>{redact.MARK}'
+    assert redact.keep_hits(scrubbed, redactor, roots) == []
+
+
+def test_scrub_guard_path_before_stage_path():
+    roots = _roots()
+    text = '\n'.join([
+        r'C:\sr\20261205-1.guard\settings.json',
+        r'"C:\\sr\\20261205-1.guard\\settings.json"',
+        'C:/sr/20261205-1.guard/settings.json',
+        '/c/sr/20261205-1.guard/settings.json',
+        r'c:\SR\20261205-1\home dir',
+    ])
+    scrubbed = redact.scrub_paths(text, roots)
+    assert scrubbed.split('\n') == [
+        r'<G>\settings.json',
+        r'"<G>\\settings.json"',
+        '<G>/settings.json',
+        '<G>/settings.json',
+        r'<S>\home dir',
+    ]
+    assert '<S>.guard' not in scrubbed
+
+
+def test_keep_hits_match_whole_words_only(redactor):
+    roots = _roots(user='a colleague', machine='')
+    assert redact.keep_hits('a colleagueandra wrote this', redactor, roots) == []
+    assert redact.keep_hits(r'C:\Users\a colleague\x', redactor, roots) == ['user']
+    assert redact.keep_hits('a colleague was here', redactor, roots) == ['user']
+    assert redact.scrub_paths('a colleagueandra and a colleague', roots) == 'a colleagueandra and <user-name>'
+
+
+def test_name_collisions_lists_fixed_vocabulary_hits():
+    for name in ('dev', 'home', 'some', 'rehearsal'):
+        assert redact.name_collisions(_roots(user=name, machine='a colleague-DESK')) == [name]
+    assert redact.name_collisions(_roots(user='a colleague', machine='SINTER')) == ['SINTER']
+    assert redact.name_collisions(_roots(user='a colleague')) == []
+
+
+def test_name_collisions_include_placeholders():
+    """A user named like a placeholder would hit the keep check on every scrubbed file."""
+    for name in ('user', 'machine', 'claude', 'redacted'):
+        assert redact.name_collisions(_roots(user=name)) == [name]
+
+
+def test_excepthook_writes_redacted_type_and_message(redactor, restored_hooks, capsys):
+    redact.install_redacting_hooks(redactor)
+    try:
+        raise ValueError(f'bad token {FAKE_TOKEN}')
+    except ValueError:
+        sys.excepthook(*sys.exc_info())
+    err = capsys.readouterr().err
+    assert err == f'ValueError: bad token {redact.MARK}\n'
+    assert 'Traceback' not in err
+
+
+def test_thread_exception_redacted(redactor, restored_hooks, capsys):
+    redact.install_redacting_hooks(redactor)
+
+    def boom():
+        raise ValueError(FAKE_TOKEN)
+
+    worker = threading.Thread(target=boom)
+    worker.start()
+    worker.join()
+    err = capsys.readouterr().err
+    assert err == f'ValueError: {redact.MARK}\n'
+
+
+def test_unraisable_hook_redacted(redactor, restored_hooks, capsys):
+    redact.install_redacting_hooks(redactor)
+
+    class Leaky:
+        def __del__(self):
+            raise RuntimeError(f'del failed {FAKE_TOKEN}')
+
+    leaky = Leaky()
+    del leaky
+    gc.collect()
+    err = capsys.readouterr().err
+    assert err == f'RuntimeError: del failed {redact.MARK}\n'
+
+
+def test_warning_redacted(redactor, restored_hooks, capsys):
+    with warnings.catch_warnings():
+        warnings.simplefilter('always')
+        redact.install_redacting_hooks(redactor)
+        warnings.warn(f'careful {FAKE_TOKEN}')
+    err = capsys.readouterr().err
+    assert err == f'UserWarning: careful {redact.MARK}\n'
+
+
+def test_hook_survives_a_failing_str(redactor, restored_hooks, capsys):
+    class Broken(Exception):
+        def __str__(self):
+            raise RuntimeError(FAKE_TOKEN)
+
+    redact.install_redacting_hooks(redactor)
+    sys.excepthook(Broken, Broken(), None)
+    assert capsys.readouterr().err == 'Broken: <unprintable>\n'
+
+
+def test_hooks_write_to_a_given_stream(redactor, restored_hooks, capsys):
+    import io
+    stream = io.StringIO()
+    redact.install_redacting_hooks(redactor, stream)
+    sys.excepthook(KeyError, KeyError(FAKE_TOKEN), None)
+    assert stream.getvalue() == f"KeyError: '{redact.MARK}'\n"
+    assert capsys.readouterr().err == ''

@@ -25,6 +25,12 @@ def _spec_flags(tools: str, allowed: str | None) -> list[str]:
     return argv + ['--permission-mode', 'manual', '--permission-prompts', 'none', '--max-budget-usd', '2.5']
 
 
+def test_child_names_match_the_seam():
+    from sinterlib import rehearsal_seam
+    assert child.STAGE_VARIABLE == rehearsal_seam.ENV_STAGE
+    assert child.NONCE_VARIABLE == rehearsal_seam.ENV_NONCE
+
+
 def test_child_argv_exact():
     argv = child.child_argv(CLAUDE, STAGE, GUARD_SETTINGS, 2.5)
     assert argv == _spec_flags(child.TOOLS, None)
