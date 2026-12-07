@@ -23,6 +23,16 @@ COPIES = {'index.ts': SKILL / 'pi' / 'sinter-session' / 'index.ts',
 
 
 @pytest.fixture
+def clean_prefix():
+    """T9-M7: the verb's prefix is this Python and this checkout's sessions.py; a path it refuses (a space: T9-d) would
+    turn each install test into exit 2 on such a machine: skip them, as tests/test_sinter_pi_session.py does."""
+    for path in (Path(sys.executable).as_posix(), (SKILL / 'sessions.py').as_posix()):
+        character = install.unsafe_character(path)
+        if character is not None:
+            pytest.skip(f'{path} holds {character!r}: the command prefix refuses it')
+
+
+@pytest.fixture
 def agent(tmp_path):
     """Pi's agent folder, set up (Pi made it), in the temp folder."""
     folder = tmp_path / 'pi-agent'
@@ -39,7 +49,7 @@ def installed(agent):
     return sorted(path.name for path in folder.iterdir()) if folder.is_dir() else []
 
 
-def test_install_copies_index_hook_core(tmp_path, agent, capsys):
+def test_install_copies_index_hook_core(tmp_path, agent, capsys, clean_prefix):
     """--plan writes nothing; the install writes the four copies and session-command.json (absolute python, the
     prefix), no package.json; a second run finds it current."""
     folder = agent / 'extensions' / 'sinter-session'
@@ -81,7 +91,7 @@ def test_verb_fallback_prefix_refuses_unsafe_path(python, skill):
     assert str(refused.value).startswith('Pi session extension not installed: the command prefix')
 
 
-def test_skip_when_no_agent_dir(tmp_path, capsys):
+def test_skip_when_no_agent_dir(tmp_path, capsys, clean_prefix):
     """Pi not set up (no agent folder): one line, nothing made, exit 0."""
     missing = tmp_path / 'no-pi' / 'agent'
     for more in ((), ('--plan',)):
@@ -90,7 +100,7 @@ def test_skip_when_no_agent_dir(tmp_path, capsys):
     assert not missing.exists() and not missing.parent.exists()
 
 
-def test_uninstall_removes(tmp_path, agent, capsys):
+def test_uninstall_removes(tmp_path, agent, capsys, clean_prefix):
     """--uninstall --plan names the files and removes none; --uninstall removes them, index.ts first, and the folder;
     a file of the user's there keeps the folder; nothing installed -> no line."""
     folder = install.extension_dir(agent)
@@ -152,7 +162,7 @@ def test_worker_argv_keeps_ne(tmp_path):
         assert not any(install.EXTENSION in part for part in argv)
 
 
-def test_installed_core_equals_source(tmp_path, agent):
+def test_installed_core_equals_source(tmp_path, agent, clean_prefix):
     """Each installed copy equals its source, both core files included (T9-a); the installed hook, run alone under
     `python -I`, loads both core files from its own folder."""
     assert verb(tmp_path, agent) == 0
