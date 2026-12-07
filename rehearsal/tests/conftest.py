@@ -14,6 +14,7 @@ if sys.path[:2] != [str(KIT), str(REPO_ROOT)]:
     sys.path[:0] = [str(KIT), str(REPO_ROOT)]
 
 from sinterlib import rehearsal_seam  # noqa: E402  (needs the root on sys.path)
+import stage  # noqa: E402
 
 CONFINED_VARIABLES = ('CLAUDE_CONFIG_DIR', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP')
 
@@ -37,5 +38,8 @@ def confine_roots(tmp_path, monkeypatch):
     monkeypatch.setattr(tempfile, 'tempdir', None)  # gettempdir() re-reads TEMP
     parent = rehearsal_seam.rehearsal_parent()
     before = _parent_state(parent)
+    # ledger T10 pin: a make_stage with no parent lands in tmp_path; the check below stays on the real parent
+    monkeypatch.setattr(stage, 'rehearsal_parent', lambda: tmp_path / 'pinned-rehearsal-parent')
+
     yield roots
     assert _parent_state(parent) == before, f'a test created or changed {parent}'

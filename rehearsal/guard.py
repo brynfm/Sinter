@@ -1486,7 +1486,6 @@ def classify(tool_name: str, tool_input: dict, cwd: str, policy: Policy) -> Deci
                 and not any(under(base, folder) for folder in _read_allow(policy)):  # final fix 2 M4
             return _decide([(REAL_ROOT, f'hook cwd outside the stage: {base}')], (base,))
         return _decide(*_judge_bash(command, base, policy))
-
     if tool_name in FILE_TOOLS:
         path = _field(tool_input, 'file_path', base, policy)
         return _decide([_judge_path(path, policy, write=tool_name != 'Read')], (path,))

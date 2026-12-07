@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable, Mapping
 
 Run = Callable[..., subprocess.CompletedProcess]
+TOOL_SECONDS = 60  # whoami, icacls, the owner read: seconds before a call counts as hung
 
 
 class AclError(RuntimeError):
@@ -26,10 +27,18 @@ def system32_tool(env: Mapping[str, str], *parts: str) -> str:
     return ntpath.join(system_root, 'System32', *parts)
 
 
+def _run_tool(run: Run, argv: list[str]) -> subprocess.CompletedProcess:
+    """Ledger T10: a hung tool cannot hold the rehearsal; its timeout -> AclError."""
+    try:
+        return run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=TOOL_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise AclError(f'{ntpath.basename(argv[0])} timed out after {TOOL_SECONDS} s') from None
+
+
 def _whoami_row(run: Run, env: Mapping[str, str]) -> tuple[str, str]:
     """(user name, SID) from `whoami /user /fo csv /nh`; any failure raises."""
     argv = [system32_tool(env, 'whoami.exe'), '/user', '/fo', 'csv', '/nh']
-    result = run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    result = _run_tool(run, argv)
     if result.returncode != 0:
         raise AclError(f'whoami exited {result.returncode}')
     rows = [row for row in csv.reader(io.StringIO(result.stdout or '')) if row]
@@ -58,6 +67,6 @@ def restrict_to_user(path: Path, run: Run, env: Mapping[str, str], platform: str
     sid = user_sid(run, env)
     grant = f'*{sid}:(OI)(CI)F' if folder else f'*{sid}:F'
     argv = [system32_tool(env, 'icacls.exe'), str(path), '/inheritance:r', '/grant:r', grant]
-    result = run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    result = _run_tool(run, argv)
     if result.returncode != 0:
         raise AclError(f'icacls exited {result.returncode} on {path}: {(result.stderr or "").strip()}')

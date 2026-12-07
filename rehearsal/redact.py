@@ -276,7 +276,6 @@ def scan_tree(root: Path, redactor: Redactor) -> list[Path]:
             if (link := Path(folder) / name).is_symlink() or link.is_junction():
                 found.append(link)
                 dirs.remove(name)
-
         for name in files:
             path = Path(folder) / name
             try:

@@ -29,6 +29,7 @@ class FakeRun:
     def __init__(self, owner=f'{SID.lower()}\r\n', owner_code=0, code=0):
         self.calls = []
         self.envs = []
+        self.timeouts = []
         self.owner = owner
         self.owner_code = owner_code
         self.code = code
@@ -36,6 +37,7 @@ class FakeRun:
     def __call__(self, argv, **kwargs):
         self.calls.append(list(argv))
         self.envs.append(kwargs.get('env'))
+        self.timeouts.append(kwargs.get('timeout'))
         if argv[0] == WHOAMI:
             return subprocess.CompletedProcess(argv, 0, f'"example-pc\\someone","{SID}"\n', '')
         if argv[0] == POWERSHELL:
@@ -172,6 +174,47 @@ def test_owner_is_user_win32_compares_owner_sid_with_whoami_sid():
     assert stage.owner_is_user(Path('X:/p'), FakeRun(owner='S-1-5-32-544'), env, platform='win32') is False
     assert stage.owner_is_user(Path('X:/p'), FakeRun(owner_code=1), env, platform='win32') is False
     assert stage.owner_is_user(Path('X:/p'), FakeRun(owner=''), env, platform='win32') is False
+
+
+def test_owner_is_user_has_a_timeout_and_a_hang_refuses():
+    """Ledger T10: the powershell owner read gets a timeout; it expiring -> False (refuse)."""
+    env = {'SystemRoot': SYSTEM_ROOT}
+    run = FakeRun()
+    stage.owner_is_user(Path('X:/p'), run, env, platform='win32')
+    assert run.timeouts and all(isinstance(value, (int, float)) and value > 0 for value in run.timeouts)
+
+    def hung(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, kwargs.get('timeout') or 0)
+
+    assert stage.owner_is_user(Path('X:/p'), hung, env, platform='win32') is False
+
+
+def test_make_stage_refuses_python_before_3_12(tmp_path, monkeypatch, restricted):
+    """Final fix 2 I4: rmtree before 3.12 walks into junctions: no stage made or removed there."""
+    monkeypatch.setattr(stage, 'PYTHON_VERSION', (3, 11))
+    parent = tmp_path / 'parent'
+    with pytest.raises(stage.StageRefused, match='3.12'):
+        make(parent)
+    assert not parent.exists()
+
+
+def test_remove_marked_refuses_python_before_3_12(tmp_path, monkeypatch, restricted):
+    made = make(tmp_path / 'parent')
+    monkeypatch.setattr(stage, 'PYTHON_VERSION', (3, 11))
+    assert stage.remove_marked(made.root, made.nonce) is False
+    assert made.root.is_dir()
+
+
+def test_failed_make_stage_removes_its_guard_even_when_stage_removal_raises(tmp_path, monkeypatch, restricted):
+    """Ledger T10: cleanup is try/finally: a raising remove_marked still lets the own guard folder go."""
+    def failing_removal(root, nonce):
+        raise OSError('removal failed')
+
+    monkeypatch.setattr(stage, 'remove_marked', failing_removal)
+    parent = tmp_path / 'parent'
+    with pytest.raises(OSError):
+        make(parent, run=FakeRun(code=1))
+    assert not (parent / f'{STAMP}{stage.GUARD_SUFFIX}').exists()
 
 
 @pytest.mark.skipif(not hasattr(os, 'getuid'), reason='POSIX owner check')

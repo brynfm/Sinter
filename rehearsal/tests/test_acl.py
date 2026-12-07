@@ -19,12 +19,14 @@ class FakeRun:
 
     def __init__(self, icacls_code=0, whoami_code=0, whoami_out=f'"example-pc\\someone","{SID}"\n'):
         self.calls = []
+        self.kwargs = []
         self.icacls_code = icacls_code
         self.whoami_code = whoami_code
         self.whoami_out = whoami_out
 
     def __call__(self, argv, **kwargs):
         self.calls.append(list(argv))
+        self.kwargs.append(kwargs)
         if argv[0] == WHOAMI:
             return subprocess.CompletedProcess(argv, self.whoami_code, self.whoami_out, '')
         return subprocess.CompletedProcess(argv, self.icacls_code, '', 'denied' if self.icacls_code else '')
@@ -72,3 +74,22 @@ def test_restrict_to_user_off_win32_is_noop():
     run = FakeRun()
     acl.restrict_to_user(Path('/stage'), run, ENV, platform='linux')
     assert run.calls == []
+
+
+def test_every_tool_call_has_a_timeout():
+    """Ledger T10: a hung whoami or icacls cannot hold the rehearsal."""
+    run = FakeRun()
+    acl.restrict_to_user(Path('X:/stage'), run, ENV, platform='win32')
+    assert len(run.kwargs) == 2
+    assert all(isinstance(kwargs.get('timeout'), (int, float)) and kwargs['timeout'] > 0 for kwargs in run.kwargs)
+
+
+@pytest.mark.parametrize('tool', [WHOAMI, ICACLS])
+def test_tool_timeout_raises_acl_error(tool):
+    def run(argv, **kwargs):
+        if argv[0] == tool:
+            raise subprocess.TimeoutExpired(argv, kwargs.get('timeout') or 0)
+        return FakeRun()(argv, **kwargs)
+
+    with pytest.raises(acl.AclError, match='timed out'):
+        acl.restrict_to_user(Path('X:/stage'), run, ENV, platform='win32')

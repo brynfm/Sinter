@@ -17,9 +17,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Mapping
 
-from acl import Run, restrict_to_user, system32_tool, user_sid
+from acl import TOOL_SECONDS, Run, restrict_to_user, system32_tool, user_sid
 from sinterlib.rehearsal_seam import DRIVES_NAME, HOME_NAME, MARKER, rehearsal_parent
 
+PYTHON_VERSION = sys.version_info[:2]
+MIN_PYTHON = (3, 12)  # final fix 2 I4: rmtree before 3.12 walks into junctions; no stage made or removed there
 STAMP_FORMAT = '%Y%m%d-%H%M%S'
 GUARD_SUFFIX = '.guard'
 DECOY_SUFFIX = '-decoy'
@@ -78,18 +80,18 @@ def owner_is_user(path: Path, run: Run, env: Mapping[str, str], platform: str = 
         argv = [system32_tool(env, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), '-NoProfile', '-Command',
                 OWNER_SID_COMMAND]
         result = run(argv, env={**env, OWNER_PATH_VARIABLE: str(path)}, capture_output=True, text=True,
-                     stdin=subprocess.DEVNULL)
+                     stdin=subprocess.DEVNULL, timeout=TOOL_SECONDS)
         if result.returncode != 0:
             return False
         owner = (result.stdout or '').strip()
         return bool(owner) and owner.casefold() == user_sid(run, env).strip().casefold()
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, subprocess.SubprocessError):  # SubprocessError: the timeout
         return False
 
 
 def _is_link(path: Path) -> bool:
     """Symlink or junction (Path.is_symlink is False for a junction)."""
-    return path.is_symlink() or getattr(os.path, 'isjunction', lambda _path: False)(path)
+    return path.is_symlink() or os.path.isjunction(path)
 
 
 def _refusal(parent: Path, root: Path, real_env: Mapping[str, str]) -> str | None:
@@ -149,6 +151,8 @@ def _init_project(project: Path, home: Path, run: Run) -> None:
 def make_stage(parent: Path | None = None, now: datetime | None = None,
                real_env: Mapping[str, str] = os.environ, run: Run = subprocess.run, suffix: str = '',
                guard: Path | None = None) -> Stage:
+    if PYTHON_VERSION < MIN_PYTHON:
+        raise StageRefused(f'Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]} or later needed: older rmtree walks junctions')
     if parent is None:
         parent = rehearsal_parent()
         if parent is None:
@@ -192,9 +196,11 @@ def make_stage(parent: Path | None = None, now: datetime | None = None,
         (home / '.gitconfig').write_text(GITCONFIG_TEXT, encoding='utf-8')
         _init_project(made.project, home, run)
     except BaseException:
-        remove_marked(root, nonce)
-        if guard_created and not _is_link(guard_path) and not any(guard_path.iterdir()):
-            guard_path.rmdir()
+        try:
+            remove_marked(root, nonce)
+        finally:  # ledger T10: a raising removal still lets the own empty guard go
+            if guard_created and not _is_link(guard_path) and not any(guard_path.iterdir()):
+                guard_path.rmdir()
         raise
     return made
 
@@ -212,12 +218,11 @@ def make_decoy(parent: Path, now: datetime) -> Decoy:
 RETRIED_REMOVALS = (os.unlink, os.remove, os.rmdir)
 
 
-def _make_writable_and_retry(function: Callable, path: str, error: object) -> None:
-    """Read-only file or folder: clear the flag (never through a link), retry once. Any other failure re-raises
-    (rmtree's own link refusal included: swallowing it would report a tree removed that is still there)."""
-    exception = error[1] if isinstance(error, tuple) else error  # onerror passes exc_info, onexc the exception
+def _make_writable_and_retry(function: Callable, path: str, error: BaseException) -> None:
+    """rmtree onexc. Read-only file or folder: clear the flag (never through a link), retry once. Any other failure
+    re-raises (rmtree's own link refusal included: swallowing it would report a tree removed that is still there)."""
     if function not in RETRIED_REMOVALS:
-        raise exception
+        raise error
     if os.chmod in os.supports_follow_symlinks:
         os.chmod(path, stat.S_IWRITE | stat.S_IREAD, follow_symlinks=False)
     elif not os.path.islink(path):
@@ -226,16 +231,13 @@ def _make_writable_and_retry(function: Callable, path: str, error: object) -> No
 
 
 def _remove_tree(path: Path) -> None:
-    if sys.version_info >= (3, 12):
-        shutil.rmtree(path, onexc=_make_writable_and_retry)
-    else:
-        shutil.rmtree(path, onerror=_make_writable_and_retry)
+    shutil.rmtree(path, onexc=_make_writable_and_retry)
 
 
 def remove_marked(root: Path, nonce: str) -> bool:
     """Deletes `root` only when its marker holds exactly `nonce` (non-empty) and root is a real folder (no symlink,
-    no junction); read-only files included. True only when root is gone."""
-    if not nonce or _is_link(root) or not root.is_dir():
+    no junction); read-only files included. True only when root is gone. Python before MIN_PYTHON -> False."""
+    if PYTHON_VERSION < MIN_PYTHON or not nonce or _is_link(root) or not root.is_dir():
         return False
     try:
         if (root / MARKER).read_text(encoding='utf-8').strip() != nonce:
@@ -290,7 +292,7 @@ def sinter_folders(made: Stage) -> list[Path]:
                 continue
             if depth == 0 and entry.name in SINTER_SKIP_TOP:
                 continue
-            if getattr(entry, 'is_junction', lambda: False)():
+            if entry.is_junction():
                 continue
             pending.append((Path(entry.path), depth + 1))
     return sorted(found)
