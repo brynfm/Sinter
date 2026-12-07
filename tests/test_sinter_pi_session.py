@@ -237,3 +237,51 @@ def test_failed_extension_write_fails_the_check(tmp_path, monkeypatch):
     assert any(line.startswith('Pi session extension: could not write') for line in lines), out
     assert statusing.EXTENSIONS_FAILED in lines, out
 
+
+def installed_world(tmp_path):
+    """sessions_world after an install --apply: the extension in Pi's agent folder."""
+    world = sessions_world(tmp_path)
+    assert install(world, '--apply')[0] == 0
+    assert extension(world).is_dir()
+    return world
+
+
+def assert_extension_goes(world):
+    """T9-e: the plan says it would remove the extension and writes nothing; the apply removes it, one line."""
+    folder = extension(world)
+    names = ', '.join(reversed(installer().INSTALLED))
+    code, out = install(world)
+    assert code == 0 and installer().WOULD_REMOVE.format(folder=folder.as_posix(), names=names) in out.splitlines(), out
+    assert all((folder / name).is_file() for name in installer().INSTALLED)
+    code, out = install(world, '--apply')
+    removed = [line for line in out.splitlines() if line.startswith('Pi session extension')]
+    assert code == 0 and installer().REMOVED.format(folder=folder.as_posix(), names=names) in removed, out
+    assert not folder.exists() and agent(world).is_dir()
+    return removed
+
+
+def test_install_removes_extension_when_list_drops_sessions_skill(tmp_path):
+    world = installed_world(tmp_path)
+    world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']}, name='box')
+    assert len(assert_extension_goes(world)) == 1
+
+
+def test_install_removes_extension_when_files_only(tmp_path):
+    world = installed_world(tmp_path)
+    world.machine({'root': 'C:/Dev', 'skills': ['sessions'], 'rules': ['one'],
+                   config.INSTALL_KEY: config.INSTALL_FILES}, name='box')
+    assert len(assert_extension_goes(world)) == 1
+
+
+def test_install_removes_extension_when_prefix_refused(tmp_path, monkeypatch):
+    world = installed_world(tmp_path)
+    spaced = 'C:/Program Files/Py/python.exe' if os.name == 'nt' else '/opt/my py/python3'
+    monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: spaced)
+    removed = assert_extension_goes(world)
+    assert removed[0].startswith('Pi session extension not installed: the command prefix') and len(removed) == 2
+
+
+def test_install_without_extension_no_removal_line(tmp_path):
+    world = sessions_world(tmp_path, skills=('s',))
+    code, out = install(world)
+    assert code == 0 and 'Pi session extension' not in out, out

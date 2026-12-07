@@ -326,7 +326,7 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
                 lines += antigravity.approval_lines(items) + antigravity.claude_copy_lines(context, items)
             else:  # final review I1: the plugin's hook pins the database schema; read only
                 lines += antigravity.plugin_hook_lines(context)
-            if full:  # Pi plan R2: the session extension; a plan writes nothing
+            if claude:  # Pi plan R2: the session extension; a plan writes nothing; T9-e: files-only removes it
                 pi_lines, pi_failed = pi_session.install_lines(context, items, args.apply)
                 lines += pi_lines
                 if pi_failed and statusing.EXTENSIONS_FAILED not in more:  # T9-M2: a cause, as a VS Code step's

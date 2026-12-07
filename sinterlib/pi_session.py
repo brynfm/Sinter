@@ -100,12 +100,13 @@ def with_prefix_copy(ctx, wants: dict) -> dict:
 
 
 def install_lines(ctx, items: list, apply: bool) -> tuple[list[str], bool]:
-    """sinter.py install's Pi lines (Claude, full install, the sessions skill in the plan) and whether a write failed
-    (T9-M2: Check fails): the extension's plan (writes nothing) or install, one line; Pi absent -> its line; a refusal
-    -> its line, the rest of the install unchanged."""
-    if not any(item.id == SESSIONS_SKILL_FILE and item.new is not None for item in items):
-        return [], False
+    """sinter.py install's Pi lines (Claude) and whether a write failed (T9-M2: Check fails). Full install with the
+    sessions skill in the plan: the extension's plan (writes nothing) or install, one line; Pi absent -> its line; a
+    refusal -> its line, the rest of the install unchanged. T9-e, as the Claude tree's pi-command.json goes: files-only,
+    no sessions skill or a refused prefix -> an installed extension goes too (a plan says it would), one line."""
     module = installer()
+    if config.files_only(ctx) or not any(item.id == SESSIONS_SKILL_FILE and item.new is not None for item in items):
+        return _removal(ctx, module, apply), False
     if ctx.pi_agent is None or module is None:
         return ([ctx.pi_agent_problem] if ctx.pi_agent_problem else []), False
     absent = module.absent_line(ctx.pi_agent)
@@ -113,11 +114,21 @@ def install_lines(ctx, items: list, apply: bool) -> tuple[list[str], bool]:
         return [absent], False
     try:
         python, prefix = _command(ctx, module)
+    except module.InstallRefused as error:
+        return [str(error)] + _removal(ctx, module, apply), False
+    try:
         return module.install(ctx.pi_agent, ctx.sinter / SKILL_SOURCE, python, prefix, apply=apply), False
     except module.WriteFailed as error:
         return [str(error)], True
     except module.InstallRefused as error:
         return [str(error)], False
+
+
+def _removal(ctx, module, apply: bool) -> list[str]:
+    """The installed extension out (apply) or the plan's line; no agent folder known or nothing installed -> none."""
+    if ctx.pi_agent is None or module is None:
+        return []
+    return module.uninstall(ctx.pi_agent, apply=apply)
 
 
 def uninstall_lines(env, apply: bool) -> list[str]:
