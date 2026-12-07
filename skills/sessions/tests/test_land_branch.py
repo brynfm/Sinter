@@ -695,6 +695,31 @@ def test_malformed_record_refused(repo, raw):
     assert str(path) in refused(repo, sha, 2)
 
 
+def test_landing_tree_over_the_cap_refused_before_any_tree(repo, monkeypatch):
+    """B2-M1: the landing tree passes join's room check (sessions_room.check_room, the hook's cap and floor) before
+    it exists; refused 2 naming the cap, nothing written, no tree."""
+    sha = pi_commit(repo)
+    monkeypatch.setattr(branch_land, 'MAX_TREE_MB', 0)
+    text = refused(repo, sha, 2)
+    assert 'MAX_TREE_MB' in text and 'land again' in text
+    assert not branch_land.landing_tree_path(common(repo), ROLE).exists() and only_main_and_pi(repo)
+
+
+def test_landing_tree_keeps_lfs_pointers(repo, monkeypatch):
+    """B2-M1: the landing tree's add runs with GIT_LFS_SKIP_SMUDGE=1, as join's tree: nothing downloaded."""
+    sha = pi_commit(repo)
+    real, adds = branch_land.run_git, []
+
+    def spy(folder, *args, **kwargs):
+        if args[:2] == ('worktree', 'add'):
+            adds.append(kwargs.get('env'))
+        return real(folder, *args, **kwargs)
+
+    monkeypatch.setattr(branch_land, 'run_git', spy)
+    landed(repo, sha)
+    assert adds == [{'GIT_LFS_SKIP_SMUDGE': '1'}]
+
+
 @pytest.mark.parametrize('left', ['listed', 'folder only', 'listed, folder gone'])
 def test_killed_run_tree_removed_on_rerun(repo, left):
     """Ruling 8: a landing tree left by a killed run is removed before the next landing makes its own."""

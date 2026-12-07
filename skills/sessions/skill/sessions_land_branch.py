@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import sessions_room
 import sessions_store as store
 from sessions_external import valid_name
 from sessions_files import _reading
@@ -24,6 +25,7 @@ from sessions_land_state import (NL, LandError, _discard, _retried, _text, commo
                                  write_whole)
 from sessions_outside import PI_BRANCH
 from sessions_outside_rows import PI_HARNESS
+from sessions_pi_clone import MAX_TREE_MB, MIN_FREE_GB, SKIP_LFS  # join's tree's values (sessions_pi_session)
 from sessions_pi_land import HEX_COMMIT, NO_AUTOSTASH, PROTECTED_LAND, _changed, _name, protected_paths
 from sessions_store import sanitize
 
@@ -64,6 +66,7 @@ MERGE_REFUSED = '{branch}: merge into {target} refused: {why}'
 MERGE_LEFT = 'Main tree left changed by a failed merge: stop for the owner.'
 TREE_LEFT = ('Landing tree {tree} from an earlier run could not be removed: git worktree remove --force {tree}, then '
              'land again.')
+ROOM_FIX = 'free disk space, then land again; nothing landed.'  # sessions_room.check_room's refusal ends so
 TREE_KEPT = ('Landing tree {tree} could not be removed after this landing: the next landing removes it (else git '
              'worktree remove --force {tree}).')
 LANDED = '{branch}: landed {commit} on {target} as {base}..{head}; tests: {tests}'
@@ -340,12 +343,16 @@ def _merge_base(main: Path, head: str, commit: str, target: str) -> str:
 
 
 def _add_tree(main: Path, tree: Path, commit: str) -> None:
-    """The landing tree, detached at the branch-side commit: the Pi branch never checked out, never moved."""
+    """The landing tree, detached at the branch-side commit: the Pi branch never checked out, never moved. As join's
+    tree (B2-M1): sessions_room.check_room first (the hook's cap and floor), LFS files kept as pointers."""
+    refused = sessions_room.check_room(str(main), commit, MAX_TREE_MB, MIN_FREE_GB, ROOM_FIX, shutil.disk_usage)
+    if refused is not None:
+        raise LandError(2, refused)
     try:
         tree.parent.mkdir(parents=True, exist_ok=True)
     except OSError as error:
         raise LandError(2, f'Cannot create {tree.parent}: {error}') from None
-    added = run_git(main, 'worktree', 'add', '--detach', str(tree), commit, mutating=True)
+    added = run_git(main, 'worktree', 'add', '--detach', str(tree), commit, mutating=True, env=SKIP_LFS)
     if added.returncode != 0:
         _drop_tree(main, tree)
         raise LandError(2, f'git worktree add {tree} failed: {_text(added.stderr)}')
