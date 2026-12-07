@@ -16,13 +16,17 @@ ENV_NONCE = 'SINTER_REHEARSAL_NONCE'
 DRIVES_NAME = 'drives'
 
 
-def rehearsal_parent() -> Path | None:
-    """The system drive's fixed parent folder; never from env. None off Windows."""
-    if sys.platform != 'win32':
+def rehearsal_parent(platform: str = sys.platform) -> Path | None:
+    """The system drive's fixed parent folder; never from env. None off Windows or when the system call fails: a
+    doctor run must never crash on it."""
+    if platform != 'win32':
         return None
-    import ctypes
-    buffer = ctypes.create_unicode_buffer(260)
-    length = getattr(ctypes, 'windll').kernel32.GetSystemWindowsDirectoryW(buffer, len(buffer))
+    try:
+        import ctypes
+        buffer = ctypes.create_unicode_buffer(260)
+        length = getattr(ctypes, 'windll').kernel32.GetSystemWindowsDirectoryW(buffer, len(buffer))
+    except (ImportError, AttributeError, OSError, ValueError):
+        return None
     if not 0 < length < len(buffer):
         return None
     drive = os.path.splitdrive(buffer.value)[0]
@@ -36,7 +40,7 @@ def _same(first: Path, second: Path) -> bool:
 def _marker_text(stage: Path) -> str | None:
     try:
         return (stage / MARKER).read_text(encoding='utf-8').strip()
-    except (OSError, UnicodeError):
+    except (OSError, UnicodeError, ValueError):  # ValueError: NUL in the env-given stage
         return None
 
 
@@ -50,7 +54,7 @@ def stage_root(env: Mapping[str, str], home: Path, parent: Path | None = None) -
         if parent is None:
             return None
     stage = Path(value)
-    if not _same(stage.parent, parent):
+    if stage.name in ('', '.', '..') or not _same(stage.parent, parent):  # textual check: `<parent>/..` would pass
         return None
     nonce = env.get(ENV_NONCE)
     if not nonce or _marker_text(stage) != nonce:

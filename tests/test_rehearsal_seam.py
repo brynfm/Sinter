@@ -1,6 +1,7 @@
 """Rehearsal seam (j310 T3): honoured only when every condition holds; fakes doctor's drive list and nothing else.
 Confined (conftest CONFINED_PREFIXES): every home root sits under a temp folder."""
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -58,7 +59,7 @@ def test_no_default_parent_off_windows_ignores_the_seam(parent, monkeypatch):
 
 
 @pytest.mark.parametrize('miss', ['no_env', 'no_nonce', 'wrong_nonce', 'empty_nonce', 'no_marker', 'home_elsewhere',
-                                  'nested_deeper', 'other_parent'])
+                                  'nested_deeper', 'other_parent', 'dot_dot', 'nul_in_name'])
 def test_seam_ignored_on_any_miss(miss, parent, tmp_path):
     stage = make_stage(parent, nonce='' if miss == 'empty_nonce' else NONCE, marker=miss != 'no_marker')
     home = stage / rehearsal_seam.HOME_NAME
@@ -80,6 +81,14 @@ def test_seam_ignored_on_any_miss(miss, parent, tmp_path):
     elif miss == 'other_parent':
         stage = make_stage(tmp_path / 'elsewhere')
         env, home = seam_env(stage), stage / rehearsal_seam.HOME_NAME
+    elif miss == 'dot_dot':  # <parent>/.. passes a textual parent check; marker and home made where it lands
+        (tmp_path / rehearsal_seam.MARKER).write_text(NONCE + '\n', encoding='utf-8')
+        (tmp_path / rehearsal_seam.HOME_NAME).mkdir()
+        stage = Path(str(parent) + os.sep + '..')
+        env, home = seam_env(stage), stage / rehearsal_seam.HOME_NAME
+    elif miss == 'nul_in_name':  # reading the marker raises ValueError
+        stage = parent / ('st' + chr(0) + 'age')
+        env, home = seam_env(stage), stage / rehearsal_seam.HOME_NAME
     assert rehearsal_seam.stage_root(env, home, parent) is None
 
 
@@ -89,6 +98,30 @@ def test_stage_root_without_env_touches_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(rehearsal_seam, 'rehearsal_parent', refuse)
     assert rehearsal_seam.stage_root({}, tmp_path / 'home') is None
     assert rehearsal_seam.stage_root({rehearsal_seam.ENV_STAGE: ''}, tmp_path / 'home') is None
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='the system drive is read on Windows only')
+def test_rehearsal_parent_is_the_system_drive_folder():
+    found = rehearsal_seam.rehearsal_parent()
+    assert found is not None and found.name == rehearsal_seam.PARENT_NAME
+    assert found.parent == Path(found.anchor) and found.drive
+
+
+def test_rehearsal_parent_is_none_off_windows():
+    assert rehearsal_seam.rehearsal_parent('linux') is None
+    assert rehearsal_seam.rehearsal_parent('darwin') is None
+
+
+class BrokenWindll:
+    @property
+    def kernel32(self):
+        raise OSError('kernel32 unavailable')
+
+
+def test_rehearsal_parent_is_none_when_the_system_call_fails(monkeypatch):
+    import ctypes
+    monkeypatch.setattr(ctypes, 'windll', BrokenWindll(), raising=False)
+    assert rehearsal_seam.rehearsal_parent('win32') is None
 
 
 def test_real_home_with_env_and_marker_is_ignored(parent, tmp_path, monkeypatch):
