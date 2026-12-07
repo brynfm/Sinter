@@ -84,9 +84,9 @@ install, step by step, is in [INSTALL.md](INSTALL.md).
 - Skills: written instructions for a kind of work, such as new projects, testing, backups, security audits and
   project reports.
 - Sessions: the skill and script that find each session, carry handovers, and track jobs and projects.
-- Pi sessions: a Pi session you run yourself, in its terminal or in Zed, can join a project's board like a Claude
-  session. It gets its own work folder, takes queued work when the coordinator allows it, and its file edits are
-  limited to that folder (shell commands are not checked).
+- Pi sessions: Pi is a separate coding agent. A Pi session you run yourself, in its terminal or in Zed, can join a
+  project's board like a Claude session. It gets its own work folder, takes queued work when the coordinator allows
+  it, and its file edits are limited to that folder (shell commands are not checked).
 - Mods: changes to Claude Code itself. Guard refuses unsafe commands and caps each agent's context. The coordinator
   keeps the session board. It moves work off Fable once the week's Fable use passes its share (`SINTER_FABLE_SHARE`).
   In an autonomous project it also runs the key sessions (the leads, else the coordinator) on Fable; without the mod
