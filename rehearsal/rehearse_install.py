@@ -122,6 +122,15 @@ def github_url_allow(url: str) -> tuple[str, ...]:
     return f'https://github.com/{owner}/{repo}', f'https://raw.githubusercontent.com/{owner}/{repo}'
 
 
+def git_root_of(git: Path) -> Path:
+    """Git for Windows install folder: first folder above the git exe holding `cmd/git.exe` or `usr/bin`
+    (`<Git>/cmd`, `<Git>/bin` and `<Git>/mingw64/bin` git.exe all land on `<Git>`)."""
+    for folder in Path(git).parents:
+        if (folder / 'cmd' / 'git.exe').is_file() or (folder / 'usr' / 'bin').is_dir():
+            return folder
+    raise CannotRun(f'no Git for Windows folder above {git}: install Git for Windows')
+
+
 def _real_home(env: Mapping[str, str]) -> str:
     return env.get('USERPROFILE') or env.get('HOME') or ''
 
@@ -155,9 +164,9 @@ def _checked(url, claude, captured, token, redactor, which, platform, managed, p
     if not git_found:
         raise CannotRun('git not found on PATH: install Git for Windows')
     git = Path(git_found)
+    git_root = git_root_of(git)
     python_path = Path(python) if python is not None else Path(sys.executable)
-    programs = {CLAUDE_DIR: str(claude_path.parent), PYTHON_DIR: str(python_path.parent),
-                GIT_DIR: str(git.parent.parent)}
+    programs = {CLAUDE_DIR: str(claude_path.parent), PYTHON_DIR: str(python_path.parent), GIT_DIR: str(git_root)}
     roots = ScrubRoots(stage='', guard='', real_home=_real_home(captured), programs=programs,
                        user=captured.get('USERNAME', ''), machine=captured.get('COMPUTERNAME', ''))
     collisions = name_collisions(roots)
@@ -166,7 +175,7 @@ def _checked(url, claude, captured, token, redactor, which, platform, managed, p
                         'keeps: every kept file would hit the keep check; run under another account or machine name')
     url_allow = github_url_allow(url) if url else ()
     return Preflight(token=token, redactor=redactor, env=captured, claude=claude_path, python=python_path, git=git,
-                     git_root=git.parent.parent, roots=roots, web=bool(url_allow), url_allow=url_allow)
+                     git_root=git_root, roots=roots, web=bool(url_allow), url_allow=url_allow)
 
 
 def _cannot_run(message: str) -> int:

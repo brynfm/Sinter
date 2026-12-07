@@ -197,6 +197,27 @@ def test_preflight_without_url_has_no_web(tmp_path):
     assert checked.web is False and checked.url_allow == ()
 
 
+def test_git_root_walks_up_to_the_git_for_windows_folder(tmp_path):
+    cmd_layout = tmp_path / 'a' / 'Git' / 'cmd' / 'git.exe'
+    mingw = tmp_path / 'b' / 'Git' / 'mingw64' / 'bin' / 'git.exe'
+    lone = tmp_path / 'c' / 'tools' / 'git.exe'
+    (tmp_path / 'b' / 'Git' / 'usr' / 'bin').mkdir(parents=True)
+    for path in (cmd_layout, mingw, lone):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'')
+    assert rehearse_install.git_root_of(cmd_layout) == tmp_path / 'a' / 'Git'
+    assert rehearse_install.git_root_of(mingw) == tmp_path / 'b' / 'Git'
+    with pytest.raises(rehearse_install.CannotRun, match='Git for Windows'):
+        rehearse_install.git_root_of(lone)
+    env, programs = make_env(tmp_path), Programs(tmp_path)
+    store_fake_token(env)
+    which = {'claude': str(programs.claude), 'git': str(mingw)}.get
+    checked = rehearse_install.preflight(None, None, env=env, which=which, managed=lambda: [],
+                                         python=Path(sys.executable))
+    assert checked.git == mingw and checked.git_root == tmp_path / 'b' / 'Git'
+    assert checked.roots.programs['<git-dir>'] == str(tmp_path / 'b' / 'Git')
+
+
 @pytest.mark.parametrize('url', ['http://github.com/zorbo/sinter', 'https://github.com/zorbo',
                                  'https://github.com/zorbo/sinter.git', 'https://github.com/zorbo/sinter/tree/main',
                                  'https://github.com.evil/zorbo/sinter', 'https://github.com/zorbo/..'])
