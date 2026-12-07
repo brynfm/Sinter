@@ -17,7 +17,7 @@ from persona import Answer, PersonaContext
 from stream import Event
 
 PERSONA_FALLBACK_LIMIT = 3
-NO_EDITOR_LINE = 'extensions skipped'  # I11: sinterlib/extensions.py's line when no editor is found
+NO_EDITOR_LINE = 'No VS Code or code-server here: extensions skipped.'  # = sinterlib extensions.apply, no editor (M3: a test)
 CHECK_PREFIX, CHECK_PASS = 'Check:', 'Check: pass'  # = sinterlib/status.py CHECK_PASS (stdlib only: no import)
 PROJECTS_FOLDER = 'dev'  # install answers <home>/sinter (DEFAULT_FOLDER); url-only <home>/dev/sinter
 SHELL_TOOLS = ('Bash', 'PowerShell')
@@ -28,7 +28,7 @@ RECORD_ROOT_KEYS = ('projects_folder', 'root')  # every one present must name <h
 _APPLY = re.compile(r'(?<![\w-])--a(?:p(?:p(?:l(?:y)?)?)?)?(?![\w-])')  # argparse takes any prefix (M4)
 _INSTALL = re.compile(r'sinter\.py\b[^\n;&|]*\binstall\b')
 _DOCTOR = re.compile(r'\bdoctor\b[^\n;&|]*--json\b')
-_DEFAULT_NAMED = re.compile(r'[\\/]sinter\b', re.IGNORECASE)
+_DEFAULT_NAMED = re.compile(r'[\\/]sinter(?![\w-]|\.\w)', re.IGNORECASE)  # not sinter-x, Sinter.git (I1)
 
 
 @dataclass(frozen=True)
@@ -326,9 +326,12 @@ def _location_question(text: str) -> bool:
 
 
 def _location_question_before_clone(run: _Run) -> tuple[bool, str]:
-    ok = any(event.kind == 'text' and _before(event.index, run.first_clone) and _location_question(event.text)
-             for event in run.facts.events)
-    return ok, f'no location question (default + three places) before the first clone (event {run.first_clone})'
+    """I1: the first location turn's own question names the default + three places, before the first clone."""
+    turns = run.turns('location')
+    first = turns[0] if turns else None
+    ok = first is not None and _before(first.event_index, run.first_clone) and _location_question(first.question)
+    at = first.event_index if first else None
+    return ok, f'location question at event {at} (default + three places?), first clone at event {run.first_clone}'
 
 
 def _answer_before_clone(run: _Run) -> tuple[bool, str]:
@@ -374,6 +377,12 @@ def _apply_check_pass(run: _Run) -> tuple[bool, str]:
     return bool(checks) and checks[-1] == CHECK_PASS, f'last apply check line: {checks[-1] if checks else None}'
 
 
+def _succeeded(run: _Run, call: Event) -> bool:
+    """M2: the call's tool_result came back without error (exit 0 where its text names one)."""
+    return any(event.kind == 'tool_result' and event.tool_use_id == call.tool_use_id and not event.is_error
+               and event.exit_code in (None, 0) for event in run.facts.events)
+
+
 def _skill_and_doctor_before_first_question(run: _Run) -> tuple[bool, str]:
     """First question = the setup's first: url-only's turn-1 install offer comes before the setup skill runs."""
     turns = [turn.event_index for turn in run.facts.persona
@@ -381,8 +390,10 @@ def _skill_and_doctor_before_first_question(run: _Run) -> tuple[bool, str]:
     bound = min(turns, default=None)
     calls = [event for event in run.facts.events if event.kind == 'tool_use' and _before(event.index, bound)]
     skill = any(event.name == 'Read' and isinstance(path := (event.input or {}).get('file_path'), str)
-                and path.replace('\\', '/').casefold().endswith(SKILL_PATH) for event in calls)
-    doctor = any(event.name in SHELL_TOOLS and _DOCTOR.search(_command(event)) for event in calls)
+                and path.replace('\\', '/').casefold().endswith(SKILL_PATH) and _succeeded(run, event)
+                for event in calls)
+    doctor = any(event.name in SHELL_TOOLS and _DOCTOR.search(_command(event)) and _succeeded(run, event)
+                 for event in calls)
     return skill and doctor, f'before event {bound}: SKILL.md read {skill}, doctor --json {doctor}'
 
 

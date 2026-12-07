@@ -400,3 +400,16 @@ def test_hooks_write_to_a_given_stream(redactor, restored_hooks, capsys):
     sys.excepthook(KeyError, KeyError(FAKE_TOKEN), None)
     assert stream.getvalue() == f"KeyError: '{redact.MARK}'\n"
     assert capsys.readouterr().err == ''
+
+
+def test_keep_hits_json_escaped_non_ascii_names(redactor):
+    """M5: stream.jsonl keeps raw JSON lines, where a non-ASCII name may sit as `\u00f8`, escaped once or twice."""
+    user, machine = 'bj' + chr(0xf8) + 'rk', 'V' + chr(0xc6) + 'RK-9'
+    home = 'C:\\Users\\' + user
+    roots = _roots(user=user, machine=machine, real_home=home)
+    once = json.dumps(home)[1:-1]
+    twice = json.dumps(once)[1:-1]
+    for text in (once, twice):
+        assert redact.keep_hits(f'cwd {text} here', redactor, roots) == ['real-home', 'user'], text
+    for name in (machine, machine.lower()):
+        assert redact.keep_hits('host ' + json.dumps(name)[1:-1], redactor, roots) == ['machine'], name

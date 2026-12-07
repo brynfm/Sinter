@@ -233,7 +233,7 @@ def test_wider_witness_change_found(tmp_path):
         undo()
         assert len(found) == 1 and word in found[0], found
 
-    for name in ('settings.local.json', 'keybindings.json'):
+    for name in ('keybindings.json',):  # settings.local.json: hashed too (M8), test_settings_local_hashed
         one_change(lambda: (roots.claude / name).write_text('{}', encoding='utf-8'),
                    lambda: (roots.claude / name).unlink(), name)
     one_change(lambda: (roots.claude / 'commands' / 'x.md').write_text('x', encoding='utf-8'),
@@ -423,3 +423,14 @@ def test_defaults_empty_off_windows(monkeypatch):
 
 def test_grow_only_categories():
     assert witness.GROW_ONLY == ('projects', 'sessions-db')
+
+
+def test_settings_local_hashed(tmp_path):
+    """M8: ~/.claude/settings.local.json is hashed like settings.json: a same-size edit is a change."""
+    roots = make_roots(tmp_path)
+    machine = Machine(tmp_path)
+    (roots.claude / 'settings.local.json').write_text('{"a": 1}', encoding='utf-8')
+    before = machine.snap(roots)
+    (roots.claude / 'settings.local.json').write_text('{"a": 2}', encoding='utf-8')
+    found = witness.changes(before, machine.snap(roots))
+    assert len(found) == 1 and 'claude/settings.local.json' in found[0]

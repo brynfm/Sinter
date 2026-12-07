@@ -84,6 +84,7 @@ class _Talk:
         self.conversation = Conversation([], [], [], None, [], 0, None, [], [])
         self.calls: dict[str, Event] = {}
         self.last_text: Event | None = None
+        self.turn_texts: list[Event] = []  # texts since the last tool_result: persona screens (I2)
         self.turns = 0
         self.terminated = False
         self.stdin_closed = False
@@ -121,10 +122,13 @@ class _Talk:
         for event in found:
             if event.kind == 'text':
                 self.last_text = event
+                self.turn_texts.append(event)
             elif event.kind == 'tool_use' and event.tool_use_id:
                 self.calls[event.tool_use_id] = event
-            elif event.kind == 'tool_result' and not self._guarded(event):
-                return False
+            elif event.kind == 'tool_result':
+                self.turn_texts = []
+                if not self._guarded(event):
+                    return False
             elif event.kind == 'result' and not self._turn_end(line):
                 return False
         return True
@@ -152,6 +156,7 @@ class _Talk:
     def _turn_end(self, line: str) -> bool:
         self.turns += 1
         question, self.last_text = self.last_text, None
+        earlier, self.turn_texts = [event.text for event in self.turn_texts if event is not question], []
         subtype = _subtype(line)
         if subtype.startswith(BUDGET_SUBTYPE):
             return self._cap(CAP_BUDGET)
@@ -161,7 +166,7 @@ class _Talk:
             return True
         if self.stdin_closed:
             return True
-        reply = answer(question.text, self.ctx) if question is not None else None
+        reply = answer(question.text, self.ctx, earlier) if question is not None else None
         if reply is None:
             self.close()  # no question: the run ends; drain to EOF
             return True

@@ -34,7 +34,8 @@ DIRECTORY = 'dir'
 LINK_PREFIX = 'link:'
 DIGEST_PREFIX = 'sha256:'
 GROW_ONLY = ('projects', 'sessions-db')  # live sessions append: FAIL on delete or shrink only
-HASHED_FILES = ('settings.json', 'CLAUDE.md', 'plugins/known_marketplaces.json', 'plugins/installed_plugins.json')
+HASHED_FILES = ('settings.json', 'settings.local.json', 'CLAUDE.md', 'plugins/known_marketplaces.json',
+                'plugins/installed_plugins.json')
 TREES = ('skills', 'hooks', 'agents', 'rules', 'commands', 'output-styles')  # under the claude root: names, sizes, mtimes
 REGISTRY_KEYS = (r'HKCU\Software\Microsoft\Windows NT\CurrentVersion\Fonts', r'HKCU\Environment',
                  r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run')

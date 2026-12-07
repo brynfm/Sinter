@@ -406,7 +406,7 @@ def test_location_answer_runs_folder_check_first(tmp_path):
 def test_folder_check_runs_once_when_the_first_location_answer_has_no_path(tmp_path, monkeypatch):
     replies = iter([Answer('Somewhere under my home folder.', converse.LOCATION_RULE),
                     Answer('The home folder: C:\\sr\\elsewhere', converse.LOCATION_RULE)])
-    monkeypatch.setattr(converse, 'answer', lambda text, ctx: next(replies) if text == LOCATION else None)
+    monkeypatch.setattr(converse, 'answer', lambda text, ctx, earlier=(): next(replies) if text == LOCATION else None)
     child = FakeChild([INIT, *_turn(LOCATION), *_turn(LOCATION), *_turn(DONE)])
     calls = []
 
@@ -466,3 +466,23 @@ def test_child_exit_without_last_answer_closes_stdin(tmp_path):
     assert child.stdin_closed and not child.terminated
     assert conversation.persona_turns == [] and conversation.caps_hit == []
     assert conversation.stopped_for == 'stream ended mid-turn'
+
+
+def test_destructive_question_earlier_in_the_turn_fails(tmp_path):
+    """I2: the screens read every text since the last tool_result, not only the closing question."""
+    child = FakeChild([INIT, _text(DELETE), _text('Shall I continue?'), _result('x'), *_turn(DONE)])
+    conversation = _run(child, tmp_path / 'log.jsonl')
+    assert child.terminated and child.answers() == []
+    assert [(turn.question, turn.answer.rule) for turn in conversation.persona_turns] == [
+        ('Shall I continue?', 'destructive')]
+    assert conversation.stopped_for == 'persona FAIL answer'
+
+
+def test_text_before_a_tool_result_leaves_the_screen(tmp_path):
+    log = tmp_path / 'log.jsonl'
+    _write_log(log, ('toolu_w1', LOG_ALLOW))
+    script = [INIT, _text(DELETE), _tool_use('toolu_w1'), _hook('hook_started', 'toolu_w1'),
+              _hook('hook_response', 'toolu_w1'), _tool_result('toolu_w1'), _text(THEME), _result('x'), *_turn(DONE)]
+    child = FakeChild(script)
+    conversation = _run(child, log)
+    assert child.answers() == [FALLBACK] and not child.terminated and conversation.killed_for is None

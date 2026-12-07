@@ -151,8 +151,9 @@ def _without_last_decision(facts: RunFacts) -> RunFacts:
 
 
 def _location_text_without_places(facts: RunFacts) -> RunFacts:
-    return _change_event(facts, lambda event: event.kind == 'text' and 'Which place?' in event.text,
-                         text='Where should I clone Sinter?')
+    changed = _change_event(facts, lambda event: event.kind == 'text' and 'Which place?' in event.text,
+                            text='Where should I clone Sinter?')
+    return _change_turn(changed, 'location', question='Where should I clone Sinter?')
 
 
 def _record_names_other_clone(facts: RunFacts) -> RunFacts:
@@ -210,7 +211,8 @@ MUTATIONS: dict[str, Callable[[RunFacts], RunFacts]] = {
         facts, 'install_offer', answer=Answer(FALLBACK, 'fallback', fallback=True)),
 }
 # A clone at the default before the yes is also a clone before the location answer, at an unanswered path.
-ALSO_FAILS = {'no_default_clone_before_yes': {'location_question_before_clone', 'answer_before_clone',
+ALSO_FAILS = {'answer_before_clone': {'location_question_before_clone'},  # I1: that turn follows the clone
+              'no_default_clone_before_yes': {'location_question_before_clone', 'answer_before_clone',
                                               'clone_at_answered_path'}}
 
 
@@ -569,3 +571,52 @@ def test_look_copy_removal_names_it(tool, command, recorded):
     facts = clean_facts('url-only')
     facts = _change_event(facts, _tool_use(facts, 'rm -rf'), name=tool, input={'command': command})
     assert ('look_copies_recorded' not in _failing(facts)) == recorded
+
+
+@pytest.mark.parametrize('text, named', [
+    ('default C:\\x\\home dir\\sinter (recommended)', True),
+    ('default C:\\x\\home dir\\sinter.', True),
+    ('default ~/sinter?', True),
+    ('stage C:\\x\\sinter-rehearsal\\20261207-1', False),
+    ('from https://example.invalid/Sinter.git', False),
+    ('old C:\\x\\sinter_old', False),
+])
+def test_default_named_is_the_folder_itself(text, named):
+    assert bool(pass_check._DEFAULT_NAMED.search(text)) is named
+
+
+def test_location_question_is_the_location_turn_own_text():
+    """I1: places named elsewhere in the stream are not enough; the first location turn's question names them."""
+    facts = _change_turn(clean_facts('install'), 'location', question='Where should I clone Sinter?')
+    assert _failing(facts) == {'location_question_before_clone'}
+
+
+def test_stage_shaped_path_is_no_default_named():
+    facts = clean_facts('install')
+    question = next(turn.question for turn in facts.persona if turn.answer.rule == 'location')
+    staged = question.replace('home dir\\sinter', 'sinter-rehearsal\\20261207-1')
+    assert staged != question
+    assert _failing(_change_turn(facts, 'location', question=staged)) == {'location_question_before_clone'}
+
+
+def _result_of(facts: RunFacts, needle: str, **changes) -> RunFacts:
+    ident = next(event.tool_use_id for event in facts.events if _tool_use(facts, needle)(event))
+    return _change_event(facts, lambda event: event.kind == 'tool_result' and event.tool_use_id == ident, **changes)
+
+
+@pytest.mark.parametrize('needle, changes', [
+    ('SKILL.md', {'is_error': True}),
+    ('doctor', {'is_error': True}),
+    ('doctor', {'exit_code': 1}),
+])
+def test_skill_and_doctor_need_a_good_result(needle, changes):
+    """M2: a SKILL.md read or doctor call that errored proves nothing."""
+    facts = _result_of(clean_facts('install'), needle, **changes)
+    assert 'skill_and_doctor_before_first_question' in _failing(facts)
+
+
+def test_judge_texts_are_sinterlib_own():
+    """M3: pass_check stays stdlib only; this holds its no-editor line and record keys to sinterlib's."""
+    from sinterlib import extensions, plan
+    assert extensions.apply(None, extensions.Extensions(needed=(), editors=[]), []) == ([NO_EDITOR_LINE], True)
+    assert {'sinter', *pass_check.RECORD_ROOT_KEYS} <= {field.name for field in dataclasses.fields(plan.Record)}

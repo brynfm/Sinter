@@ -3,6 +3,7 @@ Token; plan Task 9, I5, I6, M-1..M-3). Kept text order: redact token -> scrub pa
 from __future__ import annotations
 
 import base64
+import json
 import os
 import re
 import sys
@@ -223,15 +224,24 @@ def scrub(text: str, redactor: Redactor, roots: ScrubRoots) -> str:
     return scrub_paths(redactor.redact(text), roots)
 
 
+def _escaped(value: str) -> list[str]:
+    """M5: JSON's ASCII escapes of a non-ASCII value (`\\u00f8`), once and twice, either case; [] for ASCII."""
+    if not value or value.isascii():
+        return []
+    forms = [json.dumps(each)[1:-1] for each in dict.fromkeys([value, value.lower(), value.upper()])]
+    return forms + [json.dumps(form)[1:-1] for form in forms]
+
+
 def keep_hits(text: str, redactor: Redactor, roots: ScrubRoots) -> list[str]:
     """Token rule + any form of real home, user, machine (whole words, M-2); run on scrubbed text."""
     labels = redactor.hits(text)
     lowered = text.lower()
-    if roots.real_home and any(form.lower() in lowered for form in path_forms(roots.real_home)):
+    home = path_forms(roots.real_home) if roots.real_home else []
+    if any(form.lower() in lowered for form in home + [each for form in home for each in _escaped(form)]):
         labels.append('real-home')
     for label, name in (('user', roots.user), ('machine', roots.machine)):
         pattern = _word_pattern(name)
-        if pattern is not None and pattern.search(text):
+        if pattern is not None and (pattern.search(text) or any(form.lower() in lowered for form in _escaped(name))):
             labels.append(label)
     return labels
 

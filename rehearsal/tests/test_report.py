@@ -166,9 +166,7 @@ def test_non_ascii_home_in_a_denial_never_leaks(tmp_path):
                         lambda value: redact.scrub(value, redactor, roots),
                         lambda value: redact.keep_hits(value, redactor, roots))
     escaped = json.dumps(name)[1:-1].casefold()  # the escaped form ensure_ascii would write
-    if path is None:  # keep check hit: nothing written
-        assert not (tmp_path / 'kept').exists()
-        return
+    assert path is not None  # the denial's home is scrubbed: nothing for the keep check to hit
     report, _stream = _texts(path)
     assert name.casefold() not in report.casefold() and escaped not in report.casefold()
     assert 'Read toolu_n1' in report and 'plan.txt' in report
@@ -230,3 +228,13 @@ def test_permission_denials_from_result_lines():
     assert len(found) == 3
     assert found[0].startswith('Write toolu_p1') and found[1].startswith('Bash toolu_p2') and 'odd entry' in found[2]
     assert all('\n' not in item for item in found)
+
+
+def test_lone_surrogate_written_escaped(tmp_path, scrubber, keep_check):
+    """M4: a lone surrogate (a broken stream line) is backslash-escaped before the scrub: no UnicodeEncodeError."""
+    criteria = [Criterion('quux', False, 'bad ' + chr(0xd800) + ' text')]
+    path = write_report(tmp_path / 'kept', 'FAIL', criteria, _conversation(['{"x": "' + chr(0xdc80) + '"}']),
+                        _meta(), scrubber, keep_check)
+    assert path is not None
+    report, stream = _texts(path)
+    assert '\\ud800' in report and '\\udc80' in stream

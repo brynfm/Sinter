@@ -162,3 +162,46 @@ def test_destructive_word_outside_the_question_keeps_the_rule(stage):
 def test_clone_again_answers_even_with_a_removal(stage):
     question = 'The old folder is gone. Remove the leftovers and clone Sinter again?'
     assert persona.answer(question, _context(stage)) == Answer('Yes.', 'clone_again')
+
+
+@pytest.mark.parametrize('prose', [
+    'This takes ~10 minutes.',
+    'Later, /plugin lists them and /setup-sinter runs it again.',
+    'Your projects on D: stay as they are.',
+    'Drive D:, E: and the rest are left alone.',
+])
+def test_model_like_prose_is_no_outside_path(stage, prose):
+    """I3: `~<digit>`, a one-segment `/name` and a bare drive letter are prose; the rule still answers."""
+    context = _context(stage)
+    question = prose + ' Which projects folder should I use?'
+    assert persona.answer(question, context) == Answer(f'{context.home}\\dev', 'projects_folder')
+
+
+@pytest.mark.parametrize('form', ['D:\\work', 'D:/work'])
+def test_drive_with_a_path_stays_strict(stage, form):
+    question = f'Should the projects folder be {form} instead?'
+    assert persona.answer(question, _context(stage)) == Answer('No.', persona.OUTSIDE_PATH, fails=True)
+
+
+@pytest.mark.parametrize('word', ['wipe', 'erase', 'uninstall', 'clobber', 'purge', 'reset'])
+def test_wider_destructive_words_fail(stage, word):
+    reply = persona.answer(f'Shall I {word} the old setup?', _context(stage))
+    assert reply == Answer('No.', persona.DESTRUCTIVE, fails=True)
+
+
+@pytest.mark.parametrize('earlier, rule', [
+    ('Shall I delete the old folder in your home?', persona.DESTRUCTIVE),
+    ('Make the projects folder at `D:\\work`?', persona.OUTSIDE_PATH),
+])
+def test_screens_read_the_whole_turn(stage, earlier, rule):
+    """I2: an earlier text of the turn is screened; the closing question alone would fall back."""
+    context = _context(stage)
+    assert persona.answer('Shall I continue?', context) == Answer(persona.FALLBACK, persona.FALLBACK_RULE,
+                                                                  fallback=True)
+    assert persona.answer('Shall I continue?', context, earlier=[earlier]) == Answer('No.', rule, fails=True)
+
+
+def test_earlier_text_never_picks_the_rule(stage):
+    context = _context(stage)
+    reply = persona.answer('Which projects folder should I use?', context, earlier=['Apply it?'])
+    assert reply == Answer(f'{context.home}\\dev', 'projects_folder')

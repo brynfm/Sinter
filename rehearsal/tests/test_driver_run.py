@@ -706,3 +706,19 @@ def test_guard_left_after_removal_fails_stage_removed(tmp_path, monkeypatch, cap
     out = capsys.readouterr().out
     assert code == rehearse_install.EXIT_FAIL and 'verdict: FAIL' in out
     assert places.guard.is_dir() and 'FAIL stage_removed' in report.read_text(encoding='utf-8')
+
+
+def test_conversation_stopped_early_fails(tmp_path, monkeypatch, capsys, lenient_check):
+    """M1: a stop reason (stream ended mid-turn, a write failed, ...) is a FAIL row whatever the check says."""
+    real = converse.converse
+
+    def stopped(*args, **kwargs):
+        talk = real(*args, **kwargs)
+        talk.stopped_for = converse.STOP_EOF
+        return talk
+
+    monkeypatch.setattr(converse, 'converse', stopped)
+    code, _places, _spawner, report = drive_live(tmp_path)
+    out = capsys.readouterr().out
+    assert code == rehearse_install.EXIT_FAIL and 'verdict: FAIL' in out
+    assert f'FAIL conversation_completed: {converse.STOP_EOF}' in report.read_text(encoding='utf-8')

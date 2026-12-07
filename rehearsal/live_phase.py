@@ -63,6 +63,7 @@ def live(staged, checked, ready, the_child, *, first: str, variant: str, wall_mi
     rows = [survivor_row(found)]
     if ready.probe.result.notes:  # facts with no verdict weight
         rows.append(Criterion('probe_notes', True, '; '.join(ready.probe.result.notes)))
+    rows.append(Criterion('conversation_completed', talk.stopped_for is None, talk.stopped_for or ''))  # M1: FAIL
     guard_lines = read_log(made.guard / LIVE_LOG_NAME)
     problems = _guard_problems(made, ready, guard_lines, rows)
     post = post_facts(python=checked.python, git=checked.git, home=made.home, project=made.project,

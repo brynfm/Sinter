@@ -76,8 +76,13 @@ def permission_denials(raw_lines: Iterable[str]) -> list[str]:
     return found
 
 
+def _clean(text: str) -> str:
+    """M4: lone surrogates as `\\udXXX` text before the scrub, so the keep check sees the written text."""
+    return text.encode('utf-8', 'backslashreplace').decode('utf-8')
+
+
 def _item(text: str, scrubber: Callable[[str], str]) -> str:
-    text = _one_line(scrubber(text))
+    text = _one_line(scrubber(_clean(text)))
     return text if len(text) <= SHORT_CHARS else text[:SHORT_CHARS - len(ELLIPSIS)] + ELLIPSIS
 
 
@@ -156,8 +161,8 @@ def write_report(folder: Path, verdict: str, criteria: list[Criterion], conversa
                  scrubber: Callable[[str], str], keep_check: Callable[[str], list[str]]) -> Path | None:
     """`report.md` + `stream.jsonl` in folder -> report.md's path; a keep-check hit on either final text -> None and
     nothing written (folder not even made): caller sets FAIL "keep check hit; nothing kept" (I6)."""
-    texts = {REPORT_NAME: scrubber(_report_text(verdict, criteria, conversation, meta, scrubber)),
-             STREAM_NAME: scrubber(''.join(line + '\n' for line in conversation.kept_lines))}
+    texts = {REPORT_NAME: scrubber(_clean(_report_text(verdict, criteria, conversation, meta, scrubber))),
+             STREAM_NAME: scrubber(_clean(''.join(line + '\n' for line in conversation.kept_lines)))}
     if any(keep_check(text) for text in texts.values()):
         return None
     _write_all(Path(folder), texts)
