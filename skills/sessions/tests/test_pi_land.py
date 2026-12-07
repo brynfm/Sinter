@@ -367,6 +367,12 @@ def test_protected_paths():
     assert touched == ['.CLAUDE/x', 'docs/CLAUDE.md', '.git.', '.gitmodules', 'hooks/h.py', 'claude.md']
 
 
+def test_protected_paths_link_named_as_a_protected_folder():
+    """N-M4: a symlink entry is one path; its last part `.claude`, or the whole path a top folder, is protected."""
+    links = ['.claude', 'packages/app/.claude', 'hooks', '.Claude.']
+    assert pi_land.protected_paths([*links, 'src/hooks', 'tools/x.claude']) == links
+
+
 SHORT_NAMES = ('CLAUDE~1/settings.local.json', 'GITHUB~1/workflows/x.yml', 'PIC454~1/extensions/x.ts',
                'src/SETTIN~1.JSO')  # B2-I1: a Windows 8.3 alias part; a checkout writes it to the long name
 

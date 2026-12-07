@@ -822,6 +822,24 @@ def test_short_name_path_refused_without_protected_ok(repo):
     assert 'CLAUDE~1/settings.local.json' in text and '--protected-ok' in text and 'tools/alpha.py' not in text
 
 
+def test_protected_branch_link_named_as_a_protected_folder():
+    """N-M4: a git symlink is one path whose last part is the name: `.pi` at any depth, or a whole protected folder."""
+    links = ('packages/app/.pi', '.agents', 'a/.claude', '.GEMINI', 'hooks', 'mods/board/hooks', 'settings')
+    assert branch_land.protected_paths([*links, 'tools/x.pi', 'tools/hooks', 'mods/hooks'],
+                                       branch_land.PROTECTED_BRANCH) == list(links)
+
+
+@pytest.mark.parametrize('link', ['.pi', 'sub/.claude'])
+def test_symlink_named_as_a_protected_folder_refused(repo, link):
+    """N-M4: a commit adding a symlink blob (mode 120000) named `.pi` lands only with --protected-ok."""
+    edit(repo.tree, 'tools/alpha.py', 'pi' + NL)
+    blob = git_ok(repo.tree, 'rev-parse', ':tools/alpha.py')  # the link's target text; any blob serves
+    git_ok(repo.tree, 'update-index', '--add', '--cacheinfo', f'120000,{blob},{link}')
+    sha = commit(repo.tree, 'pi work')
+    text = refused(repo, sha)
+    assert f'  {link}' in text.splitlines() and '--protected-ok' in text and 'tools/alpha.py' not in text
+
+
 @pytest.mark.parametrize('path', ['.pi/settings.json', 'AGENTS.md', 'hooks/guard.py'])
 def test_protected_ok_lands(repo, path):
     sha = pi_commit(repo, path, 'pi')

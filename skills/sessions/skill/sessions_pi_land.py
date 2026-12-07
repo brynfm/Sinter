@@ -304,16 +304,17 @@ def _folded(part: str) -> str:
 def protected_paths(paths: Iterable[str], protected: Collection[str] = PROTECTED_LAND) -> list[str]:
     """The paths land refuses without --protected-ok (spec D6), in order: under a `protected` folder (`/` at the end)
     from the top, `*` matching any one part; a one-part dot folder (.claude/, .pi/) at any depth, as the fence (B2-M2);
-    a `protected` file name anywhere; any part starting .git; any 8.3 alias part (`~` + digit: CLAUDE~1 is .claude on
-    a volume with short names, B2-I1); the test map. land --branch passes a larger set (sessions_land_branch)."""
+    a path that IS such a folder (a symlink entry, mode 120000, is one path named so: N-M4); a `protected` file name
+    anywhere; any part starting .git; any 8.3 alias part (`~` + digit: CLAUDE~1 is .claude on a volume with short
+    names, B2-I1); the test map. land --branch passes a larger set (sessions_land_branch)."""
     folders = [tuple(_folded(part) for part in item.rstrip('/').split('/')) for item in protected if item.endswith('/')]
     anywhere = {'.claude'} | {folder[0] for folder in folders if len(folder) == 1 and folder[0].startswith('.')}
     names = {_folded(item) for item in protected if not item.endswith('/')}
     found = []
     for path in paths:
         parts = [_folded(part) for part in path.replace('\\', '/').split('/')]
-        if (any(len(parts) > len(folder) and all(want in ('*', part) for want, part in zip(folder, parts))
-                for folder in folders) or not anywhere.isdisjoint(parts[:-1]) or parts[-1] in names
+        if (any(len(parts) >= len(folder) and all(want in ('*', part) for want, part in zip(folder, parts))
+                for folder in folders) or not anywhere.isdisjoint(parts) or parts[-1] in names
                 or any(part.startswith(GIT_PREFIX) or SHORT_NAME.search(part) for part in parts)
                 or '/'.join(parts) == '/'.join(_folded(part) for part in TEST_MAP.split('/'))):
             found.append(path)
