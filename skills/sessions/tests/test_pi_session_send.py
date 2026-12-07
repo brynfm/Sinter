@@ -306,6 +306,20 @@ def test_wake_cap_20(board):
     assert wake_file.write_wake(env, AG_ROW, NOW) is False  # an Antigravity row has no wake file
 
 
+def test_wake_made_by_rename_never_opened(board, monkeypatch):
+    """A-M1: the wake file appears by a rename of a closed temp file beside it, never opened under its own name: the
+    extension's unlink on the watch event never meets this writer's open handle (Windows refuses that unlink)."""
+    env = {'SINTER_PI_STATE': str(pi_state())}
+    set_state(M_CHAT)
+    final = wake(M_CHAT)
+    opened, real_open = [], os.open
+    monkeypatch.setattr(os, 'open', lambda path, *args, **kwargs: opened.append(os.fspath(path))
+                        or real_open(path, *args, **kwargs))
+    assert wake_file.write_wake(env, row(M_CHAT), NOW) is True
+    assert final.is_file() and os.fspath(final) not in opened
+    assert sorted(each.name for each in final.parent.iterdir() if each.name.startswith(final.name)) == [final.name]
+
+
 def test_wake_after_commit(board, tmp_path, monkeypatch, capsys):
     """Inside main's one write transaction the wake comes after the commit: the grant reads back saved."""
     seen(M_CHAT)

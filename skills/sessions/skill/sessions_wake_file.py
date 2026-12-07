@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import tempfile
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -26,7 +27,7 @@ PI_WAKES_PER_DAY = 20  # spec D4 proposal (AG's); AG has no wake file, so no AG 
 def write_wake(env: Mapping[str, str], row_id: str, now: datetime, folder: Path | None = None) -> bool:
     """Make Pi row `row_id`'s wake file (core.wake_file; `folder`: the state folder the caller holds, None: env's
     {pi_state}). Call after the commit (wake_later). Under the core lock: a file there is kept, uncounted (True); else
-    the state file's `wakes` for today's local date below PI_WAKES_PER_DAY -> created (O_EXCL) and counted (True).
+    the state file's `wakes` for today's local date below PI_WAKES_PER_DAY -> created (_make) and counted (True).
     Over the cap, no readable state, the lock refused, not a Pi row, any OSError: False, nothing made."""
     if outside_rows.harness_of(row_id) != outside_rows.PI:
         return False
@@ -43,14 +44,24 @@ def write_wake(env: Mapping[str, str], row_id: str, now: datetime, folder: Path 
             count = _count_on(data.get(core.KEY_WAKES), day)
             if count >= PI_WAKES_PER_DAY:
                 return False
-            try:
-                os.close(os.open(wake, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-            except FileExistsError:  # made since the check: one wake pending, uncounted
-                return True
+            _make(wake)
             core.write_atomic(state, {**data, core.KEY_WAKES: {core.WAKES_DATE: day, core.WAKES_COUNT: count + 1}})
             return True
     except (OSError, ValueError):  # a sandboxed caller cannot write {pi_state}; damaged state
         return False
+
+
+def _make(wake: Path) -> None:
+    """The empty wake file, by rename of a closed temp file beside it (A-M1): never open under its own name, so the
+    extension's unlink on the watch event cannot meet this handle (Windows refuses unlinking a file Python holds)."""
+    handle, temp = tempfile.mkstemp(dir=wake.parent, prefix=wake.name + '.', suffix='.tmp')
+    try:
+        os.close(handle)
+        os.replace(temp, wake)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(temp)
+        raise
 
 
 def _count_on(wakes: object, day: str) -> int:
