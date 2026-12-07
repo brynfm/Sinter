@@ -28,6 +28,8 @@ from pathlib import Path
 here = Path(__file__).resolve().parent
 with open(here / 'calls.jsonl', 'a', encoding='utf-8') as log:
     print(json.dumps(sys.argv[1:]), file=log)
+with open(here / 'flags.jsonl', 'a', encoding='utf-8') as log:
+    print(json.dumps([sys.flags.isolated, sys.flags.dont_write_bytecode]), file=log)
 scenario = json.loads((here / 'scenario.json').read_text(encoding='utf-8'))
 answer = scenario.get(sys.argv[1], scenario.get('*', {}))
 sys.stdout.buffer.write(answer.get('stdout', '').encode('utf-8'))
@@ -54,15 +56,31 @@ fs.watch = (...args) => {
   watcher.close = () => { record.closed = true; close(); };
   return watcher;
 };
+const unlinkFailures = []; // error codes the next unlinkSync calls throw, in order
+let unlinks = 0;
+const realUnlink = fs.unlinkSync;
+fs.unlinkSync = (...args) => {
+  unlinks += 1;
+  const code = unlinkFailures.shift();
+  if (code !== undefined) throw Object.assign(new Error(code), { code });
+  return realUnlink(...args);
+};
 syncBuiltinESMExports();
 const shim = await import(pathToFileURL(extension).href);
 const sent = [];
+let sendThrows = 0; // the next sendMessage calls that throw
 const instances = [];
 for (let index = 0; index < script.instances; index += 1) {
   const handlers = {};
   shim.default({
     on: (name, handler) => { handlers[name] = handler; },
-    sendMessage: (message, options) => { sent.push({ instance: index, message, options: options ?? null }); },
+    sendMessage: (message, options) => {
+      if (sendThrows > 0) {
+        sendThrows -= 1;
+        throw new Error("sendMessage failed");
+      }
+      sent.push({ instance: index, message, options: options ?? null });
+    },
   });
   instances.push(handlers);
 }
@@ -95,8 +113,10 @@ for (const step of script.steps) {
   else if (step.do === "until") {
     for (let waited = 0; sent.length < step.count && waited < step.ms; waited += 20) await sleep(20);
   } else if (step.do === "exists") results.push({ exists: fs.existsSync(step.path) });
+  else if (step.do === "unlinkFail") unlinkFailures.splice(0, unlinkFailures.length, ...step.codes);
+  else if (step.do === "sendThrows") sendThrows = step.count;
 }
-process.stdout.write(JSON.stringify({ results, sent, watches }));
+process.stdout.write(JSON.stringify({ results, sent, watches, unlinks }));
 process.exit(0);
 '''
 
@@ -148,6 +168,11 @@ class FakePi:
 
     def head(self, event: str) -> list[str]:
         return [event, SID, self.cwd, self.session_file]
+
+    def flags(self) -> list[list[int]]:
+        """Each hook call's [sys.flags.isolated, sys.flags.dont_write_bytecode]."""
+        log = self.ext / 'flags.jsonl'
+        return [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()] if log.exists() else []
 
     def plant(self, text: str = 'x') -> dict:
         return {'do': 'plant', 'path': str(self.wake), 'text': text}
@@ -203,6 +228,11 @@ def wait_for(count: int) -> dict:
 
 def pause(ms: int = 400) -> dict:
     return {'do': 'sleep', 'ms': ms}
+
+
+def unlink_fail(*codes: str) -> dict:
+    """The next unlinkSync calls throw these codes, in order (replaces any left)."""
+    return {'do': 'unlinkFail', 'codes': list(codes)}
 
 
 def wake_message(has_ui: bool = True) -> dict:
@@ -276,11 +306,11 @@ def test_tool_call_writes_resolved_path(tmp_path):
 
 
 @needs_node
-@pytest.mark.parametrize('failure', ['crash', 'junk', 'no python', 'no config'])
+@pytest.mark.parametrize('failure', ['crash', 'junk'])
 def test_hook_failure_blocks_path_only(tmp_path, failure):
-    config = {'no python': {'python': str(tmp_path / 'missing' / 'python.exe'), 'prefix': PREFIX},
-              'no config': {}}.get(failure)
-    pi = FakePi(tmp_path, config=config)
+    """The hook ran and failed: events inject nothing and block nothing; write and edit block (D6). A hook that cannot
+    run at all: test_unrunnable_hook_names_install_and_tells_at_start."""
+    pi = FakePi(tmp_path)
     pi.wake.write_text('x', encoding='utf-8')
     answer = {'stdout': 'junk' + NEWLINE, 'exit': 0} if failure == 'junk' else FAILED
     out = pi.run([start(), turn(), turn_end(), settle(), tool_call('write'), tool_call('bash'), tool_call('read'),
@@ -295,13 +325,14 @@ def test_hook_failure_blocks_path_only(tmp_path, failure):
 def test_unknown_state_calls_path(tmp_path):
     """Binding cache [R2-m1]: unknown until a reply; skipped only after a reply said unbound; no reply keeps it."""
     pi = FakePi(tmp_path)
+    refused = {'stdout': 'Sinter: not written: x' + NEWLINE, 'exit': 2}  # a refusal says nothing of the binding
     steps = [tool_call('write', 'a'),                                       # no reply yet: path
              start(), tool_call('write', 'b'),                              # failed start: still unknown
-             scenario({'turn': pi.reply(bound=True), 'path': PATH_UNBOUND}), turn(), tool_call('write', 'c'),
-             scenario({'turn': FAILED, 'path': PATH_UNBOUND}), turn(), tool_call('write', 'd'),  # bound kept
-             scenario({'turn': pi.reply(), 'path': PATH_UNBOUND}), turn(), tool_call('write', 'e'),  # unbound: skip
-             scenario({'turn': FAILED, 'path': PATH_UNBOUND}), turn(), tool_call('write', 'f')]  # unbound kept
-    pi.run(steps, {'start': FAILED, 'path': PATH_UNBOUND})
+             scenario({'turn': pi.reply(bound=True), 'path': refused}), turn(), tool_call('write', 'c'),
+             scenario({'turn': FAILED, 'path': refused}), turn(), tool_call('write', 'd'),  # bound kept
+             scenario({'turn': pi.reply(), 'path': refused}), turn(), tool_call('write', 'e'),  # unbound: skip
+             scenario({'turn': FAILED, 'path': refused}), turn(), tool_call('write', 'f')]  # unbound kept
+    pi.run(steps, {'start': FAILED, 'path': refused})
     asked = [call[-1] for call in pi.calls() if call[0] == 'path']
     assert asked == ['a', 'b', 'c', 'd']
 
@@ -343,7 +374,7 @@ def test_watch_armed_only_when_bound(tmp_path):
 def test_existing_wake_consumed_at_arm(tmp_path):
     pi = FakePi(tmp_path)
     pi.wake.write_text('x', encoding='utf-8')
-    out = pi.run([start(), pause(), pi.exists()], {'start': pi.reply(bound=True)})
+    out = pi.run([start(), pause(), pi.exists()], {'start': pi.reply(bound=True, pending=True)})
     assert out['sent'] == [wake_message()]
     assert out['results'][-1] == {'exists': False}
     assert out['watches'] == [{'path': str(pi.wake_folder), 'closed': False}]
@@ -453,3 +484,101 @@ def test_shutdown_closes_watch(tmp_path):
     assert [message['options'] for message in out['sent']] == [{'deliverAs': 'nextTurn'}]  # start's lines only
     # T7b note: no idle (nor turn) after end: a late idle would move seenAt past endedAt and void the mark
     assert pi.calls() == [pi.head('start'), pi.head('end') + ['--', target]]
+
+
+# --- final fix pass (j362) ---
+
+INSTALL = 'sinter.py install --apply'
+
+
+@needs_node
+@pytest.mark.parametrize('failure', ['no python', 'no config'])
+def test_unrunnable_hook_names_install_and_tells_at_start(tmp_path, failure):
+    """A-I2: the hook cannot run (the pinned Python gone, no config): write and edit stay blocked (spec D6, owner Q4)
+    with a reason naming the install command, and session start shows one notice before the first blocked write.
+    Nothing else injected, no watch, the wake left."""
+    config = {'no python': {'python': str(tmp_path / 'missing' / 'python.exe'), 'prefix': PREFIX},
+              'no config': {}}[failure]
+    pi = FakePi(tmp_path, config=config)
+    pi.wake.write_text('x', encoding='utf-8')
+    out = pi.run([start(), turn(), turn_end(), settle(), tool_call('write'), tool_call('edit'), tool_call('bash'),
+                  shutdown()], {'*': FAILED})
+    results = [step['result'] for step in out['results']]
+    assert results[:4] == [None] * 4 and results[6:] == [None] * 2
+    for blocked in results[4:6]:
+        assert blocked['block'] is True and blocked['reason'].startswith(UNAVAILABLE), blocked
+        assert INSTALL in blocked['reason'], blocked
+    assert len(out['sent']) == 1, out['sent']
+    notice = out['sent'][0]
+    assert notice['options'] == {'deliverAs': 'nextTurn'} and notice['message']['display'] is True
+    assert INSTALL in notice['message']['content'] and 'write and edit' in notice['message']['content']
+    assert out['watches'] == [] and pi.wake.exists() and pi.calls() == []
+
+
+@needs_node
+def test_take_retries_a_refused_unlink_then_leaves_it(tmp_path):
+    """A-M1: an unlink refused for a moment (a writer's handle, an antivirus scan) is retried a few times at once; still
+    refused: not taken (no turn), the file left for the next event, which takes it. Never read as taken."""
+    pi = FakePi(tmp_path)
+    pi.wake.write_text('x', encoding='utf-8')
+    reply = pi.reply(bound=True, pending=True)
+    out = pi.run([unlink_fail('EBUSY', 'EPERM'), start(), pi.exists()], {'start': reply})
+    assert out['sent'] == [wake_message()] and out['results'][-1] == {'exists': False}
+    pi.wake.write_text('x', encoding='utf-8')
+    steps = [unlink_fail(*['EPERM'] * 50), start(), pi.exists(), unlink_fail(), settle(), pi.exists()]
+    out = pi.run(steps, {'start': reply, 'idle': reply})
+    exists = [step['exists'] for step in out['results'] if 'exists' in step]
+    assert exists == [True, False] and out['sent'] == [wake_message()]
+    assert 3 <= out['unlinks'] <= 10  # bounded retries at start, one take at the settle
+
+
+@needs_node
+def test_start_consumes_wake_without_pending_no_turn(tmp_path):
+    """A-M3 (Q3: never an empty turn): a wake left while no session watched, its work taken back since: consumed at
+    start, no turn."""
+    pi = FakePi(tmp_path)
+    pi.wake.write_text('x', encoding='utf-8')
+    out = pi.run([start(), pause(), pi.exists()], {'start': pi.reply(bound=True, pending=False)})
+    assert out['sent'] == [] and out['results'][-1] == {'exists': False}
+
+
+@needs_node
+def test_path_unbound_answer_is_cached(tmp_path):
+    """A-M5: `path` exiting 0 with nothing printed says unbound, as an event reply does: later writes skip the hook
+    until a tool that may have run a join."""
+    pi = FakePi(tmp_path)
+    steps = [tool_call('write', 'a'), tool_call('edit', 'b'), tool_result('bash'), tool_call('write', 'c'),
+             tool_call('write', 'd')]
+    pi.run(steps, {'path': PATH_UNBOUND})
+    assert [call[-1] for call in pi.calls() if call[0] == 'path'] == ['a', 'c']
+
+
+@needs_node
+def test_aborted_settle_starts_no_turn(tmp_path):
+    """T8-M1: the user aborted: the settle still calls `idle` (cost) but neither consumes the wake nor starts a turn;
+    the next settle does."""
+    pi = FakePi(tmp_path)
+    aborted = emit('agent_settled', {'type': 'agent_settled', 'aborted': True})
+    steps = [start(), pi.plant(), aborted, pause(), pi.exists(), settle(), pi.exists()]
+    out = pi.run(steps, {'start': pi.reply(), 'idle': pi.reply(bound=True, pending=True)})
+    exists = [step['exists'] for step in out['results'] if 'exists' in step]
+    assert exists == [True, False] and out['sent'] == [wake_message()]
+    assert [call[0] for call in pi.calls()] == ['start', 'idle', 'idle']
+
+
+@needs_node
+def test_watch_callback_failure_is_caught(tmp_path):
+    """T8-M2: a throw inside the watch callback (here Pi's sendMessage) never escapes into Pi's process; the watch
+    keeps working."""
+    pi = FakePi(tmp_path)
+    steps = [start(), {'do': 'sendThrows', 'count': 1}, pi.plant(), pause(600), pi.exists(), pi.plant(), wait_for(1)]
+    out = pi.run(steps, {'start': pi.reply(bound=True)})
+    assert out['results'][-1] == {'exists': False} and out['sent'] == [wake_message()]
+
+
+@needs_node
+def test_hook_runs_isolated_without_bytecode(tmp_path):
+    """T9-M3: `python -I -B`: no __pycache__ written beside the installed hook, so uninstall removes the folder."""
+    pi = FakePi(tmp_path)
+    pi.run([start(), tool_call('write')], {'*': pi.reply(bound=True), 'path': PATH_UNBOUND})
+    assert pi.flags() == [[1, 1], [1, 1]]
