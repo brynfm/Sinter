@@ -169,6 +169,9 @@ def test_row_id_matches_sessions_ag_rule():
     for conversation in CONVERSATIONS:
         assert core.row_id(conversation, core.AG_PREFIX) == sessions_ag.row_id(conversation), repr(conversation)
     assert core.AG_PREFIX == sessions_base.AG_PREFIX
+    # T4a-M1: sessions_ag.row_id calls this rule, so the loop above compares it with itself; literals pin the values
+    assert core.row_id(UUID, core.AG_PREFIX) == 'ag-' + UUID
+    assert core.row_id('', core.AG_PREFIX) == 'ag-' + hashlib.sha256(b'').hexdigest()[:61]
     assert core.row_id(UUID, core.PI_PREFIX) == 'pi-' + UUID
     long = 'b' * 62
     assert core.row_id(long, core.PI_PREFIX) == 'pi-' + hashlib.sha256(long.encode('utf-8')).hexdigest()[:61]

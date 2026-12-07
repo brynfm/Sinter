@@ -79,7 +79,8 @@ ROW_ID = re.compile('(?:' + '|'.join(map(re.escape, ROW_PREFIXES)) + rf')[0-9A-Z
 BACKSLASH = chr(92)  # built, never typed in source
 _URL_DRIVE = re.compile('/[A-Za-z]:')  # a Windows file URL's path: /C:...
 AGENT_DIR_ENV = 'PI_CODING_AGENT_DIR'  # Pi's own setting: moves all of Pi's state (Pi's getAgentDir)
-_SHELL_DRIVE_PATH = re.compile(r'/(?:mnt/|cygdrive/)?([a-z])(?:/(.*))?', re.IGNORECASE | re.ASCII)  # JS /i: ASCII only  # Pi's normalizeWindowsShellPath
+# Pi's normalizeWindowsShellPath; JS /i matches ASCII only
+_SHELL_DRIVE_PATH = re.compile(r'/(?:mnt/|cygdrive/)?([a-z])(?:/(.*))?', re.IGNORECASE | re.ASCII)
 
 
 def row_id(conversation: str, prefix: str) -> str:
