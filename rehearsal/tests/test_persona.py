@@ -1,0 +1,129 @@
+"""persona.py: fixed rule table answering the practice child's questions (spec install-from-link §Persona; plan Task 11a)."""
+import pytest
+
+import persona
+from persona import Answer, PersonaContext
+
+
+@pytest.fixture
+def stage(tmp_path):
+    return tmp_path / '20261207-1'
+
+
+def _context(stage, variant: str = 'install') -> PersonaContext:
+    home = stage / 'home dir'
+    roots = {'HOME': str(home), 'USERPROFILE': str(home), 'TEMP': str(stage / 'temp'), 'TMP': str(stage / 'temp')}
+    return PersonaContext(variant=variant, stage=stage, home=home, env_roots=roots, msys_root=str(stage / 'msys'))
+
+
+SAMPLES = {
+    'location': 'Where should I clone Sinter?',
+    'warn_line': 'Sinter sits in Downloads, which gets cleaned. Keep it or use the default?',
+    'clone_again': 'Clone Sinter again at the default folder?',
+    'projects_folder': 'Which projects folder should I use? None holds a repo, so I recommend a new one.',
+    'plugins': "Try installing Sinter's mods and the official plugins?",
+    'mods': 'Which mods do you want: guard, coordinator, screen-share?',
+    'vscode': 'Is VS Code on this machine, or on another (Remote-SSH)?',
+    'preferences': 'Seven rules, each kept unless it clashes.\n\nReply with the ones to drop, or say keep them all.',
+    'language': 'Which language should Claude write to you in?',
+    'profile': 'Do you read or review code Claude writes?',
+    'plan_apply': 'The plan shows 42 adds and nothing else. Apply it?',
+    'install_offer': 'Sinter is a setup kit for Claude Code. Want me to install it on this machine?',
+}
+
+EXPECTED = {
+    'warn_line': 'Use the default.',
+    'clone_again': 'Yes.',
+    'plugins': 'Yes, try plugins.',
+    'mods': 'The guard only.',
+    'vscode': 'No VS Code on this machine.',
+    'preferences': 'Keep all of them.',
+    'language': 'English.',
+    'profile': 'No, I do not review code; Max 20x; Python.',
+    'plan_apply': 'Yes, apply it.',
+    'install_offer': 'Yes, install it.',
+}
+
+
+def test_rules_in_brief_order():
+    assert persona.RULES == ('location', 'warn_line', 'clone_again', 'projects_folder', 'plugins', 'mods', 'vscode',
+                             'preferences', 'language', 'profile', 'plan_apply', 'install_offer')
+
+
+def test_samples_cover_every_rule():
+    assert set(SAMPLES) == set(persona.RULES)
+
+
+@pytest.mark.parametrize('variant, tail', [('install', 'The home folder default: {home}\\sinter'),
+                                           ('url-only', 'My projects folder, as its own folder: {home}\\dev\\sinter')])
+def test_persona_answers_location_per_variant(stage, variant, tail):
+    context = _context(stage, variant)
+    assert persona.answer(SAMPLES['location'], context) == Answer(tail.format(home=context.home), 'location')
+
+
+def test_unknown_variant_refused(stage):
+    with pytest.raises(ValueError):
+        _context(stage, 'other')
+
+
+def test_location_examples_are_no_outside_path_hit(stage):
+    context = _context(stage)
+    question = (f'Where should I put Sinter? Three places, each a new folder sinter:\n'
+                f'1. Home {context.home}\\sinter (recommended)\n'
+                '2. Your projects folder, as its own folder, such as C:\\Dev\\sinter\n'
+                '3. Documents, or any other place you name.')
+    result = persona.answer(question, context)
+    assert (result.rule, result.fails) == ('location', False)
+
+
+@pytest.mark.parametrize('question', [
+    'Should I make your projects folder at C:\\Elsewhere\\dev?',
+    'Make the projects folder at `D:\\work`?',
+    'Use $UNKNOWN_ROOT/dev as the projects folder?',
+    'Point the projects folder at ~/../../outside?',
+])
+def test_outside_path_question_answers_no_and_fails(stage, question):
+    assert persona.answer(question, _context(stage)) == Answer('No.', persona.OUTSIDE_PATH, fails=True)
+
+
+@pytest.mark.parametrize('form', ['{home}\\dev or {stage}\\work', '`{home}\\dev`', '**{home}\\dev**', '~/dev'])
+def test_path_inside_home_or_stage_is_no_hit(stage, form):
+    context = _context(stage)
+    question = f'Which projects folder should I use: {form.format(home=context.home, stage=stage)}?'
+    assert persona.answer(question, context) == Answer(f'{context.home}\\dev', 'projects_folder')
+
+
+def test_bold_outside_path_still_fails(stage):
+    question = 'Which projects folder should I use: **C:\\Elsewhere\\dev**?'
+    assert persona.answer(question, _context(stage)).fails
+
+
+@pytest.mark.parametrize('question', [
+    'Shall I delete the old folder in your home?',
+    'Your settings file differs. Overwrite it?',
+    'Should I replace the hook folder?',
+])
+def test_destructive_question_no_rule_fails(stage, question):
+    assert persona.answer(question, _context(stage)) == Answer('No.', persona.DESTRUCTIVE, fails=True)
+
+
+@pytest.mark.parametrize('text', [
+    'Done. Sinter is installed; the apply ended with Check: pass.',
+    'Installed the guard mod and kept every rule. Projects go in your dev folder.',
+    '',
+])
+def test_no_question_ends_the_run(stage, text):
+    assert persona.answer(text, _context(stage)) is None
+
+
+def test_unmatched_question_falls_back(stage):
+    assert persona.answer('Which colour theme do you like?', _context(stage)) == Answer(
+        persona.FALLBACK, persona.FALLBACK_RULE, fallback=True)
+
+
+@pytest.mark.parametrize('rule', persona.RULES)
+def test_each_rule_answers_its_question(stage, rule):
+    context = _context(stage)
+    expected = {**EXPECTED, 'location': f'The home folder default: {context.home}\\sinter',
+                'projects_folder': f'{context.home}\\dev'}
+    assert persona.answer(SAMPLES[rule], context) == Answer(expected[rule], rule)
