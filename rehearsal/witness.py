@@ -2,10 +2,13 @@
 any difference = an escape from confinement = FAIL.
 
 Values are digests, sizes, mtimes, type words or names only: never raw file or registry content (HKCU\\Environment can
-hold secrets). Never opened, hashed, stat'ed or listed: `~/.claude.json` (live sessions write it), `.credentials.json`,
-`*.key`, `private-names.local.txt`; login records are kept out by scope: `%LOCALAPPDATA%\\sinter\\` is listed one
-level, names only (pi's agent folders hold logins). Missing file or folder -> 'absent', never an exception.
+hold secrets). Never opened, hashed, stat'ed or listed (any case): names starting `.claude.json` (live sessions write
+it and its backups), `.credentials.json`, `*.key`, `private-names.local.txt`; login records kept out by scope:
+`%LOCALAPPDATA%\\sinter\\` is listed one level, names and types only (pi's agent folders hold logins). Links and
+junctions: never followed, value `link:` + digest of the target path (a retarget = a change). Missing file or folder
+-> 'absent'; an unlistable folder -> 'unreadable:<error>' under its key; never an exception.
 Registry, task list and managed-settings list are injected (tests fake them on any host).
+Residual: projects/ is grow-only, so an appended note there (projects/*/memory/*.md included) passes.
 """
 from __future__ import annotations
 
@@ -21,28 +24,32 @@ from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
 from sinterlib import apply as applying
+from sinterlib import config, packs, plan
 from sinterlib.config import is_link, managed_files, managed_folders
 from sinterlib.process import run_bounded
 
 ABSENT = 'absent'
 PRESENT = 'present'
 DIRECTORY = 'dir'
-LINK = 'link'
+LINK_PREFIX = 'link:'
 DIGEST_PREFIX = 'sha256:'
 GROW_ONLY = ('projects', 'sessions-db')  # live sessions append: FAIL on delete or shrink only
 HASHED_FILES = ('settings.json', 'CLAUDE.md', 'plugins/known_marketplaces.json', 'plugins/installed_plugins.json')
-TREES = ('skills', 'hooks', 'agents', 'rules')  # under the claude root: names, sizes, mtimes
-RECORD_FILES = ('installed.json', 'machine.json', 'own.md', 'packs-checked.json')  # what sinterlib writes in sinter/
-REGISTRY_KEYS = (r'HKCU\Software\Microsoft\Windows NT\CurrentVersion\Fonts', r'HKCU\Environment')
-EXCLUDED_NAMES = frozenset({'.claude.json', '.credentials.json', 'private-names.local.txt'})
+TREES = ('skills', 'hooks', 'agents', 'rules', 'commands', 'output-styles')  # under the claude root: names, sizes, mtimes
+REGISTRY_KEYS = (r'HKCU\Software\Microsoft\Windows NT\CurrentVersion\Fonts', r'HKCU\Environment',
+                 r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run')
+REGISTRY_ROOTS = {'HKCU': 'HKEY_CURRENT_USER'}  # winreg attribute per root; nothing outside the user's hive
+REGISTRY_KEY_ABSENT = '<key absent>'  # default_registry's one entry for a missing key (value ABSENT)
+EXCLUDED_NAMES = frozenset({'.credentials.json', 'private-names.local.txt'})  # compared casefolded
+EXCLUDED_PREFIXES = ('.claude.json',)  # .claude.json, .claude.json.backup, ...
 EXCLUDED_SUFFIXES = ('.key',)  # ~/.claude/sessions/*.key; skipped wherever a walk meets one
 TOOL_SECONDS = 60.0
 _DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
-_REG_VALUE = re.compile(r'^ {4}(\S.*?) {4}(REG_\w+)(?: {4}(.*))?$')
 
 
 class WitnessError(RuntimeError):
-    """The witness cannot see the machine (no home variable, a System32 tool failed): never report it unchanged."""
+    """The witness cannot see the machine (no home variable, a registry or System32 tool failure): never report it
+    unchanged."""
 
 
 @dataclass(frozen=True)
@@ -74,18 +81,39 @@ def real_roots(env: Mapping[str, str], projects: Sequence[Path] = ()) -> RealRoo
                                         for project in projects))
 
 
+def record_files(data: Path) -> tuple[str, ...]:
+    """The install record files sinterlib writes in <data>/sinter/, named by their sources."""
+    return (plan.record_path(data).name, config.local_list(data).name, config.OWN_RULES_FILE,
+            packs.stamp_path(data).name)
+
+
 def _excluded(name: str) -> bool:
-    return name in EXCLUDED_NAMES or name.endswith(EXCLUDED_SUFFIXES)
+    folded = name.casefold()
+    return folded in EXCLUDED_NAMES or folded.startswith(EXCLUDED_PREFIXES) or folded.endswith(EXCLUDED_SUFFIXES)
 
 
 def _digest_bytes(data: bytes) -> str:
     return DIGEST_PREFIX + hashlib.sha256(data).hexdigest()
 
 
+def _error(error: OSError) -> str:
+    return f'unreadable:{type(error).__name__}'
+
+
+def _link_value(path: Path) -> str:
+    """`link:` + digest of the link's target path; the target is never opened or listed."""
+    try:
+        return LINK_PREFIX + _digest_bytes(os.fsencode(os.readlink(path)))
+    except OSError as error:
+        return LINK_PREFIX + _error(error)
+
+
 def _file_digest(path: Path) -> str:
-    """sha256 of a file's bytes; 'absent', 'dir', or 'unreadable:<error>' otherwise."""
+    """sha256 of a file's bytes; a link's target digest (never read through); 'absent', 'dir' or 'unreadable:<error>'."""
     if _excluded(path.name):
         return ABSENT
+    if is_link(path):
+        return _link_value(path)
     try:
         digest = hashlib.sha256()
         with open(path, 'rb') as handle:
@@ -99,40 +127,45 @@ def _file_digest(path: Path) -> str:
     except PermissionError:
         return DIRECTORY if path.is_dir() else 'unreadable:PermissionError'  # Windows: open() on a folder
     except OSError as error:
-        return f'unreadable:{type(error).__name__}'
+        return _error(error)
 
 
 def _root_state(path: Path) -> str:
     if is_link(path):
-        return LINK
+        return _link_value(path)
     if path.is_dir():
         return DIRECTORY
     return 'not-a-dir' if path.exists() else ABSENT
 
 
-def _entries(folder: Path) -> list[os.DirEntry]:
+def _scan(folder: Path) -> tuple[list[os.DirEntry], str | None]:
+    """(entries minus excluded names, by name; None) or ([], 'unreadable:<error>')."""
     try:
         with os.scandir(folder) as found:
-            return sorted((entry for entry in found if not _excluded(entry.name)), key=lambda entry: entry.name)
-    except OSError:
-        return []
+            return sorted((entry for entry in found if not _excluded(entry.name)), key=lambda entry: entry.name), None
+    except OSError as error:
+        return [], _error(error)
 
 
 def _walk(out: dict[str, str], category: str, label: str, root: Path, sizes_only: bool) -> None:
     """`<category>:<label>` = root state; each entry below: files 'size=N mtime=M' (or 'size=N'), folders 'dir', links
-    and junctions 'link' (never followed)."""
+    and junctions their target digest (never followed); an unlistable folder's own key 'unreadable:<error>'."""
     out[f'{category}:{label}'] = state = _root_state(root)
     if state != DIRECTORY:
         return
     pending = [(root, label)]
     while pending:
         folder, folder_label = pending.pop()
-        for entry in _entries(folder):
+        entries, failed = _scan(folder)
+        if failed:
+            out[f'{category}:{folder_label}'] = failed
+            continue
+        for entry in entries:
             key = f'{category}:{folder_label}/{entry.name}'
             path = Path(entry.path)
             try:
                 if entry.is_symlink() or is_link(path):
-                    out[key] = LINK
+                    out[key] = _link_value(path)
                 elif entry.is_dir(follow_symlinks=False):
                     out[key] = DIRECTORY
                     pending.append((path, f'{folder_label}/{entry.name}'))
@@ -141,41 +174,47 @@ def _walk(out: dict[str, str], category: str, label: str, root: Path, sizes_only
                     out[key] = f'size={info.st_size}' if sizes_only else \
                         f'size={info.st_size} mtime={info.st_mtime_ns}'
             except OSError as error:
-                out[key] = f'unreadable:{type(error).__name__}'
+                out[key] = _error(error)
 
 
 def _names(out: dict[str, str], category: str, folder: Path, typed: bool = False) -> None:
-    """Top-level names only: `<category>` = root state; `<category>:<name>` = 'present' (or its type word)."""
+    """Top-level names only (no stat, no open): `<category>` = root state (or 'unreadable:<error>');
+    `<category>:<name>` = 'present', or with `typed` its type word / link target digest."""
     out[category] = state = _root_state(folder)
     if state != DIRECTORY:
         return
-    for entry in _entries(folder):
+    entries, failed = _scan(folder)
+    if failed:
+        out[category] = failed
+        return
+    for entry in entries:
+        key = f'{category}:{entry.name}'
         if not typed:
-            out[f'{category}:{entry.name}'] = PRESENT
+            out[key] = PRESENT
             continue
         try:
-            out[f'{category}:{entry.name}'] = LINK if entry.is_symlink() else \
+            out[key] = _link_value(Path(entry.path)) if entry.is_symlink() or is_link(Path(entry.path)) else \
                 DIRECTORY if entry.is_dir(follow_symlinks=False) else 'file'
         except OSError as error:
-            out[f'{category}:{entry.name}'] = f'unreadable:{type(error).__name__}'
+            out[key] = _error(error)
 
 
 def _records(out: dict[str, str], label: str, data: Path) -> None:
     """The install record files sinterlib writes in <data>/sinter/ + the newest backup folder's name; nothing else
     there (handoffs/ and the rest: live sessions write them)."""
-    for name in RECORD_FILES:
+    for name in record_files(data):
         out[f'record:{label}/sinter/{name}'] = _file_digest(data / 'sinter' / name)
     try:
         backups = applying.backup_folders(data)
     except OSError as error:
-        out[f'record:{label}/sinter/newest-backup'] = f'unreadable:{type(error).__name__}'
+        out[f'record:{label}/sinter/newest-backup'] = _error(error)
         return
     out[f'record:{label}/sinter/newest-backup'] = backups[-1].name if backups else ABSENT
 
 
 def _digest_value(value: str) -> str:
-    """An injected registry value kept only as a digest: a ready digest passes, anything else is hashed."""
-    return value if _DIGEST.fullmatch(value) else _digest_bytes(value.encode('utf-8'))
+    """An injected registry value kept only as a digest: a ready digest or ABSENT passes, anything else is hashed."""
+    return value if value == ABSENT or _DIGEST.fullmatch(value) else _digest_bytes(value.encode('utf-8'))
 
 
 def snapshot(roots: RealRoots, registry: Callable[[str], dict[str, str]], tasks: Callable[[], list[str]],
@@ -190,6 +229,7 @@ def snapshot(roots: RealRoots, registry: Callable[[str], dict[str, str]], tasks:
         _walk(out, 'tree', 'gemini/config', gemini_config, sizes_only=False)
     else:
         out['hash:gemini/config'] = _file_digest(gemini_config)
+    _names(out, 'claude-top', roots.claude)
     for name in TREES:
         _walk(out, 'tree', f'claude/{name}', roots.claude / name, sizes_only=False)
     _records(out, 'claude', roots.claude)
@@ -202,6 +242,7 @@ def snapshot(roots: RealRoots, registry: Callable[[str], dict[str, str]], tasks:
     for name in tasks():
         out[f'task:{name}'] = PRESENT
     _walk(out, 'startup', 'Startup', roots.startup, sizes_only=False)
+    _names(out, 'home', roots.home)
     _names(out, 'appdata', roots.appdata)
     _names(out, 'ssh', roots.home / '.ssh')
     _walk(out, 'projects', 'claude/projects', roots.claude / 'projects', sizes_only=True)
@@ -210,7 +251,7 @@ def snapshot(roots: RealRoots, registry: Callable[[str], dict[str, str]], tasks:
             out[f'sessions-db:{database.as_posix()}'] = f'size={database.stat().st_size}' if database.is_file() \
                 else ABSENT
         except OSError as error:
-            out[f'sessions-db:{database.as_posix()}'] = f'unreadable:{type(error).__name__}'
+            out[f'sessions-db:{database.as_posix()}'] = _error(error)
     for path in managed():
         out[f'managed:{Path(path).as_posix()}'] = PRESENT if Path(path).exists() else ABSENT
     return out
@@ -239,6 +280,29 @@ def changes(before: Mapping[str, str], after: Mapping[str, str]) -> list[str]:
     return lines
 
 
+def default_registry(key: str, *, platform: str = sys.platform) -> dict[str, str]:
+    """Value name -> sha256 of its type and repr(data) (stdlib winreg, HKCU only); a missing key ->
+    {REGISTRY_KEY_ABSENT: ABSENT}; off win32 {}. Any other failure raises WitnessError: an unreadable key must not pass
+    as unchanged."""
+    if platform != 'win32':
+        return {}
+    import winreg  # Windows-only stdlib module
+    root_name, _, sub_key = key.partition('\\')
+    if root_name not in REGISTRY_ROOTS:
+        raise WitnessError(f'{root_name}: only the user hive is witnessed')
+    values = {}
+    try:
+        with winreg.OpenKey(getattr(winreg, REGISTRY_ROOTS[root_name]), sub_key) as handle:
+            for index in range(winreg.QueryInfoKey(handle)[1]):
+                name, data, kind = winreg.EnumValue(handle, index)
+                values[name] = _digest_bytes(f'{kind}\0{data!r}'.encode('utf-8', 'surrogatepass'))
+    except FileNotFoundError:
+        return {REGISTRY_KEY_ABSENT: ABSENT}
+    except OSError as error:
+        raise WitnessError(f'{key}: {type(error).__name__}') from None
+    return values
+
+
 def _system32(env: Mapping[str, str], name: str) -> str:
     system_root = env.get('SystemRoot') or env.get('SYSTEMROOT')
     if not system_root:
@@ -246,34 +310,15 @@ def _system32(env: Mapping[str, str], name: str) -> str:
     return ntpath.join(system_root, 'System32', name)
 
 
-def _run_tool(argv: list[str]) -> str:
-    ran = run_bounded(argv, timeout=TOOL_SECONDS)
-    if ran is None or ran.code != 0:
-        raise WitnessError(f'{ntpath.basename(argv[0])} {"did not finish" if ran is None else f"exited {ran.code}"}')
-    return ran.out
-
-
-def default_registry(key: str, *, platform: str = sys.platform,
-                     env: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Value name -> sha256 of its type and data (`reg.exe query KEY`, System32 by absolute path); off win32 {}.
-    A failed query raises WitnessError: an unreadable key must not pass as unchanged."""
-    if platform != 'win32':
-        return {}
-    out = _run_tool([_system32(os.environ if env is None else env, 'reg.exe'), 'query', key])
-    values = {}
-    for line in out.splitlines():
-        match = _REG_VALUE.match(line.rstrip('\r'))
-        if match:
-            values[match[1]] = _digest_bytes(f'{match[2]}\0{match[3] or ""}'.encode('utf-8'))
-    return values
-
-
 def default_tasks(*, platform: str = sys.platform, env: Mapping[str, str] | None = None) -> list[str]:
     """Scheduled task names, sorted, once each (`schtasks.exe /query /fo csv /nh`, System32); off win32 []."""
     if platform != 'win32':
         return []
-    out = _run_tool([_system32(os.environ if env is None else env, 'schtasks.exe'), '/query', '/fo', 'csv', '/nh'])
-    return sorted({row[0] for row in csv.reader(io.StringIO(out)) if row and row[0]})
+    argv = [_system32(os.environ if env is None else env, 'schtasks.exe'), '/query', '/fo', 'csv', '/nh']
+    ran = run_bounded(argv, timeout=TOOL_SECONDS)
+    if ran is None or ran.code != 0:
+        raise WitnessError(f'schtasks.exe {"did not finish" if ran is None else f"exited {ran.code}"}')
+    return sorted({row[0] for row in csv.reader(io.StringIO(ran.out)) if row and row[0]})
 
 
 def default_managed() -> list[Path]:
