@@ -199,6 +199,42 @@ def test_start_lock_two_processes(state, monkeypatch):
     assert not (state / 'start.lock').exists()
 
 
+def test_start_lock_left_by_an_ended_thread_of_this_process_is_taken_over(state, monkeypatch):
+    """A lock this process holds for a thread that has ended (its release failed) is left, not busy: taken at once."""
+    import threading
+    monkeypatch.setattr(pi_state, 'START_WAIT_SECONDS', 5)
+    ended = threading.Thread(target=lambda: None)
+    ended.start()
+    ended.join()
+    assert ended.ident not in {thread.ident for thread in threading.enumerate()}
+    state.mkdir()
+    mine = {'pid': os.getpid(), 'start': process_creation_time(os.getpid()), 'view': pi_state.pid_view(),
+            'thread': ended.ident, 'time': '2026-12-07T00:00:00Z'}
+    (state / 'start.lock').write_text(json.dumps(mine), encoding='utf-8')
+    began = time.monotonic()
+    with start_lock(state, NOW):
+        assert json.loads((state / 'start.lock').read_text(encoding='utf-8'))['thread'] != ended.ident
+    assert time.monotonic() - began < 1
+
+
+def test_start_lock_release_retries_a_remove_refused_for_a_moment(state, monkeypatch):
+    """Windows: deleting the lock while a waiter reads it is refused for a moment; release retries, never leaks it."""
+    refusals = []
+    real_remove = os.remove
+
+    def busy_then_real(path):
+        if len(refusals) < 2:
+            refusals.append(path)
+            raise PermissionError(13, 'in use', str(path))
+        real_remove(path)
+
+    monkeypatch.setattr(pi_state.os, 'remove', busy_then_real)
+    with start_lock(state, NOW):
+        pass
+    assert len(refusals) == 2
+    assert not (state / 'start.lock').exists()
+
+
 def test_start_lock_unreadable_lock_waits_then_busy(state, monkeypatch):
     """Windows: a lock its holder is deleting cannot be read for a moment: busy, waited, never a traceback."""
     monkeypatch.setattr(pi_state, 'START_WAIT_SECONDS', 0.2)

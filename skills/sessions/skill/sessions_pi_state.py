@@ -50,6 +50,7 @@ RUNNER_NEVER_STARTED = 'the runner never started'
 RUNNER_START_SECONDS = 60  # a launched run whose runner wrote no pid by then failed to start (setup errors go nowhere)
 START_WAIT_SECONDS = 5.0  # another pi command starting a run: waited this long, then START_BUSY
 LOCK_PAUSE_SECONDS = 0.05
+RELEASE_RETRIES = 40  # x LOCK_PAUSE_SECONDS = 2 s: a waiter's read holds the file open only for a moment
 FORCED_POLL_SECONDS = 0.1  # end_run_forced: how often its bounded wait reads the killed run's record
 LOCK_EMPTY_SECONDS = 30  # an empty or broken lock or record older than this was left by a process killed writing it
 BINARY = getattr(os, 'O_BINARY', 0)  # Windows: no newline translation on os.write
@@ -395,10 +396,32 @@ def _busy(path: Path) -> str | None:
     if holder is None:
         if time.time() - seen[2] <= LOCK_EMPTY_SECONDS:
             return 'its lock is being written'
-    elif _alive(holder['pid'], holder.get('start'), holder['view']):
+    elif _alive(holder['pid'], holder.get('start'), holder['view']) and not _thread_ended(holder):
         return f'pid {holder["pid"]}, since {holder.get("time")}'
     _remove_if_same(path, seen)
     return None
+
+
+def _thread_ended(holder: dict[str, Any]) -> bool:
+    """The holder is this process (same pid, start, view) and its thread has ended: a release that failed left it."""
+    pid = os.getpid()
+    return (holder.get('pid') == pid and holder.get('view') == pid_view()
+            and holder.get('start') == process_creation_time(pid)
+            and holder.get('thread') not in {thread.ident for thread in threading.enumerate()})
+
+
+def _release(path: Path, mine: dict[str, Any]) -> None:
+    """Remove the lock while it still holds this thread. Windows refuses the delete while a waiter has it open to
+    read: retried RELEASE_RETRIES times LOCK_PAUSE_SECONDS apart, so a waiter never sits out its wait on a free lock."""
+    for _ in range(RELEASE_RETRIES):
+        try:
+            if _holds(path, mine):
+                os.remove(path)
+            return
+        except PermissionError:
+            time.sleep(LOCK_PAUSE_SECONDS)
+        except OSError:
+            return
 
 
 def _take(path: Path, mine: dict[str, Any], busy_text: str, wait_seconds: float) -> None:
@@ -457,9 +480,7 @@ def pi_file_lock(path: Path, now: datetime, busy_text: str, wait_seconds: float)
         yield
     finally:
         _HELD.pop(key, None)
-        with contextlib.suppress(OSError):
-            if _holds(path, mine):
-                os.remove(path)
+        _release(path, mine)
 
 
 @contextlib.contextmanager
