@@ -374,7 +374,7 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
                 lines = [old_install.UNINSTALL_WAITS] if old.record is not None else []  # a half run: its line only
             else:  # Pi plan R2: the session extension too; a plan's line before its closing `Remove it:` line
                 lines = uninstalling.main(claude_dir, data, record, args.apply, now)
-                pi_lines = pi_session.uninstall_lines(env, args.apply)
+                pi_lines, failed = pi_session.uninstall_lines(env, args.apply)  # N-M1: index.ts stayed
                 lines = lines + pi_lines if args.apply else lines[:-1] + pi_lines + lines[-1:]
         elif args.command == 'rollback':  # D5: the newest backup's manifest alone; the list may be gone
             if args.discard and not args.apply:

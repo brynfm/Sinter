@@ -238,6 +238,40 @@ def test_failed_extension_write_fails_the_check(tmp_path, monkeypatch):
     assert statusing.EXTENSIONS_FAILED in lines, out
 
 
+def refuse_index_removal(monkeypatch):
+    """N-M1: index.ts cannot be removed (a running Pi); the other files would go."""
+    real_remove = installer()._remove
+
+    def remove(path):
+        if path.name == 'index.ts':
+            raise PermissionError(13, 'Access is denied')
+        real_remove(path)
+    monkeypatch.setattr(installer(), '_remove', remove)
+
+
+def test_uninstall_fails_when_index_ts_stays(tmp_path, monkeypatch):
+    """N-M1: sinter.py uninstall --apply: own lines print, the extension stays whole, a line says close Pi, exit 1."""
+    world = sessions_world(tmp_path)
+    assert install(world, '--apply')[0] == 0
+    refuse_index_removal(monkeypatch)
+    code, out = world.run('uninstall', '--apply', now=NOW)
+    assert code == 1 and any(line.startswith('Pi session extension') and 'close every running Pi' in line
+                             for line in out.splitlines()), out
+    assert all((extension(world) / name).is_file() for name in installer().INSTALLED)
+
+
+def test_install_removal_fails_the_check_when_index_ts_stays(tmp_path, monkeypatch):
+    """N-M1 in T9-e's removal: the extension stays whole, the extensions cause, Check: FAIL."""
+    world = installed_world(tmp_path)
+    world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']}, name='box')
+    refuse_index_removal(monkeypatch)
+    code, out = install(world, '--apply')
+    lines = out.splitlines()
+    assert code == 1 and lines[-1] == statusing.CHECK_FAIL and statusing.EXTENSIONS_FAILED in lines, out
+    assert any('close every running Pi' in line for line in lines), out
+    assert all((extension(world) / name).is_file() for name in installer().INSTALLED)
+
+
 def installed_world(tmp_path):
     """sessions_world after an install --apply: the extension in Pi's agent folder."""
     world = sessions_world(tmp_path)

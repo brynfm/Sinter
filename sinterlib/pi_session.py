@@ -106,7 +106,7 @@ def install_lines(ctx, items: list, apply: bool) -> tuple[list[str], bool]:
     no sessions skill or a refused prefix -> an installed extension goes too (a plan says it would), one line."""
     module = installer()
     if config.files_only(ctx) or not any(item.id == SESSIONS_SKILL_FILE and item.new is not None for item in items):
-        return _removal(ctx, module, apply), False
+        return _removal(ctx, module, apply)
     if ctx.pi_agent is None or module is None:
         return ([ctx.pi_agent_problem] if ctx.pi_agent_problem else []), False
     absent = module.absent_line(ctx.pi_agent)
@@ -115,7 +115,8 @@ def install_lines(ctx, items: list, apply: bool) -> tuple[list[str], bool]:
     try:
         python, prefix = _command(ctx, module)
     except module.InstallRefused as error:
-        return [str(error)] + _removal(ctx, module, apply), False
+        lines, failed = _removal(ctx, module, apply)
+        return [str(error)] + lines, failed
     try:
         return module.install(ctx.pi_agent, ctx.sinter / SKILL_SOURCE, python, prefix, apply=apply), False
     except module.WriteFailed as error:
@@ -124,16 +125,25 @@ def install_lines(ctx, items: list, apply: bool) -> tuple[list[str], bool]:
         return [str(error)], False
 
 
-def _removal(ctx, module, apply: bool) -> list[str]:
+def _removal(ctx, module, apply: bool) -> tuple[list[str], bool]:
     """The installed extension out (apply) or the plan's line; no agent folder known or nothing installed -> none."""
     if ctx.pi_agent is None or module is None:
-        return []
-    return module.uninstall(ctx.pi_agent, apply=apply)
+        return [], False
+    return _uninstall(module, ctx.pi_agent, apply)
 
 
-def uninstall_lines(env, apply: bool) -> list[str]:
-    """sinter.py uninstall's Pi lines: the extension's files out (apply) or the plan's line; nothing installed -> none."""
+def _uninstall(module, agent: Path, apply: bool) -> tuple[list[str], bool]:
+    """The module's uninstall lines and whether it failed: index.ts stayed, nothing removed (N-M1: the caller fails)."""
+    try:
+        return module.uninstall(agent, apply=apply), False
+    except module.RemoveFailed as error:
+        return [str(error)], True
+
+
+def uninstall_lines(env, apply: bool) -> tuple[list[str], bool]:
+    """sinter.py uninstall's Pi lines: the extension's files out (apply) or the plan's line; nothing installed -> none.
+    True with them: index.ts stayed (N-M1), uninstall exits 1."""
     agent, problem = agent_dir(env)
     if agent is None:
-        return [problem] if problem else []
-    return installer().uninstall(agent, apply=apply)
+        return ([problem] if problem else []), False
+    return _uninstall(installer(), agent, apply)

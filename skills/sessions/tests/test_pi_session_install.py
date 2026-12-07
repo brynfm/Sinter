@@ -196,3 +196,26 @@ def test_uninstall_unlink_failure_is_a_line(tmp_path, agent, monkeypatch):
     assert lines == [install.REMOVED.format(folder=folder.as_posix(), names=', '.join(gone)),
                      install.NOT_REMOVED.format(folder=folder.as_posix(), names='pi_session_hook.py')]
     assert [each.name for each in folder.iterdir()] == ['pi_session_hook.py']
+
+
+def test_uninstall_stops_when_index_ts_stays(tmp_path, agent, capsys, monkeypatch, clean_prefix):
+    """N-M1: index.ts cannot go (Pi running, an antivirus scan): nothing else goes, so Pi keeps a whole, working
+    extension; the line says to close Pi and the verb exits non-zero."""
+    assert verb(tmp_path, agent) == 0
+    folder, real_remove, removed = install.extension_dir(agent), install._remove, []
+
+    def remove(path):
+        if path.name == 'index.ts':
+            raise PermissionError(13, 'Access is denied')
+        removed.append(path.name)
+        real_remove(path)
+
+    monkeypatch.setattr(install, '_remove', remove)
+    capsys.readouterr()
+    assert verb(tmp_path, agent, '--uninstall') != 0
+    line = install.INDEX_STAYS.format(folder=folder.as_posix(), error='Access is denied')
+    assert capsys.readouterr().out.strip() == line and 'close every running Pi' in line
+    assert removed == [] and installed(agent) == sorted(install.INSTALLED)
+    with pytest.raises(install.RemoveFailed, match='removed nothing'):
+        install.uninstall(agent, apply=True)
+    assert removed == [] and installed(agent) == sorted(install.INSTALLED)

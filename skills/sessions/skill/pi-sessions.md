@@ -12,6 +12,7 @@ Row = outside row like an Antigravity chat (`ag`): one implementation, `sessions
 ## Add a role (coordinator, on the user's word)
 - `external add pi:<role>` -> role on the externals list. Row name = `pi:<role>`. Role shaped like a worker run id (`j<digits>-<digits>`) refused.
 - Needs Sinter's extension installed first: `sinter.py install` copies it when the Pi agent dir exists; `python sessions.py pi install-session [--plan] [--uninstall]` does the same by hand. Pi agent dir = one per OS user; last install wins the command prefix; uninstall from any account removes it.
+- Uninstall removes `index.ts` first; it cannot (a running Pi holds it) -> removes nothing, says close every Pi, exits non-zero (`sinter.py install`: Check: FAIL).
 - Installed set: source list in `sessions_pi_session_install.py`. Source of truth for shared code: `outside_hook_core.py`; copy equality is tested.
 - `join` refuses until the row's state has `extensionSeenAt` (set by the hook only). No extension = no joined row.
 

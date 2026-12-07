@@ -36,6 +36,8 @@ WROTE = 'Pi session extension ({folder}): wrote {names}.'
 WOULD_REMOVE = 'Pi session extension ({folder}): would remove {names}.'
 REMOVED = 'Pi session extension ({folder}): removed {names}.'
 NOT_REMOVED = 'Pi session extension ({folder}): could not remove {names} (in use?): delete by hand.'
+INDEX_STAYS = ('Pi session extension ({folder}): could not remove index.ts ({error}): removed nothing, so Pi keeps a '
+               'whole extension. A running Pi may hold it: close every running Pi, then run this again.')
 PYTHON_RELATIVE = ('Pi session extension not installed: the Python path "{python}" is not absolute, and the extension '
                    "would run whatever that name finds from the session's folder. Give the full path of a real "
                    'interpreter.')
@@ -55,6 +57,10 @@ class InstallRefused(Exception):
 
 class WriteFailed(InstallRefused):
     """A write of the extension failed partway (WRITE_FAILED): sinter.py install's Check fails on it (T9-M2)."""
+
+
+class RemoveFailed(InstallRefused):
+    """index.ts could not be removed: nothing else was (INDEX_STAYS, N-M1); the caller fails, as for WriteFailed."""
 
 
 def extension_dir(agent: Path) -> Path:
@@ -157,7 +163,9 @@ def install(agent: Path, skill: Path, python: str, prefix: str, *, apply: bool) 
 
 def uninstall(agent: Path, *, apply: bool) -> list[str]:
     """The extension's files out (index.ts first, so Pi stops loading it before its hook goes), then its folder when
-    empty; another file there keeps the folder. Nothing installed -> no line."""
+    empty; another file there keeps the folder. Nothing installed -> no line. index.ts stays -> RemoveFailed, nothing
+    else removed: a config or hook gone under a loaded index.ts blocks every Pi write (N-M1); a later file that stays
+    -> a NOT_REMOVED line, never a raise (A-M7, T9-M1)."""
     folder = extension_dir(agent)
     present = [name for name in reversed(INSTALLED) if (folder / name).is_file()]
     if not present:
@@ -167,8 +175,11 @@ def uninstall(agent: Path, *, apply: bool) -> list[str]:
     left = []
     for name in present:
         try:
-            (folder / name).unlink(missing_ok=True)
-        except OSError:  # A-M7, T9-M1: a line, never a raise (sinter.py uninstall's own lines still print)
+            _remove(folder / name)
+        except OSError as error:  # A-M7, T9-M1: a later file -> a line; index.ts -> stop, all kept (N-M1)
+            if name == 'index.ts':
+                why = error.strerror or error
+                raise RemoveFailed(INDEX_STAYS.format(folder=folder.as_posix(), error=why)) from None
             left.append(name)
     try:
         folder.rmdir()
@@ -193,6 +204,10 @@ def _read(path: Path) -> bytes | None:
         return path.read_bytes()
     except OSError:
         return None
+
+
+def _remove(path: Path) -> None:
+    path.unlink(missing_ok=True)
 
 
 def _write(path: Path, data: bytes) -> None:
