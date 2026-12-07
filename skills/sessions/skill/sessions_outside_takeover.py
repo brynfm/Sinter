@@ -3,7 +3,8 @@
 successor's `pi session join --role R` then takes the role over in one join, under the role's join lock
 (sessions_pi_session.join_own_tree): name, open jobs, grant, its starts and current job move to its row; the old
 row is unbound (`bound` removed under the core lock) and its wake file deleted. Store calls through sessions_store's
-own functions only. Part of sessions.py, one module per area."""
+own functions, but _repoint_waits's two UPDATEs (here, its only caller: j380 M2). Part of sessions.py, one module per
+area."""
 
 from __future__ import annotations
 
@@ -43,7 +44,7 @@ def take_over(conn: Connection, folder: Path, project: Path, holder: dict, own: 
     """In join's open write transaction, under the role's join lock: `holder` (the payload of the row bound to `name`,
     which succeeded_by found marking the caller) hands the role to `own` (the caller's payload). The name and its
     status line (B-M5: doing, its question; else the unlisted old row would hide them); other sessions' status lines
-    and waits on the holder, re-pointed to the successor (sessions_store.repoint_waits); the starts
+    and waits on the holder, re-pointed to the successor (_repoint_waits); the starts
     of the coordinator's open day and every start under the moved grant's stamp, whatever its day (a roll carries a
     grant unchanged; review I1), stamps kept: clearance neither resets nor leaks; other days' starts stay. The grant
     and the coordinator's plan items for the holder (as merge; review M6), written before the jobs move (its queue as
@@ -69,7 +70,7 @@ def take_over(conn: Connection, folder: Path, project: Path, holder: dict, own: 
                                'status': holder.get('status') or own.get('status'), 'updatedAt': stamp}, stamp)
     if data is not None:
         _write_coordinator(conn, data, old_row, new_row, name, stamp)
-    store.repoint_waits(conn, old_row, new_row)  # a Claude session's status --on / wait on the role (Outside scope 1)
+    _repoint_waits(conn, old_row, new_row)  # a Claude session's status --on / wait on the role (Outside scope 1)
     gone, into = store.key_of(conn, old_row), store.key_of(conn, new_row)
     if gone is not None and into is not None:
         current = store.current_job(conn, gone)
@@ -80,6 +81,17 @@ def take_over(conn: Connection, folder: Path, project: Path, holder: dict, own: 
     if not outside_rows.write_bound(folder, old_row, project, None, check=lambda state: marks(state, new_row)):
         raise NameBound(bound_text)
     return cleared
+
+
+def _repoint_waits(conn: Connection, old_id: str, new_id: str) -> None:
+    """Every status line stuck on conversation `old_id`, and every wait on it, now on `new_id` (a Pi takeover: the
+    role moved rows), in the caller's transaction. Both together: wait --done clears a line only while it names the
+    wait's row."""
+    into = store.key_of(conn, new_id)
+    with store.classified(conn.path):
+        conn.execute('UPDATE statuses SET stuck_on = ? WHERE stuck_on = ?', (new_id, old_id))
+        conn.execute('UPDATE waits SET on_id = ?, on_session = COALESCE(?, on_session) WHERE on_id = ?',
+                     (new_id, into, old_id))
 
 
 def _write_coordinator(conn: Connection, data: dict, old_row: str, new_row: str, name: str, stamp: str) -> None:
