@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +30,10 @@ PROJECTS_ROOT_KEY = 'projects-root'  # digest of the sorted names beside the rep
 REPO_STATUS_KEY = 'repo-status'  # digest of the repo's `git status --porcelain`: another session's edit = a change
 STATUS_MATCHES = statusing.format_status(dict.fromkeys(statusing.LISTS, []))[0]  # `sinter.py status`, nothing differs
 WITHHELD = 'witness key changed (withheld: {labels})'
+WITHHELD_KEY = 'witness key changed: {key} (withheld: {labels})'  # m7: plain key category kept
+KEY_CATEGORY = re.compile(r'changed ([a-z][a-z-]*):')
+SPAN_KEYS = (PROJECTS_ROOT_KEY, REPO_STATUS_KEY)
+SPAN_HINT = ' (spans probe + live: another session changing the main tree also counts; rerun with none)'
 
 Run = Callable[..., subprocess.CompletedProcess]
 
@@ -160,7 +165,13 @@ def screen_witness_lines(lines: Sequence[str], redactor: Redactor, roots: ScrubR
     for line in lines:
         text = scrub(line, redactor, roots)
         hits = keep_hits(text, redactor, roots)
-        screened.append(WITHHELD.format(labels=', '.join(sorted(set(hits)))) if hits else text)
+        if hits:
+            labels = ', '.join(sorted(set(hits)))
+            key = KEY_CATEGORY.match(text)
+            text = WITHHELD_KEY.format(key=key.group(1), labels=labels) if key else WITHHELD.format(labels=labels)
+        elif any(text.startswith(f'changed {span}:') for span in SPAN_KEYS):
+            text += SPAN_HINT
+        screened.append(text)
     return screened
 
 

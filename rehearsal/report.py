@@ -157,13 +157,43 @@ def _write_all(folder: Path, texts: dict[str, str]) -> None:
         raise
 
 
+def report_texts(verdict: str, criteria: list[Criterion], conversation: Conversation, meta: ReportMeta,
+                 scrubber: Callable[[str], str]) -> dict[str, str]:
+    """Final scrubbed texts by file name: `report.md`, `stream.jsonl`."""
+    return {REPORT_NAME: scrubber(_clean(_report_text(verdict, criteria, conversation, meta, scrubber))),
+            STREAM_NAME: scrubber(_clean(''.join(line + '\n' for line in conversation.kept_lines)))}
+
+
+def keep_hit_lines(texts: dict[str, str], keep_check: Callable[[str], list[str]]) -> list[str]:
+    """'<name>: <labels> at line(s) n, ...' per text the keep check hits; labels and numbers only, never content."""
+    out = []
+    for name, text in texts.items():
+        if not keep_check(text):
+            continue
+        labels: dict[str, None] = {}
+        numbers = []
+        for number, line in enumerate(text.splitlines(), 1):
+            hits = keep_check(line)
+            if hits:
+                labels.update(dict.fromkeys(hits))
+                numbers.append(str(number))
+        if not numbers:  # hit spans lines
+            out.append(f'{name}: {", ".join(keep_check(text))} (across lines)')
+            continue
+        out.append(f'{name}: {", ".join(labels)} at line{"s" if len(numbers) > 1 else ""} {", ".join(numbers)}')
+    return out
+
+
+def write_checked(folder: Path, texts: dict[str, str], keep_check: Callable[[str], list[str]]) -> Path | None:
+    """Every text written to folder -> its first file's path; a keep-check hit on any -> None, nothing written."""
+    if any(keep_check(text) for text in texts.values()):
+        return None
+    _write_all(Path(folder), texts)
+    return Path(folder) / next(iter(texts))
+
+
 def write_report(folder: Path, verdict: str, criteria: list[Criterion], conversation: Conversation, meta: ReportMeta,
                  scrubber: Callable[[str], str], keep_check: Callable[[str], list[str]]) -> Path | None:
     """`report.md` + `stream.jsonl` in folder -> report.md's path; a keep-check hit on either final text -> None and
     nothing written (folder not even made): caller sets FAIL "keep check hit; nothing kept" (I6)."""
-    texts = {REPORT_NAME: scrubber(_clean(_report_text(verdict, criteria, conversation, meta, scrubber))),
-             STREAM_NAME: scrubber(_clean(''.join(line + '\n' for line in conversation.kept_lines)))}
-    if any(keep_check(text) for text in texts.values()):
-        return None
-    _write_all(Path(folder), texts)
-    return Path(folder) / REPORT_NAME
+    return write_checked(folder, report_texts(verdict, criteria, conversation, meta, scrubber), keep_check)

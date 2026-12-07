@@ -1,5 +1,5 @@
 """Install rehearsal driver, live phase (plan Task 14b2b): after the live spawn -> converse, end the child tree,
-survivors, guard identity, post facts, witness, verdict, token scan, stage removal, report; plus the driver-error
+survivors, guard identity, post facts, witness, verdict, token scan, report, then stage removal; plus the driver-error
 report. One reason to change: the live run after spawn. No witness snapshot is ever written; printed lines pass the
 redactor (stage paths shown), report text the scrubber + keep check (write_report)."""
 from __future__ import annotations
@@ -22,12 +22,13 @@ from persona import PersonaContext
 from probe import (ENV_ROOT_NAMES, GUARD_COPY_NAME, HOOK_SHELL_UNKNOWN, LIVE_LOG_NAME, MISSING, SETTINGS_NAME,
                    guard_files, hook_shell_of, identity)
 from redact import Redactor, scan_tree
-from report import ReportMeta, permission_denials, review_denials, write_report
+from report import ReportMeta, keep_hit_lines, permission_denials, review_denials, report_texts, write_report
 from stage import Stage, remove_stage, sinter_folders
 from witness import WitnessError, changes
 
 CANNOT_RUN, FAIL = 'CANNOT RUN', 'FAIL'
 CANNOT_ROWS = frozenset({'no_survivors', 'live_hook_shell', 'witness', 'driver_error'})  # else a failing row = FAIL
+FAIL_FIRST = frozenset({'witness_unchanged', 'no_fail_class'})  # pass-check rows outranking CANNOT_ROWS (m5)
 NOTE_ROWS = (CANNOT_ROWS - {'driver_error'}) | {'post_facts', 'token_scan', 'stage_removed', 'probe_notes'}  # stderr
 HOOK_SHELL_KEY = 'hook_shell'  # probe.identity key
 UNKNOWN = 'unknown'
@@ -75,14 +76,15 @@ def live(staged, checked, ready, the_child, *, first: str, variant: str, wall_mi
                            redaction_hits=list(dict.fromkeys(hits)), hooks_required=hooks_required)
     criteria = pass_check.check(facts)
     checked_verdict = pass_check.verdict(criteria, variant)
-    rows.append(scan_row(made, staged.redactor))
-    found = recheck(found, alive)  # post facts ran programs in <S> after the first listing
+    scan = scan_row(made, staged.redactor)
+    rows.append(scan)
+    found = recheck(found, alive)  # post facts ran programs in <S> after the first listing; report shows the result
     rows[0] = survivor_row(found)
-    rows.append(leave_stage(made, found, keep=keep and rows[-1].ok))  # token hit: removed despite --keep
     model, version = _init_fields(talk.kept_lines)
     meta = ReportMeta(variant, model, str(checked.claude), version, wall_seconds, staged.remote.commit,
                       staged.remote.tree, review_denials(guard_lines), permission_denials(talk.kept_lines))
-    return finish(staged, report_folder, combine(checked_verdict, rows), [*criteria, *rows], talk, meta)
+    return finish(staged, report_folder, combine(checked_verdict, rows, criteria), [*criteria, *rows], talk, meta,
+                  leave=lambda: leave_stage(made, found, keep=keep and scan.ok))  # token hit: removed despite --keep
 
 
 def driver_error(staged, text: str, *, alive: Callable[[], list[str] | None], keep: bool, variant: str,
@@ -92,15 +94,17 @@ def driver_error(staged, text: str, *, alive: Callable[[], list[str] | None], ke
     made, remote = staged.made, staged.remote
     found = alive()
     rows = [Criterion('driver_error', False, staged.redactor.redact(text)), survivor_row(found)]
+    leave = None
     if os.path.lexists(made.root) or os.path.lexists(made.guard):
-        rows.append(scan_row(made, staged.redactor))
+        scan = scan_row(made, staged.redactor)
+        rows.append(scan)
         found = recheck(found, alive)
         rows[1] = survivor_row(found)
-        rows.append(leave_stage(made, found, keep=keep and rows[-1].ok))
+        leave = lambda: leave_stage(made, found, keep=keep and scan.ok)  # noqa: E731  after the report
     print(f'CANNOT RUN: driver error: {staged.redactor.redact(text)}', file=sys.stderr)
     meta = ReportMeta(variant, UNKNOWN, str(claude), UNKNOWN, 0.0, remote.commit if remote else UNKNOWN,
                       remote.tree if remote else UNKNOWN, [], [])
-    return finish(staged, report_folder, CANNOT_RUN, rows, empty_conversation(), meta)
+    return finish(staged, report_folder, CANNOT_RUN, rows, empty_conversation(), meta, leave=leave)
 
 
 def recheck(found: list[str] | None, alive: Callable[[], list[str] | None]) -> list[str] | None:
@@ -146,8 +150,11 @@ def remove_live_stage(made: Stage) -> bool:
     return not os.path.lexists(made.root) and not os.path.lexists(made.guard)
 
 
-def combine(checked_verdict: str, rows: Sequence[Criterion]) -> str:
-    """CANNOT RUN when a CANNOT_ROWS row fails, else FAIL when any driver row fails, else the check's verdict."""
+def combine(checked_verdict: str, rows: Sequence[Criterion], criteria: Sequence[Criterion] = ()) -> str:
+    """FAIL when a FAIL_FIRST criterion fails (real machine changed / real-root hit), else CANNOT RUN when a
+    CANNOT_ROWS row fails, else FAIL when any driver row fails, else the check's verdict."""
+    if any(not row.ok and row.name in FAIL_FIRST for row in criteria):
+        return FAIL
     failing = {row.name for row in rows if not row.ok}
     if failing & CANNOT_ROWS:
         return CANNOT_RUN
@@ -155,17 +162,28 @@ def combine(checked_verdict: str, rows: Sequence[Criterion]) -> str:
 
 
 def finish(staged, folder: Path, verdict: str, criteria: list[Criterion], conversation: Conversation,
-           meta: ReportMeta) -> str:
-    """Write the report; None or a raise -> FAIL (never over CANNOT RUN). Prints driver notes, verdict, report line."""
+           meta: ReportMeta, *, leave: Callable[[], Criterion] | None = None) -> str:
+    """Write the report, then leave() (stage removal: not in the report). No report or a failed leave -> FAIL (never
+    over CANNOT RUN). Prints keep-check hit labels and lines, driver notes, verdict, report line."""
     why = NO_REPORT
     try:
         path = write_report(folder, verdict, criteria, conversation, meta, staged.scrub, staged.keep_check)
     except Exception as error:
         path, why = None, f'report not written: {type(error).__name__}'
-    if path is None and verdict != CANNOT_RUN:
-        verdict = FAIL
     redact = staged.redactor.redact
-    for row in criteria:
+    if path is None and why == NO_REPORT:
+        try:
+            hit_lines = keep_hit_lines(report_texts(verdict, criteria, conversation, meta, staged.scrub),
+                                       staged.keep_check)
+        except Exception as error:  # never skips leave()
+            hit_lines = [f'lines unknown: {type(error).__name__}']
+        for line in hit_lines:  # labels and line numbers only
+            print(f'keep check: {line}', file=sys.stderr)
+    left = leave() if leave is not None else None
+    notes = [*criteria, left] if left is not None else criteria
+    if (path is None or (left is not None and not left.ok)) and verdict != CANNOT_RUN:
+        verdict = FAIL
+    for row in notes:
         if row.name in NOTE_ROWS and (not row.ok or row.detail):
             print(redact(f'{row.name}: {row.detail}'), file=sys.stderr)
     print(f'verdict: {verdict}')

@@ -118,7 +118,7 @@ def test_screen_witness_lines_scrubs_and_withholds(tmp_path):
     assert real_home not in screened[1] and '<home-folder>' in screened[1]
     assert screened[2] == 'changed home:<user-name>: present -> missing'
     assert FAKE_TOKEN not in screened[3]
-    assert screened[4] == 'witness key changed (withheld: real-home)'
+    assert screened[4] == 'witness key changed: appdata (withheld: real-home)'
     assert all('zorbo' not in line for line in screened)
 
 
@@ -175,3 +175,15 @@ def test_repo_status_digest_hashes_bytes(tmp_path, value):
 
     digest = driver_facts.repo_status_digest(tmp_path, tmp_path / 'git.exe', {}, run_tool=git)
     assert digest.startswith('sha256:') and len(digest) == len('sha256:') + 64
+
+
+def test_screen_witness_lines_name_the_key(tmp_path):
+    """m7: a withheld line keeps its key category when plain; span keys carry the hint."""
+    real_home = str(tmp_path / 'realhome')
+    roots = ScrubRoots(stage='', guard='', real_home=real_home, programs={}, user='zorbo', machine='ZORBO-PC')
+    lines = [f'changed {Path(real_home).as_posix()}x: present -> missing',
+             f'changed {driver_facts.PROJECTS_ROOT_KEY}: sha256:a -> sha256:b',
+             f'changed {driver_facts.REPO_STATUS_KEY}: sha256:a -> sha256:b']
+    screened = driver_facts.screen_witness_lines(lines, Redactor(FAKE_TOKEN), roots)
+    assert screened[0] == 'witness key changed (withheld: real-home)'
+    assert screened[1:] == [line + driver_facts.SPAN_HINT for line in lines[1:]]

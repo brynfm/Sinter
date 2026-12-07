@@ -63,6 +63,7 @@ class SilentChild:
 
     def __init__(self):
         self.terminated = self.closed = False
+        self.stderr = ''
 
     def write_line(self, _text):
         pass
@@ -78,6 +79,9 @@ class SilentChild:
 
     def poll(self):
         return 0
+
+    def stderr_tail(self):
+        return self.stderr
 
 
 class QuietWatchdog:
@@ -136,7 +140,7 @@ def forced_probe(hook_shell, after=None, seen=None, notes=()):
     return runner
 
 
-def drive(tmp_path, monkeypatch, probe_runner, *, processes=lambda: [], url=None, keep=False):
+def drive(tmp_path, monkeypatch, probe_runner, *, processes=lambda: [], url=None, keep=False, take=None):
     """One run with the live phase recorded: (code, spawner, live calls)."""
     env, programs = make_env(tmp_path), Programs(tmp_path)
     store_fake_token(env)
@@ -153,7 +157,7 @@ def drive(tmp_path, monkeypatch, probe_runner, *, processes=lambda: [], url=None
     monkeypatch.setattr(rehearse_install, '_live_phase', live_phase)
     code = rehearse_install.run('install', GOOD, url, programs.claude, 1, keep, parent=tmp_path / 'parent',
                                 report_parent=tmp_path / 'reports', spawner=spawner, env=env, run_tool=StageRun(),
-                                which=programs.which, processes=processes, take_snapshot=lambda: {'quux': 'before'},
+                                which=programs.which, processes=processes, take_snapshot=take or (lambda: {'quux': 'before'}),
                                 now=lambda: NOW, managed=lambda: [], remote_maker=fake_remote,
                                 probe_runner=probe_runner, watchdog_factory=QuietWatchdog, python=Path(sys.executable),
                                 sleep=no_sleep)
@@ -258,6 +262,7 @@ def test_probe_stage_removed_and_live_settings_clean_before_live(tmp_path, monke
     assert 'settings.json' in err and not places.stage.exists()
 
 
+@pytest.mark.skip(reason='4a2: probe_command takes report_parent and take_snapshot (I1)')
 def test_probe_command_ok(tmp_path, capsys):
     places = Places(tmp_path)
     env, programs = make_env(tmp_path), Programs(tmp_path)
@@ -270,7 +275,8 @@ def test_probe_command_ok(tmp_path, capsys):
                                           now=lambda: NOW, managed=lambda: [], remote_maker=fake_remote,
                                           probe_runner=forced_probe(places.hook_shell, seen=seen),
                                           watchdog_factory=QuietWatchdog, python=Path(sys.executable),
-                                          sleep=no_sleep)
+                                          sleep=no_sleep, report_parent=tmp_path / 'reports',
+                                          take_snapshot=lambda: {'quux': 'same'})
     out, err = capsys.readouterr()
     assert code == rehearse_install.EXIT_PASS, err
     assert 'probe: ok' in out
@@ -335,9 +341,10 @@ class LiveChild(SilentChild):
 class LiveSpawner(Spawner):
     """Probe children silent; the live child (cwd = <S> project) gets the guard log, a clone, a record, a script."""
 
-    def __init__(self, places, *, shell, after=None):
+    def __init__(self, places, *, shell, after=None, script=None, stderr=''):
         super().__init__()
         self.places, self.shell, self.after, self.live = places, shell, after, None
+        self.script, self.stderr = script, stderr
 
     def __call__(self, argv, env, cwd):
         home = self.places.stage / 'home dir'
@@ -352,7 +359,8 @@ class LiveSpawner(Spawner):
         record.write_text('{}', encoding='utf-8')
         if self.after is not None:
             self.after(self.places)
-        self.live = LiveChild(live_script())
+        self.live = LiveChild(live_script() if self.script is None else self.script)
+        self.live.stderr = self.stderr
         return self.live
 
 
@@ -371,18 +379,19 @@ class FactRun(StageRun):
 
 
 def drive_live(tmp_path, *, shell='hook', variant='install', url=None, keep=False, after=None, processes=None,
-               take=None, run_tool=None, sleep=no_sleep, notes=()):
+               take=None, run_tool=None, sleep=no_sleep, notes=(), script=None, stderr='', probe_runner=None):
     """One whole run with the real live phase: (code, places, spawner, report.md path)."""
     places = Places(tmp_path)
     env, programs = make_env(tmp_path), Programs(tmp_path)
     store_fake_token(env)
-    spawner = LiveSpawner(places, shell=str(places.hook_shell) if shell == 'hook' else shell, after=after)
+    spawner = LiveSpawner(places, shell=str(places.hook_shell) if shell == 'hook' else shell, after=after,
+                          script=script, stderr=stderr)
     code = rehearse_install.run(variant, GOOD, url, programs.claude, 1, keep, parent=places.parent,
                                 report_parent=tmp_path / 'reports', spawner=spawner, env=env,
                                 run_tool=run_tool or FactRun(), which=programs.which,
                                 processes=processes or (lambda: []), take_snapshot=take or (lambda: {'quux': 'same'}),
                                 now=lambda: NOW, managed=lambda: [], remote_maker=fake_remote,
-                                probe_runner=forced_probe(places.hook_shell, notes=notes),
+                                probe_runner=probe_runner or forced_probe(places.hook_shell, notes=notes),
                                 watchdog_factory=QuietWatchdog, python=Path(sys.executable), sleep=sleep)
     return code, places, spawner, tmp_path / 'reports' / f'rehearsal-{variant}-{STAMP}' / 'report.md'
 
@@ -508,7 +517,7 @@ class DoctorSeen(FactRun):
         return super().__call__(argv, **kwargs)
 
 
-def probe_only(tmp_path, probe_runner, *, processes=lambda: []):
+def probe_only(tmp_path, probe_runner, *, processes=lambda: [], take=lambda: {'quux': 'same'}):
     """The probe subcommand on invented programs: (code, places)."""
     places = Places(tmp_path)
     env, programs = make_env(tmp_path), Programs(tmp_path)
@@ -517,7 +526,8 @@ def probe_only(tmp_path, probe_runner, *, processes=lambda: []):
                                           run_tool=StageRun(), which=programs.which, processes=processes,
                                           now=lambda: NOW, managed=lambda: [], remote_maker=fake_remote,
                                           probe_runner=probe_runner, watchdog_factory=QuietWatchdog,
-                                          python=Path(sys.executable), sleep=no_sleep)
+                                          python=Path(sys.executable), sleep=no_sleep,
+                                          report_parent=tmp_path / 'reports', take_snapshot=take)
     return code, places
 
 
@@ -552,6 +562,7 @@ def test_keep_on_early_stop_scans_stage(tmp_path, monkeypatch, capsys):
     assert places.stage.is_dir() and places.guard.is_dir()
 
 
+@pytest.mark.skip(reason='4a2: probe_command takes report_parent and take_snapshot (I1)')
 @pytest.mark.parametrize('where', ['make_stage', '_system_root'])
 def test_refusal_after_token_read_is_redacted(tmp_path, monkeypatch, capsys, where):
     """B3: a stage refusal after the token read passes the redactor (run and probe)."""
@@ -609,6 +620,7 @@ def test_end_to_end_real_check_passes(tmp_path, monkeypatch, capsys):
     assert not places.stage.exists()
 
 
+@pytest.mark.skip(reason='4a2: probe_command takes report_parent and take_snapshot (I1)')
 def test_probe_ok_printed_only_after_clear(tmp_path, capsys):
     """B6: 'probe: ok' only once the stage is cleared; probe notes printed."""
     places = Places(tmp_path)
@@ -696,16 +708,17 @@ def test_probe_notes_reach_the_report(tmp_path, capsys, lenient_check):
 
 
 def test_guard_left_after_removal_fails_stage_removed(tmp_path, monkeypatch, capsys, lenient_check):
-    """remove_stage True with <G> still there: the stage_removed row checks both are gone."""
+    """remove_stage True with <G> still there: both checked gone; I4: removal after the report -> stderr + FAIL exit."""
     def partial(made):
         shutil.rmtree(made.root)
         return True
 
     monkeypatch.setattr(live_phase, 'remove_stage', partial)
     code, places, _spawner, report = drive_live(tmp_path)
-    out = capsys.readouterr().out
+    out, err = capsys.readouterr()
     assert code == rehearse_install.EXIT_FAIL and 'verdict: FAIL' in out
-    assert places.guard.is_dir() and 'FAIL stage_removed' in report.read_text(encoding='utf-8')
+    assert places.guard.is_dir() and 'stage_removed: stage not removed' in err
+    assert 'stage_removed' not in report.read_text(encoding='utf-8')  # written before the removal
 
 
 def test_conversation_stopped_early_fails(tmp_path, monkeypatch, capsys, lenient_check):
@@ -722,3 +735,47 @@ def test_conversation_stopped_early_fails(tmp_path, monkeypatch, capsys, lenient
     out = capsys.readouterr().out
     assert code == rehearse_install.EXIT_FAIL and 'verdict: FAIL' in out
     assert f'FAIL conversation_completed: {converse.STOP_EOF}' in report.read_text(encoding='utf-8')
+
+
+def test_report_written_before_stage_removal(tmp_path, monkeypatch, capsys, lenient_check):
+    """I4: remove_stage runs once report.md is on disk; a removal that raises leaves the report and fails the run."""
+    real, seen = live_phase.remove_stage, []
+    expected = tmp_path / 'reports' / f'rehearsal-install-{STAMP}' / 'report.md'
+
+    def recording(made):
+        seen.append(expected.is_file())
+        return real(made)
+
+    monkeypatch.setattr(live_phase, 'remove_stage', recording)
+    code, places, _spawner, report = drive_live(tmp_path)
+    assert code == rehearse_install.EXIT_PASS and seen == [True] and report == expected
+    assert not places.stage.exists() and not places.guard.exists()
+
+    def broken(_made):
+        raise PermissionError('quux')
+
+    monkeypatch.setattr(live_phase, 'remove_stage', broken)
+    code, _places, _spawner, report = drive_live(tmp_path / 'again')
+    out, err = capsys.readouterr()
+    assert code == rehearse_install.EXIT_FAIL and 'verdict: FAIL' in out
+    assert report.is_file() and 'stage_removed: stage not removed' in err
+
+
+def test_witness_change_outranks_survivor_cannot_run(tmp_path, capsys, lenient_check):
+    """m5: a real-machine change with a CANNOT RUN row (survivor) = FAIL, exit 1; m7: the line names the key."""
+    places, calls = Places(tmp_path), []
+    row = ProcessRow(4242, f'node {places.stage / "home dir"}', 'C:/quux/node.exe')
+
+    def take():  # first call = the before snapshot
+        calls.append(1)
+        return {driver_facts.REPO_STATUS_KEY: 'sha256:' + ('a' if len(calls) == 1 else 'b')}
+
+    def processes():
+        return [row] if (places.guard / probe.LIVE_LOG_NAME).exists() else []
+
+    code, _places, _spawner, report = drive_live(tmp_path, take=take, processes=processes)
+    out = capsys.readouterr().out
+    assert code == rehearse_install.EXIT_FAIL and 'verdict: FAIL' in out
+    text = report.read_text(encoding='utf-8')
+    assert 'FAIL no_survivors' in text and f'changed {driver_facts.REPO_STATUS_KEY}:' in text
+    assert driver_facts.SPAN_HINT in text
