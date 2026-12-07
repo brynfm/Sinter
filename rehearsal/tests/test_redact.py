@@ -92,6 +92,47 @@ def test_public_prefix_windows_masked_but_no_hit(redactor):
     assert 'sk-ant' not in redact.LABELS
 
 
+def test_base64_windows_of_a_partial_encoding_hit(redactor):
+    """Final fix 2 M1: 16-char windows over each encoded form: part of the token encoded still hits."""
+    for start in range(20, 23):  # every byte alignment
+        part = base64.b64encode(FAKE_TOKEN[start:start + 24].encode()).decode()
+        assert any(label.startswith('base64-') for label in redactor.hits(f'x {part} y')), start
+        assert part[4:20] not in redactor.redact(f'x {part} y')
+
+
+def test_wrapped_base64_masked_across_line_breaks(redactor):
+    """M1: 76-col wrapped base64 (and its JSON-escaped form): the chars past a break are masked too."""
+    core = base64.b64encode(FAKE_TOKEN.encode()[:51]).decode()  # offset 0: whole 3-byte groups
+    wrapped = base64.encodebytes(b'z' * 12 + FAKE_TOKEN.encode() + b'z' * 30).decode()  # token at col 16
+    assert wrapped.split('\n')[1].startswith(core[60:68])
+    for text in (wrapped, json.dumps({'out': wrapped})):
+        assert 'base64-0' in redactor.hits(text)
+        assert core[60:68] not in redactor.redact(text)
+    narrow = '\n'.join(core[index:index + 12] for index in range(0, len(core), 12))
+    assert 'base64-0' in redactor.hits(narrow)
+
+
+def test_nul_interleaved_token_hits_and_is_masked(redactor):
+    """M5: UTF-16 or NUL-interleaved token text in a stream line."""
+    wide = f'x {FAKE_TOKEN} y'.encode('utf-16-le').decode('latin-1')
+    assert 'exact' in redactor.hits(wide)
+    cleaned = redactor.redact(wide)
+    assert FAKE_TOKEN[20:20 + redact.WINDOW] not in cleaned.replace('\x00', '')
+    assert cleaned.replace('\x00', '').startswith('x ')
+
+
+@pytest.mark.parametrize('tag', ['api03-', 'admin01-'])
+def test_any_key_kind_public_prefix_is_no_hit(tag):
+    """Ledger T9: `sk-ant-` + a lowercase tag + digits is a public start, whatever the kind."""
+    public = 'sk-' + 'ant-' + tag
+    secret = public + 'Ab3dEf6hIj9lMn2pQr5tUv8xYz1bCd4fGh7jKl0n'
+    active = redact.Redactor(secret)
+    assert active.hits(f'docs say {public}...') == []
+    assert public[:redact.WINDOW] not in active.redact(f'docs say {public}...')
+    assert active.hits(public + secret[len(public):len(public) + 3]) == ['window']
+    assert active.hits(secret) == ['exact']
+
+
 def test_no_tracked_file_holds_a_token_shape():
     """The publish tree reaches the child's clone under <S>: a token-shaped literal there would FAIL scan_tree."""
     git = shutil.which('git')
@@ -169,6 +210,24 @@ def test_scan_tree_reports_a_folder_it_cannot_list(tmp_path, redactor, monkeypat
 
     monkeypatch.setattr(os, 'scandir', scandir)
     assert redact.scan_tree(tmp_path, redactor) == [locked]
+
+
+def test_scan_tree_reports_folder_links(tmp_path, redactor):
+    """Ledger T9: a folder link (junction, symlink) leads outside the tree: a hit, never followed."""
+    root, elsewhere = tmp_path / 'root', tmp_path / 'elsewhere'
+    root.mkdir()
+    elsewhere.mkdir()
+    (elsewhere / 'clean.txt').write_text('nothing', encoding='utf-8')
+    link = root / 'linked'
+    if sys.platform == 'win32':
+        import _winapi
+        _winapi.CreateJunction(str(elsewhere), str(link))
+    else:
+        os.symlink(elsewhere, link, target_is_directory=True)
+    try:
+        assert redact.scan_tree(root, redactor) == [link]
+    finally:
+        os.rmdir(link) if sys.platform == 'win32' else os.unlink(link)
 
 
 def test_scan_tree_missing_root_is_a_hit(tmp_path, redactor):

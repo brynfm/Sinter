@@ -17,6 +17,7 @@ WINDOW = 12
 MARK = '[REDACTED]'
 SK_ANT = re.compile(r'sk-ant-[A-Za-z0-9_-]{8,}')  # masked by redact, never a hit: other keys' shape, no leak
 PUBLIC_PREFIX = 'sk-' + 'ant-oat01-'  # every OAuth token's public start; split: no tracked token-shaped literal
+PUBLIC_PREFIX_FORM = re.compile(re.escape('sk-' + 'ant-') + '[a-z]+[0-9]+-')  # any key kind's start (oat01, api03)
 LABELS = ('exact', 'window', 'base64-0', 'base64-1', 'base64-2', 'url')
 _MASK_ONLY = ('public-window', 'sk-ant')
 FIXED_NAMES = ('dev', 'home dir', 'some-project', 'sinter-rehearsal', 'rehearsal', 'rehearsal-pc', 'sinter', 'users')
@@ -27,6 +28,11 @@ USER_PLACEHOLDER = '<user-name>'
 MACHINE_PLACEHOLDER = '<machine-name>'
 UNPRINTABLE = '<unprintable>'
 _BASE64_CORE_MIN = 8  # shorter cores match by chance
+_BASE64_WINDOW = 16  # final fix 2 M1: windows over each encoded form; 12 token bytes
+# a run of base64 characters, line breaks (raw or JSON-escaped) between: 76-col wrapped output reads as one run
+_BASE64_RUN = re.compile(r'[A-Za-z0-9+/_-]+(?:(?:\r?\n|\\r\\n|\\n)[A-Za-z0-9+/_-]+)*')
+_BASE64_BREAK = re.compile(r'\r|\n|\\r|\\n')
+_NUL = re.compile('\x00+')
 
 
 class SpawnFailed(Exception):
@@ -43,15 +49,28 @@ def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return merged
 
 
+def _kept(text: str, start: int, end: int, dropped: re.Pattern[str]) -> tuple[str, list[int]]:
+    """text[start:end] without `dropped` matches; positions[k] = index in text of kept char k."""
+    pieces, positions, position = [], [], start
+    for match in dropped.finditer(text, start, end):
+        pieces.append(text[position:match.start()])
+        positions.extend(range(position, match.start()))
+        position = match.end()
+    pieces.append(text[position:end])
+    positions.extend(range(position, end))
+    return ''.join(pieces), positions
+
+
 def _literal_pattern(forms: list[str]) -> re.Pattern[str] | None:
     unique = sorted(set(form for form in forms if form), key=len, reverse=True)
     return re.compile('|'.join(re.escape(form) for form in unique)) if unique else None
 
 
 class Redactor:
-    """Redaction rule (I-5): exact value, every WINDOW-char window, base64 at 3 byte offsets (standard and URL-safe
-    alphabets), URL-encoded forms, `sk-ant-` + 8 or more token chars -> MARK. `hits` labels LABELS only: a window
-    wholly inside PUBLIC_PREFIX and the `sk-ant-` shape are masked but never a hit (any doc names the prefix)."""
+    """Redaction rule (I-5): exact value, every WINDOW-char window, every _BASE64_WINDOW-char window of base64 at 3
+    byte offsets (standard and URL-safe alphabets; line breaks inside ignored), URL-encoded forms, `sk-ant-` + 8 or
+    more token chars -> MARK; text with NULs (UTF-16) is checked NUL-stripped too. `hits` labels LABELS only: a window
+    wholly inside the secret's PUBLIC_PREFIX_FORM start and the `sk-ant-` shape are masked but never a hit."""
 
     def __init__(self, secret: str) -> None:
         if not secret:
@@ -60,18 +79,27 @@ class Redactor:
         self._window_width = width
         self._exact = re.compile(re.escape(secret))
         windows = {secret[index:index + width] for index in range(len(secret) - width + 1)}
-        public = PUBLIC_PREFIX if secret.startswith(PUBLIC_PREFIX) else ''
+        public = prefix.group(0) if (prefix := PUBLIC_PREFIX_FORM.match(secret)) else ''
         self._public_windows = {public[index:index + width] for index in range(len(public) - width + 1)}
         # lookahead: overlapping windows all found, so a run of them merges into one span
         self._windows = re.compile('(?=(' + '|'.join(re.escape(window) for window in sorted(windows)) + '))')
         raw = secret.encode('utf-8')
-        self._base64: list[tuple[str, re.Pattern[str] | None]] = []
+        public_bytes = len(public.encode('utf-8'))
+        self._base64: dict[int, dict[str, str]] = {}  # width -> window -> label ('public-window': mask only)
         for offset in range(3):
-            core = raw[(3 - offset) % 3:]  # secret starting at byte offset mod 3 -> its core starts a 3-byte group
+            first = (3 - offset) % 3  # secret starting at byte offset mod 3 -> its core starts a 3-byte group
+            core = raw[first:]
             core = core[:len(core) - len(core) % 3]
-            forms = [base64.b64encode(core).decode(), base64.urlsafe_b64encode(core).decode()]
-            forms = [form for form in forms if len(form) >= _BASE64_CORE_MIN]
-            self._base64.append((f'base64-{offset}', _literal_pattern(forms)))
+            for form in (base64.b64encode(core).decode(), base64.urlsafe_b64encode(core).decode()):
+                if len(form) < _BASE64_CORE_MIN:
+                    continue
+                width = min(_BASE64_WINDOW, len(form))
+                windows = self._base64.setdefault(width, {})
+                for index in range(len(form) - width + 1):
+                    last_byte = first + (6 * (index + width) - 1) // 8
+                    label = 'public-window' if last_byte < public_bytes else f'base64-{offset}'
+                    if windows.get(form[index:index + width]) in (None, 'public-window'):
+                        windows[form[index:index + width]] = label
         every = ''.join(f'%{byte:02X}' for byte in raw)
         url_forms = [quote(secret, safe=''), quote_plus(secret, safe=''), every]
         url_forms += [re.sub(r'%[0-9A-F]{2}', lambda match: match.group(0).lower(), form) for form in url_forms]
@@ -88,20 +116,40 @@ class Redactor:
             elif not any(start <= span[0] and span[1] <= end for start, end in exact):  # inside exact = that hit
                 found['window'].append(span)
         found['window'] = _merge(found['window'])
-        for label, pattern in self._base64:
-            if pattern is not None:
-                found[label] = [match.span() for match in pattern.finditer(text)]
+        for label, spans in self._base64_spans(text).items():
+            found[label] += _merge(spans)
         if self._url is not None:
             found['url'] = [match.span() for match in self._url.finditer(text)]
         found['sk-ant'] = [match.span() for match in SK_ANT.finditer(text)]
         return found
 
-    def hits(self, text: str) -> list[str]:
+    def _base64_spans(self, text: str) -> dict[str, list[tuple[int, int]]]:
+        found: dict[str, list[tuple[int, int]]] = {}
+        least = min(self._base64, default=0)
+        for run in _BASE64_RUN.finditer(text):
+            if not least or run.end() - run.start() < least:
+                continue
+            kept, positions = _kept(text, run.start(), run.end(), _BASE64_BREAK)
+            for width, windows in self._base64.items():
+                for index in range(len(kept) - width + 1):
+                    if label := windows.get(kept[index:index + width]):
+                        found.setdefault(label, []).append((positions[index], positions[index + width - 1] + 1))
+        return found
+
+    def _all_spans(self, text: str) -> dict[str, list[tuple[int, int]]]:
         found = self._spans(text)
+        if '\x00' in text:  # final fix 2 M5: UTF-16 / NUL-interleaved text, spans mapped back
+            kept, positions = _kept(text, 0, len(text), _NUL)
+            for label, spans in self._spans(kept).items():
+                found[label] += [(positions[start], positions[end - 1] + 1) for start, end in spans if end > start]
+        return found
+
+    def hits(self, text: str) -> list[str]:
+        found = self._all_spans(text)
         return [label for label in LABELS if found[label]]
 
     def redact(self, text: str) -> str:
-        spans = _merge([span for spans in self._spans(text).values() for span in spans])
+        spans = _merge([span for spans in self._all_spans(text).values() for span in spans])
         pieces, position = [], 0
         for start, end in spans:
             pieces += [text[position:start], MARK]
@@ -223,7 +271,12 @@ def scan_tree(root: Path, redactor: Redactor) -> list[Path]:
     def listing_failed(error: OSError) -> None:
         found.append(Path(error.filename) if error.filename else root)
 
-    for folder, _dirs, files in os.walk(root, onerror=listing_failed):
+    for folder, dirs, files in os.walk(root, onerror=listing_failed):
+        for name in list(dirs):  # ledger T9: a folder link leads outside the tree: a hit, never followed
+            if (link := Path(folder) / name).is_symlink() or link.is_junction():
+                found.append(link)
+                dirs.remove(name)
+
         for name in files:
             path = Path(folder) / name
             try:
