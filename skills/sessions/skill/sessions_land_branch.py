@@ -25,7 +25,7 @@ from sessions_land_state import (NL, LandError, _discard, _retried, _text, commo
                                  write_whole)
 from sessions_outside import PI_BRANCH
 from sessions_outside_rows import PI_HARNESS
-from sessions_pi_clone import MAX_TREE_MB, MIN_FREE_GB, SKIP_LFS  # join's tree's values (sessions_pi_session)
+from sessions_pi_clone import MAX_TREE_MB, MIN_FREE_GB  # join's tree's values (sessions_pi_session)
 from sessions_pi_land import HEX_COMMIT, NO_AUTOSTASH, PROTECTED_LAND, _changed, _name, protected_paths
 from sessions_store import sanitize
 
@@ -344,7 +344,8 @@ def _merge_base(main: Path, head: str, commit: str, target: str) -> str:
 
 def _add_tree(main: Path, tree: Path, commit: str) -> None:
     """The landing tree, detached at the branch-side commit: the Pi branch never checked out, never moved. As join's
-    tree (B2-M1): sessions_room.check_room first (the hook's cap and floor), LFS files kept as pointers."""
+    tree (B2-M1): sessions_room.check_room first (the hook's cap and floor). LFS smudged, unlike join's tree: tests
+    here may read LFS content (ruling T11-f)."""
     refused = sessions_room.check_room(str(main), commit, MAX_TREE_MB, MIN_FREE_GB, ROOM_FIX, shutil.disk_usage)
     if refused is not None:
         raise LandError(2, refused)
@@ -352,7 +353,7 @@ def _add_tree(main: Path, tree: Path, commit: str) -> None:
         tree.parent.mkdir(parents=True, exist_ok=True)
     except OSError as error:
         raise LandError(2, f'Cannot create {tree.parent}: {error}') from None
-    added = run_git(main, 'worktree', 'add', '--detach', str(tree), commit, mutating=True, env=SKIP_LFS)
+    added = run_git(main, 'worktree', 'add', '--detach', str(tree), commit, mutating=True)
     if added.returncode != 0:
         _drop_tree(main, tree)
         raise LandError(2, f'git worktree add {tree} failed: {_text(added.stderr)}')

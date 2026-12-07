@@ -705,8 +705,9 @@ def test_landing_tree_over_the_cap_refused_before_any_tree(repo, monkeypatch):
     assert not branch_land.landing_tree_path(common(repo), ROLE).exists() and only_main_and_pi(repo)
 
 
-def test_landing_tree_keeps_lfs_pointers(repo, monkeypatch):
-    """B2-M1: the landing tree's add runs with GIT_LFS_SKIP_SMUDGE=1, as join's tree: nothing downloaded."""
+def test_landing_tree_smudges_lfs(repo, monkeypatch):
+    """Ruling T11-f: the landing tree's add runs with no GIT_LFS_SKIP_SMUDGE (join's tree keeps pointers): tests there
+    may read LFS content."""
     sha = pi_commit(repo)
     real, adds = branch_land.run_git, []
 
@@ -717,7 +718,7 @@ def test_landing_tree_keeps_lfs_pointers(repo, monkeypatch):
 
     monkeypatch.setattr(branch_land, 'run_git', spy)
     landed(repo, sha)
-    assert adds == [{'GIT_LFS_SKIP_SMUDGE': '1'}]
+    assert adds == [None]
 
 
 @pytest.mark.parametrize('left', ['listed', 'folder only', 'listed, folder gone'])

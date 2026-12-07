@@ -14,7 +14,7 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -96,17 +96,16 @@ class _Holder:
 # -- git --------------------------------------------------------------------------------------------
 
 
-def run_git(folder: Path, *args: str, mutating: bool = False, data: bytes | None = None,
-            env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
+def run_git(folder: Path, *args: str, mutating: bool = False,
+            data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     """git in `folder`, output as bytes; the land modules start git only here. A read is killed after GIT_SECONDS; a
     mutating run (rebase, its abort, merge) has no timeout (killed mid-way it leaves the tree half done) and auto gc
-    off. stdin closed unless `data`: Git for Windows asks y/n on a held file only when it can read an answer. `env`:
-    added to this process's environment (the landing tree's SKIP_LFS)."""
+    off. stdin closed unless `data`: Git for Windows asks y/n on a held file only when it can read an answer."""
     command = ['git', '-c', 'gc.auto=0', *args] if mutating else ['git', *args]
     try:
         return subprocess.run(command, cwd=folder, capture_output=True, input=data,
                               stdin=None if data is not None else subprocess.DEVNULL,
-                              timeout=None if mutating else GIT_SECONDS, env={**os.environ, **env} if env else None,
+                              timeout=None if mutating else GIT_SECONDS,
                               creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
     except OSError as error:
         raise LandError(2, f'Cannot run git in {folder}: {error}') from None
