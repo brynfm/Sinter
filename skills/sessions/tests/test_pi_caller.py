@@ -106,6 +106,14 @@ def test_claude_in_pi_shell_busy_allowed(tmp_path, capsys, monkeypatch):
     assert shown(capsys) == {caller.PI_BOTH_MARKERS}
 
 
+def test_remote_hook_never_blocks_under_both_markers(tmp_path, capsys):
+    """B-M2 (T3-M1): `remote --hook` (PreToolUse on AskUserQuestion) runs as fable and permission hooks do: the
+    both-markers refusal exits 0 with nothing printed, so Claude Code started from a Pi shell keeps its dialogs."""
+    env = {**PI_ENV, 'CLAUDE_CODE_SESSION_ID': SID_A}
+    assert cli(tmp_path, 'remote', '--hook', **env) == 0
+    assert capsys.readouterr().out == ''
+
+
 def test_no_session_id_refused(tmp_path, capsys):
     assert 'ask the model to run it' in caller.PI_NO_SESSION_ID
     for env in ({'PI_CODING_AGENT': 'true'}, {**PI_ENV, 'PI_SESSION_ID': ''}, {**PI_ENV, 'PI_SESSION_ID': '  '}):

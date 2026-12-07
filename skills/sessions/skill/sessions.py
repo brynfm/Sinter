@@ -1274,14 +1274,15 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
          now: datetime | None = None) -> int:
     words = sys.argv[1:] if argv is None else list(argv)
-    if words[:1] in (['fable'], ['permission']) and '--hook' in words:
+    if words[:1] in (['fable'], ['permission'], ['remote']) and '--hook' in words:
         return _hook_main(words, env, now)
     return _main(words, env, now)
 
 
 def _hook_main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) -> int:
-    """`fable --hook` (PreModelSwitch, j116 M14) and `permission --hook` (j123): a non-zero exit would block, so any
-    failure (argument parsing, sessions.py's refusals, a write error) prints nothing and exits 0."""
+    """`fable --hook` (PreModelSwitch, j116 M14), `permission --hook` (j123) and `remote --hook` (PreToolUse on
+    AskUserQuestion; B-M2: the Pi gate's refusal too): a non-zero exit would block, so any failure (argument parsing,
+    sessions.py's refusals, a write error) prints nothing and exits 0."""
     _utf8_output()
     said = io.StringIO()
     try:
