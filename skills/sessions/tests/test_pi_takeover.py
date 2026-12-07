@@ -112,6 +112,18 @@ def test_new_session_takes_over_after_shutdown_mark(board, tmp_path, capsys):
     assert payload(board, OLD) is not None  # the old row stays, for its jobs' history
 
 
+def test_takeover_moves_the_status_line(board, tmp_path):
+    """B-M5: the role's status line (what it does, its question on the user) moves with the name; the old row, now
+    unlisted, keeps none."""
+    assert pi(tmp_path, 'status', '--doing', 'Mapping the coast', chat=OLD) == 0
+    assert pi(tmp_path, 'status', '--stuck', 'which API?', '--on', 'user', chat=OLD) == 0
+    before = payload(board, OLD)['status']
+    assert before['stuck'] == 'which API?' and before['doing'] == 'Mapping the coast'
+    mark()
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    assert payload(board, NEW)['status'] == before and payload(board, OLD)['status'] is None
+
+
 def test_fork_takes_over_after_mark(board, tmp_path):
     """Pi's own /fork (the old runtime ends): the mark names the fork's row id, the hashed form past 61 characters."""
     assert row(FORK) != 'pi-' + FORK and len(row(FORK)) == 64

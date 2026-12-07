@@ -41,7 +41,8 @@ def succeeded_by(folder: Path, row: str, successor: str, project: Path) -> bool:
 def take_over(conn: Connection, folder: Path, project: Path, holder: dict, own: dict, name: str, stamp: str,
               bound_text: str) -> outside_rows.Bound | None:
     """In join's open write transaction, under the role's join lock: `holder` (the payload of the row bound to `name`,
-    which succeeded_by found marking the caller) hands the role to `own` (the caller's payload). The name; the starts
+    which succeeded_by found marking the caller) hands the role to `own` (the caller's payload). The name and its
+    status line (B-M5: doing, its question; else the unlisted old row would hide them); the starts
     of the coordinator's open day and every start under the moved grant's stamp, whatever its day (a roll carries a
     grant unchanged; review I1), stamps kept: clearance neither resets nor leaks; other days' starts stay. The grant
     and the coordinator's plan items for the holder (as merge; review M6), written before the jobs move (its queue as
@@ -61,9 +62,10 @@ def take_over(conn: Connection, folder: Path, project: Path, holder: dict, own: 
     moved = [start for start in starts if (today is not None and start.get('day') == today)
              or (isinstance(granted, str) and start.get('by') == 'grant' and start.get('grant') == granted)]
     store.write_session(conn, {**holder, 'name': None, 'starts': [start for start in starts if start not in moved],
-                               'updatedAt': stamp}, stamp)
+                               'status': None, 'updatedAt': stamp}, stamp)
     store.write_session(conn, {**own, 'name': name, 'pid': None, 'procStart': None, 'cwd': str(project),
-                               'starts': [*(own.get('starts') or []), *moved], 'updatedAt': stamp}, stamp)
+                               'starts': [*(own.get('starts') or []), *moved],
+                               'status': holder.get('status') or own.get('status'), 'updatedAt': stamp}, stamp)
     if data is not None:
         _write_coordinator(conn, data, old_row, new_row, name, stamp)
     gone, into = store.key_of(conn, old_row), store.key_of(conn, new_row)
