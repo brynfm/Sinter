@@ -32,7 +32,7 @@ Row = outside row like an Antigravity chat (`ag`): one implementation, `sessions
 - Closing a Pi row's entry: `backlog done j<id> --note-file F`. Note required when the entry is `from pi:<role>`; it goes to that row's outbox + wake. Other entries ignore the option. Refused names -> fixed text only.
 
 ## Wake
-- Wake file `<pi state>/sessions/<row id>.wake` (empty), written after the DB commit, only on: a grant with clearance left on an open day; a message to the row (outbox post, reverse-path note); the coordinator's clear of an outside job filed for the row. Never on a bare queue. Deleted on leave, release, takeover.
+- Wake file `<pi state>/sessions/<row id>.wake` (empty), written after the DB commit, only on: a grant with clearance left on an open, unpaused day (paused: grant refused); a message to the row (outbox post, reverse-path note); the coordinator's clear of an outside job filed for the row. Never on a bare queue. Deleted on leave, release, takeover.
 - Daily cap per row: `PI_WAKES_PER_DAY` in `sessions_wake_file.py`. Over cap -> no file; the next turn still shows the lines.
 - Failed wake write never fails the verb. Grant line says "starts at once if idle, else at its next turn" or "its Pi session is not running: it sees it when it next runs" (also when it ended cleanly since last seen).
 - Extension watches the folder (`fs.watch`), consumes the file, sends one follow-up turn "run ... pi session inbox". Network or `\\wsl$` paths do not fire. No UI -> next turn, no trigger.
