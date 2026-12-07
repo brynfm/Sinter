@@ -901,6 +901,53 @@ def test_unknown_binding_rewritten_by_the_database(harness, board, hook, tmp_pat
 
 
 @PI_ONLY
+@pytest.mark.parametrize('loss', ['state deleted', 'bound key gone'])
+def test_lost_binding_bound_in_database_fails_closed(harness, joined, hook, tmp_path, loss):
+    """A-I1: the state file gone, or without `bound`, while the database binds the row: replied bound (the extension
+    keeps calling `path`), a placeholder `bound` without a tree written, `path` refuses (join again); join restores."""
+    tree = Path(state(tmp_path)[core.KEY_BOUND][core.BOUND_TREE])
+    (tree / 'src').mkdir(parents=True)
+    inside = str(tree / 'src' / 'a.py')
+    state_path = core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A))
+    if loss == 'state deleted':
+        state_path.unlink()
+    else:
+        state_path.write_text(json.dumps({k: v for k, v in state(tmp_path).items() if k != core.KEY_BOUND}),
+                              encoding='utf-8')
+    before = state_path.read_text(encoding='utf-8') if state_path.exists() else None
+    with core.locked(core.lock_file(state_path)):  # the lock busy: an unlocked read, the database still says bound
+        assert call(hook, harness, tmp_path, 'turn')['bound'] is True
+    assert (state_path.read_text(encoding='utf-8') if state_path.exists() else None) == before
+    assert call(hook, harness, tmp_path, 'turn')['bound'] is True
+    assert state(tmp_path)[core.KEY_BOUND] == {core.BOUND_NAME: harness.name(ROLE), core.BOUND_TREE: ''}
+    refused = path_call(hook, tmp_path, inside, joined)
+    assert refused[0] == 2 and 'join again' in refused[1]
+    assert call(hook, harness, tmp_path, 'idle')['bound'] is True  # the placeholder follows the database: kept
+    assert state(tmp_path)[core.KEY_BOUND][core.BOUND_TREE] == ''
+    assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
+    assert path_call(hook, tmp_path, inside, joined) == (0, real(inside) + '\n')
+
+
+@PI_ONLY
+def test_placeholder_follows_database_and_join_in_flight_kept(harness, board, hook, tmp_path):
+    """A-I1: a placeholder `bound` (no tree) is read as unknown: the database says unbound -> dropped at the next
+    event (a leave's window never leaves it stuck). A complete `bound` the database does not hold yet (a join between
+    its state write and its commit) is kept."""
+    pi_env(CHAT_A)
+    call(hook, harness, tmp_path, 'start')
+    state_path = core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A))
+    placeholder = {core.BOUND_NAME: harness.name(ROLE), core.BOUND_TREE: ''}
+    state_path.write_text(json.dumps({**state(tmp_path), core.KEY_BOUND: placeholder}), encoding='utf-8')
+    assert call(hook, harness, tmp_path, 'turn')['bound'] is True  # the reply that found it unknown
+    assert core.KEY_BOUND not in state(tmp_path)
+    assert call(hook, harness, tmp_path, 'turn')['bound'] is False
+    in_flight = {core.BOUND_NAME: harness.name(ROLE), core.BOUND_TREE: str(tmp_path / 'tree')}
+    state_path.write_text(json.dumps({**state(tmp_path), core.KEY_BOUND: in_flight}), encoding='utf-8')
+    assert call(hook, harness, tmp_path, 'turn')['bound'] is True
+    assert state(tmp_path)[core.KEY_BOUND] == in_flight
+
+
+@PI_ONLY
 def test_hook_budget_under_1s(harness, joined, tmp_path):
     """A real hook process (`python -I`), as the extension starts it: each event well under its 1 s budget."""
     with sessions._writing(joined) as conn:

@@ -6,8 +6,9 @@ install keep them above pi/).
 
 CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`.
 - start, turn, heartbeat, idle, end: stdout one JSON line {bound, rowId, wakePath, pending, lines}; always exit 0.
-  `bound` = the state file's `bound` (R5, as `path` reads it), true while unknown (damaged state, malformed `bound`:
-  ruling T7-c, rewritten from the database's binding); lines (start, turn only) once per notify key, marked
+  `bound` = the state file's `bound` (R5, as `path` reads it), true while unknown (damaged state, malformed `bound`,
+  a placeholder: ruling T7-c; no `bound` while the database binds the row: A-I1; rewritten from the database's
+  binding); lines (start, turn only) once per notify key, marked
   after the reply is out; start also marks extensionSeenAt, makes the scratch folder, and names a takeover; idle
   counts cost (D8) and the model; end (value = the successor's session file, from Pi's targetSessionFile) writes
   successor (the file's header `id`, else the id in Pi's file name) + endedAt in seenAt's second. Project = the
@@ -170,6 +171,13 @@ def binding_unknown(data: Mapping[str, Any] | None) -> bool:
     return data is None or (core.KEY_BOUND in data and bound_of(data) is None)
 
 
+def placeholder(data: Mapping[str, Any] | None) -> bool:
+    """A `bound` without a tree: the hook's own stand-in for a binding it lost (A-I1, T7-c); events settle it from the
+    database again (bound there -> kept, unbound -> dropped), so a leave's window never leaves one stuck."""
+    bound = bound_of(data)
+    return bound is not None and not (isinstance(bound.get(core.BOUND_TREE), str) and bound[core.BOUND_TREE])
+
+
 def path_answer(session_id: str, cwd: str, raw: str, env: Mapping[str, str]) -> tuple[int, str]:
     """(0, '') unbound; (0, resolved path) or (2, reason) bound (spec D6, owner decision Q4). Never the database."""
     if not session_id:
@@ -214,8 +222,9 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
         except core.LockBusy:
             pass
     read = read_state(state)
-    answer['bound'] = binding_unknown(read) or bound_of(read) is not None
     found = _database(project, answer['rowId'], now) if project is not None and event != 'end' else None
+    database_bound = found is not None and found[1] is not None  # A-I1: outweighs a state that lost its `bound`
+    answer['bound'] = binding_unknown(read) or bound_of(read) is not None or database_bound
     answer['pending'] = found is not None and _pending(found[0])  # M3: the database needs no state lock
     if emit is not None:
         emit(answer)
@@ -225,19 +234,22 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
 def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, session_file: str,
             value: str | None, now: datetime, prefix_files: Iterable[Path],
             emit: Callable[[dict], None] | None) -> dict:
-    """reply's work under the state lock. Binding unknown (ruling T7-c): replied bound; the database settles the
-    rewrite: the row bound there -> a `bound` without a tree (path refuses: join again), unbound -> none, the
-    database unreadable -> nothing written."""
+    """reply's work under the state lock. Binding unknown (ruling T7-c: damaged, malformed, a placeholder; A-I1: no
+    `bound` while the database binds the row): replied bound; the database settles the rewrite: the row bound there ->
+    a placeholder `bound` without a tree (path refuses: join again), unbound -> none, the database unreadable ->
+    nothing written. A complete `bound` the database lacks (a join before its commit) is kept."""
     read = read_state(state)
-    unknown = binding_unknown(read)
+    unknown = binding_unknown(read) or placeholder(read)
     kept = read if read is not None else {}
     ours = isinstance(kept.get(core.KEY_PROJECT), str) \
         and os.path.normcase(kept[core.KEY_PROJECT]) == os.path.normcase(str(project))
     data = dict(kept) if ours else {key: kept[key] for key in (core.KEY_BOUND,) if key in kept}  # R5: never dropped
-    answer['bound'] = unknown or bound_of(data) is not None
     row, stamp = answer['rowId'], now.astimezone(timezone.utc).strftime(core.STAMP_FORMAT)
     found = _database(project, row, now) if event != 'end' or unknown else ([], None)
     keys, name = found if found is not None else ([], None)
+    if name is not None and bound_of(data) is None:  # A-I1: lost (file gone, key gone): fail closed
+        unknown = True
+    answer['bound'] = unknown or bound_of(data) is not None
     if unknown:
         data.pop(core.KEY_BOUND, None)
         if name is not None:
