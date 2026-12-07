@@ -556,6 +556,16 @@ SHELL_FORM_ROWS = [
     ('git ls-remote --upload-pack x R', guard.REVIEW),
     ('git clone --upload=x R d', guard.REVIEW),
     ('git pull --receive-pack=x R', guard.REVIEW),
+    # T8 fix5 P1: a subscript assignment (`a[0]=1`, `a[x]+=1`) is an assignment, never the program.
+    ('a[0]=1 git clean', guard.TAMPER),
+    ('a[0]=1 sudo ls', guard.REAL_ROOT),
+    ('a[x]+=1 setx A 1', guard.REAL_ROOT),
+    # P2: a variable name built at run time (`$`, backtick, `$'...'`) in an assignment or a declaring word -> review.
+    ('export "${a}IT_SSH_COMMAND=cmd"', guard.REVIEW),
+    ("export $'\\x47IT_SSH_COMMAND=cmd'", guard.REVIEW),
+    ('read "${a}IT_PAGER" <<EOF\nx\nEOF', guard.REVIEW),
+    ('export FOO=bar', guard.ALLOW),
+    ('export "${TEMP}IT_SSH_COMMAND=cmd"', guard.REVIEW),  # placeable (stage temp): only P2 catches it
 ]
 
 

@@ -105,6 +105,7 @@ GIT_PACK_COMMANDS = frozenset({'clone', 'fetch', 'ls-remote', 'pull', 'push'})  
 GIT_PACK_OPTIONS = ('--upload-pack', '--receive-pack')  # any prefix (`--upload`), `-u` in a short cluster: a command
 GIT_VARIABLE = 'GIT_'  # T8 fix4 K3: any word naming one (any case: Windows) steers git
 GIT_SAFE_VARIABLES = frozenset({'GIT_TERMINAL_PROMPT=0', 'GIT_PAGER=CAT'})  # upper-cased whole words
+DECLARING_PROGRAMS = frozenset({'export', 'declare', 'typeset', 'local', 'readonly', 'read'})  # T8 fix5 P2: set names
 GIT_VALUE_GLOBALS = frozenset({'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env'})
 GIT_UNSAFE_OPTIONS = ('--output', '--separate-git-dir', '--upload-pack', '--receive-pack', '--template', '--exec')
 GIT_CLONE_VALUE_OPTIONS = frozenset({'-b', '--branch', '-o', '--origin', '--depth', '-c', '--config', '--reference',
@@ -116,7 +117,7 @@ _DRIVE = re.compile(r'[A-Za-z]:')
 _URL = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*://')
 _VARIABLE = re.compile(r'(?i:\$env:)(?P<pwsh>[A-Za-z_]\w*)|\$\{(?P<braced>[A-Za-z_]\w*)\}|\$(?P<plain>[A-Za-z_]\w*)'
                        r'|%(?P<cmd>[A-Za-z_][\w()]*)%')
-_ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*\+?=')  # T8 fix4 A1: `NAME+=` assigns too
+_ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=')  # fix4 A1: `NAME+=`; fix5 P1: `a[0]=`
 _CMD_SWITCH = re.compile(r'/{1,2}[A-Za-z?]+(:\S*)?')
 _CMD_RUN_SWITCH = re.compile(r'/{1,2}[CcKk]')
 _SHELL_RUN_FLAG = re.compile(r'-[A-Za-z]*c[A-Za-z]*')
@@ -1131,6 +1132,26 @@ def _git_findings(effective: list[str]) -> list:
     return findings
 
 
+def _set_variables(unit: _Unit, words: list[str], start: int) -> list[str]:
+    """T8 fix5 P2: words naming a variable to set: leading and env assignments, a declaring program's arguments, cmd
+    `set`, `printf -v NAME`."""
+    effective = words[start:]
+    found = [word for word in words[:start + 1] if '=' in word]
+    program = _program_name(effective[0]) if effective else ''
+    if program in DECLARING_PROGRAMS or program == 'set' and unit.cmd:
+        found += effective[1:]
+    elif program == 'printf':
+        found += [word[2:] or ''.join(effective[position + 1:position + 2])
+                  for position, word in enumerate(effective) if word.startswith('-v')]
+    return found
+
+
+def _variable_findings(unit: _Unit, words: list[str], start: int) -> list[tuple[str, str]]:
+    """T8 fix5 P2: a name built at run time (`$`, backtick; `$'...'` keeps its `$`) -> review."""
+    names = [word.split('=', 1)[0] for word in _set_variables(unit, words, start)]
+    return [(REVIEW, f'variable name built at run time: {name}') for name in names if '$' in name or '`' in name]
+
+
 def _program_findings(effective: list[str], policy: Policy) -> list[tuple[str, str]]:
     if not effective:
         return []
@@ -1222,6 +1243,7 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
         findings.extend(_git_findings(effective))  # T8 fix3 G1, C1; fix4 K2, K4
         findings.extend((REVIEW, f'{word.split("=", 1)[0]} steers git') for word in words  # T8 fix4 K3
                         if GIT_VARIABLE in word.upper() and word.upper() not in GIT_SAFE_VARIABLES)
+        findings.extend(_variable_findings(unit, words, start))  # T8 fix5 P2
         for _, token in unit.tokens:  # T8 fix3 U1: a substitution runs wherever it sits, a URL word included
             try:
                 spans = _substitutions(token)
