@@ -372,10 +372,15 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
             claude_dir, data = config.harness_dirs(env, choice.name)
             if old_line:  # M1: a live old record's before-Sinter backup sits in its old folder: migrate first;
                 lines = [old_install.UNINSTALL_WAITS] if old.record is not None else []  # a half run: its line only
+            elif args.apply:  # j380 I1: record checked, then the Pi side first (the piece Pi loads); index.ts stays
+                uninstalling.check(data, record)  # -> stop, Claude side and record kept: the rerun its line names works
+                pi_lines, failed = pi_session.uninstall_lines(env, True)
+                lines = pi_lines + [uninstalling.PI_STOPPED] if failed else (
+                    uninstalling.main(claude_dir, data, record, True, now) + pi_lines)
             else:  # Pi plan R2: the session extension too; a plan's line before its closing `Remove it:` line
-                lines = uninstalling.main(claude_dir, data, record, args.apply, now)
-                pi_lines, failed = pi_session.uninstall_lines(env, args.apply)  # N-M1: index.ts stayed
-                lines = lines + pi_lines if args.apply else lines[:-1] + pi_lines + lines[-1:]
+                lines = uninstalling.main(claude_dir, data, record, False, now)
+                pi_lines, failed = pi_session.uninstall_lines(env, False)
+                lines = lines[:-1] + pi_lines + lines[-1:]
         elif args.command == 'rollback':  # D5: the newest backup's manifest alone; the list may be gone
             if args.discard and not args.apply:
                 raise config.Refusal('--discard goes with --apply.')

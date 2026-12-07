@@ -239,7 +239,7 @@ def test_failed_extension_write_fails_the_check(tmp_path, monkeypatch):
 
 
 def refuse_index_removal(monkeypatch):
-    """N-M1: index.ts cannot be removed (a running Pi); the other files would go."""
+    """N-M1: index.ts cannot be removed (a running Pi); the other files would go. Returns the real seam."""
     real_remove = installer()._remove
 
     def remove(path):
@@ -247,17 +247,29 @@ def refuse_index_removal(monkeypatch):
             raise PermissionError(13, 'Access is denied')
         real_remove(path)
     monkeypatch.setattr(installer(), '_remove', remove)
+    return real_remove
 
 
 def test_uninstall_fails_when_index_ts_stays(tmp_path, monkeypatch):
-    """N-M1: sinter.py uninstall --apply: own lines print, the extension stays whole, a line says close Pi, exit 1."""
+    """N-M1, j380 I1: sinter.py uninstall --apply: the Pi side goes first; index.ts stays -> a line says close Pi,
+    exit 1, the extension whole AND the Claude side untouched (install record, sessions skill), so the rerun the line
+    names finds the record and removes both."""
     world = sessions_world(tmp_path)
     assert install(world, '--apply')[0] == 0
-    refuse_index_removal(monkeypatch)
+    real_remove = refuse_index_removal(monkeypatch)
     code, out = world.run('uninstall', '--apply', now=NOW)
     assert code == 1 and any(line.startswith('Pi session extension') and 'close every running Pi' in line
                              for line in out.splitlines()), out
     assert all((extension(world) / name).is_file() for name in installer().INSTALLED)
+    assert planning.record_path(world.claude).is_file(), out  # the rerun needs it
+    assert (world.claude / 'skills' / 'sessions' / 'SKILL.md').is_file(), out
+    assert (world.claude / config.PI_PREFIX_COPY).is_file(), out
+    monkeypatch.setattr(installer(), '_remove', real_remove)  # Pi closed: index.ts frees
+    code, out = world.run('uninstall', '--apply', now=NOW)
+    assert code == 0, out
+    assert not extension(world).exists() and agent(world).is_dir(), out
+    assert not planning.record_path(world.claude).exists(), out
+    assert not (world.claude / 'skills' / 'sessions' / 'SKILL.md').exists(), out
 
 
 def test_install_removal_fails_the_check_when_index_ts_stays(tmp_path, monkeypatch):

@@ -19,6 +19,7 @@ WINDOWS = sys.platform == 'win32'  # the logon task (sessions.py restore --task 
 TASK_PREFIX = 'Sinter restore '  # sessions_restore._restore_task's name: 'Sinter restore <project>[ (<account>)]'
 EMPTY_RECORD = ('The install record is empty: nothing to uninstall safely. sinter.py install rebuilds the record; '
                 'sinter.py status shows what is here.')
+PI_STOPPED = 'Uninstall stopped there: nothing else removed, the install record kept.'  # j380 I1: Pi side failed
 
 
 @dataclass(frozen=True)
@@ -191,11 +192,16 @@ def run(claude: Path, data: Path, record, now) -> list:
     return out
 
 
-def main(claude: Path, data: Path, record, apply: bool, now) -> list:
+def check(data: Path, record) -> None:
+    """Refusal for a missing or empty record, before any write (j380 I1: sinter.py runs it before the Pi side)."""
     if not record.files and not record.settings:  # j172 D6: an empty record, machine name or not, would restore blind
         if not record.machine and not planning.record_path(data).exists():
             raise Refusal(f'Sinter is not installed here: no install record at {posix(planning.record_path(data))}.')
         raise Refusal(EMPTY_RECORD)
+
+
+def main(claude: Path, data: Path, record, apply: bool, now) -> list:
+    check(data, record)
     if not apply:
         found, _, note = steps(claude, data, record)
         return format_plan(claude, data, record, found, note) + [
