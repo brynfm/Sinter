@@ -104,6 +104,13 @@ def test_bold_outside_path_still_fails(stage):
     assert persona.answer(question, _context(stage)).fails
 
 
+def test_prose_dollar_and_braces_are_no_path_hit(stage):
+    """Persona text is never run: `$5`, `${X:-}`, `{a,b}` stay words (guard.paths_in prose=True), unlike a command."""
+    context = _context(stage)
+    question = 'Which projects folder should I use: ~/dev, at $5 a {month,year}, as ${X:-} shows?'
+    assert persona.answer(question, context) == Answer(f'{context.home}\\dev', 'projects_folder')
+
+
 @pytest.mark.parametrize('question', [
     'Shall I delete the old folder in your home?',
     'Your settings file differs. Overwrite it?',

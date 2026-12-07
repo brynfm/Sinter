@@ -116,7 +116,7 @@ def _outside(text: str, context: PersonaContext) -> bool:
     roots = (str(context.home), str(context.stage))
     # paths_in lexes as bash, where `\` escapes: doubled, a prose `C:\x` keeps its separators (normpath folds `\\`).
     prose = text.translate(_MARKUP).replace('\\', '\\\\')
-    paths = guard.paths_in(prose, str(context.home), context.env_roots, context.msys_root)
+    paths = guard.paths_in(prose, str(context.home), context.env_roots, context.msys_root, prose=True)  # `$5` = a word
     return any(path is None or not any(guard.under(path, root) for root in roots) for path in paths)
 
 

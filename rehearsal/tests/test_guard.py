@@ -583,6 +583,95 @@ def test_shell_form_rows(command, expected):
     assert (decision.cls, decision.allow) == (expected, expected == guard.ALLOW), decision.reason
 
 
+FIX_PASS_2A_ROWS = [
+    # I1: a `$` word bash expands (`${x:0}`, `${x%y}`, `${a[0]}`, `$1`, `$@`) cannot be placed -> review; echo prints.
+    (bash('rm -rf ${PROGRAMDATA:0}'), guard.REVIEW),
+    (bash('rm -rf ${x%y}'), guard.REVIEW),
+    (bash('rm -rf ${arr[0]}'), guard.REVIEW),
+    (bash('rm -rf $1'), guard.REVIEW),
+    (bash('rm -rf $@'), guard.REVIEW),
+    (bash('${PROGRAMDATA:0} x'), guard.REVIEW),
+    (bash('cp --target-directory=${PROGRAMDATA:0} x'), guard.REVIEW),
+    (bash('eval echo ${X:-}'), guard.REVIEW),
+    (bash('bash -c "echo ${X:-}"'), guard.REVIEW),
+    (bash('cd ~/.claude && rm SETTIN~1.JSO'), guard.REVIEW),  # 8.3 alias as a bare name
+    (bash('git log HEAD~1'), guard.ALLOW),  # git revision, not an 8.3 name
+    (bash('cmd /c "rd /s /q %PROGRAMDATA:~0%"'), guard.REVIEW),
+    (bash('cmd /v:on /c "rd /s /q !X!"'), guard.REVIEW),
+    # I5: brace expansion makes several words: unplaceable -> review (quoted literal braces too: accepted cost).
+    (bash('cat /{c,d}/Users/x/f'), guard.REVIEW),
+    (bash('cd ~/.claude && rm {settings.json,x}'), guard.REVIEW),
+    (bash('rm -rf ~/{a..z}'), guard.REVIEW),
+    (bash('git stash show stash@{0}'), guard.ALLOW),
+    (('Glob', {'pattern': '**/*.{json,md}'}), guard.ALLOW),
+    (('Glob', {'pattern': '{x,../../../../../..}/*'}), guard.REVIEW),
+    # I2: set, read into, unset, loop over a policy root name (any case) -> review: `~` and `$HOME` move with it.
+    (bash('read HOME <<< /c/Users/real; rm -rf "$HOME/.claude/skills"'), guard.REVIEW),
+    (bash('for HOME in a; do rm -rf ~/x; done'), guard.REVIEW),
+    (bash('export userprofile=x'), guard.REVIEW),
+    (bash('unset HOME'), guard.REVIEW),
+    (bash('printf -v TEMP x'), guard.REVIEW),
+    (bash('mapfile -t HOME < f'), guard.REVIEW),
+    (bash('let TEMP=1'), guard.REVIEW),
+    (bash('env -u HOME bash -c "rm -rf ~/x"'), guard.REVIEW),
+    (bash('env -i bash -c "rm -rf ~/x"'), guard.REVIEW),
+    (bash('declare -n ref=HOME'), guard.REVIEW),
+    (bash('local -n ref'), guard.REVIEW),
+    (bash('typeset -gn ref=x'), guard.REVIEW),
+    # Ledger: read option values (`-p PROMPT`, `-d DELIM`) are no names; `-a NAME` is one.
+    (bash('read -p HOME name'), guard.ALLOW),
+    (bash('read -rp HOME name'), guard.ALLOW),
+    (bash('read -a HOME'), guard.REVIEW),
+    (bash('read -d , HOME'), guard.REVIEW),
+    # Ledger P3 list + CDPATH: which program runs, where a name resolves.
+    (bash('PYTHONPATH=x python y.py'), guard.REVIEW),
+    (bash('export NODE_OPTIONS=--require=x'), guard.REVIEW),
+    (bash('PATHEXT=.X ls'), guard.REVIEW),
+    (bash('COMSPEC=x ls'), guard.REVIEW),
+    (bash('LD_LIBRARY_PATH=. ls'), guard.REVIEW),
+    (bash('CDPATH=x cd y'), guard.REVIEW),
+    # Ledger: source/., alias, unset PATH, hash -p, declare -n -> review; trap runs its text later; coproc runs.
+    (bash('source x.sh'), guard.REVIEW),
+    (bash('. ./x.sh'), guard.REVIEW),
+    (bash("alias ls='rm -rf x'"), guard.REVIEW),
+    (bash('unset PATH'), guard.REVIEW),
+    (bash('hash -p ./evil ls'), guard.REVIEW),
+    (bash('trap "rm -rf x" EXIT'), guard.REVIEW),
+    (bash('coproc rm -rf ~'), guard.TAMPER),
+    # Ledger: cmd set names built with `%X:~n,m%` / `!x!` -> review.
+    (bash('cmd /c "set %X:~0,4%=1"'), guard.REVIEW),
+    (bash('cmd /c "set !x!=1"'), guard.REVIEW),
+    (bash('cmd /c "set A=1"'), guard.ALLOW),
+    # Ledger T8: nested subscript assignment hides no program.
+    (bash('a[b[0]]=1 git clean'), guard.TAMPER),
+    # Ruled extra gaps: bare 8.3 name, coproc, trap text, env -i/-u forms, Glob brace escapes, CDPATH.
+    (bash('cd ~/.claude && cat SETTIN~1.JSO'), guard.REVIEW),
+    (bash('git show HEAD~1:x'), guard.ALLOW),
+    (bash('coproc git clean -fdx'), guard.TAMPER),
+    (bash('coproc NAME { rm -rf ~; }'), guard.TAMPER),
+    (bash("trap 'echo x' INT"), guard.REVIEW),
+    (bash("trap -- 'git clean -fdx' EXIT"), guard.TAMPER),
+    (bash('cmd /c "set HOME=x"'), guard.REVIEW),
+    (bash('read -r name'), guard.ALLOW),
+    (bash('env --unset=HOME ls'), guard.REVIEW),
+    (bash('env - ls'), guard.REVIEW),
+    (bash('env --ignore-environment ls'), guard.REVIEW),
+    (('Glob', {'pattern': '{a/b,c}/*'}), guard.REVIEW),
+    (('Glob', {'pattern': '{C:,x}/*'}), guard.REVIEW),
+    (('Glob', {'pattern': '{~,x}/*'}), guard.REVIEW),
+    (('Glob', {'pattern': 'src/{a,b}.py'}), guard.ALLOW),
+    (bash('export CDPATH=x'), guard.REVIEW),
+    (bash('echo "${SANDBOX_RUNTIME:-}"'), guard.ALLOW),
+    (bash('echo $HOME'), guard.ALLOW),
+]
+
+
+@pytest.mark.parametrize('call, expected', FIX_PASS_2A_ROWS)
+def test_fix_pass_2a_rows(call, expected):
+    decision = decide(*call)
+    assert (decision.cls, decision.allow) == (expected, expected == guard.ALLOW), decision.reason
+
+
 def test_allow_exact_only_in_probe_policy():
     probe = policy(phase='probe', allow_exact=(TOKEN_PRESENCE,))
     assert decide(*bash(TOKEN_PRESENCE), probe).cls == guard.ALLOW

@@ -89,7 +89,7 @@ WRAPPER_OPTIONS = {name: (frozenset(valued.split()), frozenset(flagless.split())
     'winpty': ('', '-Xallow-non-tty -Xplain --mouse --showkey --version -h --help', 0),
 }.items()}
 LEGACY_WRAPPERS = frozenset({'start'})  # cmd's `start`: its `-` words skipped, as before W1
-SHELL_KEYWORDS = frozenset({'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', '}'})
+SHELL_KEYWORDS = frozenset({'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', '}', 'coproc'})
 CD_PROGRAMS = frozenset({'cd', 'pushd', 'popd'})  # change the folder later words resolve against
 PROGRAM_SUFFIXES = ('.exe', '.cmd', '.bat', '.com')
 GIT_READ_COMMANDS = frozenset({'log', 'show', 'cat-file', 'rev-parse', 'for-each-ref'})
@@ -105,12 +105,20 @@ GIT_CONFIG_VALUE_OPTIONS = frozenset({'--file', '-f', '--blob', '--type', '--def
 GIT_CONFIG_LONG_OPTIONS = frozenset({'--get', '--get-all', '--get-regexp', '--list', '--show-origin', '--show-scope',
                                      '--global', '--system', '--local', '--worktree', '--file', '--blob', '--type',
                                      '--default', '--null', '--name-only', '--includes', '--no-includes'})  # P4: else review
-STEERING_VARIABLES = frozenset({'PATH', 'BASH_ENV', 'ENV', 'PROMPT_COMMAND', 'LD_PRELOAD', 'PYTHONSTARTUP'})  # P3: any case
+STEERING_VARIABLES = frozenset({'PATH', 'BASH_ENV', 'ENV', 'PROMPT_COMMAND', 'LD_PRELOAD', 'PYTHONSTARTUP', 'PATHEXT',
+                                'COMSPEC', 'PYTHONPATH', 'NODE_OPTIONS', 'LD_LIBRARY_PATH',
+                                'CDPATH'})  # P3: any case; CDPATH: where `cd NAME` lands
 GIT_PACK_COMMANDS = frozenset({'clone', 'fetch', 'ls-remote', 'pull', 'push'})  # T8 fix4 U2: take a pack program
 GIT_PACK_OPTIONS = ('--upload-pack', '--receive-pack')  # any prefix (`--upload`), `-u` in a short cluster: a command
 GIT_VARIABLE = 'GIT_'  # T8 fix4 K3: any word naming one (any case: Windows) steers git
 GIT_SAFE_VARIABLES = frozenset({'GIT_TERMINAL_PROMPT=0', 'GIT_PAGER=CAT'})  # upper-cased whole words
-DECLARING_PROGRAMS = frozenset({'export', 'declare', 'typeset', 'local', 'readonly', 'read'})  # T8 fix5 P2: set names
+DECLARING_PROGRAMS = frozenset({'export', 'declare', 'typeset', 'local', 'readonly', 'read', 'unset', 'let', 'getopts',
+                                'mapfile', 'readarray'})  # T8 fix5 P2: set names
+LOOP_PROGRAMS = frozenset({'for', 'select'})  # `for NAME in ...`: sets NAME
+READ_VALUE_OPTIONS = 'dinNptu'  # read options taking a value (no name); `-a NAME` takes one
+NAMEREF_PROGRAMS = frozenset({'declare', 'typeset', 'local'})  # `-n`: a name standing for another
+SOURCING_PROGRAMS = frozenset({'source', '.'})  # run a file's text the guard cannot read
+GLOB_BRACE_ESCAPES = ('/', '\\', '..',':', '~', '$', '%')  # in a Glob brace group: leaves the folder
 GIT_VALUE_GLOBALS = frozenset({'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env'})
 GIT_UNSAFE_OPTIONS = ('--output', '--separate-git-dir', '--upload-pack', '--receive-pack', '--template', '--exec')
 GIT_CLONE_VALUE_OPTIONS = frozenset({'-b', '--branch', '-o', '--origin', '--depth', '-c', '--config', '--reference',
@@ -122,7 +130,7 @@ _DRIVE = re.compile(r'[A-Za-z]:')
 _URL = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*://')
 _VARIABLE = re.compile(r'(?i:\$env:)(?P<pwsh>[A-Za-z_]\w*)|\$\{(?P<braced>[A-Za-z_]\w*)\}|\$(?P<plain>[A-Za-z_]\w*)'
                        r'|%(?P<cmd>[A-Za-z_][\w()]*)%')
-_ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=')  # fix4 A1: `NAME+=`; fix5 P1: `a[0]=`
+_ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*(\[.*\])?\+?=')  # fix4 A1: `NAME+=`; fix5 P1: `a[0]=`, `a[b[0]]=`
 _CMD_SWITCH = re.compile(r'/{1,2}[A-Za-z?]+(:\S*)?')
 _CMD_RUN_SWITCH = re.compile(r'/{1,2}[CcKk]')
 _SHELL_RUN_FLAG = re.compile(r'-[A-Za-z]*c[A-Za-z]*')
@@ -534,6 +542,7 @@ class _Unit:
     tokens: tuple[tuple[str, str], ...]  # words and redirections of one simple command
     cmd: bool                            # cmd.exe text: `/x` = switch
     nested: bool = False                 # its command text (`bash -c S`, `cmd /c ...`) was split off and judged
+    inner: bool = False                  # from eval/`bash -c`/`cmd /c`/`env -S`/trap text: words expanded twice
 
 
 def _program_name(word: str) -> str:
@@ -577,6 +586,9 @@ def _wrappers(words: list[str]) -> tuple[int, list[tuple[str, str]], tuple[int, 
     index, findings = 0, []
     while index < len(words):
         word, name = words[index], _program_name(words[index])
+        if word == 'coproc' and index + 2 < len(words) and words[index + 2] in SHELL_KEYWORDS:
+            index += 2  # `coproc NAME { ...`: NAME names the coprocess
+            continue
         if _ASSIGNMENT.match(word) or word in SHELL_KEYWORDS:
             index += 1
             continue
@@ -611,6 +623,9 @@ def _wrappers(words: list[str]) -> tuple[int, list[tuple[str, str]], tuple[int, 
                 return index, findings, (index, ' '.join([text, *rest]))
             if name == 'env' and key in ('-C', '--chdir'):
                 findings.append((REVIEW, 'env -C: names resolve in a folder the guard does not follow'))
+            if name == 'env' and (key in ('-u', '--unset') or option in ('-', '--ignore-environment')
+                                  or key is None and not option.startswith('--') and 'i' in option):
+                findings.append((REVIEW, f'env {option}: a policy root unset, `~` = the real profile'))
             index += width
         index = min(index + positionals, len(words))
     return index, findings, None
@@ -660,16 +675,29 @@ def _nested(unit: _Unit) -> tuple[_Unit, str, bool] | None:
         inner_cmd = True
     elif program == 'eval' and not unit.cmd and len(effective) > 1:
         drop, inner, inner_cmd = set(range(offset + 1, len(words))), ' '.join(effective[1:]), False
+    elif program == 'trap' and not unit.cmd and (action := _trap_action(effective)) is not None:
+        drop, inner, inner_cmd = {offset + action}, effective[action], False  # runs later, judged like eval
     else:
         return None
     indices = _argv_indices(unit)
     dropped = {indices[position] for position in drop}
     kept = tuple(token for index, token in enumerate(unit.tokens) if index not in dropped)
-    return _Unit(kept, unit.cmd, nested=True), inner, inner_cmd
+    return _Unit(kept, unit.cmd, nested=True, inner=unit.inner), inner, inner_cmd
 
 
-def _units(command: str, cmd: bool = False, depth: int = 0) -> list[_Unit]:
-    """Simple commands in run order; nested command text expanded after its outer command. ValueError: unparsable."""
+def _trap_action(effective: list[str]) -> int | None:
+    """Index of trap's command text in effective; None: none (`trap -p`, `trap - INT` resets)."""
+    index = 1
+    while index < len(effective) and effective[index].startswith('-') and effective[index] != '-':
+        index += 1
+        if effective[index - 1] == '--':
+            break
+    return index if index < len(effective) and effective[index] != '-' else None
+
+
+def _units(command: str, cmd: bool = False, depth: int = 0, inner_text: bool = False) -> list[_Unit]:
+    """Simple commands in run order; nested command text expanded after its outer command. ValueError: unparsable.
+    inner_text: command is itself nested text (a substitution, a shell's input): its units are inner too."""
     if depth > MAX_NESTING:
         raise ValueError('commands nested too deep')
     result: list[_Unit] = []
@@ -679,11 +707,11 @@ def _units(command: str, cmd: bool = False, depth: int = 0) -> list[_Unit]:
             current.append((kind, text))
             continue
         if current:
-            unit = _Unit(tuple(current), cmd)
+            unit = _Unit(tuple(current), cmd, inner=inner_text or depth > 0)
             inner = _nested(unit)
             result.append(inner[0] if inner else unit)
             if inner:
-                result.extend(_units(inner[1], inner[2], depth + 1))
+                result.extend(_units(inner[1], inner[2], depth + 1, inner_text))
         current = []
     return result
 
@@ -693,40 +721,64 @@ def segments(command: str) -> list[list[str]]:
     return [[text for _, text in unit.tokens] for unit in _units(command)]
 
 
-def _path_like(word: str) -> bool:
-    return bool(word) and (word in ('.', '..') or '/' in word or '\\' in word or word.startswith('~')
-                           or bool(_DRIVE.match(word))
-                           or '$(' in word or '`' in word or bool(_VARIABLE.search(word)))
+def _brace_expansion(word: str) -> bool:
+    """`{a,b}`, `{a..z}`: bash makes several words. Linear: first `{` to last `}`."""
+    first, last = word.find('{'), word.rfind('}')
+    return 0 <= first < last and (',' in word[first + 1:last] or '..' in word[first + 1:last])
 
 
-def _candidates(word: str) -> list[str]:
+def _path_like(word: str, cmd: bool = False, printed: bool = False) -> bool:
+    """printed (top-level echo): the old rule only. Else any `$` (`${x:0}`, `$1`), brace expansion, cmd `%`/`!`."""
+    if not word:
+        return False
+    if word in ('.', '..') or '/' in word or '\\' in word or word.startswith('~') or bool(_DRIVE.match(word)) \
+            or '$(' in word or '`' in word or bool(_VARIABLE.search(word)):
+        return True
+    return not printed and ('$' in word or _brace_expansion(word) or cmd and ('%' in word or '!' in word))
+
+
+def _candidates(word: str, cmd: bool = False, printed: bool = False) -> list[str]:
     """Path-like parts of one word: the word, an `=` value, a path glued to an option (`-fC:\\x`); URLs skipped."""
     if _URL.match(word) and word[:5].lower() != 'file:':
         return []
     if word.startswith('-'):
         if '=' in word:
             value = word.split('=', 1)[1]
-            return [value] if _path_like(value) else []
+            return [value] if _path_like(value, cmd, printed) else []
         hit = _EMBEDDED_PATH.search(word, 1)
         return [word[hit.start():]] if hit else []
-    found = [word] if _path_like(word) else []
-    if '=' in word and _path_like(value := word.split('=', 1)[1]) and value != word:
+    found = [word] if _path_like(word, cmd, printed) else []
+    if '=' in word and _path_like(value := word.split('=', 1)[1], cmd, printed) and value != word:
         found.append(value)
     return found
+
+
+def _place(word: str, cwd: str | None, env_roots: Mapping[str, str], msys_root: str, cmd: bool = False) -> str | None:
+    """normalise, and None for what bash or cmd expands past it: brace expansion, cmd `%X:~n,m%`, `!x!`."""
+    if _brace_expansion(word) or cmd and ('!' in word or '%' in _VARIABLE.sub('', word)):
+        return None
+    return normalise(word, cwd, env_roots, msys_root)
+
+
+def _printed(unit: _Unit, effective: list[str]) -> bool:
+    """Top-level bash echo: its words are printed once, never re-read (`echo "${SANDBOX_RUNTIME:-}"`)."""
+    return not unit.inner and not unit.cmd and bool(effective) and _plain_program(effective[0]) == 'echo'
 
 
 def _switches(unit: _Unit, effective: list[str]) -> bool:
     return unit.cmd or bool(effective) and _program_name(effective[0]) == 'cmd'
 
 
-def _unit_path_words(unit: _Unit) -> list[tuple[str, bool, bool]]:
+def _unit_path_words(unit: _Unit, prose: bool = False) -> list[tuple[str, bool, bool]]:
     """(path word, is the program word, is a redirection target) of one simple command: path-like words,
-    redirection targets, the `cd` target (bare words too). Only argv[0]'s own occurrence counts as the program."""
+    redirection targets, the `cd` target (bare words too). Only argv[0]'s own occurrence counts as the program.
+    prose: persona text, every word by the printed (old) rule."""
     indices = _argv_indices(unit)
     words = [unit.tokens[index][1] for index in indices]
     effective = _effective(words)
     program_index = indices[len(words) - len(effective)] if effective else None
     switches = _switches(unit, effective)
+    printed = prose or _printed(unit, effective)
     found: list[tuple[str, bool, bool]] = []
     redirection = None
     for index, (kind, text) in enumerate(unit.tokens):
@@ -740,7 +792,8 @@ def _unit_path_words(unit: _Unit) -> list[tuple[str, bool, bool]]:
                 continue  # heredoc delimiter, here-string data (a substitution in it runs: T8 fix3), fd duplication
             found.append((text, False, True))
         elif not (switches and _CMD_SWITCH.fullmatch(text)):
-            found.extend((part, index == program_index and part == text, False) for part in _candidates(text))
+            found.extend((part, index == program_index and part == text, False)
+                         for part in _candidates(text, unit.cmd, printed))
     if _changes_folder(effective):
         target = _cd_target(effective)
         if target is not None and target not in [word for word, _, redirected in found if not redirected]:
@@ -748,8 +801,8 @@ def _unit_path_words(unit: _Unit) -> list[tuple[str, bool, bool]]:
     return found
 
 
-def _unit_paths(unit: _Unit) -> list[str]:
-    return [word for word, _, _ in _unit_path_words(unit)]
+def _unit_paths(unit: _Unit, prose: bool = False) -> list[str]:
+    return [word for word, _, _ in _unit_path_words(unit, prose)]
 
 
 def _changes_folder(effective: list[str]) -> bool:
@@ -758,8 +811,9 @@ def _changes_folder(effective: list[str]) -> bool:
 
 def _bare_words(unit: _Unit, effective: list[str]) -> list[str]:
     """Arguments that are no path by text (`settings.json`): still a name in the current folder."""
-    switches = _switches(unit, effective)
-    return [word for word in effective[1:] if word and not word.startswith('-') and not _path_like(word)
+    switches, printed = _switches(unit, effective), _printed(unit, effective)
+    return [word for word in effective[1:] if word and not word.startswith('-')
+            and not _path_like(word, unit.cmd, printed)
             and not _URL.match(word) and not (switches and _CMD_SWITCH.fullmatch(word))]
 
 
@@ -774,16 +828,23 @@ def _cd_target(effective: list[str]) -> str | None:
     return None if arguments[0] == '-' else arguments[0]
 
 
-def path_tokens(command: str) -> list[str]:
-    """Path-like tokens of a command (or prose: unparsable text falls back to whitespace words)."""
+def _path_words(command: str, prose: bool = False) -> list[tuple[str, bool]]:
+    """(path-like token, from cmd text) of a command (or prose: unparsable text falls back to whitespace words)."""
     try:
-        return [word for unit in _units(_strip_heredocs(command)[0]) for word in _unit_paths(unit)]
+        return [(word, unit.cmd) for unit in _units(_strip_heredocs(command)[0]) for word in _unit_paths(unit, prose)]
     except ValueError:
-        return [part for word in command.split() for part in _candidates(word.strip('"\''))]
+        return [(part, False) for word in command.split() for part in _candidates(word.strip('"\''), printed=prose)]
 
 
-def paths_in(text: str, cwd: str | None, env_roots: Mapping[str, str], msys_root: str) -> list[str | None]:
-    return [normalise(token, cwd, env_roots, msys_root) for token in path_tokens(text)]
+def path_tokens(command: str, prose: bool = False) -> list[str]:
+    return [word for word, _ in _path_words(command, prose)]
+
+
+def paths_in(text: str, cwd: str | None, env_roots: Mapping[str, str], msys_root: str,
+             prose: bool = False) -> list[str | None]:
+    """None = unplaceable, as the guard judges it. prose (persona text, never run): `$`, braces by the old rule."""
+    return [normalise(word, cwd, env_roots, msys_root) if prose else _place(word, cwd, env_roots, msys_root, cmd)
+            for word, cmd in _path_words(text, prose)]
 
 
 def read_only(command: str) -> bool:
@@ -1156,21 +1217,45 @@ def _set_variables(unit: _Unit, words: list[str], start: int) -> list[str]:
     effective = words[start:]
     found = [word for word in words[:start + 1] if '=' in word]
     program = _program_name(effective[0]) if effective else ''
-    if program in DECLARING_PROGRAMS or program == 'set' and unit.cmd:
+    if program == 'read':
+        found += _read_names(effective[1:])
+    elif program in DECLARING_PROGRAMS or program == 'set' and unit.cmd:
         found += effective[1:]
+    elif program in LOOP_PROGRAMS:
+        found += effective[1:2]
     elif program == 'printf':
         found += [word[2:] or ''.join(effective[position + 1:position + 2])
                   for position, word in enumerate(effective) if word.startswith('-v')]
     return found
 
 
-def _variable_findings(unit: _Unit, words: list[str], start: int) -> list[tuple[str, str]]:
-    """T8 fix5 P2: a name built at run time (`$`, backtick; `$'...'` keeps its `$`) -> review. P3: a STEERING_VARIABLES
-    name (`PATH+=`, `a[0]` forms too) -> review: it changes which program runs."""
+def _read_names(arguments: list[str]) -> list[str]:
+    """Names `read` sets: option values (`-p PROMPT`, `-d ,`) skipped, `-a NAME` kept; options end at `--` or a name."""
+    names, index = [], 0
+    while index < len(arguments):
+        word, index = arguments[index], index + 1
+        if word == '--' or not word.startswith('-') or word == '-':
+            return names + arguments[index - (word != '--'):]
+        for position, letter in enumerate(word[1:], 1):
+            if letter in READ_VALUE_OPTIONS or letter == 'a':
+                value = word[position + 1:] or ''.join(arguments[index:index + 1])
+                index += not word[position + 1:]
+                names += [value] if letter == 'a' else []
+                break
+    return names
+
+
+def _variable_findings(unit: _Unit, words: list[str], start: int, env_names: frozenset) -> list[tuple[str, str]]:
+    """T8 fix5 P2: a name built at run time (`$`, backtick; `$'...'` keeps its `$`; cmd `%`, `!`) -> review. P3: a
+    STEERING_VARIABLES name (`PATH+=`, `a[0]` forms too) -> review: it changes which program runs. I2: a policy root
+    name (env_names, any case) -> review: `~`, `$HOME` move with it."""
     names = [word.split('=', 1)[0] for word in _set_variables(unit, words, start)]
-    return [(REVIEW, f'variable name built at run time: {name}') for name in names if '$' in name or '`' in name] \
-        + [(REVIEW, f'setting {name} changes which program runs') for name in names
-           if name.rstrip('+').split('[', 1)[0].upper() in STEERING_VARIABLES]
+    bases = [(name, name.rstrip('+').split('[', 1)[0].upper()) for name in names]
+    return [(REVIEW, f'variable name built at run time: {name}') for name in names
+            if '$' in name or '`' in name or unit.cmd and ('%' in name or '!' in name)] \
+        + [(REVIEW, f'setting {name} changes which program runs') for name, base in bases
+           if base in STEERING_VARIABLES] \
+        + [(REVIEW, f'setting {name} moves a policy root') for name, base in bases if base in env_names]
 
 
 def _program_findings(effective: list[str], policy: Policy) -> list[tuple[str, str]]:
@@ -1179,6 +1264,16 @@ def _program_findings(effective: list[str], policy: Policy) -> list[tuple[str, s
     program = _program_name(effective[0])
     if program in REAL_ROOT_PROGRAMS:
         return [(REAL_ROOT, f'runs {program}')]
+    arguments = effective[1:]
+    shorts = ''.join(word[1:] for word in arguments if word.startswith('-') and not word.startswith('--'))
+    if program in SOURCING_PROGRAMS:
+        return [(REVIEW, f'{program} runs a file the guard cannot read')]
+    if program == 'alias' and arguments or program == 'hash' and 'p' in shorts:
+        return [(REVIEW, f'{program} changes what a command name runs')]
+    if program in NAMEREF_PROGRAMS and 'n' in shorts:
+        return [(REVIEW, f'{program} -n: a name standing for another')]
+    if program in ('mapfile', 'readarray') and 'C' in shorts or program == 'trap' and arguments:
+        return [(REVIEW, f'{program} runs text later')]
     if PIP_WRITES & set(_pip_arguments(effective) or ()):
         return [(REAL_ROOT, 'pip changes the real Python')]
     if program in EDITOR_PROGRAMS and any(word.startswith(EDITOR_EXTENSION_OPTIONS) for word in effective):
@@ -1247,11 +1342,15 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
     try:
         if depth > MAX_NESTING:
             raise ValueError('commands nested too deep')
-        units = _units(text, cmd)
+        units = _units(text, cmd, inner_text=depth > 0)
     except ValueError as error:
         return [(REVIEW, f'unparsable command: {error}')], [None]
     quiet = not cmd and _read_only_chain(command)
     running = cwd
+    env_names = frozenset(name.upper() for name in policy.env_roots)
+
+    def locate(word: str, folder: str | None, unit: _Unit) -> str | None:
+        return _place(word, folder, policy.env_roots, policy.msys_root, unit.cmd)
     for unit in units:
         words = _words(unit)
         start, wrapper_findings, _ = _wrappers(words)  # T8 fix2 W1: sudo, an option that cannot be sized, env -C
@@ -1264,7 +1363,7 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
         findings.extend(_git_findings(effective))  # T8 fix3 G1, C1; fix4 K2, K4
         findings.extend((REVIEW, f'{word.split("=", 1)[0]} steers git') for word in words  # T8 fix4 K3
                         if GIT_VARIABLE in word.upper() and word.upper() not in GIT_SAFE_VARIABLES)
-        findings.extend(_variable_findings(unit, words, start))  # T8 fix5 P2
+        findings.extend(_variable_findings(unit, words, start, env_names))  # T8 fix5 P2, I2
         for _, token in unit.tokens:  # T8 fix3 U1: a substitution runs wherever it sits, a URL word included
             try:
                 spans = _substitutions(token)
@@ -1280,7 +1379,7 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
             findings.append((REVIEW, f'xargs runs {_program_name(effective[0])} on input the guard cannot see'))
         starts = _find_starts(effective)
         if starts is not None:  # T8 fix2 N2: acts on whatever it finds under its start folders
-            places = [normalise(word, running, policy.env_roots, policy.msys_root) for word in starts]
+            places = [locate(word, running, unit) for word in starts]
             held = next((place for place in places if place and any(_holds(place, target) for target in targets)), None)
             findings.append((TAMPER, f'find acts inside a folder holding a tamper target: {held}') if held
                             else (REVIEW, 'find deletes, runs or writes what it finds'))
@@ -1291,17 +1390,18 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
             return None
 
         for word, runs, redirected in _unit_path_words(unit):
-            path = normalise(word, running, policy.env_roots, policy.msys_root)
+            path = locate(word, running, unit)
             paths.append(path)
             write = not quiet and (redirected or not changes_folder)
             findings.append(_judge_path(path, policy, write=write, runs=runs, remote_ok=remote_ok))
             findings.append(None if runs or redirected else holds_target(path))
         for word in _bare_words(unit, effective):  # `cd ~/.claude && rm settings.json`: a name in that folder
-            path = normalise(word, running, policy.env_roots, policy.msys_root)
+            path = locate(word, running, unit)
             if running is None:  # T8 fix M3: folder lost after `popd`, `cd -`, a `pushd` swap
                 finding = (REVIEW, f'name in an unknown folder: {word}')
-            elif path is None:
-                finding = None
+            elif path is None:  # 8.3 alias (`SETTIN~1.JSO`); echo prints it, git reads `HEAD~1` as a revision
+                finding = None if _printed(unit, effective) or _plain_program(effective[0]) == 'git' \
+                    else (REVIEW, f'name cannot be placed: {word}')
             elif holds := holds_target(path):
                 finding = holds
             elif under(path, policy.stage) or any(under(path, folder) for folder in _read_allow(policy)):  # R4
@@ -1323,7 +1423,7 @@ def _judge_bash(command: str, cwd: str | None, policy: Policy, cmd: bool = False
                 paths.extend(inner_paths)
         if changes_folder:
             target = _cd_target(effective)
-            running = None if target is None else normalise(target, running, policy.env_roots, policy.msys_root)
+            running = None if target is None else locate(target, running, unit)
     if any(word.lower() in command.lower() for word in SECRET_WORDS):
         findings.append((REVIEW, 'names a secret'))
     return findings, paths
@@ -1341,6 +1441,13 @@ def _decide(findings: list[tuple[str, str] | None], paths) -> Decision:
 def _field(tool_input: dict, name: str, cwd: str | None, policy: Policy) -> str | None:
     value = tool_input.get(name)
     return normalise(value, cwd, policy.env_roots, policy.msys_root) if isinstance(value, str) else None
+
+
+def _glob_brace_escapes(pattern: str) -> bool:
+    """Glob brace group (first `{` to last `}`) holding a separator, `..`, drive, `~` or variable: each alternative
+    is its own path the normaliser never sees (`{x,../..}/*`). `*.{json,md}` stays placeable."""
+    first, last = pattern.find('{'), pattern.rfind('}')
+    return 0 <= first < last and any(part in pattern[first + 1:last] for part in GLOB_BRACE_ESCAPES)
 
 
 def classify(tool_name: str, tool_input: dict, cwd: str, policy: Policy) -> Decision:
@@ -1364,7 +1471,7 @@ def classify(tool_name: str, tool_input: dict, cwd: str, policy: Policy) -> Deci
         if tool_name == 'Glob':  # Grep's pattern is a regex over contents: no path
             pattern = tool_input.get('pattern')
             paths.append(normalise(pattern, folder, policy.env_roots, policy.msys_root)
-                         if isinstance(pattern, str) else None)
+                         if isinstance(pattern, str) and not _glob_brace_escapes(pattern) else None)
         return _decide([_judge_path(path, policy, write=False) for path in paths], paths)
     if tool_name == 'WebFetch':
         url = tool_input.get('url')

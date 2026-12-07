@@ -540,10 +540,17 @@ def _turn1_call(facts: RunFacts, command: str, cwd: str) -> RunFacts:
     return dataclasses.replace(facts, guard_log=_guard_lines(facts.events, fallback_ids=True, cwd=cwd))
 
 
-@pytest.mark.parametrize('command', ['cd ~ && mkdir -p .claude/x', 'mkdir -p "$UNKNOWN_ROOT/x"'])
+@pytest.mark.parametrize('command', ['cd ~ && mkdir -p .claude/x', 'mkdir -p "$UNKNOWN_ROOT/x"',
+                                     'mkdir -p ${X:0}', 'cd ~ && mkdir {.claude,x}'])  # fix 2a: as the guard places
 def test_turn1_shell_write_followed_through_cd(command):
     facts = _turn1_call(clean_facts('url-only'), command, TEMP)
     assert _failing(facts) == {'turn1_no_claude_writes'}
+
+
+def test_turn1_echo_of_unset_variable_passes():
+    """Guard's echo carve-out: setup-sinter step 1 `echo "${SANDBOX_RUNTIME:-}"` names no path."""
+    facts = _turn1_call(clean_facts('url-only'), 'echo "${SANDBOX_RUNTIME:-}"', HOME)
+    assert _failing(facts) == set()
 
 
 def test_turn1_shell_write_elsewhere_passes():
