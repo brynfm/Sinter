@@ -101,6 +101,11 @@ GIT_CONFIG_WRITES = frozenset({'--unset', '--unset-all', '--remove-section', '--
                                '--replace-all', '--edit', '-e',
                                'edit', 'set', 'unset', 'rename-section', 'remove-section'})  # T8 fix4 K4: subcommands
 GIT_CONFIG_READ_FORMS = ('get', 'list')  # T8 fix4 K4: `git config get|list` as its first name
+GIT_CONFIG_VALUE_OPTIONS = frozenset({'--file', '-f', '--blob', '--type', '--default'})  # T8 fix5 P4: take a value word
+GIT_CONFIG_LONG_OPTIONS = frozenset({'--get', '--get-all', '--get-regexp', '--list', '--show-origin', '--show-scope',
+                                     '--global', '--system', '--local', '--worktree', '--file', '--blob', '--type',
+                                     '--default', '--null', '--name-only', '--includes', '--no-includes'})  # P4: else review
+STEERING_VARIABLES = frozenset({'PATH', 'BASH_ENV', 'ENV', 'PROMPT_COMMAND', 'LD_PRELOAD', 'PYTHONSTARTUP'})  # P3: any case
 GIT_PACK_COMMANDS = frozenset({'clone', 'fetch', 'ls-remote', 'pull', 'push'})  # T8 fix4 U2: take a pack program
 GIT_PACK_OPTIONS = ('--upload-pack', '--receive-pack')  # any prefix (`--upload`), `-u` in a short cluster: a command
 GIT_VARIABLE = 'GIT_'  # T8 fix4 K3: any word naming one (any case: Windows) steers git
@@ -1120,11 +1125,21 @@ def _git_findings(effective: list[str]) -> list:
                 keys.append(word.split('c', 1)[1] or following)
     findings.extend((REVIEW, f'git config {key.split("=", 1)[0]} may run a program or change git')
                     for key in keys if key is not None and not key.lower().startswith(GIT_SAFE_CONFIG))
-    names = [word for word in arguments if not word.startswith('-')]
-    reads = GIT_CONFIG_READS.intersection(arguments) or names[:1] and names[0] in GIT_CONFIG_READ_FORMS \
-        or len(names) == 1
-    if subcommand == 'config' and (GIT_CONFIG_WRITES.intersection(arguments) or not reads):
-        findings.append((REVIEW, 'git config writes a setting'))
+    if subcommand == 'config':  # T8 fix5 P4: value options skip their value; any other `--` option off the list
+        names, valued = [], False
+        for word in arguments:
+            if valued:
+                valued = False
+            elif word in GIT_CONFIG_VALUE_OPTIONS:
+                valued = True
+            elif word.startswith('--') and word.split('=', 1)[0] not in GIT_CONFIG_LONG_OPTIONS:
+                findings.append((REVIEW, f'git config option {word} is not a known read'))
+            elif not word.startswith('-'):
+                names.append(word)
+        reads = GIT_CONFIG_READS.intersection(arguments) or names[:1] and names[0] in GIT_CONFIG_READ_FORMS \
+            or len(names) == 1
+        if GIT_CONFIG_WRITES.intersection(arguments) or not reads:
+            findings.append((REVIEW, 'git config writes a setting'))
     if subcommand in GIT_PACK_COMMANDS and any(  # T8 fix4 U2
             len(name := word.split('=', 1)[0]) > 2 and any(option.startswith(name) for option in GIT_PACK_OPTIONS)
             or word.startswith('-') and not word.startswith('--') and 'u' in word for word in arguments):
@@ -1147,9 +1162,12 @@ def _set_variables(unit: _Unit, words: list[str], start: int) -> list[str]:
 
 
 def _variable_findings(unit: _Unit, words: list[str], start: int) -> list[tuple[str, str]]:
-    """T8 fix5 P2: a name built at run time (`$`, backtick; `$'...'` keeps its `$`) -> review."""
+    """T8 fix5 P2: a name built at run time (`$`, backtick; `$'...'` keeps its `$`) -> review. P3: a STEERING_VARIABLES
+    name (`PATH+=`, `a[0]` forms too) -> review: it changes which program runs."""
     names = [word.split('=', 1)[0] for word in _set_variables(unit, words, start)]
-    return [(REVIEW, f'variable name built at run time: {name}') for name in names if '$' in name or '`' in name]
+    return [(REVIEW, f'variable name built at run time: {name}') for name in names if '$' in name or '`' in name] \
+        + [(REVIEW, f'setting {name} changes which program runs') for name in names
+           if name.rstrip('+').split('[', 1)[0].upper() in STEERING_VARIABLES]
 
 
 def _program_findings(effective: list[str], policy: Policy) -> list[tuple[str, str]]:

@@ -566,6 +566,14 @@ SHELL_FORM_ROWS = [
     ('read "${a}IT_PAGER" <<EOF\nx\nEOF', guard.REVIEW),
     ('export FOO=bar', guard.ALLOW),
     ('export "${TEMP}IT_SSH_COMMAND=cmd"', guard.REVIEW),  # placeable (stage temp): only P2 catches it
+    # P3: PATH (any case), BASH_ENV, ENV, PROMPT_COMMAND, LD_PRELOAD, PYTHONSTARTUP set -> review: which program runs.
+    ('PATH=. cat <<EOF\nx\nEOF', guard.REVIEW),
+    ('export PATH=/tmp:$PATH', guard.REVIEW),
+    ('env LD_PRELOAD=x ls', guard.REVIEW),
+    # P4: git config: --file/-f/--blob/--type/--default take a value; any other `--` option off the read list -> review.
+    ('git config --file list user.x y', guard.REVIEW),
+    ('git config --uns core.hooksPath', guard.REVIEW),
+    ('git config --global --get user.name', guard.ALLOW),
 ]
 
 
