@@ -120,3 +120,14 @@ def test_parse_lines_numbers_events_across_lines_and_skips_bad_ones():
     events = stream.parse_lines(lines)
     assert [(event.index, event.kind) for event in events] == [
         (0, 'init'), (1, 'text'), (2, 'tool_use'), (3, 'result')]
+
+
+def test_parse_lines_counted_reports_dropped_lines():
+    """Malformed JSON, a non-object and an unknown type are dropped; blank lines and known lines with no event
+    (user plain text) are not."""
+    lines = ['{bad', '', '[1]', _line({'type': 'mystery'}), _line({'type': 'system', 'subtype': 'init'}),
+             _line({'type': 'user', 'message': {'content': 'plain words'}}), '   ']
+    events, dropped = stream.parse_lines_counted(lines)
+    assert events == [Event(0, 'init')]
+    assert dropped == 3
+    assert stream.parse_lines(lines) == events

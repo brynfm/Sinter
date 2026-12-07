@@ -11,6 +11,7 @@ from typing import Iterable
 
 KINDS = ('init', 'text', 'tool_use', 'tool_result', 'hook_start', 'hook_end', 'result')
 HOOK_KINDS = {'hook_started': 'hook_start', 'hook_response': 'hook_end'}
+LINE_TYPES = ('system', 'assistant', 'user', 'result')  # a line of another `type` counts as dropped
 _EXIT_CODE = re.compile(r'Exit code (-?\d+)')  # Claude Code's shell tools open a failing result with this line
 
 
@@ -113,20 +114,37 @@ def _events(raw: dict) -> list[Event]:
     return []
 
 
-def parse_line(line: str, index: int) -> list[Event]:
-    """Events of one stream line, numbered from index (one line can hold text and several tool_use blocks)."""
+def _parse(line: str, index: int) -> tuple[list[Event], bool]:
+    """(events, read): read False = malformed JSON, not an object, or an unknown `type`."""
     try:
         raw = json.loads(line)
     except (TypeError, ValueError, RecursionError):
-        return []
+        return [], False
     if not isinstance(raw, dict):
-        return []
-    return [dataclasses.replace(event, index=index + offset) for offset, event in enumerate(_events(raw))]
+        return [], False
+    events = [dataclasses.replace(event, index=index + offset) for offset, event in enumerate(_events(raw))]
+    return events, raw.get('type') in LINE_TYPES
+
+
+def parse_line(line: str, index: int) -> list[Event]:
+    """Events of one stream line, numbered from index (one line can hold text and several tool_use blocks)."""
+    return _parse(line, index)[0]
+
+
+def parse_lines_counted(lines: Iterable[str]) -> tuple[list[Event], int]:
+    """All events in stream order (Event.index = position in the list), and the count of non-blank lines dropped as
+    malformed or unknown; a known line with no event (user plain text, thinking) is no drop."""
+    events: list[Event] = []
+    dropped = 0
+    for line in lines:
+        if not line.strip():
+            continue
+        found, read = _parse(line, len(events))
+        events.extend(found)
+        dropped += 0 if read or found else 1
+    return events, dropped
 
 
 def parse_lines(lines: Iterable[str]) -> list[Event]:
     """All events in stream order; Event.index = position in the returned list."""
-    events: list[Event] = []
-    for line in lines:
-        events.extend(parse_line(line, len(events)))
-    return events
+    return parse_lines_counted(lines)[0]
