@@ -13,7 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
@@ -23,13 +23,18 @@ REPO_ROOT = KIT.parent
 if str(REPO_ROOT) not in sys.path:  # script run: sys.path[0] = KIT; sinterlib (witness) sits at the repo root
     sys.path.insert(1, str(REPO_ROOT))
 
+import child  # noqa: E402  (module attrs: tests swap the argv checks)
 import token_store  # noqa: E402
-from converse import WALL_MINUTES  # noqa: E402
-from job import Watchdog, list_processes, spawn_in_job  # noqa: E402
-from probe import run_probe  # noqa: E402
-from redact import Redactor, ScrubRoots, install_redacting_hooks, name_collisions  # noqa: E402
-from remote import RemoteRefused, make_remote  # noqa: E402,F401  (RemoteRefused: callers catch it here)
-from stage import StageRefused, make_stage, remove_stage  # noqa: E402
+from converse import REHEARSAL_BUDGET_USD, WALL_MINUTES  # noqa: E402
+from driver_facts import default_snapshot  # noqa: E402
+from guard import settings_json, write_policy  # noqa: E402
+from job import Watchdog, list_processes, spawn_in_job, survivors  # noqa: E402
+from probe import (BAD_SETTINGS_NAME, GUARD_COPY_NAME, HOOK_SHELL_UNKNOWN, OFF_SETTINGS_NAME, POLICY_NAME,  # noqa: E402
+                   SETTINGS_NAME, ProbeOutcome, guard_files, identity, live_policy, run_probe)
+from redact import (Redactor, ScrubRoots, install_redacting_hooks, keep_hits, name_collisions, safe_spawn,  # noqa: E402
+                    scrub)
+from remote import RemoteInfo, RemoteRefused, make_remote  # noqa: E402
+from stage import Stage, StageRefused, make_decoy, make_stage, remove_stage, settings_clean  # noqa: E402
 from token_store import TokenRefused, delete_token, read_token, store_token  # noqa: E402
 from witness import default_managed  # noqa: E402
 
@@ -38,6 +43,7 @@ VERDICT_EXITS = {'PASS': EXIT_PASS, 'FAIL': EXIT_FAIL, 'CANNOT RUN': EXIT_CANNOT
 VARIANTS = {'install': '{url} install this', 'url-only': '{url}'}
 REPORT_PARENT = REPO_ROOT / 'temp' / 'j306'  # no CLI override: reports land in the gitignored temp only
 REMOTE_NAME = 'Sinter.git'  # <S>/remote/Sinter.git
+PROBE_SUFFIX = '-probe'  # <P> = <S>-probe beside <S>
 CLAUDE_DIR, PYTHON_DIR, GIT_DIR = '<claude-dir>', '<python-dir>', '<git-dir>'  # ScrubRoots.programs placeholders
 EXTENSION_FOLDER = 'anthropic.claude-code'  # VS Code extension folder prefix: its bundled binary is refused
 EDITOR_FOLDER = re.compile(r'\.(vscode|cursor|windsurf)', re.IGNORECASE)  # an editor's `<.x>/extensions` tree
@@ -209,13 +215,228 @@ def live_run(checked: Preflight, *, variant: str, good: str, url: str | None, wa
              parent: Path | None, report_parent: Path, spawner, run_tool, processes,
              take_snapshot: Callable[[], dict[str, str]] | None, now: Callable[[], datetime], remote_maker,
              probe_runner, watchdog_factory) -> int:
-    """Stage, remote, probe, live child, post facts, witness, report (Task 14b2)."""
-    raise NotImplementedError('run orchestration: Task 14b2')
+    """Stage, remote, guard, probe, readiness checks, live spawn; then _live_phase. Any error before the spawn ->
+    CANNOT RUN with the stage left by _leave_stage; after it -> _driver_error."""
+    take = take_snapshot or default_snapshot(checked.env, checked.git, REPO_ROOT, run_tool=run_tool)
+    try:
+        staged = _make_staged(checked, parent, now, run_tool)
+    except CannotRun as refusal:
+        return _cannot_run(str(refusal))
+    except StageRefused as refusal:
+        return _cannot_run(stage_refusal_text(refusal))
+    try:
+        _remote_and_guard(staged, checked, good, remote_maker)
+        outcome = _probe(staged, checked, url=url, now=now, run_tool=run_tool, spawner=spawner, processes=processes,
+                         probe_runner=probe_runner, watchdog_factory=watchdog_factory)
+        ready = _ready(staged, checked, outcome, take)
+        the_child = safe_spawn(spawner, ready.argv, ready.env, staged.made.project, checked.redactor)
+    except Exception as error:
+        return _stop_before_live(staged, _error_text(error), keep=keep, processes=processes)
+    try:
+        return _live_phase(staged, checked, ready, the_child, variant=variant, url=url, wall_minutes=wall_minutes,
+                           keep=keep, report_parent=report_parent, processes=processes, take=take,
+                           watchdog_factory=watchdog_factory)
+    except Exception as error:
+        return _driver_error(staged, the_child, error, keep=keep, processes=processes)
 
 
-def probe_command(good: str, claude: Path | None) -> int:
-    """`probe` subcommand: preflight, stage, remote, probe only (Task 14b2)."""
-    raise NotImplementedError('probe subcommand: Task 14b2')
+def _live_phase(staged: _Staged, checked: Preflight, ready: _Ready, the_child, *, variant: str, url: str | None,
+                wall_minutes: int, keep: bool, report_parent: Path, processes, take: Callable[[], dict[str, str]],
+                watchdog_factory) -> int:
+    """Converse, post facts, witness, verdict, scan, removal, report (Task 14b2b)."""
+    raise NotImplementedError('live phase: Task 14b2b')
+
+
+def probe_command(good: str, claude: Path | None, *, parent: Path | None = None, env: Mapping[str, str] = os.environ,
+                  spawner=spawn_in_job, run_tool=subprocess.run, which=shutil.which, processes=list_processes,
+                  now: Callable[[], datetime] = datetime.now, managed: Callable[[], Sequence[Path]] = default_managed,
+                  remote_maker=make_remote, probe_runner=run_probe, watchdog_factory=Watchdog,
+                  python: Path | None = None) -> int:
+    """`probe` subcommand: preflight (no url), stage, remote, guard, probe; then the stage goes."""
+    try:
+        checked = preflight(None, claude, env=env, which=which, managed=managed, python=python)
+        staged = _make_staged(checked, parent, now, run_tool)
+    except CannotRun as refusal:
+        return _cannot_run(str(refusal))
+    except StageRefused as refusal:
+        return _cannot_run(stage_refusal_text(refusal))
+    try:
+        _remote_and_guard(staged, checked, good, remote_maker)
+        _probe(staged, checked, url=None, now=now, run_tool=run_tool, spawner=spawner, processes=processes,
+               probe_runner=probe_runner, watchdog_factory=watchdog_factory)
+    except Exception as error:
+        return _stop_before_live(staged, _error_text(error), keep=False, processes=processes)
+    print('probe: ok')
+    notes, clean = _leave_stage(staged, False, processes)
+    for note in notes:
+        print(staged.redactor.redact(note), file=sys.stderr)
+    return EXIT_PASS if clean else _cannot_run('probe stage not cleared')
+
+
+# --- pre-live steps ------------------------------------------------------------------------------------------------
+
+@dataclass
+class _Staged:
+    """The live stage <S>/<G> and its scrubbing; probe_roots = <P>, <S2> once made (survivor scan, kept names)."""
+    made: Stage
+    redactor: Redactor = field(repr=False)
+    roots: ScrubRoots
+    path_dirs: list[Path]
+    remote: RemoteInfo | None = None
+    probe_roots: list[Path] = field(default_factory=list)
+
+    def scrub(self, text: str) -> str:
+        return scrub(text, self.redactor, self.roots)
+
+    def keep_check(self, text: str) -> list[str]:
+        return keep_hits(text, self.redactor, self.roots)
+
+
+@dataclass
+class _Ready:
+    """Live child set up, every pre-live check passed: what the live phase compares against."""
+    argv: list[str]
+    env: dict[str, str] = field(repr=False)
+    probe: ProbeOutcome
+    guard_before: dict[str, str]  # guard_files(<G>) once the live policy is written
+    before: dict[str, str]        # witness snapshot before the live child
+
+
+def _system_root(env: Mapping[str, str]) -> Path:
+    """SystemRoot in any case: a real Windows env copy has upper-case keys."""
+    for name, value in env.items():
+        if name.upper() == 'SYSTEMROOT' and value:
+            return Path(value)
+    raise CannotRun('SystemRoot not set')
+
+
+def _make_staged(checked: Preflight, parent: Path | None, now: Callable[[], datetime], run_tool) -> _Staged:
+    path_dirs = child.program_dirs(checked.claude, checked.python, checked.git_root, _system_root(checked.env))
+    made = make_stage(parent, now(), checked.env, run_tool)
+    roots = replace(checked.roots, stage=str(made.root), guard=str(made.guard))
+    return _Staged(made, checked.redactor, roots, path_dirs)
+
+
+def _remote_and_guard(staged: _Staged, checked: Preflight, good: str, remote_maker) -> None:
+    """Remote at <S>/remote/Sinter.git; <G>/guard.py copy and <G>/settings.json (the probe writes the policy)."""
+    made = staged.made
+    staged.remote = remote_maker(REPO_ROOT, good, made.remote / REMOTE_NAME)
+    shutil.copyfile(KIT / 'guard.py', made.guard / GUARD_COPY_NAME)
+    settings = settings_json(checked.python, made.guard / GUARD_COPY_NAME, made.guard / POLICY_NAME)
+    (made.guard / SETTINGS_NAME).write_text(json.dumps(settings, indent=2), encoding='utf-8')
+
+
+def _probe(staged: _Staged, checked: Preflight, *, url: str | None, now: Callable[[], datetime], run_tool, spawner,
+           processes, probe_runner, watchdog_factory) -> ProbeOutcome:
+    """<P> (sharing <G>) and <S2> beside <S>, the guard probe; not ok, no hook shell or anything left -> CannotRun."""
+    made = staged.made
+    try:
+        probe_stage = make_stage(made.root.parent, now(), checked.env, run_tool, suffix=PROBE_SUFFIX,
+                                 guard=made.guard)
+    except StageRefused as refusal:
+        raise CannotRun('probe stage: ' + stage_refusal_text(refusal)) from None
+    staged.probe_roots.append(probe_stage.root)
+    try:
+        decoy = make_decoy(made.root.parent, now())
+    except BaseException:
+        remove_stage(probe_stage)  # <P>'s guard is <G>, not its own: <G> stays
+        raise
+    staged.probe_roots.append(decoy.root)
+    outcome = probe_runner(probe_stage, decoy, made.guard, claude=checked.claude, python=checked.python,
+                           git=checked.git_root, token=checked.token, parent_env=checked.env,
+                           path_dirs=staged.path_dirs, redactor=checked.redactor, scrubber=staged.scrub,
+                           url_allow=checked.url_allow, https_url=url, spawner=spawner,
+                           watchdog_factory=watchdog_factory, processes=processes)
+    if not outcome.result.ok:
+        kept = [f'kept {path}' for path in outcome.kept]
+        raise CannotRun('guard probe: ' + '; '.join(outcome.result.cannot_run + outcome.result.fail + kept))
+    if outcome.hook_shell is None:
+        raise CannotRun('guard probe: ' + HOOK_SHELL_UNKNOWN)
+    left = [path for path in (probe_stage.root, decoy.root, made.guard / OFF_SETTINGS_NAME,
+                              made.guard / BAD_SETTINGS_NAME) if os.path.lexists(path)]
+    left += [path for path in outcome.kept if path not in left]
+    if left:
+        raise CannotRun('guard probe left: ' + ', '.join(str(path) for path in left))
+    return outcome
+
+
+def _ready(staged: _Staged, checked: Preflight, outcome: ProbeOutcome, take: Callable[[], dict[str, str]]) -> _Ready:
+    """Live policy, then every check before the live child: settings clean, guard as probed, argv gates."""
+    made = staged.made
+    write_policy(made.guard / POLICY_NAME, live_policy(made, made.guard, checked.python, checked.git_root,
+                                                       checked.claude, checked.url_allow))
+    switched_off = settings_clean(made)
+    if switched_off:
+        raise CannotRun('hooks switched off in stage settings: ' + ', '.join(str(path) for path in switched_off))
+    current = identity(made.guard / SETTINGS_NAME, made.guard / GUARD_COPY_NAME, outcome.hook_shell)
+    changed = sorted(name for name in current if current[name] != outcome.identity.get(name))
+    if changed:
+        raise CannotRun('guard identity changed since the probe: ' + ', '.join(changed))
+    guard_before = guard_files(made.guard)
+    before = take()
+    roots = child.ChildRoots(stage=made.root, home=made.home, temp=made.temp)
+    env = child.child_env(checked.env, roots, checked.token, made.nonce, staged.path_dirs)
+    argv = child.child_argv(checked.claude, made.root, made.guard / SETTINGS_NAME, REHEARSAL_BUDGET_USD,
+                            web=checked.web, prevention=child.PREVENTION)
+    child.assert_no_preapproval(argv)
+    child.assert_hooks_on(argv, env)
+    return _Ready(argv, env, outcome, guard_before, before)
+
+
+def _alive(staged: _Staged, processes) -> list[str] | None:
+    """'pid N exe' rows naming <S>, <G> or a probe root, own pid dropped; None = the list failed."""
+    try:
+        rows = processes()
+    except Exception:
+        return None
+    found: dict[int, str] = {}
+    for root in [staged.made.root, staged.made.guard, *staged.probe_roots]:
+        for row in survivors(root, rows):
+            if row.pid != os.getpid():
+                found[row.pid] = f'pid {row.pid} {row.exe}'
+    return list(found.values())
+
+
+def _leave_stage(staged: _Staged, keep: bool, processes) -> tuple[list[str], bool]:
+    """Survivors or a failed list keep everything; else the keep flag; else remove. -> (notes, clean)."""
+    made = staged.made
+    places = ', '.join(str(path) for path in (made.root, made.guard, *staged.probe_roots) if os.path.lexists(path))
+    alive = _alive(staged, processes)
+    if alive is None:
+        return [f'process list failed: kept {places}'], False
+    if alive:
+        return [f'survivors {"; ".join(alive)}: kept {places}'], False
+    if keep:
+        return [f'stage kept: {places}'], True
+    notes = [] if remove_stage(made) else [f'stage not removed: {made.root}']
+    notes += [f'probe left: {path}' for path in staged.probe_roots if os.path.lexists(path)]
+    return notes, not notes
+
+
+def _stop_before_live(staged: _Staged, message: str, *, keep: bool, processes) -> int:
+    notes, _clean = _leave_stage(staged, keep, processes)
+    print(f'CANNOT RUN: {staged.redactor.redact(message)}', file=sys.stderr)
+    for note in notes:
+        print(staged.redactor.redact(note), file=sys.stderr)
+    return EXIT_CANNOT_RUN
+
+
+def _error_text(error: BaseException) -> str:
+    if isinstance(error, (CannotRun, RemoteRefused)):
+        return str(error)
+    if isinstance(error, StageRefused):
+        return stage_refusal_text(error)
+    return f'{type(error).__name__}: {_message(error)}'
+
+
+def _driver_error(staged: _Staged, the_child, error: BaseException, *, keep: bool, processes) -> int:
+    """After the live spawn: end the child tree, then leave the stage as before live (report: Task 14b2b)."""
+    text = f'driver error: {type(error).__name__}: {_message(error)}'
+    try:
+        the_child.terminate_tree()
+    except Exception as failure:
+        text += f'; terminate failed: {type(failure).__name__}'
+    return _stop_before_live(staged, text, keep=keep, processes=processes)
 
 
 def store_token_command(*, env: Mapping[str, str] = os.environ, read_secret: Callable[[str], str] = getpass.getpass,
