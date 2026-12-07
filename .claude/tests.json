@@ -1,7 +1,8 @@
 {
   "version": 1,
   "full": {"budget_minutes": 13},
-  "fileLines": {"exempt": ["docs/**", "skills/*/docs/**", "mods/docs/**", "rehearsal/guard.py"]},
+  "fileLines": {"exempt": ["docs/**", "skills/*/docs/**", "mods/docs/**", "rehearsal/guard.py",
+                         "skills/sessions/skill/pi/sinter-session/guard/**"]},
   "targets": [
     {
       "name": "testing",
@@ -186,7 +187,8 @@
                  "skills/production-change/skill/**", "skills/project-report/skill/**",
                  "skills/project-tracker/skill/**", "skills/knowledge/skill/**",
                  "hooks/worktree-create.py", "settings/shared.json", "harness/antigravity/ag_hook.py",
-                 "mods/sinter-extension/openrequests.ts", "mods/sinter-extension/extension.ts"],
+                 "mods/sinter-extension/openrequests.ts", "mods/sinter-extension/extension.ts",
+                 "mods/guard/hooks/**"],
       "command": ["{python}", "-m", "pytest", "skills/sessions/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--ignore=skills/sessions/tests/test_land_flow.py",
                   "--ignore=skills/sessions/tests/test_land_run.py", "--ignore=skills/sessions/tests/test_worktrees.py",

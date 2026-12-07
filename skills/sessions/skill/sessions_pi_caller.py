@@ -25,6 +25,7 @@ from sessions_files import project_root
 PI_AGENT_ENV = 'PI_CODING_AGENT'  # Pi sets it in the shells it starts; any value marks
 PI_SESSION_ENV = 'PI_SESSION_ID'  # absent or blank: a `!` command, or Pi's exposeSessionEnvironment off
 PI_SESSION_FILE_ENV = 'PI_SESSION_FILE'  # the session's JSONL; absent: an ephemeral session (--no-session)
+PI_MARK_ENV = 'SINTER_PI_MARK'  # the sinter-session extension's mark in Pi's env (j363 D5); guard envforge.ts lists it
 PI_ENV_MARKERS = (PI_AGENT_ENV, PI_SESSION_ENV)  # either one opens the Pi context: a shell keeping one is still Pi's
 CLAUDE_ENV_MARKERS = ('CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID')  # Claude Code's; present-but-empty counts
 PI_HEADER_MAX = 65536  # bytes of the session file's first line read
