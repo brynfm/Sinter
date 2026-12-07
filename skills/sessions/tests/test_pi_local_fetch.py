@@ -9,6 +9,7 @@ import json
 import os
 import ssl
 import sys
+import threading
 import urllib.error
 import urllib.request
 import zipfile
@@ -424,7 +425,7 @@ def test_fetch_of_a_file_another_fetch_holds_is_a_wait(net, capsys):
     lock = local_root({}) / 'downloads' / 'Model-Q4.gguf.lock'
     lock.parent.mkdir(parents=True)
     lock.write_text(json.dumps({'pid': os.getpid(), 'start': process_creation_time(os.getpid()), 'view': pid_view(),
-                                'thread': -1, 'time': 'now'}), encoding='utf-8')
+                                'thread': threading.get_ident(), 'time': 'now'}), encoding='utf-8')  # a live thread
     assert pi_fetch('--url', MODEL_URL, '--sha256', sha(MODEL), '--yes') == sessions_busy.MACHINE_BUSY
     assert 'Another pi local fetch' in capsys.readouterr().out and net.calls == []
 
