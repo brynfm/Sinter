@@ -14,8 +14,8 @@ CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`
   successor (the file's header `id`, else the id in Pi's file name) + endedAt in seenAt's second. Project = the
   session file's header `cwd` (no header yet: the argv cwd, Pi's ctx.cwd; Pi writes the file only with the first
   message, ruling T7-d), a linked tree mapped to its main tree (no git: budget), then sessions_files.project_root's
-  walk; a folder without the agreement: nothing written. Database read-only through the core; a failure anywhere:
-  no lines, no block.
+  walk; a folder without the agreement: nothing written. Database read-only through the core; unreadable: no lines,
+  `pending` true (A-M2); a failure anywhere: no lines, no block.
 - path (value = the raw write/edit path): binding from the state file only, never the database (R5). Unbound: exit 0,
   nothing printed (the path left as Pi has it). Bound: exit 0 + the resolved absolute path (UTF-8), or exit 2 + the
   reason. Fails closed by design: damaged state, malformed `bound`, no tree, a deny root that cannot be found, any
@@ -228,7 +228,8 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
     found = _database(project, answer['rowId'], now) if project is not None and event != 'end' else None
     database_bound = found is not None and found[1] is not None  # A-I1: outweighs a state that lost its `bound`
     answer['bound'] = binding_unknown(read) or bound_of(read) is not None or database_bound
-    answer['pending'] = found is not None and _pending(found[0])  # M3: the database needs no state lock
+    # M3: the database needs no state lock; A-M2: unreadable -> pending (a settle's consumed wake keeps its turn)
+    answer['pending'] = _pending(found[0]) if found is not None else project is not None and event != 'end'
     if emit is not None:
         emit(answer)
     return answer
@@ -257,7 +258,7 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
         data.pop(core.KEY_BOUND, None)
         if name is not None:
             data[core.KEY_BOUND] = {core.BOUND_NAME: name, core.BOUND_TREE: ''}
-    answer['pending'] = _pending(keys)
+    answer['pending'] = _pending(keys) if found is not None else True  # A-M2: unreadable -> pending
     notified = [key for key in data.get(core.KEY_NOTIFIED) or [] if isinstance(key, str)] \
         if isinstance(data.get(core.KEY_NOTIFIED), list) else []
     if event in ('start', 'turn'):

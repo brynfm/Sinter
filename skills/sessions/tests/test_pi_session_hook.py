@@ -901,6 +901,22 @@ def test_unknown_binding_rewritten_by_the_database(harness, board, hook, tmp_pat
 
 
 @PI_ONLY
+def test_database_unreadable_reads_pending(harness, joined, hook, tmp_path, monkeypatch):
+    """A-M2: the database cannot be read (a writer past 0.3 s): `pending` true, so the settle that consumes a wake still
+    starts its turn (at worst one inbox turn); the lock busy too. A readable database with nothing waiting: false."""
+    assert call(hook, harness, tmp_path, 'idle')['pending'] is False
+
+    def unreadable(*args, **kwargs):
+        raise sqlite3.OperationalError('database is locked')
+
+    monkeypatch.setattr(core, 'snapshot', unreadable)
+    assert call(hook, harness, tmp_path, 'idle')['pending'] is True
+    state_path = core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A))
+    with core.locked(core.lock_file(state_path)):
+        assert call(hook, harness, tmp_path, 'idle')['pending'] is True
+
+
+@PI_ONLY
 def test_invalid_utf8_state_is_damaged_and_sibling_garbage_skipped(harness, joined, hook, tmp_path):
     """T7b-N1: a state file that is not UTF-8 reads as damaged (bound, refusing, rewritten from the database), and a
     sibling pi-*.json that is not UTF-8 never aborts another session's start (its takeover scan skips it)."""
