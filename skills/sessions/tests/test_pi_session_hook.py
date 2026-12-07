@@ -901,6 +901,25 @@ def test_unknown_binding_rewritten_by_the_database(harness, board, hook, tmp_pat
 
 
 @PI_ONLY
+def test_invalid_utf8_state_is_damaged_and_sibling_garbage_skipped(harness, joined, hook, tmp_path):
+    """T7b-N1: a state file that is not UTF-8 reads as damaged (bound, refusing, rewritten from the database), and a
+    sibling pi-*.json that is not UTF-8 never aborts another session's start (its takeover scan skips it)."""
+    tree = Path(state(tmp_path)[core.KEY_BOUND][core.BOUND_TREE])
+    state_path = core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A))
+    garbage = bytes([0xFF, 0xFE, 0x7B, 0x80])
+    state_path.write_bytes(garbage)
+    refused = path_call(hook, tmp_path, str(tree / 'a.py'), joined)
+    assert refused[0] == 2 and 'damaged' in refused[1]
+    assert call(hook, harness, tmp_path, 'turn')['bound'] is True
+    assert state(tmp_path)[core.KEY_BOUND] == {core.BOUND_NAME: harness.name(ROLE), core.BOUND_TREE: ''}
+    sibling = core.state_file(tmp_path / 'pi-state', harness.row(OTHER_CHAT))
+    sibling.write_bytes(garbage)
+    started = call(hook, harness, tmp_path, 'start', chat=THIRD_CHAT)
+    assert started['rowId'] == harness.row(THIRD_CHAT)
+    assert state(tmp_path, THIRD_CHAT)[core.KEY_EXTENSION_SEEN_AT] == stamp(NOW)
+
+
+@PI_ONLY
 @pytest.mark.parametrize('loss', ['state deleted', 'bound key gone'])
 def test_lost_binding_bound_in_database_fails_closed(harness, joined, hook, tmp_path, loss):
     """A-I1: the state file gone, or without `bound`, while the database binds the row: replied bound (the extension

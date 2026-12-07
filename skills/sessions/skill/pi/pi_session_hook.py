@@ -148,11 +148,14 @@ def command_prefix(paths: Iterable[Path]) -> str | None:
 
 
 def read_state(path: Path) -> dict | None:
-    """The state file's object: {} when missing; None when damaged. Unreadable: OSError (the caller fails)."""
+    """The state file's object: {} when missing; None when damaged (not UTF-8 included: T7b-N1). Unreadable: OSError
+    (the caller fails)."""
     try:
         text = path.read_text(encoding='utf-8')
     except FileNotFoundError:
         return {}
+    except UnicodeDecodeError:
+        return None
     try:
         data = json.loads(text)
     except (ValueError, RecursionError):
@@ -346,7 +349,7 @@ def _takeover(folder: Path, row: str, project: Path, prefix: str) -> list[str]:
     for each in entries:
         try:
             data = read_state(Path(each.path))
-        except OSError:
+        except (OSError, ValueError):  # T7b-N1: a sibling's garbage never aborts this start
             continue
         bound = bound_of(data)
         name = bound[core.BOUND_NAME] if bound is not None else ''
