@@ -99,10 +99,9 @@ def local_limit(key: str) -> float:
     except (OSError, ValueError) as error:
         raise _unusable(key, error) from None
     value = data.get(key) if isinstance(data, dict) and data.get('schema') == 1 else None
-    kinds = int if key in WHOLE_KEYS else (int, float)
-    usable = isinstance(value, kinds) and not isinstance(value, bool) and math.isfinite(value) and (
-        value >= 0 if key == 'diskFloorGb' else value > 0)
-    if not usable:
+    if (not isinstance(value, (int, float)) or isinstance(value, bool)
+            or (key in WHOLE_KEYS and not isinstance(value, int)) or not math.isfinite(value)
+            or not (value >= 0 if key == 'diskFloorGb' else value > 0)):
         raise _unusable(key, f'{key} {value!r}')
     return value
 
@@ -202,9 +201,11 @@ def fit_context(asked: int, floor: int, step: int, budget: float,
         at_asked = tried(asked)
         if asked in verified():
             return Fitted(asked, verified()[asked], None)
-        at_floor = at_asked if asked == floor else tried(floor)
+        if asked != floor:
+            tried(floor)
         if floor not in verified():
             return None
+        at_floor = verified()[floor]
         slope = None
         if at_asked is not None:
             slope = (at_asked - at_floor) / (asked - floor)
