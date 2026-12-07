@@ -750,6 +750,25 @@ def test_main_rename_into_protected_refused(repo):
     assert not (repo.main / 'x' / 'foo.py').exists() and stored(repo)['landed'] == [sha]
 
 
+def test_protected_branch_short_names_and_nested_dot_folders():
+    """B2-I1: an 8.3 alias part (CLAUDE~1 = .claude on a volume with short names) is protected; B2-M2: .pi, .agents,
+    .gemini at any depth, as the fence protects them (a Pi started in that folder loads them)."""
+    short = ('CLAUDE~1/settings.local.json', 'GITHUB~1/workflows/x.yml', 'PIC454~1/extensions/x.ts')
+    nested = ('packages/app/.pi/extensions/x.ts', 'tools/.agents/skills/x.md', 'a/b/.GEMINI/settings.json')
+    assert branch_land.protected_paths([*short, *nested, 'tools/pi/x.ts', 'tools/x.pi', 'src/a~b.py'],
+                                       branch_land.PROTECTED_BRANCH) == [*short, *nested]
+
+
+def test_short_name_path_refused_without_protected_ok(repo):
+    """B2-I1: a commit holding CLAUDE~1/settings.local.json (git takes it; a Windows checkout writes .claude/...)."""
+    edit(repo.tree, 'tools/alpha.py', 'pi' + NL)
+    blob = git_ok(repo.tree, 'rev-parse', ':tools/alpha.py')
+    git_ok(repo.tree, 'update-index', '--add', '--cacheinfo', f'100644,{blob},CLAUDE~1/settings.local.json')
+    sha = commit(repo.tree, 'pi work')
+    text = refused(repo, sha)
+    assert 'CLAUDE~1/settings.local.json' in text and '--protected-ok' in text and 'tools/alpha.py' not in text
+
+
 @pytest.mark.parametrize('path', ['.pi/settings.json', 'AGENTS.md', 'hooks/guard.py'])
 def test_protected_ok_lands(repo, path):
     sha = pi_commit(repo, path, 'pi')

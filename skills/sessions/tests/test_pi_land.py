@@ -367,6 +367,14 @@ def test_protected_paths():
     assert touched == ['.CLAUDE/x', 'docs/CLAUDE.md', '.git.', '.gitmodules', 'hooks/h.py', 'claude.md']
 
 
+SHORT_NAMES = ('CLAUDE~1/settings.local.json', 'GITHUB~1/workflows/x.yml', 'PIC454~1/extensions/x.ts',
+               'src/SETTIN~1.JSO')  # B2-I1: a Windows 8.3 alias part; a checkout writes it to the long name
+
+
+def test_protected_paths_short_names():
+    assert pi_land.protected_paths([*SHORT_NAMES, 'src/a~b.py', 'notes~/x.md']) == list(SHORT_NAMES)
+
+
 REFUSING_HOOK = '#!/bin/sh\nif grep -q SECRETNAME "$1"; then echo "commit-msg: private name" >&2; exit 1; fi\nexit 0\n'
 
 
