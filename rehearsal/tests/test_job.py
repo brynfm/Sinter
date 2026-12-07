@@ -143,6 +143,30 @@ def test_survivors_names_rows_holding_the_stage():
     assert [row.pid for row in job.survivors(Path(STAGE), rows)] == [101, 102, 103, 104]
 
 
+def test_survivors_use_redact_path_forms():
+    """One path-form rule for scrub and survivors (M6): the JSON-inside-JSON form counts too."""
+    import redact
+    assert not hasattr(job, '_stage_forms')
+    assert job.path_forms is redact.path_forms
+    rows = [job.ProcessRow(201, r'node -e "C:\\\\sr\\\\20261205-1\\\\x"', ''),
+            job.ProcessRow(202, r'node C:\\\\sr\\\\20261205-10\\\\x', '')]
+    assert [row.pid for row in job.survivors(Path(STAGE), rows)] == [201]
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Job Objects exist on Windows only')
+def test_spawn_flags_hide_the_console(tmp_path, monkeypatch):
+    seen = {}
+
+    def refusing_popen(*args, **kwargs):
+        seen.update(kwargs)
+        raise OSError('stop before any process starts')
+
+    monkeypatch.setattr(job.subprocess, 'Popen', refusing_popen)
+    with pytest.raises(OSError):
+        job.spawn_in_job(['x.exe'], {}, tmp_path)
+    assert seen['creationflags'] == job.CREATE_SUSPENDED | job.CREATE_NEW_PROCESS_GROUP | job.CREATE_NO_WINDOW
+
+
 def test_rows_from_json_takes_one_object_and_null_fields():
     assert job.rows_from_json('{"ProcessId":7,"CommandLine":null,"ExecutablePath":null}') == [
         job.ProcessRow(7, '', '')]

@@ -138,7 +138,8 @@ def path_forms(path: str) -> list[str]:
     return unique
 
 
-def _path_pattern(path: str) -> re.Pattern[str] | None:
+def path_pattern(path: str) -> re.Pattern[str] | None:
+    """Any path form of `path`, any case, no letter or digit right after; None for an empty path."""
     if not path:
         return None
     forms = sorted(path_forms(path), key=len, reverse=True)
@@ -158,9 +159,9 @@ def scrub_paths(text: str, roots: ScrubRoots) -> str:
     Residual (stated): 8.3 short names (`C:\\SINTER~1`, `LONGNA~1`) are not covered."""
     steps: list[tuple[re.Pattern[str] | None, str]] = []
     for placeholder, folder in sorted(roots.programs.items(), key=lambda item: len(item[1]), reverse=True):
-        steps.append((_path_pattern(folder), placeholder))
-    steps += [(_path_pattern(roots.guard), GUARD_PLACEHOLDER), (_path_pattern(roots.stage), STAGE_PLACEHOLDER),
-              (_path_pattern(roots.real_home), HOME_PLACEHOLDER)]
+        steps.append((path_pattern(folder), placeholder))
+    steps += [(path_pattern(roots.guard), GUARD_PLACEHOLDER), (path_pattern(roots.stage), STAGE_PLACEHOLDER),
+              (path_pattern(roots.real_home), HOME_PLACEHOLDER)]
     names = sorted([(roots.user, USER_PLACEHOLDER), (roots.machine, MACHINE_PLACEHOLDER)],
                    key=lambda item: len(item[0]), reverse=True)
     steps += [(_word_pattern(name), placeholder) for name, placeholder in names]

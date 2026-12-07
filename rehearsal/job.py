@@ -11,7 +11,6 @@ from __future__ import annotations
 import functools
 import json
 import os
-import re
 import subprocess
 import sys
 import threading
@@ -20,9 +19,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
 
+from redact import path_forms, path_pattern
+
 CREATE_SUSPENDED = 0x00000004
 CREATE_NEW_PROCESS_GROUP = 0x00000200
-CREATE_NO_WINDOW = 0x08000000  # the PowerShell process listing only
+CREATE_NO_WINDOW = 0x08000000  # the child and the PowerShell process listing: no console window
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9  # JobObjectExtendedLimitInformation
 SYNCHRONIZE = 0x00100000
@@ -241,7 +242,7 @@ def spawn_in_job(argv: list[str], env: dict[str, str], cwd: Path) -> JobChild:
     kernel32, ntdll = _kernel32(), _ntdll()
     process = subprocess.Popen(list(argv), env=dict(env), cwd=str(cwd), stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8',
-                               errors='replace', creationflags=CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP)
+                               errors='replace', creationflags=CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
     process_handle = int(process._handle)  # type: ignore[attr-defined]  # Windows Popen keeps the process handle
     job = None
     try:
@@ -363,23 +364,13 @@ def list_processes() -> list[ProcessRow]:
         raise ProcessListFailed(f'not JSON: {exc}') from None
 
 
-def _stage_forms(stage: Path) -> list[str]:
-    """As given, `/`-separated, MSYS `/c/...`, JSON-escaped `\\\\`; same forms as redact.path_forms (lone copy)."""
-    text = str(stage).rstrip('\\/')
-    slashed = text.replace('\\', '/')
-    forms = [text, slashed]
-    if len(slashed) > 2 and slashed[1] == ':' and slashed[0].isalpha():
-        forms.append('/' + slashed[0].lower() + slashed[2:])
-    if '\\' in text:
-        forms.append(text.replace('\\', '\\\\'))
-    return [form for index, form in enumerate(forms) if form and form not in forms[:index]]
-
-
 def survivors(stage: Path, rows: Sequence[ProcessRow]) -> list[ProcessRow]:
     """Rows naming the stage `<S>` in their command line or program path, any case, any path form; the next character
-    may not continue the folder name (`...-1` never matches `...-10`; `<S>.guard` does). Residual (stated): CIM does
-    not expose a process's working folder, so a leftover that only sits in `<S>` goes unseen. The caller drops its
-    own pid when its command line names the stage."""
-    forms = _stage_forms(stage)
-    pattern = re.compile('(?:' + '|'.join(re.escape(form) for form in forms) + r')(?![A-Za-z0-9_-])', re.IGNORECASE)
+    may not be a letter or digit (`...-1` never matches `...-10`; `<S>.guard` and `<S>-probe` do). Forms and boundary
+    = redact.path_forms / path_pattern (one rule for scrub and survivors). Residual (stated): CIM does not expose a
+    process's working folder, so a leftover that only sits in `<S>` goes unseen; 8.3 short names (`C:\\SINTER~1`,
+    `LONGNA~1`) are not covered. The caller drops its own pid when its command line names the stage."""
+    pattern = path_pattern(str(stage))
+    if pattern is None:
+        return []
     return [row for row in rows if pattern.search(row.command) or pattern.search(row.exe)]
