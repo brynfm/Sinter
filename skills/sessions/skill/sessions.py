@@ -176,6 +176,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_room               tree room: checkout estimate vs cap, disk floor; the worktree hook loads it (j353 R7)
     sessions_outside_takeover   pi session join: a successor's takeover of an ended Pi row's role (j353 D3)
     sessions_pi_session         `pi session <verb>`: PI harness verbs, a joined row's own worktree (j353 D3)
+    sessions_pi_session_install `pi install-session`: Sinter's Pi extension into the Pi agent dir, its uninstall (j353)
     sessions_pi_land            pi verdict, land, clean: the track record line, the merge under the landing lock (j240)
     sessions_land_branch        land --branch: a Pi session's commit landed on main from a temp tree, per-role record (j353)
     sessions_pi_board           Pi runs on the board and in agent counts: the pi line, the board key, live runs per dispatcher (j240)
