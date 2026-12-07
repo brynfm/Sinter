@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import sessions_land_branch as branch_land
 import sessions_pi_land as pi_land
 import sessions_pi_state as pi_state
 from helpers import NOW, SID_A, SID_B, cli, crew, git_project
@@ -181,6 +182,44 @@ def test_land_protected_ok(rig, capsys):
     capsys.readouterr()
     assert rig.land('--protected-ok') == 0 and capsys.readouterr().out.startswith('LANDED')
     assert rig.head() == commit and (rig.project / 'hooks' / 'pi.py').read_text(encoding='utf-8') == 'x\n'
+
+
+def test_land_pi_extension_refused_then_landed_with_protected_ok(rig, capsys):
+    """Ruling j380-7: a worker commit adding a project Pi extension (it would run in every Pi session there) is refused
+    without --protected-ok, as land --branch refuses it; with it, it lands. The clone's exclude hides .pi/ from
+    `git add -A` (sessions_pi_clone.HIDDEN); a worker's `git add -f` still commits it."""
+    write(rig.clone, {'.pi/extensions/x.ts': 'export default function () {}\n'})
+    git(rig.clone, 'add', '-f', '.pi/extensions/x.ts')
+    commit = rig.work({'app.txt': 'new\n'})
+    assert rig.verdict() == 0
+    head = rig.head()
+    capsys.readouterr()
+    assert rig.land() == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith('PROTECTED_TOUCHED') and '  .pi/extensions/x.ts' in out and '  app.txt' not in out, out
+    rig.unchanged(head)
+    assert rig.land('--protected-ok') == 0 and capsys.readouterr().out.startswith('LANDED')
+    assert rig.head() == commit and (rig.project / '.pi' / 'extensions' / 'x.ts').is_file()
+
+
+@pytest.mark.parametrize('name', ['sub/.agents/skills/x.md', '.gemini/settings.json', 'AGENTS.md', 'settings/x.json',
+                                  'rules/r.md', 'mods/m/hooks/h.ts', 'pkg/.pi'])
+def test_land_refuses_the_land_branch_set(rig, capsys, name):
+    """Ruling j380-7: the whole set land --branch protects, dot folders at any depth and as a last part included."""
+    rig.work({name: 'x\n'})
+    assert rig.verdict() == 0
+    head = rig.head()
+    capsys.readouterr()
+    assert rig.land() == 1
+    out = capsys.readouterr().out
+    assert out.startswith('PROTECTED_TOUCHED') and f'  {name}' in out.splitlines(), out
+    rig.unchanged(head)
+
+
+def test_one_protected_set_for_both_landings():
+    """Ruling j380-7: one definition; land --branch uses the very tuple pi land RUN uses."""
+    assert branch_land.PROTECTED_BRANCH is pi_land.PROTECTED_BRANCH
+    assert {'.pi/', '.agents/', '.gemini/', 'AGENTS.md', 'settings/', 'mods/*/hooks/'} <= set(pi_land.PROTECTED_BRANCH)
 
 
 @pytest.mark.parametrize('name', ['.gitattributes', 'sub/.gitignore', '.github/workflows/x.yml'])

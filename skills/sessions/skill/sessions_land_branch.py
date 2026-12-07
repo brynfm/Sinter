@@ -26,15 +26,13 @@ from sessions_land_state import (NL, LandError, _discard, _retried, _text, commo
 from sessions_outside import PI_BRANCH
 from sessions_outside_rows import PI_HARNESS
 from sessions_pi_clone import MAX_TREE_MB, MIN_FREE_GB  # join's tree's values (sessions_pi_session)
-from sessions_pi_land import HEX_COMMIT, NO_AUTOSTASH, PROTECTED_LAND, _changed, _name, protected_paths
+from sessions_pi_land import HEX_COMMIT, NO_AUTOSTASH, PROTECTED_BRANCH, _changed, _name, protected_paths
 from sessions_store import sanitize
 
 RECORD_FOLDER = 'sinter-land'  # under the git common dir: every worktree of the repo sees one record per Pi role
 RECORD_FILE = 'pi-{role}.json'
 TREE_FOLDER = 'tree-pi-{role}'  # the landing tree, beside the records: outside main's status (ruling 8)
 PENDING_KEYS = ('sha', 'head', 'base', 'at')
-PROTECTED_BRANCH = (*PROTECTED_LAND, 'settings/', 'rules/', 'mods/*/hooks/', '.agents/', '.gemini/', '.pi/',
-                    'AGENTS.md')  # dev note 2: each needs the owner's typed yes in dev's window
 OUTPUT = 'land-pi-{role}.txt'  # the tests' output, beside the records: never a file in main's tree (review M9)
 
 NOT_PI_BRANCH = ('{branch} is not a Pi session branch: land --branch takes pi/<role>, a Pi role on the externals list '

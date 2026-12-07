@@ -30,7 +30,11 @@ from sessions_pi_state import (ENDED_STATES, RUN, RUNS_FOLDER, RunView, append_l
 from sessions_store import sanitize
 
 VERDICTS = ('accepted', 'rejected')
-PROTECTED_LAND = ('.claude/', 'CLAUDE.md', 'hooks/')  # spec D6; a folder (/) at the top, a file name anywhere
+# pi land RUN and land --branch alike (ruling j380-7: the workers spec D6 set predates Pi sessions and project Pi
+# extensions; the sessions spec :129 superset); a folder (/) from the top, `*` one part; a file name anywhere. Each
+# needs the owner's typed yes in dev's window (dev note 2).
+PROTECTED_BRANCH = ('.claude/', 'CLAUDE.md', 'hooks/', 'settings/', 'rules/', 'mods/*/hooks/', '.agents/', '.gemini/',
+                    '.pi/', 'AGENTS.md')
 GIT_PREFIX = '.git'  # any path part starting so: .gitattributes, .gitignore, .gitmodules, .github/
 SHORT_NAME = re.compile('~[0-9]')  # a Windows 8.3 alias part (CLAUDE~1, PIC454~1): protected, its long name unknown
 TEST_MAP = '.claude/tests.json'  # the project's test map (testing skill)
@@ -301,12 +305,12 @@ def _folded(part: str) -> str:
     return part.rstrip(' .').casefold()
 
 
-def protected_paths(paths: Iterable[str], protected: Collection[str] = PROTECTED_LAND) -> list[str]:
+def protected_paths(paths: Iterable[str], protected: Collection[str] = PROTECTED_BRANCH) -> list[str]:
     """The paths land refuses without --protected-ok (spec D6), in order: under a `protected` folder (`/` at the end)
     from the top, `*` matching any one part; a one-part dot folder (.claude/, .pi/) at any depth, as the fence (B2-M2);
     a path that IS such a folder (a symlink entry, mode 120000, is one path named so: N-M4); a `protected` file name
     anywhere; any part starting .git; any 8.3 alias part (`~` + digit: CLAUDE~1 is .claude on a volume with short
-    names, B2-I1); the test map. land --branch passes a larger set (sessions_land_branch)."""
+    names, B2-I1); the test map. Both landings pass PROTECTED_BRANCH (ruling j380-7)."""
     folders = [tuple(_folded(part) for part in item.rstrip('/').split('/')) for item in protected if item.endswith('/')]
     anywhere = {'.claude'} | {folder[0] for folder in folders if len(folder) == 1 and folder[0].startswith('.')}
     names = {_folded(item) for item in protected if not item.endswith('/')}
@@ -486,7 +490,7 @@ def _land(state: Path, run: str, record: Mapping[str, Any], main: Path, where: t
     if stat_only:  # git's failed merge can rewrite such a file through its filters: refuse before trying
         print(DIRTY.format(repo=main, why=_uncommitted([_name(path) for path in stat_only])))
         return REFUSED
-    touched = protected_paths(_name(path) for path in paths)
+    touched = protected_paths((_name(path) for path in paths), PROTECTED_BRANCH)  # land --branch's set (j380-7)
     if touched and not protected_ok:
         return _listed(PROTECTED_TOUCHED.format(branch=branch, run=run), touched)
     lfs = _lfs_paths(main, tip, paths)
