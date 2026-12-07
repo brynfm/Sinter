@@ -411,6 +411,7 @@ def test_killed_mid_merge_half_written_refused(repo, monkeypatch, left):
     else:
         text = refused(repo, sha, 2)
         assert path in text and str(record_file(repo)) in text and 'half-written' in text
+        assert 'commit or stash' in text and '"pending" to null' in text  # T6-N3: the way out of own edits
         assert stored(repo)['pending']['sha'] == sha
     assert content(repo.main, path) == 'half' + NL
 
@@ -639,7 +640,7 @@ def test_conflict_refused_nothing_written(repo):
     text = refused(repo, later)  # record bytes, trees, main's HEAD and status as before
     assert 'tools/beta.py' in text and temps(repo) == []
     assert text.startswith(BRANCH + ': ') and 'resume' not in text and 'left in progress' not in text  # dev change 1
-    assert 'rebase pi/builder onto main in its own clone and land again.' in text
+    assert 'rebase pi/builder onto main in its own tree and land again.' in text  # B2-M5: a Pi session has a tree
 
 
 def test_landing_tree_changed_by_tests_refused(repo):
@@ -824,6 +825,7 @@ def test_private_name_in_message_refused(repo):
     text = refused(repo, sha)
     assert sha in text and WORD.casefold() not in text.casefold()
     assert text.startswith(BRANCH + ': ') and 'resume' not in text and 'land again' in text  # dev change 1
+    assert 'reword it on pi/builder in its own tree' in text  # B2-M5
 
 
 def test_landing_lock_shared_with_batches(repo):

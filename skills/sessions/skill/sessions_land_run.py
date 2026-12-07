@@ -31,7 +31,7 @@ NOTHING_MARKER = 'NOTHING TO TEST'  # testing.py: line start when no target read
 TOTAL_MARKER = 'total '  # testing.py: line start of the run's last summary line
 Runner = Callable[[Path, str, Path, Mapping[str, str]], tuple[int, str]]  # (tree, since, output file, env) -> (exit, line)
 NO_UPDATE_REFS = ('-c', 'rebase.updateRefs=false')  # land --branch's detached rebase: the Pi branch never moved
-LANE_CHANGED ='Task {task}: lane changed during the landing: resume its builder.'
+LANE_CHANGED = 'Task {task}: lane changed during the landing: resume its builder.'
 DIRTY_SHOWN = 10  # status entries a not-clean refusal lists; the rest counted
 COMMIT_ID = re.compile('[0-9a-f]{40}|[0-9a-f]{64}')  # git log %H: a sha-1 or sha-256 object name
 

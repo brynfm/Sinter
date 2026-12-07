@@ -49,7 +49,8 @@ PENDING_ELSEWHERE = ('{branch}: pending landing of {sha} ({base}..{head}) in {pa
                      'at its base: stop for the owner (git log; never guessed). ' + CLEAR)
 HALF_WRITTEN = ("{branch}: pending landing of {sha} in {path} never reached main, but main has uncommitted changes to "
                 "paths that landing changes: they may be a killed landing's half-written files (or the owner's edits). "
-                'Nothing restored: check each (git diff), keep or restore it by hand, then land again:')
+                'Nothing restored: check each (git diff); restore it by hand, or commit or stash an edit to keep, then '
+                'land again. ' + CLEAR + ' Paths:')  # T6-N3: own edits left uncommitted refuse every rerun
 ALREADY = '{commit} from {branch} is landed already ({path}): land a later commit.'
 ON_MAIN = '{commit} is on {target} already: nothing to land.'
 NO_COMMON = '{commit} and {target} share no history: nothing to rebase onto.'
@@ -66,9 +67,9 @@ TREE_LEFT = ('Landing tree {tree} from an earlier run could not be removed: git 
 TREE_KEPT = ('Landing tree {tree} could not be removed after this landing: the next landing removes it (else git '
              'worktree remove --force {tree}).')
 LANDED = '{branch}: landed {commit} on {target} as {base}..{head}; tests: {tests}'
-REBASE_AGAIN = 'rebase {branch} onto {target} in its own clone and land again.'  # dev change 1: no builder to resume
+REBASE_AGAIN = 'rebase {branch} onto {target} in its own tree and land again.'  # dev change 1: no builder to resume
 TREE_CHANGED = 'the landing tree changed while its tests ran (a commit, or a file they left): stop for the owner.'
-REWORD = 'reword it on {branch} in its own clone and land again.'
+REWORD = 'reword it on {branch} in its own tree and land again.'
 FINISHED = '{branch}: landed {commit} on {target} as {base}..{head} (a killed run finished from {path})'
 
 
@@ -267,7 +268,7 @@ def _half_written(main: Path, pending: Pending) -> list[str]:
 
 def _wording(branch: str, target: str) -> Wording:
     """land_lane's reused refusals as the branch caller says them: `pi/<role>: ...`, the Pi session repairs in its own
-    clone; the landing tree is removed after any refusal."""
+    tree (B2-M5); the landing tree is removed after any refusal."""
     short = target.removeprefix('refs/heads/')
     return Wording(branch, REBASE_AGAIN.format(branch=branch, target=short), TREE_CHANGED,
                    REWORD.format(branch=branch), tree_kept=False)
