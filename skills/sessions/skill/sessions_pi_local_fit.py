@@ -63,6 +63,12 @@ FIT_NO_MEMORY = ('This machine cannot run {model} with {context} context and {sp
 FIT_UNSTABLE = ('Video memory did not come back within {seconds:g} s of stopping a trial load ({used:.2f} GiB in use, '
                 '{before:.2f} GiB before it), so --fit cannot measure: close programs that use the graphics card, then '
                 'run again. Nothing was set up.')
+FIT_NO_READER = ('--fit skipped: no video memory reader here (it reads one NVIDIA card with nvidia-smi), so the context '
+                 'stays {asked}; setup goes on and measures once. If the server runs out of memory, give a smaller -c '
+                 'by hand and run setup again.')
+FIT_MULTI_GPU = ('--fit skipped: this machine has {cards} graphics cards and --fit measures one, so the context stays '
+                 '{asked}; setup goes on and measures once. If the server runs out of memory, give a smaller -c by '
+                 'hand and run setup again.')
 FIT_READER_LOST = 'The video memory reader (nvidia-smi) stopped answering for one card during --fit: run again.'
 FIT_DONE = 'Fit {name}: context {context} (asked {asked}); server {footprint:.2f} GiB of {total:.2f} GiB, {left:.2f} GiB ' \
            'left (reserve {reserve:g} GiB)'

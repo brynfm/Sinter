@@ -70,6 +70,13 @@ def test_models_add_checks_listed_ready_apikey(state, probe, capsys):
     assert 'lowercase letters, digits and hyphens' in capsys.readouterr().out
 
 
+def test_models_add_api_model_needs_thinking(state, probe, capsys):
+    """j374 D3: only a local provider's model defaults to off; an API model without --thinking is refused."""
+    assert pi('add', 'haiku', '--model', 'anthropic/claude-haiku-4-5') == 2
+    assert '--thinking' in capsys.readouterr().out
+    assert not (state / 'models.json').exists() and probe['calls'] == []
+
+
 def test_models_add_refuses_env_key(state, probe, capsys):
     assert pi(*HAIKU, ANTHROPIC_API_KEY='sk-test') == 2
     assert 'ANTHROPIC_API_KEY' in capsys.readouterr().out

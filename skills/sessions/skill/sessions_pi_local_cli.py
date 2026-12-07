@@ -1,11 +1,13 @@
 """pi local (j272 Task 5, spec D1-D4): setup (terminal only: the provider record in Sinter's models.json `local`, its
-key file, its provider in Pi's models.json merging only its own, an optional measuring load), start / stop / status
-by hand (D2), fetch (sessions_pi_local_fetch). Every verb but fetch first stops orphans and drops dead leases (D2c).
+key file, its provider in Pi's models.json merging only its own, an optional measuring load, --fit: the context sized
+to the card by trial loads, sessions_pi_local_fit, j374), start / stop / status by hand (D2), fetch
+(sessions_pi_local_fetch). Every verb but fetch first stops orphans and drops dead leases (D2c).
 Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import secrets
@@ -15,7 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import sessions_busy
 import sessions_pi_local
@@ -28,10 +30,13 @@ from sessions_pi_local import (KEY_NAME_CLASH, MODES, PI_MODELS_FILE, LocalProvi
                                write_key)
 from sessions_pi_land import stopper_ids
 from sessions_pi_local_fetch import run_fetch
+from sessions_pi_local_fit import (FIT_MULTI_GPU, FIT_NO_READER, ContextArgument, FitLimits, FitResult, context_argument,
+                                   fit_limits, run_fit, with_context)
 from sessions_pi_run_local import project_of
-from sessions_pi_server import NOT_LOCAL, MachineBusy, acquire, reconcile_local, status_lines, stop_server
+from sessions_pi_server import (BUSY_NOW, NOT_LOCAL, MachineBusy, _lock_wait, acquire, reconcile_local, server_lock,
+                                 status_lines, stop_server)
 from sessions_pi_server_stop import _pidfile, _read_file, server_json, server_names, woken_of
-from sessions_pi_state import _write_atomic, end_run_forced, load_models, models_text, save_models, state_dir
+from sessions_pi_state import Models, _write_atomic, end_run_forced, load_models, models_text, save_models, state_dir
 
 DEFAULT_HEALTH_SECONDS = 120
 DEFAULT_STOP_GRACE_SECONDS = 10
@@ -43,7 +48,8 @@ SLEEP = time.sleep
 MONOTONIC = time.monotonic
 
 NO_START = 'An on-demand provider needs its start command: --start JSON or --start-file FILE (a JSON list).'
-START_ALWAYS_ON = 'always-on: Sinter never starts that server, so --start, --start-file and --measure do not apply.'
+START_ALWAYS_ON = ('always-on: Sinter never starts that server, so --start, --start-file, --measure and --fit do not '
+                   'apply.')
 BAD_START = 'The start command must be a JSON list of arguments, the program first.'
 NO_KEY = 'always-on needs --key-file FILE: a file holding the key the server takes.'
 BAD_KEY = 'The key in {path} must be one line of printable characters without spaces.'
@@ -80,6 +86,8 @@ def add_local_parser(verbs: argparse._SubParsersAction) -> None:
     setup.add_argument('--pi-file', help="Pi's provider fields, a JSON object as Pi's models.json holds one")
     setup.add_argument('--private-ok', action='store_true', help='http to a private address is meant')
     setup.add_argument('--measure', action='store_true', help='start once, record its video memory and memory use')
+    setup.add_argument('--fit', action='store_true', help="the largest context up to the start command's -c that fits "
+                       "this machine's graphics card, found by trial loads; implies --measure")
     setup.add_argument('--health-seconds', type=int, default=DEFAULT_HEALTH_SECONDS)
     setup.add_argument('--stop-grace-seconds', type=int, default=DEFAULT_STOP_GRACE_SECONDS)
     fetch = local_verbs.add_parser('fetch', help='one file over https, sha256 checked')
@@ -203,6 +211,42 @@ def _pi_models() -> tuple[Path, dict[str, Any], int]:
     return path, data, stat.S_IMODE(mode)
 
 
+class _SetupFiles(NamedTuple):
+    pi_path: Path
+    pi_data: dict[str, Any]
+    pi_mode: int
+    state: Path
+    models: Models
+
+
+def _setup_files(env: Mapping[str, str], p: LocalProvider) -> _SetupFiles:
+    """Pi's models.json and Sinter's models.json as they are now, setup's refusals checked with `p` in them (nothing
+    written): a hand-written Pi provider of the name (M2), a key variable clash, its server up (OS4), a USD budget for
+    the name (I1)."""
+    pi_path, pi_data, pi_mode = _pi_models()
+    state = state_dir(env)
+    models = load_models(state)
+    name = p.name
+    if name in pi_data.get('providers', {}) and name not in models.local:  # M2: a hand-written provider stays
+        raise Refusal(PI_NOT_OURS.format(path=pi_path, name=name))
+    for other in models.local:
+        if other != name and key_env_name(other) == key_env_name(name):
+            raise Refusal(KEY_NAME_CLASH.format(name=name, other=other, variable=key_env_name(name)))
+    if _read_file(server_json(env, name)) is not None or _pidfile(env, name).exists():
+        raise Refusal(SERVER_UP.format(name=name))  # OS4
+    models_text(state, replace(models, local={**models.local, name: p}))  # I1: refused before any write
+    return _SetupFiles(pi_path, pi_data, pi_mode, state, models)
+
+
+def _save_setup(files: _SetupFiles, p: LocalProvider, entry: dict[str, Any], key: Path, secret: str) -> None:
+    write_key(key, secret)
+    pi_data = {**files.pi_data, 'providers': {**files.pi_data.get('providers', {}), p.name: entry}}
+    _write_atomic(files.pi_path, json.dumps(pi_data, indent=2) + '\n', mode=files.pi_mode)
+    save_models(files.state, replace(files.models, local={**files.models.local, p.name: p}))
+    print(f'Local provider {p.name} set up: {p.mode}, {p.base_url}, serves {p.alias}. Key: {key} (Pi reads it as '
+          f'${key_env_name(p.name)}). Pi provider written to {files.pi_path}.')
+
+
 def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
     name = args.name
     refusal = name_refusal(name)  # first: no path is built from an unchecked name (T2-R1)
@@ -210,7 +254,7 @@ def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.
         refusal = url_refusal(args.base_url, args.private_ok)
     if refusal is None and args.mode == 'on-demand' and not is_loopback(args.base_url):
         refusal = NOT_LOCAL.format(provider=name, url=_without_userinfo(args.base_url))
-    if refusal is None and args.mode == 'always-on' and (args.start or args.start_file or args.measure):
+    if refusal is None and args.mode == 'always-on' and (args.start or args.start_file or args.measure or args.fit):
         refusal = START_ALWAYS_ON
     if refusal is None and args.mode == 'on-demand' and not (args.start or args.start_file):
         refusal = NO_START
@@ -220,49 +264,110 @@ def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.
         raise Refusal(refusal)
     key = key_path(env, name)
     start = _start_argv(args, key) if args.mode == 'on-demand' else ()
+    limits = fit_limits() if args.fit else None  # j374 D1: limits and -c refused before any card read or write
+    argument = context_argument(start, limits.context_floor) if limits is not None else None
     secret = _given_key(args.key_file) if args.key_file else secrets.token_hex(32)
     entry = _pi_entry(args, name)
-    pi_path, pi_data, pi_mode = _pi_models()
-    state = state_dir(env)
-    models = load_models(state)
-    if name in pi_data.get('providers', {}) and name not in models.local:  # M2: a hand-written provider stays
-        raise Refusal(PI_NOT_OURS.format(path=pi_path, name=name))
-    for other in models.local:
-        if other != name and key_env_name(other) == key_env_name(name):
-            raise Refusal(KEY_NAME_CLASH.format(name=name, other=other, variable=key_env_name(name)))
-    if _read_file(server_json(env, name)) is not None or _pidfile(env, name).exists():
-        raise Refusal(SERVER_UP.format(name=name))  # OS4
     p = LocalProvider(name=name, mode=args.mode, base_url=args.base_url, alias=args.alias, key_file=str(key),
                       start=start, health_seconds=max(1, args.health_seconds),
                       stop_grace_seconds=max(0, args.stop_grace_seconds), vram_gb=None, ram_gb=None,
                       vram_measurable=False, private_ok=args.private_ok, checksum='')
     p = replace(p, checksum=provider_checksum(p))
-    earlier = models.local.get(name)
+    files = _setup_files(env, p)
+    if limits is not None and argument is not None:
+        cards = sessions_busy.gpu_cards()
+        if cards is not None and len(cards) == 1:
+            return _setup_fit(project, env, now, p, entry, key, secret, limits, argument, cards[0][0])
+        print((FIT_MULTI_GPU if cards else FIT_NO_READER).format(cards=len(cards or []), asked=argument.asked))
+    earlier = files.models.local.get(name)
     measured = earlier is not None and (earlier.vram_gb is not None or earlier.ram_gb is not None)
     if measured and earlier is not None and earlier.checksum == p.checksum:  # final review M5: same server, same load
         p = replace(p, vram_gb=earlier.vram_gb, ram_gb=earlier.ram_gb, vram_measurable=earlier.vram_measurable)
-    models = replace(models, local={**models.local, name: p})
-    models_text(state, models)  # I1: refused (an existing USD budget for `name`) before any write
-    write_key(key, secret)
-    pi_data = {**pi_data, 'providers': {**pi_data.get('providers', {}), name: entry}}
-    _write_atomic(pi_path, json.dumps(pi_data, indent=2) + '\n', mode=pi_mode)
-    save_models(state, models)
-    print(f'Local provider {name} set up: {p.mode}, {p.base_url}, serves {p.alias}. Key: {key} (Pi reads it as '
-          f'${key_env_name(name)}). Pi provider written to {pi_path}.')
-    if args.measure:
+    _save_setup(files, p, entry, key, secret)
+    if args.measure or args.fit:
         return _measure(project, env, now, p)
     if measured and p.vram_gb is None and p.ram_gb is None:
         print(MEASURE_DROPPED.format(name=name))
     return 0
 
 
+def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalProvider, entry: dict[str, Any],
+               key: Path, secret: str, limits: FitLimits, argument: ContextArgument, total: float) -> int:
+    """--fit (j374 D1, D2), all under server.lock: busy -> 75, nothing written; the key written first when absent (a
+    trial load needs it), removed again on any non-success (refusal, 75, error, Ctrl-C); the trial loads (run_fit stops
+    a trial server left up); then both models files read afresh, checked and written with the fitted -c."""
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(server_lock(env, p.name, now, _lock_wait(p)))
+        except Refusal as held:  # another start or stop outlasts the bounded wait: a wait (M6)
+            print(held)
+            return sessions_busy.MACHINE_BUSY
+        made = done = False
+        try:
+            if _read_file(server_json(env, p.name), locked=True) is not None or _pidfile(env, p.name).exists():
+                raise Refusal(SERVER_UP.format(name=p.name))  # started since the check above
+            reasons = sessions_busy.busy_reasons(env)
+            if reasons:
+                print(BUSY_NOW.format(reasons='; '.join(reasons)))
+                return sessions_busy.MACHINE_BUSY
+            if not key.exists():
+                write_key(key, secret)
+                made = True
+            named = _model_file(p.start)
+            result = run_fit(env, p, argument, total, limits, Path(named).name if named else p.alias,
+                             _end_run(state_dir(env), now), lambda waiters: _wake(waiters, project))
+            fitted = _fitted(p, argument, result)
+            _save_setup(_setup_files(env, fitted), fitted, _sized_entry(entry, result.context), key, secret)
+            print(result.line(p.name))
+            done = True
+            return 0
+        except MachineBusy as busy:
+            _wake(woken_of(busy), project)
+            print(busy)
+            return sessions_busy.MACHINE_BUSY
+        except Refusal as refused:
+            _wake(woken_of(refused), project)
+            raise
+        finally:
+            if made and not done:
+                key.unlink(missing_ok=True)
+
+
+def _fitted(p: LocalProvider, argument: ContextArgument, result: FitResult) -> LocalProvider:
+    """The provider the fit chose: its -c the fitted size (same spelling), vramGb the chosen load's footprint (GiB, 0.1)
+    at least its model file (F6), ramGb the memory it took."""
+    start = with_context(p.start, argument, result.context)
+    vram = round(result.footprint, 1)
+    floor = _model_file_gb(start)
+    if floor is not None and vram < floor:
+        print(VRAM_FLOOR.format(name=p.name, measured=vram, size=floor))
+        vram = floor
+    fitted = replace(p, start=start, vram_gb=vram, ram_gb=result.ram_gb, vram_measurable=True)
+    return replace(fitted, checksum=provider_checksum(fitted))
+
+
+def _sized_entry(entry: dict[str, Any], context: int) -> dict[str, Any]:
+    """Pi's provider with each model's contextWindow at most the fitted size (D2): absent or larger -> `context`."""
+    def sized(model: Any) -> Any:
+        window = model.get('contextWindow') if isinstance(model, dict) else None
+        if not isinstance(model, dict) or (isinstance(window, (int, float)) and not isinstance(window, bool)
+                                           and window <= context):
+            return model
+        return {**model, 'contextWindow': context}
+    return {**entry, 'models': [sized(model) for model in entry['models']]}
+
+
 def _gib_rounded_up(size: int) -> float:
     return (size * 10 + GIB - 1) // GIB / 10
 
 
+def _model_file(start: Sequence[str]) -> str | None:
+    return next((value for flag, value in zip(start, start[1:]) if flag in MODEL_FLAGS), None)
+
+
 def _model_file_gb(start: Sequence[str]) -> float | None:
     """The size of the file `start` names with -m / --model, GiB rounded up to 0.1; None without one or no such file."""
-    named = next((value for flag, value in zip(start, start[1:]) if flag in MODEL_FLAGS), None)
+    named = _model_file(start)
     try:
         found = os.stat(named) if named else None
     except OSError:

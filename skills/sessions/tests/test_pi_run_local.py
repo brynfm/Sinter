@@ -532,6 +532,15 @@ def test_models_add_local_key_in_env_says_unset_it(tmp_path, capsys):
     assert VARIABLE in out and '/login' not in out and 'key file' in out
 
 
+def test_models_add_local_without_thinking_is_off(tmp_path, capsys):
+    """j374 D3: a local provider's model without --thinking: off (the local recipe runs thinking off)."""
+    install(pi_state.state_dir(ME), local_provider(), entries=())
+    assert cli(tmp_path, 'pi', 'models', 'add', 'qwen3', '--model', f'{LOCAL}/model-a') == 0, capsys.readouterr().out
+    assert pi_state.load_models(pi_state.state_dir(ME)).entries['qwen3'].thinking == 'off'
+    assert cli(tmp_path, 'pi', 'models', 'add', 'qwen4', '--model', f'{LOCAL}/model-a', '--thinking', 'high') == 0
+    assert pi_state.load_models(pi_state.state_dir(ME)).entries['qwen4'].thinking == 'high'
+
+
 def test_model_list_changed_between_phases_refused(rig, monkeypatch, capsys):
     """M7: pi models set moved the entry to an API provider while pi run brought its on-demand server up: refused,
     its lease dropped, the server it started stopped."""

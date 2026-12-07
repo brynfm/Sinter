@@ -52,6 +52,8 @@ PROJECTS_NEEDED = ('{model} sends code to {provider}, outside Anthropic: name ea
 ENTRY_REFUSED = 'Model entry refused: {detail}.'
 UNKNOWN_PROVIDER = ('{provider} is not a provider Pi workers know ({known}): its key variables are unknown, so a key '
                     'in the environment could not be refused. Its line in PROVIDER_ENV comes first.')
+THINKING_NEEDED = ("{model} needs --thinking LEVEL, Pi's thinking level for it: only a local provider's model defaults "
+                   'to off.')
 MODEL_EXISTS = '{name} is on the list already: change it with pi models set {name}.'
 NO_SUCH_MODEL = '{name} is not on the list (pi models shows it).'
 FIX_ROUNDS_NEEDED = 'A new budget for {provider} needs --fix-rounds (how many test-fix rounds a run gets).'
@@ -224,7 +226,12 @@ def run_models(state: Path, env: Mapping[str, str], args: argparse.Namespace, no
 
 
 def _add(state: Path, env: Mapping[str, str], models: Models, args: argparse.Namespace) -> int:
-    entry = _entry({'name': args.name, 'model': args.model, 'thinking': args.thinking, 'tiers': [],
+    thinking = args.thinking
+    if thinking is None and str(args.model).split('/', 1)[0] in models.local:  # j374 D3: the local recipe runs it off
+        thinking = 'off'
+    if thinking is None:
+        raise Refusal(THINKING_NEEDED.format(model=sanitize(args.model)))
+    entry = _entry({'name': args.name, 'model': args.model, 'thinking': thinking, 'tiers': [],
                     'atOnce': args.at_once, 'projects': [project_path(path) for path in args.project or []],
                     'notes': args.notes or ''})
     if entry.name in models.entries:
@@ -393,7 +400,8 @@ def add_models_parser(verbs: argparse._SubParsersAction) -> None:
     adding = changes.add_parser('add', help='a model: Pi must list it and hold an API-key login for its provider')
     adding.add_argument('name', help='lowercase letters, digits and hyphens, 1 to 32')
     adding.add_argument('--model', required=True, help='provider/id, as pi --list-models prints it')
-    adding.add_argument('--thinking', required=True, help="Pi's thinking level for it")
+    adding.add_argument('--thinking', help="Pi's thinking level for it; a local provider's model: default off, the "
+                                           "level its local recipe runs at")
     adding.add_argument('--at-once', type=int, default=1, help='its runs at once (default 1)')
     adding.add_argument('--project', action='append', help='a project root it may work on; required outside '
                                                            'Anthropic; once each')
