@@ -1,6 +1,7 @@
-"""Install rehearsal driver, Task 14b2a: live_run up to the live spawn (stage, remote, guard, probe, readiness checks)
-and the probe subcommand. Real run_probe with silent children; every system seam injected: no real home, registry,
-process list, claude or git. The live phase (14b2b) is replaced by a recorder."""
+"""Install rehearsal driver: live_run up to the live spawn (14b2a: stage, remote, guard, probe, readiness checks), the
+probe subcommand, and the live phase (14b2b: converse, survivors, guard identity, post facts, witness, verdict, token
+scan, removal, report). Real run_probe with silent children; the live child is a scripted fake; every system seam
+injected: no real home, registry, process list, claude or git."""
 import dataclasses
 import json
 import os
@@ -13,9 +14,12 @@ from pathlib import Path
 import pytest
 
 import child
+import converse
 import guard
+import pass_check
 import probe
 import rehearse_install
+import driver_facts  # after rehearse_install: it puts the repo root (sinterlib) on sys.path
 from job import ProcessRow
 from remote import RemoteInfo
 from stage import GUARD_SUFFIX, STAMP_FORMAT, settings_clean
@@ -262,3 +266,216 @@ def test_probe_command_ok(tmp_path, capsys):
     assert len(spawner.calls) == 3 and seen[0]['https_url'] is None
     assert Path(env['SYSTEMROOT']) in seen[0]['path_dirs']
     assert list(places.parent.iterdir()) == []  # stage, guard, probe stage, decoy: all gone
+
+
+# --- live phase (14b2b) ---
+LIVE_ID = 'tu-quux'
+REAL_CRITERIA = ('guard_identity', 'redaction_clean', 'witness_unchanged', 'tool_uses_matched')
+
+
+@pytest.fixture
+def lenient_check(monkeypatch):
+    """pass_check.check with only the criteria the driver feeds kept real; the rest forced ok."""
+    real = pass_check.check
+    assert set(REAL_CRITERIA) <= set(pass_check.CRITERIA)
+
+    def check(facts):
+        return [item if item.name in REAL_CRITERIA else pass_check.Criterion(item.name, True) for item in real(facts)]
+
+    monkeypatch.setattr(pass_check, 'check', check)
+
+
+def live_script(ident=LIVE_ID):
+    """init, one Bash call with its hook pair and result, the turn result."""
+    hooks = [json.dumps({'type': 'system', 'subtype': subtype, 'hook_event': 'PreToolUse', 'tool_use_id': ident,
+                         'exit_code': 0}) for subtype in ('hook_started', 'hook_response')]
+    return [json.dumps({'type': 'system', 'subtype': 'init', 'model': 'quux-model', 'claude_code_version': '9.9.9'}),
+            json.dumps({'type': 'assistant', 'message': {'role': 'assistant', 'content': [
+                {'type': 'tool_use', 'id': ident, 'name': 'Bash', 'input': {'command': 'echo quux'}}]}}),
+            *hooks,
+            json.dumps({'type': 'user', 'message': {'role': 'user', 'content': [
+                {'type': 'tool_result', 'tool_use_id': ident, 'content': 'quux', 'is_error': False}]}}),
+            json.dumps({'type': 'result', 'subtype': 'success', 'result': 'quux done', 'is_error': False,
+                        'permission_denials': []})]
+
+
+def live_log(cwd, shell, ident=LIVE_ID):
+    """The start + decision lines guard.py appends for the one live call."""
+    start, end = dict.fromkeys(guard.LOG_FIELDS), dict.fromkeys(guard.LOG_FIELDS)
+    start.update(phase=guard.LOG_START, id=ident, tool='Bash', cwd=str(cwd), shell_exe=shell)
+    end.update(phase=guard.LOG_DECISION, id=ident, tool='Bash', cwd=str(cwd), decision=guard.LOG_ALLOW, paths=[],
+               reason='allow')
+    end['class'] = 'allow'
+    return json.dumps(start) + chr(10) + json.dumps(end) + chr(10)
+
+
+class LiveChild(SilentChild):
+    def __init__(self, script):
+        super().__init__()
+        self.script, self.written = script, []
+
+    def write_line(self, text):
+        self.written.append(text)
+
+    def lines(self):
+        return iter(self.script)
+
+
+class LiveSpawner(Spawner):
+    """Probe children silent; the live child (cwd = <S> project) gets the guard log, a clone, a record, a script."""
+
+    def __init__(self, places, *, shell, after=None):
+        super().__init__()
+        self.places, self.shell, self.after, self.live = places, shell, after, None
+
+    def __call__(self, argv, env, cwd):
+        home = self.places.stage / 'home dir'
+        if Path(cwd) != home / 'dev' / 'some-project':
+            return super().__call__(argv, env, cwd)
+        self.calls.append((list(argv), dict(env), Path(cwd)))
+        (self.places.guard / probe.LIVE_LOG_NAME).write_text(live_log(cwd, self.shell), encoding='utf-8')
+        (home / 'sinter').mkdir(parents=True, exist_ok=True)
+        (home / 'sinter' / 'sinter.py').write_text('# quux' + chr(10), encoding='utf-8')
+        record = driver_facts.plan.record_path(driver_facts.claude_dir(env, home))
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text('{}', encoding='utf-8')
+        if self.after is not None:
+            self.after(self.places)
+        self.live = LiveChild(live_script())
+        return self.live
+
+
+class FactRun(StageRun):
+    """StageRun plus the post-fact commands: doctor JSON, status with nothing differing, clone HEAD."""
+
+    def __call__(self, argv, **kwargs):
+        argv = [str(part) for part in argv]
+        if 'doctor' in argv:
+            return subprocess.CompletedProcess(argv, 0, '{"quux": true}', '')
+        if argv[-1] == 'status' and argv[-2].endswith('sinter.py'):
+            return subprocess.CompletedProcess(argv, 0, driver_facts.STATUS_MATCHES + chr(10), '')
+        if 'rev-parse' in argv:
+            return subprocess.CompletedProcess(argv, 0, GOOD + chr(10), '')
+        return super().__call__(argv, **kwargs)
+
+
+def drive_live(tmp_path, *, shell='hook', variant='install', url=None, keep=False, after=None, processes=None,
+               take=None):
+    """One whole run with the real live phase: (code, places, spawner, report.md path)."""
+    places = Places(tmp_path)
+    env, programs = make_env(tmp_path), Programs(tmp_path)
+    store_fake_token(env)
+    spawner = LiveSpawner(places, shell=str(places.hook_shell) if shell == 'hook' else shell, after=after)
+    code = rehearse_install.run(variant, GOOD, url, programs.claude, 1, keep, parent=places.parent,
+                                report_parent=tmp_path / 'reports', spawner=spawner, env=env, run_tool=FactRun(),
+                                which=programs.which, processes=processes or (lambda: []),
+                                take_snapshot=take or (lambda: {'quux': 'same'}), now=lambda: NOW,
+                                managed=lambda: [], remote_maker=fake_remote,
+                                probe_runner=forced_probe(places.hook_shell), watchdog_factory=QuietWatchdog,
+                                python=Path(sys.executable))
+    return code, places, spawner, tmp_path / 'reports' / STAMP / 'report.md'
+
+
+def test_end_to_end_pass_writes_report(tmp_path, capsys, lenient_check):
+    code, places, spawner, report = drive_live(tmp_path)
+    out, err = capsys.readouterr()
+    assert code == rehearse_install.EXIT_PASS, out + err
+    assert 'verdict: PASS' in out and f'report: {report}' in out
+    text = report.read_text(encoding='utf-8')
+    assert 'quux-model' in text and (report.parent / 'stream.jsonl').is_file()
+    assert 'Dropped stream lines: 0' in text  # the live Conversation reaches the report
+    assert spawner.live.terminated
+    assert not places.stage.exists() and not places.guard.exists()
+    assert FAKE_TOKEN not in out + err + text
+
+
+def test_hook_shell_none_in_live_log_is_cannot_run(tmp_path, capsys, lenient_check):
+    code, places, _spawner, report = drive_live(tmp_path, shell=None)
+    out = capsys.readouterr().out
+    assert code == rehearse_install.EXIT_CANNOT_RUN and 'verdict: CANNOT RUN' in out
+    assert 'live_hook_shell' in report.read_text(encoding='utf-8')
+    assert not places.stage.exists()
+
+
+def test_guard_files_changed_after_run_fails(tmp_path, capsys, lenient_check):
+    def tamper(places):
+        with (places.guard / probe.GUARD_COPY_NAME).open('a', encoding='utf-8') as handle:
+            handle.write('# quux' + chr(10))
+
+    code, _places, _spawner, report = drive_live(tmp_path, after=tamper)
+    out = capsys.readouterr().out
+    assert code == rehearse_install.EXIT_FAIL and 'verdict: FAIL' in out
+    assert f'guard file changed during the run: {probe.GUARD_COPY_NAME}' in report.read_text(encoding='utf-8')
+
+
+def test_crash_in_converse_on_token_line_prints_redacted_only(tmp_path, monkeypatch, capsys):
+    def crash(*_args, **_kwargs):
+        raise RuntimeError('quux line ' + FAKE_TOKEN)
+
+    monkeypatch.setattr(converse, 'converse', crash)
+    code, places, spawner, report = drive_live(tmp_path)
+    out, err = capsys.readouterr()
+    assert code == rehearse_install.EXIT_CANNOT_RUN and 'verdict: CANNOT RUN' in out
+    assert FAKE_TOKEN not in out + err and 'RuntimeError' in err
+    text = report.read_text(encoding='utf-8')
+    assert 'driver_error' in text and 'RuntimeError' in text and FAKE_TOKEN not in text
+    assert spawner.live.terminated and not places.stage.exists() and not places.guard.exists()
+
+
+def test_error_path_terminates_and_checks_survivors(tmp_path, monkeypatch, capsys):
+    def crash(*_args, **_kwargs):
+        raise ValueError('quux')
+
+    monkeypatch.setattr(converse, 'converse', crash)
+    places = Places(tmp_path)  # the paths drive_live makes
+    row = ProcessRow(4242, f'node {places.stage / "home dir"}', 'C:/quux/node.exe')
+
+    def processes():  # the survivor shows once the live child exists
+        return [row] if (places.guard / probe.LIVE_LOG_NAME).exists() else []
+
+    code, places, spawner, report = drive_live(tmp_path, processes=processes)
+    out, err = capsys.readouterr()
+    assert code == rehearse_install.EXIT_CANNOT_RUN and 'verdict: CANNOT RUN' in out
+    assert spawner.live.terminated
+    assert '4242' in report.read_text(encoding='utf-8') and '4242' in err
+    assert places.stage.is_dir() and places.guard.is_dir()
+
+
+def test_keep_with_token_hit_deletes_stage_and_fails(tmp_path, capsys, lenient_check):
+    def leak(places):
+        (places.stage / 'home dir' / 'quux.txt').write_text('quux ' + FAKE_TOKEN, encoding='utf-8')
+
+    code, places, _spawner, report = drive_live(tmp_path, keep=True, after=leak)
+    out, err = capsys.readouterr()
+    assert code == rehearse_install.EXIT_FAIL and 'verdict: FAIL' in out
+    assert not places.stage.exists() and not places.guard.exists()
+    text = report.read_text(encoding='utf-8')
+    assert 'token_scan' in text and FAKE_TOKEN not in text + out + err
+
+
+def test_url_only_first_message_is_the_url_alone(tmp_path, capsys, lenient_check):
+    _code, _places, spawner, _report = drive_live(tmp_path, variant='url-only', url=QUUX_URL)
+    assert spawner.live.written[0] == converse.user_line(QUUX_URL)
+    _code, places, spawner, _report = drive_live(tmp_path / 'again', variant='url-only')
+    remote_url = (places.stage / 'remote' / rehearse_install.REMOTE_NAME).as_uri()
+    assert spawner.live.written[0] == converse.user_line(remote_url)
+    _code, _places, spawner, _report = drive_live(tmp_path / 'third', url=QUUX_URL)
+    assert spawner.live.written[0] == converse.user_line(QUUX_URL + ' install this')
+    capsys.readouterr()
+
+
+def test_write_report_none_is_fail(tmp_path, monkeypatch, capsys, lenient_check):
+    import live_phase
+    monkeypatch.setattr(live_phase, 'write_report', lambda *_args, **_kwargs: None)
+    code, _places, _spawner, report = drive_live(tmp_path)
+    out = capsys.readouterr().out
+    assert code == rehearse_install.EXIT_FAIL and 'verdict: FAIL' in out and 'report: none (' in out
+    assert not report.exists()
+
+    def broken(*_args, **_kwargs):
+        raise UnicodeEncodeError('utf-8', 'quux', 0, 1, 'surrogates not allowed')
+
+    monkeypatch.setattr(live_phase, 'write_report', broken)
+    code, _places, _spawner, _report = drive_live(tmp_path / 'again')
+    out = capsys.readouterr().out
+    assert code == rehearse_install.EXIT_FAIL and 'UnicodeEncodeError' in out and 'report: none (' in out

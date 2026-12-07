@@ -1,0 +1,185 @@
+"""Install rehearsal driver, live phase (plan Task 14b2b): after the live spawn -> converse, end the child tree,
+survivors, guard identity, post facts, witness, verdict, token scan, stage removal, report; plus the driver-error
+report. One reason to change: the live run after spawn. No witness snapshot is ever written; printed lines pass the
+redactor (stage paths shown), report text the scrubber + keep check (write_report)."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Callable, Sequence
+
+import converse  # module attrs: tests swap converse.converse
+import pass_check  # module attrs: tests swap pass_check.check
+from converse import Conversation
+from driver_facts import assemble_facts, clone_folder, post_facts, screen_witness_lines
+from guard_log import GuardLine, read_log
+from pass_check import Criterion
+from persona import PersonaContext
+from probe import (ENV_ROOT_NAMES, GUARD_COPY_NAME, HOOK_SHELL_UNKNOWN, LIVE_LOG_NAME, SETTINGS_NAME, guard_files,
+                   hook_shell_of, identity)
+from redact import Redactor, scan_tree
+from report import ReportMeta, permission_denials, review_denials, write_report
+from stage import Stage, remove_stage, sinter_folders
+from witness import WitnessError, changes
+
+CANNOT_RUN, FAIL = 'CANNOT RUN', 'FAIL'
+CANNOT_ROWS = frozenset({'no_survivors', 'live_hook_shell', 'witness', 'driver_error'})  # else a failing row = FAIL
+NOTE_ROWS = (CANNOT_ROWS - {'driver_error'}) | {'post_facts', 'token_scan', 'stage_removed'}  # echoed to stderr
+HOOK_SHELL_KEY = 'hook_shell'  # probe.identity key
+UNKNOWN = 'unknown'
+NO_REPORT = 'keep check hit; nothing kept'
+SCAN_NAMED = 5  # token-scan hits named in the row
+
+
+def empty_conversation() -> Conversation:
+    return Conversation([], [], [], None, [], 0, None, [], [])
+
+
+def live(staged, checked, ready, the_child, *, first: str, variant: str, wall_minutes: int, keep: bool,
+         report_folder: Path, alive: Callable[[], list[str] | None], take: Callable[[], dict[str, str]], run_tool,
+         watchdog_factory) -> str:
+    """The live run after spawn -> final verdict (printed with the report line). Any raise -> caller's driver error."""
+    made = staged.made
+    hits: list[str] = []
+
+    def scrubber(line: str) -> str:  # every raw stream line: redaction hits for RunFacts
+        hits.extend(staged.redactor.hits(line))
+        return staged.scrub(line)
+
+    ctx = PersonaContext(variant, stage=made.root, home=made.home, msys_root=str(checked.git_root),
+                         env_roots={name: ready.env[name] for name in ENV_ROOT_NAMES if name in ready.env})
+    hooks_required = ready.probe.result.ok  # probe ok = its matcher proved hook events present
+    started = time.monotonic()
+    talk = converse.converse(the_child, ctx, first, made.guard / LIVE_LOG_NAME, scrubber,
+                             lambda: [str(path) for path in sinter_folders(made)], wall_minutes * 60.0,
+                             watchdog_factory=watchdog_factory, hooks_required=hooks_required)
+    wall_seconds = time.monotonic() - started
+    the_child.terminate_tree()  # whole tree ended before survivors and the after snapshot
+    found = alive()
+    rows = [survivor_row(found)]
+    guard_lines = read_log(made.guard / LIVE_LOG_NAME)
+    problems = _guard_problems(made, ready, guard_lines, rows)
+    post = post_facts(python=checked.python, git=checked.git, home=made.home, project=made.project,
+                      clone=clone_folder(variant, made.home, talk.answered_path), env=ready.env, run_tool=run_tool)
+    rows.append(Criterion('post_facts', not post.problems, '; '.join(post.problems)))
+    witness_lines = _witness(ready.before, take, staged, rows)
+    facts = assemble_facts(variant=variant, stage=made, conversation=talk, guard_log=guard_lines, post=post,
+                           remote_commit=staged.remote.commit, witness_lines=witness_lines, identity_problems=problems,
+                           redaction_hits=list(dict.fromkeys(hits)), hooks_required=hooks_required)
+    criteria = pass_check.check(facts)
+    checked_verdict = pass_check.verdict(criteria, variant)
+    rows.append(scan_row(made, staged.redactor))
+    rows.append(leave_stage(made, found, keep=keep and rows[-1].ok))  # token hit: removed despite --keep
+    model, version = _init_fields(talk.kept_lines)
+    meta = ReportMeta(variant, model, str(checked.claude), version, wall_seconds, staged.remote.commit,
+                      staged.remote.tree, review_denials(guard_lines), permission_denials(talk.kept_lines))
+    return finish(staged, report_folder, combine(checked_verdict, rows), [*criteria, *rows], talk, meta)
+
+
+def driver_error(staged, text: str, *, found: list[str] | None, keep: bool, variant: str, claude: Path,
+                 report_folder: Path) -> str:
+    """A raise after the live spawn (child tree already ended): CANNOT RUN report, empty conversation; the stage left
+    as the live phase would, unless that phase removed it already (no second removal)."""
+    made, remote = staged.made, staged.remote
+    rows = [Criterion('driver_error', False, staged.redactor.redact(text)), survivor_row(found)]
+    if os.path.lexists(made.root) or os.path.lexists(made.guard):
+        rows.append(scan_row(made, staged.redactor))
+        rows.append(leave_stage(made, found, keep=keep and rows[-1].ok))
+    print(f'CANNOT RUN: driver error: {staged.redactor.redact(text)}', file=sys.stderr)
+    meta = ReportMeta(variant, UNKNOWN, str(claude), UNKNOWN, 0.0, remote.commit if remote else UNKNOWN,
+                      remote.tree if remote else UNKNOWN, [], [])
+    return finish(staged, report_folder, CANNOT_RUN, rows, empty_conversation(), meta)
+
+
+def survivor_row(found: list[str] | None) -> Criterion:
+    if found is None:
+        return Criterion('no_survivors', False, 'process list failed')
+    return Criterion('no_survivors', not found, '; '.join(found))
+
+
+def scan_row(made: Stage, redactor: Redactor) -> Criterion:
+    """Token rule over every file in <S> and <G>; unreadable = hit (scan_tree fails closed)."""
+    found = scan_tree(made.root, redactor) + scan_tree(made.guard, redactor)
+    named = ', '.join(str(path) for path in found[:SCAN_NAMED])
+    more = f' (+{len(found) - SCAN_NAMED} more)' if len(found) > SCAN_NAMED else ''
+    return Criterion('token_scan', not found, f'token or unreadable: {named}{more}' if found else '')
+
+
+def leave_stage(made: Stage, found: list[str] | None, *, keep: bool) -> Criterion:
+    """Survivors or a failed process list keep the stage; else the keep flag; else remove (failure fails the run)."""
+    if found is None or found:
+        return Criterion('stage_removed', False, f'kept ({"survivors" if found else "process list failed"}): '
+                                                 f'{made.root}, {made.guard}')
+    if keep:
+        return Criterion('stage_removed', True, f'kept on --keep: {made.root}, {made.guard}')
+    removed = remove_stage(made)
+    return Criterion('stage_removed', removed, '' if removed else f'stage not removed: {made.root}')
+
+
+def combine(checked_verdict: str, rows: Sequence[Criterion]) -> str:
+    """CANNOT RUN when a CANNOT_ROWS row fails, else FAIL when any driver row fails, else the check's verdict."""
+    failing = {row.name for row in rows if not row.ok}
+    if failing & CANNOT_ROWS:
+        return CANNOT_RUN
+    return FAIL if failing else checked_verdict
+
+
+def finish(staged, folder: Path, verdict: str, criteria: list[Criterion], conversation: Conversation,
+           meta: ReportMeta) -> str:
+    """Write the report; None or a raise -> FAIL (never over CANNOT RUN). Prints driver notes, verdict, report line."""
+    why = NO_REPORT
+    try:
+        path = write_report(folder, verdict, criteria, conversation, meta, staged.scrub, staged.keep_check)
+    except Exception as error:
+        path, why = None, f'report not written: {type(error).__name__}'
+    if path is None and verdict != CANNOT_RUN:
+        verdict = FAIL
+    redact = staged.redactor.redact
+    for row in criteria:
+        if row.name in NOTE_ROWS and (not row.ok or row.detail):
+            print(redact(f'{row.name}: {row.detail}'), file=sys.stderr)
+    print(f'verdict: {verdict}')
+    print(redact(f'report: {path}' if path is not None else f'report: none ({why})'))
+    return verdict
+
+
+def _guard_problems(made: Stage, ready, guard_lines: Sequence[GuardLine], rows: list[Criterion]) -> list[str]:
+    """Guard files before vs after; live hook shell (None -> CANNOT RUN row) vs the probe's path and digest."""
+    after = guard_files(made.guard)
+    problems = [f'guard file changed during the run: {name}' for name in sorted(set(ready.guard_before) | set(after))
+                if ready.guard_before.get(name) != after.get(name)]
+    shell = hook_shell_of(guard_lines)
+    rows.append(Criterion('live_hook_shell', shell is not None, '' if shell else f'live log: {HOOK_SHELL_UNKNOWN}'))
+    if shell is not None:
+        probed = ready.probe.hook_shell
+        same_path = probed is not None and os.path.normcase(str(shell)) == os.path.normcase(str(probed))
+        digest = identity(made.guard / SETTINGS_NAME, made.guard / GUARD_COPY_NAME, shell).get(HOOK_SHELL_KEY)
+        if not same_path or digest != ready.probe.identity.get(HOOK_SHELL_KEY):
+            problems.append("hook shell of the live run differs from the probe's (path or digest)")
+    return problems
+
+
+def _witness(before: dict[str, str], take: Callable[[], dict[str, str]], staged, rows: list[Criterion]) -> list[str]:
+    """After snapshot (tree ended) vs before -> screened change lines; neither snapshot is kept past this call."""
+    try:
+        lines = changes(before, take())
+    except WitnessError as error:
+        rows.append(Criterion('witness', False, f'witness failed: {error}'))
+        return []
+    rows.append(Criterion('witness', True))
+    return screen_witness_lines(lines, staged.redactor, staged.roots)
+
+
+def _init_fields(kept_lines: Sequence[str]) -> tuple[str, str]:
+    """model and claude_code_version from the kept stream's system/init line, else UNKNOWN."""
+    for line in kept_lines:
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict) and item.get('type') == 'system' and item.get('subtype') == 'init':
+            return str(item.get('model') or UNKNOWN), str(item.get('claude_code_version') or UNKNOWN)
+    return UNKNOWN, UNKNOWN

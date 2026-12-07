@@ -1,6 +1,6 @@
 """Install rehearsal driver (spec install-from-link; plan Task 14): CLI, preflight, token commands, remote check.
 `python rehearsal/rehearse_install.py <command>`; exit PASS 0, FAIL 1, CANNOT RUN 3, UNPROVEN 5.
-Run orchestration (`run` after preflight, `probe`) = Task 14b2: the seams below raise NotImplementedError until then.
+Run orchestration (`run` after preflight, `probe`) = Task 14b2; the live run after spawn = live_phase.py.
 Secrets: the token is read once, its redacting hooks installed right after; every line printed after that is
 redacted; before it no secret is in memory."""
 from __future__ import annotations
@@ -24,6 +24,7 @@ if str(REPO_ROOT) not in sys.path:  # script run: sys.path[0] = KIT; sinterlib (
     sys.path.insert(1, str(REPO_ROOT))
 
 import child  # noqa: E402  (module attrs: tests swap the argv checks)
+import live_phase  # noqa: E402
 import token_store  # noqa: E402
 from converse import REHEARSAL_BUDGET_USD, WALL_MINUTES  # noqa: E402
 from driver_facts import default_snapshot  # noqa: E402
@@ -208,16 +209,17 @@ def run(variant: str, good: str, url: str | None, claude: Path | None, wall_minu
     return live_run(checked, variant=variant, good=good, url=url, wall_minutes=wall_minutes, keep=keep,
                     parent=parent, report_parent=report_parent, spawner=spawner, run_tool=run_tool,
                     processes=processes, take_snapshot=take_snapshot, now=now or datetime.now,
-                    remote_maker=remote_maker, probe_runner=probe_runner, watchdog_factory=watchdog_factory)
+                    remote_maker=remote_maker, probe_runner=probe_runner, watchdog_factory=watchdog_factory,
+                    managed=managed)
 
 
 def live_run(checked: Preflight, *, variant: str, good: str, url: str | None, wall_minutes: int, keep: bool,
              parent: Path | None, report_parent: Path, spawner, run_tool, processes,
              take_snapshot: Callable[[], dict[str, str]] | None, now: Callable[[], datetime], remote_maker,
-             probe_runner, watchdog_factory) -> int:
+             probe_runner, watchdog_factory, managed: Callable[[], Sequence[Path]] = default_managed) -> int:
     """Stage, remote, guard, probe, readiness checks, live spawn; then _live_phase. Any error before the spawn ->
     CANNOT RUN with the stage left by _leave_stage; after it -> _driver_error."""
-    take = take_snapshot or default_snapshot(checked.env, checked.git, REPO_ROOT, run_tool=run_tool)
+    take = take_snapshot or default_snapshot(checked.env, checked.git, REPO_ROOT, run_tool=run_tool, managed=managed)
     try:
         staged = _make_staged(checked, parent, now, run_tool)
     except CannotRun as refusal:
@@ -235,16 +237,26 @@ def live_run(checked: Preflight, *, variant: str, good: str, url: str | None, wa
     try:
         return _live_phase(staged, checked, ready, the_child, variant=variant, url=url, wall_minutes=wall_minutes,
                            keep=keep, report_parent=report_parent, processes=processes, take=take,
-                           watchdog_factory=watchdog_factory)
+                           watchdog_factory=watchdog_factory, run_tool=run_tool)
     except Exception as error:
-        return _driver_error(staged, the_child, error, keep=keep, processes=processes)
+        return _driver_error(staged, the_child, error, keep=keep, processes=processes, variant=variant,
+                             claude=checked.claude, report_parent=report_parent)
 
 
 def _live_phase(staged: _Staged, checked: Preflight, ready: _Ready, the_child, *, variant: str, url: str | None,
                 wall_minutes: int, keep: bool, report_parent: Path, processes, take: Callable[[], dict[str, str]],
-                watchdog_factory) -> int:
-    """Converse, post facts, witness, verdict, scan, removal, report (Task 14b2b)."""
-    raise NotImplementedError('live phase: Task 14b2b')
+                watchdog_factory, run_tool=subprocess.run) -> int:
+    """First message per VARIANTS (the --url, else the local remote's file URL), then live_phase.live."""
+    first = VARIANTS[variant].format(url=url or staged.remote.url)
+    verdict = live_phase.live(staged, checked, ready, the_child, first=first, variant=variant,
+                              wall_minutes=wall_minutes, keep=keep, report_folder=_report_folder(staged, report_parent),
+                              alive=lambda: _alive(staged, processes), take=take, run_tool=run_tool,
+                              watchdog_factory=watchdog_factory)
+    return VERDICT_EXITS[verdict]
+
+
+def _report_folder(staged: _Staged, report_parent: Path) -> Path:
+    return report_parent / staged.made.root.name  # <report parent>/<stamp>: one folder per run
 
 
 def probe_command(good: str, claude: Path | None, *, parent: Path | None = None, env: Mapping[str, str] = os.environ,
@@ -429,14 +441,21 @@ def _error_text(error: BaseException) -> str:
     return f'{type(error).__name__}: {_message(error)}'
 
 
-def _driver_error(staged: _Staged, the_child, error: BaseException, *, keep: bool, processes) -> int:
-    """After the live spawn: end the child tree, then leave the stage as before live (report: Task 14b2b)."""
-    text = f'driver error: {type(error).__name__}: {_message(error)}'
+def _driver_error(staged: _Staged, the_child, error: BaseException, *, keep: bool, processes, variant: str,
+                  claude: Path, report_parent: Path) -> int:
+    """A raise after the live spawn: end the child tree, survivors, then live_phase.driver_error's CANNOT RUN report."""
+    text = f'{type(error).__name__}: {_message(error)}'
     try:
         the_child.terminate_tree()
     except Exception as failure:
         text += f'; terminate failed: {type(failure).__name__}'
-    return _stop_before_live(staged, text, keep=keep, processes=processes)
+    try:
+        live_phase.driver_error(staged, text, found=_alive(staged, processes), keep=keep, variant=variant,
+                                claude=claude, report_folder=_report_folder(staged, report_parent))
+    except Exception as failure:  # the report path itself failed: still CANNOT RUN, stage left as it is
+        print(staged.redactor.redact(f'CANNOT RUN: driver error: {text}; report failed: {type(failure).__name__}'),
+              file=sys.stderr)
+    return EXIT_CANNOT_RUN
 
 
 def store_token_command(*, env: Mapping[str, str] = os.environ, read_secret: Callable[[str], str] = getpass.getpass,
