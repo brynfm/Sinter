@@ -15,6 +15,7 @@ from helpers import ROOT, World
 from sinterlib import antigravity, config, pi_session
 from sinterlib import pack as packing
 from sinterlib import plan as planning
+from sinterlib import status as statusing
 
 NOW = datetime(2026, 12, 7, 9, 30, 0)
 SKILL = ROOT / 'skills' / 'sessions' / 'skill'
@@ -221,3 +222,18 @@ def test_extension_sources_ship():
 
 def test_installer_loads_from_this_checkout():
     assert Path(installer().__file__).resolve() == (SKILL / 'sessions_pi_session_install.py').resolve()
+
+
+def test_failed_extension_write_fails_the_check(tmp_path, monkeypatch):
+    """T9-M2: a failed write of the extension = a failed install step: its line, the extensions cause, Check: FAIL."""
+    world = sessions_world(tmp_path)
+
+    def refuse(path, data):
+        raise PermissionError(13, 'Access is denied')
+    monkeypatch.setattr(installer(), '_write', refuse)
+    code, out = install(world, '--apply')
+    lines = out.splitlines()
+    assert code == 1 and lines[-1] == statusing.CHECK_FAIL, out
+    assert any(line.startswith('Pi session extension: could not write') for line in lines), out
+    assert statusing.EXTENSIONS_FAILED in lines, out
+

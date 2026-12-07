@@ -327,7 +327,10 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
             else:  # final review I1: the plugin's hook pins the database schema; read only
                 lines += antigravity.plugin_hook_lines(context)
             if full:  # Pi plan R2: the session extension; a plan writes nothing
-                lines += pi_session.install_lines(context, items, args.apply)
+                pi_lines, pi_failed = pi_session.install_lines(context, items, args.apply)
+                lines += pi_lines
+                if pi_failed and statusing.EXTENSIONS_FAILED not in more:  # T9-M2: a cause, as a VS Code step's
+                    more.append(statusing.EXTENSIONS_FAILED)
             policy = config.marketplace_policy(context) if full else None
             if policy:
                 lines.insert(0, policy)

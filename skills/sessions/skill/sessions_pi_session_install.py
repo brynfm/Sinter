@@ -53,6 +53,10 @@ class InstallRefused(Exception):
     """The extension cannot be installed as asked; the message says why and what to do."""
 
 
+class WriteFailed(InstallRefused):
+    """A write of the extension failed partway (WRITE_FAILED): sinter.py install's Check fails on it (T9-M2)."""
+
+
 def extension_dir(agent: Path) -> Path:
     return agent / 'extensions' / EXTENSION
 
@@ -128,7 +132,7 @@ def absent_line(agent: Path) -> str | None:
 
 def install(agent: Path, skill: Path, python: str, prefix: str, *, apply: bool) -> list[str]:
     """The extension's plan (apply False: writes nothing) or install; one line. Only files that differ are written, each
-    whole (temp file, then replace). InstallRefused: a bad python, a missing source, a failed write."""
+    whole (temp file, then replace). InstallRefused: a bad python, a missing source; WriteFailed: a failed write."""
     absent = absent_line(agent)
     if absent is not None:
         return [absent]
@@ -145,7 +149,7 @@ def install(agent: Path, skill: Path, python: str, prefix: str, *, apply: bool) 
             folder.mkdir(parents=True, exist_ok=True)
             _write(folder / name, files[name])
         except OSError as error:
-            raise InstallRefused(WRITE_FAILED.format(path=(folder / name).as_posix(), error=error.strerror or error,
+            raise WriteFailed(WRITE_FAILED.format(path=(folder / name).as_posix(), error=error.strerror or error,
                                                      names=', '.join(written) or 'none')) from None
         written.append(name)
     return [WROTE.format(folder=folder.as_posix(), names=', '.join(written))]

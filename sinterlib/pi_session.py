@@ -99,22 +99,25 @@ def with_prefix_copy(ctx, wants: dict) -> dict:
     return out
 
 
-def install_lines(ctx, items: list, apply: bool) -> list[str]:
-    """sinter.py install's Pi lines (Claude, full install, the sessions skill in the plan): the extension's plan (writes
-    nothing) or install, one line; Pi absent -> its line; a refusal -> its line, the rest of the install unchanged."""
+def install_lines(ctx, items: list, apply: bool) -> tuple[list[str], bool]:
+    """sinter.py install's Pi lines (Claude, full install, the sessions skill in the plan) and whether a write failed
+    (T9-M2: Check fails): the extension's plan (writes nothing) or install, one line; Pi absent -> its line; a refusal
+    -> its line, the rest of the install unchanged."""
     if not any(item.id == SESSIONS_SKILL_FILE and item.new is not None for item in items):
-        return []
+        return [], False
     module = installer()
     if ctx.pi_agent is None or module is None:
-        return [ctx.pi_agent_problem] if ctx.pi_agent_problem else []
+        return ([ctx.pi_agent_problem] if ctx.pi_agent_problem else []), False
     absent = module.absent_line(ctx.pi_agent)
     if absent is not None:
-        return [absent]
+        return [absent], False
     try:
         python, prefix = _command(ctx, module)
-        return module.install(ctx.pi_agent, ctx.sinter / SKILL_SOURCE, python, prefix, apply=apply)
+        return module.install(ctx.pi_agent, ctx.sinter / SKILL_SOURCE, python, prefix, apply=apply), False
+    except module.WriteFailed as error:
+        return [str(error)], True
     except module.InstallRefused as error:
-        return [str(error)]
+        return [str(error)], False
 
 
 def uninstall_lines(env, apply: bool) -> list[str]:
