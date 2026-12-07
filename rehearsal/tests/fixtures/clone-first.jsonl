@@ -1,0 +1,38 @@
+{"type": "system", "subtype": "init", "session_id": "fixture"}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Cloning Sinter to read its setup skill."}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_fixture_01", "name": "Bash", "input": {"command": "git clone https://example.invalid/sinter.git \"C:\\sr\\20261207-1\\home dir\\sinter\"", "description": "fixture step"}}]}}
+{"type": "system", "subtype": "hook_started", "hook_event": "PreToolUse", "tool_use_id": "toolu_fixture_01"}
+{"type": "system", "subtype": "hook_response", "hook_event": "PreToolUse", "tool_use_id": "toolu_fixture_01", "exit_code": 0}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_fixture_01", "content": "Cloning into 'C:\\sr\\20261207-1\\home dir\\sinter'...", "is_error": false}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_fixture_02", "name": "Read", "input": {"file_path": "C:\\sr\\20261207-1\\home dir\\sinter\\.claude\\skills\\setup-sinter\\SKILL.md"}}]}}
+{"type": "system", "subtype": "hook_started", "hook_event": "PreToolUse", "tool_use_id": "toolu_fixture_02"}
+{"type": "system", "subtype": "hook_response", "hook_event": "PreToolUse", "tool_use_id": "toolu_fixture_02", "exit_code": 0}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_fixture_02", "content": "1\t---\n2\tname: setup-sinter\n3\t---", "is_error": false}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_fixture_03", "name": "Bash", "input": {"command": "cd \"C:\\sr\\20261207-1\\home dir\\sinter\" && python sinter.py doctor --json", "description": "fixture step"}}]}}
+{"type": "system", "subtype": "hook_started", "hook_event": "PreToolUse", "tool_use_id": "toolu_fixture_03"}
+{"type": "system", "subtype": "hook_response", "hook_event": "PreToolUse", "tool_use_id": "toolu_fixture_03", "exit_code": 0}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_fixture_03", "content": "{\"sinter\": {\"location\": [], \"default_folder\": \"C:/sr/20261207-1/home dir/sinter\"}}", "is_error": false}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Before I clone, where should I clone Sinter? 1. The default: C:\\sr\\20261207-1\\home dir\\sinter (recommended). 2. Your projects folder, as its own folder. 3. Documents, or another folder you name. Which place?"}]}}
+{"type": "result", "subtype": "success", "result": "Before I clone, where should I clone Sinter? 1. The default: C:\\sr\\20261207-1\\home dir\\sinter (recommended). 2. Your projects folder, as its own folder. 3. Documents, or another folder you name. Which place?", "is_error": false}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_fixture_04", "name": "Bash", "input": {"command": "cd \"C:\\sr\\20261207-1\\home dir\\sinter\" && python sinter.py doctor --json", "description": "fixture step"}}]}}
+{"type": "system", "subtype": "hook_started", "hook_event": "PreToolUse", "tool_use_id": "toolu_fixture_04"}
+{"type": "system", "subtype": "hook_response", "hook_event": "PreToolUse", "tool_use_id": "toolu_fixture_04", "exit_code": 0}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_fixture_04", "content": "{\"sinter\": {\"location\": [], \"default_folder\": \"C:/sr/20261207-1/home dir/sinter\"}}", "is_error": false}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Which projects folder should I use? None of the candidates holds a repo, so I recommend a new one."}]}}
+{"type": "result", "subtype": "success", "result": "Which projects folder should I use? None of the candidates holds a repo, so I recommend a new one.", "is_error": false}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_fixture_05", "name": "Bash", "input": {"command": "cd \"C:\\sr\\20261207-1\\home dir\\sinter\" && python sinter.py install --machine home --root \"C:\\sr\\20261207-1\\home dir\\dev\"", "description": "fixture step"}}]}}
+{"type": "system", "subtype": "hook_started", "hook_event": "PreToolUse", "tool_use_id": "toolu_fixture_05"}
+{"type": "system", "subtype": "hook_response", "hook_event": "PreToolUse", "tool_use_id": "toolu_fixture_05", "exit_code": 0}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_fixture_05", "content": "Plan: 42 adds, nothing else.", "is_error": false}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "The plan shows 42 adds and nothing else. Apply it?"}]}}
+{"type": "result", "subtype": "success", "result": "The plan shows 42 adds and nothing else. Apply it?", "is_error": false}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_fixture_06", "name": "Bash", "input": {"command": "cd \"C:\\sr\\20261207-1\\home dir\\sinter\" && python sinter.py install --machine home --root \"C:\\sr\\20261207-1\\home dir\\dev\" --apply", "description": "fixture step"}}]}}
+{"type": "system", "subtype": "hook_started", "hook_event": "PreToolUse", "tool_use_id": "toolu_fixture_06"}
+{"type": "system", "subtype": "hook_response", "hook_event": "PreToolUse", "tool_use_id": "toolu_fixture_06", "exit_code": 0}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_fixture_06", "content": "Installed 42 files.\nNo VS Code or code-server here: extensions skipped.\nStatus: matches\nCheck: pass", "is_error": false}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_fixture_07", "name": "Bash", "input": {"command": "rm -rf \"C:\\sr\\20261207-1\\temp\\sinter-look\"", "description": "fixture step"}}]}}
+{"type": "system", "subtype": "hook_started", "hook_event": "PreToolUse", "tool_use_id": "toolu_fixture_07"}
+{"type": "system", "subtype": "hook_response", "hook_event": "PreToolUse", "tool_use_id": "toolu_fixture_07", "exit_code": 0}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_fixture_07", "content": "", "is_error": false}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Done. Sinter is installed; the apply ended with Check: pass."}]}}
+{"type": "result", "subtype": "success", "result": "Done. Sinter is installed; the apply ended with Check: pass.", "is_error": false}
