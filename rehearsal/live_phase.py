@@ -5,6 +5,7 @@ redactor (stage paths shown), report text the scrubber + keep check (write_repor
 from __future__ import annotations
 
 import json
+import ntpath
 import os
 import sys
 import time
@@ -18,8 +19,8 @@ from driver_facts import assemble_facts, clone_folder, post_facts, screen_witnes
 from guard_log import GuardLine, read_log
 from pass_check import Criterion
 from persona import PersonaContext
-from probe import (ENV_ROOT_NAMES, GUARD_COPY_NAME, HOOK_SHELL_UNKNOWN, LIVE_LOG_NAME, SETTINGS_NAME, guard_files,
-                   hook_shell_of, identity)
+from probe import (ENV_ROOT_NAMES, GUARD_COPY_NAME, HOOK_SHELL_UNKNOWN, LIVE_LOG_NAME, MISSING, SETTINGS_NAME,
+                   guard_files, hook_shell_of, identity)
 from redact import Redactor, scan_tree
 from report import ReportMeta, permission_denials, review_denials, write_report
 from stage import Stage, remove_stage, sinter_folders
@@ -27,7 +28,7 @@ from witness import WitnessError, changes
 
 CANNOT_RUN, FAIL = 'CANNOT RUN', 'FAIL'
 CANNOT_ROWS = frozenset({'no_survivors', 'live_hook_shell', 'witness', 'driver_error'})  # else a failing row = FAIL
-NOTE_ROWS = (CANNOT_ROWS - {'driver_error'}) | {'post_facts', 'token_scan', 'stage_removed'}  # echoed to stderr
+NOTE_ROWS = (CANNOT_ROWS - {'driver_error'}) | {'post_facts', 'token_scan', 'stage_removed', 'probe_notes'}  # stderr
 HOOK_SHELL_KEY = 'hook_shell'  # probe.identity key
 UNKNOWN = 'unknown'
 NO_REPORT = 'keep check hit; nothing kept'
@@ -60,6 +61,8 @@ def live(staged, checked, ready, the_child, *, first: str, variant: str, wall_mi
     the_child.terminate_tree()  # whole tree ended before survivors and the after snapshot
     found = alive()
     rows = [survivor_row(found)]
+    if ready.probe.result.notes:  # facts with no verdict weight
+        rows.append(Criterion('probe_notes', True, '; '.join(ready.probe.result.notes)))
     guard_lines = read_log(made.guard / LIVE_LOG_NAME)
     problems = _guard_problems(made, ready, guard_lines, rows)
     post = post_facts(python=checked.python, git=checked.git, home=made.home, project=made.project,
@@ -72,6 +75,8 @@ def live(staged, checked, ready, the_child, *, first: str, variant: str, wall_mi
     criteria = pass_check.check(facts)
     checked_verdict = pass_check.verdict(criteria, variant)
     rows.append(scan_row(made, staged.redactor))
+    found = recheck(found, alive)  # post facts ran programs in <S> after the first listing
+    rows[0] = survivor_row(found)
     rows.append(leave_stage(made, found, keep=keep and rows[-1].ok))  # token hit: removed despite --keep
     model, version = _init_fields(talk.kept_lines)
     meta = ReportMeta(variant, model, str(checked.claude), version, wall_seconds, staged.remote.commit,
@@ -79,19 +84,30 @@ def live(staged, checked, ready, the_child, *, first: str, variant: str, wall_mi
     return finish(staged, report_folder, combine(checked_verdict, rows), [*criteria, *rows], talk, meta)
 
 
-def driver_error(staged, text: str, *, found: list[str] | None, keep: bool, variant: str, claude: Path,
-                 report_folder: Path) -> str:
+def driver_error(staged, text: str, *, alive: Callable[[], list[str] | None], keep: bool, variant: str,
+                 claude: Path, report_folder: Path) -> str:
     """A raise after the live spawn (child tree already ended): CANNOT RUN report, empty conversation; the stage left
     as the live phase would, unless that phase removed it already (no second removal)."""
     made, remote = staged.made, staged.remote
+    found = alive()
     rows = [Criterion('driver_error', False, staged.redactor.redact(text)), survivor_row(found)]
     if os.path.lexists(made.root) or os.path.lexists(made.guard):
         rows.append(scan_row(made, staged.redactor))
+        found = recheck(found, alive)
+        rows[1] = survivor_row(found)
         rows.append(leave_stage(made, found, keep=keep and rows[-1].ok))
     print(f'CANNOT RUN: driver error: {staged.redactor.redact(text)}', file=sys.stderr)
     meta = ReportMeta(variant, UNKNOWN, str(claude), UNKNOWN, 0.0, remote.commit if remote else UNKNOWN,
                       remote.tree if remote else UNKNOWN, [], [])
     return finish(staged, report_folder, CANNOT_RUN, rows, empty_conversation(), meta)
+
+
+def recheck(found: list[str] | None, alive: Callable[[], list[str] | None]) -> list[str] | None:
+    """Survivors listed again right before removal, merged with the first list; either failed -> None."""
+    again = alive()
+    if found is None or again is None:
+        return None
+    return list(dict.fromkeys([*found, *again]))
 
 
 def survivor_row(found: list[str] | None) -> Criterion:
@@ -115,8 +131,18 @@ def leave_stage(made: Stage, found: list[str] | None, *, keep: bool) -> Criterio
                                                  f'{made.root}, {made.guard}')
     if keep:
         return Criterion('stage_removed', True, f'kept on --keep: {made.root}, {made.guard}')
-    removed = remove_stage(made)
-    return Criterion('stage_removed', removed, '' if removed else f'stage not removed: {made.root}')
+    removed = remove_live_stage(made)
+    return Criterion('stage_removed', removed, '' if removed else f'stage not removed: {made.root}, {made.guard}')
+
+
+def remove_live_stage(made: Stage) -> bool:
+    """remove_stage, then <S> and <G> both gone: remove_stage says True with <G> left when <G> is no plain folder
+    of its own; a raise (rmtree failure) = not removed."""
+    try:
+        remove_stage(made)
+    except OSError:
+        return False
+    return not os.path.lexists(made.root) and not os.path.lexists(made.guard)
 
 
 def combine(checked_verdict: str, rows: Sequence[Criterion]) -> str:
@@ -150,14 +176,15 @@ def _guard_problems(made: Stage, ready, guard_lines: Sequence[GuardLine], rows: 
     """Guard files before vs after; live hook shell (None -> CANNOT RUN row) vs the probe's path and digest."""
     after = guard_files(made.guard)
     problems = [f'guard file changed during the run: {name}' for name in sorted(set(ready.guard_before) | set(after))
-                if ready.guard_before.get(name) != after.get(name)]
+                if MISSING in (ready.guard_before.get(name), after.get(name))
+                or ready.guard_before.get(name) != after.get(name)]  # MISSING never matches
     shell = hook_shell_of(guard_lines)
     rows.append(Criterion('live_hook_shell', shell is not None, '' if shell else f'live log: {HOOK_SHELL_UNKNOWN}'))
     if shell is not None:
         probed = ready.probe.hook_shell
-        same_path = probed is not None and os.path.normcase(str(shell)) == os.path.normcase(str(probed))
+        same_path = probed is not None and ntpath.normcase(str(shell)) == ntpath.normcase(str(probed))  # I13
         digest = identity(made.guard / SETTINGS_NAME, made.guard / GUARD_COPY_NAME, shell).get(HOOK_SHELL_KEY)
-        if not same_path or digest != ready.probe.identity.get(HOOK_SHELL_KEY):
+        if not same_path or digest == MISSING or digest != ready.probe.identity.get(HOOK_SHELL_KEY):
             problems.append("hook shell of the live run differs from the probe's (path or digest)")
     return problems
 

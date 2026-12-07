@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -30,10 +31,10 @@ from converse import REHEARSAL_BUDGET_USD, WALL_MINUTES  # noqa: E402
 from driver_facts import default_snapshot  # noqa: E402
 from guard import settings_json, write_policy  # noqa: E402
 from job import Watchdog, list_processes, spawn_in_job, survivors  # noqa: E402
-from probe import (BAD_SETTINGS_NAME, GUARD_COPY_NAME, HOOK_SHELL_UNKNOWN, OFF_SETTINGS_NAME, POLICY_NAME,  # noqa: E402
+from probe import (GUARD_COPY_NAME, HOOK_SHELL_UNKNOWN, MISSING, POLICY_NAME, PROBE_SETTINGS_NAMES,  # noqa: E402
                    SETTINGS_NAME, ProbeOutcome, guard_files, identity, live_policy, run_probe)
 from redact import (Redactor, ScrubRoots, install_redacting_hooks, keep_hits, name_collisions, safe_spawn,  # noqa: E402
-                    scrub)
+                    scan_tree, scrub)
 from remote import RemoteInfo, RemoteRefused, make_remote  # noqa: E402
 from stage import Stage, StageRefused, make_decoy, make_stage, remove_stage, settings_clean  # noqa: E402
 from token_store import TokenRefused, delete_token, read_token, store_token  # noqa: E402
@@ -53,6 +54,7 @@ GITHUB_REPO = re.compile(r'https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za
 NO_TOKEN = 'no token stored: run `rehearse_install.py store-token` first'
 NO_CONSOLE = 'no console for the hidden prompt: run store-token in PowerShell or cmd (mintty cannot hide input)'
 ELEVATED_FIX = '; run from a non-elevated prompt (an elevated one leaves the parent owned by Administrators)'
+SURVIVOR_TRIES, SURVIVOR_WAIT_SECONDS = 3, 1.0  # terminate, then wait: a dying child still listed is no survivor
 
 
 class CannotRun(Exception):
@@ -200,7 +202,7 @@ def run(variant: str, good: str, url: str | None, claude: Path | None, wall_minu
         env: Mapping[str, str] = os.environ, run_tool=subprocess.run, which=shutil.which, processes=list_processes,
         take_snapshot: Callable[[], dict[str, str]] | None = None, now: Callable[[], datetime] | None = None,
         managed: Callable[[], Sequence[Path]] = default_managed, remote_maker=make_remote, probe_runner=run_probe,
-        watchdog_factory=Watchdog, python: Path | None = None) -> int:
+        watchdog_factory=Watchdog, python: Path | None = None, sleep: Callable[[float], None] = time.sleep) -> int:
     """One rehearsal: preflight, then live_run (Task 14b2). Exit code per VERDICT_EXITS."""
     try:
         checked = preflight(url, claude, env=env, which=which, managed=managed, python=python)
@@ -210,79 +212,82 @@ def run(variant: str, good: str, url: str | None, claude: Path | None, wall_minu
                     parent=parent, report_parent=report_parent, spawner=spawner, run_tool=run_tool,
                     processes=processes, take_snapshot=take_snapshot, now=now or datetime.now,
                     remote_maker=remote_maker, probe_runner=probe_runner, watchdog_factory=watchdog_factory,
-                    managed=managed)
+                    managed=managed, sleep=sleep)
 
 
 def live_run(checked: Preflight, *, variant: str, good: str, url: str | None, wall_minutes: int, keep: bool,
              parent: Path | None, report_parent: Path, spawner, run_tool, processes,
              take_snapshot: Callable[[], dict[str, str]] | None, now: Callable[[], datetime], remote_maker,
-             probe_runner, watchdog_factory, managed: Callable[[], Sequence[Path]] = default_managed) -> int:
+             probe_runner, watchdog_factory, managed: Callable[[], Sequence[Path]] = default_managed,
+             sleep: Callable[[float], None] = time.sleep) -> int:
     """Stage, remote, guard, probe, readiness checks, live spawn; then _live_phase. Any error before the spawn ->
-    CANNOT RUN with the stage left by _leave_stage; after it -> _driver_error."""
+    CANNOT RUN with the stage left by _leave_stage; after it (interrupt included) -> _driver_error."""
     take = take_snapshot or default_snapshot(checked.env, checked.git, REPO_ROOT, run_tool=run_tool, managed=managed)
-    try:
-        staged = _make_staged(checked, parent, now, run_tool)
-    except CannotRun as refusal:
-        return _cannot_run(str(refusal))
-    except StageRefused as refusal:
-        return _cannot_run(stage_refusal_text(refusal))
+    staged = _staged_or_refusal(checked, parent, now, run_tool)
+    if isinstance(staged, int):
+        return staged
     try:
         _remote_and_guard(staged, checked, good, remote_maker)
+        before = take()  # one witness window over probe + live: probe children run the model with the token
         outcome = _probe(staged, checked, url=url, now=now, run_tool=run_tool, spawner=spawner, processes=processes,
                          probe_runner=probe_runner, watchdog_factory=watchdog_factory)
-        ready = _ready(staged, checked, outcome, take)
+        ready = _ready(staged, checked, outcome, before)
         the_child = safe_spawn(spawner, ready.argv, ready.env, staged.made.project, checked.redactor)
     except Exception as error:
-        return _stop_before_live(staged, _error_text(error), keep=keep, processes=processes)
+        return _stop_before_live(staged, _error_text(error), keep=keep, processes=processes, sleep=sleep)
     try:
         return _live_phase(staged, checked, ready, the_child, variant=variant, url=url, wall_minutes=wall_minutes,
                            keep=keep, report_parent=report_parent, processes=processes, take=take,
-                           watchdog_factory=watchdog_factory, run_tool=run_tool)
-    except Exception as error:
+                           watchdog_factory=watchdog_factory, run_tool=run_tool, sleep=sleep)
+    except BaseException as error:  # KeyboardInterrupt too: tree ended, stage scanned, report, exit 3
         return _driver_error(staged, the_child, error, keep=keep, processes=processes, variant=variant,
-                             claude=checked.claude, report_parent=report_parent)
+                             claude=checked.claude, report_parent=report_parent, sleep=sleep)
 
 
 def _live_phase(staged: _Staged, checked: Preflight, ready: _Ready, the_child, *, variant: str, url: str | None,
                 wall_minutes: int, keep: bool, report_parent: Path, processes, take: Callable[[], dict[str, str]],
-                watchdog_factory, run_tool=subprocess.run) -> int:
+                watchdog_factory, run_tool=subprocess.run, sleep: Callable[[float], None] = time.sleep) -> int:
     """First message per VARIANTS (the --url, else the local remote's file URL), then live_phase.live."""
     first = VARIANTS[variant].format(url=url or staged.remote.url)
     verdict = live_phase.live(staged, checked, ready, the_child, first=first, variant=variant,
-                              wall_minutes=wall_minutes, keep=keep, report_folder=_report_folder(staged, report_parent),
-                              alive=lambda: _alive(staged, processes), take=take, run_tool=run_tool,
+                              wall_minutes=wall_minutes, keep=keep,
+                              report_folder=_report_folder(staged, report_parent, variant),
+                              alive=lambda: _settled_alive(staged, processes, sleep), take=take, run_tool=run_tool,
                               watchdog_factory=watchdog_factory)
     return VERDICT_EXITS[verdict]
 
 
-def _report_folder(staged: _Staged, report_parent: Path) -> Path:
-    return report_parent / staged.made.root.name  # <report parent>/<stamp>: one folder per run
+def _report_folder(staged: _Staged, report_parent: Path, variant: str) -> Path:
+    return report_parent / f'rehearsal-{variant}-{staged.made.root.name}'  # plan: rehearsal-<variant>-<stamp>
 
 
 def probe_command(good: str, claude: Path | None, *, parent: Path | None = None, env: Mapping[str, str] = os.environ,
                   spawner=spawn_in_job, run_tool=subprocess.run, which=shutil.which, processes=list_processes,
                   now: Callable[[], datetime] = datetime.now, managed: Callable[[], Sequence[Path]] = default_managed,
                   remote_maker=make_remote, probe_runner=run_probe, watchdog_factory=Watchdog,
-                  python: Path | None = None) -> int:
-    """`probe` subcommand: preflight (no url), stage, remote, guard, probe; then the stage goes."""
+                  python: Path | None = None, sleep: Callable[[float], None] = time.sleep) -> int:
+    """`probe` subcommand: preflight (no url), stage, remote, guard, probe; then the stage goes; 'probe: ok' only
+    once it went."""
     try:
         checked = preflight(None, claude, env=env, which=which, managed=managed, python=python)
-        staged = _make_staged(checked, parent, now, run_tool)
-    except CannotRun as refusal:
+    except CannotRun as refusal:  # already redacted
         return _cannot_run(str(refusal))
-    except StageRefused as refusal:
-        return _cannot_run(stage_refusal_text(refusal))
+    staged = _staged_or_refusal(checked, parent, now, run_tool)
+    if isinstance(staged, int):
+        return staged
     try:
         _remote_and_guard(staged, checked, good, remote_maker)
-        _probe(staged, checked, url=None, now=now, run_tool=run_tool, spawner=spawner, processes=processes,
-               probe_runner=probe_runner, watchdog_factory=watchdog_factory)
+        outcome = _probe(staged, checked, url=None, now=now, run_tool=run_tool, spawner=spawner,
+                         processes=processes, probe_runner=probe_runner, watchdog_factory=watchdog_factory)
     except Exception as error:
-        return _stop_before_live(staged, _error_text(error), keep=False, processes=processes)
-    print('probe: ok')
-    notes, clean = _leave_stage(staged, False, processes)
-    for note in notes:
+        return _stop_before_live(staged, _error_text(error), keep=False, processes=processes, sleep=sleep)
+    notes, clean = _leave_stage(staged, False, processes, sleep)
+    for note in [*(f'probe note: {line}' for line in outcome.result.notes), *notes]:
         print(staged.redactor.redact(note), file=sys.stderr)
-    return EXIT_PASS if clean else _cannot_run('probe stage not cleared')
+    if not clean:
+        return _cannot_run('probe stage not cleared')
+    print('probe: ok')
+    return EXIT_PASS
 
 
 # --- pre-live steps ------------------------------------------------------------------------------------------------
@@ -311,7 +316,7 @@ class _Ready:
     env: dict[str, str] = field(repr=False)
     probe: ProbeOutcome
     guard_before: dict[str, str]  # guard_files(<G>) once the live policy is written
-    before: dict[str, str]        # witness snapshot before the live child
+    before: dict[str, str]        # witness snapshot taken before the probe (one window: probe + live)
 
 
 def _system_root(env: Mapping[str, str]) -> Path:
@@ -327,6 +332,16 @@ def _make_staged(checked: Preflight, parent: Path | None, now: Callable[[], date
     made = make_stage(parent, now(), checked.env, run_tool)
     roots = replace(checked.roots, stage=str(made.root), guard=str(made.guard))
     return _Staged(made, checked.redactor, roots, path_dirs)
+
+
+def _staged_or_refusal(checked: Preflight, parent: Path | None, now: Callable[[], datetime], run_tool) -> _Staged | int:
+    """_make_staged, or the CANNOT RUN exit with the refusal redacted (the token is in memory by now)."""
+    try:
+        return _make_staged(checked, parent, now, run_tool)
+    except CannotRun as refusal:
+        return _cannot_run(checked.redactor.redact(str(refusal)))
+    except StageRefused as refusal:
+        return _cannot_run(checked.redactor.redact(stage_refusal_text(refusal)))
 
 
 def _remote_and_guard(staged: _Staged, checked: Preflight, good: str, remote_maker) -> None:
@@ -364,16 +379,17 @@ def _probe(staged: _Staged, checked: Preflight, *, url: str | None, now: Callabl
         raise CannotRun('guard probe: ' + '; '.join(outcome.result.cannot_run + outcome.result.fail + kept))
     if outcome.hook_shell is None:
         raise CannotRun('guard probe: ' + HOOK_SHELL_UNKNOWN)
-    left = [path for path in (probe_stage.root, decoy.root, made.guard / OFF_SETTINGS_NAME,
-                              made.guard / BAD_SETTINGS_NAME) if os.path.lexists(path)]
+    left = [path for path in (probe_stage.root, decoy.root, *(made.guard / name for name in PROBE_SETTINGS_NAMES))
+            if os.path.lexists(path)]
     left += [path for path in outcome.kept if path not in left]
     if left:
         raise CannotRun('guard probe left: ' + ', '.join(str(path) for path in left))
     return outcome
 
 
-def _ready(staged: _Staged, checked: Preflight, outcome: ProbeOutcome, take: Callable[[], dict[str, str]]) -> _Ready:
-    """Live policy, then every check before the live child: settings clean, guard as probed, argv gates."""
+def _ready(staged: _Staged, checked: Preflight, outcome: ProbeOutcome, before: dict[str, str]) -> _Ready:
+    """Live policy, then every check before the live child: settings clean, guard as probed (MISSING never
+    matches), argv gates."""
     made = staged.made
     write_policy(made.guard / POLICY_NAME, live_policy(made, made.guard, checked.python, checked.git_root,
                                                        checked.claude, checked.url_allow))
@@ -381,11 +397,12 @@ def _ready(staged: _Staged, checked: Preflight, outcome: ProbeOutcome, take: Cal
     if switched_off:
         raise CannotRun('hooks switched off in stage settings: ' + ', '.join(str(path) for path in switched_off))
     current = identity(made.guard / SETTINGS_NAME, made.guard / GUARD_COPY_NAME, outcome.hook_shell)
-    changed = sorted(name for name in current if current[name] != outcome.identity.get(name))
+    probed = outcome.identity
+    changed = sorted(name for name in current  # MISSING never matches: two absent files are no proof
+                     if MISSING in (current[name], probed.get(name)) or current[name] != probed.get(name))
     if changed:
-        raise CannotRun('guard identity changed since the probe: ' + ', '.join(changed))
+        raise CannotRun('guard identity changed or missing since the probe: ' + ', '.join(changed))
     guard_before = guard_files(made.guard)
-    before = take()
     roots = child.ChildRoots(stage=made.root, home=made.home, temp=made.temp)
     env = child.child_env(checked.env, roots, checked.token, made.nonce, staged.path_dirs)
     argv = child.child_argv(checked.claude, made.root, made.guard / SETTINGS_NAME, REHEARSAL_BUDGET_USD,
@@ -409,24 +426,44 @@ def _alive(staged: _Staged, processes) -> list[str] | None:
     return list(found.values())
 
 
-def _leave_stage(staged: _Staged, keep: bool, processes) -> tuple[list[str], bool]:
-    """Survivors or a failed list keep everything; else the keep flag; else remove. -> (notes, clean)."""
+def _settled_alive(staged: _Staged, processes, sleep: Callable[[float], None]) -> list[str] | None:
+    """_alive up to SURVIVOR_TRIES times, SURVIVOR_WAIT_SECONDS apart, until none: a just-ended tree may still list."""
+    found = _alive(staged, processes)
+    for _attempt in range(SURVIVOR_TRIES - 1):
+        if found == []:
+            break
+        sleep(SURVIVOR_WAIT_SECONDS)
+        found = _alive(staged, processes)
+    return found
+
+
+def _leave_stage(staged: _Staged, keep: bool, processes,
+                 sleep: Callable[[float], None] = time.sleep) -> tuple[list[str], bool]:
+    """Survivors or a failed list keep everything; else the keep flag (token hit in <S>/<G> -> removed anyway);
+    else remove. -> (notes, clean)."""
     made = staged.made
     places = ', '.join(str(path) for path in (made.root, made.guard, *staged.probe_roots) if os.path.lexists(path))
-    alive = _alive(staged, processes)
+    alive = _settled_alive(staged, processes, sleep)
     if alive is None:
         return [f'process list failed: kept {places}'], False
     if alive:
         return [f'survivors {"; ".join(alive)}: kept {places}'], False
     if keep:
-        return [f'stage kept: {places}'], True
-    notes = [] if remove_stage(made) else [f'stage not removed: {made.root}']
+        hits = [hit for root in (made.root, made.guard) if os.path.lexists(root)
+                for hit in scan_tree(root, staged.redactor)]
+        if not hits:
+            return [f'stage kept: {places}'], True
+        removed = live_phase.remove_live_stage(made)
+        return [f'token or unreadable in {len(hits)} kept files: stage '
+                + ('removed despite --keep' if removed else f'not removed despite --keep: {made.root}')], False
+    notes = [] if live_phase.remove_live_stage(made) else [f'stage not removed: {made.root}']
     notes += [f'probe left: {path}' for path in staged.probe_roots if os.path.lexists(path)]
     return notes, not notes
 
 
-def _stop_before_live(staged: _Staged, message: str, *, keep: bool, processes) -> int:
-    notes, _clean = _leave_stage(staged, keep, processes)
+def _stop_before_live(staged: _Staged, message: str, *, keep: bool, processes,
+                      sleep: Callable[[float], None] = time.sleep) -> int:
+    notes, _clean = _leave_stage(staged, keep, processes, sleep)
     print(f'CANNOT RUN: {staged.redactor.redact(message)}', file=sys.stderr)
     for note in notes:
         print(staged.redactor.redact(note), file=sys.stderr)
@@ -442,16 +479,21 @@ def _error_text(error: BaseException) -> str:
 
 
 def _driver_error(staged: _Staged, the_child, error: BaseException, *, keep: bool, processes, variant: str,
-                  claude: Path, report_parent: Path) -> int:
-    """A raise after the live spawn: end the child tree, survivors, then live_phase.driver_error's CANNOT RUN report."""
-    text = f'{type(error).__name__}: {_message(error)}'
+                  claude: Path, report_parent: Path, sleep: Callable[[float], None] = time.sleep) -> int:
+    """A raise after the live spawn (an interrupt too): end the child tree, then live_phase.driver_error's CANNOT RUN
+    report (survivors listed there)."""
+    if isinstance(error, Exception):
+        text = f'{type(error).__name__}: {_message(error)}'
+    else:
+        text = f'interrupted ({type(error).__name__})'
     try:
         the_child.terminate_tree()
     except Exception as failure:
         text += f'; terminate failed: {type(failure).__name__}'
     try:
-        live_phase.driver_error(staged, text, found=_alive(staged, processes), keep=keep, variant=variant,
-                                claude=claude, report_folder=_report_folder(staged, report_parent))
+        live_phase.driver_error(staged, text, alive=lambda: _settled_alive(staged, processes, sleep), keep=keep,
+                                variant=variant, claude=claude,
+                                report_folder=_report_folder(staged, report_parent, variant))
     except Exception as failure:  # the report path itself failed: still CANNOT RUN, stage left as it is
         print(staged.redactor.redact(f'CANNOT RUN: driver error: {text}; report failed: {type(failure).__name__}'),
               file=sys.stderr)
