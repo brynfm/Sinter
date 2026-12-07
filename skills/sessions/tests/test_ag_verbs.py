@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+import outside_hook_core as core
 import sessions
 import sessions_coordination
 import sessions_external as external
@@ -622,11 +623,24 @@ def test_hook_reads_the_real_grant_and_go(harness, joined, tmp_path, capsys):
             pending.append(answer['pending'])
             return chr(10).join(answer['lines'])
 
+    def forget_shown() -> None:
+        """T7b-N2 (Pi): the state's notify keys emptied, as a fresh session's: a line the hook leaves out after the go
+        is then gone from the database, not merely shown before."""
+        if harness is AG_CASE:
+            return
+        path = core.state_file(Path(os.environ['SINTER_PI_STATE']), harness.row(CHAT_A))
+        data = json.loads(path.read_text(encoding='utf-8'))
+        path.write_text(json.dumps({**data, core.KEY_NOTIFIED: []}), encoding='utf-8')
+
     first, second = ag_job(harness, joined, 'Map the hull'), ag_job(harness, joined, 'Paint the hull')
+    work = f'Sinter: work cleared: run `{PREFIX} {harness.verb} go --entry j{first}`'
     assert harness.name(ROLE) in told()
     assert sessions.run_grant(tmp_path, coordinator_env(tmp_path), NOW, harness.name(ROLE), 1, f'j{first} j{second}',
                               state_of=alive) == 0
-    assert told() == f'Sinter: work cleared: run `{PREFIX} {harness.verb} go --entry j{first}`'
+    assert told() == work
+    forget_shown()
+    assert harness is AG_CASE or work in told().split(chr(10))  # shown again once forgotten: the check below bites
     assert ag(harness, tmp_path, 'go', '--entry', f'j{first}') == 0
-    assert told() == ''
-    assert pending == ([] if harness is AG_CASE else [False, True, False])
+    forget_shown()
+    assert work not in told().split(chr(10))
+    assert pending == ([] if harness is AG_CASE else [False, True, True, False])
