@@ -101,10 +101,6 @@ def joined(board, tmp_path):
     return board
 
 
-def test_refusal_text_is_the_specs():
-    assert caller.PI_NO_EXTENSION == SPEC_TEXT
-
-
 def test_matching_mark_runs_the_verb(joined, tmp_path, capsys):
     capsys.readouterr()
     assert pi(tmp_path, 'status', '--doing', 'Mapping the coast') == 0
@@ -117,7 +113,7 @@ def test_matching_mark_runs_the_verb(joined, tmp_path, capsys):
 def test_bound_row_without_its_mark_refused_and_recorded(joined, tmp_path, capsys, mark):
     capsys.readouterr()
     assert pi(tmp_path, 'status', '--doing', 'x', mark=mark) == 2
-    assert caller.PI_NO_EXTENSION in capsys.readouterr().out
+    assert SPEC_TEXT in capsys.readouterr().out  # the caller is told, in the spec's words, to restart Pi
     assert state()[core.KEY_NO_EXTENSION_AT] == stamp(NOW)
     later = NOW + timedelta(minutes=3)
     assert sessions.main(['external'], env(tmp_path, mark=mark), later) == 2  # bare `external` included
