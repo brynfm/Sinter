@@ -1527,6 +1527,7 @@ def test_antigravity_only_install_takes_a_spaced_python_or_claude_config_path(tm
     ag(world)
     interpreter = 'C:/Program Files/Py/python.exe' if spaced == 'python' else INTERPRETER
     monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: interpreter)
+    monkeypatch.setattr(antigravity, '_platform', lambda: 'darwin')  # sh takes quoted hook paths
     if spaced == 'claude config':
         world.env['CLAUDE_CONFIG_DIR'] = str(tmp_path / 'my claude')
     for more in ((), ('--apply',)):
@@ -1534,6 +1535,33 @@ def test_antigravity_only_install_takes_a_spaced_python_or_claude_config_path(tm
         assert code == 0 and prefix_refusals(out) == [], out
     guard = json.loads(installed(world, 'hooks.json'))['sinter-guard']['PreToolUse'][0]['hooks'][0]['command']
     assert guard == antigravity.hook_command(interpreter, f'{plugin(world).as_posix()}/scripts/guard.py')
+
+
+def test_windows_refuses_a_spaced_hook_path_whatever_the_claude_install(tmp_path, monkeypatch):
+    # j391 review I1: `cmd /c` strips the outer quotes of a hook line holding more than two
+    world = World(tmp_path)
+    ag(world)
+    monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: 'C:/Program Files/Py/python.exe')
+    monkeypatch.setattr(antigravity, '_platform', lambda: 'win32')
+    for more in ((), ('--apply',)):
+        code, out = plugin_install(world, *more)
+        refusals = [line for line in out.splitlines() if line.startswith('The Antigravity hook command ')]
+        assert code == 1 and len(refusals) == 1 and refusals[0].endswith('Nothing was written.'), out
+    assert not plugin(world).exists()
+
+
+@pytest.mark.parametrize('platform, interpreter, plugin_path, refused', [
+    ('win32', 'C:/Py/python.exe', 'C:/Users/robin/.gemini/config/plugins/sinter', False),
+    ('win32', 'C:/Py/python.exe', 'C:/Users/Robin Lee/.gemini/config/plugins/sinter', True),
+    ('win32', 'C:/Program Files/Py/python.exe', 'C:/Users/robin/.gemini/config/plugins/sinter', True),
+    ('darwin', '/Users/Robin Lee/py/python3', '/Users/Robin Lee/.gemini/config/plugins/sinter', False),
+    ('linux', '/usr/bin/python3', '/home/robin lee/.gemini/config/plugins/sinter', False)])
+def test_spaced_hook_paths_refused_only_on_windows(platform, interpreter, plugin_path, refused):
+    if refused:
+        with pytest.raises(config.Refusal, match='The Antigravity hook command '):
+            antigravity.refuse_spaced_hook_paths(interpreter, plugin_path, platform)
+    else:
+        antigravity.refuse_spaced_hook_paths(interpreter, plugin_path, platform)
 
 
 def test_skill_text_names_gemini_paths_absolute(tmp_path):
@@ -1551,6 +1579,14 @@ def test_skill_text_names_gemini_paths_absolute(tmp_path):
         f'{home}/.gemini/y and $HOME/.gemini/sinter/z\n').encode('utf-8')
     assert wants['skills/s/more/step.md'].data == f'Read "{home}/.gemini/sinter/a"\n'.encode('utf-8')
     assert wants['skills/s/s.py'].data == b'print("~/.gemini/x")\n'
+
+
+def test_skill_commands_quote_the_skill_folder():
+    # j391 review I2: the install writes ${CLAUDE_SKILL_DIR} as an absolute path, which a home may give a space
+    bare = re.compile(r'\b(python3?|bash|sh|node|pwsh)\s+\$\{CLAUDE_SKILL_DIR\}')
+    hits = [f'{path.relative_to(ROOT).as_posix()}:{number}' for path in sorted(ROOT.glob('skills/*/skill/**/*.md'))
+            for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), start=1) if bare.search(line)]
+    assert not hits, hits
 
 
 @pytest.mark.parametrize('platform, name', [('win32', 'machine-windows.json'), ('darwin', 'machine-example.json'),

@@ -32,6 +32,12 @@ PREFIX_UNSAFE = ('The Antigravity command prefix {prefix} holds {character}: Ant
                  '_ . / : - and ~ past its first character. Set "python" in the machine list to an interpreter path made '
                  'of those (an 8.3 short name avoids a space), and keep the Claude config path to them too. Until then no '
                  'part of this plugin installs, its command guard included. Nothing was written.')
+HOOK_PATH_SPACED = ('The Antigravity hook command {command} holds a space. On Windows Antigravity runs hooks through '
+                    '`cmd /c`, which strips the outer quotes of a line holding more than two, so the command guard and '
+                    'the board hook would fail on every command. Set "python" in the machine list to an interpreter path '
+                    'without a space (an 8.3 short name avoids one); a home folder with a space cannot hold the plugin on '
+                    'Windows yet. Until then no part of this plugin installs, its command guard included. Nothing was '
+                    'written.')
 CLAUDE_COPY_DUE = ('{state} ({path}): run the Claude install after this one (sinter.py install {machine}--harness claude '
                    '--apply), which copies it there.')
 CLAUDE_COPY_MISSING = 'The Claude tree has no copy of this command prefix yet'
@@ -211,6 +217,19 @@ def _prefix(ctx, interpreter: str) -> str:
         if character is not None:
             raise Refusal(PREFIX_UNSAFE.format(prefix=prefix, character=_shown(character)))
     return prefix
+
+
+def _platform() -> str:
+    return sys.platform  # tests stand in another system
+
+
+def refuse_spaced_hook_paths(interpreter: str, plugin: str, platform: str) -> None:
+    """j391 review I1: Windows only, whatever claude_installed says: hook_command quotes a spaced path and `cmd /c`
+    breaks such lines. macOS and Linux run them through sh: spaced paths install."""
+    if platform != 'win32':
+        return
+    if any(character.isspace() for character in interpreter + plugin):
+        raise Refusal(HOOK_PATH_SPACED.format(command=hook_command(interpreter, f'{plugin}/{GUARD}')))
 
 
 def sessions_command(ctx) -> str:
@@ -395,6 +414,7 @@ def desired(ctx) -> dict:
             want = Want(data.replace(GEMINI_HOME_SHORTHAND, gemini), want.source)
         out[rel] = want
     interpreter = _interpreter(ctx)
+    refuse_spaced_hook_paths(interpreter, ctx.values['claude'], _platform())
     prefix = _prefix(ctx, interpreter)
     if claude_installed(ctx):  # j58 T9: whatever the list; not a rule. j391: its commands run the Claude sessions.py
         out[INBOX_SKILL] = _inbox_skill(ctx, prefix)

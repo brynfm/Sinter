@@ -41,7 +41,7 @@ a computed field, a vendor URL, a ticket or a defect. No effort, hours or task d
    non-alphanumeric run as `-`. A non-project folder and the ITSM is the system of record: flag that the user may
    git-ignore it; never edit `.gitignore`. Then the humanizer skill on the record's prose (embedded mode):
    commands, ids, times and the record's sections stay.
-9. **Gate.** `python ${CLAUDE_SKILL_DIR}/scripts/check_record.py <record>` (the machine's Python), then the same on
+9. **Gate.** `python "${CLAUDE_SKILL_DIR}/scripts/check_record.py" <record>` (the machine's Python), then the same on
    `<slug>-runbook.md` (each script step says what it does). Fix every FAIL by cutting, or moving content to the
    runbook, never by dropping a section; read each WARN. Recap only after both PASS.
 10. **Recap.** Both paths, the verdict line, the gate result, the word count, pending sections and gaps, computed

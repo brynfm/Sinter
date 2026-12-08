@@ -28,10 +28,10 @@ writes a page of its own in its place. Only `scripts/hand_out.py` touches it.
 
 1. Confidential? Unknown -> ask first; no answer = yes. Not confidential -> skill ends; ordinary work.
 2. File already attached -> do not open it. User says it is the real one -> rule 6 lines.
-3. Hand out the page: `python ${CLAUDE_SKILL_DIR}/scripts/hand_out.py <folder>`. Exit 1 -> relay its one line
+3. Hand out the page: `python "${CLAUDE_SKILL_DIR}/scripts/hand_out.py" <folder>`. Exit 1 -> relay its one line
    word for word, stop. Exit 0 -> give the steps of `${CLAUDE_SKILL_DIR}/guide.md` (download, open from the computer,
    pick the file, check the confirm screen, download `stand-in.xlsx`, read `_about`, look it over, upload it).
-4. Stand-in arrives -> `python ${CLAUDE_SKILL_DIR}/scripts/check_stand_in.py <file>` before reading it. Exit 1 ->
+4. Stand-in arrives -> `python "${CLAUDE_SKILL_DIR}/scripts/check_stand_in.py" <file>` before reading it. Exit 1 ->
    relay its line, stop, do not open the file. Exit 0 (`Stand-in from maker <version>.`) -> build on it.
 5. Build what was asked on the stand-in, by the stacks skill's `dashboard` or `presentation` entry:
    - Excel dashboard workbook (piece `excel-workbook`): data sheets keep the stand-in's sheet names, heading row and

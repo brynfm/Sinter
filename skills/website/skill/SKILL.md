@@ -7,7 +7,7 @@ description: Use when building or auditing a public web page or site (landing pa
 
 Not for app screens, dashboards or game UI.
 
-A build mode, an audit mode and an SEO check, around one checker: `python ${CLAUDE_SKILL_DIR}/check.py`.
+A build mode, an audit mode and an SEO check, around one checker: `python "${CLAUDE_SKILL_DIR}/check.py"`.
 Python only; `--render` needs Playwright for Python and a browser (Edge on Windows does). Nothing paid, no account.
 
 Read for the job, only that:
