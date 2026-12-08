@@ -29,7 +29,8 @@ _REFERENCES = (
     ('jobs', 'owner', 'closed_at IS NULL'), ('jobs', 'origin_from', 'closed_at IS NULL'), ('waits', 'session', '1'),
     ('waits', 'on_session', '1'), ('asks', 'session', '1'), ('ask_answers', 'session', '1'),
     ('projects', 'lead', 'closed_at IS NULL'), ('starts', 'session', '1'), ('former_ids', 'session', '1'),
-    ('merged_sessions', 'target', '1'), ('merges', 'target', '1'))
+    ('merged_sessions', 'target', '1'), ('merges', 'target', '1'), ('relayed_answers', 'session', '1'),
+    ('relayed_answers', 'recorder', '1'))  # IN (marks) skips a NULL recorder
 
 
 @dataclass(frozen=True)
