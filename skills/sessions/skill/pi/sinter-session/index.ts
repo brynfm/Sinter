@@ -464,7 +464,8 @@ export default function (pi: ExtensionAPI): void {
     return RULES_LINE + LINE_BREAK + text + ask;
   }
 
-  // One shell command's refusal, or null to run it. A throw in the check refuses it, by crash.ts's counts.
+  // One shell command's refusal, or null to run it. A throw in the check refuses it, by crash.ts's counts; on a woken
+  // turn always (counted still): the breaker keeps a person able to mend the guard, and nobody watches that turn.
   async function judged(tool: string, shell: Shell, command: string, cwd: string | null, woke: boolean) {
     const loaded = await loadGuard();
     if (typeof loaded === "string") return CHECK_UNLOADED.replace("{error}", () => loaded);
@@ -476,7 +477,7 @@ export default function (pi: ExtensionAPI): void {
       opened.delete(tool);
       return refusal;
     } catch (error) {
-      if (streak.failed(command) !== null) return loaded.crashed.replace("{error}", () => firstLine(error));
+      if (streak.failed(command) !== null || woke) return loaded.crashed.replace("{error}", () => firstLine(error));
       if (!opened.has(tool)) {
         opened.add(tool);
         say(CHECK_OPENED.replace("{count}", String(loaded.count)).replace("{tool}", tool));

@@ -246,6 +246,19 @@ def test_check_throws_blocks_then_three_distinct_open_the_breaker(tmp_path):
 
 
 @needs_node
+def test_woken_check_crash_refuses_whatever_the_streak(tmp_path):
+    """Nobody watches a turn the board started: every crash there refuses, the breaker never lets one through."""
+    board = Board(tmp_path)
+    guard = board.pi.ext / 'guard'
+    (guard / 'command.ts').rename(guard / 'real.ts')
+    (guard / 'command.ts').write_text(THROWING, encoding='utf-8')
+    results = board.run([start(), woken_turn(), *[bash(f'boom {number}') for number in range(1, 6)]])
+    for refused in results[2:]:
+        assert refused['block'] is True and CRASH_SUFFIX in refused['reason'], refused
+    assert [sent for sent in board.out['sent'] if sent['options'] == {'deliverAs': 'steer'}] == []
+
+
+@needs_node
 def test_copies_fail_to_load_block_shell_keep_the_fence(tmp_path):
     board = Board(tmp_path)
     (board.pi.ext / 'guard' / 'command.ts').write_text('export const = (((', encoding='utf-8')
