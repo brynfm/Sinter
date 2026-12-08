@@ -284,6 +284,102 @@ def test_land_conflict_aborts_clean(rig, capsys):
     assert (rig.project / 'app.txt').read_text(encoding='utf-8') == 'main\n'
 
 
+def seamed_git(monkeypatch, merge_tree=None):
+    """pi land's git, recorded: every call's args and whether it mutates; `merge_tree(real result)` replaces the
+    result of git merge-tree."""
+    calls = []
+    real = pi_land.run_git
+
+    def run_git(folder, *args, mutating=False, data=None):
+        calls.append((args, mutating))
+        ran = real(folder, *args, mutating=mutating, data=data)
+        return merge_tree(ran) if merge_tree is not None and 'merge-tree' in args else ran
+
+    monkeypatch.setattr(pi_land, 'run_git', run_git)
+    return calls
+
+
+def test_land_conflict_found_before_any_merge(rig, capsys, monkeypatch):
+    """The merged tree is computed first (git merge-tree): a conflict is refused with LAND_CONFLICT's text before git
+    merge runs, so main's tree is never touched."""
+    rig.work({'app.txt': 'worker\n'})
+    assert rig.verdict() == 0
+    head = rig.main_commit({'app.txt': 'main\n'})
+    calls = seamed_git(monkeypatch)
+    capsys.readouterr()
+    assert rig.land() == 1
+    out = capsys.readouterr().out
+    assert out.startswith('LAND_CONFLICT') and '  app.txt' in out.splitlines(), out
+    assert not [args for args, mutating in calls if mutating], calls
+    rig.unchanged(head)
+
+
+FOO = 'line 1\nline 2\nline 3\nline 4\nline 5\n'  # enough lines for git's rename detection to pair the two paths
+
+
+def test_land_refuses_mains_rename_into_a_protected_path(rig, capsys):
+    """Main moved x/foo.py to hooks/foo.py after the worker's base, the worker edits x/foo.py: the branch's side
+    shows only x/foo.py, the merge follows main's rename and writes the edit into hooks/foo.py. Refused naming it,
+    nothing merged; --protected-ok lands it (a merge commit)."""
+    rig.main_commit({'x/foo.py': FOO})
+    git(rig.clone, 'fetch', '-q', str(rig.project), 'HEAD')  # the worker's base has x/foo.py
+    git(rig.clone, 'reset', '-q', '--hard', 'FETCH_HEAD')
+    (rig.project / 'hooks').mkdir()
+    git(rig.project, 'mv', 'x/foo.py', 'hooks/foo.py')
+    git(rig.project, *OWNER, 'commit', '-q', '-m', 'foo into hooks')
+    head = rig.head()
+    commit = rig.work({'x/foo.py': 'pi\n' + FOO})
+    assert rig.verdict() == 0
+    capsys.readouterr()
+    assert rig.land() == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith('PROTECTED_TOUCHED') and '  hooks/foo.py' in out, out
+    rig.unchanged(head)
+    assert (rig.project / 'hooks' / 'foo.py').read_text(encoding='utf-8') == FOO
+    assert rig.land('--protected-ok') == 0 and 'merge commit' in capsys.readouterr().out
+    assert git(rig.project, 'rev-parse', 'HEAD^1', 'HEAD^2').split() == [head, commit]
+    assert (rig.project / 'hooks' / 'foo.py').read_text(encoding='utf-8') == 'pi\n' + FOO
+    assert not (rig.project / 'x' / 'foo.py').exists() and rig.status() == ''
+
+
+def unknown_option(ran):
+    return subprocess.CompletedProcess(ran.args, 129, b'', b"error: unknown option `write-tree'\n")
+
+
+@pytest.mark.parametrize('diverged', [True, False])
+def test_land_needs_merge_tree_only_for_a_merge_commit(rig, capsys, monkeypatch, diverged):
+    """A git without merge-tree --write-tree (before 2.38): a run that needs a merge commit is refused in one line,
+    nothing merged, never merged unchecked; a fast-forward still lands (before..tip is what lands)."""
+    commit = rig.work({'app.txt': 'new\n'})
+    assert rig.verdict() == 0
+    head = rig.main_commit({'other.txt': 'main moved\n'}) if diverged else rig.head()
+    calls = seamed_git(monkeypatch, unknown_option)
+    capsys.readouterr()
+    if diverged:
+        assert rig.land() == 1
+        out = capsys.readouterr().out
+        assert out.startswith('LAND_FAILED') and pi_land.OLD_GIT in out and len(out.splitlines()) == 1, out
+        assert not [args for args, mutating in calls if mutating], calls
+        rig.unchanged(head)
+    else:
+        assert rig.land() == 0 and 'fast-forward' in capsys.readouterr().out
+        assert rig.head() == commit and not [args for args, _ in calls if 'merge-tree' in args]
+
+
+def test_land_merge_unlike_the_checked_tree_stops(rig, capsys, monkeypatch):
+    """The landed tree is compared with the tree the checks read: a merge commit with another tree (git merge chose
+    otherwise than merge-tree) -> Main moved, stop for the user."""
+    rig.work({'app.txt': 'new\n'})
+    assert rig.verdict() == 0
+    head = rig.main_commit({'other.txt': 'main moved\n'})
+    tree = git(rig.project, 'rev-parse', 'HEAD^{tree}').encode()
+    seamed_git(monkeypatch, lambda ran: subprocess.CompletedProcess(ran.args, 0, tree + b'\0', b''))
+    capsys.readouterr()
+    assert rig.land() == 2
+    assert 'Main moved during the merge' in capsys.readouterr().out
+    assert git(rig.project, 'rev-parse', 'HEAD^1') == head
+
+
 def test_land_refuses_a_branch_moved_since_the_verdict(rig, capsys):
     rig.work({'app.txt': 'new\n'})
     assert rig.verdict() == 0
