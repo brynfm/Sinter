@@ -1,7 +1,8 @@
 """Sinter's command guard for Antigravity: a PreToolUse hook on run_command (stdlib only, Python 3.10+).
 Reads the hook payload on stdin. Objection -> prints {"decision": "deny", "reason": ...}; otherwise nothing (never
 "allow": that could skip Antigravity's own approval prompt). Always exits 0. POSIX shell on Linux/macOS; on Windows
-the agent's shell is PowerShell (cmd also parsed): windows_segments splits it, G5 does not run there.
+the agent's shell is PowerShell (cmd also parsed): windows_segments splits it; G5 there reads Get-ChildItem
+-Recurse and its aliases, dir /s, where /r and Windows paths (guard_windows.py).
 Rules: G1 python with no program (its prompt prints errors without end on a console-less call), G5 recursive search
 of a whole drive or home folder. Ported from mods/guard/hooks/rules.ts and drivesearch.ts; the mod is unchanged.
 G7 sessions.py: only `ag <verb>` and the inbox verbs (inbox, send --external, external with no argument beyond
@@ -34,7 +35,8 @@ try:
     _load_windows_dialect()
     from guard_windows import (  # noqa: F401 (windows_segments: the tests' entry point)
         ASSIGNMENT, ENV_REFUSAL, TEXT_COMMANDS, WHITESPACE, WindowsScope, _cmd_programs, _joined, _powershell_programs,
-        _windows_parse, agentapi_refusal, program_name, windows_env_refusal, windows_segments)
+        _windows_parse, agentapi_refusal, program_name, windows_drive_path, windows_env_refusal, windows_location,
+        windows_search_roots, windows_segments, WINDOWS_SEARCHES)
     DIALECT_LOADED = True
 except Exception:
     DIALECT_LOADED = False
@@ -252,8 +254,11 @@ def _past_pattern(args, named):
     return _or_here(words if any(re.match(named, flag) for flag in _flags(args)) else words[1:])
 
 
-def _search_roots(name, args):
-    """The folders a command searches through recursively, as typed; None when it is no recursive search."""
+def _search_roots(name, args, dialect=False):
+    """The folders a command searches through recursively, as typed; None when it is no recursive search. dialect:
+    True = PowerShell, 'cmd' = cmd, False = POSIX."""
+    if dialect and name in WINDOWS_SEARCHES:
+        return windows_search_roots(name, args, dialect is True, MAX_DEPTH)
     if name == 'find':
         return _find_roots(args)
     if name in ('grep', 'egrep', 'fgrep', 'zgrep'):
@@ -267,13 +272,16 @@ def _search_roots(name, args):
     return None
 
 
-def search_refusal(argv, cwd, home):
-    """G5: a recursive search over a whole drive or home folder."""
-    name = posixpath.basename(argv[0])
-    roots = _search_roots(name, argv[1:])
+def search_refusal(argv, cwd, home, dialect=False, host_windows=None):
+    """G5: a recursive search over a whole drive or home folder. dialect: the command's (True PowerShell, 'cmd',
+    False POSIX); host_windows (default: dialect is Windows): paths judged as Windows paths (a Git Bash program on
+    Windows too)."""
+    name = program_name(argv[0], bool(dialect))
+    roots = _search_roots(name, argv[1:], dialect)
     if roots is None:
         return None
-    root = next((path for path in roots if drive_path(path, cwd, home)), None)
+    whole = windows_drive_path if (bool(dialect) if host_windows is None else host_windows) else drive_path
+    root = next((path for path in roots if whole(path, cwd, home)), None)
     if root is None:
         return None
     return (
@@ -423,10 +431,11 @@ def piped_shell_refusal(previous, argv):
     return None
 
 
-def session_refusal(argv, depth=0, windows=False, scope=None, piped=False):
+def session_refusal(argv, depth=0, windows=False, scope=None, piped=False, place=None):
     """G7, G8 and G9 on one command; a runner's program (`bash -c "..."`, `eval ...`, powershell -Command, cmd /c, iex)
-    is one more command line, parsed in the runner's own dialect (twice deep at most) and judged with G1 too. Other
-    quoted text is a message, never a command. windows: PowerShell/cmd rules; scope: Env: facts across segments."""
+    is one more command line, parsed in the runner's own dialect (twice deep at most) and judged with G1 too (and G5
+    when place = (cwd, home, host is Windows)). Other quoted text is a message, never a command. windows:
+    PowerShell/cmd rules; scope: Env: facts across segments."""
     scope = scope or WindowsScope()
     if windows:
         scope.piped = piped
@@ -449,15 +458,16 @@ def session_refusal(argv, depth=0, windows=False, scope=None, piped=False):
         inner_scope = WindowsScope()
         for inner, flag in (_windows_parse(program, dialect == 'cmd') if dialect else segments(program)) or []:
             text = inner and (python_refusal(inner, flag, dialect)
-                              or session_refusal(inner, depth + 1, dialect, inner_scope, flag and dialect))
+                              or (place and search_refusal(inner, place[0], place[1], dialect, place[2]))
+                              or session_refusal(inner, depth + 1, dialect, inner_scope, flag and dialect, place))
             if text:
                 return text
     return None
 
 
 def judge(payload, home, platform='linux'):
-    """Deny text for the payload's command, or None. home = posix string. platform 'win32' = PowerShell/cmd rules
-    (G1, G7, G8, G9); anything else = POSIX shell rules (G1, G5, G7, G8, G9)."""
+    """Deny text for the payload's command, or None. home = posix string. platform 'win32' = PowerShell/cmd rules,
+    cd/Set-Location followed across segments; anything else = POSIX shell rules. Both: G1, G5, G7, G8, G9."""
     found = command_of(payload)
     if found is None:
         return None
@@ -472,9 +482,12 @@ def judge(payload, home, platform='linux'):
         if not argv:
             continue
         if windows:
-            text = python_refusal(argv, stdin, True) or session_refusal(argv, 0, True, scope, stdin)
+            text = (python_refusal(argv, stdin, True) or search_refusal(argv, cwd, home, True)
+                    or session_refusal(argv, 0, True, scope, stdin, (cwd, home, True)))
+            cwd = windows_location(argv, cwd, home)
         else:
-            text = (python_refusal(argv, stdin) or search_refusal(argv, cwd, home) or session_refusal(argv)
+            text = (python_refusal(argv, stdin) or search_refusal(argv, cwd, home)
+                    or session_refusal(argv, place=(cwd, home, False))
                     or (stdin and piped_shell_refusal(previous, argv)))
         previous = argv
         if text:

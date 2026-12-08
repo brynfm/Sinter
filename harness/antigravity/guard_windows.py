@@ -321,3 +321,123 @@ def _cmd_programs(rest):
         if word.lower() in ('/c', '/k', '/r'):
             yield _joined(rest[at + 1:])
             return
+
+
+# --- G5 on Windows: recursive listings and Windows paths (ported from mods/guard/hooks/drivesearch.ts) ---
+WINDOWS_SEARCHES = {'ls', 'dir', 'gci', 'get-childitem', 'where', 'tree', 'find'}
+HOME_OR_DRIVE_VARIABLE = re.compile(
+    r'^(\$\{?(env:)?(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)\}?|%(USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)%)$', re.I)
+GIT_BASH_DRIVE = re.compile(r'^/(cygdrive/|mnt/)?[a-z]/*$', re.I)  # /c, /cygdrive/c, /mnt/c: a whole drive
+RECURSE = re.compile(r'^-r(e(c(u(r(s(e)?)?)?)?)?)?$', re.I)
+DEPTH = re.compile(r'^-de(p(t(h)?)?)?$', re.I)
+POWERSHELL_PATH = re.compile(r'^-(path|pspath|literalpath|lp)$', re.I)
+POWERSHELL_VALUE = re.compile(r'^-(filter|include|exclude|attributes|depth|de|dep|dept|fi|in|ex|at)$', re.I)
+CMD_SWITCH = re.compile(r'^//?[a-z](:.*)?$', re.I)
+
+
+def _depth_bounded(args, max_depth):
+    """`-Depth N` (any prefix down to -de) with N <= max_depth: a bounded look stays allowed."""
+    at = next((index for index, arg in enumerate(args) if DEPTH.match(arg)), None)
+    try:
+        return at is not None and int(args[at + 1]) <= max_depth
+    except (IndexError, ValueError):
+        return False
+
+
+def windows_search_roots(name, args, powershell, max_depth):
+    """The folders a Windows command walks recursively, as typed; None when it is no recursive search. `dir /s` in
+    either dialect; PowerShell: Get-ChildItem and its aliases with -Recurse (any prefix) unless -Depth is bounded;
+    `where /r ROOT`; `tree`; Windows `find` is a text search of named files: none."""
+    if name == 'dir' and any(re.match(r'^//?s$', arg, re.I) for arg in args):
+        return [arg for arg in args if not CMD_SWITCH.match(arg)] or ['.']
+    if name == 'where':
+        at = next((index for index, arg in enumerate(args) if re.match(r'^//?r$', arg, re.I)), None)
+        return [args[at + 1]] if at is not None and at + 1 < len(args) else None
+    if name == 'tree':
+        return [arg for arg in args if not arg.startswith('-') and not re.match(r'^/[fa]$', arg, re.I)] or ['.']
+    if name == 'find' or not powershell:
+        return None
+    if not any(RECURSE.match(arg) for arg in args) or _depth_bounded(args, max_depth):
+        return None
+    roots = []
+    words = iter(args)
+    for arg in words:
+        if POWERSHELL_PATH.match(arg):
+            roots.append(next(words, ''))
+        elif POWERSHELL_VALUE.match(arg):
+            next(words, None)
+        elif not arg.startswith('-'):
+            roots.append(arg)
+    return roots or ['.']
+
+
+def _slashed(path):
+    return path.replace(ntpath.sep, '/')
+
+
+def _rooted(text, cwd, home):
+    """text (slashes) as an absolute path, or None when unknown: `~` = home; `/x` (either slash) = on the cwd's drive; relative =
+    under the cwd."""
+    if text == '~' or text.startswith('~/'):
+        return home + text[1:]
+    if re.match(r'^[A-Za-z]:', text):
+        return text
+    base = _slashed(cwd) if cwd else None
+    if text.startswith('/'):
+        drive = re.match(r'^[A-Za-z]:', base or '')
+        return (drive.group(0) if drive else '') + text
+    if base is None or not (base.startswith('/') or re.match(r'^[A-Za-z]:/', base)):
+        return None
+    return base + '/' + text
+
+
+def _comparable(path):
+    return ntpath.normpath(path).replace(ntpath.sep, '/').rstrip('/').lower()
+
+
+def windows_drive_path(path, cwd, home):
+    """Whether a Windows path names a drive, the root, the home folder or the folder holding the homes. Backslash =
+    slash, case ignored; cut from the first segment holding a wildcard (`C:/*.sln` walks C:/); $HOME,
+    $env:USERPROFILE, %USERPROFILE%, ~ = home; Git Bash drives (/c, /cygdrive/c, /mnt/c) count. Other variables:
+    unknown, allowed."""
+    if path == '':
+        return False
+    text = re.sub(r'/[^/]*[*?].*$', '/', _slashed(path))
+    if HOME_OR_DRIVE_VARIABLE.match(text.rstrip('/')):
+        return True
+    if re.match(r'^/+$', text) or GIT_BASH_DRIVE.match(text):
+        return True
+    if re.search(r'[$`*?%]', text):
+        return False
+    full = _rooted(text, cwd, home)
+    if full is None:
+        return False
+    target = _comparable(full)
+    if target == '' or re.match(r'^[a-z]:$', target):
+        return True
+    home_folder = _comparable(home)
+    return target == home_folder or target == posixpath.dirname(home_folder)
+
+
+def windows_location(argv, cwd, home):
+    """The cwd after a PowerShell/cmd segment: cd, Set-Location, pushd... move it (`cd /d X` too); a target that
+    cannot be read (a variable) makes it unknown (None); any other command leaves it."""
+    if program_name(argv[0], True) not in WIN_LOCATION:
+        return cwd
+    words = iter(argv[1:])
+    target = None
+    for arg in words:
+        if POWERSHELL_PATH.match(arg):
+            target = next(words, None)
+            break
+        if not arg.startswith('-') and not CMD_SWITCH.match(arg):
+            target = arg
+            break
+    if target is None:
+        return cwd
+    text = _slashed(target)
+    if HOME_OR_DRIVE_VARIABLE.match(text.rstrip('/')):
+        return home if re.search(r'HOME$|USERPROFILE', text, re.I) else None
+    if re.search(r'[$`*?%]', text):
+        return None
+    return _rooted(text, cwd, home)

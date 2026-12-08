@@ -142,3 +142,106 @@ def test_program_scan_slices_only_at_a_shell_word():
     assert list(guard.windows_programs(CountingList(['echo'] * 2000 + ['pwsh', '-c', 'agentapi']))) == [
         ('agentapi', True)]
     assert CountingList.slices <= 3, CountingList.slices
+
+
+# --- G5 on Windows: whole-drive and home-folder searches (j391; drivesearch.ts parity) ---
+
+def win(text):
+    """`@` stands for a backslash (no backslash in this file's text)."""
+    return text.replace('@', BACKSLASH)
+
+
+@pytest.fixture
+def win_home(tmp_path):
+    folder = tmp_path / 'Users' / 'Robin'
+    folder.mkdir(parents=True)
+    return folder
+
+
+def win_verdict(command, home, cwd=None):
+    args = {'command': win(command)}
+    if cwd is not None:
+        args['Cwd'] = cwd
+    return guard.judge({'toolCall': {'name': 'run_command', 'args': args}}, home, 'win32')
+
+
+@pytest.mark.parametrize('command', [
+    'Get-ChildItem -Recurse C:@', 'gci -r C:@', 'dir /s C:@', 'Get-ChildItem -Recurse $HOME', 'dir /s %USERPROFILE%',
+    'Get-ChildItem -Recurse "C:@"', "gci -r 'C:@'", 'dir /s "C:@"', 'Get-ChildItem -Recurse ~',
+    'ls -Recurse $env:USERPROFILE', 'cmd /c "dir /s /b C:@"', 'where /r C:@ x', 'Get-ChildItem -Recurse D:@',
+    'Get-ChildItem -Recurse -Depth 9 C:@', 'gci -Recurse @'])
+def test_g5_windows_refuses(command, win_home):
+    said = win_verdict(command, win_home.as_posix()) or ''
+    assert said.startswith('guard G5: `') and 'searches a whole drive or home folder' in said, said
+
+
+def test_g5_windows_refuses_the_home_folder_and_its_parent_by_path(win_home):
+    home_text = win_home.as_posix().replace('/', '@')
+    parent_text = win_home.parent.as_posix().replace('/', '@')
+    assert 'guard G5' in (win_verdict(f'Get-ChildItem -Recurse {home_text}', win_home.as_posix()) or '')
+    assert 'guard G5' in (win_verdict(f'Get-ChildItem -Recurse "{home_text}@"', win_home.as_posix()) or '')
+    assert 'guard G5' in (win_verdict(f'dir /s {parent_text}', win_home.as_posix()) or '')
+    assert win_verdict(f'Get-ChildItem -Recurse {home_text}@.claude', win_home.as_posix()) is None
+
+
+@pytest.mark.parametrize('command', [
+    'Get-ChildItem -Recurse -Depth 2 C:@', 'Get-ChildItem -Recurse -Depth 3 C:@', 'Get-ChildItem -Recurse .@src',
+    'dir /s .@project', 'dir C:@', 'Get-ChildItem C:@', 'gci -Recurse', 'dir /s', 'find /c "text" notes.txt',
+    'where python', 'Get-ChildItem -Recurse C:@Dev'])
+def test_g5_windows_allows(command, win_home):
+    assert win_verdict(command, win_home.as_posix(), cwd='C:/Dev/Sinter') is None
+
+
+def test_g5_windows_relative_root_resolves_against_the_cwd(win_home):
+    home_text = win_home.as_posix().replace('/', '@')
+    assert 'guard G5' in (win_verdict('gci -Recurse', win_home.as_posix(), cwd=win('C:@')) or '')
+    assert 'guard G5' in (win_verdict('dir /s .', win_home.as_posix(), cwd=win(home_text)) or '')
+    assert win_verdict('gci -Recurse', win_home.as_posix()) is None  # no cwd: unknown, allowed
+
+
+def test_g5_windows_deny_text_is_g5s(win_home):
+    said = win_verdict('Get-ChildItem -Recurse C:@', win_home.as_posix())
+    assert said == guard.search_refusal(['find', '/'], None, '/home/u').replace('`find /`', win('`get-childitem C:@`'))
+
+
+# drivesearch.test.ts:57-72, :110-122 (PowerShell), the mod's home C:/Users/Robin and cwd C:/Dev/Sinter
+MOD_POWERSHELL_REFUSED = [
+    'Get-ChildItem -Recurse C:@', 'gci -r C:@ -Filter x.txt', 'gci -Path C:@ -Recurse', 'gci -LiteralPath C:/ -Recurse',
+    'dir C:@ -Recurse', 'ls -Recurse $env:USERPROFILE', 'ls -r /', 'where.exe /r C:@ x', 'Set-Location C:@; gci -Recurse',
+    'cmd /c dir /s /b C:@', 'bash -c "find / -name x"', 'Get-ChildItem C:@*.sln -Recurse', 'gci -r C:@Users@*@x',
+    'cmd /c dir /s C:@*.py',
+]
+MOD_POWERSHELL_ALLOWED = [
+    'Get-ChildItem C:@', 'gci -Recurse', 'gci -Recurse C:@Dev', 'gci -Recurse -Depth 2 C:@', 'gci -Recurse -Filter C:@ .',
+    'dir /b C:@', 'find /c "text" notes.txt', 'where python', 'where.exe python', 'Get-ChildItem src@*.ts -Recurse',
+    'gci -r *.ts',
+]
+
+
+@pytest.mark.parametrize('command', MOD_POWERSHELL_REFUSED)
+def test_g5_windows_mod_parity_refused(command):
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') or '')
+
+
+@pytest.mark.parametrize('command', MOD_POWERSHELL_ALLOWED)
+def test_g5_windows_mod_parity_allowed(command):
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') is None
+
+
+# drivesearch.test.ts:149-153
+@pytest.mark.parametrize('path', ['/', '//', 'C:', 'c:@', 'C:/', 'D:/', '/d', '/cygdrive/d', '/mnt/d', '~',
+                                  'C:/Users/Robin', 'c:/users/robin/', 'C:/Users', '../../..', '$env:SystemDrive',
+                                  '%USERPROFILE%', 'C:/*', '/*'])
+def test_windows_drive_path_whole(path):
+    assert guard.windows_drive_path(win(path), 'C:/Dev/Sinter', 'C:/Users/Robin')
+
+
+@pytest.mark.parametrize('path', ['', '.', 'src', 'C:/Dev', '/c/Dev', '~/.claude', 'C:/Users/Robin/.claude',
+                                  'C:/Users/Other', '$TEMP', '$HOME/x'])
+def test_windows_drive_path_not_whole(path):
+    assert not guard.windows_drive_path(win(path), 'C:/Dev/Sinter', 'C:/Users/Robin')
+
+
+def test_g5_judges_a_shell_runners_program_on_posix_too():
+    assert 'guard G5' in (verdict('bash -c "find / -name x"', 'linux') or '')
+    assert verdict('bash -c "find . -name x"', 'linux') is None

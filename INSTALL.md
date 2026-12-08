@@ -200,9 +200,9 @@ python3 sinter.py status --harness antigravity
 
 `python3 sinter.py doctor --json` has an `antigravity` block.
 
-What works: Sinter's skills; Sinter's rules, all in one `rules/AGENTS.md`; `testing.py`; the guard. On macOS and Linux
-the guard stops a bare `python` and searches of a whole drive (not yet checked live in Antigravity). On Windows it stops
-a bare `python`; searches of a whole drive (such as `Get-ChildItem -Recurse C:\` or `dir /s C:\`) still get through.
+What works: Sinter's skills; Sinter's rules, all in one `rules/AGENTS.md`; `testing.py`; the guard. On every system the
+guard stops a bare `python` and searches of a whole drive or your home folder, such as `find /` on macOS and Linux
+or `Get-ChildItem -Recurse C:\` and `dir /s C:\` on Windows (not yet checked live in Antigravity).
 
 What does not: mods (side bar, coordinator, screen share), the statusline, Claude Code's own hooks, the sessions
 skill, token-audit, new-project, a project's `CLAUDE.md` and `.claude/rules` (Antigravity reads `AGENTS.md` and
