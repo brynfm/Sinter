@@ -366,10 +366,11 @@ def test_prefix_with_a_breaking_character_refused(tmp_path, monkeypatch, charact
     # m4, review M3: the prefix is pasted unquoted into PowerShell and cmd lines; a character either breaks on refuses
     world = World(tmp_path)
     ag(world)
+    claude_installed(world)  # j391: the prefix serves board commands, which run the Claude install's sessions.py
     interpreter = f'C:/Py{character}3/python.exe'
     monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: interpreter)
     for apply in ((), ('--apply',)):
-        code, out = world.run('install', '--machine', 'home', *apply, now=NOW)
+        code, out = plugin_install(world, *apply)
         refusals = prefix_refusals(out)
         assert code == 1 and len(refusals) == 1, out  # one line
         assert f'{interpreter} {world.claude.as_posix()}/skills/sessions/sessions.py' in refusals[0], out
@@ -384,6 +385,7 @@ def test_claude_config_path_with_a_space_refused(tmp_path):
     ag(world)
     spaced = tmp_path / 'my claude'
     world.env['CLAUDE_CONFIG_DIR'] = str(spaced)
+    record_file(spaced / 'sinter', {'machine': 'box'})  # j391: checked only beside a Claude install
     for apply in ((), ('--apply',)):
         code, out = plugin_install(world, *apply)
         refusals = prefix_refusals(out)
@@ -535,7 +537,8 @@ def test_each_rewrite_form(tmp_path, old, new):
     world.sinter_file('skills/s/skill/SKILL.md', f'x {old}y\n')
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
     assert code == 0, out
-    assert installed(world, 'skills/s/SKILL.md') == f'x {new}y\n'.encode()
+    absolute = new.replace('~/.gemini/', f'{world.home.as_posix()}/.gemini/')  # j391: `~` in quotes stays `~`
+    assert installed(world, 'skills/s/SKILL.md') == f'x {absolute}y\n'.encode()
     assert antigravity.leftover_lines(installed(world, 'skills/s/SKILL.md')) == []
 
 
@@ -590,7 +593,8 @@ def test_rules_over_23000_refused(tmp_path):
     world.sinter_file('rules/one.md', b'x' * 23001)
     code, out = world.run('install', '--machine', 'home')
     assert code == 1 and '23,001 bytes, 1 over the 23,000-byte limit' in out, out
-    assert '--machine-file harness/antigravity/machine-example.json' in out, out  # the list built for it (j184)
+    listed = f'--machine-file harness/antigravity/{antigravity.example_list(sys.platform)}'
+    assert listed in out, out  # the list built for it (j184), for this system (j391)
     world.sinter_file('rules/one.md', b'x' * 23000)
     code, out = world.run('install', '--machine', 'home')
     assert code == 0, out
@@ -851,6 +855,8 @@ def test_example_list_plans_clean_against_the_real_repo(tmp_path):
     rules = wants['rules/AGENTS.md'].data  # j391: no Claude install in this world
     assert b'sessions.py' not in rules and b'~/.claude/settings.json' not in rules
     assert not [rel for rel, want in wants.items() if b'${CLAUDE_SKILL_DIR}' in want.data]
+    assert not [rel for rel, want in wants.items()  # j391 part 2: `~` in quotes never expands
+                if rel.startswith('skills/') and rel.endswith('.md') and b'~/.gemini' in want.data]
 
 
 @pytest.mark.parametrize('name', ['machine-example.json', 'machine-windows.json'])
@@ -1512,6 +1518,45 @@ def test_claude_install_without_the_sessions_skill_never_names_the_inbox_skill(t
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']}, name='box')
     code, out = claude_install(world)
     assert code == 0 and inbox_due(out) == [], out
+
+
+@pytest.mark.parametrize('spaced', ['python', 'claude config'])
+def test_antigravity_only_install_takes_a_spaced_python_or_claude_config_path(tmp_path, monkeypatch, spaced):
+    # j391 part 2: the prefix check serves board commands, which run the Claude install's sessions.py: none here
+    world = World(tmp_path)
+    ag(world)
+    interpreter = 'C:/Program Files/Py/python.exe' if spaced == 'python' else INTERPRETER
+    monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: interpreter)
+    if spaced == 'claude config':
+        world.env['CLAUDE_CONFIG_DIR'] = str(tmp_path / 'my claude')
+    for more in ((), ('--apply',)):
+        code, out = plugin_install(world, *more)
+        assert code == 0 and prefix_refusals(out) == [], out
+    guard = json.loads(installed(world, 'hooks.json'))['sinter-guard']['PreToolUse'][0]['hooks'][0]['command']
+    assert guard == antigravity.hook_command(interpreter, f'{plugin(world).as_posix()}/scripts/guard.py')
+
+
+def test_skill_text_names_gemini_paths_absolute(tmp_path):
+    # j391 part 2: `~` never expands inside quotes (bash, zsh, PowerShell): Sinter's skill text gets the home, absolute
+    world = World(tmp_path)
+    ag(world)
+    world.sinter_file('skills/s/skill/SKILL.md', 'Run `python "~/.claude/skills/s/s.py"`; see ~/.claude/sinter/x, '
+                                                 '~/.gemini/y and $HOME/.claude/sinter/z\n')
+    world.sinter_file('skills/s/skill/more/step.md', 'Read "~/.gemini/sinter/a"\n')
+    world.sinter_file('skills/s/skill/s.py', 'print("~/.gemini/x")\n')  # a script: as it is
+    wants = config.desired(ag_context(world))
+    home = world.home.as_posix()
+    assert wants['skills/s/SKILL.md'].data == (
+        f'Run `python "{home}/.gemini/config/plugins/sinter/skills/s/s.py"`; see {home}/.gemini/sinter/x, '
+        f'{home}/.gemini/y and $HOME/.gemini/sinter/z\n').encode('utf-8')
+    assert wants['skills/s/more/step.md'].data == f'Read "{home}/.gemini/sinter/a"\n'.encode('utf-8')
+    assert wants['skills/s/s.py'].data == b'print("~/.gemini/x")\n'
+
+
+@pytest.mark.parametrize('platform, name', [('win32', 'machine-windows.json'), ('darwin', 'machine-example.json'),
+                                            ('linux', 'machine-example.json')])
+def test_example_list_is_the_running_systems(platform, name):
+    assert antigravity.example_list(platform) == name
 
 
 # -- j215 final fix pass, part B ----------------------------------------------------------------------------------------

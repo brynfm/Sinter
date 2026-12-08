@@ -47,6 +47,9 @@ APPROVAL_LINES = ('Antigravity command prefix: {prefix}', 'Antigravity File acce
 # j391: rule blocks naming these go from an Antigravity-only install's rules (no Claude install: neither exists)
 CLAUDE_TOOL_WORDS = ('sessions.py', '~/.claude/settings.json')
 SKILL_DIR_VARIABLE = b'${CLAUDE_SKILL_DIR}'  # j391: Claude substitutes it; Antigravity does not
+GEMINI_HOME_SHORTHAND = b'~/.gemini/'  # j391: skill text gets the absolute home: `~` never expands inside quotes
+EXAMPLE_LISTS = {'win32': 'machine-windows.json'}  # harness/antigravity/: the list built for each system
+EXAMPLE_LIST_DEFAULT = 'machine-example.json'  # macOS, Linux
 INBOX_DUE = ("The Antigravity plugin has no sinter-inbox skill ({path}): it ships only beside a Claude install with the "
              'sessions skill. Run the Antigravity install too (sinter.py install {machine}--harness antigravity --apply), '
              'so its chats get the board commands.')
@@ -146,10 +149,15 @@ def _rules(ctx) -> bytes:
     if size > limit:
         raise Refusal(f'The rules for Antigravity are {size:,} bytes, {size - limit:,} over the '
                       f'{limit:,}-byte limit (Antigravity cuts an always-on file at 24,000): install from the list made '
-                      f'for it (--machine-file harness/antigravity/machine-example.json, which leaves out the '
+                      f'for it (--machine-file harness/antigravity/{example_list(sys.platform)}, which leaves out the '
                       f'Claude-only rules), or drop rules from "rules" in {context_list_label(ctx)}. Nothing was '
                       f'written.')
     return data
+
+
+def example_list(platform: str) -> str:
+    """The Antigravity machine list made for `platform` (sys.platform form)."""
+    return EXAMPLE_LISTS.get(platform, EXAMPLE_LIST_DEFAULT)
 
 
 def _without_claude_tools(data: bytes) -> bytes:
@@ -196,6 +204,8 @@ def _shown(character: str) -> str:
 def _prefix(ctx, interpreter: str) -> str:
     script = f"{ctx.values['claude_config']}/{SESSIONS_SCRIPT}"
     prefix = f'{interpreter} {script}'  # = hook_command's line: a clean path is never quoted
+    if not claude_installed(ctx):  # j391: no board commands run it here; a spaced home or Python installs
+        return prefix
     for path in (interpreter, script):
         character = unsafe_character(path)
         if character is not None:
@@ -205,7 +215,8 @@ def _prefix(ctx, interpreter: str) -> str:
 
 def sessions_command(ctx) -> str:
     """The one command prefix (spec D1): this machine's interpreter, then the Claude tree's sessions.py, never `~`. The
-    inbox skill, both ag-command.json copies and the hook's lines carry it; a path a pasted line breaks on refuses."""
+    inbox skill, both ag-command.json copies and the hook's lines carry it; beside a Claude install, a path a pasted
+    line breaks on refuses."""
     return _prefix(ctx, _interpreter(ctx))
 
 
@@ -379,7 +390,9 @@ def desired(ctx) -> dict:
     for rel, want in config.skills_wanted(ctx).items():
         if SINTER_SKILL_TEXT.fullmatch(want.source):
             folder = f"{ctx.values['claude']}/skills/{rel.split('/')[1]}".encode('utf-8')  # absolute: `~` in quotes stays
-            want = Want(_rewritten(want.data, want.source).replace(SKILL_DIR_VARIABLE, folder), want.source)
+            gemini = f"{ctx.values['home']}/.gemini/".encode('utf-8')  # j391: same reason; scripts keep theirs
+            data = _rewritten(want.data, want.source).replace(SKILL_DIR_VARIABLE, folder)
+            want = Want(data.replace(GEMINI_HOME_SHORTHAND, gemini), want.source)
         out[rel] = want
     interpreter = _interpreter(ctx)
     prefix = _prefix(ctx, interpreter)
