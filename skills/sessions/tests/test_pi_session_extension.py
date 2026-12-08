@@ -146,6 +146,7 @@ class FakePi:
         self.ext.mkdir(parents=True)
         shutil.copyfile(SOURCE, self.ext / 'index.ts')
         shutil.copytree(SOURCE.parent / 'guard', self.ext / 'guard')  # the command check's copies (j363 D1)
+        shutil.copyfile(SOURCE.parent / 'joins.ts', self.ext / 'joins.ts')  # what joins a line's commands
         (self.ext / 'pi_session_hook.py').write_text(FAKE_HOOK, encoding='utf-8')
         if config is None:
             config = {'python': sys.executable, 'prefix': PREFIX}

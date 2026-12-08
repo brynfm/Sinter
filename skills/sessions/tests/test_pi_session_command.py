@@ -32,6 +32,7 @@ def constant(name: str) -> str:
 WOKEN_OUTSIDE = constant('WOKEN_OUTSIDE')
 TREE_UNTOLD = constant('TREE_UNTOLD')
 GIT_UNTOLD = constant('GIT_UNTOLD')
+CD_UNSURE = constant('CD_UNSURE')
 CUSTOM_TYPE = constant('CUSTOM_TYPE')
 RULES_LINE = constant('RULES_LINE')
 PI_ASK_LINE = re.search(r"^const PI_ASK_LINE =\s*'([^']*)';", SOURCE.read_text(encoding='utf-8'), re.MULTILINE).group(1)
@@ -83,6 +84,8 @@ class Board:
         self.pi = FakePi(tmp_path, **options)
         self.tree = tmp_path / 'tree'
         self.scratch = tmp_path / 'scratch'
+        for folder in (self.tree / 'src', self.tree / 'sub', self.scratch):
+            folder.mkdir(parents=True)  # a woken cd must lead into a folder that exists
         self.refused = WOKEN_OUTSIDE.replace('{tree}', str(self.tree))
 
     def place(self) -> dict:
@@ -540,6 +543,65 @@ def test_woken_board_verb_near_misses_not_exempt(tmp_path):
         ('python S/other.py pi session inbox', True),
         ('python S/sessions.py --x pi session inbox', True),
     ])
+
+
+# --- D4: a woken cd must take effect (Pi's shell starts in the main tree on every call) ---
+
+def unsure_cd_cases(tree: str) -> list[tuple[str, bool | str]]:
+    """bash: a cd that may fail, may be skipped or does not last leaves what follows in the main tree."""
+    return [
+        (f'cd {tree}/nope; make', CD_UNSURE),
+        (f'cd {tree}/nope || make', CD_UNSURE),
+        (f'cd {tree}/nope && make', CD_UNSURE),  # the folder must exist
+        (f'cd {tree} | cat; make', CD_UNSURE),  # a pipe runs it in a subshell
+        (f'cd {tree} & make', CD_UNSURE),  # one typo from &&
+        (f'cd {tree}; make', CD_UNSURE),  # bash joins with && only
+        (f'cd {tree}/missing; git add -A', CD_UNSURE),
+        (f'cd {tree} && make & git status', CD_UNSURE),  # its list runs in the background
+        (f'cd {tree} && true || cd {tree}/src && make', CD_UNSURE),  # an earlier || may skip it
+        (f'! cd {tree} && make', CD_UNSURE),  # a form the joiner reading does not take (here: a failed cd runs make)
+    ]
+
+
+@needs_node
+def test_woken_cd_that_may_not_take_effect_refused(tmp_path):
+    board = Board(tmp_path)
+    tree = posix(board.tree)
+    assert_woken(board, [
+        *unsure_cd_cases(tree),
+        (f'cd {tree} && make', False),
+        (f'cd {tree}/sub && make', False),
+        (f'cd {tree} &&{NEWLINE}make', False),
+        (f'cd {tree} && make 2>&1 | tail -5', False),
+        (f'cd {tree} && git commit -m "a; b & c || d"', False),
+        (f'cd "{tree}" && make -j$(nproc) && git status', False),
+        (f'cd {tree}/nope', False),  # nothing follows it
+    ])
+
+
+@needs_node
+def test_woken_powershell_cd_that_may_not_take_effect_refused(tmp_path):
+    """PowerShell 5.1 has no &&: `;` after a cd into an existing folder holds; a bare drive word moves the location."""
+    board = Board(tmp_path)
+    tree = posix(board.tree)
+    native = str(board.tree) + (BACKSLASH if sys.platform == 'win32' else '/')
+    assert_woken(board, [
+        (f'cd {native}nope; make', CD_UNSURE),
+        (f'sl {tree}; D:; make', CD_UNSURE),
+        (f'cd {tree} | Out-Null; make', CD_UNSURE),
+        (f'Set-Location {tree}; make', False),
+        (f'Set-Location {native}src; make', False),
+        (f'cd {tree}{NEWLINE}make', False),
+    ], powershell)
+
+
+@needs_node
+def test_typed_turn_cd_forms_unchanged(tmp_path):
+    """The cd check is for turns nobody watches; a typed turn runs these as before."""
+    board = Board(tmp_path)
+    cases = unsure_cd_cases(posix(board.tree))
+    results = board.run([start(), typed_turn(), *[bash(command) for command, _ in cases]])
+    assert results[2:] == [None] * len(cases)
 
 
 # --- the real Pi loader (jiti) ---

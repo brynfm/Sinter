@@ -68,6 +68,8 @@ const BACKSLASH = String.fromCharCode(92); // built, never typed
 const LINE_BREAK = String.fromCharCode(10);
 const UNTOLD_FOLDER = String.fromCharCode(0); // gitDirs' fallback: a -C/--git-dir/--work-tree the parse cannot read
 const FOLDER_OPTION = /^(-C|--git-dir|--work-tree)(=|$)/; // git's global options that name a folder
+const DRIVE_WORD = /^[A-Za-z]:$/; // PowerShell: moves the location to that drive; the parse does not follow it
+const LIST_JOINERS = new Set(["&&", "||", "|"]); // what joins commands into one list (`;` and `&` end it)
 const CHECK_UNLOADED =
   "Sinter command check could not load: {error}. Shell commands are refused until it loads; it is tried again at each command. If this persists, restart Pi; if it still persists, run `python sinter.py install --apply`.";
 const NO_COMMAND = "Sinter command check: the tool input holds no command text";
@@ -90,13 +92,17 @@ const WOKEN_OUTSIDE =
   "A turn the board started runs commands only in this session's worktree {tree}: cd there first, or leave it for the person.";
 const TREE_UNTOLD =
   "A turn the board started runs commands only in this session's worktree, and Sinter could not tell which folder that is: leave it for the person.";
+const CD_UNSURE =
+  "A turn the board started cannot be sure this cd takes effect, so what follows could run in the main tree: cd into an existing folder by its full path and join the next command with && (PowerShell: ; or &&), with no pipe, & or || around the cd and no bare drive word (D:).";
 const GIT_UNTOLD =
   "A turn the board started runs git only in this session's worktree {tree}, and Sinter could not tell this git command's folder: an option it does not read comes before -C, --git-dir or --work-tree. Put git's -C first, or run git from the tree without that option.";
 
 type Shell = "bash" | "powershell";
 type CommandCheck = typeof import("./guard/command.ts");
 type Streaks = ReturnType<typeof import("./guard/crash.ts").crashStreaks>;
-type Guard = { check: CommandCheck; streaks: Streaks; count: number; crashed: string };
+type Joins = typeof import("./joins.ts").joins;
+type Joined = import("./joins.ts").Joined;
+type Guard = { check: CommandCheck; streaks: Streaks; count: number; crashed: string; joins: Joins };
 type Command = import("./guard/command.ts").Command;
 type Parsed = import("./guard/command.ts").Parsed;
 type Place = { tree: string; scratch: string };
@@ -204,6 +210,29 @@ const nodeFs = {
   },
   read: (path: string): Promise<string> => readFile(path, "utf8"),
 };
+
+async function isFolder(path: string): Promise<boolean> {
+  try {
+    return (await nodeFs.stat(path)) === "dir";
+  } catch {
+    return false;
+  }
+}
+
+// A cd at `at` that is followed by more stays in effect for it: joined by && (PowerShell also `;`, as 5.1 has no
+// &&), not in a pipe (bash runs each side in a subshell), no || earlier in its list (that can skip it), its list not
+// run in the background.
+function holds(joined: Joined[], at: number, shell: Shell): boolean {
+  const after = joined[at].after;
+  if (!(after === "&&" || (shell === "powershell" && after === ";"))) return false;
+  if (at > 0 && joined[at - 1].after === "|") return false;
+  for (let index = at - 1; index >= 0 && LIST_JOINERS.has(joined[index].after); index -= 1) {
+    if (joined[index].after === "||") return false;
+  }
+  let end = at;
+  while (LIST_JOINERS.has(joined[end].after)) end += 1;
+  return joined[end].after !== "&";
+}
 
 function firstLine(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
@@ -329,8 +358,9 @@ export default function (pi: ExtensionAPI): void {
       try {
         const check = await import("./guard/command.ts");
         const crash = await import("./guard/crash.ts");
+        const { joins } = await import("./joins.ts");
         const crashed = crashedText(crash.CRASHED);
-        return { check, streaks: crash.crashStreaks(), count: crash.CRASHES_BEFORE_OPEN, crashed };
+        return { check, streaks: crash.crashStreaks(), count: crash.CRASHES_BEFORE_OPEN, crashed, joins };
       } catch (error) {
         return firstLine(error);
       }
@@ -382,9 +412,11 @@ export default function (pi: ExtensionAPI): void {
   }
 
   // D4: on a woken turn every command's folder and git folder lies in the tree or scratch folder (cd itself exempt:
-  // `cd <tree> && make` is the way in; what follows is judged where the cd leads). A parse that could not list every
-  // command (review M1: nesting past its depth, an unclosed quote) cannot tell the folders: refused, as ruling T2-a.
-  function outside(check: CommandCheck, command: string, shell: Shell, cwd: string | null): string | null {
+  // `cd <tree> && make` is the way in; what follows is judged where the cd leads, so that cd must surely take effect).
+  // A parse that could not list every command (nesting past its depth, an unclosed quote) cannot tell the folders:
+  // refused, as is any folder the parse cannot tell while woken.
+  async function outside(guard: Guard, command: string, shell: Shell, cwd: string | null): Promise<string | null> {
+    const check = guard.check;
     if (place === undefined) return TREE_UNTOLD;
     const roots = [place.tree, place.scratch].map((root) => check.absolute(root)).filter((root) => root !== null);
     const within = (dir: string | null) =>
@@ -400,7 +432,30 @@ export default function (pi: ExtensionAPI): void {
       if (git === null) return GIT_UNTOLD.replace("{tree}", () => place?.tree ?? "");
       if (!git.every(within)) return refused;
     }
-    return null;
+    return (await cdUnsure(guard, parsed, command, shell)) ? CD_UNSURE : null;
+  }
+
+  // Pi's shell starts in the main tree on every call: a cd that fails, is skipped or does not last leaves what follows
+  // running there, judged for the tree. Unsure: a bare PowerShell drive word; a cd followed by more whose joiners
+  // cannot be read, that does not hold (holds()), or whose folder does not exist.
+  async function cdUnsure(guard: Guard, parsed: Parsed, command: string, shell: Shell): Promise<boolean> {
+    const commands = parsed.commands;
+    if (shell === "powershell" && commands.some(({ argv }) => argv.length === 1 && DRIVE_WORD.test(argv[0]))) return true;
+    const cds = commands.flatMap(({ argv }, index) => (isCd(argv[0] ?? "", shell) ? [index] : []));
+    if (cds.every((index) => index === commands.length - 1)) return false; // nothing runs after a cd
+    const joined = guard.joins(command, shell);
+    const read = joined?.flatMap((each, index) => (isCd(each.first, shell) ? [index] : [])) ?? [];
+    if (joined === null || read.length !== cds.length) return true; // the line's cds and the parse's do not pair
+    for (const [order, at] of read.entries()) {
+      const index = cds[order];
+      const word = commands[index].argv[0];
+      if (shell === "bash" ? joined[at].first !== word : joined[at].first.toLowerCase() !== word.toLowerCase()) return true;
+      if (index === commands.length - 1) continue;
+      if (at === joined.length - 1 || !holds(joined, at, shell)) return true;
+      const into = commands[index + 1].dir; // where the parse says the cd leads (a later cd's folder: its own check)
+      if (into === null || !(await isFolder(into))) return true;
+    }
+    return false;
   }
 
   // A rule's refusal (the guard's text) with the fixed line before it, and the Pi ask line after it where it names `ask`.
@@ -416,7 +471,7 @@ export default function (pi: ExtensionAPI): void {
     const streak = loaded.streaks(tool);
     try {
       const deny = await loaded.check.judgeCommand(nodeFs, cwd, homedir(), command, shell, () => undefined);
-      const refusal = deny !== null ? ruled(deny) : (woke ? outside(loaded.check, command, shell, cwd) : null);
+      const refusal = deny !== null ? ruled(deny) : woke ? await outside(loaded, command, shell, cwd) : null;
       streak.judged();
       opened.delete(tool);
       return refusal;
