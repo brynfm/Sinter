@@ -101,14 +101,20 @@ def is_holder(caller: Caller, coordinator: Coordinator,
     return _holds_role(caller.session_id, mine, coordinator)
 
 
+def _exempt(caller: Caller, state_of: Callable[[int, int | None], State]) -> bool:
+    """Never denied by either gate: project not set up, no coordinator, or the caller is (or may be) it."""
+    if not caller.set_up:
+        return True
+    coordinator = project_coordinator(caller.root)
+    return coordinator is None or is_holder(caller, coordinator, state_of) is not False
+
+
 def _denial(root: Path, env: Mapping[str, str], agent: bool,
             state_of: Callable[[int, int | None], State]) -> str | None:
     """The deny text when remote is in force and the caller is surely not the coordinator, else None."""
     caller = find_caller(root, env)
-    if not caller.set_up or not in_force(caller, state_of):
-        return None
-    coordinator = project_coordinator(caller.root)
-    if coordinator is None or is_holder(caller, coordinator, state_of) is not False:
+    # set_up before in_force: in_force reads the project's stores
+    if not caller.set_up or not in_force(caller, state_of) or _exempt(caller, state_of):
         return None
     return DENY_AGENT if agent else DENY_SESSION
 
@@ -117,11 +123,7 @@ def _hold_denial(root: Path, env: Mapping[str, str], agent: bool, typed_at: date
                  state_of: Callable[[int, int | None], State]) -> str | None:
     """The mod's dialog gate (j377 R1): the deny text unless the user typed in this window within ACTIVE_MINUTES (a
     stamp after now opens: two clocks). Remote never read; same exemptions as `_denial`."""
-    caller = find_caller(root, env)
-    if not caller.set_up:
-        return None
-    coordinator = project_coordinator(caller.root)
-    if coordinator is None or is_holder(caller, coordinator, state_of) is not False:
+    if _exempt(find_caller(root, env), state_of):
         return None
     if typed_at is not None and now - typed_at <= timedelta(minutes=ACTIVE_MINUTES):
         return None
