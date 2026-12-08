@@ -48,7 +48,21 @@ Row = outside row like an Antigravity chat (`ag`): one implementation, `sessions
 - Denied everywhere: Claude config dir, Pi agent dir, `<pi state>`. Inside the tree: `PI_PROTECTED` in `outside_hook_core.py` (any depth, case-insensitive on Windows). Judged on the resolved path (symlinks, junctions followed).
 - Hook cannot run (Python moved, config missing, timeout) -> every Pi write/edit blocked; the reason says run `sinter.py install --apply`; a notice shows at session start.
 - Hook file removed under a running Pi (uninstall, sessions skill dropped) -> write/edit blocked "Sinter session hook missing": restart Pi; still so -> install again.
-- NOT checked, v1: bash/powershell commands (can write anywhere on disk), other extensions' and MCP tools, Pi subagent children. Landing gate sees the repo only. Briefing says: keep commands inside the tree, each starts with a `cd` into it.
+- Landing gate sees the repo only. Briefing says: keep unchecked tools' writes inside the tree and scratch folder.
+
+## Command checks (joined, bound Pi with the extension)
+- bash, powershell, `!` commands and Pi's `find`/`grep` tools meet the same command rules as Claude sessions (same rule code, copies in the extension folder; refusal text opens with one Sinter line, and G6's `ask --run` advice gets the `pi session status --stuck "<what>" --on user` form). Checked only while the row is bound; no hook spawn per command.
+- Turns the board started (wakes): commands run only in the row's tree or scratch folder (`cd` into the tree first; `git -C`, `--git-dir`, `--work-tree` folders too). A person typing (TUI, Zed) ends that. The board's own `pi session <verb>` commands are exempt.
+- Restart mark: the extension sets `SINTER_PI_MARK` at load; the hook records its hash. A Pi started without the extension (`-ne`) or before install is refused every `pi session` verb (restart Pi) and shows `(no extension: restart Pi)` on the board; the coordinator clears it no work.
+- Limits:
+  - Not a sandbox: rules read command text; a determined model can get round them.
+  - MCP and other extensions' tools unchecked. Pi subagent children unchecked (v1).
+  - A Pi started with `-ne` runs unchecked until it next acts on the board.
+  - Folder check reads the start folder and the command's own `cd` only; Pi's `shellCommandPrefix` is not read.
+  - Parser limits: builtin `cd` forms, aliases, `CDPATH`, `GIT_DIR`/`GIT_WORK_TREE` env, `pwsh -wd`, junctions, `git -c core.worktree` or alias.
+  - Hook and state files stay writable from bash.
+  - A nested `pi -p` is its own unjoined session.
+  - The mark can be replayed or planted: a model that saw it, runs the hook by hand, writes the state file, points `SINTER_PI_STATE` elsewhere or detaches from Pi gets round the restart check.
 
 ## Landing a Pi session's work
 - The Pi session commits only in its tree, then `done j<id> --note-file F` naming branch and full commit id (`git rev-parse HEAD`).

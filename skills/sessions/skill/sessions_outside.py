@@ -159,6 +159,7 @@ Board commands (T = one line of text, quoted; F = a file):
 
 PI_TREE = 'pi-{role}'  # a joined Pi row's worktree folder, under .claude/worktrees (spec D3 [I5])
 PI_BRANCH = 'pi/{role}'  # its branch
+# The extension never ran for this session (no extensionSeenAt); PI_NO_EXTENSION (sessions_pi_caller) = it is not in this Pi process.
 NO_EXTENSION = ("Sinter's Pi extension has not run in this Pi session (no extensionSeenAt in its state): install it "
                 "(the user runs sinter.py install), start Pi again, then join.")
 
@@ -202,9 +203,10 @@ command with a cd into it; change and commit files only there (the board still r
 start work after a landing, rebase your tree onto main first.
 Your scratch folder: {scratch}, for files that are not the work (a done report): never in the tree, never committed.
 Protected: inside your tree, never change {protected} (each a whole path part, at any depth below the tree).
-With Sinter's Pi extension, write and edit stay inside your own tree and your scratch folder. bash and powershell, and
-other tools (MCP, other extensions' tools), are not checked: they can write anywhere, so keep their writes inside those
-two folders yourself.
+With Sinter's Pi extension, write and edit stay inside your own tree and your scratch folder, and bash, powershell,
+find and grep meet the same command rules as a Claude session. On a turn the board started (a wake), commands run only
+in your own tree or scratch folder. Other tools (MCP, other extensions' tools) are not checked: they can write anywhere,
+so keep their writes inside those two folders yourself.
 A Pi started without Sinter's extension (-ne) cannot use the board until it is restarted without -ne.
 {main_thread}
 Board commands (T = one line of text, quoted; F = a file):

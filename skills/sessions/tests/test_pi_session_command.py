@@ -33,6 +33,8 @@ WOKEN_OUTSIDE = constant('WOKEN_OUTSIDE')
 TREE_UNTOLD = constant('TREE_UNTOLD')
 GIT_UNTOLD = constant('GIT_UNTOLD')
 CUSTOM_TYPE = constant('CUSTOM_TYPE')
+RULES_LINE = constant('RULES_LINE')
+PI_ASK_LINE = re.search(r"^const PI_ASK_LINE =\s*'([^']*)';", SOURCE.read_text(encoding='utf-8'), re.MULTILINE).group(1)
 
 
 def call(tool: str, input: dict, **extra) -> dict:
@@ -65,8 +67,13 @@ def typed(source: str) -> dict:
     return emit('input', {'type': 'input', 'text': 'hi', 'source': source})
 
 
+def rule_text(refusal: str) -> str:
+    """A refusal without the fixed Sinter line index.ts puts before a guard rule's text."""
+    return refusal.removeprefix(RULES_LINE + NEWLINE)
+
+
 def blocked(result: dict | None, start_text: str) -> bool:
-    return bool(result) and result.get('block') is True and result['reason'].startswith(start_text)
+    return bool(result) and result.get('block') is True and rule_text(result['reason']).startswith(start_text)
 
 
 class Board:
@@ -147,8 +154,25 @@ def test_user_bang_command_refused_by_result(tmp_path):
     board = Board(tmp_path)
     results = board.run([start(), user_bash('python', board.pi.cwd), user_bash('echo ok', board.pi.cwd)])
     refusal = results[1]['result']
-    assert refusal['output'].startswith(G1) and results[2] is None
+    assert rule_text(refusal['output']).startswith(G1) and results[2] is None
     assert refusal == {'output': refusal['output'], 'exitCode': 1, 'cancelled': False, 'truncated': False}
+
+
+@needs_node
+def test_rule_refusal_carries_the_sinter_line_and_a_pi_ask_line_only_for_g6(tmp_path):
+    """Review M1: the rule texts are the Claude sessions' (parity); one fixed line says whose rules, and G6's
+    `ask --run` advice, which a Pi caller cannot run, gets the Pi form beside it."""
+    board = Board(tmp_path)
+    mode = 'sessions.py ' + 'mode x'
+    results = board.run([start(), bash('python'), bash(mode), user_bash(mode, board.pi.cwd),
+                         call('find', {'pattern': '*.py', 'path': Path(tmp_path.anchor).as_posix()})])
+    plain, g6, bang, walk = results[1]['reason'], results[2]['reason'], results[3]['result']['output'], results[4]['reason']
+    ask = PI_ASK_LINE.replace('{prefix}', PREFIX)
+    assert plain.startswith(RULES_LINE + NEWLINE + G1) and ask not in plain and 'ask --run' not in plain
+    assert g6.startswith(RULES_LINE + NEWLINE + 'guard G6:') and g6.endswith(NEWLINE + ask), g6
+    assert bang.startswith(RULES_LINE + NEWLINE + 'guard G6:') and bang.endswith(NEWLINE + ask)
+    assert walk.startswith(RULES_LINE + NEWLINE + G5) and ask not in walk
+    assert 'pi session status --stuck' in ask and '--on user' in ask
 
 
 @needs_node

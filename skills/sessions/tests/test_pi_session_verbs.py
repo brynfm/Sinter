@@ -270,7 +270,10 @@ def test_briefing_names_tree_and_q4_line(pi_board, tmp_path, capsys):
     scratch = core.scratch_dir('pi-' + CHAT_A)  # T4b-M5: D6's second write root, from its source
     assert scratch.as_posix() in flat and scratch.parent.name == 'sinter-pi'
     assert 'Start Pi in that folder' not in flat and 'cd into it' in flat  # T4b-M12: what the model can do
-    assert 'bash and powershell' in flat and 'MCP' in flat and 'other extensions' in flat and 'not checked' in flat
+    assert 'MCP' in flat and 'other extensions' in flat and 'are not checked' in flat
+    assert 'bash, powershell, find and grep meet the same command rules as a Claude session' in flat  # spec D6
+    assert ('On a turn the board started (a wake), commands run only in your own tree or scratch folder.' in flat
+            and 'bash and powershell, and other tools' not in flat and 'commands unchecked' not in flat)
     assert ("A Pi started without Sinter's extension (-ne) cannot use the board until it is restarted without -ne."
             in flat and 'stays joined' not in flat and 'nothing is checked' not in flat)  # spec D5
     assert f'{PREFIX} pi session inbox' in out and f'{PREFIX} pi session done j<id> --note-file F' in out

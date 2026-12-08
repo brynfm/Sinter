@@ -80,6 +80,12 @@ const CRASH_SWAPS: readonly (readonly [string, string])[] = [
 ];
 const CHECK_OPENED =
   "guard: its check failed on {count} different {tool} commands in a row, so Pi now runs them unchecked until one is judged again. The guard is broken: raise it for Sinter.";
+// Review M1: the rule texts are the guard's, shared with Claude sessions (a parity test pins the copies); this line says
+// whose rules they are, and a refusal that sends the model to `sessions.py ask --run` (a Pi caller cannot run `ask`)
+// gets the Pi form after it.
+const RULES_LINE = "Sinter (same command rules as Claude sessions):";
+const ASK_RUN_ADVICE = "sessions.py ask --run";
+const PI_ASK_LINE = 'In a Pi session, ask the person with: {prefix} pi session status --stuck "<what>" --on user';
 const WOKEN_OUTSIDE =
   "A turn the board started runs commands only in this session's worktree {tree}: cd there first, or leave it for the person.";
 const TREE_UNTOLD =
@@ -397,6 +403,12 @@ export default function (pi: ExtensionAPI): void {
     return null;
   }
 
+  // A rule's refusal (the guard's text) with the fixed line before it, and the Pi ask line after it where it names `ask`.
+  function ruled(text: string): string {
+    const ask = text.includes(ASK_RUN_ADVICE) ? LINE_BREAK + PI_ASK_LINE.replace("{prefix}", () => config?.prefix ?? BARE_PREFIX) : "";
+    return RULES_LINE + LINE_BREAK + text + ask;
+  }
+
   // One shell command's refusal, or null to run it. A throw in the check refuses it, by crash.ts's counts.
   async function judged(tool: string, shell: Shell, command: string, cwd: string | null, woke: boolean) {
     const loaded = await loadGuard();
@@ -404,7 +416,7 @@ export default function (pi: ExtensionAPI): void {
     const streak = loaded.streaks(tool);
     try {
       const deny = await loaded.check.judgeCommand(nodeFs, cwd, homedir(), command, shell, () => undefined);
-      const refusal = deny ?? (woke ? outside(loaded.check, command, shell, cwd) : null);
+      const refusal = deny !== null ? ruled(deny) : (woke ? outside(loaded.check, command, shell, cwd) : null);
       streak.judged();
       opened.delete(tool);
       return refusal;
@@ -447,7 +459,7 @@ export default function (pi: ExtensionAPI): void {
     const pattern = tool === "find" && typeof fields.pattern === "string" ? fields.pattern : undefined; // Grep: none
     try {
       const deny = loaded.check.judgeWalk(cwdOf(ctx), homedir(), tool, path, pattern);
-      return deny === null ? undefined : { block: true, reason: deny };
+      return deny === null ? undefined : { block: true, reason: ruled(deny) };
     } catch {
       return undefined; // as judgeWalk: never refused for the check's own failure
     }
