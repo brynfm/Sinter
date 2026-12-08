@@ -3,8 +3,8 @@
 One session here, marked `(coordinator)` in the listing, keeps track of the others and paces their work for
 <user>.
 
-- Keep your status line current with `sessions.py status` when you start
-  or finish a task and before you stop: what you are doing, your next tasks, what you are stuck on.
+- Keep your status line current with `sessions.py status` when you start or finish a task and before you
+  stop: what you are doing, your next tasks, what you are stuck on.
 - Ask the coordinator, not <user>: inline or subagent-driven for a plan; which session owns work when that is
   unclear; whether set-aside minor review findings are worth fixing now. Its answers on these, and <user>'s words it
   relays, stand for <user>.
