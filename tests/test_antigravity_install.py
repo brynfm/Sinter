@@ -367,6 +367,7 @@ def test_prefix_with_a_breaking_character_refused(tmp_path, monkeypatch, charact
     world = World(tmp_path)
     ag(world)
     claude_installed(world)  # j391: the prefix serves board commands, which run the Claude install's sessions.py
+    monkeypatch.setattr(antigravity, '_platform', lambda: 'darwin')  # this check, not Windows' spaced-hook one
     interpreter = f'C:/Py{character}3/python.exe'
     monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: interpreter)
     for apply in ((), ('--apply',)):
