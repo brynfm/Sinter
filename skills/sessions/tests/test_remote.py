@@ -204,6 +204,32 @@ def test_hold_agent_prints_the_agent_text(crewed, capsys):
     assert capsys.readouterr().out == sessions_remote.DENY_AGENT + '\n'
 
 
+def test_hold_opens_with_no_coordinator_registered(tmp_path, capsys):
+    """T6-m2: set up and coordinated, but no role file: nobody to hold for, the dialog opens."""
+    crew(tmp_path)
+    coordinated(tmp_path)
+    assert hold(tmp_path, typed_at=typed(15)) == 1
+    assert capsys.readouterr().out == HOLD_OPEN
+
+
+def test_hold_opens_in_a_project_not_set_up_without_reading_the_coordinator(crewed, capsys, monkeypatch):
+    """T6-m2: no agreement = not set up: opens before any coordinator lookup."""
+    (project(crewed) / '.claude' / 'rules' / 'sessions.md').unlink()
+    looked = []
+    monkeypatch.setattr(sessions_remote, 'project_coordinator', lambda folder: looked.append(folder))
+    assert hold(crewed, typed_at=typed(15)) == 1
+    assert capsys.readouterr().out == HOLD_OPEN
+    assert looked == []
+
+
+def test_hold_opens_when_the_check_itself_fails(crewed, capsys):
+    """T6-m2: a check never blocks: an error inside the hold gate (here the process probe) opens the dialog."""
+    def broken(pid, start):
+        raise OSError('process table unreadable')
+    assert hold(crewed, typed_at=typed(15), state_of=broken) == 1
+    assert capsys.readouterr().out == HOLD_OPEN
+
+
 def test_hold_flags_go_with_check(crewed):
     with pytest.raises(Refusal):
         remote(crewed, check=False, hold=True)
