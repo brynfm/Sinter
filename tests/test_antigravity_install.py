@@ -286,10 +286,10 @@ def test_antigravity_plan_exact_file_set(tmp_path):
     world.sinter_file('third-party/pk/t/b.txt', 'B')
     for planted in ('sinterlib/x.py', 'hooks/h.py', 'agents/a.md'):  # a Claude install ships each: not this one
         world.sinter_file(planted, 'P')
-    ag(world, third_party=['pk'])
+    ag(world, third_party=['pk'])  # Antigravity only: no inbox skill (j391)
     wants = config.desired(ag_context(world))
     assert set(wants) == {'skills/s/SKILL.md', 'skills/s/a.py', 'skills/t/SKILL.md', 'skills/t/b.txt',
-                          'skills/sinter-inbox/SKILL.md', 'scripts/guard.py', 'scripts/guard_windows.py', 'scripts/ag_hook.py',
+                          'scripts/guard.py', 'scripts/guard_windows.py', 'scripts/ag_hook.py',
                           'scripts/ag-command.json', 'hooks.json', 'rules/AGENTS.md', 'plugin.json'}
     assert list(wants)[-1] == 'plugin.json'
     assert not any(rel.startswith(('sinter/', 'hooks/', 'agents/')) or rel == 'CLAUDE.md' for rel in wants)
@@ -473,6 +473,36 @@ def test_rules_agents_md_is_rewritten_concatenation(tmp_path):
     assert installed(world, 'rules/AGENTS.md') == b'A\nsee ~/.gemini/sinter/x\n'
 
 
+CLAUDE_TOOL_RULES = ('# Kept\n\nKeep this.\n\nRun `sessions.py\nbusy` first.\n\n- one\n- Edit `~/.claude/settings.json`\n'
+                     '  then go on.\n- two\n\n# Gone\n\nOnly `sessions.py raise` here.\n\n# Last\n\nEnd.\n')
+
+
+def test_antigravity_only_rules_drop_every_block_naming_a_claude_tool(tmp_path):
+    # j391: sessions.py and ~/.claude/settings.json are Claude's: an Antigravity-only machine has neither; a block (as
+    # the bridge splits them, a hard wrap included) goes whole, and a heading left with nothing under it goes too
+    world = World(tmp_path)
+    ag(world)
+    world.sinter_file('rules/one.md', CLAUDE_TOOL_RULES)
+    assert antigravity._rules(ag_context(world)) == b'# Kept\n\nKeep this.\n\n- one\n- two\n\n# Last\n\nEnd.\n'
+    claude_installed(world)  # beside a Claude install the rules keep every line
+    assert antigravity._rules(ag_context(world)) == CLAUDE_TOOL_RULES.encode('utf-8')
+
+
+def test_claude_skill_dir_becomes_the_skills_plugin_folder(tmp_path):
+    # j391: Antigravity does not substitute ${CLAUDE_SKILL_DIR}: the install writes the skill's own folder, absolute
+    # (`~` never expands inside the quotes these lines use)
+    world = World(tmp_path)
+    ag(world)
+    world.sinter_file('skills/s/skill/SKILL.md', 'Run `python "${CLAUDE_SKILL_DIR}/s.py"`.\n')
+    world.sinter_file('skills/s/skill/more/step.md', 'See ${CLAUDE_SKILL_DIR}/more/x.md\n')
+    world.sinter_file('skills/s/skill/s.py', 'print("${CLAUDE_SKILL_DIR}")\n')  # not skill text: as it is
+    wants = config.desired(ag_context(world))
+    folder = f'{plugin(world).as_posix()}/skills/s'
+    assert wants['skills/s/SKILL.md'].data == f'Run `python "{folder}/s.py"`.\n'.encode('utf-8')
+    assert wants['skills/s/more/step.md'].data == f'See {folder}/more/x.md\n'.encode('utf-8')
+    assert wants['skills/s/s.py'].data == b'print("${CLAUDE_SKILL_DIR}")\n'
+
+
 def test_a_snapshot_from_before_the_profile_renders_the_generic_profile_first(tmp_path):
     # j93 gap: the snapshot (gemini/sinter/machine.json) predates the profile rule: rules name agents, no "profile" key.
     world = World(tmp_path)
@@ -574,6 +604,8 @@ def test_second_run_writes_nothing(tmp_path):
     assert code == 0 and 'Nothing to write' in out, out
     claude_list(world)  # j215 T7: beside a Claude install holding the prefix copy, each second run still writes nothing
     assert claude_install(world, '--apply')[0] == 0 and (world.claude / CLAUDE_COPY).is_file()
+    code, out = plugin_install(world, '--apply')  # j391: the Claude install now there, the inbox skill arrives
+    assert code == 0 and 'Written: 1 add' in out, out
     for run in (plugin_install, claude_install):
         code, out = run(world, '--apply')
         assert code == 0 and 'Nothing to write' in out, out
@@ -800,6 +832,9 @@ def test_status_header_names_a_recorded_commit(tmp_path):
     assert header(context, record)[0] == f'Harness: antigravity ({plugin(world).as_posix()}), plugin sinter 0123456'
 
 
+SKILL_LOAD_LIMIT_BYTES = 24000
+
+
 def test_example_list_plans_clean_against_the_real_repo(tmp_path):
     world = World(tmp_path)
     plain_temp(world)
@@ -810,16 +845,24 @@ def test_example_list_plans_clean_against_the_real_repo(tmp_path):
     assert len(wants['rules/AGENTS.md'].data) <= antigravity.RULES_LIMIT_BYTES
     assert not any(rel.startswith(('skills/sessions/', 'skills/token-audit/')) for rel in wants)
     assert 'skills/testing/SKILL.md' in wants and 'scripts/guard.py' in wants
+    over = {rel: len(want.data) for rel, want in wants.items()
+            if rel.endswith('/SKILL.md') and len(want.data) > SKILL_LOAD_LIMIT_BYTES}
+    assert not over, over  # j215 live: Antigravity loads only the first 24,000 bytes of a SKILL.md
+    rules = wants['rules/AGENTS.md'].data  # j391: no Claude install in this world
+    assert b'sessions.py' not in rules and b'~/.claude/settings.json' not in rules
+    assert not [rel for rel, want in wants.items() if b'${CLAUDE_SKILL_DIR}' in want.data]
 
 
-def test_example_list_names_only_what_antigravity_can_use():
-    data = json.loads((ROOT / 'harness' / 'antigravity' / 'machine-example.json').read_text(encoding='utf-8'))
+@pytest.mark.parametrize('name', ['machine-example.json', 'machine-windows.json'])
+def test_example_list_names_only_what_antigravity_can_use(name):
+    data = json.loads((ROOT / 'harness' / 'antigravity' / name).read_text(encoding='utf-8'))
     assert data['harness'] == 'antigravity'
     assert all((ROOT / 'skills' / name / 'skill' / 'SKILL.md').is_file() for name in data['skills']), data['skills']
     assert all((ROOT / 'third-party' / name).is_dir() for name in data['third_party']), data['third_party']
     files = [name for name in data['rules'] if name != config.PROFILE_RULE]  # A-F9: the profile is rendered
     assert all((ROOT / 'rules' / f'{name}.md').is_file() for name in files), data['rules']
     assert not {'sessions', 'token-audit'} & set(data['skills'])  # spec D6: Claude-only skills
+    assert 'new-project' not in data['skills']  # j391: its steps set up sessions and a project's .claude/ layout
     assert 'redesign-page' not in data['skills']  # review A-F11: one project's Dash GUI skill
     assert not {'compacting', 'compact-instructions', 'sandbox', 'agents'} & set(data['rules'])
 
@@ -979,9 +1022,10 @@ def test_claude_install_beside_a_plugin_without_a_link_unchanged(tmp_path):
 
 # --- j58 T9: the sinter-inbox skill ---
 
-def test_inbox_skill_ships_unconditionally_before_the_guard(tmp_path):
+def test_inbox_skill_ships_beside_a_claude_install_before_the_guard(tmp_path):
     world = World(tmp_path)
     ag(world)
+    claude_installed(world)
     wants = list(config.desired(ag_context(world)))
     assert INBOX_SKILL in wants and wants.index(INBOX_SKILL) < wants.index('scripts/guard.py')
     want = config.desired(ag_context(world))[INBOX_SKILL]
@@ -992,7 +1036,8 @@ def test_inbox_skill_ships_unconditionally_before_the_guard(tmp_path):
 def test_inbox_skill_installs_and_rules_bytes_do_not_carry_it(tmp_path):
     world = World(tmp_path)
     ag(world)
-    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    claude_installed(world)
+    assert plugin_install(world, '--apply')[0] == 0
     assert installed(world, INBOX_SKILL) == inbox_expected(world)
     assert installed(world, 'rules/AGENTS.md') == antigravity._rules(ag_context(world))
     assert b'sinter-inbox' not in installed(world, 'rules/AGENTS.md')  # a skill is not a rule: the rules text is unchanged
@@ -1001,8 +1046,9 @@ def test_inbox_skill_installs_and_rules_bytes_do_not_carry_it(tmp_path):
 def test_missing_inbox_skill_refuses_nothing_written(tmp_path):
     world = World(tmp_path)
     ag(world)
+    claude_installed(world)
     (world.sinter / 'harness' / 'antigravity' / INBOX_SKILL).unlink()
-    code, out = world.run('install', '--machine', 'home')
+    code, out = plugin_install(world)
     assert code == 1 and f'harness/antigravity/{INBOX_SKILL} is missing' in out and 'Nothing was written.' in out, out
 
 
@@ -1221,9 +1267,10 @@ def claude_install_due(out):
 def test_plugin_install_names_the_claude_install_while_its_copy_is_missing(tmp_path):
     world = World(tmp_path)
     ag(world)
+    claude_installed(world)
     copy = (world.claude / CLAUDE_COPY).as_posix()
     due = (f'The Claude tree has no copy of this command prefix yet ({copy}): run the Claude install after this one '
-           '(sinter.py install --machine NAME --harness claude --apply), which copies it there.')
+           '(sinter.py install --machine box --harness claude --apply), which copies it there.')
     for more in ((), ('--apply',)):
         code, out = plugin_install(world, *more)
         assert code == 0 and claude_install_due(out) == [due], out
@@ -1273,6 +1320,7 @@ def test_one_prefix_everywhere(tmp_path, monkeypatch):
     monkeypatch.setattr(antigravity, '_rewritten', watched)
     assert plugin_install(world, '--apply')[0] == 0
     assert claude_install(world, '--apply')[0] == 0
+    assert plugin_install(world, '--apply')[0] == 0  # j391: beside the Claude install, the inbox skill arrives
     prefix = the_prefix(world)
     assert prefix == antigravity.sessions_command(ag_context(world)) and '~' not in prefix and '"' not in prefix
     assert installed(world, 'scripts/ag-command.json') == world.live_bytes(CLAUDE_COPY) == prefix_bytes(prefix)
@@ -1364,6 +1412,8 @@ def test_claude_install_names_the_plugin_install_while_its_hook_differs(tmp_path
     ag(world)
     claude_list(world)
     assert plugin_install(world, '--apply')[0] == 0
+    assert claude_install(world, '--apply')[0] == 0
+    assert plugin_install(world, '--apply')[0] == 0  # j391: the inbox skill arrives, no line asks for it any more
     code, same = claude_install(world)
     assert code == 0 and plugin_hook_due(same) == [], same
     hook = plugin(world) / 'scripts' / 'ag_hook.py'
@@ -1395,11 +1445,73 @@ def test_plugin_install_prints_the_prefix_and_the_read_path(tmp_path):
     """N3: plan B Landing compares the printed prefix with the Terminal allow rule; spec Approvals names the read path."""
     world = World(tmp_path)
     ag(world)
+    claude_installed(world)
     expected = [f'Antigravity command prefix: {the_prefix(world)}',
                 f'Antigravity File access read path: {world.claude.as_posix()}/skills/sessions']
     for more in ((), ('--apply',)):
         code, out = plugin_install(world, *more)
         assert code == 0 and [line for line in out.splitlines() if line.startswith('Antigravity ')] == expected, out
+
+
+# -- j391: an Antigravity-only machine (no Claude install) gets no board lines and no inbox skill ---------------------
+
+def claude_installed(world):
+    """A Claude install here: its record and the sessions skill (the board's prefix, lines and inbox skill need it)."""
+    record_file(world.claude / 'sinter', {'machine': 'box'})
+    world.live_file('skills/sessions/SKILL.md', 'S')
+
+
+CLAUDE_LINE_STARTS = ('Antigravity command prefix', 'Antigravity File access', 'The Claude tree')
+
+
+def test_antigravity_only_install_prints_no_claude_lines(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    for more in ((), ('--apply',)):
+        code, out = plugin_install(world, *more)
+        assert code == 0 and not [line for line in out.splitlines() if line.startswith(CLAUDE_LINE_STARTS)], out
+        assert 'run the Claude install' not in out, out
+
+
+def test_antigravity_only_install_leaves_out_the_inbox_skill(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    assert INBOX_SKILL not in config.desired(ag_context(world))
+    code, out = plugin_install(world, '--apply')
+    assert code == 0 and not (plugin(world) / INBOX_SKILL).exists(), out
+    claude_installed(world)  # a Claude install arrives: the next plugin install adds the skill
+    code, out = plugin_install(world, '--apply')
+    assert code == 0 and installed(world, INBOX_SKILL) == inbox_expected(world), out
+
+
+def inbox_due(out):
+    return [line for line in out.splitlines() if 'sinter-inbox' in line]
+
+
+def test_claude_install_names_the_plugin_install_while_the_plugin_lacks_the_inbox_skill(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    claude_list(world)
+    assert plugin_install(world, '--apply')[0] == 0  # Antigravity first: no Claude install yet, no inbox skill
+    skill = plugin(world) / INBOX_SKILL
+    due = (f"The Antigravity plugin has no sinter-inbox skill ({skill.as_posix()}): it ships only beside a Claude install "
+           'with the sessions skill. Run the Antigravity install too (sinter.py install --machine home --harness '
+           'antigravity --apply), so its chats get the board commands.')
+    for more in ((), ('--apply',)):
+        code, out = claude_install(world, *more)
+        assert code == 0 and inbox_due(out) == [due], out
+    assert plugin_install(world, '--apply')[0] == 0 and skill.is_file()
+    code, out = claude_install(world)
+    assert code == 0 and inbox_due(out) == [], out
+
+
+def test_claude_install_without_the_sessions_skill_never_names_the_inbox_skill(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    assert plugin_install(world, '--apply')[0] == 0
+    world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']}, name='box')
+    code, out = claude_install(world)
+    assert code == 0 and inbox_due(out) == [], out
 
 
 # -- j215 final fix pass, part B ----------------------------------------------------------------------------------------

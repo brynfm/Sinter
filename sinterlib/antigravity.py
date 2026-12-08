@@ -44,6 +44,12 @@ PLUGIN_HOOK_DUE = ("The Antigravity plugin's board hook ({path}) differs from th
                    'install too (sinter.py install {machine}--harness antigravity --apply), or its chats lose '
                    'the board, their notices and the protected-path guard at the next sessions database change.')
 APPROVAL_LINES = ('Antigravity command prefix: {prefix}', 'Antigravity File access read path: {read}')  # spec Approvals
+# j391: rule blocks naming these go from an Antigravity-only install's rules (no Claude install: neither exists)
+CLAUDE_TOOL_WORDS = ('sessions.py', '~/.claude/settings.json')
+SKILL_DIR_VARIABLE = b'${CLAUDE_SKILL_DIR}'  # j391: Claude substitutes it; Antigravity does not
+INBOX_DUE = ("The Antigravity plugin has no sinter-inbox skill ({path}): it ships only beside a Claude install with the "
+             'sessions skill. Run the Antigravity install too (sinter.py install {machine}--harness antigravity --apply), '
+             'so its chats get the board commands.')
 CLAUDE_COPY_DIFFERS = "The Claude tree's copy of this command prefix differs"
 SINTER_SKILL_TEXT = re.compile(r'skills/[^/]+/skill/.+\.md')  # Sinter's own skill text: rewritten; packs' copies are not
 COMMIT = re.compile(r'[0-9a-f]{7,64}')
@@ -89,7 +95,7 @@ def plugin_version(version: str) -> str:
 
 
 _SHARED_TEXT = ('ANTIGRAVITY_REWRITES', 'CLAUDE_PATH_LEFTOVER', 'RULES_LIMIT_BYTES', 'leftover_lines',
-                'rewrite_for_antigravity')  # in the sessions skill's sessions_ag_text: one source with its bridge
+                'rewrite_for_antigravity', 'text_blocks')  # in the sessions skill's sessions_ag_text: one source with its bridge
 
 
 def _shared_text():
@@ -134,6 +140,8 @@ def _harness_file(ctx, name: str) -> tuple[bytes, str]:
 
 def _rules(ctx) -> bytes:
     data = b''.join(_rewritten(part, f'rules/{name}.md') for name, part in config.rule_parts(ctx))
+    if not claude_installed(ctx):
+        data = _without_claude_tools(data)
     size, limit = len(data), _shared('RULES_LIMIT_BYTES')
     if size > limit:
         raise Refusal(f'The rules for Antigravity are {size:,} bytes, {size - limit:,} over the '
@@ -142,6 +150,26 @@ def _rules(ctx) -> bytes:
                       f'Claude-only rules), or drop rules from "rules" in {context_list_label(ctx)}. Nothing was '
                       f'written.')
     return data
+
+
+def _without_claude_tools(data: bytes) -> bytes:
+    """Each block (the bridge's splitter: a bullet with its wraps, a paragraph) naming a CLAUDE_TOOL_WORDS word off,
+    then each heading left with nothing under it before the next heading."""
+    lines = data.decode('utf-8').split('\n')
+    blocks = _shared('text_blocks')(list(enumerate(lines, start=1)))
+    kept = [block for block in blocks
+            if not any(word in ' '.join(' '.join(line for _, line in block).split()) for word in CLAUDE_TOOL_WORDS)]
+    out: list[str] = []
+    for index, block in enumerate(kept):
+        if block[0][1].lstrip().startswith('#'):
+            following = next((other for other in kept[index + 1:] if any(line.strip() for _, line in other)), None)
+            if following is None or following[0][1].lstrip().startswith('#'):
+                continue
+        out += [line for _, line in block]
+    text = '\n'.join(out)
+    while '\n\n\n' in text:
+        text = text.replace('\n\n\n', '\n\n')
+    return text.lstrip('\n').encode('utf-8')
 
 
 def _interpreter(ctx) -> str:
@@ -228,10 +256,18 @@ def _machine_flag(data: Path) -> str:
     return '' if name == config.LOCAL else f'--machine {name} '
 
 
+def claude_installed(ctx) -> bool:
+    """j391: a Claude install here (its record). The board's command lines and the inbox skill run its sessions.py:
+    an Antigravity-only machine gets neither, so no line sends an agent to a Claude install that is not there."""
+    return planning.record_path(Path(ctx.values['claude_config'])).exists()
+
+
 def claude_copy_lines(ctx, items: list) -> list[str]:
     """The plugin install's plan and apply output (review I1): one line while the Claude tree's ag-command.json is
     missing or differs from this plugin's; read only. The Claude install makes it (claude_prefix_copy); until then
-    sandboxed `ag` verbs print no prefix, or an old one."""
+    sandboxed `ag` verbs print no prefix, or an old one. None without a Claude install (j391)."""
+    if not claude_installed(ctx):
+        return []
     planned = next((item.new for item in items if item.id == PREFIX_FILE), None)
     claude_config = Path(ctx.values['claude_config'])
     path = claude_config / config.AG_PREFIX_COPY
@@ -248,28 +284,36 @@ def claude_copy_lines(ctx, items: list) -> list[str]:
                                    path=posix(path), machine=machine)]
 
 
-def plugin_hook_lines(ctx) -> list[str]:
+def plugin_hook_lines(ctx, items: list = ()) -> list[str]:
     """The Claude install's plan and apply output (final review I1): one line while an installed Antigravity plugin's
     board hook is missing or differs from this Sinter's: the installed copy pins the sessions database schema, so after a
-    schema change it falls silent. Read only; no Antigravity record (no plugin install here) -> none."""
+    schema change it falls silent. j391: one line while this install brings the sessions skill and the plugin has no
+    inbox skill (it was installed before any Claude install). Read only; no Antigravity record -> none."""
     data = Path(ctx.values['home']) / '.gemini'
     if not planning.record_path(data).exists():
         return []
+    lines = []
+    inbox = config.plugin_folder(ctx) / INBOX_SKILL
+    if any(item.id == SESSIONS_SKILL_FILE and item.new is not None for item in items) and not inbox.is_file():
+        lines.append(INBOX_DUE.format(path=posix(inbox), machine=_machine_flag(data)))
     path = config.plugin_folder(ctx) / BOARD_HOOK
     try:
         repo = (ctx.sinter / HARNESS_SOURCE / 'ag_hook.py').read_bytes()
     except OSError:  # a Sinter without the hook: nothing to compare
-        return []
+        return lines
     try:
         live = path.read_bytes()
     except OSError:
         live = None
-    return [] if live == repo else [PLUGIN_HOOK_DUE.format(path=posix(path), machine=_machine_flag(data))]
+    return lines if live == repo else lines + [PLUGIN_HOOK_DUE.format(path=posix(path), machine=_machine_flag(data))]
 
 
-def approval_lines(items: list) -> list[str]:
+def approval_lines(ctx, items: list) -> list[str]:
     """The plugin install's plan and apply output (final review N3): the command prefix and the read path the user's
-    Antigravity approvals name (spec Approvals; plan B Landing compares them). None without a planned prefix."""
+    Antigravity approvals name (spec Approvals; plan B Landing compares them). None without a planned prefix or a Claude
+    install (j391: the prefix runs its sessions.py)."""
+    if not claude_installed(ctx):
+        return []
     planned = next((item.new for item in items if item.id == PREFIX_FILE), None)
     try:
         prefix = json.loads(planned.decode('utf-8'))['prefix']
@@ -334,11 +378,13 @@ def desired(ctx) -> dict:
     out = {}
     for rel, want in config.skills_wanted(ctx).items():
         if SINTER_SKILL_TEXT.fullmatch(want.source):
-            want = Want(_rewritten(want.data, want.source), want.source)
+            folder = f"{ctx.values['claude']}/skills/{rel.split('/')[1]}".encode('utf-8')  # absolute: `~` in quotes stays
+            want = Want(_rewritten(want.data, want.source).replace(SKILL_DIR_VARIABLE, folder), want.source)
         out[rel] = want
     interpreter = _interpreter(ctx)
     prefix = _prefix(ctx, interpreter)
-    out[INBOX_SKILL] = _inbox_skill(ctx, prefix)  # j58 T9: every install, whatever the list; not a rule
+    if claude_installed(ctx):  # j58 T9: whatever the list; not a rule. j391: its commands run the Claude sessions.py
+        out[INBOX_SKILL] = _inbox_skill(ctx, prefix)
     out[GUARD_WINDOWS] = Want(*_harness_file(ctx, 'guard_windows.py'))
     out[GUARD] = Want(*_harness_file(ctx, 'guard.py'))
     board = Want(*_harness_file(ctx, 'ag_hook.py'))

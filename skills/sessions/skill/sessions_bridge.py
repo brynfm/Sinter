@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 import sessions_ag_text
+from sessions_ag_text import text_blocks as _blocks
 from sessions_ag_text import (ANTIGRAVITY_REWRITES, CLAUDE_PATH_LEFTOVER, RULES_LIMIT_BYTES, leftover_lines,
                               rewrite_for_antigravity)
 from sessions_base import AGREEMENT, NO_WINDOW, Refusal
@@ -51,8 +52,6 @@ HEADER = (
     'session does that.',
 )
 FORMAT = 2  # with HEADER, DROP_PATTERNS and the rewrite table in every hash: a generator change makes outputs stale
-BULLET = re.compile(r'^(\s*)(?:[-*+]|\d+[.)])\s')
-HEADING = re.compile(r'^ {0,3}#')
 PATHS_KEY = re.compile(r'^paths\s*:(.*)$')
 LIST_ITEM = re.compile(r'^\s*-\s*(.*)$')
 
@@ -224,29 +223,6 @@ def _drops(block: list[tuple[int, str]]) -> bool:
     text = ' '.join(' '.join(line for _, line in block).split()).casefold()
     return any(word.casefold() in text for word in DROP_PATTERNS) or any(
         pattern.search(text) for pattern in DROP_REGEXES)
-
-
-def _blocks(numbered: list[tuple[int, str]]) -> list[list[tuple[int, str]]]:
-    """A bullet: it, its lazy continuation lines and the lines indented under it (sub-bullets too), up to a blank
-    line, a heading or a bullet at its indent or less. A paragraph: consecutive lines up to a blank line, a heading or
-    a bullet. A blank line or a heading: its own block."""
-    blocks, index = [], 0
-    while index < len(numbered):
-        first = numbered[index][1]
-        block = [numbered[index]]
-        index += 1
-        bullet = BULLET.match(first)
-        if first.strip() and not HEADING.match(first):
-            while index < len(numbered):
-                line = numbered[index][1]
-                starts = BULLET.match(line)
-                if not line.strip() or HEADING.match(line) or (starts is not None and (
-                        bullet is None or len(starts.group(1)) <= len(bullet.group(1)))):
-                    break
-                block.append(numbered[index])
-                index += 1
-        blocks.append(block)
-    return blocks
 
 
 def _leftovers(source: Source, body: Body) -> list[str]:

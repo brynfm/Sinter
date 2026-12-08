@@ -27,6 +27,33 @@ CLAUDE_PATH_LEFTOVER = re.compile(r'~/\.claude/skills/|~/\.claude/sinter/|\$HOME
                                   r'<claude>/|\$CLAUDE_CONFIG_DIR/skills')
 
 
+BULLET = re.compile(r'^(\s*)(?:[-*+]|\d+[.)])\s')
+HEADING = re.compile(r'^ {0,3}#')
+
+
+def text_blocks(numbered: list[tuple[int, str]]) -> list[list[tuple[int, str]]]:
+    """Markdown blocks (the bridge's drop and the plugin install's, one splitter). A bullet: it, its lazy continuation lines and the lines indented under it (sub-bullets too), up to a blank
+    line, a heading or a bullet at its indent or less. A paragraph: consecutive lines up to a blank line, a heading or
+    a bullet. A blank line or a heading: its own block."""
+    blocks, index = [], 0
+    while index < len(numbered):
+        first = numbered[index][1]
+        block = [numbered[index]]
+        index += 1
+        bullet = BULLET.match(first)
+        if first.strip() and not HEADING.match(first):
+            while index < len(numbered):
+                line = numbered[index][1]
+                starts = BULLET.match(line)
+                if not line.strip() or HEADING.match(line) or (starts is not None and (
+                        bullet is None or len(starts.group(1)) <= len(bullet.group(1)))):
+                    break
+                block.append(numbered[index])
+                index += 1
+        blocks.append(block)
+    return blocks
+
+
 def rewrite_for_antigravity(data: bytes) -> bytes:
     """ANTIGRAVITY_REWRITES on bytes: no decode, so any encoding passes through."""
     for old, new in ANTIGRAVITY_REWRITES:

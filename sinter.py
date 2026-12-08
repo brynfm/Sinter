@@ -323,9 +323,9 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
                 if full:
                     lines += packs.reminder(config.config_dir(env), now)
             if not claude:  # review I1: the Claude tree's prefix copy, read only; before an apply's Check lines
-                lines += antigravity.approval_lines(items) + antigravity.claude_copy_lines(context, items)
+                lines += antigravity.approval_lines(context, items) + antigravity.claude_copy_lines(context, items)
             else:  # final review I1: the plugin's hook pins the database schema; read only
-                lines += antigravity.plugin_hook_lines(context)
+                lines += antigravity.plugin_hook_lines(context, items)
             if claude:  # Pi plan R2: the session extension; a plan writes nothing; T9-e: files-only removes it
                 pi_lines, pi_failed = pi_session.install_lines(context, items, args.apply)
                 lines += pi_lines
