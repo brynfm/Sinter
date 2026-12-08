@@ -778,7 +778,11 @@ def _merge(conn: Connection, gone: int, into: int, stamp: str, carried_asks: Map
     conn.execute('UPDATE OR REPLACE former_ids SET session = ? WHERE session = ?', (into, gone))
     conn.execute('DELETE FROM usage WHERE session = ? AND at < (SELECT at FROM usage WHERE session = ?)', (into, gone))
     conn.execute('UPDATE OR IGNORE usage SET session = ? WHERE session = ?', (into, gone))  # the newer reading stays
-    if _has_table(conn, 'relayed_answers'):  # G10: an audit line moves, never goes
+    if _has_table(conn, 'relayed_answers'):  # G10: an audit line moves, never goes; a carried ask's takes its new id
+        carried = carried_asks or {}  # by row, all read first: a chain (1->2, 2->5) never applies twice
+        conn.executemany('UPDATE relayed_answers SET ask_id = ? WHERE id = ?', [
+            (carried[ask], row) for row, ask in conn.execute(
+                'SELECT id, ask_id FROM relayed_answers WHERE session = ?', (gone,)).fetchall() if ask in carried])
         for column in ('session', 'recorder'):
             conn.execute(f'UPDATE relayed_answers SET {column} = ? WHERE {column} = ?', (into, gone))
     for table in ('statuses', 'waits', 'starts', 'asks', 'ask_answers', 'usage', 'agents'):

@@ -1,24 +1,65 @@
 """Tests for the relayed-answers log (j377 spec G10): schema 19's `relayed_answers`, its upgrade step, merge moving
-its rows (session and recorder), forget keeping them. Rows put by SQL: the log's writes come with task 5b."""
+its rows (session, recorder, carried ask ids), forget keeping them; the relay's log row, the typed and shown stamps,
+the board's `Relayed answers:` block and `relayedAnswers` key."""
+import json
 import sqlite3
+from datetime import timedelta
 
 import sessions
+import sessions_board
+import sessions_files
+import sessions_handover
 import sessions_merge_proof as proof
 import sessions_store as store
-from helpers import SID_A, SID_B, SID_C, project, put_file
+from helpers import NOW, SID_A, SID_B, SID_C, alive, answer, me, project, put_file, refuse_database
+from test_ask_remote import QUESTION, WORDS, ask, crewed, relay  # noqa: F401 - crewed: the fixture
 
 STAMP = '2026-12-07T10:00:00Z'
+LINE = 'guns a1: "B, the tube red dot. Then the holographic." (terrain, '
 
 
 def db(root):
     return project(root) / '.claude' / 'session-roles' / store.DB_NAME
 
 
+def at(hours):
+    return NOW + timedelta(hours=hours)
+
+
+def board(root, capsys, hours=0, as_json=False):
+    """The coordinator's (terrain) board at NOW + `hours`: its text, or its data."""
+    capsys.readouterr()
+    assert sessions_board.run_board(root, me(root, sid=SID_C, pid=102), at(hours), state_of=alive,
+                                    as_json=as_json) == 0
+    out = capsys.readouterr().out
+    return json.loads(out) if as_json else out
+
+
+def typed(root, sid=SID_C, pid=102, hours=1):
+    """A prompt the user typed in that session (the mod's `spoke --typed`); its arguments unreadable."""
+    assert sessions_handover.run_spoke(root, me(root, sid=sid, pid=pid), at(hours), typed=True, state_of=alive,
+                                       arguments_of=lambda pid: None) == 0
+
+
+def logged(root):
+    conn = store.connect(db(root), read_only=True)
+    try:
+        return [dict(row) for row in conn.execute('SELECT * FROM relayed_answers ORDER BY id')]
+    finally:
+        conn.close()
+
+
+def relayed(root):
+    """guns asks QUESTION; the coordinator relays WORDS for it at NOW."""
+    ask(root, why=QUESTION)
+    assert relay(root, 'a1') == 0
+
+
 def table_sql(conn):
     return conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'relayed_answers'").fetchone()
 
 
-def relay(conn, session, recorder):
+def put_row(conn, session, recorder):
     return conn.execute('INSERT INTO relayed_answers (at, session, ask_id, question, words, recorder) '
                         'VALUES (?, ?, 1, ?, ?, ?)', (STAMP, session, 'Ship it?', 'Yes', recorder)).lastrowid
 
@@ -63,7 +104,7 @@ def test_merge_moves_a_relayed_answer_row_to_the_target(tmp_path):
         put_file(tmp_path, sid, note)
     with sessions._writing(project(tmp_path)) as conn:
         guns, ships, terrain = (store.key_of(conn, sid) for sid in (SID_A, SID_B, SID_C))
-        row = relay(conn, guns, terrain)
+        row = put_row(conn, guns, terrain)
         unrecorded = conn.execute('INSERT INTO relayed_answers (at, session, ask_id, question, words) '
                                   "VALUES (?, ?, 2, 'Why?', 'Because')", (STAMP, terrain)).lastrowid
         store._merge(conn, guns, ships, STAMP)
@@ -76,7 +117,7 @@ def test_merge_moves_a_relayed_answer_row_to_the_target(tmp_path):
                                     ['guns', 'terrain'], STAMP)
         record = next(found for found in store.merge_records(conn) if found.id == number)
         assert not [line for line in proof.db_proof(conn, record, None) if 'relayed_answers' in line]
-        left = relay(conn, guns, terrain)  # a row a faulty merge left behind: both references named
+        left = put_row(conn, guns, terrain)  # a row a faulty merge left behind: both references named
         assert {line for line in proof.db_proof(conn, record, None) if 'relayed_answers' in line} == {
             f'relayed_answers row {left}: session {guns} has no sessions row',
             f'relayed_answers row {left}: recorder {terrain} has no sessions row'}
@@ -87,7 +128,123 @@ def test_forget_keeps_a_relayed_answer_row(tmp_path):
         put_file(tmp_path, sid, note)
     with sessions._writing(project(tmp_path)) as conn:
         guns, terrain = store.key_of(conn, SID_A), store.key_of(conn, SID_C)
-        asked, recorded = relay(conn, guns, terrain), relay(conn, terrain, guns)
+        asked, recorded = put_row(conn, guns, terrain), put_row(conn, terrain, guns)
         store.forget_session(conn, SID_A, STAMP)
         assert keys_of(conn, asked) == (guns, terrain)  # an audit line outlives its session's record
         assert keys_of(conn, recorded) == (terrain, guns)
+
+
+def test_merge_renumbers_a_carried_asks_relayed_row(tmp_path):
+    """T5a-m1: a carried ask takes the adopter's new id; its relayed row follows (map applied once, never chained)."""
+    for sid, note in ((SID_A, 'Guns.'), (SID_B, 'Ships.'), (SID_C, 'Terrain.')):
+        put_file(tmp_path, sid, note)
+    with sessions._writing(project(tmp_path)) as conn:
+        guns, ships, terrain = (store.key_of(conn, sid) for sid in (SID_A, SID_B, SID_C))
+        first = put_row(conn, guns, terrain)
+        second = conn.execute('INSERT INTO relayed_answers (at, session, ask_id, question, words, recorder) '
+                              "VALUES (?, ?, 2, 'Why?', 'Because', ?)", (STAMP, guns, terrain)).lastrowid
+        kept = conn.execute('INSERT INTO relayed_answers (at, session, ask_id, question, words, recorder) '
+                            "VALUES (?, ?, 1, 'Own?', 'Own', ?)", (STAMP, ships, terrain)).lastrowid
+        store._merge(conn, guns, ships, STAMP, {1: 2, 2: 5})
+        ask_of = {row['id']: (row['session'], row['ask_id'])
+                  for row in conn.execute('SELECT id, session, ask_id FROM relayed_answers')}
+    assert ask_of == {first: (ships, 2), second: (ships, 5), kept: (ships, 1)}
+
+
+def test_a_read_answer_stays_on_the_board(crewed, capsys):
+    relayed(crewed)
+    assert ask(crewed, answer='a1') == 0
+    out = board(crewed, capsys)
+    assert 'Relayed answers:' in out and LINE in out
+    item = board(crewed, capsys, as_json=True)['relayedAnswers'][0]
+    assert (item['ask'], item['words'], item['question']) == (1, WORDS, QUESTION)
+    assert (item['session'], item['sessionId'], item['recorder']) == ('guns', SID_A, 'terrain')
+
+
+def test_multi_line_words_show_as_one_board_line(crewed, capsys):
+    relayed(crewed)
+    line = next(line for line in board(crewed, capsys).splitlines() if 'guns a1:' in line)
+    assert line.startswith('  ' + LINE) and '\n' not in line
+    assert board(crewed, capsys, as_json=True)['relayedAnswers'][0]['words'] == WORDS  # the data keeps them raw
+
+
+def test_an_unseen_line_outlives_the_hours(crewed, capsys):
+    relayed(crewed)
+    assert LINE in board(crewed, capsys, hours=49)
+
+
+def test_a_seen_line_goes_after_the_hours(crewed, capsys):
+    relayed(crewed)
+    typed(crewed)
+    assert LINE in board(crewed, capsys, hours=1)
+    assert 'Relayed answers:' not in board(crewed, capsys, hours=49)
+    assert 'relayedAnswers' not in board(crewed, capsys, hours=49, as_json=True)
+    assert sessions.run_ask(crewed, me(crewed), at(49), None, 'Which scope?', None, state_of=alive) == 0
+    assert sessions.run_ask(crewed, me(crewed, sid=SID_C, pid=102), at(49), None, None, None, state_of=alive,
+                            for_session='guns', answer='a2', text='The long one.') == 0
+    assert [row['ask_id'] for row in logged(crewed)] == [2]  # the relay's own write pruned the seen one
+
+
+def test_a_seen_line_under_the_hours_still_shows(crewed, capsys):
+    relayed(crewed)
+    typed(crewed)
+    board(crewed, capsys, hours=1)
+    assert LINE in board(crewed, capsys, hours=30)
+
+
+def test_a_typed_prompt_elsewhere_marks_nothing(crewed):
+    relayed(crewed)
+    typed(crewed, sid=SID_A, pid=100)
+    assert [row['typed_after'] for row in logged(crewed)] == [None]
+
+
+def test_here_never_marks_lines_shown(crewed, capsys):
+    relayed(crewed)
+    typed(crewed)
+    assert sessions_board.run_here(crewed, me(crewed, sid=SID_C, pid=102), at(1), state_of=alive, as_json=True) == 0
+    assert [(row['typed_after'], row['shown_at']) for row in logged(crewed)] == [('2026-10-06T21:00:00Z', None)]
+
+
+def test_forget_keeps_the_line(crewed, capsys):
+    relayed(crewed)
+    with sessions._writing(project(crewed)) as conn:
+        store.forget_session(conn, SID_A, STAMP)
+    assert 'guns a1' in board(crewed, capsys)
+
+
+def test_a_busy_database_never_fails_the_board(crewed, capsys, monkeypatch):
+    relayed(crewed)
+    typed(crewed)
+    refuse_database(monkeypatch)
+    assert LINE in board(crewed, capsys, hours=1)
+    assert board(crewed, capsys, hours=1, as_json=True)['relayedAnswers'][0]['ask'] == 1
+    monkeypatch.undo()
+    assert [row['shown_at'] for row in logged(crewed)] == [None]
+
+
+def test_a_board_with_nothing_to_stamp_opens_no_write(crewed, capsys, monkeypatch):
+    relayed(crewed)
+    real, opened = sessions_files._writing, []
+
+    def spy(project_path):
+        opened.append(project_path)
+        return real(project_path)
+    monkeypatch.setattr(sessions_files, '_writing', spy)
+    board(crewed, capsys)
+    board(crewed, capsys, as_json=True)
+    assert opened == []
+
+
+def test_a_seeded_answer_adds_no_board_line(crewed, capsys):
+    ask(crewed, why=QUESTION)
+    answer(crewed)
+    assert 'Relayed answers:' not in board(crewed, capsys)
+    assert 'relayedAnswers' not in board(crewed, capsys, as_json=True)
+
+
+def test_a_line_with_no_recorder_says_so(crewed, capsys):
+    relayed(crewed)
+    with sessions._writing(project(crewed)) as conn:
+        conn.execute('UPDATE relayed_answers SET recorder = NULL')
+    assert '(recorder unknown, ' in board(crewed, capsys)
+    assert board(crewed, capsys, as_json=True)['relayedAnswers'][0]['recorder'] is None
