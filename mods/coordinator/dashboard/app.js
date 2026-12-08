@@ -1469,6 +1469,27 @@ const needGroupRow = (board              , group           , arrived            
     items)
 }
 
+// j377 G10: one relayed answer as the text board writes it (sessions_relayed.relay_line, uncut): words on one line,
+// the relay's local day and time.
+const relayedText = (item              )         => {
+  const moment = new Date(ms(item.at))
+  const when = Number.isFinite(moment.getTime())
+    ? `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][moment.getDay()]} ${pad(moment.getHours())}:${pad(moment.getMinutes())}`
+    : item.at
+  const words = item.words.split(/\s+/).filter(Boolean).join(' ')
+  return `${item.session} a${item.ask}: "${words}" (${item.recorder ?? 'recorder unknown'}, ${when})`
+}
+
+// The relayed answers under Needs you, for the user to spot one never given; hidden when none. Text nodes only (h):
+// words and names come from other sessions.
+const renderRelayed = (board              )       => {
+  const list = byId('needs-relayed')                       // absent in a page from before j377
+  if (!list) return
+  const items = board?.relayedAnswers ?? []
+  fill(list, items.length ? [h('li.relayed-head', {}, 'Relayed answers'), ...items.map(item => h('li', {}, relayedText(item)))] : [])
+  list.hidden = items.length === 0
+}
+
 const renderNeeds = (board              , needs        , arrived             )       => {
   const box = byId('needs')
   box.classList.toggle('has-items', needs.length > 0)
@@ -1480,6 +1501,7 @@ const renderNeeds = (board              , needs        , arrived             )  
     summary.textContent = line ?? ''
     summary.hidden = line === null
   }
+  renderRelayed(board)
   const groups = needGroups(needs)
   const read = readNeedsOpen()
   const chosen = needChoicesKept(read, groups, board)
@@ -2490,7 +2512,7 @@ const accept = (next         )       => {
 
 // Loaded by a test (sinter-extension/test/page.test.js): hand over the pure parts and draw nothing.
 if (typeof module === 'object' && module.exports)
-  module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, boardNeedsCount, askSummaryText, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
+  module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, boardNeedsCount, askSummaryText, relayedText, renderRelayed, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
     doingOf,
     spaceGroups, boardView, foldKey,
     signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,

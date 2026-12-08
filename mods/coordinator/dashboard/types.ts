@@ -13,6 +13,7 @@ type BoardClosedBar = import('../hooks/board').BoardClosedBar
 type BoardStatus = import('../hooks/board').BoardStatus
 type BoardWait = import('../hooks/board').BoardWait
 type BoardAsk = import('../hooks/board').BoardAsk
+type BoardRelayed = import('../hooks/board').BoardRelayed
 type BoardJob = import('../hooks/board').BoardJob
 type BoardStuck = import('../hooks/board').BoardStuck
 type BoardProject = import('../hooks/board').BoardProject

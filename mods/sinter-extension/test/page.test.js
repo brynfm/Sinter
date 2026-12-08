@@ -1836,6 +1836,52 @@ test('renderTokens: an older page without #tokens draws nothing and throws nothi
   withDom(dom, () => assert.doesNotThrow(() => page.renderTokens({ ...board([]), tokens: TOKENS })))
 })
 
+// j377 G10: answers the coordinator relayed for you, kept on the board until you have seen them.
+const RELAYED_AT = new Date(2026, 11, 8, 21, 5).toISOString() // a Tuesday, 21:05 local
+const relayed = over => ({ session: 'guns', sessionId: 'guns-id', ask: 1, question: 'Which one?', words: 'B, yes.\nThen C.',
+  recorder: 'terrain', at: RELAYED_AT, ...over })
+
+test('relayedText gives one line per relayed answer, words collapsed', () => {
+  const line = page.relayedText(relayed())
+  assert.equal(line, 'guns a1: "B, yes. Then C." (terrain, Tue 21:05)')
+  assert.ok(!line.includes('\n'))
+  assert.ok(page.relayedText(relayed({ recorder: null })).includes('(recorder unknown, '))
+})
+
+test('the board lists relayed answers under Needs you and hides the list when none', () => {
+  const dom = fakeDom(['needs-relayed'])
+  const list = dom.byId['needs-relayed']
+  withDom(dom, () => {
+    page.renderRelayed({ ...board([]), relayedAnswers: [relayed()] })
+    assert.equal(list.hidden, false)
+    assert.equal(list.children.length, 2)
+    assert.equal(list.children[0].textContent, 'Relayed answers')
+    assert.equal(list.children[1].textContent, page.relayedText(relayed()))
+    page.renderRelayed({ ...board([]), relayedAnswers: [] })
+    assert.equal(list.hidden, true)
+    assert.equal(list.children.length, 0)
+    page.renderRelayed({ ...board([]), relayedAnswers: [relayed()] })
+    page.renderRelayed(board([]))
+    assert.equal(list.hidden, true)
+    page.renderRelayed(null)
+    assert.equal(list.hidden, true)
+  })
+})
+
+test('relayed answers: markup in the words shows as literal text, never as elements', () => {
+  const dom = fakeDom(['needs-relayed'])
+  const words = '<img src=x onerror="alert(1)"><b>yes</b>'
+  withDom(dom, () => page.renderRelayed({ ...board([]), relayedAnswers: [relayed({ words, recorder: '<i>co</i>' })] }))
+  const row = dom.byId['needs-relayed'].children[1]
+  assert.ok(row.textContent.includes(`"${words}"`))
+  assert.ok(row.textContent.includes('(<i>co</i>, '))
+  assert.ok(row.children.length > 0 && row.children.every(child => child.tag === undefined), 'text nodes only')
+})
+
+test('relayed answers: an older page without #needs-relayed draws nothing and throws nothing', () => {
+  withDom(fakeDom([]), () => assert.doesNotThrow(() => page.renderRelayed({ ...board([]), relayedAnswers: [relayed()] })))
+})
+
 // The top of the board (the user, 2026-10-30): short counts, no legend, the places' count alone, usage on one line.
 const USAGE_RESET = new Date(Date.UTC(2026, 9, 30, 22, 0)).toISOString()
 
