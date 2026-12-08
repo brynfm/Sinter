@@ -1,5 +1,5 @@
-"""The Pi extension's copies of the guard mod's command check (j363 spec D1): mods/guard/hooks/command.ts and every
-file it imports, byte for byte, in skills/sessions/skill/pi/sinter-session/guard/ (the extension loads them there;
+"""The Pi extension's copies of the guard mod's command check (j363 spec D1): mods/guard/hooks/command.ts, crash.ts
+(the failure count, D2) and every file they import, byte for byte, in skills/sessions/skill/pi/sinter-session/guard/ (the extension loads them there;
 `pi install-session` ships that folder). The mod sources are the one rule source: edit them, then run
 `python skills/sessions/tests/pi_guard_copies.py` to refresh the copies (`--check`: list what differs, write nothing).
 test_pi_guard_copies.py fails while any copy differs."""
@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE = ROOT / 'mods' / 'guard' / 'hooks'
 COPY = ROOT / 'skills' / 'sessions' / 'skill' / 'pi' / 'sinter-session' / 'guard'
-ENTRY = 'command.ts'
+ROOTS = ('command.ts', 'crash.ts')  # crash.ts: index.ts imports it; command.ts does not
 # `import|export [type] {..}|* as x|x[, {..}] from 'x'`, `import 'x'`: the module named, at a line's start.
 IMPORT = re.compile(r"""^\s*(?:import|export)\s+(?:type\s+)?(?:(?:\{[^}]*\}|\*(?:\s+as\s+\w+)?|\w+(?:\s*,\s*"""
                     r"""(?:\{[^}]*\}|\*\s+as\s+\w+))?)\s+from\s+)?['"]([^'"]+)['"]""", re.MULTILINE)
@@ -20,10 +20,10 @@ LOCAL = re.compile(r'^\./([\w.-]+\.ts)$')
 
 
 def copy_list() -> list[str]:
-    """command.ts and its imports, followed through: names in SOURCE. A module from outside (not `./x.ts`, not
+    """ROOTS and their imports, followed through: names in SOURCE. A module from outside (not `./x.ts`, not
     `node:`) is refused: the copies run in Pi, which has no mod kit."""
     found: list[str] = []
-    todo = [ENTRY]
+    todo = list(ROOTS)
     while todo:
         name = todo.pop(0)
         if name in found:

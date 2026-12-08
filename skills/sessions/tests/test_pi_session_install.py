@@ -19,7 +19,8 @@ SKILL = Path(__file__).resolve().parents[1] / 'skill'
 PI_ENV = {'PI_CODING_AGENT': 'true', 'PI_SESSION_ID': '7c1e9a20-3b4d-4f5e-8a6b-9c0d1e2f3a4b'}
 COPIES = {'index.ts': SKILL / 'pi' / 'sinter-session' / 'index.ts',
           'pi_session_hook.py': SKILL / 'pi' / 'pi_session_hook.py',
-          'outside_hook_core.py': SKILL / 'outside_hook_core.py', 'outside_hook_cost.py': SKILL / 'outside_hook_cost.py'}
+          'outside_hook_core.py': SKILL / 'outside_hook_core.py', 'outside_hook_cost.py': SKILL / 'outside_hook_cost.py',
+          **{f'guard/{name}': SKILL / 'pi' / 'sinter-session' / 'guard' / name for name in install.GUARD}}  # j363 D1
 
 
 @pytest.fixture
@@ -45,8 +46,10 @@ def verb(tmp_path, agent, *more, **env):
 
 
 def installed(agent):
+    """Every file below the extension folder, as a `/` path relative to it (guard/ copies included)."""
     folder = install.extension_dir(agent)
-    return sorted(path.name for path in folder.iterdir()) if folder.is_dir() else []
+    return sorted(path.relative_to(folder).as_posix() for path in folder.rglob('*') if path.is_file()) if (
+        folder.is_dir()) else []
 
 
 def test_install_copies_index_hook_core(tmp_path, agent, capsys, clean_prefix):
@@ -112,7 +115,7 @@ def test_uninstall_removes(tmp_path, agent, capsys, clean_prefix):
     assert len(installed(agent)) == len(install.INSTALLED)
     assert verb(tmp_path, agent, '--uninstall') == 0
     assert capsys.readouterr().out.strip() == install.REMOVED.format(folder=folder.as_posix(), names=order)
-    assert not folder.exists() and (agent / 'extensions').is_dir()
+    assert not folder.exists() and (agent / 'extensions').is_dir()  # guard/ emptied and removed first
     assert verb(tmp_path, agent, '--uninstall') == 0 and capsys.readouterr().out.strip() == ''
     assert verb(tmp_path, agent) == 0
     (folder / 'notes.md').write_text('mine\n', encoding='utf-8')

@@ -1,7 +1,8 @@
 """`sessions.py pi install-session [--plan] [--uninstall]` (Pi sessions spec D5 install; plan R2, R6; rulings T9-a,
 T9-b): Sinter's Pi session extension into <Pi agent dir>/extensions/sinter-session/: index.ts, pi_session_hook.py,
-outside_hook_core.py, outside_hook_cost.py, all in one folder (the hook finds both core files beside itself), and a
-generated session-command.json {python, prefix}. No package.json: Pi then loads index.ts as it is. Pi absent (no agent
+outside_hook_core.py, outside_hook_cost.py, all in one folder (the hook finds both core files beside itself), the guard
+mod's command check copies in guard/ (j363 D1: index.ts imports them), and a generated session-command.json {python,
+prefix}. No package.json: Pi then loads index.ts as it is. Pi absent (no agent
 folder) -> skipped, one line. sinterlib/pi_session.py calls the same functions for sinter.py install and uninstall
 (python and prefix: the machine list's interpreter and the Claude tree's sessions.py); the verb takes the Python that
 runs it and pi-command.json beside sessions.py. Refused for Pi callers (sessions_pi_caller.pi_allowed).
@@ -20,10 +21,14 @@ import outside_hook_core as core
 EXTENSION = 'sinter-session'
 COMMAND_FILE = 'session-command.json'  # pi/sinter-session/index.ts CONFIG; pi_session_hook.PREFIX_FILES[0]
 PREFIX_COPY = 'pi-command.json'  # beside sessions.py: sinter.py install writes it (plan R6); sessions_outside reads it
+GUARD_FOLDER = 'guard'  # index.ts GUARD: the copies pi_guard_copies.copy_list() names (a sessions test checks they agree)
+GUARD = ('command.ts', 'crash.ts', 'drivesearch.ts', 'envforge.ts', 'rules.ts', 'sessionsmode.ts', 'shell.ts')
 SOURCES = {'outside_hook_core.py': 'outside_hook_core.py', 'outside_hook_cost.py': 'outside_hook_cost.py',
-           'pi_session_hook.py': 'pi/pi_session_hook.py', 'index.ts': 'pi/sinter-session/index.ts'}  # below the skill
+           'pi_session_hook.py': 'pi/pi_session_hook.py', 'index.ts': 'pi/sinter-session/index.ts',
+           **{f'{GUARD_FOLDER}/{name}': f'pi/sinter-session/{GUARD_FOLDER}/{name}' for name in GUARD}}  # below the skill
 # write order: what index.ts runs before index.ts itself (Pi loads it: it goes live last); uninstall takes it first
-INSTALLED = ('outside_hook_core.py', 'outside_hook_cost.py', 'pi_session_hook.py', COMMAND_FILE, 'index.ts')
+INSTALLED = ('outside_hook_core.py', 'outside_hook_cost.py', 'pi_session_hook.py',
+             *(f'{GUARD_FOLDER}/{name}' for name in GUARD), COMMAND_FILE, 'index.ts')
 STORE_ALIAS_PARTS = ('appdata', 'local', 'microsoft', 'windowsapps')  # sinterlib/antigravity.STORE_STUB_PARTS
 TEMP_SUFFIX = '.tmp'
 # ruling T9-d: the prefix is pasted unquoted into shell lines; each path keeps to characters a shell takes as they are
@@ -116,7 +121,7 @@ def checked_prefix(python: str, script: str) -> str:
 
 
 def wanted(skill: Path, python: str, prefix: str) -> dict[str, bytes]:
-    """Installed name -> bytes, in INSTALLED order: the four copies from `skill` (the sessions skill folder, repo or
+    """Installed name -> bytes, in INSTALLED order: the copies from `skill` (the sessions skill folder, repo or
     Claude install: the same layout) and session-command.json. InstallRefused: a bad python or a missing source."""
     command = command_json(python, prefix)
     files = {}
@@ -152,7 +157,7 @@ def install(agent: Path, skill: Path, python: str, prefix: str, *, apply: bool) 
     written: list[str] = []
     for name in due:
         try:
-            folder.mkdir(parents=True, exist_ok=True)
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
             _write(folder / name, files[name])
         except OSError as error:
             raise WriteFailed(WRITE_FAILED.format(path=(folder / name).as_posix(), error=error.strerror or error,
@@ -162,8 +167,8 @@ def install(agent: Path, skill: Path, python: str, prefix: str, *, apply: bool) 
 
 
 def uninstall(agent: Path, *, apply: bool) -> list[str]:
-    """The extension's files out (index.ts first, so Pi stops loading it before its hook goes), then its folder when
-    empty; another file there keeps the folder. Nothing installed -> no line. index.ts stays -> RemoveFailed, nothing
+    """The extension's files out (index.ts first, so Pi stops loading it before its hook goes), then guard/ and its
+    folder when empty; another file there keeps the folder. Nothing installed -> no line. index.ts stays -> RemoveFailed, nothing
     else removed: a config or hook gone under a loaded index.ts blocks every Pi write (N-M1); a later file that stays
     -> a NOT_REMOVED line, never a raise (A-M7, T9-M1)."""
     folder = extension_dir(agent)
@@ -181,10 +186,11 @@ def uninstall(agent: Path, *, apply: bool) -> list[str]:
                 why = error.strerror or error
                 raise RemoveFailed(INDEX_STAYS.format(folder=folder.as_posix(), error=why)) from None
             left.append(name)
-    try:
-        folder.rmdir()
-    except OSError:
-        pass
+    for emptied in (folder / GUARD_FOLDER, folder):
+        try:
+            emptied.rmdir()
+        except OSError:
+            pass
     removed = [name for name in present if name not in left]
     return ([REMOVED.format(folder=folder.as_posix(), names=', '.join(removed))] if removed else []) + (
         [NOT_REMOVED.format(folder=folder.as_posix(), names=', '.join(left))] if left else [])
