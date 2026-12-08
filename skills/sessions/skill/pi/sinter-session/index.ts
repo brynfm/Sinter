@@ -12,14 +12,16 @@
 // paths does not fire (spec D5).
 // Command check (j363 D2, D4): bash and powershell calls, a user `!` (as bash) and Pi's find and grep meet the guard
 // mod's rules, from byte-equal copies in guard/ loaded by import() at first use (a failed load blocks shell commands,
-// never the write fence). Checked only while the command binding is bound: its own cache, set by every hook reply,
-// the fence's `path` answer and `tree` (once per run at before_agent_start, only when `turn` says bound); a failed
-// call keeps it; never known -> unchecked. On a turn the board started (woken), each command's folder and git
-// folders must lie in the session's tree or scratch folder. The judging handlers are async but await in-process disk
-// reads only, never a hook: hook calls still never interleave (Pi preflights sibling tool calls one at a time).
+// never the write fence, and is tried again at the next use). Checked only while the command binding is bound: its
+// own cache, set by every hook reply, the fence's `path` answer and `tree` (once per run at before_agent_start, only
+// when `turn` says bound); a failed call keeps it; never known -> unchecked. On a turn the board started (woken), each
+// command's folder and git folders must lie in the session's tree or scratch folder. The judging handlers are async
+// but await in-process disk reads only, never a hook: hook calls still never interleave (Pi preflights sibling tool
+// calls one at a time).
 // Limits (not a sandbox): the folder check reads Pi's start folder and the command's own cd only (not Pi's
 // shellCommandPrefix, not a script's cd); hook and state files stay writable from bash; a nested `pi -p` is its own,
 // unjoined session; an extension before this one that blocks a call or answers a `!` ends the dispatch first.
+// Parser limits it shares: `builtin cd`, aliases, CDPATH, GIT_DIR/GIT_WORK_TREE env, `pwsh -wd`, junctions and links.
 import { spawnSync } from "node:child_process";
 import { readFileSync, unlinkSync, watch, type FSWatcher } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
@@ -50,7 +52,8 @@ const FILE_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "write", "edit"])
 const CUSTOM_TYPE = "sinter"; // every message this extension sends, and the wake it recognises (review M6)
 const SHELL_TOOLS = new Map<string, Shell>([["bash", "bash"], ["powershell", "powershell"]]);
 const WALK_TOOLS = new Set(["find", "grep"]); // G5: a search over a whole drive or home folder
-// guard shell.ts CD: a cd only moves the folder the next commands run in, which the woken check reads
+// guard shell.ts CD (a test pins parity): a cd only moves the folder the next commands run in, which the woken check
+// reads; exempt only as a bare word (a program named cd with a path runs where the turn stands)
 const CD_COMMANDS: Record<Shell, Set<string>> = {
   bash: new Set(["cd", "pushd", "popd"]),
   powershell: new Set(["cd", "chdir", "sl", "set-location", "pushd", "push-location", "popd", "pop-location"]),
@@ -58,12 +61,16 @@ const CD_COMMANDS: Record<Shell, Set<string>> = {
 const BACKSLASH = String.fromCharCode(92); // built, never typed
 const LINE_BREAK = String.fromCharCode(10);
 const UNTOLD_FOLDER = String.fromCharCode(0); // gitDirs' fallback: a -C/--git-dir/--work-tree the parse cannot read
-const CHECK_UNLOADED = "Sinter command check could not load: ";
+const CHECK_UNLOADED =
+  "Sinter command check could not load: {error}. Shell commands are refused until it loads; it is tried again at each command. If this persists, restart Pi; if it still persists, run `python sinter.py install --apply`.";
 const NO_COMMAND = "Sinter command check: the tool input holds no command text";
 const COMMAND_HELD = "Sinter command check: another extension holds this command's text, so it cannot be judged";
-// crash.ts CRASHED, its log replaced by the error itself (Pi keeps no guard log)
-const CHECK_CRASHED =
-  "guard: its check failed on this command (a crash), so the command did not run (the error: {error}). Do not retry it unchanged: split it into simpler commands. If different commands keep being refused this way, the guard is broken: raise it for Sinter.";
+// crash.ts CRASHED in Pi's words, built from the copy (never a hand copy): Pi keeps no guard log and runs no time
+// budget. A clause crash.ts no longer holds stays as written; the error is then appended (test pins both swaps).
+const CRASH_SWAPS: readonly (readonly [string, string])[] = [
+  [" (a crash or a runaway check)", " (a crash)"],
+  [" (the error is in ~/.claude/mods/guard-errors.log)", " (the error: {error})"],
+];
 const CHECK_OPENED =
   "guard: its check failed on {count} different {tool} commands in a row, so Pi now runs them unchecked until one is judged again. The guard is broken: raise it for Sinter.";
 const WOKEN_OUTSIDE =
@@ -73,7 +80,10 @@ const TREE_UNTOLD =
 
 type Shell = "bash" | "powershell";
 type CommandCheck = typeof import("./guard/command.ts");
-type Guard = { check: CommandCheck; streaks: ReturnType<typeof import("./guard/crash.ts").crashStreaks>; count: number };
+type Streaks = ReturnType<typeof import("./guard/crash.ts").crashStreaks>;
+type Guard = { check: CommandCheck; streaks: Streaks; count: number; crashed: string };
+type Command = import("./guard/command.ts").Command;
+type Parsed = import("./guard/command.ts").Parsed;
 type Place = { tree: string; scratch: string };
 type Config = { python: string; prefix: string };
 type Session = { id: string; cwd: string; file: string };
@@ -190,9 +200,21 @@ function fold(word: string): string {
   return process.platform === "win32" ? word.split(BACKSLASH).join("/").toLowerCase() : word;
 }
 
-function commandName(word: string): string {
-  const name = (word.split(BACKSLASH).join("/").split("/").pop() ?? "").toLowerCase();
-  return name.endsWith(".exe") ? name.slice(0, -4) : name;
+// The shell's own cd: the bare word, whole (bash's builtins are case-sensitive, PowerShell's names are not). A word
+// with a path or `.exe` is a program, which runs where the turn stands (review M2).
+function isCd(word: string, shell: Shell): boolean {
+  return CD_COMMANDS[shell].has(shell === "bash" ? word : word.toLowerCase());
+}
+
+function crashedText(crashed: string): string {
+  let text = crashed;
+  let errorSaid = false;
+  for (const [from, to] of CRASH_SWAPS) {
+    if (!text.includes(from)) continue;
+    text = text.replace(from, () => to);
+    errorSaid ||= to.includes("{error}");
+  }
+  return errorSaid ? text : `${text} The error: {error}.`;
 }
 
 // `tree`'s answer: empty = unbound; one JSON line {tree, scratch} (absolute) = bound; anything else = no answer.
@@ -225,7 +247,7 @@ export default function (pi: ExtensionAPI): void {
   let place: Place | undefined; // the bound tree and scratch folder, from `tree`; cleared by any unbound answer
   let woken = false; // this run was started or joined by a Sinter wake
   let wakeQueued = false; // a wake sent as nextTurn waits for the next run: a settle before it keeps `woken`
-  let guard: Promise<Guard | string> | undefined; // the copies, loaded once; a string = why they could not load
+  let guard: Promise<Guard | string> | undefined; // the copies, kept once loaded; a string = why this try failed
   const opened = new Set<string>(); // tools whose crash breaker is open and was told
 
   function remember(ctx: unknown): void {
@@ -284,17 +306,22 @@ export default function (pi: ExtensionAPI): void {
     }
   }
 
-  function loadGuard(): Promise<Guard | string> {
-    guard ??= (async () => {
+  // Review M4: only a load that worked is kept; a failed one (an install replacing guard/ under this Pi) is tried again
+  // at the next use. Node keeps a module that failed to link for the process: then only a restart mends it.
+  async function loadGuard(): Promise<Guard | string> {
+    const loading = (guard ??= (async () => {
       try {
         const check = await import("./guard/command.ts");
         const crash = await import("./guard/crash.ts");
-        return { check, streaks: crash.crashStreaks(), count: crash.CRASHES_BEFORE_OPEN };
+        const crashed = crashedText(crash.CRASHED);
+        return { check, streaks: crash.crashStreaks(), count: crash.CRASHES_BEFORE_OPEN, crashed };
       } catch (error) {
         return firstLine(error);
       }
-    })();
-    return guard;
+    })());
+    const loaded = await loading;
+    if (typeof loaded === "string" && guard === loading) guard = undefined;
+    return loaded;
   }
 
   // The board's own verbs (`<prefix> pi session <verb>`, the wake text's command): sessions.py checks them itself.
@@ -304,8 +331,28 @@ export default function (pi: ExtensionAPI): void {
     return argv.length > words.length && words.every((word, index) => fold(argv[index]) === word);
   }
 
+  // Review I1: every folder a git command's -C/--git-dir/--work-tree options name (gitDirs on the words up to each
+  // one), not only the one they compose to; null = one sits behind an option gitDirs cannot read (no folder known).
+  function gitFolders(check: CommandCheck, parsed: Parsed, command: Command): string[] | null {
+    const folders = (argv: string[]) =>
+      check.gitDirs({ ...parsed, commands: [{ ...command, argv }], fallbackDir: UNTOLD_FOLDER });
+    const argv = command.argv;
+    if (folders([argv[0] ?? "", "status"]).length === 0) return []; // gitDirs reads it as no git command
+    const found = folders(argv);
+    for (let index = 1; index < argv.length; index += 1) {
+      const word = argv[index];
+      const separate = word === "-C" || word === "--git-dir" || word === "--work-tree";
+      if (!separate && !word.startsWith("--git-dir=") && !word.startsWith("--work-tree=")) continue;
+      const upTo = folders([...argv.slice(0, separate ? index + 2 : index + 1), "status"]);
+      if (upTo.length === 0) return null;
+      found.push(...upTo);
+    }
+    return found;
+  }
+
   // D4: on a woken turn every command's folder and git folder lies in the tree or scratch folder (cd itself exempt:
-  // `cd <tree> && make` is the way in; what follows is judged where the cd leads).
+  // `cd <tree> && make` is the way in; what follows is judged where the cd leads). A parse that could not list every
+  // command (review M1: nesting past its depth, an unclosed quote) cannot tell the folders: refused, as ruling T2-a.
   function outside(check: CommandCheck, command: string, shell: Shell, cwd: string | null): string | null {
     if (place === undefined) return TREE_UNTOLD;
     const roots = [place.tree, place.scratch].map((root) => check.absolute(root)).filter((root) => root !== null);
@@ -314,18 +361,20 @@ export default function (pi: ExtensionAPI): void {
     const home = check.absolute(homedir()) ?? undefined;
     const parsed = check.parse(command, shell, { cwd: cwd === null ? null : check.absolute(cwd), home });
     const refused = WOKEN_OUTSIDE.replace("{tree}", () => place?.tree ?? "");
+    if (parsed.uncertain) return refused;
     for (const each of parsed.commands) {
-      if (CD_COMMANDS[shell].has(commandName(each.argv[0] ?? "")) || boardVerb(check, each.argv, shell)) continue;
+      if (isCd(each.argv[0] ?? "", shell) || boardVerb(check, each.argv, shell)) continue;
       if (!within(each.dir)) return refused;
+      const git = gitFolders(check, parsed, each);
+      if (git === null || !git.every(within)) return refused;
     }
-    for (const dir of check.gitDirs({ ...parsed, fallbackDir: UNTOLD_FOLDER })) if (!within(dir)) return refused;
     return null;
   }
 
   // One shell command's refusal, or null to run it. A throw in the check refuses it, by crash.ts's counts.
   async function judged(tool: string, shell: Shell, command: string, cwd: string | null, woke: boolean) {
     const loaded = await loadGuard();
-    if (typeof loaded === "string") return CHECK_UNLOADED + loaded;
+    if (typeof loaded === "string") return CHECK_UNLOADED.replace("{error}", () => loaded);
     const streak = loaded.streaks(tool);
     try {
       const deny = await loaded.check.judgeCommand(nodeFs, cwd, homedir(), command, shell, () => undefined);
@@ -334,7 +383,7 @@ export default function (pi: ExtensionAPI): void {
       opened.delete(tool);
       return refusal;
     } catch (error) {
-      if (streak.failed(command) !== null) return CHECK_CRASHED.replace("{error}", () => firstLine(error));
+      if (streak.failed(command) !== null) return loaded.crashed.replace("{error}", () => firstLine(error));
       if (!opened.has(tool)) {
         opened.add(tool);
         say(CHECK_OPENED.replace("{count}", String(loaded.count)).replace("{tool}", tool));

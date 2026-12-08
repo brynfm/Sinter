@@ -231,6 +231,35 @@ def test_copies_fail_to_load_block_shell_keep_the_fence(tmp_path):
     assert results[5] is None and board.out['results'][5]['input']['path'] == resolved  # the fence still works
 
 
+@needs_node
+def test_crash_text_follows_crash_ts(tmp_path):
+    """Review M3: the Pi crash refusal is crash.ts CRASHED read from the copy, its log clause swapped for the error:
+    a reworded crash.ts shows through, never a stale hand copy."""
+    board = Board(tmp_path)
+    guard = board.pi.ext / 'guard'
+    (guard / 'command.ts').rename(guard / 'real.ts')
+    (guard / 'command.ts').write_text(THROWING, encoding='utf-8')
+    crash = guard / 'crash.ts'
+    assert b'Do not retry it unchanged' in crash.read_bytes()
+    crash.write_bytes(crash.read_bytes().replace(b'Do not retry it unchanged', b'Never retry it as is'))
+    reason = board.run([start(), bash('boom 1')])[1]['reason']
+    assert 'Never retry it as is' in reason and 'Do not retry' not in reason, reason
+    assert '(the error: boom in boom 1)' in reason and 'guard-errors.log' not in reason and 'runaway' not in reason
+
+
+@needs_node
+def test_failed_load_tried_again_on_a_later_call(tmp_path):
+    """Review M4: a load that failed (an install half done: a copy missing) is tried again at the next command, never
+    kept for the whole Pi process; the refusal names restarting Pi."""
+    board = Board(tmp_path)
+    command = board.pi.ext / 'guard' / 'command.ts'
+    text = command.read_text(encoding='utf-8')
+    command.unlink()
+    results = board.run([start(), bash('python'), {'do': 'plant', 'path': str(command), 'text': text}, bash('python')])
+    assert blocked(results[1], UNLOADED) and 'restart Pi' in results[1]['reason'], results[1]
+    assert blocked(results[2], G1), results[2]
+
+
 # --- D4: woken turns stay in the tree ---
 
 def woken_commands(board: Board) -> list[tuple[str, bool]]:
@@ -248,6 +277,13 @@ def woken_commands(board: Board) -> list[tuple[str, bool]]:
         (f'cd {scratch} && make', False),
         (f'{PREFIX} pi session inbox', False),  # the wake text's own command, from the main tree
     ]
+
+
+def assert_woken(board: Board, cases: list[tuple[str, bool]], shell=bash) -> None:
+    """Each (command, refused) on one woken turn; cwd is the main tree."""
+    results = board.run([start(), woken_turn(), *[shell(command) for command, _ in cases]])
+    for (command, refused), result in zip(cases, results[2:]):
+        assert result == ({'block': True, 'reason': board.refused} if refused else None), command
 
 
 @needs_node
@@ -337,6 +373,106 @@ def test_tree_failure_keeps_the_last_state(tmp_path):
     results = again.run(steps)  # emits only: scenario steps log none
     assert results[3] == {'block': True, 'reason': again.refused}  # the place told before is kept
     assert results[5:] == [None, None]  # `tree` said unbound: unchecked
+
+
+@needs_node
+def test_woken_every_git_folder_option_checked(tmp_path):
+    """Review I1: every -C/--git-dir/--work-tree folder lies in the tree, not only the one they compose to; a git
+    command holding one behind an option the guard cannot read is refused."""
+    board = Board(tmp_path)
+    tree, main = posix(board.tree), posix(Path(board.pi.cwd))
+    assert_woken(board, [
+        (f'cd {tree} && git --git-dir={main}/.git --work-tree={main} -C {tree} commit -am x', True),
+        (f'cd {tree} && git --attr-source=HEAD -C {main} commit -am x', True),
+        (f'cd {tree} && git -C {tree} --git-dir=.git status', False),
+        (f'cd {tree} && git --work-tree {tree} -C {tree}/src status', False),
+        (f'cd {tree} && git grep -C 3 x', False),  # a subcommand's own -C is no folder
+    ])
+
+
+def nested(command: str, depth: int) -> str:
+    for _ in range(depth):
+        command = f'echo $({command})'
+    return command
+
+
+@needs_node
+def test_woken_uncertain_parse_refused(tmp_path):
+    """Review M1: commands the parse could not list (nesting past its depth, an unclosed quote) are never folder-checked,
+    so a woken turn refuses the whole command; a typed turn runs it (the G rules judge what was read)."""
+    board = Board(tmp_path)
+    tree = posix(board.tree)
+    commands = [f'cd {tree} && {nested("cd ../other && make", 10)}', f"cd {tree} && make 'x"]
+    assert_woken(board, [(command, True) for command in commands])
+    typed = Board(tmp_path / 'typed')
+    assert typed.run([start(), typed_turn(), *[bash(command) for command in commands]])[2:] == [None, None]
+
+
+@needs_node
+def test_woken_program_named_cd_with_a_path_not_exempt(tmp_path):
+    """Review M2: only the shell's own cd (a bare word) is exempt; a program named cd runs where the turn stands."""
+    board = Board(tmp_path)
+    tree = posix(board.tree)
+    assert_woken(board, [(f'./cd {tree} && make', True), (f'C:/x/cd.exe {tree}', True), (f'bin/cd {tree}', True),
+                         (f'cd {tree} && make', False)])
+
+
+def cd_sets(text: str, opener: str) -> dict[str, list[str]]:
+    """The shell -> cd words table that follows `opener` in a TypeScript file."""
+    block = text.split(opener, 1)[1].split('}', 1)[0]
+    sets = {}
+    for line in block.splitlines():
+        name, _, rest = line.strip().partition(': new Set(')
+        if rest:
+            sets[name] = sorted(re.findall(r"""['"]([a-z-]+)['"]""", rest))
+    return sets
+
+
+def test_cd_commands_match_the_guard_parser():
+    """Review M2: index.ts exempts exactly the words the guard's parser moves the folder for (shell.ts CD)."""
+    ours = cd_sets(SOURCE.read_text(encoding='utf-8'), 'const CD_COMMANDS: Record<Shell, Set<string>> = {')
+    shell_ts = (SOURCE.parent / 'guard' / 'shell.ts').read_text(encoding='utf-8')
+    theirs = cd_sets(shell_ts, 'const CD: Record<Shell, Set<string>> = {')
+    assert ours == theirs and sorted(ours) == ['bash', 'powershell'], (ours, theirs)
+
+
+@needs_node
+def test_woken_powershell_cd_forms(tmp_path):
+    """Review M5: PowerShell's cd words move the folder the woken check reads, into the tree and out of it."""
+    board = Board(tmp_path)
+    tree = posix(board.tree)
+    assert_woken(board, [
+        (f'Set-Location -Path {tree}; make', False),
+        (f'sl {tree}; make', False),
+        (f'cd {tree}; make', False),
+        (f'Push-Location {tree}; make; Pop-Location', False),
+        (f'pushd {tree}; make; popd; make', True),
+        (f'cd {tree}; make; cd ..; make', True),
+        ('Set-Location ../other; make', True),
+        ('make', True),
+    ], powershell)
+
+
+@needs_node
+def test_woken_board_verb_near_misses_not_exempt(tmp_path):
+    """Review M5: only `<prefix> pi session <verb>` itself is exempt from the folder check."""
+    board = Board(tmp_path)
+    assert_woken(board, [
+        (f'{PREFIX} pi session inbox', False),
+        (f'{PREFIX} --x pi session inbox', True),
+        (f'{PREFIX} pi session', True),
+        (f'{PREFIX} pi sessionx inbox', True),
+        (f'{PREFIX} pi other x', True),
+        ('OTHER pi session inbox', True),
+        (f'{PREFIX} pi session inbox; make', True),
+        (f'{PREFIX} pi session inbox && cd ../other && make', True),
+    ])
+    scripted = Board(tmp_path / 'scripted', config={'python': sys.executable, 'prefix': 'python S/sessions.py'})
+    assert_woken(scripted, [
+        ('python S/sessions.py pi session inbox', False),
+        ('python S/other.py pi session inbox', True),
+        ('python S/sessions.py --x pi session inbox', True),
+    ])
 
 
 # --- the real Pi loader (jiti) ---
