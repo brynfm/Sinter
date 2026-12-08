@@ -217,6 +217,20 @@ def test_start_lock_left_by_an_ended_thread_of_this_process_is_taken_over(state,
     assert time.monotonic() - began < 1
 
 
+def test_start_lock_left_by_this_thread_outside_a_hold_is_taken_over(state, monkeypatch):
+    """A lock naming this live thread with no hold of it here (its release failed) is left, not busy: no self-wait."""
+    import threading
+    monkeypatch.setattr(pi_state, 'START_WAIT_SECONDS', 5)
+    state.mkdir()
+    mine = {'pid': os.getpid(), 'start': process_creation_time(os.getpid()), 'view': pi_state.pid_view(),
+            'thread': threading.get_ident(), 'time': '2026-12-07T00:00:00Z'}
+    (state / 'start.lock').write_text(json.dumps(mine), encoding='utf-8')
+    began = time.monotonic()
+    with start_lock(state, NOW):
+        assert json.loads((state / 'start.lock').read_text(encoding='utf-8'))['time'] != mine['time']
+    assert time.monotonic() - began < 1
+
+
 def test_start_lock_release_retries_a_remove_refused_for_a_moment(state, monkeypatch):
     """Windows: deleting the lock while a waiter reads it is refused for a moment; release retries, never leaks it."""
     refusals = []

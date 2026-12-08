@@ -396,18 +396,23 @@ def _busy(path: Path) -> str | None:
     if holder is None:
         if time.time() - seen[2] <= LOCK_EMPTY_SECONDS:
             return 'its lock is being written'
-    elif _alive(holder['pid'], holder.get('start'), holder['view']) and not _thread_ended(holder):
+    elif _alive(holder['pid'], holder.get('start'), holder['view']) and not _left_by_this_process(holder, path):
         return f'pid {holder["pid"]}, since {holder.get("time")}'
     _remove_if_same(path, seen)
     return None
 
 
-def _thread_ended(holder: dict[str, Any]) -> bool:
-    """The holder is this process (same pid, start, view) and its thread has ended: a release that failed left it."""
+def _left_by_this_process(holder: dict[str, Any], path: Path) -> bool:
+    """The holder is this process (same pid, start, view) and a release that failed left it: its thread has ended, or
+    it is the calling thread with no hold of this path (the caller is in _take, so it did not just make the file)."""
     pid = os.getpid()
-    return (holder.get('pid') == pid and holder.get('view') == pid_view()
-            and holder.get('start') == process_creation_time(pid)
-            and holder.get('thread') not in {thread.ident for thread in threading.enumerate()})
+    if not (holder.get('pid') == pid and holder.get('view') == pid_view()
+            and holder.get('start') == process_creation_time(pid)):
+        return False
+    thread = holder.get('thread')
+    if thread == threading.get_ident():
+        return not _HELD.get((os.path.normcase(os.path.abspath(path)), thread))
+    return thread not in {live.ident for live in threading.enumerate()}
 
 
 def _release(path: Path, mine: dict[str, Any]) -> None:
@@ -462,8 +467,9 @@ def _holds(path: Path, mine: dict[str, Any]) -> bool:
 def pi_file_lock(path: Path, now: datetime, busy_text: str, wait_seconds: float) -> Iterator[None]:
     """A lock file held for the body: created exclusive, holding pid, process start, pid view, thread and time. Held
     by a live process (or another thread of this one) -> waited `wait_seconds`, then Refusal(busy_text, formatted with
-    holder and path); left by one that ended (a reused pid has another start) -> taken over. Nested in the same thread
-    -> no second take. Released only while the file still holds this thread."""
+    holder and path); left by one that ended (a reused pid has another start), or by an ended thread of this process
+    or this thread outside a hold (its release failed) -> taken over. Nested in the same thread -> no second take.
+    Released only while the file still holds this thread; a delete Windows refuses for a moment is retried."""
     key = (os.path.normcase(os.path.abspath(path)), threading.get_ident())
     if _HELD.get(key):
         _HELD[key] += 1

@@ -424,9 +424,16 @@ def test_fetch_of_a_file_another_fetch_holds_is_a_wait(net, capsys):
     """M3, plan: every wait exits 75: another pi local fetch of the same file holds its lock."""
     lock = local_root({}) / 'downloads' / 'Model-Q4.gguf.lock'
     lock.parent.mkdir(parents=True)
-    lock.write_text(json.dumps({'pid': os.getpid(), 'start': process_creation_time(os.getpid()), 'view': pid_view(),
-                                'thread': threading.get_ident(), 'time': 'now'}), encoding='utf-8')  # a live thread
-    assert pi_fetch('--url', MODEL_URL, '--sha256', sha(MODEL), '--yes') == sessions_busy.MACHINE_BUSY
+    done = threading.Event()
+    parked = threading.Thread(target=done.wait, args=(10,))  # a live thread of this process, not the caller
+    parked.start()
+    try:
+        lock.write_text(json.dumps({'pid': os.getpid(), 'start': process_creation_time(os.getpid()),
+                                    'view': pid_view(), 'thread': parked.ident, 'time': 'now'}), encoding='utf-8')
+        assert pi_fetch('--url', MODEL_URL, '--sha256', sha(MODEL), '--yes') == sessions_busy.MACHINE_BUSY
+    finally:
+        done.set()
+        parked.join()
     assert 'Another pi local fetch' in capsys.readouterr().out and net.calls == []
 
 
