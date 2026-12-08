@@ -74,8 +74,8 @@ def test_steps_name_the_scripts_the_guide_the_check_sheet_and_the_deck():
 
 
 def test_the_hand_out_script_is_run_by_python_from_the_skill_folder():
-    assert f'python {SKILL_DIR}/scripts/hand_out.py' in skill_text()
-    assert f'python {SKILL_DIR}/scripts/check_stand_in.py' in skill_text()
+    assert f'python "{SKILL_DIR}/scripts/hand_out.py"' in skill_text()
+    assert f'python "{SKILL_DIR}/scripts/check_stand_in.py"' in skill_text()
 
 
 def test_includes_carry_the_sheetjs_licence_beside_the_page():
