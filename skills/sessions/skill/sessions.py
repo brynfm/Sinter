@@ -587,6 +587,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'spoke':
         return run_spoke(root, env, now, typed=args.typed)
     if args.command == 'remote':
+        if args.hook and (args.hold or args.typed_at is not None):  # T6-m1: the hook branch refuses nothing
+            raise Refusal('--hook takes no --hold or --typed-at.')
         return run_remote(root, env, now, args.action, check=args.check, agent=args.agent,
                           hook=sys.stdin.buffer.read().decode('utf-8-sig', 'replace') if args.hook else None,
                           buzz=args.buzz, hold=args.hold, typed_at=args.typed_at)
