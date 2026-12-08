@@ -71,6 +71,7 @@ const FOLDER_OPTION = /^(-C|--git-dir|--work-tree)(=|$)/; // git's global option
 const DRIVE_WORD = /^[A-Za-z]:$/; // PowerShell: moves the location to that drive; the parse does not follow it
 const LIST_JOINERS = new Set(["&&", "||", "|"]); // what joins commands into one list (`;` and `&` end it)
 const MOVING_VERBS = new Set(["join", "leave"]); // board verbs that can change the tree this session is bound to
+const EXPANSION_START = /^[$`{]/; // a word the shell may expand into other words: `$X`, `$(...)`, backticks, braces
 const CHECK_UNLOADED =
   "Sinter command check could not load: {error}. Shell commands are refused until it loads; it is tried again at each command. If this persists, restart Pi; if it still persists, run `python sinter.py install --apply`.";
 const NO_COMMAND = "Sinter command check: the tool input holds no command text";
@@ -96,7 +97,7 @@ const TREE_UNTOLD =
 const CD_UNSURE =
   "A turn the board started cannot be sure this cd takes effect, so what follows could run in the main tree: cd into an existing folder by its full path and join the next command with && (PowerShell: ; or &&), with no pipe, & or || around the cd and no bare drive word (D:).";
 const GIT_UNTOLD =
-  "A turn the board started runs git only in this session's worktree {tree}, and Sinter could not tell this git command's folder: an option it does not read comes before -C, --git-dir or --work-tree. Put git's -C first, or run git from the tree without that option.";
+  "A turn the board started runs git only in this session's worktree {tree}, and Sinter could not tell this git command's folder: an option it does not read comes before -C, --git-dir or --work-tree, or an expansion ($, a backtick, braces) stands where git reads its options. Put git's -C first, or run git from the tree without that option or expansion.";
 
 type Shell = "bash" | "powershell";
 type CommandCheck = typeof import("./guard/command.ts");
@@ -391,12 +392,12 @@ export default function (pi: ExtensionAPI): void {
     return parsed.commands.some(({ argv }) => MOVING_VERBS.has(fold(boardVerb(check, argv, shell) ?? "")));
   }
 
-  // Review I1, N1: the folders a git command uses, as git reads its global options: each -C in turn (git changes
-  // folder at once), then every --git-dir and --work-tree against the last -C folder (git keeps them and resolves them
-  // after every -C: checked with real git); each one given is checked, though the last wins. gitDirs alone reads the
-  // words (no copy of its option list): options read whole when gitDirs still finds `status` appended as the
-  // subcommand; the walk stops at the subcommand, whose own -C is no folder. null (N2) = an option gitDirs does not
-  // read comes before a -C/--git-dir/--work-tree word: git's folder cannot be told.
+  // The folders a git command uses, as git reads its global options: each -C in turn (git changes folder at once),
+  // then every --git-dir and --work-tree against the last -C folder (git keeps them and resolves them after every -C:
+  // checked with real git); each one given is checked, though the last wins. gitDirs alone reads the words (no copy of
+  // its option list): options read whole when gitDirs still finds `status` appended as the subcommand; the walk stops
+  // at the subcommand, whose own -C is no folder. null = git's folder cannot be told: an option gitDirs does not read
+  // comes before a -C/--git-dir/--work-tree word, or the subcommand's slot holds an expansion.
   function gitFolders(check: CommandCheck, parsed: Parsed, command: Command): string[] | null {
     const argv = command.argv;
     const folders = (options: string[]) => {
@@ -419,6 +420,7 @@ export default function (pi: ExtensionAPI): void {
       else if (FOLDER_OPTION.test(option[0])) kept.push(option);
       index += width;
     }
+    if (EXPANSION_START.test(argv[index] ?? "")) return null; // the subcommand's slot may expand to options
     const found: string[] = [];
     for (let end = 2; end <= moves.length; end += 2) found.push(...folders(moves.slice(0, end)));
     for (const option of kept) found.push(...folders([...moves, ...option]));

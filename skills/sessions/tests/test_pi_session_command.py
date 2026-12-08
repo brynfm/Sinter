@@ -513,6 +513,22 @@ def test_woken_git_folder_untold_has_its_own_text(tmp_path):
     ])
 
 
+@needs_node
+def test_woken_git_expansion_where_git_reads_options_untold(tmp_path):
+    """An expansion where git reads its options may become -C: the folder cannot be told."""
+    board = Board(tmp_path)
+    tree = posix(board.tree)
+    untold = git_untold(board)
+    assert_woken(board, [
+        (f'cd {tree} && git $(echo -C ../other) status', untold),
+        (f'cd {tree} && git "$O" status', untold),
+        (f'cd {tree} && git `echo -C ../other` status', untold),
+        (f'cd {tree} && git -C {tree} $O status', untold),
+        (f'cd {tree} && git {{-C,../other}} status', untold),  # brace expansion
+        (f'cd {tree} && git status $O', False),
+    ])
+
+
 def nested(command: str, depth: int) -> str:
     for _ in range(depth):
         command = f'echo $({command})'
