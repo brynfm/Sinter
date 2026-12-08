@@ -14,7 +14,8 @@ from pathlib import Path
 import pytest
 
 from test_pi_session_extension import (FAILED, NEWLINE, NODE, PATH_UNBOUND, PREFIX, SID, SOURCE, WAKE_TEXT, FakePi,
-                                       emit, needs_node, scenario, settle, start, tool_call, tool_result, wait_for)
+                                       emit, needs_node, pause, scenario, settle, start, tool_call, tool_result,
+                                       wait_for)
 
 BACKSLASH = chr(92)  # built, never typed: the write layer can halve typed backslashes
 CRASH_SUFFIX = 'Do not retry it unchanged: split it into simpler commands.'
@@ -286,6 +287,16 @@ def test_crash_text_follows_crash_ts(tmp_path):
     reason = board.run([start(), bash('boom 1')])[1]['reason']
     assert 'Never retry it as is' in reason and 'Do not retry' not in reason, reason
     assert '(the error: boom in boom 1)' in reason and 'guard-errors.log' not in reason and 'runaway' not in reason
+
+
+@needs_node
+def test_copies_loaded_at_extension_load(tmp_path):
+    """The copies load with index.ts, so both come from one install: guard/ replaced after Pi started is not read."""
+    board = Board(tmp_path)
+    command = board.pi.ext / 'guard' / 'command.ts'
+    results = board.run([start(), pause(1500), {'do': 'plant', 'path': str(command), 'text': 'export const = ((('},
+                         bash('python')])
+    assert blocked(results[1], G1), results[1]
 
 
 @needs_node

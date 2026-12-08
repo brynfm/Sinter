@@ -297,6 +297,7 @@ export default function (pi: ExtensionAPI): void {
   let wakeQueued = false; // a wake sent as nextTurn waits for the next run: a settle before it keeps `woken`
   let guard: Promise<Guard | string> | undefined; // the copies, kept once loaded; a string = why this try failed
   const opened = new Set<string>(); // tools whose crash breaker is open and was told
+  void loadGuard(); // at load, so the copies come from the install index.ts came from; a failure is tried at each use
 
   function remember(ctx: unknown): void {
     const flag = (ctx as Context | undefined)?.hasUI;
@@ -355,8 +356,8 @@ export default function (pi: ExtensionAPI): void {
     }
   }
 
-  // Review M4: only a load that worked is kept; a failed one (an install replacing guard/ under this Pi) is tried again
-  // at the next use. Node keeps a module that failed to link for the process: then only a restart mends it.
+  // Only a load that worked is kept; a failed one (an install replacing guard/ under this Pi) is tried again at the
+  // next use. Node keeps a module that failed to link for the process: then only a restart mends it.
   async function loadGuard(): Promise<Guard | string> {
     const loading = (guard ??= (async () => {
       try {
