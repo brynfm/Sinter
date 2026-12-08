@@ -10,7 +10,7 @@ from pathlib import Path
 
 import sessions_files  # beside this script: by module, so a test sees the board's write (G10 guard)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import _parse_stamp, RELAY_LOG_HOURS, _stamp
+from sessions_base import _parse_stamp, RELAY_BOARD_LINES, RELAY_LOG_HOURS, _stamp
 
 
 @dataclass(frozen=True)
@@ -51,6 +51,13 @@ def record_relayed(conn: store.Connection, conversation_id: str, ask_id: int, te
     return '', False
 
 
+def unread_answer(conn: store.Connection, conversation_id: str, ask_id: int) -> bool:
+    """An answer waits on that ask, not yet read: a relay now replaces it (put_answer; final review M4)."""
+    with store.classified(conn.path):
+        return conn.execute('SELECT 1 FROM ask_answers WHERE session = ? AND id = ?',
+                            (store.key_of(conn, conversation_id), ask_id)).fetchone() is not None
+
+
 def _cutoff(moment: datetime) -> str:
     return _stamp(moment - timedelta(hours=RELAY_LOG_HOURS))
 
@@ -71,6 +78,23 @@ def mark_typed(conn: store.Connection, at: str) -> int:
         count = conn.execute('UPDATE relayed_answers SET typed_after = ? WHERE typed_after IS NULL', (at,)).rowcount
     prune(conn, at)
     return count
+
+
+def mark_typed_quietly(project: Path, at: str) -> int:
+    """For spoke: mark_typed in a write of its own, opened only when a row waits for it (read first); never an
+    error: a locked database never fails spoke, whose own write has landed (final review M2)."""
+    try:
+        with sessions_files._reading(project) as conn:
+            if conn is None:
+                return 0
+            with store.classified(conn.path):
+                waiting = conn.execute('SELECT 1 FROM relayed_answers WHERE typed_after IS NULL LIMIT 1').fetchone()
+        if waiting is None:
+            return 0
+        with sessions_files._writing(project) as conn:
+            return mark_typed(conn, at)
+    except store.StoreError:
+        return 0
 
 
 def mark_shown(conn: store.Connection, at: str, ids: Collection[int]) -> int:
@@ -133,6 +157,12 @@ def relayed_of(project: Path, now: datetime, names: Mapping[str, str] | None = N
             return [] if conn is None else relay_log(conn, now, names)
     except store.StoreError:
         return []
+
+
+def newest(items: list[RelayedAnswer]) -> list[RelayedAnswer]:
+    """The text board's rows, `items` oldest first: the newest RELAY_BOARD_LINES (final review M3: a no-mod
+    coordinator's log never prunes). The board stamps only these."""
+    return items[-RELAY_BOARD_LINES:]
 
 
 def relay_line(item: RelayedAnswer, width: int) -> str:

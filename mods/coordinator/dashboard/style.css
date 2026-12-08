@@ -175,8 +175,9 @@ button { font: inherit; color: inherit; }
 .needs.later .question, .need-item.later .question { color: var(--text-muted); }
 .ask-summary { margin: 0 0 6px; }
 .ask-summary[hidden] { display: none; }
-.relayed { list-style: none; margin: 0 0 6px; padding: 0; }
+.relayed { list-style: none; margin: 0 0 6px; padding: 0; max-height: 12em; overflow: auto; } /* a long list scrolls */
 .relayed[hidden] { display: none; }
+.relayed li { overflow-wrap: anywhere; } /* words and names from other sessions: a long one never widens the page */
 .dim { color: var(--text-dim); }
 
 /* ---- Header --------------------------------------------------------------------------------------------- */

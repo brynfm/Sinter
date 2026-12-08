@@ -375,8 +375,8 @@ def run_spoke(root: Path, env: Mapping[str, str], now: datetime, typed: bool = F
     _write_own(caller, payload, previous, 'note that the user spoke')
     coordinator = project_coordinator(caller.root) if typed else None
     if coordinator is not None and sessions_remote.is_holder(caller, coordinator, state_of) is True:
-        with _writing(caller.root) as conn:  # j377 G10: the user is at the coordinator window; the next board shows
-            sessions_relayed.mark_typed(conn, _stamp(now))
+        # j377 G10: the user is at the coordinator window; the next board shows the lines as seen.
+        sessions_relayed.mark_typed_quietly(caller.root, _stamp(now))
     if typed and caller.own is not None and caller.own.kind == 'interactive' and sessions_remote.read_remote(
             caller.root).on:
         coordinator = project_coordinator(caller.root)
@@ -721,6 +721,7 @@ def _relay_answer(root: Path, env: Mapping[str, str], now: datetime, who: Who, h
         raise Refusal("--for SESSION --answer ID needs --text: the user's words, word for word.")
     words = free_text('--text', text)
     with _writing(caller.root) as conn:
+        replaced = sessions_relayed.unread_answer(conn, who.session_id, found.id)  # same write as the replace
         written = sessions_relayed.record_relayed(conn, who.session_id, found.id, words, _stamp(now),
                                                   caller.session_id)
     if written is None:  # the ask closed after `held` was read: its usual refusal
@@ -731,7 +732,8 @@ def _relay_answer(root: Path, env: Mapping[str, str], now: datetime, who: Who, h
     _place_back(root, env, now, who, row, found, directory, coordinated, state_of)
     address = send_address(row, directory.sharing(row)) if row is not None else None
     wake = f'Answered a{found.id}: run sessions.py ask --answer a{found.id}.'
-    print(f"Recorded the user's answer to {who.name} a{found.id}. "
+    replacing = f', replacing an earlier one {who.name} had not read' if replaced else ''
+    print(f"Recorded the user's answer to {who.name} a{found.id}{replacing}. "
           + (f'Wake {who.name}: send to {address} the line: {wake}' if address else
              f'{who.name} has no address now: it sees the answer in sessions.py ask when it next runs.'))
     return 0

@@ -10,6 +10,7 @@ import sessions_board
 import sessions_files
 import sessions_handover
 import sessions_merge_proof as proof
+import sessions_base
 import sessions_relayed
 import sessions_store as store
 from helpers import NOW, SID_A, SID_B, SID_C, alive, answer, me, project, put_file, refuse_database
@@ -240,6 +241,72 @@ def test_a_board_stamps_only_the_lines_it_printed(crewed, capsys, monkeypatch):
     monkeypatch.setattr(sessions_relayed, 'mark_shown_quietly', late)
     board(crewed, capsys, hours=1)
     assert [(row['ask_id'], row['shown_at']) for row in logged(crewed)] == [(1, '2026-10-06T21:00:00Z'), (2, None)]
+
+
+def test_a_busy_database_never_fails_spoke(crewed, monkeypatch):
+    """Final review M2: the stamp's write locked after spoke's own write landed: spoke still succeeds, line unmarked."""
+    relayed(crewed)
+    real = sessions_handover._write_own
+
+    def then_locked(*args, **kwargs):
+        real(*args, **kwargs)
+        refuse_database(monkeypatch)
+    monkeypatch.setattr(sessions_handover, '_write_own', then_locked)
+    typed(crewed)
+    monkeypatch.undo()
+    assert [row['typed_after'] for row in logged(crewed)] == [None]
+
+
+def test_a_typed_prompt_with_no_line_to_mark_opens_one_write(crewed, monkeypatch):
+    """Final review M2: read first: with every line already marked, spoke opens its own write and no second."""
+    relayed(crewed)
+    typed(crewed)
+    real, opened = sessions_files._writing, []
+
+    def spy(project_path):
+        opened.append(project_path)
+        return real(project_path)
+    monkeypatch.setattr(sessions_files, '_writing', spy)
+    monkeypatch.setattr(sessions_handover, '_writing', spy)
+    typed(crewed, hours=2)
+    assert len(opened) == 1
+    assert [row['typed_after'] for row in logged(crewed)] == ['2026-10-06T21:00:00Z']
+
+
+def test_the_text_board_shows_the_newest_lines_and_counts_the_rest(crewed, capsys):
+    """Final review M3: text and --brief show the newest RELAY_BOARD_LINES and count the rest; JSON lists all; a text
+    board stamps only the lines it printed."""
+    relayed(crewed)
+    count = sessions_base.RELAY_BOARD_LINES + 2
+    with sessions._writing(project(crewed)) as conn:
+        guns, terrain = store.key_of(conn, SID_A), store.key_of(conn, SID_C)
+        for ask_id in range(2, count + 1):
+            conn.execute('INSERT INTO relayed_answers (at, session, ask_id, question, words, recorder) '
+                         "VALUES (?, ?, ?, 'Why?', 'Because', ?)",
+                         (sessions_base._stamp(NOW + timedelta(minutes=ask_id)), guns, ask_id, terrain))
+    typed(crewed)
+    text = board(crewed, capsys, hours=1)
+    assert '  +2 more (board --json)' in text.splitlines()
+    assert 'guns a1:' not in text and 'guns a2:' not in text
+    assert 'guns a3:' in text and f'guns a{count}:' in text
+    assert [row['shown_at'] is None for row in logged(crewed)] == [True, True] + [False] * (count - 2)
+    capsys.readouterr()
+    assert sessions_board.run_board(crewed, me(crewed, sid=SID_C, pid=102), at(1), state_of=alive, brief=True) == 0
+    brief = capsys.readouterr().out
+    assert '  +2 more (board --json)' in brief.splitlines() and 'guns a2:' not in brief
+    assert len(board(crewed, capsys, hours=1, as_json=True)['relayedAnswers']) == count
+
+
+def test_a_relay_over_an_unread_answer_says_it_replaced_it(crewed, capsys):
+    """Final review M4: put_answer replaces the unread first answer; the second relay's line says so, the first's
+    does not."""
+    ask(crewed, why=QUESTION)
+    capsys.readouterr()
+    assert relay(crewed, 'a1') == 0
+    assert 'replacing' not in capsys.readouterr().out
+    assert relay(crewed, 'a1', text='C, then.') == 0
+    assert "Recorded the user's answer to guns a1, replacing an earlier one guns had not read. " in (
+        capsys.readouterr().out)
 
 
 def test_a_typed_prompt_elsewhere_marks_nothing(crewed):
