@@ -21,7 +21,8 @@
 // Limits (not a sandbox): the folder check reads Pi's start folder and the command's own cd only (not Pi's
 // shellCommandPrefix, not a script's cd); hook and state files stay writable from bash; a nested `pi -p` is its own,
 // unjoined session; an extension before this one that blocks a call or answers a `!` ends the dispatch first.
-// Parser limits it shares: `builtin cd`, aliases, CDPATH, GIT_DIR/GIT_WORK_TREE env, `pwsh -wd`, junctions and links.
+// Parser limits it shares: `builtin cd`, aliases, CDPATH, GIT_DIR/GIT_WORK_TREE env, git `-c core.worktree=...` and
+// `-c alias.x='!...'`, `pwsh -wd`, junctions and links.
 import { spawnSync } from "node:child_process";
 import { readFileSync, unlinkSync, watch, type FSWatcher } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
@@ -61,6 +62,7 @@ const CD_COMMANDS: Record<Shell, Set<string>> = {
 const BACKSLASH = String.fromCharCode(92); // built, never typed
 const LINE_BREAK = String.fromCharCode(10);
 const UNTOLD_FOLDER = String.fromCharCode(0); // gitDirs' fallback: a -C/--git-dir/--work-tree the parse cannot read
+const FOLDER_OPTION = /^(-C|--git-dir|--work-tree)(=|$)/; // git's global options that name a folder
 const CHECK_UNLOADED =
   "Sinter command check could not load: {error}. Shell commands are refused until it loads; it is tried again at each command. If this persists, restart Pi; if it still persists, run `python sinter.py install --apply`.";
 const NO_COMMAND = "Sinter command check: the tool input holds no command text";
@@ -77,6 +79,8 @@ const WOKEN_OUTSIDE =
   "A turn the board started runs commands only in this session's worktree {tree}: cd there first, or leave it for the person.";
 const TREE_UNTOLD =
   "A turn the board started runs commands only in this session's worktree, and Sinter could not tell which folder that is: leave it for the person.";
+const GIT_UNTOLD =
+  "A turn the board started runs git only in this session's worktree {tree}, and Sinter could not tell this git command's folder: an option it does not read comes before -C, --git-dir or --work-tree. Put git's -C first, or run git from the tree without that option.";
 
 type Shell = "bash" | "powershell";
 type CommandCheck = typeof import("./guard/command.ts");
@@ -331,22 +335,37 @@ export default function (pi: ExtensionAPI): void {
     return argv.length > words.length && words.every((word, index) => fold(argv[index]) === word);
   }
 
-  // Review I1: every folder a git command's -C/--git-dir/--work-tree options name (gitDirs on the words up to each
-  // one), not only the one they compose to; null = one sits behind an option gitDirs cannot read (no folder known).
+  // Review I1, N1: the folders a git command uses, as git reads its global options: each -C in turn (git changes
+  // folder at once), then every --git-dir and --work-tree against the last -C folder (git keeps them and resolves them
+  // after every -C: checked with real git); each one given is checked, though the last wins. gitDirs alone reads the
+  // words (no copy of its option list): options read whole when gitDirs still finds `status` appended as the
+  // subcommand; the walk stops at the subcommand, whose own -C is no folder. null (N2) = an option gitDirs does not
+  // read comes before a -C/--git-dir/--work-tree word: git's folder cannot be told.
   function gitFolders(check: CommandCheck, parsed: Parsed, command: Command): string[] | null {
-    const folders = (argv: string[]) =>
-      check.gitDirs({ ...parsed, commands: [{ ...command, argv }], fallbackDir: UNTOLD_FOLDER });
     const argv = command.argv;
-    if (folders([argv[0] ?? "", "status"]).length === 0) return []; // gitDirs reads it as no git command
-    const found = folders(argv);
-    for (let index = 1; index < argv.length; index += 1) {
-      const word = argv[index];
-      const separate = word === "-C" || word === "--git-dir" || word === "--work-tree";
-      if (!separate && !word.startsWith("--git-dir=") && !word.startsWith("--work-tree=")) continue;
-      const upTo = folders([...argv.slice(0, separate ? index + 2 : index + 1), "status"]);
-      if (upTo.length === 0) return null;
-      found.push(...upTo);
+    const folders = (options: string[]) => {
+      const words = [argv[0] ?? "", ...options, "status"];
+      return check.gitDirs({ ...parsed, commands: [{ ...command, argv: words }], fallbackDir: UNTOLD_FOLDER });
+    };
+    if (folders([]).length === 0) return []; // gitDirs reads it as no git command
+    const moves: string[] = []; // the -C options, in order
+    const kept: string[][] = []; // each --git-dir and --work-tree option
+    let index = 1;
+    while (index < argv.length && argv[index].startsWith("-")) {
+      const reads = (size: number) => index + size <= argv.length && folders(argv.slice(1, index + size)).length > 0;
+      const width = [1, 2].find(reads);
+      if (width === undefined) {
+        if (argv.slice(index).some((word) => FOLDER_OPTION.test(word))) return null;
+        break;
+      }
+      const option = argv.slice(index, index + width);
+      if (option[0] === "-C") moves.push(...option);
+      else if (FOLDER_OPTION.test(option[0])) kept.push(option);
+      index += width;
     }
+    const found: string[] = [];
+    for (let end = 2; end <= moves.length; end += 2) found.push(...folders(moves.slice(0, end)));
+    for (const option of kept) found.push(...folders([...moves, ...option]));
     return found;
   }
 
@@ -366,7 +385,8 @@ export default function (pi: ExtensionAPI): void {
       if (isCd(each.argv[0] ?? "", shell) || boardVerb(check, each.argv, shell)) continue;
       if (!within(each.dir)) return refused;
       const git = gitFolders(check, parsed, each);
-      if (git === null || !git.every(within)) return refused;
+      if (git === null) return GIT_UNTOLD.replace("{tree}", () => place?.tree ?? "");
+      if (!git.every(within)) return refused;
     }
     return null;
   }

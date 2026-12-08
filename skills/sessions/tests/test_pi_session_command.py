@@ -31,6 +31,7 @@ def constant(name: str) -> str:
 
 WOKEN_OUTSIDE = constant('WOKEN_OUTSIDE')
 TREE_UNTOLD = constant('TREE_UNTOLD')
+GIT_UNTOLD = constant('GIT_UNTOLD')
 CUSTOM_TYPE = constant('CUSTOM_TYPE')
 
 
@@ -279,11 +280,13 @@ def woken_commands(board: Board) -> list[tuple[str, bool]]:
     ]
 
 
-def assert_woken(board: Board, cases: list[tuple[str, bool]], shell=bash) -> None:
-    """Each (command, refused) on one woken turn; cwd is the main tree."""
+def assert_woken(board: Board, cases: list[tuple[str, bool | str]], shell=bash) -> None:
+    """Each (command, refused) on one woken turn; cwd is the main tree. refused: True = WOKEN_OUTSIDE, a string = that
+    reason, False = runs."""
     results = board.run([start(), woken_turn(), *[shell(command) for command, _ in cases]])
     for (command, refused), result in zip(cases, results[2:]):
-        assert result == ({'block': True, 'reason': board.refused} if refused else None), command
+        reason = board.refused if refused is True else refused
+        assert result == ({'block': True, 'reason': reason} if refused else None), command
 
 
 @needs_node
@@ -383,10 +386,50 @@ def test_woken_every_git_folder_option_checked(tmp_path):
     tree, main = posix(board.tree), posix(Path(board.pi.cwd))
     assert_woken(board, [
         (f'cd {tree} && git --git-dir={main}/.git --work-tree={main} -C {tree} commit -am x', True),
-        (f'cd {tree} && git --attr-source=HEAD -C {main} commit -am x', True),
+        (f'cd {tree} && git --attr-source=HEAD -C {main} commit -am x', git_untold(board)),
         (f'cd {tree} && git -C {tree} --git-dir=.git status', False),
         (f'cd {tree} && git --work-tree {tree} -C {tree}/src status', False),
         (f'cd {tree} && git grep -C 3 x', False),  # a subcommand's own -C is no folder
+    ])
+
+
+def git_untold(board: Board) -> str:
+    return GIT_UNTOLD.replace('{tree}', str(board.tree))
+
+
+@needs_node
+def test_woken_git_dir_and_work_tree_resolve_after_every_c(tmp_path):
+    """Re-review N1, N3: git changes folder at each -C but keeps --git-dir and --work-tree, resolving them against the
+    last -C folder (checked with real git); the last --git-dir wins, so every one given is checked."""
+    board = Board(tmp_path)
+    sub = f'{posix(board.tree)}/sub'
+    main = Path(board.pi.cwd).name  # the main tree beside the session's tree
+    assert_woken(board, [
+        (f'cd {sub} && git --git-dir=../{main}/.git -C .. commit -am x', True),
+        (f'cd {sub} && git --git-dir=../{main}/.git -C .. status', True),
+        (f'cd {sub} && git --git-dir=.git --git-dir=../{main}/.git -C .. status', True),
+        (f'cd {sub} && git --work-tree=../{main} -C .. status', True),
+        (f'cd {sub} && git --work-tree ../../{main} -C .. -C sub status', True),
+        (f'cd {sub} && git --git-dir=.git -C .. status', False),
+        (f'cd {sub} && git -C .. --git-dir=.git status', False),
+        (f'cd {sub} && git -C .. -C sub --work-tree=.. status', False),
+    ])
+
+
+@needs_node
+def test_woken_git_folder_untold_has_its_own_text(tmp_path):
+    """Re-review N2: an option the guard does not read before a -C/--git-dir/--work-tree word (or `--`, which git
+    refuses) leaves the folder untold: refused with its own text; with no such word after it, it runs."""
+    board = Board(tmp_path)
+    tree, main = posix(board.tree), posix(Path(board.pi.cwd))
+    untold = git_untold(board)
+    assert 'put git' in untold.lower() and '-C' in untold
+    assert_woken(board, [
+        (f'cd {tree} && git --attr-source=HEAD grep -C 3 x', untold),
+        (f'cd {tree} && git -- -C {main} status', untold),
+        (f'cd {tree} && git --attr-source=HEAD commit -am x', False),
+        (f'cd {tree} && git -C {tree} --attr-source=HEAD commit -am x', False),
+        (f'cd {tree} && git -C {main} --attr-source=HEAD commit -am x', True),
     ])
 
 
