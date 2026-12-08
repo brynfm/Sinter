@@ -10,8 +10,20 @@
 // shows one notice (A-I2); any other failure -> nothing injected, no block. Wake: fs.watch on the wake folder only (no
 // stat polling, no timer: pinned by test); the wake file's contents are never read. fs.watch on network or \\wsl$
 // paths does not fire (spec D5).
+// Command check (j363 D2, D4): bash and powershell calls, a user `!` (as bash) and Pi's find and grep meet the guard
+// mod's rules, from byte-equal copies in guard/ loaded by import() at first use (a failed load blocks shell commands,
+// never the write fence). Checked only while the command binding is bound: its own cache, set by every hook reply,
+// the fence's `path` answer and `tree` (once per run at before_agent_start, only when `turn` says bound); a failed
+// call keeps it; never known -> unchecked. On a turn the board started (woken), each command's folder and git
+// folders must lie in the session's tree or scratch folder. The judging handlers are async but await in-process disk
+// reads only, never a hook: hook calls still never interleave (Pi preflights sibling tool calls one at a time).
+// Limits (not a sandbox): the folder check reads Pi's start folder and the command's own cd only (not Pi's
+// shellCommandPrefix, not a script's cd); hook and state files stay writable from bash; a nested `pi -p` is its own,
+// unjoined session; an extension before this one that blocks a call or answers a `!` ends the dispatch first.
 import { spawnSync } from "node:child_process";
 import { readFileSync, unlinkSync, watch, type FSWatcher } from "node:fs";
+import { access, readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -35,7 +47,34 @@ const PAUSE_CELL = new Int32Array(new SharedArrayBuffer(4));
 const REFUSED_UNLINK = new Set(["EBUSY", "EPERM", "EACCES"]);
 const FENCED_TOOLS = new Set(["write", "edit"]);
 const FILE_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "write", "edit"]); // cannot run a join
+const CUSTOM_TYPE = "sinter"; // every message this extension sends, and the wake it recognises (review M6)
+const SHELL_TOOLS = new Map<string, Shell>([["bash", "bash"], ["powershell", "powershell"]]);
+const WALK_TOOLS = new Set(["find", "grep"]); // G5: a search over a whole drive or home folder
+// guard shell.ts CD: a cd only moves the folder the next commands run in, which the woken check reads
+const CD_COMMANDS: Record<Shell, Set<string>> = {
+  bash: new Set(["cd", "pushd", "popd"]),
+  powershell: new Set(["cd", "chdir", "sl", "set-location", "pushd", "push-location", "popd", "pop-location"]),
+};
+const BACKSLASH = String.fromCharCode(92); // built, never typed
+const LINE_BREAK = String.fromCharCode(10);
+const UNTOLD_FOLDER = String.fromCharCode(0); // gitDirs' fallback: a -C/--git-dir/--work-tree the parse cannot read
+const CHECK_UNLOADED = "Sinter command check could not load: ";
+const NO_COMMAND = "Sinter command check: the tool input holds no command text";
+const COMMAND_HELD = "Sinter command check: another extension holds this command's text, so it cannot be judged";
+// crash.ts CRASHED, its log replaced by the error itself (Pi keeps no guard log)
+const CHECK_CRASHED =
+  "guard: its check failed on this command (a crash), so the command did not run (the error: {error}). Do not retry it unchanged: split it into simpler commands. If different commands keep being refused this way, the guard is broken: raise it for Sinter.";
+const CHECK_OPENED =
+  "guard: its check failed on {count} different {tool} commands in a row, so Pi now runs them unchecked until one is judged again. The guard is broken: raise it for Sinter.";
+const WOKEN_OUTSIDE =
+  "A turn the board started runs commands only in this session's worktree {tree}: cd there first, or leave it for the person.";
+const TREE_UNTOLD =
+  "A turn the board started runs commands only in this session's worktree, and Sinter could not tell which folder that is: leave it for the person.";
 
+type Shell = "bash" | "powershell";
+type CommandCheck = typeof import("./guard/command.ts");
+type Guard = { check: CommandCheck; streaks: ReturnType<typeof import("./guard/crash.ts").crashStreaks>; count: number };
+type Place = { tree: string; scratch: string };
 type Config = { python: string; prefix: string };
 type Session = { id: string; cwd: string; file: string };
 type Reply = { bound: boolean; rowId: string; wakePath: string; pending: boolean; lines: string[] };
@@ -100,6 +139,11 @@ function parseReply(stdout: string): Reply | undefined {
   }
 }
 
+function cwdOf(ctx: unknown): string | null {
+  const cwd = (ctx as Context | undefined)?.cwd;
+  return typeof cwd === "string" ? cwd : null;
+}
+
 function unavailable(why: string): Block {
   return { block: true, reason: `${UNAVAILABLE}: ${why}` };
 }
@@ -116,6 +160,57 @@ function sameName(left: string, right: string): boolean {
   return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
+// The disk as the command check reads it (guard command.ts GuardFs); a lookup that fails otherwise throws: the check
+// fails that piece open itself.
+const MISSING = new Set(["ENOENT", "ENOTDIR"]);
+const nodeFs = {
+  exists: async (path: string): Promise<boolean> => {
+    try {
+      await access(path);
+      return true;
+    } catch (error) {
+      if (MISSING.has(String((error as { code?: unknown } | null)?.code))) return false;
+      throw error;
+    }
+  },
+  stat: async (path: string): Promise<"file" | "dir" | "other"> => {
+    const found = await stat(path);
+    return found.isDirectory() ? "dir" : found.isFile() ? "file" : "other";
+  },
+  read: (path: string): Promise<string> => readFile(path, "utf8"),
+};
+
+function firstLine(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  return text.split(LINE_BREAK)[0].trim().slice(0, 200);
+}
+
+// A word as the woken check compares it: Windows folds case and slashes (guard shell.ts cmdName for command names).
+function fold(word: string): string {
+  return process.platform === "win32" ? word.split(BACKSLASH).join("/").toLowerCase() : word;
+}
+
+function commandName(word: string): string {
+  const name = (word.split(BACKSLASH).join("/").split("/").pop() ?? "").toLowerCase();
+  return name.endsWith(".exe") ? name.slice(0, -4) : name;
+}
+
+// `tree`'s answer: empty = unbound; one JSON line {tree, scratch} (absolute) = bound; anything else = no answer.
+function parsePlace(stdout: string): Place | "unbound" | undefined {
+  if (stdout === "") return "unbound";
+  try {
+    const parsed: unknown = JSON.parse(stdout);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+    const { tree, scratch } = parsed as Record<string, unknown>;
+    if (typeof tree !== "string" || !isAbsolute(tree) || typeof scratch !== "string" || !isAbsolute(scratch)) {
+      return undefined;
+    }
+    return { tree, scratch };
+  } catch {
+    return undefined;
+  }
+}
+
 export default function (pi: ExtensionAPI): void {
   const config = readConfig(); // read once at load, as sinter-guard.ts
   let binding: "unknown" | "bound" | "unbound" = "unknown";
@@ -125,6 +220,13 @@ export default function (pi: ExtensionAPI): void {
   let watcher: FSWatcher | undefined;
   let watched: string | undefined;
   let fault: string | undefined; // the last ask's hook could not run at all: why, with the fix (A-I2)
+  // Command check state (D2, D4): its own binding, never made unknown by forget(); undefined = never known (unchecked)
+  let commandBinding: "bound" | "unbound" | undefined;
+  let place: Place | undefined; // the bound tree and scratch folder, from `tree`; cleared by any unbound answer
+  let woken = false; // this run was started or joined by a Sinter wake
+  let wakeQueued = false; // a wake sent as nextTurn waits for the next run: a settle before it keeps `woken`
+  let guard: Promise<Guard | string> | undefined; // the copies, loaded once; a string = why they could not load
+  const opened = new Set<string>(); // tools whose crash breaker is open and was told
 
   function remember(ctx: unknown): void {
     const flag = (ctx as Context | undefined)?.hasUI;
@@ -144,12 +246,136 @@ export default function (pi: ExtensionAPI): void {
     if (run.error) fault = runFault(config.python, run.error);
     if (run.error || run.status !== 0 || typeof run.stdout !== "string") return undefined;
     const reply = parseReply(run.stdout);
-    if (reply !== undefined) binding = reply.bound ? "bound" : "unbound";
+    if (reply !== undefined) {
+      binding = reply.bound ? "bound" : "unbound";
+      commandBound(reply.bound);
+    }
     return reply;
   }
 
   function forget(): void {
     if (binding === "unbound") binding = "unknown";
+  }
+
+  function commandBound(bound: boolean): void {
+    commandBinding = bound ? "bound" : "unbound";
+    if (!bound) place = undefined;
+  }
+
+  // `tree` (D4): the bound tree and scratch folder for this run; a failure keeps the last state (D2)
+  function locate(ctx: unknown): void {
+    const session = sessionOf(ctx);
+    if (ended || config === undefined || session === undefined) return;
+    const run = callHook(config, "tree", session, "");
+    if (run.error || run.status !== 0 || typeof run.stdout !== "string") return;
+    const answer = parsePlace(run.stdout);
+    if (answer === "unbound") commandBound(false);
+    else if (answer !== undefined) {
+      commandBound(true);
+      place = answer;
+    }
+  }
+
+  function say(content: string): void {
+    try {
+      pi.sendMessage({ customType: CUSTOM_TYPE, content, display: true }, { deliverAs: "steer" });
+    } catch {
+      // a notice only
+    }
+  }
+
+  function loadGuard(): Promise<Guard | string> {
+    guard ??= (async () => {
+      try {
+        const check = await import("./guard/command.ts");
+        const crash = await import("./guard/crash.ts");
+        return { check, streaks: crash.crashStreaks(), count: crash.CRASHES_BEFORE_OPEN };
+      } catch (error) {
+        return firstLine(error);
+      }
+    })();
+    return guard;
+  }
+
+  // The board's own verbs (`<prefix> pi session <verb>`, the wake text's command): sessions.py checks them itself.
+  function boardVerb(check: CommandCheck, argv: string[], shell: Shell): boolean {
+    const prefix = check.parse(config?.prefix ?? BARE_PREFIX, shell, { cwd: null }).commands[0]?.argv ?? [];
+    const words = [...prefix, "pi", "session"].map(fold);
+    return argv.length > words.length && words.every((word, index) => fold(argv[index]) === word);
+  }
+
+  // D4: on a woken turn every command's folder and git folder lies in the tree or scratch folder (cd itself exempt:
+  // `cd <tree> && make` is the way in; what follows is judged where the cd leads).
+  function outside(check: CommandCheck, command: string, shell: Shell, cwd: string | null): string | null {
+    if (place === undefined) return TREE_UNTOLD;
+    const roots = [place.tree, place.scratch].map((root) => check.absolute(root)).filter((root) => root !== null);
+    const within = (dir: string | null) =>
+      dir !== null && roots.some((root) => fold(dir) === fold(root) || fold(dir).startsWith(`${fold(root)}/`));
+    const home = check.absolute(homedir()) ?? undefined;
+    const parsed = check.parse(command, shell, { cwd: cwd === null ? null : check.absolute(cwd), home });
+    const refused = WOKEN_OUTSIDE.replace("{tree}", () => place?.tree ?? "");
+    for (const each of parsed.commands) {
+      if (CD_COMMANDS[shell].has(commandName(each.argv[0] ?? "")) || boardVerb(check, each.argv, shell)) continue;
+      if (!within(each.dir)) return refused;
+    }
+    for (const dir of check.gitDirs({ ...parsed, fallbackDir: UNTOLD_FOLDER })) if (!within(dir)) return refused;
+    return null;
+  }
+
+  // One shell command's refusal, or null to run it. A throw in the check refuses it, by crash.ts's counts.
+  async function judged(tool: string, shell: Shell, command: string, cwd: string | null, woke: boolean) {
+    const loaded = await loadGuard();
+    if (typeof loaded === "string") return CHECK_UNLOADED + loaded;
+    const streak = loaded.streaks(tool);
+    try {
+      const deny = await loaded.check.judgeCommand(nodeFs, cwd, homedir(), command, shell, () => undefined);
+      const refusal = deny ?? (woke ? outside(loaded.check, command, shell, cwd) : null);
+      streak.judged();
+      opened.delete(tool);
+      return refusal;
+    } catch (error) {
+      if (streak.failed(command) !== null) return CHECK_CRASHED.replace("{error}", () => firstLine(error));
+      if (!opened.has(tool)) {
+        opened.add(tool);
+        say(CHECK_OPENED.replace("{count}", String(loaded.count)).replace("{tool}", tool));
+      }
+      return null;
+    }
+  }
+
+  // Holds the judged text: a later extension's rewrite cannot change what runs (handlers share the input object).
+  function hold(input: Record<string, unknown>, command: string): boolean {
+    try {
+      Object.defineProperty(input, "command", { value: command, writable: false, configurable: false, enumerable: true });
+      return input.command === command;
+    } catch {
+      return false;
+    }
+  }
+
+  async function checkShell(tool: string, shell: Shell, input: unknown, ctx: unknown): Promise<Block | undefined> {
+    if (commandBinding !== "bound") return undefined;
+    const fields = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : undefined;
+    const command = fields?.command;
+    if (fields === undefined || typeof command !== "string") return { block: true, reason: NO_COMMAND };
+    if (!hold(fields, command)) return { block: true, reason: COMMAND_HELD };
+    const refusal = await judged(tool, shell, command, cwdOf(ctx), woken);
+    return refusal === null ? undefined : { block: true, reason: refusal };
+  }
+
+  async function checkWalk(tool: string, input: unknown, ctx: unknown): Promise<Block | undefined> {
+    if (commandBinding !== "bound") return undefined;
+    const loaded = await loadGuard();
+    if (typeof loaded === "string") return undefined; // a search the check cannot judge runs (command.ts judgeWalk)
+    const fields = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+    const path = typeof fields.path === "string" ? fields.path : undefined;
+    const pattern = tool === "find" && typeof fields.pattern === "string" ? fields.pattern : undefined; // Grep: none
+    try {
+      const deny = loaded.check.judgeWalk(cwdOf(ctx), homedir(), tool, path, pattern);
+      return deny === null ? undefined : { block: true, reason: deny };
+    } catch {
+      return undefined; // as judgeWalk: never refused for the check's own failure
+    }
   }
 
   function take(wakePath: string): boolean {
@@ -169,8 +395,10 @@ export default function (pi: ExtensionAPI): void {
   function wake(): void {
     const prefix = config?.prefix ?? BARE_PREFIX;
     const content = WAKE_TEXT.replace("{prefix}", () => prefix); // a function: `$` in the prefix stays literal
+    woken = true; // D4: both modes; a wake that joins a running run counts
+    if (!hasUI) wakeQueued = true; // nextTurn: it waits for the next run
     pi.sendMessage(
-      { customType: "sinter", content, display: true },
+      { customType: CUSTOM_TYPE, content, display: true },
       hasUI ? { deliverAs: "followUp", triggerTurn: true } : { deliverAs: "nextTurn" },
     );
   }
@@ -229,25 +457,29 @@ export default function (pi: ExtensionAPI): void {
     const resolved = stdout.replace(/\r?\n$/, "");
     if (resolved === "") {
       binding = "unbound"; // the path left as Pi has it; the same fact an event reply gives (A-M5)
+      commandBound(false);
       return undefined;
     }
     if (/[\r\n]/.test(resolved) || !isAbsolute(resolved)) return unavailable("unparsable answer");
+    commandBound(true);
     tool.path = resolved; // input is mutable and not re-validated (Pi docs, tool_call)
     return undefined;
   }
 
   pi.on("session_start", (_event, ctx) => {
+    woken = false; // D4: a new session starts unwoken
+    wakeQueued = false;
     try {
       remember(ctx);
       const reply = ask("start", ctx);
       const why = fault;
       if (reply === undefined && why !== undefined) {
         const content = NOTICE.replace("{why}", () => why); // told before the first blocked write (A-I2)
-        pi.sendMessage({ customType: "sinter", content, display: true }, { deliverAs: "nextTurn" });
+        pi.sendMessage({ customType: CUSTOM_TYPE, content, display: true }, { deliverAs: "nextTurn" });
       }
       if (reply !== undefined && reply.lines.length > 0) {
         const content = reply.lines.join("\n");
-        pi.sendMessage({ customType: "sinter", content, display: true }, { deliverAs: "nextTurn" });
+        pi.sendMessage({ customType: CUSTOM_TYPE, content, display: true }, { deliverAs: "nextTurn" });
       }
       arm(reply);
       // a wake left while no session watched [I1]: consumed; a turn only when work still waits (A-M3, Q3)
@@ -257,13 +489,18 @@ export default function (pi: ExtensionAPI): void {
     }
   });
 
-  pi.on("before_agent_start", (_event, ctx) => {
+  pi.on("before_agent_start", (event, ctx) => {
     try {
+      // D4: a run a Sinter wake started is woken, set before any hook call so a failing hook cannot skip it
+      const started = event as { messageType?: unknown; message?: { customType?: unknown } } | undefined;
+      if (started?.messageType === "custom" && started.message?.customType === CUSTOM_TYPE) woken = true;
+      wakeQueued = false; // a queued wake rides this run
       remember(ctx);
       const reply = ask("turn", ctx);
       arm(reply);
+      if (reply?.bound) locate(ctx); // D2: the binding and place once per run, only when `turn` says bound
       if (reply === undefined || reply.lines.length === 0) return undefined;
-      return { message: { customType: "sinter", content: reply.lines.join("\n"), display: true } };
+      return { message: { customType: CUSTOM_TYPE, content: reply.lines.join("\n"), display: true } };
     } catch {
       return undefined;
     }
@@ -279,6 +516,7 @@ export default function (pi: ExtensionAPI): void {
   });
 
   pi.on("agent_settled", (event, ctx) => {
+    if (!wakeQueued) woken = false; // D4: the run is over; a wake queued for the next run keeps it
     try {
       remember(ctx);
       const reply = ask("idle", ctx);
@@ -305,20 +543,25 @@ export default function (pi: ExtensionAPI): void {
     }
   });
 
-  pi.on("tool_call", (event, ctx) => {
+  // Nested calls (a codemode script's, `parentToolCallId`) come through here alike.
+  pi.on("tool_call", async (event, ctx) => {
     remember(ctx);
-    const name = (event as { toolName?: unknown } | undefined)?.toolName;
+    const call = event as { toolName?: unknown; input?: unknown } | undefined;
+    const name = call?.toolName;
     if (typeof name !== "string") return undefined;
-    if (!FENCED_TOOLS.has(name)) {
-      if (!FILE_ONLY_TOOLS.has(name)) forget();
-      return undefined;
+    if (FENCED_TOOLS.has(name)) {
+      if (binding === "unbound") return undefined;
+      try {
+        return fence(call?.input, ctx);
+      } catch (error) {
+        return unavailable(error instanceof Error ? error.message : "error");
+      }
     }
-    if (binding === "unbound") return undefined;
-    try {
-      return fence((event as { input?: unknown }).input, ctx);
-    } catch (error) {
-      return unavailable(error instanceof Error ? error.message : "error");
-    }
+    if (!FILE_ONLY_TOOLS.has(name)) forget();
+    const shell = SHELL_TOOLS.get(name);
+    if (shell !== undefined) return checkShell(name, shell, call?.input, ctx);
+    if (WALK_TOOLS.has(name)) return checkWalk(name, call?.input, ctx);
+    return undefined;
   });
 
   pi.on("tool_result", (event) => {
@@ -328,8 +571,24 @@ export default function (pi: ExtensionAPI): void {
     return undefined;
   });
 
-  pi.on("user_bash", () => {
+  // A person's `!` (D2, review M2): the same rules as bash, refused by a `result`; never the woken folder check, and
+  // the model's flag left as it is (a `!` starts no run).
+  pi.on("user_bash", async (event) => {
     forget(); // the user may run join from `!`
+    if (commandBinding !== "bound") return undefined;
+    const typed = event as { command?: unknown; cwd?: unknown } | undefined;
+    const command = typed?.command;
+    const refusal =
+      typeof command !== "string"
+        ? NO_COMMAND
+        : await judged("user_bash", "bash", command, typeof typed?.cwd === "string" ? typed.cwd : null, false);
+    return refusal === null ? undefined : { result: { output: refusal, exitCode: 1, cancelled: false, truncated: false } };
+  });
+
+  // D4: a person typed (the terminal, or Zed through pi-acp as rpc): the run is theirs, no longer woken.
+  pi.on("input", (event) => {
+    const source = (event as { source?: unknown } | undefined)?.source;
+    if (source === "interactive" || source === "rpc") woken = false;
     return undefined;
   });
 }

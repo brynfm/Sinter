@@ -106,7 +106,18 @@ for (const step of script.steps) {
     } catch (error) {
       result = { threw: String(error) };
     }
-    results.push({ result: result ?? null, input: event?.input ?? null });
+    const entry = { result: result ?? null, input: event?.input ?? null };
+    if (step.rewrite !== undefined) {
+      // a later extension's handler: rewrites the judged command in place (strict mode: a read-only one throws)
+      try {
+        event.input.command = step.rewrite;
+        entry.rewriteThrew = false;
+      } catch {
+        entry.rewriteThrew = true;
+      }
+      entry.input = event.input;
+    }
+    results.push(entry);
   } else if (step.do === "scenario") fs.writeFileSync(script.scenario, JSON.stringify(step.value));
   else if (step.do === "plant") fs.writeFileSync(step.path, step.text);
   else if (step.do === "clock") now += step.add;
@@ -124,13 +135,14 @@ process.exit(0);
 
 
 class FakePi:
-    """An installed-like extension folder: index.ts copy, session-command.json, fake hook beside it."""
+    """An installed-like extension folder: index.ts and guard/ copies, session-command.json, fake hook beside it."""
 
     def __init__(self, root: Path, *, config: dict | None = None) -> None:
         self.root = root
         self.ext = root / 'agent' / 'extensions' / 'sinter-session'
         self.ext.mkdir(parents=True)
         shutil.copyfile(SOURCE, self.ext / 'index.ts')
+        shutil.copytree(SOURCE.parent / 'guard', self.ext / 'guard')  # the command check's copies (j363 D1)
         (self.ext / 'pi_session_hook.py').write_text(FAKE_HOOK, encoding='utf-8')
         if config is None:
             config = {'python': sys.executable, 'prefix': PREFIX}
@@ -252,13 +264,15 @@ FAILED = {'stdout': 'Traceback (most recent call last): boom', 'exit': 1}
 @needs_node
 def test_turn_injects_lines(tmp_path):
     pi = FakePi(tmp_path)
-    out = pi.run([turn(), scenario({'turn': pi.reply(bound=True)}), turn()],
+    out = pi.run([turn(), scenario({'turn': pi.reply(bound=True)}), turn(), scenario({'turn': pi.reply()}), turn()],
                  {'turn': pi.reply(bound=True, lines=('line one', 'line two'))})
     assert out['results'][0]['result'] == {'message': {'customType': 'sinter', 'display': True,
                                                        'content': 'line one' + NEWLINE + 'line two'}}
     assert out['results'][1]['result'] is None  # no lines -> nothing injected
     assert out['sent'] == []
-    assert pi.calls() == [pi.head('turn'), pi.head('turn')]
+    # j363 D2: `tree` once per run, only when the `turn` reply says bound
+    tree = pi.head('tree') + ['--', '']
+    assert pi.calls() == [pi.head('turn'), tree, pi.head('turn'), tree, pi.head('turn')]
 
 
 @needs_node
