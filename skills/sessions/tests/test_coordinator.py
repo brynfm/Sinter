@@ -233,4 +233,4 @@ def test_the_coordinator_never_holds_a_session_for_the_users_spec_or_plan_approv
     from pathlib import Path
     text = ' '.join((Path(sessions.__file__).parent / 'coordinator.md').read_text(encoding='utf-8').split())
     assert 'approves its specs and plans' not in text
-    assert 'its spec and plan pass by independent review' in text
+    assert 'a handover names the work, never a design choice' in text  # j377 spec 3 C: the review clause cut for the cap
