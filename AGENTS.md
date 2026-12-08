@@ -40,9 +40,8 @@ cloud sessions".
 
 ## Google Antigravity
 
-Ask where, clone per the rule. Then INSTALL.md, "Google Antigravity": plan, show the user, `--apply` on yes;
-`--harness antigravity` on every command. Machine list by system: macOS, Linux -> `machine-example.json` with `python3`;
-Windows -> `machine-windows.json` with `python`. Claude Code there too -> ask which, or both.
+Clone per the rule. Then INSTALL.md, "Google Antigravity" (Windows: `machine-windows.json`): plan, show it, `--apply`
+on yes; `--harness antigravity` on every command. Claude Code too -> ask which, or both.
 
 ## Other agents (Codex, Cursor, Gemini CLI, ...)
 
