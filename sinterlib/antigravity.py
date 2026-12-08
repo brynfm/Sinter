@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from sinterlib import apply as applying
-from sinterlib import config, process
+from sinterlib import config, old_install, process
 from sinterlib import plan as planning
 from sinterlib.config import Refusal, Want, context_list_label, posix
 
@@ -151,6 +151,7 @@ def _rules(ctx) -> bytes:
     data = b''.join(_rewritten(part, f'rules/{name}.md') for name, part in config.rule_parts(ctx))
     if not claude_installed(ctx):
         data = _without_claude_tools(data)
+    data = _gemini_home_absolute(ctx, data)  # review M4: PowerShell 5.1 hands python a bare `~` as it is
     size, limit = len(data), _shared('RULES_LIMIT_BYTES')
     if size > limit:
         raise Refusal(f'The rules for Antigravity are {size:,} bytes, {size - limit:,} over the '
@@ -159,6 +160,11 @@ def _rules(ctx) -> bytes:
                       f'Claude-only rules), or drop rules from "rules" in {context_list_label(ctx)}. Nothing was '
                       f'written.')
     return data
+
+
+def _gemini_home_absolute(ctx, data: bytes) -> bytes:
+    """`~/.gemini/` as the absolute home (j391): `~` never expands inside quotes, nor on PowerShell 5.1."""
+    return data.replace(GEMINI_HOME_SHORTHAND, f"{ctx.values['home']}/.gemini/".encode('utf-8'))
 
 
 def example_list(platform: str) -> str:
@@ -289,7 +295,8 @@ def _machine_flag(data: Path) -> str:
 def claude_installed(ctx) -> bool:
     """j391: a Claude install here (its record). The board's command lines and the inbox skill run its sessions.py:
     an Antigravity-only machine gets neither, so no line sends an agent to a Claude install that is not there."""
-    return planning.record_path(Path(ctx.values['claude_config'])).exists()
+    claude_config = Path(ctx.values['claude_config'])  # review M5: an unmigrated old-layout record counts too
+    return planning.record_path(claude_config).exists() or old_install.old_record_file(claude_config) is not None
 
 
 def claude_copy_lines(ctx, items: list) -> list[str]:
@@ -409,9 +416,8 @@ def desired(ctx) -> dict:
     for rel, want in config.skills_wanted(ctx).items():
         if SINTER_SKILL_TEXT.fullmatch(want.source):
             folder = f"{ctx.values['claude']}/skills/{rel.split('/')[1]}".encode('utf-8')  # absolute: `~` in quotes stays
-            gemini = f"{ctx.values['home']}/.gemini/".encode('utf-8')  # j391: same reason; scripts keep theirs
             data = _rewritten(want.data, want.source).replace(SKILL_DIR_VARIABLE, folder)
-            want = Want(data.replace(GEMINI_HOME_SHORTHAND, gemini), want.source)
+            want = Want(_gemini_home_absolute(ctx, data), want.source)  # scripts keep theirs
         out[rel] = want
     interpreter = _interpreter(ctx)
     refuse_spaced_hook_paths(interpreter, ctx.values['claude'], _platform())

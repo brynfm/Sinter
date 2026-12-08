@@ -14,6 +14,7 @@ import pytest
 
 from helpers import ROOT, World
 from sinterlib import antigravity, config, process
+from sinterlib.old_names import OLD_STATE
 
 NOW = datetime(2026, 11, 10, 9, 30, 0)
 INTERPRETER = '/usr/bin/python3'
@@ -473,7 +474,7 @@ def test_rules_agents_md_is_rewritten_concatenation(tmp_path):
     world.sinter_file('rules/two.md', 'see ~/.claude/sinter/x\n')
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one', 'two'], 'harness': 'antigravity'})
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
-    assert installed(world, 'rules/AGENTS.md') == b'A\nsee ~/.gemini/sinter/x\n'
+    assert installed(world, 'rules/AGENTS.md') == f'A\nsee {world.home.as_posix()}/.gemini/sinter/x\n'.encode('utf-8')
 
 
 CLAUDE_TOOL_RULES = ('# Kept\n\nKeep this.\n\nRun `sessions.py\nbusy` first.\n\n- one\n- Edit `~/.claude/settings.json`\n'
@@ -840,10 +841,11 @@ def test_status_header_names_a_recorded_commit(tmp_path):
 SKILL_LOAD_LIMIT_BYTES = 24000
 
 
-def test_example_list_plans_clean_against_the_real_repo(tmp_path):
+@pytest.mark.parametrize('name', ['machine-example.json', 'machine-windows.json'])  # j391 review M6: both lists
+def test_example_list_plans_clean_against_the_real_repo(tmp_path, name):
     world = World(tmp_path)
     plain_temp(world)
-    example = ROOT / 'harness' / 'antigravity' / 'machine-example.json'
+    example = ROOT / 'harness' / 'antigravity' / name
     context = config.load(ROOT, world.env, 'local', machine_file=example,
                           harness=config.HarnessChoice(config.ANTIGRAVITY, False))
     wants = config.desired(context)  # a leftover Claude path or a rules file over the cap refuses here
@@ -855,6 +857,7 @@ def test_example_list_plans_clean_against_the_real_repo(tmp_path):
     assert not over, over  # j215 live: Antigravity loads only the first 24,000 bytes of a SKILL.md
     rules = wants['rules/AGENTS.md'].data  # j391: no Claude install in this world
     assert b'sessions.py' not in rules and b'~/.claude/settings.json' not in rules
+    assert b'~/.gemini' not in rules  # review M4: PowerShell 5.1 hands python a bare `~` as it is
     assert not [rel for rel, want in wants.items() if b'${CLAUDE_SKILL_DIR}' in want.data]
     assert not [rel for rel, want in wants.items()  # j391 part 2: `~` in quotes never expands
                 if rel.startswith('skills/') and rel.endswith('.md') and b'~/.gemini' in want.data]
@@ -877,7 +880,8 @@ def test_example_list_names_only_what_antigravity_can_use(name):
 def test_install_md_antigravity_section():
     text = (ROOT / 'INSTALL.md').read_text(encoding='utf-8')
     section = text.split('## Google Antigravity', 1)[1].split('\n## ', 1)[0]
-    for needed in ('--harness antigravity', 'machine-example.json', '~/.gemini/sinter', 'PYTHON_BASIC_REPL',
+    for needed in ('--harness antigravity', 'machine-example.json', 'machine-windows.json', '~/.gemini/sinter',
+                   'PYTHON_BASIC_REPL',
                    'guard-log', 'guard-stdin.jsonl'):
         assert needed in section, needed
     commands = [line for line in section.splitlines() if re.search(r'(sinter\.py"?|`) ?(install|status)\b', line)]
@@ -1491,6 +1495,18 @@ def test_antigravity_only_install_leaves_out_the_inbox_skill(tmp_path):
     assert code == 0 and installed(world, INBOX_SKILL) == inbox_expected(world), out
 
 
+def test_an_unmigrated_old_claude_install_counts_as_a_claude_install(tmp_path):
+    # j391 review M5: an old-layout Claude record (not yet migrated) is still a Claude install: the inbox skill stays
+    world = World(tmp_path)
+    ag(world)
+    world.live_file('skills/sessions/SKILL.md', 'S')
+    old_record = world.claude / OLD_STATE / 'installed.json'
+    old_record.parent.mkdir(parents=True, exist_ok=True)
+    old_record.write_text('{}', encoding='utf-8')
+    assert antigravity.claude_installed(ag_context(world))
+    assert INBOX_SKILL in config.desired(ag_context(world))
+
+
 def inbox_due(out):
     return [line for line in out.splitlines() if 'sinter-inbox' in line]
 
@@ -1580,6 +1596,17 @@ def test_skill_text_names_gemini_paths_absolute(tmp_path):
         f'{home}/.gemini/y and $HOME/.gemini/sinter/z\n').encode('utf-8')
     assert wants['skills/s/more/step.md'].data == f'Read "{home}/.gemini/sinter/a"\n'.encode('utf-8')
     assert wants['skills/s/s.py'].data == b'print("~/.gemini/x")\n'
+
+
+def test_rules_name_gemini_paths_absolute(tmp_path):
+    # j391 review M4: PowerShell 5.1 hands python a bare `~` as it is: the rules' testing.py line gets the home too
+    world = World(tmp_path)
+    ag(world)
+    world.sinter_file('rules/one.md', 'Run `python ~/.claude/skills/testing/testing.py`; read ~/.gemini/sinter/x\n')
+    home = world.home.as_posix()
+    assert antigravity._rules(ag_context(world)) == (
+        f'Run `python {home}/.gemini/config/plugins/sinter/skills/testing/testing.py`; read {home}/.gemini/sinter/x\n'
+    ).encode('utf-8')
 
 
 def test_skill_commands_quote_the_skill_folder():

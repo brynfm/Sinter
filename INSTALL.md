@@ -166,6 +166,9 @@ Sinter can install into Google Antigravity (CLI and IDE) as a plugin. Each syste
 `machine-example.json` on macOS and Linux, `machine-windows.json` on Windows. From the Sinter folder, run the command
 once to see the plan, then again with `--apply`.
 
+Antigravity alone needs only Git and Python 3.10 or newer (no Claude Code); on macOS, open a new Terminal window after
+installing Python, so `python3` finds the new version.
+
 macOS and Linux, in Terminal:
 
 ```
@@ -218,8 +221,8 @@ If you set this up in Antigravity by hand before (under either name), move the o
 Set `PYTHON_BASIC_REPL=1` in your shell profile. It is a backstop to the guard: a bare `python` then exits at once
 instead of printing an error without end.
 
-Windows: tried in a rehearsal, not yet with a live Antigravity. PowerShell does not expand `~` inside quotes, so a
-command the agent copies from a skill with a quoted `~/.gemini/...` path may fail there.
+Windows: tried in a rehearsal, not yet with a live Antigravity. PowerShell does not always expand `~`, so the install
+writes the skills and rules with your home folder's full path in place of `~/.gemini/`.
 
 `agy plugin validate --strict` runs after `--apply` when `agy` is on PATH. Its result is shown and never blocks the
 install.
