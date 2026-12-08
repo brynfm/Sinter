@@ -10,6 +10,7 @@ import sessions_board
 import sessions_files
 import sessions_handover
 import sessions_merge_proof as proof
+import sessions_relayed
 import sessions_store as store
 from helpers import NOW, SID_A, SID_B, SID_C, alive, answer, me, project, put_file, refuse_database
 from test_ask_remote import QUESTION, WORDS, ask, crewed, relay  # noqa: F401 - crewed: the fixture
@@ -35,9 +36,10 @@ def board(root, capsys, hours=0, as_json=False):
     return json.loads(out) if as_json else out
 
 
-def typed(root, sid=SID_C, pid=102, hours=1):
-    """A prompt the user typed in that session (the mod's `spoke --typed`); its arguments unreadable."""
-    assert sessions_handover.run_spoke(root, me(root, sid=sid, pid=pid), at(hours), typed=True, state_of=alive,
+def typed(root, sid=SID_C, pid=102, hours=1, by_user=True):
+    """A prompt the user typed in that session (the mod's `spoke --typed`; `by_user=False`: a turn no one typed, a
+    remote-driven one); its arguments unreadable."""
+    assert sessions_handover.run_spoke(root, me(root, sid=sid, pid=pid), at(hours), typed=by_user, state_of=alive,
                                        arguments_of=lambda pid: None) == 0
 
 
@@ -174,22 +176,70 @@ def test_an_unseen_line_outlives_the_hours(crewed, capsys):
 
 
 def test_a_seen_line_goes_after_the_hours(crewed, capsys):
+    """Shown at +1 h: gone 49 h after that showing."""
     relayed(crewed)
     typed(crewed)
     assert LINE in board(crewed, capsys, hours=1)
-    assert 'Relayed answers:' not in board(crewed, capsys, hours=49)
-    assert 'relayedAnswers' not in board(crewed, capsys, hours=49, as_json=True)
-    assert sessions.run_ask(crewed, me(crewed), at(49), None, 'Which scope?', None, state_of=alive) == 0
-    assert sessions.run_ask(crewed, me(crewed, sid=SID_C, pid=102), at(49), None, None, None, state_of=alive,
+    assert 'Relayed answers:' not in board(crewed, capsys, hours=50)
+    assert 'relayedAnswers' not in board(crewed, capsys, hours=50, as_json=True)
+    assert sessions.run_ask(crewed, me(crewed), at(50), None, 'Which scope?', None, state_of=alive) == 0
+    assert sessions.run_ask(crewed, me(crewed, sid=SID_C, pid=102), at(50), None, None, None, state_of=alive,
                             for_session='guns', answer='a2', text='The long one.') == 0
     assert [row['ask_id'] for row in logged(crewed)] == [2]  # the relay's own write pruned the seen one
 
 
 def test_a_seen_line_under_the_hours_still_shows(crewed, capsys):
+    """Relayed 60 h before, shown 20 h before: the hours run from the showing, not the relay."""
+    relayed(crewed)
+    typed(crewed, hours=40)
+    board(crewed, capsys, hours=40)
+    assert LINE in board(crewed, capsys, hours=60)
+
+
+def test_a_line_seen_days_after_its_relay_stays_the_hours_after_the_showing(crewed, capsys):
+    """I-1: the user away 4 days; his first prompt back and the mod's automatic board mark the line seen at once,
+    so it must stay RELAY_LOG_HOURS from that showing, whatever its relay's age."""
+    relayed(crewed)
+    typed(crewed, hours=96)
+    board(crewed, capsys, hours=96, as_json=True)  # the mod's tick: stamps shown_at
+    assert [row['shown_at'] for row in logged(crewed)] == ['2026-10-10T20:00:00Z']
+    typed(crewed, hours=143)  # a log write: prunes
+    assert LINE in board(crewed, capsys, hours=143)
+    assert 'Relayed answers:' not in board(crewed, capsys, hours=145)
+
+
+def test_a_typed_prompt_marks_only_the_coordinator_holders_typed_turns(crewed):
+    """M5: the holder's turn no one typed (`spoke` without --typed) leaves the line unmarked."""
+    relayed(crewed)
+    typed(crewed, by_user=False)
+    assert [row['typed_after'] for row in logged(crewed)] == [None]
+
+
+def test_long_words_never_push_out_the_recorder_and_time(crewed, capsys):
+    """M1: the words are cut, never the `(recorder, time)` slot."""
+    ask(crewed, why=QUESTION)
+    long = 'word ' * 39 + 'word.'  # 200 characters
+    assert relay(crewed, 'a1', text=long) == 0
+    line = next(line for line in board(crewed, capsys).splitlines() if 'guns a1:' in line)
+    assert len(line) <= sessions.BOARD_LINE_MAX and '..." (terrain, ' in line and line.endswith(')')
+    assert board(crewed, capsys, as_json=True)['relayedAnswers'][0]['words'] == long
+
+
+def test_a_board_stamps_only_the_lines_it_printed(crewed, capsys, monkeypatch):
+    """M2: a relay and a typed prompt landing between the board's read and its stamp leave that new line unshown."""
     relayed(crewed)
     typed(crewed)
+    real = sessions_relayed.mark_shown_quietly
+
+    def late(*args, **kwargs):
+        with sessions._writing(project(crewed)) as conn:
+            guns, terrain = store.key_of(conn, SID_A), store.key_of(conn, SID_C)
+            conn.execute('INSERT INTO relayed_answers (at, session, ask_id, question, words, recorder, typed_after) '
+                         "VALUES (?, ?, 2, 'Why?', 'Because', ?, ?)", (STAMP, guns, terrain, STAMP))
+        return real(*args, **kwargs)
+    monkeypatch.setattr(sessions_relayed, 'mark_shown_quietly', late)
     board(crewed, capsys, hours=1)
-    assert LINE in board(crewed, capsys, hours=30)
+    assert [(row['ask_id'], row['shown_at']) for row in logged(crewed)] == [(1, '2026-10-06T21:00:00Z'), (2, None)]
 
 
 def test_a_typed_prompt_elsewhere_marks_nothing(crewed):

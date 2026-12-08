@@ -375,7 +375,8 @@ def _stuck_lines(stuck: Sequence[StuckWork], owner: str) -> list[str]:
 
 def format_board(root: Path, caller: Caller, directory: Directory, files: Mapping[str, SessionFile],
                  now: datetime, state_of: Callable[[int, int | None], State] = process_state,
-                 brief: bool = False, env: Mapping[str, str] | None = None) -> str:
+                 brief: bool = False, env: Mapping[str, str] | None = None,
+                 relayed: list[sessions_relayed.RelayedAnswer] | None = None) -> str:
     """One compact page about the caller's project for its coordinator: each session's state, status line, open
     requests (their job lines, never their text) and wait. The coordinator's own row is the header, with its own
     stuck line, requests and wait under it. Every line is cut at BOARD_LINE_MAX characters but the header's
@@ -499,8 +500,10 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         lines.append(f'{_plural(stale, "job")} look{"s" if stale == 1 else ""} finished: jobs --stale')
     orphans = board_orphans(caller.root, directory)  # j219 M10: only when a merge left one
     lines += [BOARD_ORPHANS.format(count=orphans)] if orphans else []
-    relayed = sessions_relayed.relayed_of(caller.root, now, _names_of(directory))  # j377 G10: brief too, for the user to spot a stray
-    lines += ['Relayed answers:', *(f'  {sessions_relayed.relay_line(item)}' for item in relayed)] if relayed else []
+    if relayed is None:  # j377 G10: brief too, for the user to spot a stray; run_board passes the rows it stamps
+        relayed = sessions_relayed.relayed_of(caller.root, now, _names_of(directory))
+    lines += ['Relayed answers:', *(f'  {sessions_relayed.relay_line(item, BOARD_LINE_MAX - 2)}'
+                                    for item in relayed)] if relayed else []
     if brief:
         at_risk = _projects_at_risk(caller.root, now)
         lines += ([f'Stuck work: {len(stuck)} (board)'] if stuck else []) + (
@@ -1115,7 +1118,8 @@ def _names_of(directory: Directory) -> dict[str, str]:
 
 def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[str, SessionFile], now: datetime,
                state_of: Callable[[int, int | None], State] = process_state,
-               env: Mapping[str, str] | None = None) -> dict:
+               env: Mapping[str, str] | None = None,
+               relayed: list[sessions_relayed.RelayedAnswer] | None = None) -> dict:
     """The board as data, for the coordinator mod (`board --json`): format_board's facts, raw (stamps, minutes,
     flags), never a request's text in `sessions` (open jobs and today's carry theirs: the page shows it on a click,
     spec stage 3, R42). The coordinator is described apart and left out of `sessions`."""
@@ -1179,7 +1183,9 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     data['staleJobs'] = len(stale_jobs(caller.root, directory, files, now, commits=False))  # j161 4c, mod: no copy
     if orphans := board_orphans(caller.root, directory):  # j219 M10: the key only when a merge left one
         data['mergeOrphans'] = orphans
-    if relayed := sessions_relayed.relayed_of(caller.root, now, _names_of(directory)):  # j377 G10: the key only when any
+    if relayed is None:  # j377 G10: run_board passes the rows it stamps
+        relayed = sessions_relayed.relayed_of(caller.root, now, _names_of(directory))
+    if relayed:  # the key only when any
         data['relayedAnswers'] = [sessions_relayed.relay_data(item) for item in relayed]
     working: set[str] = set()
     holds_place: dict[str, int] = {}
@@ -1521,11 +1527,12 @@ def run_board(root: Path, env: Mapping[str, str], now: datetime,
     files = load_session_files(caller.root)
     if sessions_gh_closed.clear_closed_quietly(root, env, now, caller, files):  # j189: asks for closed issues clear
         directory, files = build_directory(root, env, now, state_of, caller=caller), load_session_files(caller.root)
-    if as_json:
-        print(json.dumps(board_data(root, caller, directory, files, now, state_of, env)))
+    relayed = sessions_relayed.relayed_of(caller.root, now, _names_of(directory))  # j377 G10: read once, so
+    if as_json:  # the stamp marks only the rows printed (M2)
+        print(json.dumps(board_data(root, caller, directory, files, now, state_of, env, relayed=relayed)))
     else:
-        print(format_board(root, caller, directory, files, now, state_of, brief=brief, env=env))
-    sessions_relayed.mark_shown_quietly(caller.root, _stamp(now))  # j377 G10: after printing; never fails it
+        print(format_board(root, caller, directory, files, now, state_of, brief=brief, env=env, relayed=relayed))
+    sessions_relayed.mark_shown_quietly(caller.root, _stamp(now), relayed)  # after printing; never fails it
     return 0
 
 
