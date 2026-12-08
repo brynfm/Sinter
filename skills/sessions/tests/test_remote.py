@@ -10,7 +10,7 @@ import sessions
 import sessions_remote
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file, crew, me, project,
                      put_file, read_file, write_record)
-from sessions_base import _clock, DATABASE, Refusal, State
+from sessions_base import ACTIVE_MINUTES, _clock, DATABASE, Refusal, _stamp, State
 
 NOT_REMOTE = 'Not remote: ask in your window.\n'
 
@@ -140,7 +140,85 @@ def test_hook_without_claude_pid_never_denies_a_conversation_with_no_record(crew
 
 
 def test_the_deny_says_an_at_pc_question_waits_for_the_users_return():
-    assert "an --at-pc one waits for the user's return" in sessions_remote.DENY_SESSION
+    assert '(an --at-pc one waits for the user at the PC)' in sessions_remote.DENY_SESSION
+
+
+def test_the_deny_names_owner_only_items_and_drops_the_copied_list():
+    """j377 N3: the owner-only list lives in the global rule; the deny names it, never copies it."""
+    assert '(an owner-only item, or one needing the PC: add --at-pc)' in sessions_remote.DENY_SESSION
+    assert 'a push, history, settings' not in sessions_remote.DENY_SESSION
+
+
+def typed(minutes):
+    """The mod's typed stamp `minutes` before NOW (negative = after NOW: mod and Python clocks differ)."""
+    return _stamp(NOW - timedelta(minutes=minutes))
+
+
+def hold(root, sid=SID_A, pid=100, **options):
+    return remote(root, sid=sid, pid=pid, check=True, hold=True, **options)
+
+
+HOLD_OPEN = 'The user typed here lately: ask in your window.\n'
+
+
+def test_hold_opens_when_typed_lately_and_ignores_remote(crewed, capsys):
+    """j377 R1 mod path: the dialog opens on a recent typed prompt even with remote on, and is held with it off."""
+    remote(crewed, 'on')
+    capsys.readouterr()
+    assert hold(crewed, typed_at=typed(5)) == 1
+    assert capsys.readouterr().out == HOLD_OPEN
+    remote(crewed, 'off')
+    capsys.readouterr()
+    assert hold(crewed) == 0
+    assert capsys.readouterr().out == sessions_remote.DENY_SESSION + '\n'
+
+
+def test_hold_denies_an_old_or_absent_stamp(crewed, capsys):
+    assert hold(crewed, typed_at=typed(15)) == 0
+    assert capsys.readouterr().out == sessions_remote.DENY_SESSION + '\n'
+    assert hold(crewed) == 0
+    assert capsys.readouterr().out == sessions_remote.DENY_SESSION + '\n'
+
+
+def test_hold_boundary_and_future_and_unreadable_stamps(crewed, capsys):
+    assert hold(crewed, typed_at=typed(ACTIVE_MINUTES)) == 1  # exactly the window: still lately
+    assert capsys.readouterr().out == HOLD_OPEN
+    assert hold(crewed, typed_at=typed(-2)) == 1  # after NOW: the mod's clock ahead of Python's
+    assert capsys.readouterr().out == HOLD_OPEN
+    assert hold(crewed, typed_at='junk') == 0  # unreadable = absent
+    assert capsys.readouterr().out == sessions_remote.DENY_SESSION + '\n'
+
+
+def test_hold_never_holds_the_coordinator_holder(crewed, capsys):
+    assert hold(crewed, sid=SID_C, pid=102) == 1
+    assert capsys.readouterr().out == HOLD_OPEN
+
+
+def test_hold_agent_prints_the_agent_text(crewed, capsys):
+    assert hold(crewed, typed_at=typed(15), agent=True) == 0
+    assert capsys.readouterr().out == sessions_remote.DENY_AGENT + '\n'
+
+
+def test_hold_flags_go_with_check(crewed):
+    with pytest.raises(Refusal):
+        remote(crewed, check=False, hold=True)
+    with pytest.raises(Refusal):
+        remote(crewed, check=True, typed_at=typed(1))
+    with pytest.raises(Refusal):
+        remote(crewed, check=False, typed_at=typed(1))
+
+
+def test_no_mod_hook_denies_through_the_real_switch(crewed, capsys):
+    """j377 N1 (guard): without the mod the settings hook keeps today's rule, through the real switch."""
+    stdin = json.dumps({'session_id': SID_A, 'hook_event_name': 'PreToolUse', 'tool_name': 'AskUserQuestion'})
+    remote(crewed, 'on')
+    capsys.readouterr()
+    assert hook(crewed, stdin) == 0
+    assert capsys.readouterr().out == denial(sessions_remote.DENY_SESSION)
+    remote(crewed, 'off')
+    capsys.readouterr()
+    assert hook(crewed, stdin) == 0
+    assert capsys.readouterr().out == ''
 
 
 def test_on_or_off_with_hook_is_refused(crewed):

@@ -589,7 +589,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'remote':
         return run_remote(root, env, now, args.action, check=args.check, agent=args.agent,
                           hook=sys.stdin.buffer.read().decode('utf-8-sig', 'replace') if args.hook else None,
-                          buzz=args.buzz)
+                          buzz=args.buzz, hold=args.hold, typed_at=args.typed_at)
     if args.command == 'after-clear':
         return run_after_clear(root, env, sys.stdin.buffer.read().decode('utf-8-sig', 'replace'))
     if args.command == 'adopt':
@@ -1136,6 +1136,9 @@ def build_parser() -> argparse.ArgumentParser:
                      'input on stdin): denies the dialog while remote is in force; never run it yourself')
     how.add_argument('--buzz', action='store_true', help='the coordinator mod: push new asks to the phone')
     remoting.add_argument('--agent', action='store_true', help="with --check: an agent's text (report to the caller)")
+    remoting.add_argument('--hold', action='store_true', help='with --check: hold a question dialog unless the user '
+                          'typed here lately (the mod)')
+    remoting.add_argument('--typed-at', metavar='STAMP', help='with --hold: when the user last typed in this window')
     commands.add_parser('after-clear', help="Claude Code's SessionEnd hook on /clear (hook input on stdin): the "
                                             'conversation after it keeps the session file; never run it yourself')
     checking = commands.add_parser('state', help='is a session running? running, not running (exit 0) or unknown; '
