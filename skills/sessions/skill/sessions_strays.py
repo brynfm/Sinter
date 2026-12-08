@@ -43,6 +43,8 @@ PYTHON_PROGRAM = re.compile(r'python[\d.]*|py')
 # What --stop may end with no tool call's mark: a search, its shell gone, past MANY_HANDLES. Never another program.
 SEARCHES = {'find', 'grep', 'rg', 'ag', 'ack', 'fd', 'du', 'ls', 'tree'}
 SHELLS = {'bash', 'sh', 'zsh', 'dash', 'cmd', 'powershell', 'pwsh', 'conhost', 'tee', 'tail', 'head', 'cat'}
+# Pi's entry script on a node command line: <package>/dist/[bundle/]cli.js (package.json bin.pi), either slash
+PI_CLI = re.compile(r'pi-coding-agent[\\/]dist[\\/](?:[^\\/]+[\\/])*cli\.js\b', re.IGNORECASE)
 WINDOWS_LIST = (
     "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $now = Get-Date; Get-CimInstance Win32_Process | ForEach-Object "
     "{ @{ pid = $_.ProcessId; parent = $_.ParentProcessId; name = $_.Name; handles = $_.HandleCount; command = "
@@ -152,6 +154,20 @@ def claude_above(pid: int, rows: list[Process]) -> int | None:
     by_id = {row.pid: row for row in rows}
     own = by_id.get(pid)
     return None if own is None else _owner(own, by_id)
+
+
+def is_pi(name: str, command: str) -> bool:
+    """Pi: its own exe name (`pi`, `pi.exe`: Pi sets its process title, Linux `comm`), or `node` running Pi's
+    cli.js (Windows: pi.cmd starts node.exe on it)."""
+    short = _short_name(name)
+    return short == 'pi' or (short == 'node' and PI_CLI.search(command) is not None)
+
+
+def pi_above(pid: int, rows: list[Process]) -> int | None:
+    """The nearest Pi process (`is_pi`) above `pid`, `_owner`'s id-reuse rule; None: none, or `pid` unlisted."""
+    by_id = {row.pid: row for row in rows}
+    own = by_id.get(pid)
+    return None if own is None else _nearest_above(own, by_id, lambda row: is_pi(row.name, row.command))
 
 
 def agy_above(pid: int, rows: list[Process]) -> int | None:

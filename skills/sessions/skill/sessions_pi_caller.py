@@ -1,8 +1,9 @@
 """Pi caller (j353 spec D2): who runs a command, after the worker mark. An `agy` above -> none here (the Antigravity
 gate's caller); else a Pi env key -> the Pi context: Claude Code markers too, or no session id -> refused but bare
-`external` and `busy`; else a Pi caller, `pi session <verb>` and bare `external` only. No Pi key -> none (ANTIGRAVITY_
-keys, then Claude Code, as before). Env id = routing, never authentication: a model that drops Pi's keys passes as
-whatever else its env says (spec D2 residuals, Q4). Also the project a Pi caller belongs to (D2 [I6]): its session
+`external` and `busy`; else a Pi caller, `pi session <verb>` and bare `external` only. No Pi key and no Pi process
+above -> none (ANTIGRAVITY_ keys, then Claude Code, as before). Env id = routing, never authentication: a model that
+drops Pi's keys meets the Pi process above it (refused); one whose chain is cut (its parent gone) passes as whatever
+else its env says (spec D2 residuals, Q4). Also the project a Pi caller belongs to (D2 [I6]): its session
 file's header `cwd`, mapped to the main tree. Re-exported by sessions_directory beside `antigravity_decision`.
 Part of sessions.py, one module per area (j207)."""
 
@@ -82,14 +83,19 @@ def _pi_value(env: Mapping[str, str], name: str) -> str:
 
 def pi_context(env: Mapping[str, str], markers: Callable[[], Collection[str]]) -> PiContext:
     """The D2 order after the worker mark: agy above, Pi, ANTIGRAVITY_, Claude Code. `markers` = the ancestor walk
-    ('agy', 'claude' found above), called only when a Pi key is present: no walk for any other caller."""
-    if not any(_pi_key_in(env, name) for name in PI_ENV_MARKERS):
-        return NOT_PI
+    ('agy', 'claude', 'pi' found above), every time: a shell that dropped every Pi key and the mark (`env -i`,
+    `subprocess.run(env={})`) is still Pi's by the Pi process above it, refused PI_NO_EXTENSION (no session id: no
+    row to record on)."""
+    pi_keys = any(_pi_key_in(env, name) for name in PI_ENV_MARKERS)
     found = markers()
+    if not pi_keys and 'pi' not in found:
+        return NOT_PI
     if 'agy' in found:
         return NOT_PI
     if 'claude' in found or any(_pi_key_in(env, name) for name in CLAUDE_ENV_MARKERS):
         return PiContext('refused', PI_BOTH_MARKERS, None)  # covers Claude Code started from a Pi shell too
+    if not pi_keys and not pi_mark(env):
+        return PiContext('refused', PI_NO_EXTENSION, None)
     session = _pi_value(env, PI_SESSION_ENV).strip()
     if not session:
         return PiContext('refused', PI_NO_SESSION_ID, None)

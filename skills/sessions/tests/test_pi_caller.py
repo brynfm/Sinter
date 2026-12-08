@@ -10,16 +10,22 @@ import os
 import pytest
 
 import sessions_directory
+import sessions_external
 import sessions_pi_caller as caller
+import sessions_strays
 from helpers import SID_A, SID_C, START, cli, coordinated, coordinator_file, patch_all, project
 from sessions_base import NOT_SET_UP, Refusal
-from sessions_directory import OUTSIDE_VERBS
+from sessions_directory import OUTSIDE_VERBS, _terminal_only
 from sessions_pi_identity import PI_WORKER_ONLY
+from sessions_strays import Process
 
 PI_SESSION = '7c1e9a20-3b4d-4f5e-8a6b-9c0d1e2f3a4b'
 PI_ENV = {'PI_CODING_AGENT': 'true', 'PI_SESSION_ID': PI_SESSION}
 AG_ENV = {'ANTIGRAVITY_CONVERSATION_ID': 'c1'}
-TEXTS = (caller.PI_ONLY, caller.PI_BOTH_MARKERS, caller.PI_NO_SESSION_ID, OUTSIDE_VERBS)
+TEXTS = (caller.PI_ONLY, caller.PI_BOTH_MARKERS, caller.PI_NO_SESSION_ID, caller.PI_NO_EXTENSION, OUTSIDE_VERBS)
+REAL_MARKERS = getattr(sessions_directory, '_markers_above', None)  # conftest replaces it in every test
+PI_CLI_WINDOWS = 'C:\\npm\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\bundle\\cli.js'  # pi.cmd's
+PI_CLI_POSIX = '/usr/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js'
 
 
 def found(*names):
@@ -52,7 +58,7 @@ def test_order_agy_pi_antigravity_claude(tmp_path, capsys, monkeypatch):
     assert caller.pi_context({**PI_ENV, **AG_ENV}, nothing).kind == 'caller'  # Pi before ANTIGRAVITY_ keys
     claude_only = found('claude')
     assert caller.pi_context({**AG_ENV, 'CLAUDE_CODE_SESSION_ID': SID_A}, claude_only).kind == 'none'
-    assert claude_only.calls == 0  # no Pi key: no walk for this gate
+    assert claude_only.calls == 1  # the walk runs every time: a Pi that dropped its keys is still Pi by its process
     above(monkeypatch, 'agy')
     assert cli(tmp_path, 'status', '--doing', 'x', **PI_ENV) == 2
     assert shown(capsys) == {OUTSIDE_VERBS}
@@ -226,3 +232,87 @@ def test_no_coordinator_refused(tmp_path):
     with pytest.raises(Refusal) as refused:
         caller.pi_project(env, loose)
     assert str(refused.value) == NOT_SET_UP
+
+
+def walk_over(monkeypatch, *names, argv=None):
+    """The gate's real walk over this process, then `names` from its parent upward (each created before its child),
+    never the machine's; `argv` = any process's command line when asked. Returns the pids asked for one."""
+    monkeypatch.setattr(sessions_directory, '_markers_above', REAL_MARKERS)
+    table, pid, created = {}, os.getpid(), 100
+    for index, name in enumerate(('python.exe', *names)):
+        parent = 1000 + index
+        table[pid] = (parent, name, created)
+        pid, created = parent, created - 1
+    asked = []
+
+    def arguments(asked_pid):
+        asked.append(asked_pid)
+        return argv
+    monkeypatch.setattr(sessions_external, '_ancestry', lambda: (table.get, True))
+    monkeypatch.setattr(sessions_external, '_arguments', arguments)
+    return asked
+
+
+PI_ABOVE = {'pi.exe': (('bash.exe', 'pi.exe'), None),
+            'pi': (('bash', 'pi'), None),
+            'node, Windows path': (('bash.exe', 'node.exe'), ['node.exe', PI_CLI_WINDOWS, '--model', 'm']),
+            'node, POSIX path': (('sh', 'node'), ['node', PI_CLI_POSIX])}
+
+
+@pytest.mark.parametrize('case', PI_ABOVE)
+def test_env_free_pi_above_refused_no_extension(tmp_path, capsys, monkeypatch, case):
+    """`env -i`, `subprocess.run(env={})`: every Pi key and the mark dropped; Pi's process above still makes it Pi."""
+    names, argv = PI_ABOVE[case]
+    walk_over(monkeypatch, *names, argv=argv)
+    context = caller.pi_context({}, sessions_directory._markers_above)
+    assert (context.kind, context.reason, context.session_id) == ('refused', caller.PI_NO_EXTENSION, None)
+    assert cli(tmp_path, 'status', '--doing', 'x') == 2
+    assert shown(capsys) == {caller.PI_NO_EXTENSION}
+
+
+def test_env_free_pi_above_with_the_mark_wants_a_session_id(monkeypatch):
+    walk_over(monkeypatch, 'bash', 'pi')
+    context = caller.pi_context({caller.PI_MARK_ENV: 'ab' * 32}, sessions_directory._markers_above)
+    assert (context.kind, context.reason) == ('refused', caller.PI_NO_SESSION_ID)
+    assert caller.pi_allowed(namespace('busy'), context)
+
+
+NOT_PI_ABOVE = {'node, another script': (('bash.exe', 'node.exe'), ['node.exe', 'C:/tools/server/dist/cli.js']),
+                'node, Pi source not dist': (('sh', 'node'), ['node', '/src/pi-coding-agent/src/cli.js']),
+                'node, unreadable': (('bash.exe', 'node.exe'), None),
+                'no Pi': (('cmd.exe', 'explorer.exe'), None),
+                'nothing above': ((), None)}
+
+
+@pytest.mark.parametrize('case', NOT_PI_ABOVE)
+def test_env_free_without_pi_above_stays_the_terminal(tmp_path, capsys, monkeypatch, case):
+    names, argv = NOT_PI_ABOVE[case]
+    walk_over(monkeypatch, *names, argv=argv)
+    assert caller.pi_context({}, sessions_directory._markers_above) == caller.NOT_PI
+    cli(tmp_path, 'status', '--doing', 'x')
+    assert shown(capsys) == set()
+
+
+def test_command_line_asked_for_node_only(monkeypatch):
+    """The cheap walk stays cheap: one command-line read per node above, none for any other process."""
+    assert walk_over(monkeypatch, 'bash.exe', 'claude.exe', 'explorer.exe') == []
+    assert sessions_external.markers_here() == {'claude'}
+    asked = walk_over(monkeypatch, 'bash', 'node', argv=['node', PI_CLI_POSIX])
+    assert sessions_external.markers_here() == {'pi'}
+    assert asked == [1001]
+
+
+def pi_rows(name, command):
+    """python <- bash <- `name` running `command`, this process at the bottom, as the full lister reads it."""
+    return [Process(7, 1, name, 100.0, None, command), Process(8, 7, 'bash.exe', 50.0, None, 'bash.exe -c python'),
+            Process(os.getpid(), 8, 'python.exe', 1.0, None, 'python.exe sessions.py')]
+
+
+def test_terminal_only_refuses_with_pi_above():
+    for name, command in (('pi', 'pi'), ('pi.exe', 'pi.exe'), ('node.exe', f'"C:/node/node.exe" "{PI_CLI_WINDOWS}"'),
+                          ('node', f'node {PI_CLI_POSIX} -c')):
+        with pytest.raises(Refusal, match='own terminal'):
+            _terminal_only({}, processes=lambda rows=pi_rows(name, command): rows)
+    _terminal_only({}, processes=lambda: pi_rows('node.exe', 'node.exe C:/tools/server/dist/cli.js'))  # not Pi
+    assert sessions_strays.pi_above(os.getpid(), pi_rows('pi', 'pi')) == 7
+    assert sessions_strays.pi_above(os.getpid(), pi_rows('bash', 'bash')) is None
