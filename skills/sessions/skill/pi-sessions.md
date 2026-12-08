@@ -39,7 +39,7 @@ Row = outside row like an Antigravity chat (`ag`): one implementation, `sessions
 - Extension watches the folder (`fs.watch`), consumes the file, sends one follow-up turn "run ... pi session inbox". Network or `\\wsl$` paths do not fire. No UI -> next turn, no trigger.
 
 ## Extension and hook (what a Pi session gets)
-- Files `<Pi agent dir>/extensions/sinter-session/`: `index.ts`, `pi_session_hook.py` (read-only DB, budget < 1 s, any error = nothing injected), `outside_hook_core.py`, `outside_hook_cost.py` (cost parser), `session-command.json`.
+- Files `<Pi agent dir>/extensions/sinter-session/`: `index.ts`, `joins.ts` and `guard/` (command check), `pi_session_hook.py` (read-only DB, budget < 1 s, any error = nothing injected), `outside_hook_core.py`, `outside_hook_cost.py` (cost parser), `session-command.json`.
 - Events: start, turn (busy; briefing once per name; "N new", "work cleared" lines), heartbeat, idle (busy off, cost), end (successor mark). Lines come once per notify key.
 - Cost: shown only (board `costToday`, `pi models` "Pi sessions this month"). Never in worker caps or `provider_spend`.
 
@@ -52,13 +52,16 @@ Row = outside row like an Antigravity chat (`ag`): one implementation, `sessions
 
 ## Command checks (joined, bound Pi with the extension)
 - bash, powershell, `!` commands and Pi's `find`/`grep` tools meet the same command rules as Claude sessions (same rule code, copies in the extension folder; refusal text opens with one Sinter line, and G6's `ask --run` advice gets the `pi session status --stuck "<what>" --on user` form). Checked only while the row is bound; no hook spawn per command.
-- Turns the board started (wakes): commands run only in the row's tree or scratch folder (`cd` into the tree first; `git -C`, `--git-dir`, `--work-tree` folders too). A person typing (TUI, Zed) ends that. The board's own `pi session <verb>` commands are exempt.
-- Restart mark: the extension sets `SINTER_PI_MARK` at load; the hook records its hash. A Pi started without the extension (`-ne`) or before install is refused every `pi session` verb (restart Pi) and shows `(no extension: restart Pi)` on the board; the coordinator clears it no work.
+- Turns the board started (wakes): commands run only in the row's tree or scratch folder (`cd` into the tree first; `git -C`, `--git-dir`, `--work-tree` folders too). Pi's shell starts in the main tree each call, so that `cd` must surely take effect: existing folder; bash joins it with `&&`, PowerShell with `;` or `&&`; no pipe, `&` or earlier `||` around it; no bare drive word (`D:`); joiners unreadable (heredoc, subshell, block) -> refused. A check crash refuses there whatever the streak. A person typing (TUI, Zed) ends the woken turn. The board's own `pi session <verb>` commands are exempt.
+- Restart mark: the extension sets `SINTER_PI_MARK` at load; the hook records its hash. A Pi started without the extension (`-ne`) or before install is refused every `pi session` verb (restart Pi) and shows `(no extension: restart Pi)` on the board; its board verbs are refused, so no work reaches it.
 - Limits:
   - Not a sandbox: rules read command text; a determined model can get round them.
-  - MCP and other extensions' tools unchecked. Pi subagent children unchecked (v1).
-  - A Pi started with `-ne` runs unchecked until it next acts on the board.
+  - Folder check judges where a command runs, not what it touches: path arguments and redirections reach anywhere (`cd <tree> && rm -rf ../other/x` runs), so do other programs' folder options (`make -C`, `env -C`).
+  - MCP and other extensions' tools unchecked. Pi subagent children unchecked (v1). An earlier extension that blocks a call or answers a `!` ends the dispatch before the check.
+  - A Pi started with `-ne` runs unchecked until it next acts on the board. A run that joins is unchecked until its next hook reply.
+  - Typed turns: after `CRASHES_BEFORE_OPEN` (guard `crash.ts`) different commands crash the check, that tool runs unchecked until one is judged; a `cd` is trusted as written. `find`/`grep` run when the check cannot load or throws.
   - Folder check reads the start folder and the command's own `cd` only; Pi's `shellCommandPrefix` is not read.
+  - macOS: a Pi shell with every Pi key and the mark dropped (`env -i`) passes as the person's terminal (Pi above a caller is found on Windows and Linux only).
   - Parser limits: builtin `cd` forms, aliases, `CDPATH`, `GIT_DIR`/`GIT_WORK_TREE` env, `pwsh -wd`, junctions, `git -c core.worktree` or alias.
   - Hook and state files stay writable from bash.
   - A nested `pi -p` is its own unjoined session.
