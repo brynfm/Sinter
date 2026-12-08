@@ -440,6 +440,11 @@
           "why": "several Claude Code sessions in one working tree: Sinter's own way of working"
         },
         {
+          "source": "skills/stacks/skill/pieces/local-model-runners.md",
+          "action": "drop",
+          "why": "a model server on the user's own machine, set up through Sinter's scripts for Pi: nothing chat can run"
+        },
+        {
           "path": "pieces/sqlite-sqlalchemy-alembic.md",
           "source": "skills/stacks/skill/pieces/sqlite-sqlalchemy-alembic.md",
           "action": "copy"

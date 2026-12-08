@@ -775,7 +775,8 @@ def test_the_stacks_index_lists_the_packed_entries_only(real):
 
 STACKS_EXCLUDED = {'stacks/claude-tooling.md', 'pieces/shared-tree-sessions.md', 'stacks/local-data-web-app.md',
                    'pieces/dash.md', 'pieces/plotly.md', 'pieces/clientside-js-module.md',
-                   'pieces/design-tokens-mirror.md', 'pieces/thin-callbacks-pure-core.md'}  # + contribute, integrate
+                   'pieces/design-tokens-mirror.md', 'pieces/thin-callbacks-pure-core.md',
+                   'pieces/local-model-runners.md'}  # + contribute, integrate
 SESSIONS_KEPT = {'stacks/dashboard.md', 'stacks/presentation.md', 'stacks/recurring-report.md'}
 
 
