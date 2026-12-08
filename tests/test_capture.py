@@ -9,8 +9,11 @@ from sinterlib import config, pack
 def test_home_rules_assemble_in_list_order_a_blank_line_apart():
     # The capture test this replaced (fixture of the live file, 2026-10-14) retired 2026-10-17: Sinter is the source.
     context = config.load(ROOT, {'USERPROFILE': 'C:/Users/X'}, 'home')
+    tier = config.machine_profile(context).get('tier')  # j394: the agents rule keeps only that tier's row set
     parts = [config.render_profile(context) if name == config.PROFILE_RULE else  # A-F9: rendered, no rules/ file
              (ROOT / 'rules' / f'{name}.md').read_bytes().replace(b'\r\n', b'\n') for name in context.machine['rules']]
+    parts = [config.agents_for_tier(part, tier) if name == config.AGENTS_RULE else part
+             for name, part in zip(context.machine['rules'], parts)]
     assert config.assemble_rules(context) == b''.join(parts)
     assert all(part.endswith(b'\n\n') for part in parts[:-1])  # else a heading runs into the rule before it
 

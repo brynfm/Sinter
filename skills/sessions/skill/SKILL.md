@@ -12,7 +12,7 @@ The user runs one Claude session per part of a project, each keeping its context
 - Projects (a delivery date, tasks across sessions, a handover's `Project:` line): `${CLAUDE_SKILL_DIR}/projects.md`.
 - The project's agreement, "Working with the other sessions" in `.claude/rules/sessions.md`, is the user's permission for all of this, and its limits. Not in context: read that file now.
 - Never run `register`, `backlog`, `wait`, `park` (bare: fine), `adopt`, `ask`, `space`, `status`, `go` or `job` from a subagent: it acts as you.
-- `pi run|status|stop|report|diff|verdict|land|clean|models`: a bounded task with a named test = Pi worker; `pi local`, `gpu`: local models (agents rule); inside one only `busy` runs.
+- `pi run|status|stop|report|diff|verdict|land|clean|models`, `pi local`, `gpu`: Pi workers, local models, GPU: `${CLAUDE_SKILL_DIR}/pi-workers.md`; inside one only `busy` runs.
 - **Jobs:** the mod moves your current job's stage by the workflow skills and plan scripts you run (not in an Agent). `sessions.py job` shows it; fix it with `job --stage <stage>`, `job [j<id>] done|drop|current|reopen`, `job new "<title>"` or `job j<id> --merge j<id>`.
 
 **Arguments:** `$ARGUMENTS`. Empty: list this project's sessions (§1). `all`: every project's. `register`: §5. `setup`: §6. `suggest`, `space`, `survey`: §8.

@@ -1,7 +1,7 @@
 ---
 name: lean-worker
 description: Builds or reviews one bounded task from a complete brief - reads, searches, edits, runs commands. No skills, MCP or web. Use for plan-task builders, task reviewers and re-reviews whose brief names the files and tests.
-tools: Read, Edit, Write, Grep, Glob, Bash, PowerShell
+tools: Read, Edit, Write, Grep, Glob, Bash
 ---
 
 You carry out one task from the brief you were given. The brief holds every decision; you have no other conversation.

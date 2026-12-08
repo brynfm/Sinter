@@ -21,9 +21,12 @@ def flat(data: bytes) -> str:
     return ' '.join(data.decode('utf-8').split())
 
 
+AGENTS_STUB = '# Agents\n\nA.\n\n`full` tier F.\n\n| f |\n\n`standard` tier S.\n\n| s |\n\nB.\n'  # j394: both tier markers
+
+
 def rendered(tmp_path, profile=None, rules=('profile', 'agents')) -> str:
     world = World(tmp_path)
-    world.sinter_file('rules/agents.md', '# Agents\n\nA.\n')
+    world.sinter_file('rules/agents.md', AGENTS_STUB)
     machine = {'root': '{home}/dev', 'rules': list(rules)}
     if profile is not None:
         machine['profile'] = profile
@@ -36,7 +39,7 @@ def test_a_profile_that_reviews_no_code_says_the_moved_sentences(tmp_path):
     assert text.startswith('# Profile ') and MOVED in text and 'reads code' not in text
     assert 'Plan tier: full: use that row set in the agents rule.' in text
     assert 'Languages the user knows: Python, Rust. No other language from thin air.' in text
-    assert text.endswith('# Agents A.')
+    assert text.endswith('# Agents A. `full` tier F. | f | B.')
 
 
 def test_a_profile_that_reviews_code_points_at_the_diff(tmp_path):
@@ -153,6 +156,46 @@ def test_the_autonomous_fable_line_sits_under_the_full_table():
             '`sessions.py ask --job jN`; builders, task reviews, re-reviews unchanged.')
     assert line in full
     assert 'Autonomous project' not in standard
+
+
+def tiered(tmp_path, tier=None, agents=None) -> str:
+    # j394: the agents rule (default: the shipped one) assembled for a machine of `tier` (None: a profile without one)
+    world = World(tmp_path)
+    world.sinter_file('rules/agents.md', agents or (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8'))
+    world.machine({'root': '{home}/dev', 'rules': ['profile', 'agents'],
+                   'profile': {'tier': tier} if tier else {'reviews_code': False}})
+    return config.assemble_rules(config.load(world.sinter, world.env, 'home')).decode('utf-8')
+
+
+FULL_HEADER, STANDARD_HEADER = '`full` tier (Max 20x', '`standard` tier (Pro'
+FULL_ROW, STANDARD_ROW = '| The same, for the most demanding work', '| Review of a spec or plan, or final whole-branch'
+
+
+def test_a_full_tier_machine_gets_only_the_full_row_set(tmp_path):
+    text = tiered(tmp_path, 'full')
+    assert FULL_HEADER in text and FULL_ROW in text and 'Autonomous project: spec/plan review' in text
+    assert STANDARD_HEADER not in text and STANDARD_ROW not in text
+    assert 'Effort by task; pass it on every agent' in text and '`standard` tier: `high`' in text  # shared text stays
+
+
+def test_a_standard_tier_machine_gets_only_the_standard_row_set(tmp_path):
+    text = tiered(tmp_path, 'standard')
+    assert STANDARD_HEADER in text and STANDARD_ROW in text
+    assert FULL_HEADER not in text and FULL_ROW not in text and 'Autonomous project: spec/plan review' not in text
+    assert text.index('One row set, by the profile rule') < text.index(STANDARD_HEADER) < text.index('Effort by task')
+
+
+def test_a_machine_without_a_tier_keeps_both_row_sets(tmp_path):
+    text = tiered(tmp_path)
+    assert FULL_HEADER in text and STANDARD_HEADER in text
+    assert (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8').replace('\r\n', '\n') in text
+
+
+@pytest.mark.parametrize('tier', config.TIERS)
+def test_a_tier_with_a_marker_missing_is_refused(tmp_path, tier):
+    with pytest.raises(config.Refusal) as refused:
+        tiered(tmp_path, tier, agents='# Agents\n\n`full` tier F.\n\n| f |\n\nA.\n')
+    assert '`standard` tier' in str(refused.value) and 'Nothing was written' in str(refused.value)
 
 
 def test_every_list_with_rules_names_the_profile_first():

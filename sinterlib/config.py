@@ -28,6 +28,10 @@ SANDBOX_RULE = 'sandbox'  # rules/sandbox.md: how to work when Bash is sandboxed
 PROFILE_RULE, PROFILE_HEADING = 'profile', '# Profile'
 PROFILE_READERS = ('agents', 'working-with-the-user', 'languages')  # rules pointing at it: a list naming one gets it
 TIERS = ('full', 'standard')  # rules/agents.md's row sets
+AGENTS_RULE = 'agents'
+# j394: a machine with a tier gets only its own row set; block = marker line .. line before the next block's marker
+# (full), marker .. first blank line after its table's last row (standard)
+TIER_MARKERS = {'full': b'`full` tier', 'standard': b'`standard` tier'}
 PROFILE_SHAPE = '{"reviews_code": true or false, "tier": "full" or "standard", "languages": ["Python", ...]}'
 REVIEWS_CODE_LINES = {
     False: ('The user does not write or review code, nor long technical documents. Done = proven by checks Claude ran '
@@ -778,9 +782,12 @@ def rule_parts(ctx: Context) -> list[tuple[str, bytes]]:
             continue
         path = ctx.sinter / 'rules' / f'{name}.md'
         try:
-            parts.append((name, path.read_bytes().replace(b'\r\n', b'\n')))
+            data = path.read_bytes().replace(b'\r\n', b'\n')
         except OSError:
             raise Refusal(f'Rule part "{name}" is missing: {posix(path)}.') from None
+        if name == AGENTS_RULE:
+            data = agents_for_tier(data, machine_profile(ctx).get('tier'), path)
+        parts.append((name, data))
     own = own_rules(ctx)
     if own is not None:
         if parts and not parts[-1][1].endswith(b'\n'):  # its first heading starts a line
@@ -789,6 +796,30 @@ def rule_parts(ctx: Context) -> list[tuple[str, bytes]]:
         check_own_rules(own, data.decode('utf-8'))
         parts.append((OWN_PART, data))
     return parts
+
+
+def agents_for_tier(data: bytes, tier: str | None, path: Path | None = None) -> bytes:
+    """The agents rule without the other tier's block; `tier` None -> unchanged. Refusal when a marker line is missing."""
+    if tier is None:
+        return data
+    starts = {}
+    for name, marker in TIER_MARKERS.items():
+        at = data.find(b'\n' + marker)
+        if at < 0:
+            where = f' in {posix(path)}' if path else ''
+            raise Refusal(f'The agents rule has no line starting "{marker.decode()}"{where}: cannot keep only the '
+                          f'"{tier}" row set. Nothing was written.')
+        starts[name] = at + 1
+    full_start, standard_start = starts['full'], starts['standard']
+    if standard_start < full_start:
+        raise Refusal('The agents rule holds its `standard` row set before its `full` one: cannot keep only the '
+                      f'"{tier}" row set. Nothing was written.')
+    if tier == 'standard':
+        return data[:full_start] + data[standard_start:]
+    first_row = data.find(b'\n|', standard_start)
+    blank = -1 if first_row < 0 else data.find(b'\n\n', first_row + 1)  # the newline ending the table's last row
+    end = len(data) if blank < 0 else blank + 2
+    return data[:standard_start] + data[end:]
 
 
 def machine_profile(ctx: Context) -> dict:
