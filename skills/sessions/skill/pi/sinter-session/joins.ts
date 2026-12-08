@@ -1,13 +1,13 @@
 // What joins a shell line's top-level commands (&&, ||, ;, |, &), for index.ts's woken-turn cd check: the guard
 // parser (guard/shell.ts) lists a line's commands but not what joins them. Reads a plain line only: words, quotes,
 // escapes, redirections, and in bash `$( )`, `${ }`, `<( )` and backticks inside a word. Anything else (a heredoc, a
-// subshell or group, a compound keyword, `!`, a PowerShell block, subexpression or here-string, an unclosed quote) ->
-// null: the joiners are unknown. Runs nothing, reads no `$`.
+// subshell or group, a compound keyword, `!`, bash `$'...'` or `$"..."`, a PowerShell block, subexpression or
+// here-string, an unclosed quote) -> null: the joiners are unknown. Runs nothing, reads no `$`.
 
 export type Shell = "bash" | "powershell";
-// first: the command's first word as written (quotes kept); after: what joins it to the next command, "" for the last.
-// A line break joins as ";"; a trailing ; or & joins nothing.
-export type Joined = { first: string; after: string };
+// words: the command's words as written (quotes kept; a redirection kept as written, as one word or two); after: what
+// joins it to the next command, "" for the last. A line break joins as ";"; a trailing ; or & joins nothing.
+export type Joined = { words: string[]; after: string };
 
 const BACKSLASH = String.fromCharCode(92); // built, never typed
 const BACKTICK = String.fromCharCode(96);
@@ -20,6 +20,7 @@ const BASH_COMPOUND = new Set([
 ]);
 const POWERSHELL_UNREAD = new Set(["(", ")", "{", "}"]); // the guard parser reads these as `;`: blocks and groupings
 const REDIRECT_TAIL = new Set([">", "<", "&", "|"]); // >>, >&, >|, <&, <>, <<<, 2>&1
+const QUOTES = new Set(["'", '"']);
 
 const escapeOf = (shell: Shell): string => (shell === "bash" ? BACKSLASH : BACKTICK);
 
@@ -32,7 +33,7 @@ const endOfBacktick = (text: string, at: number): number => {
 };
 
 // The index after the bracket that closes the one at `at` (`(` or `{`), quotes and escapes skipped; -1: none, or a
-// heredoc inside (its body is not read here).
+// heredoc, `$'...'` or `$"..."` inside (not read here).
 const closeOf = (text: string, at: number, shell: Shell): number => {
   const open = text[at];
   const close = open === "(" ? ")" : "}";
@@ -40,6 +41,7 @@ const closeOf = (text: string, at: number, shell: Shell): number => {
   for (let index = at; index < text.length; index += 1) {
     const character = text[index];
     if (character === escapeOf(shell)) index += 1;
+    else if (shell === "bash" && character === "$" && QUOTES.has(text[index + 1] ?? "")) return -1;
     else if (character === "'" || character === '"') {
       const end = character === "'" ? text.indexOf("'", index + 1) : endOfDouble(text, index, shell);
       if (end < 0) return -1;
@@ -97,6 +99,7 @@ const piece = (text: string, at: number, shell: Shell): number => {
     const end = endOfBacktick(text, at);
     return end < 0 ? -1 : end + 1;
   }
+  if (character === "$" && QUOTES.has(next)) return -1; // $'...' takes backslash escapes, $"..." is translated
   if (["$", "<", ">"].includes(character) && next === "(") return closeOf(text, at + 1, shell);
   if (character === "$" && next === "{") return closeOf(text, at + 1, shell);
   if (character === "(" || character === ")") return -1;
@@ -107,24 +110,21 @@ const piece = (text: string, at: number, shell: Shell): number => {
 
 export const joins = (text: string, shell: Shell): Joined[] | null => {
   const out: Joined[] = [];
-  let first = "";
+  let words: string[] = [];
   let word = "";
-  let words = 0;
   const endWord = (): boolean => {
     if (word === "") return true;
-    const compound = words === 0 && shell === "bash" && BASH_COMPOUND.has(word);
-    if (words === 0) first = word;
-    words += 1;
+    const compound = words.length === 0 && shell === "bash" && BASH_COMPOUND.has(word);
+    words.push(word);
     word = "";
     return !compound;
   };
   // false: a form not read here, or a joiner with no command before it
   const join = (joiner: string): boolean => {
     if (!endWord()) return false;
-    if (words === 0) return joiner === NEWLINE; // a blank line, or a line break after &&, || or |
-    out.push({ first, after: joiner === NEWLINE ? ";" : joiner });
-    first = "";
-    words = 0;
+    if (words.length === 0) return joiner === NEWLINE; // a blank line, or a line break after &&, || or |
+    out.push({ words, after: joiner === NEWLINE ? ";" : joiner });
+    words = [];
     return true;
   };
   let index = 0;
@@ -155,7 +155,9 @@ export const joins = (text: string, shell: Shell): Joined[] | null => {
     } else if (character === NEWLINE || character === ";") joiner = character;
     else if (character === "|") joiner = next === "|" ? "||" : "|";
     else if (character === "&" && next === "&") joiner = "&&";
-    else if (character === "&" && !(shell === "powershell" && word === "" && words === 0)) joiner = "&"; // not a call
+    else if (character === "&" && !(shell === "powershell" && word === "" && words.length === 0)) {
+      joiner = "&"; // a PowerShell & before any word is a call, not a joiner
+    }
     if (joiner !== "") {
       if (!join(joiner)) return null;
       index += joiner.length + (shell === "bash" && joiner === "|" && next === "&" ? 1 : 0); // bash |& pipes too
@@ -165,7 +167,7 @@ export const joins = (text: string, shell: Shell): Joined[] | null => {
     index += size;
   }
   if (!endWord()) return null;
-  if (words > 0) out.push({ first, after: "" });
+  if (words.length > 0) out.push({ words, after: "" });
   else if (out.length > 0) {
     const last = out[out.length - 1];
     if (last.after !== ";" && last.after !== "&") return null; // a line that ends in &&, || or |

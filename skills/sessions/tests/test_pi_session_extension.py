@@ -127,6 +127,8 @@ for (const step of script.steps) {
   else if (step.do === "sleep") await sleep(step.ms);
   else if (step.do === "until") {
     for (let waited = 0; sent.length < step.count && waited < step.ms; waited += 20) await sleep(20);
+  } else if (step.do === "untilFile") {
+    for (let waited = 0; !fs.existsSync(step.path) && waited < step.ms; waited += 20) await sleep(20);
   } else if (step.do === "exists") results.push({ exists: fs.existsSync(step.path) });
   else if (step.do === "unlinkFail") unlinkFailures.splice(0, unlinkFailures.length, ...step.codes);
   else if (step.do === "sendThrows") sendThrows = step.count;
@@ -242,6 +244,11 @@ def scenario(value: dict) -> dict:
 
 def wait_for(count: int) -> dict:
     return {'do': 'until', 'count': count, 'ms': 5000}
+
+
+def wait_for_file(path: Path, ms: int = 20_000) -> dict:
+    """Until the file exists, or ms passed (a bound for a loaded machine, never a pause the test relies on)."""
+    return {'do': 'untilFile', 'path': str(path), 'ms': ms}
 
 
 def pause(ms: int = 400) -> dict:

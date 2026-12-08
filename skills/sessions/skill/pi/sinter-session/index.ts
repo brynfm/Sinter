@@ -56,7 +56,7 @@ const PAUSE_CELL = new Int32Array(new SharedArrayBuffer(4));
 const REFUSED_UNLINK = new Set(["EBUSY", "EPERM", "EACCES"]);
 const FENCED_TOOLS = new Set(["write", "edit"]);
 const FILE_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "write", "edit"]); // cannot run a join
-const CUSTOM_TYPE = "sinter"; // every message this extension sends, and the wake it recognises (review M6)
+const CUSTOM_TYPE = "sinter"; // every message this extension sends, and the wake it recognises (tests read it here)
 const SHELL_TOOLS = new Map<string, Shell>([["bash", "bash"], ["powershell", "powershell"]]);
 const WALK_TOOLS = new Set(["find", "grep"]); // G5: a search over a whole drive or home folder
 // guard shell.ts CD (a test pins parity): a cd only moves the folder the next commands run in, which the woken check
@@ -70,9 +70,15 @@ const LINE_BREAK = String.fromCharCode(10);
 const UNTOLD_FOLDER = String.fromCharCode(0); // gitDirs' fallback: a -C/--git-dir/--work-tree the parse cannot read
 const FOLDER_OPTION = /^(-C|--git-dir|--work-tree)(=|$)/; // git's global options that name a folder
 const DRIVE_WORD = /^[A-Za-z]:$/; // PowerShell: moves the location to that drive; the parse does not follow it
+const PATH_OPTION = /^-(path|literalpath)$/i; // a PowerShell cd's options that name its one path
+const LITERAL_OPTION = /^-literalpath$/i;
+// one path as written: no expansion, list or option
+const PLAIN_PATH = /^(?!-)('[^']*'|"[^"$`]*"|[^'"$`@(){},;&|<>]+)$/;
+const WILDCARD = /[[*?]/; // PowerShell -Path (and a bare path) reads these as a pattern
 const LIST_JOINERS = new Set(["&&", "||", "|"]); // what joins commands into one list (`;` and `&` end it)
 const MOVING_VERBS = new Set(["join", "leave"]); // board verbs that can change the tree this session is bound to
-const EXPANSION_START = /^[$`{]/; // a word the shell may expand into other words: `$X`, `$(...)`, backticks, braces
+// a word the shell may expand into other words: `$X`, `$(...)`, backticks, braces, a PowerShell splat `@X`
+const EXPANSION_START = /^[$`{@]/;
 const CHECK_UNLOADED =
   "Sinter command check could not load: {error}. Shell commands are refused until it loads; it is tried again at each command. If this persists, restart Pi; if it still persists, run `python sinter.py install --apply`.";
 const NO_COMMAND = "Sinter command check: the tool input holds no command text";
@@ -96,9 +102,9 @@ const WOKEN_OUTSIDE =
 const TREE_UNTOLD =
   "A turn the board started runs commands only in this session's worktree, and Sinter could not tell which folder that is: leave it for the person.";
 const CD_UNSURE =
-  "A turn the board started cannot be sure this cd takes effect, so what follows could run in the main tree: cd into an existing folder by its full path and join the next command with && (PowerShell: ; or &&), with no pipe, & or || around the cd and no bare drive word (D:).";
+  "A turn the board started cannot be sure this cd takes effect, so what follows could run in the main tree: cd into an existing folder by its full path and join the next command with && (PowerShell: ; or &&), with no pipe, & or || around the cd. PowerShell: give the cd one path, or -Path or -LiteralPath and one path, nothing more ([ * ? only after -LiteralPath); no cd.. or other cd shortcut, no drive word (D:). Write the cd in a plain `cd <tree> && ...` line: no heredoc, $'...', ( ), { }, if or for in it; put long text in a file (git commit -F <file>).";
 const GIT_UNTOLD =
-  "A turn the board started runs git only in this session's worktree {tree}, and Sinter could not tell this git command's folder: an option it does not read comes before -C, --git-dir or --work-tree, or an expansion ($, a backtick, braces) stands where git reads its options. Put git's -C first, or run git from the tree without that option or expansion.";
+  "A turn the board started runs git only in this session's worktree {tree}, and Sinter could not tell this git command's folder: an option it does not read comes before -C, --git-dir or --work-tree, or an expansion ($, a backtick, braces, a PowerShell @ splat) stands where git reads its options. Put git's -C first, or run git from the tree without that option or expansion.";
 
 type Shell = "bash" | "powershell";
 type CommandCheck = typeof import("./guard/command.ts");
@@ -220,6 +226,24 @@ async function isFolder(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+// PowerShell's own location functions, which the parse does not follow: `cd..`, cd and a backslash (any cd joined to
+// . / ~ or a backslash), and a drive word (`D:`), which moves with or without arguments (checked with 5.1).
+function movesUnread(word: string): boolean {
+  const lower = word.toLowerCase();
+  return DRIVE_WORD.test(word) || (lower.startsWith("cd") && [".", "/", "~", BACKSLASH].includes(lower.charAt(2)));
+}
+
+// PowerShell binds a cd's words before it moves: a switch, a second path, a redirection or a quoted option name can
+// fail the binding, and `;` then runs what follows where the line started (checked with 5.1). Binds: one path, or
+// -Path or -LiteralPath and one path, as written (joins' words: quotes kept); a pattern character only after
+// -LiteralPath.
+function bindsPlainly(words: string[]): boolean {
+  const args = words.slice(1);
+  if (!(args.length === 1 || (args.length === 2 && PATH_OPTION.test(args[0])))) return false;
+  const path = args[args.length - 1];
+  return PLAIN_PATH.test(path) && ((args.length === 2 && LITERAL_OPTION.test(args[0])) || !WILDCARD.test(path));
 }
 
 // A cd at `at` that is followed by more stays in effect for it: joined by && (PowerShell also `;`, as 5.1 has no
@@ -387,10 +411,13 @@ export default function (pi: ExtensionAPI): void {
   }
 
   // A board join or leave can bind this session to another tree: the place is dropped and asked again (at once for a
-  // person's `!`, after the tool ran for a model's call; a failed answer then never keeps the old tree).
+  // person's `!`, after the tool ran for a model's call; a failed answer then never keeps the old tree). Any command
+  // holding the words `pi session join` or `leave` counts, whatever runs them (another interpreter or path).
   function rejoins(check: CommandCheck, command: string, shell: Shell): boolean {
+    const moving = (argv: string[], at: number) =>
+      fold(argv[at]) === "pi" && fold(argv[at + 1] ?? "") === "session" && MOVING_VERBS.has(fold(argv[at + 2] ?? ""));
     const parsed = check.parse(command, shell, { cwd: null });
-    return parsed.commands.some(({ argv }) => MOVING_VERBS.has(fold(boardVerb(check, argv, shell) ?? "")));
+    return parsed.commands.some(({ argv }) => argv.some((_, at) => moving(argv, at)));
   }
 
   // The folders a git command uses, as git reads its global options: each -C in turn (git changes folder at once),
@@ -453,24 +480,27 @@ export default function (pi: ExtensionAPI): void {
   }
 
   // Pi's shell starts in the main tree on every call: a cd that fails, is skipped or does not last leaves what follows
-  // running there, judged for the tree. Unsure: a bare PowerShell drive word; a cd followed by more whose joiners
-  // cannot be read, that does not hold (holds()), or whose folder does not exist.
+  // running there, judged for the tree. Unsure: a PowerShell location function, a nested PowerShell's too
+  // (movesUnread); a cd in a line whose joiners cannot be read or whose cds do not pair with the parse's; a cd followed
+  // by more in the line (a command that is only a redirection counts: the parse lists none) that does not hold
+  // (holds()), whose PowerShell words may not bind (bindsPlainly), or whose folder is not known to exist.
   async function cdUnsure(guard: Guard, parsed: Parsed, command: string, shell: Shell): Promise<boolean> {
     const commands = parsed.commands;
-    if (shell === "powershell" && commands.some(({ argv }) => argv.length === 1 && DRIVE_WORD.test(argv[0]))) return true;
+    if (commands.some((each) => each.shell === "powershell" && movesUnread(each.argv[0] ?? ""))) return true;
     const cds = commands.flatMap(({ argv }, index) => (isCd(argv[0] ?? "", shell) ? [index] : []));
-    if (cds.every((index) => index === commands.length - 1)) return false; // nothing runs after a cd
+    if (cds.length === 0) return false;
     const joined = guard.joins(command, shell);
-    const read = joined?.flatMap((each, index) => (isCd(each.first, shell) ? [index] : [])) ?? [];
+    const read = joined?.flatMap((each, index) => (isCd(each.words[0], shell) ? [index] : [])) ?? [];
     if (joined === null || read.length !== cds.length) return true; // the line's cds and the parse's do not pair
     for (const [order, at] of read.entries()) {
       const index = cds[order];
       const word = commands[index].argv[0];
-      if (shell === "bash" ? joined[at].first !== word : joined[at].first.toLowerCase() !== word.toLowerCase()) return true;
-      if (index === commands.length - 1) continue;
-      if (at === joined.length - 1 || !holds(joined, at, shell)) return true;
-      const into = commands[index + 1].dir; // where the parse says the cd leads (a later cd's folder: its own check)
-      if (into === null || !(await isFolder(into))) return true;
+      const first = joined[at].words[0];
+      if (shell === "bash" ? first !== word : first.toLowerCase() !== word.toLowerCase()) return true;
+      if (at === joined.length - 1) continue; // nothing follows it in the line
+      if (!holds(joined, at, shell) || (shell === "powershell" && !bindsPlainly(joined[at].words))) return true;
+      const into = commands[index + 1]?.dir; // where the parse says the cd leads; no command listed after it: untold
+      if (into === undefined || into === null || !(await isFolder(into))) return true;
     }
     return false;
   }

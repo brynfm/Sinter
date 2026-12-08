@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 
 from test_pi_session_extension import (FAILED, NEWLINE, NODE, PATH_UNBOUND, PREFIX, SID, SOURCE, WAKE_TEXT, FakePi,
-                                       emit, needs_node, pause, scenario, settle, start, tool_call, tool_result,
-                                       wait_for)
+                                       emit, needs_node, scenario, settle, start, tool_call, tool_result,
+                                       wait_for, wait_for_file)
 
 BACKSLASH = chr(92)  # built, never typed: the write layer can halve typed backslashes
 CRASH_SUFFIX = 'Do not retry it unchanged: split it into simpler commands.'
@@ -294,8 +294,12 @@ def test_copies_loaded_at_extension_load(tmp_path):
     """The copies load with index.ts, so both come from one install: guard/ replaced after Pi started is not read."""
     board = Board(tmp_path)
     command = board.pi.ext / 'guard' / 'command.ts'
-    results = board.run([start(), pause(1500), {'do': 'plant', 'path': str(command), 'text': 'export const = ((('},
-                         bash('python')])
+    loaded = tmp_path / 'joins-loaded'  # written when joins.ts, the last copy loadGuard imports, runs
+    joins = board.pi.ext / 'joins.ts'
+    marker = f'import {{ writeFileSync as markLoaded }} from "node:fs";{NEWLINE}markLoaded({json.dumps(str(loaded))}, "");'
+    joins.write_text(joins.read_text(encoding='utf-8') + NEWLINE + marker + NEWLINE, encoding='utf-8')
+    broken = {'do': 'plant', 'path': str(command), 'text': 'export const = ((('}
+    results = board.run([start(), wait_for_file(loaded), broken, bash('python')])
     assert blocked(results[1], G1), results[1]
 
 
@@ -662,6 +666,123 @@ def test_woken_powershell_cd_that_may_not_take_effect_refused(tmp_path):
         (f'Set-Location {native}src; make', False),
         (f'cd {tree}{NEWLINE}make', False),
     ], powershell)
+
+
+@needs_node
+def test_woken_powershell_location_functions_refused(tmp_path):
+    """PowerShell's own functions `cd..` and cd-backslash move the location (checked with Windows PowerShell 5.1), as
+    does a drive word with arguments: the parse follows none of them, so they are refused."""
+    board = Board(tmp_path)
+    tree = posix(board.tree)
+    assert_woken(board, [
+        (f'cd {tree}; cd..; make', CD_UNSURE),
+        (f'cd {tree}; cd{BACKSLASH}; make', CD_UNSURE),
+        (f'cd {tree}; CD~; make', CD_UNSURE),
+        (f'cd {tree}; D: x; make', CD_UNSURE),
+        (f'cd {tree}; & cd..; make', CD_UNSURE),
+        (f'cd {tree}; make', False),
+    ], powershell)
+    nested = Board(tmp_path / 'nested')  # a PowerShell started from bash moves its own location the same way
+    assert_woken(nested, [
+        (f'cd {posix(nested.tree)} && pwsh -c "cd..; make"', CD_UNSURE),
+        (f'cd {posix(nested.tree)} && powershell -Command "D: x; make"', CD_UNSURE),
+        (f'cd {posix(nested.tree)} && pwsh -c "make"', False),
+    ])
+
+
+@needs_node
+def test_woken_powershell_cd_must_bind(tmp_path):
+    """PowerShell binds a cd's words before it moves: a switch, a second path, both -Path and -LiteralPath or a quoted
+    '-Path' fail the binding (checked with 5.1), and `;` then runs what follows in the main tree; -Path (and a bare
+    path) reads [ as a pattern. One path, or -Path or -LiteralPath and one path, nothing else."""
+    board = Board(tmp_path)
+    tree = posix(board.tree)
+    (board.tree / 'a[b]').mkdir()
+    assert_woken(board, [
+        (f'Set-Location {tree} -Force; make', CD_UNSURE),
+        (f'Set-Location {tree} src; make', CD_UNSURE),
+        (f'cd -Path {tree} -LiteralPath {tree}; make', CD_UNSURE),
+        (f'Set-Location -Path {tree} -StackName x; make', CD_UNSURE),
+        (f"Set-Location '-Path' {tree}; make", CD_UNSURE),
+        (f'cd {tree}; cd; make', CD_UNSURE),  # PowerShell 7 goes home
+        (f'cd {tree} 2>$null; make', CD_UNSURE),
+        (f'Set-Location {tree}/a[b]; make', CD_UNSURE),
+        (f'Set-Location -LiteralPath {tree}/a[b]; make', False),
+        (f'Set-Location -LiteralPath {tree}; make', False),
+        (f'sl -path {tree}; make', False),
+        (f'cd "{tree}"; make', False),
+        (f"cd '{tree}'; make", False),
+    ], powershell)
+
+
+@needs_node
+def test_woken_redirection_alone_after_a_cd_counts(tmp_path):
+    """A command that is only a redirection runs after a failed cd too (truncating a file in the main tree); the parse
+    lists no such command, so what follows a cd is read from the line."""
+    board = Board(tmp_path)
+    tree = posix(board.tree)
+    assert_woken(board, [
+        (f'cd {tree}/nope; > f', CD_UNSURE),
+        (f'cd {tree}/nope; 2>f', CD_UNSURE),
+        (f'cd {tree}/nope; exec 3>f', CD_UNSURE),
+        (f'cd {tree}/nope', False),
+    ])
+    shell = Board(tmp_path / 'powershell')
+    native = str(shell.tree) + (BACKSLASH if sys.platform == 'win32' else '/')
+    assert_woken(shell, [(f'cd {native}nope; > f', CD_UNSURE)], powershell)
+
+
+@needs_node
+def test_woken_ansi_c_quoting_not_misread(tmp_path):
+    """bash's $'...' takes backslash escapes: read as a plain single quote, this line shows the cd joined by a quoted
+    &&, while bash runs it piped (a subshell) and make in the main tree. Such a line's joiners are unknown: refused."""
+    board = Board(tmp_path)
+    tree = posix(board.tree)
+    assert_woken(board, [
+        (f"cd {tree} 2>$'{BACKSLASH}'' | cat ; make ; echo '&& x'{BACKSLASH}'", CD_UNSURE),
+        (f"cd {tree} && printf $'a{BACKSLASH}tb' && make", CD_UNSURE),
+        (f'cd {tree} && printf $"x" && make', CD_UNSURE),
+        (f"cd {tree} && printf 'a' && make", False),
+    ])
+
+
+@needs_node
+def test_woken_powershell_splat_where_git_reads_options_untold(tmp_path):
+    """A PowerShell splat (@O) where git reads its options passes the array's words, -C among them (checked with 5.1)."""
+    board = Board(tmp_path)
+    tree = posix(board.tree)
+    untold = git_untold(board)
+    assert_woken(board, [
+        (f'cd {tree}; git @O status', untold),
+        (f'cd {tree}; git -C {tree} @O status', untold),
+        (f'cd {tree}; git status @O', False),
+    ], powershell)
+
+
+@needs_node
+def test_cd_unsure_names_the_forms_it_cannot_read(tmp_path):
+    """A cd in a line with a heredoc is refused: the refusal says to write the cd without such forms and how."""
+    board = Board(tmp_path)
+    tree = posix(board.tree)
+    quote = "'"
+    heredoc = f'cd {tree} && git commit -m "$(cat <<{quote}EOF{quote}{NEWLINE}subject{NEWLINE}EOF{NEWLINE})"'
+    assert_woken(board, [(heredoc, CD_UNSURE)])
+    for named in ('heredoc', '( )', '{ }', 'git commit -F'):
+        assert named in CD_UNSURE, named
+
+
+@needs_node
+def test_join_by_another_spelling_relocates(tmp_path):
+    """A board join written another way than the prefix (another interpreter, a path) still binds another tree: the
+    place is asked again after it ran."""
+    board = Board(tmp_path)
+    other = Board(tmp_path / 'other')
+    tree = posix(board.tree)
+    steps = [start(), woken_turn(), bash(f'cd {tree} && python3 elsewhere/sessions.py pi session join --role other'),
+             tool_result('bash'), scenario(board.bound(tree=other.place())),
+             bash(f'cd {posix(other.tree)} && make'), bash(f'cd {tree} && make')]
+    results = board.run(steps)
+    assert results[2:] == [None, None, None, {'block': True, 'reason': other.refused}], results
 
 
 @needs_node
