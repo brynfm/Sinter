@@ -23,12 +23,15 @@ HOOK_GONE = 'Sinter session hook missing: restart Pi; if it stays, run `python s
 needs_node = pytest.mark.skipif(NODE is None, reason='no node on PATH')
 
 FAKE_HOOK = '''import json
+import os
 import sys
 from pathlib import Path
 
 here = Path(__file__).resolve().parent
 with open(here / 'calls.jsonl', 'a', encoding='utf-8') as log:
     print(json.dumps(sys.argv[1:]), file=log)
+with open(here / 'marks.jsonl', 'a', encoding='utf-8') as log:
+    print(json.dumps(os.environ.get('SINTER_PI_MARK')), file=log)
 with open(here / 'flags.jsonl', 'a', encoding='utf-8') as log:
     print(json.dumps([sys.flags.isolated, sys.flags.dont_write_bytecode]), file=log)
 scenario = json.loads((here / 'scenario.json').read_text(encoding='utf-8'))
@@ -129,7 +132,7 @@ for (const step of script.steps) {
   else if (step.do === "sendThrows") sendThrows = step.count;
   else if (step.do === "remove") realUnlink(step.path);
 }
-process.stdout.write(JSON.stringify({ results, sent, watches, unlinks }));
+process.stdout.write(JSON.stringify({ results, sent, watches, unlinks, mark: process.env.SINTER_PI_MARK ?? null }));
 process.exit(0);
 '''
 
@@ -284,6 +287,27 @@ def test_start_lines_next_turn(tmp_path):
                             'message': {'customType': 'sinter', 'content': 'hello' + NEWLINE + 'second',
                                         'display': True}}]
     assert pi.calls() == [pi.head('start')]
+
+
+def test_mark_name_is_the_callers():
+    """index.ts MARK_ENV = sessions_pi_caller.PI_MARK_ENV = the hook's (outside_hook_core.PI_MARK_ENV)."""
+    import outside_hook_core
+    import sessions_pi_caller
+    text = SOURCE.read_text(encoding='utf-8')
+    assert f'const MARK_ENV = "{sessions_pi_caller.PI_MARK_ENV}";' in text
+    assert sessions_pi_caller.PI_MARK_ENV == outside_hook_core.PI_MARK_ENV == 'SINTER_PI_MARK'
+
+
+@needs_node
+def test_load_sets_the_mark_pi_shells_and_the_hook_inherit(tmp_path):
+    """At load: 32 random bytes hex in process.env (what Pi's bash gets); start's hook call carries it."""
+    pi = FakePi(tmp_path)
+    out = pi.run([start()], {'start': pi.reply()})
+    mark = out['mark']
+    assert isinstance(mark, str) and len(mark) == 64 and int(mark, 16) >= 0
+    marks = [json.loads(line) for line in (pi.ext / 'marks.jsonl').read_text(encoding='utf-8').splitlines()]
+    assert marks == [mark] and pi.calls() == [pi.head('start')]
+    assert FakePi(tmp_path / 'again').run([start()], {'start': pi.reply()})['mark'] != mark  # fresh each load
 
 
 @needs_node

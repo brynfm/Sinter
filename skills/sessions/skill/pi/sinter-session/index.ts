@@ -24,6 +24,7 @@
 // Parser limits it shares: `builtin cd`, aliases, CDPATH, GIT_DIR/GIT_WORK_TREE env, git `-c core.worktree=...` and
 // `-c alias.x='!...'`, `pwsh -wd`, junctions and links.
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { readFileSync, unlinkSync, watch, type FSWatcher } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -38,6 +39,10 @@ const TIMEOUT_MS = 5_000;
 const HEARTBEAT_MS = 60_000; // turn_end calls `heartbeat` only past this since the last call (I9)
 const BARE_PREFIX = "sessions.py"; // sessions_outside.BARE_PREFIX: no prefix in the config
 const UNAVAILABLE = "Sinter session hook unavailable";
+// sessions_pi_caller PI_MARK_ENV (a test pins it): set at load, so Pi's shells and the hook inherit it; `start`
+// records its sha256, and sessions.py refuses a bound Pi caller without the matching mark (a Pi run with -ne)
+const MARK_ENV = "SINTER_PI_MARK";
+const MARK_BYTES = 32;
 const INSTALL_HINT = "run sinter.py install --apply"; // what mends a hook that cannot run (A-I2)
 const NO_CONFIG = `no usable session-command.json beside it: ${INSTALL_HINT}`;
 // exit 2 + empty stdout = Python found no hook file (`can't open file`): extension removed under this Pi (N-M2)
@@ -238,6 +243,7 @@ function parsePlace(stdout: string): Place | "unbound" | undefined {
 }
 
 export default function (pi: ExtensionAPI): void {
+  process.env[MARK_ENV] = randomBytes(MARK_BYTES).toString("hex"); // each load: a reload's session_start records it
   const config = readConfig(); // read once at load, as sinter-guard.ts
   let binding: "unknown" | "bound" | "unbound" = "unknown";
   let ended = false; // after `end`: no more event calls (a late idle would void the successor mark)

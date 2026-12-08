@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import hashlib
 import json
 import os
 import shutil
@@ -630,6 +631,23 @@ def test_start_marks_extension_seen(harness, board, hook, tmp_path, capsys):
     data = state(tmp_path)
     assert answer['bound'] is True and data[core.KEY_EXTENSION_SEEN_AT] == stamp(later)
     assert data[core.KEY_BOUND][core.BOUND_NAME] == harness.name(ROLE)  # sessions.py's key kept
+
+
+@PI_ONLY
+def test_start_records_the_extension_mark_digest(harness, board, hook, tmp_path):
+    """start keeps sha256 of the env mark (never the mark); a start without one removes it; other events leave it."""
+    def fire(event, mark):
+        env = {**hook_env(tmp_path), **({core.PI_MARK_ENV: mark} if mark is not None else {})}
+        hook.reply(event, CHAT_A, str(Path.cwd()), str(session_path(tmp_path, CHAT_A)), None, env, NOW,
+                   prefix_files=(harness.prefix_file(),))
+        return state(tmp_path).get(core.KEY_EXTENSION_MARK)
+
+    mark = 'ab' * 32
+    digest = fire('start', mark)
+    assert digest == hashlib.sha256(mark.encode()).hexdigest() == core.mark_digest(mark)
+    assert mark not in json.dumps(state(tmp_path))
+    assert fire('turn', 'cd' * 32) == digest  # only start records it
+    assert fire('start', None) is None  # an extension without the mark: none kept
 
 
 @PI_ONLY

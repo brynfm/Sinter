@@ -249,7 +249,8 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
     if project is not None:
         try:
             with core.locked(core.lock_file(state), END_LOCK_WAIT_S if event == 'end' else None):
-                return _locked(event, answer, state, folder, project, session_file, value, now, prefix_files, emit)
+                return _locked(event, answer, state, folder, project, session_file, value, now, prefix_files, emit,
+                               env.get(core.PI_MARK_ENV) or '')
         except core.LockBusy:
             pass
     read = read_state(state)
@@ -265,7 +266,7 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
 
 def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, session_file: str,
             value: str | None, now: datetime, prefix_files: Iterable[Path],
-            emit: Callable[[dict], None] | None) -> dict:
+            emit: Callable[[dict], None] | None, mark: str = '') -> dict:
     """reply's work under the state lock. Binding unknown (ruling T7-c: damaged, malformed, a placeholder; A-I1: no
     `bound` while the database binds the row): replied bound; the database settles the rewrite: the row bound there ->
     a placeholder `bound` without a tree (path refuses: join again), unbound -> none, the database unreadable ->
@@ -307,6 +308,9 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
     if event == 'start':  # the session runs: a mark it left at an earlier end no longer holds (spec D3)
         data.pop(core.KEY_SUCCESSOR, None)
         data.pop(core.KEY_ENDED_AT, None)
+        data.pop(core.KEY_EXTENSION_MARK, None)  # an extension without the mark (an old copy): none kept
+        if mark:
+            data[core.KEY_EXTENSION_MARK] = core.mark_digest(mark)
     elif event == 'idle':
         models: list[tuple[object, object]] = []
 
