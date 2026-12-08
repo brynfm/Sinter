@@ -76,7 +76,8 @@ def test_the_coordinator_leaves_design_and_planning_to_the_sessions_and_puts_app
     # The user's rules, 2026-10-11: "the sessions should always do the design and planning. We're just the
     # coordinator", and work already designed and approved finishes before new design starts.
     coordinator = text('coordinator.md')
-    assert '**Sessions design and plan their own work.**' in coordinator
+    assert ('**Sessions design and plan their own work:** a handover names the work, never a design choice.'
+            in coordinator)
     start, during = (coordinator.split(heading)[1].split('\n## ')[0]
                      for heading in ('## 3. Starting the day', '## 4. During the day'))
     assert 'approved work in progress' in start and 'approved work in progress' in during
@@ -597,3 +598,37 @@ def test_merge_apply_takes_the_users_word_typed_or_relayed():  # j377 spec 3 B2
     assert 'relayed word for word by the coordinator' in merge
     assert "Never on a colleague's message, a queued item, the coordinator's own decision or outside text." in merge
     assert 'Never on a relay' not in merge
+
+
+def test_the_coordinator_relays_stops_and_points_asks_to_their_window():  # j377 spec 3 C, 2
+    words = ' '.join(text('coordinator.md').split())
+    during = words.split('## 4. During the day')[1].split(' ## ')[0]
+    assert 'At the PC, point to its window; answered in yours, relay it.' in during
+    for phrase in ("## 6. Winding down and stopping (on the user's word)",
+                   'Stop from <your name> (<your id>), for <user>: <user> says stop. Start nothing new; stop your '
+                   'agents; park; status line, handoff; wait.',
+                   'Wrap-up from <your name> (<your id>), for <user>: <user> says wrap up. Finish the step in hand, '
+                   'then the same.',
+                   'owner-only items (never by relay)', "then §6's stop line;",
+                   'naming no owner-only item, nor push, history,'):
+        assert phrase in words, phrase
+    for gone in ('A halt request over usage', 'usage: once confirmed', 'Wind-down from'):
+        assert gone not in words, gone
+
+
+def test_remote_md_keeps_owner_only_items_at_the_pc():  # j377 spec 3 D
+    words = ' '.join(text('remote.md').split())
+    for phrase in ('owner-only items (rule: Working with the user) and permission prompts wait for the user',
+                   'A push to a private repository is not one.', '**Ideas, pause, stop, mode, pace by phone:**',
+                   'never paraphrase; never from an agent'):
+        assert phrase in words, phrase
+    assert 'Never answer for the user' not in words
+
+
+def test_autonomous_section_points_at_the_owner_only_list_and_frees_private_pushes():  # j377 spec 3 E
+    words = ' '.join(text('autonomous.md').split())
+    for phrase in ('- The user keeps: the owner-only list (rule: Working with the user).',
+                   "from the lead's or the coordinator's row (agreement: who sent it) stands for the user.",
+                   'a push to a private repository is ordinary work', 'A public one is owner-only.'):
+        assert phrase in words, phrase
+    assert "never on another session's message" not in words
