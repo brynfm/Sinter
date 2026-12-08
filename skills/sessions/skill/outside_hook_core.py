@@ -43,7 +43,8 @@ KEY_ENDED_AT = 'endedAt'  # STAMP_FORMAT: the session shut down (D3)
 KEY_BOUND = 'bound'  # {BOUND_NAME, BOUND_TREE}: sessions.py writes it under the lock (R5)
 KEY_WAKES = 'wakes'  # {WAKES_DATE, WAKES_COUNT}: wake files made that day (D4)
 KEY_EXTENSION_SEEN_AT = 'extensionSeenAt'  # STAMP_FORMAT: the hook only; join refuses without it (R4)
-KEY_EXTENSION_MARK = 'extensionMark'  # mark_digest of the extension's env mark, written by `start` (absent: removed)
+# mark_digest of the extension's env mark: `start` writes it (no mark: removed), so does any event bringing another
+KEY_EXTENSION_MARK = 'extensionMark'
 KEY_NO_EXTENSION_AT = 'noExtensionAt'  # STAMP_FORMAT: sessions.py refused a caller without the matching mark
 STATE_KEYS = (KEY_PROJECT, KEY_SEEN_AT, KEY_BUSY, KEY_MODEL, KEY_COST, KEY_NOTIFIED, KEY_SUCCESSOR, KEY_ENDED_AT,
               KEY_BOUND, KEY_WAKES, KEY_EXTENSION_SEEN_AT, KEY_EXTENSION_MARK, KEY_NO_EXTENSION_AT)

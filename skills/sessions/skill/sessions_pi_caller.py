@@ -119,13 +119,17 @@ def pi_mark(env: Mapping[str, str]) -> str:
     return _pi_value(env, PI_MARK_ENV)
 
 
-def require_extension(mark: str, folder: Path, row: str, now: datetime, joining: bool = False) -> None:
+def require_extension(mark: str, folder: Path, row: str, now: datetime, joining: bool = False,
+                      database_bound: bool = False) -> None:
     """Spec D5: a bound row's caller (any caller when `joining`) carries the extension's mark, its sha256 the state's
-    extensionMark (the extension's last start). Else noExtensionAt recorded (best effort), then PI_NO_EXTENSION.
-    Bound = the state file's `bound`, whatever project it names: bare `external` runs before any project is told,
-    and an unbound caller's list stays as before."""
+    extensionMark (recorded by the extension's hook events). Else noExtensionAt recorded (best effort), then
+    PI_NO_EXTENSION. Bound = the database names the caller (`database_bound`: a state file deleted, damaged or read
+    from a moved {pi_state} never opens it), or the state file's `bound` whatever project it names, or a state file
+    there but unreadable (mark_state). No digest to read -> no mark matches. Bare `external` reads no database (it
+    runs before any project is told): a missing state file leaves it unbound, so an unbound caller's list stays as
+    before (anyone may list from any terminal)."""
     bound, digest = outside_rows.mark_state(folder, row)
-    if not (bound or joining):
+    if not (bound or database_bound or joining):
         return
     if mark and digest is not None and hmac.compare_digest(
             core.mark_digest(mark).encode('ascii'), digest.encode('utf-8', 'surrogatepass')):

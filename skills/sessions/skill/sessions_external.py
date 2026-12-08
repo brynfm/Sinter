@@ -28,7 +28,7 @@ from sessions_files import _input_text, load_session_files, _reading, _writing
 from sessions_park import park_key, park_of
 from sessions_remote import is_holder
 from sessions_store import sanitize, title_of, TITLE_MAX, UNTITLED  # the store re-cleans each outside title it reads
-from sessions_strays import is_pi, _short_name
+from sessions_strays import runs_pi_cli, _short_name
 import sessions_wake_file as wake_file  # write_wake read at call time: the seam tests replace
 
 OPEN_PER_NAME = 20  # open externals (uncleared or cleared, not done or dropped: spec D3) one outside name may hold
@@ -295,7 +295,7 @@ def _marker(name: str, pid: int, arguments: Callable[[int], list[str] | None] | 
     short = _short_name(name)
     if short in ('agy', 'claude', 'pi'):
         return short
-    if short == 'node' and arguments is not None and is_pi(name, ' '.join(arguments(pid) or ())):
+    if short == 'node' and arguments is not None and runs_pi_cli(arguments(pid) or ()):
         return 'pi'
     return None
 

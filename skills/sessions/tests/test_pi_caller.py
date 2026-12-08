@@ -256,7 +256,8 @@ def walk_over(monkeypatch, *names, argv=None):
 PI_ABOVE = {'pi.exe': (('bash.exe', 'pi.exe'), None),
             'pi': (('bash', 'pi'), None),
             'node, Windows path': (('bash.exe', 'node.exe'), ['node.exe', PI_CLI_WINDOWS, '--model', 'm']),
-            'node, POSIX path': (('sh', 'node'), ['node', PI_CLI_POSIX])}
+            'node, POSIX path': (('sh', 'node'), ['node', PI_CLI_POSIX]),
+            'node, options first': (('sh', 'node'), ['node', '--no-warnings', '-r', 'preload.js', '--', PI_CLI_POSIX])}
 
 
 @pytest.mark.parametrize('case', PI_ABOVE)
@@ -279,6 +280,9 @@ def test_env_free_pi_above_with_the_mark_wants_a_session_id(monkeypatch):
 
 NOT_PI_ABOVE = {'node, another script': (('bash.exe', 'node.exe'), ['node.exe', 'C:/tools/server/dist/cli.js']),
                 'node, Pi source not dist': (('sh', 'node'), ['node', '/src/pi-coding-agent/src/cli.js']),
+                'node, a linter over Pi': (('bash.exe', 'node.exe'), ['node.exe', 'C:/lint.js', PI_CLI_WINDOWS]),
+                'node, Pi named in an option': (('sh', 'node'), ['node', f'--require={PI_CLI_POSIX}', 'server.js']),
+                'node, eval': (('sh', 'node'), ['node', '-e', 'run()', PI_CLI_POSIX]),
                 'node, unreadable': (('bash.exe', 'node.exe'), None),
                 'no Pi': (('cmd.exe', 'explorer.exe'), None),
                 'nothing above': ((), None)}
@@ -314,5 +318,11 @@ def test_terminal_only_refuses_with_pi_above():
         with pytest.raises(Refusal, match='own terminal'):
             _terminal_only({}, processes=lambda rows=pi_rows(name, command): rows)
     _terminal_only({}, processes=lambda: pi_rows('node.exe', 'node.exe C:/tools/server/dist/cli.js'))  # not Pi
+    for command in (f'node.exe C:/tools/eslint.js "{PI_CLI_WINDOWS}"', f'node {PI_CLI_POSIX}.map',
+                    f'"C:/Program Files/nodejs/node.exe" C:/lint/run.js --file {PI_CLI_WINDOWS}'):
+        _terminal_only({}, processes=lambda rows=pi_rows('node.exe', command): rows)  # Pi's cli.js not node's script
+    for command in (f'"C:/Program Files/nodejs/node.exe" "{PI_CLI_WINDOWS}" --model m',
+                    f'C:/Program Files/nodejs/node.exe {PI_CLI_WINDOWS}', f'node --no-warnings {PI_CLI_POSIX}'):
+        assert sessions_strays.is_pi('node.exe', command), command
     assert sessions_strays.pi_above(os.getpid(), pi_rows('pi', 'pi')) == 7
     assert sessions_strays.pi_above(os.getpid(), pi_rows('bash', 'bash')) is None

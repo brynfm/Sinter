@@ -80,7 +80,7 @@ class ChatState:
     bound: Bound | None = None
     successor: str | None = None  # the row id the old runtime's shutdown named (spec D3): its takeover's mark
     ended_at: str | None = None  # endedAt: that shutdown
-    extension_mark: str | None = None  # extensionMark: sha256 of the env mark of the extension's last start (D5)
+    extension_mark: str | None = None  # extensionMark: sha256 of the extension's env mark its hook last saw (D5)
     no_extension_at: str | None = None  # noExtensionAt: sessions.py refused a caller without that mark (D5)
 
 
@@ -210,15 +210,22 @@ def _state_from(data: object, project: Path, today: str | None) -> ChatState:
 
 def mark_state(folder: Path, row_id: str) -> tuple[bool, str | None]:
     """A Pi row's state as the D5 mark check reads it, whatever project it names (bare `external` runs before any
-    project is told): (bound, extensionMark). Missing, damaged, not a row id: (False, None)."""
+    project is told): (bound, extensionMark). Bound = a `bound` key of any shape; a file there but unreadable or
+    damaged reads bound too (fails closed, as the hook's binding_unknown). Missing, not a row id: (False, None)."""
     try:
-        data = json.loads(core.state_file(folder, row_id).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+        path = core.state_file(folder, row_id)
+    except ValueError:
         return False, None
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return False, None
+    except (OSError, ValueError, RecursionError):
+        return True, None
     if not isinstance(data, dict):
-        return False, None
-    bound, mark = data.get(core.KEY_BOUND), data.get(core.KEY_EXTENSION_MARK)
-    return isinstance(bound, dict), mark if isinstance(mark, str) else None
+        return True, None
+    mark = data.get(core.KEY_EXTENSION_MARK)
+    return core.KEY_BOUND in data, mark if isinstance(mark, str) else None
 
 
 def record_no_extension(folder: Path, row_id: str, stamp: str) -> None:

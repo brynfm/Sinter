@@ -309,9 +309,11 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
         data.pop(core.KEY_SUCCESSOR, None)
         data.pop(core.KEY_ENDED_AT, None)
         data.pop(core.KEY_EXTENSION_MARK, None)  # an extension without the mark (an old copy): none kept
-        if mark:
-            data[core.KEY_EXTENSION_MARK] = core.mark_digest(mark)
-    elif event == 'idle':
+    if mark and data.get(core.KEY_EXTENSION_MARK) != core.mark_digest(mark):
+        # any event: only the extension runs the hook, so a start lost to a held lock or a lost state heals here
+        data[core.KEY_EXTENSION_MARK] = core.mark_digest(mark)
+        data[core.KEY_EXTENSION_SEEN_AT] = stamp
+    if event == 'idle':
         models: list[tuple[object, object]] = []
 
         def seen(entry: object) -> None:

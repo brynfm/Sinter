@@ -204,8 +204,8 @@ Your scratch folder: {scratch}, for files that are not the work (a done report):
 Protected: inside your tree, never change {protected} (each a whole path part, at any depth below the tree).
 With Sinter's Pi extension, write and edit stay inside your own tree and your scratch folder. bash and powershell, and
 other tools (MCP, other extensions' tools), are not checked: they can write anywhere, so keep their writes inside those
-two folders yourself. A session restarted with -ne (no extensions) stays joined, but then nothing is checked and no
-Sinter lines arrive: when a turn starts without Sinter lines, run {prefix} pi session inbox first.
+two folders yourself.
+A Pi started without Sinter's extension (-ne) cannot use the board until it is restarted without -ne.
 {main_thread}
 Board commands (T = one line of text, quoted; F = a file):
 - every turn, first, before other work: {prefix} pi session inbox
@@ -323,7 +323,7 @@ def run_verb(env: Mapping[str, str], now: datetime, args: argparse.Namespace, ha
     harness's bound row: the extension's mark first (Pi spec D5), every verb."""
     caller = outside_caller(env, harness, claim=not (harness.own_tree and args.verb == 'join'))
     if harness.own_tree:
-        require_extension(caller.mark, _state_of(caller), caller.row_id, now)
+        require_extension(caller.mark, _state_of(caller), caller.row_id, now, database_bound=caller.name is not None)
     if args.verb == 'join':
         return run_join(caller, args.role, now, harness)
     if args.verb == 'leave':
