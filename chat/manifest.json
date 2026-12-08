@@ -4,7 +4,7 @@
     "pins": {
       "rules/testing.md": "453bc4a6bc774a3072830b485a890e59300c2e7dcb33404fb71801d5d55de6ce",
       "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-      "rules/working-with-the-user.md": "6242829c893ddeb3ea6457a85272966952161609e9e9325257c7f3dfdc7f7463",
+      "rules/working-with-the-user.md": "f424e19fd5f9a71391fb2b7d762db7dcfe744368d7b043e1c224fa6a8a9f87fa",
       "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77"
     }
   },
@@ -966,10 +966,10 @@
       "variant_of": "rules/working-with-the-user.md",
       "pins": {
         "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-        "rules/working-with-the-user.md": "6242829c893ddeb3ea6457a85272966952161609e9e9325257c7f3dfdc7f7463",
+        "rules/working-with-the-user.md": "f424e19fd5f9a71391fb2b7d762db7dcfe744368d7b043e1c224fa6a8a9f87fa",
         "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77",
         "rules/testing.md": "453bc4a6bc774a3072830b485a890e59300c2e7dcb33404fb71801d5d55de6ce",
-        "rules/budget.md": "e9ce86d68f2189cf1f6f6dc3090aa85dcfc8a58ba1163e9c9b1a4277e283ad99",
+        "rules/budget.md": "c2b0bd886cd4968ed41c08eaa481faf3a3919700feb48473f6d94cf3836fe415",
         "rules/attribution.md": "f0aa7dd1647743e34546a41e227b27806f3d5ca438bd255dd5ed82ea05a5345d"
       }
     },
