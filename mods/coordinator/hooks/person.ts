@@ -74,7 +74,8 @@ export async function dialogRefusal($: EngineInterface, isAgent: boolean): Promi
 // j377 R1: the user's typed prompt here (typedByPerson: composer, or sdk with no phone attached) stamps live.typedAt
 // for dialogRefusal. On the hook's path (runSpoke stays off it): the stamp must exist before a dialog asks for it.
 // Never from the session file's spokenAt: that is written for every prompt kind fromThePerson takes. Never throws.
-// An unreadable roster = no stamp, quietly: runSpoke's read of it for the same prompt notes the failure once.
+// An unreadable roster = no stamp, quietly: runSpoke may note the failure, only when it reads the roster too (not
+// while a spoke runs, nor in a project not set up).
 export async function noteTyped($: EngineInterface, prompt: SubmittedPrompt): Promise<void> {
   let surfaces: readonly unknown[]
   try {

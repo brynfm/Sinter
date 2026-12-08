@@ -610,7 +610,13 @@ def test_the_coordinator_relays_stops_and_points_asks_to_their_window():  # j377
                    'Wrap-up from <your name> (<your id>), for <user>: <user> says wrap up. Finish the step in hand, '
                    'then the same.',
                    'owner-only items (never by relay)', "then §6's stop line;",
-                   'naming no owner-only item, nor push, history,'):
+                   'naming no owner-only item, nor push, history,',
+                   # T3-m1: the relayed stop and the words as given (owner decision S)
+                   "**Never stop a session the user is talking to** on your own; the user's stop you relay (§6) stops "
+                   'it too.',
+                   "Relay the user's words as given (`ask --for S --answer`, else `<user> says (relayed by <you>): "
+                   '"<words>"`).',
+                   "The user's stop, pause or wrap-up, any reason, usage too: at once, no confirm (§6)."):
         assert phrase in words, phrase
     for gone in ('A halt request over usage', 'usage: once confirmed', 'Wind-down from'):
         assert gone not in words, gone
@@ -620,7 +626,8 @@ def test_remote_md_keeps_owner_only_items_at_the_pc():  # j377 spec 3 D
     words = ' '.join(text('remote.md').split())
     for phrase in ('owner-only items (rule: Working with the user) and permission prompts wait for the user',
                    'A push to a private repository is not one.', '**Ideas, pause, stop, mode, pace by phone:**',
-                   'never paraphrase; never from an agent'):
+                   'never paraphrase; never from an agent',
+                   "the user's stop or pause: at once (coordinator.md §6)."):  # T3-m2: the relayed stop
         assert phrase in words, phrase
     assert 'Never answer for the user' not in words
 

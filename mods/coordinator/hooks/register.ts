@@ -30,7 +30,7 @@ import {
   dialogRefusal, noteTyped, phoneAtTakeOver, questionAnswered, questionAsked, runSpoke, switchRemoteOn,
 } from './person.ts'
 import { fromThePerson, isRemoteSurface, questionOf, toolQuestion } from './question.ts'
-import { AGENT_ANSWER_DENY, answersByAgent } from './remote.ts'
+import { AGENT_ANSWER_DENY, SPOKE_DENY, answersByAgent, runsSpoke } from './remote.ts'
 import { advancePlan, clearCarried, DONE_CUT_SHORT, holdRoutineDone, planOpen, readHeld } from './routinedone.ts'
 import { EVENT_TIMEOUT_MS, projectRoot, readPid, runSessions } from './run.ts'
 import { screenShareOn } from './screenshareflag.ts'
@@ -382,9 +382,10 @@ export const register: Register = (on, options) => {
 
   // The sessions tool's calls, answered here: a registered tool no hook answers fails.
   on('tool.call', { tool: SESSIONS_TOOL }, async ($, e) => {
-    // The stage-move hook below never sees this tool's calls: a subagent recording an answer is refused here (j631 D4),
-    // as this tool's own refusals are.
+    // The stage-move hook below never sees this tool's calls: a subagent recording an answer (j631 D4) and a model
+    // running spoke (j377 I1) are refused here, as this tool's own refusals are.
     if (answersByAgent(e as never)) return { isError: true as const, result: AGENT_ANSWER_DENY, text: AGENT_ANSWER_DENY }
+    if (runsSpoke(e as never)) return { isError: true as const, result: SPOKE_DENY, text: SPOKE_DENY }
     const call = sessionsCall(e as never)
     // The engine holds the answer to a registered tool's output schema: `result` is the text, never an object.
     if ('refuse' in call) return { isError: true as const, result: call.refuse, text: call.refuse }
@@ -510,11 +511,12 @@ export const register: Register = (on, options) => {
   // A subagent's call, a refused or failed one: nothing. Else a fact command's (factEvent): its facts only, for any
   // loop's call that ran. A hook that throws never fails the call (J28).
   // j631: refusals first, before a question is recorded and before the call runs: a subagent recording the user's
-  // answer (D4); a question dialog unless the user typed here lately (D2, j377 R1).
+  // answer (D4); a model running spoke (j377 I1); a question dialog unless the user typed here lately (D2, j377 R1).
   on('tool.call', async ($, e, next) => {
     if (e.agentId !== undefined) agentHeard(live.agents, e.agentId, await $.clock.now())
     live.lastToolMs = await $.clock.now() // every loop's (N1): a subagent's work is no idle time
     if (answersByAgent(e as never)) return { deny: AGENT_ANSWER_DENY }
+    if (runsSpoke(e as never)) return { deny: SPOKE_DENY }
     if (e.tool === 'AskUserQuestion') {
       const refusal = await dialogRefusal($, e.agentId !== undefined)
       if (refusal !== null) return { deny: refusal }

@@ -187,6 +187,10 @@ def test_hold_boundary_and_future_and_unreadable_stamps(crewed, capsys):
     assert capsys.readouterr().out == HOLD_OPEN
     assert hold(crewed, typed_at='junk') == 0  # unreadable = absent
     assert capsys.readouterr().out == sessions_remote.DENY_SESSION + '\n'
+    mod_form = (NOW - timedelta(minutes=5)).strftime('%Y-%m-%dT%H:%M:%S.000Z')  # toISOString(), as the mod sends it
+    assert mod_form.endswith(':00.000Z')
+    assert hold(crewed, typed_at=mod_form) == 1
+    assert capsys.readouterr().out == HOLD_OPEN
 
 
 def test_hold_never_holds_the_coordinator_holder(crewed, capsys):

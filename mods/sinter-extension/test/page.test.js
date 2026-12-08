@@ -1846,6 +1846,7 @@ test('relayedText gives one line per relayed answer, words collapsed', () => {
   assert.equal(line, 'guns a1: "B, yes. Then C." (terrain, Tue 21:05)')
   assert.ok(!line.includes('\n'))
   assert.ok(page.relayedText(relayed({ recorder: null })).includes('(recorder unknown, '))
+  assert.ok(page.relayedText(relayed({ at: 'x' })).endsWith(', x)')) // unparseable time: shown as given (T8-m4)
 })
 
 test('the board lists relayed answers under Needs you and hides the list when none', () => {

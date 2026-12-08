@@ -502,8 +502,10 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     lines += [BOARD_ORPHANS.format(count=orphans)] if orphans else []
     if relayed is None:  # j377 G10: brief too, for the user to spot a stray; run_board passes the rows it stamps
         relayed = sessions_relayed.relayed_of(caller.root, now, _names_of(directory))
+    shown = sessions_relayed.newest(relayed)
+    more = [f'  +{len(relayed) - len(shown)} more (board --json)'] if len(shown) < len(relayed) else []
     lines += ['Relayed answers:', *(f'  {sessions_relayed.relay_line(item, BOARD_LINE_MAX - 2)}'
-                                    for item in relayed)] if relayed else []
+                                    for item in shown), *more] if relayed else []
     if brief:
         at_risk = _projects_at_risk(caller.root, now)
         lines += ([f'Stuck work: {len(stuck)} (board)'] if stuck else []) + (
@@ -1532,7 +1534,8 @@ def run_board(root: Path, env: Mapping[str, str], now: datetime,
         print(json.dumps(board_data(root, caller, directory, files, now, state_of, env, relayed=relayed)))
     else:
         print(format_board(root, caller, directory, files, now, state_of, brief=brief, env=env, relayed=relayed))
-    sessions_relayed.mark_shown_quietly(caller.root, _stamp(now), relayed)  # after printing; never fails it
+    printed = relayed if as_json else sessions_relayed.newest(relayed)  # text: the newest only (M3)
+    sessions_relayed.mark_shown_quietly(caller.root, _stamp(now), printed)  # after printing; never fails it
     return 0
 
 
