@@ -27,7 +27,7 @@ import { iso, live, MIN, note, slashes } from './live.ts'
 import { PANE, PANE_COMMAND, PANE_TITLE, paneLines, paneSessionId } from './pane.ts'
 import { drawPane } from './panedraw.tsx'
 import {
-  phoneAtTakeOver, questionAnswered, questionAsked, remoteRefusal, runSpoke, switchRemoteOn,
+  dialogRefusal, noteTyped, phoneAtTakeOver, questionAnswered, questionAsked, runSpoke, switchRemoteOn,
 } from './person.ts'
 import { fromThePerson, isRemoteSurface, questionOf, toolQuestion } from './question.ts'
 import { AGENT_ANSWER_DENY, answersByAgent } from './remote.ts'
@@ -510,13 +510,13 @@ export const register: Register = (on, options) => {
   // A subagent's call, a refused or failed one: nothing. Else a fact command's (factEvent): its facts only, for any
   // loop's call that ran. A hook that throws never fails the call (J28).
   // j631: refusals first, before a question is recorded and before the call runs: a subagent recording the user's
-  // answer (D4); a question dialog while remote is in force (D2).
+  // answer (D4); a question dialog unless the user typed here lately (D2, j377 R1).
   on('tool.call', async ($, e, next) => {
     if (e.agentId !== undefined) agentHeard(live.agents, e.agentId, await $.clock.now())
     live.lastToolMs = await $.clock.now() // every loop's (N1): a subagent's work is no idle time
     if (answersByAgent(e as never)) return { deny: AGENT_ANSWER_DENY }
     if (e.tool === 'AskUserQuestion') {
-      const refusal = await remoteRefusal($, e.agentId !== undefined)
+      const refusal = await dialogRefusal($, e.agentId !== undefined)
       if (refusal !== null) return { deny: refusal }
     }
     const question = toolQuestion(e as never)
@@ -559,6 +559,7 @@ export const register: Register = (on, options) => {
     }
     if (fromThePerson(e)) {
       live.asked = null // `spoke` answers every turn's question
+      await noteTyped($, e) // before any dialog of this turn asks for the stamp
       runSpoke($, e) // typed or not: judged off the hook's path, with the surfaces attached then (j197)
     }
     // Held Dones (j549 D3) ride on the next prompt, whatever starts it, as one context entry (never the system prompt:
