@@ -62,6 +62,7 @@ def test_screenshot_reviews_run_on_fable_in_the_full_tier():
 
 def test_carriers_point_at_the_tiers():
     assert 'targeted' in read('agents/lean-worker.md')
+    assert 'path of the file holding the details' in ' '.join(read('agents/lean-worker.md').split())
     heavy = read('rules/heavy-work.md')
     assert 'full test tier' in heavy
     assert 'whole test suite' not in heavy

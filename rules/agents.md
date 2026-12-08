@@ -95,7 +95,7 @@ agent setting skips them: a brief names files, not a folder to explore; size a j
 compacts, else split it; a project keeps that load small (`knowledge.py check`, `budget:` lines). Watch a long-running agent's usage and stop it early. On a usage-limit stop,
 resume the same agent, not a new one. A brief for an agent type other than `lean-worker` (which carries them) adds:
 finish the whole task (ordinary obstacles worked through, deliberate blockers left and reported); a one-line update
-every few tool calls; a report for an intelligent reader who has not seen its tool calls (Fable prompting guide).
+every few tool calls; a report: result + pointer (status, commits, run lines, open items, path to the details), for a reader who has not seen its tool calls.
 
 Name a model by alias only (`fable`, `opus`, `sonnet`, `haiku`), never a version or dated id, in an agent call, setting,
 skill or script: a version stays behind. Settings for every model go top-level, never under `modelSettings.<model>`.
