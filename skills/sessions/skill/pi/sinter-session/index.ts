@@ -70,6 +70,7 @@ const UNTOLD_FOLDER = String.fromCharCode(0); // gitDirs' fallback: a -C/--git-d
 const FOLDER_OPTION = /^(-C|--git-dir|--work-tree)(=|$)/; // git's global options that name a folder
 const DRIVE_WORD = /^[A-Za-z]:$/; // PowerShell: moves the location to that drive; the parse does not follow it
 const LIST_JOINERS = new Set(["&&", "||", "|"]); // what joins commands into one list (`;` and `&` end it)
+const MOVING_VERBS = new Set(["join", "leave"]); // board verbs that can change the tree this session is bound to
 const CHECK_UNLOADED =
   "Sinter command check could not load: {error}. Shell commands are refused until it loads; it is tried again at each command. If this persists, restart Pi; if it still persists, run `python sinter.py install --apply`.";
 const NO_COMMAND = "Sinter command check: the tool input holds no command text";
@@ -290,6 +291,8 @@ export default function (pi: ExtensionAPI): void {
   // Command check state (D2, D4): its own binding, never made unknown by forget(); undefined = never known (unchecked)
   let commandBinding: "bound" | "unbound" | undefined;
   let place: Place | undefined; // the bound tree and scratch folder, from `tree`; cleared by any unbound answer
+  let located = false; // `tree` asked in this run, and since the last wake or board join/leave
+  let rejoined = false; // a board join or leave was judged: once it ran, the place is asked again
   let woken = false; // this run was started or joined by a Sinter wake
   let wakeQueued = false; // a wake sent as nextTurn waits for the next run: a settle before it keeps `woken`
   let guard: Promise<Guard | string> | undefined; // the copies, kept once loaded; a string = why this try failed
@@ -331,6 +334,7 @@ export default function (pi: ExtensionAPI): void {
 
   // `tree` (D4): the bound tree and scratch folder for this run; a failure keeps the last state (D2)
   function locate(ctx: unknown): void {
+    located = true; // asked once: a failing hook is not spawned again for each command
     const session = sessionOf(ctx);
     if (ended || config === undefined || session === undefined) return;
     const run = callHook(config, "tree", session, "");
@@ -371,10 +375,19 @@ export default function (pi: ExtensionAPI): void {
   }
 
   // The board's own verbs (`<prefix> pi session <verb>`, the wake text's command): sessions.py checks them itself.
-  function boardVerb(check: CommandCheck, argv: string[], shell: Shell): boolean {
+  // The verb word, or undefined for any other command.
+  function boardVerb(check: CommandCheck, argv: string[], shell: Shell): string | undefined {
     const prefix = check.parse(config?.prefix ?? BARE_PREFIX, shell, { cwd: null }).commands[0]?.argv ?? [];
     const words = [...prefix, "pi", "session"].map(fold);
-    return argv.length > words.length && words.every((word, index) => fold(argv[index]) === word);
+    const ours = argv.length > words.length && words.every((word, index) => fold(argv[index]) === word);
+    return ours ? argv[words.length] : undefined;
+  }
+
+  // A board join or leave can bind this session to another tree: the place is dropped and asked again (at once for a
+  // person's `!`, after the tool ran for a model's call; a failed answer then never keeps the old tree).
+  function rejoins(check: CommandCheck, command: string, shell: Shell): boolean {
+    const parsed = check.parse(command, shell, { cwd: null });
+    return parsed.commands.some(({ argv }) => MOVING_VERBS.has(fold(boardVerb(check, argv, shell) ?? "")));
   }
 
   // Review I1, N1: the folders a git command uses, as git reads its global options: each -C in turn (git changes
@@ -426,7 +439,7 @@ export default function (pi: ExtensionAPI): void {
     const refused = WOKEN_OUTSIDE.replace("{tree}", () => place?.tree ?? "");
     if (parsed.uncertain) return refused;
     for (const each of parsed.commands) {
-      if (isCd(each.argv[0] ?? "", shell) || boardVerb(check, each.argv, shell)) continue;
+      if (isCd(each.argv[0] ?? "", shell) || boardVerb(check, each.argv, shell) !== undefined) continue;
       if (!within(each.dir)) return refused;
       const git = gitFolders(check, parsed, each);
       if (git === null) return GIT_UNTOLD.replace("{tree}", () => place?.tree ?? "");
@@ -473,6 +486,11 @@ export default function (pi: ExtensionAPI): void {
     try {
       const deny = await loaded.check.judgeCommand(nodeFs, cwd, homedir(), command, shell, () => undefined);
       const refusal = deny !== null ? ruled(deny) : woke ? await outside(loaded, command, shell, cwd) : null;
+      if (refusal === null && rejoins(loaded.check, command, shell)) {
+        rejoined = true;
+        located = false;
+        place = undefined;
+      }
       streak.judged();
       opened.delete(tool);
       return refusal;
@@ -498,6 +516,8 @@ export default function (pi: ExtensionAPI): void {
 
   async function checkShell(tool: string, shell: Shell, input: unknown, ctx: unknown): Promise<Block | undefined> {
     if (commandBinding !== "bound") return undefined;
+    if (woken && !located) locate(ctx); // a wake that joined a running run, or a join since: `tree` once more
+    if (commandBinding !== "bound") return undefined; // `tree` said unbound
     const fields = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : undefined;
     const command = fields?.command;
     if (fields === undefined || typeof command !== "string") return { block: true, reason: NO_COMMAND };
@@ -539,6 +559,7 @@ export default function (pi: ExtensionAPI): void {
     const prefix = config?.prefix ?? BARE_PREFIX;
     const content = WAKE_TEXT.replace("{prefix}", () => prefix); // a function: `$` in the prefix stays literal
     woken = true; // D4: both modes; a wake that joins a running run counts
+    located = false; // the run may have started unbound, or another role's: its first woken command asks `tree`
     if (!hasUI) wakeQueued = true; // nextTurn: it waits for the next run
     pi.sendMessage(
       { customType: CUSTOM_TYPE, content, display: true },
@@ -638,6 +659,7 @@ export default function (pi: ExtensionAPI): void {
       const started = event as { messageType?: unknown; message?: { customType?: unknown } } | undefined;
       if (started?.messageType === "custom" && started.message?.customType === CUSTOM_TYPE) woken = true;
       wakeQueued = false; // a queued wake rides this run
+      located = false;
       remember(ctx);
       const reply = ask("turn", ctx);
       arm(reply);
@@ -711,6 +733,11 @@ export default function (pi: ExtensionAPI): void {
     const name = (event as { toolName?: unknown } | undefined)?.toolName;
     if (typeof name === "string" && FILE_ONLY_TOOLS.has(name)) return undefined;
     forget();
+    if (rejoined) {
+      rejoined = false; // the join or leave ran: whatever a sibling's check asked before it is stale
+      located = false;
+      place = undefined;
+    }
     return undefined;
   });
 

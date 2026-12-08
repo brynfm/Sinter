@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from test_pi_session_extension import (FAILED, NEWLINE, NODE, PATH_UNBOUND, PREFIX, SID, SOURCE, WAKE_TEXT, FakePi,
-                                       emit, needs_node, scenario, settle, start, tool_call, wait_for)
+                                       emit, needs_node, scenario, settle, start, tool_call, tool_result, wait_for)
 
 BACKSLASH = chr(92)  # built, never typed: the write layer can halve typed backslashes
 CRASH_SUFFIX = 'Do not retry it unchanged: split it into simpler commands.'
@@ -362,6 +362,35 @@ def test_wake_joining_a_running_run_sets_the_flag(tmp_path):
     assert results[2] is None
     assert len(board.out['sent']) == 1 and board.out['sent'][0]['options']['deliverAs'] == 'followUp'
     assert results[-1] == {'block': True, 'reason': board.refused}
+
+
+@needs_node
+def test_wake_joining_a_run_that_started_unbound_locates_the_tree(tmp_path):
+    """A person's run starts unbound, the session joins, a heartbeat says bound, then a wake joins the run: the tree is
+    asked at the first woken command, so in-tree commands and the board's verbs run."""
+    board = Board(tmp_path)
+    unbound = {'*': board.pi.reply(), 'path': PATH_UNBOUND}
+    steps = [start(), typed_turn(), scenario(board.bound()), {'do': 'clock', 'add': 61_000}, emit('turn_end', {}),
+             board.pi.plant(), wait_for(1),
+             bash(f'cd {posix(board.tree)} && make'), bash('make'), bash(f'{PREFIX} pi session inbox')]
+    results = board.run(steps, unbound)  # emits only: scenario, clock, plant and until log no result
+    assert results[3:] == [None, {'block': True, 'reason': board.refused}, None], results
+    assert [call[0] for call in board.pi.calls()] == ['start', 'turn', 'heartbeat', 'tree']
+
+
+@needs_node
+def test_join_as_another_role_relocates(tmp_path):
+    """A leave or join inside one run may bind another tree: `tree` is asked again after it ran, and a failed answer
+    never keeps the old tree."""
+    board = Board(tmp_path)
+    other = Board(tmp_path / 'other')
+    joined = [start(), woken_turn(), bash(f'{PREFIX} pi session join --role other'), tool_result('bash')]
+    results = board.run([*joined, scenario(board.bound(tree=other.place())),
+                         bash(f'cd {posix(other.tree)} && make'), bash(f'cd {posix(board.tree)} && make')])
+    assert results[2:] == [None, None, None, {'block': True, 'reason': other.refused}], results
+    failed = Board(tmp_path / 'failed')
+    results = failed.run([*joined, scenario(failed.bound(tree=FAILED)), bash(f'cd {posix(failed.tree)} && make')])
+    assert results[-1] == {'block': True, 'reason': TREE_UNTOLD}
 
 
 @needs_node
