@@ -688,6 +688,9 @@ def test_woken_powershell_location_functions_refused(tmp_path):
         (f'cd {posix(nested.tree)} && powershell -Command "D: x; make"', CD_UNSURE),
         (f'cd {posix(nested.tree)} && cmd /c "cd.. & make"', CD_UNSURE),  # cmd has the same shortcuts
         (f'cd {posix(nested.tree)} && cmd /c "D: & make"', CD_UNSURE),
+        (f'cd {posix(nested.tree)} && cmd /c "chdir.. & make"', CD_UNSURE),  # cmd also: chdir, pushd and a comma
+        (f'cd {posix(nested.tree)} && cmd /c "pushd.. & make"', CD_UNSURE),
+        (f'cd {posix(nested.tree)} && cmd /c "cd,.. & make"', CD_UNSURE),
         (f'cd {posix(nested.tree)} && pwsh -c "make"', False),
     ])
 

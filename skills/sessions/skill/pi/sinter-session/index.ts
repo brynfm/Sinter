@@ -228,12 +228,12 @@ async function isFolder(path: string): Promise<boolean> {
   }
 }
 
-// PowerShell's and cmd's location shortcuts, which the parse does not follow: `cd..`, cd and a backslash (any cd
-// joined to . / ~ or a backslash), and a drive word (`D:`), which moves with or without arguments (checked with 5.1).
-// Never a bash command, so read in every shell (the parse reads `cmd /c` as bash).
+// PowerShell's and cmd's location shortcuts, which the parse does not follow: cd, chdir or pushd joined to . / ~ a
+// backslash or (cmd) a comma -- `cd..`, `chdir..` -- and a drive word (`D:`), which moves with or without arguments
+// (checked with 5.1 and cmd). Never a bash command, so read in every shell (the parse reads `cmd /c` as bash).
 function movesUnread(word: string): boolean {
-  const lower = word.toLowerCase();
-  return DRIVE_WORD.test(word) || (lower.startsWith("cd") && [".", "/", "~", BACKSLASH].includes(lower.charAt(2)));
+  const joined = word.match(/^(cd|chdir|pushd)(.)/i);
+  return DRIVE_WORD.test(word) || (joined !== null && [".", "/", "~", BACKSLASH, ","].includes(joined[2]));
 }
 
 // PowerShell binds a cd's words before it moves: a switch, a second path, a redirection or a quoted option name can

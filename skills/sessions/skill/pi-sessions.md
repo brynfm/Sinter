@@ -63,7 +63,7 @@ Row = outside row like an Antigravity chat (`ag`): one implementation, `sessions
   - Folder check reads the start folder and the command's own `cd` only; Pi's `shellCommandPrefix` is not read.
   - Folder check reads paths as written: a link or junction inside the tree can lead out of it (`cd <tree>/link && make` runs where it points).
   - macOS: a Pi shell with every Pi key and the mark dropped (`env -i`) passes as the person's terminal (Pi above a caller is found on Windows and Linux only).
-  - Parser limits: builtin `cd` forms, aliases, `CDPATH`, `GIT_DIR`/`GIT_WORK_TREE` env, `pwsh -wd`, junctions, `git -c core.worktree` or alias.
+  - Parser limits: builtin `cd` forms, cmd's `cd=..` and `cd;..` inside `cmd /c`, aliases, `CDPATH`, `GIT_DIR`/`GIT_WORK_TREE` env, `pwsh -wd`, junctions, `git -c core.worktree` or alias.
   - Hook and state files stay writable from bash.
   - A nested `pi -p` is its own unjoined session.
   - The mark can be replayed or planted: a model that saw it, runs the hook by hand, writes the state file, points `SINTER_PI_STATE` elsewhere or detaches from Pi gets round the restart check.
