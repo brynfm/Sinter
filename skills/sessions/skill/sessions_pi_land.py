@@ -72,10 +72,13 @@ PROTECTED_TOUCHED = ('PROTECTED_TOUCHED {branch} changes protected paths: review
                      '--protected-ok (paths ' + OUTSIDE + '):')
 LFS_PATHS = ('LFS_PATHS {branch} changes paths Git LFS stores, which the clone holds as pointers: land them by hand '
              '(paths ' + OUTSIDE + '):')
-LAND_CONFLICT = ('LAND_CONFLICT {branch} does not merge cleanly into {target}: merge aborted, {target} unchanged. '
+LAND_CONFLICT = ('LAND_CONFLICT {branch} does not merge cleanly into {target}: not merged, {target} unchanged. '
                  'Merge by hand, or take the work back to a Claude agent (paths ' + OUTSIDE + '):')
 LAND_FAILED = 'LAND_FAILED {branch} into {target}: {detail}; {target} unchanged.'
 OLD_GIT = 'git 2.38 or newer needed to land a run that needs a merge commit'  # merge-tree --write-tree: LAND_FAILED
+UNCHECKED_MERGE = ('UNCHECKED_MERGE {target} now holds merge commit {after}, whose tree is not the one checked: stop '
+                   'for the user; git reset --keep {before} undoes it; do not run pi land again (it would record it '
+                   'landed).')
 LEFT_CHANGED = 'Main tree {repo} left changed by a failed merge of {branch}: stop for the user. git status:'
 LANDED = 'LANDED {run}: {branch} merged into {target} ({how}) at {commit}.'
 HOOK_REFUSED = ("HOOK_REFUSED {branch}: the project's commit-msg hook refused commit {commit} ({detail}); {target} "
@@ -546,19 +549,21 @@ def _land(state: Path, run: str, record: Mapping[str, Any], main: Path, where: t
     if refused is not None:
         print(HOOK_REFUSED.format(branch=branch, commit=refused[0], detail=refused[1], target=target))
         return REFUSED
+    settings = (*NO_AUTOSTASH, '-c', f'branch.{target}.mergeOptions=')  # its -s, --no-commit, --squash: unchecked
     if tree is None:
-        how, merged = 'fast-forward', run_git(main, *NO_AUTOSTASH, 'merge', '--ff-only', '--quiet', tip, mutating=True)
-    else:
+        how, merged = 'fast-forward', run_git(main, *settings, 'merge', '--ff-only', '--quiet', tip, mutating=True)
+    else:  # -s ort: merge-tree's strategy, never pull.twohead's
         message = f'Merge {branch} (pi land)'
-        how, merged = 'merge commit', run_git(main, *_identity(main), *NO_AUTOSTASH, 'merge', '--no-ff', '--no-edit',
-                                              '--quiet', '-m', message, tip, mutating=True)
+        how, merged = 'merge commit', run_git(main, *_identity(main), *settings, 'merge', '-s', 'ort', '--no-ff',
+                                              '--no-edit', '--quiet', '-m', message, tip, mutating=True)
     if merged.returncode != 0:
         return _failed(main, branch, target, before, merged)
     after = _tip(main, 'HEAD')
     parents = _out(run_git(main, 'rev-list', '--parents', '-n', '1', 'HEAD')).split()[1:]
-    if after is None or (after != tip if tree is None else parents != [before, tip]
-                         or _out(run_git(main, 'rev-parse', '--verify', '--quiet', 'HEAD^{tree}')) != tree):
+    if after is None or (after != tip if tree is None else parents != [before, tip]):
         raise LandError(2, f'Main moved during the merge of {branch} (HEAD {after}): stop for the user.')
+    if tree is not None and _out(run_git(main, 'rev-parse', '--verify', '--quiet', 'HEAD^{tree}')) != tree:
+        raise LandError(2, UNCHECKED_MERGE.format(target=target, after=after, before=before))
     return _landed(state, run, record, branch, target, how, after, tip, now)
 
 

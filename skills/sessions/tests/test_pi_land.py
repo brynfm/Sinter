@@ -309,7 +309,7 @@ def test_land_conflict_found_before_any_merge(rig, capsys, monkeypatch):
     capsys.readouterr()
     assert rig.land() == 1
     out = capsys.readouterr().out
-    assert out.startswith('LAND_CONFLICT') and '  app.txt' in out.splitlines(), out
+    assert out.startswith('LAND_CONFLICT') and '  app.txt' in out.splitlines() and 'not merged' in out, out
     assert not [args for args, mutating in calls if mutating], calls
     rig.unchanged(head)
 
@@ -368,7 +368,7 @@ def test_land_needs_merge_tree_only_for_a_merge_commit(rig, capsys, monkeypatch,
 
 def test_land_merge_unlike_the_checked_tree_stops(rig, capsys, monkeypatch):
     """The landed tree is compared with the tree the checks read: a merge commit with another tree (git merge chose
-    otherwise than merge-tree) -> Main moved, stop for the user."""
+    otherwise than merge-tree) -> its own stop for the user, naming the undo and warning off a second land."""
     rig.work({'app.txt': 'new\n'})
     assert rig.verdict() == 0
     head = rig.main_commit({'other.txt': 'main moved\n'})
@@ -376,8 +376,75 @@ def test_land_merge_unlike_the_checked_tree_stops(rig, capsys, monkeypatch):
     seamed_git(monkeypatch, lambda ran: subprocess.CompletedProcess(ran.args, 0, tree + b'\0', b''))
     capsys.readouterr()
     assert rig.land() == 2
-    assert 'Main moved during the merge' in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert f'git reset --keep {head}' in out and 'do not run pi land again' in out and 'Main moved' not in out, out
     assert git(rig.project, 'rev-parse', 'HEAD^1') == head
+
+
+MERGE_SETTINGS = [('pull.twohead', 'ours', True), ('branch.{target}.mergeOptions', '-sours', True),
+                  ('branch.{target}.mergeOptions', '--no-commit', True),
+                  ('branch.{target}.mergeOptions', '--squash', False)]
+
+
+@pytest.mark.parametrize('key, value, diverged', MERGE_SETTINGS)
+def test_land_merges_as_checked_whatever_the_merge_config(rig, capsys, key, value, diverged):
+    """git merge takes a strategy from pull.twohead and options from branch.<name>.mergeOptions; git merge-tree, which
+    the checks read, merges with ort alone: the merge pins ort and empties the branch's options."""
+    commit = rig.work({'app.txt': 'new\n'})
+    assert rig.verdict() == 0
+    before = rig.main_commit({'other.txt': 'main moved\n'}) if diverged else rig.head()
+    git(rig.project, 'config', key.format(target=git(rig.project, 'symbolic-ref', '--short', 'HEAD')), value)
+    capsys.readouterr()
+    assert rig.land() == 0, capsys.readouterr().out
+    checked = git(rig.project, 'merge-tree', '--write-tree', before, commit)  # plain ort; the commit fetched by now
+    if diverged:
+        assert git(rig.project, 'rev-parse', 'HEAD^{tree}', 'HEAD^1', 'HEAD^2').split() == [checked, before, commit]
+    else:
+        assert rig.head() == commit
+    assert rig.status() == '' and not (rig.project / '.git' / 'MERGE_HEAD').exists()
+    assert pi_state.read_run(rig.state, 'j7-1').record['landed'] == rig.head()
+
+
+POINTER = b'version https://git-lfs.github.com/spec/v1\noid sha256:' + b'0' * 64 + b'\nsize 12\n'  # LFS cleans as is
+
+
+def test_land_refuses_mains_rename_into_an_lfs_path(rig, capsys, monkeypatch):
+    """Main moved x/foo.bin under assets/, which LFS stores; the worker edits x/foo.bin: the merge writes the edit
+    into assets/foo.bin. LFS_PATHS names it, nothing merged. foo.bin is a pointer, so git-lfs leaves main clean."""
+    (rig.project / 'x').mkdir()
+    (rig.project / 'x' / 'foo.bin').write_bytes(POINTER)
+    (rig.project / '.gitattributes').write_bytes(b'assets/* filter=lfs diff=lfs merge=lfs -text\n')
+    git(rig.project, 'add', '.gitattributes', 'x/foo.bin')
+    git(rig.project, *OWNER, 'commit', '-q', '-m', 'lfs attributes')
+    git(rig.clone, 'fetch', '-q', str(rig.project), 'HEAD')
+    git(rig.clone, 'reset', '-q', '--hard', 'FETCH_HEAD')
+    (rig.project / 'assets').mkdir()
+    git(rig.project, 'mv', 'x/foo.bin', 'assets/foo.bin')
+    git(rig.project, *OWNER, 'commit', '-q', '-m', 'foo into assets')
+    head = rig.head()
+    rig.work({'x/foo.bin': 'not a pointer\n'})
+    assert rig.verdict() == 0
+    calls = seamed_git(monkeypatch)
+    capsys.readouterr()
+    assert rig.land() == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith('LFS_PATHS') and '  assets/foo.bin' in out and '  x/foo.bin' not in out, out
+    assert not [args for args, mutating in calls if mutating], calls
+    rig.unchanged(head)
+
+
+@pytest.mark.parametrize('code, stdout', [(128, b''), (0, b'not a tree\0')])
+def test_land_merge_tree_failure_merges_nothing(rig, capsys, monkeypatch, code, stdout):
+    """git merge-tree failing another way (an exit but 0, 1 or a usage error; no tree id) -> exit 2, nothing merged."""
+    rig.work({'app.txt': 'new\n'})
+    assert rig.verdict() == 0
+    head = rig.main_commit({'other.txt': 'main moved\n'})
+    calls = seamed_git(monkeypatch, lambda ran: subprocess.CompletedProcess(ran.args, code, stdout, b'fatal: bad\n'))
+    capsys.readouterr()
+    assert rig.land() == 2
+    assert 'git merge-tree failed' in capsys.readouterr().out
+    assert not [args for args, mutating in calls if mutating], calls
+    rig.unchanged(head)
 
 
 def test_land_refuses_a_branch_moved_since_the_verdict(rig, capsys):
