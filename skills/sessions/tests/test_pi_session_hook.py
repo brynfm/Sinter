@@ -36,7 +36,7 @@ import sessions_pi_runner
 import sessions_store
 import sessions_wake_file
 from helpers import NOW, SID_A, project, store
-from outside_cases import AG_CASE, PI_CASE, harness, pi_env, pi_session_file  # noqa: F401 -- the fixture
+from outside_cases import AG_CASE, PI_CASE, PI_MARK, harness, pi_env, pi_session_file  # noqa: F401 -- the fixture
 from test_ag_verbs import (CHAT_A, DAY, GRANTED, PREFIX, ROLE, STAMP, ag, ag_grant, ag_job, board,  # noqa: F401
                            joined, opened)
 
@@ -563,7 +563,8 @@ def session_path(tmp_path, chat) -> Path:
 def hook_env(tmp_path) -> dict[str, str]:
     home = tmp_path / 'home'
     return {'SINTER_PI_STATE': str(tmp_path / 'pi-state'), 'HOME': str(home), 'USERPROFILE': str(home),
-            'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'PI_CODING_AGENT_DIR': str(tmp_path / 'agent')}
+            'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'PI_CODING_AGENT_DIR': str(tmp_path / 'agent'),
+            core.PI_MARK_ENV: PI_MARK}  # the extension's mark, as pi_env's shells carry it (spec D5)
 
 
 def call(hook, harness, tmp_path, event, chat=CHAT_A, value=None, now=NOW, emit=None):
@@ -637,7 +638,8 @@ def test_start_marks_extension_seen(harness, board, hook, tmp_path, capsys):
 def test_start_records_the_extension_mark_digest(harness, board, hook, tmp_path):
     """start keeps sha256 of the env mark (never the mark); a start without one removes it; other events leave it."""
     def fire(event, mark):
-        env = {**hook_env(tmp_path), **({core.PI_MARK_ENV: mark} if mark is not None else {})}
+        env = {key: value for key, value in hook_env(tmp_path).items() if key != core.PI_MARK_ENV}
+        env.update({core.PI_MARK_ENV: mark} if mark is not None else {})
         hook.reply(event, CHAT_A, str(Path.cwd()), str(session_path(tmp_path, CHAT_A)), None, env, NOW,
                    prefix_files=(harness.prefix_file(),))
         return state(tmp_path).get(core.KEY_EXTENSION_MARK)
@@ -929,6 +931,7 @@ def test_unknown_binding_reads_bound_until_join(harness, joined, hook, tmp_path,
     refused = path_call(hook, tmp_path, inside, joined)
     assert refused[0] == 2 and 'join again' in refused[1]
     assert call(hook, harness, tmp_path, 'turn')['bound'] is True
+    call(hook, harness, tmp_path, 'start')  # D5: the lost state lost its mark digest too; a start records it again
     assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
     assert path_call(hook, tmp_path, inside, joined) == (0, real(inside) + '\n')
 
@@ -1056,6 +1059,7 @@ def test_lost_binding_bound_in_database_fails_closed(harness, joined, hook, tmp_
     assert refused[0] == 2 and 'join again' in refused[1]
     assert call(hook, harness, tmp_path, 'idle')['bound'] is True  # the placeholder follows the database: kept
     assert state(tmp_path)[core.KEY_BOUND][core.BOUND_TREE] == ''
+    call(hook, harness, tmp_path, 'start')  # D5: the lost state lost its mark digest too; a start records it again
     assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
     assert path_call(hook, tmp_path, inside, joined) == (0, real(inside) + '\n')
 

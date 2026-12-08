@@ -32,6 +32,7 @@ STATE_ENV = 'SINTER_AG_STATE'  # the chat state folder, for tests and a moved in
 OUTSIDE = '(outside, unverified)'  # before a status an Antigravity chat wrote itself
 MODEL_MAX = 80  # a Pi state's `model` shown so far (B-M1: outside text; Pi's provider/id is far shorter)
 NEVER_SEEN = 'never seen'
+NO_EXTENSION_SHOWN = '(no extension: restart Pi)'  # a Pi row's state cell while no_extension_shown (spec D5)
 AG_TARGET = ('{name} is an Antigravity chat: this verb acts on Claude Code sessions only. Reach it with grant, queue, '
              'send --to external:{name}, or external release.')
 PI_TARGET = ('{name} is a Pi session: this verb acts on Claude Code sessions only. Reach it with grant, queue, '
@@ -79,6 +80,8 @@ class ChatState:
     bound: Bound | None = None
     successor: str | None = None  # the row id the old runtime's shutdown named (spec D3): its takeover's mark
     ended_at: str | None = None  # endedAt: that shutdown
+    extension_mark: str | None = None  # extensionMark: sha256 of the env mark of the extension's last start (D5)
+    no_extension_at: str | None = None  # noExtensionAt: sessions.py refused a caller without that mark (D5)
 
 
 UNSEEN = ChatState(None, None, False)
@@ -105,6 +108,7 @@ class OutsideRow(AgRow):
     model: str | None = None  # one line, sanitised
     cost_today: float | None = None
     ended_at: str | None = None  # the state's endedAt: the runtime's clean end (ended_since_seen)
+    no_extension: bool = False  # no_extension_shown: a caller without the extension's mark was refused since its start
 
 
 def ended_since_seen(ended_at: str | None, seen_at: str | None) -> bool:
@@ -191,16 +195,53 @@ def _state_from(data: object, project: Path, today: str | None) -> ChatState:
     """row_state's reading of a state file's parsed text."""
     if not isinstance(data, dict) or not ours(data, project):
         return UNSEEN
-    seen, model, extension, successor, ended = (
+    seen, model, extension, successor, ended, mark, refused = (
         value if isinstance(value, str) else None for value in (data.get(key) for key in (
-            core.KEY_SEEN_AT, core.KEY_MODEL, core.KEY_EXTENSION_SEEN_AT, core.KEY_SUCCESSOR, core.KEY_ENDED_AT)))
+            core.KEY_SEEN_AT, core.KEY_MODEL, core.KEY_EXTENSION_SEEN_AT, core.KEY_SUCCESSOR, core.KEY_ENDED_AT,
+            core.KEY_EXTENSION_MARK, core.KEY_NO_EXTENSION_AT)))
     bound = data.get(core.KEY_BOUND)
     tree = bound.get(core.BOUND_TREE) if isinstance(bound, dict) else None
     return ChatState(data[core.KEY_PROJECT], seen, data.get(core.KEY_BUSY) is True, model=model,
                      cost_today=_cost_on(data, today), extension_seen=extension,
                      bound=Bound(bound[core.BOUND_NAME], tree if isinstance(tree, str) else None)
                      if isinstance(bound, dict) and isinstance(bound.get(core.BOUND_NAME), str) else None,
-                     successor=successor, ended_at=ended)
+                     successor=successor, ended_at=ended, extension_mark=mark, no_extension_at=refused)
+
+
+def mark_state(folder: Path, row_id: str) -> tuple[bool, str | None]:
+    """A Pi row's state as the D5 mark check reads it, whatever project it names (bare `external` runs before any
+    project is told): (bound, extensionMark). Missing, damaged, not a row id: (False, None)."""
+    try:
+        data = json.loads(core.state_file(folder, row_id).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False, None
+    if not isinstance(data, dict):
+        return False, None
+    bound, mark = data.get(core.KEY_BOUND), data.get(core.KEY_EXTENSION_MARK)
+    return isinstance(bound, dict), mark if isinstance(mark, str) else None
+
+
+def record_no_extension(folder: Path, row_id: str, stamp: str) -> None:
+    """noExtensionAt = `stamp` in the row's state file, under the core lock (STATE_LOCK_WAIT_S). Best effort: the
+    refusal stands whether or not it is written (no file, lock held, write failed: nothing)."""
+    try:
+        path = core.state_file(folder, row_id)
+        with core.locked(core.lock_file(path), STATE_LOCK_WAIT_S):
+            data = json.loads(path.read_text(encoding='utf-8'))
+            if isinstance(data, dict):
+                core.write_atomic(path, {**data, core.KEY_NO_EXTENSION_AT: stamp})
+    except (core.LockBusy, OSError, ValueError):
+        return
+
+
+def no_extension_shown(state: ChatState) -> bool:
+    """D5: the board marks the row while its last refusal for a missing mark is newer than the extension's last
+    start (a start with the extension writes a newer extensionSeenAt)."""
+    try:
+        refused, seen = _parse_moment(state.no_extension_at), _parse_moment(state.extension_seen)
+    except OverflowError:
+        return False
+    return refused is not None and (seen is None or refused > seen)
 
 
 def write_bound(folder: Path, row_id: str, project: Path, bound: Bound | None,
@@ -321,7 +362,8 @@ def outside_rows(project: Path, env: Mapping[str, str], now: datetime, files: Ma
                                quiet=quiet_for(state, now, stale), open=counts[file.session_id], stuck=stuck or None,
                                stuck_on=file.status.stuck_on if file.status is not None and stuck else '',
                                stuck_on_name=_stuck_on_shown(file, files) if stuck else '', model=model or None,
-                               cost_today=state.cost_today, ended_at=state.ended_at))
+                               cost_today=state.cost_today, ended_at=state.ended_at,
+                               no_extension=no_extension_shown(state)))
     return rows
 
 
@@ -376,8 +418,10 @@ def ag_item(row: AgRow, place: str | None) -> dict:
 
 
 def pi_cells(row: OutsideRow, place: str | None = None) -> tuple[str, ...]:
-    """ag_cells, its last column led by the model and today's cost when the state keeps them."""
+    """ag_cells, its last column led by the model and today's cost when the state keeps them; its state cell marked
+    NO_EXTENSION_SHOWN while no_extension (D5)."""
     name, state, short, rest = ag_cells(row, place)
+    state += f' {NO_EXTENSION_SHOWN}' if row.no_extension else ''
     extra = ([f'model {model_quoted(row)}'] if row.model else []) + (
         [f'{row.cost_today:.2f} USD today'] if row.cost_today is not None else [])
     return name, state, short, (', '.join(extra) + '; ' if extra else '') + rest

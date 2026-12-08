@@ -180,12 +180,43 @@ def test_board_json_pi_sessions_keys(board, tmp_path):
     found = sessions.build_directory(tmp_path, env, NOW, alive, caller=caller)
     data = sessions.board_data(tmp_path, caller, found, sessions.load_session_files(caller.root), NOW, alive, env)
     [item] = data['piSessions']
-    assert set(item) == AG_KEYS | {'model', 'costToday'}
+    assert set(item) == AG_KEYS | {'model', 'costToday', 'noExtension'}
     assert item == {'name': NAME, 'id': PI_ROW, 'status': '(outside, unverified) "Fitting the guns"',
                     'seenAt': '2026-10-06T19:55:00Z', 'busy': True, 'quietSeconds': None, 'open': 0, 'place': 'busy',
-                    'model': f'(outside, unverified) "{MODEL}"', 'costToday': 1.5}  # busy holds a place (D7, T2b)
+                    'model': f'(outside, unverified) "{MODEL}"', 'costToday': 1.5,
+                    'noExtension': False}  # busy holds a place (D7, T2b)
     assert data['antigravity'] == [] and data['pi'] is None  # the workers' key unchanged: None without models.json
     assert PI_ROW not in json.dumps(data['sessions'])
+
+
+def test_no_extension_marked_until_a_newer_start(board, tmp_path, capsys):
+    """Spec D5: noExtensionAt (a refused caller without the mark) newer than extensionSeenAt -> the listing's and the
+    board's state cell say so and board --json `noExtension` is true; a newer extensionSeenAt (a start with the
+    extension) clears it; no extensionSeenAt at all -> marked."""
+    bind(tmp_path)
+    seen = moment(NOW - timedelta(minutes=5))
+    state_file(tmp_path, board, seenAt=seen, extensionSeenAt='2026-10-06T19:00:00Z', noExtensionAt='2026-10-06T19:30:00Z')
+    env = env_of(tmp_path)
+    [row] = outside.outside_rows(board, env, NOW, None, outside.PI)
+    assert row.no_extension is True
+    listing = block(sessions.format_directory(built(tmp_path)))[1][0]
+    assert 'idle, seen 2026-10-06T19:55:00Z (no extension: restart Pi)' in listing
+    capsys.readouterr()
+    assert sessions_board.run_board(tmp_path, env, NOW, state_of=alive) == 0
+    assert outside.NO_EXTENSION_SHOWN in block(capsys.readouterr().out)[1][0]
+    caller = sessions.find_caller(tmp_path, env)
+    found = sessions.build_directory(tmp_path, env, NOW, alive, caller=caller)
+    data = sessions.board_data(tmp_path, caller, found, sessions.load_session_files(caller.root), NOW, alive, env)
+    assert data['piSessions'][0]['noExtension'] is True
+    for kept in ({'extensionSeenAt': '2026-10-06T19:45:00Z'}, {'extensionSeenAt': '2026-10-06T19:30:00Z'}):
+        state_file(tmp_path, board, seenAt=seen, noExtensionAt='2026-10-06T19:30:00Z', **kept)
+        [row] = outside.outside_rows(board, env, NOW, None, outside.PI)
+        assert row.no_extension is False, kept
+        assert outside.NO_EXTENSION_SHOWN not in block(sessions.format_directory(built(tmp_path)))[1][0]
+    state_file(tmp_path, board, seenAt=seen, noExtensionAt='2026-10-06T19:30:00Z')
+    assert outside.outside_rows(board, env, NOW, None, outside.PI)[0].no_extension is True
+    state_file(tmp_path, board, seenAt=seen, extensionSeenAt='2026-10-06T19:00:00Z', noExtensionAt='not a stamp')
+    assert outside.outside_rows(board, env, NOW, None, outside.PI)[0].no_extension is False
 
 
 def test_board_json_no_pi_rows_empty_list(board, tmp_path):

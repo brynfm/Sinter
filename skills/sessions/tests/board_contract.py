@@ -23,7 +23,8 @@ AHEAD: dict[str, tuple] = {
 # Pi sessions spec D1 [m5]: bound Pi rows, an `antigravity[]` item's keys + model, costToday; the mod renders them later
 AHEAD['Board.piSessions'] = ('array', ('object', {
     **AHEAD['Board.antigravity'][1][1], 'model': (False, _TEXT_OR_NULL),
-    'costToday': (False, ('union', [('ref', 'number'), ('ref', 'null')]))}))
+    'costToday': (False, ('union', [('ref', 'number'), ('ref', 'null')])),
+    'noExtension': (False, ('ref', 'boolean'))}))  # Pi spec D5: refused for a missing extension mark since its start
 _PARENTS = {'board': 'Board', 'session': 'sessions'}  # DashboardData.board, Here.session
 # j404 task 7: route D's sessions (sessions_nesting tab_data); the extension reads it, the mod not yet
 AHEAD.update({f'{parent}.terminalTab': ('ref', 'boolean') for parent in ('sessions', 'notRunning', 'closedBars')})

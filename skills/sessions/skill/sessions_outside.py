@@ -37,7 +37,7 @@ from sessions_files import (_claim, _input_text, load_session_files, _payload, p
                             Start, _writing)
 from sessions_mode import SHARE_SPENT
 from sessions_park import Park, park_of
-from sessions_pi_caller import PI_NO_SESSION_ID, PI_SESSION_ENV, pi_project
+from sessions_pi_caller import PI_NO_SESSION_ID, PI_SESSION_ENV, pi_mark, pi_project, require_extension
 from sessions_store import Connection, sanitize, title_of
 
 CONVERSATION_MAX = 256  # an outside id's cap (ANTIGRAVITY_CONVERSATION_ID measured: a 36-character UUID)
@@ -242,6 +242,7 @@ class OutsideCaller:
     row_id: str
     name: str | None  # the name the row holds now; None: not joined, or left
     state: Path | None = None  # an own-tree harness's state folder (its rows' `bound`); None for AG
+    mark: str = ''  # an own-tree harness's env mark from its extension (Pi spec D5); '' for AG, or absent
 
 
 def outside_caller(env: Mapping[str, str], harness: Harness, markers: Callable[[], Collection[str]] | None = None,
@@ -272,7 +273,8 @@ def outside_caller(env: Mapping[str, str], harness: Harness, markers: Callable[[
         own = _own_payload(store.read_sessions(conn) if conn is not None else [], row)
     name = own.get('name') if own is not None else None
     return OutsideCaller(project, conversation, row, name if isinstance(name, str) and name else None,
-                         harness.state_folder(env) if harness.own_tree else None)
+                         harness.state_folder(env) if harness.own_tree else None,
+                         pi_mark(env) if harness.own_tree else '')
 
 
 def _own_payload(payloads: list[dict], row: str) -> dict | None:
@@ -317,8 +319,11 @@ def added_text(name: str, harness: Harness) -> str:
 
 
 def run_verb(env: Mapping[str, str], now: datetime, args: argparse.Namespace, harness: Harness) -> int:
-    """One verb (args.verb: join, leave, status, inbox, go, done, send) for the caller the env names."""
+    """One verb (args.verb: join, leave, status, inbox, go, done, send) for the caller the env names. An own-tree
+    harness's bound row: the extension's mark first (Pi spec D5), every verb."""
     caller = outside_caller(env, harness, claim=not (harness.own_tree and args.verb == 'join'))
+    if harness.own_tree:
+        require_extension(caller.mark, _state_of(caller), caller.row_id, now)
     if args.verb == 'join':
         return run_join(caller, args.role, now, harness)
     if args.verb == 'leave':

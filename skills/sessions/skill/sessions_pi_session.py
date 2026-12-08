@@ -27,6 +27,7 @@ from sessions_base import NO_WINDOW, Refusal, _stamp
 from sessions_files import _payload, _reading, _writing
 from sessions_outside_takeover import NameBound  # the takeover raises it too (review M5)
 from sessions_pi_clone import MAX_TREE_MB, MIN_FREE_GB, SKIP_LFS  # parity-tested copies of the hook's values
+from sessions_pi_caller import require_extension
 from sessions_pi_state import pid_lock
 from sessions_worktrees import _blocks, _unquote
 
@@ -114,6 +115,7 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
     _join_checks(caller.row_id, name, kept, payloads, harness, folder, caller.project)
     if outside_rows.row_state(folder, caller.row_id, caller.project).extension_seen is None:
         raise Refusal(outside.NO_EXTENSION)
+    require_extension(caller.mark, folder, caller.row_id, now, joining=True)  # D5: and the mark of that start
     made: list[str] = []
     tree = make_tree(caller.project, role, made)
     bound, written = outside_rows.Bound(name, str(tree)), False

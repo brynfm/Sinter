@@ -566,6 +566,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     pi = pi_context(env, markers)  # j353 D2: agy above, then Pi, then ANTIGRAVITY_, then Claude Code
     if not pi_allowed(args, pi):
         raise Refusal(pi.reason)
+    if pi.kind == 'caller' and args.command == 'external':  # Pi spec D5: a bound row's list needs the mark too
+        sessions_pi_caller.require_extension_listing(env, pi.session_id or '', now)
     if pi.kind == 'none' and not outside_allowed(args) and antigravity_caller(env, markers):  # j215 D3
         raise Refusal(OUTSIDE_VERBS)
     if args.command in (None, 'all'):
