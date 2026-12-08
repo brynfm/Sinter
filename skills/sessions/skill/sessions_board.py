@@ -15,6 +15,7 @@ from pathlib import Path
 
 import sessions_gh_closed  # beside this script: asks for closed GitHub issues clear (j189)
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
+import sessions_relayed  # beside this script: the coordinator's relayed answers, kept until seen (j377 G10)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     ACTIVE_MINUTES, _age, ASK_NOW_SLACK, BOARD_CLOSED_MAX, BOARD_LINE_MAX, BOARD_NEXT_MAX, CHEAP_CONTEXT, CLEARED_STUCK_HOURS, _clock,
@@ -498,6 +499,8 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         lines.append(f'{_plural(stale, "job")} look{"s" if stale == 1 else ""} finished: jobs --stale')
     orphans = board_orphans(caller.root, directory)  # j219 M10: only when a merge left one
     lines += [BOARD_ORPHANS.format(count=orphans)] if orphans else []
+    relayed = sessions_relayed.relayed_of(caller.root, now, _names_of(directory))  # j377 G10: brief too, for the user to spot a stray
+    lines += ['Relayed answers:', *(f'  {sessions_relayed.relay_line(item)}' for item in relayed)] if relayed else []
     if brief:
         at_risk = _projects_at_risk(caller.root, now)
         lines += ([f'Stuck work: {len(stuck)} (board)'] if stuck else []) + (
@@ -1105,6 +1108,11 @@ def _roadmap_at(project: Path) -> str | None:
         return None
 
 
+def _names_of(directory: Directory) -> dict[str, str]:
+    """Conversation id -> the name the board shows, for the relayed-answers lines (j377 G10)."""
+    return {row.session_id: row.name for row in (*directory.running, *directory.dormant, *directory.old) if row.name}
+
+
 def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[str, SessionFile], now: datetime,
                state_of: Callable[[int, int | None], State] = process_state,
                env: Mapping[str, str] | None = None) -> dict:
@@ -1171,6 +1179,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     data['staleJobs'] = len(stale_jobs(caller.root, directory, files, now, commits=False))  # j161 4c, mod: no copy
     if orphans := board_orphans(caller.root, directory):  # j219 M10: the key only when a merge left one
         data['mergeOrphans'] = orphans
+    if relayed := sessions_relayed.relayed_of(caller.root, now, _names_of(directory)):  # j377 G10: the key only when any
+        data['relayedAnswers'] = [sessions_relayed.relay_data(item) for item in relayed]
     working: set[str] = set()
     holds_place: dict[str, int] = {}
     releases: dict[str, datetime] = {}
@@ -1515,6 +1525,7 @@ def run_board(root: Path, env: Mapping[str, str], now: datetime,
         print(json.dumps(board_data(root, caller, directory, files, now, state_of, env)))
     else:
         print(format_board(root, caller, directory, files, now, state_of, brief=brief, env=env))
+    sessions_relayed.mark_shown_quietly(caller.root, _stamp(now))  # j377 G10: after printing; never fails it
     return 0
 
 

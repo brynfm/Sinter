@@ -24,6 +24,10 @@ AHEAD: dict[str, tuple] = {
 AHEAD['Board.piSessions'] = ('array', ('object', {
     **AHEAD['Board.antigravity'][1][1], 'model': (False, _TEXT_OR_NULL),
     'costToday': (False, ('union', [('ref', 'number'), ('ref', 'null')]))}))
+# j377 G10: relayed answers kept until seen; the mod reads them from its task 8
+AHEAD['Board.relayedAnswers'] = ('array', ('object', {
+    **{key: (False, ('ref', 'string')) for key in ('session', 'sessionId', 'question', 'words', 'at')},
+    'ask': (False, ('ref', 'number')), 'recorder': (False, _TEXT_OR_NULL)}))
 _PARENTS = {'board': 'Board', 'session': 'sessions'}  # DashboardData.board, Here.session
 
 

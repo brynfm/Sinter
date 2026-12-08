@@ -143,6 +143,7 @@ REQUEST_MAX_AGE = timedelta(minutes=10)  # a side-bar request older than this is
 REQUEST_SKEW = timedelta(minutes=1)  # one stamped further ahead than this is refused: it would never expire
 GRANT_MAX = 10
 ACTIVE_MINUTES = 10
+RELAY_LOG_HOURS = 48  # a relayed answer's board line outlives this once seen (j377 G10)
 START_SETTLE_SECONDS = 30  # a state set this soon after the session started is its first, not the user talking
 # Warm and cold (spec 2026-10-17): a model request keeps the prompt cache 60 min; a message to a session idle longer
 # re-writes its whole context. A cold write this small is cheap, so such a session counts as warm.

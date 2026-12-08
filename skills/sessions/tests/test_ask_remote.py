@@ -68,6 +68,15 @@ def answers_kept(root):
         conn.close()
 
 
+def relayed_rows(root):
+    """Every row of the relayed-answers log (j377 G10): (ask id, words)."""
+    conn = store.connect(project(root) / '.claude' / 'session-roles' / store.DB_NAME, read_only=True)
+    try:
+        return [(row['ask_id'], row['words']) for row in conn.execute('SELECT * FROM relayed_answers ORDER BY id')]
+    finally:
+        conn.close()
+
+
 def clock(moment=NOW):
     return moment.astimezone().strftime('%H:%M')
 
@@ -192,7 +201,7 @@ def test_relay_with_remote_off_is_recorded(crewed, capsys):
 def test_relay_with_remote_off_from_a_non_holder_is_refused(crewed):
     ask(crewed, why=QUESTION)
     switch(crewed, 'off')
-    with pytest.raises(Refusal):
+    with pytest.raises(Refusal, match="Only the coordinator files an ask"):
         relay(crewed, 'a1', sid=SID_B, pid=101)
     assert answers_kept(crewed) == []
 
@@ -213,7 +222,38 @@ def test_a_done_between_the_read_and_the_write_refuses_the_relay(crewed, capsys,
     with pytest.raises(Refusal, match='guns has no a1'):
         relay(crewed, 'a1')
     assert closed == [True]
-    assert answers_kept(crewed) == []
+    assert answers_kept(crewed) == [] and relayed_rows(crewed) == []
+    assert WAKE not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('change, words', [
+    ('at_pc', 'a1 waits for the PC: it is never answered by relay.'),
+    ('run', 'a1 is a command: run it in your window, the user approves it there, then sessions.py ask '
+            '--ran "git push".'),
+])
+def test_an_ask_turned_unrelayable_between_the_read_and_the_write_refuses_the_relay(crewed, capsys, monkeypatch,
+                                                                                    change, words):
+    """T4-m1: guns re-asks a1 with --at-pc (or its row turns a command) after the relay read its asks: the write's
+    own read refuses, as the read would have."""
+    ask(crewed, why=QUESTION)
+    real = sessions_handover.free_text
+    changed = []
+
+    def change_then_read(flag, value):
+        if not changed:
+            changed.append(True)
+            if change == 'at_pc':
+                ask(crewed, why=QUESTION, at_pc='')
+            else:
+                with sessions._writing(project(crewed)) as conn:
+                    conn.execute("UPDATE asks SET run = 'git push'")
+        return real(flag, value)
+    monkeypatch.setattr(sessions_handover, 'free_text', change_then_read)
+    capsys.readouterr()
+    with pytest.raises(Refusal, match=re.escape(words)):
+        relay(crewed, 'a1')
+    assert changed == [True]
+    assert answers_kept(crewed) == [] and relayed_rows(crewed) == []
     assert WAKE not in capsys.readouterr().out
 
 
