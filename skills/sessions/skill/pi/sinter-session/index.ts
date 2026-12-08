@@ -10,14 +10,15 @@
 // shows one notice (A-I2); any other failure -> nothing injected, no block. Wake: fs.watch on the wake folder only (no
 // stat polling, no timer: pinned by test); the wake file's contents are never read. fs.watch on network or \\wsl$
 // paths does not fire (spec D5).
-// Command check (j363 D2, D4): bash and powershell calls, a user `!` (as bash) and Pi's find and grep meet the guard
-// mod's rules, from byte-equal copies in guard/ loaded by import() at first use (a failed load blocks shell commands,
-// never the write fence, and is tried again at the next use). Checked only while the command binding is bound: its
-// own cache, set by every hook reply, the fence's `path` answer and `tree` (once per run at before_agent_start, only
-// when `turn` says bound); a failed call keeps it; never known -> unchecked. On a turn the board started (woken), each
-// command's folder and git folders must lie in the session's tree or scratch folder. The judging handlers are async
-// but await in-process disk reads only, never a hook: hook calls still never interleave (Pi preflights sibling tool
-// calls one at a time).
+// Command check (command-guard spec D2, D4): bash and powershell calls, a user `!` (as bash) and Pi's find and grep
+// meet the guard mod's rules, from byte-equal copies in guard/ (and joins.ts) loaded by import() at load (a failed
+// load blocks shell commands, never the write fence, and is tried again at each use). Checked only while the command
+// binding is bound: its own cache, set by every hook reply, the fence's `path` answer and `tree` (at before_agent_start
+// when `turn` says bound, else at the run's first woken command); a failed call keeps it; never known -> unchecked. On
+// a turn the board started (woken), each command's folder and git folders must lie in the session's tree or scratch
+// folder, and a cd it relies on must surely take effect. The judging handlers are async but await in-process disk
+// reads only; their one hook call (`tree`) runs before any await: hook calls never interleave (Pi preflights sibling
+// tool calls one at a time).
 // Limits (not a sandbox): the folder check reads Pi's start folder and the command's own cd only (not Pi's
 // shellCommandPrefix, not a script's cd); hook and state files stay writable from bash; a nested `pi -p` is its own,
 // unjoined session; an extension before this one that blocks a call or answers a `!` ends the dispatch first.
@@ -84,9 +85,9 @@ const CRASH_SWAPS: readonly (readonly [string, string])[] = [
 ];
 const CHECK_OPENED =
   "guard: its check failed on {count} different {tool} commands in a row, so Pi now runs them unchecked until one is judged again. The guard is broken: raise it for Sinter.";
-// Review M1: the rule texts are the guard's, shared with Claude sessions (a parity test pins the copies); this line says
-// whose rules they are, and a refusal that sends the model to `sessions.py ask --run` (a Pi caller cannot run `ask`)
-// gets the Pi form after it.
+// The rule texts are the guard's, shared with Claude sessions (a parity test pins the copies), so a model reading one in
+// Pi needs to know whose rules they are: this line says so, and a refusal that sends the model to `sessions.py ask
+// --run` (a Pi caller cannot run `ask`) gets the Pi form after it.
 const RULES_LINE = "Sinter (same command rules as Claude sessions):";
 const ASK_RUN_ADVICE = "sessions.py ask --run";
 const PI_ASK_LINE = 'In a Pi session, ask the person with: {prefix} pi session status --stuck "<what>" --on user';
@@ -247,7 +248,7 @@ function fold(word: string): string {
 }
 
 // The shell's own cd: the bare word, whole (bash's builtins are case-sensitive, PowerShell's names are not). A word
-// with a path or `.exe` is a program, which runs where the turn stands (review M2).
+// with a path or `.exe` is a program, which runs where the turn stands: never exempt from the woken folder check.
 function isCd(word: string, shell: Shell): boolean {
   return CD_COMMANDS[shell].has(shell === "bash" ? word : word.toLowerCase());
 }
@@ -744,8 +745,8 @@ export default function (pi: ExtensionAPI): void {
     return undefined;
   });
 
-  // A person's `!` (D2, review M2): the same rules as bash, refused by a `result`; never the woken folder check, and
-  // the model's flag left as it is (a `!` starts no run).
+  // A person's `!` (D2): the same rules as bash, refused by a `result`; a person typed it, so never the woken folder
+  // check, and the model's flag left as it is (a `!` starts no run).
   pi.on("user_bash", async (event) => {
     forget(); // the user may run join from `!`
     if (commandBinding !== "bound") return undefined;
