@@ -23,7 +23,7 @@ from typing import Any
 import sessions_next as next_lines
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
@@ -343,13 +343,19 @@ _MERGES = (
         merge_id INTEGER REFERENCES merges(id))""",
 )
 
+# Schema 19 (j377 G10): each answer the coordinator relayed, kept for the board after the ask's answer is read; merge
+# moves its rows, forget keeps them (audit). `session`, `recorder`: sessions keys.
+_RELAYED_ANSWERS = ('CREATE TABLE IF NOT EXISTS relayed_answers (id INTEGER PRIMARY KEY, at TEXT NOT NULL, session '
+                    'INTEGER NOT NULL, ask_id INTEGER NOT NULL, question TEXT NOT NULL, words TEXT NOT NULL, recorder '
+                    'INTEGER, typed_after TEXT, shown_at TEXT)',)
+
 
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
     5: _PROJECT_DOCS, 6: _ASK_FIELDS, 7: _AGENTS, 8: _ASK_REMOTE, 9: _PROJECT_RANK, 10: _JOB_AGENT_LEVEL,
     11: _JOB_FACTS, 12: (_per_job_blocks,), 13: (_decisions,), 14: (_key_flag,), 15: (_ask_log,),
-    16: (_rebuild_jobs_v17, *_INBOX), 17: _MERGES}
+    16: (_rebuild_jobs_v17, *_INBOX), 17: _MERGES, 18: _RELAYED_ANSWERS}
 
 
 class StoreError(Exception):
@@ -508,7 +514,7 @@ def create(conn: Connection) -> None:
         _key_flag(conn)
         _ask_log(conn)
         _rebuild_jobs_v17(conn)  # the upgrade's own step: a fresh table and an upgraded one alike
-        for statement in (*_INBOX, *_MERGES):
+        for statement in (*_INBOX, *_MERGES, *_RELAYED_ANSWERS):
             conn.execute(statement)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
@@ -696,7 +702,11 @@ def _parsed(row: sqlite3.Row) -> tuple[dict, list[dict]] | None:
 
 def _has_merges(conn: Connection) -> bool:
     """Schema 18's tables there: an upgrade's earlier steps (and their tests) run on a database without them."""
-    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'merges'").fetchone() is not None
+    return _has_table(conn, 'merges')
+
+
+def _has_table(conn: Connection, name: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone() is not None
 
 
 def merged_conversation(conn: Connection, conversation_id: str) -> int | None:
@@ -768,6 +778,9 @@ def _merge(conn: Connection, gone: int, into: int, stamp: str, carried_asks: Map
     conn.execute('UPDATE OR REPLACE former_ids SET session = ? WHERE session = ?', (into, gone))
     conn.execute('DELETE FROM usage WHERE session = ? AND at < (SELECT at FROM usage WHERE session = ?)', (into, gone))
     conn.execute('UPDATE OR IGNORE usage SET session = ? WHERE session = ?', (into, gone))  # the newer reading stays
+    if _has_table(conn, 'relayed_answers'):  # G10: an audit line moves, never goes
+        for column in ('session', 'recorder'):
+            conn.execute(f'UPDATE relayed_answers SET {column} = ? WHERE {column} = ?', (into, gone))
     for table in ('statuses', 'waits', 'starts', 'asks', 'ask_answers', 'usage', 'agents'):
         conn.execute(f'DELETE FROM {table} WHERE session = ?', (gone,))
     conn.execute('DELETE FROM sessions WHERE id = ?', (gone,))
