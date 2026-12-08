@@ -487,7 +487,7 @@ def run_land(state: Path, caller: Collection[str], run: str, protected_ok: bool,
     (PROTECTED_TOUCHED unless `protected_ok`); LFS paths (LFS_PATHS): on the branch's side, then on what landing
     changes in main (a merge commit's tree from git merge-tree: its conflicts LAND_CONFLICT); then the merge:
     fast-forward when main's HEAD is an ancestor, else a merge commit whose tree must be the one checked; a conflict
-    aborted (LAND_CONFLICT). The record gets `landed`."""
+    the merge still meets is aborted (LAND_CONFLICT). The record gets `landed`."""
     view = _settled(state, _dispatched(state, caller, run), now)
     for other in _sharing(state, view):
         if other.live:
