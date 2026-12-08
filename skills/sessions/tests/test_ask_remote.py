@@ -7,6 +7,7 @@ from textwrap import indent
 import pytest
 
 import sessions
+import sessions_handover
 import sessions_remote
 import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, cli, me, project,
@@ -167,11 +168,6 @@ def test_answer_refusals(crewed, capsys):
         options = {'number': 'a1', **options}
         with pytest.raises(Refusal, match=re.escape(words)):
             relay(crewed, **options)
-    switch(crewed, 'off')
-    at_the_pc = "The user is at the PC (remote is off): they answer in guns's window."
-    with pytest.raises(Refusal, match=re.escape(at_the_pc)):
-        relay(crewed, 'a1')
-    switch(crewed, 'on')
     for options, words in [
         ({'sid': SID_C, 'pid': 102, 'for_session': 'guns', 'why': 'Again?', 'text': WORDS}, '--text goes with'),
         ({'answer': 'a1', 'text': WORDS}, '--text goes with'),  # a session never records its own answer
@@ -182,6 +178,43 @@ def test_answer_refusals(crewed, capsys):
             ask(crewed, **options)
     assert (asks(crewed), read_coordinator(crewed)) == before
     assert answers_kept(crewed) == []
+
+
+def test_relay_with_remote_off_is_recorded(crewed, capsys):
+    ask(crewed, why=QUESTION)
+    switch(crewed, 'off')
+    capsys.readouterr()
+    assert relay(crewed, 'a1') == 0
+    assert answers_kept(crewed) == [(1, WORDS, SID_C)]
+    assert WAKE in capsys.readouterr().out
+
+
+def test_relay_with_remote_off_from_a_non_holder_is_refused(crewed):
+    ask(crewed, why=QUESTION)
+    switch(crewed, 'off')
+    with pytest.raises(Refusal):
+        relay(crewed, 'a1', sid=SID_B, pid=101)
+    assert answers_kept(crewed) == []
+
+
+def test_a_done_between_the_read_and_the_write_refuses_the_relay(crewed, capsys, monkeypatch):
+    """R3 (M2): the session closes its ask after the relay read its asks, before the write: no orphan answer."""
+    ask(crewed, why=QUESTION)
+    real = sessions_handover.free_text
+    closed = []
+
+    def close_then_read(flag, value):
+        if not closed:
+            closed.append(True)
+            ask(crewed, done='a1')
+        return real(flag, value)
+    monkeypatch.setattr(sessions_handover, 'free_text', close_then_read)
+    capsys.readouterr()
+    with pytest.raises(Refusal, match='guns has no a1'):
+        relay(crewed, 'a1')
+    assert closed == [True]
+    assert answers_kept(crewed) == []
+    assert WAKE not in capsys.readouterr().out
 
 
 def test_a_closed_coordinator_cannot_record(crewed):
