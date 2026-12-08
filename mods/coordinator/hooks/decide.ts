@@ -434,7 +434,8 @@ export const decide = (inputs: Inputs): Decision => {
   if (memory.remoteWas && !board.remote) {
     remoteKeys.add('remote-ended')
     reasons.push({ key: 'remote-ended', sig: String(now),
-      text: 'remote ended: the user is at the PC again (a typed prompt in a session, or remote off); stop relaying' })
+      text: 'remote ended: the user is at the PC again (a typed prompt in a session, or remote off); ' +
+        'stop sending questions to the phone' })
   }
 
   // A usage limit (j279): a session's own newest reading at 99%+ names when it resets, each account its own. Until

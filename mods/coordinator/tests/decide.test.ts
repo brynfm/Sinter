@@ -1131,13 +1131,13 @@ describe('remote: new asks wake the coordinator', () => {
     expect(decide(inputs(board([guns([ask(1)])]))).wake).toBeNull()
   })
 
-  test('remote ending wakes it once to stop relaying; not again, and never while remote never was', () => {
+  test('remote ending wakes it once to stop sending questions to the phone; not again, and never while remote never was', () => {
     const on = decide(inputs(remote([])))
     expect(on.wake).toBeNull()
     expect(on.memory.remoteWas).toBe(true)
     const [off, later] = ticks(remote([], false), 2, 2, { memory: on.memory })
     expect(off.wake).toEqual([{ key: 'remote-ended',
-      text: 'remote ended: the user is at the PC again (a typed prompt in a session, or remote off); stop relaying' }])
+      text: 'remote ended: the user is at the PC again (a typed prompt in a session, or remote off); stop sending questions to the phone' }])
     expect(off.toasts).toEqual([])
     expect(later.wake).toBeNull()
     expect(freshMemory().remoteWas).toBe(false)

@@ -1,4 +1,4 @@
-// j631 D4: the user's answer from the phone is recorded by the coordinator's own conversation alone (`sessions.py ask
+// j631 D4: the user's answer, relayed, is recorded by the coordinator's own conversation alone (`sessions.py ask
 // --for S --answer ID --text WORDS`). A subagent carries its session's identity, so sessions.py cannot tell it apart:
 // its call is refused here, before it runs. Pure; register.ts denies on it. A word match on the command: it stops a
 // slip, not a determined caller (an argv built in `python -c`, a script file, or no mod at all get past); the rule
