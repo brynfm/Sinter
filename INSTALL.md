@@ -7,6 +7,9 @@ the folder holding `sinter.py`, wherever it is; keep the quotes.
 1. Install Git, Python 3.10+, Claude Code (VS Code for the side bar). Ubuntu: also tmux (`sudo apt install tmux`),
    so the side bar's `term` keeps each session's shell alive between visits. macOS: Git comes with Apple's
    developer tools (`xcode-select --install`); install Python from python.org (the tools' `python3` is 3.9, too old).
+   Windows: on python.org's download page, take "Windows installer (64-bit)" and tick "Add python.exe to PATH" on its
+   first screen. Python found only under `AppData\Local\Microsoft\WindowsApps` (the Microsoft Store alias, and possibly
+   python.org's newer install manager) is refused by the install.
 2. Clone or unpack Sinter at a folder you choose; README's rule and default apply.
 
 `python` below is `python3` on Ubuntu and macOS (neither has `python`; Ubuntu gets one from `python-is-python3`).
@@ -159,14 +162,27 @@ not whether skills in `~/.claude` are. In a new session, check that `/skills` li
 
 ## Google Antigravity
 
-Sinter can install into Google Antigravity (CLI and IDE) as a plugin. From the Sinter folder, run the command once to see
-the plan, then again with `--apply`:
+Sinter can install into Google Antigravity (CLI and IDE) as a plugin. Each system has its own machine list:
+`machine-example.json` on macOS and Linux, `machine-windows.json` on Windows. From the Sinter folder, run the command
+once to see the plan, then again with `--apply`.
+
+macOS and Linux, in Terminal:
 
 ```
 cd "<sinter>"
 python3 sinter.py install --harness antigravity --machine-file harness/antigravity/machine-example.json
 python3 sinter.py install --harness antigravity --machine-file harness/antigravity/machine-example.json --apply
 ```
+
+Windows, in PowerShell:
+
+```
+cd "<sinter>"
+python sinter.py install --harness antigravity --machine-file harness/antigravity/machine-windows.json
+python sinter.py install --harness antigravity --machine-file harness/antigravity/machine-windows.json --apply
+```
+
+The commands below are written with `python3`; on Windows type `python`.
 
 Applying writes the plugin to `~/.gemini/config/plugins/sinter/` and Sinter's record to `~/.gemini/sinter/`. Keep
 `--harness antigravity` on every command: on a machine that also has Sinter for Claude Code, a command without it works
@@ -181,13 +197,17 @@ python3 sinter.py status --harness antigravity
 
 `python3 sinter.py doctor --json` has an `antigravity` block.
 
-What works: Sinter's skills; Sinter's rules, all in one `rules/AGENTS.md`; the guard for bare `python` and whole-drive
-searches (macOS and Linux only, not yet checked live); `testing.py`.
+What works: Sinter's skills; Sinter's rules, all in one `rules/AGENTS.md`; `testing.py`; the guard. On macOS and Linux
+the guard stops a bare `python` and searches of a whole drive (not yet checked live in Antigravity). On Windows it stops
+a bare `python`; searches of a whole drive (such as `Get-ChildItem -Recurse C:\` or `dir /s C:\`) still get through.
 
 What does not: mods (side bar, coordinator, screen share), the statusline, Claude Code's own hooks, the sessions
-skill, token-audit, a project's `CLAUDE.md` and `.claude/rules` (Antigravity reads `AGENTS.md` and `.agents/rules`),
-knowledge rule files, and the project-level installs of the toolbox skill (its `.claude/skills/` steps are Claude's
-layout).
+skill, token-audit, new-project, a project's `CLAUDE.md` and `.claude/rules` (Antigravity reads `AGENTS.md` and
+`.agents/rules`), knowledge rule files, and the project-level installs of the toolbox skill (its `.claude/skills/` steps
+are Claude's layout).
+
+Without Sinter for Claude Code on the same machine, the install also leaves out the sinter-inbox skill and the parts of
+the rules that need Claude Code. Install Sinter for Claude Code later and run the Antigravity install again to add them.
 
 The rules share Antigravity's always-on budget with your other rule files. When they go over it, Antigravity
 replaces the largest file with a pointer.
@@ -198,8 +218,8 @@ If you set this up in Antigravity by hand before (under either name), move the o
 Set `PYTHON_BASIC_REPL=1` in your shell profile. It is a backstop to the guard: a bare `python` then exits at once
 instead of printing an error without end.
 
-Windows is untested. PowerShell does not expand `~` in the commands the agent runs, and the guard lets everything
-through there.
+Windows: tried in a rehearsal, not yet with a live Antigravity. PowerShell does not expand `~` inside quotes, so a
+command the agent copies from a skill with a quoted `~/.gemini/...` path may fail there.
 
 `agy plugin validate --strict` runs after `--apply` when `agy` is on PATH. Its result is shown and never blocks the
 install.

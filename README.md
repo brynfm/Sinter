@@ -109,7 +109,7 @@ gets its skills and rules.
 | Claude Code on the web | As the working-habits skill (not yet checked live) | Most | No | No | Build the pack with `python sinter.py chat-pack` in a clone, then chat/HOW-TO.md. Or `sinter.py install --machine cloud` from the environment's setup script: INSTALL.md, "Claude Code cloud sessions" |
 | Claude chat (claude.ai, desktop app) | Pasted into a Project, and the working-habits skill | Most | No | No | Build the pack with `python sinter.py chat-pack` in a clone, then chat/HOW-TO.md |
 | Coder workspaces (Linux) | Yes | Yes | Yes | Yes | INSTALL.md, "Coder workspaces" |
-| Google Antigravity | Most, in one AGENTS.md | Most | No | A guard only (macOS and Linux, not yet checked live) | INSTALL.md, "Google Antigravity" |
+| Google Antigravity | Most, in one AGENTS.md | Most | No | A guard only (stops bare `python` everywhere; whole-drive searches only on macOS and Linux; not yet checked live) | INSTALL.md, "Google Antigravity" |
 
 Chat, the web and Antigravity leave out the skills that need Claude Code on your own machine, such as sessions.
 chat/HOW-TO.md lists the chat skills, and INSTALL.md lists what Antigravity leaves out.
