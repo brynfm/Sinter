@@ -1,5 +1,6 @@
 """Tests for `remote` (j631 T2, spec 2026-10-24 D1, D2, D7): the switch, the check, the no-mod hook and the typed-only
 auto-off. While the user is away with Remote Control on the coordinator, no session freezes on a question dialog."""
+import io
 import json
 import sqlite3
 from datetime import timedelta
@@ -210,6 +211,21 @@ def test_hold_flags_go_with_check(crewed):
         remote(crewed, check=True, typed_at=typed(1))
     with pytest.raises(Refusal):
         remote(crewed, check=False, typed_at=typed(1))
+
+
+@pytest.mark.parametrize('extra', [['--hold'], ['--typed-at', '2026-10-06T19:55:00.000Z']])
+def test_hook_with_hold_flags_is_refused_before_the_hook_runs(crewed, capsys, monkeypatch, extra):
+    """T6-m1: --hook ignored --hold and --typed-at silently; refused at dispatch, never inside the hook branch. As a
+    hook (main) the refusal is silent and exits 0: a hook never blocks by its own error."""
+    stdin = json.dumps({'session_id': SID_A, 'hook_event_name': 'PreToolUse', 'tool_name': 'AskUserQuestion'})
+    remote(crewed, 'on')
+    capsys.readouterr()
+    monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(stdin.encode())))
+    assert sessions._main(['remote', '--hook', *extra], me(crewed), NOW) == 2
+    assert capsys.readouterr().out == '--hook takes no --hold or --typed-at.\n'
+    monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(stdin.encode())))
+    assert sessions.main(['remote', '--hook', *extra], me(crewed), NOW) == 0
+    assert capsys.readouterr().out == ''
 
 
 def test_no_mod_hook_denies_through_the_real_switch(crewed, capsys):
