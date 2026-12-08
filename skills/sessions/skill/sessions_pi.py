@@ -33,7 +33,7 @@ from sessions_pi_identity import alias_program
 from sessions_pi_job import KILL_SECONDS, kill_tree
 from sessions_pi_land import VERDICTS, caller_ids, run_clean, run_diff, run_land, run_verdict, stopper_ids
 from sessions_pi_session import add_session_parser, run_session
-from sessions_pi_models import HOME_PROVIDER, add_models_parser, auth_check, run_models
+from sessions_pi_models import add_models_parser, auth_check, run_models
 from sessions_pi_state import (ENDED_STATES, RUNNER_GONE, RUNS_FOLDER, TIERS, RunView, claim_run, end_run_forced,
                                load_models, provider_spend, read_run, reconcile, runs, start_lock, state_dir,
                                write_record)
