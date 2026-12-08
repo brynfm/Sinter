@@ -16,6 +16,7 @@ from typing import Any
 
 import sessions_jobs  # beside this script: job stages (spec 2026-10-15 stage 2)
 import sessions_next  # beside this script: next lines as jobs (stage 4)
+import sessions_relayed  # beside this script: the coordinator's relayed answers (j377)
 import sessions_remote  # beside this script: remote mode (j631)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
@@ -697,12 +698,10 @@ def _place_back(root: Path, env: Mapping[str, str], now: datetime, who: Who, row
 def _relay_answer(root: Path, env: Mapping[str, str], now: datetime, who: Who, held: Sequence[Ask], answer: str,
                   text: str | None, directory: Directory, coordinated: tuple[Caller, Coordinator],
                   state_of: Callable[[int, int | None], State]) -> int:
-    """`ask --for S --answer ID --text WORDS` (j631 D4): the user's words from the phone, recorded for S's question.
-    S reads them as the user's own (agreement), so only questions, never a command or an at-PC ask, and only while
-    remote is in force; the holder's process alone (checked before this)."""
+    """`ask --for S --answer ID --text WORDS` (j631 D4): the user's words, relayed, recorded for S's question. S reads
+    them as the user's own (agreement), so only questions, never a command or an at-PC ask; the holder's process
+    alone (checked before this). An ask S closed after `held` was read: refused in the same write (R3)."""
     caller = coordinated[0]
-    if not sessions_remote.in_force(caller, state_of):
-        raise Refusal(f"The user is at the PC (remote is off): they answer in {who.name}'s window.")
     found = _their_ask(who, held, _ask_number(answer, '--answer'))
     if found.run:
         raise Refusal(f'a{found.id} is a command: run it in your window, the user approves it there, then '
@@ -713,7 +712,10 @@ def _relay_answer(root: Path, env: Mapping[str, str], now: datetime, who: Who, h
         raise Refusal("--for SESSION --answer ID needs --text: the user's words, word for word.")
     words = free_text('--text', text)
     with _writing(caller.root) as conn:
-        store.put_answer(conn, who.session_id, found.id, words, _stamp(now), caller.session_id)
+        recorded = sessions_relayed.record_relayed(conn, who.session_id, found.id, words, _stamp(now),
+                                                   caller.session_id)
+    if not recorded:  # the ask closed after `held` was read: its usual refusal
+        _their_ask(who, [item for item in held if item.id != found.id], found.id)
     row = next((row for row in directory.running if row.session_id == who.session_id), None)
     _place_back(root, env, now, who, row, found, directory, coordinated, state_of)
     address = send_address(row, directory.sharing(row)) if row is not None else None
@@ -813,7 +815,8 @@ def _ask_for(root: Path, env: Mapping[str, str], now: datetime, name: str, run: 
 def _read_answer(caller: Caller, mine: SessionFile | None, previous: Path | None, asks: Sequence[Ask],
                  answer: str) -> int:
     """`ask --answer ID` (j631 D4): a session's own ask, with the user's words the coordinator recorded, read once;
-    the ask is then done. Whatever the switch is now: an answer recorded while remote stays the user's."""
+    the ask is then done. Whatever the switch is now: an answer the coordinator recorded is the user's, remote on or
+    off."""
     found = next((item for item in asks if item.id == _ask_number(answer, '--answer')), None)
     if found is None:
         holding = f'you have {_ask_ids(asks)}' if asks else 'nothing waits for the user'

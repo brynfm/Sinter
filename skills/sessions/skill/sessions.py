@@ -101,6 +101,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_project_commands   project, projects, gates
     sessions_handover           backlog, wait, status, asked, ask
     sessions_remote             remote: the switch, its check and PreToolUse hook (j631)
+    sessions_relayed            ask --for S --answer: the coordinator's relayed answers, open-checked in the write (j377)
     sessions_claude_md          autonomous mode's files: the CLAUDE.md decision section, the pre-push hook (j68)
     sessions_autonomous         mode: autonomous project mode, its terminal-only switch and settings (j68)
     sessions_digest             decided, digest: decisions taken for the user, the digest (j68)
