@@ -228,8 +228,9 @@ async function isFolder(path: string): Promise<boolean> {
   }
 }
 
-// PowerShell's own location functions, which the parse does not follow: `cd..`, cd and a backslash (any cd joined to
-// . / ~ or a backslash), and a drive word (`D:`), which moves with or without arguments (checked with 5.1).
+// PowerShell's and cmd's location shortcuts, which the parse does not follow: `cd..`, cd and a backslash (any cd
+// joined to . / ~ or a backslash), and a drive word (`D:`), which moves with or without arguments (checked with 5.1).
+// Never a bash command, so read in every shell (the parse reads `cmd /c` as bash).
 function movesUnread(word: string): boolean {
   const lower = word.toLowerCase();
   return DRIVE_WORD.test(word) || (lower.startsWith("cd") && [".", "/", "~", BACKSLASH].includes(lower.charAt(2)));
@@ -480,13 +481,13 @@ export default function (pi: ExtensionAPI): void {
   }
 
   // Pi's shell starts in the main tree on every call: a cd that fails, is skipped or does not last leaves what follows
-  // running there, judged for the tree. Unsure: a PowerShell location function, a nested PowerShell's too
+  // running there, judged for the tree. Unsure: a location shortcut in any listed command, a nested shell's too
   // (movesUnread); a cd in a line whose joiners cannot be read or whose cds do not pair with the parse's; a cd followed
   // by more in the line (a command that is only a redirection counts: the parse lists none) that does not hold
   // (holds()), whose PowerShell words may not bind (bindsPlainly), or whose folder is not known to exist.
   async function cdUnsure(guard: Guard, parsed: Parsed, command: string, shell: Shell): Promise<boolean> {
     const commands = parsed.commands;
-    if (commands.some((each) => each.shell === "powershell" && movesUnread(each.argv[0] ?? ""))) return true;
+    if (commands.some(({ argv }) => movesUnread(argv[0] ?? ""))) return true;
     const cds = commands.flatMap(({ argv }, index) => (isCd(argv[0] ?? "", shell) ? [index] : []));
     if (cds.length === 0) return false;
     const joined = guard.joins(command, shell);

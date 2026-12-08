@@ -671,7 +671,7 @@ def test_woken_powershell_cd_that_may_not_take_effect_refused(tmp_path):
 @needs_node
 def test_woken_powershell_location_functions_refused(tmp_path):
     """PowerShell's own functions `cd..` and cd-backslash move the location (checked with Windows PowerShell 5.1), as
-    does a drive word with arguments: the parse follows none of them, so they are refused."""
+    does a drive word with arguments, and cmd has the same: the parse follows none of them, so they are refused."""
     board = Board(tmp_path)
     tree = posix(board.tree)
     assert_woken(board, [
@@ -686,6 +686,8 @@ def test_woken_powershell_location_functions_refused(tmp_path):
     assert_woken(nested, [
         (f'cd {posix(nested.tree)} && pwsh -c "cd..; make"', CD_UNSURE),
         (f'cd {posix(nested.tree)} && powershell -Command "D: x; make"', CD_UNSURE),
+        (f'cd {posix(nested.tree)} && cmd /c "cd.. & make"', CD_UNSURE),  # cmd has the same shortcuts
+        (f'cd {posix(nested.tree)} && cmd /c "D: & make"', CD_UNSURE),
         (f'cd {posix(nested.tree)} && pwsh -c "make"', False),
     ])
 
