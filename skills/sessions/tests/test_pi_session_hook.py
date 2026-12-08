@@ -821,6 +821,48 @@ def test_path_reads_binding_from_state_not_db(harness, joined, hook, tmp_path, m
     assert path(str(joined / 'src' / 'x.py')) == (0, '')  # unbound in the state, bound in the database: not judged
 
 
+def tree_call(hook, tmp_path, chat=CHAT_A, tail=('--', '')) -> tuple[int, str]:
+    """The hook's `tree` for `chat`, as the extension calls it at a run's start (j363 D4)."""
+    out = io.StringIO()
+    code = hook.main(['tree', chat, str(Path.cwd()), str(session_path(tmp_path, chat)), *tail],
+                     env=hook_env(tmp_path), out=out)
+    return code, out.getvalue()
+
+
+@PI_ONLY
+def test_tree_answers_from_state_and_fails_closed(harness, joined, hook, tmp_path, monkeypatch):
+    """j363 D4: `tree` reads the state file only. Bound -> exit 0 + one JSON line {tree, scratch}; unbound -> exit 0,
+    nothing printed; damaged state, a `bound` of unknown shape, no tree, no session id, a bad argv, a crash -> exit 2:
+    a failure the extension never reads as unbound."""
+    row = harness.row(CHAT_A)
+    tree = state(tmp_path)[core.KEY_BOUND][core.BOUND_TREE]
+
+    def no_database(*args, **kwargs):
+        raise AssertionError('tree opened the database')
+
+    monkeypatch.setattr(sqlite3, 'connect', no_database)
+    code, text = tree_call(hook, tmp_path)
+    assert code == 0 and text.endswith('\n') and text.count('\n') == 1
+    assert json.loads(text) == {'tree': os.path.abspath(tree), 'scratch': str(core.scratch_dir(row))}
+    for tail in ((), ('--', 'x'), ('x', '')):
+        assert tree_call(hook, tmp_path, tail=tail)[0] == 2, tail
+    assert tree_call(hook, tmp_path, chat='')[0] == 2
+    kept = json.dumps(state(tmp_path))
+    for broken in ('{damaged', {'bound': 'pi:x'}, {'bound': {'name': 'pi:x'}}):  # the last: a placeholder, no tree
+        broken_state(tmp_path, kept)
+        broken_state(tmp_path, broken)
+        code, text = tree_call(hook, tmp_path)
+        assert code == 2 and text.startswith(hook.TREE_UNKNOWN), (broken, text)
+    broken_state(tmp_path, kept)
+    read_state = hook.read_state
+    monkeypatch.setattr(hook, 'read_state', lambda path: 1 / 0)
+    code, text = tree_call(hook, tmp_path)
+    assert code == 2 and 'ZeroDivisionError' in text
+    monkeypatch.setattr(hook, 'read_state', read_state)
+    sessions_outside_rows.write_bound(tmp_path / 'pi-state', row, Path(os.path.realpath(joined)), None)
+    assert tree_call(hook, tmp_path) == (0, '')
+
+
 @PI_ONLY
 def test_wake_path_is_the_wake_writers(harness, joined, hook, tmp_path):
     answer = call(hook, harness, tmp_path, 'turn')

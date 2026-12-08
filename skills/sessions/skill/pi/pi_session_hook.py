@@ -19,7 +19,10 @@ CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`
 - path (value = the raw write/edit path): binding from the state file only, never the database (R5). Unbound: exit 0,
   nothing printed (the path left as Pi has it). Bound: exit 0 + the resolved absolute path (UTF-8), or exit 2 + the
   reason. Fails closed by design: damaged state, malformed `bound`, no tree, a deny root that cannot be found, any
-  error -> exit 2."""
+  error -> exit 2.
+- tree (value empty; j363 D4: a run's start, for the command check): binding from the state file only, as `path`.
+  Bound: exit 0 + one JSON line {tree, scratch} (absolute). Unbound: exit 0, nothing printed. Anything else (damaged
+  state, malformed `bound`, no tree, a bad argv, any error): exit 2 + the reason; never read as unbound."""
 from __future__ import annotations
 
 import contextlib
@@ -43,6 +46,8 @@ import outside_hook_cost as cost  # noqa: E402
 
 EVENTS = ('start', 'turn', 'heartbeat', 'idle', 'end')
 PATH_EVENT = 'path'
+TREE_EVENT = 'tree'
+TREE_UNKNOWN = 'Sinter: the session tree cannot be told'  # a `tree` failure's reason (exit 2)
 PREFIX_FILES = (Path(_HERE) / 'session-command.json', Path(_HERE).parent / 'pi-command.json')  # Pi install; repo/Claude
 AGREEMENT = Path('.claude') / 'rules' / 'sessions.md'  # sessions_base.AGREEMENT
 SUCCESSOR_SCAN_S = 600  # start reads only state files written this recently for a mark naming it: end ran just before
@@ -208,6 +213,25 @@ def path_answer(session_id: str, cwd: str, raw: str, env: Mapping[str, str]) -> 
         return 2, f'{core.WRITE_REFUSED}: {error}'
     allowed, text = core.judge_write(raw, cwd, tree, core.scratch_dir(row), roots, core.PI_PROTECTED)
     return (0, text) if allowed else (2, text)
+
+
+def tree_answer(session_id: str, env: Mapping[str, str]) -> tuple[int, str]:
+    """(0, '') unbound; (0, JSON {tree, scratch}) bound; (2, reason) when the binding or its tree cannot be told
+    (j363 D4: fail closed as `path`). Never the database."""
+    if not session_id:
+        return 2, f'{TREE_UNKNOWN}: no Pi session id'
+    row = core.row_id(session_id, core.PI_PREFIX)
+    state = core.state_file(core.pi_state_dir(env), row)
+    data = read_state(state)
+    if data is None or binding_unknown(data):
+        return 2, f'{TREE_UNKNOWN}: the session state {state} is damaged or holds a binding of unknown shape'
+    bound = bound_of(data)
+    if bound is None:
+        return 0, ''
+    tree = bound.get(core.BOUND_TREE)
+    if not isinstance(tree, str) or not tree:
+        return 2, f'{TREE_UNKNOWN}: no tree recorded for {bound[core.BOUND_NAME]}'
+    return 0, json.dumps({'tree': os.path.abspath(tree), 'scratch': str(core.scratch_dir(row))})
 
 
 def reply(event: str, session_id: str, cwd: str, session_file: str, value: str | None, env: Mapping[str, str],
@@ -419,6 +443,15 @@ def main(argv: list[str], env: Mapping[str, str] | None = None, out: TextIO | No
             _write(out, text[:core.WRITE_REASON_MAX] if code else text + '\n')
             if code:
                 _write(out, '\n')
+        return code
+    if event == TREE_EVENT:
+        try:
+            code, text = tree_answer(argv[1], env) if len(argv) == 6 and shaped and argv[5] == '' else (
+                2, f'{TREE_UNKNOWN}: the hook needs tree <session id> <cwd> <session file> -- ""')
+        except Exception as error:  # fail closed on anything: never read as unbound
+            code, text = 2, f'{TREE_UNKNOWN}: the hook failed ({type(error).__name__}: {error})'
+        if text:
+            _write(out, (text[:core.WRITE_REASON_MAX] if code else text) + '\n')
         return code
     if event not in EVENTS or not shaped:
         return 0
