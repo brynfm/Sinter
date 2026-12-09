@@ -6,7 +6,8 @@ server.json's leases: this process's leases on other servers go first (a run-sta
 stops: sessions_pi_server.drop_lease), then P's added or replaced under its server.lock. Live while that process runs
 (sessions_pi_server._session_held), so every lease reader follows. Pi caller as the other `pi session` verbs (the D2 gate
 in sessions.py); no join, no coordinator: the project = where Pi started, mapped to the main tree. Output: one JSON
-line `{local, leased, line, key}`. Part of sessions.py, one module per area (j207)."""
+line `{local, leased, pending, line, key}`; `pending` = a lease of this process left on another server (its lock busy,
+its file unreadable): the extension asks again. Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
@@ -18,18 +19,19 @@ from datetime import datetime
 from typing import Any
 
 import outside_hook_core as core
+import sessions_directory
 import sessions_external
+import sessions_outside as outside
 import sessions_pi_identity as identity
 import sessions_pi_server as server
 from outside_hook_process import pid_from_text
 from sessions_base import Refusal, process_creation_time
 from sessions_gpu import GpuUnreachable, root_key
 from sessions_land_state import pid_view
-from sessions_outside import valid_conversation
-from sessions_pi_caller import (PI_NO_SESSION_ID, PI_SESSION_FILE_ENV, _pi_main_project, _pi_started_in, _pi_value,
-                                pi_context)
+from sessions_pi_caller import PI_SESSION_FILE_ENV, _pi_main_project, _pi_started_in, _pi_value, pi_context
 from sessions_pi_local import LocalProvider, is_local_name
 from sessions_pi_server_stop import _read_file, _write, server_json, server_names
+from sessions_pi_state import load_models, state_dir
 
 LEASE_JOB = 'pi-session:{pid}:{start}'
 STARTING_FOR_SESSION = 'Local model {provider} is starting: the lease is taken at the next turn.'
@@ -44,16 +46,17 @@ NO_START = 'Cannot read when Pi process {pid} started: no lease taken.'
 
 def run_lease(env: Mapping[str, str], now: datetime, provider: str,
               ancestors: Callable[[], list[int]] | None = None) -> int:
-    """The lease for this Pi process on `provider`'s server; prints `{local, leased, line, key}`, key
+    """The lease for this Pi process on `provider`'s server; prints `{local, leased, pending, line, key}`, key
     `lease:<provider>:<local-false|starting|not-up|leased>`. `ancestors`: this process and those above it (default:
-    _process_chain). Refusal before any write: no session id, no session file yet (PI_FIRST_MESSAGE), SINTER_PI_PID
-    not a pid or not above, the walk failing, its start unreadable."""
+    _process_chain). Refusal before any write: not a Pi session, no session id, no session file yet
+    (PI_FIRST_MESSAGE), SINTER_PI_PID not a pid or not above, the walk failing, its start unreadable, models.json
+    damaged."""
     session = _session(env)
     project = _pi_main_project(_pi_started_in(_pi_value(env, PI_SESSION_FILE_ENV).strip()))
     pid, start = _pi_process(env, ancestors or _process_chain)
     job = LEASE_JOB.format(pid=pid, start=start)
     local = _on_demand(env, provider)
-    _drop_elsewhere(env, now, local.name if local is not None else None, job)
+    pending = _drop_elsewhere(env, now, local.name if local is not None else None, job)
     if local is None:
         found, line = 'local-false', None
     else:
@@ -61,18 +64,23 @@ def run_lease(env: Mapping[str, str], now: datetime, provider: str,
             'root': root_key(project), 'job': job, 'run': '', 'pid': None, 'start': None, 'keepUp': False,
             'session': session, 'piSession': True, 'sessionPid': pid, 'sessionStart': start, 'view': pid_view()})
         line = {'starting': STARTING_FOR_SESSION, 'not-up': NOT_UP_FOR_SESSION}.get(found)
-    print(json.dumps({'local': local is not None, 'leased': found == 'leased',
+    print(json.dumps({'local': local is not None, 'leased': found == 'leased', 'pending': pending,
                       'line': line.format(provider=provider) if line else None, 'key': f'lease:{provider}:{found}'}))
     return 0
 
 
 def _session(env: Mapping[str, str]) -> str:
     """PI_SESSION_ID stripped (spec D2's env side: sessions._dispatch ran the gate with its ancestor walk); blank, or
-    no valid id, refused."""
+    no valid id, refused. No Pi keys: the refusal the other `pi session` verbs give (sessions_outside.outside_caller:
+    Claude Code by its env key or a claude above, else the harness's no-id text)."""
     context = pi_context(env, lambda: ())
+    texts = outside.PI.texts
+    if context.kind == 'none':
+        claude = 'CLAUDE_CODE_SESSION_ID' in env or 'claude' in sessions_directory._markers_above()
+        raise Refusal(texts.only if claude else texts.no_id)
     session = context.session_id
-    if context.kind != 'caller' or session is None or not valid_conversation(session):
-        raise Refusal(context.reason if context.kind == 'refused' else PI_NO_SESSION_ID)
+    if context.kind != 'caller' or session is None or not outside.valid_conversation(session):
+        raise Refusal(context.reason if context.kind == 'refused' else texts.no_id)
     return session
 
 
@@ -105,8 +113,12 @@ def _process_chain(platform: str = sys.platform) -> list[int]:
 
 
 def _on_demand(env: Mapping[str, str], provider: str) -> LocalProvider | None:
-    """`provider` when it names a saved on-demand local provider (its name checked before any path is built)."""
-    local = server._provider(env, provider) if is_local_name(provider) else None
+    """`provider` when it names a saved on-demand local provider (its name checked before any path is built).
+    models.json damaged: MODELS_DAMAGED raised, before any write (I1: read as cloud, it would drop the lease and leave
+    a run-started server to stop under a live Pi)."""
+    if not is_local_name(provider):
+        return None
+    local = load_models(state_dir(env)).local.get(provider)
     return local if local is not None and local.mode == 'on-demand' else None
 
 
@@ -114,18 +126,32 @@ def _own(lease: dict[str, Any], job: str) -> bool:
     return lease.get('piSession') is True and lease.get('job') == job
 
 
-def _drop_elsewhere(env: Mapping[str, str], now: datetime, keep: str | None, job: str) -> None:
-    """This process's leases on every server but `keep`'s dropped (read lock-free first: most hold none). The waiters
-    a stop frees stay in gpu.json's freed list (go, the board and pi status show them): stdout is the JSON line."""
+def _own_keys(env: Mapping[str, str], name: str, job: str) -> list[tuple[str, str]] | None:
+    """The keys of this process's leases in `name`'s server.json, read lock-free; None when it cannot be read now
+    (locked=True only makes that raise, so it is told from a file with no record)."""
+    try:
+        record = _read_file(server_json(env, name), locked=True) or {}
+    except Refusal:
+        return None
+    return list(dict.fromkeys(server._key_of(lease) for lease in server._leases(record) if _own(lease, job)))
+
+
+def _drop_elsewhere(env: Mapping[str, str], now: datetime, keep: str | None, job: str) -> bool:
+    """This process's leases on every server but `keep`'s dropped (read lock-free first: most hold none). True
+    (pending) when one may be left: its server.lock busy (drop_lease answers [] for busy and done alike, so the file is
+    read again), or its server.json unreadable. The waiters a stop frees stay in gpu.json's freed list (go, the board
+    and pi status show them): stdout is the JSON line."""
+    pending = False
     for name in server_names(env):
-        if name == keep:
-            continue
-        record = _read_file(server_json(env, name)) or {}
-        for key in dict.fromkeys(server._key_of(lease) for lease in server._leases(record) if _own(lease, job)):
+        keys = [] if name == keep else _own_keys(env, name, job)
+        for key in keys or []:
             try:
                 server.drop_lease(env, name, key, now, whole=True)
             except GpuUnreachable as error:
                 print(error, file=sys.stderr)
+        if keys is None or (keys and _own_keys(env, name, job) != []):
+            pending = True
+    return pending
 
 
 def _lease(env: Mapping[str, str], now: datetime, local: LocalProvider, wanted: dict[str, Any]) -> str:

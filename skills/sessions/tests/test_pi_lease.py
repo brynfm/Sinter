@@ -10,23 +10,27 @@ import pytest
 
 import outside_hook_core as core
 import sessions
+import sessions_directory
 import sessions_external
 import sessions_gpu as gpu
+import sessions_outside
 import sessions_pi_caller
 import sessions_pi_identity
 import sessions_pi_lease as lease
 import sessions_pi_server as server
 from helpers import NOW
 from outside_cases import pi_env
-from sessions_base import Refusal
+from sessions_base import Refusal, process_creation_time
 from sessions_land_state import pid_view
-from test_pi_server import FIRST_SERVER_PID, exits, is_up, key_of, opened, provider, record, set_up, start
+from sessions_pi_state import MODELS_DAMAGED, MODELS_FILE, state_dir
+from test_pi_server import FIRST_SERVER_PID, exits, hold_lock, is_up, key_of, opened, provider, record, set_up, start
 from test_pi_server import ENV, machine  # noqa: F401 - machine: the fake PC fixture
-from test_pi_server import lease as run_lease
+from test_pi_server import lease as worker_lease  # a worker run's Lease; lease.run_lease is the verb
 
 CHAT = 'c0ffee00-1111-2222-3333-444455556666'
 PI_PID, PI_START = 4242, 777
 JOB = 'pi-session:4242:777'
+SECOND = 'local-b'
 
 
 def above():
@@ -64,13 +68,35 @@ def refused(name, ancestors=above, **env):
     return str(refusal.value)
 
 
-def answer(name, kind, line=None):
-    return {'local': kind != 'local-false', 'leased': kind == 'leased', 'line': line, 'key': f'lease:{name}:{kind}'}
+def answer(name, kind, line=None, pending=False):
+    return {'local': kind != 'local-false', 'leased': kind == 'leased', 'pending': pending, 'line': line,
+            'key': f'lease:{name}:{kind}'}
 
 
 def session_lease(session=CHAT):
     return {'root': gpu.root_key(os.getcwd()), 'job': JOB, 'run': '', 'pid': None, 'start': None, 'keepUp': False,
             'session': session, 'piSession': True, 'sessionPid': PI_PID, 'sessionStart': PI_START, 'view': pid_view()}
+
+
+def two_providers():
+    """P and a second provider SECOND; returns P."""
+    return set_up(provider(), provider(SECOND, 9932, health_seconds=1, stop_grace_seconds=0))
+
+
+def second_holding_mine():
+    """SECOND up, hand-started, holding this Pi process's lease: its record scripted (the fake PC runs one server
+    through acquire). Returns its server.json."""
+    path = server.server_json(ENV, SECOND)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({'provider': SECOND, 'startedBy': 'hand', 'pid': 250, 'start': 2500, 'view': pid_view(),
+                                'leases': [session_lease()]}), encoding='utf-8')
+    return path
+
+
+def unchanged(*paths):
+    """Each file's bytes now; call the result to assert none changed."""
+    before = [path.read_bytes() for path in paths]
+    return lambda: [path.read_bytes() for path in paths] == before
 
 
 def jobs(p):
@@ -81,7 +107,7 @@ def jobs(p):
 
 
 def test_lease_verb(tmp_path, pi, capsys):
-    p = set_up(provider())
+    p = two_providers()
     path = server.server_json(ENV, p.name)
     assert ask(capsys, 'anthropic') == answer('anthropic', 'local-false')
     assert ask(capsys, p.name) == answer(p.name, 'not-up', lease.NOT_UP_FOR_SESSION.format(provider=p.name))
@@ -95,24 +121,24 @@ def test_lease_verb(tmp_path, pi, capsys):
     assert path.read_bytes() == before
     path.unlink()
     start(p, by='hand')
-    before = path.read_bytes()
+    same = unchanged(path, second_holding_mine())  # M1: a refusal drops no lease of this process elsewhere either
     assert lease.NOT_ABOVE.format(pid=PI_PID) == refused(p.name, lambda: [os.getpid(), 9000, 1])
     assert refused(p.name, broken).startswith(lease.WALK_FAILED.split('{')[0])
     assert refused(p.name, PI_SESSION_FILE=str(tmp_path / 'none.jsonl')) == sessions_pi_caller.PI_FIRST_MESSAGE
-    assert path.read_bytes() == before
+    assert same()
     assert ask(capsys, p.name) == answer(p.name, 'leased')
-    assert record(p)['leases'] == [session_lease()]
+    assert record(p)['leases'] == [session_lease()] and jobs(provider(SECOND)) == []
     assert ask(capsys, p.name) == answer(p.name, 'leased')  # again: replaced, still one
     assert record(p)['leases'] == [session_lease()]
 
 
 def test_lease_refuses_without_writing(tmp_path, pi, capsys, monkeypatch):
     """F4: the session = PI_SESSION_ID stripped, blank refused; SINTER_PI_PID ASCII digits > 0; a start that cannot
-    be read; Claude Code markers: refused, nothing written."""
-    p = set_up(provider())
+    be read; Claude Code markers: refused, nothing written (M1: on P, nor this process's lease on another server)."""
+    p = two_providers()
     start(p, by='hand')
     path = server.server_json(ENV, p.name)
-    before = path.read_bytes()
+    same = unchanged(path, second_holding_mine())
     for blank in ('', '   '):
         assert refused(p.name, PI_SESSION_ID=blank) == sessions_pi_caller.PI_NO_SESSION_ID
     assert refused(p.name, PI_SESSION_ID='a b') == sessions_pi_caller.PI_NO_SESSION_ID
@@ -121,10 +147,44 @@ def test_lease_refuses_without_writing(tmp_path, pi, capsys, monkeypatch):
     assert refused(p.name, CLAUDE_PID='100') == sessions_pi_caller.PI_BOTH_MARKERS
     monkeypatch.setattr(lease, 'process_creation_time', lambda pid: None)
     assert refused(p.name) == lease.NO_START.format(pid=PI_PID)
-    assert path.read_bytes() == before
+    assert same()
     monkeypatch.setattr(lease, 'process_creation_time', lambda pid: PI_START)
     assert ask(capsys, p.name, PI_SESSION_ID=f'  {CHAT} ') == answer(p.name, 'leased')
     assert record(p)['leases'] == [session_lease()]
+
+
+def test_lease_refuses_damaged_models_without_writing(tmp_path, pi, capsys):
+    """I1: models.json unreadable -> MODELS_DAMAGED before any write; never read as a cloud provider, which would
+    drop this process's lease and leave a run-started server to stop under a live Pi."""
+    p = two_providers()
+    start(p, worker_lease(tmp_path, 'j7'))
+    assert ask(capsys, p.name)['leased']
+    path = server.server_json(ENV, p.name)
+    same = unchanged(path, second_holding_mine())
+    models = state_dir(ENV) / MODELS_FILE
+    models.write_text('{not json', encoding='utf-8')
+    for name in (p.name, 'anthropic'):
+        assert refused(name).startswith(MODELS_DAMAGED.split('({detail})')[0].format(path=models)), name
+    assert same() and jobs(p) == ['j7', JOB]
+
+
+def test_lease_refuses_a_caller_that_is_no_pi_session(tmp_path, pi, capsys, monkeypatch):
+    """M3: no Pi keys -> the refusal every other `pi session` verb gives (sessions_outside.outside_caller): under
+    Claude Code (its env key, or claude above) the Pi-sessions-only text; a plain terminal the harness's no-id text."""
+    p = two_providers()
+    start(p, by='hand')
+    same = unchanged(server.server_json(ENV, p.name), second_holding_mine())
+    texts, config = sessions_outside.PI.texts, {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config')}
+    for env, said in (({'CLAUDE_CODE_SESSION_ID': CHAT}, texts.only), ({}, texts.no_id)):
+        with pytest.raises(Refusal) as refusal:
+            lease.run_lease(env, NOW, p.name, above)
+        assert str(refusal.value) == said
+        assert sessions.main(['pi', 'session', 'lease', '--provider', p.name], {**config, **env}, NOW) == 2
+        assert capsys.readouterr().out.strip() == said
+    monkeypatch.setattr(sessions_directory, '_markers_above', lambda: {'claude'})
+    with pytest.raises(Refusal, match='are for a Pi session'):
+        lease.run_lease({}, NOW, p.name, above)
+    assert same()
 
 
 def test_lease_route_and_parser(tmp_path, pi, capsys, monkeypatch):
@@ -166,15 +226,77 @@ def test_lease_walk_reaches_the_real_parent():
 
 
 def test_session_held():
-    alive = {'piSession': True, 'sessionPid': os.getpid(), 'sessionStart': None, 'view': pid_view()}
-    assert server._session_held(alive)
+    """The real `_alive` on this process: live with its own start; the same live pid with another start (a reused
+    pid, M2) is not."""
+    alive = {'piSession': True, 'sessionPid': os.getpid(), 'sessionStart': process_creation_time(os.getpid()),
+             'view': pid_view()}
+    assert alive['sessionStart'] is not None and server._session_held(alive)
+    assert not server._session_held({**alive, 'sessionStart': alive['sessionStart'] + 10**9})
     assert not server._session_held({**alive, 'piSession': 'true'})
     assert not server._session_held({**alive, 'sessionPid': None})
 
 
+def test_reused_pid_neither_takes_nor_drops_the_old_lease(tmp_path, pi, capsys, monkeypatch):
+    """M2: Pi's pid reused by a new process (same pid, new start) is another lease: the old one stays where it is,
+    neither replaced on P nor dropped on a switch."""
+    p = two_providers()
+    start(p, by='hand')
+    assert ask(capsys, p.name)['leased']
+    pi.running.discard((PI_PID, PI_START))
+    pi.running.add((PI_PID, 999))
+    monkeypatch.setattr(lease, 'process_creation_time', lambda pid: 999 if pid == PI_PID else None)
+    assert ask(capsys, 'anthropic') == answer('anthropic', 'local-false')  # a switch: drops only its own
+    assert jobs(p) == [JOB]
+    assert ask(capsys, p.name)['leased']
+    assert jobs(p) == [JOB, 'pi-session:4242:999']
+
+
+@pytest.mark.parametrize('other', ['run', 'pi'])
+def test_lease_switch_keeps_a_server_another_lease_holds(tmp_path, pi, capsys, monkeypatch, other):
+    """M2: on a switch, the old run-started server stays up while another live lease holds it: its run's, or another
+    Pi process's."""
+    one, two = provider('local-a', 9931), provider('local-b', 9932)
+    set_up(one, two)
+    start(one, worker_lease(tmp_path, 'j7'))
+    if other == 'pi':
+        pi.running.add((4343, 888))
+        monkeypatch.setattr(lease, 'process_creation_time', lambda pid: {PI_PID: PI_START, 4343: 888}.get(pid))
+        assert ask(capsys, one.name, lambda: [os.getpid(), 4343], SINTER_PI_PID='4343')['leased']
+    assert ask(capsys, one.name)['leased']
+    if other == 'pi':
+        server.drop_lease(ENV, one.name, key_of(tmp_path, 'j7'), NOW, opened)  # its run ended
+    assert ask(capsys, two.name)['key'] == f'lease:{two.name}:not-up'
+    assert is_up(one) and not exits(pi)
+    assert jobs(one) == (['j7'] if other == 'run' else ['pi-session:4343:888'])
+
+
+def test_lease_pending_while_an_old_lease_stays(tmp_path, pi, capsys, monkeypatch):
+    """M5: this process's lease on another server that cannot be cleared now (its server.lock busy, its server.json
+    unreadable) answers `pending` true, so the extension asks again; once cleared, false."""
+    p = two_providers()
+    start(p, by='hand')
+    second = second_holding_mine()
+    monkeypatch.setattr(server, '_lock_wait', lambda local: 0.0)
+    done, holder = hold_lock(provider(SECOND))
+    try:
+        assert ask(capsys, p.name) == answer(p.name, 'leased', pending=True)
+        assert ask(capsys, 'anthropic') == answer('anthropic', 'local-false', pending=True)
+    finally:
+        done.set()
+        holder.join(10)
+    assert jobs(provider(SECOND)) == [JOB]
+    assert ask(capsys, 'anthropic') == answer('anthropic', 'local-false')
+    assert jobs(provider(SECOND)) == []
+    second.unlink()
+    second.mkdir()  # a server.json that cannot be read: whether it holds this process's lease cannot be told
+    assert ask(capsys, p.name) == answer(p.name, 'leased', pending=True)
+    second.rmdir()
+    assert ask(capsys, p.name) == answer(p.name, 'leased')
+
+
 def test_lease_survives_run_end(tmp_path, pi, capsys):
     p = set_up(provider())
-    start(p, run_lease(tmp_path, 'j7'))
+    start(p, worker_lease(tmp_path, 'j7'))
     assert ask(capsys, p.name)['leased']
     assert server.drop_lease(ENV, p.name, key_of(tmp_path, 'j7'), NOW, opened) == []
     assert is_up(p) and not exits(pi) and jobs(p) == [JOB]
@@ -183,7 +305,7 @@ def test_lease_survives_run_end(tmp_path, pi, capsys):
 
 def test_lease_dies_with_process(tmp_path, pi, capsys):
     p = set_up(provider())
-    start(p, run_lease(tmp_path, 'j7'))
+    start(p, worker_lease(tmp_path, 'j7'))
     assert ask(capsys, p.name)['leased']
     server.drop_lease(ENV, p.name, key_of(tmp_path, 'j7'), NOW, opened)
     server.reconcile_local(ENV, NOW, opened)
@@ -196,7 +318,7 @@ def test_lease_dies_with_process(tmp_path, pi, capsys):
 def test_lease_provider_switch_local(tmp_path, pi, capsys):
     one, two = provider('local-a', 9931), provider('local-b', 9932)
     set_up(one, two)
-    start(one, run_lease(tmp_path, 'j7'))
+    start(one, worker_lease(tmp_path, 'j7'))
     assert ask(capsys, one.name)['leased']
     server.drop_lease(ENV, one.name, key_of(tmp_path, 'j7'), NOW, opened)  # its run ended: the lease keeps it up
     assert is_up(one)
@@ -206,7 +328,7 @@ def test_lease_provider_switch_local(tmp_path, pi, capsys):
 
 def test_lease_provider_switch_cloud(tmp_path, pi, capsys):
     p = set_up(provider())
-    start(p, run_lease(tmp_path, 'j7'))
+    start(p, worker_lease(tmp_path, 'j7'))
     assert ask(capsys, p.name)['leased']
     server.drop_lease(ENV, p.name, key_of(tmp_path, 'j7'), NOW, opened)
     assert ask(capsys, 'anthropic') == answer('anthropic', 'local-false')
@@ -223,11 +345,11 @@ def test_lease_switch_keeps_a_hand_started_server(tmp_path, pi, capsys):
 
 def test_lease_retaken_after_restart(tmp_path, pi, capsys):
     p = set_up(provider())
-    start(p, run_lease(tmp_path, 'j7'))
+    start(p, worker_lease(tmp_path, 'j7'))
     assert ask(capsys, p.name)['leased']
     server.stop_server(ENV, p.name, NOW, lambda run: None)
     assert not is_up(p)
-    start(p, run_lease(tmp_path, 'j8'))  # a run restarts it: a new record, no session lease
+    start(p, worker_lease(tmp_path, 'j8'))  # a run restarts it: a new record, no session lease
     assert jobs(p) == ['j8']
     assert ask(capsys, p.name) == answer(p.name, 'leased')
     assert jobs(p) == ['j8', JOB]
