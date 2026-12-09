@@ -201,7 +201,7 @@ test('refuses a Write or Edit putting a sessions database write in a file outsid
   world(on)
   const reached = fileTools(on)
   const write = await $.tool.call({ tool: 'Write', file_path: `${ACME}/forge.py`, content: FORGE })
-  const edit = await $.tool.call({ tool: 'Edit', file_path: `${CHECKOUT}/docs/x.py`, old_string: 'a', new_string: FORGE })
+  const edit = await $.tool.call({ tool: 'Edit', file_path: `${CHECKOUT}/temp/x.py`, old_string: 'a', new_string: FORGE })
   await $.tool.call({ tool: 'Write', file_path: `${CHECKOUT}/skills/sessions/skill/x.py`, content: FORGE })
   await $.tool.call({ tool: 'Edit', file_path: `${CHECKOUT}/tests/test_x.py`, old_string: 'a', new_string: FORGE })
   await $.tool.call({ tool: 'Write', file_path: `${ACME}/probe.py`, content: 'import sessions_store' })
@@ -232,7 +232,7 @@ test('a native Windows file path (backslashes, lower-case drive) is judged as it
   const native = (...parts: string[]) =>
     IS_POSIX_HOST ? [CHECKOUT, ...parts].join('/') : ['c:', 'Tmp', 'Checkout', ...parts].join(BACKSLASH)
   await $.tool.call({ tool: 'Write', file_path: native('skills', 'x.py'), content: FORGE })
-  const out = await $.tool.call({ tool: 'Write', file_path: native('docs', 'x.py'), content: FORGE })
+  const out = await $.tool.call({ tool: 'Write', file_path: native('temp', 'x.py'), content: FORGE })
   expect(out.deny).toContain('guard G9')
   expect(reached).toEqual([`Write ${slashes(native('skills', 'x.py'))}`])
 })

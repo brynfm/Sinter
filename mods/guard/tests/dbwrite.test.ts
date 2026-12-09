@@ -76,7 +76,7 @@ describe('a shell command writing the sessions database outside sessions.py is r
 // Write/Edit file text meets clause (a) only; a Sinter checkout's own source folders are exempt.
 const FILE_REFUSAL =
   "guard G9: writing the sessions database outside sessions.py forges other sessions' records: refused. " +
-  "File text naming it beside a write is allowed only in a Sinter checkout's skills, tests, hooks or sinterlib folder."
+  "File text naming it beside a write is allowed only in a Sinter checkout's skills, tests, hooks, sinterlib, mods or docs folder."
 const FORGE = ["import sqlite3", "db = sqlite3.connect('/tmp/x/.claude/session-roles/sessions.db')",
   "db.execute('INSERT INTO asks VALUES (1)')"].join(NEWLINE)
 
@@ -114,7 +114,7 @@ describe('file text writing the sessions database is refused outside Sinter sour
   })
 })
 
-describe('a Sinter source path: nearest folder up holding sinter.py, then skills|tests|hooks|sinterlib', () => {
+describe('a Sinter source path: nearest folder up holding sinter.py, then skills|tests|hooks|sinterlib|mods|docs', () => {
   const disk = (...files: string[]) => async (path: string) => files.includes(path)
   const checkout = disk('C:/Tmp/Checkout/sinter.py', '/tmp/checkout/sinter.py', 'C:/Tmp/Checkout/skills/inner/sinter.py')
   const cases: [string, boolean][] = [
@@ -125,12 +125,13 @@ describe('a Sinter source path: nearest folder up holding sinter.py, then skills
     ['C:/Tmp/Checkout/Skills/x.py', true], // Windows: folder names fold case
     ['/tmp/checkout/skills/x.py', true],
     ['/tmp/checkout/Skills/x.py', false], // POSIX: case kept
-    ['C:/Tmp/Checkout/docs/x.md', false],
-    ['C:/Tmp/Checkout/mods/guard/hooks/x.ts', false], // only the first folder below the root counts
+    ['C:/Tmp/Checkout/docs/x.md', true], // a361: specs and evidence quote write commands
+    ['C:/Tmp/Checkout/mods/guard/hooks/x.ts', true], // a361: the guard's own tests name the database
+    ['C:/Tmp/Checkout/temp/mods/x.ts', false], // only the first folder below the root counts
     ['C:/Tmp/Checkout/temp/skills/x.py', false],
     ['C:/Tmp/Checkout/skills', false], // a file named skills at the root, no folder
     ['C:/Tmp/Checkout/sinter.py', false],
-    ['C:/Tmp/Checkout/skills/inner/docs/x.py', false], // the nearest sinter.py is the root
+    ['C:/Tmp/Checkout/skills/inner/temp/x.py', false], // the nearest sinter.py is the root
     ['C:/Tmp/Checkout/skills/inner/tests/x.py', true],
     ['C:/Tmp/Other/skills/x.py', false], // no sinter.py above
   ]
