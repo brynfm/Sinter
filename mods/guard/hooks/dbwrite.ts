@@ -23,10 +23,13 @@ import { visibleText } from './sessionsmode.ts'
 
 export const DB_NAME = 'sessions.db'
 export const DB_WRITE = "guard G9: writing the sessions database outside sessions.py forges other sessions' records: refused."
-export const DB_WRITE_FILE =
-  `${DB_WRITE} File text naming it beside a write is allowed only in a Sinter checkout's skills, tests, hooks or sinterlib folder.`
 // First folder below a checkout's root (the nearest folder up holding sinter.py) whose files may hold store code.
 export const SOURCE_FOLDERS = ['skills', 'tests', 'hooks', 'sinterlib']
+// `a, b or c`: the refusal names the folders from SOURCE_FOLDERS, never a copy that could drift.
+export const listPhrase = (names: string[]): string =>
+  names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
+export const DB_WRITE_FILE =
+  `${DB_WRITE} File text naming it beside a write is allowed only in a Sinter checkout's ${listPhrase(SOURCE_FOLDERS)} folder.`
 const CHECKOUT_MARK = 'sinter.py'
 
 const DB_NAMES = ['session-roles', DB_NAME.toLowerCase()]

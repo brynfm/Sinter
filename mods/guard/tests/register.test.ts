@@ -19,7 +19,7 @@ const LONE = IS_POSIX_HOST ? '/dev/Loose' : 'C:/Dev/Loose'
 const ROBIN_HOME = IS_POSIX_HOST ? '/users/Robin' : 'C:/Users/Robin'
 // j234 review W18: a superproject under a folder named `worktrees`, its submodule's gitdir absolute.
 const UNDER = IS_POSIX_HOST ? '/worktrees/Super' : 'C:/worktrees/Super'
-// Task 7b: a Sinter checkout (its root holds sinter.py); G9's file form exempts its source folders.
+// A Sinter checkout (its root holds sinter.py); G9's file form exempts its source folders.
 const CHECKOUT = IS_POSIX_HOST ? '/tmp/Checkout' : 'C:/Tmp/Checkout'
 const DISK = new Map<string, 'file' | 'dir'>([
   [`${ACME}/.git`, 'dir'],
@@ -182,16 +182,18 @@ test('refuses a sessions database write outside sessions.py; a read of the file 
   expect(seen).toEqual(['Select-String -Pattern x sessions.db'])
 })
 
-// Task 7b: G9 on Write and Edit. The file tools beneath the guard: `reached` lists the calls it let through.
+// G9 on Write and Edit. The file tools beneath the guard: `reached` lists the calls it let through.
 const FORGE = ["import sqlite3", "sqlite3.connect('.claude/session-roles/sessions.db').execute('DELETE FROM grants')"].join(String.fromCharCode(10))
 const fileTools = (on: On) => {
   const reached: string[] = []
-  for (const tool of ['Write', 'Edit'] as const) {
-    on('tool.call', { tool }, ($, e) => {
-      reached.push(`${tool} ${slashes((e as { file_path: string }).file_path)}`)
-      return { deny: 'reached the tool' }
-    })
-  }
+  on('tool.call', { tool: 'Write' }, ($, e) => {
+    reached.push(`Write ${slashes(e.file_path)}`)
+    return { deny: 'reached the tool' }
+  })
+  on('tool.call', { tool: 'Edit' }, ($, e) => {
+    reached.push(`Edit ${slashes(e.file_path)}`)
+    return { deny: 'reached the tool' }
+  })
   return reached
 }
 
@@ -221,6 +223,18 @@ test('a relative file path is read from the session folder; a .. out of the sour
   const out = await $.tool.call({ tool: 'Write', file_path: 'skills/../temp/x.py', content: FORGE })
   expect(out.deny).toContain('guard G9')
   expect(reached).toEqual(['Write skills/x.py'])
+})
+
+test('a native Windows file path (backslashes, lower-case drive) is judged as its slash spelling', async ($, on) => {
+  // The form Claude Code's Write passes on Windows; a POSIX host takes its own absolute spelling.
+  world(on)
+  const reached = fileTools(on)
+  const native = (...parts: string[]) =>
+    IS_POSIX_HOST ? [CHECKOUT, ...parts].join('/') : ['c:', 'Tmp', 'Checkout', ...parts].join(BACKSLASH)
+  await $.tool.call({ tool: 'Write', file_path: native('skills', 'x.py'), content: FORGE })
+  const out = await $.tool.call({ tool: 'Write', file_path: native('docs', 'x.py'), content: FORGE })
+  expect(out.deny).toContain('guard G9')
+  expect(reached).toEqual([`Write ${slashes(native('skills', 'x.py'))}`])
 })
 
 test('a disk the file check cannot read lets the Write through', async ($, on) => {

@@ -188,9 +188,10 @@ const walkVerdict = async ($: EngineInterface, tool: string, path?: string, patt
   }
 }
 
-// G9's file form (Task 7b): the text a Write or Edit puts in a file. A relative path is read from the session folder;
-// a path that cannot be resolved (a variable, no folder) is not Sinter source. Fails open on any error: a guard
-// error never blocks a Write.
+// G9's file form: the text a Write or Edit puts in a file. A relative path is read from the session folder;
+// a path that cannot be resolved (a variable, no folder; a UNC, \\?\ or \\wsl$ path, which resolvePath reads as none) is
+// not Sinter source, so its text hit is refused even inside a checkout: tripwire grade, honest Sinter work sits on a
+// local drive. Fails open on any error: a guard error never blocks a Write.
 const fileVerdict = async ($: EngineInterface, filePath: unknown, text: unknown): Promise<string | null> => {
   if (typeof filePath !== 'string' || typeof text !== 'string') return null
   try {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'claude-code/testing'
-import { dbWrite, dbWriteFile, inSinterSource } from '../hooks/dbwrite.ts'
+import { DB_WRITE_FILE, SOURCE_FOLDERS, dbWrite, dbWriteFile, inSinterSource, listPhrase } from '../hooks/dbwrite.ts'
 
 const REFUSAL = "guard G9: writing the sessions database outside sessions.py forges other sessions' records: refused."
 const BACKSLASH = String.fromCharCode(92)
@@ -73,7 +73,7 @@ describe('a shell command writing the sessions database outside sessions.py is r
   }
 })
 
-// Task 7b: Write/Edit file text meets clause (a) only; a Sinter checkout's own source folders are exempt.
+// Write/Edit file text meets clause (a) only; a Sinter checkout's own source folders are exempt.
 const FILE_REFUSAL =
   "guard G9: writing the sessions database outside sessions.py forges other sessions' records: refused. " +
   "File text naming it beside a write is allowed only in a Sinter checkout's skills, tests, hooks or sinterlib folder."
@@ -96,6 +96,11 @@ describe('file text writing the sessions database is refused outside Sinter sour
     const result = await dbWriteFile('/tmp/x/probe.py', 'import sessions_store' + NEWLINE, async () => (asked = true))
     expect(result).toBeNull()
     expect(asked).toBe(false) // no disk walk for text that names no write
+  })
+  test('the refusal names its folders from SOURCE_FOLDERS, never a copy', () => {
+    expect(listPhrase(['skills', 'mods'])).toBe('skills or mods')
+    expect(listPhrase(['a', 'b', 'c'])).toBe('a, b or c')
+    expect(DB_WRITE_FILE).toContain(`checkout's ${listPhrase(SOURCE_FOLDERS)} folder.`)
   })
   test('the name beside a bare write word is allowed', async () => {
     expect(await dbWriteFile('/tmp/x/notes.md', 'sessions.db: insert order fixed', async () => false)).toBeNull()
