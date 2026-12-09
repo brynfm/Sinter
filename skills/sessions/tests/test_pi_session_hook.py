@@ -34,6 +34,7 @@ import sessions_outside_takeover
 import sessions_pi_caller
 import sessions_pi_state
 import sessions_pi_runner
+import sessions_pi_spend
 import sessions_store
 import sessions_wake_file
 from helpers import NOW, SID_A, drop_coordinator, project, store
@@ -1635,3 +1636,175 @@ def test_free_roles_skip_names_of_another_shape():
 
 def test_role_pattern_is_the_validators():
     assert core.ROLE_PATTERN.pattern == sessions_pi_state.NAME.pattern
+
+
+# -- j402 D4: the hook's spend lines (level file by sessions_pi_spend.refresh_levels; heartbeat counts cost) ---------
+
+SPEND_MONTH = sessions_pi_spend.month_key(NOW)
+STOP = 'finish your current step, commit, then stop: no further step, no new job.'
+WIND_DOWN_90 = "Pi paid spend at 90% of anthropic's cap: " + STOP
+
+
+def spend_levels(tmp_path, now=NOW, **providers):
+    """The level file as the runner writes it: {provider: (workers USD, cap)}."""
+    sessions_pi_spend.refresh_levels(tmp_path / 'pi-state', now, {
+        provider: (sessions_pi_spend.Spend(workers, 0.0, workers), cap)
+        for provider, (workers, cap) in providers.items()})
+
+
+def spend_entry(tmp_path, usd, chat=CHAT_A, provider='anthropic', model='claude-sonnet-4-5'):
+    """Pi appends an assistant message costing `usd` to chat's session file, then the hook's heartbeat counts it."""
+    pi_env(chat)  # Pi's header line first (absent: written)
+    with open(session_path(tmp_path, chat), 'ab') as stream:
+        stream.write((json.dumps(entry(usd, '2026-10-06T19:30:00.000Z', provider=provider, model=model)) + chr(10))
+                     .encode('utf-8'))
+
+
+def spend_lines(answer) -> list[str]:
+    return [line for line in answer['lines'] if 'paid spend' in line]
+
+
+@PI_ONLY
+def test_turn_warn_line_once(harness, joined, hook, tmp_path):
+    name = harness.name(ROLE)
+    spend_levels(tmp_path, anthropic=(80.0, 100.0))
+    spend_entry(tmp_path, 0.0)
+    call(hook, harness, tmp_path, 'heartbeat')
+    warn = "Sinter: Pi paid spend 80% of anthropic's cap this month (workers + sessions)."
+    first = call(hook, harness, tmp_path, 'turn')
+    assert first['lines'][-1] == warn  # after the board lines
+    assert first['lines'][0].startswith(f"Sinter: this session is on the project's board as {name}.")
+    assert spend_lines(call(hook, harness, tmp_path, 'turn')) == []
+    assert spend_lines(call(hook, harness, tmp_path, 'start')) == []
+    assert f'spend:{SPEND_MONTH}:anthropic:warn' in state(tmp_path)[core.KEY_NOTIFIED]
+
+
+@PI_ONLY
+def test_turn_wind_down_line_every_turn(harness, joined, hook, tmp_path):
+    spend_levels(tmp_path, anthropic=(90.0, 100.0))
+    spend_entry(tmp_path, 0.0)
+    call(hook, harness, tmp_path, 'heartbeat')
+    assert call(hook, harness, tmp_path, 'turn')['lines'][-1] == WIND_DOWN_90
+    assert call(hook, harness, tmp_path, 'turn')['lines'] == [WIND_DOWN_90]  # no key: a running job keeps hearing it
+    assert call(hook, harness, tmp_path, 'start')['lines'][-1] == WIND_DOWN_90
+    spend_levels(tmp_path, anthropic=(100.0, 100.0))  # spent: the same line
+    assert call(hook, harness, tmp_path, 'turn')['lines'] == ["Pi paid spend at 100% of anthropic's cap: " + STOP]
+    spend_levels(tmp_path, anthropic=(0.0, 0.0))  # cap 0: no percent
+    assert call(hook, harness, tmp_path, 'turn')['lines'] == ["Pi paid spend has reached anthropic's cap: " + STOP]
+
+
+@PI_ONLY
+def test_unbound_row_gets_spend_line(harness, board, hook, tmp_path):
+    spend_levels(tmp_path, anthropic=(90.0, 100.0))
+    spend_entry(tmp_path, 0.0)
+    call(hook, harness, tmp_path, 'heartbeat')
+    answer = call(hook, harness, tmp_path, 'turn')
+    assert answer['bound'] is False and spend_lines(answer) == [WIND_DOWN_90]
+    no_prefix = reply_with(hook, harness, tmp_path, 'turn', prefix_files=(tmp_path / 'none.json',))
+    assert no_prefix['lines'] == [WIND_DOWN_90]
+
+
+@PI_ONLY
+def test_compact_at_wind_down_adds_line(harness, joined, hook, tmp_path):
+    spend_levels(tmp_path, anthropic=(90.0, 100.0))
+    spend_entry(tmp_path, 0.0)
+    spend_entry(tmp_path, 0.0, chat=OTHER_CHAT)
+    call(hook, harness, tmp_path, 'heartbeat')
+    call(hook, harness, tmp_path, 'heartbeat', chat=OTHER_CHAT)
+    tree = state(tmp_path)[core.KEY_BOUND][core.BOUND_TREE]
+    brief = hook.COMPACT_BRIEF.format(name=harness.name(ROLE), tree=tree, prefix=PREFIX,
+                                      branch=sessions_outside.PI_BRANCH.format(role=ROLE))
+    assert call(hook, harness, tmp_path, 'compact')['lines'] == [brief, WIND_DOWN_90]
+    assert call(hook, harness, tmp_path, 'compact')['lines'] == [brief, WIND_DOWN_90]
+    unbound = call(hook, harness, tmp_path, 'compact', chat=OTHER_CHAT)
+    assert unbound['bound'] is False and unbound['lines'] == [WIND_DOWN_90]
+
+
+@PI_ONLY
+def test_compact_at_ok_brief_only(harness, joined, hook, tmp_path):
+    spend_entry(tmp_path, 0.0)
+    call(hook, harness, tmp_path, 'heartbeat')
+    for workers in (10.0, 80.0):  # ok, warn: the brief alone
+        spend_levels(tmp_path, anthropic=(workers, 100.0))
+        lines = call(hook, harness, tmp_path, 'compact')['lines']
+        assert len(lines) == 1 and lines[0].startswith('Sinter: context was compacted.')
+
+
+@PI_ONLY
+def test_heartbeat_counts_cost_and_model(harness, joined, hook, tmp_path):
+    spend_entry(tmp_path, 0.25)
+    call(hook, harness, tmp_path, 'heartbeat')
+    data = state(tmp_path)
+    assert data[core.KEY_MODEL] == 'anthropic/claude-sonnet-4-5'
+    assert data[core.KEY_COST][core.COST_BY_MONTH_PROVIDER] == {'2026-10': {'anthropic': 0.25}}
+    call(hook, harness, tmp_path, 'heartbeat')  # nothing new: nothing counted twice
+    assert state(tmp_path)[core.KEY_COST][core.COST_BY_MONTH_PROVIDER] == {'2026-10': {'anthropic': 0.25}}
+
+
+@PI_ONLY
+def test_sessions_spend_alone_reaches_wind_down(harness, joined, hook, tmp_path):
+    root = tmp_path / 'pi-state'
+    sessions_pi_state.save_models(root, sessions_pi_state.Models({}, {
+        'anthropic': sessions_pi_state.Budget(200.0, None, None, None, None, 1)}))
+    sessions_pi_spend.refresh_levels(root, NOW)
+    assert json.loads((root / core.SPEND_LEVEL_FILE).read_text(encoding='utf-8'))['providers']['anthropic'][
+        'workersUsd'] == 0.0
+    call(hook, harness, tmp_path, 'turn')  # the briefing
+    spend_entry(tmp_path, 181.0)
+    call(hook, harness, tmp_path, 'heartbeat')
+    assert call(hook, harness, tmp_path, 'turn')['lines'] == [WIND_DOWN_90]
+
+
+@PI_ONLY
+def test_level_file_missing_damaged_other_month_no_line(harness, joined, hook, tmp_path, monkeypatch):
+    spend_entry(tmp_path, 0.0)
+    call(hook, harness, tmp_path, 'heartbeat')
+    call(hook, harness, tmp_path, 'turn')  # the briefing
+    level_file = tmp_path / 'pi-state' / core.SPEND_LEVEL_FILE
+    assert not level_file.exists() and call(hook, harness, tmp_path, 'turn')['lines'] == []
+    level_file.write_text('{', encoding='utf-8')
+    assert call(hook, harness, tmp_path, 'turn')['lines'] == []
+    for bad in ('x', None, True, float('nan'), -1.0):
+        level_file.write_text(json.dumps({'month': SPEND_MONTH, 'providers': {'anthropic': {
+            'workersUsd': bad, 'capUsd': 100.0, 'warnUsd': 80.0, 'windDownUsd': 90.0}}}), encoding='utf-8')
+        assert call(hook, harness, tmp_path, 'turn')['lines'] == [], bad
+    level_file.unlink()
+    spend_levels(tmp_path, now=NOW + timedelta(days=31), anthropic=(95.0, 100.0))  # next month's file
+    assert call(hook, harness, tmp_path, 'turn')['lines'] == []
+    level_file.unlink()
+    spend_levels(tmp_path, anthropic=(95.0, 100.0))
+    assert call(hook, harness, tmp_path, 'turn')['lines'] != []  # the same file this month: a line
+
+    def broken(*_):
+        raise RuntimeError('unreadable')
+
+    monkeypatch.setattr(hook.cost, 'sessions_month', broken)
+    answer = call(hook, harness, tmp_path, 'turn')
+    assert answer['lines'] == [] and answer['bound'] is True  # any error: no line, the answer stands
+
+
+@PI_ONLY
+def test_unknown_counts_in_hook(harness, joined, hook, tmp_path):
+    other = core.state_file(tmp_path / 'pi-state', core.row_id(THIRD_CHAT, core.PI_PREFIX))
+    booked = {core.KEY_COST: {core.COST_BY_MONTH_PROVIDER: {'2026-10': {cost.UNKNOWN_PROVIDER: 20.0}}}}
+    other.write_text(json.dumps(booked), encoding='utf-8')
+    spend_levels(tmp_path, anthropic=(70.0, 100.0), unknown=(130.0, 200.0))
+    spend_entry(tmp_path, 0.0)
+    call(hook, harness, tmp_path, 'heartbeat')
+    assert call(hook, harness, tmp_path, 'turn')['lines'][-1] == WIND_DOWN_90  # 70 + 20 unknown
+    spend_entry(tmp_path, 20.0, provider=cost.UNKNOWN_PROVIDER, model='x')  # this row now books unknown
+    call(hook, harness, tmp_path, 'heartbeat')
+    assert state(tmp_path)[core.KEY_MODEL] == 'unknown/x'
+    warn = "Sinter: Pi paid spend 85% of unknown's cap this month (workers + sessions)."
+    assert call(hook, harness, tmp_path, 'turn')['lines'] == [warn]  # 130 + 40, unknown not added twice
+
+
+@PI_ONLY
+def test_local_provider_no_line(harness, joined, hook, tmp_path):
+    spend_levels(tmp_path, anthropic=(95.0, 100.0))
+    spend_entry(tmp_path, 0.0, provider='ollama', model='llama3')
+    call(hook, harness, tmp_path, 'heartbeat')
+    assert state(tmp_path)[core.KEY_MODEL] == 'ollama/llama3'
+    call(hook, harness, tmp_path, 'turn')  # the briefing
+    assert call(hook, harness, tmp_path, 'turn')['lines'] == []
+    assert spend_lines(call(hook, harness, tmp_path, 'start')) == []

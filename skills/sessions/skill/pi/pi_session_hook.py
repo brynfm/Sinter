@@ -9,10 +9,11 @@ CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`
   `bound` = the state file's `bound` (R5, as `path` reads it), true while unknown (damaged state, malformed `bound`,
   a placeholder: ruling T7-c; no `bound` while the database binds the row: A-I1; rewritten from the database's
   binding); lines (start, turn only; compact: the re-briefing, every time, busy kept) once per notify key, marked
-  after the reply is out; start also marks extensionSeenAt, makes the scratch folder, and names a takeover; idle
-  counts cost (D8) and the model; every event lists Pi's process (stage 2 D4: SINTER_PI_PID, start measured once;
-  an ended entry with its pid replaced), start and end drop ended ones; end (value = the successor's session file,
-  from Pi's targetSessionFile) writes successor (the file's header `id`, else the id in Pi's file name) + endedAt in
+  after the reply is out; start also marks extensionSeenAt, makes the scratch folder, and names a takeover; heartbeat
+  and idle count cost (D8) and the model; start and turn add the provider's spend line (j402 D4, every row: warn once,
+  wind-down every time), compact the wind-down line; every event lists Pi's process (stage 2 D4: SINTER_PI_PID, start
+  measured once; an ended entry with its pid replaced), start and end drop ended ones; end (value = the successor's
+  session file, from Pi's targetSessionFile) writes successor (the file's header `id`, else the id in Pi's file name) + endedAt in
   seenAt's second. Project = the session file's header `cwd` (no header yet: the argv cwd, Pi's ctx.cwd; Pi writes
   the file only with the first message, ruling T7-d), a linked tree mapped to its main tree (no git: budget), then
   sessions_files.project_root's walk; a folder without the agreement: nothing written. Database read-only through
@@ -28,6 +29,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -54,7 +56,7 @@ PREFIX_FILES = (Path(_HERE) / 'session-command.json', Path(_HERE).parent / 'pi-c
 AGREEMENT = Path('.claude') / 'rules' / 'sessions.md'  # sessions_base.AGREEMENT
 SUCCESSOR_SCAN_S = 600  # start reads only state files written this recently for a mark naming it: end ran just before
 # A-M4: a start drops another row's unbound state file not written this long; past a month, so no file it drops holds
-# this month's cost (sessions_outside_rows.pi_sessions_month)
+# this month's cost, which counts toward the provider's monthly cap (outside_hook_cost.sessions_month, j402 D1)
 PRUNE_AFTER_S = 40 * 86400
 BRIEFING = ("Sinter: this session is on the project's board as {name}.\n"
             'Every turn, first, before other work: `{prefix} pi session inbox`\n'
@@ -81,6 +83,7 @@ TAKEOVER_LINE = ('Sinter: the session joined as {name} ended into this one: run 
 END_LOCK_WAIT_S = 0.5
 # Pi's session file name `${fileTimestamp}_${sessionId}.jsonl` (session-manager.js newSession, createBranchedSession:
 # toISOString with ':' and '.' as '-'); the id in assertValidSessionId's shape
+WIND_DOWN_LEVELS = ('wind-down', 'spent')  # usd_level's levels given the wind-down line (sessions_pi_spend.GATE_LEVELS)
 SESSION_FILE_NAME = re.compile('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}Z_'
                                '([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)[.]jsonl')
 
@@ -315,6 +318,9 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
         if name is not None and isinstance(tree, str) and tree and prefix is not None:
             answer['lines'] = [COMPACT_BRIEF.format(name=name, tree=tree, prefix=prefix,
                                                     branch=core.PI_BRANCH.format(role=name[len(core.PI_HARNESS):]))]
+        spend = _spend(folder, data, now)
+        if spend is not None and spend.level in WIND_DOWN_LEVELS:  # bound or not: a compacted job must still stop
+            answer['lines'].append(cost.wind_down_text(spend.provider, spend.total, spend.cap))
     if event in ('start', 'turn'):
         prefix = command_prefix(prefix_files)
         fresh = [(key, kind) for key, kind in keys if key not in notified]
@@ -326,7 +332,14 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
                        if key not in notified]
             notified += [key for key, _ in notices]
             answer['lines'] = [line for _, line in notices] + _start_scan(folder, row, project, prefix) + answer['lines']
-        notified = core.kept_keys(notified, {key for key, _ in keys})
+        spend = _spend(folder, data, now)  # every served row, bound or not, prefix or not (j402 D4)
+        spend_key = f'spend:{spend.month}:{spend.provider}:warn' if spend is not None else None
+        if spend is not None and spend.level in WIND_DOWN_LEVELS:  # no key: a running job hears it every turn (d164)
+            answer['lines'].append(cost.wind_down_text(spend.provider, spend.total, spend.cap))
+        elif spend is not None and spend.level == 'warn' and spend_key not in notified:
+            answer['lines'].append(cost.warn_text(spend.provider, spend.total, spend.cap))
+            notified.append(spend_key)
+        notified = core.kept_keys(notified, {key for key, _ in keys} | ({spend_key} if spend_key else set()))
     if emit is not None:
         emit(answer)
     data.update({core.KEY_PROJECT: str(project), core.KEY_SEEN_AT: stamp, core.KEY_NOTIFIED: notified})
@@ -341,7 +354,7 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
         # any event: only the extension runs the hook, so a start lost to a held lock or a lost state heals here
         data[core.KEY_EXTENSION_MARK] = core.mark_digest(mark)
         data[core.KEY_EXTENSION_SEEN_AT] = stamp
-    if event == 'idle':
+    if event in ('heartbeat', 'idle'):  # heartbeat too: a long turn's cost reaches the cap check (j402 D1)
         models: list[tuple[object, object]] = []
 
         def seen(entry: object) -> None:
@@ -371,6 +384,35 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
         with contextlib.suppress(OSError):
             core.scratch_dir(row).mkdir(parents=True, exist_ok=True)
     return answer
+
+
+def _spend(folder: Path, data: Mapping[str, Any], now: datetime) -> Spend | None:
+    """The row's provider (state `model` before '/') against the level file (folder / core.SPEND_LEVEL_FILE, written by
+    sessions_pi_spend): total = its workersUsd + this month's Pi sessions for the provider + `unknown` (counted once).
+    None: no model, the provider not capped (local ones never are), the file missing, damaged or of another month, any
+    error (the hook's answer never breaks on it)."""
+    try:
+        model = data.get(core.KEY_MODEL)
+        if not isinstance(model, str) or '/' not in model:
+            return None
+        provider = model.split('/', 1)[0]
+        month = now.astimezone().strftime(core.COST_MONTH_FORMAT)
+        stored = json.loads((folder / core.SPEND_LEVEL_FILE).read_text(encoding='utf-8'))
+        providers = stored.get('providers') if isinstance(stored, dict) and stored.get('month') == month else None
+        entry = providers.get(provider) if isinstance(providers, dict) else None
+        if not isinstance(entry, dict):
+            return None
+        values = [entry.get(key) for key in ('workersUsd', 'capUsd', 'warnUsd', 'windDownUsd')]
+        if not all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+                   and value >= 0 for value in values):
+            return None
+        workers, cap, warn_usd, wind_down_usd = (float(value) for value in values)
+        sessions = cost.sessions_month(folder / core.SESSIONS_FOLDER, month)
+        total = workers + sessions.get(provider, 0.0) + (sessions.get(cost.UNKNOWN_PROVIDER, 0.0)
+                                                         if provider != cost.UNKNOWN_PROVIDER else 0.0)
+        return Spend(cost.usd_level(total, cap, warn_usd, wind_down_usd), provider, total, cap, month)
+    except Exception:  # noqa: BLE001 -- a spend line is advisory: never break the hook's answer
+        return None
 
 
 def _processes(data: dict, env: Mapping[str, str], event: str) -> list:
@@ -427,6 +469,15 @@ class Snapshot(NamedTuple):
     name: str | None
     free_roles: list[str]
     coordinated: bool
+
+
+class Spend(NamedTuple):
+    """The row's provider's spend this month (_spend)."""
+    level: str  # outside_hook_cost.usd_level's
+    provider: str
+    total: float
+    cap: float
+    month: str  # core.COST_MONTH_FORMAT
 
 
 def _database(project: Path, row: str, now: datetime) -> Snapshot | None:
