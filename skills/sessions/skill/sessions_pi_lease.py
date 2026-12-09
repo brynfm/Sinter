@@ -7,7 +7,8 @@ stops: sessions_pi_server.drop_lease), then P's added or replaced under its serv
 (sessions_pi_server._session_held), so every lease reader follows. Pi caller as the other `pi session` verbs (the D2 gate
 in sessions.py); no join, no coordinator: the project = where Pi started, mapped to the main tree. Output: one JSON
 line `{local, leased, pending, line, key}`; `pending` = a lease of this process left on another server (its lock busy,
-its file unreadable): the extension asks again. Stop side (D6): a bare `pi local stop` keeps a server a live Pi session
+its file unreadable): the extension asks again. The project is only the lease's `root` key: no session file yet, or
+none (--no-session) -> this command's cwd, the hook's rule (T7-d), so a fresh session leases at session_start. Stop side (D6): a bare `pi local stop` keeps a server a live Pi session
 leases (KEPT; checked lock-free, decided under server.lock: SessionLeaseKept); named, it stops (CUT_OFF names them).
 Part of sessions.py, one module per area (j207)."""
 
@@ -18,6 +19,7 @@ import os
 import sys
 from collections.abc import Callable, Mapping
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import outside_hook_core as core
@@ -60,11 +62,10 @@ def run_lease(env: Mapping[str, str], now: datetime, provider: str,
               ancestors: Callable[[], list[int]] | None = None) -> int:
     """The lease for this Pi process on `provider`'s server; prints `{local, leased, pending, line, key}`, key
     `lease:<provider>:<local-false|starting|not-up|leased>`. `ancestors`: this process and those above it (default:
-    _process_chain). Refusal before any write: not a Pi session, no session id, no session file yet
-    (PI_FIRST_MESSAGE), SINTER_PI_PID not a pid or not above, the walk failing, its start unreadable, models.json
-    damaged."""
+    _process_chain). Refusal before any write: not a Pi session, no session id, a session file with no readable
+    header, SINTER_PI_PID not a pid or not above, the walk failing, its start unreadable, models.json damaged."""
     session = _session(env)
-    project = _pi_main_project(_pi_started_in(_pi_value(env, PI_SESSION_FILE_ENV).strip()))
+    project = _project(env)
     pid, start = _pi_process(env, ancestors or _process_chain)
     job = LEASE_JOB.format(pid=pid, start=start)
     local = _on_demand(env, provider)
@@ -94,6 +95,16 @@ def _session(env: Mapping[str, str]) -> str:
     if context.kind != 'caller' or session is None or not outside.valid_conversation(session):
         raise Refusal(context.reason if context.kind == 'refused' else texts.no_id)
     return session
+
+
+def _project(env: Mapping[str, str]) -> Path:
+    """Where Pi started, mapped to the main tree: the session file's header `cwd`. Path empty (--no-session) or not on
+    disk yet (Pi writes it at the first persisted message, after session_start): this command's cwd, Pi's ctx.cwd
+    (the extension spawns there; final review I1)."""
+    session_file = _pi_value(env, PI_SESSION_FILE_ENV).strip()
+    if not session_file or not os.path.exists(session_file):
+        return _pi_main_project(Path.cwd())
+    return _pi_main_project(_pi_started_in(session_file))
 
 
 def _pi_process(env: Mapping[str, str], ancestors: Callable[[], list[int]]) -> tuple[int, int]:

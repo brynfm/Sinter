@@ -127,12 +127,22 @@ def test_lease_verb(tmp_path, pi, capsys):
     same = unchanged(path, second_holding_mine())  # M1: a refusal drops no lease of this process elsewhere either
     assert lease.NOT_ABOVE.format(pid=PI_PID) == refused(p.name, lambda: [os.getpid(), 9000, 1])
     assert refused(p.name, broken).startswith(lease.WALK_FAILED.split('{')[0])
-    assert refused(p.name, PI_SESSION_FILE=str(tmp_path / 'none.jsonl')) == sessions_pi_caller.PI_FIRST_MESSAGE
     assert same()
     assert ask(capsys, p.name) == answer(p.name, 'leased')
     assert record(p)['leases'] == [session_lease()] and jobs(provider(SECOND)) == []
     assert ask(capsys, p.name) == answer(p.name, 'leased')  # again: replaced, still one
     assert record(p)['leases'] == [session_lease()]
+
+
+def test_lease_before_the_first_message(tmp_path, pi, capsys):
+    """Final review I1: Pi writes its session file at the first persisted message, after session_start (and maybe
+    after the first before_agent_start): a path set but not on disk, or empty (--no-session) -> the project from this
+    command's cwd (the hook's rule, ruling T7-d), so a fresh session holds its lease from session_start."""
+    p = two_providers()
+    start(p, by='hand')
+    for file in (str(tmp_path / 'none.jsonl'), '', '   '):
+        assert ask(capsys, p.name, PI_SESSION_FILE=file) == answer(p.name, 'leased'), file
+        assert record(p)['leases'] == [session_lease()], file
 
 
 def test_lease_refuses_without_writing(tmp_path, pi, capsys, monkeypatch):
