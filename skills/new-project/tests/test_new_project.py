@@ -265,7 +265,8 @@ def test_every_setup_gets_the_board_and_the_core_session_set():
     for phrase in ("only the session count is the user's to trim", 'the user trims the count', 'each on yes: look',
                    'until there is a lot to plan'):
         assert phrase not in text, phrase
-    assert '`sessions.py decline <role>`' in text and 'never recommended' in text
+    assert ('a decline is recorded (a session: `sessions.py decline <role>`; another piece: `knowledge.py decide`), '
+            'never recommended') in text
 
 
 def test_step_10_is_ready_when_sessions_py_ready_passes_and_writes_the_roadmap():
@@ -285,7 +286,9 @@ def test_step_1_sets_up_the_coordinator_and_step_6_the_project_part_and_sessions
     scaffold = text[text.index('1. **Scaffold**'):text.index('2. **Project design document:**')]
     for mark in ('`/sessions setup --user <name> --coordinator`', 'standard part only', 'no project part yet',
                  '`sessions.py register --note "<what it handles>" --coordinator`', 'a workspace already set up: no setup',
-                 '"Never read code" and "Staying cheap" apply from step 10'):
+                 '"Never read code" and "Staying cheap" apply from step 10',
+                 # task review I1: a project stopped mid-design still has a board without the mod
+                 'Without the coordinator mod: run `sessions.py board --publish --loop` now'):
         assert mark in scaffold, mark
     sessions = text[text.index('6. **Sessions and board:**'):text.index('7. **Backup:**')]
     for mark in ('the agreement and the coordinator exist since step 1', '`sessions.py setup --project-part FILE`',
@@ -391,6 +394,7 @@ def test_the_survey_offers_to_resume_an_unfinished_setup_before_the_branches():
     for mark in ('a line starting `Status: draft (` or `Status: v1 agreed`',
                  '`.claude/rules/sessions.md` absent or without a project part (`## This project`) = an unfinished setup',
                  "= this setup's own (step 1 wrote it): never offered for removal",
+                 "or beside step 1's scaffold with no design document yet",  # task review M1
                  'A resume in a new session registers it as the coordinator again', 'done ones checked, not redone',
                  '`draft` -> step 2 at the first open section, at the depth in the status line', '`v1 agreed` -> step 3 on',
                  '(or `docs/design/companion.md`)', '`${CLAUDE_SKILL_DIR}/adopt.md` instead, at its Design phase or Apply',

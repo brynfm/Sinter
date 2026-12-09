@@ -18,7 +18,7 @@ Nothing is made, moved, renamed or deleted before the survey and the user's yes.
      beside it or not. Say which look like an earlier setup (made in one burst, nothing since). Removal per item,
      only on yes. Unremoved, they make the folder read as an existing project. An agreement
      (`.claude/rules/sessions.md`) without a project part (`## This project`) beside a design document with the resume
-     check's status line = this setup's own (step 1 wrote it): never offered for removal;
+     check's status line, or beside step 1's scaffold with no design document yet, = this setup's own (step 1 wrote it): never offered for removal;
    - candidate design documents (top two levels: `*.pdf`, `*.docx`, `*.md` with design, GDD, brief or spec in the
      name).
 
@@ -88,7 +88,8 @@ design document.
    Then sessions, the standard part only: `/sessions setup --user <name> --coordinator` (`--style workspace` on that
    branch; no project part yet), and this session registers as the coordinator: `sessions.py register --note "<what
    it handles>" --coordinator`. From here the coordinator writes the board. A repo inside a workspace already set up:
-   no setup, no register (setup refuses): the folder's coordinator covers it. Until step 10 this session does the setup work:
+   no setup, no register (setup refuses): the folder's coordinator covers it. Without the coordinator mod: run
+   `sessions.py board --publish --loop` now (step 6's board paragraph). Until step 10 this session does the setup work;
    coordinator.md's "Never read code" and "Staying cheap" apply from step 10, and its `/loop` heartbeat starts there.
 2. **Project design document:** `${CLAUDE_SKILL_DIR}/design-phase.md` runs the phase (read it first). Do not invoke
    the brainstorming skill. Input = the user's idea, a brief, notes or a document; output = `docs/design/design.md`
@@ -129,14 +130,15 @@ design document.
    style: one set for the folder) plus the stack's `## Sessions` roles with work now, each with its name and
    starter prompt. The default is all of them; no "one session with agents", "start small" or "later" for a core
    role. The user may decline a role, never the coordinator: `sessions.py decline <role>` records it; `ready` shows
-   it; never offered again unless the user asks. Asked for one session with agents: say what it loses (the next
-   line's section), then set up the full set unless they decline.
+   it; never offered again unless the user asks. Asked for one session with agents: say what it loses (the README
+   section named next), then set up the full set unless they decline.
    Why a team of sessions: Sinter's README, `## What the session team costs and buys`.
    Building parts come from Features by area in the first build;
    starter prompts cite sections; the project manager's starter prompt names the design document
    (`docs/design/design.md`, and the companion `docs/design/companion.md` when the document is theirs). Each starter prompt also goes in
    `docs/sessions/<name>.md`: the user pastes it from the file.
-   Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build another.
+   Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the
+   coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build another.
    Without the coordinator mod (Desktop's Code tab, sandbox, a CLI without mods): `sessions.py board --publish
    --loop`, a background command in the coordinator's session, writes it; give the user a markdown link to the page.
    Claude Code on the web: no board. In a sandboxed Bash, `sessions.py check` says whether Sinter's sandbox rules are
