@@ -494,6 +494,13 @@ def autonomous_project(root, lead=SID_A, autonomous=True):
                                    '2026-10-06T19:00:00Z', 'session')
 
 
+@pytest.fixture
+def main_loop_on_fable(monkeypatch):
+    """The retained j108 D3 machinery, switched on: KEY_MAIN_LOOP_ON_FABLE is False since owner 2026-12-09."""
+    monkeypatch.setattr(fable, 'KEY_MAIN_LOOP_ON_FABLE', True)
+
+
+@pytest.mark.usefixtures('main_loop_on_fable')
 @pytest.mark.parametrize('autonomous, lead, arguments, key, main_loop, cause', [
     (True, SID_A, ['claude.exe'], True, 'fable', None),
     (True, SID_B, ['claude.exe'], False, 'opus', None),
@@ -507,6 +514,27 @@ def test_main_loop_table(tmp_path, autonomous, lead, arguments, key, main_loop, 
     assert (result['key'], result['mainLoop'], result['cause']) == (key, main_loop, cause)
 
 
+def test_key_session_main_loop_stays_opus(tmp_path):
+    """Owner 2026-12-09: a key, unattended session with a fable verdict still gets mainLoop opus (constant off)."""
+    fresh_registry(40.0)
+    autonomous_project(tmp_path)
+    result, _ = fable.verdict(tmp_path, me(tmp_path), NOW, arguments_of=lambda pid: ['claude.exe'])
+    assert (result['key'], result['unattended'], result['verdict'], result['mainLoop']) == (True, True, 'fable', 'opus')
+    assert fable.KEY_MAIN_LOOP_ON_FABLE is False
+
+
+def test_board_marks_nothing_while_key_main_loops_stay_off_fable(tmp_path):
+    """Owner 2026-12-09: no `Fable (key)`, no `Fable -> opus (<cause>)`: the main loop was never on Fable."""
+    autonomous_project(tmp_path)
+    env = {**me(tmp_path), 'SINTER_FABLE_SHARE': '80'}
+    for percent in (40.0, 85.0):
+        fresh_registry(percent, read=ago(minutes=5) if percent > 50 else None)
+        assert fable.board_marks(project(tmp_path), env, NOW) == {}
+    write_transcript(tmp_path, SID_A, jsonl(message('hello', SID_A)))
+    assert {entry['id']: entry['fableMark'] for entry in board(tmp_path, env)['sessions']} == {SID_A: None}
+
+
+@pytest.mark.usefixtures('main_loop_on_fable')
 def test_the_verdict_reads_the_mode_and_finds_the_caller_once(tmp_path, quiet, monkeypatch):
     """j108 final M1: one caller lookup and one mode read per verdict, shared by unattended and the key lookup."""
     fresh_registry(40.0)
@@ -533,6 +561,7 @@ def test_a_key_session_without_a_fresh_reading_stays_on_opus_unknown(tmp_path, s
     assert (result['key'], result['verdict'], result['mainLoop'], result['cause']) == (True, 'opus', 'opus', 'unknown')
 
 
+@pytest.mark.usefixtures('main_loop_on_fable')
 def test_key_set_and_board_marks_on_a_v14_database_do_not_raise(tmp_path):
     """j108 final M6/T5: a database before key_flag, first met by a read, is brought forward; no flags, no failure."""
     fresh_registry(40.0)
@@ -550,6 +579,7 @@ def test_key_set_and_board_marks_on_a_v14_database_do_not_raise(tmp_path):
     assert fable.board_marks(project(tmp_path), env, NOW) == {SID_A: 'Fable (key)'}
 
 
+@pytest.mark.usefixtures('main_loop_on_fable')
 def test_a_file_without_the_flag_column_reads_no_flags(tmp_path):
     """j108 final M6: the column gone under a current version number: the key set falls back to the defaults."""
     fresh_registry(40.0)
@@ -578,6 +608,7 @@ def test_no_caller_is_not_key(tmp_path, capsys, quiet, monkeypatch):
     assert (data['key'], data['mainLoop']) == (False, 'opus')
 
 
+@pytest.mark.usefixtures('main_loop_on_fable')
 def test_autonomous_text_line_names_key_and_cause(tmp_path, capsys, quiet):
     fresh_registry(40.0)
     autonomous_project(tmp_path)
@@ -601,6 +632,7 @@ def test_attended_text_line_unchanged(tmp_path, capsys, quiet):
 
 # -- j108 D3: the board's marker per key session, and the pace indication ---------------------------
 
+@pytest.mark.usefixtures('main_loop_on_fable')
 def test_board_marks_key_sessions(tmp_path):
     autonomous_project(tmp_path)  # session A leads p1
     env = {**me(tmp_path), 'SINTER_FABLE_SHARE': '80'}
@@ -614,6 +646,7 @@ def test_board_marks_key_sessions(tmp_path):
     assert fable.board_marks(project(tmp_path), env, NOW) == {}
 
 
+@pytest.mark.usefixtures('main_loop_on_fable')
 def test_board_marks_follow_the_main_loop_rule_for_a_headless_key_session(tmp_path):
     """j108 final L2: a key session started with -p never runs Fable: its mark says so, as its verdict does."""
     fresh_registry(40.0)
@@ -626,6 +659,7 @@ def test_board_marks_follow_the_main_loop_rule_for_a_headless_key_session(tmp_pa
     assert marks(None) == {SID_A: 'Fable (key)'}  # unreadable: as the verdict, not headless
 
 
+@pytest.mark.usefixtures('main_loop_on_fable')
 def test_board_entries_carry_the_mark_of_a_key_session_only(tmp_path):
     fresh_registry(40.0)
     autonomous_project(tmp_path)
@@ -670,6 +704,7 @@ def test_the_board_guard_carries_the_pace_note_and_the_verdict_never_reads_it(tm
     assert 'aheadOfPace' not in decide(reading(60.0))  # the verdict's own dict has no pace
 
 
+@pytest.mark.usefixtures('main_loop_on_fable')
 def test_board_coordinator_entry_carries_the_mark_when_it_is_the_key_session(tmp_path):
     fresh_registry(85.0)
     write_record(tmp_path, 100, SID_A)

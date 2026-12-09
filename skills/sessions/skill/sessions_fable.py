@@ -31,6 +31,7 @@ SHARE_ASKS = 100  # I4: at this share an attended session keeps Fable past the m
 FRESH = timedelta(hours=2)  # FABLE_FRESH: a reading this young counts (D2)
 NEAR = timedelta(minutes=5)  # FABLE_NEAR_MS: `--refresh` starts a reading at most this often (I4)
 NEAR_BAND = 15  # FABLE_NEAR_BAND (D5, M7): "just under" = within this many points below the share
+KEY_MAIN_LOOP_ON_FABLE = False  # owner 2026-12-09: key sessions run the session's own model; True restores j108 D3 (decisions/2026-12-08-fable-only-for-final-reviews-of-risky-work-cap-at-50-of-its.md)
 REFRESH_STAMP = 'fable-refresh.stamp'  # beside the accounts registry: when `--refresh` last started a reading
 FABLE_ALIAS, FABLE_ID = 'fable', 'claude-fable'
 _SUFFIX = re.compile(r'\[[^\]]*\]$')  # `[1m]` and the like
@@ -246,7 +247,8 @@ def _verdict(root: Path, env: Mapping[str, str], now: datetime, flag: bool,
     result = decide(reading, share, source, gone or _unattended_from(flag, *seen), now, headless=gone)
     autonomous, key = _autonomous_key(root, env, seen) if with_key else (False, False)
     result['key'] = key  # j108 R1: added here, never in decide()'s dict
-    result['mainLoop'] = 'fable' if key and not gone and result['unattended'] and result['verdict'] == 'fable' else 'opus'
+    on_fable = KEY_MAIN_LOOP_ON_FABLE and key and not gone and result['unattended'] and result['verdict'] == 'fable'
+    result['mainLoop'] = 'fable' if on_fable else 'opus'
     return result, reading, autonomous
 
 
@@ -298,9 +300,10 @@ def board_marks(project: Path, env: Mapping[str, str], now: datetime, records: I
     """j108 D3: session id -> the board's Fable marker for each key session: `Fable (key)` (its main loop may run on
     Fable), or `Fable -> opus (<cause>)` when the unattended autonomous verdict is opus. A key session whose running
     record's process started with -p: the headless rule, as its own verdict (final L2). {} in mode attended or with no
-    accounts registry. `records` let the coordinator's current id show after /clear (as `key_sessions`)."""
+    accounts registry. `records` let the coordinator's current id show after /clear (as `key_sessions`). Constant off
+    (KEY_MAIN_LOOP_ON_FABLE): {}, the main loop is never on Fable, so neither mark says anything."""
     path = accounts_path(env)
-    if not path.is_file() or read_mode(project) != AUTONOMOUS:
+    if not KEY_MAIN_LOOP_ON_FABLE or not path.is_file() or read_mode(project) != AUTONOMOUS:
         return {}
     share, source = read_share(env)
     found = reading_of(load_accounts(path))
