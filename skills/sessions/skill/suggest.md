@@ -1,6 +1,6 @@
 # Suggesting spaces and sessions
 
-Read this when the user asks you to suggest sessions (`/sessions suggest`), right after setup (offer once; new-project: always), and,
+Read this when the user asks you to suggest sessions (`/sessions suggest`), right after setup (always: the full set is the default), and,
 as the coordinator, when commits, plans or requests land where no session's note covers them. `sessions.py` means
 the script in this folder, as in SKILL.md.
 
@@ -11,18 +11,22 @@ the script in this folder, as in SKILL.md.
 2. **Spaces first.** Propose spaces from GitLab groups or group folders, from what changes together, and from
    systems that span repositories (Keycloak on VMs and on Kubernetes: one space). A space is grouping only.
 3. **The stack's map first.** A project on a catalog stack (its spec or CLAUDE.md names it; stacks skill, `stacks/<name>.md`,
-   `## Sessions`): show the whole map with each role's status, and which have work now. Propose opening those only;
-   the rest open when their first real work arrives (their line says when). A role = a session only when its context
-   builds up over many tasks; a job done now and then stays a skill or agent. Fit the map to the project: rename, merge,
-   drop. Then the commits below decide the rest.
-   **Then sessions in each space,** sized by the content: an area with steady work of its own (about 10 commits or
-   more in 90 days, an open plan, or a distinct system) gets one; quiet neighbours share one. No cap: give each a
-   reason and let the user trim. The coordinator comes first in every project and is never trimmed: it writes the
+   `## Sessions`): show the whole map with each role's status, and which have work now. Propose opening those; the
+   rest open when their first real work arrives (their line says when; the coordinator watches, coordinator.md §8).
+   Stack and domain roles only: a role = a session when its context builds up over many tasks; a job done now and
+   then stays a skill or agent. Core roles (coordinator, project manager, tests, security, backup) are sessions
+   always, never an agent instead. Fit the map to the project: rename, merge, drop. Then the commits below decide
+   the rest.
+   **Then building sessions in each space** (the core set and stack roles are never sized by commits), sized by the
+   content: an area with steady work of its own (about 10 commits or more in 90 days, an open plan, or a distinct
+   system) gets one; quiet neighbours share one. No cap: give each a reason; the user may decline any (`sessions.py
+   decline <role>`). The coordinator comes first in every project and is never trimmed: it writes the
    board. A new or young repo: the core set from the start (coordinator, project manager, tests, security,
-   backup) plus the stack's roles with work now, plus a building session per feature area in the design document's
+   backup) plus the stack's roles with work now (the first build's areas count as work now), plus a building
+   session per feature area in the design document's
    first build (`docs/design/design.md`: Features by area, Scope; a new repo has no commits to size them by); the
    project manager's starter prompt names `docs/design/design.md` under Read first (and the companion
-   `docs/design/companion.md`, when the document is theirs). Workspace: one coordinator serves the whole folder, also acting
+   `docs/design/companion.md`, when the document is theirs). Workspace style only: one coordinator serves the whole folder, also acting
    as project manager until there is a lot to plan; a project with little work is one session in its space (its
    building session; the core set is the folder's).
    **A part is what changes together:** a folder, or a vertical feature slice (its types, logic, UI and tests) where
@@ -38,15 +42,15 @@ the script in this folder, as in SKILL.md.
    **Backup, every project, outside the sizing rule:** a `backup` session in the space holding the project's
    workflow and tools (else its own), owning `docs/backup.md`, the backup command and the machine record; it never
    edits `.gitignore` or another session's files, and hands what it finds to their owners. Starter prompt: the
-   backup skill's modes in order (machine if `backup.py where` has no record, project, plan). One session and no
-   `docs/backup.md`: that session runs the backup skill itself instead.
+   backup skill's modes in order (machine if `backup.py where` has no record, project, plan). Backup declined
+   (`sessions.py decline backup`) and no `docs/backup.md`: the building session runs the backup skill itself.
    **Testing, every project, outside the sizing rule:** a `tests` session in the space holding the project's
    workflow and tools (else its own), owning `.claude/tests.json`, the test budget, slow and flaky tests, the test
    rules in the project's CLAUDE.md and the CI test rules (Sinter rule `testing`). It never changes what another
    session's feature tests mean; it hands findings to their owners. Starter prompt: the `testing` skill's modes in
    order (adopt if `.claude/tests.json` is missing, then check). A gates-and-perf session already holding this work
-   is the role (a `gates & perf` session). One session and no `.claude/tests.json`: that session runs the
-   `testing` skill itself instead.
+   is the role (a `gates & perf` session). Tests declined (`sessions.py decline tests`) and no `.claude/tests.json`:
+   the building session runs the `testing` skill itself.
    **Security, every project, outside the sizing rule:** a `security` session in the space holding security (else
    its own), keeping `docs/security/audit-plan.md`: the project cut into audit units, each one trust boundary (a
    network entry point, sign-in, input a user controls, a deployment, a secret), with its scope paths, its profile
@@ -68,7 +72,7 @@ the script in this folder, as in SKILL.md.
    job, then the stacks contribution. Each stack or architecture decision is the user's word. Nothing built is a
    commitment: it weighs the current stack on today's versions, keeping nothing because it exists. Not: building
    pieces, pacing, audits, the test map. It closes once the pieces are handed out; adopt it again for the next such
-   decision. One session in the project: that session leads instead. Starter prompt: the trigger and the capability;
+   decision. Architect declined: the session holding the work leads instead. Starter prompt: the trigger and the capability;
    `/project-analysis`; an independent review of the draft (the agents table's most-demanding row for money or
    security work); the user decides; `/project-design`; hand pieces out by job; offer the stacks contribution.
    **Brand, every project with a public name, outside the sizing rule** (a site, app, store, game or published tool;

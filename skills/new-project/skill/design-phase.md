@@ -122,7 +122,7 @@ Setup reads the file, never the chat. Each step names the section it reads. The 
 | Skills named in setup | How and kind: design-systems (screens), website (a site), private-data (confidential data), production-change (a deployment), a security audit plan (data, accounts, services) |
 | 4 Look | Look and feel; none when the product has no screens. Writes the design system back into Look and feel |
 | 5 Knowledge project part | one row: `docs/design/` (what, who, scope, names; will NOT answer: current behaviour) |
-| 6 Sessions | Features by area that sit in the first build become the building parts (a new repo has no commit history for the sizing; "with work now" is kept); stack roles; the coordinator's project part; starter prompts cite sections; the project manager's prompt names the document |
+| 6 Sessions | the core set always (coordinator, project manager, tests, security, backup); Features by area that sit in the first build become the building parts (a new repo has no commit history for the sizing); stack roles with work now (the first build's areas count as work now); the coordinator's project part; starter prompts cite sections; the project manager's prompt names the document |
 | 7 Backup | How: data kept |
 | 8 First plan | Scope: first build; How: how we know it works becomes the gates; the product name moves into one code source |
 

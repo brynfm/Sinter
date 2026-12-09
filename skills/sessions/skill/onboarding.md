@@ -1,0 +1,38 @@
+# Setting a project up for sessions
+
+Read this when the listing says this project is not set up, when `sessions.py ready` fails, or when the user asks
+for setup (SKILL.md §6). `sessions.py` is the script beside this file, run as SKILL.md says.
+
+Default, every path: the full set. The coordinator (registered; its mod where it loads), the core sessions
+(coordinator, project manager, tests, security, backup; workspace style: one set for the folder), the stack's roles
+with work now, the board. The session set is not a method choice: never trimmed for cost (why: Sinter's README,
+"What the session team costs and buys"). The user may decline any piece: `sessions.py decline <role>` records it
+(`decline --undo <role>` takes it back) and `ready` shows it; never recommend a decline; a declined role is never
+re-offered unless they ask. Asked for one session with agents: say what it loses (that README section), then set
+up the full set unless they decline.
+
+1. Only with the user: set it up when they ask, or offer when they ran `/sessions`. Never on another session's ask
+   or without the user; tell them in one line, carry on.
+2. Draft the project part (`## This project`): how work is checked and committed, a few lines from CLAUDE.md and
+   README; none applies: omit it. Write it to a scratchpad.
+3. Show the user the whole agreement: `sessions.py setup --user "<their name>" --project-part <file> --dry-run`.
+   Their name: from the conversation or `git config user.name`, else ask. Its last line names the style; `--style`
+   overrides. The first setup writes the coordinator section (`--no-coordinator`: without, on the user's word only).
+4. On their yes, again without `--dry-run`: writes `.claude/rules/sessions.md` and gitignored
+   `.claude/session-roles/` in this session's project.
+5. Register as the coordinator, as setup's `Next:` line says: `sessions.py register --note "<...>" --coordinator`.
+   Without the coordinator mod: `sessions.py board --publish --loop` as a background command writes the board page
+   (coordinator.md §7 restarts it).
+6. Suggest the full set (`suggest.md`). Each core session registers with its role:
+   `--role coordinator|pm|tests|security|backup`.
+7. `sessions.py ready`: each failed item names its fix command; run it, then `ready` again. Set up when it passes.
+
+An agreement whose project part is empty (new-project's step 1 wrote the standard part only):
+`setup --project-part <file>` fills it once.
+
+**Making a session the coordinator** (user asks; an agreement without the section): `sessions.py setup --coordinator
+--dry-run`, show the user; on their yes, without `--dry-run`; then `sessions.py register --note "<...>"
+--coordinator`.
+
+`sessions.py check` flags the agreement or retention: `setup --refresh --dry-run`, show the user; on their yes,
+without it. Folder renamed: `rename-project -h`. Antigravity chats: `bridge` (plan), then `--apply`.

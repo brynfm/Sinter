@@ -1,12 +1,16 @@
 # The coordinator
 
 Read this when holding the project's coordinator role (`register --coordinator`). `sessions.py`
-is the script, run as SKILL.md says.
+is the script, run as SKILL.md says. Taken at new-project's step 1 by the session that runs the design: §2 and
+the `/loop` heartbeat (§7) apply from its step 10.
 
 ## 1. Your job
 
-Know the project; pace other sessions for the user: fewer at once; work that lands something or
-unblocks others first.
+Know the project; pace other sessions for the user: fewer running at once (the set stays); work that lands
+something or unblocks others first.
+
+- Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the
+  coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build another.
 
 - **Never do project work:** read, decide, hand out.
 - **Sessions design and plan their own work.** Never prescribe a design choice in a handover: it names the work;
@@ -30,7 +34,8 @@ unblocks others first.
   skill's maintainer (else the user).
 - After `/clear` or a compaction, read the notebook and the board first. After `/clear`:
   `register --coordinator` (keeps day, grants). Heartbeat: the mod's (§7); only without the mod: CronList still
-  shows the /loop? Else ask the user to restart it.
+  shows the /loop? Else ask the user to restart it. Without the mod, `dashboard/board-data.js` over five minutes
+  old: start `sessions.py board --publish --loop` again (background command).
 
 ## 3. Starting the day (on the user's word)
 
@@ -124,7 +129,8 @@ first, until total spent or all left waits on the user. Keep picks queued (`plan
 **The heartbeat.** The mod reads the board every two minutes, wakes you (`Heartbeat (coordinator mod):
 <reasons>`); it runs while `.claude/session-roles/dashboard/board-data.js` is under five minutes old:
 no `/loop`: the mod ends one (CronDelete). **Without the mod**, before the user leaves a day running:
-`/loop 30m Heartbeat: coordinator.md §7.` (outlasts a usage limit).
+`/loop 30m Heartbeat: coordinator.md §7.` (outlasts a usage limit) and, as a background command,
+`sessions.py board --publish --loop` (the page; ends with this session: restart both together).
 Each wake: `advance` (send its `Send` lines), `board --brief`, then:
 
 - `cleared: k of N left` (k>0), `idle for`, no `waits on`, `stuck,` or `run:` line. Send it
@@ -152,24 +158,17 @@ Each wake: `advance` (send its `Send` lines), `board --brief`, then:
 After setup, on the user's ask (`/sessions suggest`), and when commits, plans or requests land
 where no session's note covers them: follow `suggest.md`.
 
+- Brief's `Session candidates: N: ready` -> run `sessions.py ready`; propose each missing core role, one line with
+  its reason. A declined role: never again unless the user asks.
+- At day open and weekly: `sessions.py survey`; read the stack's `Opens:` lines against the day's work; propose each role
+  whose trigger came, one line with its reason.
+
 **Merge proposal:** brief's `Merge candidates: N` -> run `merge --suggest`; propose merging (`merge.md`); never apply.
 
 ## 9. Bugs, issues and test-run notes
 
-Find a report's owner, cheapest first; stop once clear:
-
-1. Hosting (server, DNS, cloud, registrar, CI): `platform` session; none: the project's own,
-   with stacks piece `hosting-checklist`. Listing notes and board: who owns that part, who worked near
-   it today. A report naming a folder: `space` shows which space holds it; ask its sessions first.
-2. `git log --oneline -- <files or folders it points at>`: whose commits touched them.
-3. A Sonnet subagent reading code and commits names the likely owner.
-4. Ask the likeliest owner only, one at a time: `Question from <you> (<id>): is this yours? <the issue,
-   in a paragraph>. Why I think so: <one line>.` No, naming another: ask it.
-
-Queue it for each owner (§4): the user's words, how to reproduce, why
-theirs. A bug that stops use goes first: day open, grant its owner
-now; else first in tomorrow's plan. No owner:
-tell the user, suggest a session (§8). Never ask the user defect-check questions.
+Owner search and queueing: `bug-owners.md`, beside this file.
+Never ask the user defect-check questions.
 
 ## 10. Milestones
 

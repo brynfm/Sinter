@@ -32,7 +32,7 @@ Design: docs/ in the source folder.
     sessions.py status [--doing LINE] [--next LINE ...] [--stuck LINE [--job j<id>]]
     sessions.py board                                 what every session here is doing, for the coordinator
     sessions.py board --brief                         the same without the Jobs block: counts for stuck work and projects
-    sessions.py board --publish [--loop]              the side bar's board page, where the coordinator mod cannot load
+    sessions.py board --publish [--loop]              the board page, where the coordinator mod cannot load (-h: where)
     sessions.py seen <session | all>                  mark it seen now: the board's `finished, not seen` ends (j209)
     sessions.py batch <plan.md>                       prove a plan's `Batch:` mark (tasks run at once), print the steps (j207)
     sessions.py land --open <plan.md> <n> | land --agents <plan.md> <n> <task id>=<agent id> ...  a batch's lanes (j208)
@@ -863,9 +863,10 @@ def build_parser() -> argparse.ArgumentParser:
     outputs = board.add_mutually_exclusive_group()
     outputs.add_argument('--json', action='store_true', help='the same as data, for the coordinator mod')
     outputs.add_argument('--publish', action='store_true',
-                         help="write the side bar's board page and data, as the coordinator mod does, where it cannot "
-                              'load; the page: <project>/.claude/session-roles/dashboard/index.html (workspace style: '
-                              "the folder's)")
+                         help="write the board page and its data, as the coordinator mod does, where it cannot load. "
+                              'Board = <project>/.claude/session-roles/dashboard/index.html (workspace style: the '
+                              "folder's), written by the coordinator; VS Code shows it in Sinter's side bar, elsewhere "
+                              'open it in a browser; never build another.')
     board.add_argument('--brief', action='store_true',
                        help='the text page without its Jobs block; stuck work and projects at risk as counts')
     board.add_argument('--loop', action='store_true', help='with --publish: again every two minutes until stopped')

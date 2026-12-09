@@ -100,3 +100,11 @@ def test_setup_reads_the_document_never_the_chat_and_maps_the_other_outlines():
 def test_shipped_text_holds_no_job_id_url_machine_path_or_skill_dir():
     assert not re.search(r'\bj\d+\b|://|[A-Za-z]:[\\/]|/home/|Users/', text())
     assert '${CLAUDE_SKILL_DIR}' not in text()
+
+
+def test_setup_reads_core_roles_always_and_stack_roles_with_work_now():
+    # j387 2b (R1, R3; softening audit item 15): the first build's areas count as work now; core roles never filtered.
+    body = text()
+    assert '"with work now" is kept' not in body
+    assert 'the core set always (coordinator, project manager, tests, security, backup)' in body
+    assert "stack roles with work now (the first build's areas count as work now)" in body
