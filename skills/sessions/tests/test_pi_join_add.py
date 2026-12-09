@@ -22,7 +22,7 @@ import sessions_outside_rows as outside_rows
 import sessions_pi_caller
 import sessions_pi_join_intent as intent
 import sessions_pi_session
-from helpers import NOW, SID_C, git, sessions, store
+from helpers import NOW, SID_C, alive, git, me, sessions, store
 from outside_cases import pi_env
 from test_pi_session_verbs import (CHAT_A, CHAT_B, NAME, ROLE, STAMP, has_branch, named, pi, pi_board, repo,  # noqa: F401
                                    state, state_path)
@@ -320,6 +320,22 @@ def test_add_notice_in_coordinator_backlog(pi_board, tmp_path, monkeypatch):
     assert items[0]['sender'] == {'id': ROW_A, 'name': NEW_NAME}
     assert items[0]['job'] == 'pi:scout added through /sinter-join'
     assert items[0]['text'] == NOTICE.format(project=pi_board.name)
+
+
+def test_add_notice_shown_and_closed_by_the_coordinators_backlog(pi_board, tmp_path, capsys, monkeypatch):
+    """Final review M5: the coordinator's own `backlog` shows the queued notice; `backlog done j<id>` closes it."""
+    write_intent()
+    assert add(tmp_path, monkeypatch) == 0
+    capsys.readouterr()
+    number = notices(pi_board)[0]['id']
+    coordinator = me(tmp_path, SID_C, 102)
+    assert sessions.run_backlog(tmp_path, coordinator, NOW, None, state_of=alive) == 0
+    shown = ' '.join(capsys.readouterr().out.split())
+    assert f'j{number}.' in shown and NOTICE.format(project=pi_board.name) in shown
+    assert sessions.run_backlog(tmp_path, coordinator, NOW, 'done', number=f'j{number}', state_of=alive) == 0
+    assert notices(pi_board) == []
+    assert sessions.run_backlog(tmp_path, coordinator, NOW, None, state_of=alive) == 0
+    assert NOTICE.format(project=pi_board.name) not in ' '.join(capsys.readouterr().out.split())
 
 
 def test_listed_role_with_intent_plain_join(pi_board, tmp_path, monkeypatch):
