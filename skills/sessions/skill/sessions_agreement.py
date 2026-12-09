@@ -183,6 +183,60 @@ def _assemble(text: str, spaces_part: str) -> str:
     return out
 
 
+DECLINED_PREFIX = 'Declined roles:'  # R11 (j387): one line in the project part, written by `decline`, read by `ready`
+DECLINED_LINE = re.compile(r'^(?:- )?Declined roles:(?P<items>.*)$', re.MULTILINE)
+DECLINED_ITEM = re.compile(r'\s*(?P<role>\w+)[^(]*(?:\((?P<date>[^)]*)\))?')  # `role (date)`; hand-written: first word
+
+
+def project_body(text: str) -> str:
+    """The project part without its heading, stripped; '' when the agreement has none."""
+    part = _project_part(text).strip()
+    return part[len(PROJECT_PART):].strip() if part.startswith(PROJECT_PART) else part
+
+
+def declined_items(text: str) -> list[tuple[str, str]]:
+    """The project part's `Declined roles:` entries as (role, date), in written order; date '' when none."""
+    found = DECLINED_LINE.search(_project_part(text))
+    if found is None:
+        return []
+    items = []
+    for chunk in found.group('items').split(','):
+        match = DECLINED_ITEM.match(chunk)
+        if match:
+            items.append((match.group('role').lower(), (match.group('date') or '').strip()))
+    return items
+
+
+def declined_line(items: list[tuple[str, str]]) -> str:
+    return DECLINED_PREFIX + ' ' + ', '.join(f'{role} ({date})' if date else role for role, date in items)
+
+
+def with_project_body(text: str, body: str) -> str:
+    """The agreement with its project part's body replaced (none: the part goes); all above it kept verbatim."""
+    at = _project_at(text)
+    out = (text[:at] if at >= 0 else text).rstrip('\n') + '\n'
+    body = re.sub(r'\n{3,}', '\n\n', body).strip()
+    return out + (f'\n{PROJECT_PART}\n\n{body}\n' if body else '')
+
+
+def with_declined(text: str, items: list[tuple[str, str]]) -> str:
+    """The agreement with its `Declined roles:` line holding `items` (none: the line goes), in the project part,
+    which is made when the agreement has none."""
+    body = project_body(text)
+    line = declined_line(items) if items else ''
+    found = DECLINED_LINE.search(body)
+    if found is not None:
+        body = body[:found.start()] + line + body[found.end():]
+    elif line:
+        body = f'{body}\n\n{line}'
+    return with_project_body(text, body)
+
+
+def without_declined(body: str) -> str:
+    """A project part's body with its `Declined roles:` line left out: what R10's "empty" weighs."""
+    return DECLINED_LINE.sub('', body).strip()
+
+
 @dataclasses.dataclass(frozen=True)
 class Space:
     """A named group of sessions (the agreement's `## Spaces`): grouping only, no ownership or permission."""

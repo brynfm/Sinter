@@ -1,0 +1,241 @@
+"""j387 Task 3b: a first setup writes the coordinator section by default (R1, R8), `setup --project-part` first fill on
+an existing agreement (R10), `decline` (R11), the board page path printed by `register --coordinator` and
+`board --publish` (R6)."""
+import os
+
+import pytest
+
+import sessions
+import sessions_publish as publish
+from helpers import (NOW, SID_C, START, alive, cli, coordinated, coordinator_file, crew, fresh_repo, live_record, me,
+                     project, register_env, setup)
+
+TODAY = NOW.astimezone().strftime('%Y-%m-%d')  # decline dates by the local day
+
+
+def agreement(folder):
+    return (folder / '.claude' / 'rules' / 'sessions.md').read_text(encoding='utf-8')
+
+
+def board_page(folder):
+    return (folder / '.claude' / 'session-roles' / 'dashboard' / 'index.html').as_posix()
+
+
+# -- setup: the coordinator section by default --------------------------------------------------------------------
+
+def test_a_first_setup_writes_the_coordinator_section_by_default(tmp_path, monkeypatch, capsys):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    assert cli(tmp_path, 'setup', '--user', 'Robin') == 0
+    out = capsys.readouterr().out
+    assert '## With a coordinator' in agreement(repo)
+    assert 'with the coordinator section' in out
+    assert out.rstrip().splitlines()[-1].startswith('Next: ') and 'register' in out.splitlines()[-1]
+    assert '--coordinator' in out.rstrip().splitlines()[-1]
+
+
+def test_no_coordinator_on_a_first_setup_writes_none(tmp_path, monkeypatch, capsys):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    assert cli(tmp_path, 'setup', '--user', 'Robin', '--no-coordinator') == 0
+    out = capsys.readouterr().out
+    assert '## With a coordinator' not in agreement(repo)
+    assert '--coordinator' not in out.rstrip().splitlines()[-1]
+
+
+def test_no_coordinator_on_an_existing_agreement_keeps_its_meaning(tmp_path, monkeypatch, capsys):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    assert cli(tmp_path, 'setup', '--user', 'Robin') == 0
+    assert cli(tmp_path, 'setup', '--no-coordinator') == 0
+    assert '## With a coordinator' not in agreement(repo)
+    capsys.readouterr()
+    assert cli(tmp_path, 'setup', '--user', 'Robin', '--no-coordinator') == 2  # the user stays the agreement's
+    assert "keep the agreement's user and project part" in capsys.readouterr().out
+
+
+def test_no_coordinator_alone_on_a_folder_not_set_up_changes_nothing(tmp_path, monkeypatch, capsys):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    assert cli(tmp_path, 'setup', '--no-coordinator') == 2
+    assert 'nothing to change' in capsys.readouterr().out
+    assert not (repo / '.claude').exists()
+
+
+def test_the_dry_run_of_a_first_setup_shows_the_section(tmp_path, monkeypatch, capsys):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    assert cli(tmp_path, 'setup', '--user', 'Robin', '--dry-run') == 0
+    assert '## With a coordinator' in capsys.readouterr().out
+    assert not (repo / '.claude').exists()
+
+
+def test_the_test_helper_sets_up_without_a_coordinator_unless_asked(tmp_path, monkeypatch):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    assert setup(tmp_path, 'Robin') == 0
+    assert '## With a coordinator' not in agreement(repo)
+
+
+# -- setup --project-part: first fill (R10) -------------------------------------------------------------------------
+
+def part_file(tmp_path, text='Done means the tests pass.'):
+    path = tmp_path / 'part.md'
+    path.write_text(text, encoding='utf-8')
+    return path
+
+
+def test_project_part_first_fill_on_an_agreement_without_one(tmp_path, monkeypatch, capsys):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    assert cli(tmp_path, 'setup', '--user', 'Robin') == 0
+    before = agreement(repo)
+    capsys.readouterr()
+    assert cli(tmp_path, 'setup', '--project-part', str(part_file(tmp_path)), '--dry-run') == 0
+    assert agreement(repo) == before
+    assert cli(tmp_path, 'setup', '--project-part', str(part_file(tmp_path))) == 0
+    text = agreement(repo)
+    assert text == before + '\n## This project\n\nDone means the tests pass.\n'
+    assert 'project part' in capsys.readouterr().out
+
+
+def test_project_part_first_fill_keeps_a_declined_line(tmp_path, monkeypatch, capsys):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    assert cli(tmp_path, 'setup', '--user', 'Robin') == 0
+    assert cli(tmp_path, 'decline', 'backup') == 0
+    assert cli(tmp_path, 'setup', '--project-part', str(part_file(tmp_path))) == 0
+    text = agreement(repo)
+    assert text.endswith(f'## This project\n\nDone means the tests pass.\n\nDeclined roles: backup ({TODAY})\n')
+
+
+def test_project_part_on_an_agreement_with_one_is_refused_as_today(tmp_path, monkeypatch, capsys):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    assert cli(tmp_path, 'setup', '--user', 'Robin', '--project-part', str(part_file(tmp_path, 'First.'))) == 0
+    before = agreement(repo)
+    capsys.readouterr()
+    assert cli(tmp_path, 'setup', '--project-part', str(part_file(tmp_path, 'Second.'))) == 2
+    assert 'exists already' in capsys.readouterr().out
+    assert agreement(repo) == before
+
+
+def test_project_part_with_a_user_on_an_existing_agreement_is_refused(tmp_path, monkeypatch, capsys):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    assert cli(tmp_path, 'setup', '--user', 'Robin') == 0
+    before = agreement(repo)
+    assert cli(tmp_path, 'setup', '--user', 'Robin', '--project-part', str(part_file(tmp_path))) == 2
+    assert agreement(repo) == before
+
+
+# -- decline (R11) ---------------------------------------------------------------------------------------------------
+
+def test_decline_writes_one_line_in_the_project_part_and_ready_reads_it(tmp_path, monkeypatch, capsys):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    assert cli(tmp_path, 'setup', '--user', 'Robin', '--project-part', str(part_file(tmp_path))) == 0
+    assert cli(tmp_path, 'decline', 'security') == 0
+    assert cli(tmp_path, 'decline', 'backup') == 0
+    text = agreement(repo)
+    assert text.endswith(f'## This project\n\nDone means the tests pass.\n\n'
+                         f'Declined roles: security ({TODAY}), backup ({TODAY})\n')
+    assert text.count('Declined roles:') == 1
+    assert sessions.declined_roles(text) == {'security', 'backup'}
+    capsys.readouterr()
+    assert cli(tmp_path, 'ready', '--json') == 1
+    assert '"security": "declined"' in capsys.readouterr().out
+
+
+def test_decline_without_a_project_part_makes_one(tmp_path, monkeypatch):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    assert cli(tmp_path, 'setup', '--user', 'Robin') == 0
+    assert cli(tmp_path, 'decline', 'pm') == 0
+    assert agreement(repo).endswith(f'\n## This project\n\nDeclined roles: pm ({TODAY})\n')
+
+
+def test_decline_twice_keeps_one_entry_and_undo_takes_it_back(tmp_path, monkeypatch, capsys):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    assert cli(tmp_path, 'setup', '--user', 'Robin', '--project-part', str(part_file(tmp_path))) == 0
+    assert cli(tmp_path, 'decline', 'tests') == 0
+    assert cli(tmp_path, 'decline', 'tests') == 0
+    assert 'already declined' in capsys.readouterr().out
+    assert agreement(repo).count('tests (') == 1
+    assert cli(tmp_path, 'decline', 'security') == 0
+    assert cli(tmp_path, 'decline', '--undo', 'tests') == 0
+    assert agreement(repo).endswith(f'Declined roles: security ({TODAY})\n')
+    assert cli(tmp_path, 'decline', '--undo', 'security') == 0
+    text = agreement(repo)
+    assert 'Declined roles' not in text and text.endswith('## This project\n\nDone means the tests pass.\n')
+    capsys.readouterr()
+    assert cli(tmp_path, 'decline', '--undo', 'security') == 0
+    assert 'not declined' in capsys.readouterr().out
+
+
+def test_decline_takes_a_stack_role_the_agreement_names_and_refuses_an_unknown_one(tmp_path, monkeypatch, capsys):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    part = part_file(tmp_path, 'Sessions: dev builds, architect decides.')
+    assert cli(tmp_path, 'setup', '--user', 'Robin', '--project-part', str(part)) == 0
+    assert cli(tmp_path, 'decline', 'architect') == 0
+    assert f'Declined roles: architect ({TODAY})' in agreement(repo)
+    before = agreement(repo)
+    capsys.readouterr()
+    assert cli(tmp_path, 'decline', 'sound') == 2
+    out = capsys.readouterr().out
+    assert "'sound'" in out and 'coordinator, pm, tests, security, backup' in out
+    assert agreement(repo) == before
+
+
+def test_decline_needs_a_set_up_project(tmp_path, monkeypatch, capsys):
+    fresh_repo(tmp_path, monkeypatch)
+    assert cli(tmp_path, 'decline', 'pm') == 2
+
+
+def test_decline_holds_the_agreement_lock(tmp_path, monkeypatch):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    assert cli(tmp_path, 'setup', '--user', 'Robin') == 0
+    taken = []
+    real = sessions.sessions_decline.agreement_lock
+
+    def lock(folder):
+        taken.append(folder)
+        return real(folder)
+
+    monkeypatch.setattr(sessions.sessions_decline, 'agreement_lock', lock)
+    assert cli(tmp_path, 'decline', 'pm') == 0
+    assert len(taken) == 1 and os.path.samefile(taken[0], repo)
+
+
+def test_ready_ignores_a_declined_line_outside_the_project_part(tmp_path):
+    text = ('<!-- /sessions agreement for: Robin -->\n# Working\n\nDeclined roles: pm (2026-01-01)\n\n'
+            '## This project\n\nNotes.\n')
+    assert sessions.declined_roles(text) == set()
+
+
+# -- the board page path (R6) ----------------------------------------------------------------------------------------
+
+def test_register_coordinator_prints_the_board_page_path(tmp_path, capsys):
+    folder = project(tmp_path)
+    live_record(tmp_path)
+    coordinated(tmp_path)
+    assert sessions.run_register(tmp_path, register_env(tmp_path, pid=os.getpid()), NOW, 'Paces.', True) == 0
+    out = capsys.readouterr().out
+    assert f'Board = {board_page(folder)}' in out
+    assert "VS Code shows it in Sinter's side bar, elsewhere open it in a browser" in out
+
+
+def test_register_without_coordinator_prints_no_board_path(tmp_path, capsys):
+    live_record(tmp_path)
+    project(tmp_path)
+    assert sessions.run_register(tmp_path, register_env(tmp_path, pid=os.getpid()), NOW, 'Builds.') == 0
+    assert 'Board = ' not in capsys.readouterr().out
+
+
+def test_publish_prints_the_board_page_path(tmp_path, monkeypatch, capsys):
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    folder = tmp_path / 'page'
+    folder.mkdir()
+    for name in publish.PAGE_FILES:
+        (folder / name).write_text('x', encoding='utf-8')
+    monkeypatch.setattr(publish, 'page_folder', lambda: folder)
+    monkeypatch.setattr(publish, 'start_detached_update', lambda root, minutes: True)
+    assert publish.run_publish(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, state_of=alive) == 0
+    assert f'Board = {board_page(project(tmp_path))}' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('flag', ['--publish'])
+def test_the_publish_help_names_the_board_page(flag):
+    board = sessions.build_parser()._subparsers._group_actions[0].choices['board']
+    action = next(action for action in board._actions if flag in action.option_strings)
+    assert 'dashboard/index.html' in action.help

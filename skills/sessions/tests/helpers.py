@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -269,6 +270,12 @@ def git_project(root, monkeypatch, name='Acme'):
 
 def setup(root, user=None, part=None, refresh=False, dry_run=False, env=None, coordinator=None, style=None,
           own_board=False):
+    """run_setup; a first setup (a user given) without the coordinator section unless `coordinator` says (j387: the
+    command's default is with it). An agreement already here: as given, so the call meets today's refusals."""
+    here = Path.cwd()
+    if coordinator is None and user and not refresh and not any(
+            (folder / '.claude' / 'rules' / 'sessions.md').is_file() for folder in (here, *here.parents)):
+        coordinator = 'remove'
     return sessions.run_setup(root, env or {'CLAUDE_CONFIG_DIR': str(root)}, user, str(part) if part else None,
                               refresh, dry_run, coordinator, style=style, own_board=own_board)
 

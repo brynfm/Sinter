@@ -23,6 +23,7 @@ Design: docs/ in the source folder.
     sessions.py setup --state-dir PATH [--user NAME] [--dry-run]   from your own terminal: Linux Bash sandbox
     sessions.py register --note TEXT [--coordinator] [--role coordinator|pm|tests|security|backup]
     sessions.py ready [--json]                        is the full setup in place: coordinator, core roles, board page
+    sessions.py decline [--undo] ROLE                 record a declined session role in the agreement (ready counts it)
     sessions.py backlog                               this session's open requests, in full
     sessions.py backlog add --from SESSION --job LINE (--text TEXT | --text-file FILE)
     sessions.py backlog done j<id> [--note-file FILE]
@@ -121,6 +122,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_board              board, here, state, close-ask (j169)
     sessions_reach              reach: may a model's message go now; a merged source answers with its target (j219)
     sessions_publish            board --publish
+    sessions_decline            decline: the agreement's Declined roles line (j387)
     sessions_ready              ready: the full setup's items and their fixes (j387)
     sessions_roadmap            roadmap: the page's data and files
     sessions_go                 go
@@ -252,6 +254,7 @@ import sessions_board_outside
 import sessions_board
 import sessions_reach
 import sessions_publish
+import sessions_decline
 import sessions_ready
 import sessions_roadmap
 import sessions_go
@@ -349,6 +352,7 @@ from sessions_merge_text import merge_usage, run_merge
 from sessions_merge_apply import apply_merge
 from sessions_merge_suggest import run_merge_suggest
 from sessions_publish import run_publish
+from sessions_decline import run_decline
 from sessions_ready import run_ready
 from sessions_roadmap import run_roadmap
 from sessions_go import run_go
@@ -567,6 +571,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_register(root, env, now, args.note, args.coordinator, role=args.role)
     if args.command == 'ready':
         return run_ready(root, env, args.json)
+    if args.command == 'decline':
+        return run_decline(root, env, now, args.role, args.undo)
     if args.command == 'backlog':
         return run_backlog(root, env, now, args.action, getattr(args, 'sender', None),
                            getattr(args, 'job', None), getattr(args, 'text_file', None),
@@ -815,6 +821,10 @@ def build_parser() -> argparse.ArgumentParser:
     ready = commands.add_parser('ready', help='is the full setup in place: coordinator, core roles, board page; '
                                               'exit 1 with the fixes when not')
     ready.add_argument('--json', action='store_true', help='coordinator, page, roles, fixes as JSON')
+    decline = commands.add_parser('decline', help="record that the person declined a session role, on the agreement's "
+                                                  '"Declined roles:" line; ready counts it')
+    decline.add_argument('role', help='a core role (' + ', '.join(CORE_ROLES) + ") or a role the agreement names")
+    decline.add_argument('--undo', action='store_true', help='take the decline back')
     backlog = commands.add_parser('backlog', help="this session's open requests")
     actions = backlog.add_subparsers(dest='action')
     add = actions.add_parser('add', help='record a request')
@@ -853,7 +863,9 @@ def build_parser() -> argparse.ArgumentParser:
     outputs = board.add_mutually_exclusive_group()
     outputs.add_argument('--json', action='store_true', help='the same as data, for the coordinator mod')
     outputs.add_argument('--publish', action='store_true',
-                         help="write the side bar's board page and data, as the coordinator mod does, where it cannot load")
+                         help="write the side bar's board page and data, as the coordinator mod does, where it cannot "
+                              'load; the page: <project>/.claude/session-roles/dashboard/index.html (workspace style: '
+                              "the folder's)")
     board.add_argument('--brief', action='store_true',
                        help='the text page without its Jobs block; stuck work and projects at risk as counts')
     board.add_argument('--loop', action='store_true', help='with --publish: again every two minutes until stopped')
@@ -1369,7 +1381,7 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_claude_md, sessions_autonomous, sessions_routes, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_outside, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_closed,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
-          sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_board, sessions_reach, sessions_publish, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
+          sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_board, sessions_reach, sessions_publish, sessions_decline, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
           sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
           sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_pi_board, sessions_pi, sessions_worktrees_pi,

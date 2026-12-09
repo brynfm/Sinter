@@ -52,6 +52,17 @@ def core_role_of(name: str | None, role: str = '') -> str:
     return '' if found is None else 'pm' if found.group(1).lower() == 'project manager' else found.group(1).lower()
 
 
+def board_page(project: Path) -> Path:
+    """R6: the board page; `project` is the board root (workspace style: the folder's)."""
+    return project / FILES_DIR / 'dashboard' / 'index.html'
+
+
+def board_line(project: Path) -> str:
+    """R6's board sentence with the page's path: register --coordinator and board --publish print it."""
+    return (f'Board = {board_page(project).as_posix()}, written by the coordinator; VS Code shows it in Sinter\'s side '
+            'bar, elsewhere open it in a browser; never build another.')
+
+
 IMPORTED_PREFIX = 'imported-'  # the JSON records moved aside once imported: the rollback's copy (spec 1a)
 EVENTS_DIR = 'events'  # the coordinator mod's event files, in FILES_DIR (spec J27, R30)
 NOTEBOOK = FILES_DIR / '_coordinator.md'  # coordinator.md "Your notebook"

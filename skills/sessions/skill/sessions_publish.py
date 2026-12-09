@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import sessions_store as store
-from sessions_base import FILES_DIR, NOT_SET_UP, process_state, Refusal, _stamp, State
+from sessions_base import board_line, FILES_DIR, NOT_SET_UP, process_state, Refusal, _stamp, State
 from sessions_board import board_data
 from sessions_directory import build_directory, find_caller
 from sessions_files import data_script, load_session_files, write_atomic
@@ -91,6 +91,7 @@ def run_publish(root: Path, env: Mapping[str, str], now: datetime, loop: bool = 
                       '"python sinter.py install --machine <name> --apply" from Sinter.')
     path, error = _publish(root, env, now, state_of, source)
     print(f'Board written to {path.as_posix()}' + (' every two minutes until stopped.' if loop else '.'))
+    print(board_line(path.parent.parent.parent.parent))  # board-data.js sits in <project>/.claude/session-roles/dashboard
     if error:
         print(f'  board: {error}')
     tokens_at: datetime | None = None

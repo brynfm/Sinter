@@ -4,19 +4,16 @@ without a session; reads only. Exit 0 ready, 1 not."""
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import sessions_state_dir
-from sessions_agreement import _coordinator_part, _project_part
-from sessions_base import AGREEMENT, CORE_ROLES, core_role_of, FILES_DIR, process_state, State
+from sessions_agreement import _coordinator_part, declined_items
+from sessions_base import AGREEMENT, board_page, CORE_ROLES, core_role_of, FILES_DIR, process_state, State
 from sessions_coordination import holder_running, load_coordinator
 from sessions_directory import find_caller
 from sessions_files import load_session_files
 
-DECLINED_LINE = re.compile(r'^(?:- )?Declined roles:(?P<items>.*)$', re.MULTILINE)  # R11, written by `decline`
-DECLINED_ITEM = re.compile(r'(\w+)\s*(?:\([^)]*\))?')
 NOTE = '"<what it handles>"'
 FIX_SETUP = 'sessions.py setup --user "<your name>"'
 FIX_SECTION = 'sessions.py setup --coordinator'
@@ -25,17 +22,9 @@ FIX_PAGE = 'sessions.py board --publish'
 FIX_ROLE = 'sessions.py register --note ' + NOTE + ' --role {role}'
 
 
-def board_page(project: Path) -> Path:
-    """R6: the board page; `project` is the board root (workspace style: the folder's)."""
-    return project / FILES_DIR / 'dashboard' / 'index.html'
-
-
 def declined_roles(text: str) -> set[str]:
-    """The core roles the agreement's project part lists on its `Declined roles:` line."""
-    found = DECLINED_LINE.search(_project_part(text))
-    if found is None:
-        return set()
-    return {name.lower() for name in DECLINED_ITEM.findall(found.group('items'))} & set(CORE_ROLES)
+    """The core roles the agreement's project part lists on its `Declined roles:` line (R11, `decline` writes it)."""
+    return {role for role, _ in declined_items(text)} & set(CORE_ROLES)
 
 
 def _page(project: Path, env: Mapping[str, str]) -> str:
