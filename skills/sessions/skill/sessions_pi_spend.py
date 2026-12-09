@@ -81,9 +81,12 @@ def refusal_text(provider: str, spend: Spend, cap: float, now: datetime) -> str:
 
 
 def provider_level(state: Path, provider: str, now: datetime) -> tuple[str, Spend, float | None]:
-    """(level, month spend, cap) for one provider; a damaged models.json raises its Refusal."""
+    """(level, month spend, cap) for one provider; a damaged models.json raises its Refusal. Uncapped (local ones
+    always): ('none', zero spend, None), no spend read (M2: a transient read error never stops such a row)."""
     budget = load_models(state).budgets.get(provider)
     cap = budget.monthly_usd if budget is not None else None
+    if cap is None:
+        return 'none', Spend(0.0, 0.0, 0.0), None
     spend = month_spend(state, provider, now)
     return level(spend.total, cap), spend, cap
 
