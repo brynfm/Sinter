@@ -306,6 +306,7 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
             if args.apply:
                 extensions.check_removals(vscode, args.remove_extension)
                 lines, made = applying.run(context, record, items, args.discard, now, args.sandbox)
+                lines += warned  # before the extensions' closing lines (remote look line, then Check last)
                 if args.sandbox:  # a repo-side list, after the apply (a refused one writes nothing); a local one: run()
                     try:
                         applying.record_sandbox_rule(context, record)
@@ -355,7 +356,8 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
                 lines.insert(0, note)
             if context.renamed_from:
                 lines.insert(0, config.RENAMED.format(old=context.renamed_from, new=context.machine_name))
-            lines += warned  # after the plan's own lines: its first line stays the machine's
+            if not args.apply:
+                lines += warned  # after the plan's own lines: its first line stays the machine's
             if args.apply:  # D1: the record from disk, plan and lists anew; LAST line Check: pass / Check: FAIL
                 checked = migrate_install.check_lines(env, context, python_ok(context.values['python']), made, more, now)
                 failed = checked[-1] == statusing.CHECK_FAIL
