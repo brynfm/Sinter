@@ -1,6 +1,7 @@
 // The board's Pi events beside index.ts's own handlers: event plumbing only, every rule lives in pi_session_hook.py.
 // `link` = index.ts's ask (one hook call, which also keeps its binding cache), forget and message type.
 import { spawn } from "node:child_process";
+import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { Config } from "./config.ts";
 
@@ -54,7 +55,9 @@ function killTree(pid: number | undefined, fallback: () => void): void {
     return;
   }
   try {
-    const killer = spawn("taskkill", ["/T", "/F", "/PID", String(pid)], { shell: false, windowsHide: true, stdio: "ignore" });
+    // by path, never a bare name: Windows looks in the current folder (the project's) first
+    const system = process.env.SystemRoot ?? process.env.windir ?? join("C:", "Windows");
+    const killer = spawn(join(system, "System32", "taskkill.exe"), ["/T", "/F", "/PID", String(pid)], { shell: false, windowsHide: true, stdio: "ignore" });
     killer.on("error", fallback);
   } catch {
     fallback();
@@ -110,7 +113,9 @@ export function spawnSessions(
         error,
         timedOutMs: timedOut ? timeoutMs : undefined,
       });
-      child.on("error", (error) => finish({ status: null, stdout: "", stderr: "", error: error.message }));
+      child.on("error", (error) =>
+        finish({ status: null, stdout: "", stderr: "", error: error.message, timedOutMs: timedOut ? timeoutMs : undefined }),
+      );
       child.on("close", (status, signal) => {
         const done = result(signal ? `ended by ${signal}` : undefined);
         finish({ ...done, status });
@@ -135,8 +140,8 @@ function linesOf(text: string): string[] {
 
 // The one line a failed run tells the person: stderr's first (a traceback or usage text has its cause last: then its
 // last line), else stdout's first (the verb's refusals print there), else why the run itself failed
-export function failureNotice(result: SpawnResult): string {
-  if (result.timedOutMs !== undefined) return `Sinter: join timed out after ${result.timedOutMs / 1000} s`;
+export function failureNotice(result: SpawnResult, verb: string): string {
+  if (result.timedOutMs !== undefined) return `Sinter: ${verb} timed out after ${result.timedOutMs / 1000} s`;
   const errors = linesOf(result.stderr);
   const first = errors[0];
   if (first !== undefined) return /^(Traceback|usage:)/.test(first) ? errors[errors.length - 1] : first;
@@ -176,7 +181,7 @@ function registerJoin(pi: ExtensionAPI, config: Config | undefined, link: BoardL
           }
           notify(ctx, `Joined pi:${role}`);
         } else {
-          notify(ctx, failureNotice(result), "error");
+          notify(ctx, failureNotice(result, "join"), "error");
         }
       } catch {
         // a failing message send: the notice above is all there is

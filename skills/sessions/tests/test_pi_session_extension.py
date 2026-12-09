@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -955,7 +956,10 @@ const config = { python: process.argv[3], prefix: "x", sessions: process.argv[4]
 const ctx = { cwd: process.argv[5], sessionManager: { getSessionId: () => "s", getSessionFile: () => "" } };
 const started = Date.now();
 const result = await board.spawnSessions(config, ctx, [], Number(process.argv[6]));
-process.stdout.write(JSON.stringify({ result, notice: board.failureNotice(result), ms: Date.now() - started }));
+const notice = board.failureNotice(result, "join");
+const other = board.failureNotice(result, "inbox");
+// exit at once: no pipe or timer may keep this runner alive
+process.stdout.write(JSON.stringify({ result, notice, other, ms: Date.now() - started }), () => process.exit(0));
 '''
 
 SLEEPER = '''import subprocess
@@ -964,33 +968,52 @@ import time
 from pathlib import Path
 
 here = Path(__file__).resolve().parent
-beat = ('import sys, time' + chr(10) + 'while True:' + chr(10) + '    open(sys.argv[1], "a").write("x")' + chr(10)
+# the grandchild beats a file for 10 s at most and holds none of the runner's pipes; its pid is written for the test
+beat = ('import sys, time' + chr(10) + 'for _ in range(200):' + chr(10) + '    open(sys.argv[1], "a").write("x")' + chr(10)
         + '    time.sleep(0.05)')
-subprocess.Popen([sys.executable, '-c', beat, str(here / 'beat.txt')])
-time.sleep(60)
+grandchild = subprocess.Popen([sys.executable, '-c', beat, str(here / 'beat.txt')], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+(here / 'grandchild.pid').write_text(str(grandchild.pid), encoding='utf-8')
+time.sleep(30)
 '''
 
 
 @needs_node
 def test_spawn_timeout_kills_the_tree_and_says_so(tmp_path):
-    """M3: at the timeout the run ends (a stub sleeping 60 s), the notice says the join timed out and after how many
-    seconds; on Windows the whole tree dies (a grandchild that beats a file stops beating)."""
+    """M3: at the timeout the run ends (a sleeping stub), the notice says the join timed out and after how many
+    seconds; on Windows the whole tree dies (a grandchild that beats a file stops beating). Bounded: the grandchild
+    stops by itself after 10 s and is killed by pid at the end."""
     import time
     pi = JoinPi(tmp_path, {})
     pi.stub.write_text(SLEEPER, encoding='utf-8')
     runner = tmp_path / 'run-spawn.mjs'
     runner.write_text(RUN_SPAWN, encoding='utf-8')
-    done = subprocess.run([NODE, str(runner), str(pi.ext / 'board.ts'), sys.executable, str(pi.stub), pi.cwd, '1500'],
-                          capture_output=True, text=True, encoding='utf-8', timeout=60)
-    if 'ERR_UNKNOWN_FILE_EXTENSION' in done.stderr:
-        pytest.skip('this node cannot strip TypeScript types')
-    assert done.returncode == 0, done.stderr
-    out = json.loads(done.stdout)
-    assert out['notice'] == 'Sinter: join timed out after 1.5 s'
-    assert out['result']['timedOutMs'] == 1500 and 1400 <= out['ms'] < 8000
-    beat = pi.stub.parent / 'beat.txt'
-    if sys.platform == 'win32':
-        assert beat.exists() and beat.stat().st_size > 0  # the grandchild ran before the kill
-        size = beat.stat().st_size
-        time.sleep(0.6)
-        assert beat.stat().st_size == size  # and stopped with it
+    pid_file = pi.stub.parent / 'grandchild.pid'
+    try:
+        done = subprocess.run([NODE, str(runner), str(pi.ext / 'board.ts'), sys.executable, str(pi.stub), pi.cwd,
+                               '1500'], capture_output=True, text=True, encoding='utf-8', timeout=30)
+        if 'ERR_UNKNOWN_FILE_EXTENSION' in done.stderr:
+            pytest.skip('this node cannot strip TypeScript types')
+        assert done.returncode == 0, done.stderr
+        out = json.loads(done.stdout)
+        assert out['notice'] == 'Sinter: join timed out after 1.5 s'
+        assert out['other'] == 'Sinter: inbox timed out after 1.5 s'  # N4: the caller names the verb
+        assert out['result']['timedOutMs'] == 1500 and 1400 <= out['ms'] < 8000
+        beat = pi.stub.parent / 'beat.txt'
+        if sys.platform == 'win32':
+            assert beat.exists() and beat.stat().st_size > 0  # the grandchild ran before the kill
+            size = beat.stat().st_size
+            time.sleep(0.6)
+            assert beat.stat().st_size == size  # and stopped with it
+    finally:  # N1: the grandchild never outlives the test
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text(encoding='utf-8')), signal.SIGTERM)
+            except (OSError, ValueError):
+                pass
+
+
+def test_taskkill_is_the_system_one():
+    """N2: the tree kill runs System32's taskkill.exe by path, never a bare name (a cwd lookup finds a planted one)."""
+    text = (SOURCE.parent / 'board.ts').read_text(encoding='utf-8')
+    assert 'System32' in text and 'taskkill.exe' in text and 'spawn("taskkill"' not in text
