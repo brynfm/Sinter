@@ -1808,3 +1808,27 @@ def test_local_provider_no_line(harness, joined, hook, tmp_path):
     call(hook, harness, tmp_path, 'turn')  # the briefing
     assert call(hook, harness, tmp_path, 'turn')['lines'] == []
     assert spend_lines(call(hook, harness, tmp_path, 'start')) == []
+
+
+def test_model_id_may_hold_a_slash():
+    """Final review I2: gateway ids (openrouter's `anthropic/...`) kept; the provider part stays one name."""
+    assert cost.model_text('openrouter', 'anthropic/claude-sonnet-4.5') == 'openrouter/anthropic/claude-sonnet-4.5'
+    assert cost.model_text('open/router', 'x') is None and cost.model_text('openrouter', 'a b/c') is None
+
+
+@PI_ONLY
+def test_provider_of_a_slashed_model_id_gated(harness, joined, hook, tmp_path):
+    """Final review I2: a capped gateway provider whose ids hold '/' gets the line and go's stop."""
+    root = tmp_path / 'pi-state'
+    sessions_pi_state.save_models(root, sessions_pi_state.Models({}, {
+        'openrouter': sessions_pi_state.Budget(100.0, None, None, None, None, 1)}))
+    call(hook, harness, tmp_path, 'turn')  # the briefing
+    spend_entry(tmp_path, 91.0, provider='openrouter', model='anthropic/x')
+    call(hook, harness, tmp_path, 'heartbeat')
+    assert state(tmp_path)[core.KEY_MODEL] == 'openrouter/anthropic/x'
+    sessions_pi_spend.refresh_levels(root, NOW)
+    line = "Pi paid spend at 91% of openrouter's cap: " + STOP
+    assert call(hook, harness, tmp_path, 'turn')['lines'] == [line]
+    caller = sessions_outside.OutsideCaller(tmp_path, CHAT_A, core.row_id(CHAT_A, core.PI_PREFIX),
+                                            harness.name(ROLE), state=root)
+    assert sessions_pi_spend.go_gate(caller, NOW) == line  # go: STOP

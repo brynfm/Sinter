@@ -21,8 +21,9 @@ import outside_hook_core as core
 COST_READ_MAX = 8 * 1024 * 1024  # bytes parsed per call: a long file is caught up over later calls (hook budget)
 SESSION_HEADER_MAX = 65536  # bytes of a session file's first line read (sessions_pi_caller.PI_HEADER_MAX)
 UNKNOWN_PROVIDER = 'unknown'  # a cost whose message names no provider (a tool result's subagents)
-MODEL_MAX = 80  # T2a-M1: `model` is outside-written text: provider/id, this long at most, of _MODEL_PART only
-_MODEL_PART = re.compile(r'[A-Za-z0-9_.:@+-]+')
+MODEL_MAX = 80  # T2a-M1: `model` is outside-written text: provider/id, this long at most, of these shapes only
+_MODEL_PART = re.compile(r'[A-Za-z0-9_.:@+-]+')  # a provider
+_MODEL_ID = re.compile(r'[A-Za-z0-9_.:@+/-]+')  # an id: '/' too (gateways: openrouter's anthropic/...; final review I2)
 
 # -- spend levels (j402 D2): thresholds in USD come from the level file; the fractions live in sessions_pi_spend only --
 WIND_DOWN_TEXT = ("Pi paid spend at {pct}% of {provider}'s cap: finish your current step, commit, then stop: "
@@ -59,9 +60,10 @@ def entry_cost(entry: object) -> float:
 
 
 def model_text(provider: object, model: object) -> str | None:
-    """`provider/model` when both are _MODEL_PART text and the whole is at most MODEL_MAX long; else None."""
-    parts = (provider, model)
-    if not all(isinstance(part, str) and _MODEL_PART.fullmatch(part) for part in parts):
+    """`provider/model` when provider is _MODEL_PART text, model _MODEL_ID text and the whole at most MODEL_MAX long;
+    else None. The provider = the text before the first '/'."""
+    if not (isinstance(provider, str) and _MODEL_PART.fullmatch(provider) and isinstance(model, str)
+            and _MODEL_ID.fullmatch(model)):
         return None
     text = f'{provider}/{model}'
     return text if len(text) <= MODEL_MAX else None
