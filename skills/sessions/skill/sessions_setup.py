@@ -84,8 +84,8 @@ def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: s
     else:
         print(f'Registered: {text}')
     if coordinator:
-        print(f"You are this project's coordinator: read {_coordinator_instructions()} now.")
         print(board_line(caller.root))
+        print(f"You are this project's coordinator: read {_coordinator_instructions()} now.")
     spaces = project_spaces(caller.root)
     if spaces.spaces and not coordinator and not any(row.coordinator for row in mine_rows):
         name = (mine_rows[0].name if mine_rows else None) or _identity(root, env, caller, now)['name']
