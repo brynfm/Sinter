@@ -38,7 +38,7 @@ const renderSide = (board: Board | null | undefined): void => {
   if (goneBox) goneBox.hidden = inSpaces || gone.length === 0
   const unstarted = gone.filter(g => g.opened === 'did not start').length
   byId('gone-title').textContent = goneSummary(gone.length - unstarted, gone.filter(g => g.open || g.queued).length, unstarted)
-  fill(byId('gone'), inSpaces ? [] : nestRows(gone).map(r => goneRow(r.item, 'li', r.depth)))
+  fill(byId('gone'), inSpaces ? [] : nestRows(gone).map(r => goneRow(r.item, 'li', r.depth, r.depth || !board ? null : otherParent(r.item, board))))
 }
 
 // ---- Live parts: the clock, the heartbeat, the data's age -----------------------------------------------------------

@@ -1157,6 +1157,8 @@ const renderGraph = (board              , needs        )       => {
     box.append(bar) // in order; an existing column moves and keeps its transition
     if (strip) strip.append(setAgents(agentColOf(s.id, s.name), s.id, s.agents, false))
   })
+  // A closed bar carries the reopen click for a row with a session file. A stale-opening row with a file has started,
+  // so that click is right; a did-not-start row has no file and never reaches closedColumns (j404 review M4).
   closedIds.clear()
   for (const c of closedColumns(board)) {
     seen.add(c.id)
@@ -2032,10 +2034,29 @@ const nestRows =                     (items     )                 => {
   for (const i of items) walk(i, 0, i) // a cycle of parents: no root above it, still drawn
   return out
 }
+// The kind group's rows: every family whose top row is of `kind`, a child under its parent even when its own kind differs.
+const groupNested = (list                , kind      )                            => nestRows(list).filter(r => kindOf(r.root) === kind)
+// The space group's rows, running and closed together: a child nests under its parent whether or not the parent runs.
+const spaceRows = (g            )                                                                        => {
+  const runningIds = new Set(g.running.map(s => s.id))
+  return nestRows                          ([...g.running, ...g.gone]).map(r => ({ item: r.item, depth: r.depth, running: runningIds.has(r.item.id) }))
+}
+// The parent's name when the parent's row is in the other list (running vs closed), so the child cannot nest under
+// it: its row says `under <name>`. Null for no parent, one in the same list or missing (the coordinator), itself, or a
+// did-not-start row (never under anyone).
+const otherParent = (item                                                                , board                                                        )                => {
+  if (!item.parent || item.parent === item.id || item.opened === 'did not start') return null
+  const running = board.sessions.some(s => s.id === item.id)
+  const [other, same] = running ? [board.notRunning ?? [], board.sessions] : [board.sessions, board.notRunning ?? []]
+  const parent = other.find(p => p.id === item.parent)
+  if (!parent || same.some(p => p.id === item.parent)) return null
+  return parent.name || String(parent.id).slice(0, 8)
+}
+const underMark = (under               )                     => under ? h('span.dim', { title: 'The session that opened it is listed apart' }, ` under ${under}`) : null
 // The row's class suffix for its depth (style.css `.nested.depth-N`); none at top level.
 const nestedClass = (depth        )         => depth > 0 ? `.nested.depth-${Math.min(depth, 4)}` : ''
 
-const sessionRow = (s              , board       , changed             , showSpace = false, depth = 0)              => {
+const sessionRow = (s              , board       , changed             , showSpace = false, depth = 0, under                = null)              => {
   const kind = kindOf(s)
   const st = stateText(s, board)
   const sleeping = asleep(s, board) && !needsYou(s)
@@ -2047,14 +2068,14 @@ const sessionRow = (s              , board       , changed             , showSpa
   // an asleep row stays one line while it fits and wraps the rest below the name when it does not.
   if (sleeping)
     return h(classes, { id: `row-${s.id}`, title: s.status ? s.status.doing : '' },
-      h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name),
+      h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name), underMark(under),
         park !== null ? h('span.counts', { title: park }, 'parked') : null,
         state, unseenSpan(s), canCloseSpan(s), termControl(board, s.id)))
   const counts = folded ? foldedCounts(s) : []
   const fold = h('button.ctl.fold', { type: 'button', 'aria-expanded': String(!folded),
     title: folded ? 'Show all of it' : 'Fold it to a few lines', onclick: e => { e.stopPropagation(); toggleRow(s.id) } },
     foldMark(!folded))
-  const top = [h('div.row-name', {}, sessionLink(s.id, nameOf(s), s.name)),
+  const top = [h('div.row-name', {}, sessionLink(s.id, nameOf(s), s.name), underMark(under)),
     h('div.row-top', {}, fold, counts.length ? h('span.counts', {}, counts.join(' · ')) : null, state, unseenSpan(s),
       canCloseSpan(s), termControl(board, s.id))]
 
@@ -2225,7 +2246,7 @@ const goneMark = (g           )                                                 
   ? { text: 'transcript gone',
       title: `Its conversation file is gone: sessions.py recover-prompt "${g.name || String(g.id).slice(0, 8)}" rebuilds a starting prompt, or forget it.` }
   : null
-const goneRow = (g           , tag = 'li', depth = 0)              => { const mark = goneMark(g); return h(`${tag}${nestedClass(depth)}`, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`),
+const goneRow = (g           , tag = 'li', depth = 0, under                = null)              => { const mark = goneMark(g); return h(`${tag}${nestedClass(depth)}`, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`), underMark(under),
   mark ? h('span.dim', { title: mark.title }, ` ${mark.text} `) : null,
   mark && mark.forget ? h('span.dim', { title: mark.title }, `${mark.forget} `) : null,
   vscode && !mark ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
@@ -2250,8 +2271,9 @@ const spaceGroup = (g            , board       , changed             )          
       h('button.ctl.fold', { type: 'button', 'aria-expanded': String(open), title: open ? 'Fold this space' : 'Unfold this space',
         onclick: toggle }, foldMark(open)), ' ', g.name, ' ', h('span.count', {}, String(g.running.length)),
       g.needs ? h('span.warn', {}, ` ${g.needs} need${g.needs === 1 ? 's' : ''} you`) : null),
-    open ? h('ul.group-rows', {}, [...nestRows(g.running).map(r => sessionRow(r.item, board, changed, false, r.depth)),
-      ...nestRows(g.gone).map(r => goneRow(r.item, 'li.row.gone', r.depth))]) : null)
+    open ? h('ul.group-rows', {}, spaceRows(g).map(r => r.running
+      ? sessionRow(r.item                , board, changed, false, r.depth, r.depth ? null : otherParent(r.item, board))
+      : goneRow(r.item             , 'li.row.gone', r.depth, r.depth ? null : otherParent(r.item, board)))) : null)
 }
 
 // The two views as a pair of switches; drawn only when the board has spaces.
@@ -2281,14 +2303,13 @@ const renderSessions = (whole                          , changed             )  
   if (view === 'space' && bySpace)
     return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : h('p.nothing', {}, none), ag, quiet)
   const list = sorted(board)
-  const nested = nestRows(list) // a family stays together, in its top row's kind
   const out                = []
   for (const group of GROUPS) {
-    const members = nested.filter(r => kindOf(r.root) === group.kind)
+    const members = groupNested(list, group.kind)
     if (!members.length) continue
     out.push(h('div.group', {},
       h('h3.group-title', {}, group.title, ' ', h('span.count', {}, String(members.length))),
-      h('ul.group-rows', {}, members.map(r => sessionRow(r.item, board, changed, Boolean(bySpace), r.depth)))))
+      h('ul.group-rows', {}, members.map(r => sessionRow(r.item, board, changed, Boolean(bySpace), r.depth, r.depth ? null : otherParent(r.item, board))))))
   }
   fill(groups, switcher, co, out.length ? out : h('p.nothing', {}, none), ag, quiet)
 }
@@ -2368,7 +2389,7 @@ const renderSide = (board                          )       => {
   if (goneBox) goneBox.hidden = inSpaces || gone.length === 0
   const unstarted = gone.filter(g => g.opened === 'did not start').length
   byId('gone-title').textContent = goneSummary(gone.length - unstarted, gone.filter(g => g.open || g.queued).length, unstarted)
-  fill(byId('gone'), inSpaces ? [] : nestRows(gone).map(r => goneRow(r.item, 'li', r.depth)))
+  fill(byId('gone'), inSpaces ? [] : nestRows(gone).map(r => goneRow(r.item, 'li', r.depth, r.depth || !board ? null : otherParent(r.item, board))))
 }
 
 // ---- Live parts: the clock, the heartbeat, the data's age -----------------------------------------------------------
@@ -2538,7 +2559,7 @@ if (typeof module === 'object' && module.exports)
     jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
     projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens,
-    troubleLines, goneSummary, goneMark, nestRows, nestedClass, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
+    troubleLines, goneSummary, goneMark, goneRow, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
 
 // The page itself, drawn only with a DOM: a test load has none and stops at the exports above.
 const start = ()       => {

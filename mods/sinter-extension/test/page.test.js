@@ -2048,7 +2048,7 @@ test('renders a child row under its parent', () => {
   assert.equal(page.nestedClass(1), '.nested.depth-1')
   assert.equal(page.nestedClass(9), '.nested.depth-4')
   const js = dashSource()
-  assert.ok(js.includes('nestRows(list)'), 'the kind groups draw the nested order')
+  assert.ok(js.includes('groupNested(list, group.kind)'), 'the kind groups draw the nested order')
   assert.ok(js.includes('nestRows(gone)') || js.includes('nestRows(board.notRunning'), 'the Not running list too')
   assert.ok(js.includes('nestedClass(depth)'), 'a row takes its depth class')
   assert.match(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'coordinator', 'dashboard', 'style.css'), 'utf8'),
@@ -2065,6 +2065,57 @@ test('renders did not start at top level', () => {
   // A cycle of parents never loops or drops a row.
   const loop = page.nestRows([{ id: 'x', parent: 'y', opened: 'running' }, { id: 'y', parent: 'x', opened: 'running' }])
   assert.deepEqual(loop.map(r => r.item.id).sort(), ['x', 'y'])
+  // A row that is its own parent is a top row, drawn once (review M2).
+  assert.deepEqual(page.nestRows([{ id: 's', parent: 's', opened: 'running' }]).map(r => [r.item.id, r.depth]), [['s', 0]])
+})
+
+test('groupNested: a child of another kind stays with its root and is counted there (review M1)', () => {
+  const root = session({ id: 'r', name: 'root', isBusy: true, state: 'busy', idleMinutes: null })
+  const kid = session({ id: 'k', name: 'kid', parent: 'r', opened: 'running' }) // idle, no work: kind empty
+  const b = board([root, kid])
+  assert.equal(page.kindOf(kid, b), 'empty')
+  assert.deepEqual(page.groupNested([root, kid], 'busy').map(r => [r.item.id, r.depth]), [['r', 0], ['k', 1]])
+  assert.deepEqual(page.groupNested([root, kid], 'empty'), [])
+})
+
+test('spaceRows: a running child of a gone parent nests under it in the space group (review I1)', () => {
+  const group = { name: 'Game', purpose: '', needs: 0,
+    running: [session({ id: 'k', name: 'kid', parent: 'p', opened: 'running' }), session({ id: 'o', name: 'other', parent: null })],
+    gone: [{ id: 'p', name: 'parent', open: 1, doing: null, parent: null, opened: null }] }
+  assert.deepEqual(page.spaceRows(group).map(r => [r.item.id, r.depth, r.running]),
+    [['o', 0, true], ['p', 0, false], ['k', 1, true]])
+})
+
+test('otherParent: the parent name when the parent sits in the other list, else null (review I1)', () => {
+  const up = { id: 'u', name: 'up', parent: null, opened: null }
+  const down = { id: 'd', name: null, parent: null, opened: null }
+  const b = { sessions: [session({ id: 'a', name: 'alive', parent: 'd' }), session({ id: 'a2', name: 'alive2', parent: 'a' }),
+    session({ id: 'a3', name: 'lost', parent: 'zz' }), session({ id: 'a4', name: 'self', parent: 'a4' }), session({ id: 'u2', name: 'x', parent: 'u' })],
+  notRunning: [{ ...down, id: 'abcdef123456' }, up, { id: 'g1', name: 'gone kid', open: 0, doing: null, parent: 'a', opened: 'running' },
+    { id: 'g2', name: 'never', open: 0, doing: null, parent: 'a', opened: 'did not start' }] }
+  const alive = b.sessions[0]
+  assert.equal(page.otherParent({ ...alive, parent: 'abcdef123456' }, b), 'abcdef12', 'a nameless parent: its short id')
+  assert.equal(page.otherParent(b.sessions[4], b), 'up', 'a running child, parent closed')
+  assert.equal(page.otherParent(b.notRunning[2], b), 'alive', 'a closed child, parent running')
+  assert.equal(page.otherParent(b.sessions[1], b), null, 'parent in the same list')
+  assert.equal(page.otherParent(b.sessions[2], b), null, 'parent missing (the coordinator)')
+  assert.equal(page.otherParent(b.sessions[3], b), null, 'its own parent')
+  assert.equal(page.otherParent(b.notRunning[3], b), null, 'did not start: never under anyone')
+  assert.equal(page.otherParent(session({ id: 'n' }), b), null, 'no parent')
+})
+
+test('goneRow through h(): the nested class is one combined class string, the under marker shows (review M3)', () => {
+  const dom = fakeDom([])
+  withDom(dom, () => {
+    const kid = { id: 'c', name: 'kid', open: 0, doing: null, parent: 'p', opened: 'running' }
+    assert.equal(page.goneRow(kid, 'li.row.gone', 2).className, 'row gone nested depth-2')
+    assert.equal(page.goneRow(kid, 'li', 1).className, 'nested depth-1')
+    assert.equal(page.goneRow(kid, 'li', 0).className, '')
+    assert.ok(page.goneRow(kid, 'li', 0, 'parent').textContent.includes('under parent'))
+    assert.ok(!page.goneRow(kid, 'li', 0).textContent.includes('under'))
+  })
+  const js = dashSource()
+  assert.ok(js.slice(js.indexOf('const sessionRow'), js.indexOf('const sessionRow') + 700).includes('under'), 'sessionRow takes the marker')
 })
 
 test('a did-not-start row has no reopen button and says forget NAME', () => {
