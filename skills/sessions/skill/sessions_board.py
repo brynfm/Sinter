@@ -36,6 +36,7 @@ from sessions_directory import (
 from sessions_resolve import resolve_session
 from sessions_merge_proof import BOARD_ORPHANS, board_orphans
 from sessions_merge_suggest import brief_line as merge_brief_line
+from sessions_ready import candidates_line  # j387 R13: the coordinator's brief
 from sessions_project_commands import (
     _link_facts, _link_tags, _namer, _project_data, PROJECT_HISTORY_BOARD, _project_order, _project_text_line,
     _project_view)
@@ -503,7 +504,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         lines += ([f'Stuck work: {len(stuck)} (board)'] if stuck else []) + (
             [f'Projects at risk: {at_risk} (board)'] if at_risk else [])
         if is_coordinator:  # j235: the coordinator's alone (review M3); none without candidates
-            lines += [line for line in [merge_brief_line(caller.root, now)] if line]
+            lines += [line for line in [merge_brief_line(caller.root, now), candidates_line(caller.root)] if line]
         return '\n'.join(lines[:head] + [_cut(line) for line in lines[head:]])
     lines += _stuck_lines(stuck, owner)
     lines += _board_jobs_lines(root, caller.root, directory, files, now, job_rows)

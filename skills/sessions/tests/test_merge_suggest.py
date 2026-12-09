@@ -283,13 +283,15 @@ def test_suggest_takes_no_other_merge_words(tmp_path, capsys):
 
 # -- the coordinator's brief ------------------------------------------------------------------------------------------
 
-def brief(root, coordinator=True):
+def brief(root, coordinator=True, declined=None):
     """The brief board for SID_A (pid 100); `coordinator`: SID_A holds the role."""
     env = me(root, SID_A, 100)
     write_record(root, 100, SID_A)
     if coordinator:
         coordinated(root)
         coordinator_file(root, SID_A, 100, START + 100)
+    if declined:
+        decline(root, declined)
     caller = sessions.find_caller(root, env)
     directory = sessions.build_directory(root, env, NOW, alive, caller=caller)
     files = sessions.load_session_files(caller.root)
@@ -309,6 +311,35 @@ def test_the_brief_has_no_line_without_candidates(tmp_path):
     session(conn, 1, 'guns', 0)
     done(conn)
     assert not [line for line in brief(tmp_path) if 'Merge candidates' in line]
+
+
+def decline(root, line):
+    agreement = project(root) / '.claude' / 'rules' / 'sessions.md'
+    agreement.write_text(agreement.read_text(encoding='utf-8') + f'\n## This project\n\n{line}\n', encoding='utf-8')
+
+
+def candidates_lines(root, coordinator=True, declined=None):
+    return [line for line in brief(root, coordinator, declined) if line.startswith('Session candidates')]
+
+
+def test_the_brief_counts_core_roles_neither_registered_nor_declined(tmp_path):  # j387 R13
+    conn = database(tmp_path)
+    session(conn, 1, 'acme tests', 0)
+    done(conn)
+    assert candidates_lines(tmp_path, declined='Declined roles: backup (2026-12-01)') == ['Session candidates: 2: ready']  # pm, security; the coordinator holds
+
+
+def test_the_brief_has_no_candidates_line_when_every_core_role_is_there_or_declined(tmp_path):
+    conn = database(tmp_path)
+    session(conn, 1, 'acme tests', 0)
+    session(conn, 2, 'acme pm', 0)
+    done(conn)
+    assert candidates_lines(tmp_path, declined='Declined roles: backup (2026-12-01), security (2026-12-01)') == []
+
+
+def test_a_brief_for_another_session_has_no_candidates_line(tmp_path):
+    coordinated(tmp_path)  # no session holds the coordinator role: all five would be candidates
+    assert candidates_lines(tmp_path, coordinator=False) == []
 
 
 def never(*args, **kwargs):

@@ -50,6 +50,32 @@ def _page(project: Path, env: Mapping[str, str]) -> str:
 
 
 FIX_RECORDS = 'run ready again in a moment: the session records could not be read'
+SESSION_CANDIDATES = 'Session candidates: {count}: ready'  # the coordinator's brief (R13)
+
+
+def _core_states(project: Path, text: str, declined: set[str], coordinator_held: bool) -> dict[str, str]:
+    """Each core role registered|declined|missing: the database's records (tag, else name suffix) and the holder."""
+    files = load_session_files(project).values()
+    held = ({core_role_of(file.name, file.role) for file in files} - {'coordinator'}  # the role record decides it
+            | ({'coordinator'} if coordinator_held else set()))
+    return {role: 'declined' if role in declined else 'registered' if role in held else 'missing'
+            for role in CORE_ROLES}
+
+
+def session_candidates(project: Path) -> int:
+    """R13: core roles neither registered nor declined. Agreement and database only (no survey); 0 unreadable."""
+    try:
+        text = (project / AGREEMENT).read_text(encoding='utf-8')
+    except OSError:
+        return 0
+    held = bool(_coordinator_part(text)) and load_coordinator(project) is not None
+    return sum(state == 'missing' for state in _core_states(project, text, declined_roles(text), held).values())
+
+
+def candidates_line(project: Path) -> str | None:
+    """The brief's one line when any candidate exists, else None."""
+    count = session_candidates(project)
+    return SESSION_CANDIDATES.format(count=count) if count else None
 
 
 @dataclass(frozen=True)
@@ -97,11 +123,8 @@ def _assess(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | N
     else:
         coordinator, coordinator_fix = 'not running', where(FIX_COORDINATOR)
     page = _page(project, env)
-    files = load_session_files(project).values() if text is not None else ()
-    held = ({core_role_of(file.name, file.role) for file in files} - {'coordinator'}  # the role record decides it
-            | ({'coordinator'} if holder else set()))
-    roles = {role: 'declined' if role in declined else 'registered' if role in held else 'missing'
-             for role in CORE_ROLES}
+    roles = _core_states(project, text, declined, holder is not None) if text is not None else {
+        role: 'missing' for role in CORE_ROLES}
     roles.update({role: 'declined' for role, _ in (declined_items(text) if text is not None else [])
                   if role not in roles})  # declined stack roles, after the core ones (R11: ready shows them)
     role_fixes = {role: where(FIX_ROLE.format(role=role)) for role, state in roles.items()
