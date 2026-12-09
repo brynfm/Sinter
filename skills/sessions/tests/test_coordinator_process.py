@@ -1,7 +1,9 @@
 """j260 D1, D1a, D7: the caller's process chain as a tri-state, and the one coordinator check built on it."""
 import ast
 import inspect
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -74,6 +76,18 @@ def test_chain_state_other_error_is_false():
     assert chain.chain_state(10, start=30, parent_of=raising(ValueError('odd stat')), ns_levels=lambda: 1) is False
 
 
+@pytest.mark.parametrize('platform', ['win32', 'linux', 'darwin'])
+@pytest.mark.parametrize('created, expected', [({10: 100, 20: 200, 30: 300}, True), ({10: 100, 20: 400, 30: 300}, False)],
+                         ids=['in-order', 'reused'])
+def test_chain_state_keeps_a_given_created_of_with_the_platform_hops(monkeypatch, platform, created, expected):
+    # T2-m3: a parent_of left to the platform's readers must not replace (win32) or drop (POSIX) the caller's created_of
+    monkeypatch.setattr(sys, 'platform', platform)
+    monkeypatch.setattr(chain, '_windows_parents', lambda: PARENTS)
+    monkeypatch.setattr(chain, '_windows_created', lambda pid: None)  # the platform's own times: unreadable
+    monkeypatch.setattr(chain, '_posix_parent', PARENTS.get)
+    assert chain.chain_state(10, start=30, created_of=created.get, ns_levels=lambda: 1) is expected
+
+
 def test_chain_state_pid_not_positive_is_false():
     assert chain.chain_state(0, start=30, parent_of=raising(OSError('never read'))) is False
 
@@ -115,6 +129,33 @@ def test_sandboxed_coordinator_unverified_holder_chain_none_is_none(tmp_path, mo
     monkeypatch.setattr(coordination, 'CHAIN', lambda pid, caller: None)
     own = record(100, SID_A, out_of_view=True)  # the sandbox sees no host process: UNVERIFIED (I1)
     assert coordinator_process(caller(tmp_path, own), holding(), judged(State.RUNNING)) is None
+
+
+def test_holder_running_clause_out_of_view_holder_beside_running_own_is_not(tmp_path, monkeypatch):
+    # T2-m4a: own record RUNNING, so own_process proves; the refusal comes from the holder's UNVERIFIED state alone
+    monkeypatch.setattr(coordination, 'CHAIN', lambda pid, caller: True)
+    own = record(100, SID_B)
+    held = record(100, SID_A, out_of_view=True)
+    assert coordinator_process(caller(tmp_path, own, held), holding(start=START + LATER), judged(State.RUNNING)) is False
+
+
+def test_own_record_without_start_time_is_not_the_coordinator(tmp_path, monkeypatch):
+    # T2-m4b: same pid as the held record, which runs; own start unknown, so the pair cannot be matched
+    monkeypatch.setattr(coordination, 'CHAIN', lambda pid, caller: True)
+    own = record(100, SID_B, start=None)
+    assert coordinator_process(caller(tmp_path, own, record(100, SID_A)), holding(), judged(State.RUNNING)) is False
+
+
+def test_real_chain_is_this_process_chain_state(tmp_path):
+    # T2-m2: CHAIN's production default (conftest swaps the seam in every other test)
+    own = record(os.getpid(), SID_A)
+    assert coordination._real_chain(os.getpid(), caller(tmp_path, own)) is True
+    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(5)'])
+    try:
+        assert coordination._real_chain(child.pid, caller(tmp_path, own)) is False
+    finally:
+        child.terminate()
+        child.wait(timeout=10)
 
 
 def test_chain_none_env_mismatch_is_false(tmp_path, monkeypatch):

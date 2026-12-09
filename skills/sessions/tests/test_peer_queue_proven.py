@@ -79,6 +79,13 @@ def test_queue_honest_peer_files_with_sender_proven(tmp_path, capsys):
     assert UNAVAILABLE_LINE not in capsys.readouterr().err
 
 
+def test_queue_chain_unavailable_conversation_mismatch_refused(tmp_path, monkeypatch):
+    setting(tmp_path)
+    chain(monkeypatch, None)  # spec D3: env identity, the conversation match still applies
+    put_file(tmp_path, SID_B, 'Ships.')
+    refused(tmp_path, me(tmp_path, sid=SID_B, pid=100), session='guns')
+
+
 def test_queue_after_clear_record_id_in_former_ids_accepted(tmp_path):
     setting(tmp_path)  # process 100's record still names conversation A
     put_file(tmp_path, SID_D, 'Guns.', formerIds=[SID_A])  # guns ran /clear: its file is under D now
@@ -98,7 +105,10 @@ def test_queue_chain_unavailable_files_by_env_with_line(tmp_path, monkeypatch, c
 
 def test_queue_own_none_chain_none_refused_no_crash(tmp_path, monkeypatch):
     setting(tmp_path)
-    chain(monkeypatch, None)
+
+    def read(pid, caller):
+        pytest.fail('CHAIN read although the caller has no own record')
+    monkeypatch.setattr(sessions_coordination, 'CHAIN', read)
     refused(tmp_path, without_record(tmp_path, monkeypatch))
 
 

@@ -135,15 +135,17 @@ def chain_state(pid: int, start: int | None = None, parent_of: Callable[[int], i
     """Whether `pid` is `start` (None: this process) or an ancestor (spec D1a). None = ancestry unreadable here: a
     table or hop read error (OSError, a `ps` timeout), unknown platform, or the walk ended at a nested pid namespace's
     root. False = readable and absent, a hop broke, or an odd read (ValueError and the like). `parent_of` None = the
-    platform's readers, `created_of` with it; never _linux_hop: it swallows OSError, locking an honest caller out."""
+    platform's readers; a given `created_of` is kept (win32 default: _windows_created); never _linux_hop: it
+    swallows OSError, locking an honest caller out."""
     try:
         if pid <= 0:
             return False
         if parent_of is None:
             if sys.platform == 'win32':
-                parent_of, created_of = _windows_parents().get, _windows_created
+                parent_of = _windows_parents().get
+                created_of = created_of or _windows_created
             elif sys.platform.startswith('linux') or sys.platform == 'darwin':
-                parent_of, created_of = _posix_parent, None
+                parent_of = _posix_parent
             else:
                 return None
         read_parent = parent_of
