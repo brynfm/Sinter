@@ -50,12 +50,20 @@ def scene(tmp, minutes_old=5, where='new'):
     return note, hooks, env
 
 
+PLACEHOLDER = 'C:/t/x.jsonl'  # payload()'s transcript path: never exists; run_py swaps in a real one
+
+
 def payload(**extra):
-    return json.dumps({'session_id': SESSION, 'source': 'compact', 'transcript_path': 'C:/t/x.jsonl', **extra}).encode()
+    return json.dumps({'session_id': SESSION, 'source': 'compact', 'transcript_path': PLACEHOLDER, **extra}).encode()
 
 
 def run_py(tmp, data, minutes_old=5, env_extra=None, where='new'):
+    """The hook in `scene`. A payload naming PLACEHOLDER gets a tmp transcript holding the Write of the scene's note
+    (D6: fed as verified); its subagent file is 10 minutes old, past SUBAGENT_MINUTES, so no warning."""
     note, hooks, env = scene(tmp, minutes_old, where)
+    if PLACEHOLDER.encode() in data:
+        transcript = transcript_beside(tmp, 10, note=note)
+        data = data.replace(PLACEHOLDER.encode(), json.dumps(transcript)[1:-1].encode())
     shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
     done = subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], input=data, capture_output=True,
                           env={**env, **(env_extra or {})}, timeout=30)
@@ -159,11 +167,24 @@ def agent_file(folder, minutes_old):
     os.utime(agent, (then, then))
 
 
-def transcript_beside(tmp, minutes_old):
-    """A transcript for SESSION, its subagent's file beside it written `minutes_old` ago."""
+def write_line(file_path, content, name='Write'):
+    """One assistant transcript line as Claude Code writes it (compact JSON): a `name` tool_use of `content` to
+    `file_path`."""
+    item = {'type': 'tool_use', 'id': 'toolu_01', 'name': name,
+            'input': {'file_path': str(file_path), 'content': content}}
+    entry = {'type': 'assistant', 'message': {'role': 'assistant', 'content': [item]}}
+    return json.dumps(entry, ensure_ascii=False, separators=(',', ':')).encode('utf-8') + b'\n'
+
+
+def transcript_beside(tmp, minutes_old, note=None, text=NOTE):
+    """A transcript path for SESSION, its subagent's file beside it written `minutes_old` ago; given `note`, the
+    transcript holds one Write of `text` to it."""
     folder = tmp / 'projects' / 'c--Dev-X' / SESSION
     agent_file(folder, minutes_old)
-    return str(folder.parent / f'{SESSION}.jsonl')
+    transcript = folder.parent / f'{SESSION}.jsonl'
+    if note is not None:
+        transcript.write_bytes(write_line(note, text))
+    return str(transcript)
 
 
 def test_a_fresh_subagent_file_means_the_note_is_fed_with_a_warning_and_kept(tmp_path):
@@ -171,7 +192,8 @@ def test_a_fresh_subagent_file_means_the_note_is_fed_with_a_warning_and_kept(tmp
     # compaction carries no agent_id and the parent's transcript (3 cases). A subagent that just wrote is the only sign;
     # the parent may be the one compacting, so the note is still fed, and kept for the next compaction. The warning
     # comes first: it covers the path line too.
-    done, note, hooks = run_py(tmp_path, payload(transcript_path=transcript_beside(tmp_path, minutes_old=1)))
+    transcript = transcript_beside(tmp_path, minutes_old=1, note=handoff_file(tmp_path))
+    done, note, hooks = run_py(tmp_path, payload(transcript_path=transcript))
     text = done.stdout.decode('utf-8')
     assert text.startswith("If you are a subagent, this is your parent session's note: ignore it.\n\n"
                            + named(tmp_path) + '\n\nPOST-COMPACT HANDOFF NOTE.') and text.endswith(NOTE)
@@ -186,7 +208,8 @@ def test_a_fresh_subagent_file_and_no_note_give_the_warning_and_the_line_alone(t
 
 
 def test_a_subagent_file_older_than_five_minutes_changes_nothing(tmp_path):
-    done, note, _ = run_py(tmp_path, payload(transcript_path=transcript_beside(tmp_path, minutes_old=10)))
+    transcript = transcript_beside(tmp_path, minutes_old=10, note=handoff_file(tmp_path))
+    done, note, _ = run_py(tmp_path, payload(transcript_path=transcript))
     assert done.stdout.decode('utf-8').startswith(named(tmp_path) + '\n\nPOST-COMPACT HANDOFF NOTE.')
     assert not note.exists()
 
