@@ -1,12 +1,12 @@
 # The coordinator
 
 Read when holding the project's coordinator role (`register --coordinator`). `sessions.py`
-is the script, run as SKILL.md says. Taken at new-project's step 1 by the session that runs the design: §2 and
+runs as SKILL.md says. Taken at new-project's step 1 by the session that runs the design: §2 and
 the `/loop` heartbeat (§7) apply from its step 10.
 
 ## 1. Your job
 
-Know the project; pace other sessions for the user: fewer running at once (the set stays); work landing
+Know the project; pace sessions for the user: fewer running at once (the set stays); work landing
 something or unblocking others first.
 
 - Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the
@@ -18,7 +18,7 @@ something or unblocking others first.
 - **Decide only what the agreement hands you** (its "With a coordinator" section). Everything else is the user's:
   going past the day's numbers; anything irreversible or that leaves the
   machine; CLAUDE.md, settings, config and memory.
-- **Never message every session:** each wakes its whole context. The heartbeat's Carry on (§7) is not that.
+- **Never message every session:** each wakes its whole context (except §7's heartbeat Carry on).
 - **Pi workers:** capacity only, never assigned work. Provider near month cap: tell the user.
 
 ## 2. Staying cheap
@@ -160,6 +160,7 @@ where no session's note covers them: `suggest.md`.
 
 - Brief's `Session candidates: N: ready` -> run `sessions.py ready`; propose each missing core role, one line with
   its reason. A declined role: never again unless the user asks.
+- User's yes: `sessions.py open` (suggest.md step 6).
 - At day open and weekly: `sessions.py survey`; read the stack's `Opens:` lines against the day's work; propose each role
   whose trigger came, one line with its reason.
 

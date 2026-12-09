@@ -96,12 +96,15 @@ the script in this folder, as in SKILL.md.
 
        You are the <part> session for <project>, in the <space> space. You own <...>. Not: <...> (<session> owns that).
        Read first: <two to four files or folders>.
-       Register now with /sessions (a note in your own words; a core role adds `--role <coordinator|pm|tests|security|backup>`) and write your status line. Tell <user> to name this session <name> with /rename; the listing picks the name up. Then wait: the coordinator (<name>) or <user> will give you your first task.
+       Register now with /sessions (a note in your own words; a core role adds `--role <coordinator|pm|tests|security|backup>`) and write your status line. Then wait: the coordinator (<name>) or <user> will give you your first task.
 
    In a workspace, every starter prompt names the session's repositories (its space's folders) and says to cd there
    before git, tests, knowledge or backup. A space with no folders: it says to cd into the repository it works in.
 
 6. **On the user's yes:** `sessions.py space add ... --dry-run` (or `change`), show it, then without `--dry-run`.
-   Tell the user: open a new Claude Code session in the project folder itself (one opened inside a single
-   repository's folder is that repository's project, with its own board), name it, paste the prompt. Never message
-   sessions to recruit them.
+   Per session: write its starter prompt to a file, run `sessions.py open --name <name> --brief-file <file>`
+   (`--model` opus, sonnet, haiku or opusplan; never Fable; `--dry-run` shows route and argv). It opens the session in
+   the project folder itself (one opened inside a single repository's folder is
+   that repository's project, with its own board), named and briefed, listed under you. Output starting `manual:` = it could not open one: give the user
+   its steps (new session in the project folder, name it, paste the prompt). `sessions.py launch <uuid>` resumes or
+   first-runs it. Never message sessions to recruit them.

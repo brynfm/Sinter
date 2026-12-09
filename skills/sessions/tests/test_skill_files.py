@@ -148,7 +148,8 @@ def test_suggest_md_says_to_survey_and_propose_spaces_first_and_skill_md_points_
     assert 'in the <space> space' in suggest and "repository's project, with its own board" in suggest
     # CIDE #8: /rename sends the session no message, so a prompt that waits for the name never registers
     assert 'Ask the user to name this session' not in suggest
-    assert 'Register now with /sessions' in suggest and 'with /rename; the listing picks the name up' in suggest
+    # j404: `open` names the session itself, so the prompt no longer asks the user to /rename
+    assert 'Register now with /sessions' in suggest and '/rename' not in suggest and 'sessions.py open' in suggest
     skill = text('SKILL.md')
     assert '${CLAUDE_SKILL_DIR}/suggest.md' in skill and '**Spaces** group sessions on the board' in skill
 
