@@ -133,7 +133,7 @@ def sessions_month(folder: Path, month: str) -> dict[str, float]:
     for path in sorted(folder.glob(f'{core.PI_PREFIX}*.json')) if folder.is_dir() else ():
         try:
             data = json.loads(path.read_text(encoding='utf-8')) if core.ROW_ID.fullmatch(path.stem) else None
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):  # M6: one deeply nested file skipped, never every line
             continue
         kept = data.get(core.KEY_COST) if isinstance(data, dict) else None
         by_month = kept.get(core.COST_BY_MONTH_PROVIDER) if isinstance(kept, dict) else None

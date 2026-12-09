@@ -432,7 +432,8 @@ def _spend(folder: Path, data: Mapping[str, Any], now: datetime) -> Spend | None
         total = workers + sessions.get(provider, 0.0) + (sessions.get(cost.UNKNOWN_PROVIDER, 0.0)
                                                          if provider != cost.UNKNOWN_PROVIDER else 0.0)
         level = cost.usd_level(total, cap, warn_usd, wind_down_usd)
-        line = cost.wind_down_text(provider, total, cap) if level in WIND_DOWN_LEVELS             else cost.warn_text(provider, total, cap) if level == 'warn' else ''
+        line = cost.wind_down_text(provider, total, cap) if level in WIND_DOWN_LEVELS else (
+            cost.warn_text(provider, total, cap) if level == 'warn' else '')
         return Spend(level, provider, total, cap, month, line)
     except Exception:  # noqa: BLE001 -- a spend line is advisory: never break the hook's answer
         return None

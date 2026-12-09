@@ -169,6 +169,7 @@ def test_texts_exact():
     assert cost.wind_down_text('anthropic', 0.0, 0.0) == "Pi paid spend has reached anthropic's cap: " + STOP
     assert cost.warn_text('anthropic', 80.5, 100.0) == \
         "Sinter: Pi paid spend 80% of anthropic's cap this month (workers + sessions)."
+    assert cost.warn_text('anthropic', 0.0, 0.0) == "Pi paid spend has reached anthropic's cap: " + STOP  # T1-m3
     tail = (': no new paid work. The user raises the cap (`pi models budget`; the board once it has the control) '
             'or it resets on ')
     assert spend.refusal_text('anthropic', Spend(60.0, 30.5, 90.5), 100.0, NOW) == (
@@ -189,5 +190,6 @@ def test_sessions_month_sanitises(tmp_path):
     (folder / ('pi-' + 'b' * 8 + '.json')).write_text(json.dumps(
         {core.KEY_COST: {core.COST_BY_MONTH_PROVIDER: {MONTH: ['anthropic']}}}), encoding='utf-8')
     (folder / ('pi-' + 'c' * 8 + '.json')).write_text('[1]', encoding='utf-8')
+    (folder / ('pi-' + 'd' * 8 + '.json')).write_text('[' * 100_000 + ']' * 100_000, encoding='utf-8')  # M6
     assert cost.sessions_month(folder, MONTH) == {'anthropic': 1.0}
     assert cost.sessions_month(tmp_path / 'missing', MONTH) == {}
