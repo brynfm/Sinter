@@ -3,7 +3,8 @@
 Runs the installed copy of the status code under -I, <sinter> only data: a hook runs outside a Bash sandbox, and
 sandboxed Bash may write <sinter>, so code from there would escape it. No copy yet: nothing.
 
-Then, after that line, one more when cwd is a git work tree without a Sinter marker, or an empty folder (project_nudge).
+Then, after that line, one more when cwd is a git work tree without a Sinter marker, an empty folder, or a non-empty
+folder with no git above it (project_nudge).
 Then, only for a session that starts on Fable, one more when the Fable week is past its share (fable_line, j116 D7).
 Data only on cwd: stat and scandir, nothing in it is opened, read or run.
 
@@ -20,6 +21,7 @@ from pathlib import Path
 
 BUDGET_SECONDS = 1.0
 NUDGE = 'No Sinter project here: the new-project skill sets one up.'
+NUDGE_NO_GIT = 'No Sinter project or git repo here: say "new project" and the new-project skill sets one up.'
 PROJECT_MARKER = '.sinter'  # a project folder this product set up (new-project skill)
 OLD_PROJECT_MARKER = '.cide'  # reader: a project set up under the old product name still counts
 WALK_LEVELS = 32  # cwd and this many parents
@@ -41,7 +43,8 @@ def _real(path: Path) -> str:
 
 
 def project_nudge(cwd: Path, home: Path, root: Path | None) -> str | None:
-    """NUDGE when cwd sits in a git work tree whose top has no Sinter marker, or cwd is an empty folder; else None.
+    """NUDGE when cwd sits in a git work tree whose top has no Sinter marker, or cwd is an empty folder; NUDGE_NO_GIT
+    when no git top is found and cwd is not empty; else None.
     Silent in home and in the projects root themselves, and where .git is a file (linked worktree, submodule: its
     top is in a file never read here). Git top = nearest .git at or above cwd; the walk stops at home (home's own .git
     never counts) or after WALK_LEVELS parents. stat and scandir only. Real paths computed once, the walk is lexical."""
@@ -62,7 +65,7 @@ def project_nudge(cwd: Path, home: Path, root: Path | None) -> str | None:
                 return None
             return None if any((top / marker).exists() for marker in markers()) else NUDGE
         with os.scandir(cwd) as entries:
-            return NUDGE if next(entries, None) is None else None
+            return NUDGE if next(entries, None) is None else NUDGE_NO_GIT
     except Exception:
         return None
 

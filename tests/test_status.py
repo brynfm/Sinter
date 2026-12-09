@@ -88,7 +88,8 @@ def test_the_notice_hook_prints_brief_and_nothing_when_clean(tmp_path):
     hook = ROOT / 'hooks' / 'sinter-notice.py'
     cwd = world.home / 'elsewhere'  # under home: the walk stops inside tmp
     cwd.mkdir()
-    (cwd / 'file.txt').write_text('x')  # non-git, not empty: no nudge
+    (cwd / '.git').mkdir()
+    (cwd / '.sinter').mkdir()  # a git tree with a marker: no nudge
     done = subprocess.run([sys.executable, str(hook)], input=b'{}', capture_output=True, env=env, cwd=cwd, timeout=30)
     assert done.returncode == 0 and done.stdout == b''
     world.live_file('skills/other/SKILL.md', 'O')
@@ -129,7 +130,8 @@ def test_the_notice_hook_prints_nothing_before_the_copy_exists(tmp_path):
     env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
     cwd = world.home / 'elsewhere'
     cwd.mkdir()
-    (cwd / 'file.txt').write_text('x')
+    (cwd / '.git').mkdir()
+    (cwd / '.sinter').mkdir()  # marked git tree: no nudge, and no notice before the copy exists
     done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'sinter-notice.py')], input=b'{}', capture_output=True,
                           env=env, cwd=cwd, timeout=30)
     assert done.returncode == 0 and done.stdout == b''
@@ -197,7 +199,7 @@ def test_nudge_is_silent_in_home_even_when_home_is_a_git_tree_or_empty(tmp_path)
     assert hook.project_nudge(home, home, None) is None  # git tree without a marker
     (home / 'proj').mkdir()
     (home / 'proj' / 'f.txt').write_text('x')
-    assert hook.project_nudge(home / 'proj', home, None) is None  # the walk stops at home: its .git does not count
+    assert hook.project_nudge(home / 'proj', home, None) == hook.NUDGE_NO_GIT  # the walk stops at home: its .git does not count
 
 
 def test_nudge_is_silent_in_the_projects_root_but_not_below_it(tmp_path):
@@ -208,11 +210,31 @@ def test_nudge_is_silent_in_the_projects_root_but_not_below_it(tmp_path):
     assert hook.project_nudge(below, tmp_path / 'home', root) == NUDGE
 
 
-def test_nudge_is_silent_in_a_non_git_folder_with_files(tmp_path):
+def test_nudge_in_a_non_empty_folder_without_git_names_new_project(tmp_path):
     folder = tmp_path / 'plain'
     folder.mkdir()
     (folder / 'a.txt').write_text('x')
-    assert load_hook().project_nudge(folder, tmp_path, None) is None  # home = tmp_path: the walk stops inside tmp
+    line = load_hook().project_nudge(folder, tmp_path, None)  # home = tmp_path: the walk stops inside tmp
+    assert line is not None and 'new project' in line and 'new-project' in line
+
+
+def test_non_git_nudge_is_silent_in_home_and_the_projects_root(tmp_path):
+    hook = load_hook()
+    home = tmp_path / 'home'
+    home.mkdir()
+    (home / 'a.txt').write_text('x')
+    assert hook.project_nudge(home, home, None) is None
+    root = tmp_path / 'dev'
+    root.mkdir()
+    (root / 'a.txt').write_text('x')
+    assert hook.project_nudge(root, home, root) is None
+
+
+def test_no_nudge_in_a_marked_git_tree_with_files(tmp_path):
+    top = git_tree(tmp_path)
+    (top / '.sinter').mkdir()
+    (top / 'f.txt').write_text('x')
+    assert load_hook().project_nudge(top, tmp_path / 'home', None) is None
 
 
 def test_nudge_walk_stops_after_32_levels(tmp_path):
@@ -227,7 +249,8 @@ def test_nudge_walk_stops_after_32_levels(tmp_path):
     deeper = folder / 'a'
     deeper.mkdir()
     (deeper / 'f.txt').write_text('x')
-    assert hook.project_nudge(deeper, tmp_path, None) is None  # 33 up: not found, folder not empty
+    line = hook.project_nudge(deeper, tmp_path, None)  # 33 up: no git found, folder not empty: the no-git nudge
+    assert line is not None and line != NUDGE
 
 
 def test_nudge_never_opens_a_file(tmp_path, monkeypatch):

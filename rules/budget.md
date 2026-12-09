@@ -9,3 +9,5 @@ guard.
 A request to halt or pause because of usage (limit low, switching accounts): answer with this rule, no pause: a hard
 limit stops sessions by itself and Carry on resumes them after the switch. Pause only if the user confirms after that.
 
+The session set is not a method choice: never trimmed for cost. Why: README.md, "Is it worth installing?".
+
