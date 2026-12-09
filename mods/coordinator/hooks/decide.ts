@@ -142,7 +142,7 @@ export const freshMemory = (): Memory => ({
 
 // j55: names the grant it carries on: its tasks line (`N tasks` when empty) and when it was granted.
 const carryOn = (lead: { name: string; id: string }, cleared: NonNullable<BoardSession['cleared']>) =>
-  `Carry on from ${lead.name} (${lead.id}): it cleared ${cleared.tasks || `${cleared.count} tasks`} at ` +
+  `Carry on from ${headerName(lead.name)} (${lead.id}): it cleared ${cleared.tasks || `${cleared.count} tasks`} at ` +
   `${clock(Date.parse(cleared.grantedAt))}. If your task stopped part way (a usage limit or an error), carry on from ` +
   'your status line. If you wait on an agent of yours, reply "Waiting on an agent" and keep waiting. If you need the ' +
   'user, send Stuck.'
@@ -159,7 +159,10 @@ export const wakePrompt = (reasons: Reason[]): string => {
 
 type Candidate = Reason & { sig?: string; repeats?: boolean }
 
-const nameOf = (s: BoardSession) => s.name ?? s.shortId
+// j260 M3: a session's own name reaches wake and toast headers: one line, capped (a newline could forge header lines).
+export const NAME_MAX = 40
+export const headerName = (name: string): string => name.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trimEnd()
+const nameOf = (s: BoardSession) => headerName(s.name ?? s.shortId)
 // A notice's title names the session's space (spaces design §3); `who`, the crowd notice's list, stays the name alone.
 const tagged = (s: BoardSession) => (s.space ? `${nameOf(s)} (${s.space})` : nameOf(s))
 const isWaiting = (state: string | null | undefined) => state === 'waiting'
@@ -407,13 +410,13 @@ export const decide = (inputs: Inputs): Decision => {
     && !answeredStuck(lead.stuck, lead.stuckKind, lead.stuckAnswered, lead.asks) ? lead.stuck : '' // j145: an answered line waits on it
   if (lead && (leadStuck || (leadWaits && now - (memory.leadWaitingSince ?? now) >= PROMPT_TOAST_MS))) {
     const text = leadStuck || 'waiting at a prompt'
-    raised.push({ who: lead.name, key: `needs:${lead.id}`, sig: text, toast: { title: `${lead.name} needs you`, text } })
+    raised.push({ who: headerName(lead.name), key: `needs:${lead.id}`, sig: text, toast: { title: `${headerName(lead.name)} needs you`, text } })
   }
   // What a session asks of you (`sessions.py ask`): a command to run or a question (j441), told once each, never a wake;
   // the session is waiting on the user. A question its stuck line says already has its toast above. j171 D2, D3: a
   // `later` ask (work goes on) or a `sameAs` duplicate (shown once, under the older ask) is never told nor relayed.
   const askers = [...sessions.map(s => ({ id: s.id, name: nameOf(s), title: tagged(s), asks: s.asks, stuck: s.status?.stuck ?? '' })),
-    ...(lead ? [{ ...lead, title: lead.name }] : [])] // the coordinator is never in a space
+    ...(lead ? [{ ...lead, name: headerName(lead.name), title: headerName(lead.name) }] : [])] // the coordinator is never in a space
   for (const a of askers)
     for (const ask of (a.asks ?? []).filter(item => !item.answered && !item.later && !item.sameAs)) // review M2: answered: never re-told
       if (ask.run || ask.why !== a.stuck)
