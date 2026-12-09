@@ -78,10 +78,17 @@ const shim = await import(pathToFileURL(extension).href);
 const sent = [];
 let sendThrows = 0; // the next sendMessage calls that throw
 const instances = [];
+const commandSets = []; // per instance: registered command name -> options
+const tools = []; // names of registered tools (a model route would show here)
+const notices = []; // ctx.ui.notify calls
 for (let index = 0; index < script.instances; index += 1) {
   const lists = {};
+  const commands = {};
+  commandSets.push(commands);
   await shim.default({
     on: (name, handler) => { (lists[name] ??= []).push(handler); },
+    registerCommand: (name, options) => { commands[name] = options; },
+    registerTool: (tool) => { tools.push(tool?.name ?? null); },
     sendMessage: (message, options) => {
       if (sendThrows > 0) {
         sendThrows -= 1;
@@ -111,6 +118,7 @@ function context(spec) {
   return {
     hasUI: merged.hasUI,
     cwd: merged.cwd,
+    ui: { notify: (message, level) => { notices.push({ message, level: level ?? null }); } },
     sessionManager: { getSessionId: () => merged.sessionId, getSessionFile: () => merged.sessionFile },
   };
 }
@@ -148,8 +156,20 @@ for (const step of script.steps) {
   else if (step.do === "unlinkFail") unlinkFailures.splice(0, unlinkFailures.length, ...step.codes);
   else if (step.do === "sendThrows") sendThrows = step.count;
   else if (step.do === "remove") realUnlink(step.path);
+  else if (step.do === "command") {
+    const handler = commandSets[step.instance ?? 0][step.name]?.handler;
+    if (handler === undefined) results.push({ registered: false });
+    else {
+      try {
+        await handler(step.args, context(step.ctx));
+        results.push({ registered: true });
+      } catch (error) {
+        results.push({ result: { threw: String(error) } });
+      }
+    }
+  }
 }
-process.stdout.write(JSON.stringify({ results, sent, watches, unlinks, mark: process.env.SINTER_PI_MARK ?? null, pid: process.pid }));
+process.stdout.write(JSON.stringify({ results, sent, tools, notices, commands: commandSets.map((set) => Object.keys(set)), descriptions: commandSets.map((set) => Object.fromEntries(Object.entries(set).map(([name, options]) => [name, options?.description ?? null]))), watches, unlinks, mark: process.env.SINTER_PI_MARK ?? null, pid: process.pid }));
 process.exit(0);
 '''
 
@@ -743,3 +763,137 @@ def test_env_names_are_the_hooks():
     text = (SOURCE.parent / 'config.ts').read_text(encoding='utf-8')
     assert f'const PID_ENV = "{outside_hook_core.PI_PID_ENV}";' in text
     assert f'const VERSION_ENV = "{outside_hook_core.PI_VERSION_ENV}";' in text
+
+
+# --- stage 2 (j350 T9): /sinter-join ---
+
+STUB_SESSIONS = '''import json
+import os
+import sys
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+env = {name: os.environ.get(name) for name in ('PI_CODING_AGENT', 'PI_SESSION_ID', 'PI_SESSION_FILE')}
+with open(here / 'join-calls.jsonl', 'a', encoding='utf-8') as log:
+    print(json.dumps({'orig': sys.orig_argv, 'cwd': os.getcwd(), 'env': env}), file=log)
+answer = json.loads((here / 'join-answer.json').read_text(encoding='utf-8'))
+sys.stdout.write(answer.get('stdout', ''))
+sys.stderr.write(answer.get('stderr', ''))
+sys.exit(answer.get('exit', 0))
+'''
+
+
+def command(args: str, name: str = 'sinter-join', **extra) -> dict:
+    return {'do': 'command', 'name': name, 'args': args, **extra}
+
+
+class JoinPi(FakePi):
+    """A FakePi whose config names a stub sessions.py (logs its own argv, cwd and env; answers as scripted)."""
+
+    def __init__(self, root: Path, answer: dict | None = None, **options) -> None:
+        self.stub = root / 'skill' / 'sessions.py'
+        self.stub.parent.mkdir(parents=True)
+        self.stub.write_text(STUB_SESSIONS, encoding='utf-8')
+        (self.stub.parent / 'join-answer.json').write_text(json.dumps(answer or {}), encoding='utf-8')
+        config = {'python': sys.executable, 'prefix': PREFIX, 'sessions': str(self.stub)}
+        super().__init__(root, config=config, **options)
+        Path(self.cwd).mkdir()
+
+    def spawned(self) -> list[dict]:
+        log = self.stub.parent / 'join-calls.jsonl'
+        return [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()] if log.exists() else []
+
+
+@needs_node
+def test_sinter_join_command(tmp_path):
+    """D2: `/sinter-join  my role ` spawns `python -B sessions.py pi session join --role <trimmed>` (one argv element, no
+    shell, Pi's env), exit 0 -> the briefing as one next-turn message + a notice; a failure -> its first stderr line as
+    an error notice, no message."""
+    pi = JoinPi(tmp_path / 'ok', {'stdout': 'B', 'exit': 0})
+    out = pi.run([command('  my role ')], {})
+    assert out['commands'] == [['sinter-join']] and out['descriptions'][0]['sinter-join']
+    assert out['results'] == [{'registered': True}]
+    assert pi.spawned() == [{
+        'orig': [sys.executable, '-B', str(pi.stub), 'pi', 'session', 'join', '--role', 'my role'],
+        'cwd': str(Path(pi.cwd)),
+        'env': {'PI_CODING_AGENT': '1', 'PI_SESSION_ID': SID, 'PI_SESSION_FILE': pi.session_file}}]
+    assert out['sent'] == [{'instance': 0, 'message': {'customType': 'sinter', 'content': 'B', 'display': True},
+                            'options': {'deliverAs': 'nextTurn'}}]
+    assert out['notices'] == [{'message': 'Joined pi:my role', 'level': None}]
+    failed = JoinPi(tmp_path / 'fail', {'stdout': 'S1', 'stderr': 'E1' + NEWLINE + 'E2', 'exit': 1})
+    out = failed.run([command('r')], {})
+    assert out['notices'] == [{'message': 'E1', 'level': 'error'}] and out['sent'] == []
+    quiet = JoinPi(tmp_path / 'stdout', {'stdout': 'O1' + NEWLINE + 'O2', 'exit': 3})  # no stderr: stdout's first line
+    out = quiet.run([command('r')], {})
+    assert out['notices'] == [{'message': 'O1', 'level': 'error'}] and out['sent'] == []
+
+
+@needs_node
+def test_sinter_join_no_file_yet_session_file_empty(tmp_path):
+    """No session file yet (Pi writes it at the first message): PI_SESSION_FILE = the empty string, the Python verb
+    refuses (PI_FIRST_MESSAGE); nothing here decides it."""
+    pi = JoinPi(tmp_path, {'stdout': '', 'exit': 0})
+    pi.run([command('r', ctx={'sessionFile': None})], {})
+    assert pi.spawned()[0]['env']['PI_SESSION_FILE'] == ''
+
+
+@needs_node
+@pytest.mark.parametrize('answer', [{'stdout': 'B'}, {'stderr': 'no', 'exit': 1}], ids=['joined', 'refused'])
+def test_sinter_join_makes_the_unbound_answer_unknown(tmp_path, answer):
+    """The binding cache goes back to unknown after a join, either way: the next write asks the hook again."""
+    pi = JoinPi(tmp_path, answer)
+    steps = [tool_call('write', 'a'), tool_call('write', 'b'), command('r'), tool_call('write', 'c')]
+    pi.run(steps, {'path': PATH_UNBOUND})
+    assert [call[-1] for call in pi.calls() if call[0] == 'path'] == ['a', 'c']
+
+
+@needs_node
+@pytest.mark.parametrize('case', ['no_sessions', 'no_session_id', 'no_config'])
+def test_sinter_join_unavailable_spawns_nothing(tmp_path, case):
+    """F7: config `sessions` null, no session id, or no config at all -> one error notice, no process."""
+    if case == 'no_sessions':
+        pi = FakePi(tmp_path)  # config without `sessions`: python alone
+        ctx = {}
+    elif case == 'no_config':
+        pi = FakePi(tmp_path, config={})
+        ctx = {}
+    else:
+        pi = JoinPi(tmp_path, {'stdout': 'B'})
+        ctx = {'sessionId': None}
+    out = pi.run([command('r', ctx=ctx)], {})
+    assert out['results'] == [{'registered': True}]
+    assert len(out['notices']) == 1 and out['notices'][0]['level'] == 'error' and out['notices'][0]['message']
+    assert out['sent'] == []
+    if case == 'no_session_id':
+        assert pi.spawned() == []
+
+
+@needs_node
+def test_no_model_route(tmp_path):
+    """D2 user-only: no tool is registered for it; a tool call named `sinter-join` and an assistant message that says
+    `/sinter-join r` spawn nothing."""
+    pi = JoinPi(tmp_path, {'stdout': 'B'})
+    said = emit('turn_end', {'type': 'turn_end', 'turnIndex': 0, 'message': {
+        'role': 'assistant', 'content': [{'type': 'text', 'text': '/sinter-join r'}]}})
+    out = pi.run([start(), tool_call('sinter-join', 'r'), said, settle()], {'*': pi.reply(), 'path': PATH_UNBOUND})
+    assert out['tools'] == [] and out['commands'] == [['sinter-join']]
+    assert pi.spawned() == []
+    assert out['notices'] == []
+
+
+def test_join_timeout_pinned():
+    """F8: board.ts JOIN_TIMEOUT_MS = (sessions_pi_session.TREE_GIT_SECONDS + 30 s) in ms."""
+    import re
+    from sessions_pi_session import TREE_GIT_SECONDS
+    text = (SOURCE.parent / 'board.ts').read_text(encoding='utf-8')
+    found = re.search(r'JOIN_TIMEOUT_MS = ([0-9_]+);', text)
+    assert found is not None
+    assert int(found.group(1).replace('_', '')) == (TREE_GIT_SECONDS + 30) * 1000
+
+
+def test_join_command_real_verb():
+    """F8: the argv form the extension spawns (`python -B sessions.py pi session join`) reaches the real verb."""
+    done = subprocess.run([sys.executable, '-B', str(SOURCE.parents[2] / 'sessions.py'), 'pi', 'session', 'join',
+                           '--help'], capture_output=True, text=True, encoding='utf-8', timeout=120)
+    assert done.returncode == 0, done.stderr
+    assert '--role' in done.stdout
