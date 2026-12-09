@@ -187,7 +187,8 @@ def _run_in(env: Mapping[str, str]) -> bool:
 def _ancestor_pids() -> list[int]:
     """Windows: this process and its ancestors from one snapshot. POSIX: none (the session leader stands in)."""
     if sys.platform == 'win32':
-        return chain_pids(os.getpid(), sessions_process_chain._windows_parents().get, sessions_process_chain._windows_created)
+        chain = sessions_process_chain
+        return chain_pids(os.getpid(), chain._windows_parents().get, chain._windows_created)
     return []
 
 

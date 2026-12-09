@@ -135,6 +135,20 @@ def test_register_coordinator_forged_holder_pid_refused(tmp_path, monkeypatch, c
     assert "terrain is this project's coordinator and is running: only one at a time." in capsys.readouterr().out
 
 
+def test_unavailable_chain_register_coordinator_refused(tmp_path, monkeypatch, capsys):
+    setting(tmp_path)
+    chain(monkeypatch, None)
+    assert sessions.run_register(tmp_path, register_env(tmp_path, sid=SID_C, pid=102), NOW,
+                                 'Coordinator: paces the others.', True, state_of=alive) == 2
+    assert "terrain is this project's coordinator and is running: only one at a time." in capsys.readouterr().out
+
+
+def test_unavailable_chain_run_queue_takes_coordinator_branch(tmp_path, monkeypatch, capsys):
+    setting(tmp_path)
+    chain(monkeypatch, None)
+    assert sessions_work.run_queue(tmp_path, terrain(tmp_path), NOW, 'guns', state_of=alive) == 0
+    assert capsys.readouterr().err.count(UNAVAILABLE_LINE) == 1
+
 def test_refusal_says_checked_by_process(tmp_path, monkeypatch):
     setting(tmp_path)
     chain(monkeypatch, False)

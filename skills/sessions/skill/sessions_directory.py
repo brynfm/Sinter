@@ -736,8 +736,8 @@ def _coordinator_refusal(root: Path, caller: Caller,
         return None  # no holder runs
     found = coordinator_process(caller, current, state_of)  # spec D1, G1: the holder's pid alone proves nothing
     if found is None:
-        say_unavailable()  # D1a: chain unreadable -> env identity, as before
-    if found is not False:
+        say_unavailable()  # D1a: chain unreadable; register writes the holder row, so it refuses (spec D1 caller line)
+    if found is True:
         return None  # this process holds it already (after /clear, or a restart)
     return (f"{_holder_name(root, current, caller.records)} is this project's coordinator and is running: "
             'only one at a time.')
