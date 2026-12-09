@@ -824,7 +824,8 @@ if (ext) {
     for (const handler of ext.handlers.get("tool_call") ?? []) results.push((await handler(event, ctx)) ?? null);
   }
 }
-process.stdout.write(JSON.stringify({ errors: loaded.errors, found: ext !== undefined, results }));
+process.stdout.write(JSON.stringify({ errors: loaded.errors, found: ext !== undefined, results,
+  version: process.env.SINTER_PI_VERSION ?? null, bundleVersion: pi.VERSION ?? null }));
 process.exit(0);
 '''
 
@@ -832,11 +833,12 @@ process.exit(0);
 @needs_node
 def test_real_pi_loader_loads_the_copies(tmp_path):
     """D1 risk: Pi's own loader (the bundle `pi` runs: jiti, no native import) loads index.ts and its guard/ copies
-    on this machine. No Pi installed: skipped, which is unverified, never a pass."""
+    on this machine, and its alias hands config.ts the bundle's VERSION (D3; no fake package here: T8-m1). No Pi
+    installed: skipped, which is unverified, never a pass."""
     bundle = pi_bundle()
     if bundle is None:
         pytest.skip('no Pi on PATH: the real loader is unverified here')
-    pi = FakePi(tmp_path)
+    pi = FakePi(tmp_path, version=None)
     (pi.ext / 'scenario.json').write_text(json.dumps({'start': pi.reply(bound=True)}), encoding='utf-8')
     (tmp_path / 'loader.mjs').write_text(LOADER, encoding='utf-8')
     Path(pi.cwd).mkdir()
@@ -848,3 +850,5 @@ def test_real_pi_loader_loads_the_copies(tmp_path):
     assert out['errors'] == [] and out['found'] is True, out
     assert blocked(out['results'][0], G1) and out['results'][1] is None, out
     assert pi.calls() == [['start', SID, pi.cwd, '']]  # one hook call: the start; none per command
+    assert isinstance(out['bundleVersion'], str) and out['bundleVersion'], out
+    assert out['version'] == out['bundleVersion'] and pi.env_log()[0][1] == out['bundleVersion'], out

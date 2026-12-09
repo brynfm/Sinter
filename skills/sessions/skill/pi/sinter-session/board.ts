@@ -7,7 +7,8 @@ import type { Config } from "./config.ts";
 
 // sessions_pi_session TREE_GIT_SECONDS (600 s) + 30 s: the join's tree make is the longest step (a test pins it)
 export const JOIN_TIMEOUT_MS = 630_000;
-// the lease verb answers in well under a second (one DB pass); a stuck run must not hold the one slot for a join's time
+// the lease verb runs git reads and, on a switch, may stop a server under its server.lock (health and stop grace):
+// seconds, not a join's time; this is the backstop, so a stuck run never holds the one slot
 export const LEASE_TIMEOUT_MS = 60_000;
 const LEASE_SHOWN_ENV = "SINTER_PI_LEASE_SHOWN"; // comma-joined keys of the lease lines shown: survives a reload, as MARK_ENV
 const OUTPUT_CAP = 262_144; // bytes kept of each stream: a briefing is a few KB
@@ -60,7 +61,7 @@ function killTree(pid: number | undefined, fallback: () => void): void {
   }
   try {
     // by path, never a bare name: Windows looks in the current folder (the project's) first
-    const system = process.env.SystemRoot ?? process.env.windir ?? join("C:", "Windows");
+    const system = process.env.SystemRoot ?? process.env.windir ?? "C:\\Windows";
     const killer = spawn(join(system, "System32", "taskkill.exe"), ["/T", "/F", "/PID", String(pid)], { shell: false, windowsHide: true, stdio: "ignore" });
     killer.on("error", fallback);
   } catch {
@@ -159,13 +160,13 @@ export type BoardLink = {
 };
 
 // D2: `/sinter-join <role>`, typed by the person (Pi runs extension commands from typed input, RPC prompt and print
-// mode's message only; print mode is refused here: no tool, no model route). The Python verb decides everything; this carries its briefing back.
+// mode's message only; no tool registered). The Python verb decides everything; this carries its briefing back.
 function registerJoin(pi: ExtensionAPI, config: Config | undefined, link: BoardLink): void {
   pi.registerCommand("sinter-join", {
     description: "Join the Sinter board as a role the coordinator added: /sinter-join <role>",
     handler: async (args: string, rawContext: unknown) => {
       const ctx = rawContext as CommandContext;
-      // typed input and RPC prompt have a UI; print mode (`pi -p`, which a model's bash can start) has none: refused
+      // print mode (`pi -p`) has no UI: refused. RPC mode has one and a model's bash can start it too: no boundary
       if (ctx.hasUI !== true) return;
       if (config === undefined || config.sessions === null) {
         notify(ctx, NOT_SET_UP, "error");
@@ -204,6 +205,16 @@ function providerOf(model: unknown): string | undefined {
   return typeof provider === "string" && provider !== "" ? provider : undefined;
 }
 
+// ctx.model or event.model, read defensively: no holder, a bare one or a throwing getter = no model
+function providerIn(holder: unknown): string | undefined {
+  try {
+    const model = typeof holder === "object" && holder !== null ? (holder as { model?: unknown }).model : undefined;
+    return providerOf(model);
+  } catch {
+    return undefined;
+  }
+}
+
 // Exit 0 and one JSON line (the last non-empty) with a boolean `local`; anything else = no answer (a refusal included)
 function parseLease(result: SpawnResult): LeaseAnswer | undefined {
   if (result.status !== 0 || result.error !== undefined) return undefined;
@@ -227,12 +238,14 @@ function parseLease(result: SpawnResult): LeaseAnswer | undefined {
 
 // D6 plumbing: `pi session lease --provider P` keeps a local model server up while this session uses it. Async (never
 // holds a turn), one run at a time with one queued (latest wins), every failure silent: only the verb's `line` is shown,
-// once per key. Works without a UI (print and RPC sessions use local servers too). Every rule lives in the verb.
-function registerLease(pi: ExtensionAPI, config: Config, link: BoardLink): void {
+// once per key, only for the provider in use. Works without a UI (print and RPC sessions use local servers too). Every
+// rule lives in the verb. `timeoutMs`: a test passes a short one.
+export function registerLease(pi: ExtensionAPI, config: Config, link: BoardLink, timeoutMs = LEASE_TIMEOUT_MS): void {
   if (config.sessions === null) return;
   const answers = new Map<string, LeaseAnswer>(); // provider -> its last answer (absent: none yet, or the last call failed)
   let running = false;
   let queued: { ctx: CommandContext; provider: string } | undefined;
+  let current: string | undefined; // the provider the session named last: an answer for another one shows nothing
 
   const show = (answer: LeaseAnswer): void => {
     if (answer.line === null || answer.key === null) return;
@@ -249,12 +262,12 @@ function registerLease(pi: ExtensionAPI, config: Config, link: BoardLink): void 
   const run = async (ctx: CommandContext, provider: string): Promise<void> => {
     running = true;
     try {
-      const result = await spawnSessions(config, ctx, ["pi", "session", "lease", "--provider", provider], LEASE_TIMEOUT_MS);
+      const result = await spawnSessions(config, ctx, ["pi", "session", "lease", "--provider", provider], timeoutMs);
       const answer = parseLease(result);
       if (answer === undefined) answers.delete(provider);
       else {
         answers.set(provider, answer);
-        show(answer);
+        if (provider === current) show(answer); // a late answer after a switch: not shown, key unmarked
       }
     } catch {
       answers.delete(provider);
@@ -266,29 +279,31 @@ function registerLease(pi: ExtensionAPI, config: Config, link: BoardLink): void 
     }
   };
 
-  const call = (ctx: CommandContext, provider: string | undefined): void => {
+  const call = (ctx: unknown, provider: string | undefined): void => {
     if (provider === undefined) return;
-    if (running) queued = { ctx, provider };
-    else void run(ctx, provider);
+    current = provider;
+    if (typeof ctx !== "object" || ctx === null) return; // no context: no session to lease for
+    const context = ctx as CommandContext;
+    if (running) queued = { ctx: context, provider };
+    else void run(context, provider);
   };
 
   pi.on("session_start", (_event, ctx) => {
-    call(ctx as CommandContext, providerOf((ctx as CommandContext).model));
+    call(ctx, providerIn(ctx));
   });
 
   // always: a switch drops the old provider's lease, the verb does that in the same pass
   pi.on("model_select", (event, ctx) => {
-    const context = ctx as CommandContext;
-    call(context, providerOf((event as { model?: unknown } | undefined)?.model) ?? providerOf(context.model));
+    call(ctx, providerIn(event) ?? providerIn(ctx));
   });
 
   // re-assert while nothing is known, the server is local (a stop, crash or restart clears leases) or still starting
   pi.on("before_agent_start", (_event, ctx) => {
-    const context = ctx as CommandContext;
-    const provider = providerOf(context.model);
+    const provider = providerIn(ctx);
     if (provider === undefined) return undefined;
+    current = provider;
     const last = answers.get(provider);
-    if (last === undefined || last.local || last.pending) call(context, provider);
+    if (last === undefined || last.local || last.pending) call(ctx, provider);
     return undefined;
   });
 }

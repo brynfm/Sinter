@@ -843,8 +843,8 @@ def test_sinter_join_command(tmp_path):
 
 @needs_node
 def test_sinter_join_no_file_yet_session_file_empty(tmp_path):
-    """No session file yet (Pi writes it at the first message): PI_SESSION_FILE = the empty string, the Python verb
-    refuses (PI_FIRST_MESSAGE); nothing here decides it."""
+    """No session file yet (Pi writes it at the first message): PI_SESSION_FILE = the empty string; the join verb
+    refuses it (PI_FIRST_MESSAGE; the lease verb takes the cwd instead); nothing here decides it."""
     pi = JoinPi(tmp_path, {'stdout': '', 'exit': 0})
     pi.run([command('r', ctx={'sessionFile': None})], {})
     assert pi.spawned()[0]['env']['PI_SESSION_FILE'] == ''
@@ -1204,6 +1204,84 @@ def test_extension_lease_calls_reload_keeps_shown_keys(tmp_path):
     assert pi.providers() == ['a', 'a'] and len(out['sent']) == 1
 
 
+@needs_node
+def test_extension_lease_late_answer_after_switch_shows_nothing(tmp_path):
+    """T11-m1: an answer for the provider the session left (slow, landing after a switch) shows no line and marks no
+    key: switching back, that key's next answer shows."""
+    b_answer = lease_reply(False, key='lease:b:local-false')
+    pi = LeasePi(tmp_path, {'a': lease_reply(line='late', key='lease:a:starting', sleep=1.0), 'b': b_answer})
+    out = pi.run([start(), select('b', ctx={'model': {'provider': 'b'}}), pi.ended(2),
+                  pi.answer_with({'a': lease_reply(line='current', key='lease:a:starting'), 'b': b_answer}),
+                  select('a', ctx={'model': {'provider': 'a'}}), pi.ended(3)], {'*': pi.reply()}, model='a')
+    assert pi.providers() == ['a', 'b', 'a']
+    assert [one['message']['content'] for one in out['sent']] == ['current']
+
+
+@needs_node
+def test_extension_lease_handlers_without_a_context(tmp_path):
+    """T11-m2: no ctx or a bare one (and no event model) reads as no model: nothing thrown, nothing spawned."""
+    pi = LeasePi(tmp_path)
+    pi.run([start(ctx=None), start(ctx='bare'), select('b', ctx=None), select('b', ctx='bare'), turn(ctx=None),
+            turn(ctx='bare'), emit('model_select', None, ctx=None), pause(500)], {'*': pi.reply()}, model='a')
+    assert pi.starts() == []
+
+
+@needs_node
+def test_extension_lease_spawn_error_frees_the_slot(tmp_path):
+    """T11-m4: a call whose spawn fails (its cwd gone) frees the slot: the queued call runs, and the failed provider is
+    asked again at the next turn."""
+    pi = LeasePi(tmp_path)
+    pi.run([start(ctx={'cwd': str(tmp_path / 'missing')}), select('b', ctx={'model': {'provider': 'b'}}), pi.ended(1),
+            turn(), pi.ended(2)], {'*': pi.reply()}, model='a')
+    assert pi.providers() == ['b', 'a']
+
+
+@needs_node
+def test_extension_lease_send_failure_shows_again(tmp_path):
+    """T11-m4: a sendMessage that throws leaves the key unmarked: the next answer with that key shows the line."""
+    pi = LeasePi(tmp_path, {'*': lease_reply(line='starting', key='lease:a:starting')})
+    out = pi.run([{'do': 'sendThrows', 'count': 1}, start(), pi.ended(1), turn(), pi.ended(2)], {'*': pi.reply()},
+                 model='a')
+    assert pi.providers() == ['a', 'a']
+    assert [one['message']['content'] for one in out['sent']] == ['starting']
+
+
+LEASE_RUNNER = '''import fs from "node:fs";
+import { pathToFileURL } from "node:url";
+const [boardPath, configPath, logPath, cwd] = process.argv.slice(2);
+const board = await import(pathToFileURL(boardPath).href);
+const handlers = {};
+const pi = { on: (name, handler) => { (handlers[name] ??= []).push(handler); }, sendMessage: () => {} };
+const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+board.registerLease(pi, config, { ask: () => undefined, forget: () => {}, customType: "sinter" }, 1500);
+const ctx = (provider) => ({ cwd, model: { provider }, sessionManager: { getSessionId: () => "s1", getSessionFile: () => "" } });
+for (const handler of handlers.session_start) await handler({ type: "session_start" }, ctx("a"));
+for (const handler of handlers.model_select) await handler({ type: "model_select", model: { provider: "b" } }, ctx("b"));
+const ended = () => (fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf8").split('"end"').length - 1 : 0);
+for (let waited = 0; ended() < 1 && waited < 30000; waited += 50) await new Promise((done) => setTimeout(done, 50));
+await new Promise((done) => setTimeout(done, 300));
+process.stdout.write(JSON.stringify({ ended: ended() }), () => process.exit(0));
+'''
+
+
+@needs_node
+def test_extension_lease_timeout_frees_the_slot(tmp_path):
+    """T11-m4: a call past its timeout (here a short one passed in; the shipped one is pinned below) is killed and the
+    queued call runs at once: a stuck verb never holds the slot."""
+    pi = LeasePi(tmp_path, {'a': lease_reply(sleep=15.0), '*': lease_reply()})
+    (tmp_path / 'lease-runner.mjs').write_text(LEASE_RUNNER, encoding='utf-8')
+    config = tmp_path / 'lease-config.json'
+    config.write_text(json.dumps({'python': sys.executable, 'prefix': PREFIX, 'sessions': str(pi.stub)}),
+                      encoding='utf-8')
+    done = subprocess.run([NODE, str(tmp_path / 'lease-runner.mjs'), str(pi.ext / 'board.ts'), str(config),
+                           str(pi.log_file), pi.cwd], capture_output=True, text=True, encoding='utf-8', timeout=90)
+    if 'ERR_UNKNOWN_FILE_EXTENSION' in done.stderr:
+        pytest.skip('this node cannot strip TypeScript types')
+    assert done.returncode == 0, done.stderr
+    pairs = [(event['event'], event['provider']) for event in pi.events()]
+    assert ('end', 'a') not in pairs and pairs[-2:] == [('start', 'b'), ('end', 'b')], pairs
+
+
 def test_lease_timeout_pinned():
     """The lease call's timeout is a named constant (a refusal is quick; a stuck verb must not hold a slot forever)."""
     text = (SOURCE.parent / 'board.ts').read_text(encoding='utf-8')
@@ -1226,3 +1304,11 @@ def test_failure_notice_names_the_verb_in_the_last_fallback(tmp_path):
         pytest.skip('this node cannot strip TypeScript types')
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == ['lease ended with status 3', 'join ended with status 3']
+
+
+def test_kill_tree_fallback_is_absolute():
+    """T9-m4: SystemRoot and windir unset -> taskkill under the absolute Windows folder, never drive-relative `C:Windows`
+    (that one resolves against the current folder of drive C)."""
+    text = (SOURCE.parent / 'board.ts').read_text(encoding='utf-8')
+    assert 'join("C:", "Windows")' not in text
+    assert '?? "C:' + chr(92) * 2 + 'Windows";' in text
