@@ -209,6 +209,20 @@ def test_the_coordinator_and_core_roles_are_never_listed(tmp_path):
     assert lines(tmp_path) == []
 
 
+def test_core_roles_by_tag_or_name_suffix_are_never_listed(tmp_path):  # j387 R12: core_role_of, not exact names
+    conn = database(tmp_path)
+    tagged = session(conn, 1, 'helper', 30)
+    conn.execute('UPDATE sessions SET extra = ? WHERE id = ?', ('{"role": "security"}', tagged))
+    session(conn, 2, 'game-tests', 30)
+    session(conn, 3, 'Acme Project Manager', 30)
+    session(conn, 4, 'acme_backup', 30)
+    session(conn, 5, 'acme pm', 30)
+    session(conn, 6, 'contests', 30)  # no word boundary: not tests
+    session(conn, 7, 'Coordinator', 30)  # by name, though not the holder
+    done(conn)
+    assert [line.split(':')[0] for line in lines(tmp_path)] == ['contests']
+
+
 def test_merged_or_forgotten_sessions_are_not_listed(tmp_path):
     conn = database(tmp_path)
     session(conn, 1, 'guns', 30)

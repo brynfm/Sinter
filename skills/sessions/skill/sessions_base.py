@@ -37,11 +37,11 @@ ROADMAP_DATA_FILE = 'roadmap-data.js'
 EXCLUDES = ('/.claude/rules/sessions.md', '/.claude/session-roles/')
 COORDINATOR_FILE = '_coordinator.json'  # before the database: imported by its first write
 DATABASE = FILES_DIR / store.DB_NAME
-# suggest.md's core roles, plus coordinator and project manager. Here (lowest part): merge's file planner and merge
-# --suggest both read it.
+# suggest.md's core roles, plus coordinator and project manager. Here (lowest part): merge's file planner reads it;
+# merge --suggest and ready use core_role_of (R12).
 CORE_ROLE_NAMES = frozenset({'coordinator', 'project manager', 'tests', 'security', 'backup'})
 CORE_ROLES = ('coordinator', 'pm', 'tests', 'security', 'backup')  # register --role, ready (j387 R12, R5)
-_ROLE_SUFFIX = re.compile(r'(?:^|[\s_-])(pm|project manager|tests|security|backup)$', re.IGNORECASE)
+_ROLE_SUFFIX = re.compile(r'(?:^|[\s_-])(pm|project[\s_-]+manager|tests|security|backup)$', re.IGNORECASE)
 
 
 def core_role_of(name: str | None, role: str = '') -> str:
@@ -49,7 +49,7 @@ def core_role_of(name: str | None, role: str = '') -> str:
     if role:
         return role
     found = _ROLE_SUFFIX.search((name or '').strip())
-    return '' if found is None else 'pm' if found.group(1).lower() == 'project manager' else found.group(1).lower()
+    return '' if found is None else 'pm' if found.group(1).lower().startswith('project') else found.group(1).lower()
 
 
 def board_page(project: Path) -> Path:
