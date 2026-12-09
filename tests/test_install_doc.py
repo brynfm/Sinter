@@ -63,7 +63,11 @@ def test_missing_or_doubled_markers_are_refused_and_the_file_is_unchanged(tmp_pa
     path = folder / 'INSTALL.md'
     original = path.read_text(encoding='utf-8')
     for broken in (original.replace(install_doc.END, ''), original.replace(install_doc.START, ''),
-                   original.replace(install_doc.END, install_doc.END + '\n' + install_doc.END)):
+                   original.replace(install_doc.END, install_doc.END + '\n' + install_doc.END),
+                   # end before start; start not on a line of its own (review M5, M3)
+                   original.replace(install_doc.START, '@@').replace(install_doc.END, install_doc.START)
+                   .replace('@@', install_doc.END),
+                   original.replace(install_doc.START + '\n', install_doc.START + ' ')):
         path.write_text(broken, encoding='utf-8')
         before = path.read_bytes()
         assert run(folder) == 1

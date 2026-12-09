@@ -63,8 +63,8 @@ Words used below:
   Sinter's, and `adopt <id>` keeps this machine's (only after the first install). To keep a setting of yours, put your
   value in your own list's `settings`, or leave Sinter's out with `settings_remove` ("Machine lists"). To keep a Sinter
   skill you edited, leave it out of `skills`.
-- The plan warns when a core piece is left out ("What you can leave out", below). Leave one out only when the user
-  asks, after saying what it loses.
+- The plan warns when a core piece is left out ("What you can leave out", below). Leave one out only if you
+  accept what it loses.
 - Your own skills are left as they were by install and by uninstall (test: `tests/test_uninstall.py`,
   `test_uninstall_after_two_applies_leaves_the_machine_as_it_was`). `status` lists your own skills, hook scripts and
   agents as "here but unknown to Sinter" (test: `tests/test_status.py`, `test_each_list_gets_its_items`); after the
@@ -124,7 +124,7 @@ Into the Claude config folder (`~/.claude`, or the folder `CLAUDE_CONFIG_DIR` na
 - `sinter/installed.json`: the record of what Sinter wrote. `status`, `rollback` and `uninstall` read it.
 - `settings.json`: the keys below, merged into yours. Keys Sinter did not write stay as they are.
 
-A files-only list (`cloud`) writes `CLAUDE.md`, skills and agents, and nothing else.
+A files-only list (`cloud`) writes `CLAUDE.md`, skills, agents and `sinter/installed.json`, and nothing else.
 
 | List | Sinter skills | Third-party packs | Rules | Settings on top of `settings/shared.json` |
 |---|---|---|---|---|
@@ -157,8 +157,8 @@ Each runs a script Sinter installed, with the Python the machine list names.
 
 | Event | When (matcher): what runs | Lists | Why |
 |---|---|---|---|
-| SessionStart | `compact`, `clear`, `resume`: `hooks/compact-handoff.py`; `startup`: `hooks/sinter-notice.py`, `hooks/compact-handoff.py` | all but `cloud` | after a compaction, `/clear` or resume, feeds the session its handoff note back; at startup, one line when this machine differs from Sinter |
-| SessionEnd | `clear`: `hooks/compact-handoff.py`, `skills/sessions/sessions.py after-clear` | all but `cloud` | on `/clear`, keeps the old conversation's handoff note for the next one |
+| SessionStart | `compact`, `clear`, `resume`: `hooks/compact-handoff.py`; `startup`: `hooks/sinter-notice.py`, `hooks/compact-handoff.py` | all but `cloud` | after a compaction or `/clear`, feeds the session its handoff note back; at startup and resume, tells it where that note lives; at startup, also one line when this machine differs from Sinter |
+| SessionEnd | `clear`: `hooks/compact-handoff.py`, `skills/sessions/sessions.py after-clear` | all but `cloud` | on `/clear`, records the old conversation, so its handoff note and its session file carry over to the next one |
 | Stop | always: `hooks/knowledge-nudge.py` | all but `cloud` | after web research with nothing recorded, the turn end asks for a record (projects with a knowledge rule only) |
 | PreToolUse | `AskUserQuestion`: `skills/sessions/sessions.py remote --hook` | all but `cloud` | while you are away with Remote Control, a question goes to the board instead of a dialog |
 | PreModelSwitch | `.*fable.*`: `skills/sessions/sessions.py fable --hook` | all but `cloud` | refuses a switch to Fable past the week's Fable share |

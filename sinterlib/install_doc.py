@@ -2,6 +2,7 @@
 the hooks/ and agents/ folders, so the doc never holds a hand-copied value. `sinter.py install-doc` rewrites the block
 between START and END; `--check` reports drift. Raw lists, never config.load: a machine.local.json overlay would make
 the text differ by machine."""
+import difflib
 import json
 import re
 from pathlib import Path
@@ -11,6 +12,7 @@ from sinterlib import config, core_pieces
 START = '<!-- generated: sinter.py install-doc; edit sinterlib/install_doc.py -->'
 END = '<!-- end generated -->'
 DOC = 'INSTALL.md'
+DRIFT_LINES = 14  # diff lines `--check` prints
 NESTED = ('env', 'permissions', 'hooks')  # one line per inner key; every other settings key is one line whole
 SECTIONS = ('hooks', 'enabledPlugins', 'extraKnownMarketplaces')  # rendered in their own subsections
 
@@ -32,9 +34,11 @@ REASONS = {
                       'by name only so its description stays out of every session',
     'extraKnownMarketplaces': 'the `sinter-mods` marketplace: the mods, from your own clone',
     'enabledPlugins': 'which plugins and mods are on: below',
-    'hooks.SessionStart': 'after a compaction, `/clear` or resume, feeds the session its handoff note back; at '
-                          'startup, one line when this machine differs from Sinter',
-    'hooks.SessionEnd': "on `/clear`, keeps the old conversation's handoff note for the next one",
+    'hooks.SessionStart': 'after a compaction or `/clear`, feeds the session its handoff note back; at startup and '
+                          'resume, tells it where that note lives; at startup, also one line when this machine '
+                          'differs from Sinter',
+    'hooks.SessionEnd': 'on `/clear`, records the old conversation, so its handoff note and its session file carry '
+                        'over to the next one',
     'hooks.Stop': 'after web research with nothing recorded, the turn end asks for a record (projects with a '
                   'knowledge rule only)',
     'hooks.PreToolUse': 'while you are away with Remote Control, a question goes to the board instead of a dialog',
@@ -128,7 +132,8 @@ def _files(sinter: Path, lists: dict) -> list[str]:
         '- `sinter/installed.json`: the record of what Sinter wrote. `status`, `rollback` and `uninstall` read it.',
         '- `settings.json`: the keys below, merged into yours. Keys Sinter did not write stay as they are.',
         '',
-        f'A files-only list ({", ".join(files_only)}) writes `{config.CLAUDE_MD}`, skills and agents, and nothing else.',
+        f'A files-only list ({", ".join(files_only)}) writes `{config.CLAUDE_MD}`, skills, agents and '
+        '`sinter/installed.json`, and nothing else.',
         '',
         '| List | Sinter skills | Third-party packs | Rules | Settings on top of `settings/shared.json` |',
         '|---|---|---|---|---|',
@@ -232,17 +237,18 @@ def render(sinter_dir: Path) -> str:
 
 
 def current_block(text: str) -> str:
-    """The text between the markers; refuses unless each marker is there once, START first."""
-    if text.count(START) != 1 or text.count(END) != 1 or text.index(START) > text.index(END):
-        raise config.Refusal(f'{DOC} must hold each generated-block marker once, start before end: "{START}" and '
-                             f'"{END}". Nothing was written.')
+    """The text between the markers; refuses unless each marker is there once, START first and on its own line."""
+    if (text.count(START) != 1 or text.count(END) != 1 or text.count(START + '\n') != 1
+            or text.index(START) > text.index(END)):
+        raise config.Refusal(f'{DOC} must hold each generated-block marker once, start before end, start on a line '
+                             f'of its own: "{START}" and "{END}". Nothing was written.')
     return text.split(START + '\n', 1)[1].split(END, 1)[0]
 
 
 def _drift(old: str, new: str) -> str:
-    gone = [line for line in old.splitlines() if line not in new.splitlines()]
-    added = [line for line in new.splitlines() if line not in old.splitlines()]
-    return '\n'.join([f'- {line}' for line in gone[:5]] + [f'+ {line}' for line in added[:5]])
+    """First changed lines as a diff: order changes and repeated lines show too."""
+    lines = difflib.unified_diff(old.splitlines(), new.splitlines(), 'INSTALL.md', 'rendered', n=0, lineterm='')
+    return '\n'.join(list(lines)[:DRIFT_LINES])
 
 
 def run(sinter_dir: Path, check: bool) -> tuple[int, str]:
