@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import sessions_coordination  # CHAIN read at call time (spec D7): never imported by name
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import ACTIVE_MINUTES, _cut, NOT_SET_UP, _parse_moment, process_state, Refusal, State, _stamp
 from sessions_files import (Ask, asks_on_user, DIALOG_MARK, group_asks, load_session_files, SessionFile, _reading,
@@ -87,12 +88,16 @@ def in_force(caller: Caller, state_of: Callable[[int, int | None], State] = proc
 
 def is_holder(caller: Caller, coordinator: Coordinator,
               state_of: Callable[[int, int | None], State] = process_state) -> bool | None:
-    """Whether the caller is the coordinator: by process when its own record is known (CLAUDE_PID), else by
-    conversation; None when neither is known. A hook's env may lack CLAUDE_PID: the coordinator must never deny
-    its own dialog."""
+    """Whether the caller is the coordinator, tri-state, for
+    routing only (deny a dialog, hold gate, typed auto-off); authority = coordinator_process.
+    By process when its own record is known (CLAUDE_PID). A hook's env may lack CLAUDE_PID: then True when the
+    holder's process is in this process's chain, else by conversation; None when neither is known: the coordinator
+    must never deny its own dialog."""
+    holder = holder_record(coordinator, caller.records, state_of)
     if caller.own is not None:
-        holder = holder_record(coordinator, caller.records, state_of)
         return holder is not None and holder.pid == caller.own.pid
+    if holder is not None and sessions_coordination.CHAIN(holder.pid, caller) is True:  # the holder's own hook
+        return True
     if not caller.session_id:
         return None
     mine, _ = _mine(caller, load_session_files(caller.root))
@@ -102,7 +107,8 @@ def is_holder(caller: Caller, coordinator: Coordinator,
 
 
 def _exempt(caller: Caller, state_of: Callable[[int, int | None], State]) -> bool:
-    """Never denied by either gate: project not set up, no coordinator, or the caller is (or may be) it."""
+    """Never denied by either gate: project not set up, no coordinator, or the caller is (or may be) it. Routing,
+    never authority: a forged True only spares the caller's own dialog the deny and the hold (fail-safe)."""
     if not caller.set_up:
         return True
     coordinator = project_coordinator(caller.root)

@@ -4,6 +4,7 @@ import ast
 import importlib
 import inspect
 import json
+import os
 import re
 from datetime import timedelta
 from pathlib import Path
@@ -16,7 +17,7 @@ import sessions_projects
 import sessions_store as store
 import sessions_work
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, alive, answer, cli, crew, crewed,  # noqa: F401 (a fixture)
-                     jsonl, me, message, project, write_transcript)
+                     jsonl, live_record, me, message, project, write_transcript)
 from test_delivery_projects import linked_setting, new_project, new_task, run, ships
 from test_external_clear import NL, cleared, send
 from test_project_json import setting as dropped_setting
@@ -349,7 +350,9 @@ def test_queue_to_untitled_session_owner_null(crewed, capsys):
     tmp_path = crewed  # queue needs a coordinator
     untitled_ships(tmp_path)
     run(tmp_path, capsys, 'status', '--doing', 'The hull', env=ships(tmp_path))  # a row, so queue finds it
-    run(tmp_path, capsys, 'queue', SID_B[:8], '--job', 'Paint the hull')  # j1, stored under ships's id start
+    live_record(tmp_path, SID_D)  # the filer's own record runs: a peer's queue proves its sender (j260 D3)
+    run(tmp_path, capsys, 'queue', SID_B[:8], '--job', 'Paint the hull',
+        env=me(tmp_path, sid=SID_D, pid=os.getpid()))  # j1, stored under ships's id start
     conn = store.connect(database(tmp_path))
     try:
         assert conn.execute('SELECT owner_name FROM jobs WHERE id = 1').fetchone()['owner_name'] == SID_B[:8]

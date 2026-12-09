@@ -24,8 +24,8 @@ from sessions_files import (
     asks_on_user, once_saved, stuck_on_user, _input_text, last_job_id, load_session_files, _own_key, _reading,
     SessionFile, _unlink_once_saved, _unlink_text_file_once_saved, _writing)
 from sessions_coordination import (
-    Coordinator, coordinator_process, holder_record, _next_queue_id, project_coordinator, _queue_data, queued_for,
-    _save_coordinator, say_unavailable)
+    Coordinator, coordinator_process, holder_record, _next_queue_id, own_process, project_coordinator, _queue_data,
+    queued_for, _save_coordinator, say_unavailable)
 from sessions_directory import build_directory, Caller, _holder_name, _mine, _owner_name, _session_caller
 from sessions_resolve import resolve_session
 from sessions_project_commands import (
@@ -35,6 +35,10 @@ from sessions_handover import _ids_of, _queued_handle, _refuse_unbuilt
 from sessions_park import park_key
 from sessions_decisions import print_decisions
 from sessions_workload import session_work
+
+# spec D3: a peer's filing proves its sender by process and conversation; outside agents send instead
+PEER_UNPROVEN = ('queue files work as a running session of this project: run it from that session (outside agents: '
+                 'sessions.py send --external).')
 
 
 def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | None, job: str | None = None,
@@ -127,13 +131,21 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
     running or closed, and nothing is sent, so nothing wakes it. One queued job under that session with the caller as
     its sender, written in this command's transaction (store.queue_work); never through the coordinator's record,
     which would name the coordinator as every new item's sender. The receiver sees it in its backlog, `from` the
-    caller. Listing a queue and --drop stay the coordinator's."""
+    caller. Listing a queue and --drop stay the coordinator's. The sender is proven first (spec D3): the process
+    CLAUDE_PID names runs this command, and holds this conversation or held it before a /clear."""
     if job is None or drop is not None:
         raise Refusal(f"Listing a queue and --drop are the coordinator's, and "
                       f'{_holder_name(root, coordinator, caller.records)} is the coordinator, not this session. To file '
                       'work for another session: queue SESSION --job "<one line>" (--text-file for the rest).')
-    directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(caller.root)
+    mine, _ = _mine(caller, files)
+    own, unavailable = own_process(caller, state_of)
+    if own is None or not (own.session_id == caller.session_id
+                           or (mine is not None and own.session_id in mine.former_ids)):
+        raise Refusal(PEER_UNPROVEN)
+    if unavailable:
+        say_unavailable()  # D1a: chain unreadable -> env identity, the conversation match still applied
+    directory = build_directory(root, env, now, state_of, caller=caller)
     who = resolve_session(directory, session or '', files=files, antigravity=True,
                           follow_merged=True)  # spec D4: an outside row's backlog (AG, Pi)
     if holder is not None and who.session_id == holder.session_id:
@@ -145,7 +157,6 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
     line, text = _trim_job(job, text)
     text = _cut_text(text, "the rest is in the sender's conversation")
     joins = _project_named(caller, project)
-    mine, _ = _mine(caller, files)
     key = park_key(who.session_id, directory.files.get(who.session_id) or files.get(who.session_id))  # as the queue
     sender_name = directory.display.get(directory.aliases.get(caller.session_id, caller.session_id)) or \
         caller.session_id[:8]

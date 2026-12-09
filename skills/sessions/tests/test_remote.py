@@ -8,10 +8,13 @@ from datetime import timedelta
 import pytest
 
 import sessions
+import sessions_coordination
 import sessions_remote
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file, crew, me, project,
                      put_file, read_file, write_record)
 from sessions_base import ACTIVE_MINUTES, _clock, DATABASE, Refusal, _stamp, State
+from sessions_coordination import project_coordinator
+from sessions_directory import find_caller
 
 NOT_REMOTE = 'Not remote: ask in your window.\n'
 
@@ -138,6 +141,47 @@ def test_hook_without_claude_pid_never_denies_a_conversation_with_no_record(crew
     bare = {'CLAUDE_CONFIG_DIR': str(crewed)}
     assert hook(crewed, json.dumps({'session_id': SID_D}), env=bare) == 0
     assert capsys.readouterr().out == ''
+
+
+# -- is_holder stays routing (j260 spec D2): a hook's env may lack CLAUDE_PID -------------------------------------
+
+def holds(root, monkeypatch, sid, pid=None):
+    """is_holder as the hook asks it: without CLAUDE_PID the folder is the working directory."""
+    monkeypatch.chdir(project(root))
+    env = {'CLAUDE_CONFIG_DIR': str(root), 'CLAUDE_CODE_SESSION_ID': sid}
+    if pid is not None:
+        env['CLAUDE_PID'] = str(pid)
+    caller = find_caller(root, env)
+    return sessions_remote.is_holder(caller, project_coordinator(caller.root), alive)
+
+
+def chain(monkeypatch, state):
+    monkeypatch.setattr(sessions_coordination, 'CHAIN', lambda pid, caller: state)
+
+
+def test_is_holder_own_none_chain_true_is_true(crewed, monkeypatch):
+    asked = []
+    monkeypatch.setattr(sessions_coordination, 'CHAIN', lambda pid, caller: asked.append(pid) is None and pid == 102)
+    assert holds(crewed, monkeypatch, SID_A) is True  # guns' conversation, but the hook runs in the holder's chain
+    assert asked == [102]
+
+
+def test_is_holder_own_none_chain_false_no_record_is_none(crewed, monkeypatch):
+    chain(monkeypatch, False)
+    assert holds(crewed, monkeypatch, SID_D) is None  # a /clear's new id has no record yet: never deny
+
+
+def test_is_holder_own_none_chain_none_falls_to_conversation(crewed, monkeypatch):
+    chain(monkeypatch, None)
+    assert holds(crewed, monkeypatch, SID_A) is False
+    assert holds(crewed, monkeypatch, SID_C) is True
+
+
+def test_is_holder_other_record_is_false_chain_not_consulted(crewed, monkeypatch):
+    def consulted(pid, caller):
+        pytest.fail("CHAIN consulted although the caller's own record is known")
+    monkeypatch.setattr(sessions_coordination, 'CHAIN', consulted)
+    assert holds(crewed, monkeypatch, SID_A, pid=100) is False
 
 
 def test_the_deny_says_an_at_pc_question_waits_for_the_users_return():
