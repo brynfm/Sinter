@@ -381,8 +381,8 @@ class OpenRequests {
   // The coordinator's close ask (close.json, `text`) for an opened terminal's session: fresh, its terminal here, claimed
   // (`claim`, CloseAsks'), still marked auto close on a fresh board (review I4, as the tab close), not in use (the active
   // terminal of a focused window: the last instant), then its tmux session killed (review I1: closing the client leaves
-  // claude running) and the terminal disposed. A stale one: claimed, dropped. False: no terminal of it here, nothing
-  // claimed (CloseAsks tries its Claude tab; review M2).
+  // claude running) and the terminal disposed; a failed kill (T6-RR-m4): terminal and entry kept, false. A stale one:
+  // claimed, dropped. False: no terminal of it here, nothing claimed (CloseAsks tries its Claude tab; review M2), or the kill failed.
   async closeAsked(text        , id        , folder        , claim               )                   {
     const terminal = await this.terminalOf(id)
     if (!terminal) return false
@@ -403,7 +403,10 @@ class OpenRequests {
     }
     const pid = await terminal.processId
     const session = pid === undefined ? undefined : this.opened()[String(pid)]?.tmux
-    if (session) await this.host.exec('tmux', ['kill-session', '-t', session])
+    if (session && !await this.host.exec('tmux', ['kill-session', '-t', session])) {
+      this.host.status(`Could not stop ${terminal.name}: not closed.`) // claude would run on, detached: keep terminal and entry
+      return false
+    }
     terminal.dispose()
     await this.forget(pid)
     this.host.forgetOpened(id, folder)

@@ -292,6 +292,21 @@ test('review I1: a coordinator close of a tmux-wrapped terminal kills its tmux s
   assert.deepEqual(host.state.get('sinter.openedTerminals'), {})
 })
 
+test('T6-RR-m4: a failed tmux kill keeps the terminal and its map entry, says so, and answers false', async () => {
+  host.platform = 'linux'
+  host.hasTmux = () => true
+  const requests = await openOne()
+  const entry = { id: UUID, name: 'Claude: weapons (opened)', tmux: 'acme-weapons-5061669f' }
+  host.exec = (file, args) => { ran.push([file, args]); return Promise.resolve(false) } // childProcess stand-in: kill fails
+  said.length = 0
+  assert.equal(await requests.closeAsked(closeText(), UUID, folder, () => true), false)
+  assert.deepEqual(ran, [['tmux', ['kill-session', '-t', 'acme-weapons-5061669f']]])
+  assert.equal(host.window.terminals[0].disposed, 0)
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), { 4242: entry })
+  assert.deepEqual(forgotten, [])
+  assert.deepEqual(said, ['Could not stop Claude: weapons (opened): not closed.'])
+})
+
 test('review I1: a plain opened terminal runs no tmux on close', async () => {
   const requests = await openOne()
   assert.deepEqual(host.state.get('sinter.openedTerminals'), { 4242: { id: UUID, name: 'Claude: weapons (opened)' } })
