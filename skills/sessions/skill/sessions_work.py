@@ -24,7 +24,8 @@ from sessions_files import (
     asks_on_user, once_saved, stuck_on_user, _input_text, last_job_id, load_session_files, _own_key, _reading,
     SessionFile, _unlink_once_saved, _unlink_text_file_once_saved, _writing)
 from sessions_coordination import (
-    Coordinator, holder_record, _next_queue_id, project_coordinator, _queue_data, queued_for, _save_coordinator)
+    Coordinator, coordinator_process, holder_record, _next_queue_id, project_coordinator, _queue_data, queued_for,
+    _save_coordinator, say_unavailable)
 from sessions_directory import build_directory, Caller, _holder_name, _mine, _owner_name, _session_caller
 from sessions_resolve import resolve_session
 from sessions_project_commands import (
@@ -58,7 +59,10 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     if coordinator is None:
         raise Refusal("This project has no coordinator: queue records work in a project that has one (/sessions, §8).")
     holder = holder_record(coordinator, caller.records, state_of)
-    if holder is None or caller.own is None or holder.pid != caller.own.pid:
+    proven = coordinator_process(caller, coordinator, state_of)  # spec D1: a forged CLAUDE_PID takes no branch here
+    if proven is None:
+        say_unavailable()  # D1a: chain unreadable -> env identity, as before (filing passes)
+    if proven is False or holder is None:
         return _queue_for_peer(root, env, now, caller, coordinator, holder, session, job, text_file, drop, state_of,
                                project, phase, text)
     directory = build_directory(root, env, now, state_of, caller=caller)

@@ -22,8 +22,9 @@ from sessions_base import (
 from sessions_pace import places_now
 from sessions_files import load_session_files, once_saved, _reading, SessionFile
 from sessions_coordination import (
-    Budget, _budget, clearance, Coordinator, Day, _day_data, Grant, grant_for, holder_record, _pause_text,
-    plan_items, _plan_named, project_coordinator, _save_coordinator, _spent_text, _tomorrow)
+    Budget, _budget, BY_PROCESS, clearance, Coordinator, coordinator_process, Day, _day_data, Grant, grant_for,
+    _pause_text, plan_items, _plan_named, project_coordinator, _save_coordinator, say_unavailable, _spent_text,
+    _tomorrow)
 from sessions_directory import (
     build_directory, Caller, Directory, find_caller, _holder_name, _mine, outside_stand_ins, Row, _session_caller)
 from sessions_resolve import resolve_session
@@ -40,9 +41,12 @@ TASK_HANDLE = re.compile(r'\bj(\d+)\b')  # a job named in grant's --tasks (coord
 
 def _is_coordinator(caller: Caller, coordinator: Coordinator,
                     state_of: Callable[[int, int | None], State] = process_state) -> bool:
-    """The caller is the running holder of its project's coordinator role."""
-    holder = holder_record(coordinator, caller.records, state_of)
-    return holder is not None and caller.own is not None and holder.pid == caller.own.pid
+    """The caller is the role holder's process, proven by its process chain (spec D1). Chain unreadable: identity by
+    environment, as before, said once (D1a)."""
+    found = coordinator_process(caller, coordinator, state_of)
+    if found is None:
+        say_unavailable()
+    return found is not False
 
 
 def _as_coordinator(root: Path, env: Mapping[str, str],
@@ -57,7 +61,7 @@ def _as_coordinator(root: Path, env: Mapping[str, str],
         raise Refusal(f"This project has no coordinator: {what} {are} the coordinator's (/sessions, §8).")
     if not _is_coordinator(caller, coordinator, state_of):
         raise Refusal(f"{what} {are} the coordinator's, and {_holder_name(root, coordinator, caller.records)} "
-                      'is the coordinator, not this session.')
+                      f'is the coordinator, not this session. {BY_PROCESS}')
     return caller, coordinator
 
 

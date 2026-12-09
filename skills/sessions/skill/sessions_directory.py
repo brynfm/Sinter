@@ -31,7 +31,8 @@ from sessions_strays import agy_above, claude_above, Process, read_processes
 from sessions_pi_caller import (  # noqa: F401 - re-exported: spec D2 puts it beside antigravity_decision
     PiContext, pi_allowed, pi_context, pi_project, project_main_tree)
 from sessions_coordination import (
-    Coordinator, holder_record, holder_running, load_coordinator, project_coordinator, _queued_of)
+    Coordinator, coordinator_process, holder_record, holder_running, load_coordinator, project_coordinator,
+    _queued_of, say_unavailable)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -731,9 +732,13 @@ def _coordinator_refusal(root: Path, caller: Caller,
     current = load_coordinator(caller.root)
     if current is None:
         return None
-    record = holder_record(current, caller.records, state_of)
-    if record is None or record.pid == caller.own.pid:
-        return None  # no holder runs, or this process holds it already (after /clear, or a restart)
+    if holder_record(current, caller.records, state_of) is None:
+        return None  # no holder runs
+    found = coordinator_process(caller, current, state_of)  # spec D1, G1: the holder's pid alone proves nothing
+    if found is None:
+        say_unavailable()  # D1a: chain unreadable -> env identity, as before
+    if found is not False:
+        return None  # this process holds it already (after /clear, or a restart)
     return (f"{_holder_name(root, current, caller.records)} is this project's coordinator and is running: "
             'only one at a time.')
 

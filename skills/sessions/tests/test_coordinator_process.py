@@ -1,11 +1,13 @@
 """j260 D1, D1a, D7: the caller's process chain as a tri-state, and the one coordinator check built on it."""
 import ast
+import inspect
 import subprocess
 from pathlib import Path
 
 import pytest
 
 import sessions_coordination as coordination
+import sessions_external as external
 import sessions_process_chain as chain
 from helpers import SID_A, SID_B, SID_C, START
 from sessions_base import FILETIME_PER_SECOND, Record, State
@@ -184,6 +186,9 @@ def test_chain_seam_never_imported_by_name():
                     for alias in node.names):
                 found.append(f'{path.name}:{node.lineno}')
     assert found == []
+    # I1: a default bound to a real walker at def time would bypass the seam too
+    for function in (external.run_external, external.run_release, external._coordinator_caller):
+        assert inspect.signature(function).parameters['in_chain'].default is None, function.__name__
 
 
 @pytest.mark.parametrize('pid', [100, 200])

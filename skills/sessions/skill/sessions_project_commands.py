@@ -17,7 +17,8 @@ from sessions_base import (
     JOB_HANDLE, _line, LINE_MAX, _one_line, _parse_stamp, process_state, Record, Refusal, _stamp, State, _text_line,
     Who)
 from sessions_files import load_session_files, _own_key, project_gates, _reading, SessionFile, _writing
-from sessions_coordination import holder_record, project_coordinator, _today_start
+from sessions_coordination import (
+    coordinator_process, holder_record, project_coordinator, say_unavailable, _today_start)
 from sessions_directory import build_directory, Caller, Directory, _mine, _owner_name, _session_caller
 from sessions_resolve import resolve_session
 
@@ -91,8 +92,12 @@ def _role_holder(caller: Caller, state_of: Callable[[int, int | None], State]) -
 
 
 def _is_coordinator(caller: Caller, state_of: Callable[[int, int | None], State]) -> bool:
-    holder = _role_holder(caller, state_of)
-    return holder is not None and caller.own is not None and holder.pid == caller.own.pid
+    """The role holder's process, proven by its chain (spec D1); chain unreadable: by environment, said once."""
+    coordinator = project_coordinator(caller.root)
+    found = coordinator_process(caller, coordinator, state_of) if coordinator is not None else False
+    if found is None:
+        say_unavailable()
+    return found is not False
 
 
 def _project_row(conn: store.Connection | None, number: int) -> sqlite3.Row:

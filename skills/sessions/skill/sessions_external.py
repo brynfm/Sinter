@@ -16,15 +16,14 @@ import sessions_store as store  # beside this script: the project's sessions dat
 from sessions_base import (  # TEXT_MAX: one cap for every filed text; the mod's FILED_TEXT_MAX matches (test_mod_parity)
     AGREEMENT, _clock, JOB_HANDLE, NOT_SET_UP, process_state, Refusal, ROLE_UNREADABLE, State, _stamp, TEXT_MAX, Who)
 from sessions_outside_rows import harness_of, is_outside, PI, PI_HARNESS, state_folder
-from sessions_coordination import Coordinator, holder_record, _holds_role, project_coordinator, _tidied_queue
+from sessions_coordination import (
+    Chain, Coordinator, coordinator_process, holder_record, _holds_role, project_coordinator, _tidied_queue)
 from sessions_day import _take_back
 from sessions_directory import build_directory, Caller, find_caller, _session_caller
 from sessions_resolve import resolve_session, UnknownSession
 from sessions_files import _input_text, load_session_files, _reading, _writing
 from sessions_park import park_key, park_of
-from sessions_remote import is_holder
 from sessions_store import sanitize, title_of, TITLE_MAX, UNTITLED  # the store re-cleans each outside title it reads
-from sessions_process_chain import in_process_chain
 import sessions_wake_file as wake_file  # write_wake read at call time: the seam tests replace
 
 OPEN_PER_NAME = 20  # open externals (uncleared or cleared, not done or dropped: spec D3) one outside name may hold
@@ -168,10 +167,11 @@ SELF_CLEAR = ('j{id} is filed for you, the coordinator: you never clear your own
 
 def run_external(root: Path, env: Mapping[str, str], now: datetime, action: str | None, name_or_job: str | None,
                  state_of: Callable[[int, int | None], State] = process_state,
-                 in_chain: Callable[[int], bool] = in_process_chain, force: bool = False) -> int:
+                 in_chain: Callable[[int], bool] | None = None, force: bool = False) -> int:
     """`external`: the outside names that may file work here; alone it lists them (anyone, a session or not). add,
     remove: the coordinator's session only, and only from inside its process chain (security review I2: the env
-    routes, the chain proves). `in_chain`: the seam tests replace. release: run_release."""
+    routes, the chain proves). `in_chain`: a test's override; None = sessions_coordination.CHAIN. release:
+    run_release."""
     if force and action != 'release':
         raise Refusal('--force goes with external release only.')
     if action is None:
@@ -266,22 +266,22 @@ def _list_names(root: Path, env: Mapping[str, str]) -> int:
 
 
 def _coordinator_caller(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | None], State],
-                        in_chain: Callable[[int], bool]) -> Caller:
-    """An admin verb's caller: a session (no env: refused) that holds the coordinator role (is_holder) and whose
-    process chain holds the coordinator's live process."""
+                        in_chain: Callable[[int], bool] | None = None) -> Caller:
+    """An admin verb's caller: a session (no env: refused) proven the coordinator role holder's process (spec D1,
+    `is True` only: chain unreadable refused). `in_chain`: a test's override of the seam; None = module CHAIN (I1)."""
     caller = _session_caller(root, env, unreadable=ROLE_UNREADABLE)
     coordinator = project_coordinator(caller.root)
     if coordinator is None:
         raise Refusal(NO_COORDINATOR)
-    holder = holder_record(coordinator, caller.records, state_of)
-    if holder is None or is_holder(caller, coordinator, state_of) is not True or not in_chain(holder.pid):
+    chain: Chain | None = None if in_chain is None else (lambda pid, _caller: in_chain(pid))
+    if coordinator_process(caller, coordinator, state_of, chain=chain) is not True:
         raise Refusal(ADMIN_ONLY)
     return caller
 
 
 def run_release(root: Path, env: Mapping[str, str], now: datetime, name: str, force: bool,
                 state_of: Callable[[int, int | None], State] = process_state,
-                in_chain: Callable[[int], bool] = in_process_chain) -> int:
+                in_chain: Callable[[int], bool] | None = None) -> int:
     """`external release antigravity:<role>` or `pi:<role>` (AG spec D2, Pi D7), the coordinator's on the user's word:
     the bound outside row's name cleared, the row kept, its grant taken back, its open jobs to the coordinator's
     backlog. Refused while one has started (a start row naming its title or handle), unless `force`: then it moves

@@ -619,10 +619,11 @@ def test_a_switch_that_changes_nothing_opens_no_write_transaction(crewed, monkey
     def no_write(project_root):
         raise AssertionError('a write transaction was opened')
 
+    real = sessions_remote._writing
     monkeypatch.setattr(sessions_remote, '_writing', no_write)
     assert remote(crewed, 'off') == 0
     assert 'already off' in capsys.readouterr().out
-    monkeypatch.undo()
+    monkeypatch.setattr(sessions_remote, '_writing', real)  # never undo(): it drops conftest's seams (CHAIN) too
     remote(crewed, 'on')
     capsys.readouterr()
     monkeypatch.setattr(sessions_remote, '_writing', no_write)

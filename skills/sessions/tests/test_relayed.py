@@ -11,6 +11,7 @@ import sessions_files
 import sessions_handover
 import sessions_merge_proof as proof
 import sessions_base
+import sessions_coordination
 import sessions_relayed
 import sessions_store as store
 from helpers import NOW, SID_A, SID_B, SID_C, alive, answer, me, project, put_file, refuse_database
@@ -312,6 +313,32 @@ def test_a_relay_over_an_unread_answer_says_it_replaced_it(crewed, capsys):
 def test_a_typed_prompt_elsewhere_marks_nothing(crewed):
     relayed(crewed)
     typed(crewed, sid=SID_A, pid=100)
+    assert [row['typed_after'] for row in logged(crewed)] == [None]
+
+
+def test_spoke_typed_forged_pid_marks_no_relayed_rows(crewed, monkeypatch):
+    """j260 D1: `spoke --typed` under the holder's CLAUDE_PID from outside its process chain hides no relayed line."""
+    relayed(crewed)
+    monkeypatch.setattr(sessions_coordination, 'CHAIN', lambda pid, caller: False)
+    typed(crewed)
+    assert [row['typed_after'] for row in logged(crewed)] == [None]
+
+
+def test_spoke_typed_chain_none_marks_no_relayed_rows(crewed, monkeypatch):
+    """Chain unreadable: the stamp needs a proven holder (`is True`); the line stays (fail-safe)."""
+    relayed(crewed)
+    monkeypatch.setattr(sessions_coordination, 'CHAIN', lambda pid, caller: None)
+    typed(crewed)
+    assert [row['typed_after'] for row in logged(crewed)] == [None]
+
+
+def test_spoke_typed_own_none_marks_nothing(crewed):
+    """m2: no CLAUDE_PID yet (before the mod knows its pid): no own record, no stamp, where the conversation once
+    sufficed."""
+    relayed(crewed)
+    env = {'CLAUDE_CONFIG_DIR': str(crewed), 'CLAUDE_CODE_SESSION_ID': SID_C}
+    assert sessions_handover.run_spoke(crewed, env, at(1), typed=True, state_of=alive,
+                                       arguments_of=lambda pid: None) == 0
     assert [row['typed_after'] for row in logged(crewed)] == [None]
 
 

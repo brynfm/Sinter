@@ -28,7 +28,7 @@ from sessions_files import (
     Ask, ASK_NAME, ASK_WORD, ask_key, asks_on_user, Entry, _folded, free_text, key_of, _input_text, last_ask_id, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
     _still_in, _unlink_text_file_once_saved, _unprintable, write_session_file, _writing)
 from sessions_coordination import (
-    Coordinator, grant_for, _holds_role, _my_queued, OwnJob, project_coordinator)
+    Coordinator, coordinator_process, grant_for, _holds_role, _my_queued, OwnJob, project_coordinator)
 from sessions_day import _as_coordinator, _clearance_of, _grant_to
 from sessions_external import frame_external, post_reverse, reverse_note
 from sessions_park import park_of
@@ -374,8 +374,9 @@ def run_spoke(root: Path, env: Mapping[str, str], now: datetime, typed: bool = F
         _unstick_answered(payload, (item['why'] for item in turns))
     _write_own(caller, payload, previous, 'note that the user spoke')
     coordinator = project_coordinator(caller.root) if typed else None
-    if coordinator is not None and sessions_remote.is_holder(caller, coordinator, state_of) is True:
-        # j377 G10: the user is at the coordinator window; the next board shows the lines as seen.
+    if coordinator is not None and coordinator_process(caller, coordinator, state_of) is True:
+        # j377 G10: the user is at the coordinator window; the next board shows the lines as seen. Proven by
+        # process (j260 D1): a forged CLAUDE_PID, an unreadable chain or no own record yet leaves them unseen.
         sessions_relayed.mark_typed_quietly(caller.root, _stamp(now))
     if typed and caller.own is not None and caller.own.kind == 'interactive' and sessions_remote.read_remote(
             caller.root).on:
