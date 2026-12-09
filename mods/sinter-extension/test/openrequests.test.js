@@ -362,3 +362,67 @@ test('final review I1: the launch terminal shows, focus kept, on a request and o
   await openOne()
   assert.equal(fs.readFileSync(marker('started'), 'utf8'), '4242')
 })
+
+// ---- final review I2: a revived terminal (full quit + restart) runs under a new process id ----------------------------
+
+const NAME = 'Claude: weapons (opened)'
+const OTHER = 'bb0a6b62-1f0c-4d8f-9b4e-3c5d7a9e1b2f'
+const revived = (pid, shellArgs, name = NAME) => ({ name, processId: Promise.resolve(pid), dispose() {},
+  ...(shellArgs === undefined ? {} : { creationOptions: { name, shellPath: 'python', shellArgs } }) })
+const tmuxArgs = id => ['new-session', '-A', '-s', 'acme-weapons-5061669f', '-c', project, 'env', '-u', 'CLAUDE_CONFIG_DIR',
+  'python3', script(), 'launch', id]
+
+test('final review I2: a revived opened terminal is re-keyed by its launch argv and name: close and seen reach it', async () => {
+  await host.state.update('sinter.openedTerminals', { 4242: { id: UUID, name: NAME } })
+  const terminal = revived(5151, [script(), 'launch', UUID])
+  host.window.terminals.push(terminal)
+  const requests = new OpenRequests(host)
+  assert.equal(await requests.terminalOf(UUID), terminal)
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), { 5151: { id: UUID, name: NAME } }) // the old id gone
+  host.window.activeTerminal = terminal
+  requests.terminalFocused(terminal)
+  assert.equal(await requests.activeSession(), UUID)
+})
+
+test('final review I2: tmux argv (launch after env ...) rebinds; with no creationOptions, the one entry of its name does', async () => {
+  const tmuxEntry = { id: UUID, name: NAME, tmux: 'acme-weapons-5061669f' }
+  await host.state.update('sinter.openedTerminals', { 4242: tmuxEntry })
+  const wrapped = revived(5151, tmuxArgs(UUID))
+  host.window.terminals.push(wrapped)
+  assert.equal(await new OpenRequests(host).sessionOf(wrapped), UUID)
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), { 5151: tmuxEntry })
+  host.window.terminals.length = 0
+  await host.state.update('sinter.openedTerminals', { 4242: { id: UUID, name: NAME } })
+  const bare = revived(6161) // VS Code gave no creationOptions
+  host.window.terminals.push(bare)
+  assert.equal(await new OpenRequests(host).sessionOf(bare), UUID)
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), { 6161: { id: UUID, name: NAME } })
+})
+
+test('final review I2: a stranger never rebinds and the map stays', async () => {
+  const kept = { 4242: { id: UUID, name: NAME } }
+  await host.state.update('sinter.openedTerminals', kept)
+  const requests = new OpenRequests(host)
+  for (const stranger of [
+    revived(5151, [script(), 'launch', OTHER]), // its name, another session's argv
+    revived(5152, ['-NoLogo']), // its name, an argv naming no launch
+    revived(5153, [script(), 'launch', UUID], 'Claude: ships (opened)'), // its argv, another name
+    revived(4242, undefined, 'pwsh'), // the old process id came round again, another name
+  ]) {
+    host.window.terminals.length = 0
+    host.window.terminals.push(stranger)
+    assert.equal(await requests.sessionOf(stranger), null, `${stranger.name} ${stranger.creationOptions?.shellArgs}`)
+  }
+  host.window.terminals.length = 0
+  const original = revived(4242, [script(), 'launch', UUID])
+  const second = revived(5154, [script(), 'launch', UUID])
+  host.window.terminals.push(original, second) // the old id's terminal still runs: never taken from it
+  assert.equal(await requests.sessionOf(second), null)
+  assert.equal(await requests.sessionOf(original), UUID)
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), kept)
+  await host.state.update('sinter.openedTerminals', { 4242: { id: UUID, name: NAME }, 4343: { id: OTHER, name: NAME } })
+  host.window.terminals.length = 0
+  const bare = revived(6161) // no creationOptions and two sessions under its name: neither
+  host.window.terminals.push(bare)
+  assert.equal(await requests.sessionOf(bare), null)
+})

@@ -5,7 +5,8 @@
 // read from the request. `open-<uuid>.started` (pid) or `.failed` answers Python. The terminal's process id maps to the
 // session and the terminal's name in workspaceState, which a window reload keeps (same process): CloseAsks closes such
 // a terminal, SeenStamp stamps the active one seen. Both must match: an entry whose terminal ended unseen (VS Code
-// quit) never takes a later terminal that got its process id. Kept apart from `vscode` (all injected): plain Node tests.
+// quit) never takes a later terminal that got its process id. A terminal VS Code revives after a full quit runs under
+// a new id: rebind moves its entry (final review I2). Kept apart from `vscode` (all injected): plain Node tests.
 // Seen: only while the opened terminal is in front and focused (review I3: activeTerminal alone = last focused).
 'use strict'
 
@@ -136,6 +137,17 @@ const launchOptions = (request             , env     , platform        , home   
   if (platform === 'win32' || !tmux) return { ...base, shellPath: launch[0], shellArgs: launch.slice(1) }
   const account = typeof config === 'string' ? [`${KEPT_ENV}=${config}`] : ['-u', KEPT_ENV]
   return { ...base, shellPath: 'tmux', shellArgs: ['new-session', '-A', '-s', tmuxSession(request), '-c', request.cwd, 'env', ...account, ...launch] }
+}
+
+// The session a terminal's argv starts (creationOptions.shellArgs ending `launch <uuid>`: plain, or after tmux's
+// `env ...`); undefined: VS Code gave no argv; null: an argv naming none.
+const launchedId = (terminal          )                            => {
+  const options = terminal.creationOptions
+  const args = options ? options.shellArgs : undefined
+  if (args === undefined) return undefined
+  const words            = typeof args === 'string' ? args.trim().split(/\s+/) : Array.isArray(args) ? args : []
+  const [verb, id] = words.slice(-2)
+  return verb === 'launch' && typeof id === 'string' && SESSION_ID.test(id) ? id : null
 }
 
 class OpenRequests {
@@ -305,7 +317,7 @@ class OpenRequests {
     await this.host.state.update(OPENED_TERMINALS, map)
   }
 
-  // The session an opened terminal runs; null: not one this window opened.
+  // The session an opened terminal runs; null: not one this window opened. A miss tries rebind.
   async sessionOf(terminal                      )                         {
     if (!terminal) return null
     let pid
@@ -314,8 +326,39 @@ class OpenRequests {
     } catch {
       return null
     }
-    const entry = pid === undefined ? undefined : this.opened()[String(pid)]
-    return entry && entry.name === terminal.name ? entry.id : null
+    if (pid === undefined) return null
+    const entry = this.opened()[String(pid)]
+    return entry && entry.name === terminal.name ? entry.id : this.rebind(terminal, pid)
+  }
+
+  // A terminal VS Code revived after a full quit (final review I2): its entry sits under a process id no live terminal
+  // has. Taken by its name and the session its launch argv names (launchedId); with no argv from VS Code, by its name
+  // alone when that names one session. Every such entry moves to `pid`. Else null: a stranger never matches.
+  async rebind(terminal          , pid        )                         {
+    const launched = launchedId(terminal)
+    if (launched === null) return null
+    const live = new Set        ()
+    for (const other of [...this.host.window.terminals]) {
+      try {
+        const otherPid = await other.processId
+        if (otherPid !== undefined) live.add(String(otherPid))
+      } catch {
+        // ended: not live
+      }
+    }
+    const map = this.opened()
+    const stale = Object.entries(map).filter(([key, entry]) => !live.has(key) && entry.name === terminal.name
+      && (launched === undefined || entry.id === launched))
+    if (stale.length === 0 || new Set(stale.map(([, entry]) => entry.id)).size !== 1) return null
+    for (const [key] of stale) delete map[key]
+    const [, entry] = stale[stale.length - 1]
+    map[String(pid)] = entry
+    try {
+      await this.host.state.update(OPENED_TERMINALS, map)
+    } catch {
+      // not saved: matched now, tried again next time
+    }
+    return entry.id
   }
 
   // A session the map holds: its close ask is this module's (sync: CloseAsks decides at once).
