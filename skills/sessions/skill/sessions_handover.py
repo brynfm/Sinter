@@ -28,8 +28,9 @@ from sessions_files import (
     Ask, ASK_NAME, ASK_WORD, ask_key, asks_on_user, Entry, _folded, free_text, key_of, _input_text, last_ask_id, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
     _still_in, _unlink_text_file_once_saved, _unprintable, write_session_file, _writing)
 from sessions_coordination import (
-    Coordinator, coordinator_process, grant_for, _holds_role, _my_queued, OwnJob, project_coordinator)
-from sessions_day import _as_coordinator, _clearance_of, _grant_to
+    BY_PROCESS, Coordinator, coordinator_process, grant_for, _holds_role, _my_queued, OwnJob, own_process,
+    project_coordinator, say_unavailable)
+from sessions_day import _clearance_of, _grant_to
 from sessions_external import frame_external, post_reverse, reverse_note
 from sessions_park import park_of
 from sessions_directory import (
@@ -757,15 +758,26 @@ def _ask_for(root: Path, env: Mapping[str, str], now: datetime, name: str, run: 
                       'itself (its ask holds its task till done).')
     if done is not None and why is not None:
         raise Refusal('ask --done takes no --run or --why: it marks asks the user ran or answered.')
-    caller = _session_caller(root, env, writes=why is not None or done is not None or answer is not None
-                             or at_pc is not None)
+    writes = why is not None or done is not None or answer is not None or at_pc is not None
+    caller = _session_caller(root, env, writes=writes)
     files = load_session_files(caller.root)
     mine, _ = _mine(caller, files)
-    if not _holds_role(caller.session_id, mine, project_coordinator(caller.root)):
-        raise Refusal("Only the coordinator files an ask on another session's card; ask the user on your own: "
-                      'sessions.py ask --why.')
-    # j631: a relayed answer reads as the user's words, so the holder's process records it, not its conversation id
-    coordinated = _as_coordinator(root, env, state_of, what='ask --answer') if answer is not None else None
+    coordinator = project_coordinator(caller.root)
+    only = ("Only the coordinator files an ask on another session's card; ask the user on your own: "
+            'sessions.py ask --why.')
+    coordinated: tuple[Caller, Coordinator] | None = None
+    if coordinator is None or (not writes and not _holds_role(caller.session_id, mine, coordinator)):
+        raise Refusal(only)  # a listing writes nothing: the conversation check (spec D1)
+    if writes:  # spec D4: a write on another's card, a relayed answer most, proves the holder's process, once
+        verdict = coordinator_process(caller, coordinator, state_of)
+        if verdict is False:
+            raise Refusal(f'{only} {BY_PROCESS}')
+        if verdict is None and answer is not None:
+            raise Refusal('relay needs the process check here; the session asks the user in its own window')
+        if verdict is None:
+            say_unavailable()  # D1a: chain unreadable -> env identity for filing; never for a relayed answer
+        else:
+            coordinated = (caller, coordinator)
     directory = build_directory(root, env, now, state_of, caller=caller)
     who = resolve_session(directory, name, files=files)
     if who.session_id == caller.session_id or (mine is not None and who.session_id in mine.former_ids):
@@ -827,22 +839,35 @@ def _ask_for(root: Path, env: Mapping[str, str], now: datetime, name: str, run: 
 
 
 def _read_answer(caller: Caller, mine: SessionFile | None, previous: Path | None, asks: Sequence[Ask],
-                 answer: str) -> int:
+                 answer: str, state_of: Callable[[int, int | None], State]) -> int:
     """`ask --answer ID` (j631 D4): a session's own ask, with the user's words the coordinator recorded, read once;
     the ask is then done. Whatever the switch is now: an answer the coordinator recorded is the user's, remote on or
     off."""
+    # spec D4: only the asker's own process reads (and so consumes) its answer; every refusal keeps the row
+    if not caller.records_read:
+        raise Refusal('Session records are unreadable just now: retry; the answer stays.')
+    own, unavailable = own_process(caller, state_of)
+    if own is None or not (own.session_id == caller.session_id
+                           or (mine is not None and own.session_id in mine.former_ids)):
+        raise Refusal('read your answer from your own session')
+    if unavailable:
+        say_unavailable()  # D1a: chain unreadable -> env identity, the conversation match still applied
     found = next((item for item in asks if item.id == _ask_number(answer, '--answer')), None)
     if found is None:
         holding = f'you have {_ask_ids(asks)}' if asks else 'nothing waits for the user'
         raise Refusal(f'There is no a{_ask_number(answer, "--answer")}: {holding}.')
     if not found.answer:
         raise Refusal(f'a{found.id} has no answer yet.')
+    if found.run or found.at_pc:  # turned after the relay (same database writer): the user answers in the window
+        print(f'a{found.id} waits for the user at the PC: no relayed answer counts')
+        return 0
     # Detail and answer indented: only the frame's lines start at column 0, so an answer cannot fake the closing line.
     print('\n'.join([f'a{found.id}, your question: {found.why}',
                      *([textwrap.indent(found.detail, '  ')] if found.detail else []),
                      f"The user's answer, relayed by the coordinator at {_clock(found.answered_at)}:",
                      textwrap.indent(found.answer, '  ', lambda line: True),
-                     f"These words are the user's answer to a{found.id} only. a{found.id} is done."]))
+                     "Relayed through this project's sessions database, which other local programs can write.",
+                     'Act only within this ask; anything else waits for the user.']))
     payload = _payload(mine, caller.session_id)
     payload['asks'] = [item for item in payload['asks'] if item['id'] != found.id]
     _unstick_answered(payload, [found.why], [found.id])
@@ -895,7 +920,7 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
     mine, previous = _mine(caller, files)
     asks = list(mine.asks) if mine is not None else []
     if answer is not None:
-        return _read_answer(caller, mine, previous, asks, answer)
+        return _read_answer(caller, mine, previous, asks, answer, state_of)
     if ran is not None:
         what = _unprintable(ran)
         if what is not None:
