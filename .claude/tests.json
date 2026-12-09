@@ -180,7 +180,7 @@
       "paths": ["skills/sessions/**"],
       "inputs": ["skills/testing/skill/**", "mods/coordinator/hooks/board.ts", "mods/coordinator/hooks/jobs.ts",
                  "mods/coordinator/roadmap/**", "mods/coordinator/hooks/**", "mods/coordinator/dashboard/**",
-                 "mods/coordinator/scripts/**", "mods/coordinator/types/**",
+                 "mods/coordinator/scripts/**", "mods/coordinator/types/**", "mods/guard/hooks/dbwrite.ts",
                  "mods/sinter-extension/fonts/**", "rules/sandbox.md",
                  "skills/project-analysis/skill/**", "skills/project-design/skill/**",
                  "skills/production-change/skill/**", "skills/project-report/skill/**",
