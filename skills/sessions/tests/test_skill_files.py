@@ -618,3 +618,12 @@ def test_bug_reports_find_their_owner_in_bug_owners_md():
     assert 'Never ask the user defect-check questions.' in coordinator
     assert "Find a report's owner, cheapest first; stop once clear" in owners
     assert 'A bug that stops use goes first' in owners and 'suggest a session (coordinator.md §8)' in owners
+
+
+def test_suggest_md_step_6_says_the_opened_terminal_runs_launch_and_the_manual_text_goes_out_as_printed():
+    # j404 T9 review I1/M1: `launch` is the opened terminal's command (never run from a session's own Bash); the
+    # `manual:` text carries the exact steps (the brief copy's one line), so the coordinator relays it, not a paraphrase.
+    step_6 = ' '.join(text('suggest.md').split('6. **On the user')[1].split())
+    assert 'The opened terminal runs `sessions.py launch <uuid>`; never run it yourself' in step_6
+    assert 'give the user the `manual:` text as printed' in step_6 and 'paste the prompt' not in step_6
+    assert all(len(line) <= 120 for line in text('suggest.md').split('6. **On the user')[1].splitlines())

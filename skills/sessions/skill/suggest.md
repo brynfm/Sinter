@@ -103,8 +103,9 @@ the script in this folder, as in SKILL.md.
 
 6. **On the user's yes:** `sessions.py space add ... --dry-run` (or `change`), show it, then without `--dry-run`.
    Per session: write its starter prompt to a file, run `sessions.py open --name <name> --brief-file <file>`
-   (`--model` opus, sonnet, haiku or opusplan; never Fable; `--dry-run` shows route and argv). It opens the session in
-   the project folder itself (one opened inside a single repository's folder is
-   that repository's project, with its own board), named and briefed, listed under you. Output starting `manual:` = it could not open one: give the user
-   its steps (new session in the project folder, name it, paste the prompt). `sessions.py launch <uuid>` resumes or
-   first-runs it. Never message sessions to recruit them.
+   (`--model` opus, sonnet, haiku or opusplan; never Fable; `--dry-run` shows route and argv). It opens the session
+   in the project folder itself (one opened inside a single repository's folder is
+   that repository's project, with its own board), named and briefed, listed under you.
+   Output starting `manual:` = it could not open one: give the user the `manual:` text as printed.
+   The opened terminal runs `sessions.py launch <uuid>`; never run it yourself.
+   Never message sessions to recruit them.
