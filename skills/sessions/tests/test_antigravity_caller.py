@@ -1,7 +1,7 @@
 """An Antigravity caller (j215 D3; ruling 2026-11-29, option c): an `agy` process anywhere above this one, or an env
 key starting ANTIGRAVITY_ with no Claude Code above (Claude Code started in an Antigravity editor terminal may carry
 those keys), runs only `ag <verb>`, `inbox --external NAME`, `send --external NAME ...` and
-`external` (the list). The gate's walk is the cheap ancestor walk (`sessions_external._ancestry`), never the lister."""
+`external` (the list). The gate's walk is the cheap ancestor walk (`sessions_process_chain._ancestry`), never the lister."""
 import os
 import sys
 import time
@@ -9,7 +9,7 @@ import time
 import pytest
 
 import sessions_directory
-import sessions_external
+import sessions_process_chain
 import sessions_strays
 from helpers import cli, patch_all
 from sessions_base import Refusal
@@ -73,7 +73,7 @@ def walk(monkeypatch):
         def ancestry():
             calls.append(1)
             return table.get, check_created
-        monkeypatch.setattr(sessions_external, '_ancestry', ancestry)
+        monkeypatch.setattr(sessions_process_chain, '_ancestry', ancestry)
         return calls
     return use
 
@@ -174,7 +174,7 @@ def test_walk_failure_uses_env_alone(monkeypatch, walk):
     def broken():
         raise OSError('no snapshot')
     walk({})
-    monkeypatch.setattr(sessions_external, '_ancestry', broken)
+    monkeypatch.setattr(sessions_process_chain, '_ancestry', broken)
     assert sessions_directory.antigravity_caller({'PATH': 'x'}) is False
     assert sessions_directory.antigravity_caller(AG_ENV) is True
 
@@ -194,35 +194,35 @@ def test_markers_keep_what_was_seen_below_a_reused_parent_id():
     table = ancestors('cmd.exe', 'claude.exe', 'agy.exe')
     agy = next(pid for pid, row in table.items() if row[1] == 'agy.exe')
     table[agy] = (table[agy][0], 'agy.exe', 1000)  # created after its child: that id was reused
-    assert sessions_external.markers_above(os.getpid(), table.get, True) == {'claude'}
-    assert sessions_external.markers_above(os.getpid(), table.get, False) == {'claude', 'agy'}  # POSIX: no times
+    assert sessions_process_chain.markers_above(os.getpid(), table.get, True) == {'claude'}
+    assert sessions_process_chain.markers_above(os.getpid(), table.get, False) == {'claude', 'agy'}  # POSIX: no times
 
 
 def test_markers_names_and_loops():
-    assert sessions_external.markers_above(os.getpid(), ancestors('C:/Tools/agy.exe').get, True) == {'agy'}
-    assert sessions_external.markers_above(os.getpid(), ancestors('/usr/local/bin/claude').get, True) == {'claude'}
-    assert sessions_external.markers_above(os.getpid(), ancestors('node.exe').get, True) == set()  # no command line
+    assert sessions_process_chain.markers_above(os.getpid(), ancestors('C:/Tools/agy.exe').get, True) == {'agy'}
+    assert sessions_process_chain.markers_above(os.getpid(), ancestors('/usr/local/bin/claude').get, True) == {'claude'}
+    assert sessions_process_chain.markers_above(os.getpid(), ancestors('node.exe').get, True) == set()  # no command line
     looped = {os.getpid(): (5, 'python', None), 5: (6, 'agy', None), 6: (5, 'sh', None)}
-    assert sessions_external.markers_above(os.getpid(), looped.get, False) == {'agy'}
-    assert sessions_external.markers_above(os.getpid(), {}.get, True) == set()  # this process unknown
+    assert sessions_process_chain.markers_above(os.getpid(), looped.get, False) == {'agy'}
+    assert sessions_process_chain.markers_above(os.getpid(), {}.get, True) == set()  # this process unknown
 
 
 def test_the_real_walk_on_this_platform():
     """N2: no stub. The machine's own chain: it returns in time, raises nothing, and never sees agy (this suite is
     never run from an Antigravity agent)."""
     started = time.perf_counter()
-    hop, check_created = sessions_external._ancestry()
+    hop, check_created = sessions_process_chain._ancestry()
     assert hop(os.getpid()) is not None
-    found = sessions_external.markers_here()
+    found = sessions_process_chain.markers_here()
     assert time.perf_counter() - started < 1.0
     assert 'agy' not in found
     if sys.platform == 'win32':
-        assert os.getpid() in sessions_external._windows_snapshot()
+        assert os.getpid() in sessions_process_chain._windows_snapshot()
 
 
 def test_linux_stat_and_mac_ps_parse():
-    assert sessions_external._stat_hop('42 (we) ird) S 7 42 42 0') == (7, 'we) ird')
-    assert sessions_external._ps_table(' 10  1 /usr/bin/agy\n 11 10 /bin/zsh -l\nbad\n') == {
+    assert sessions_process_chain._stat_hop('42 (we) ird) S 7 42 42 0') == (7, 'we) ird')
+    assert sessions_process_chain._ps_table(' 10  1 /usr/bin/agy\n 11 10 /bin/zsh -l\nbad\n') == {
         10: (1, '/usr/bin/agy', None), 11: (10, '/bin/zsh -l', None)}
 
 

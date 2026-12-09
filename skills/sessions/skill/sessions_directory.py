@@ -14,6 +14,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import sessions_process_chain  # markers_here read at call time
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     AGREEMENT, COORDINATOR_PART, _cut, FALLBACK, FILES_DIR, find_transcript, _int_or_none, load_records,
@@ -620,8 +621,7 @@ def antigravity_env(env: Mapping[str, str]) -> bool:
 def _markers_above() -> set[str]:
     """Which of 'agy' and 'claude' run above this process (the cheap walk); none found when unreadable. The seam
     tests replace (conftest: none found, in every test)."""
-    import sessions_external  # lazy: sessions_external imports this module
-    return sessions_external.markers_here()
+    return sessions_process_chain.markers_here()
 
 
 def antigravity_decision(env: Mapping[str, str], markers: Collection[str]) -> bool:

@@ -2,7 +2,7 @@
 
 The mark comes from kernel state only, never env or files: a worker's code can set SINTER_PI_STATE, delete its run
 record or set the session identity variables [C2, C3]. Windows: the runner holds the named mutex RUNNER_MUTEX for its
-own pid; a caller is a worker when it, an ancestor (sessions_external's snapshot walk, creation times checked) or a
+own pid; a caller is a worker when it, an ancestor (sessions_process_chain's snapshot walk, creation times checked) or a
 member of its own Job Object (the runner's job: covers an orphaned grandchild) holds one. POSIX: the runner leads its
 own session; the caller's session leader, alive, holds RUNNER_ARGV in its command line. SINTER_PI_RUN in the env is a
 second signal. No process lister: `_dispatch` asks on every call."""
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import sessions_external
+import sessions_process_chain
 from sessions_pi_state import RUNS_FOLDER, STATE_ENV
 
 ENV_KEEP: tuple[str, ...] = (
@@ -167,14 +167,14 @@ def _query_failed(query: str, error: Exception) -> str:
 
 def chain_pids(start: int, parent_of: Callable[[int], int | None],
                created_of: Callable[[int], int | None] | None) -> list[int]:
-    """`start`, then each ancestor sessions_external.walk_chain reaches: it asks `parent_of` only of a process already
+    """`start`, then each ancestor sessions_process_chain.walk_chain reaches: it asks `parent_of` only of a process already
     in the chain, so those calls list the chain. A parent created after its child (a reused pid) ends it."""
     chain: list[int] = []
 
     def recorded(pid: int) -> int | None:
         chain.append(pid)
         return parent_of(pid)
-    sessions_external.walk_chain(0, start, recorded, created_of)  # target 0 is never walked to: on to the end
+    sessions_process_chain.walk_chain(0, start, recorded, created_of)  # target 0 is never walked to: on to the end
     return chain
 
 
@@ -187,7 +187,7 @@ def _run_in(env: Mapping[str, str]) -> bool:
 def _ancestor_pids() -> list[int]:
     """Windows: this process and its ancestors from one snapshot. POSIX: none (the session leader stands in)."""
     if sys.platform == 'win32':
-        return chain_pids(os.getpid(), sessions_external._windows_parents().get, sessions_external._windows_created)
+        return chain_pids(os.getpid(), sessions_process_chain._windows_parents().get, sessions_process_chain._windows_created)
     return []
 
 
@@ -213,7 +213,7 @@ def _hold_windows_mutex() -> RunnerMark:
     import ctypes
     from ctypes import wintypes
 
-    kernel32 = sessions_external._kernel32()
+    kernel32 = sessions_process_chain._kernel32()
     kernel32.CreateMutexW.restype = ctypes.c_void_p
     kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
     name = RUNNER_MUTEX.format(pid=os.getpid())
@@ -227,7 +227,7 @@ def _windows_mutex_held(pid: int) -> bool:
     import ctypes
     from ctypes import wintypes
 
-    kernel32 = sessions_external._kernel32()
+    kernel32 = sessions_process_chain._kernel32()
     kernel32.OpenMutexW.restype = ctypes.c_void_p
     kernel32.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
     kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
@@ -242,7 +242,7 @@ def _windows_job_members() -> list[int]:
     import ctypes
     from ctypes import wintypes
 
-    kernel32: Any = sessions_external._kernel32()
+    kernel32: Any = sessions_process_chain._kernel32()
     kernel32.GetCurrentProcess.restype = ctypes.c_void_p
     kernel32.IsProcessInJob.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL)]
     kernel32.QueryInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,

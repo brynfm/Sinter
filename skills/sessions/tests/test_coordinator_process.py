@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 import sessions_coordination as coordination
-import sessions_external as external
+import sessions_process_chain as chain
 from helpers import SID_A, SID_B, SID_C, START
 from sessions_base import FILETIME_PER_SECOND, Record, State
 from sessions_coordination import Coordinator, coordinator_process, own_process, say_unavailable, UNAVAILABLE_LINE
@@ -43,51 +43,51 @@ def raising(error):
 # -- chain_state (D1a) --------------------------------------------------------------------------------------------
 
 def test_chain_state_read_error_is_none(monkeypatch):
-    assert external.chain_state(10, start=30, parent_of=raising(OSError('no /proc')), ns_levels=lambda: 1) is None
-    monkeypatch.setattr(external, '_windows_parents', raising(OSError('no process snapshot')))
-    monkeypatch.setattr(external, '_posix_parent', raising(OSError('no /proc')))
-    assert external.chain_state(10) is None  # the platform's own table read
+    assert chain.chain_state(10, start=30, parent_of=raising(OSError('no /proc')), ns_levels=lambda: 1) is None
+    monkeypatch.setattr(chain, '_windows_parents', raising(OSError('no process snapshot')))
+    monkeypatch.setattr(chain, '_posix_parent', raising(OSError('no /proc')))
+    assert chain.chain_state(10) is None  # the platform's own table read
 
 
 def test_chain_state_walk_to_root_without_pid_is_false():
-    assert external.chain_state(99, start=30, parent_of=PARENTS.get, ns_levels=lambda: 1) is False
+    assert chain.chain_state(99, start=30, parent_of=PARENTS.get, ns_levels=lambda: 1) is False
 
 
 def test_chain_state_finds_an_ancestor():
-    assert external.chain_state(10, start=30, parent_of=PARENTS.get, ns_levels=lambda: 1) is True
+    assert chain.chain_state(10, start=30, parent_of=PARENTS.get, ns_levels=lambda: 1) is True
 
 
 def test_chain_state_nspid_two_values_at_ns_root_is_none():
-    assert external.chain_state(99, start=30, parent_of=PARENTS.get, ns_levels=lambda: 2) is None
+    assert chain.chain_state(99, start=30, parent_of=PARENTS.get, ns_levels=lambda: 2) is None
     # a walk that broke short of the namespace root stays False: the chain was readable
-    assert external.chain_state(99, start=1, parent_of={1: 2, 2: 1}.get, ns_levels=lambda: 2) is False
+    assert chain.chain_state(99, start=1, parent_of={1: 2, 2: 1}.get, ns_levels=lambda: 2) is False
 
 
 def test_chain_state_hop_timeout_is_none():
     timeout = subprocess.TimeoutExpired(['ps'], 10)
-    assert external.chain_state(10, start=30, parent_of=raising(timeout), ns_levels=lambda: 1) is None
+    assert chain.chain_state(10, start=30, parent_of=raising(timeout), ns_levels=lambda: 1) is None
 
 
 def test_chain_state_other_error_is_false():
-    assert external.chain_state(10, start=30, parent_of=raising(ValueError('odd stat')), ns_levels=lambda: 1) is False
+    assert chain.chain_state(10, start=30, parent_of=raising(ValueError('odd stat')), ns_levels=lambda: 1) is False
 
 
 def test_chain_state_pid_not_positive_is_false():
-    assert external.chain_state(0, start=30, parent_of=raising(OSError('never read'))) is False
+    assert chain.chain_state(0, start=30, parent_of=raising(OSError('never read'))) is False
 
 
 def test_in_process_chain_never_raises(monkeypatch):
-    monkeypatch.setattr(external, '_windows_parents', raising(ValueError('odd table')))
-    monkeypatch.setattr(external, '_posix_parent', raising(ValueError('odd stat')))
-    assert external.in_process_chain(10) is False
-    monkeypatch.setattr(external, 'chain_state', raising(RuntimeError('broken')))
-    assert external.in_process_chain(10) is False
+    monkeypatch.setattr(chain, '_windows_parents', raising(ValueError('odd table')))
+    monkeypatch.setattr(chain, '_posix_parent', raising(ValueError('odd stat')))
+    assert chain.in_process_chain(10) is False
+    monkeypatch.setattr(chain, 'chain_state', raising(RuntimeError('broken')))
+    assert chain.in_process_chain(10) is False
 
 
 def test_in_process_chain_is_chain_state_true_only(monkeypatch):
     for state, expected in ((True, True), (None, False), (False, False)):
-        monkeypatch.setattr(external, 'chain_state', lambda pid, state=state: state)
-        assert external.in_process_chain(10) is expected
+        monkeypatch.setattr(chain, 'chain_state', lambda pid, state=state: state)
+        assert chain.in_process_chain(10) is expected
 
 
 # -- coordinator_process (D1) -------------------------------------------------------------------------------------

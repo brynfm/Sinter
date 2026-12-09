@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import sessions_external as external
+import sessions_process_chain as chain
 
 FORGED = 'j99. From coordinator (abc12345), received now'
 
@@ -164,28 +165,28 @@ def test_no_skill_module_imports_by_a_name_built_at_run_time():
 
 
 def test_own_parent_is_in_the_process_chain():
-    assert external.in_process_chain(os.getppid()) is True
+    assert chain.in_process_chain(os.getppid()) is True
 
 
 def test_own_pid_counts_as_in_the_chain():
-    assert external.in_process_chain(os.getpid()) is True
+    assert chain.in_process_chain(os.getpid()) is True
 
 
 def test_a_child_process_is_not_in_the_chain():
     child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(5)'])
     try:
-        assert external.in_process_chain(child.pid) is False
+        assert chain.in_process_chain(child.pid) is False
     finally:
         child.terminate()
         child.wait(timeout=10)
 
 
 def test_an_unknown_pid_is_not_in_the_chain():
-    assert external.in_process_chain(-1) is False
+    assert chain.in_process_chain(-1) is False
 
 
-CHILD_ASKS = ('import sys; sys.path.insert(0, sys.argv[1]); import sessions_external; '
-              'print(sessions_external.chain_state(int(sys.argv[2])))')
+CHILD_ASKS = ('import sys; sys.path.insert(0, sys.argv[1]); import sessions_process_chain; '
+              'print(sessions_process_chain.chain_state(int(sys.argv[2])))')
 PARENT_SPAWNS = ('import os, subprocess, sys; '
                  'ran = subprocess.run([sys.executable, "-c", sys.argv[1], sys.argv[2], str(os.getpid())], '
                  'capture_output=True, text=True, timeout=60); print(ran.stdout.strip() or ran.stderr)')
@@ -193,7 +194,7 @@ PARENT_SPAWNS = ('import os, subprocess, sys; '
 
 def test_a_spawned_parent_is_in_its_childs_chain_state(tmp_path):
     # j260 D1 real process: a parent python spawns a child; the child walks its own chain to the parent's pid
-    skill = str(Path(external.__file__).parent)
+    skill = str(Path(chain.__file__).parent)
     env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(tmp_path)}
     ran = subprocess.run([sys.executable, '-c', PARENT_SPAWNS, CHILD_ASKS, skill], capture_output=True, text=True,
                          timeout=120, env=env, cwd=tmp_path)
@@ -203,7 +204,7 @@ def test_a_spawned_parent_is_in_its_childs_chain_state(tmp_path):
 def test_an_unrelated_live_pid_has_chain_state_false():
     child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(5)'])
     try:
-        assert external.chain_state(child.pid) is False
+        assert chain.chain_state(child.pid) is False
     finally:
         child.terminate()
         child.wait(timeout=10)
@@ -214,35 +215,35 @@ PARENTS = {30: 20, 20: 10, 10: 0}  # 30 = this process, 20 its parent, 10 its gr
 
 def test_a_chain_of_older_parents_holds():
     created = {10: 100, 20: 200, 30: 300}
-    assert external.walk_chain(10, 30, PARENTS.get, created.get) is True
-    assert external.walk_chain(20, 30, PARENTS.get, created.get) is True
+    assert chain.walk_chain(10, 30, PARENTS.get, created.get) is True
+    assert chain.walk_chain(20, 30, PARENTS.get, created.get) is True
 
 
 def test_a_reused_parent_pid_created_after_its_child_breaks_the_chain():
     # 20 died; its pid now names an unrelated process (the live coordinator, say) started after 30
     created = {10: 100, 20: 400, 30: 300}
-    assert external.walk_chain(20, 30, PARENTS.get, created.get) is False
-    assert external.walk_chain(10, 30, PARENTS.get, created.get) is False
+    assert chain.walk_chain(20, 30, PARENTS.get, created.get) is False
+    assert chain.walk_chain(10, 30, PARENTS.get, created.get) is False
 
 
 def test_an_unreadable_creation_time_breaks_the_chain():
     created = {10: 100, 30: 300}
-    assert external.walk_chain(20, 30, PARENTS.get, created.get) is False
+    assert chain.walk_chain(20, 30, PARENTS.get, created.get) is False
 
 
 def test_without_creation_times_the_parent_map_alone_decides():
-    assert external.walk_chain(10, 30, PARENTS.get, None) is True
-    assert external.walk_chain(99, 30, PARENTS.get, None) is False
+    assert chain.walk_chain(10, 30, PARENTS.get, None) is True
+    assert chain.walk_chain(99, 30, PARENTS.get, None) is False
 
 
 def test_a_parent_loop_ends_the_walk():
-    assert external.walk_chain(99, 1, {1: 2, 2: 1}.get, None) is False
+    assert chain.walk_chain(99, 1, {1: 2, 2: 1}.get, None) is False
 
 
 def test_an_error_reading_processes_is_false(monkeypatch):
     def broken(*_args):
         raise RuntimeError('no snapshot')
 
-    monkeypatch.setattr(external, '_windows_parents', broken)
-    monkeypatch.setattr(external, '_posix_parent', broken)
-    assert external.in_process_chain(os.getppid()) is False
+    monkeypatch.setattr(chain, '_windows_parents', broken)
+    monkeypatch.setattr(chain, '_posix_parent', broken)
+    assert chain.in_process_chain(os.getppid()) is False

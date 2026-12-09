@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import sessions_next  # beside this script: next lines as jobs (stage 4)
+import sessions_process_chain  # chain_state read at call time: tests replace its readers
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     AGREEMENT, AGREEMENT_LOCK_FILE, _clock, COORDINATOR_FILE, DEFAULT_AT_ONCE, DEFAULT_WEEK_DAYS,
@@ -446,8 +447,7 @@ _unavailable_said = False  # say_unavailable prints once per run; conftest reset
 
 def _real_chain(pid: int, caller: Caller) -> bool | None:
     """CHAIN's default: this process's chain state; `caller` unused (an outside caller type may need it later)."""
-    import sessions_external  # at call time (U9): sessions_external imports this module
-    return sessions_external.chain_state(pid)
+    return sessions_process_chain.chain_state(pid)
 
 
 CHAIN: Chain = _real_chain  # the one test seam: read as sessions_coordination.CHAIN, never imported by name
