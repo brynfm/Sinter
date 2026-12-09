@@ -12,6 +12,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Collection, Iterator, Mapping
 from datetime import datetime
 from pathlib import Path
@@ -191,7 +192,8 @@ def _git(folder: Path, *args: str, env: Mapping[str, str] | None = None) -> subp
     try:
         return subprocess.run(['git', '-C', str(folder), *args], capture_output=True, text=True, encoding='utf-8',
                               errors='replace', stdin=subprocess.DEVNULL, timeout=TREE_GIT_SECONDS,
-                              env={**os.environ, **(env or {}), 'GIT_TERMINAL_PROMPT': '0'}, creationflags=NO_WINDOW)
+                              env={**os.environ, **(env or {}), 'GIT_TERMINAL_PROMPT': '0'},
+                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
     except (OSError, subprocess.TimeoutExpired) as error:
         return subprocess.CompletedProcess(args, 1, '', str(error))
 

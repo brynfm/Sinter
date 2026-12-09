@@ -1,17 +1,19 @@
 """Pi tree reads: what a joined Pi session's branch holds beyond the target branch, read-only.
 
 Target = the branch the main tree has checked out; R = the commits on pi/<role> that are not on it. Every read is one
-bounded git call; any failure answers False / None, never an error. No sessions_outside import (it imports
-sessions_land_branch, which imports it)."""
+bounded git call; any failure answers False / None, never an error. sessions_outside imports this module at call
+time only (it sits above it)."""
 from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from sessions_base import NO_WINDOW
 from sessions_land_branch import _main_at, landed_through, read_branch_record
 from sessions_land_state import LandError, common_dir
+from sessions_outside import PI_TREE
 from sessions_pi_session import TREE_GIT_SECONDS
 
 REBASE_FIRST = ('First rebase your tree onto {target}: your landed commits are on it already (git -C {tree} rebase '
@@ -28,7 +30,8 @@ def _git(project: Path, *args: str) -> str | None:
     try:
         ran = subprocess.run(['git', '-C', str(project), *args], capture_output=True, text=True, encoding='utf-8',
                              errors='replace', stdin=subprocess.DEVNULL, timeout=TREE_GIT_SECONDS,
-                             env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'}, creationflags=NO_WINDOW)
+                             env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'},
+                             creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return ran.stdout.strip() if ran.returncode == 0 else None
@@ -41,6 +44,12 @@ def target_of(project: Path) -> str | None:
     except _FAILED:
         return None
     return full.removeprefix(HEADS)
+
+
+def tree_of(project: Path, role: str) -> Path | None:
+    """The row's tree folder, under the repository top as make_tree puts it; not a repo, git failing -> None."""
+    top = _git(project, 'rev-parse', '--show-toplevel')
+    return Path(top) / '.claude' / 'worktrees' / PI_TREE.format(role=role) if top else None
 
 
 def _beyond(project: Path, role: str) -> set[str] | None:
@@ -89,4 +98,5 @@ def rebase_line(project: Path, role: str, tree: Path) -> str | None:
     target = target_of(project)
     if target is None or not tree_holds_landed(project, role):
         return None
-    return REBASE_FIRST.format(target=target, tree=tree)
+    shown = f'"{tree}"' if ' ' in str(tree) else tree  # pasted into a shell
+    return REBASE_FIRST.format(target=target, tree=shown)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 
 import pytest
 
@@ -201,3 +202,32 @@ def test_rebase_line(repo):
     git_ok(repo, 'rebase', '-q', 'main')
     git_ok(repo, 'checkout', '-q', 'main')
     assert pi_tree.rebase_line(repo, ROLE, tree) is None
+
+
+def test_git_calls_pass_no_windows_flag_off_windows(repo, monkeypatch):
+    """CPython raises ValueError for creationflags off Windows: both Pi tree git helpers pass 0 there."""
+    import sessions_pi_session
+    flags = []
+
+    def recording(*args, **kwargs):
+        flags.append(kwargs.get('creationflags'))
+        return subprocess.CompletedProcess(args, 0, '', '')
+
+    monkeypatch.setattr(sys, 'platform', 'linux')
+    monkeypatch.setattr(subprocess, 'run', recording)
+    pi_tree._git(repo, 'status')
+    sessions_pi_session._git(repo, 'status')
+    assert flags == [0, 0]
+
+
+def test_tree_of_is_under_the_repository_top(repo, tmp_path):
+    inner = repo / 'sub'
+    inner.mkdir()
+    assert pi_tree.tree_of(inner, ROLE) == repo / '.claude' / 'worktrees' / 'pi-r'
+    assert pi_tree.tree_of(tmp_path / 'nowhere', ROLE) is None
+
+
+def test_rebase_line_quotes_a_tree_path_with_spaces(repo):
+    _rebased_landing(repo)
+    tree = repo / 'a b' / 'pi-r'
+    assert pi_tree.rebase_line(repo, ROLE, tree) == pi_tree.REBASE_FIRST.format(target='main', tree=f'"{tree}"')

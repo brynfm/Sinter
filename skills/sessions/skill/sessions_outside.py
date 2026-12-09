@@ -606,8 +606,8 @@ def run_go(caller: OutsideCaller, now: datetime, entry: str, harness: Harness) -
     if harness.own_tree:
         import sessions_pi_tree as pi_tree  # call time: it sits above this part
         role = name[len(harness.name_prefix):]
-        rebase = pi_tree.rebase_line(caller.project, role, caller.project / '.claude' / 'worktrees'
-                                     / PI_TREE.format(role=role))
+        tree = pi_tree.tree_of(caller.project, role)
+        rebase = pi_tree.rebase_line(caller.project, role, tree) if tree is not None else None
         if rebase is not None:
             print(rebase)
     return 0
@@ -665,10 +665,11 @@ def run_done(caller: OutsideCaller, now: datetime, job: str, note_file: str | No
     number, prefix, pacing = _job_number(job, harness), _prefix(harness), _pacing(caller, now)
     note = _note_text(caller.project, note_file) if note_file is not None else None
     stamp = _stamp(now)
-    role, tip = name[len(harness.name_prefix):], None
-    if harness.own_tree:
+    role, tip, target = name[len(harness.name_prefix):], None, None
+    if harness.own_tree:  # git is read before the transaction (spec D7)
         import sessions_pi_tree as pi_tree  # call time: it sits above this part
         tip = pi_tree.branch_tip(caller.project, role)
+        target = pi_tree.target_of(caller.project) if tip is None else None
     with _writing(caller.project) as conn:
         key = store.key_of(conn, caller.row_id)
         found = _own_job(conn, key, number, name, harness)
@@ -685,7 +686,7 @@ def run_done(caller: OutsideCaller, now: datetime, job: str, note_file: str | No
             lines.append(NOTE_FILED.format(id=filed, owner=shown))
         _clear_doing(conn, caller.row_id, title or f'j{number}', stamp)  # B3b-N2: go's doing line, a handle when blank
         if harness.own_tree:
-            lines.append(_tip_line(conn, number, role, tip, caller.project, stamp))
+            lines.append(_tip_line(conn, number, role, tip, target, stamp))
         store.close_job(conn, number, 'done', stamp, 'session')
         following = _next_cleared(conn, pacing, key, now) if key is not None else None
     if following is not None:
@@ -694,12 +695,12 @@ def run_done(caller: OutsideCaller, now: datetime, job: str, note_file: str | No
     return 0
 
 
-def _tip_line(conn: Connection, number: int, role: str, tip: str | None, project: Path, stamp: str) -> str:
+def _tip_line(conn: Connection, number: int, role: str, tip: str | None, target: str | None, stamp: str) -> str:
     """Pi done: the branch tip (the sha the coordinator lands) as the job's `committed` fact unless it is already the
     job's last one; nothing beyond the target -> say so (spec D7 G9)."""
     import sessions_pi_tree as pi_tree  # call time: it sits above this part
     if tip is None:
-        return pi_tree.TIP_NONE.format(role=role, target=pi_tree.target_of(project) or 'the target branch')
+        return pi_tree.TIP_NONE.format(role=role, target=target or 'the target branch')
     last = store.job_facts(conn, [number]).get(number, {}).get('committed', {}).get('last')
     if tip == last:
         return pi_tree.TIP_KNOWN.format(role=role, short=tip[:12], id=number)

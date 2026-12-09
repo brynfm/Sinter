@@ -3,6 +3,7 @@ still holds landed commits (spec D7 G22); `done` records pi/<role>'s tip as a jo
 only."""
 from __future__ import annotations
 
+import contextlib
 import json
 
 import pytest
@@ -248,3 +249,27 @@ def test_done_same_tip_on_two_jobs_and_on_a_reopened_one(board, tmp_path, capsys
 def test_briefing_done_line_asks_for_the_report_only():
     briefing = sessions_outside.PI.texts.briefing
     assert '- a job finished, report in F (scratch folder):' in briefing and 'rev-parse' not in briefing
+
+
+def test_done_reads_the_target_before_its_write_transaction(board, tmp_path, capsys, monkeypatch):
+    """Spec D7: git is read before the transaction (a hung git must not hold the database write lock)."""
+    inside = []
+    real_writing = sessions_outside._writing
+
+    @contextlib.contextmanager
+    def tracked(project):
+        inside.append(True)
+        try:
+            with real_writing(project) as conn:
+                yield conn
+        finally:
+            inside.pop()
+
+    seen = []
+    real_target = pi_tree.target_of
+    monkeypatch.setattr(sessions_outside, '_writing', tracked)
+    monkeypatch.setattr(pi_tree, 'target_of', lambda project: seen.append(bool(inside)) or real_target(project))
+    started(tmp_path, capsys)
+    code, out = done(tmp_path, capsys)
+    assert code == 0 and pi_tree.TIP_NONE.format(role=ROLE, target='main') in out
+    assert seen and not any(seen)
