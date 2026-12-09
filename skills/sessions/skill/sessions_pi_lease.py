@@ -1,0 +1,148 @@
+"""`pi session lease --provider P` (j350 stage 2 spec D6, lease side): Sinter's Pi extension keeps the on-demand local
+model server its Pi process uses up while that process runs. The Pi process = SINTER_PI_PID, taken only when it is this
+command or a process above it (fail closed: a walk that fails, or a start that cannot be read, refuses before any
+write); the session = PI_SESSION_ID stripped. One lease per Pi process (job `pi-session:<pid>:<start>`), in
+server.json's leases: this process's leases on other servers go first (a run-started server left with no live lease
+stops: sessions_pi_server.drop_lease), then P's added or replaced under its server.lock. Live while that process runs
+(sessions_pi_server._session_held), so every lease reader follows. Pi caller as the other `pi session` verbs (the D2 gate
+in sessions.py); no join, no coordinator: the project = where Pi started, mapped to the main tree. Output: one JSON
+line `{local, leased, line, key}`. Part of sessions.py, one module per area (j207)."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from collections.abc import Callable, Mapping
+from datetime import datetime
+from typing import Any
+
+import outside_hook_core as core
+import sessions_external
+import sessions_pi_identity as identity
+import sessions_pi_server as server
+from outside_hook_process import pid_from_text
+from sessions_base import Refusal, process_creation_time
+from sessions_gpu import GpuUnreachable, root_key
+from sessions_land_state import pid_view
+from sessions_outside import valid_conversation
+from sessions_pi_caller import (PI_NO_SESSION_ID, PI_SESSION_FILE_ENV, _pi_main_project, _pi_started_in, _pi_value,
+                                pi_context)
+from sessions_pi_local import LocalProvider, is_local_name
+from sessions_pi_server_stop import _read_file, _write, server_json, server_names
+
+LEASE_JOB = 'pi-session:{pid}:{start}'
+STARTING_FOR_SESSION = 'Local model {provider} is starting: the lease is taken at the next turn.'
+NOT_UP_FOR_SESSION = 'Local model {provider} is not up: the person starts it with `pi local start {provider}`.'
+NO_PI_PID = ("SINTER_PI_PID names no process (Sinter's extension sets it to Pi's own): quit and start Pi again "
+             'without -ne; no lease taken.')
+NOT_ABOVE = ('SINTER_PI_PID {pid} is not a process above this command: a lease follows only the Pi process that runs '
+             'it; none taken.')
+WALK_FAILED = 'Cannot read the processes above this command ({error}): no lease taken.'
+NO_START = 'Cannot read when Pi process {pid} started: no lease taken.'
+
+
+def run_lease(env: Mapping[str, str], now: datetime, provider: str,
+              ancestors: Callable[[], list[int]] | None = None) -> int:
+    """The lease for this Pi process on `provider`'s server; prints `{local, leased, line, key}`, key
+    `lease:<provider>:<local-false|starting|not-up|leased>`. `ancestors`: this process and those above it (default:
+    _process_chain). Refusal before any write: no session id, no session file yet (PI_FIRST_MESSAGE), SINTER_PI_PID
+    not a pid or not above, the walk failing, its start unreadable."""
+    session = _session(env)
+    project = _pi_main_project(_pi_started_in(_pi_value(env, PI_SESSION_FILE_ENV).strip()))
+    pid, start = _pi_process(env, ancestors or _process_chain)
+    job = LEASE_JOB.format(pid=pid, start=start)
+    local = _on_demand(env, provider)
+    _drop_elsewhere(env, now, local.name if local is not None else None, job)
+    if local is None:
+        found, line = 'local-false', None
+    else:
+        found = _lease(env, now, local, {
+            'root': root_key(project), 'job': job, 'run': '', 'pid': None, 'start': None, 'keepUp': False,
+            'session': session, 'piSession': True, 'sessionPid': pid, 'sessionStart': start, 'view': pid_view()})
+        line = {'starting': STARTING_FOR_SESSION, 'not-up': NOT_UP_FOR_SESSION}.get(found)
+    print(json.dumps({'local': local is not None, 'leased': found == 'leased',
+                      'line': line.format(provider=provider) if line else None, 'key': f'lease:{provider}:{found}'}))
+    return 0
+
+
+def _session(env: Mapping[str, str]) -> str:
+    """PI_SESSION_ID stripped (spec D2's env side: sessions._dispatch ran the gate with its ancestor walk); blank, or
+    no valid id, refused."""
+    context = pi_context(env, lambda: ())
+    session = context.session_id
+    if context.kind != 'caller' or session is None or not valid_conversation(session):
+        raise Refusal(context.reason if context.kind == 'refused' else PI_NO_SESSION_ID)
+    return session
+
+
+def _pi_process(env: Mapping[str, str], ancestors: Callable[[], list[int]]) -> tuple[int, int]:
+    """SINTER_PI_PID and its start, when it is this process or one above it."""
+    pid = pid_from_text(_pi_value(env, core.PI_PID_ENV))
+    if pid is None:
+        raise Refusal(NO_PI_PID)
+    try:
+        chain = list(ancestors())
+    except Exception as error:  # noqa: BLE001 - fail closed, as sessions_pi_identity.worker_refusal
+        raise Refusal(WALK_FAILED.format(error=f'{type(error).__name__}: {error}')) from None
+    if pid not in chain:
+        raise Refusal(NOT_ABOVE.format(pid=pid))
+    start = process_creation_time(pid)
+    if start is None:  # a lease on the pid alone would outlive Pi in a reused pid
+        raise Refusal(NO_START.format(pid=pid))
+    return pid, start
+
+
+def _process_chain(platform: str = sys.platform) -> list[int]:
+    """This process and the processes above it. Windows: one snapshot, creation times checked
+    (sessions_pi_identity._ancestor_pids); Linux /proc stat, macOS `ps` (sessions_external._posix_parent: an orphan is
+    re-parented, its parent pid always live). Another platform: OSError, so a refusal."""
+    if platform == 'win32':
+        return identity._ancestor_pids()
+    if platform.startswith('linux') or platform == 'darwin':
+        return identity.chain_pids(os.getpid(), sessions_external._posix_parent, None)
+    raise OSError(f'no process walk on {platform}')
+
+
+def _on_demand(env: Mapping[str, str], provider: str) -> LocalProvider | None:
+    """`provider` when it names a saved on-demand local provider (its name checked before any path is built)."""
+    local = server._provider(env, provider) if is_local_name(provider) else None
+    return local if local is not None and local.mode == 'on-demand' else None
+
+
+def _own(lease: dict[str, Any], job: str) -> bool:
+    return lease.get('piSession') is True and lease.get('job') == job
+
+
+def _drop_elsewhere(env: Mapping[str, str], now: datetime, keep: str | None, job: str) -> None:
+    """This process's leases on every server but `keep`'s dropped (read lock-free first: most hold none). The waiters
+    a stop frees stay in gpu.json's freed list (go, the board and pi status show them): stdout is the JSON line."""
+    for name in server_names(env):
+        if name == keep:
+            continue
+        record = _read_file(server_json(env, name)) or {}
+        for key in dict.fromkeys(server._key_of(lease) for lease in server._leases(record) if _own(lease, job)):
+            try:
+                server.drop_lease(env, name, key, now, whole=True)
+            except GpuUnreachable as error:
+                print(error, file=sys.stderr)
+
+
+def _lease(env: Mapping[str, str], now: datetime, local: LocalProvider, wanted: dict[str, Any]) -> str:
+    """`starting`, `not-up` (nothing written either way) or `leased`: `wanted` added under server.lock, replacing this
+    process's own. A start holds server.lock through its verify: read lock-free first, so a turn never waits on it."""
+    path = server_json(env, local.name)
+    seen = _read_file(path)
+    if seen is None:
+        return 'not-up'
+    if seen and server._starting(seen) and server._record_up(env, local.name, seen):
+        return 'starting'
+    with server.server_lock(env, local.name, now, server._lock_wait(local)):
+        record = _read_file(path, locked=True)
+        if not record or not server._record_up(env, local.name, record):
+            return 'not-up'
+        if server._starting(record):
+            return 'starting'
+        leases = [lease for lease in server._leases(record) if not _own(lease, wanted['job'])]
+        _write(path, {**record, 'leases': [*leases, wanted]})
+    return 'leased'

@@ -207,6 +207,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
                                 acquire to the runner to every end, the key in Pi's env only, wake lines (j272)
     sessions_pi_server_stop     pi local: the server's record files, ownership check, the stop and the clear that frees
                                 its GPU hold and waiters; a failed start or stop carries the waiters it woke (j272)
+    sessions_pi_lease           pi session lease: a live Pi process's lease keeps its local model server up (j350)
 """
 
 from __future__ import annotations
@@ -314,6 +315,7 @@ import sessions_pi_board
 import sessions_pi
 import sessions_gpu
 import sessions_pi_server_stop
+import sessions_pi_lease
 from sessions_busy import run_busy
 from sessions_closed import run_closed
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
@@ -1417,7 +1419,7 @@ _PARTS = (outside_hook_process, sessions_base, sessions_decisions, sessions_file
           sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
           sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_pi_tree, sessions_pi_board, sessions_pi,sessions_worktrees_pi,
-          sessions_pi_server_stop)
+          sessions_pi_server_stop, sessions_pi_lease)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
 

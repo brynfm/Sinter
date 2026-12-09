@@ -212,8 +212,14 @@ def _kept_up(lease: dict[str, Any], job_live_of: Callable[[str, str], bool] | No
     return job_live_of is None or job_live_of(*_key_of(lease))
 
 
+def _session_held(lease: dict[str, Any]) -> bool:
+    """A Pi session's lease (stage 2 D6, sessions_pi_lease): live while its Pi process runs."""
+    return lease.get('piSession') is True and _alive(lease.get('sessionPid'), lease.get('sessionStart'),
+                                                     lease.get('view'))
+
+
 def _lease_live(state: Path, lease: dict[str, Any], job_live_of: Callable[[str, str], bool] | None) -> bool:
-    return _run_live(state, lease) or _kept_up(lease, job_live_of)
+    return _run_live(state, lease) or _kept_up(lease, job_live_of) or _session_held(lease)
 
 
 def _lease_data(lease: Lease, env: Mapping[str, str]) -> dict[str, Any]:

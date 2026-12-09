@@ -57,7 +57,10 @@ def added_text(name: str) -> str:
 
 
 def run_session(env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
-    """`pi session <verb>`."""
+    """`pi session <verb>`; `lease` (stage 2 D6) needs no join or coordinator: its own module."""
+    if args.verb == 'lease':
+        import sessions_pi_lease as lease  # call time: it sits above this part
+        return lease.run_lease(env, now, args.provider)
     return outside.run_verb(env, now, args, harness())
 
 
@@ -287,3 +290,6 @@ def add_session_parser(verbs: argparse._SubParsersAction) -> None:
     sending = words.add_parser('send', help="file work for another session; it waits for the coordinator's clear")
     sending.add_argument('--to', required=True, help='the session: its name (a Claude session or a joined row)')
     sending.add_argument('--text-file', required=True, help='a file holding the work')
+    leasing = words.add_parser('lease', help="Sinter's extension: keep the on-demand local model server this Pi "
+                                             'process uses up while it runs')
+    leasing.add_argument('--provider', required=True, help="the provider of Pi's model now")
