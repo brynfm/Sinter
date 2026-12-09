@@ -277,7 +277,7 @@ def test_briefing_names_tree_and_q4_line(pi_board, tmp_path, capsys):
     assert ("A Pi started without Sinter's extension (-ne) cannot use the board until it is restarted without -ne."
             in flat and 'stays joined' not in flat and 'nothing is checked' not in flat)  # spec D5
     assert f'{PREFIX} pi session inbox' in out and f'{PREFIX} pi session done j<id> --note-file F' in out
-    assert 'full commit id (git rev-parse HEAD)' in flat  # B2-M4: land --commit takes no short id
+    assert 'report in F (scratch folder):' in flat and 'rev-parse' not in flat  # done records the full tip itself (G9)
 
 
 def test_briefing_no_prefix_file(pi_board, tmp_path, capsys, monkeypatch):

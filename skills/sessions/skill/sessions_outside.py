@@ -214,7 +214,7 @@ Board commands (T = one line of text, quoted; F = a file):
 - what you are doing: {prefix} pi session status --doing T
 - a question for the user, or what blocks you: {prefix} pi session status --stuck T --on user
 - before you start a job: {prefix} pi session go --entry j<id>
-- a job finished, report in F (scratch folder; name the branch and the full commit id (git rev-parse HEAD)):
+- a job finished, report in F (scratch folder):
   {prefix} pi session done j<id> --note-file F
 - work for another session, in F (the coordinator clears it): {prefix} pi session send --to <name> --text-file F
 - this session stops working here: {prefix} pi session leave""",
@@ -603,6 +603,13 @@ def run_go(caller: OutsideCaller, now: datetime, entry: str, harness: Harness) -
         if found is not None and found['closed_at'] is None and found['owner'] == key:
             store.make_current(conn, number, stamp)
     print(_go_text(decision, _one_line(line), prefix, harness))
+    if harness.own_tree:
+        import sessions_pi_tree as pi_tree  # call time: it sits above this part
+        role = name[len(harness.name_prefix):]
+        rebase = pi_tree.rebase_line(caller.project, role, caller.project / '.claude' / 'worktrees'
+                                     / PI_TREE.format(role=role))
+        if rebase is not None:
+            print(rebase)
     return 0
 
 
@@ -658,6 +665,10 @@ def run_done(caller: OutsideCaller, now: datetime, job: str, note_file: str | No
     number, prefix, pacing = _job_number(job, harness), _prefix(harness), _pacing(caller, now)
     note = _note_text(caller.project, note_file) if note_file is not None else None
     stamp = _stamp(now)
+    role, tip = name[len(harness.name_prefix):], None
+    if harness.own_tree:
+        import sessions_pi_tree as pi_tree  # call time: it sits above this part
+        tip = pi_tree.branch_tip(caller.project, role)
     with _writing(caller.project) as conn:
         key = store.key_of(conn, caller.row_id)
         found = _own_job(conn, key, number, name, harness)
@@ -673,12 +684,27 @@ def run_done(caller: OutsideCaller, now: datetime, job: str, note_file: str | No
             filed = store.file_external(conn, owner, name, title_of(note), note, stamp)
             lines.append(NOTE_FILED.format(id=filed, owner=shown))
         _clear_doing(conn, caller.row_id, title or f'j{number}', stamp)  # B3b-N2: go's doing line, a handle when blank
+        if harness.own_tree:
+            lines.append(_tip_line(conn, number, role, tip, caller.project, stamp))
         store.close_job(conn, number, 'done', stamp, 'session')
         following = _next_cleared(conn, pacing, key, now) if key is not None else None
     if following is not None:
         lines.append(harness.texts.next_cleared.format(left=following[0], prefix=prefix, id=following[1]))
     print('\n'.join(lines))
     return 0
+
+
+def _tip_line(conn: Connection, number: int, role: str, tip: str | None, project: Path, stamp: str) -> str:
+    """Pi done: the branch tip (the sha the coordinator lands) as the job's `committed` fact unless it is already the
+    job's last one; nothing beyond the target -> say so (spec D7 G9)."""
+    import sessions_pi_tree as pi_tree  # call time: it sits above this part
+    if tip is None:
+        return pi_tree.TIP_NONE.format(role=role, target=pi_tree.target_of(project) or 'the target branch')
+    last = store.job_facts(conn, [number]).get(number, {}).get('committed', {}).get('last')
+    if tip == last:
+        return pi_tree.TIP_KNOWN.format(role=role, short=tip[:12], id=number)
+    store.add_job_fact(conn, number, 'committed', tip, stamp)
+    return pi_tree.TIP_RECORDED.format(role=role, short=tip[:12], id=number)
 
 
 def _clear_doing(conn: Connection, row: str, title: str, stamp: str) -> None:

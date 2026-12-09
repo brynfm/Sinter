@@ -16,6 +16,9 @@ from sessions_pi_session import TREE_GIT_SECONDS
 
 REBASE_FIRST = ('First rebase your tree onto {target}: your landed commits are on it already (git -C {tree} rebase '
                 '{target}).')
+TIP_RECORDED = 'Recorded pi/{role} at {short} on j{id}: the coordinator has it landed.'
+TIP_KNOWN = 'pi/{role} at {short} is on j{id} already.'
+TIP_NONE = 'pi/{role} has nothing new beyond {target}: nothing to land.'
 HEADS = 'refs/heads/'
 _FAILED = (LandError, OSError, subprocess.TimeoutExpired)
 
