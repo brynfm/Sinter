@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -777,8 +778,10 @@ env = {name: os.environ.get(name) for name in ('PI_CODING_AGENT', 'PI_SESSION_ID
 with open(here / 'join-calls.jsonl', 'a', encoding='utf-8') as log:
     print(json.dumps({'orig': sys.orig_argv, 'cwd': os.getcwd(), 'env': env}), file=log)
 answer = json.loads((here / 'join-answer.json').read_text(encoding='utf-8'))
-sys.stdout.write(answer.get('stdout', ''))
-sys.stderr.write(answer.get('stderr', ''))
+sys.stdout.buffer.write(answer.get('stdout', '').encode('utf-8'))
+sys.stdout.buffer.flush()
+sys.stderr.buffer.write(answer.get('stderr', '').encode('utf-8'))
+sys.stderr.buffer.flush()
 sys.exit(answer.get('exit', 0))
 '''
 
@@ -819,13 +822,14 @@ def test_sinter_join_command(tmp_path):
         'env': {'PI_CODING_AGENT': '1', 'PI_SESSION_ID': SID, 'PI_SESSION_FILE': pi.session_file}}]
     assert out['sent'] == [{'instance': 0, 'message': {'customType': 'sinter', 'content': 'B', 'display': True},
                             'options': {'deliverAs': 'nextTurn'}}]
-    assert out['notices'] == [{'message': 'Joined pi:my role', 'level': None}]
+    assert out['notices'] == [{'message': 'Joining pi:my role...', 'level': None},
+                              {'message': 'Joined pi:my role', 'level': None}]  # M6: told before the spawn
     failed = JoinPi(tmp_path / 'fail', {'stdout': 'S1', 'stderr': 'E1' + NEWLINE + 'E2', 'exit': 1})
     out = failed.run([command('r')], {})
-    assert out['notices'] == [{'message': 'E1', 'level': 'error'}] and out['sent'] == []
+    assert out['notices'][1:] == [{'message': 'E1', 'level': 'error'}] and out['sent'] == []
     quiet = JoinPi(tmp_path / 'stdout', {'stdout': 'O1' + NEWLINE + 'O2', 'exit': 3})  # no stderr: stdout's first line
     out = quiet.run([command('r')], {})
-    assert out['notices'] == [{'message': 'O1', 'level': 'error'}] and out['sent'] == []
+    assert out['notices'][1:] == [{'message': 'O1', 'level': 'error'}] and out['sent'] == []
 
 
 @needs_node
@@ -862,7 +866,12 @@ def test_sinter_join_unavailable_spawns_nothing(tmp_path, case):
         ctx = {'sessionId': None}
     out = pi.run([command('r', ctx=ctx)], {})
     assert out['results'] == [{'registered': True}]
-    assert len(out['notices']) == 1 and out['notices'][0]['level'] == 'error' and out['notices'][0]['message']
+    assert len(out['notices']) == 1 and out['notices'][0]['level'] == 'error'
+    board = (SOURCE.parent / 'board.ts').read_text(encoding='utf-8')
+    constant = 'NO_SESSION' if case == 'no_session_id' else 'NOT_SET_UP'  # M4: the right advice for each case
+    expected = re.search(constant + ' = "(.*)";', board)
+    assert expected is not None and out['notices'][0]['message'] == expected.group(1)
+    assert 'install' in expected.group(1) if constant == 'NOT_SET_UP' else 'first message' in expected.group(1)
     assert out['sent'] == []
     if case == 'no_session_id':
         assert pi.spawned() == []
@@ -897,3 +906,91 @@ def test_join_command_real_verb():
                            '--help'], capture_output=True, text=True, encoding='utf-8', timeout=120)
     assert done.returncode == 0, done.stderr
     assert '--role' in done.stdout
+
+
+@needs_node
+def test_sinter_join_refused_without_a_ui(tmp_path):
+    """I1: print mode (`pi -p`, which a model's bash can start) has no UI: /sinter-join there spawns nothing and sends
+    nothing."""
+    pi = JoinPi(tmp_path, {'stdout': 'B'})
+    out = pi.run([command('r')], {}, has_ui=False)
+    assert out['results'] == [{'registered': True}]
+    assert pi.spawned() == [] and out['sent'] == [] and out['notices'] == []
+
+
+TRACEBACK = NEWLINE.join(['Traceback (most recent call last):', '  File "x.py", line 1, in <module>', 'ValueError: boom'])
+USAGE = NEWLINE.join(['usage: sessions.py pi session join [-h] --role ROLE', 'sessions.py: error: bad role'])
+
+
+@needs_node
+@pytest.mark.parametrize('stderr, line', [(TRACEBACK, 'ValueError: boom'), (USAGE, 'sessions.py: error: bad role'),
+                                          ('plain' + NEWLINE + 'more', 'plain')], ids=['traceback', 'usage', 'plain'])
+def test_sinter_join_failure_notice_names_the_cause(tmp_path, stderr, line):
+    """M5: a traceback or usage text has its cause last: that line is the notice; any other stderr, its first line."""
+    pi = JoinPi(tmp_path, {'stdout': 'ignored', 'stderr': stderr, 'exit': 1})
+    out = pi.run([command('r')], {})
+    assert out['notices'][1:] == [{'message': line, 'level': 'error'}]
+
+
+@needs_node
+def test_sinter_join_keeps_multibyte_text_whole(tmp_path):
+    """M2: a character split across two reads of the pipe arrives whole (decoded once, not per chunk)."""
+    text = 'caf' + chr(0xE9) + ' ' + chr(0x20AC) * 40000  # well past one pipe read: some chunk ends inside a character
+    pi = JoinPi(tmp_path, {'stdout': text})
+    out = pi.run([command('r')], {})
+    assert out['sent'][0]['message']['content'] == text
+
+
+@needs_node
+def test_sinter_join_caps_each_stream_alone(tmp_path):
+    """M1: stdout past the cap does not drop stderr (one counter per stream)."""
+    pi = JoinPi(tmp_path, {'stdout': 'x' * 300_000, 'stderr': 'E1', 'exit': 1})
+    out = pi.run([command('r')], {})
+    assert out['notices'][1:] == [{'message': 'E1', 'level': 'error'}]
+
+
+RUN_SPAWN = '''import { pathToFileURL } from "node:url";
+const board = await import(pathToFileURL(process.argv[2]).href);
+const config = { python: process.argv[3], prefix: "x", sessions: process.argv[4] };
+const ctx = { cwd: process.argv[5], sessionManager: { getSessionId: () => "s", getSessionFile: () => "" } };
+const started = Date.now();
+const result = await board.spawnSessions(config, ctx, [], Number(process.argv[6]));
+process.stdout.write(JSON.stringify({ result, notice: board.failureNotice(result), ms: Date.now() - started }));
+'''
+
+SLEEPER = '''import subprocess
+import sys
+import time
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+beat = ('import sys, time' + chr(10) + 'while True:' + chr(10) + '    open(sys.argv[1], "a").write("x")' + chr(10)
+        + '    time.sleep(0.05)')
+subprocess.Popen([sys.executable, '-c', beat, str(here / 'beat.txt')])
+time.sleep(60)
+'''
+
+
+@needs_node
+def test_spawn_timeout_kills_the_tree_and_says_so(tmp_path):
+    """M3: at the timeout the run ends (a stub sleeping 60 s), the notice says the join timed out and after how many
+    seconds; on Windows the whole tree dies (a grandchild that beats a file stops beating)."""
+    import time
+    pi = JoinPi(tmp_path, {})
+    pi.stub.write_text(SLEEPER, encoding='utf-8')
+    runner = tmp_path / 'run-spawn.mjs'
+    runner.write_text(RUN_SPAWN, encoding='utf-8')
+    done = subprocess.run([NODE, str(runner), str(pi.ext / 'board.ts'), sys.executable, str(pi.stub), pi.cwd, '1500'],
+                          capture_output=True, text=True, encoding='utf-8', timeout=60)
+    if 'ERR_UNKNOWN_FILE_EXTENSION' in done.stderr:
+        pytest.skip('this node cannot strip TypeScript types')
+    assert done.returncode == 0, done.stderr
+    out = json.loads(done.stdout)
+    assert out['notice'] == 'Sinter: join timed out after 1.5 s'
+    assert out['result']['timedOutMs'] == 1500 and 1400 <= out['ms'] < 8000
+    beat = pi.stub.parent / 'beat.txt'
+    if sys.platform == 'win32':
+        assert beat.exists() and beat.stat().st_size > 0  # the grandchild ran before the kill
+        size = beat.stat().st_size
+        time.sleep(0.6)
+        assert beat.stat().st_size == size  # and stopped with it

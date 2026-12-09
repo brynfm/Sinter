@@ -7,16 +7,19 @@ import type { Config } from "./config.ts";
 // sessions_pi_session TREE_GIT_SECONDS (600 s) + 30 s: the join's tree make is the longest step (a test pins it)
 export const JOIN_TIMEOUT_MS = 630_000;
 const OUTPUT_CAP = 262_144; // bytes kept of each stream: a briefing is a few KB
+const KILL_GRACE_MS = 2_000;
 const NOT_SET_UP = "Sinter: /sinter-join is not set up here: run `python sinter.py install --apply`, then restart Pi.";
 const NO_SESSION = "Sinter: this Pi session has no id yet: try /sinter-join again after Pi's first message.";
 
 // What a command handler's ctx holds (Pi's ExtensionCommandContext), read defensively
 type CommandContext = {
+  hasUI?: unknown;
   cwd?: unknown;
   ui?: { notify?: unknown };
   sessionManager?: { getSessionId?: unknown; getSessionFile?: unknown };
 };
-export type SpawnResult = { status: number | null; stdout: string; stderr: string; error?: string };
+// timedOutMs: set when the run was killed at its timeout
+export type SpawnResult = { status: number | null; stdout: string; stderr: string; error?: string; timedOutMs?: number };
 
 function sessionIdOf(ctx: CommandContext): string | undefined {
   try {
@@ -44,6 +47,20 @@ function notify(ctx: CommandContext, message: string, level?: "error"): void {
   }
 }
 
+// Windows: Node's kill ends python.exe only, a running `git worktree add` under it would go on: the whole tree.
+function killTree(pid: number | undefined, fallback: () => void): void {
+  if (process.platform !== "win32" || pid === undefined) {
+    fallback();
+    return;
+  }
+  try {
+    const killer = spawn("taskkill", ["/T", "/F", "/PID", String(pid)], { shell: false, windowsHide: true, stdio: "ignore" });
+    killer.on("error", fallback);
+  } catch {
+    fallback();
+  }
+}
+
 // One `sessions.py <args>` run as this Pi session (any verb: T9's join, T11's others). python -B (never -I: it implies -P
 // and drops sessions.py's own folder from sys.path), no shell, the session's cwd and ids in the env. Never rejects.
 export function spawnSessions(
@@ -59,10 +76,10 @@ export function spawnSessions(
       resolve({ status: null, stdout: "", stderr: "", error: "no session" });
       return;
     }
-    const out: string[] = [];
-    const err: string[] = [];
-    let kept = 0;
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
     let finished = false;
+    let timedOut = false;
     const finish = (result: SpawnResult): void => {
       if (finished) return;
       finished = true;
@@ -73,28 +90,57 @@ export function spawnSessions(
         shell: false,
         cwd: ctx.cwd,
         env: { ...process.env, PI_CODING_AGENT: "1", PI_SESSION_ID: id, PI_SESSION_FILE: sessionFileOf(ctx) },
-        timeout: timeoutMs,
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
       });
-      const collect = (into: string[]) => (chunk: Buffer): void => {
-        if (kept < OUTPUT_CAP) into.push(chunk.toString("utf8"));
-        kept += chunk.length;
+      // one byte counter per stream; decoded once at the end (a multi-byte character may span chunks)
+      const collect = (into: Buffer[]) => {
+        let kept = 0;
+        return (chunk: Buffer): void => {
+          if (kept < OUTPUT_CAP) into.push(chunk.subarray(0, OUTPUT_CAP - kept));
+          kept += chunk.length;
+        };
       };
       child.stdout.on("data", collect(out));
       child.stderr.on("data", collect(err));
+      const result = (error?: string): SpawnResult => ({
+        status: child.exitCode,
+        stdout: Buffer.concat(out).toString("utf8"),
+        stderr: Buffer.concat(err).toString("utf8"),
+        error,
+        timedOutMs: timedOut ? timeoutMs : undefined,
+      });
       child.on("error", (error) => finish({ status: null, stdout: "", stderr: "", error: error.message }));
-      child.on("close", (status, signal) =>
-        finish({ status, stdout: out.join(""), stderr: err.join(""), error: signal ? `ended by ${signal}` : undefined }),
-      );
+      child.on("close", (status, signal) => {
+        const done = result(signal ? `ended by ${signal}` : undefined);
+        finish({ ...done, status });
+      });
+      const timer = setTimeout(() => {
+        timedOut = true;
+        killTree(child.pid, () => child.kill());
+        // a grandchild holding the pipes open would delay "close": answer anyway after a grace period
+        setTimeout(() => finish(result("timed out")), KILL_GRACE_MS).unref();
+      }, timeoutMs);
+      child.on("close", () => clearTimeout(timer));
+      child.on("error", () => clearTimeout(timer));
     } catch (error) {
       finish({ status: null, stdout: "", stderr: "", error: error instanceof Error ? error.message : String(error) });
     }
   });
 }
 
-function firstLine(text: string): string | undefined {
-  return text.split(/\r?\n/).map((line) => line.trim()).find((line) => line !== "");
+function linesOf(text: string): string[] {
+  return text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "");
+}
+
+// The one line a failed run tells the person: stderr's first (a traceback or usage text has its cause last: then its
+// last line), else stdout's first (the verb's refusals print there), else why the run itself failed
+export function failureNotice(result: SpawnResult): string {
+  if (result.timedOutMs !== undefined) return `Sinter: join timed out after ${result.timedOutMs / 1000} s`;
+  const errors = linesOf(result.stderr);
+  const first = errors[0];
+  if (first !== undefined) return /^(Traceback|usage:)/.test(first) ? errors[errors.length - 1] : first;
+  return linesOf(result.stdout)[0] ?? result.error ?? `join ended with status ${result.status}`;
 }
 
 export type BoardLink = {
@@ -103,13 +149,15 @@ export type BoardLink = {
   customType: string;
 };
 
-// D2: `/sinter-join <role>`, typed by the person (Pi runs extension commands from typed input and RPC prompt only: no
-// tool, no model route). The Python verb decides everything; this carries its briefing back.
+// D2: `/sinter-join <role>`, typed by the person (Pi runs extension commands from typed input, RPC prompt and print
+// mode's message only; print mode is refused here: no tool, no model route). The Python verb decides everything; this carries its briefing back.
 function registerJoin(pi: ExtensionAPI, config: Config | undefined, link: BoardLink): void {
   pi.registerCommand("sinter-join", {
     description: "Join the Sinter board as a role the coordinator added: /sinter-join <role>",
     handler: async (args: string, rawContext: unknown) => {
       const ctx = rawContext as CommandContext;
+      // typed input and RPC prompt have a UI; print mode (`pi -p`, which a model's bash can start) has none: refused
+      if (ctx.hasUI !== true) return;
       if (config === undefined || config.sessions === null) {
         notify(ctx, NOT_SET_UP, "error");
         return;
@@ -119,6 +167,7 @@ function registerJoin(pi: ExtensionAPI, config: Config | undefined, link: BoardL
         return;
       }
       const role = String(args ?? "").trim();
+      notify(ctx, `Joining pi:${role}...`); // the tree make can take minutes
       const result = await spawnSessions(config, ctx, ["pi", "session", "join", "--role", role], JOIN_TIMEOUT_MS);
       try {
         if (result.status === 0 && result.error === undefined) {
@@ -127,8 +176,7 @@ function registerJoin(pi: ExtensionAPI, config: Config | undefined, link: BoardL
           }
           notify(ctx, `Joined pi:${role}`);
         } else {
-          const reason = firstLine(result.stderr) ?? firstLine(result.stdout) ?? result.error ?? `join ended with status ${result.status}`;
-          notify(ctx, reason, "error");
+          notify(ctx, failureNotice(result), "error");
         }
       } catch {
         // a failing message send: the notice above is all there is

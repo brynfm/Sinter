@@ -18,9 +18,9 @@ Row = outside row like an Antigravity chat (`ag`): one implementation, `sessions
 
 ## /sinter-join (the person types it)
 - Order: send Pi one message (Pi writes the session file then), then type `/sinter-join <role>`. Before the file exists `join` refuses with `PI_FIRST_MESSAGE` (`sessions_pi_caller`).
-- Typed input or RPC `prompt` only (TUI, Zed via pi-acp). No tool is registered for it; model text never runs it.
+- Typed input in the TUI, or RPC `prompt` (Zed via pi-acp). Print mode (`pi -p`, no UI) refused: the handler returns before any spawn. No tool is registered for it; model text never runs it.
 - Runs `<python> -B <sessions> pi session join --role <role>` (no `-I`, no shell) with `PI_CODING_AGENT`, `PI_SESSION_ID`, `PI_SESSION_FILE`, cwd = Pi's. `<sessions>` = config key `sessions` of `session-command.json` (absolute path to `sessions.py`, written by install); null (old config) -> notice, nothing runs.
-- Exit 0: the briefing arrives as one message for the next turn, notice `Joined pi:<role>`. Else the first stderr line (else stdout) is an error notice. Timeout `JOIN_TIMEOUT_MS` (`board.ts`) = `TREE_GIT_SECONDS` + 30 s.
+- Notice `Joining pi:<role>...` before the spawn. Exit 0: the briefing arrives as one message for the next turn, notice `Joined pi:<role>`. Else an error notice: first stderr line (a traceback or `usage:` text: its last line), else stdout's first. Timeout `JOIN_TIMEOUT_MS` (`board.ts`) = `TREE_GIT_SECONDS` + 30 s: the process tree is killed (Windows `taskkill /T`), notice says it timed out.
 
 ## Pi session verbs (`pi session ...`)
 - `join --role R`: takes the name, makes the row's tree `.claude/worktrees/pi-<role>` on branch `pi/<role>` from main (size and free-disk checks as worktree-create), prints the briefing. Takes the name over from an ended row (successor mark from the old runtime's shutdown: new, fork, resume); else BOUND. A crashed or closed Pi frees its role for the next join: every Pi process the row listed has ended (one running or unchecked, or none listed: BOUND). Takeover carries open jobs, grant, starts, current job, plan items, status line.
