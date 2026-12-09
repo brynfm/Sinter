@@ -727,7 +727,8 @@ def test_the_handoff_points_to_decision_notes_never_copies_them():
     start = rule.index('**Keep `handoff.md` current.**')
     handoff = ' '.join(rule[start:rule.index('\n\n', start)].split())
     for needle in ('decisions -> their note paths', 'never their content',
-                   'owner decision with no note -> `knowledge.py decide`'):
+                   'owner decision with no note -> `knowledge.py decide`',
+                   'with Write, whole file (an Edit-made note reads NOT VERIFIED after compaction)'):
         assert needle in handoff, needle
 
 
