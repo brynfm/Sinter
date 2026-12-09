@@ -171,7 +171,8 @@ def test_suggest_md_gives_a_workspace_one_core_session_set_and_one_coordinator()
     assert '`Style: workspace` = one session of each for the whole folder, covering every repository' in suggest
     assert '`docs/security/audit-plan.md`, `docs/backup.md`)' in suggest and 'from inside each repository' in suggest
     assert 'the machine record stays per machine' in suggest and 'the core set is the folder' in suggest
-    assert 'one coordinator serves the whole folder' in suggest and 'also acting as project manager' in suggest
+    # j387 final review I2: the workspace's pm is a core session like the others (R1, R3), never the coordinator
+    assert 'one coordinator serves the whole folder' in suggest and 'also acting as project manager' not in suggest
     assert 'a project with little work is one session in its space' in suggest
 
 
@@ -559,6 +560,17 @@ def test_setup_defaults_to_the_coordinator_and_points_to_the_value_and_the_board
         assert line in onboarding, line
     for words in ('start small', 'later'):
         assert words not in onboarding.lower(), words
+
+
+def test_onboarding_runs_each_fix_in_its_own_session_and_stops_early_from_new_project_step_1():
+    # j387 final review I1 (a role's fix belongs to that role's session; register refuses it from the coordinator's)
+    # and M1 (R8: from new-project step 1, suggest and ready wait for the design document)
+    onboarding = ' '.join(text('onboarding.md').split())
+    assert 'run it, then `ready` again' not in onboarding
+    for line in ("A role's fix runs in that role's own session, never this one",
+                 "the coordinator's (`register --coordinator`) in the coordinator's Claude session, never a bare "
+                 'terminal', "From new-project's step 1: steps 3-5 only"):
+        assert line in onboarding, line
 
 
 def test_suggest_md_keeps_core_roles_as_sessions_and_sizes_building_sessions_only():

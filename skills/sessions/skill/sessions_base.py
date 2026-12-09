@@ -45,8 +45,9 @@ _ROLE_SUFFIX = re.compile(r'(?:^|[\s_-])(pm|project[\s_-]+manager|tests|security
 
 
 def core_role_of(name: str | None, role: str = '') -> str:
-    """A session's core role: its `register --role` tag, else (untagged) its name's suffix (R12); '' none."""
-    if role:
+    """A session's core role: its `register --role` tag, else (untagged, or a tag outside CORE_ROLES: review 4-m1)
+    its name's suffix (R12); '' none."""
+    if role in CORE_ROLES:
         return role
     found = _ROLE_SUFFIX.search((name or '').strip())
     return '' if found is None else 'pm' if found.group(1).lower().startswith('project') else found.group(1).lower()

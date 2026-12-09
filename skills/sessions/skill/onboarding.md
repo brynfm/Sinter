@@ -23,9 +23,13 @@ up the full set unless they decline.
 5. Register as the coordinator, as setup's `Next:` line says: `sessions.py register --note "<...>" --coordinator`.
    Without the coordinator mod: `sessions.py board --publish --loop` as a background command writes the board page
    (coordinator.md §7 restarts it).
-6. Suggest the full set (`suggest.md`). Each core session registers with its role:
+6. Suggest the full set (`suggest.md`). Each core session registers with its role, in its own session:
    `--role coordinator|pm|tests|security|backup`.
-7. `sessions.py ready`: each failed item names its fix command; run it, then `ready` again. Set up when it passes.
+7. `sessions.py ready`: each failed item names its fix. A role's fix runs in that role's own session, never this one
+   (or `sessions.py decline <role>` on the user's word); the coordinator's (`register --coordinator`) in the
+   coordinator's Claude session, never a bare terminal; the rest here. Then `ready` again. Set up when it passes.
+
+From new-project's step 1: steps 3-5 only, no project part; suggest and `ready` wait for its steps 6 and 10.
 
 An agreement with no project part (`## This project` absent, or only a `Declined roles:` line; new-project's step 1 wrote the standard part only):
 `setup --project-part <file>` fills it once.

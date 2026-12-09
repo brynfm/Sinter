@@ -56,7 +56,8 @@ def _core_role(name: str | None, extra: str | None) -> bool:
     except ValueError:
         data = {}
     role = data.get('role') if isinstance(data, dict) else None
-    return bool(core_role_of(name, role if isinstance(role, str) else '')) or (name or '').strip().casefold() == 'coordinator'
+    named = (name or '').strip().casefold()
+    return bool(core_role_of(name, role if isinstance(role, str) else '')) or named == 'coordinator'
 
 
 def _parties(conn: store.Connection, holder: str | None) -> dict[int, _Party]:

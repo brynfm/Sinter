@@ -129,8 +129,11 @@ def test_untagged_sessions_count_by_their_name_suffix_only(tmp_path, capsys):
     assert code == 1
     assert got['roles'] == {'coordinator': 'registered', 'pm': 'registered', 'tests': 'missing',
                             'security': 'registered', 'backup': 'missing'}
-    assert got['fixes'] == ['sessions.py register --note "<what it handles>" --role tests',
-                            'sessions.py register --note "<what it handles>" --role backup']
+    # final review I1: a role's fix is a sentence for that role's own session, never a command this reader runs
+    assert got['fixes'] == ['open the tests session and register there with --role tests, or run sessions.py '
+                            'decline tests',
+                            'open the backup session and register there with --role backup, or run sessions.py '
+                            'decline backup']
 
 
 def test_declined_roles_are_shown_and_need_no_fix(tmp_path, capsys):
@@ -206,6 +209,28 @@ def test_register_role_coordinator_refuses_where_register_coordinator_would(tmp_
     write_record(tmp_path, 100, SID_A)
     assert register(tmp_path, 'coordinator') == 2
     assert 'agreement has no coordinator section' in capsys.readouterr().out
+
+
+def test_the_coordinators_own_session_cannot_take_another_core_role(tmp_path, capsys):
+    coordinated(tmp_path)  # final review I1: a coordinator running a role's fix retagged itself; ready went green
+    write_record(tmp_path, 100, SID_A)
+    write_record(tmp_path, 200, SID_B)
+    assert register(tmp_path, 'coordinator') == 0
+    capsys.readouterr()
+    assert register(tmp_path, 'tests') == 2
+    assert "this project's coordinator" in capsys.readouterr().out
+    assert read_file(tmp_path)['role'] == 'coordinator'
+    assert register(tmp_path, 'coordinator') == 0  # its own role again: allowed
+    assert register(tmp_path, 'tests', sid=SID_B, pid=200) == 0  # another session takes tests
+    assert read_file(tmp_path, SID_B)['role'] == 'tests'
+
+
+def test_register_coordinator_with_another_role_refuses(tmp_path, capsys):
+    coordinated(tmp_path)
+    write_record(tmp_path, 100, SID_A)
+    assert sessions.run_register(tmp_path, register_env(tmp_path, pid=100), NOW, 'Paces.', True, role='tests',
+                                 state_of=running) == 2
+    assert sessions.load_coordinator(project(tmp_path)) is None
 
 
 def test_a_record_with_an_unknown_role_reads_as_untagged(tmp_path):

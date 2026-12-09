@@ -219,8 +219,11 @@ def test_core_roles_by_tag_or_name_suffix_are_never_listed(tmp_path):  # j387 R1
     session(conn, 5, 'acme pm', 30)
     session(conn, 6, 'contests', 30)  # no word boundary: not tests
     session(conn, 7, 'Coordinator', 30)  # by name, though not the holder
+    session(conn, 8, 'acme_project_manager', 30)  # review 4-m3: the underscore spelling
+    junk = session(conn, 9, 'sound', 30)  # review 4-m1: a tag outside CORE_ROLES is no core role (ready agrees)
+    conn.execute('UPDATE sessions SET extra = ? WHERE id = ?', ('{"role": "wizard"}', junk))
     done(conn)
-    assert [line.split(':')[0] for line in lines(tmp_path)] == ['contests']
+    assert sorted(line.split(':')[0] for line in lines(tmp_path)) == ['contests', 'sound']
 
 
 def test_merged_or_forgotten_sessions_are_not_listed(tmp_path):
@@ -326,7 +329,8 @@ def test_the_brief_counts_core_roles_neither_registered_nor_declined(tmp_path): 
     conn = database(tmp_path)
     session(conn, 1, 'acme tests', 0)
     done(conn)
-    assert candidates_lines(tmp_path, declined='Declined roles: backup (2026-12-01)') == ['Session candidates: 2: ready']  # pm, security; the coordinator holds
+    # pm and security; the coordinator holds its role
+    assert candidates_lines(tmp_path, declined='Declined roles: backup (2026-12-01)') == ['Session candidates: 2: ready']
 
 
 def test_the_brief_has_no_candidates_line_when_every_core_role_is_there_or_declined(tmp_path):

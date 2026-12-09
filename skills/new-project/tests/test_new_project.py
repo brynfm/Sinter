@@ -274,7 +274,10 @@ def test_step_10_is_ready_when_sessions_py_ready_passes_and_writes_the_roadmap()
     text = flat(skill_text())
     step = text[text.index('10. Commit by pathspec.'):text.index('Kind of project')]
     for mark in ('`sessions.py roadmap`', 'Ready only when `ready` passes', 'each core role registered or declined',
-                 'the board page present where the surface has a board', 'the fix command `ready` names',
+                 'the board page present where the surface has a board', 'its fix, then `ready` again',
+                 # j387 final review I1: a role's fix run here retagged the coordinator and passed `ready`
+                 "A role's fix runs in that role's own session, never this one",
+                 "the coordinator's (`register --coordinator`) in this Claude session, never a bare terminal",
                  '"Never read code" and "Staying cheap" apply', '`/loop` heartbeat starts'):
         assert mark in step, mark
     assert '`ok no coordinator`' not in text and 'its coordinator section matches' not in step

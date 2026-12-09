@@ -4,7 +4,8 @@ without a session; reads only. Exit 0 ready, 1 not.
 
 Values (5a/R15 read them): coordinator running|not running|missing|declined|unknown (records unreadable: liveness
 cannot be told); page present|missing|n/a; each core role registered|declined|missing, then each declined stack role
-the agreement names (sessions_decline.known_role) as declined. Each fix is a command, maybe prefixed `in <board>: `.
+the agreement names (sessions_decline.known_role) as declined. Each fix is a command, maybe prefixed `in <board>: `,
+but a missing role's: a sentence (FIX_ROLE), for that role's own session, never the reader's (final review I1).
 session_candidates: the brief's count of core roles still missing (R13).
 Registered = any session record in the project's database holding the role, running or not (R5 asks registered; only
 the coordinator must run). A long-closed `... tests` record keeps tests registered: accepted (review 3a M6).
@@ -30,7 +31,8 @@ FIX_SETUP = 'sessions.py setup --user "<your name>"'
 FIX_SECTION = 'sessions.py setup --coordinator'
 FIX_COORDINATOR = f'sessions.py register --note {NOTE} --coordinator'
 FIX_PAGE = 'sessions.py board --publish'
-FIX_ROLE = 'sessions.py register --note ' + NOTE + ' --role {role}'
+# A sentence, not a command (final review I1): the coordinator running it retagged itself; register refuses that now
+FIX_ROLE = 'open the {role} session and register there with --role {role}, or run sessions.py decline {role}'
 
 
 def declined_roles(text: str) -> set[str]:
@@ -56,7 +58,7 @@ RECORDS_UNREAD = ' (the session records could not be read: run again in a moment
 SESSION_CANDIDATES = 'Session candidates: {count}: ready'  # the coordinator's brief (R13)
 
 
-def _core_states(project: Path, text: str, declined: set[str], coordinator_held: bool) -> dict[str, str]:
+def _core_states(project: Path, declined: set[str], coordinator_held: bool) -> dict[str, str]:
     """Each core role registered|declined|missing: the database's records (tag, else name suffix) and the holder."""
     files = load_session_files(project).values()
     held = ({core_role_of(file.name, file.role) for file in files} - {'coordinator'}  # the role record decides it
@@ -66,13 +68,15 @@ def _core_states(project: Path, text: str, declined: set[str], coordinator_held:
 
 
 def session_candidates(project: Path) -> int:
-    """R13: core roles neither registered nor declined. Agreement and database only (no survey); 0 unreadable."""
+    """R13: core roles neither registered nor declined. Agreement and database only (no survey); 0 unreadable.
+    `project/AGREEMENT` only, where `ready` follows sessions_style.board_above: a repository without an agreement
+    counts 0 here; the board's own coordinator brief counts its candidates (review 4-m5)."""
     try:
         text = (project / AGREEMENT).read_text(encoding='utf-8')
     except OSError:
         return 0
     held = bool(_coordinator_part(text)) and load_coordinator(project) is not None
-    return sum(state == 'missing' for state in _core_states(project, text, declined_roles(text), held).values())
+    return sum(state == 'missing' for state in _core_states(project, declined_roles(text), held).values())
 
 
 def candidates_line(project: Path) -> str | None:
@@ -126,7 +130,7 @@ def _assess(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | N
     else:
         coordinator, coordinator_fix = 'not running', where(FIX_COORDINATOR)
     page = _page(project, env)
-    roles = _core_states(project, text, declined, holder is not None) if text is not None else {
+    roles = _core_states(project, declined, holder is not None) if text is not None else {
         role: 'missing' for role in CORE_ROLES}
     # declined stack roles, after the core ones (R11: ready shows them); a word naming no role (`none`) left out (R-m2)
     stack = [] if text is None else [role for role, _ in declined_items(text)

@@ -322,3 +322,12 @@ def test_known_role_takes_any_word_of_the_project_part():
     assert known(text, 'architect') and known(text, 'security')
     assert known(text, 'builds')  # any body word passes: stack roles have no structured list
     assert not known(text, 'sound')
+
+
+def test_the_usage_lines_name_the_first_fill_and_a_first_setup_without_a_coordinator():
+    doc = sessions.__doc__  # j387 final review M3: the usage lines lagged 3b (R10 first fill, R1 default section)
+    assert 'sessions.py setup --project-part FILE [--dry-run]' in doc
+    assert 'a first setup writes the coordinator section unless --no-coordinator' in doc
+    parser = sessions.build_parser()
+    assert parser.parse_args(['setup', '--project-part', 'part.md']).project_part == 'part.md'
+    assert parser.parse_args(['setup', '--user', 'Robin', '--no-coordinator']).coordinator == 'remove'

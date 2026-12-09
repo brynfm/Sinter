@@ -18,8 +18,10 @@ Design: docs/ in the source folder.
     sessions.py all                                   every project's sessions on this machine
     sessions.py closed                                conversations closed in this folder, title only (adopting a project)
     sessions.py setup --user NAME [--project-part FILE] [--style workspace|per-project] [--own-board] [--dry-run]
+                                                      a first setup writes the coordinator section unless --no-coordinator
+    sessions.py setup --project-part FILE [--dry-run]   first fill of an agreement whose project part is empty
     sessions.py setup --refresh [--style workspace|per-project] [--dry-run]
-    sessions.py setup --coordinator | --no-coordinator [--dry-run]
+    sessions.py setup --coordinator | --no-coordinator [--dry-run]   a set-up project: add or remove the section
     sessions.py setup --state-dir PATH [--user NAME] [--dry-run]   from your own terminal: Linux Bash sandbox
     sessions.py register --note TEXT [--coordinator] [--role coordinator|pm|tests|security|backup]
     sessions.py ready [--json]                        is the full setup in place: coordinator, core roles, board page

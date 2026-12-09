@@ -26,8 +26,8 @@ the script in this folder, as in SKILL.md.
    session per feature area in the design document's
    first build (`docs/design/design.md`: Features by area, Scope; a new repo has no commits to size them by); the
    project manager's starter prompt names `docs/design/design.md` under Read first (and the companion
-   `docs/design/companion.md`, when the document is theirs). Workspace style only: one coordinator serves the whole folder, also acting
-   as project manager until there is a lot to plan; a project with little work is one session in its space (its
+   `docs/design/companion.md`, when the document is theirs). Workspace style only: one coordinator serves the whole folder;
+   a project with little work is one session in its space (its
    building session; the core set is the folder's).
    **A part is what changes together:** a folder, or a vertical feature slice (its types, logic, UI and tests) where
    features cut across folders, so one session builds a feature end to end, never handing a few lines to another.

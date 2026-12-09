@@ -161,7 +161,9 @@ design document.
 10. Commit by pathspec. Then list what was set up, one line each; run `sessions.py roadmap` (the project's roadmap
     page; give the user a markdown link to the path it prints) and `sessions.py ready`. Ready only when `ready`
     passes: coordinator registered and running, each core role registered or declined, the board page present where
-    the surface has a board. A failed item: run the fix command `ready` names, then `ready` again. From here this
+    the surface has a board. A failed item: its fix, then `ready` again. A role's fix runs in that role's own session,
+    never this one (or `sessions.py decline <role>` on the user's word); the coordinator's (`register --coordinator`)
+    in this Claude session, never a bare terminal. From here this
     session works as the coordinator: coordinator.md's "Never read code" and "Staying cheap" apply, and its `/loop`
     heartbeat starts.
 

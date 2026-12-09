@@ -25,10 +25,11 @@ from sessions_agreement import (
     project_part_present,
     _project_part, project_spaces, render_agreement, style_problem, with_project_body, without_declined, WORKSPACE,
     render_coordinator_part, _script_path, space_of, _spaces_part, _template)
-from sessions_coordination import agreement_lock, load_coordinator, write_coordinator
+from sessions_coordination import agreement_lock, _holds_role, load_coordinator, write_coordinator
 from sessions_directory import (
     build_directory, _columns, _coordinator_instructions, _coordinator_refusal, _derived_address_in, find_caller,
     _folder, _identity, _mine, _running_cells, _session_caller)
+from sessions_ready import FIX_ROLE
 from sessions_state_dir import (
     describe_state_dir, make_state_dir, plan_state_dir, refuse_windows, state_dir_excludes, StateDirPlan)
 
@@ -36,7 +37,9 @@ from sessions_state_dir import (
 def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: str, coordinator: bool = False,
                  state_of: Callable[[int, int | None], State] = process_state, role: str | None = None) -> int:
     """`register`: set this session's note, then print its row as the listing now shows it. `role`: its core role
-    (j387 R12), kept until another --role; coordinator also takes the coordinator role, as --coordinator."""
+    (j387 R12), kept until another --role; coordinator also takes the coordinator role, as --coordinator. Another
+    core role is refused to the coordinator's own session and with --coordinator: the role is a session of its own
+    (final review I1: a coordinator running ready's role fix retagged itself, and ready passed)."""
     coordinator = coordinator or role == 'coordinator'
     if not SESSION_ID.fullmatch(env.get('CLAUDE_CODE_SESSION_ID', '')):
         print('register must run inside a Claude Code session: CLAUDE_CODE_SESSION_ID is missing or malformed.')
@@ -55,12 +58,17 @@ def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: s
         print('A note names other sessions by name, as the listing does (guns, ships), never by address: '
               f'addresses change at every restart. This note mentions {address}.')
         return 2
+    mine, previous = _mine(caller, load_session_files(caller.root))
+    if role not in (None, 'coordinator') and (
+            coordinator or _holds_role(caller.session_id, mine, load_coordinator(caller.root))):
+        print(f"The {role} role is a session of its own, never this project's coordinator: "
+              + FIX_ROLE.format(role=role) + '.')
+        return 2
     if coordinator:
         refusal = _coordinator_refusal(root, caller, state_of)
         if refusal:
             print(refusal)
             return 2
-    mine, previous = _mine(caller, load_session_files(caller.root))
     payload = {**_payload(mine, caller.session_id), 'note': text, **_identity(root, env, caller, now),
                **({'role': role} if role else {})}
     try:
