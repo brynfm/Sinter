@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import board_contract  # noqa: E402
 import sessions  # noqa: E402
 import sessions_busy  # noqa: E402
+import sessions_coordination  # noqa: E402
 import sessions_directory  # noqa: E402
 import sessions_pi_identity  # noqa: E402
 import sessions_pi_models  # noqa: E402
@@ -119,6 +120,15 @@ def no_process_list(monkeypatch):
     would not. A test that needs rows sets its own. Nor does the Antigravity gate's ancestor walk (j215 D3)."""
     monkeypatch.setattr(sessions_directory, '_process_rows', lambda: None)
     monkeypatch.setattr(sessions_directory, '_markers_above', lambda: set())
+
+
+@pytest.fixture(autouse=True)
+def chain_is_honest(monkeypatch):
+    """j260 D7: the process chain emulates an honest caller (the env-picked record's pid is in the chain), never the
+    real walk: tests run outside the sessions they model. Forgery tests set False, unreadable ones None."""
+    monkeypatch.setattr(sessions_coordination, 'CHAIN', lambda pid, caller: caller.own is not None
+                        and pid == caller.own.pid)
+    monkeypatch.setattr(sessions_coordination, '_unavailable_said', False)
 
 
 @pytest.fixture(autouse=True)

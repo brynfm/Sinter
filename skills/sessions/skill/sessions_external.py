@@ -213,18 +213,52 @@ def walk_chain(pid: int, start: int, parent_of: Callable[[int], int | None],
     return False
 
 
-def in_process_chain(pid: int) -> bool:
-    """True when `pid` is this process itself (own pid counts) or one of its ancestors; any error or unknown platform
-    -> False."""
+def _ns_levels() -> int:
+    """NSpid values in /proc/self/status: over 1 = a nested pid namespace (a sandbox), its root's parent unseen."""
+    if not sys.platform.startswith('linux'):
+        return 1
+    with open('/proc/self/status', encoding='utf-8', errors='replace') as status:
+        return next((len(line.split()) - 1 for line in status if line.startswith('NSpid:')), 1)
+
+
+def chain_state(pid: int, start: int | None = None, parent_of: Callable[[int], int | None] | None = None,
+                created_of: Callable[[int], int | None] | None = None,
+                ns_levels: Callable[[], int] | None = None) -> bool | None:
+    """Whether `pid` is `start` (None: this process) or an ancestor (spec D1a). None = ancestry unreadable here: a
+    table or hop read error (OSError, a `ps` timeout), unknown platform, or the walk ended at a nested pid namespace's
+    root. False = readable and absent, a hop broke, or an odd read (ValueError and the like). `parent_of` None = the
+    platform's readers, `created_of` with it; never _linux_hop: it swallows OSError, locking an honest caller out."""
     try:
         if pid <= 0:
             return False
-        if sys.platform == 'win32':
-            return walk_chain(pid, os.getpid(), _windows_parents().get, _windows_created)
-        if sys.platform.startswith('linux') or sys.platform == 'darwin':
-            return walk_chain(pid, os.getpid(), _posix_parent, None)
+        if parent_of is None:
+            if sys.platform == 'win32':
+                parent_of, created_of = _windows_parents().get, _windows_created
+            elif sys.platform.startswith('linux') or sys.platform == 'darwin':
+                parent_of, created_of = _posix_parent, None
+            else:
+                return None
+        read_parent = parent_of
+        parents: list[int | None] = []
+
+        def recorded(current: int) -> int | None:  # chain_pids' recorder: the last hop read says where the walk ended
+            parents.append(read_parent(current))
+            return parents[-1]
+        if walk_chain(pid, os.getpid() if start is None else start, recorded, created_of):
+            return True
+        at_root = bool(parents) and (parents[-1] is None or parents[-1] <= 0)
+        return None if at_root and (ns_levels or _ns_levels)() > 1 else False
+    except (OSError, subprocess.SubprocessError):
+        return None
+    except Exception:  # an odd /proc or ps text: readable, so no chain
         return False
-    except Exception:  # ruling: any error -> False, never a crash in a gate
+
+
+def in_process_chain(pid: int) -> bool:
+    """`chain_state(pid) is True`: this process or an ancestor. Never raises: a gate never crashes."""
+    try:
+        return chain_state(pid) is True
+    except Exception:
         return False
 
 

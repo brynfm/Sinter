@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+import sys
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date, datetime, timedelta
@@ -434,6 +435,62 @@ def holder_running(coordinator: Coordinator, records: Iterable[Record],
     """Whether a process holding the role still runs. Unverified counts as running: a role is never taken on a
     guess."""
     return holder_record(coordinator, records, state_of) is not None
+
+
+# -- the caller's process (spec D1, D1a, D7) ------------------------------------------------------------------------
+Chain = Callable[[int, 'Caller'], bool | None]  # (pid, caller) -> pid in the caller's process chain; None unreadable
+UNAVAILABLE_LINE = '(process check unavailable here: identity by environment)'
+BY_PROCESS = "(checked by process: run it from the coordinator's own session)"
+_unavailable_said = False  # say_unavailable prints once per run; conftest resets it
+
+
+def _real_chain(pid: int, caller: Caller) -> bool | None:
+    """CHAIN's default: this process's chain state; `caller` unused (an outside caller type may need it later)."""
+    import sessions_external  # at call time (U9): sessions_external imports this module
+    return sessions_external.chain_state(pid)
+
+
+CHAIN: Chain = _real_chain  # the one test seam: read as sessions_coordination.CHAIN, never imported by name
+
+
+def say_unavailable() -> None:
+    """Tell the user once per run that identity came from the environment: the process chain is unreadable here."""
+    global _unavailable_said
+    if not _unavailable_said:
+        _unavailable_said = True
+        print(UNAVAILABLE_LINE, file=sys.stderr)
+
+
+def own_process(caller: Caller, state_of: Callable[[int, int | None], State] = process_state,
+                chain: Chain | None = None) -> tuple[Record | None, bool]:
+    """(proven own record, unavailable). Proven = the record CLAUDE_PID picked runs (UNVERIFIED never counts for
+    authority) and its pid is in this process's chain. Chain unreadable -> (that record, True): env identity."""
+    own = caller.own
+    if own is None:
+        return None, False
+    state = (chain or CHAIN)(own.pid, caller)
+    if state is None:
+        return own, True
+    if state is True and record_state(own, state_of) is State.RUNNING:
+        return own, False
+    return None, False
+
+
+def coordinator_process(caller: Caller, coordinator: Coordinator,
+                        state_of: Callable[[int, int | None], State] = process_state,
+                        chain: Chain | None = None) -> bool | None:
+    """Whether the caller is the role holder's process (proves the process, not that the row is the owner's).
+    None = chain unreadable and today's env compare holds (an UNVERIFIED holder too: a sandboxed coordinator's
+    records are out of view); the caller decides what None may do."""
+    own, unavailable = own_process(caller, state_of, chain)
+    if own is None:
+        return False
+    holder = holder_record(coordinator, caller.records, state_of)
+    if unavailable:
+        return None if holder is not None and holder.pid == own.pid else False
+    return (holder is not None and record_state(holder, state_of) is State.RUNNING and holder.pid == own.pid
+            and own.proc_start is not None and holder.proc_start is not None
+            and _same_start(own.proc_start, holder.proc_start))
 
 
 def grant_for(coordinator: Coordinator, session_id: str, record: Record | None) -> Grant | None:

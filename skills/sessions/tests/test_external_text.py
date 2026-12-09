@@ -184,6 +184,31 @@ def test_an_unknown_pid_is_not_in_the_chain():
     assert external.in_process_chain(-1) is False
 
 
+CHILD_ASKS = ('import sys; sys.path.insert(0, sys.argv[1]); import sessions_external; '
+              'print(sessions_external.chain_state(int(sys.argv[2])))')
+PARENT_SPAWNS = ('import os, subprocess, sys; '
+                 'ran = subprocess.run([sys.executable, "-c", sys.argv[1], sys.argv[2], str(os.getpid())], '
+                 'capture_output=True, text=True, timeout=60); print(ran.stdout.strip() or ran.stderr)')
+
+
+def test_a_spawned_parent_is_in_its_childs_chain_state(tmp_path):
+    # j260 D1 real process: a parent python spawns a child; the child walks its own chain to the parent's pid
+    skill = str(Path(external.__file__).parent)
+    env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(tmp_path)}
+    ran = subprocess.run([sys.executable, '-c', PARENT_SPAWNS, CHILD_ASKS, skill], capture_output=True, text=True,
+                         timeout=120, env=env, cwd=tmp_path)
+    assert ran.stdout.strip() == 'True', ran.stdout + ran.stderr
+
+
+def test_an_unrelated_live_pid_has_chain_state_false():
+    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(5)'])
+    try:
+        assert external.chain_state(child.pid) is False
+    finally:
+        child.terminate()
+        child.wait(timeout=10)
+
+
 PARENTS = {30: 20, 20: 10, 10: 0}  # 30 = this process, 20 its parent, 10 its grandparent
 
 
