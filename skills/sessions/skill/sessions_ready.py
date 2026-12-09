@@ -4,7 +4,8 @@ without a session; reads only. Exit 0 ready, 1 not.
 
 Values (5a/R15 read them): coordinator running|not running|missing|declined|unknown (records unreadable: liveness
 cannot be told); page present|missing|n/a; each core role registered|declined|missing, then each declined stack role
-as declined.
+the agreement names (sessions_decline.known_role) as declined. Each fix is a command, maybe prefixed `in <board>: `.
+session_candidates: the brief's count of core roles still missing (R13).
 Registered = any session record in the project's database holding the role, running or not (R5 asks registered; only
 the coordinator must run). A long-closed `... tests` record keeps tests registered: accepted (review 3a M6).
 A repository with no agreement inside a board (sessions_style.board_above): the answer is that board's, each fix
@@ -20,6 +21,7 @@ import sessions_state_dir
 from sessions_agreement import _coordinator_part, declined_items
 from sessions_base import AGREEMENT, board_page, CORE_ROLES, core_role_of, FILES_DIR, process_state, State
 from sessions_coordination import holder_running, load_coordinator
+from sessions_decline import known_role
 from sessions_directory import find_caller
 from sessions_files import load_session_files
 
@@ -49,7 +51,8 @@ def _page(project: Path, env: Mapping[str, str]) -> str:
     return 'missing'
 
 
-FIX_RECORDS = 'run ready again in a moment: the session records could not be read'
+FIX_RECORDS = 'sessions.py ready'  # a command (ledger R-m1); RECORDS_UNREAD says why in the text form
+RECORDS_UNREAD = ' (the session records could not be read: run again in a moment)'
 SESSION_CANDIDATES = 'Session candidates: {count}: ready'  # the coordinator's brief (R13)
 
 
@@ -125,8 +128,9 @@ def _assess(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | N
     page = _page(project, env)
     roles = _core_states(project, text, declined, holder is not None) if text is not None else {
         role: 'missing' for role in CORE_ROLES}
+    # declined stack roles, after the core ones (R11: ready shows them); a word naming no role (`none`) left out (R-m2)
     roles.update({role: 'declined' for role, _ in (declined_items(text) if text is not None else [])
-                  if role not in roles})  # declined stack roles, after the core ones (R11: ready shows them)
+                  if role not in roles and known_role(text, role)})
     role_fixes = {role: where(FIX_ROLE.format(role=role)) for role, state in roles.items()
                   if state == 'missing' and role != 'coordinator'}  # the coordinator's fix is coordinator_fix
     page_fix = where(FIX_PAGE) if page == 'missing' else None
@@ -156,7 +160,8 @@ def run_ready(root: Path, env: Mapping[str, str], as_json: bool,
         lines.append((True, f'board: {found.board_parent.as_posix()}, the board this repository is inside; '
                             'run the fixes there', None))
     page_where = f' ({board_page(found.project).as_posix()})' if found.page != 'n/a' else ''
-    lines += [(found.coordinator in ('running', 'declined'), f'coordinator: {found.coordinator}',
+    unread = RECORDS_UNREAD if found.coordinator == 'unknown' else ''
+    lines += [(found.coordinator in ('running', 'declined'), f'coordinator: {found.coordinator}{unread}',
                found.coordinator_fix),
               (found.page != 'missing', f'page: {found.page}{page_where}', found.page_fix)]
     for role, state in found.roles.items():

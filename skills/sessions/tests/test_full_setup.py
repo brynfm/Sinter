@@ -8,6 +8,7 @@ import pytest
 
 import sessions
 import sessions_agreement
+import sessions_decline
 import sessions_publish as publish
 from helpers import (NOW, SID_C, START, alive, cli, coordinated, coordinator_file, crew, fresh_repo, live_record, me,
                      project, register_env, setup)
@@ -313,3 +314,11 @@ def test_project_part_first_fill_refuses_flags_it_would_ignore(tmp_path, monkeyp
     assert cli(tmp_path, 'setup', '--project-part', str(part_file(tmp_path)), *flag) == 2
     assert flag[0] in capsys.readouterr().out
     assert agreement(repo) == before
+
+
+def test_known_role_takes_any_word_of_the_project_part():
+    known = sessions_decline.known_role  # ledger R-m3: the documented looseness, pinned
+    text = HEAD + '\n## This project\n\nSessions: dev builds, architect decides.\n'
+    assert known(text, 'architect') and known(text, 'security')
+    assert known(text, 'builds')  # any body word passes: stack roles have no structured list
+    assert not known(text, 'sound')

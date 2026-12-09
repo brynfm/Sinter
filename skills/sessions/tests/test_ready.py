@@ -240,7 +240,10 @@ def test_unreadable_records_make_the_coordinator_unknown_not_closed(tmp_path, ca
     monkeypatch.setattr(sessions_directory, 'load_records', unreadable)
     code, got = ready(tmp_path, capsys)
     assert code == 1 and got['coordinator'] == 'unknown'
-    assert got['fixes'] == ['run ready again in a moment: the session records could not be read']
+    assert got['fixes'] == ['sessions.py ready']  # ledger R-m1: a command; the reason is in the text line
+    code, out = ready(tmp_path, capsys, as_json=False)
+    assert out.splitlines()[0] == ('FAIL  coordinator: unknown (the session records could not be read: run again in a '
+                                   'moment); fix: sessions.py ready')
 
 
 def test_the_text_form_names_no_page_path_where_there_is_no_board(tmp_path, capsys):
@@ -249,3 +252,11 @@ def test_the_text_form_names_no_page_path_where_there_is_no_board(tmp_path, caps
     env = {'CLAUDE_CONFIG_DIR': str(tmp_path), 'CLAUDE_CODE_REMOTE': 'true'}
     code, out = ready(tmp_path, capsys, as_json=False, env=env)
     assert code == 0 and out.splitlines()[1] == 'ok    page: n/a'
+
+
+def test_a_declined_word_that_names_no_role_is_not_shown(tmp_path, capsys):
+    folder = full_team(tmp_path)  # ledger R-m2: a hand-written `none` is no declined stack role
+    declined(folder, 'Sessions: architect decides.\n\nDeclined roles: none, n/a, architect (2026-12-01)')
+    code, got = ready(tmp_path, capsys)
+    assert code == 0
+    assert list(got['roles']) == ['coordinator', 'pm', 'tests', 'security', 'backup', 'architect']
