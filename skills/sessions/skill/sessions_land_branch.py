@@ -143,7 +143,7 @@ def _landed(main: Path, common: Path, role: str, branch: str, commit: str, at: t
     rebase, tests, pending written, merge. The tree removed after, whatever happened."""
     target, head = at
     path = branch_record_path(common, role)
-    if commit in record.landed or any(_is_ancestor(main, commit, done) for done in record.landed):
+    if landed_through(main, record.landed, commit):
         raise LandError(1, ALREADY.format(commit=commit, branch=branch, path=path))  # ruling 3
     if _is_ancestor(main, commit, head):
         raise LandError(1, ON_MAIN.format(commit=commit, target=target))
@@ -310,6 +310,11 @@ def _main_at(main: Path) -> tuple[str, str]:
 def _is_ancestor(main: Path, older: str, newer: str) -> bool:
     """git's yes; a missing object (a landed sha gc'd away) is a no."""
     return run_git(main, 'merge-base', '--is-ancestor', older, newer).returncode == 0
+
+
+def landed_through(main: Path, landed: list[str], commit: str) -> bool:
+    """The land rule: `commit` is landed, or an ancestor of a landed sha (the ALREADY check)."""
+    return commit in landed or any(_is_ancestor(main, commit, done) for done in landed)
 
 
 def _last_landed(main: Path, landed: list[str], commit: str) -> str | None:

@@ -195,6 +195,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_pi_session_install `pi install-session`: Sinter's Pi extension into the Pi agent dir, its uninstall (j353)
     sessions_pi_land            pi verdict, land, clean: the track record line, the merge under the landing lock (j240)
     sessions_land_branch        land --branch: a Pi session's commit landed on main from a temp tree, per-role record (j353)
+    sessions_pi_tree            a Pi session branch beyond the target: tree holds landed commits, branch tip, rebase line
     sessions_pi_board           Pi runs on the board and in agent counts: the pi line, the board key, live runs per dispatcher (j240)
     sessions_pi                 pi: the parser; run, status, stop, report, the wait (j240)
     sessions_gpu                gpu: the machine-wide GPU record gpu.json: holds, waiters, freed, needs; take, release,
@@ -308,6 +309,7 @@ import sessions_outside_takeover
 import sessions_pi_session
 import sessions_pi_land
 import sessions_land_branch
+import sessions_pi_tree
 import sessions_pi_board
 import sessions_pi
 import sessions_gpu
@@ -1414,7 +1416,7 @@ _PARTS = (outside_hook_process, sessions_base, sessions_decisions, sessions_file
           sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_board, sessions_reach, sessions_publish, sessions_decline, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
           sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
-          sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_pi_board, sessions_pi, sessions_worktrees_pi,
+          sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_pi_tree, sessions_pi_board, sessions_pi,sessions_worktrees_pi,
           sessions_pi_server_stop)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
