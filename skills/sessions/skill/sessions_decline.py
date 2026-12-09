@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from sessions_agreement import (
-    declined_items, _project_part, _spaces_part, with_declined)
+    declined_items, declined_role, project_body, _spaces_part, with_declined, without_declined)
 from sessions_base import AGREEMENT, CORE_ROLES, NOT_SET_UP, Refusal, WriteFailed
 from sessions_coordination import agreement_lock
 from sessions_directory import find_caller
@@ -19,16 +19,14 @@ ROLE = re.compile(r'\w+')  # one word: `ready` reads each entry's first word
 
 
 def known_role(text: str, role: str) -> bool:
-    """A core role, or a stack role the agreement names in its project part or spaces (R11)."""
+    """A core role, or a stack role the agreement names in its project part or spaces (R11): any whole word of their
+    text, headings and the `Declined roles:` line left out (review 3b M1: `decline project` named nothing). Stack roles
+    have no structured list in the agreement, so a word the text uses otherwise still passes."""
     if role in CORE_ROLES:
         return True
-    named = _project_part(text) + '\n' + _spaces_part(text)
+    named = '\n'.join(line for line in (without_declined(project_body(text)) + '\n' + _spaces_part(text)).splitlines()
+                      if not line.lstrip().startswith('#'))
     return re.search(rf'(?<![\w]){re.escape(role)}(?![\w])', named, re.IGNORECASE) is not None
-
-
-def _role(text: str) -> str:
-    role = ' '.join(text.split()).lower()
-    return 'pm' if role == 'project manager' else role
 
 
 def run_decline(root: Path, env: Mapping[str, str], now: datetime, role_text: str, undo: bool = False) -> int:
@@ -36,7 +34,7 @@ def run_decline(root: Path, env: Mapping[str, str], now: datetime, role_text: st
     caller = find_caller(root, env, need_records=False)
     if not caller.set_up:
         raise Refusal(NOT_SET_UP)
-    role = _role(role_text)
+    role = declined_role(role_text)
     path = caller.root / AGREEMENT
     with agreement_lock(caller.root):
         text = path.read_text(encoding='utf-8')

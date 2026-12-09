@@ -185,7 +185,14 @@ def _assemble(text: str, spaces_part: str) -> str:
 
 DECLINED_PREFIX = 'Declined roles:'  # R11 (j387): one line in the project part, written by `decline`, read by `ready`
 DECLINED_LINE = re.compile(r'^(?:- )?Declined roles:(?P<items>.*)$', re.MULTILINE)
-DECLINED_ITEM = re.compile(r'\s*(?P<role>\w+)[^(]*(?:\((?P<date>[^)]*)\))?')  # `role (date)`; hand-written: first word
+DECLINED_ITEM = re.compile(r'\s*(?P<role>\w+)(?P<rest>[^(]*)(?:\((?P<date>[^)]*)\))?')  # `role (date)`; else first word
+
+
+def declined_role(words: str) -> str:
+    """A role as `decline` takes it and `declined_items` reads it: lower case, `project manager` -> pm (review 3b
+    M2)."""
+    role = ' '.join(words.split()).lower()
+    return 'pm' if role == 'project manager' else role
 
 
 def project_body(text: str) -> str:
@@ -203,7 +210,9 @@ def declined_items(text: str) -> list[tuple[str, str]]:
     for chunk in found.group('items').split(','):
         match = DECLINED_ITEM.match(chunk)
         if match:
-            items.append((match.group('role').lower(), (match.group('date') or '').strip()))
+            named = declined_role(match.group('role') + match.group('rest'))
+            role = named if named == 'pm' else match.group('role').lower()
+            items.append((role, (match.group('date') or '').strip()))
     return items
 
 
@@ -226,7 +235,8 @@ def with_declined(text: str, items: list[tuple[str, str]]) -> str:
     line = declined_line(items) if items else ''
     found = DECLINED_LINE.search(body)
     if found is not None:
-        body = body[:found.start()] + line + body[found.end():]
+        bullet = '- ' if found.group(0).startswith('- ') and line else ''  # a hand-written bullet stays one
+        body = body[:found.start()] + bullet + line + body[found.end():]
     elif line:
         body = f'{body}\n\n{line}'
     return with_project_body(text, body)
@@ -235,6 +245,12 @@ def with_declined(text: str, items: list[tuple[str, str]]) -> str:
 def without_declined(body: str) -> str:
     """A project part's body with its `Declined roles:` line left out: what R10's "empty" weighs."""
     return DECLINED_LINE.sub('', body).strip()
+
+
+def project_part_present(agreement_text: str) -> bool:
+    """The one rule for "the agreement has a project part" (R9 resume marker, R10 first fill): its body holds text
+    once a `Declined roles:` line is left out; `decline` alone makes the heading (review 3b Important)."""
+    return bool(without_declined(project_body(agreement_text)))
 
 
 @dataclasses.dataclass(frozen=True)

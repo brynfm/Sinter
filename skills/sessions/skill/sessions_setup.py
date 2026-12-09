@@ -22,6 +22,7 @@ from sessions_files import (
     _json_records, load_session_files, _payload, _reading, write_atomic, write_session_file, _writing)
 from sessions_agreement import (
     _agreement_user, agreement_style, _coordinator_part, DECLINED_LINE, _in_order, PER_PROJECT, project_body,
+    project_part_present,
     _project_part, project_spaces, render_agreement, style_problem, with_project_body, without_declined, WORKSPACE,
     render_coordinator_part, _script_path, space_of, _spaces_part, _template)
 from sessions_coordination import agreement_lock, load_coordinator, write_coordinator
@@ -517,9 +518,9 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
     script = _script_path(root)
     if state_dir is not None:
         refuse_windows()
-        if refresh or coordinator:
+        if refresh or (coordinator and target.exists()):  # a first setup takes either (review 3b M4)
             print('setup --state-dir goes alone, or with the first setup: leave out --refresh, --coordinator and '
-                  '--no-coordinator.')
+                  '--no-coordinator on a set-up project.')
             return 2
         if target.exists() and not (user or project_part_file):
             if style is not None:
@@ -542,6 +543,10 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
             return _rewrite_agreement(root, target, script, refresh, dry_run, coordinator,
                                       None if style is None else STYLE_FLAGS[style])
     if target.exists() and project_part_file and not user and state_dir is None:
+        if style is not None or own_board:  # review 3b M5: the first fill would ignore them
+            print('setup --project-part on a set-up project goes alone: leave out --style and --own-board '
+                  '(setup --refresh --style changes the style).')
+            return 2
         with agreement_lock(top):
             filled = _fill_project_part(target, project_part_file, dry_run)
         if filled is not None:
@@ -616,9 +621,9 @@ def _fill_project_part(target: Path, project_part_file: str, dry_run: bool) -> i
     """R10: setup --project-part on an agreement whose project part is empty (a `Declined roles:` line alone counts
     as empty, and is kept). None when the part holds text already: the caller's refusal stands."""
     existing = target.read_text(encoding='utf-8')
-    body = project_body(existing)
-    if without_declined(body):
+    if project_part_present(existing):
         return None
+    body = project_body(existing)
     try:
         new = read_text_file(Path(project_part_file)).strip()
     except OSError as error:

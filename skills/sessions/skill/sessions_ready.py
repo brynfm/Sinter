@@ -3,7 +3,8 @@ role registered (R12) or declined (R11), the board page present where the surfac
 without a session; reads only. Exit 0 ready, 1 not.
 
 Values (5a/R15 read them): coordinator running|not running|missing|declined|unknown (records unreadable: liveness
-cannot be told); page present|missing|n/a; each role registered|declined|missing.
+cannot be told); page present|missing|n/a; each core role registered|declined|missing, then each declined stack role
+as declined.
 Registered = any session record in the project's database holding the role, running or not (R5 asks registered; only
 the coordinator must run). A long-closed `... tests` record keeps tests registered: accepted (review 3a M6).
 A repository with no agreement inside a board (sessions_style.board_above): the answer is that board's, each fix
@@ -101,6 +102,8 @@ def _assess(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | N
             | ({'coordinator'} if holder else set()))
     roles = {role: 'declined' if role in declined else 'registered' if role in held else 'missing'
              for role in CORE_ROLES}
+    roles.update({role: 'declined' for role, _ in (declined_items(text) if text is not None else [])
+                  if role not in roles})  # declined stack roles, after the core ones (R11: ready shows them)
     role_fixes = {role: where(FIX_ROLE.format(role=role)) for role, state in roles.items()
                   if state == 'missing' and role != 'coordinator'}  # the coordinator's fix is coordinator_fix
     page_fix = where(FIX_PAGE) if page == 'missing' else None

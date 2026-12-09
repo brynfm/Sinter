@@ -7,6 +7,7 @@ import os
 import pytest
 
 import sessions
+import sessions_agreement
 import sessions_publish as publish
 from helpers import (NOW, SID_C, START, alive, cli, coordinated, coordinator_file, crew, fresh_repo, live_record, me,
                      project, register_env, setup)
@@ -251,3 +252,64 @@ def test_the_publish_help_names_the_board_page(flag):
     board = sessions.build_parser()._subparsers._group_actions[0].choices['board']
     action = next(action for action in board._actions if flag in action.option_strings)
     assert 'dashboard/index.html' in action.help
+
+
+# -- review 3b findings -------------------------------------------------------------------------------------------
+
+HEAD = '<!-- /sessions agreement for: Robin -->\n# Working with the other sessions\n'
+
+
+def test_project_part_present_ignores_a_declined_line_alone():
+    present = sessions_agreement.project_part_present  # R9 and R10 share it (review 3b Important)
+    assert not present(HEAD)
+    assert not present(HEAD + '\n## This project\n\nDeclined roles: pm (2026-12-08)\n')
+    assert not present(HEAD + '\n## This project\n\n- Declined roles: pm (2026-12-08)\n\n')
+    assert present(HEAD + '\n## This project\n\nDone means the tests pass.\n\nDeclined roles: pm (2026-12-08)\n')
+
+
+def test_decline_refuses_words_of_the_heading_and_the_declined_line(tmp_path, monkeypatch, capsys):
+    repo = fresh_repo(tmp_path, monkeypatch)  # review 3b M1
+    part = part_file(tmp_path, 'Sessions: dev builds, architect decides.')
+    assert cli(tmp_path, 'setup', '--user', 'Robin', '--project-part', str(part)) == 0
+    assert cli(tmp_path, 'decline', 'architect') == 0
+    before = agreement(repo)
+    for word in ('project', 'this', 'roles', 'declined'):
+        assert cli(tmp_path, 'decline', word) == 2, word
+    assert agreement(repo) == before
+
+
+def test_a_hand_written_project_manager_reads_as_pm():
+    text = HEAD + '\n## This project\n\nDeclined roles: project manager (2026-12-01), Security\n'
+    assert sessions_agreement.declined_items(text) == [('pm', '2026-12-01'), ('security', '')]  # review 3b M2
+
+
+def test_ready_shows_a_declined_stack_role(tmp_path, monkeypatch, capsys):
+    fresh_repo(tmp_path, monkeypatch)  # review 3b M2: R11 says ready shows declined roles
+    part = part_file(tmp_path, 'Sessions: dev builds, architect decides.')
+    assert cli(tmp_path, 'setup', '--user', 'Robin', '--project-part', str(part)) == 0
+    assert cli(tmp_path, 'decline', 'architect') == 0
+    capsys.readouterr()
+    cli(tmp_path, 'ready', '--json')
+    got = json.loads(capsys.readouterr().out)
+    assert list(got['roles']) == ['coordinator', 'pm', 'tests', 'security', 'backup', 'architect']
+    assert got['roles']['architect'] == 'declined'
+    cli(tmp_path, 'ready')
+    assert 'ok    role architect: declined\n' in capsys.readouterr().out
+
+
+def test_with_declined_keeps_a_hand_written_bullet():
+    text = HEAD + '\n## This project\n\nNotes.\n\n- Declined roles: pm (2026-12-01)\n'
+    items = [('pm', '2026-12-01'), ('tests', '2026-12-02')]  # review 3b M5
+    assert sessions_agreement.with_declined(text, items).endswith(
+        '\n- Declined roles: pm (2026-12-01), tests (2026-12-02)\n')
+
+
+@pytest.mark.parametrize('flag', [['--style', 'workspace'], ['--own-board']])
+def test_project_part_first_fill_refuses_flags_it_would_ignore(tmp_path, monkeypatch, capsys, flag):
+    repo = fresh_repo(tmp_path, monkeypatch)  # review 3b M5
+    assert cli(tmp_path, 'setup', '--user', 'Robin') == 0
+    before = agreement(repo)
+    capsys.readouterr()
+    assert cli(tmp_path, 'setup', '--project-part', str(part_file(tmp_path)), *flag) == 2
+    assert flag[0] in capsys.readouterr().out
+    assert agreement(repo) == before
