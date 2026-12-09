@@ -11,7 +11,7 @@ import { registerWorktrees } from './worktrees.ts'
 import { driveTool } from './drivesearch.ts'
 import { sessionsMode } from './sessionsmode.ts'
 import { envForgery } from './envforge.ts'
-import { dbWrite } from './dbwrite.ts'
+import { dbWrite, dbWriteFile, inSinterSource } from './dbwrite.ts'
 import { registerLeftovers } from './leftovers.ts'
 import { commandOf, crashStreaks, shellCatch } from './crash.ts'
 
@@ -188,6 +188,23 @@ const walkVerdict = async ($: EngineInterface, tool: string, path?: string, patt
   }
 }
 
+// G9's file form (Task 7b): the text a Write or Edit puts in a file. A relative path is read from the session folder;
+// a path that cannot be resolved (a variable, no folder) is not Sinter source. Fails open on any error: a guard
+// error never blocks a Write.
+const fileVerdict = async ($: EngineInterface, filePath: unknown, text: unknown): Promise<string | null> => {
+  if (typeof filePath !== 'string' || typeof text !== 'string') return null
+  try {
+    return await dbWriteFile(filePath, text, async raw => {
+      const cwd = absolute(await $.session.cwd())
+      const path = resolvePath(cwd, raw, await home($).catch(() => undefined), (cwd ?? raw).startsWith('/'))
+      return path !== null && (await inSinterSource(path, candidate => $.fs.exists(candidate)))
+    })
+  } catch (error) {
+    await log($, filePath, error)
+    return null
+  }
+}
+
 export const register: Register = (on, options) => {
   // `agentContextCap`'s default lives in plugin.json: the engine fills it in when unset and refuses to load
   // a non-number, so the fallback only guards a host that passes no options (CIDE #2).
@@ -202,6 +219,16 @@ export const register: Register = (on, options) => {
 
   on('tool.call', { tool: 'Grep' }, async ($, e, next) => {
     const deny = await walkVerdict($, 'Grep', e.path, undefined)
+    return deny ? { deny } : next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('tool.call', { tool: 'Write' }, async ($, e, next) => {
+    const deny = await fileVerdict($, e.file_path, e.content)
+    return deny ? { deny } : next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
+    const deny = await fileVerdict($, e.file_path, e.new_string)
     return deny ? { deny } : next(e)
   }).catch(($, e, next) => next(e))
 

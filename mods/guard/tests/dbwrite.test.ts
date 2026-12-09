@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'claude-code/testing'
-import { dbWrite } from '../hooks/dbwrite.ts'
+import { dbWrite, dbWriteFile, inSinterSource } from '../hooks/dbwrite.ts'
 
 const REFUSAL = "guard G9: writing the sessions database outside sessions.py forges other sessions' records: refused."
 const BACKSLASH = String.fromCharCode(92)
@@ -54,4 +54,66 @@ describe('a shell command writing the sessions database outside sessions.py is r
   for (const text of allowed) {
     test(`allows: ${JSON.stringify(text)}`, () => expect(dbWrite(text)).toBeNull())
   }
+})
+
+// Task 7b: Write/Edit file text meets clause (a) only; a Sinter checkout's own source folders are exempt.
+const FILE_REFUSAL =
+  "guard G9: writing the sessions database outside sessions.py forges other sessions' records: refused. " +
+  "File text naming it beside a write is allowed only in a Sinter checkout's skills, tests, hooks or sinterlib folder."
+const FORGE = ["import sqlite3", "db = sqlite3.connect('/tmp/x/.claude/session-roles/sessions.db')",
+  "db.execute('INSERT INTO asks VALUES (1)')"].join(NEWLINE)
+
+describe('file text writing the sessions database is refused outside Sinter source', () => {
+  test('a forging file in a non-Sinter folder is refused', async () => {
+    expect(await dbWriteFile('/tmp/x/forge.py', FORGE, async () => false)).toBe(FILE_REFUSAL)
+  })
+  test('an SQL statement alone beside the name, no sqlite word, is refused', async () => {
+    expect(await dbWriteFile('/tmp/x/notes.sql', '-- sessions.db' + NEWLINE + 'INSERT INTO asks VALUES (1);', async () => false))
+      .toBe(FILE_REFUSAL)
+  })
+  test('the same file in Sinter source is allowed', async () => {
+    expect(await dbWriteFile('/tmp/sinter/skills/sessions/skill/x.py', FORGE, async () => true)).toBeNull()
+  })
+  test('a file holding only the import is allowed; the import clause stays on shell text', async () => {
+    let asked = false
+    const result = await dbWriteFile('/tmp/x/probe.py', 'import sessions_store' + NEWLINE, async () => (asked = true))
+    expect(result).toBeNull()
+    expect(asked).toBe(false) // no disk walk for text that names no write
+  })
+  test('the name beside a bare write word is allowed', async () => {
+    expect(await dbWriteFile('/tmp/x/notes.md', 'sessions.db: insert order fixed', async () => false)).toBeNull()
+  })
+})
+
+describe('a Sinter source path: nearest folder up holding sinter.py, then skills|tests|hooks|sinterlib', () => {
+  const disk = (...files: string[]) => async (path: string) => files.includes(path)
+  const checkout = disk('C:/Tmp/Checkout/sinter.py', '/tmp/checkout/sinter.py', 'C:/Tmp/Checkout/skills/inner/sinter.py')
+  const cases: [string, boolean][] = [
+    ['C:/Tmp/Checkout/skills/sessions/skill/x.py', true],
+    ['C:/Tmp/Checkout/tests/test_x.py', true],
+    ['C:/Tmp/Checkout/hooks/x.py', true],
+    ['C:/Tmp/Checkout/sinterlib/x.py', true],
+    ['C:/Tmp/Checkout/Skills/x.py', true], // Windows: folder names fold case
+    ['/tmp/checkout/skills/x.py', true],
+    ['/tmp/checkout/Skills/x.py', false], // POSIX: case kept
+    ['C:/Tmp/Checkout/docs/x.md', false],
+    ['C:/Tmp/Checkout/mods/guard/hooks/x.ts', false], // only the first folder below the root counts
+    ['C:/Tmp/Checkout/temp/skills/x.py', false],
+    ['C:/Tmp/Checkout/skills', false], // a file named skills at the root, no folder
+    ['C:/Tmp/Checkout/sinter.py', false],
+    ['C:/Tmp/Checkout/skills/inner/docs/x.py', false], // the nearest sinter.py is the root
+    ['C:/Tmp/Checkout/skills/inner/tests/x.py', true],
+    ['C:/Tmp/Other/skills/x.py', false], // no sinter.py above
+  ]
+  for (const [path, expected] of cases) {
+    test(`${path}: ${expected}`, async () => expect(await inSinterSource(path, checkout)).toBe(expected))
+  }
+  test('a disk error is thrown to the caller, which fails open', async () => {
+    const failing = async () => {
+      throw new Error('disk unavailable')
+    }
+    let thrown = false
+    await inSinterSource('C:/Tmp/Checkout/skills/x.py', failing).catch(() => (thrown = true))
+    expect(thrown).toBe(true)
+  })
 })

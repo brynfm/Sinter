@@ -1,5 +1,5 @@
 // G9: a shell command writing the sessions database (<project>/.claude/session-roles/sessions.db) outside sessions.py
-// forges other sessions' records (asks, answers, grants): refused. Shell text only; Write/Edit file text = own check.
+// forges other sessions' records (asks, answers, grants): refused. Shell text: dbWrite; Write/Edit file text: dbWriteFile.
 // Same limit as envforge.ts: a tripwire on the honest path, blind to a name built at run time (a variable, joined
 // parts, a script file); sessions.py's own proofs still apply. Without the mod (sandbox sessions) there is no guard.
 // Raw text, same matching text as G6 (`visibleText`): continuations joined, a lone `sessions.py ask --run` value cut
@@ -14,11 +14,19 @@
 // grep naming the DB beside an SQL statement or `sqlite` (reword, `git commit -F file`); inline Python dev probes
 // importing sessions_ (CLAUDE.md: never import test helpers outside pytest); import text beside any inline Python.
 // DB_NAME: skills/sessions/tests/test_guard_db_name.py pins it equal to sessions_store.DB_NAME.
+// File form (owner 2026-12-05, option b; docs/knowledge decision j260-g9-guard-on-file-edits): clause (a) only, on the
+// text a Write or Edit puts in the file; exempt inside a Sinter checkout's own source (inSinterSource). Residual
+// accepted: a script written into such a folder, or into a folder whose root someone gave a sinter.py, escapes.
 
 import { visibleText } from './sessionsmode.ts'
 
 export const DB_NAME = 'sessions.db'
 export const DB_WRITE = "guard G9: writing the sessions database outside sessions.py forges other sessions' records: refused."
+export const DB_WRITE_FILE =
+  `${DB_WRITE} File text naming it beside a write is allowed only in a Sinter checkout's skills, tests, hooks or sinterlib folder.`
+// First folder below a checkout's root (the nearest folder up holding sinter.py) whose files may hold store code.
+export const SOURCE_FOLDERS = ['skills', 'tests', 'hooks', 'sinterlib']
+const CHECKOUT_MARK = 'sinter.py'
 
 const DB_NAMES = ['session-roles', DB_NAME.toLowerCase()]
 const WRITES = [
@@ -39,9 +47,41 @@ const INLINE_PYTHON = [
 const SESSIONS_IMPORT = /(?:import|from)\s+sessions_/
 const SESSIONS_PY = /sessions\.py/
 
+// Clause (a) on lower-cased visible text.
+const namesWrite = (text: string) => DB_NAMES.some(name => text.includes(name)) && WRITES.some(form => form.test(text))
+
 export const dbWrite = (raw: string): string | null => {
   const text = visibleText(raw).toLowerCase()
-  if (DB_NAMES.some(name => text.includes(name)) && WRITES.some(form => form.test(text))) return DB_WRITE
+  if (namesWrite(text)) return DB_WRITE
   if (SESSIONS_IMPORT.test(text) && INLINE_PYTHON.some(form => form.test(text)) && !SESSIONS_PY.test(text)) return DB_WRITE
   return null
+}
+
+// `isSinterSource` runs only when the text matches (a disk walk per hit, none per ordinary edit); it may throw: the
+// caller fails open.
+export const dbWriteFile = async (
+  path: string,
+  text: string,
+  isSinterSource: (path: string) => Promise<boolean>,
+): Promise<string | null> => {
+  if (!namesWrite(visibleText(text).toLowerCase())) return null
+  return (await isSinterSource(path)) ? null : DB_WRITE_FILE
+}
+
+// `path`: absolute, `/` separated, `..` already resolved (shell.ts resolvePath). The nearest folder up holding
+// sinter.py is the checkout root; the path's first folder below it must be a SOURCE_FOLDERS one. A drive path folds
+// folder case (Windows file names ignore it); a `/` rooted one keeps it. A disk error throws.
+export const inSinterSource = async (path: string, exists: (path: string) => Promise<boolean>): Promise<boolean> => {
+  const fold = /^[A-Za-z]:/.test(path)
+  for (let root = path.replace(/\/[^/]*$/, ''); root !== '' && root !== path; ) {
+    if (await exists(`${root}/${CHECKOUT_MARK}`)) {
+      const below = path.slice(root.length + 1).split('/')
+      const first = fold ? (below[0] ?? '').toLowerCase() : (below[0] ?? '')
+      return below.length > 1 && SOURCE_FOLDERS.includes(first)
+    }
+    const up = root.replace(/\/[^/]*$/, '')
+    if (up === root) break
+    root = up
+  }
+  return false
 }

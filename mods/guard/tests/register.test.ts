@@ -19,6 +19,8 @@ const LONE = IS_POSIX_HOST ? '/dev/Loose' : 'C:/Dev/Loose'
 const ROBIN_HOME = IS_POSIX_HOST ? '/users/Robin' : 'C:/Users/Robin'
 // j234 review W18: a superproject under a folder named `worktrees`, its submodule's gitdir absolute.
 const UNDER = IS_POSIX_HOST ? '/worktrees/Super' : 'C:/worktrees/Super'
+// Task 7b: a Sinter checkout (its root holds sinter.py); G9's file form exempts its source folders.
+const CHECKOUT = IS_POSIX_HOST ? '/tmp/Checkout' : 'C:/Tmp/Checkout'
 const DISK = new Map<string, 'file' | 'dir'>([
   [`${ACME}/.git`, 'dir'],
   [`${ACME}/.claude/rules/sessions.md`, 'file'],
@@ -49,6 +51,7 @@ const DISK = new Map<string, 'file' | 'dir'>([
   [`${UNDER}/Lib/.git`, 'file'],
   ['/home/robin/proj/.git', 'dir'],
   ['/home/robin/proj/.claude/rules/sessions.md', 'file'],
+  [`${CHECKOUT}/sinter.py`, 'file'],
 ])
 
 // What each `.git` file says (j234). A submodule's names its folder under the parent's `.git/modules/`, a linked
@@ -177,6 +180,54 @@ test('refuses a sessions database write outside sessions.py; a read of the file 
   await $.tool.call({ tool: 'PowerShell', command: 'Select-String -Pattern x sessions.db' })
   expect(result.deny).toBe("guard G9: writing the sessions database outside sessions.py forges other sessions' records: refused.")
   expect(seen).toEqual(['Select-String -Pattern x sessions.db'])
+})
+
+// Task 7b: G9 on Write and Edit. The file tools beneath the guard: `reached` lists the calls it let through.
+const FORGE = ["import sqlite3", "sqlite3.connect('.claude/session-roles/sessions.db').execute('DELETE FROM grants')"].join(String.fromCharCode(10))
+const fileTools = (on: On) => {
+  const reached: string[] = []
+  for (const tool of ['Write', 'Edit'] as const) {
+    on('tool.call', { tool }, ($, e) => {
+      reached.push(`${tool} ${slashes((e as { file_path: string }).file_path)}`)
+      return { deny: 'reached the tool' }
+    })
+  }
+  return reached
+}
+
+test('refuses a Write or Edit putting a sessions database write in a file outside Sinter source', async ($, on) => {
+  world(on)
+  const reached = fileTools(on)
+  const write = await $.tool.call({ tool: 'Write', file_path: `${ACME}/forge.py`, content: FORGE })
+  const edit = await $.tool.call({ tool: 'Edit', file_path: `${CHECKOUT}/docs/x.py`, old_string: 'a', new_string: FORGE })
+  await $.tool.call({ tool: 'Write', file_path: `${CHECKOUT}/skills/sessions/skill/x.py`, content: FORGE })
+  await $.tool.call({ tool: 'Edit', file_path: `${CHECKOUT}/tests/test_x.py`, old_string: 'a', new_string: FORGE })
+  await $.tool.call({ tool: 'Write', file_path: `${ACME}/probe.py`, content: 'import sessions_store' })
+  await $.tool.call({ tool: 'Edit', file_path: `${ACME}/notes.md`, old_string: FORGE, new_string: 'gone' })
+  expect(write.deny).toContain('guard G9')
+  expect(edit.deny).toContain('guard G9')
+  expect(reached).toEqual([
+    `Write ${CHECKOUT}/skills/sessions/skill/x.py`,
+    `Edit ${CHECKOUT}/tests/test_x.py`,
+    `Write ${ACME}/probe.py`,
+    `Edit ${ACME}/notes.md`,
+  ])
+})
+
+test('a relative file path is read from the session folder; a .. out of the source folder is not exempt', async ($, on) => {
+  world(on, { cwd: IS_POSIX_HOST ? CHECKOUT : ['c:', 'Tmp', 'Checkout'].join(BACKSLASH) })
+  const reached = fileTools(on)
+  await $.tool.call({ tool: 'Write', file_path: 'skills/x.py', content: FORGE })
+  const out = await $.tool.call({ tool: 'Write', file_path: 'skills/../temp/x.py', content: FORGE })
+  expect(out.deny).toContain('guard G9')
+  expect(reached).toEqual(['Write skills/x.py'])
+})
+
+test('a disk the file check cannot read lets the Write through', async ($, on) => {
+  world(on, { diskFails: true })
+  const reached = fileTools(on)
+  await $.tool.call({ tool: 'Write', file_path: `${ACME}/forge.py`, content: FORGE })
+  expect(reached).toEqual([`Write ${ACME}/forge.py`])
 })
 
 test('applies the git rules in a repository set up for /sessions, from a folder inside it', async ($, on) => {
