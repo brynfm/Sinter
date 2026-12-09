@@ -15,7 +15,8 @@
 // importing sessions_ (CLAUDE.md: never import test helpers outside pytest); import text beside any inline Python.
 // DB_NAME: skills/sessions/tests/test_guard_db_name.py pins it equal to sessions_store.DB_NAME.
 // File form (owner 2026-12-05, option b; docs/knowledge decision j260-g9-guard-on-file-edits): clause (a) only, on the
-// text a Write or Edit puts in the file; exempt inside a Sinter checkout's own source (inSinterSource). Residual
+// text a Write or Edit puts in the file, without the bare `sqlite` word (FILE_WRITES: prose naming the database
+// beside it passes); exempt inside a Sinter checkout's own source (inSinterSource). Residual
 // accepted: a script written into such a folder, or into a folder whose root someone gave a sinter.py, escapes.
 
 import { visibleText } from './sessionsmode.ts'
@@ -29,14 +30,16 @@ export const SOURCE_FOLDERS = ['skills', 'tests', 'hooks', 'sinterlib']
 const CHECKOUT_MARK = 'sinter.py'
 
 const DB_NAMES = ['session-roles', DB_NAME.toLowerCase()]
-const WRITES = [
-  /sqlite/,
+// File text: calls and SQL shapes only; prose (handoff, memory, review notes) names the database beside "sqlite".
+const FILE_WRITES = [
   /\.execute\(/,
   /(?<![a-z0-9_])connect\(/,
   /\bupdate\s+(?:or\s+[a-z]+\s+)?\S+\s+set\b/,
   /\binsert\s+(?:or\s+[a-z]+\s+)?into\b/,
   /\bdelete\s+from\b/,
 ]
+// Shell text adds the bare word: the sqlite3 CLI, the module, PowerShell SQLite modules.
+const WRITES = [/sqlite/, ...FILE_WRITES]
 // `python -c` (options between allowed), `python -` / `python <` (stdin, heredoc), a pipe into python or py; the `py`
 // launcher only at a command's start (`rg --type py -c` is a search). Separators `;` `&` `|` newline end a command.
 const INLINE_PYTHON = [
@@ -48,11 +51,12 @@ const SESSIONS_IMPORT = /(?:import|from)\s+sessions_/
 const SESSIONS_PY = /sessions\.py/
 
 // Clause (a) on lower-cased visible text.
-const namesWrite = (text: string) => DB_NAMES.some(name => text.includes(name)) && WRITES.some(form => form.test(text))
+const namesWrite = (text: string, forms: RegExp[]) =>
+  DB_NAMES.some(name => text.includes(name)) && forms.some(form => form.test(text))
 
 export const dbWrite = (raw: string): string | null => {
   const text = visibleText(raw).toLowerCase()
-  if (namesWrite(text)) return DB_WRITE
+  if (namesWrite(text, WRITES)) return DB_WRITE
   if (SESSIONS_IMPORT.test(text) && INLINE_PYTHON.some(form => form.test(text)) && !SESSIONS_PY.test(text)) return DB_WRITE
   return null
 }
@@ -64,7 +68,7 @@ export const dbWriteFile = async (
   text: string,
   isSinterSource: (path: string) => Promise<boolean>,
 ): Promise<string | null> => {
-  if (!namesWrite(visibleText(text).toLowerCase())) return null
+  if (!namesWrite(visibleText(text).toLowerCase(), FILE_WRITES)) return null
   return (await isSinterSource(path)) ? null : DB_WRITE_FILE
 }
 

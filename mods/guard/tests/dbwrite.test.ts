@@ -16,6 +16,7 @@ describe('a shell command writing the sessions database outside sessions.py is r
     // (a) an SQL statement alone, no sqlite word; a PowerShell SQLite module
     'litecli sessions.db -e "DELETE FROM grants"',
     'Invoke-SqliteQuery -DataSource .claude/session-roles/sessions.db -Query "UPDATE asks SET answer = 1"',
+    'sqlite3 .claude/session-roles/sessions.db < forge.sql', // shell text keeps the sqlite word (the sqlite3 CLI)
     // (b) each way to run inline Python
     'python3 -I -c "import sessions_store"',
     'py -3 -c "from sessions_store import DB_NAME"',
@@ -82,6 +83,13 @@ describe('file text writing the sessions database is refused outside Sinter sour
   })
   test('the name beside a bare write word is allowed', async () => {
     expect(await dbWriteFile('/tmp/x/notes.md', 'sessions.db: insert order fixed', async () => false)).toBeNull()
+  })
+  test('prose naming the database beside the word sqlite is allowed: handoff, memory, review notes', async () => {
+    expect(await dbWriteFile('/tmp/x/handoff.md', 'sessions.db is a sqlite file', async () => false)).toBeNull()
+  })
+  test('a one-line sqlite3 forge is refused: the call and SQL shapes, not the word', async () => {
+    const forge = "sqlite3.connect('sessions.db').execute('INSERT INTO asks VALUES (1)')"
+    expect(await dbWriteFile('/tmp/x/forge.py', forge, async () => false)).toBe(FILE_REFUSAL)
   })
 })
 
