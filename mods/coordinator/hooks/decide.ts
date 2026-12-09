@@ -161,10 +161,15 @@ type Candidate = Reason & { sig?: string; repeats?: boolean }
 
 // j260 M3: a session's own name reaches wake and toast headers: one line, capped (a newline could forge header lines).
 export const NAME_MAX = 40
-export const headerName = (name: string): string => name.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trimEnd()
+// Folds whitespace, line breaks (NEL, U+2028/9), controls and bidi controls to one space; cuts by code points.
+export const headerName = (name: string): string =>
+  [...name.replace(/[\s\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]+/gu, ' ').trim()].slice(0, NAME_MAX).join('').trimEnd()
 const nameOf = (s: BoardSession) => headerName(s.name ?? s.shortId)
 // A notice's title names the session's space (spaces design §3); `who`, the crowd notice's list, stays the name alone.
-const tagged = (s: BoardSession) => (s.space ? `${nameOf(s)} (${s.space})` : nameOf(s))
+const tagged = (s: BoardSession) => (s.space ? `${nameOf(s)} (${headerName(s.space)})` : nameOf(s))
+// A name in a command the coordinator runs must resolve exactly (sessions_resolve.py: exact name or id of 8+ chars): a
+// name headerName would change goes by its id; display stays nameOf.
+const commandName = (s: BoardSession) => (s.name == null || s.name === headerName(s.name) ? nameOf(s) : s.id)
 const isWaiting = (state: string | null | undefined) => state === 'waiting'
 // A stuck line's kind; a line from before kinds, or of a kind this mod does not know (a newer sessions.py), is the
 // user's (board truth §3): a toast too many beats a question nobody sees.
@@ -580,7 +585,7 @@ export const decide = (inputs: Inputs): Decision => {
       key: `waits:${s.id}`,
       text:
         `${waiter} waits on ${holder} (cold${idle}), ${holder} holds ${filedBy.length > 0 ? filedBy.join(', ') : `work from ${waiter}`}: ` +
-        `wake ${holder} with a grant, give ${waiter} other work, or let ${waiter} wait`,
+        `wake ${commandName(target)} with a grant, give ${waiter} other work, or let ${waiter} wait`,
       sig: wait.since,
     })
   }
@@ -597,7 +602,7 @@ export const decide = (inputs: Inputs): Decision => {
     reasons.push({ key: `stalled:${s.id}`, text: `${nameOf(s)} idle ${s.idleMinutes} min with ${s.cleared!.left} cleared${after(s)}${agentsOf(s)}`, sig: s.cleared!.grantedAt, repeats: true })
   } else if (wakeFor.length > 1) {
     const names = wakeFor.map(nameOf).join(', ')
-    reasons.push({ key: 'stalled:many', text: `${wakeFor.length} cleared sessions idle ${STALL_MINUTES}+ min: ${names} (a usage limit?)`, sig: names, repeats: true })
+    reasons.push({ key: 'stalled:many', text: `${wakeFor.length} cleared sessions idle ${STALL_MINUTES}+ min: ${names} (a usage limit?)`, sig: wakeFor.map(s => s.id).join(', '), repeats: true })
   }
 
   // Spent: a grant used up, idle, and not released: once per grant.
@@ -619,7 +624,7 @@ export const decide = (inputs: Inputs): Decision => {
     const sig = `${s.id}@${s.cleared.grantedAt}`
     if (memory.placeHeld[s.id]?.sig === sig) continue
     reasons.push({ key: `holding:${s.id}`, sig,
-      text: `${nameOf(s)} cleared and idle ${s.idleMinutes} min, holding a place: grant ${nameOf(s)} --count 0 frees it` })
+      text: `${nameOf(s)} cleared and idle ${s.idleMinutes} min, holding a place: grant ${commandName(s)} --count 0 frees it` })
   }
 
   // Free place: told once per change: a session newly ready (next tasks of its own, or work the coordinator queued
@@ -917,7 +922,7 @@ export const closedNews = (board: Board, asked: Record<string, string> | undefin
   for (const [id, name] of Object.entries(asked ?? {})) {
     const row = board.sessions.find(s => s.id === id)
     if (!row) {
-      const line = { key: `closed:${id}`, text: `closed ${name} (idle, nothing queued)` }
+      const line = { key: `closed:${id}`, text: `closed ${headerName(name)} (idle, nothing queued)` }
       told = [...told.filter(n => n.key !== line.key), line].slice(-NEWS_KEPT)
       continue
     }
