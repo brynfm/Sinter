@@ -24,10 +24,11 @@ const {
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, terminalOptions, terminalAsk,
   openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   contributesCommand, noOpenCommandAll, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
+  freshBoard, autoCloseMarked,
 }: BoardApi = require('./board.js')
 const { parseReady, setUpChildren, waitingHtml }: WaitingApi = require('./waiting.js')
 const { beforeOpen, putBackAfterOpen }: FocusBackApi = require('./focusback.js')
-const { OpenRequests }: OpenRequestsApi = require('./openrequests.js')
+const { OpenRequests, runFile }: OpenRequestsApi = require('./openrequests.js')
 type OpenedTerminals = InstanceType<OpenRequestsApi['OpenRequests']>
 
 type Listener = (now: Stats, before: Stats) => void
@@ -571,16 +572,13 @@ class BoardView implements vs.WebviewViewProvider {
 
   // Both closes: a fresh `sessions.py board --json`, then closeChecked.
   closeFresh(id: string, name: string, folder: string, auto: boolean): void {
-    const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
-    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
-    const options = { cwd: projectFolder(folder, roots), timeout: CLOSE_CHECK_TIMEOUT_MS, windowsHide: true, maxBuffer: BOARD_JSON_MAX }
     // Ledger 5 c1: the id leaves `closing` on every path, a synchronous execFile throw too: else Close is dead until reload.
     this.closing.add(id)
     let asked = false
     try {
-      childProcess.execFile(python, [script, 'board', '--json'], options, (error, stdout) => {
+      this.askBoard(folder, stdout => {
         try {
-          this.closeChecked(id, name, error ? null : String(stdout || ''), auto ? folder : null)
+          this.closeChecked(id, name, stdout, auto ? folder : null)
         } finally {
           this.closing.delete(id)
         }
@@ -593,6 +591,28 @@ class BoardView implements vs.WebviewViewProvider {
     }
   }
 
+  // The fresh `sessions.py board --json` the closes read (stdout; null: it failed). Throws as execFile does.
+  askBoard(folder: string, done: (stdout: string | null) => void): void {
+    const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
+    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
+    const options = { cwd: projectFolder(folder, roots), timeout: CLOSE_CHECK_TIMEOUT_MS, windowsHide: true, maxBuffer: BOARD_JSON_MAX }
+    childProcess.execFile(python, [script, 'board', '--json'], options, (error, stdout) => done(error ? null : String(stdout || '')))
+  }
+
+  // j404 review I4: an opened terminal's close re-checks as the tab close does: the fresh row's closeByCoordinator.
+  recheck(id: string, folder: string): Promise<boolean | null> {
+    return new Promise(resolve => {
+      try {
+        this.askBoard(folder, stdout => {
+          const board = freshBoard(stdout)
+          resolve(board ? autoCloseMarked(board, id) : null)
+        })
+      } catch {
+        resolve(null)
+      }
+    })
+  }
+
   // Close, the fresh board read (null: it failed): closeAllowed again, then that one tab. Ledger 5 c3: a close that took
   // says so, as Reopen's messages do. `askFolder` set = the coordinator's close ask (j169 D7) from that board folder:
   // also the fresh row's closeByCoordinator (Python re-checks coordinator-opened, canClose, no stuck line or question,
@@ -600,19 +620,13 @@ class BoardView implements vs.WebviewViewProvider {
   // the tab in front of a focused window: in use (VS Code has no other on-screen signal). Once closed, the id leaves
   // this window's set and opened.json (spec m2: kept until seen closed), so a later open records anew.
   closeChecked(id: string, name: string, stdout: string | null, askFolder: string | null = null): void {
-    let board: DashboardData['board'] = null
-    try {
-      board = stdout === null ? null : JSON.parse(stdout) // sessions.py board_data: the board as the mod posts it
-    } catch {
-      board = null
-    }
-    if (!board || typeof board !== 'object') {
+    const board = freshBoard(stdout) // sessions.py board_data: the board as the mod posts it
+    if (!board) {
       vscode.window.setStatusBarMessage(`Could not check ${name}: not closed.`, 5000)
       return
     }
     if (askFolder) {
-      const row = (board.sessions || []).find(s => s && s.id === id)
-      if (!row || row.closeByCoordinator !== true || !this.openedHere.has(id)) {
+      if (!autoCloseMarked(board, id) || !this.openedHere.has(id)) {
         vscode.window.setStatusBarMessage(`${name} is no longer marked auto close: not closed.`, 5000)
         return
       }
@@ -1016,11 +1030,17 @@ class CloseAsks extends BoardAsk {
       return // caught mid-write: left for its next change
     }
     const id = asked && typeof asked === 'object' && 'id' in asked && typeof asked.id === 'string' ? asked.id : null
-    if (id && this.terminals.holds(id)) { // j404 route D: a session opened in a terminal (openrequests.ts)
+    if (id && this.terminals.holds(id)) { // j404 route D: a session opened in a terminal (openrequests.ts); none here: its tab
       void this.terminals.closeAsked(text, id, path.dirname(file), () => this.claim(file))
+        .then(taken => { if (!taken) this.tabAsk(file, text, id, retry) }, () => {})
       return
     }
-    if (!id || !this.board.openedHere.has(id)) return // not this window's open: another window's, or none
+    if (id) this.tabAsk(file, text, id, retry)
+  }
+
+  // The ask for a Claude tab this window opened (openedHere).
+  tabAsk(file: string, text: string, id: string, retry: boolean): void {
+    if (!this.board.openedHere.has(id)) return // not this window's open: another window's, or none
     if (terminalAsk(text, Date.now()) !== id) {
       if (this.claim(file)) vscode.window.setStatusBarMessage('A close ask came too late: not acted on.', 5000)
       return
@@ -1272,6 +1292,7 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
     roots: () => (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath), env: process.env,
     platform: process.platform, home: os.homedir(), hasTmux, status: text => vscode.window.setStatusBarMessage(text, 5000),
     recordOpened: (id, folder, at) => board.recordOpened(id, folder, at), forgetOpened: (id, folder) => board.forgetOpened(id, folder),
+    exec: runFile, recheck: (id, folder) => board.recheck(id, folder),
   })
   const closes = new CloseAsks(() => board.locateHeld(), board, opens)
   const focuses = new FocusAsks(() => board.locate(), board)
@@ -1309,13 +1330,25 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
       focuses.start()
       seen.start()
     }),
+    // j404 review I3: what moves the focus off an opened terminal (a new front tab: in seen's tab listeners, first).
+    vscode.window.onDidChangeActiveTextEditor(() => opens.editorFocused()),
+    vscode.window.onDidChangeTextEditorSelection(() => opens.editorFocused()),
     vscode.window.onDidChangeWindowState(state => seen.write(state)),
-    vscode.window.tabGroups.onDidChangeTabs(() => seen.write(vscode.window.state)), // j209: the tab in front seen
-    vscode.window.tabGroups.onDidChangeTabGroups(() => seen.write(vscode.window.state)),
+    vscode.window.tabGroups.onDidChangeTabs(() => { // j209: the tab in front seen
+      opens.frontTabChanged(vscode.window.tabGroups.activeTabGroup)
+      seen.write(vscode.window.state)
+    }),
+    vscode.window.tabGroups.onDidChangeTabGroups(() => {
+      opens.frontTabChanged(vscode.window.tabGroups.activeTabGroup)
+      seen.write(vscode.window.state)
+    }),
     vscode.window.onDidOpenTerminal(() => board.postTerminals()),
     vscode.window.onDidCloseTerminal(() => board.postTerminals()),
     vscode.window.onDidCloseTerminal(terminal => void opens.terminalClosed(terminal)),
-    vscode.window.onDidChangeActiveTerminal(() => seen.write(vscode.window.state)), // j404: an opened terminal seen
+    vscode.window.onDidChangeActiveTerminal(terminal => { // j404: an opened terminal in front, seen
+      opens.terminalFocused(terminal)
+      seen.write(vscode.window.state)
+    }),
     vscode.extensions.onDidChange(() => followClaudeCode(context, board.route)),
     { dispose: () => board.stop() },
     { dispose: () => { for (const end of [...board.focusBacks]) end() } },

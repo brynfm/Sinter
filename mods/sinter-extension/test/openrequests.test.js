@@ -12,7 +12,7 @@ const UUID = '5061669f-b8b8-4b80-be10-20554cbb8a6c'
 const NOW = Date.parse('2026-12-09T10:00:00.000Z')
 const tick = () => new Promise(r => setImmediate(r))
 
-let temp, home, project, folder, host, made, recorded
+let temp, home, project, folder, host, made, recorded, ran, said, forgotten
 beforeEach(() => {
   temp = fs.mkdtempSync(path.join(os.tmpdir(), 'open-requests-'))
   home = path.join(temp, 'home')
@@ -22,6 +22,9 @@ beforeEach(() => {
   fs.mkdirSync(folder, { recursive: true })
   made = []
   recorded = []
+  ran = []
+  said = []
+  forgotten = []
   const kept = new Map()
   host = {
     fs,
@@ -47,8 +50,11 @@ beforeEach(() => {
     },
     state: { get: key => kept.get(key), update: (key, value) => { kept.set(key, value); return Promise.resolve() } },
     recordOpened: (id, where, at) => recorded.push([id, where, at]),
-    forgetOpened: () => {},
-    status: () => {},
+    forgetOpened: (id, where) => forgotten.push([id, where]),
+    status: text => said.push(text),
+    exec: (file, args) => { ran.push([file, args, made.length && host.window.terminals.map(t => t.disposed)]); return Promise.resolve(true) },
+    recheck: () => Promise.resolve(host.marked), // the fresh board's closeByCoordinator for the row; null: unreadable
+    marked: true,
   }
 })
 afterEach(() => fs.rmSync(temp, { recursive: true, force: true }))
@@ -177,8 +183,15 @@ test('wraps the launch in tmux when tmux exists', () => {
   writeRequest()
   new OpenRequests(host).check()
   assert.equal(made[0].shellPath, 'tmux')
+  // Review I2: tmux gives a new session its server's env, never the client's: CLAUDE_CONFIG_DIR set or unset by `env`.
   assert.deepEqual(made[0].shellArgs, ['new-session', '-A', '-s', 'acme-weapons-5061669f', '-c', project,
-    'python3', script(), 'launch', UUID])
+    'env', '-u', 'CLAUDE_CONFIG_DIR', 'python3', script(), 'launch', UUID])
+  const work = path.join(home, '.claude-work')
+  writeRequest({ env: { CLAUDECODE: null, CLAUDE_CONFIG_DIR: work } }, 'bb0a6b62-1f0c-4d8f-9b4e-3c5d7a9e1b2f')
+  new OpenRequests(host).check()
+  assert.deepEqual(made[1].shellArgs, ['new-session', '-A', '-s', 'acme-weapons-bb0a6b62', '-c', project,
+    'env', `CLAUDE_CONFIG_DIR=${work}`, 'python3', script(work), 'launch', 'bb0a6b62-1f0c-4d8f-9b4e-3c5d7a9e1b2f'])
+  made.splice(1, 1)
   host.hasTmux = () => false // none there: plain, ending with VS Code
   writeRequest({}, '73239255-5541-4fe5-a139-c1bcc509206e')
   new OpenRequests(host).check()
@@ -252,4 +265,73 @@ test('a closed opened terminal leaves the map', async () => {
   assert.deepEqual(host.state.get('sinter.openedTerminals'), { 4242: { id: UUID, name: 'Claude: weapons (opened)' } })
   await requests.terminalClosed(host.window.terminals[0])
   assert.deepEqual(host.state.get('sinter.openedTerminals'), {})
+})
+
+// ---- fix round 1 (task-6-review.md) ---------------------------------------------------------------------------------
+
+const closeText = (at = new Date(NOW - 1_000).toISOString()) => JSON.stringify({ id: UUID, at })
+const openOne = async () => {
+  writeRequest()
+  const requests = new OpenRequests(host)
+  requests.check()
+  await tick()
+  await tick()
+  return requests
+}
+
+test('review I1: a coordinator close of a tmux-wrapped terminal kills its tmux session, then disposes it', async () => {
+  host.platform = 'linux'
+  host.hasTmux = () => true
+  const requests = await openOne()
+  assert.deepEqual(host.state.get('sinter.openedTerminals'),
+    { 4242: { id: UUID, name: 'Claude: weapons (opened)', tmux: 'acme-weapons-5061669f' } })
+  assert.equal(await requests.closeAsked(closeText(), UUID, folder, () => true), true)
+  assert.deepEqual(ran, [['tmux', ['kill-session', '-t', 'acme-weapons-5061669f'], [0]]]) // before dispose
+  assert.equal(host.window.terminals[0].disposed, 1)
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), {})
+})
+
+test('review I1: a plain opened terminal runs no tmux on close', async () => {
+  const requests = await openOne()
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), { 4242: { id: UUID, name: 'Claude: weapons (opened)' } })
+  await requests.closeAsked(closeText(), UUID, folder, () => true)
+  assert.deepEqual(ran, [])
+  assert.equal(host.window.terminals[0].disposed, 1)
+})
+
+test('review I4: a close the fresh board no longer marks auto close, or cannot read, closes nothing', async () => {
+  const requests = await openOne()
+  let checked = null
+  host.recheck = (id, where) => { checked = [id, where, host.claimedNow]; return Promise.resolve(host.marked) }
+  host.marked = false
+  const claim = () => { host.claimedNow = true; return true }
+  assert.equal(await requests.closeAsked(closeText(), UUID, folder, claim), true)
+  assert.deepEqual(checked, [UUID, folder, true]) // after the claim
+  assert.equal(host.window.terminals[0].disposed, 0)
+  assert.deepEqual(said, ['Claude: weapons (opened) is no longer marked auto close: not closed.'])
+  host.marked = null
+  await requests.closeAsked(closeText(), UUID, folder, claim)
+  assert.equal(host.window.terminals[0].disposed, 0)
+  assert.equal(said[1], 'Could not check Claude: weapons (opened): not closed.')
+  assert.deepEqual(forgotten, [])
+})
+
+test('review M1: a rejected workspaceState save still writes started and records opened', async () => {
+  host.state.update = () => Promise.reject(new Error('state locked'))
+  writeRequest()
+  new OpenRequests(host).check()
+  await tick()
+  await tick()
+  await tick()
+  assert.equal(fs.readFileSync(marker('started'), 'utf8'), '4242')
+  assert.deepEqual(recorded, [[UUID, folder, NOW]])
+  assert.equal(fs.existsSync(marker('claimed')), false)
+})
+
+test('review M2: closeAsked answers false when no terminal of the id is here, and claims nothing', async () => {
+  const requests = await openOne()
+  host.window.terminals.length = 0 // ended unseen: its map entry stays
+  let claimed = 0
+  assert.equal(await requests.closeAsked(closeText(), UUID, folder, () => { claimed++; return true }), false)
+  assert.equal(claimed, 0)
 })

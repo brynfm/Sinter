@@ -58,6 +58,8 @@ const fake = {
   activeTerminal: undefined, // window.activeTerminal
   pid: undefined, // what a made terminal's processId resolves to
   activeTerminalChanged: () => {}, // onDidChangeActiveTerminal's listener (the latest window's)
+  editorChanged: () => {}, // onDidChangeActiveTextEditor's listener (the latest window's)
+  selectionChanged: () => {}, // onDidChangeTextEditorSelection's listener (the latest window's)
 }
 // The opened tab arrives after editor.open resolved, present and in front in one tab event (VS Code rebuilding the
 // whole model: a group new to the extension host).
@@ -145,6 +147,8 @@ const vscode = {
     get terminals() { return fake.terminals },
     get activeTerminal() { return fake.activeTerminal },
     onDidChangeActiveTerminal: f => { fake.activeTerminalChanged = f; return { dispose() {} } },
+    onDidChangeActiveTextEditor: f => { fake.editorChanged = f; return { dispose() {} } },
+    onDidChangeTextEditorSelection: f => { fake.selectionChanged = f; return { dispose() {} } },
     createTerminal: options => {
       if (fake.terminalThrows) throw new Error('no terminal')
       fake.created.push(options)
@@ -287,6 +291,8 @@ beforeEach(() => {
   fake.activeTerminal = undefined
   fake.pid = undefined
   fake.activeTerminalChanged = () => {}
+  fake.editorChanged = () => {}
+  fake.selectionChanged = () => {}
   context = makeContext()
   activate(context)
 })
@@ -2631,76 +2637,163 @@ test('a window showing its one set-up child follows the board once the folder ha
 
 // ---- j404 route D: a session opened in a VS Code terminal, closed and stamped seen by that terminal -----------------
 
-const OPENED_TERMINALS = 'sinter.openedTerminals' // workspaceState: {processId: {id, name}}: the session, its terminal's name
+const OPENED_TERMINALS = 'sinter.openedTerminals' // workspaceState: {processId: {id, name, tmux?}}
+const WEAPONS_TERMINAL = 'Claude: weapons (opened)'
+const GUNS_TERMINAL = 'Claude: guns (opened)'
+// The fresh `board --json` a terminal close re-checks (review I4): weapons and guns idle, marked closeByCoordinator.
+const answerBoth = (closeByCoordinator = true) => ({ error: null, stdout: JSON.stringify({ ...autoBoard(), sessions: [
+  { id: LOST, name: 'weapons', canClose: true, closeByCoordinator }, { id: GUNS, name: 'guns', canClose: true, closeByCoordinator }] }) })
+const settleOpened = async () => { for (let i = 0; i < 12; i++) await tick() } // processIds, the re-check, the map save
+const mapBoth = () => context.workspaceState.update(OPENED_TERMINALS,
+  { 5150: { id: LOST, name: WEAPONS_TERMINAL }, 5151: { id: GUNS, name: GUNS_TERMINAL } })
 
 test('closes an opened terminal from close.json', async () => {
   writeBoard({ ...DATA, board: autoBoard() })
-  const opened = terminal('Claude: weapons (opened)', 5150)
-  const other = terminal('Claude: guns (opened)', 5151)
+  const opened = terminal(WEAPONS_TERMINAL, 5150)
+  const other = terminal(GUNS_TERMINAL, 5151)
   fake.terminals.push(opened, other)
-  await context.workspaceState.update(OPENED_TERMINALS, { 5150: { id: LOST, name: 'Claude: weapons (opened)' }, 5151: { id: GUNS, name: 'Claude: guns (opened)' } })
+  await mapBoth()
+  fake.answer = answerBoth()
   writeClose(LOST)
   fake.foldersChanged()
-  await tick()
-  await tick()
+  await settleOpened()
   assert.equal(opened.disposed, 1)
   assert.equal(other.disposed, 0)
   assert.equal(fs.existsSync(closeFile()), false)
   assert.ok(fs.existsSync(closeClaimedFile()))
-  assert.deepEqual(context.workspaceState.get(OPENED_TERMINALS), { 5151: { id: GUNS, name: 'Claude: guns (opened)' } })
+  assert.deepEqual(fake.execs.map(([, args]) => args.slice(1)), [['board', '--json']]) // review I4: the fresh board
+  assert.deepEqual(context.workspaceState.get(OPENED_TERMINALS), { 5151: { id: GUNS, name: GUNS_TERMINAL } })
   assert.ok(fake.status.includes('Closed Claude: weapons (opened), as the coordinator asked.'))
   fake.focused = true // in use: the active terminal of a focused window is never closed
   fake.activeTerminal = other
   writeClose(GUNS)
   fake.foldersChanged()
-  await tick()
-  await tick()
+  await settleOpened()
   assert.equal(other.disposed, 0)
   assert.ok(fake.status.includes('Claude: guns (opened) is in use: not closed.'))
+})
+
+test('review I4: a terminal close the fresh board no longer marks auto close closes nothing, as a tab close', async () => {
+  writeBoard({ ...DATA, board: autoBoard() })
+  const opened = terminal(WEAPONS_TERMINAL, 5150)
+  fake.terminals.push(opened)
+  await mapBoth()
+  fake.answer = answerBoth(false)
+  writeClose(LOST)
+  fake.foldersChanged()
+  await settleOpened()
+  assert.equal(opened.disposed, 0)
+  assert.ok(fs.existsSync(closeClaimedFile()))
+  assert.deepEqual(fake.status, ['Claude: weapons (opened) is no longer marked auto close: not closed.'])
+  fake.answer = { error: new Error('timed out'), stdout: '' }
+  writeClose(LOST)
+  fake.foldersChanged()
+  await settleOpened()
+  assert.equal(opened.disposed, 0)
+  assert.equal(fake.status[1], 'Could not check Claude: weapons (opened): not closed.')
+})
+
+test('review M3: a stale close ask for an opened terminal is taken and closes nothing', async () => {
+  writeBoard({ ...DATA, board: autoBoard() })
+  const opened = terminal(WEAPONS_TERMINAL, 5150)
+  fake.terminals.push(opened)
+  await mapBoth()
+  fake.answer = answerBoth()
+  writeClose(LOST, new Date(Date.now() - 60_000).toISOString())
+  fake.foldersChanged()
+  await settleOpened()
+  assert.equal(opened.disposed, 0)
+  assert.equal(fs.existsSync(closeFile()), false)
+  assert.ok(fs.existsSync(closeClaimedFile()))
+  assert.deepEqual(fake.status, ['A close ask came too late: not acted on.'])
+  assert.deepEqual(fake.execs, []) // no board asked for a stale one
+})
+
+test('review M2: a mapped session with no terminal here falls through to its Claude tab', async () => {
+  writeBoard({ ...DATA, board: autoBoard() })
+  await mapBoth() // weapons' terminal ended unseen: its entry stays, no terminal holds 5150
+  fake.tabs = [['weapons', PANEL]]
+  boardView().openedHere.add(LOST)
+  fake.answer = answerAuto()
+  writeClose(LOST)
+  fake.foldersChanged()
+  await settleOpened()
+  assert.deepEqual(fake.closed, ['weapons'])
+  assert.ok(fs.existsSync(closeClaimedFile()))
 })
 
 test('stamps seen from the active opened terminal after a reload', async () => {
   writeBoard(seenBoard)
   const kept = memento()
-  await kept.update(OPENED_TERMINALS, { 5150: { id: GUNS, name: 'Claude: guns (opened)' } })
+  await kept.update(OPENED_TERMINALS, { 5150: { id: GUNS, name: GUNS_TERMINAL } })
   for (const s of context.subscriptions) s.dispose()
   context = makeContext(memento(), kept) // a reload: a new activation, the workspace's state kept
-  const revived = terminal('Claude: guns (opened)', 5150) // VS Code revives it: the same process
+  const revived = terminal(GUNS_TERMINAL, 5150) // VS Code revives it: the same process
   fake.terminals.push(revived)
   fake.activeTerminal = revived
   activate(context)
+  fake.windowStateChanged({ focused: true, active: true })
+  await settleOpened()
+  assert.equal(fs.existsSync(seenFile()), false) // review I3: only last focused, not known in front
+  fake.activeTerminalChanged(revived) // the user clicks into it
   fake.windowStateChanged({ focused: false, active: true })
-  await tick()
+  await settleOpened()
   assert.equal(fs.existsSync(seenFile()), false)
   fake.windowStateChanged({ focused: true, active: true })
-  await tick()
+  await settleOpened()
   assert.deepEqual(Object.keys(seenNow()), [GUNS])
   fake.focused = true
   fs.rmSync(seenFile())
   fake.activeTerminal = terminal('a shell', 6000) // not an opened one: nothing
-  fake.activeTerminalChanged()
-  await tick()
+  fake.activeTerminalChanged(fake.activeTerminal)
+  await settleOpened()
   assert.equal(fs.existsSync(seenFile()), false)
   fake.activeTerminal = revived // switched back to it: stamped at once
-  fake.activeTerminalChanged()
-  await tick()
+  fake.activeTerminalChanged(revived)
+  await settleOpened()
   assert.deepEqual(Object.keys(seenNow()), [GUNS])
+})
+
+test('review I3: an opened terminal is not stamped after focus moves to a code editor', async () => {
+  writeBoard(seenBoard)
+  const opened = terminal(GUNS_TERMINAL, 5150)
+  fake.terminals.push(opened)
+  await context.workspaceState.update(OPENED_TERMINALS, { 5150: { id: GUNS, name: GUNS_TERMINAL } })
+  fake.focused = true
+  fake.tabs = [['a.ts', 'text']]
+  fake.front = 'a.ts'
+  fake.tabsChanged()
+  fake.activeTerminal = opened
+  fake.activeTerminalChanged(opened)
+  await settleOpened()
+  assert.deepEqual(Object.keys(seenNow()), [GUNS])
+  for (const [move, name] of [[() => fake.selectionChanged(), 'selection'], [() => fake.editorChanged(), 'editor'],
+    [() => { fake.tabs.push(['b.ts', 'text']); fake.front = 'b.ts'; fake.tabsChanged() }, 'front tab']]) {
+    fs.rmSync(seenFile())
+    move() // focus leaves the terminal; activeTerminal stays it (VS Code's last focused)
+    fake.windowStateChanged({ focused: true, active: true })
+    await settleOpened()
+    assert.equal(fs.existsSync(seenFile()), false, name)
+    fake.activeTerminalChanged(opened) // back in it
+    await settleOpened()
+    assert.deepEqual(Object.keys(seenNow()), [GUNS], name)
+  }
 })
 
 test('a terminal whose process id an opened one had, under another name, is never closed nor stamped as it', async () => {
   writeBoard({ ...DATA, board: autoBoard() })
   const stranger = terminal('pwsh', 5150) // the opened terminal ended unseen (VS Code quit); its id came round again
   fake.terminals.push(stranger)
-  await context.workspaceState.update(OPENED_TERMINALS, { 5150: { id: LOST, name: 'Claude: weapons (opened)' } })
+  await context.workspaceState.update(OPENED_TERMINALS, { 5150: { id: LOST, name: WEAPONS_TERMINAL } })
+  fake.answer = answerBoth()
   writeClose(LOST)
   fake.foldersChanged()
-  await tick()
-  await tick()
+  await settleOpened()
   assert.equal(stranger.disposed, 0)
   assert.ok(fs.existsSync(closeFile())) // left for the window that has it
   fake.focused = true
   fake.activeTerminal = stranger
-  fake.activeTerminalChanged()
-  await tick()
+  fake.activeTerminalChanged(stranger)
+  await settleOpened()
   assert.equal(fs.existsSync(seenFile()), false)
 })

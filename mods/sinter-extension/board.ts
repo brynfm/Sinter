@@ -356,6 +356,20 @@ const reopenAllowed = (data: DashboardData | null | undefined, id: string, label
   return { ok: true, name: entry.name || id.slice(0, 8) }
 }
 
+// A close's fresh `sessions.py board --json` output (null: the run failed) as the board; null when unreadable.
+const freshBoard = (stdout: string | null): Board | null => {
+  if (stdout === null) return null
+  try {
+    const board: unknown = JSON.parse(stdout)
+    return board && typeof board === 'object' ? board as Board : null
+  } catch {
+    return null
+  }
+}
+// A coordinator close (j169 D7; j404 review I4, an opened terminal's too): the fresh row is still marked closeByCoordinator.
+const autoCloseMarked = (board: Board, id: string): boolean =>
+  (board.sessions || []).some(s => Boolean(s) && s.id === id && s.closeByCoordinator === true)
+
 // A close click (j161 Part 3): the session must be running on `data` with canClose (sessions.py's rule: idle a while,
 // nothing queued), never the coordinator, and exactly one Claude tab here (`labels`) could be it, a label no other named
 // session (coordinator, running, closed) could own: else the wrong tab might close. `label`: the tab to close.
@@ -457,6 +471,7 @@ const api = {
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, tmuxName, terminalOptions,
   terminalAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
+  freshBoard, autoCloseMarked,
 }
 module.exports = api
 export type BoardApi = typeof api

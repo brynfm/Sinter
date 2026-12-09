@@ -6,12 +6,14 @@
 // session and the terminal's name in workspaceState, which a window reload keeps (same process): CloseAsks closes such
 // a terminal, SeenStamp stamps the active one seen. Both must match: an entry whose terminal ended unseen (VS Code
 // quit) never takes a later terminal that got its process id. Kept apart from `vscode` (all injected): plain Node tests.
+// Seen: only while the opened terminal is in front and focused (review I3: activeTerminal alone = last focused).
 'use strict'
 
 
 
 
 const path                             = require('node:path')
+const childProcess                                      = require('node:child_process') // through the module: a test's stand-in is seen
 const { sessionsScript, tmuxName, terminalAsk }           = require('./board.js')
 
 // Copy; source skills/sessions/skill/sessions_open.py (a Python test pins it): a request older is Python's, given up.
@@ -25,7 +27,14 @@ const SKEW_MS = 5_000 // a request this far in the future is still taken (clocks
 const NAME_MAX = 200
 const REQUEST = /^open-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/i
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const OPENED_TERMINALS = 'sinter.openedTerminals' // workspaceState: {processId: {id, name}}
+const OPENED_TERMINALS = 'sinter.openedTerminals' // workspaceState: {processId: {id, name, tmux?}}
+const TMUX_KILL_TIMEOUT_MS = 5_000
+
+
+
+
+
+                                                          // tmux: its tmux session
 
 
 
@@ -47,7 +56,14 @@ const OPENED_TERMINALS = 'sinter.openedTerminals' // workspaceState: {processId:
 
 
 
-
+// A program run quietly, its output dropped: true when it exited 0.
+const runFile = (file        , args          )                   => new Promise(resolve => {
+  try {
+    childProcess.execFile(file, args, { timeout: TMUX_KILL_TIMEOUT_MS, windowsHide: true }, error => resolve(!error))
+  } catch {
+    resolve(false)
+  }
+})
 
 const key = (file        , platform        )         => {
   const resolved = path.resolve(file)
@@ -104,7 +120,13 @@ const openRequest = (text        , fileUuid        , now        , roots         
 // The terminal for a request: `sessions.py launch <uuid>`, inside tmux off Windows when tmux exists (new-session -A:
 // a revived terminal attaches to the running one). Named as resumeTerminalName, never ending ` [<shortId>]`: terminalFor
 // would take it for the session's own shell terminal. The tmux session's name carries the short id: never the one
-// terminalOptions makes for that session's shell.
+// terminalOptions makes for that session's shell. tmux gives a new session its server's environment, never this
+// terminal's (review I2): `env` sets the request's CLAUDE_CONFIG_DIR or unsets it (never ~/.claude: Claude Code then reads
+// <dir>/.claude.json, not ~/.claude.json).
+const tmuxSession = (request             )         => {
+  const shortId = request.uuid.slice(0, 8)
+  return `${tmuxName(path.basename(request.cwd), { id: request.uuid, name: request.name, shortId })}-${shortId}`
+}
 const launchOptions = (request             , env     , platform        , home        , tmux         )                => {
   const config = request.env[KEPT_ENV]
   const { python, script } = sessionsScript(typeof config === 'string' ? { ...env, [KEPT_ENV]: config } : env, platform, home)
@@ -112,18 +134,39 @@ const launchOptions = (request             , env     , platform        , home   
   const name = `Claude: ${request.name} (opened)`
   const base = { name, cwd: request.cwd, env: request.env }
   if (platform === 'win32' || !tmux) return { ...base, shellPath: launch[0], shellArgs: launch.slice(1) }
-  const shortId = request.uuid.slice(0, 8)
-  const session = `${tmuxName(path.basename(request.cwd), { id: request.uuid, name: request.name, shortId })}-${shortId}`
-  return { ...base, shellPath: 'tmux', shellArgs: ['new-session', '-A', '-s', session, '-c', request.cwd, ...launch] }
+  const account = typeof config === 'string' ? [`${KEPT_ENV}=${config}`] : ['-u', KEPT_ENV]
+  return { ...base, shellPath: 'tmux', shellArgs: ['new-session', '-A', '-s', tmuxSession(request), '-c', request.cwd, 'env', ...account, ...launch] }
 }
 
 class OpenRequests {
 
 
+                           // a terminal took the focus (terminalFocused) and nothing took it since
+                                              // the front tab last seen (frontTabChanged)
 
   constructor(host          ) {
     this.host = host
     this.timer = null
+    this.inFront = false
+    this.frontKey = undefined
+  }
+
+  // onDidChangeActiveTerminal: a terminal now has the focus (undefined: none left).
+  terminalFocused(terminal                      )       {
+    this.inFront = terminal !== undefined
+  }
+
+  // onDidChangeActiveTextEditor, onDidChangeTextEditorSelection: the focus is in an editor.
+  editorFocused()       {
+    this.inFront = false
+  }
+
+  // A tab event: a different tab in front took the focus; the same one (a label or state change) did not.
+  frontTabChanged(group                      )       {
+    const tab = group && group.activeTab
+    const key = tab ? `${group.viewColumn}:${tab.label}` : null
+    if (key !== this.frontKey) this.inFront = false
+    this.frontKey = key
   }
 
   start(everyMs        )       {
@@ -173,8 +216,9 @@ class OpenRequests {
     const openedAt = this.host.now()
     let pid
     let name = ''
+    let tmux = false
     try {
-      const tmux = this.host.platform !== 'win32' && this.host.hasTmux()
+      tmux = this.host.platform !== 'win32' && this.host.hasTmux()
       const terminal = this.host.window.createTerminal(launchOptions(request, this.host.env, this.host.platform, this.host.home, tmux))
       name = terminal.name
       pid = await terminal.processId
@@ -182,9 +226,13 @@ class OpenRequests {
       pid = undefined
     }
     if (typeof pid === 'number') {
-      await this.remember(pid, { id: uuid, name })
-      this.answer(folder, uuid, 'started', String(pid))
+      this.answer(folder, uuid, 'started', String(pid)) // first: a failed map save never hides a started terminal (review M1)
       this.host.recordOpened(uuid, folder, openedAt)
+      try {
+        await this.remember(pid, { id: uuid, name, ...(tmux ? { tmux: tmuxSession(request) } : {}) })
+      } catch {
+        // workspaceState not saved: no coordinator close or seen stamp from this terminal; it runs
+      }
     } else this.answer(folder, uuid, 'failed', 'no terminal process')
     try {
       fs.unlinkSync(claimed)
@@ -211,8 +259,9 @@ class OpenRequests {
     const map                         = {}
     if (kept && typeof kept === 'object' && !Array.isArray(kept))
       for (const [pid, entry] of Object.entries(kept)) {
-        const { id, name } = entry && typeof entry === 'object' ? entry                            : {}
-        if (typeof id === 'string' && SESSION_ID.test(id) && typeof name === 'string') map[pid] = { id, name }
+        const { id, name, tmux } = entry && typeof entry === 'object' ? entry                            : {}
+        if (typeof id === 'string' && SESSION_ID.test(id) && typeof name === 'string')
+          map[pid] = typeof tmux === 'string' && tmux ? { id, name, tmux } : { id, name }
       }
     return map
   }
@@ -246,8 +295,11 @@ class OpenRequests {
     return Object.values(this.opened()).some(entry => entry.id === id)
   }
 
-  activeSession()                         {
-    return this.sessionOf(this.host.window.activeTerminal)
+  // The session of the opened terminal in front; checked after the process id: a focus change meanwhile counts.
+  async activeSession()                         {
+    if (!this.inFront) return null
+    const id = await this.sessionOf(this.host.window.activeTerminal)
+    return this.inFront ? id : null
   }
 
   async terminalOf(id        )                           {
@@ -256,25 +308,36 @@ class OpenRequests {
   }
 
   // The coordinator's close ask (close.json, `text`) for an opened terminal's session: fresh, its terminal here, claimed
-  // (`claim`, CloseAsks'), not in use (the active terminal of a focused window), then disposed. A stale one: claimed,
-  // dropped. No terminal of it here: left for the window that has it.
-  async closeAsked(text        , id        , folder        , claim               )                {
+  // (`claim`, CloseAsks'), still marked auto close on a fresh board (review I4, as the tab close), not in use (the active
+  // terminal of a focused window: the last instant), then its tmux session killed (review I1: closing the client leaves
+  // claude running) and the terminal disposed. A stale one: claimed, dropped. False: no terminal of it here, nothing
+  // claimed (CloseAsks tries its Claude tab; review M2).
+  async closeAsked(text        , id        , folder        , claim               )                   {
     const terminal = await this.terminalOf(id)
-    if (!terminal) return
+    if (!terminal) return false
     if (terminalAsk(text, this.host.now()) !== id) {
       if (claim()) this.host.status('A close ask came too late: not acted on.')
-      return
+      return true
     }
-    if (!claim()) return
+    if (!claim()) return true
+    const marked = await this.host.recheck(id, folder)
+    if (marked !== true) {
+      this.host.status(marked === null ? `Could not check ${terminal.name}: not closed.`
+        : `${terminal.name} is no longer marked auto close: not closed.`)
+      return true
+    }
     if (this.host.window.activeTerminal === terminal && this.host.window.state.focused) {
       this.host.status(`${terminal.name} is in use: not closed.`)
-      return
+      return true
     }
     const pid = await terminal.processId
+    const session = pid === undefined ? undefined : this.opened()[String(pid)]?.tmux
+    if (session) await this.host.exec('tmux', ['kill-session', '-t', session])
     terminal.dispose()
     await this.forget(pid)
     this.host.forgetOpened(id, folder)
     this.host.status(`Closed ${terminal.name}, as the coordinator asked.`)
+    return true
   }
 
   // A terminal closed (onDidCloseTerminal): out of the map.
@@ -289,6 +352,6 @@ class OpenRequests {
   }
 }
 
-const api = { OpenRequests, openRequest, launchOptions, acceptedEnv, OPEN_WAIT_SECONDS, OPEN_DROPPED_ENV }
+const api = { OpenRequests, openRequest, launchOptions, acceptedEnv, runFile, OPEN_WAIT_SECONDS, OPEN_DROPPED_ENV }
 module.exports = api
 
