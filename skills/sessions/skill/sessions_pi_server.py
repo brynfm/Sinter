@@ -692,7 +692,7 @@ def _refuse_others(state: Path, provider: str, record: dict[str, Any], caller: f
         if _session_held(lease):
             uses.append(f'Pi session {str(session)[:8]}')
     if uses:
-        raise Refusal(NOT_YOURS.format(provider=provider, uses=', '.join(uses)))
+        raise Refusal(NOT_YOURS.format(provider=provider, uses=', '.join(dict.fromkeys(uses))))  # a row once
 
 
 def stop_server(env: Mapping[str, str], provider: str, now: datetime, end_run: Callable[[str], None],

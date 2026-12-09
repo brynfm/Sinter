@@ -1,11 +1,12 @@
 """`sessions.py pi install-session [--plan] [--uninstall]` (Pi sessions spec D5 install; plan R2, R6; rulings T9-a,
 T9-b): Sinter's Pi session extension into <Pi agent dir>/extensions/sinter-session/: index.ts, pi_session_hook.py,
 outside_hook_core.py, outside_hook_cost.py, outside_hook_process.py, all in one folder (the hook finds the three
-outside_hook files beside itself), the guard mod's command check copies in guard/, joins.ts, config.ts and board.ts (index.ts imports them),
-and a generated session-command.json {python, prefix, sessions}. No package.json: Pi then loads index.ts as it is. Pi absent
-(no agent folder) -> skipped, one line. sinterlib/pi_session.py calls the same functions for sinter.py install and
-uninstall (python and prefix: the machine list's interpreter and the Claude tree's sessions.py); the verb takes the
-Python that runs it and pi-command.json beside sessions.py. Refused for Pi callers (sessions_pi_caller.pi_allowed).
+outside_hook files beside itself), the guard mod's command check copies in guard/, joins.ts, config.ts and board.ts
+(index.ts imports them), and a generated session-command.json {python, prefix, sessions}. No package.json: Pi then
+loads index.ts as it is. Pi absent (no agent folder) -> skipped, one line. sinterlib/pi_session.py calls the same
+functions for sinter.py install and uninstall (python and prefix: the machine list's interpreter and the Claude
+tree's sessions.py); the verb takes the Python that runs it and pi-command.json beside sessions.py. Refused for Pi
+callers (sessions_pi_caller.pi_allowed).
 
 Stdlib plus outside_hook_core only, never a sessions module: sinterlib loads this file from its checkout."""
 from __future__ import annotations
@@ -19,7 +20,7 @@ from pathlib import Path
 import outside_hook_core as core
 
 EXTENSION = 'sinter-session'
-COMMAND_FILE = 'session-command.json'  # pi/sinter-session/index.ts CONFIG; pi_session_hook.PREFIX_FILES[0]
+COMMAND_FILE = 'session-command.json'  # pi/sinter-session/config.ts CONFIG; pi_session_hook.PREFIX_FILES[0]
 PREFIX_COPY = 'pi-command.json'  # beside sessions.py: sinter.py install writes it (plan R6); sessions_outside reads it
 GUARD_FOLDER = 'guard'  # index.ts GUARD: the copies pi_guard_copies.copy_list() names (a sessions test checks they agree)
 GUARD = ('command.ts', 'crash.ts', 'drivesearch.ts', 'envforge.ts', 'rules.ts', 'sessionsmode.ts', 'shell.ts')
@@ -180,9 +181,9 @@ def install(agent: Path, skill: Path, python: str, prefix: str, *, apply: bool, 
 
 def uninstall(agent: Path, *, apply: bool) -> list[str]:
     """The extension's files out (index.ts first, so Pi stops loading it before its hook goes), then guard/ and its
-    folder when empty; another file there keeps the folder. Nothing installed -> no line. index.ts stays -> RemoveFailed, nothing
-    else removed: a config or hook gone under a loaded index.ts blocks every Pi write (N-M1); a later file that stays
-    -> a NOT_REMOVED line, never a raise (A-M7, T9-M1)."""
+    folder when empty; another file there keeps the folder. Nothing installed -> no line. index.ts stays ->
+    RemoveFailed, nothing else removed: a config or hook gone under a loaded index.ts blocks every Pi write (N-M1); a
+    later file that stays -> a NOT_REMOVED line, never a raise (A-M7, T9-M1)."""
     folder = extension_dir(agent)
     present = [name for name in reversed(INSTALLED) if (folder / name).is_file()]
     if not present:

@@ -450,8 +450,9 @@ def _known(env: Mapping[str, str], name: str) -> bool:
 def _stop(project: Path, env: Mapping[str, str], now: datetime, name: str | None, caller: frozenset[str] | None) -> int:
     """Each named server, else every one; `caller` (stopper_ids): a session's ids, refused per server while another
     session's live lease is on it (I1, ruling T5-d); None = the user's terminal. Exit 2 when any was refused. A live
-    Pi session's lease (D6): a bare stop keeps that server (KEPT; skipped before any run ends, decided again under
-    server.lock); named, the user's terminal stops it (CUT_OFF names the Pi sessions), a session is refused."""
+    Pi session's lease (D6): a bare stop keeps that server (KEPT; a session's KEPT_FOR_SESSION: naming it is refused
+    to it; skipped before any run ends, decided again under server.lock); named, the user's terminal stops it
+    (CUT_OFF names the Pi sessions), a session is refused."""
     names = [name] if name else server_names(env)
     if not names:
         print(NONE_UP)
@@ -465,7 +466,8 @@ def _stop(project: Path, env: Mapping[str, str], now: datetime, name: str | None
             woken = stop_server(env, each, now, _end_run(state_dir(env), now), caller, job_not_closed,
                                 spare_session_leases=name is None)
         except pi_lease.SessionLeaseKept as kept:
-            print(pi_lease.KEPT.format(name=each, row=', '.join(kept.rows)))
+            text = pi_lease.KEPT if caller is None else pi_lease.KEPT_FOR_SESSION
+            print(text.format(name=each, row=', '.join(kept.rows)))
             continue
         except (MachineBusy, Refusal) as error:  # NotOurs too: its record went; never killed
             _wake(woken_of(error), project)

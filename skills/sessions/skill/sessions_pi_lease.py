@@ -4,12 +4,13 @@ command or a process above it (fail closed: a walk that fails, or a start that c
 write); the session = PI_SESSION_ID stripped. One lease per Pi process (job `pi-session:<pid>:<start>`), in
 server.json's leases: this process's leases on other servers go first (a run-started server left with no live lease
 stops: sessions_pi_server.drop_lease), then P's added or replaced under its server.lock. Live while that process runs
-(sessions_pi_server._session_held), so every lease reader follows. Pi caller as the other `pi session` verbs (the D2 gate
-in sessions.py); no join, no coordinator: the project = where Pi started, mapped to the main tree. Output: one JSON
+(sessions_pi_server._session_held), so every lease reader follows. Pi caller as the other `pi session` verbs (the D2
+gate in sessions.py); no join, no coordinator: the project = where Pi started, mapped to the main tree. Output: one JSON
 line `{local, leased, pending, line, key}`; `pending` = a lease of this process left on another server (its lock busy,
 its file unreadable): the extension asks again. The project is only the lease's `root` key: no session file yet, or
-none (--no-session) -> this command's cwd, the hook's rule (T7-d), so a fresh session leases at session_start. Stop side (D6): a bare `pi local stop` keeps a server a live Pi session
-leases (KEPT; checked lock-free, decided under server.lock: SessionLeaseKept); named, it stops (CUT_OFF names them).
+none (--no-session) -> this command's cwd, the hook's rule (T7-d), so a fresh session leases at session_start. Stop
+side (D6): a bare `pi local stop` keeps a server a live Pi session leases (KEPT, a session's stop KEPT_FOR_SESSION;
+checked lock-free, decided under server.lock: SessionLeaseKept); named, it stops (CUT_OFF names them).
 Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ NOT_ABOVE = ('SINTER_PI_PID {pid} is not a process above this command: a lease f
 WALK_FAILED = 'Cannot read the processes above this command ({error}): no lease taken.'
 NO_START = 'Cannot read when Pi process {pid} started: no lease taken.'
 KEPT = 'Local model {name} kept: Pi session {row} uses it (name it to stop anyway).'
+KEPT_FOR_SESSION = "Local model {name} kept: Pi session {row} uses it (only the user's terminal stops it)."
 CUT_OFF = 'Cut off: Pi session {row} used local model {name} (start it again: pi local start {name}).'
 
 

@@ -441,9 +441,25 @@ def test_stop_session_caller_refused(tmp_path, stopper, capsys, named):
     out = capsys.readouterr().out
     if named:
         assert code == 2 and f'(Pi session {CHAT[:8]})' in out and "only the user's terminal" in out, out
-    else:
-        assert code == 0 and out.splitlines() == [kept(p)], out
+    else:  # naming it is refused for a session: its kept line says who stops it instead (T10b-m4)
+        assert code == 0 and out.splitlines() == [lease.KEPT_FOR_SESSION.format(name=p.name, row=CHAT[:8])], out
+        assert 'name it' not in out, out
     assert exits(stopper) == [] and is_up(p) and jobs(p) == [JOB]
+
+
+def test_stop_session_refused_names_pi_session_once(tmp_path, stopper, capsys, monkeypatch):
+    """Two Pi processes on one row: a session's named stop is refused naming that Pi session once (T10b-m3)."""
+    p = set_up(provider())
+    start(p, by='hand')
+    assert ask(capsys, p.name)['leased']
+    stopper.running.add((4343, 888))
+    monkeypatch.setattr(lease, 'process_creation_time', lambda pid: {PI_PID: PI_START, 4343: 888}.get(pid))
+    assert ask(capsys, p.name, lambda: [os.getpid(), 4343], SINTER_PI_PID='4343')['leased']
+    assert jobs(p) == [JOB, 'pi-session:4343:888']
+    assert session_stop(tmp_path, p.name, sid=SID_B) == 2
+    out = capsys.readouterr().out
+    assert out.count(f'Pi session {CHAT[:8]}') == 1, out
+    assert exits(stopper) == [] and is_up(p)
 
 
 def test_lease_vs_stop_race(tmp_path, stopper, capsys, monkeypatch):
@@ -480,6 +496,7 @@ def test_stop_texts_name_pi_session(tmp_path, pi, capsys, monkeypatch):
     holder, = server.live_servers(ENV)
     assert (holder.session, holder.job) == ('', '')
     assert holder.what == f'{server.SERVER_WHAT}{p.name}, Pi session {CHAT[:8]}'
+    assert gpu.server_of(holder) == p.name  # the GPU go check still finds the server behind the Pi session's name
     assert f'Pi session {CHAT[:8]}' in gpu.holder_text(holder) and 'orphan' not in gpu.holder_text(holder)
     line, = server.status_lines(ENV, NOW)
     assert f'Pi session {CHAT[:8]}' in line and 'orphan' not in line, line
