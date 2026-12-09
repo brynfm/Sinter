@@ -325,7 +325,7 @@ test("the waiting note draws in the board's tokens, for the theme VS Code shows;
   for (const line of sinter) assert.ok(block.includes(`${line};`), line)
   assert.ok(block.includes('body.vscode-light {') && block.includes('body[data-vscode-theme-name="Sinter Dark"] {'))
   // The built note holds the source's whole block: a palette change made without a build fails here, in any theme.
-  const source = fs.readFileSync(path.join(__dirname, '..', 'extension.ts'), 'utf8')
+  const source = fs.readFileSync(path.join(__dirname, '..', 'waiting.ts'), 'utf8')
   assert.ok(source.includes(BEGIN) && source.includes(END), 'the source holds the block')
   assert.equal(html.slice(html.indexOf(BEGIN), html.indexOf(END)), source.slice(source.indexOf(BEGIN), source.indexOf(END)))
   const rest = html.slice(0, html.indexOf(BEGIN)) + html.slice(html.indexOf(END))
@@ -2331,4 +2331,160 @@ test('a window that found the board above its folder writes no theme.js beside i
   } finally {
     for (const s of ctx.subscriptions) s.dispose()
   }
+})
+
+// ---- j387 R15: the waiting page from `sessions.py ready --json`; a folder above projects -----------------------------
+
+const NOT_READY = {
+  coordinator: 'not running', page: 'missing',
+  roles: { coordinator: 'registered', pm: 'missing', tests: 'registered', security: 'declined', backup: 'missing', docs: 'declined' },
+  fixes: ['sessions.py register --note "<what it handles>" --coordinator', 'sessions.py board --publish',
+    'sessions.py register --note "<what it handles>" --role pm', 'sessions.py register --note "<what it handles>" --role backup'],
+}
+const exit1 = stdout => ({ error: Object.assign(new Error('exit 1'), { code: 1 }), stdout })
+const htmlText = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+const setUp = (folder, board = false) => {
+  fs.mkdirSync(path.join(folder, '.claude', 'rules'), { recursive: true })
+  fs.writeFileSync(path.join(folder, '.claude', 'rules', 'sessions.md'), '# Working with the other sessions')
+  if (!board) return
+  const page = path.join(folder, '.claude', 'session-roles', 'dashboard')
+  fs.mkdirSync(page, { recursive: true })
+  for (const f of ['index.html', 'style.css', 'app.js']) fs.writeFileSync(path.join(page, f), f === 'index.html' ? PAGE : '')
+}
+const readyRuns = () => fake.execs.filter(e => e[1][1] === 'ready')
+
+test('waiting page: each failed ready item is named with its fix beside it, as text to copy; passed and declined ones are not', () => {
+  fake.answer = exit1(JSON.stringify(NOT_READY))
+  const v = open()
+  const html = v.view.webview.html
+  assert.equal(v.view.webview.options.enableScripts, false, 'a fix is shown, never run')
+  assert.equal(readyRuns().length, 1)
+  const [, args, options] = readyRuns()[0]
+  assert.deepEqual(args.slice(1), ['ready', '--json'])
+  assert.equal(options.cwd, root)
+  assert.equal(options.timeout, 15000)
+  assert.match(html, /No session board yet/)
+  assert.ok(html.includes(`for <code>${htmlText(root)}</code>: not ready`))
+  const items = ['coordinator: not running', 'board page: missing', 'role pm: missing', 'role backup: missing']
+  items.forEach((item, i) =>
+    assert.ok(html.includes(`<li>${item}<br>fix: <code class="fix">${htmlText(NOT_READY.fixes[i])}</code></li>`), item))
+  for (const passed of ['role tests', 'role security', 'role docs', 'role coordinator']) assert.ok(!html.includes(passed), passed)
+  assert.match(html, /user-select: all/)
+  assert.match(html, /ask Claude there to run it/)
+})
+
+test('waiting page: a fix in the board above keeps its folder as text; a plain sentence is no command', () => {
+  fake.answer = exit1(JSON.stringify({
+    coordinator: 'unknown', page: 'missing', roles: { coordinator: 'registered' },
+    fixes: ['run ready again in a moment: the session records could not be read', 'in C:/Dev/Space: sessions.py board --publish'],
+  }))
+  const html = open().view.webview.html
+  assert.ok(html.includes('<li>coordinator: unknown<br>fix: run ready again in a moment: the session records could not be read</li>'))
+  assert.ok(html.includes('<li>board page: missing<br>fix: in <code>C:/Dev/Space</code>: <code class="fix">sessions.py board --publish</code></li>'))
+})
+
+test('waiting page: fixes that do not pair with the items are all listed still', () => {
+  fake.answer = exit1(JSON.stringify({ coordinator: 'missing', page: 'present', roles: {}, fixes: ['sessions.py setup --user "<your name>"', 'sessions.py board --publish'] }))
+  const html = open().view.webview.html
+  assert.ok(html.includes('<li>coordinator: missing</li>'))
+  assert.ok(html.includes('<p>Fixes:</p>'))
+  assert.ok(html.includes(`<code class="fix">${htmlText('sessions.py setup --user "<your name>"')}</code>`))
+})
+
+test('waiting page: ready unavailable (no Python, a timeout, other text, a refused start, ready passes) -> the note as before', () => {
+  const answers = [
+    { error: Object.assign(new Error('spawn python ENOENT'), { code: 'ENOENT' }), stdout: '' },
+    { error: Object.assign(new Error('timed out'), { code: null, killed: true, signal: 'SIGTERM' }), stdout: '{"coordinator": "mis' },
+    exit1('Traceback (most recent call last):'),
+    { error: null, stdout: JSON.stringify({ coordinator: 'running', page: 'n/a', roles: {}, fixes: [] }) },
+    exit1(JSON.stringify({ coordinator: 'missing', page: 'missing', roles: 'none', fixes: [] })),
+  ]
+  for (const answer of [...answers, 'throws']) {
+    if (answer === 'throws') fake.throwOnce = true
+    else fake.answer = answer
+    const html = open().view.webview.html
+    assert.match(html, /No session board yet/)
+    assert.match(html, /session-roles/)
+    assert.doesNotMatch(html, /Setup check|fix:/, JSON.stringify(answer))
+  }
+})
+
+test('waiting page: a later failed run puts the note back; an answer overtaken by a newer run is dropped', () => {
+  fake.answer = exit1(JSON.stringify(NOT_READY))
+  const v = open()
+  assert.match(v.view.webview.html, /Setup check/)
+  fake.answer = { error: Object.assign(new Error('spawn python ENOENT'), { code: 'ENOENT' }), stdout: '' }
+  v.view.webview.html = ''
+  fake.providers.get('claudeBoard.view').show()
+  assert.doesNotMatch(v.view.webview.html, /Setup check/)
+  fake.hold = true
+  fake.answer = exit1(JSON.stringify(NOT_READY))
+  fake.providers.get('claudeBoard.view').show()
+  const first = fake.held
+  fake.answer = { error: Object.assign(new Error('spawn python ENOENT'), { code: 'ENOENT' }), stdout: '' }
+  fake.providers.get('claudeBoard.view').show()
+  fake.held()
+  first()
+  assert.doesNotMatch(v.view.webview.html, /Setup check/, 'the older answer lost')
+})
+
+test('a folder above projects with one set-up child: its board is shown', () => {
+  const child = path.join(root, 'acme')
+  setUp(child, true)
+  fs.mkdirSync(path.join(root, 'notes'))
+  const v = open()
+  assert.equal(v.view.webview.options.enableScripts, true)
+  assert.equal(v.view.webview.options.localResourceRoots[0].fsPath, path.join(child, '.claude', 'session-roles', 'dashboard'))
+  assert.deepEqual(readyRuns(), [])
+})
+
+test('a folder above projects with one set-up child and no board yet: ready runs there and the page names it', () => {
+  const child = path.join(root, 'acme')
+  setUp(child)
+  fake.answer = exit1(JSON.stringify(NOT_READY))
+  const html = open().view.webview.html
+  assert.equal(readyRuns().length, 1)
+  assert.equal(readyRuns()[0][2].cwd, child)
+  assert.ok(html.includes(htmlText(path.join(child, '.claude', 'session-roles', 'dashboard'))))
+  assert.ok(html.includes(`for <code>${htmlText(child)}</code>`))
+  assert.ok(html.includes('role backup: missing'))
+})
+
+test('a folder above projects with several set-up children: each listed, open the project folder; no ready run', () => {
+  const [a, b] = [path.join(root, 'beta'), path.join(root, 'alpha')]
+  setUp(a)
+  setUp(b, true)
+  fs.mkdirSync(path.join(root, '.hidden', '.claude', 'rules'), { recursive: true })
+  fs.writeFileSync(path.join(root, '.hidden', '.claude', 'rules', 'sessions.md'), '')
+  const v = open()
+  const html = v.view.webview.html
+  assert.equal(v.view.webview.options.enableScripts, false)
+  assert.match(html, /several/)
+  assert.match(html, /Open the project's folder/)
+  assert.ok(html.includes(`<li><code>${htmlText(b)}</code></li><li><code>${htmlText(a)}</code></li>`), 'sorted by name')
+  assert.ok(!html.includes('.hidden'))
+  assert.deepEqual(readyRuns(), [])
+})
+
+test('a project itself (its own agreement) is never searched for children', () => {
+  setUp(root)
+  setUp(path.join(root, 'sub'), true)
+  fake.answer = exit1(JSON.stringify(NOT_READY))
+  const v = open()
+  assert.equal(v.view.webview.options.enableScripts, false)
+  assert.equal(readyRuns()[0][2].cwd, root)
+})
+
+test('waiting.js: setUpChildren skips an agent worktree root and an unreadable one; parseReady refuses a wrong shape', () => {
+  const { setUpChildren, parseReady } = require('../waiting.js')
+  const worktree = path.join('x', '.claude', 'worktrees', 'agent-1')
+  const listed = []
+  const list = folder => { listed.push(folder); if (folder === 'gone') throw new Error('EACCES'); return ['p'] }
+  const exists = file => file === path.join('up', 'p', '.claude', 'rules', 'sessions.md')
+  assert.deepEqual(setUpChildren([worktree, 'gone', 'up'], list, exists), [path.join('up', 'p')])
+  assert.deepEqual(listed, ['gone', 'up'])
+  for (const text of ['', 'null', '[]', '{"coordinator": 1, "page": "x", "roles": {}, "fixes": []}',
+    '{"coordinator": "x", "page": "x", "roles": {"a": 1}, "fixes": []}', '{"coordinator": "x", "page": "x", "roles": {}, "fixes": [1]}'])
+    assert.equal(parseReady(text), null, text)
+  assert.deepEqual(parseReady(JSON.stringify(NOT_READY)), NOT_READY)
 })

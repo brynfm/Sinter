@@ -214,7 +214,7 @@ changes. Dim text stays readable on a poor screen: `sinter-extension/test/contra
 colour to a contrast floor against the ground it sits on, and `sinter-extension/test/tokens.test.js` does the same for
 the two pages (a disabled control is the one exception). To change a colour, edit `build/palette.json` and run
 `python build/make_themes.py`: it writes the three theme files, the colour block at the top of each page's
-`style.css`, and the same block in the board view's waiting note (`sinter-extension/extension.ts`: build after it).
+`style.css`, and the same block in the board view's waiting note (`sinter-extension/waiting.ts`: build after it).
 
 ## Updating
 

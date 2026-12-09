@@ -19,7 +19,7 @@ const pickPython = (env, platform, starts) => {
 const PYTHON = pickPython(process.env, process.platform, name => spawnSync(name, ['-c', '']).status === 0)
 const PAGES = ['coordinator/dashboard/style.css', 'coordinator/roadmap/style.css']
 // The board view's waiting page (no board folder yet): its style holds a block of the same tokens.
-const WAITING = 'sinter-extension/extension.ts'
+const WAITING = 'sinter-extension/waiting.ts'
 const THEME_FILES = ['sinter', 'sinter-light', 'sinter-dark'].map(name => `sinter-extension/themes/${name}-color-theme.json`)
 const THEMES = ['sinter', 'dark', 'light'] // palette.json's key for each theme; a page's data-theme (sinter: none)
 // The design system (mods/design-system/sinter): generated files, hand-written guidance, the fonts it ships from sinter-extension.

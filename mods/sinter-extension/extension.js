@@ -12,6 +12,7 @@
 
 
 
+
 const vscode                          = require('vscode')
 const fs                           = require('node:fs')
 const path                             = require('node:path')
@@ -22,8 +23,9 @@ const {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalFor, sessionOf,
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, terminalOptions, terminalAsk,
   openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
-  contributesCommand, noOpenCommandAll, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove,
+  contributesCommand, noOpenCommandAll, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
 }           = require('./board.js')
+const { parseReady, setUpChildren, waitingHtml }             = require('./waiting.js')
 const { beforeOpen, putBackAfterOpen }               = require('./focusback.js')
 
 
@@ -50,6 +52,7 @@ const FOCUS_CLAIM_DEFER_MS = 1000 // j348 F3: a window without the session's tab
 const FOCUS_CLAIM_RETRY_MS = 500 // j348 F4: a refused rename (a lock, a scanner; not gone) is tried once more after this
 const MOST_RAISED = 3 // at once; the mod already sums a crowd into one
 const STATE_TIMEOUT_MS = 15_000 // sessions.py state reads the records and the files: seconds at most
+const READY_TIMEOUT_MS = 15_000 // sessions.py ready --json reads the same, once per look while no board is found
 // Close's fresh sessions.py board --json (final review M-d): 0.3 s, 84 kB measured 2026-11-24; can take seconds (git
 // lookups up to 5 s per idle review job), far past state's.
 const CLOSE_CHECK_TIMEOUT_MS = 60_000
@@ -162,10 +165,14 @@ class BoardView                                   {
 
                                                            // j348 D4: this window's focus ask, until taken or lapsed
                             // j348 F1: the walk-up for a board stops below this folder (home)
+                           // j387 R15: the latest ready run; an older one's answer is dropped
+                                                                     // the last answer: the next look starts from it
 
   constructor(stopAbove        ) {
     this.route = new OpenRoute()
     this.stopAbove = stopAbove
+    this.readyAsk = 0
+    this.lastReady = null
     this.view = null
     this.folder = null
     this.watched = []
@@ -225,12 +232,21 @@ class BoardView                                   {
   show()       {
     if (!this.view) return
     this.stop()
-    const folder = this.locate()
+    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
+    const found = this.locate()
+    // R15: a window on a folder above projects: its one set-up child's board, or the list of several.
+    const children = found ? [] : setUpChildren(roots, folder => fs.readdirSync(folder), p => fs.existsSync(p))
+    const folder = found || (children.length === 1 ? boardIn(children[0]) : null)
     const webview = this.view.webview
     if (!folder || !fs.existsSync(path.join(folder, 'index.html'))) {
       this.folder = null
       webview.options = { enableScripts: false }
-      webview.html = waitingHtml(folder)
+      const project = children.length > 1 ? null
+        : children.length === 1 ? children[0] : found ? projectFolder(found, roots) : roots[0] || null
+      const waiting          = { folder, children, project, script: sessionsScript(process.env, process.platform, os.homedir()).script }
+      const last = this.lastReady && this.lastReady.project === project ? this.lastReady.ready : null
+      this.showWaiting({ ...waiting, ready: last })
+      if (project) this.askReady(project, waiting)
       this.lookAgain = setTimeout(() => this.show(), LOOK_AGAIN_MS)
       return
     }
@@ -246,6 +262,31 @@ class BoardView                                   {
     this.watch(path.join(folder, 'board-data.js'), () => this.send(true))
     // The mod copies a new page in when it loads: show the new one.
     for (const file of PAGE_FILES) this.watch(path.join(folder, file), () => this.show())
+  }
+
+  // The same page is not set again: each set reloads the view, and the look comes every 30 s.
+  showWaiting(waiting         )       {
+    if (!this.view || this.folder) return
+    const html = waitingHtml(waiting)
+    if (this.view.webview.html !== html) this.view.webview.html = html
+  }
+
+  // j387 R15: `sessions.py ready --json` in the project, the failed items and fixes put on the waiting page. Exit 1 =
+  // not ready, its answer read the same; any other failure (no Python, a timeout, other text): today's note alone.
+  askReady(project        , waiting         )       {
+    const ask = ++this.readyAsk
+    const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
+    const answer = (ready              )       => {
+      if (ask !== this.readyAsk) return
+      this.lastReady = { project, ready }
+      this.showWaiting({ ...waiting, ready })
+    }
+    try {
+      childProcess.execFile(python, [script, 'ready', '--json'], { cwd: project, timeout: READY_TIMEOUT_MS, windowsHide: true },
+        (error, stdout) => answer(!error || (error                      ).code === 1 ? parseReady(stdout) : null))
+    } catch {
+      answer(null) // could not start: today's note
+    }
   }
 
   watch(file        , onChange            )       {
@@ -1152,93 +1193,6 @@ const writeAtomic = (file        , text        )          => {
     return false // read-only or gone: a notice is still raised
   }
 }
-
-// No board folder yet, so no style.css to load: the board's tokens are written into the style below by
-// mods/build/make_themes.py (the palette, at build time), a rule per theme as VS Code marks the body. The note
-// itself is the page's `.notice`. Never a colour typed here.
-const waitingHtml = (folder               )         => `<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<style>
-/* tokens:begin (generated: make_themes.py) */
-body {
-  --scrim: #0d1012;
-  --raised: #13161a;
-  --track: #1c2024;
-  --hover: #253542;
-  --line: #1f2225;
-  --outline: #31363b;
-  --text: #f2f4f5;
-  --text-dim: #cbced2;
-  --text-muted: #999fa6;
-  --ghost: #5e646a;
-  --accent: #8abee7;
-  --amber: #f6cf6d;
-  --red: #fb7668;
-  --tint-accent: rgba(138, 190, 231, 0.14);
-  --tint-amber: rgba(246, 207, 109, 0.14);
-  --tint-ghost: rgba(153, 159, 166, 0.25);
-  --tint-shine: rgba(242, 244, 245, 0.3);
-  --font: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
-  --bold: 700;
-  color-scheme: dark;
-}
-body.vscode-light {
-  --scrim: #f1f4f6;
-  --raised: #ffffff;
-  --track: #e4e8ec;
-  --hover: #c9dcec;
-  --line: #dbdee2;
-  --outline: #bfc5ca;
-  --text: #101418;
-  --text-dim: #292e34;
-  --text-muted: #545c64;
-  --ghost: #80878e;
-  --accent: #00538b;
-  --amber: #7c5000;
-  --red: #ac1a1c;
-  --tint-accent: rgba(0, 83, 139, 0.14);
-  --tint-amber: rgba(124, 80, 0, 0.14);
-  --tint-ghost: rgba(84, 92, 100, 0.25);
-  --tint-shine: rgba(16, 20, 24, 0.3);
-  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-  --bold: 600;
-  color-scheme: light;
-}
-body[data-vscode-theme-name="Sinter Dark"] {
-  --scrim: #1d2228;
-  --raised: #242a30;
-  --track: #2c323a;
-  --hover: #334759;
-  --line: #2e3339;
-  --outline: #414950;
-  --text: #f5f7f9;
-  --text-dim: #d7dbe0;
-  --text-muted: #adb5be;
-  --ghost: #6e757e;
-  --accent: #8dc5f1;
-  --amber: #f7cb65;
-  --red: #ff948a;
-  --tint-accent: rgba(141, 197, 241, 0.14);
-  --tint-amber: rgba(247, 203, 101, 0.14);
-  --tint-ghost: rgba(173, 181, 190, 0.25);
-  --tint-shine: rgba(245, 247, 249, 0.3);
-  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-  --bold: 600;
-  color-scheme: dark;
-}
-/* tokens:end */
-  body { background: var(--scrim); color: var(--text-dim); margin: 0; font: 12px/1.45 var(--font); padding: 12px; }
-  p { border: 1px solid var(--outline); border-left: 3px solid var(--amber); padding: 10px 12px; margin: 0; }
-  b { color: var(--text); font-weight: var(--bold); }
-  code { color: var(--text-muted); font-family: inherit; overflow-wrap: anywhere; }
-</style></head>
-<body><p><b>No session board yet.</b> The coordinator mod writes it into
-<code>${escapeHtml(folder || '.claude/session-roles/dashboard')}</code> in this workspace, from the session that
-holds the coordinator role. This view looks again every 30 seconds.</p></body></html>`
-
-const HTML_ENTITIES                         = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }
-const escapeHtml = (text        )         => String(text).replace(/[&<>"]/g, c => HTML_ENTITIES[c])
 
 // j347 D3: a Claude Code version not seen before: its command list is read, and sessions.py routes re-checks both open
 // routes in the background so its record (claude-routes.json) follows the install. Output ignored: restore reads the record.
