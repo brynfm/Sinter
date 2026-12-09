@@ -47,6 +47,7 @@ GONE_TEXT = 'or when its Pi process has ended (a crash or a closed terminal): jo
 THIRD = '7e6d5c4b-3a29-4180-9f8e-7d6c5b4a3928'  # a third Pi session, racing NEW for the role
 AG_ROW = 'ag-1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5'
 PID_OLD, PID_SECOND, PID_NEW, PID_THIRD = 4101, 4102, 4201, 4301  # scripted pids: never a real process check
+HERE, THERE = 'pid:[4026531836]', 'pid:[4026532999]'  # this joiner's pid view (scripted), another one
 
 
 @pytest.fixture
@@ -135,9 +136,11 @@ def processes(monkeypatch):
 
 
 def listed(chat, *entries):
-    """The row's `processes` as the hook writes them (stage 2 spec D4): (pid, start) each."""
-    data = {**state(chat), core.KEY_PROCESSES: [{core.PROCESS_PID: pid, core.PROCESS_START: start}
-                                                for pid, start in entries]}
+    """The row's `processes` as the hook writes them (stage 2 spec D4): (pid, start) each, no view (an earlier
+    hook's), or (pid, start, view)."""
+    data = {**state(chat), core.KEY_PROCESSES: [
+        {core.PROCESS_PID: each[0], core.PROCESS_START: each[1], **({core.PROCESS_VIEW: each[2]} if each[2:] else {})}
+        for each in entries]}
     state_path(chat).write_text(json.dumps(data), encoding='utf-8')
 
 
@@ -463,16 +466,53 @@ def test_takeover_gone_predicates(processes):
         return outside_rows.ChatState('acme', SEEN, False, successor=successor, ended_at=ended,
                                       processes=listed_processes)
 
-    assert takeover.gone(chat(((PID_OLD, 1), (PID_SECOND, None))))
+    here = outside_hook_process.pid_view()
+    assert takeover.gone(chat(((PID_OLD, 1, here), (PID_SECOND, None, here))))
     assert (PID_OLD, 1) in processes.calls and (PID_SECOND, None) in processes.calls  # each with its start
-    assert not takeover.gone(chat(((PID_OLD, 1), (PID_NEW, 2))))
+    assert not takeover.gone(chat(((PID_OLD, 1, here), (PID_NEW, 2, here))))
     assert not takeover.gone(chat(())) and not takeover.gone(chat(None))
-    ended = ((PID_OLD, 1),)
+    ended = ((PID_OLD, 1, here),)
     assert takeover.may_take(chat(ended), row(NEW))
-    assert takeover.may_take(chat(((PID_NEW, 2),), successor=row(NEW), ended=ENDED), row(NEW))  # its mark (D3)
+    assert takeover.may_take(chat(((PID_NEW, 2, here),), successor=row(NEW), ended=ENDED), row(NEW))  # its mark (D3)
     assert not takeover.may_take(chat(ended, successor=row(EARLIER), ended=ENDED), row(NEW))  # left for EARLIER
     assert takeover.may_take(chat(ended, successor=row(EARLIER), ended='2026-10-06T19:00:00Z'), row(NEW))  # resumed
-    assert not takeover.may_take(chat(((PID_NEW, 2),)), row(NEW))
+    assert not takeover.may_take(chat(((PID_NEW, 2, here),)), row(NEW))
+
+
+def test_takeover_gone_only_in_this_pid_view(processes, monkeypatch):
+    """Final review I2: a pid from another pid view counts as running (a container, a sandbox, WSL beside Windows on
+    one state folder): never read GONE from here, never checked. No view (an earlier hook's entry): unknown on Linux,
+    where pid views exist; elsewhere (Windows, macOS) checked as before."""
+    processes.script[PID_OLD] = State.GONE
+    monkeypatch.setattr(outside_hook_process, 'pid_view', lambda: HERE)
+
+    def gone(*entries):
+        return takeover.gone(outside_rows.ChatState('acme', SEEN, False, processes=entries))
+
+    assert not gone((PID_OLD, 1, THERE)) and processes.calls == []
+    assert not gone((PID_OLD, 1, HERE), (PID_OLD, 1, THERE))
+    assert gone((PID_OLD, 1, HERE))
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    assert gone((PID_OLD, 1, None))
+    monkeypatch.setattr(sys, 'platform', 'darwin')
+    assert gone((PID_OLD, 1, None))
+    monkeypatch.setattr(sys, 'platform', 'linux')
+    processes.calls.clear()
+    assert not gone((PID_OLD, 1, None)) and not gone((PID_OLD, 1, HERE), (PID_OLD, 1, None))
+    assert gone((PID_OLD, 1, HERE))
+
+
+def test_takeover_gone_refused_for_another_pid_view(board, tmp_path, capsys, processes, monkeypatch):
+    """I2 through the join: the old row's process listed from another pid view, GONE as a check here would read it ->
+    BOUND, its pid never checked; listed in this view -> taken over."""
+    monkeypatch.setattr(outside_hook_process, 'pid_view', lambda: HERE)
+    listed(OLD, (PID_OLD, 11, THERE))
+    processes.script[PID_OLD] = State.GONE
+    join_refused(board, tmp_path, capsys)
+    assert processes.calls == []
+    listed(OLD, (PID_OLD, 11, HERE))
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    assert named(board, NEW) == NAME and named(board, OLD) is None
 
 
 def test_takeover_gone_rewrites_bound_and_deletes_wake(board, tmp_path, capsys, processes):

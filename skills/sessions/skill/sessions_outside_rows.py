@@ -83,7 +83,7 @@ class ChatState:
     ended_at: str | None = None  # endedAt: that shutdown
     extension_mark: str | None = None  # extensionMark: sha256 of the extension's env mark its hook last saw (D5)
     no_extension_at: str | None = None  # noExtensionAt: sessions.py refused a caller without that mark (D5)
-    processes: tuple[tuple[int, int | None], ...] | None = None  # (pid, start) each (stage 2 D4); None: unread
+    processes: tuple[tuple[int, int | None, str | None], ...] | None = None  # (pid, start, view) (D4); None: unread
 
 
 UNSEEN = ChatState(None, None, False)
@@ -211,10 +211,10 @@ def _state_from(data: object, project: Path, today: str | None) -> ChatState:
                      processes=_processes_from(data.get(core.KEY_PROCESSES)))
 
 
-def _processes_from(value: object) -> tuple[tuple[int, int | None], ...] | None:
-    """A state's `processes` (stage 2 spec D4, D5 M3) as (pid, start) pairs. No list, or any entry not the hook's
-    shape (a dict; pid an int 1..PID_MOST, never a bool; start an int or null, present): None, as absent, so a
-    takeover reads the row live."""
+def _processes_from(value: object) -> tuple[tuple[int, int | None, str | None], ...] | None:
+    """A state's `processes` (stage 2 spec D4, D5 M3) as (pid, start, view). No list, or any entry not the hook's
+    shape (a dict; pid an int 1..PID_MOST, never a bool; start an int or null, present; view text, absent = None:
+    unknown): None, as absent, so a takeover reads the row live."""
     if not isinstance(value, list):
         return None
     found = []
@@ -222,9 +222,12 @@ def _processes_from(value: object) -> tuple[tuple[int, int | None], ...] | None:
         if not isinstance(entry, dict):
             return None
         pid, start = entry.get(core.PROCESS_PID), entry.get(core.PROCESS_START, False)
+        view = entry.get(core.PROCESS_VIEW)
         if type(pid) is not int or not 0 < pid <= PID_MOST or not (start is None or type(start) is int):
             return None
-        found.append((pid, start))
+        if not (view is None or isinstance(view, str)):
+            return None
+        found.append((pid, start, view))
     return tuple(found)
 
 

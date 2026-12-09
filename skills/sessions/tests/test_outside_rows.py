@@ -172,14 +172,16 @@ def test_row_state_reads_pi_keys(board, tmp_path):
     assert (found.model, found.cost_today, found.extension_seen, found.bound) == (None, None, None, None)
 
 
-def entry(pid, start):
-    return {core.PROCESS_PID: pid, core.PROCESS_START: start}
+def entry(pid, start, **view):
+    return {core.PROCESS_PID: pid, core.PROCESS_START: start, **view}
 
 
 @pytest.mark.parametrize('written, read', [
-    ([entry(1, 2), entry(3, None)], ((1, 2), (3, None))),
+    ([entry(1, 2), entry(3, None)], ((1, 2, None), (3, None, None))),  # no view (an earlier hook's): None, unknown
+    ([entry(1, 2, view='pid:[4026531836]'), entry(3, 4, view='host')], ((1, 2, 'pid:[4026531836]'), (3, 4, 'host'))),
     ([], ()),  # present and empty: a takeover still reads no process gone
-    ([entry(outside_hook_process.PID_MOST, 5)], ((outside_hook_process.PID_MOST, 5),)),
+    ([entry(outside_hook_process.PID_MOST, 5)], ((outside_hook_process.PID_MOST, 5, None),)),
+    ([entry(1, 2, view=7)], None),  # a view that is no text: malformed
     ([entry(True, 1)], None),  # a bool is no pid
     ([{core.PROCESS_PID: '1'}], None),
     ({core.PROCESS_PID: 1, core.PROCESS_START: 2}, None),  # no list
@@ -197,7 +199,7 @@ def entry(pid, start):
     ([entry(1, 2), 'junk'], None),  # one malformed entry: the whole list unread
 ], ids=lambda value: repr(value)[:40])
 def test_state_processes(board, tmp_path, written, read):
-    """Stage 2 spec D5 (M3): `processes` read as (pid, start) pairs; any entry malformed -> None, as absent."""
+    """Stage 2 spec D5 (M3): `processes` read as (pid, start, view); any entry malformed -> None, as absent."""
     state_file(tmp_path, board, seenAt=moment(NOW), processes=written)
     assert outside.row_state(pi_state(tmp_path), PI_ROW, board).processes == read
 

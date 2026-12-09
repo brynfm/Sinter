@@ -202,6 +202,27 @@ def pid_from_text(text: object) -> int | None:
     return pid if 0 < pid <= PID_MOST else None
 
 
+def pid_view(platform: str = sys.platform, readlink: Callable[[str], str] = os.readlink) -> str:
+    """The PID namespace this process's pids belong to (spec G2, review I1). Linux: `pid:[<inode>]`; the Bash sandbox
+    gives each command a namespace of its own, so a pid in a lock written there means nothing outside it. `host`
+    elsewhere, or when /proc cannot be read. Tests fake it."""
+    if not platform.startswith('linux'):
+        return 'host'
+    try:
+        return readlink('/proc/self/ns/pid')
+    except OSError:
+        return 'host'
+
+
+def same_view(view: str | None, here: str) -> bool:
+    """Whether a pid recorded in pid view `view` can be checked from `here` (this process's pid_view): a pid from
+    another view counts as running (sessions_pi_state._alive's rule). None (no view recorded): unknown on Linux,
+    where pid views exist; elsewhere every pid is the host's."""
+    if view is None:
+        return not sys.platform.startswith('linux')
+    return view == here
+
+
 def process_creation_time(pid: int) -> int | None:
     """When a process started, in its session record's unit: a FILETIME on Windows, clock ticks since boot on
     Linux, seconds since the epoch on macOS (`ps lstart`, UTC). None on other platforms, or when the process cannot

@@ -44,12 +44,14 @@ def succeeded_by(folder: Path, row: str, successor: str, project: Path) -> bool:
 def gone(state: outside_rows.ChatState) -> bool:
     """Stage 2 spec D5 [C1]: every Pi process the row's hook listed has ended. True only when `processes` reads, lists
     one at least, and process_state reads each GONE. RUNNING, UNVERIFIED, a check that fails, the key absent or
-    malformed, an unreadable state: False. A wrong True hands a live session's role away: doubt keeps the role."""
+    malformed, an unreadable state, an entry of another pid view or of none on Linux (final review I2: a pid from
+    another view counts as running): False. A wrong True hands a live session's role away: doubt keeps the role."""
     if not state.processes:
         return False
-    for pid, start in state.processes:
+    here = process.pid_view()
+    for pid, start, view in state.processes:
         try:
-            if process.process_state(pid, start) is not process.State.GONE:
+            if not process.same_view(view, here) or process.process_state(pid, start) is not process.State.GONE:
                 return False
         except Exception:  # noqa: BLE001 -- a check that fails: alive (C1)
             return False

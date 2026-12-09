@@ -38,11 +38,13 @@
  "processes": [
   {
    "pid": 4242,
-   "start": 134093016000000000
+   "start": 134093016000000000,
+   "view": "host"
   },
   {
    "pid": 5151,
-   "start": null
+   "start": null,
+   "view": "pid:[4026531836]"
   }
  ]
 }

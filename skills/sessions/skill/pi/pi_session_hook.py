@@ -375,34 +375,43 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
 
 
 def _processes(data: dict, env: Mapping[str, str], event: str) -> list:
-    """The row's Pi processes (stage 2 spec D4), `{pid, start}` each. This process (SINTER_PI_PID; unreadable: none) is
-    added once, its start measured then and never again (failed: None). `start` and `end` check every entry: another
-    pid's GONE is dropped (end keeps this process's own: Pi may emit session_shutdown and live on). Every event checks
-    the entry with this pid: GONE = an earlier process that had the pid (this one runs: it called the hook), measured
-    afresh, so a start that wrote nothing (lock held, killed) leaves no stale entry. Doubt keeps: an entry of another
-    shape is never checked (a takeover reads the list malformed: refused), UNVERIFIED or a check that fails keeps its
-    entry. `processes` no list: from this process again. Runs after the reply line is out."""
-    own = process.pid_from_text(env.get(core.PI_PID_ENV))
+    """The row's Pi processes (stage 2 spec D4), `{pid, start, view}` each. This process (SINTER_PI_PID; unreadable:
+    none) is added once, its start measured then and never again (failed: None), with its pid view. `start` and `end`
+    check every entry: another pid's GONE is dropped (end keeps this process's own: Pi may emit session_shutdown and
+    live on). Every event checks the entry with this pid: GONE = an earlier process that had the pid (this one runs:
+    it called the hook), measured afresh, so a start that wrote nothing (lock held, killed) leaves no stale entry.
+    Doubt keeps: an entry of another shape is never checked (a takeover reads the list malformed: refused), nor one of
+    another pid view or of none on Linux (final review I2: never this process's own either); UNVERIFIED or a check
+    that fails keeps its entry. `processes` no list: from this process again. Runs after the reply line is out."""
+    own, here = process.pid_from_text(env.get(core.PI_PID_ENV)), process.pid_view()
     listed = data.get(core.KEY_PROCESSES)
     entries = list(listed) if isinstance(listed, list) else []
     checks_all = event in ('start', 'end')
     entries = [each for each in entries
-               if not (_readable(each) and (checks_all or each[core.PROCESS_PID] == own) and _gone(each))]
-    if own is not None and not any(_readable(each) and each[core.PROCESS_PID] == own for each in entries):
+               if not (_checkable(each, here) and (checks_all or each[core.PROCESS_PID] == own) and _gone(each))]
+    if own is not None and not any(_checkable(each, here) and each[core.PROCESS_PID] == own for each in entries):
         try:
             start = process.process_creation_time(own)
         except Exception:  # noqa: BLE001 -- a measurement that fails: start unknown, the pid still listed
             start = None
-        entries.append({core.PROCESS_PID: own, core.PROCESS_START: start if type(start) is int else None})
+        entries.append({core.PROCESS_PID: own, core.PROCESS_START: start if type(start) is int else None,
+                        core.PROCESS_VIEW: here})
     return entries
 
 
 def _readable(entry: object) -> bool:
-    """The hook's own shape: an int pid > 0 (never a bool), start an int or None."""
+    """The hook's own shape: an int pid > 0 (never a bool), start an int or None, view text or absent."""
     if not isinstance(entry, dict):
         return False
     pid, start = entry.get(core.PROCESS_PID), entry.get(core.PROCESS_START, False)
-    return type(pid) is int and pid > 0 and (start is None or type(start) is int)
+    view = entry.get(core.PROCESS_VIEW)
+    return (type(pid) is int and pid > 0 and (start is None or type(start) is int)
+            and (view is None or isinstance(view, str)))
+
+
+def _checkable(entry: object, here: str) -> bool:
+    """The hook's shape, its pid of this pid view (process.same_view)."""
+    return _readable(entry) and process.same_view(entry.get(core.PROCESS_VIEW), here)
 
 
 def _gone(entry: dict) -> bool:

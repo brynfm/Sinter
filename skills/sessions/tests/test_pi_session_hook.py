@@ -1228,14 +1228,16 @@ def test_idle_writes_cost_and_a_shaped_model(harness, joined, hook, tmp_path):
 # -- spec D4: the hook lists Pi's process (pid, start) in the row's state ---------------------------------------------
 
 PID, OTHER_PID = 4242, 5151
+HERE, THERE = 'pid:[4026531836]', 'pid:[4026532999]'  # this hook's pid view (scripted), another one
 
 
 @pytest.fixture
 def scripted(monkeypatch):
     """outside_hook_process scripted: `created` is what a measurement reads (an exception: raised), `gone` the pids
     (or (pid, start) pairs) whose process ended, `unverified` the pids the hook cannot open, `broken` the pids whose
-    check raises; each call logged."""
+    check raises; each call logged. pid_view reads HERE."""
     script = SimpleNamespace(created=777, gone=set(), unverified=set(), broken=set(), measured=[], checked=[])
+    monkeypatch.setattr(process, 'pid_view', lambda: HERE)
 
     def creation_time(pid):
         script.measured.append(pid)
@@ -1266,17 +1268,17 @@ def processes_after(hook, tmp_path, event, pid=str(PID)):
     return state(tmp_path).get(core.KEY_PROCESSES)
 
 
-def listed(pid, start) -> dict:
-    return {core.PROCESS_PID: pid, core.PROCESS_START: start}
+def listed(pid, start, view=HERE) -> dict:
+    return {core.PROCESS_PID: pid, core.PROCESS_START: start, core.PROCESS_VIEW: view}
 
 
 @PI_ONLY
 def test_hook_processes_measured_once(harness, board, hook, tmp_path, scripted):
     """The env's pid listed with its start, measured once: later events never measure it again."""
-    assert processes_after(hook, tmp_path, 'turn') == [{'pid': 4242, 'start': 777}]
+    assert processes_after(hook, tmp_path, 'turn') == [{'pid': 4242, 'start': 777, 'view': HERE}]
     scripted.created = 999
     for event in ('turn', 'heartbeat', 'idle', 'start', 'end'):
-        assert processes_after(hook, tmp_path, event) == [{'pid': 4242, 'start': 777}], event
+        assert processes_after(hook, tmp_path, event) == [{'pid': 4242, 'start': 777, 'view': HERE}], event
     assert scripted.measured == [PID]
 
 
@@ -1285,10 +1287,10 @@ def test_hook_processes_measured_once(harness, board, hook, tmp_path, scripted):
 def test_hook_processes_start_unreadable(harness, board, hook, tmp_path, scripted, failure):
     """A measurement that fails lists the pid with start None, never measured again."""
     scripted.created = failure
-    assert processes_after(hook, tmp_path, 'turn') == [{'pid': 4242, 'start': None}]
+    assert processes_after(hook, tmp_path, 'turn') == [listed(PID, None)]
     scripted.created = 777
-    assert processes_after(hook, tmp_path, 'turn') == [{'pid': 4242, 'start': None}]
-    assert processes_after(hook, tmp_path, 'start') == [{'pid': 4242, 'start': None}]
+    assert processes_after(hook, tmp_path, 'turn') == [listed(PID, None)]
+    assert processes_after(hook, tmp_path, 'start') == [listed(PID, None)]
 
 
 @PI_ONLY
@@ -1384,6 +1386,35 @@ def test_hook_processes_doubt_keeps_an_entry(harness, board, hook, tmp_path, scr
     for shape in ({'pid': 1}, 'text', 4242):
         path.write_text(json.dumps({**state(tmp_path), core.KEY_PROCESSES: shape}), encoding='utf-8')
         assert processes_after(hook, tmp_path, 'turn') == [listed(PID, 777)], shape
+
+
+@PI_ONLY
+def test_hook_processes_of_another_pid_view_never_checked(harness, board, hook, tmp_path, scripted):
+    """Final review I2: a pid listed from another pid view means nothing here (a container, a sandbox, WSL beside
+    Windows on one state folder): start and end keep it unchecked, and one with this pid is not this process's own,
+    which lists itself beside it. An entry with no view (an earlier hook's) is checked off Linux, as before."""
+    processes_after(hook, tmp_path, 'turn', None)
+    path = core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A))
+    theirs = [listed(OTHER_PID, 1, THERE), listed(PID, 2, THERE)]
+    path.write_text(json.dumps({**state(tmp_path), core.KEY_PROCESSES: theirs}), encoding='utf-8')
+    scripted.gone = {OTHER_PID, (PID, 2)}
+    for event in ('start', 'end', 'turn'):
+        assert processes_after(hook, tmp_path, event) == [*theirs, listed(PID, 777)], event
+    assert OTHER_PID not in scripted.checked and scripted.measured == [PID]
+    older = {core.PROCESS_PID: OTHER_PID, core.PROCESS_START: 1}
+    path.write_text(json.dumps({**state(tmp_path), core.KEY_PROCESSES: [older, listed(PID, 777)]}), encoding='utf-8')
+    linux = sys.platform.startswith('linux')  # no view: unknown where pid views exist, kept; elsewhere checked
+    assert processes_after(hook, tmp_path, 'start') == [*([older] if linux else []), listed(PID, 777)]
+
+
+def test_hook_no_view_unknown_on_linux(hook, monkeypatch):
+    """I2: an entry with no view is checkable off Linux only; another view never; a wrong-typed view is no entry."""
+    entry = {core.PROCESS_PID: PID, core.PROCESS_START: 1}
+    assert hook._checkable(entry, HERE) and hook._checkable({**entry, core.PROCESS_VIEW: HERE}, HERE)
+    assert not hook._checkable({**entry, core.PROCESS_VIEW: THERE}, HERE)
+    assert not hook._readable({**entry, core.PROCESS_VIEW: 7})
+    monkeypatch.setattr(sys, 'platform', 'linux')
+    assert not hook._checkable(entry, HERE) and hook._checkable({**entry, core.PROCESS_VIEW: HERE}, HERE)
 
 
 # -- stage 2 D1-D3: the compact re-briefing, the unbound hint, the version notice ----------------------------------
