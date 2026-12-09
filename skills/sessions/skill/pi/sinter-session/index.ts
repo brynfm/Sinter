@@ -301,6 +301,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   let watcher: FSWatcher | undefined;
   let watched: string | undefined;
   let fault: string | undefined; // the last ask's hook could not run at all: why, with the fix (A-I2)
+  let lastRow: { sessionId: string; rowId: string; wakePath: string } | undefined; // last parsed reply's row (j403 I6)
   // Command check state (D2, D4): its own binding, never made unknown by forget(); undefined = never known (unchecked)
   let commandBinding: "bound" | "unbound" | undefined;
   let place: Place | undefined; // the bound tree and scratch folder, from `tree`; cleared by any unbound answer
@@ -334,6 +335,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     if (reply !== undefined) {
       binding = reply.bound ? "bound" : "unbound";
       commandBound(reply.bound);
+      lastRow = { sessionId: session.id, rowId: reply.rowId, wakePath: reply.wakePath };
     }
     return reply;
   }
@@ -342,7 +344,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     if (binding === "unbound") binding = "unknown";
   }
 
-  registerBoard(pi, config, { ask, forget, customType: CUSTOM_TYPE });
+  registerBoard(pi, config, { ask, forget, customType: CUSTOM_TYPE, lastRow: () => lastRow });
 
   function commandBound(bound: boolean): void {
     commandBinding = bound ? "bound" : "unbound";

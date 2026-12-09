@@ -1,7 +1,9 @@
 // The board's Pi events beside index.ts's own handlers: event plumbing only, every rule lives in pi_session_hook.py.
 // `link` = index.ts's ask (one hook call, which also keeps its binding cache), forget and message type.
 import { spawn } from "node:child_process";
-import { join } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { Config } from "./config.ts";
 
@@ -15,13 +17,25 @@ const OUTPUT_CAP = 262_144; // bytes kept of each stream: a briefing is a few KB
 const KILL_GRACE_MS = 2_000;
 const NOT_SET_UP = "Sinter: /sinter-join is not set up here: run `python sinter.py install --apply`, then restart Pi.";
 const NO_SESSION = "Sinter: this Pi session has no id yet: try /sinter-join again after Pi's first message.";
+// j403 add path; copies of Python's contract (a test pins each): not-listed exit and project line
+// (sessions_pi_session), intents folder (sessions_pi_join_intent), external add's role rule (sessions_external)
+const JOIN_NOT_LISTED_EXIT = 4;
+const PROJECT_LINE = "project: ";
+const INTENTS_FOLDER = "join-intents";
+const ROLE_SHAPE = /^[a-z0-9-]{1,32}$/;
+const RUN_SHAPED = /^j[0-9]+-[0-9]+$/;
+const NONCE_BYTES = 32;
+const CONFIRM_TITLE = "Sinter";
+const NOT_JOINED = "Not joined.";
+const ADD_NEEDS_TERMINAL = "Adding a role needs the Pi terminal; in Zed/RPC the coordinator adds it.";
 
 // What a command handler's ctx holds (Pi's ExtensionCommandContext), read defensively
 type CommandContext = {
   hasUI?: unknown;
+  mode?: unknown;
   cwd?: unknown;
   model?: unknown;
-  ui?: { notify?: unknown };
+  ui?: { notify?: unknown; confirm?: unknown };
   sessionManager?: { getSessionId?: unknown; getSessionFile?: unknown };
 };
 // timedOutMs: set when the run was killed at its timeout
@@ -71,11 +85,13 @@ function killTree(pid: number | undefined, fallback: () => void): void {
 
 // One `sessions.py <args>` run as this Pi session (any verb: T9's join, T11's others). python -B (never -I: it implies -P
 // and drops sessions.py's own folder from sys.path), no shell, the session's cwd and ids in the env. Never rejects.
+// stdinText: written to the child's stdin, then closed (the add's nonce: never argv or env); none = stdin ignored.
 export function spawnSessions(
   config: Config,
   ctx: CommandContext,
   args: string[],
   timeoutMs: number = JOIN_TIMEOUT_MS,
+  stdinText?: string,
 ): Promise<SpawnResult> {
   return new Promise((resolve) => {
     const sessions = config.sessions;
@@ -99,8 +115,13 @@ export function spawnSessions(
         cwd: ctx.cwd,
         env: { ...process.env, PI_CODING_AGENT: "1", PI_SESSION_ID: id, PI_SESSION_FILE: sessionFileOf(ctx) },
         windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: [stdinText === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       });
+      if (stdinText !== undefined && child.stdin !== null) {
+        // review I7: Python may exit before reading, or the spawn fail (ENOENT): a write error, never an uncaught one
+        child.stdin.on("error", () => {});
+        child.stdin.end(stdinText);
+      }
       // one byte counter per stream; decoded once at the end (a multi-byte character may span chunks)
       const collect = (into: Buffer[]) => {
         let kept = 0;
@@ -153,14 +174,95 @@ export function failureNotice(result: SpawnResult, verb: string): string {
   return linesOf(result.stdout)[0] ?? result.error ?? `${verb} ended with status ${result.status}`;
 }
 
+export type LastRow = { sessionId: string; rowId: string; wakePath: string };
+
 export type BoardLink = {
   ask(event: string, ctx: unknown, value?: string): { lines: string[] } | undefined;
   forget(): void;
   customType: string;
+  lastRow(): LastRow | undefined; // the last hook reply's row and wake file (j403 review I6)
 };
+
+// The project Python names after the not-listed refusal (review I5): its last `project: ` line; none = no add
+function projectOf(result: SpawnResult): string | undefined {
+  const line = linesOf(result.stdout).filter((one) => one.startsWith(PROJECT_LINE)).pop();
+  const name = line?.slice(PROJECT_LINE.length).trim();
+  return name ? name : undefined;
+}
+
+// Where an add may run (spec D1): Pi's terminal UI with both its own streams terminals, and this session's row from
+// the last hook reply; its Pi state folder = the wake file's grandparent (outside_hook_core.wake_file). Else none.
+function addPlace(ctx: CommandContext, link: BoardLink): { rowId: string; state: string } | undefined {
+  if (ctx.mode !== "tui" || process.stdin.isTTY !== true || process.stdout.isTTY !== true) return undefined;
+  try {
+    const row = link.lastRow();
+    if (row === undefined || row.sessionId !== sessionIdOf(ctx)) return undefined;
+    return { rowId: row.rowId, state: dirname(dirname(row.wakePath)) };
+  } catch {
+    return undefined;
+  }
+}
+
+// review M7: title Sinter, the exact text as message; absent, throwing or anything but true = no
+async function confirmed(ctx: CommandContext, message: string): Promise<boolean> {
+  try {
+    if (typeof ctx.ui?.confirm !== "function") return false;
+    return (await ctx.ui.confirm(CONFIRM_TITLE, message)) === true;
+  } catch {
+    return false;
+  }
+}
+
+// The one-shot intent (spec D2, review I4): <state>/join-intents/<row>.json, written whole under a temp name, renamed in
+function writeIntent(state: string, rowId: string, role: string, nonce: string): void {
+  const folder = join(state, INTENTS_FOLDER);
+  mkdirSync(folder, { recursive: true });
+  const nonceSha256 = createHash("sha256").update(nonce, "ascii").digest("hex");
+  const temp = join(folder, `${rowId}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
+  writeFileSync(temp, JSON.stringify({ role, nonceSha256, createdAt: new Date().toISOString() }), { encoding: "utf8", flag: "wx" });
+  try {
+    renameSync(temp, join(folder, `${rowId}.json`));
+  } catch (error) {
+    try {
+      unlinkSync(temp);
+    } catch {
+      // left: Python reads only <row>.json
+    }
+    throw error;
+  }
+}
+
+// Exit 4 (role not listed): the add offered only where spec D1 allows, after the owner's confirm; the --add run's result is
+// final (review M3). undefined = told here already, nothing more to show.
+async function offerAdd(config: Config, ctx: CommandContext, link: BoardLink, role: string, refused: SpawnResult): Promise<SpawnResult | undefined> {
+  const project = projectOf(refused);
+  const place = project === undefined ? undefined : addPlace(ctx, link);
+  if (!ROLE_SHAPE.test(role) || RUN_SHAPED.test(role)) {
+    notify(ctx, failureNotice(refused, "join"), "error"); // external add would refuse it too: no futile confirm
+    return undefined;
+  }
+  if (place === undefined) {
+    notify(ctx, failureNotice(refused, "join"), "error");
+    notify(ctx, ADD_NEEDS_TERMINAL);
+    return undefined;
+  }
+  if (!(await confirmed(ctx, `Add pi:${role} to ${project}'s board and join it?`))) {
+    notify(ctx, NOT_JOINED);
+    return undefined;
+  }
+  const nonce = randomBytes(NONCE_BYTES).toString("hex");
+  try {
+    writeIntent(place.state, place.rowId, role, nonce);
+  } catch (error) {
+    notify(ctx, `Sinter: the join could not be confirmed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    return undefined;
+  }
+  return spawnSessions(config, ctx, ["pi", "session", "join", "--role", role, "--add"], JOIN_TIMEOUT_MS, nonce);
+}
 
 // D2: `/sinter-join <role>`, typed by the person (Pi runs extension commands from typed input, RPC prompt and print
 // mode's message only; no tool registered). The Python verb decides everything; this carries its briefing back.
+// j403: a plain join first; an unlisted role (exit 4) may then be added through offerAdd.
 function registerJoin(pi: ExtensionAPI, config: Config | undefined, link: BoardLink): void {
   pi.registerCommand("sinter-join", {
     description: "Join the Sinter board as a role the coordinator added: /sinter-join <role>",
@@ -178,8 +280,12 @@ function registerJoin(pi: ExtensionAPI, config: Config | undefined, link: BoardL
       }
       const role = String(args ?? "").trim();
       notify(ctx, `Joining pi:${role}...`); // the tree make can take minutes
-      const result = await spawnSessions(config, ctx, ["pi", "session", "join", "--role", role], JOIN_TIMEOUT_MS);
       try {
+        let result: SpawnResult | undefined = await spawnSessions(config, ctx, ["pi", "session", "join", "--role", role], JOIN_TIMEOUT_MS);
+        if (result.status === JOIN_NOT_LISTED_EXIT && result.error === undefined) {
+          result = await offerAdd(config, ctx, link, role, result);
+          if (result === undefined) return;
+        }
         if (result.status === 0 && result.error === undefined) {
           if (result.stdout.trim() !== "") {
             pi.sendMessage({ customType: link.customType, content: result.stdout, display: true }, { deliverAs: "nextTurn" });

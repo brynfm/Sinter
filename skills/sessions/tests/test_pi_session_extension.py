@@ -49,11 +49,15 @@ sys.exit(answer.get('exit', 0))
 
 # The fake Pi: one handler list per event and instance, run in order, result = the last non-undefined (as Pi's runner); fs.watch wrapped (syncBuiltinESMExports) so a test sees each watch
 # opened and closed; Date.now injected (the heartbeat clock).
-DRIVER = '''import fs from "node:fs";
+DRIVER = '''import cp from "node:child_process";
+import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { pathToFileURL } from "node:url";
 const [extension, scriptFile] = process.argv.slice(2);
 const script = JSON.parse(fs.readFileSync(scriptFile, "utf8"));
+// Pi's own streams as the extension reads them (j403 review I8): always explicit, never the test console's
+Object.defineProperty(process.stdin, "isTTY", { value: script.stdinTTY === true, configurable: true });
+Object.defineProperty(process.stdout, "isTTY", { value: script.stdoutTTY === true, configurable: true });
 let now = 1_000_000_000_000;
 Date.now = () => now;
 const watches = [];
@@ -75,6 +79,10 @@ fs.unlinkSync = (...args) => {
   if (code !== undefined) throw Object.assign(new Error(code), { code });
   return realUnlink(...args);
 };
+if (script.missingOnAdd === true) { // python gone by the add's spawn: that spawn fails (ENOENT), the plain one runs
+  const realSpawn = cp.spawn;
+  cp.spawn = (command, args, options) => realSpawn(Array.isArray(args) && args.includes("--add") ? command + ".missing" : command, args, options);
+}
 syncBuiltinESMExports();
 const shim = await import(pathToFileURL(extension).href);
 const sent = [];
@@ -83,6 +91,7 @@ const instances = [];
 const commandSets = []; // per instance: registered command name -> options
 const tools = []; // names of registered tools (a model route would show here)
 const notices = []; // ctx.ui.notify calls
+const confirms = []; // ctx.ui.confirm calls: [title, message]
 for (let index = 0; index < script.instances; index += 1) {
   const lists = {};
   const commands = {};
@@ -117,11 +126,20 @@ function context(spec) {
   if (spec === null) return undefined;
   if (spec === "bare") return {};
   const merged = { ...script.ctx, ...(spec ?? {}) };
+  const ui = { notify: (message, level) => { notices.push({ message, level: level ?? null }); } };
+  if (merged.confirm !== undefined) { // scripted answer: true, false or "throw"; absent = no confirm at all
+    ui.confirm = async (title, message) => {
+      confirms.push([title, message]);
+      if (merged.confirm === "throw") throw new Error("confirm failed");
+      return merged.confirm;
+    };
+  }
   return {
     hasUI: merged.hasUI,
+    mode: merged.mode,
     cwd: merged.cwd,
     model: merged.model ?? undefined,
-    ui: { notify: (message, level) => { notices.push({ message, level: level ?? null }); } },
+    ui,
     sessionManager: { getSessionId: () => merged.sessionId, getSessionFile: () => merged.sessionFile },
   };
 }
@@ -176,7 +194,7 @@ for (const step of script.steps) {
     }
   }
 }
-process.stdout.write(JSON.stringify({ results, sent, tools, notices, commands: commandSets.map((set) => Object.keys(set)), descriptions: commandSets.map((set) => Object.fromEntries(Object.entries(set).map(([name, options]) => [name, options?.description ?? null]))), watches, unlinks, mark: process.env.SINTER_PI_MARK ?? null, pid: process.pid }));
+process.stdout.write(JSON.stringify({ results, sent, tools, notices, confirms, commands: commandSets.map((set) => Object.keys(set)), descriptions: commandSets.map((set) => Object.fromEntries(Object.entries(set).map(([name, options]) => [name, options?.description ?? null]))), watches, unlinks, mark: process.env.SINTER_PI_MARK ?? null, pid: process.pid }));
 process.exit(0);
 '''
 
@@ -216,12 +234,14 @@ class FakePi:
         return {'stdout': json.dumps(answer) + NEWLINE}
 
     def run(self, steps: list[dict], scenario: dict, *, instances: int = 1, has_ui: bool = True,
-            env: dict | None = None, model: str | None = None) -> dict:
+            env: dict | None = None, model: str | None = None, tty: tuple[bool, bool] = (False, False),
+            missing_on_add: bool = False) -> dict:
         scenario_file = self.ext / 'scenario.json'
         scenario_file.write_text(json.dumps(scenario), encoding='utf-8')
         script = {'steps': steps, 'instances': instances, 'scenario': str(scenario_file),
                   'ctx': {'hasUI': has_ui, 'cwd': self.cwd, 'sessionId': SID, 'sessionFile': self.session_file,
-                          'model': {'provider': model} if model else None}}
+                          'model': {'provider': model} if model else None},
+                  'stdinTTY': tty[0], 'stdoutTTY': tty[1], 'missingOnAdd': missing_on_add}
         (self.root / 'script.json').write_text(json.dumps(script), encoding='utf-8')
         (self.root / 'driver.mjs').write_text(DRIVER, encoding='utf-8')
         assert NODE is not None
@@ -799,7 +819,11 @@ here = Path(__file__).resolve().parent
 env = {name: os.environ.get(name) for name in ('PI_CODING_AGENT', 'PI_SESSION_ID', 'PI_SESSION_FILE')}
 with open(here / 'join-calls.jsonl', 'a', encoding='utf-8') as log:
     print(json.dumps({'orig': sys.orig_argv, 'cwd': os.getcwd(), 'env': env}), file=log)
-answer = json.loads((here / 'join-answer.json').read_text(encoding='utf-8'))
+key = 'add' if '--add' in sys.argv else 'plain'
+stdin = sys.stdin.buffer.read().decode('utf-8', 'replace') if sys.stdin is not None else None
+with open(here / 'join-inputs.jsonl', 'a', encoding='utf-8') as log:
+    print(json.dumps({'key': key, 'stdin': stdin, 'environ': dict(os.environ)}), file=log)
+answer = json.loads((here / 'join-answer.json').read_text(encoding='utf-8')).get(key, {})
 sys.stdout.buffer.write(answer.get('stdout', '').encode('utf-8'))
 sys.stdout.buffer.flush()
 sys.stderr.buffer.write(answer.get('stderr', '').encode('utf-8'))
@@ -813,21 +837,28 @@ def command(args: str, name: str = 'sinter-join', **extra) -> dict:
 
 
 class JoinPi(FakePi):
-    """A FakePi whose config names a stub sessions.py (logs its own argv, cwd and env; answers as scripted)."""
+    """A FakePi whose config names a stub sessions.py (logs its own argv, cwd and env, its stdin and whole env apart;
+    answers as scripted: `answer` for a plain join, `add` for one with --add)."""
 
     STUB = STUB_SESSIONS
 
-    def __init__(self, root: Path, answer: dict | None = None, **options) -> None:
+    def __init__(self, root: Path, answer: dict | None = None, add: dict | None = None, **options) -> None:
         self.stub = root / 'skill' / 'sessions.py'
         self.stub.parent.mkdir(parents=True)
         self.stub.write_text(self.STUB, encoding='utf-8')
-        (self.stub.parent / 'join-answer.json').write_text(json.dumps(answer or {}), encoding='utf-8')
+        answers = {'plain': answer or {}, 'add': add or {}}
+        (self.stub.parent / 'join-answer.json').write_text(json.dumps(answers), encoding='utf-8')
         config = {'python': sys.executable, 'prefix': PREFIX, 'sessions': str(self.stub)}
         super().__init__(root, config=config, **options)
         Path(self.cwd).mkdir()
 
     def spawned(self) -> list[dict]:
         log = self.stub.parent / 'join-calls.jsonl'
+        return [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()] if log.exists() else []
+
+    def inputs(self) -> list[dict]:
+        """Each stub run's {key, stdin, environ}: what reached it besides its argv."""
+        log = self.stub.parent / 'join-inputs.jsonl'
         return [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()] if log.exists() else []
 
 
@@ -1327,3 +1358,217 @@ def test_kill_tree_fallback_is_absolute():
     text = (SOURCE.parent / 'board.ts').read_text(encoding='utf-8')
     assert 'join("C:", "Windows")' not in text
     assert '?? "C:' + chr(92) * 2 + 'Windows";' in text
+
+
+# --- j403 T2: /sinter-join confirms and adds an unlisted role in the Pi terminal ---
+
+PROJECT = 'proj'
+CONFIRM_TITLE = 'Sinter'  # review M7: title Sinter, message = the exact confirm text
+ADD_NEEDS = 'Adding a role needs the Pi terminal; in Zed/RPC the coordinator adds it.'
+NOT_JOINED = 'Not joined.'
+ISO_MS = '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z'  # JavaScript's toISOString
+
+
+def refusal(role: str = 'r') -> str:
+    from sessions_outside import UNKNOWN_ROLE
+    return UNKNOWN_ROLE.format(name=f'pi:{role}')
+
+
+def not_listed(role: str = 'r', *projects: str) -> dict:
+    """Python's plain join of an unlisted role (T1): the refusal, then `project: <name>` lines, exit 4."""
+    from sessions_pi_session import JOIN_NOT_LISTED_EXIT, PROJECT_LINE
+    lines = [refusal(role)] + [PROJECT_LINE.format(project=one) for one in (projects or (PROJECT,))]
+    return {'stdout': NEWLINE.join(lines) + NEWLINE, 'exit': JOIN_NOT_LISTED_EXIT}
+
+
+def confirm_text(role: str = 'r', project: str = PROJECT) -> str:
+    return f"Add pi:{role} to {project}'s board and join it?"
+
+
+def tui(confirm: object = True, **extra) -> dict:
+    return {'mode': 'tui', 'confirm': confirm, **extra}
+
+
+def intent_file(pi: JoinPi) -> Path:
+    from sessions_pi_join_intent import intent_path
+    return intent_path(pi.root / 'state', ROW)  # FakePi's wake = <root>/state/sessions/<row>.wake: its grandparent
+
+
+def add_flags(pi: JoinPi) -> list[bool]:
+    return ['--add' in one['orig'] for one in pi.spawned()]
+
+
+def assert_no_add(pi: JoinPi, out: dict, role: str = 'r') -> None:
+    """No add path: one plain spawn, no confirm, no intent; the refusal, then the advice line."""
+    assert add_flags(pi) == [False] and out['confirms'] == []
+    assert not (pi.root / 'state' / 'join-intents').exists()
+    assert out['notices'][1:] == [{'message': refusal(role), 'level': 'error'}, {'message': ADD_NEEDS, 'level': None}]
+    assert out['sent'] == []
+
+
+@needs_node
+def test_join_listed_role_joins_without_confirm(tmp_path):
+    """Spec D1: a listed role in the Pi terminal joins at once: no confirm, no --add, no intent."""
+    pi = JoinPi(tmp_path, {'stdout': 'B'})
+    out = pi.run([start(), command('r', ctx=tui())], {'*': pi.reply()}, tty=(True, True))
+    assert add_flags(pi) == [False] and out['confirms'] == []
+    assert not intent_file(pi).exists()
+    assert out['notices'] == [{'message': 'Joining pi:r...', 'level': None}, {'message': 'Joined pi:r', 'level': None}]
+
+
+@needs_node
+def test_join_not_listed_in_tui_asks_confirm_naming_the_project(tmp_path):
+    """Exit 4 in Pi's terminal: one confirm, title Sinter, the exact text naming the project from Python's LAST
+    `project:` line (review I5), never the cwd's folder."""
+    pi = JoinPi(tmp_path, not_listed('r', 'decoy', 'my proj'))
+    out = pi.run([start(), command('r', ctx=tui(False))], {'*': pi.reply()}, tty=(True, True))
+    assert out['confirms'] == [[CONFIRM_TITLE, confirm_text('r', 'my proj')]]
+
+
+@needs_node
+@pytest.mark.parametrize('answer', [False, 'throw', None], ids=['no', 'throws', 'absent'])
+def test_join_confirm_no_writes_nothing_spawns_once(tmp_path, answer):
+    """Confirm no, a throwing or absent confirm (review M7): "Not joined.", no intent file, no second spawn."""
+    pi = JoinPi(tmp_path, not_listed(), {'stdout': 'B'})
+    ctx = tui(answer) if answer is not None else {'mode': 'tui'}
+    out = pi.run([start(), command('r', ctx=ctx)], {'*': pi.reply()}, tty=(True, True))
+    assert out['confirms'] == ([] if answer is None else [[CONFIRM_TITLE, confirm_text()]])
+    assert add_flags(pi) == [False]
+    assert not (pi.root / 'state' / 'join-intents').exists()
+    assert out['notices'][1:] == [{'message': NOT_JOINED, 'level': None}] and out['sent'] == []
+
+
+def run_confirmed_add(pi: JoinPi, role: str = 'r') -> dict:
+    return pi.run([start(), command(role, ctx=tui())], {'*': pi.reply()}, tty=(True, True))
+
+
+@needs_node
+def test_join_confirm_yes_writes_intent_and_adds_with_nonce_on_stdin_only(tmp_path):
+    """Confirm yes (spec D2, review I4): the intent file {role bare and trimmed, sha256 of the nonce's hex text,
+    createdAt as toISOString}, written whole (no temp left); then `--role r --add` with the 64-hex nonce on stdin
+    only: in no argv element and no env value of either run; the plain run's stdin is empty. Its briefing is sent."""
+    import hashlib
+    pi = JoinPi(tmp_path, not_listed(), {'stdout': 'B'})
+    out = run_confirmed_add(pi, '  r ')
+    calls = pi.spawned()
+    assert [one['orig'][3:] for one in calls] == [['pi', 'session', 'join', '--role', 'r'],
+                                                  ['pi', 'session', 'join', '--role', 'r', '--add']]
+    inputs = pi.inputs()
+    assert [one['key'] for one in inputs] == ['plain', 'add'] and inputs[0]['stdin'] == ''
+    nonce = inputs[1]['stdin']
+    assert re.fullmatch('[0-9a-f]{64}', nonce)
+    for call, given in zip(calls, inputs):
+        assert not [one for one in call['orig'] if nonce in one]
+        assert not [name for name, value in given['environ'].items() if nonce in value or nonce in name]
+    intent = json.loads(intent_file(pi).read_text(encoding='utf-8'))
+    assert sorted(intent) == ['createdAt', 'nonceSha256', 'role'] and intent['role'] == 'r'
+    assert intent['nonceSha256'] == hashlib.sha256(nonce.encode('ascii')).hexdigest()
+    assert re.fullmatch(ISO_MS, intent['createdAt'])
+    assert sorted(path.name for path in intent_file(pi).parent.iterdir()) == [f'{ROW}.json']
+    assert out['sent'] == [{'instance': 0, 'message': {'customType': 'sinter', 'content': 'B', 'display': True},
+                            'options': {'deliverAs': 'nextTurn'}}]
+    assert out['notices'] == [{'message': 'Joining pi:r...', 'level': None}, {'message': 'Joined pi:r', 'level': None}]
+
+
+@needs_node
+def test_join_intent_passes_python_take_intent(tmp_path):
+    """Review I4 cross test: the file the extension wrote, with the nonce it piped, passes Python's take_intent at
+    its own createdAt (and is consumed)."""
+    from sessions_base import _parse_moment
+    from sessions_pi_join_intent import take_intent
+    pi = JoinPi(tmp_path, not_listed(), {'stdout': 'B'})
+    run_confirmed_add(pi)
+    nonce = pi.inputs()[1]['stdin']
+    created = _parse_moment(json.loads(intent_file(pi).read_text(encoding='utf-8'))['createdAt'])
+    assert created is not None
+    assert take_intent(pi.root / 'state', ROW, 'r', nonce, created) is True
+    assert not intent_file(pi).exists()
+
+
+@needs_node
+def test_join_add_refused_shows_its_line(tmp_path):
+    """The --add run's result is final (review M3): its refusal is the error notice; no second confirm."""
+    pi = JoinPi(tmp_path, not_listed(), {'stdout': 'This add needs /sinter-join typed in the Pi terminal.', 'exit': 2})
+    out = run_confirmed_add(pi)
+    assert add_flags(pi) == [False, True] and len(out['confirms']) == 1
+    assert out['notices'][1:] == [{'message': 'This add needs /sinter-join typed in the Pi terminal.', 'level': 'error'}]
+
+
+@needs_node
+@pytest.mark.parametrize('mode, has_ui', [('rpc', True), (None, True), ('print', False), ('json', False)],
+                         ids=['rpc', 'missing', 'print', 'json'])
+def test_join_add_path_needs_tui_mode(tmp_path, mode, has_ui):
+    """Spec D1: rpc or a missing mode -> no confirm, no --add, the refusal plus the advice line; print/json (no UI)
+    keep today's silent return (review M4)."""
+    pi = JoinPi(tmp_path, not_listed(), {'stdout': 'B'})
+    ctx = tui() if mode is None else tui(mode=mode)
+    if mode is None:
+        ctx.pop('mode')
+    out = pi.run([start(), command('r', ctx=ctx)], {'*': pi.reply()}, tty=(True, True), has_ui=has_ui)
+    if has_ui:
+        assert_no_add(pi, out)
+    else:
+        assert pi.spawned() == [] and out['notices'] == [] and out['confirms'] == []
+
+
+@needs_node
+@pytest.mark.parametrize('tty', [(False, True), (True, False), (False, False)], ids=['stdin', 'stdout', 'both'])
+def test_join_add_path_needs_both_ttys(tmp_path, tty):
+    """Spec D1: Pi's stdin and stdout both terminals, else no add path."""
+    pi = JoinPi(tmp_path, not_listed(), {'stdout': 'B'})
+    out = pi.run([start(), command('r', ctx=tui())], {'*': pi.reply()}, tty=tty)
+    assert_no_add(pi, out)
+
+
+@needs_node
+@pytest.mark.parametrize('case', ['no_reply', 'other_session', 'no_project_line'])
+def test_join_add_path_needs_the_row_and_project(tmp_path, case):
+    """No hook reply yet, the last reply for another session id (review I6), or no `project:` line (review I5): no add
+    path."""
+    answer = not_listed()
+    steps = [start(), command('r', ctx=tui())]
+    if case == 'no_reply':
+        steps = steps[1:]
+    elif case == 'other_session':
+        steps = [start(ctx={'sessionId': 'other'}), command('r', ctx=tui())]
+    else:
+        answer = {'stdout': refusal() + NEWLINE, 'exit': answer['exit']}
+    pi = JoinPi(tmp_path, answer, {'stdout': 'B'})
+    out = pi.run(steps, {'*': pi.reply()}, tty=(True, True))
+    assert_no_add(pi, out)
+
+
+@needs_node
+def test_join_run_shaped_role_no_confirm(tmp_path):
+    """Review M3: a role external add would refuse (run-shaped) gets no confirm: the refusal alone."""
+    pi = JoinPi(tmp_path, not_listed('j12-3'), {'stdout': 'B'})
+    out = run_confirmed_add(pi, 'j12-3')
+    assert add_flags(pi) == [False] and out['confirms'] == []
+    assert out['notices'][1:] == [{'message': refusal('j12-3'), 'level': 'error'}]
+
+
+@needs_node
+def test_join_add_spawn_fails_says_so(tmp_path):
+    """Review I7: python gone by the add's spawn (ENOENT, stdin piped): an error notice, the handler resolves, no
+    uncaught stream error ends the Pi process."""
+    pi = JoinPi(tmp_path, not_listed(), {'stdout': 'B'})
+    out = pi.run([start(), command('r', ctx=tui())], {'*': pi.reply()}, tty=(True, True), missing_on_add=True)
+    assert out['results'][-1] == {'registered': True}
+    assert add_flags(pi) == [False] and out['sent'] == []
+    last = out['notices'][-1]
+    assert last['level'] == 'error' and 'ENOENT' in last['message']
+
+
+def test_join_add_constants_are_pythons():
+    """The extension's copies of Python's contract: exit 4, the project line, the intents folder, the role rule of
+    external add (NAME_PATTERN's role part, RUN_SHAPED)."""
+    from sessions_external import NAME_PATTERN, RUN_SHAPED
+    from sessions_pi_join_intent import INTENTS_FOLDER
+    from sessions_pi_session import JOIN_NOT_LISTED_EXIT, PROJECT_LINE
+    text = (SOURCE.parent / 'board.ts').read_text(encoding='utf-8')
+    assert f'const JOIN_NOT_LISTED_EXIT = {JOIN_NOT_LISTED_EXIT};' in text
+    assert f'const PROJECT_LINE = "{PROJECT_LINE.split("{")[0]}";' in text
+    assert f'const INTENTS_FOLDER = "{INTENTS_FOLDER}";' in text
+    part = NAME_PATTERN.pattern.strip('^$').split(':')[0]
+    assert f'const ROLE_SHAPE = /^{part}$/;' in text
+    assert f'const RUN_SHAPED = /^{RUN_SHAPED.pattern}$/;' in text
