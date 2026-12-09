@@ -51,10 +51,13 @@ nothing forces a session to call it.
 
 ### What install changes
 
-Install writes into your Claude config folder: a global `CLAUDE.md` built from the rules, the skills, the hooks and
-settings values. It adds Sinter's plugins and, where VS Code is present, its extensions. The plan lists every file
-and setting before anything changes, your own `CLAUDE.md` and replaced settings are backed up, and `uninstall` puts
-them back. It needs Git, Python 3.10 or later and Claude Code. The licence is Apache 2.0.
+Install writes into your Claude config folder: a global `CLAUDE.md` built from the rules, the skills, the hooks, an
+agent definition and settings values. It adds Sinter's plugins, where VS Code is present its extensions, and where
+the Pi coding agent is present its session extension. A Windows logon task that reopens sessions exists only if you
+ask for it. The plan lists every file and setting before anything changes, and your own `CLAUDE.md` and replaced
+settings are backed up. `uninstall` puts those back and lists what is left for you to remove: the plugins,
+marketplaces, VS Code extensions and the logon task. It needs Git, Python 3.10 or later and Claude Code. The licence
+is Apache 2.0.
 
 ### What it costs
 
@@ -86,7 +89,7 @@ against, and it says nothing about quality. You can decline any session at setup
 ### What works in a single chat
 
 The guard, the handover across compaction, the test runner, the knowledge skill and the install's plan, backup and
-rollback need no coordinator and no second session. The board, the coordinator and work passing between sessions need
+uninstall need no coordinator and no second session. The board, the coordinator and work passing between sessions need
 the team.
 
 ### Limits
