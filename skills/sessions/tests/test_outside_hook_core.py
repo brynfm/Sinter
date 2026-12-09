@@ -480,3 +480,24 @@ def test_cost_parser_stands_with_core_only(tmp_path):
                          capture_output=True, text=True, timeout=60, creationflags=FLAGS)
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout.split('\n')[:2] == ["{'2026-12-01': 0.5}", '[]']
+
+
+def test_free_roles_in_lists_unbound_externals_of_one_harness():
+    """Stage 2 D2: roles of the `externals` names starting with the harness, minus every sessions.name, sorted."""
+    import sqlite3
+    conn = sqlite3.connect(':memory:')
+    conn.execute('CREATE TABLE externals (name TEXT PRIMARY KEY, added_at TEXT NOT NULL)')
+    conn.execute('CREATE TABLE sessions (id INTEGER PRIMARY KEY, name TEXT)')
+    conn.executemany('INSERT INTO externals VALUES (?, ?)',
+                     [(name, 'x') for name in ('pi:b', 'pi:a', 'pi:c', 'pi:', 'antigravity:z', 'pi:d')])
+    conn.executemany('INSERT INTO sessions (name) VALUES (?)', [('pi:c',), (None,), ('guns',)])
+    assert core.free_roles_in(conn, core.PI_HARNESS) == ['a', 'b', 'd']
+    assert core.free_roles_in(conn, core.AG_HARNESS) == ['z']
+    conn.execute("INSERT INTO sessions (name) VALUES ('pi:a'), ('pi:b'), ('pi:d')")
+    assert core.free_roles_in(conn, core.PI_HARNESS) == []
+
+
+def test_pi_tested_range_is_one_ascending_pair():
+    assert core.PI_VERSION_ENV == 'SINTER_PI_VERSION'
+    assert core.PI_TESTED_FROM < core.PI_TESTED_BELOW
+    assert all(type(part) is int for part in core.PI_TESTED_FROM + core.PI_TESTED_BELOW)

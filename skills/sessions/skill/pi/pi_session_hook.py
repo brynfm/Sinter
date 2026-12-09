@@ -5,10 +5,10 @@ folder above (the repo and the Claude install keep them above pi/).
 `python -I` puts none of them on sys.path: this file does, after the standard library.
 
 CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`.
-- start, turn, heartbeat, idle, end: stdout one JSON line {bound, rowId, wakePath, pending, lines}; always exit 0.
+- start, turn, heartbeat, idle, end, compact: stdout one JSON line {bound, rowId, wakePath, pending, lines}; always exit 0.
   `bound` = the state file's `bound` (R5, as `path` reads it), true while unknown (damaged state, malformed `bound`,
   a placeholder: ruling T7-c; no `bound` while the database binds the row: A-I1; rewritten from the database's
-  binding); lines (start, turn only) once per notify key, marked
+  binding); lines (start, turn only; compact: the re-briefing, every time, busy kept) once per notify key, marked
   after the reply is out; start also marks extensionSeenAt, makes the scratch folder, and names a takeover; idle
   counts cost (D8) and the model; every event lists Pi's process (stage 2 D4: SINTER_PI_PID, start measured once;
   an ended entry with its pid replaced), start and end drop ended ones; end (value = the successor's session file,
@@ -37,7 +37,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, NamedTuple, TextIO
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _folder in (_HERE, os.path.dirname(_HERE)):
@@ -47,7 +47,7 @@ import outside_hook_core as core  # noqa: E402
 import outside_hook_cost as cost  # noqa: E402
 import outside_hook_process as process  # noqa: E402
 
-EVENTS = ('start', 'turn', 'heartbeat', 'idle', 'end')
+EVENTS = ('start', 'turn', 'heartbeat', 'idle', 'end', 'compact')
 PATH_EVENT = 'path'
 TREE_EVENT = 'tree'
 TREE_UNKNOWN = 'Sinter: the session tree cannot be told'  # a `tree` failure's reason (exit 2)
@@ -60,6 +60,17 @@ PRUNE_AFTER_S = 40 * 86400
 BRIEFING = ("Sinter: this session is on the project's board as {name}.\n"
             'Every turn, first, before other work: `{prefix} pi session inbox`\n'
             'Run board commands in this main session only, never from a subagent.')  # sessions_outside.PI main_thread
+COMPACT_BRIEF = ("Sinter: context was compacted. You are {name} on this project's board; your tree {tree}, branch "
+                 '{branch}: write, edit and cd only there. Every turn first: `{prefix} pi session inbox`. After a landing, '
+                 'rebase your tree onto main before new work.')
+UNBOUND_HINT = ('Sinter: this Pi session is not on the board. Free roles: {roles}. To join, after one message to Pi, '
+                'the person types /sinter-join <role>.')
+HINT_ROLES_MOST = 8  # free roles the hint names; the rest "+N more"
+VERSION_NOTICE = ('Sinter: Pi {found} is outside the tested {from} to below {below}: board lines, wake and the write '
+                  'fence may not work; tell the user.')
+VERSION_UNKNOWN = '(version unknown)'  # VERSION_NOTICE's {found} when Pi's version is not in the environment
+VERSION_SHOWN_MAX = 40  # characters of an unparsable version the notice (and its notify key) repeats
+PI_VERSION = re.compile(r'v?([0-9]+)[.]([0-9]+)[.]([0-9]+)(?:[-+].*)?', re.DOTALL)
 NEW_LINE = 'Sinter: {count} new for you: run `{prefix} pi session inbox`'
 WORK_LINE = 'Sinter: work cleared: run `{prefix} pi session go --entry j{job}`'
 TAKEOVER_LINE = ('Sinter: the session joined as {name} ended into this one: run '
@@ -260,10 +271,10 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
             pass
     read = read_state(state)
     found = _database(project, answer['rowId'], now) if project is not None and event != 'end' else None
-    database_bound = found is not None and found[1] is not None  # A-I1: outweighs a state that lost its `bound`
+    database_bound = found is not None and found.name is not None  # A-I1: outweighs a state that lost its `bound`
     answer['bound'] = binding_unknown(read) or bound_of(read) is not None or database_bound
     # M3: the database needs no state lock; A-M2: unreadable -> pending (a settle's consumed wake keeps its turn)
-    answer['pending'] = _pending(found[0]) if found is not None else project is not None and event != 'end'
+    answer['pending'] = _pending(found.keys) if found is not None else project is not None and event != 'end'
     if emit is not None:
         emit(answer)
     return answer
@@ -284,8 +295,8 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
         and os.path.normcase(kept[core.KEY_PROJECT]) == os.path.normcase(str(project))
     data = dict(kept) if ours else {key: kept[key] for key in (core.KEY_BOUND,) if key in kept}  # R5: never dropped
     row, stamp = answer['rowId'], now.astimezone(timezone.utc).strftime(core.STAMP_FORMAT)
-    found = _database(project, row, now) if event != 'end' or unknown else ([], None)
-    keys, name = found if found is not None else ([], None)
+    found = _database(project, row, now) if event != 'end' or unknown else Snapshot([], None, [], False)
+    keys, name = (found.keys, found.name) if found is not None else ([], None)
     if name is not None and bound_of(data) is None:  # A-I1: lost (file gone, key gone): fail closed
         unknown = True
     answer['bound'] = unknown or bound_of(data) is not None
@@ -296,6 +307,13 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
     answer['pending'] = _pending(keys) if found is not None else True  # A-M2: unreadable -> pending
     notified = [key for key in data.get(core.KEY_NOTIFIED) or [] if isinstance(key, str)] \
         if isinstance(data.get(core.KEY_NOTIFIED), list) else []
+    if event == 'compact':  # no notify key: each compaction gets the brief (M8: a prefix and a complete binding)
+        bound = bound_of(data)
+        tree = bound.get(core.BOUND_TREE) if bound is not None else None
+        prefix = command_prefix(prefix_files)
+        if name is not None and isinstance(tree, str) and tree and prefix is not None:
+            answer['lines'] = [COMPACT_BRIEF.format(name=name, tree=tree, prefix=prefix,
+                                                    branch=core.PI_BRANCH.format(role=name[len(core.PI_HARNESS):]))]
     if event in ('start', 'turn'):
         prefix = command_prefix(prefix_files)
         fresh = [(key, kind) for key, kind in keys if key not in notified]
@@ -303,14 +321,17 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
             answer['lines'] = _lines(fresh, name, prefix)
             notified += [key for key, _ in fresh]
         if event == 'start':
-            answer['lines'] = _start_scan(folder, row, project, prefix) + answer['lines']
+            notices = [(key, line) for key, line in _start_notices(found, answer['bound'], env.get(core.PI_VERSION_ENV))
+                       if key not in notified]
+            notified += [key for key, _ in notices]
+            answer['lines'] = [line for _, line in notices] + _start_scan(folder, row, project, prefix) + answer['lines']
         notified = core.kept_keys(notified, {key for key, _ in keys})
     if emit is not None:
         emit(answer)
     data.update({core.KEY_PROJECT: str(project), core.KEY_SEEN_AT: stamp, core.KEY_NOTIFIED: notified})
     if not isinstance(data.get(core.KEY_EXTENSION_SEEN_AT), str) or event == 'start':
         data[core.KEY_EXTENSION_SEEN_AT] = stamp
-    data[core.KEY_BUSY] = event == 'turn' or (event == 'heartbeat' and data.get(core.KEY_BUSY) is True)
+    data[core.KEY_BUSY] = event == 'turn' or (event in ('heartbeat', 'compact') and data.get(core.KEY_BUSY) is True)
     if event == 'start':  # the session runs: a mark it left at an earlier end no longer holds (spec D3)
         data.pop(core.KEY_SUCCESSOR, None)
         data.pop(core.KEY_ENDED_AT, None)
@@ -389,18 +410,61 @@ def _gone(entry: dict) -> bool:
         return False
 
 
-def _database(project: Path, row: str, now: datetime) -> tuple[list[tuple[str, str]], str | None] | None:
-    """The row's notify keys and its bound name, read-only through the core: ([], None) when the row is not bound or
-    the project has no database; None when the database cannot be read."""
+class Snapshot(NamedTuple):
+    """What one database read gives (stage 2 D2: one snapshot): the row's notify keys, its bound name, the free `pi:`
+    roles and whether a coordinator is present (both only while the row is unbound)."""
+    keys: list[tuple[str, str]]
+    name: str | None
+    free_roles: list[str]
+    coordinated: bool
+
+
+def _database(project: Path, row: str, now: datetime) -> Snapshot | None:
+    """The row's notify keys and its bound name, read-only through the core, in one snapshot: ([], None, [], False)
+    when the row is not bound (free roles and the coordinator flag read then) or the project has no database; None when
+    the database cannot be read."""
     db = project / core.DATABASE
     if not db.is_file():
-        return [], None
+        return Snapshot([], None, [], False)
     try:
         with core.snapshot(db) as conn:
             bound = core.binding_in(conn, row, core.PI_HARNESS)
-            return (core.pending_in(conn, bound, row, now), bound.name) if bound is not None else ([], None)
+            if bound is not None:
+                return Snapshot(core.pending_in(conn, bound, row, now), bound.name, [], False)
+            return Snapshot([], None, core.free_roles_in(conn, core.PI_HARNESS), core.coordinator_data(conn) != {})
     except (sqlite3.Error, OSError, core.Unreadable):
         return None
+
+
+def _start_notices(found: Snapshot | None, bound: bool, version: str | None) -> list[tuple[str, str]]:
+    """(notify key, line) at a start: the unbound hint (a free role, a coordinator, the row not on the board; once per
+    set of roles) and the version notice (once per version, bound or not)."""
+    notices: list[tuple[str, str]] = []
+    if found is not None and found.name is None and not bound and found.coordinated and found.free_roles:
+        roles = found.free_roles
+        text = ', '.join(roles[:HINT_ROLES_MOST]) + (f', +{len(roles) - HINT_ROLES_MOST} more'
+                                                     if len(roles) > HINT_ROLES_MOST else '')
+        notices.append((f"hint:{','.join(roles)}", UNBOUND_HINT.format(roles=text)))
+    shown = _version_shown(version)
+    if shown is not None:
+        notices.append((f"version:{shown if version is not None else 'missing'}",
+                        VERSION_NOTICE.format(found=shown if version is not None else VERSION_UNKNOWN,
+                                              **{'from': _dotted(core.PI_TESTED_FROM)},
+                                              below=_dotted(core.PI_TESTED_BELOW))))
+    return notices
+
+
+def _version_shown(version: str | None) -> str | None:
+    """None: the version is inside the tested range. Else the text the notice names (capped, printable)."""
+    text = (version or '').strip()
+    parsed = PI_VERSION.fullmatch(text)
+    if parsed is not None and core.PI_TESTED_FROM <= tuple(int(part) for part in parsed.groups()) < core.PI_TESTED_BELOW:
+        return None
+    return ''.join(each for each in text[:VERSION_SHOWN_MAX] if each.isprintable()) or 'missing'
+
+
+def _dotted(version: tuple[int, ...]) -> str:
+    return '.'.join(str(part) for part in version)
 
 
 def _pending(keys: list[tuple[str, str]]) -> bool:

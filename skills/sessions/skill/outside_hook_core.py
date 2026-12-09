@@ -383,6 +383,10 @@ DB_TIMEOUT_S = 0.3  # a writer holding the database past this: nothing read (the
 DATABASE = Path('.claude') / 'session-roles' / 'sessions.db'  # sessions_base.DATABASE
 AG_HARNESS = 'antigravity:'  # sessions_outside.AG.name_prefix: a bound Antigravity row's name starts so
 PI_HARNESS = 'pi:'  # sessions_outside_rows.PI_HARNESS
+PI_BRANCH = 'pi/{role}'  # sessions_outside.PI_BRANCH (parity tested)
+PI_VERSION_ENV = 'SINTER_PI_VERSION'  # sinter-session index.ts sets it at load: Pi's own version
+PI_TESTED_FROM = (1, 7, 0)  # Pi versions proven with the board lines, wake and the write fence: [FROM, BELOW)
+PI_TESTED_BELOW = (1, 8, 0)
 SESSION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # sessions_base.SESSION_ID: the coordinator's holder
 GRANTED_JOB = re.compile(r'\bj([1-9][0-9]{0,8})\b')  # sessions_go.GRANTED_JOB: the jobs a grant names
 _VISIBLE_JOB = "(origin != 'external' OR cleared_at IS NOT NULL)"  # sessions_store._VISIBLE_JOB
@@ -463,6 +467,14 @@ def pending_in(conn: sqlite3.Connection, bound: Binding, row: str, now: datetime
     order = [number for number in named if number in jobs] if named else list(jobs)
     first = next((number for number in order if number in unstarted), None)
     return keys + [(f'grant:{granted}:j{first}', 'work')] if first is not None else keys
+
+
+def free_roles_in(conn: sqlite3.Connection, harness: str) -> list[str]:
+    """Roles of the `externals` names starting `harness` that no sessions row holds, sorted (the roles a join can take)."""
+    taken = {found[0] for found in conn.execute('SELECT name FROM sessions WHERE name IS NOT NULL')}
+    named = (found[0] for found in conn.execute('SELECT name FROM externals ORDER BY name'))
+    return sorted({name[len(harness):] for name in named
+                   if isinstance(name, str) and name.startswith(harness) and name != harness and name not in taken})
 
 
 def coordinator_data(conn: sqlite3.Connection) -> dict[str, Any]:

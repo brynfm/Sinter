@@ -36,10 +36,10 @@ import sessions_pi_caller
 import sessions_pi_runner
 import sessions_store
 import sessions_wake_file
-from helpers import NOW, SID_A, project, store
+from helpers import NOW, SID_A, drop_coordinator, project, store
 from outside_cases import AG_CASE, PI_CASE, PI_MARK, harness, pi_env, pi_session_file  # noqa: F401 -- the fixture
-from test_ag_verbs import (CHAT_A, DAY, GRANTED, PREFIX, ROLE, STAMP, ag, ag_grant, ag_job, board,  # noqa: F401
-                           joined, opened)
+from test_ag_verbs import (CHAT_A, DAY, GRANTED, PREFIX, ROLE, STAMP, ag, ag_env, ag_grant, ag_job,  # noqa: F401
+                           board, joined, opened)
 
 SKILL = Path(__file__).resolve().parents[1] / 'skill'
 CORE_FILE = SKILL / 'outside_hook_core.py'
@@ -567,7 +567,8 @@ def hook_env(tmp_path) -> dict[str, str]:
     home = tmp_path / 'home'
     return {'SINTER_PI_STATE': str(tmp_path / 'pi-state'), 'HOME': str(home), 'USERPROFILE': str(home),
             'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'PI_CODING_AGENT_DIR': str(tmp_path / 'agent'),
-            core.PI_MARK_ENV: PI_MARK}  # the extension's mark, as pi_env's shells carry it (spec D5)
+            core.PI_MARK_ENV: PI_MARK,  # the extension's mark, as pi_env's shells carry it (spec D5)
+            core.PI_VERSION_ENV: '1.7.2'}  # a Pi inside the tested range: no version notice
 
 
 def call(hook, harness, tmp_path, event, chat=CHAT_A, value=None, now=NOW, emit=None):
@@ -622,7 +623,7 @@ def test_start_marks_extension_seen(harness, board, hook, tmp_path, capsys):
     assert sessions_outside.NO_EXTENSION in ''.join(capsys.readouterr())
     answer = call(hook, harness, tmp_path, 'start')
     assert answer == {'bound': False, 'rowId': row, 'wakePath': str(core.wake_file(row, tmp_path / 'pi-state')),
-                      'pending': False, 'lines': []}
+                      'pending': False, 'lines': [hook.UNBOUND_HINT.format(roles=ROLE)]}  # one free role, a coordinator
     data = state(tmp_path)
     assert data[core.KEY_EXTENSION_SEEN_AT] == data[core.KEY_SEEN_AT] == stamp(NOW) and data[core.KEY_BUSY] is False
     assert os.path.normcase(data[core.KEY_PROJECT]) == os.path.normcase(os.path.realpath(board))
@@ -1382,3 +1383,165 @@ def test_hook_processes_doubt_keeps_an_entry(harness, board, hook, tmp_path, scr
     for shape in ({'pid': 1}, 'text', 4242):
         path.write_text(json.dumps({**state(tmp_path), core.KEY_PROCESSES: shape}), encoding='utf-8')
         assert processes_after(hook, tmp_path, 'turn') == [listed(PID, 777)], shape
+
+
+# -- stage 2 D1-D3: the compact re-briefing, the unbound hint, the version notice ----------------------------------
+
+def reply_with(hook, harness, tmp_path, event, env_extra=None, prefix_files=None, chat=CHAT_A, now=NOW):
+    env = {key: value for key, value in {**hook_env(tmp_path), **(env_extra or {})}.items() if value is not None}
+    return hook.reply(event, chat, str(Path.cwd()), str(session_path(tmp_path, chat)), None, env, now,
+                      prefix_files=(harness.prefix_file(),) if prefix_files is None else prefix_files)
+
+
+def add_externals(folder, *roles):
+    with sessions._writing(folder) as conn:
+        for role in roles:
+            store.add_external(conn, core.PI_HARNESS + role, STAMP)
+
+
+def join_other(harness, tmp_path, role, chat=OTHER_CHAT):
+    env = {**ag_env(harness, tmp_path), **harness.env(chat)}
+    assert sessions.main(harness.argv('join', '--role', role), env, NOW) == 0
+
+
+def test_branch_parity():
+    assert core.PI_BRANCH == sessions_outside.PI_BRANCH
+
+
+@PI_ONLY
+def test_hook_compact_brief(harness, joined, hook, tmp_path):
+    name = harness.name(ROLE)
+    assert 'compact' in hook.EVENTS
+    tree = state(tmp_path)[core.KEY_BOUND][core.BOUND_TREE]
+    assert tree
+    brief = hook.COMPACT_BRIEF.format(name=name, tree=tree, branch=sessions_outside.PI_BRANCH.format(role=ROLE),
+                                      prefix=PREFIX)
+    assert brief.startswith('Sinter: context was compacted. You are ') and f'`{PREFIX} pi session inbox`' in brief
+    answer = call(hook, harness, tmp_path, 'compact')
+    assert answer['lines'] == [brief] and answer['bound'] is True and 'notify' not in answer
+    assert call(hook, harness, tmp_path, 'compact')['lines'] == [brief]  # no notify key: each compaction gets it
+    # no prefix file -> no line (M8, as _lines)
+    assert reply_with(hook, harness, tmp_path, 'compact', prefix_files=(tmp_path / 'none.json',))['lines'] == []
+    # a placeholder bound (tree '') -> no line
+    path = core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A))
+    data = state(tmp_path)
+    data[core.KEY_BOUND][core.BOUND_TREE] = ''
+    path.write_text(json.dumps(data), encoding='utf-8')
+    assert call(hook, harness, tmp_path, 'compact')['lines'] == []
+
+
+@PI_ONLY
+def test_hook_compact_brief_unbound_gives_none(harness, board, hook, tmp_path):
+    answer = call(hook, harness, tmp_path, 'compact')
+    assert answer['lines'] == [] and answer['bound'] is False
+
+
+@PI_ONLY
+def test_hook_compact_keeps_busy(harness, joined, hook, tmp_path):
+    call(hook, harness, tmp_path, 'turn')
+    assert state(tmp_path)[core.KEY_BUSY] is True
+    call(hook, harness, tmp_path, 'compact')
+    assert state(tmp_path)[core.KEY_BUSY] is True  # compaction runs inside a turn
+    call(hook, harness, tmp_path, 'idle')
+    assert state(tmp_path)[core.KEY_BUSY] is False
+    call(hook, harness, tmp_path, 'compact')
+    assert state(tmp_path)[core.KEY_BUSY] is False
+
+
+@PI_ONLY
+def test_hook_unbound_hint(harness, board, hook, tmp_path):
+    add_externals(board, 'a', 'b', 'c')
+    join_other(harness, tmp_path, 'c')
+    join_other(harness, tmp_path, ROLE, chat=THIRD_CHAT)  # `orchestrator` bound too: free are a, b
+    hint = hook.UNBOUND_HINT.format(roles='a, b')
+    assert 'is not on the board' in hint and '/sinter-join' in hint
+    first = call(hook, harness, tmp_path, 'start')
+    assert first['lines'].count(hint) == 1 and first['bound'] is False
+    assert hint not in call(hook, harness, tmp_path, 'start')['lines']
+    assert hint not in call(hook, harness, tmp_path, 'turn')['lines']
+    add_externals(board, 'd')  # another set: shown again, once
+    assert hook.UNBOUND_HINT.format(roles='a, b, d') in call(hook, harness, tmp_path, 'start')['lines']
+
+
+@PI_ONLY
+def test_hook_unbound_hint_absent_when_nothing_to_offer(harness, board, hook, tmp_path):
+    hint_start = 'Sinter: this session is not on the board.'
+
+    def hinted(chat=CHAT_A):
+        return [line for line in reply_with(hook, harness, tmp_path, 'start', chat=chat)['lines']
+                if line.startswith(hint_start)]
+
+    join_other(harness, tmp_path, ROLE)  # every external bound
+    assert hinted() == []
+    add_externals(board, 'a')
+    drop_coordinator(tmp_path)  # free role but no coordinator
+    assert hinted() == []
+
+
+@PI_ONLY
+def test_hook_unbound_hint_absent_when_the_row_is_bound(harness, joined, hook, tmp_path):
+    add_externals(joined, 'a')
+    assert [line for line in call(hook, harness, tmp_path, 'start')['lines'] if 'not on the board' in line] == []
+
+
+@PI_ONLY
+def test_hook_unbound_hint_caps_the_roles(harness, board, hook, tmp_path):
+    add_externals(board, *(f'r{number:02d}' for number in range(1, 10)))  # with `orchestrator`: 10 free
+    shown = ['orchestrator'] + [f'r{number:02d}' for number in range(1, 8)]
+    assert hook.HINT_ROLES_MOST == 8 and len(shown) == 8
+    assert hook.UNBOUND_HINT.format(roles=', '.join(shown) + ', +2 more') in call(hook, harness, tmp_path, 'start')['lines']
+
+
+@PI_ONLY
+def test_hook_unbound_hint_reads_one_read_only_snapshot(harness, board, hook, tmp_path, monkeypatch):
+    add_externals(board, 'a')
+    db = board / core.DATABASE
+    before = (db.read_bytes(), db.stat().st_mtime_ns)
+    real, uris, statements = sqlite3.connect, [], []
+
+    def spy(database, *args, **kwargs):
+        conn = real(database, *args, **kwargs)
+        uris.append(str(database))
+        conn.set_trace_callback(statements.append)
+        return conn
+
+    monkeypatch.setattr(sqlite3, 'connect', spy)
+    assert any('not on the board' in line for line in call(hook, harness, tmp_path, 'start')['lines'])
+    assert len(uris) == 1 and uris[0].endswith('mode=ro')  # one snapshot, read-only
+    assert not [text for text in statements if text.lstrip().split(None, 1)[0].upper()
+                in ('INSERT', 'UPDATE', 'DELETE', 'CREATE', 'DROP', 'ALTER', 'REPLACE', 'PRAGMA_WRITE')]
+    assert (db.read_bytes(), db.stat().st_mtime_ns) == before
+    monkeypatch.setattr(sqlite3, 'connect', real)
+    with core.snapshot(db) as conn:
+        with pytest.raises(sqlite3.OperationalError):
+            conn.execute("INSERT INTO externals (name, added_at) VALUES ('pi:z', 'x')")
+
+
+@PI_ONLY
+@pytest.mark.parametrize('found', ['1.6.9', '1.8.0', '2.0.0', None, 'x'])
+@pytest.mark.parametrize('bound', [False, True], ids=['unbound', 'bound'])
+def test_hook_version_notice(harness, board, hook, tmp_path, found, bound):
+    if bound:
+        join_other(harness, tmp_path, ROLE, chat=CHAT_A)
+    extra = {core.PI_VERSION_ENV: found}  # None: the extension did not set it
+    shown = found if found is not None else hook.VERSION_UNKNOWN
+    notice = hook.VERSION_NOTICE.format(found=shown, **{'from': '1.7.0'}, below='1.8.0')
+    assert 'outside the tested 1.7.0 to below 1.8.0' in notice
+    first = reply_with(hook, harness, tmp_path, 'start', extra)
+    assert first['lines'].count(notice) == 1
+    assert notice not in reply_with(hook, harness, tmp_path, 'start', extra)['lines']
+    assert notice not in reply_with(hook, harness, tmp_path, 'turn', extra)['lines']
+
+
+@PI_ONLY
+@pytest.mark.parametrize('found', ['1.7.0', '1.7.9'])
+def test_hook_version_notice_absent_inside_the_range(harness, board, hook, tmp_path, found):
+    lines = reply_with(hook, harness, tmp_path, 'start', {core.PI_VERSION_ENV: found})['lines']
+    assert not [line for line in lines if 'outside the tested' in line]
+
+
+@PI_ONLY
+def test_hook_version_notice_again_for_another_version(harness, board, hook, tmp_path):
+    lines = [reply_with(hook, harness, tmp_path, 'start', {core.PI_VERSION_ENV: found})['lines']
+             for found in ('1.6.9', '1.6.9', '2.0.0')]
+    assert [len([line for line in each if 'outside the tested' in line]) for each in lines] == [1, 0, 1]
