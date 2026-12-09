@@ -25,11 +25,12 @@ GUARD_FOLDER = 'guard'  # index.ts GUARD: the copies pi_guard_copies.copy_list()
 GUARD = ('command.ts', 'crash.ts', 'drivesearch.ts', 'envforge.ts', 'rules.ts', 'sessionsmode.ts', 'shell.ts')
 JOINS = 'joins.ts'  # index.ts imports it with the guard copies: what joins a shell line's commands
 SOURCES = {'outside_hook_core.py': 'outside_hook_core.py', 'outside_hook_cost.py': 'outside_hook_cost.py',
+           'outside_hook_process.py': 'outside_hook_process.py',
            'pi_session_hook.py': 'pi/pi_session_hook.py', 'index.ts': 'pi/sinter-session/index.ts',
            JOINS: f'pi/sinter-session/{JOINS}',
            **{f'{GUARD_FOLDER}/{name}': f'pi/sinter-session/{GUARD_FOLDER}/{name}' for name in GUARD}}  # below the skill
 # write order: what index.ts runs before index.ts itself (Pi loads it: it goes live last); uninstall takes it first
-INSTALLED = ('outside_hook_core.py', 'outside_hook_cost.py', 'pi_session_hook.py',
+INSTALLED = ('outside_hook_core.py', 'outside_hook_cost.py', 'outside_hook_process.py', 'pi_session_hook.py',
              *(f'{GUARD_FOLDER}/{name}' for name in GUARD), JOINS, COMMAND_FILE, 'index.ts')
 STORE_ALIAS_PARTS = ('appdata', 'local', 'microsoft', 'windowsapps')  # sinterlib/antigravity.STORE_STUB_PARTS
 TEMP_SUFFIX = '.tmp'
