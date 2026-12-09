@@ -1,9 +1,17 @@
 """`ready [--json]` (j387 R5): is this project's full setup in place? Coordinator registered and running, each core
 role registered (R12) or declined (R11), the board page present where the surface has a board. Project-scoped, runs
-without a session; reads only. Exit 0 ready, 1 not."""
+without a session; reads only. Exit 0 ready, 1 not.
+
+Values (5a/R15 read them): coordinator running|not running|missing|declined|unknown (records unreadable: liveness
+cannot be told); page present|missing|n/a; each role registered|declined|missing.
+Registered = any session record in the project's database holding the role, running or not (R5 asks registered; only
+the coordinator must run). A long-closed `... tests` record keeps tests registered: accepted (review 3a M6).
+A repository with no agreement inside a board (sessions_style.board_above): the answer is that board's, each fix
+prefixed `in <board>: ` (setup there is refused, review 3a I1)."""
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -40,61 +48,96 @@ def _page(project: Path, env: Mapping[str, str]) -> str:
     return 'missing'
 
 
-def readiness(root: Path, env: Mapping[str, str],
-              state_of: Callable[[int, int | None], State] = process_state) -> dict:
-    """The `ready --json` answer: coordinator, page, roles, fixes (fixed keys; the extension reads them, R15)."""
+FIX_RECORDS = 'run ready again in a moment: the session records could not be read'
+
+
+@dataclass(frozen=True)
+class _Found:
+    """readiness's answer with what the text form needs beside the fixed keys."""
+    project: Path
+    board_parent: Path | None
+    coordinator: str
+    coordinator_fix: str | None
+    page: str
+    page_fix: str | None
+    roles: dict[str, str]
+    role_fixes: dict[str, str]
+    fixes: list[str]
+
+
+def _assess(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | None], State]) -> _Found:
     caller = find_caller(root, env, need_records=False)
-    project = caller.root
+    project, board_parent = caller.root, None
+    if not (project / AGREEMENT).is_file():
+        from sessions_style import board_above  # here, not at the top: sessions_style imports sessions_setup
+        board_parent = board_above(project)
+        project = board_parent or project
     try:
-        text = (project / AGREEMENT).read_text(encoding='utf-8')
+        text: str | None = (project / AGREEMENT).read_text(encoding='utf-8')
     except OSError:
         text = None
+
+    def where(fix: str) -> str:
+        return fix if board_parent is None else f'in {board_parent.as_posix()}: {fix}'
+
     declined = declined_roles(text) if text is not None else set()
     holder = load_coordinator(project) if text is not None and _coordinator_part(text) else None
-    fixes: list[str] = []
+    coordinator_fix: str | None = None
     if 'coordinator' in declined:
         coordinator = 'declined'
     elif holder is None:
         coordinator = 'missing'
-        fixes.append(FIX_SETUP if text is None else FIX_SECTION if not _coordinator_part(text) else FIX_COORDINATOR)
+        coordinator_fix = where(FIX_SETUP if text is None else FIX_SECTION if not _coordinator_part(text)
+                                else FIX_COORDINATOR)
+    elif not caller.records_read:
+        coordinator, coordinator_fix = 'unknown', FIX_RECORDS  # review 3a M3: never claim not running unread
     elif holder_running(holder, caller.records, state_of):
         coordinator = 'running'
     else:
-        coordinator = 'not running'
-        fixes.append(FIX_COORDINATOR)
+        coordinator, coordinator_fix = 'not running', where(FIX_COORDINATOR)
     page = _page(project, env)
-    if page == 'missing':
-        fixes.append(FIX_PAGE)
     files = load_session_files(project).values() if text is not None else ()
     held = ({core_role_of(file.name, file.role) for file in files} - {'coordinator'}  # the role record decides it
             | ({'coordinator'} if holder else set()))
-    roles = {}
-    for role in CORE_ROLES:
-        roles[role] = 'declined' if role in declined else 'registered' if role in held else 'missing'
-        if roles[role] == 'missing' and role != 'coordinator':  # the coordinator's fix is above
-            fixes.append(FIX_ROLE.format(role=role))
-    return {'coordinator': coordinator, 'page': page, 'roles': roles, 'fixes': fixes}
+    roles = {role: 'declined' if role in declined else 'registered' if role in held else 'missing'
+             for role in CORE_ROLES}
+    role_fixes = {role: where(FIX_ROLE.format(role=role)) for role, state in roles.items()
+                  if state == 'missing' and role != 'coordinator'}  # the coordinator's fix is coordinator_fix
+    page_fix = where(FIX_PAGE) if page == 'missing' else None
+    fixes = [fix for fix in (coordinator_fix, page_fix) if fix] + list(role_fixes.values())
+    return _Found(project, board_parent, coordinator, coordinator_fix, page, page_fix, roles, role_fixes, fixes)
+
+
+def _keys(found: _Found) -> dict:
+    return {'coordinator': found.coordinator, 'page': found.page, 'roles': found.roles, 'fixes': found.fixes}
+
+
+def readiness(root: Path, env: Mapping[str, str],
+              state_of: Callable[[int, int | None], State] = process_state) -> dict:
+    """The `ready --json` answer: coordinator, page, roles, fixes (fixed keys; the extension reads them, R15)."""
+    return _keys(_assess(root, env, state_of))
 
 
 def run_ready(root: Path, env: Mapping[str, str], as_json: bool,
               state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`ready`: one line per item, its fix after a failed one; --json the readiness dict."""
-    found = readiness(root, env, state_of)
+    found = _assess(root, env, state_of)
     if as_json:
-        print(json.dumps(found))
-        return 0 if not found['fixes'] else 1
-    coordinator_fix = next((fix for fix in found['fixes'] if fix.startswith(('sessions.py setup', FIX_COORDINATOR))),
-                           None)
-    project = find_caller(root, env, need_records=False).root
-    lines = [(found['coordinator'] in ('running', 'declined'), f"coordinator: {found['coordinator']}", coordinator_fix),
-             (found['page'] != 'missing', f"page: {found['page']} ({board_page(project).as_posix()})",
-              FIX_PAGE if found['page'] == 'missing' else None)]
-    for role, state in found['roles'].items():
-        fix = FIX_ROLE.format(role=role) if state == 'missing' and role != 'coordinator' else None
-        lines.append((state != 'missing', f'role {role}: {state}', fix))
+        print(json.dumps(_keys(found)))
+        return 0 if not found.fixes else 1
+    lines: list[tuple[bool, str, str | None]] = []
+    if found.board_parent is not None:
+        lines.append((True, f'board: {found.board_parent.as_posix()}, the board this repository is inside; '
+                            'run the fixes there', None))
+    page_where = f' ({board_page(found.project).as_posix()})' if found.page != 'n/a' else ''
+    lines += [(found.coordinator in ('running', 'declined'), f'coordinator: {found.coordinator}',
+               found.coordinator_fix),
+              (found.page != 'missing', f'page: {found.page}{page_where}', found.page_fix)]
+    for role, state in found.roles.items():
+        lines.append((state != 'missing', f'role {role}: {state}', found.role_fixes.get(role)))
     for ok, line, fix in lines:
         print(('ok    ' if ok else 'FAIL  ') + line + (f'; fix: {fix}' if fix else ''))
-    count = len(found['fixes'])
+    count = len(found.fixes)
     print('Ready: the full setup is in place.' if not count else
           f"Not ready: {count} item{'s' if count != 1 else ''} to fix.")
     return 0 if not count else 1

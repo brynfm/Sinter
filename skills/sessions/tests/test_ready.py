@@ -1,9 +1,11 @@
 """Tests for `ready` (j387 R5): is this project's full setup in place, and `register --role` (R12)."""
 import json
+import subprocess
 
 import pytest
 
 import sessions
+import sessions_directory
 import sessions_state_dir
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, coordinated, coordinator_file, project, put_file,
                      read_file, register_env, write_record)
@@ -209,3 +211,41 @@ def test_register_role_coordinator_refuses_where_register_coordinator_would(tmp_
 def test_a_record_with_an_unknown_role_reads_as_untagged(tmp_path):
     put_file(tmp_path, SID_F, 'x', name='acme tests', role='wizard')
     assert sessions.load_session_files(project(tmp_path))[SID_F].role == ''
+
+
+def test_from_a_repository_inside_a_workspace_ready_answers_for_the_workspace_board(tmp_path, capsys, monkeypatch):
+    space = full_team(tmp_path)  # review 3a I1: the child repo has .git and no agreement; setup there is refused
+    agreement = space / '.claude' / 'rules' / 'sessions.md'
+    agreement.write_text(agreement.read_text(encoding='utf-8').replace('-->\n', '-->\nStyle: workspace\n', 1),
+                         encoding='utf-8')
+    inner = space / 'alpha'
+    inner.mkdir()
+    subprocess.run(['git', 'init', '-q', str(inner)], check=True, capture_output=True)
+    monkeypatch.chdir(inner)
+    code, got = ready(tmp_path, capsys)
+    assert code == 0 and got['coordinator'] == 'running' and got['page'] == 'present'
+    (space / '.claude' / 'session-roles' / 'dashboard' / 'index.html').unlink()
+    code, got = ready(tmp_path, capsys)
+    assert code == 1 and got['fixes'] == [f'in {space.as_posix()}: sessions.py board --publish']
+    code, out = ready(tmp_path, capsys, as_json=False)
+    assert out.splitlines()[0] == (f'ok    board: {space.as_posix()}, the board this repository is inside; '
+                                   'run the fixes there')
+
+
+def test_unreadable_records_make_the_coordinator_unknown_not_closed(tmp_path, capsys, monkeypatch):
+    full_team(tmp_path)  # review 3a M3: register --coordinator would fail too; say why instead
+
+    def unreadable(root, stamp):
+        raise sessions.RecordsUnavailable('no records')
+    monkeypatch.setattr(sessions_directory, 'load_records', unreadable)
+    code, got = ready(tmp_path, capsys)
+    assert code == 1 and got['coordinator'] == 'unknown'
+    assert got['fixes'] == ['run ready again in a moment: the session records could not be read']
+
+
+def test_the_text_form_names_no_page_path_where_there_is_no_board(tmp_path, capsys):
+    folder = full_team(tmp_path)  # review 3a M2
+    (folder / '.claude' / 'session-roles' / 'dashboard' / 'index.html').unlink()
+    env = {'CLAUDE_CONFIG_DIR': str(tmp_path), 'CLAUDE_CODE_REMOTE': 'true'}
+    code, out = ready(tmp_path, capsys, as_json=False, env=env)
+    assert code == 0 and out.splitlines()[1] == 'ok    page: n/a'

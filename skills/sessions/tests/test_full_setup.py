@@ -1,6 +1,7 @@
 """j387 Task 3b: a first setup writes the coordinator section by default (R1, R8), `setup --project-part` first fill on
 an existing agreement (R10), `decline` (R11), the board page path printed by `register --coordinator` and
 `board --publish` (R6)."""
+import json
 import os
 
 import pytest
@@ -173,6 +174,17 @@ def test_decline_takes_a_stack_role_the_agreement_names_and_refuses_an_unknown_o
     out = capsys.readouterr().out
     assert "'sound'" in out and 'coordinator, pm, tests, security, backup' in out
     assert agreement(repo) == before
+
+
+def test_decline_coordinator_makes_ready_count_it_declined(tmp_path, monkeypatch, capsys):
+    fresh_repo(tmp_path, monkeypatch)  # review 3a M5: coordinator is a core role a person may decline (R1)
+    assert cli(tmp_path, 'setup', '--user', 'Robin') == 0
+    assert cli(tmp_path, 'decline', 'coordinator') == 0
+    capsys.readouterr()
+    cli(tmp_path, 'ready', '--json')
+    got = json.loads(capsys.readouterr().out)
+    assert got['coordinator'] == got['roles']['coordinator'] == 'declined'
+    assert not any('coordinator' in fix for fix in got['fixes'])
 
 
 def test_decline_needs_a_set_up_project(tmp_path, monkeypatch, capsys):
