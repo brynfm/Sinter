@@ -7,6 +7,7 @@ import calendar
 import enum
 import functools
 import os
+import re
 import subprocess
 import sys
 import time
@@ -184,6 +185,21 @@ def process_state(pid: int, proc_start: int | None) -> State:
     if sys.platform == 'darwin':
         return _darwin_state(pid, proc_start)
     return _posix_state(pid, State.RUNNING)  # others: existence only, untested
+
+
+PID_MOST = 2 ** 31 - 1  # pid_t's top: past it os.kill overflows; ctypes cuts a Windows id to 32 bits (another process)
+
+
+def pid_from_text(text: object) -> int | None:
+    """A pid from env text (SINTER_PI_PID): ASCII digits only (int() takes other scripts' digits), > 0, <= PID_MOST;
+    else None."""
+    if not isinstance(text, str) or not re.fullmatch('[0-9]+', text):
+        return None
+    digits = text.lstrip('0')
+    if len(digits) > len(str(PID_MOST)):  # before int(): a long text never reaches its digit limit
+        return None
+    pid = int(digits or '0')
+    return pid if 0 < pid <= PID_MOST else None
 
 
 def process_creation_time(pid: int) -> int | None:

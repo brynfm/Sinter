@@ -24,6 +24,7 @@ import pytest
 
 import outside_hook_core as core
 import outside_hook_cost as cost
+import outside_hook_process as process
 import sessions
 import sessions_ag
 import sessions_base
@@ -43,6 +44,7 @@ from test_ag_verbs import (CHAT_A, DAY, GRANTED, PREFIX, ROLE, STAMP, ag, ag_gra
 SKILL = Path(__file__).resolve().parents[1] / 'skill'
 CORE_FILE = SKILL / 'outside_hook_core.py'
 COST_FILE = SKILL / 'outside_hook_cost.py'
+PROCESS_FILE = SKILL / 'outside_hook_process.py'
 GUARD_FILE = SKILL / 'pi' / 'guard_pi.py'
 HOOK_FILE = SKILL / 'pi' / 'pi_session_hook.py'
 AG_HOOK_FILE = Path(__file__).resolve().parents[3] / 'harness' / 'antigravity' / 'ag_hook.py'
@@ -509,22 +511,23 @@ def test_guard_pi_imports_core_under_isolated_mode(tmp_path):
 
 
 def test_pi_hook_imports_core_under_isolated_mode(tmp_path):
-    """The repo's layout (both core files one folder above pi/) and Pi's install (<agent>/extensions/sinter-session/:
-    the hook, the core and the cost parser side by side), run from an unrelated folder: both core files it loaded are
-    its own (T9-a split)."""
+    """The repo's layout (the core files one folder above pi/) and Pi's install (<agent>/extensions/sinter-session/:
+    the hook, the core, the cost parser and the process module side by side), run from an unrelated folder: every core
+    file it loaded is its own (T9-a split)."""
     elsewhere = tmp_path / 'elsewhere'
     elsewhere.mkdir()
     extension = tmp_path / 'agent' / 'extensions' / 'sinter-session'
     extension.mkdir(parents=True)
-    for source in (HOOK_FILE, CORE_FILE, COST_FILE):
+    shared = (CORE_FILE, COST_FILE, PROCESS_FILE)
+    for source in (HOOK_FILE, *shared):
         shutil.copy2(source, extension / source.name)
-    script = ('import runpy, sys; runpy.run_path(sys.argv[1]); '
-              "print(sys.modules['outside_hook_core'].__file__); print(sys.modules['outside_hook_cost'].__file__)")
+    script = 'import runpy, sys; runpy.run_path(sys.argv[1]); ' + '; '.join(
+        f"print(sys.modules['{source.stem}'].__file__)" for source in shared)
     for hook, folder in ((HOOK_FILE, SKILL), (extension / HOOK_FILE.name, extension)):
         found = subprocess.run([sys.executable, '-I', '-c', script, str(hook)], capture_output=True, text=True,
                                cwd=elsewhere, timeout=60, creationflags=FLAGS)
         assert found.returncode == 0, found.stderr
-        assert [Path(line) for line in found.stdout.splitlines()] == [folder / CORE_FILE.name, folder / COST_FILE.name]
+        assert [Path(line) for line in found.stdout.splitlines()] == [folder / source.name for source in shared]
 
 
 # -- part B: the Pi hook's events (spec D3 marks, D5 hook, D6 path, D8 cost) -----------------------------------------
@@ -801,6 +804,21 @@ def test_end_waits_longer_for_the_lock(harness, joined, hook, tmp_path):
     finally:
         release.join()
     assert state(tmp_path)[core.KEY_SUCCESSOR] == harness.row(OTHER_CHAT)
+
+
+@PI_ONLY
+def test_start_waits_for_lock(harness, board, hook, tmp_path, scripted):
+    """Spec D4: `start` lists the process and drops ended ones, so it outwaits a held state lock as `end` does (a hold
+    past a turn's wait: a turn would write nothing)."""
+    processes_after(hook, tmp_path, 'turn', None)
+    lock = core.lock_file(core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A)))
+    assert core.lock(lock)
+    release = threading.Timer(core.LOCK_WAIT_S + 0.1, core.unlock, (lock,))
+    release.start()
+    try:
+        assert processes_after(hook, tmp_path, 'start') == [listed(PID, 777)]
+    finally:
+        release.join()
 
 
 @PI_ONLY
@@ -1203,3 +1221,134 @@ def test_idle_writes_cost_and_a_shaped_model(harness, joined, hook, tmp_path):
     call(hook, harness, tmp_path, 'idle')
     assert core.KEY_MODEL not in state(tmp_path)
     assert cost.model_text('anthropic', 'x' * cost.MODEL_MAX) is None and cost.model_text('a', 'b c') is None
+
+
+# -- spec D4: the hook lists Pi's process (pid, start) in the row's state ---------------------------------------------
+
+PID, OTHER_PID = 4242, 5151
+
+
+@pytest.fixture
+def scripted(monkeypatch):
+    """outside_hook_process scripted: `created` is what a measurement reads (an exception: raised), `gone` the pids
+    whose process ended, `broken` the pids whose check raises; each call logged."""
+    script = SimpleNamespace(created=777, gone=set(), broken=set(), measured=[], checked=[])
+
+    def creation_time(pid):
+        script.measured.append(pid)
+        if isinstance(script.created, Exception):
+            raise script.created
+        return script.created
+
+    def state_of(pid, start):
+        script.checked.append(pid)
+        if pid in script.broken:
+            raise OSError('the process cannot be read')
+        return process.State.GONE if pid in script.gone else process.State.RUNNING
+
+    monkeypatch.setattr(process, 'process_creation_time', creation_time)
+    monkeypatch.setattr(process, 'process_state', state_of)
+    return script
+
+
+def processes_after(hook, tmp_path, event, pid=str(PID)):
+    """`main` as the extension runs it, SINTER_PI_PID = `pid` (None: absent): one line out; the state's `processes`."""
+    env = {**hook_env(tmp_path), **({core.PI_PID_ENV: pid} if pid is not None else {})}
+    out = io.StringIO()
+    argv = [event, CHAT_A, str(Path.cwd()), str(session_path(tmp_path, CHAT_A))]
+    assert hook.main(argv, env=env, out=out, clock=lambda: NOW) == 0
+    assert len(out.getvalue().splitlines()) == 1
+    return state(tmp_path).get(core.KEY_PROCESSES)
+
+
+def listed(pid, start) -> dict:
+    return {core.PROCESS_PID: pid, core.PROCESS_START: start}
+
+
+@PI_ONLY
+def test_hook_processes_measured_once(harness, board, hook, tmp_path, scripted):
+    """The env's pid listed with its start, measured once: later events never measure it again."""
+    assert processes_after(hook, tmp_path, 'turn') == [{'pid': 4242, 'start': 777}]
+    scripted.created = 999
+    for event in ('turn', 'heartbeat', 'idle', 'start', 'end'):
+        assert processes_after(hook, tmp_path, event) == [{'pid': 4242, 'start': 777}], event
+    assert scripted.measured == [PID]
+
+
+@PI_ONLY
+@pytest.mark.parametrize('failure', [None, OSError('access denied')], ids=['none', 'raised'])
+def test_hook_processes_start_unreadable(harness, board, hook, tmp_path, scripted, failure):
+    """A measurement that fails lists the pid with start None, never measured again."""
+    scripted.created = failure
+    assert processes_after(hook, tmp_path, 'turn') == [{'pid': 4242, 'start': None}]
+    scripted.created = 777
+    assert processes_after(hook, tmp_path, 'turn') == [{'pid': 4242, 'start': None}]
+    assert processes_after(hook, tmp_path, 'start') == [{'pid': 4242, 'start': None}]
+
+
+@PI_ONLY
+@pytest.mark.parametrize('pid', ['42x', chr(0xB2), '0', '', None], ids=['letter', 'superscript', 'zero', 'empty',
+                                                                       'absent'])
+def test_hook_processes_need_an_ascii_pid(harness, board, hook, tmp_path, scripted, pid):
+    for event in ('start', 'turn', 'end'):
+        assert processes_after(hook, tmp_path, event, pid) is None, event
+    assert scripted.measured == []
+
+
+@PI_ONLY
+def test_hook_processes_two_pids_listed(harness, board, hook, tmp_path, scripted):
+    """Two Pi processes on one session id (a TUI and an editor): both listed, in the order they came."""
+    processes_after(hook, tmp_path, 'turn')
+    assert processes_after(hook, tmp_path, 'turn', str(OTHER_PID)) == [listed(PID, 777), listed(OTHER_PID, 777)]
+    assert processes_after(hook, tmp_path, 'turn') == [listed(PID, 777), listed(OTHER_PID, 777)]
+
+
+@PI_ONLY
+def test_hook_processes_ended_dropped_at_start_and_end(harness, board, hook, tmp_path, scripted):
+    """Another process ended: a turn keeps it (no check there: the hook's budget), start and end drop it; end keeps
+    its own entry (Pi may emit session_shutdown and live on)."""
+    processes_after(hook, tmp_path, 'turn', str(OTHER_PID))
+    scripted.gone = {OTHER_PID}
+    assert processes_after(hook, tmp_path, 'turn') == [listed(OTHER_PID, 777), listed(PID, 777)]
+    assert scripted.checked == []
+    assert processes_after(hook, tmp_path, 'start') == [listed(PID, 777)]
+    processes_after(hook, tmp_path, 'turn', str(OTHER_PID))
+    assert processes_after(hook, tmp_path, 'end') == [listed(PID, 777)]
+    processes_after(hook, tmp_path, 'turn', str(OTHER_PID))
+    scripted.gone = {PID, OTHER_PID}
+    assert [each[core.PROCESS_PID] for each in processes_after(hook, tmp_path, 'end')] == [PID]
+    scripted.gone = set()
+    assert processes_after(hook, tmp_path, 'start', None) == [listed(PID, 777)]  # no pid of its own: others kept
+    scripted.gone = {PID}
+    assert processes_after(hook, tmp_path, 'end', None) is None  # all ended: the key goes
+
+
+@PI_ONLY
+def test_hook_processes_reused_pid_measured_afresh(harness, board, hook, tmp_path, scripted):
+    """An entry with this process's pid that reads GONE at start or end is an earlier process that had the pid (this
+    one runs: it called the hook): replaced by this process's own measurement, never left to read GONE."""
+    processes_after(hook, tmp_path, 'turn')
+    scripted.gone, scripted.created = {PID}, 999
+    assert processes_after(hook, tmp_path, 'turn') == [listed(PID, 777)]  # no check on a turn
+    assert processes_after(hook, tmp_path, 'start') == [listed(PID, 999)]
+    scripted.created = 1001
+    assert processes_after(hook, tmp_path, 'end') == [listed(PID, 1001)]
+    assert scripted.measured == [PID, PID, PID]
+
+
+@PI_ONLY
+def test_hook_processes_doubt_keeps_an_entry(harness, board, hook, tmp_path, scripted):
+    """An entry of another shape is never checked and kept (a takeover reads the list malformed: refused); a check
+    that fails keeps its entry; a `processes` that is no list starts again from this process."""
+    processes_after(hook, tmp_path, 'turn', None)
+    path = core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A))
+    odd = [{'pid': 'x', 'start': 1}, {'pid': True, 'start': None}, {'pid': 0, 'start': None}, {'pid': 6161},
+           {'pid': 6262, 'start': 1.5}, {'pid': -3, 'start': 1}, 'text', None]
+    path.write_text(json.dumps({**state(tmp_path), core.KEY_PROCESSES: [*odd, listed(OTHER_PID, 1)]}), encoding='utf-8')
+    scripted.gone = {OTHER_PID, 6161, 6262}
+    scripted.broken = {OTHER_PID}
+    assert processes_after(hook, tmp_path, 'start') == [*odd, listed(OTHER_PID, 1), listed(PID, 777)]
+    assert scripted.checked == [OTHER_PID] and scripted.measured == [PID]  # the odd ones never checked
+    for shape in ({'pid': 1}, 'text', 4242):
+        path.write_text(json.dumps({**state(tmp_path), core.KEY_PROCESSES: shape}), encoding='utf-8')
+        assert processes_after(hook, tmp_path, 'turn') == [listed(PID, 777)], shape

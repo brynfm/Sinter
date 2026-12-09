@@ -46,9 +46,11 @@ KEY_EXTENSION_SEEN_AT = 'extensionSeenAt'  # STAMP_FORMAT: the hook only; join r
 # mark_digest of the extension's env mark: `start` writes it (no mark: removed), so does any event bringing another
 KEY_EXTENSION_MARK = 'extensionMark'
 KEY_NO_EXTENSION_AT = 'noExtensionAt'  # STAMP_FORMAT: sessions.py refused a caller without the matching mark
+KEY_PROCESSES = 'processes'  # [{PROCESS_PID, PROCESS_START}]: the Pi processes on the row, the hook only (spec D4)
 STATE_KEYS = (KEY_PROJECT, KEY_SEEN_AT, KEY_BUSY, KEY_MODEL, KEY_COST, KEY_NOTIFIED, KEY_SUCCESSOR, KEY_ENDED_AT,
-              KEY_BOUND, KEY_WAKES, KEY_EXTENSION_SEEN_AT, KEY_EXTENSION_MARK, KEY_NO_EXTENSION_AT)
+              KEY_BOUND, KEY_WAKES, KEY_EXTENSION_SEEN_AT, KEY_EXTENSION_MARK, KEY_NO_EXTENSION_AT, KEY_PROCESSES)
 PI_MARK_ENV = 'SINTER_PI_MARK'  # sinter-session index.ts sets it at load (random hex): Pi's shells and the hook inherit it
+PI_PID_ENV = 'SINTER_PI_PID'  # sinter-session index.ts sets it at load: Pi's own pid, for the hook and Pi's shells
 
 
 def mark_digest(mark: str) -> str:
@@ -56,6 +58,8 @@ def mark_digest(mark: str) -> str:
     return hashlib.sha256(mark.encode('utf-8', 'surrogatepass')).hexdigest()
 BOUND_NAME = 'name'  # pi:<role>
 BOUND_TREE = 'tree'  # the row's own worktree
+PROCESS_PID = 'pid'
+PROCESS_START = 'start'  # outside_hook_process.process_creation_time's value; None: it could not be read
 WAKES_DATE = 'date'  # local calendar day
 WAKES_COUNT = 'count'
 COST_OFFSET = 'offset'  # bytes of the session file already parsed

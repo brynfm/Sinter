@@ -359,8 +359,9 @@ def test_state_fixture_round_trip(tmp_path):
     """golden/pi-state.json holds one full state file, every key in STATE_KEYS order; the core writes it back whole."""
     data = fixture()
     assert tuple(data) == core.STATE_KEYS
-    assert len(set(core.STATE_KEYS)) == len(core.STATE_KEYS) == 13
+    assert len(set(core.STATE_KEYS)) == len(core.STATE_KEYS) == 14
     assert set(data[core.KEY_BOUND]) == {core.BOUND_NAME, core.BOUND_TREE}
+    assert all(set(each) == {core.PROCESS_PID, core.PROCESS_START} for each in data[core.KEY_PROCESSES])
     assert set(data[core.KEY_WAKES]) == {core.WAKES_DATE, core.WAKES_COUNT}
     assert set(data[core.KEY_COST]) == {core.COST_OFFSET, core.COST_BY_DAY, core.COST_BY_MONTH_PROVIDER}
     for key in (core.KEY_SEEN_AT, core.KEY_ENDED_AT, core.KEY_EXTENSION_SEEN_AT):

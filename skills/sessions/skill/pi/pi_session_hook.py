@@ -1,6 +1,6 @@
 """Sinter's Pi session hook (Pi sessions spec D3, D5, D6, D8): called by the sinter-session Pi extension, stdlib
-only, never imports sessions.py; its shared rules live in outside_hook_core.py and outside_hook_cost.py, found beside
-this file (Pi's install: <Pi agent dir>/extensions/sinter-session/) or one folder above (the repo and the Claude
+only, never imports sessions.py; its shared rules live in outside_hook_core.py, outside_hook_cost.py and
+outside_hook_process.py, found beside this file (Pi's install: <Pi agent dir>/extensions/sinter-session/) or one folder above (the repo and the Claude
 install keep them above pi/).
 `python -I` puts neither on sys.path: this file does, after the standard library.
 
@@ -10,7 +10,8 @@ CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`
   a placeholder: ruling T7-c; no `bound` while the database binds the row: A-I1; rewritten from the database's
   binding); lines (start, turn only) once per notify key, marked
   after the reply is out; start also marks extensionSeenAt, makes the scratch folder, and names a takeover; idle
-  counts cost (D8) and the model; end (value = the successor's session file, from Pi's targetSessionFile) writes
+  counts cost (D8) and the model; every event lists Pi's process (stage 2 D4: SINTER_PI_PID, start measured once),
+  start and end drop ended ones; end (value = the successor's session file, from Pi's targetSessionFile) writes
   successor (the file's header `id`, else the id in Pi's file name) + endedAt in seenAt's second. Project = the
   session file's header `cwd` (no header yet: the argv cwd, Pi's ctx.cwd; Pi writes the file only with the first
   message, ruling T7-d), a linked tree mapped to its main tree (no git: budget), then sessions_files.project_root's
@@ -43,6 +44,7 @@ for _folder in (_HERE, os.path.dirname(_HERE)):
         sys.path.append(_folder)  # after the standard library: a planted json.py never wins
 import outside_hook_core as core  # noqa: E402
 import outside_hook_cost as cost  # noqa: E402
+import outside_hook_process as process  # noqa: E402
 
 EVENTS = ('start', 'turn', 'heartbeat', 'idle', 'end')
 PATH_EVENT = 'path'
@@ -61,7 +63,9 @@ NEW_LINE = 'Sinter: {count} new for you: run `{prefix} pi session inbox`'
 WORK_LINE = 'Sinter: work cleared: run `{prefix} pi session go --entry j{job}`'
 TAKEOVER_LINE = ('Sinter: the session joined as {name} ended into this one: run '
                  '`{prefix} pi session join --role {role}` to take its role over.')
-END_LOCK_WAIT_S = 0.5  # M2: `end`'s mark is once only, so it outwaits a sessions.py writer longer (1 s hook budget)
+# M2: `end`'s mark is once only, `start` lists the process and drops ended ones (D4): both outwait a sessions.py writer
+# longer (1 s hook budget)
+END_LOCK_WAIT_S = 0.5
 # Pi's session file name `${fileTimestamp}_${sessionId}.jsonl` (session-manager.js newSession, createBranchedSession:
 # toISOString with ':' and '.' as '-'); the id in assertValidSessionId's shape
 SESSION_FILE_NAME = re.compile('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}Z_'
@@ -248,9 +252,9 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
     project = project_of(header.get('cwd') if header is not None else cwd, _home())  # no file yet: ctx.cwd (T7-d)
     if project is not None:
         try:
-            with core.locked(core.lock_file(state), END_LOCK_WAIT_S if event == 'end' else None):
+            with core.locked(core.lock_file(state), END_LOCK_WAIT_S if event in ('start', 'end') else None):
                 return _locked(event, answer, state, folder, project, session_file, value, now, prefix_files, emit,
-                               env.get(core.PI_MARK_ENV) or '')
+                               env)
         except core.LockBusy:
             pass
     read = read_state(state)
@@ -266,11 +270,12 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
 
 def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, session_file: str,
             value: str | None, now: datetime, prefix_files: Iterable[Path],
-            emit: Callable[[dict], None] | None, mark: str = '') -> dict:
+            emit: Callable[[dict], None] | None, env: Mapping[str, str]) -> dict:
     """reply's work under the state lock. Binding unknown (ruling T7-c: damaged, malformed, a placeholder; A-I1: no
     `bound` while the database binds the row): replied bound; the database settles the rewrite: the row bound there ->
     a placeholder `bound` without a tree (path refuses: join again), unbound -> none, the database unreadable ->
     nothing written. A complete `bound` the database lacks (a join before its commit) is kept."""
+    mark = env.get(core.PI_MARK_ENV) or ''
     read = read_state(state)
     unknown = binding_unknown(read) or placeholder(read)
     kept = read if read is not None else {}
@@ -333,12 +338,52 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
             data[core.KEY_SUCCESSOR] = core.row_id(successor, core.PI_PREFIX)
         else:
             data.pop(core.KEY_SUCCESSOR, None)
+    processes = _processes(data, env, event)
+    data.pop(core.KEY_PROCESSES, None)
+    if processes:
+        data[core.KEY_PROCESSES] = processes
     if not (unknown and found is None):  # the binding still unknown: the next event tries again
         core.write_atomic(state, data)
     if bound_of(data) is not None and not placeholder(data):  # A-M4, T4b-N2: made on bind only (join, a bound reply)
         with contextlib.suppress(OSError):
             core.scratch_dir(row).mkdir(parents=True, exist_ok=True)
     return answer
+
+
+def _processes(data: dict, env: Mapping[str, str], event: str) -> list:
+    """The row's Pi processes (stage 2 spec D4), `{pid, start}` each. This process (SINTER_PI_PID; unreadable: none) is
+    added once, its start measured then and never again (failed: None). `start` and `end` check every entry: another
+    pid's GONE is dropped (end keeps this process's own: Pi may emit session_shutdown and live on); one with this pid
+    reading GONE is an earlier process that had the pid (this one runs: it called the hook): measured afresh. Doubt
+    keeps: an entry of another shape is never checked (a takeover reads the list malformed: refused), a check that
+    fails keeps its entry. `processes` no list: from this process again."""
+    own = process.pid_from_text(env.get(core.PI_PID_ENV))
+    listed = data.get(core.KEY_PROCESSES)
+    entries = list(listed) if isinstance(listed, list) else []
+    if event in ('start', 'end'):
+        entries = [each for each in entries if not (_readable(each) and _gone(each))]
+    if own is not None and not any(_readable(each) and each[core.PROCESS_PID] == own for each in entries):
+        try:
+            start = process.process_creation_time(own)
+        except Exception:  # noqa: BLE001 -- a measurement that fails: start unknown, the pid still listed
+            start = None
+        entries.append({core.PROCESS_PID: own, core.PROCESS_START: start if type(start) is int else None})
+    return entries
+
+
+def _readable(entry: object) -> bool:
+    """The hook's own shape: an int pid > 0 (never a bool), start an int or None."""
+    if not isinstance(entry, dict):
+        return False
+    pid, start = entry.get(core.PROCESS_PID), entry.get(core.PROCESS_START, False)
+    return type(pid) is int and pid > 0 and (start is None or type(start) is int)
+
+
+def _gone(entry: dict) -> bool:
+    try:
+        return process.process_state(entry[core.PROCESS_PID], entry[core.PROCESS_START]) is process.State.GONE
+    except Exception:  # noqa: BLE001 -- a check that fails: kept, never dropped on doubt
+        return False
 
 
 def _database(project: Path, row: str, now: datetime) -> tuple[list[tuple[str, str]], str | None] | None:
