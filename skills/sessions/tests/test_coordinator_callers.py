@@ -120,11 +120,15 @@ def test_unavailable_chain_external_add_refused(tmp_path, monkeypatch):
     assert str(refused.value) == external.ADMIN_ONLY
 
 
-def test_run_queue_forged_coordinator_pid_takes_no_coordinator_branch(tmp_path, monkeypatch):
+@pytest.mark.parametrize('drop', [None, 'j1'], ids=['listing', 'drop'])
+def test_run_queue_forged_coordinator_pid_takes_no_coordinator_branch(tmp_path, monkeypatch, drop):
     setting(tmp_path)
     chain(monkeypatch, False)
-    with pytest.raises(Refusal, match="Listing a queue and --drop are the coordinator's"):
-        sessions_work.run_queue(tmp_path, terrain(tmp_path), NOW, 'guns', state_of=alive)
+    with pytest.raises(Refusal) as refused:
+        sessions_work.run_queue(tmp_path, terrain(tmp_path), NOW, 'guns', drop=drop, state_of=alive)
+    assert str(refused.value) == ("Listing a queue and --drop are the coordinator's, and terrain is the coordinator, "
+                                  f'not this session. {BY_PROCESS} To file work for another session: queue SESSION '
+                                  '--job "<one line>" (--text-file for the rest).')  # final review M2
 
 
 def test_register_coordinator_forged_holder_pid_refused(tmp_path, monkeypatch, capsys):

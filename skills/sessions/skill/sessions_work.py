@@ -24,7 +24,7 @@ from sessions_files import (
     asks_on_user, once_saved, stuck_on_user, _input_text, last_job_id, load_session_files, _own_key, _reading,
     SessionFile, _unlink_once_saved, _unlink_text_file_once_saved, _writing)
 from sessions_coordination import (
-    Coordinator, coordinator_process, holder_record, _next_queue_id, own_process, project_coordinator, _queue_data,
+    BY_PROCESS, Coordinator, coordinator_process, holder_record, _next_queue_id, own_process, project_coordinator, _queue_data,
     queued_for, _save_coordinator, say_unavailable)
 from sessions_directory import build_directory, Caller, _holder_name, _mine, _owner_name, _session_caller
 from sessions_resolve import resolve_session
@@ -135,8 +135,8 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
     CLAUDE_PID names runs this command, and holds this conversation or held it before a /clear."""
     if job is None or drop is not None:
         raise Refusal(f"Listing a queue and --drop are the coordinator's, and "
-                      f'{_holder_name(root, coordinator, caller.records)} is the coordinator, not this session. To file '
-                      'work for another session: queue SESSION --job "<one line>" (--text-file for the rest).')
+                      f'{_holder_name(root, coordinator, caller.records)} is the coordinator, not this session. '
+                      f'{BY_PROCESS} To file work for another session: queue SESSION --job "<one line>" (--text-file for the rest).')
     files = load_session_files(caller.root)
     mine, _ = _mine(caller, files)
     own, unavailable = own_process(caller, state_of)

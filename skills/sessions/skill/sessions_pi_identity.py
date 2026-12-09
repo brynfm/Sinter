@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import sessions_process_chain
+from sessions_base import PS
 from sessions_pi_state import RUNS_FOLDER, STATE_ENV
 
 ENV_KEEP: tuple[str, ...] = (
@@ -38,7 +39,6 @@ JOB_PROCESS_ID_LIST = 3  # JobObjectBasicProcessIdList
 ERROR_MORE_DATA = 234
 JOB_LIST_ROOM = 64  # first buffer, in pids; grows on ERROR_MORE_DATA
 JOB_LIST_TRIES = 8
-PS = '/bin/ps'  # full path, fixed env: a worker's PATH or locale never changes the answer
 PS_SECONDS = 2
 # L1 live probe 2026-12-02: app execution aliases start outside the runner's Job Object (owner evidence)
 ALIAS_FOLDER = '\\microsoft\\windowsapps'  # normalized PATH entry or file folder ends so

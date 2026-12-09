@@ -10,6 +10,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+from sessions_base import PS, PS_ENV
 from sessions_strays import _short_name
 
 CHAIN_HOPS_MAX = 64  # parent walk stops here: a loop or a deep tree is never the caller's own chain
@@ -89,9 +90,12 @@ def _posix_parent(pid: int) -> int | None:
         with open(f'/proc/{pid}/stat', encoding='utf-8', errors='replace') as stat:
             # comm (field 2) may hold spaces or ')': fields after the last ')' are state, ppid (field 4), ...
             return int(stat.read().rsplit(')', 1)[1].split()[1])
-    ran = subprocess.run(['ps', '-o', 'ppid=', '-p', str(pid)], capture_output=True, text=True, timeout=10)
+    ran = subprocess.run([PS, '-o', 'ppid=', '-p', str(pid)], capture_output=True, text=True, timeout=10,
+                         env=PS_ENV)
     found = ran.stdout.strip()
-    return int(found) if ran.returncode == 0 and found else None
+    if ran.returncode != 0 or not found.isdigit():  # D1a: a ps that ran and failed is a read error (None)
+        raise OSError(f'ps -p {pid} failed')
+    return int(found)
 
 
 def walk_chain(pid: int, start: int, parent_of: Callable[[int], int | None],
@@ -208,8 +212,8 @@ def _ancestry() -> tuple[Hop, bool]:
     if sys.platform.startswith('linux'):
         return _linux_hop, False
     if sys.platform == 'darwin':
-        ran = subprocess.run(['ps', '-A', '-o', 'pid=,ppid=,comm='], capture_output=True, text=True,
-                             timeout=MAC_PS_SECONDS)
+        ran = subprocess.run([PS, '-A', '-o', 'pid=,ppid=,comm='], capture_output=True, text=True,
+                             timeout=MAC_PS_SECONDS, env=PS_ENV)
         if ran.returncode != 0:
             raise OSError('ps failed')
         return _ps_table(ran.stdout).get, False

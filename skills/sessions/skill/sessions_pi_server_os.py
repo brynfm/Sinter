@@ -19,7 +19,7 @@ import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
 
-from sessions_base import (FILETIME_PER_SECOND, NO_WINDOW, State, _creation_filetime, _kernel32, process_arguments,
+from sessions_base import (FILETIME_PER_SECOND, NO_WINDOW, PS, PS_ENV, State, _creation_filetime, _kernel32, process_arguments,
                            process_creation_time, process_state)
 
 LAUNCH_SECONDS = 60
@@ -132,8 +132,8 @@ def command_argv(pid: int) -> list[str] | None:
     if found is not None or sys.platform != 'darwin':
         return found
     try:
-        done = subprocess.run(['ps', '-ww', '-o', 'args=', '-p', str(pid)], capture_output=True, text=True,
-                              timeout=PS_SECONDS)
+        done = subprocess.run([PS, '-ww', '-o', 'args=', '-p', str(pid)], capture_output=True, text=True,
+                              timeout=PS_SECONDS, env=PS_ENV)  # identity before a kill: never a PATH ps
     except (OSError, subprocess.SubprocessError):
         return None
     return (done.stdout.split() or None) if done.returncode == 0 else None

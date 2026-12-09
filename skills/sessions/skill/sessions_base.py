@@ -85,6 +85,8 @@ DANGLING = ('.claude/session-roles links to {target}, which is missing: restore 
             'state folder.')
 LSTART_FORMAT = '%a %b %d %H:%M:%S %Y'  # macOS `ps -o lstart`, Claude Code's procStart there (CIDE #12)
 PS_SECONDS = 5
+PS = '/bin/ps'  # macOS identity reads: full path, fixed env; a PATH `ps` forged the chain (j260 I1)
+PS_ENV = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}
 NEWER = "This project's sessions database is newer than sessions.py: update Sinter (sinter.py install)."
 LOCK_WAIT_SECONDS = 2.0  # the agreement lock's
 LOCK_STALE_SECONDS = 30  # a lock this old was left by a write that died: no write holds it that long
@@ -562,8 +564,8 @@ def _ps_start(pid: int, run: Callable[..., subprocess.CompletedProcess] = subpro
     """A process's start on macOS, by `ps` in the C locale (English names, as strptime reads them) and in UTC, as
     Claude Code writes procStart."""
     try:
-        done = run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True, timeout=PS_SECONDS,
-                   env={**os.environ, 'LC_ALL': 'C', 'TZ': 'UTC'})
+        done = run([PS, '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True, timeout=PS_SECONDS,
+                   env={**PS_ENV, 'TZ': 'UTC'})
     except (OSError, subprocess.SubprocessError):
         return None
     return _lstart_seconds(done.stdout) if done.returncode == 0 and done.stdout.strip() else None

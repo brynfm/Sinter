@@ -257,7 +257,8 @@ def test_a_macos_procstart_is_utc_in_any_local_zone(monkeypatch):
 
 def ps(output='', error=None):
     def run(argv, **kwargs):
-        assert argv == ['ps', '-o', 'lstart=', '-p', '4242'] and kwargs['env']['LC_ALL'] == 'C' and kwargs['env']['TZ'] == 'UTC'
+        assert argv == ['/bin/ps', '-o', 'lstart=', '-p', '4242']  # j260 I1: never a PATH `ps`
+        assert kwargs['env'] == {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'TZ': 'UTC'}
         if error is not None:
             raise error
         return subprocess.CompletedProcess(argv, 0 if output else 1, stdout=output, stderr='')
