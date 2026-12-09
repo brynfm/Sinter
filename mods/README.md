@@ -4,8 +4,10 @@ Claude Code mods for projects run with /sessions (one Claude session per part of
 handing each other work).
 
 - **guard**: refuses commands that are unsafe in a working tree several sessions share: `git add -A`, a commit
-  of the whole index, a revert that can discard another session's edits, Python started with no program. It acts
-  only in projects /sessions has set up. In every project it refuses a search over a whole drive or home folder
+  of the whole index, a revert that can discard another session's edits. These git rules act only in projects
+  /sessions has set up. In an autonomous project (its CLAUDE.md holds `## Decisions: autonomous project`) it also
+  refuses a push that skips the pre-push secret scan (`--no-verify`, `core.hooksPath`). In every project it refuses
+  Python started with no program, and a search over a whole drive or home folder
   (`find /`, `grep -r x ~`, `Get-ChildItem -Recurse C:\`, Glob or Grep there), which can run for hours and slow the
   whole machine, and says where to look instead. In every project it also refuses `claude` (with `-p` or without:
   a tool call has no terminal, so every run there is headless) without an explicit non-Fable `--model`
