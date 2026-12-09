@@ -81,9 +81,10 @@ TAKEOVER_LINE = ('Sinter: the session joined as {name} ended into this one: run 
 # M2: `end`'s mark is once only, `compact`'s brief has no notify key (nothing retries it), `start` lists the process and drops ended ones (D4): both outwait a sessions.py writer
 # longer (1 s hook budget)
 END_LOCK_WAIT_S = 0.5
+RUN_KEY = 'spend:{month}:{provider}:wind-down:run'  # notify key: this agent run was told the wind-down line
+WIND_DOWN_LEVELS = ('wind-down', 'spent')  # usd_level's levels given the wind-down line (sessions_pi_spend.GATE_LEVELS)
 # Pi's session file name `${fileTimestamp}_${sessionId}.jsonl` (session-manager.js newSession, createBranchedSession:
 # toISOString with ':' and '.' as '-'); the id in assertValidSessionId's shape
-WIND_DOWN_LEVELS = ('wind-down', 'spent')  # usd_level's levels given the wind-down line (sessions_pi_spend.GATE_LEVELS)
 SESSION_FILE_NAME = re.compile('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}Z_'
                                '([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)[.]jsonl')
 
@@ -320,7 +321,7 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
                                                     branch=core.PI_BRANCH.format(role=name[len(core.PI_HARNESS):]))]
         spend = _spend(folder, data, now)
         if spend is not None and spend.level in WIND_DOWN_LEVELS:  # bound or not: a compacted job must still stop
-            answer['lines'].append(cost.wind_down_text(spend.provider, spend.total, spend.cap))
+            answer['lines'].append(spend.line)
     if event in ('start', 'turn'):
         prefix = command_prefix(prefix_files)
         fresh = [(key, kind) for key, kind in keys if key not in notified]
@@ -334,12 +335,21 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
             answer['lines'] = [line for _, line in notices] + _start_scan(folder, row, project, prefix) + answer['lines']
         spend = _spend(folder, data, now)  # every served row, bound or not, prefix or not (j402 D4)
         spend_key = f'spend:{spend.month}:{spend.provider}:warn' if spend is not None else None
-        if spend is not None and spend.level in WIND_DOWN_LEVELS:  # no key: a running job hears it every turn (d164)
-            answer['lines'].append(cost.wind_down_text(spend.provider, spend.total, spend.cap))
+        run_key = RUN_KEY.format(month=spend.month, provider=spend.provider) if spend is not None else None
+        notified = [key for key in notified if not _run_key(key)]  # a new run: told afresh
+        if spend is not None and spend.level in WIND_DOWN_LEVELS:  # every run start (d164); heartbeat: not again
+            answer['lines'].append(spend.line)
+            notified.append(run_key)
         elif spend is not None and spend.level == 'warn' and spend_key not in notified:
-            answer['lines'].append(cost.warn_text(spend.provider, spend.total, spend.cap))
+            answer['lines'].append(spend.line)
             notified.append(spend_key)
-        notified = core.kept_keys(notified, {key for key, _ in keys} | ({spend_key} if spend_key else set()))
+        notified = core.kept_keys(notified, {key for key, _ in keys} | {key for key in (spend_key, run_key) if key})
+    if event == 'heartbeat':  # final review I1: a run crossing wind-down is told once, mid-run (the extension steers)
+        spend = _spend(folder, data, now)  # this heartbeat's cost is counted after the answer: one heartbeat late
+        run_key = RUN_KEY.format(month=spend.month, provider=spend.provider) if spend is not None else None
+        if spend is not None and spend.level in WIND_DOWN_LEVELS and run_key not in notified:
+            answer['lines'].append(spend.line)
+            notified = core.kept_keys(notified + [run_key], {key for key, _ in keys} | {run_key})
     if emit is not None:
         emit(answer)
     data.update({core.KEY_PROJECT: str(project), core.KEY_SEEN_AT: stamp, core.KEY_NOTIFIED: notified})
@@ -386,11 +396,16 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
     return answer
 
 
+def _run_key(key: str) -> bool:
+    """A RUN_KEY of any month and provider."""
+    return key.startswith('spend:') and key.endswith(':wind-down:run')
+
+
 def _spend(folder: Path, data: Mapping[str, Any], now: datetime) -> Spend | None:
     """The row's provider (state `model` before '/') against the level file (folder / core.SPEND_LEVEL_FILE, written by
     sessions_pi_spend): total = its workersUsd + this month's Pi sessions for the provider + `unknown` (counted once).
     None: no model, the provider not capped (local ones never are), the file missing, damaged or of another month, any
-    error (the hook's answer never breaks on it)."""
+    error, the line's text included (M5: the hook's answer never breaks on it)."""
     try:
         model = data.get(core.KEY_MODEL)
         if not isinstance(model, str) or '/' not in model:
@@ -410,7 +425,9 @@ def _spend(folder: Path, data: Mapping[str, Any], now: datetime) -> Spend | None
         sessions = cost.sessions_month(folder / core.SESSIONS_FOLDER, month)
         total = workers + sessions.get(provider, 0.0) + (sessions.get(cost.UNKNOWN_PROVIDER, 0.0)
                                                          if provider != cost.UNKNOWN_PROVIDER else 0.0)
-        return Spend(cost.usd_level(total, cap, warn_usd, wind_down_usd), provider, total, cap, month)
+        level = cost.usd_level(total, cap, warn_usd, wind_down_usd)
+        line = cost.wind_down_text(provider, total, cap) if level in WIND_DOWN_LEVELS             else cost.warn_text(provider, total, cap) if level == 'warn' else ''
+        return Spend(level, provider, total, cap, month, line)
     except Exception:  # noqa: BLE001 -- a spend line is advisory: never break the hook's answer
         return None
 
@@ -478,6 +495,7 @@ class Spend(NamedTuple):
     total: float
     cap: float
     month: str  # core.COST_MONTH_FORMAT
+    line: str  # the level's line, built under _spend's try; '' at ok
 
 
 def _database(project: Path, row: str, now: datetime) -> Snapshot | None:

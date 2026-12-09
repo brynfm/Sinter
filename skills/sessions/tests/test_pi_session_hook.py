@@ -1685,7 +1685,7 @@ def test_turn_wind_down_line_every_turn(harness, joined, hook, tmp_path):
     spend_entry(tmp_path, 0.0)
     call(hook, harness, tmp_path, 'heartbeat')
     assert call(hook, harness, tmp_path, 'turn')['lines'][-1] == WIND_DOWN_90
-    assert call(hook, harness, tmp_path, 'turn')['lines'] == [WIND_DOWN_90]  # no key: a running job keeps hearing it
+    assert call(hook, harness, tmp_path, 'turn')['lines'] == [WIND_DOWN_90]  # each run's start hears it
     assert call(hook, harness, tmp_path, 'start')['lines'][-1] == WIND_DOWN_90
     spend_levels(tmp_path, anthropic=(100.0, 100.0))  # spent: the same line
     assert call(hook, harness, tmp_path, 'turn')['lines'] == ["Pi paid spend at 100% of anthropic's cap: " + STOP]
@@ -1832,3 +1832,35 @@ def test_provider_of_a_slashed_model_id_gated(harness, joined, hook, tmp_path):
     caller = sessions_outside.OutsideCaller(tmp_path, CHAT_A, core.row_id(CHAT_A, core.PI_PREFIX),
                                             harness.name(ROLE), state=root)
     assert sessions_pi_spend.go_gate(caller, NOW) == line  # go: STOP
+
+
+@PI_ONLY
+def test_heartbeat_tells_a_running_job_once(harness, joined, hook, tmp_path):
+    """Final review I1: a run crossing wind-down hears it at its next heartbeat, once a run; the next run's start
+    tells it again and that run's heartbeats stay silent."""
+    spend_entry(tmp_path, 0.0)
+    call(hook, harness, tmp_path, 'heartbeat')  # the model
+    call(hook, harness, tmp_path, 'turn')  # the briefing
+    for workers in (10.0, 80.0):  # ok, warn: no heartbeat line
+        spend_levels(tmp_path, anthropic=(workers, 100.0))
+        assert call(hook, harness, tmp_path, 'heartbeat')['lines'] == []
+    spend_levels(tmp_path, anthropic=(90.0, 100.0))
+    assert call(hook, harness, tmp_path, 'heartbeat')['lines'] == [WIND_DOWN_90]
+    assert call(hook, harness, tmp_path, 'heartbeat')['lines'] == []
+    assert f'spend:{SPEND_MONTH}:anthropic:wind-down:run' in state(tmp_path)[core.KEY_NOTIFIED]
+    assert call(hook, harness, tmp_path, 'turn')['lines'] == [WIND_DOWN_90]  # the next run
+    assert call(hook, harness, tmp_path, 'heartbeat')['lines'] == []  # told at its start
+
+
+@PI_ONLY
+def test_spend_text_failure_keeps_the_answer(harness, joined, hook, tmp_path):
+    """Final review M5: a line that cannot be built (an absurd cap: its percent overflows) drops the line only."""
+    spend_entry(tmp_path, 0.0)
+    call(hook, harness, tmp_path, 'heartbeat')
+    (tmp_path / 'pi-state' / core.SPEND_LEVEL_FILE).write_text(json.dumps({'month': SPEND_MONTH, 'providers': {
+        'anthropic': {'workersUsd': 90.0, 'capUsd': 1e-320, 'warnUsd': 0.0, 'windDownUsd': 0.0}}}), encoding='utf-8')
+    answer = call(hook, harness, tmp_path, 'turn')
+    assert answer['bound'] is True and spend_lines(answer) == []
+    assert answer['lines'][0].startswith("Sinter: this session is on the project's board as ")
+    for event in ('compact', 'heartbeat'):
+        assert spend_lines(call(hook, harness, tmp_path, event)) == []

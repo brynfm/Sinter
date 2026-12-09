@@ -387,6 +387,21 @@ def test_heartbeat_only_after_60s(tmp_path):
     assert pi.calls()[1] == pi.head('heartbeat')
 
 
+@needs_node
+def test_heartbeat_lines_steered_once_a_run(tmp_path):
+    """Final review I1: a heartbeat reply's lines (the hook's wind-down line) steer into the running run, once a run;
+    a new run (before_agent_start) may be told again; a heartbeat without lines sends nothing."""
+    pi = FakePi(tmp_path)
+    later = {'do': 'clock', 'add': 60_001}
+    told = {'stdout': pi.reply(lines=('wind down',))['stdout']}
+    out = pi.run([turn(), later, turn_end(), scenario({'*': told}), later, turn_end(), later, turn_end(), turn(),
+                  later, turn_end()], {'*': pi.reply()})
+    steer = {'instance': 0, 'options': {'deliverAs': 'steer'},
+             'message': {'customType': 'sinter', 'content': 'wind down', 'display': True}}
+    assert [call[0] for call in pi.calls()] == ['turn', 'heartbeat', 'heartbeat', 'heartbeat', 'turn', 'heartbeat']
+    assert out['sent'] == [steer, steer]  # the first run's second and third heartbeats: once; the next run's: again
+
+
 # --- path fence (D6) ---
 
 @needs_node

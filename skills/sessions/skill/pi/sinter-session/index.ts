@@ -308,6 +308,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   let rejoined = false; // a board join or leave was judged: once it ran, the place is asked again
   let woken = false; // this run was started or joined by a Sinter wake
   let wakeQueued = false; // a wake sent as nextTurn waits for the next run: a settle before it keeps `woken`
+  let steered = false; // a heartbeat's lines steered into this run (once a run: final review I1)
   let guard: Promise<Guard | string> | undefined; // the copies, kept once loaded; a string = why this try failed
   const opened = new Set<string>(); // tools whose crash breaker is open and was told
   void loadGuard(); // at load, so the copies come from the install index.ts came from; a failure is tried at each use
@@ -683,6 +684,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
       if (started?.messageType === "custom" && started.message?.customType === CUSTOM_TYPE) woken = true;
       wakeQueued = false; // a queued wake rides this run
       located = false;
+      steered = false;
       remember(ctx);
       const reply = ask("turn", ctx);
       arm(reply);
@@ -697,7 +699,13 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   pi.on("turn_end", (_event, ctx) => {
     try {
       remember(ctx);
-      if (Date.now() - lastCallAt > HEARTBEAT_MS) arm(ask("heartbeat", ctx));
+      if (Date.now() - lastCallAt <= HEARTBEAT_MS) return;
+      const reply = ask("heartbeat", ctx);
+      arm(reply);
+      if (steered || reply === undefined || reply.lines.length === 0) return; // the wind-down line, once a run
+      steered = true;
+      const content = reply.lines.join("\n");
+      pi.sendMessage({ customType: CUSTOM_TYPE, content, display: true }, { deliverAs: "steer" });
     } catch {
       // nothing
     }
