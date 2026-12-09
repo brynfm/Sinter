@@ -13,11 +13,10 @@ CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`
   counts cost (D8) and the model; every event lists Pi's process (stage 2 D4: SINTER_PI_PID, start measured once;
   an ended entry with its pid replaced), start and end drop ended ones; end (value = the successor's session file,
   from Pi's targetSessionFile) writes successor (the file's header `id`, else the id in Pi's file name) + endedAt in
-  seenAt's second. Project = the
-  session file's header `cwd` (no header yet: the argv cwd, Pi's ctx.cwd; Pi writes the file only with the first
-  message, ruling T7-d), a linked tree mapped to its main tree (no git: budget), then sessions_files.project_root's
-  walk; a folder without the agreement: nothing written. Database read-only through the core; unreadable: no lines,
-  `pending` true (A-M2); a failure anywhere: no lines, no block.
+  seenAt's second. Project = the session file's header `cwd` (no header yet: the argv cwd, Pi's ctx.cwd; Pi writes
+  the file only with the first message, ruling T7-d), a linked tree mapped to its main tree (no git: budget), then
+  sessions_files.project_root's walk; a folder without the agreement: nothing written. Database read-only through
+  the core; unreadable: no lines, `pending` true (A-M2); a failure anywhere: no lines, no block.
 - path (value = the raw write/edit path): binding from the state file only, never the database (R5). Unbound: exit 0,
   nothing printed (the path left as Pi has it). Bound: exit 0 + the resolved absolute path (UTF-8), or exit 2 + the
   reason. Fails closed by design: damaged state, malformed `bound`, no tree, a deny root that cannot be found, any
@@ -71,7 +70,7 @@ VERSION_NOTICE = ('Sinter: Pi {found} is outside the tested {from} to below {bel
 VERSION_UNKNOWN = '(version unknown)'  # VERSION_NOTICE's {found} when Pi's version is missing or empty
 VERSION_UNREADABLE = '(unreadable version)'  # ... when the text is no version shape: outside text never reaches the model
 VERSION_RAW_MAX = 64  # longer environment text is never parsed or shown
-VERSION_SHOWN = re.compile(r'[0-9A-Za-z.+-]{1,40}')  # the only text the notice and its notify key repeat
+VERSION_SHOWN = re.compile(r'[0-9A-Za-z.+-]{1,40}')  # notice and key repeat only this shape, PI_VERSION read
 PI_VERSION = re.compile(r'v?([0-9]{1,9})[.]([0-9]{1,9})[.]([0-9]{1,9})(?:[-+].*)?', re.DOTALL)
 NEW_LINE = 'Sinter: {count} new for you: run `{prefix} pi session inbox`'
 WORK_LINE = 'Sinter: work cleared: run `{prefix} pi session go --entry j{job}`'
@@ -458,16 +457,16 @@ def _start_notices(found: Snapshot | None, bound: bool, version: str | None) -> 
         notices.append((f"hint:{','.join(roles)}", UNBOUND_HINT.format(roles=text)))
     outside = _version_outside(version)
     if outside is not None:
-        key, found = outside
-        notices.append((f'version:{key}', VERSION_NOTICE.format(found=found, **{'from': _dotted(core.PI_TESTED_FROM)},
+        key, shown = outside
+        notices.append((f'version:{key}', VERSION_NOTICE.format(found=shown, **{'from': _dotted(core.PI_TESTED_FROM)},
                                                                 below=_dotted(core.PI_TESTED_BELOW))))
     return notices
 
 
 def _version_outside(version: str | None) -> tuple[str, str] | None:
     """None: Pi's version (outside text: the extension's environment) is inside the tested range. Else (notify key text,
-    the text the notice names): only text of the VERSION_SHOWN shape is repeated, else a fixed word; the length is capped
-    before any parse."""
+    the text the notice names): only text of the VERSION_SHOWN shape that PI_VERSION reads is repeated (T6-N1), else a
+    fixed word; the length is capped before any parse."""
     raw = version or ''
     if len(raw) > VERSION_RAW_MAX:
         return 'unreadable', VERSION_UNREADABLE
@@ -477,7 +476,9 @@ def _version_outside(version: str | None) -> tuple[str, str] | None:
     if VERSION_SHOWN.fullmatch(text) is None:
         return 'unreadable', VERSION_UNREADABLE
     parsed = PI_VERSION.fullmatch(text)
-    if parsed is not None and core.PI_TESTED_FROM <= tuple(int(part) for part in parsed.groups()) < core.PI_TESTED_BELOW:
+    if parsed is None:
+        return 'unreadable', VERSION_UNREADABLE
+    if core.PI_TESTED_FROM <= tuple(int(part) for part in parsed.groups()) < core.PI_TESTED_BELOW:
         return None
     return text, text
 
