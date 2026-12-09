@@ -24,6 +24,12 @@ describe('a shell command writing the sessions database outside sessions.py is r
     ["python - <<'EOF'", 'import sessions_store', 'EOF'].join(NEWLINE),
     'echo import sessions_store | python',
     ['C:', 'Python313', 'python.exe -c "import sessions_store"'].join(BACKSLASH),
+    // (b) combined short flags, a value with no space, the windowed interpreter
+    'python -Ic "import sessions_store"',
+    'python -Bc "import sessions_store"',
+    'python -c"import sessions_store"',
+    'pythonw -c "import sessions_store"',
+    'py -3 -Ic "import sessions_store"',
   ]
   for (const text of refused) {
     test(`refuses: ${JSON.stringify(text)}`, () => expect(dbWrite(text)).toBe(REFUSAL))
@@ -54,6 +60,16 @@ describe('a shell command writing the sessions database outside sessions.py is r
   ]
   for (const text of allowed) {
     test(`allows: ${JSON.stringify(text)}`, () => expect(dbWrite(text)).toBeNull())
+  }
+
+  // T7-N2: the inline Python forms bound their gaps; one 200 KB line stays linear (was seconds, quadratic).
+  const long = (unit: string) => 'import sessions_store ' + unit.repeat(Math.ceil(200_000 / unit.length))
+  for (const unit of ['python3.12.1.1 -q ', 'python ', '|  python3.1.1.1.1']) {
+    test(`a 200 KB line of ${JSON.stringify(unit)} finishes under a second`, () => {
+      const started = Date.now()
+      dbWrite(long(unit))
+      expect(Date.now() - started).toBeLessThan(1000)
+    })
   }
 })
 

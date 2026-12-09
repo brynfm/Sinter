@@ -40,12 +40,14 @@ const FILE_WRITES = [
 ]
 // Shell text adds the bare word: the sqlite3 CLI, the module, PowerShell SQLite modules.
 const WRITES = [/sqlite/, ...FILE_WRITES]
-// `python -c` (options between allowed), `python -` / `python <` (stdin, heredoc), a pipe into python or py; the `py`
-// launcher only at a command's start (`rg --type py -c` is a search). Separators `;` `&` `|` newline end a command.
+// `python -c` (options between allowed; `-c` alone, combined `-Ic`, or its value unspaced `-c"..."`), `python -` /
+// `python <` (stdin, heredoc), a pipe into python or py; `pythonw` too; the `py` launcher only at a command's start
+// (`rg --type py -c` is a search). Separators `;` `&` `|` newline end a command. Each gap stops at 200 characters:
+// unbounded, one 200 KB line took seconds (quadratic backtracking).
 const INLINE_PYTHON = [
-  /python[0-9.]*(?:\.exe)?\b[^;&|\n]*?\s(?:-c\b|-(?=\s|$)|<)/,
-  /(?:^|[;&|(\n])\s*py(?:\.exe)?\s[^;&|\n]*?(?:-c\b|-(?=\s|$)|<)/,
-  /\|\s*(?:\S*?python[0-9.]*(?:\.exe)?|py)(?=\s|$)/,
+  /python[0-9.]*w?(?:\.exe)?\b[^;&|\n]{0,200}?\s(?:-[a-z]*c|-(?=\s|$)|<)/,
+  /(?:^|[;&|(\n])\s*py(?:\.exe)?(?=\s)[^;&|\n]{0,200}?\s(?:-[a-z]*c|-(?=\s|$)|<)/,
+  /\|\s*(?:\S{0,200}?python[0-9.]*w?(?:\.exe)?|py)(?=\s|$)/,
 ]
 const SESSIONS_IMPORT = /(?:import|from)\s+sessions_/
 const SESSIONS_PY = /sessions\.py/
