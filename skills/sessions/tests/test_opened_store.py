@@ -293,3 +293,14 @@ def test_stale_opening_is_listed_and_frees_its_name(tmp_path):
         again = opened.record_opening(conn, SID_C, 'scout', None, 'console', 'opus', sessions._stamp(late), ())
         assert opened.stale_opening(conn, late) == [number]  # the new one is not stale
     assert row(tmp_path, SID_C)['id'] == again
+
+
+def test_stale_opening_with_a_live_conversation_still_holds_its_name(tmp_path):
+    put_file(tmp_path, SID_A, 'Lead.')
+    opening(tmp_path)  # scout: opening, its conversation stuck on a prompt
+    late = sessions._stamp(OPENED_AT + timedelta(minutes=opened.OPEN_START_MINUTES, seconds=1))
+    with writing(tmp_path) as conn:
+        with pytest.raises(opened.NameTaken):
+            opened.record_opening(conn, SID_C, 'scout', None, 'console', 'opus', late, {SID_B})
+        again = opened.record_opening(conn, SID_C, 'scout', None, 'console', 'opus', late, {SID_D})  # not live: free
+    assert row(tmp_path, SID_C)['id'] == again

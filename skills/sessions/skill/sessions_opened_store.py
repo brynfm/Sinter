@@ -49,14 +49,16 @@ def brief_copy(project: Path, uuid: str) -> Path:
 
 def _holder(conn: sqlite3.Connection, name: str, cutoff: str, is_live: Callable[[str], bool],
             besides: int | None = None) -> sqlite3.Row | None:
-    """The opened row, other than `besides`, holding this name (casefold): 'opening', not stale; or 'running' with
-    `is_live` true of its conversation (a closed one frees its name; review I1)."""
-    rows = conn.execute("SELECT id, conversation_id, opened_state, name FROM sessions WHERE opened_state = 'running' "
-                        "OR (opened_state = 'opening' AND opened_at >= ?)", (cutoff,)).fetchall()
+    """The opened row, other than `besides`, holding this name (casefold): 'opening', not stale; or 'opening' past the
+    cutoff or 'running' with `is_live` true of its conversation (a closed one frees its name; review I1, M1: a child
+    stuck on a prompt keeps it)."""
+    rows = conn.execute("SELECT id, conversation_id, opened_state, opened_at, name FROM sessions "
+                        "WHERE opened_state IN ('running', 'opening')").fetchall()
     wanted = name.strip().casefold()
     return next((found for found in rows
                  if found['id'] != besides and (found['name'] or '').strip().casefold() == wanted
-                 and (found['opened_state'] == 'opening' or is_live(found['conversation_id']))), None)
+                 and ((found['opened_state'] == 'opening' and found['opened_at'] >= cutoff)
+                      or is_live(found['conversation_id']))), None)
 
 
 def record_opening(conn: store.Connection, conversation_id: str, name: str, parent_key: int | None, route: str,
