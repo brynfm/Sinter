@@ -7,8 +7,8 @@ import sessions
 import sessions_opened_store as opened
 import sessions_store as store
 from helpers import NOW, SID_A, SID_B, SID_C, SID_D, crew, jsonl, me, project, put_file, request, seen_all, title, \
-    write_record, write_transcript
-from sessions import State
+    with_spaces, write_record, write_transcript
+from sessions import Space, State
 
 STALE = sessions._stamp(NOW - timedelta(minutes=opened.OPEN_START_MINUTES, seconds=1))  # did not start, at NOW
 FRESH = sessions._stamp(NOW - timedelta(minutes=1))
@@ -155,3 +155,29 @@ def test_json_marks_a_session_opened_in_a_terminal_tab(tmp_path):
     bar, = [entry for entry in data['closedBars'] if entry['id'] == SID_D]
     assert gone['terminalTab'] is True and bar['terminalTab'] is True
     assert not any('terminalTab' in entry for entry in data['sessions'])  # terrain's console, guns never opened
+
+
+def test_nest_places_a_parent_loop_once_and_a_self_parent_at_the_top():
+    """Ledger T4-m1: nest()'s loop and self-parent branches."""
+    import sessions_nesting as nesting
+    first = nesting.BoardEntry(SID_A, SID_B, 'running', 'first')  # A under B, B under A: a loop
+    second = nesting.BoardEntry(SID_B, SID_A, 'running', 'second')
+    alone = nesting.BoardEntry(SID_C, SID_C, 'running', 'alone')  # its own parent: top level, in its own order
+    top = nesting.BoardEntry(SID_D, None, None, 'top')
+    assert [(entry.item, depth) for entry, depth in nesting.nest([alone, first, second, top])] == [
+        ('alone', 0), ('top', 0), ('first', 0), ('second', 1)]
+
+
+def test_a_child_nests_inside_its_space_with_its_asks_lines(tmp_path):
+    """Ledger T4-m1: spaces mode nests as the plain board; every line of the child's block (its run line too) sits one
+    level deeper."""
+    registered_crew(tmp_path)
+    put_file(tmp_path, SID_C, 'Ground.', asks=[{'id': 1, 'run': 'make maps', 'why': 'the maps need a rebuild',
+                                                'at': '2026-10-06T19:50:00Z'}])
+    with_spaces(tmp_path, Space('Game', 'the play itself.', ('guns', 'terrain')))
+    lines = board(tmp_path).splitlines()
+    game = at(lines, '[Game] ')
+    guns = at(lines, 'guns (')
+    assert game < guns and lines[guns + 1].startswith('  terrain (')
+    assert '    run: make maps' in lines[guns + 2:guns + 4]
+    assert at(lines, '[No space] ') > guns and at(lines, 'ships (') > at(lines, '[No space] ')

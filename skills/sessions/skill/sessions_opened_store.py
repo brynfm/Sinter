@@ -25,7 +25,7 @@ OPENED_DIR = 'opened'  # in FILES_DIR: each opened session's brief, <uuid>.md
 
 
 class NameTaken(Exception):
-    """record_opening: a running or opening opened session holds the name."""
+    """record_opening: an opening, or a live running, opened session holds the name."""
 
 
 def add_columns(conn: sqlite3.Connection, definitions: Iterable[str]) -> None:

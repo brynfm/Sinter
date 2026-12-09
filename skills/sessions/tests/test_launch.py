@@ -12,6 +12,7 @@ import pytest
 import sessions
 import sessions_launch as launching
 import sessions_opened_store as opened
+import sessions_store as store
 from helpers import SID_A, SID_B, SID_C, SID_D, WINDOWS, jsonl, live_record, project, title, write_transcript
 
 STAMP = '2026-12-09T10:00:00Z'
@@ -272,3 +273,22 @@ def test_the_close_prompt_survives_a_closed_input(tmp_path):
         raise EOFError
 
     assert launching.run_launch(tmp_path, {}, SID_B, start=lambda: 1, ask=ask, interactive=True) == 1
+
+
+@pytest.mark.parametrize('error, code, said', [
+    (sessions.Refusal('scout is still starting: wait.'), 2, 'scout is still starting: wait.'),
+    (sessions.WriteFailed('sessions.db could not be written: the disk is full.'), 1, 'the disk is full'),
+    (store.StoreReadOnly(Path('/home/u/.claude/sessions.db'), 'attempt to write a readonly database'), 1,
+     'is read-only here'),
+])
+def test_a_refusal_or_unwritable_store_says_its_line_before_the_close_prompt(tmp_path, capsys, error, code, said):
+    """Ledger T2-RR-m1: the command's own words (as sessions.py main says them), never a traceback, in a window the
+    user did not start by hand; then the window waits."""
+    asked = []
+
+    def start():
+        raise error
+
+    assert launching.run_launch(tmp_path, {}, SID_B, start=start, ask=asked.append, interactive=True) == code
+    out, err = capsys.readouterr()
+    assert said in out and 'Traceback' not in err and asked == ['Press Enter to close this window.']

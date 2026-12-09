@@ -26,9 +26,10 @@ from pathlib import Path
 from typing import Any
 
 import sessions_opened_store as opened
+import sessions_store as store
 import sessions_usage_probe
 from sessions_opened_store import brief_copy  # open imports it from here too
-from sessions_base import config_root, find_transcript, process_state, State
+from sessions_base import config_root, find_transcript, process_state, Refusal, State, unwritable_line, WriteFailed
 from sessions_board import run_state
 from sessions_fable import is_fable
 from sessions_files import _reading, project_root
@@ -252,7 +253,8 @@ def run_launch(root: Path, env: Mapping[str, str], uuid: str, *, start: Callable
     """`launch <uuid>`: in the project its terminal started in (cwd). Stdin no terminal (an agent's shell running the
     manual line): NOT_A_TERMINAL, exit 1, nothing started: OPEN_LAUNCH and OPEN_RESUME may start a model for a real
     terminal only (final review M2). The window closes when this process ends: a failure (non-zero exit, an
-    exception: its traceback first) waits for Enter, so its words stay readable (review I1). A failure while
+    exception: its traceback first; a refusal or unwritable store: its one line) waits for Enter, so its words stay
+    readable (review I1). A failure while
     sessions.py imports, before this runs, still closes at once. `start`, `ask`, `interactive`: the tests' seams."""
     if not (_stdin_is_terminal() if interactive is None else interactive):
         print(NOT_A_TERMINAL)
@@ -262,6 +264,13 @@ def run_launch(root: Path, env: Mapping[str, str], uuid: str, *, start: Callable
     code = 1
     try:
         code = begin()
+        return code
+    except Refusal as refusal:  # sessions.py main's words and codes (ledger T2-RR-m1): no traceback for these
+        print(refusal)
+        code = 2
+        return code
+    except (WriteFailed, store.StoreReadOnly) as error:
+        print(unwritable_line(error) or error)
         return code
     except Exception:
         traceback.print_exc()
