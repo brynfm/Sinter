@@ -33,7 +33,7 @@ handing each other work).
   colour theme in the board's palette, with JetBrains Mono. It runs where Claude Code runs (on a remote host,
   there); the fonts go where VS Code runs. The board is one page, `<project>/.claude/session-roles/dashboard/index.html`
   (workspace style: the folder's), written by the coordinator: VS Code shows it in Sinter's side bar; elsewhere (a
-  terminal, the desktop app's Code tab) open it in a browser; never build another.
+  terminal, the desktop app's Code tab) open it in a browser; Claude Code on the web has none; never build another.
 
 ## Needs
 

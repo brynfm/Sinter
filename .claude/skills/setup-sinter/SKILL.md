@@ -3,7 +3,7 @@ name: setup-sinter
 description: Use when the user asks to set up or install Sinter on this machine, or is given Sinter's repository link and asked to install it; never for Sinter development.
 ---
 
-# setup-sinter: install Sinter on a colleague's machine, guided
+# setup-sinter: install Sinter on this machine, guided
 
 Session folder holds `sinter.py` -> `<sinter>` = it; else read `elsewhere.md` beside this file first (where Sinter is,
 location, sandbox stop). Doctor fields are jq-style: `.claude_dir.record_machine` = that key of `doctor --json`.
@@ -149,7 +149,7 @@ Run, once the plan shows no unanswered `edited` line:
 - `N userConfig options not yet set` after a plugin install: optional settings, nothing to do now (`/plugin configure
   <plugin>` later); say so.
 - Reload once, after the plugins (not at the apply's reload line): VS Code "Developer: Reload Window" in each window;
-  a terminal or Desktop's Code tab: a new session (`/reload-plugins` can miss a new mod).
+  a terminal: a new session (`/reload-plugins` can miss a new mod); Desktop's Code tab: the same, not yet checked.
 - `<py> "<sinter>/sinter.py" status` until it reads "This machine matches Sinter.". Each `here but unknown to Sinter` path
   (their own skills, hooks, agents) they keep: `<py> "<sinter>/sinter.py" keep-local "<path>"` (sandboxed: their terminal).
   `recorded but missing here: settings:...`: INSTALL.md step 7.
@@ -177,5 +177,6 @@ Then, each its own line:
 - Why a team of sessions, honestly: README, "What the session team costs and buys" (one line from it; the full set is
   the default, any piece declinable).
 - Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the
-  coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build another.
+  coordinator (no coordinator mod: `sessions.py board --publish --loop`); VS Code shows it in Sinter's side bar,
+  elsewhere open it in a browser, Claude Code on the web has none; never build another.
 - "Start your first project now: say "new project" in an empty folder." An existing project: `/sessions` there.

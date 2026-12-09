@@ -30,8 +30,8 @@ Your own bits on a kind list: a kind list holds no profile (the profile rule's l
 folder of yours. Put yours in `<sinter>/machine.local.json` (gitignored) with `"base"` naming the kind, and install with
 `--machine <kind>`: the file lies over that list, each key it names replacing the list's (a list whole, an object key by
 key). `install --sandbox` records the sandbox rule there; `adopt` writes a key there when the file names it, else into
-the kind list. `"canary": true` there marks the one machine that installs each update first (README, "Home machine
-first"); leave it out everywhere else. An example, placeholders in angle brackets:
+the kind list. `"canary": true` there marks the one machine that installs each update first (README, "Updates are proven
+on one machine first"); leave it out everywhere else. An example, placeholders in angle brackets:
 
 ```json
 {
@@ -42,6 +42,8 @@ first"); leave it out everywhere else. An example, placeholders in angle bracket
   "settings": {"permissions": {"additionalDirectories": ["{claude}", "<a scratch folder>"]}}
 }
 ```
+
+The profile is yours: set each value to how you work.
 
 3. `python "<sinter>/sinter.py" install --machine <name> --root "<folder>"` (or `--machine-file`). Read the plan.
 4. `python "<sinter>/sinter.py" install --machine <name> --root "<folder>" --apply` (the plan's last line prints it).
@@ -116,8 +118,8 @@ first"); leave it out everywhere else. An example, placeholders in angle bracket
 
 ## A machine with an older install
 
-An install made before the rename keeps its state under the old folder names. Pull first, then migrate and install in
-one sitting, from a terminal, with every Claude window, VS Code and Antigravity closed.
+An install made under the old name, CIDE, keeps its state folders and settings under that name. Pull first, then
+migrate and install in one sitting, from a terminal, with every Claude window, VS Code and Antigravity closed.
 
 1. `python "<sinter>/sinter.py" migrate` shows the plan and changes nothing.
 2. `python "<sinter>/sinter.py" migrate --apply` takes saved copies first, then moves state and settings to the new names.
@@ -144,7 +146,7 @@ pack of its skills. Build the pack: `python sinter.py chat-pack` in a clone writ
 the Sinter folder. Install it as its `HOW-TO.md` (`chat/HOW-TO.md` here) says; that file also lists the skills and what
 to turn on in chat first. A Claude Code cloud session can also take the skills by install, as the next section says.
 
-The desktop app's Code tab is Claude Code, not chat: it takes the full install above. Its board opens in a browser;
+The desktop app's Code tab is Claude Code; it takes the full install above. Its board opens in a browser;
 where the coordinator mod does not write it, step 5's `sessions.py board --publish --loop` does. Whether the mod loads
 in the Code tab is not yet checked.
 

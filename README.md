@@ -5,12 +5,96 @@
 
 # Sinter
 
-Sinter turns Claude Code into a small team that works the same way on every machine you use. Each part of a project gets
-its own Claude session with a clear role, a coordinator session keeps them in step, and nothing counts as done until a
-check proves it.
+Sinter is a setup kit for Claude Code. It adds guards that refuse commands known to be costly, a test runner that
+runs only the tests a change can affect, handovers that carry across a compacted conversation, and, for a project, a
+team of Claude sessions with a coordinator and a board. It installs from a plan you approve, backs up what it
+replaces, and uninstalls with `sinter.py uninstall`.
 
-It suits anyone directing a project with Claude, on their own or in a small team, who wants the work organised and
-checked.
+## Is it worth installing?
+
+For a person, or an agent asked to judge this repository. The checks in the table name the file that does each one,
+so you can read it before installing anything.
+
+### What code enforces
+
+These act whatever the model decides. The first three exist because of a recorded failure.
+
+| Check | What it does | Why it exists | Where |
+| --- | --- | --- | --- |
+| Python with no program | Refused | One such tool call wrote 266 GB of error output until the disk was full (2026-09-30) | `mods/guard/hooks/rules.ts` |
+| Search over a whole drive or home folder | Refused | Three such searches ran 3 to 4 hours after their agents had ended and made every test on the machine about six times slower (2026-10-30) | `mods/guard/hooks/drivesearch.ts` |
+| Helper agent past its context cap | Warned near the cap, then its tool calls are refused | Agents ran to 313k to 335k tokens against a 250k limit that was only written in their instructions | `mods/guard/hooks/cap.ts` |
+| Conversation compacted | The handover note the model wrote beforehand is fed back in, to that conversation only | Compaction drops detail the next step needs | `hooks/compact-handoff.py` |
+| Install | Shows a plan and changes nothing until `--apply`; backs up what it replaces; ends with `Check: pass` or `Check: FAIL`; `uninstall` puts your own files back | | `sinter.py` |
+| Releases | This repository receives only versions that one test machine installed with `Check: pass` first | | `sinterlib/proven.py` |
+
+The first three need the guard mod, which loads as a Claude Code plugin. A sandboxed session that cannot load plugins
+runs without them. The guard reads the command's text: what it cannot read, such as a path held in a variable, passes.
+The context cap lets a call through when the cap's own check fails. The handover is only as good as the note the
+model wrote.
+
+Sinter's own suite holds more than 8,000 automated tests (counted 2026-12-09), in `tests/`, `skills/*/tests/` and
+`mods/*/tests/`.
+
+### What is advice
+
+The rules in `rules/` are instructions the model is asked to follow. Nothing refuses a breach unless the table above
+lists it. Some describe a way of working that you may not share. Setup lists seven and asks which to drop: how much
+process work gets by its risk, writing style, programming language choice, usage pacing, AI credit in commits, where
+changeable values live, and when conversations compact. The rest are kept: agent models and effort, testing, heavy
+work, Python use and your profile.
+
+The test runner (`skills/testing/skill/testing.py`) sits between the two. Given a path map the project keeps in
+`.claude/tests.json`, it runs only the tests a change can affect, runs the whole suite when asked with `--full`, and
+reuses a pass on unchanged code. The rules ask the model to use it and to keep the whole suite for milestones;
+nothing forces a session to call it.
+
+### What install changes
+
+Install writes into your Claude config folder: a global `CLAUDE.md` built from the rules, the skills, the hooks and
+settings values. It adds Sinter's plugins and, where VS Code is present, its extensions. The plan lists every file
+and setting before anything changes, your own `CLAUDE.md` and replaced settings are backed up, and `uninstall` puts
+them back. It needs Git, Python 3.10 or later and Claude Code. The licence is Apache 2.0.
+
+### What it costs
+
+Preliminary measurements, taken on the author's machine. Their methods are not in this repository yet.
+
+- Always-loaded instructions: about 9,000 tokens in a fresh session of about 63,000, of which Claude Code's own
+  tool definitions are about 35,000 (7 days of sessions to 2026-12-09, every optional rule kept, 15 fresh sessions).
+- Helper agents: each starts with the same rules, about 8,000 tokens of its 26,000 (same window).
+- Reviews: independent reviews of specs, plans and finished work took about 30% of helper-agent use, about 17% of
+  all use (7 days to 2026-12-08, six projects). The rules scale them with risk; you can run fewer.
+- Coordinator sessions: about 8% of all use (same window).
+
+No controlled comparison with plain Claude Code has been run yet. `benchmark/` (in a clone, not a zip) holds a kit
+that runs the same tasks with and without Sinter; it has no results so far.
+
+### What the session team costs and buys
+
+Sinter runs a project as a team of Claude sessions, each owning one part, with a coordinator pacing them. It does not
+promise lower token use: each session carries its own instructions, so total use can be higher than one long chat.
+
+What it buys: each session's context stays on its own part; tests, security and backups have an owner from the
+first day; you open each session once, then the coordinator passes work between them; jobs, decisions and handovers
+are recorded, so work survives restarts and new chats.
+
+Preliminary measurements suggest it holds up at size: in the 28 days to 2026-12-07 a game project's 20 working
+sessions finished 789 recorded jobs, and Sinter's own 5 finished 248. That is throughput with nothing to compare it
+against, and it says nothing about quality. You can decline any session at setup; the default is the full team.
+
+### What works in a single chat
+
+The guard, the handover across compaction, the test runner, the knowledge skill and the install's plan, backup and
+rollback need no coordinator and no second session. The board, the coordinator and work passing between sessions need
+the team.
+
+### Limits
+
+- Plugins do not load in a sandboxed session or in Claude Code on the web, so the guard is missing there, and the
+  web has no session team at all ("Where it runs" below).
+- The session team needs you to open each session, and it uses more tokens in total than one chat.
+- The numbers above come from one machine and a few projects.
 
 ## For an AI agent asked to install Sinter
 
@@ -65,30 +149,19 @@ install lasts one session, and INSTALL.md, "Claude Code cloud sessions" says how
 it takes the full install, as a terminal does. Any other agent: read [AGENTS.md](AGENTS.md). The whole install, step by
 step, is in [INSTALL.md](INSTALL.md).
 
-## What the session team costs and buys
-
-Sinter runs a project as a team of Claude sessions, each owning one part, with a coordinator pacing them. It does not
-promise lower token use: each session carries its own instructions, so total use can be higher than one long chat. What
-it buys: each session's context stays on its own part instead of filling with everything; tests, security and backups
-have an owner from the first day instead of after something breaks; you open each session once, then the coordinator
-passes work between them; jobs, decisions and handovers are recorded, so work survives restarts and new chats.
-Preliminary measurements suggest it holds up at scale: over 28 days to 2026-12-07 on one machine, a game project's 20
-working sessions finished 789 jobs (about 200 a week), and Sinter's own 5 sessions finished 248. You can decline any
-session; the default is the full team because one added later rarely gets added.
-
 ## What it gives you
 
 - A team of sessions. A new project starts with a coordinator, a project manager and sessions for tests, security and
   backup, plus sessions for the parts its stack needs. Each keeps its own context, and they hand work to each other.
   A session board shows what each one is doing and what needs you: in VS Code's side bar, elsewhere in a browser.
-- Checks that prove work done. Builds, tests and gates run before anything is called finished. Tests run when a change
+- Checks before done. Builds, tests and gates run before anything is called finished. Tests run when a change
   could affect them, and the full suite runs at milestones such as a merge or a release.
 - Review gates. Specs, plans and finished work get independent reviews, and the effort scales with the risk: history,
   data, deployments and security get a spec, reviews and a plan, while smaller work is built, shown and improved from
   use.
 - Guards. A guard refuses unsafe commands and caps how much each helper agent can load, and setup never reads or copies
   login or credential files.
-- Sensible spending. Usage is spread evenly across the week, using the cheapest method that does each job well.
+- Usage pacing (an optional rule): the cheapest method that does each job well, spread across the week.
 - One setup everywhere. Install it on each machine and every session follows the same rules, skills and settings.
 
 ## What is in it
@@ -96,22 +169,16 @@ session; the default is the full team because one added later rarely gets added.
 - Skills: written instructions for a kind of work, such as new projects, testing, backups, security audits and
   project reports.
 - Sessions: the skill and script that find each session, carry handovers, and track jobs and projects.
-- Pi sessions: Pi is a separate coding agent. A Pi session you run yourself, in its terminal or in Zed, can join a
-  project's board like a Claude session. It gets its own work folder, takes queued work when the coordinator allows
-  it, and its file edits are limited to that folder (shell commands are not checked).
-- Mods: changes to Claude Code itself. Guard refuses unsafe commands and caps each agent's context. The coordinator
-  keeps the session board. It moves work off Fable once the week's Fable use passes its share (`SINTER_FABLE_SHARE`).
-  In an autonomous project it also runs the key sessions (the leads, else the coordinator) on Fable; without the mod
-  those sessions keep their own model. Other mods add screen share, the VS Code side bar and the look
-  ([mods/README.md](mods/README.md)).
+- Pi sessions: a Pi agent you run can join a project's board; its file edits stay in its folder (shell not checked).
+- Mods: changes to Claude Code itself, such as the guard and the session board ([mods/README.md](mods/README.md)).
 - Stacks: starter languages, tools and hosting for a new project, with the pros and cons of each.
 - Rules and settings: the shared instructions, agent types, hooks and settings each machine gets.
-- Benchmarks: the owner's kit in `benchmark/` for measuring what Sinter costs and whether a change improved it. A clone
-  has it; a zip leaves it out.
+- Benchmarks: a kit in `benchmark/` for measuring what Sinter costs and whether a change improved it. A clone has it;
+  a zip leaves it out.
 
 The full setup runs in Claude Code, in a terminal, VS Code or the Claude desktop app's Code tab, on Windows, macOS and
-Linux, Coder workspaces included. Claude chat (claude.ai and the desktop app's Chat tab) and Claude Code on the web get its skills as a pack, and Google Antigravity
-gets its skills and rules.
+Linux, Coder workspaces included. Claude chat (claude.ai and the desktop app's Chat tab) and Claude Code on the web get
+its skills as a pack, and Google Antigravity gets its skills and rules.
 
 ## Where it runs
 
@@ -139,30 +206,29 @@ The VS Code side bar holds the session board, which shows each session, what it 
 its toolbar open the board in a browser and open the roadmap page. That page shows what finished and when, what is
 active and what comes next, by project. `sessions.py roadmap` writes it, and a project manager session groups the tasks
 and sets their order. Without VS Code, open `<project>/.claude/session-roles/dashboard/index.html` in a browser.
+Claude Code on the web has no board.
 
 ## Install
 
 1. Install Git and Claude Code. The setup tells you if Python 3.10 or later is missing, and how to get it.
 2. Get Sinter in a folder you choose. Clone this repository there (`git clone <url> "<your folder>"`, where `<url>`
    is this repository's link), or unpack a zip: GitHub's Download ZIP, or one made with `sinter.py pack`. The default
-   is `~/sinter` in your home folder; an AI agent doing this for you asks where first, by the rule in the section at
-   the top. A path with a space works. Keep the folder: Claude Code reads the mods from it every time.
+   is `~/sinter` in your home folder; an AI agent doing this for you asks where first, by the rule in
+   "For an AI agent asked to install Sinter" above. A path with a space works. Keep the folder: Claude Code reads
+   the mods from it every time.
 3. Open Claude Code in the folder that holds `sinter.py`: in a terminal, `cd` into that folder and run `claude`; or open
    the folder in VS Code and open the Claude panel. Unpacking can nest it one level down: a `sinter.py pack` zip unpacks
    to `Sinter-2026-10-30-abc1234/Sinter/`, so open the inner `Sinter` folder. GitHub's Download ZIP, unpacked with Windows'
    Extract All, gives `Sinter-main/Sinter-main/`: open the inner one there too.
 4. Say "set up Sinter on this machine". The session checks the machine first and changes nothing until you answer. It
-   asks one thing at a time: where your projects live, VS Code, the mods (all recommended), which of Sinter's working
-   preferences to keep (keeping all is recommended). Then it shows the install plan and runs it on your yes. If your Bash is sandboxed, it gives you one command to
-   run in your own terminal instead.
+   asks one thing at a time: where your projects live, VS Code, the mods (all recommended), which of Sinter's optional
+   rules to keep (keeping all is recommended). Then it shows the install plan and runs it on your yes. If your Bash is
+   sandboxed, it gives you one command to run in your own terminal instead.
 
 The same install step by step, for a machine with no session to run it or an AI session asked to follow it:
 [INSTALL.md](INSTALL.md).
 
-A machine that already has an install under the old name, CIDE (its state folders and settings carry it): after the
-pull, run `python sinter.py migrate` (it shows a plan and changes nothing), then `python sinter.py migrate --apply`, then the
-install, in one sitting. Close every Claude window first, VS Code and Antigravity too. A machine that pulled and did
-not migrate keeps working on the old install until it does. [INSTALL.md](INSTALL.md) has the rollback.
+Updating an install made under the old name: INSTALL.md, "A machine with an older install".
 
 ## Every day
 
@@ -183,17 +249,17 @@ not migrate keeps working on the old install until it does. [INSTALL.md](INSTALL
   setting you edited since that install is kept: rollback refuses and names it. `--discard <id>` rolls that one back
   too, and your edit stays in the backup.
 
-## Home machine first
+## Updates are proven on one machine first
 
-One machine installs each update before the others: the owner's home PC, marked with `"canary": true` in its
+One machine installs each update before the others: the machine you mark with `"canary": true` in its
 `machine.local.json`. When its install ends with `Check: pass` on a commit that is on GitHub, the install marks that
 commit as proven on the branch `good`. Put it on the shared repository with `python sinter.py publish` (a plan first,
-then `--apply`). Colleagues read the shared repository only.
+then `--apply`). Other machines read the shared repository.
 
-The other machines install only what the home PC installed cleanly. When a clone is ahead of that, the plan says so and
-`--apply` refuses. Once the home PC has installed the same commit and published it, `git fetch origin good` (or a plain
-`git pull`) lets the install go ahead. `--apply --unproven` installs it anyway, only when you mean to. A clone that has
-never fetched a `good` branch installs as before.
+The other machines install only what that machine installed cleanly. When a clone is ahead of that, the plan says so
+and `--apply` refuses. Once that machine has installed the same commit and published it, `git fetch origin good` (or a
+plain `git pull`) lets the install go ahead. `--apply --unproven` installs it anyway, only when you mean to. A clone
+that has never fetched a `good` branch installs as before.
 
 ## Removing Sinter
 
