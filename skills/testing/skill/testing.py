@@ -7,6 +7,7 @@ passed run on identical content (a content id that is the same before and after 
     python testing.py check-map [--tracked]
     python testing.py checked
     python testing.py sizes [--since REF] [--json]
+    python testing.py findings --review R... --ledger L...  |  done-when FILE  |  models [SESSION]
 
 Exit: 0 passed or reused; 1 failure or timeout; 2 config error; 3 could not start; 75 paused.
 Stdlib only, Python 3.10+, Windows/Linux/macOS. Imports nothing from other skills; its sibling modules beside it.
@@ -38,6 +39,9 @@ from xml.etree import ElementTree
 if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 sys.modules.setdefault('testing', sys.modules[__name__])
+import testing_done_when
+import testing_findings
+import testing_models
 import testing_sizes
 from testing_argv import NODE_FALLBACKS, _env_get, _find_bash, _resolve_node, env_value, resolve_argv
 from testing_argv import cannot_start_reason as _cannot_start_reason
@@ -1388,6 +1392,9 @@ def _is_heavy(config: Config, records: Sequence[Mapping[str, Any]], unit: str, f
 
 # --- CLI ------------------------------------------------------------------------------------------------------------
 
+REVIEW_CHECKS = {'findings': testing_findings, 'done-when': testing_done_when, 'models': testing_models}  # read-only
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog='testing.py', description='Run the tests a change can affect; reuse a '
                                      'passed run on identical content.')
@@ -1413,6 +1420,8 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument('--tracked', action='store_true', help='tracked files only (ignore untracked)')
     commands.add_parser('checked', help='record a routine check')
     testing_sizes.add_parser(commands)
+    for module in REVIEW_CHECKS.values():
+        module.add_parser(commands)
     return parser
 
 
@@ -1853,6 +1862,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _status(args)
     if args.command == 'sizes':
         return testing_sizes.command(args)
+    if args.command in REVIEW_CHECKS:
+        return REVIEW_CHECKS[args.command].command(args)
     return _checked()
 
 
