@@ -401,15 +401,16 @@ def test_a_working_language_other_than_english_is_asked_used_and_kept_from_the_h
     assert 'settings.language' in setup and 'English = left out' in setup
 
 
-def test_claude_security_is_on_from_the_marketplace_and_off_where_none_is_reachable():
+def test_claude_security_is_off_by_default_and_security_audit_says_how_to_turn_it_on():
     # Its licence forbids copies, so Sinter holds none: a machine without the marketplace has only security-audit.
     shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))
-    assert shared['enabledPlugins'][CLAUDE_SECURITY] is True
+    assert shared['enabledPlugins'][CLAUDE_SECURITY] is False  # j394: off by default, on per project
     sandboxed = json.loads((ROOT / 'machines' / 'linux-sandbox.json').read_text(encoding='utf-8'))
     assert sandboxed['settings']['enabledPlugins'][CLAUDE_SECURITY] is False
     assert not any('claude-security' in path.name for path in (ROOT / 'third-party').rglob('*'))
     head = (AUDIT / 'SKILL.md').read_text(encoding='utf-8').split('---')[1]
     assert '/claude-security' in head
+    assert '.claude/settings.json' in head and 'enabledPlugins' in head and 'restart' in head
 
 
 # -- mattpocock refresh (the user, 2026-10-29): upstream's current skills, with the companions they call

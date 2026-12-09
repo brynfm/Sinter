@@ -1755,7 +1755,7 @@
         "description": "Security audit and vulnerability review of code, APIs, services, CLIs and daemons. Use only when the user explicitly asks for an audit, pen test or security report, not for a passing question."
       },
       "pins": {
-        "third-party/cloudflare/security-audit/SKILL.md": "51cb8ae4789c94dd0b2a975e2aa0ed1f598a291a77e5c6e7313f62f7a7f86fcc",
+        "third-party/cloudflare/security-audit/SKILL.md": "434b877b06dd169a9602ce52821730853560d5f30d36a822c656ba39499562f9",
         "third-party/cloudflare/security-audit/RECONNAISSANCE.md": "0fa0e711c91337f554c3e6f66003697f4cc1b773d29b36d10c30e35fcec7f955",
         "third-party/cloudflare/security-audit/VALIDATION-AND-REPORTING.md": "777294d811bb7edc0ec866d114787c777564312eb79a1859cdf74cf433065f9e"
       },

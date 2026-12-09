@@ -46,6 +46,15 @@ def test_every_machine_list_loads_and_names_only_what_sinter_has():
         assert list(wants)[-1] == 'CLAUDE.md'
 
 
+# j394: skillOverrides `name-only` entries in settings/shared.json (token cut; docs/knowledge/context-floor-2026-12-09.md)
+NAME_ONLY = ['dataviz', 'update-config', 'keybindings-help', 'fewer-permission-prompts', 'claude-approvals', 'schedule',
+             'loop', 'run', 'workflow-authoring', 'production-change', 'project-tracker', 'project-analysis',
+             'project-design', 'project-report', 'security-test', 'redesign-page', 'routine', 'private-data']
+# Claude Code bundled skills, not in repo
+BUNDLED_NAME_ONLY = {'dataviz', 'update-config', 'keybindings-help', 'fewer-permission-prompts', 'claude-approvals',
+                     'schedule', 'loop', 'run', 'workflow-authoring'}
+
+
 def test_shared_settings_hold_no_machine_path_and_no_effort():
     text = (ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8')
     assert 'C:/Users' not in text and 'C:\\\\' not in text and 'effortLevel' not in text
@@ -53,7 +62,13 @@ def test_shared_settings_hold_no_machine_path_and_no_effort():
     assert 'cleanupPeriodDays' not in shared and 'pluginConfigs' not in shared
     # j92: skillOverrides holds only the duplicate-pair losers (test_skill_pairs.py); a machine's own leaves stay local
     from test_skill_pairs import PAIRS, PLUGIN_LOSERS
-    assert set(shared.get('skillOverrides', {})) == set(PAIRS) - PLUGIN_LOSERS
+    overrides = shared.get('skillOverrides', {})
+    assert {name for name, mode in overrides.items() if mode == 'off'} == set(PAIRS) - PLUGIN_LOSERS
+    # j394: rarely used skills load name only; each is a real skill (Sinter's, or a Claude Code bundled one)
+    assert {name for name, mode in overrides.items() if mode == 'name-only'} == set(NAME_ONLY)
+    assert set(overrides.values()) <= {'off', 'name-only'}
+    sinter_skills = {path.parent.parent.name for path in (ROOT / 'skills').glob('*/skill/SKILL.md')}
+    assert set(NAME_ONLY) - BUNDLED_NAME_ONLY <= sinter_skills
     assert not any(key.endswith('@sinter-mods') for key in shared['enabledPlugins'])
 
 
