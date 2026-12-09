@@ -1,11 +1,11 @@
 """`sessions.py pi install-session [--plan] [--uninstall]` (Pi sessions spec D5 install; plan R2, R6; rulings T9-a,
 T9-b): Sinter's Pi session extension into <Pi agent dir>/extensions/sinter-session/: index.ts, pi_session_hook.py,
-outside_hook_core.py, outside_hook_cost.py, all in one folder (the hook finds both core files beside itself), the guard
-mod's command check copies in guard/ and joins.ts (index.ts imports them), and a generated session-command.json {python,
-prefix}. No package.json: Pi then loads index.ts as it is. Pi absent (no agent
-folder) -> skipped, one line. sinterlib/pi_session.py calls the same functions for sinter.py install and uninstall
-(python and prefix: the machine list's interpreter and the Claude tree's sessions.py); the verb takes the Python that
-runs it and pi-command.json beside sessions.py. Refused for Pi callers (sessions_pi_caller.pi_allowed).
+outside_hook_core.py, outside_hook_cost.py, outside_hook_process.py, all in one folder (the hook finds the three
+outside_hook files beside itself), the guard mod's command check copies in guard/ and joins.ts (index.ts imports them),
+and a generated session-command.json {python, prefix}. No package.json: Pi then loads index.ts as it is. Pi absent
+(no agent folder) -> skipped, one line. sinterlib/pi_session.py calls the same functions for sinter.py install and
+uninstall (python and prefix: the machine list's interpreter and the Claude tree's sessions.py); the verb takes the
+Python that runs it and pi-command.json beside sessions.py. Refused for Pi callers (sessions_pi_caller.pi_allowed).
 
 Stdlib plus outside_hook_core only, never a sessions module: sinterlib loads this file from its checkout."""
 from __future__ import annotations

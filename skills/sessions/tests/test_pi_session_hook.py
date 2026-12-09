@@ -1231,8 +1231,9 @@ PID, OTHER_PID = 4242, 5151
 @pytest.fixture
 def scripted(monkeypatch):
     """outside_hook_process scripted: `created` is what a measurement reads (an exception: raised), `gone` the pids
-    whose process ended, `broken` the pids whose check raises; each call logged."""
-    script = SimpleNamespace(created=777, gone=set(), broken=set(), measured=[], checked=[])
+    (or (pid, start) pairs) whose process ended, `unverified` the pids the hook cannot open, `broken` the pids whose
+    check raises; each call logged."""
+    script = SimpleNamespace(created=777, gone=set(), unverified=set(), broken=set(), measured=[], checked=[])
 
     def creation_time(pid):
         script.measured.append(pid)
@@ -1244,7 +1245,9 @@ def scripted(monkeypatch):
         script.checked.append(pid)
         if pid in script.broken:
             raise OSError('the process cannot be read')
-        return process.State.GONE if pid in script.gone else process.State.RUNNING
+        if pid in script.unverified:
+            return process.State.UNVERIFIED
+        return process.State.GONE if pid in script.gone or (pid, start) in script.gone else process.State.RUNNING
 
     monkeypatch.setattr(process, 'process_creation_time', creation_time)
     monkeypatch.setattr(process, 'process_state', state_of)
@@ -1305,8 +1308,8 @@ def test_hook_processes_two_pids_listed(harness, board, hook, tmp_path, scripted
 
 @PI_ONLY
 def test_hook_processes_ended_dropped_at_start_and_end(harness, board, hook, tmp_path, scripted):
-    """Another process ended: a turn keeps it (no check there: the hook's budget), start and end drop it; end keeps
-    its own entry (Pi may emit session_shutdown and live on)."""
+    """Another process ended: a turn keeps it (another pid: no check there, the hook's budget), start and end drop
+    it; end keeps its own entry (Pi may emit session_shutdown and live on)."""
     processes_after(hook, tmp_path, 'turn', str(OTHER_PID))
     scripted.gone = {OTHER_PID}
     assert processes_after(hook, tmp_path, 'turn') == [listed(OTHER_PID, 777), listed(PID, 777)]
@@ -1325,15 +1328,42 @@ def test_hook_processes_ended_dropped_at_start_and_end(harness, board, hook, tmp
 
 @PI_ONLY
 def test_hook_processes_reused_pid_measured_afresh(harness, board, hook, tmp_path, scripted):
-    """An entry with this process's pid that reads GONE at start or end is an earlier process that had the pid (this
+    """An entry with this process's pid that reads GONE on any event is an earlier process that had the pid (this
     one runs: it called the hook): replaced by this process's own measurement, never left to read GONE."""
     processes_after(hook, tmp_path, 'turn')
-    scripted.gone, scripted.created = {PID}, 999
-    assert processes_after(hook, tmp_path, 'turn') == [listed(PID, 777)]  # no check on a turn
-    assert processes_after(hook, tmp_path, 'start') == [listed(PID, 999)]
-    scripted.created = 1001
+    scripted.gone, scripted.created = {(PID, 777)}, 999
+    assert processes_after(hook, tmp_path, 'turn') == [listed(PID, 999)]
+    assert processes_after(hook, tmp_path, 'start') == [listed(PID, 999)]  # the fresh one reads RUNNING: kept
+    scripted.gone, scripted.created = {(PID, 999)}, 1001
     assert processes_after(hook, tmp_path, 'end') == [listed(PID, 1001)]
     assert scripted.measured == [PID, PID, PID]
+
+
+@PI_ONLY
+@pytest.mark.parametrize('event', ['turn', 'heartbeat', 'idle'])
+def test_hook_processes_reused_pid_replaced_after_a_lost_start(harness, board, hook, tmp_path, scripted, event):
+    """A start that wrote nothing (lock held, killed after its reply) leaves an earlier holder's entry with this pid: a
+    later event checks this process's own entry alone and replaces it when GONE; other pids wait for start and end."""
+    processes_after(hook, tmp_path, 'turn', str(OTHER_PID))
+    processes_after(hook, tmp_path, 'turn')
+    scripted.gone, scripted.created = {PID, OTHER_PID}, 999
+    scripted.checked.clear()
+    assert processes_after(hook, tmp_path, event) == [listed(OTHER_PID, 777), listed(PID, 999)]
+    assert scripted.checked == [PID]
+
+
+@PI_ONLY
+def test_hook_processes_unverified_kept(harness, board, hook, tmp_path, scripted):
+    """A process the hook cannot open reads UNVERIFIED: alive for all the hook knows, kept by every event (this
+    process's own included) and never measured again."""
+    processes_after(hook, tmp_path, 'turn', str(OTHER_PID))
+    processes_after(hook, tmp_path, 'turn')
+    scripted.unverified, scripted.created = {PID, OTHER_PID}, 999
+    scripted.checked.clear()
+    for event in ('turn', 'heartbeat', 'idle', 'start', 'end'):
+        assert processes_after(hook, tmp_path, event) == [listed(OTHER_PID, 777), listed(PID, 777)], event
+    assert scripted.measured == [OTHER_PID, PID]
+    assert scripted.checked.count(OTHER_PID) == 2  # another pid: start and end only
 
 
 @PI_ONLY

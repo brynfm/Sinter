@@ -204,7 +204,8 @@ def pid_from_text(text: object) -> int | None:
 
 def process_creation_time(pid: int) -> int | None:
     """When a process started, in its session record's unit: a FILETIME on Windows, clock ticks since boot on
-    Linux. None elsewhere, or when the process cannot be read. `check` and the tests use it."""
+    Linux, seconds since the epoch on macOS (`ps lstart`, UTC). None on other platforms, or when the process cannot
+    be read. `check`, the Pi session hook and the tests use it."""
     if sys.platform == 'win32':
         kernel32 = _kernel32()
         handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)

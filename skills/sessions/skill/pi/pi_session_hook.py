@@ -1,8 +1,8 @@
 """Sinter's Pi session hook (Pi sessions spec D3, D5, D6, D8): called by the sinter-session Pi extension, stdlib
 only, never imports sessions.py; its shared rules live in outside_hook_core.py, outside_hook_cost.py and
-outside_hook_process.py, found beside this file (Pi's install: <Pi agent dir>/extensions/sinter-session/) or one folder above (the repo and the Claude
-install keep them above pi/).
-`python -I` puts neither on sys.path: this file does, after the standard library.
+outside_hook_process.py, found beside this file (Pi's install: <Pi agent dir>/extensions/sinter-session/) or one
+folder above (the repo and the Claude install keep them above pi/).
+`python -I` puts none of them on sys.path: this file does, after the standard library.
 
 CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`.
 - start, turn, heartbeat, idle, end: stdout one JSON line {bound, rowId, wakePath, pending, lines}; always exit 0.
@@ -10,9 +10,10 @@ CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`
   a placeholder: ruling T7-c; no `bound` while the database binds the row: A-I1; rewritten from the database's
   binding); lines (start, turn only) once per notify key, marked
   after the reply is out; start also marks extensionSeenAt, makes the scratch folder, and names a takeover; idle
-  counts cost (D8) and the model; every event lists Pi's process (stage 2 D4: SINTER_PI_PID, start measured once),
-  start and end drop ended ones; end (value = the successor's session file, from Pi's targetSessionFile) writes
-  successor (the file's header `id`, else the id in Pi's file name) + endedAt in seenAt's second. Project = the
+  counts cost (D8) and the model; every event lists Pi's process (stage 2 D4: SINTER_PI_PID, start measured once;
+  an ended entry with its pid replaced), start and end drop ended ones; end (value = the successor's session file,
+  from Pi's targetSessionFile) writes successor (the file's header `id`, else the id in Pi's file name) + endedAt in
+  seenAt's second. Project = the
   session file's header `cwd` (no header yet: the argv cwd, Pi's ctx.cwd; Pi writes the file only with the first
   message, ruling T7-d), a linked tree mapped to its main tree (no git: budget), then sessions_files.project_root's
   walk; a folder without the agreement: nothing written. Database read-only through the core; unreadable: no lines,
@@ -353,15 +354,17 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
 def _processes(data: dict, env: Mapping[str, str], event: str) -> list:
     """The row's Pi processes (stage 2 spec D4), `{pid, start}` each. This process (SINTER_PI_PID; unreadable: none) is
     added once, its start measured then and never again (failed: None). `start` and `end` check every entry: another
-    pid's GONE is dropped (end keeps this process's own: Pi may emit session_shutdown and live on); one with this pid
-    reading GONE is an earlier process that had the pid (this one runs: it called the hook): measured afresh. Doubt
-    keeps: an entry of another shape is never checked (a takeover reads the list malformed: refused), a check that
-    fails keeps its entry. `processes` no list: from this process again."""
+    pid's GONE is dropped (end keeps this process's own: Pi may emit session_shutdown and live on). Every event checks
+    the entry with this pid: GONE = an earlier process that had the pid (this one runs: it called the hook), measured
+    afresh, so a start that wrote nothing (lock held, killed) leaves no stale entry. Doubt keeps: an entry of another
+    shape is never checked (a takeover reads the list malformed: refused), UNVERIFIED or a check that fails keeps its
+    entry. `processes` no list: from this process again. Runs after the reply line is out."""
     own = process.pid_from_text(env.get(core.PI_PID_ENV))
     listed = data.get(core.KEY_PROCESSES)
     entries = list(listed) if isinstance(listed, list) else []
-    if event in ('start', 'end'):
-        entries = [each for each in entries if not (_readable(each) and _gone(each))]
+    checks_all = event in ('start', 'end')
+    entries = [each for each in entries
+               if not (_readable(each) and (checks_all or each[core.PROCESS_PID] == own) and _gone(each))]
     if own is not None and not any(_readable(each) and each[core.PROCESS_PID] == own for each in entries):
         try:
             start = process.process_creation_time(own)
