@@ -13,6 +13,7 @@ import os
 import re
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone, tzinfo
+from pathlib import Path
 from typing import Any
 
 import outside_hook_core as core
@@ -22,6 +23,13 @@ SESSION_HEADER_MAX = 65536  # bytes of a session file's first line read (session
 UNKNOWN_PROVIDER = 'unknown'  # a cost whose message names no provider (a tool result's subagents)
 MODEL_MAX = 80  # T2a-M1: `model` is outside-written text: provider/id, this long at most, of _MODEL_PART only
 _MODEL_PART = re.compile(r'[A-Za-z0-9_.:@+-]+')
+
+# -- spend levels (j402 D2): thresholds in USD come from the level file; the fractions live in sessions_pi_spend only --
+WIND_DOWN_TEXT = ("Pi paid spend at {pct}% of {provider}'s cap: finish your current step, commit, then stop: "
+                  "no further step, no new job.")
+SPENT_ZERO_TEXT = ("Pi paid spend has reached {provider}'s cap: finish your current step, commit, then stop: "
+                   "no further step, no new job.")  # cap 0: no percent
+WARN_TEXT = "Sinter: Pi paid spend {pct}% of {provider}'s cap this month (workers + sessions)."
 
 
 def usd(value: object) -> float:
@@ -113,6 +121,54 @@ def cost_update(state: object, file: str | os.PathLike[str], *, zone: tzinfo | N
     except OSError:
         pass
     return {core.COST_OFFSET: offset, core.COST_BY_DAY: days, core.COST_BY_MONTH_PROVIDER: months}
+
+
+def sessions_month(folder: Path, month: str) -> dict[str, float]:
+    """USD by provider in `month` (COST_MONTH_FORMAT) over every Pi session's state file in `folder` (j402 D1): counts
+    toward the provider's cap. Sanitised here (no sessions_store in the hook): a provider key of _MODEL_PART only, at
+    most MODEL_MAX long; a value finite and not below 0; a damaged file or value skipped."""
+    totals: dict[str, float] = {}
+    for path in sorted(folder.glob(f'{core.PI_PREFIX}*.json')) if folder.is_dir() else ():
+        try:
+            data = json.loads(path.read_text(encoding='utf-8')) if core.ROW_ID.fullmatch(path.stem) else None
+        except (OSError, ValueError):
+            continue
+        kept = data.get(core.KEY_COST) if isinstance(data, dict) else None
+        by_month = kept.get(core.COST_BY_MONTH_PROVIDER) if isinstance(kept, dict) else None
+        spent = by_month.get(month) if isinstance(by_month, dict) else None
+        for provider, value in spent.items() if isinstance(spent, dict) else ():
+            if isinstance(provider, str) and len(provider) <= MODEL_MAX and _MODEL_PART.fullmatch(provider) \
+                    and _amounts({provider: value}):
+                totals[provider] = totals.get(provider, 0.0) + float(value)
+    return dict(sorted(totals.items()))
+
+
+def usd_level(total: float, cap: float, warn_usd: float, wind_down_usd: float) -> str:
+    """'spent' | 'wind-down' | 'warn' | 'ok' for a month total against a cap and its USD thresholds."""
+    if total >= cap:
+        return 'spent'
+    if total >= wind_down_usd:
+        return 'wind-down'
+    return 'warn' if total >= warn_usd else 'ok'
+
+
+def percent(total: float, cap: float) -> int | None:
+    """Shown percent: floored, nudged so a threshold times cap reads as the threshold; None at cap 0."""
+    return math.floor(100 * total / cap + 1e-9) if cap else None
+
+
+def wind_down_text(provider: str, total: float, cap: float) -> str:
+    """Wind-down and spent alike (spent at cap > 0 shows its percent); cap 0 -> SPENT_ZERO_TEXT."""
+    pct = percent(total, cap)
+    if pct is None:
+        return SPENT_ZERO_TEXT.format(provider=provider)
+    return WIND_DOWN_TEXT.format(pct=pct, provider=provider)
+
+
+def warn_text(provider: str, total: float, cap: float) -> str:
+    """Cap 0 is never at warn (always spent): SPENT_ZERO_TEXT then, never a None percent."""
+    pct = percent(total, cap)
+    return SPENT_ZERO_TEXT.format(provider=provider) if pct is None else WARN_TEXT.format(pct=pct, provider=provider)
 
 
 def _amounts(found: object) -> bool:

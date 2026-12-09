@@ -458,21 +458,7 @@ def pi_cells(row: OutsideRow, place: str | None = None) -> tuple[str, ...]:
 
 
 def pi_sessions_month(state: Path, now: datetime) -> dict[str, float]:
-    """USD by provider this local calendar month over every Pi session's state file (`cost.byMonthProvider`), for
-    `pi models`' display line (spec D8): never provider_spend, never a worker cap. A damaged file or value: skipped."""
-    month = now.astimezone().strftime(core.COST_MONTH_FORMAT)
-    folder = state / core.SESSIONS_FOLDER
-    totals: dict[str, float] = {}
-    for path in sorted(folder.glob(f'{PI_PREFIX}*.json')) if folder.is_dir() else ():
-        try:
-            data = json.loads(path.read_text(encoding='utf-8')) if core.ROW_ID.fullmatch(path.stem) else None
-        except (OSError, ValueError):
-            continue
-        cost = data.get(core.KEY_COST) if isinstance(data, dict) else None
-        by_month = cost.get(core.COST_BY_MONTH_PROVIDER) if isinstance(cost, dict) else None
-        spent = by_month.get(month) if isinstance(by_month, dict) else None
-        for provider, value in spent.items() if isinstance(spent, dict) else ():
-            usd, shown = _kept_usd(value), _one_line(store.sanitize(str(provider)))
-            if usd is not None and shown:
-                totals[shown] = totals.get(shown, 0.0) + usd
-    return dict(sorted(totals.items()))
+    """USD by provider this local calendar month over every Pi session's state file (`cost.byMonthProvider`); counts
+    toward the provider's cap (j402 D1). Wrapper kept for `pi models` until j402 T5 drops it."""
+    from sessions_pi_spend import sessions_by_provider  # lazy: keeps sessions_pi_state off every directory load
+    return sessions_by_provider(state, now)

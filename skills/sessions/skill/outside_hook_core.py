@@ -71,6 +71,7 @@ COST_DAY_FORMAT = '%Y-%m-%d'  # COST_BY_DAY keys: local calendar day
 COST_MONTH_FORMAT = '%Y-%m'  # COST_BY_MONTH_PROVIDER keys: local calendar month
 STAMP_FORMAT = '%Y-%m-%dT%H:%M:%SZ'  # sessions_base.STAMP_FORMAT
 SESSIONS_FOLDER = 'sessions'
+SPEND_LEVEL_FILE = 'spend-level.json'  # in the pi state root: sessions_pi_spend writes, the Pi hook reads (j402 D2)
 WAKE_SUFFIX = '.wake'  # <pi state>/sessions/<row id>.wake, empty: the row's wake (spec D4; ruling T4c-a)
 SCRATCH_FOLDER = 'sinter-pi'  # under the OS temp folder: a bound Pi row's second write root (Pi spec D6)
 
