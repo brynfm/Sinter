@@ -190,12 +190,17 @@ const runTick = ($: EngineInterface) => {
   step(0)
 }
 
-// What the beat watches: the session database's time and size (every record is in it since stage 1a), and each `.json`
-// in Claude Code's own `sessions` folder (it rewrites `<pid>.json` as a session goes busy or idle; the database does not
-// change then). Listed only, never read; a `.key` file is no `.json`. Null when the roles folder cannot be listed; an
-// unlistable `sessions` folder adds nothing.
-const rolesSignature = async ($: EngineInterface, folder: string, claudeSessions: string | null): Promise<string | null> => {
-  const stamp = (entry: { name: string; mtimeMs: number; size: number }) => `${entry.name}:${entry.mtimeMs}:${entry.size}`
+// What the beat watches: the session database's time and size (every record is in it since stage 1a), and each
+// `.json` in Claude Code's own `sessions` folder (it rewrites `<pid>.json` as a session goes busy or idle; the database
+// does not change then). Listed only, never read; a `.key` file is no `.json`. Null when the roles folder cannot be
+// listed; an unlistable `sessions` folder adds nothing.
+type Stamped = { name: string; mtimeMs: number; size: number }
+const rolesSignature = async (
+  $: EngineInterface,
+  folder: string,
+  claudeSessions: string | null,
+): Promise<string | null> => {
+  const stamp = (entry: Stamped) => `${entry.name}:${entry.mtimeMs}:${entry.size}`
   let database: string[]
   try {
     const entries = await $.fs.list(folder)
@@ -257,7 +262,8 @@ const applyRequests = async ($: EngineInterface) => {
 }
 
 // Every ten seconds, in the coordinator session only: waiting side-bar requests are applied; a changed sessions
-// database or Claude Code session file (busy/idle) starts the next tick now; a tick running five minutes is given up (its callback died) and another started.
+// database or Claude Code session file (busy/idle) starts the next tick now; a tick running five minutes is given up
+// (its callback died) and another started.
 const beat = async ($: EngineInterface) => {
   await applyRequests($).catch(error => note($, `requests failed: ${String(error).slice(0, 160)}`))
   const now = await $.clock.now()
