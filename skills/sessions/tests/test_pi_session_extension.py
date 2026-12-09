@@ -120,6 +120,7 @@ function context(spec) {
   return {
     hasUI: merged.hasUI,
     cwd: merged.cwd,
+    model: merged.model ?? undefined,
     ui: { notify: (message, level) => { notices.push({ message, level: level ?? null }); } },
     sessionManager: { getSessionId: () => merged.sessionId, getSessionFile: () => merged.sessionFile },
   };
@@ -152,6 +153,10 @@ for (const step of script.steps) {
   else if (step.do === "sleep") await sleep(step.ms);
   else if (step.do === "until") {
     for (let waited = 0; sent.length < step.count && waited < step.ms; waited += 20) await sleep(20);
+  } else if (step.do === "untilText") {
+    const count = () => (fs.existsSync(step.path) ? fs.readFileSync(step.path, "utf8").split(step.text).length - 1 : 0);
+    for (let waited = 0; count() < step.count && waited < step.ms; waited += 20) await sleep(20);
+    await sleep(step.settle ?? 0);
   } else if (step.do === "untilFile") {
     for (let waited = 0; !fs.existsSync(step.path) && waited < step.ms; waited += 20) await sleep(20);
   } else if (step.do === "exists") results.push({ exists: fs.existsSync(step.path) });
@@ -211,11 +216,12 @@ class FakePi:
         return {'stdout': json.dumps(answer) + NEWLINE}
 
     def run(self, steps: list[dict], scenario: dict, *, instances: int = 1, has_ui: bool = True,
-            env: dict | None = None) -> dict:
+            env: dict | None = None, model: str | None = None) -> dict:
         scenario_file = self.ext / 'scenario.json'
         scenario_file.write_text(json.dumps(scenario), encoding='utf-8')
         script = {'steps': steps, 'instances': instances, 'scenario': str(scenario_file),
-                  'ctx': {'hasUI': has_ui, 'cwd': self.cwd, 'sessionId': SID, 'sessionFile': self.session_file}}
+                  'ctx': {'hasUI': has_ui, 'cwd': self.cwd, 'sessionId': SID, 'sessionFile': self.session_file,
+                          'model': {'provider': model} if model else None}}
         (self.root / 'script.json').write_text(json.dumps(script), encoding='utf-8')
         (self.root / 'driver.mjs').write_text(DRIVER, encoding='utf-8')
         assert NODE is not None
@@ -794,10 +800,12 @@ def command(args: str, name: str = 'sinter-join', **extra) -> dict:
 class JoinPi(FakePi):
     """A FakePi whose config names a stub sessions.py (logs its own argv, cwd and env; answers as scripted)."""
 
+    STUB = STUB_SESSIONS
+
     def __init__(self, root: Path, answer: dict | None = None, **options) -> None:
         self.stub = root / 'skill' / 'sessions.py'
         self.stub.parent.mkdir(parents=True)
-        self.stub.write_text(STUB_SESSIONS, encoding='utf-8')
+        self.stub.write_text(self.STUB, encoding='utf-8')
         (self.stub.parent / 'join-answer.json').write_text(json.dumps(answer or {}), encoding='utf-8')
         config = {'python': sys.executable, 'prefix': PREFIX, 'sessions': str(self.stub)}
         super().__init__(root, config=config, **options)
@@ -1017,3 +1025,204 @@ def test_taskkill_is_the_system_one():
     """N2: the tree kill runs System32's taskkill.exe by path, never a bare name (a cwd lookup finds a planted one)."""
     text = (SOURCE.parent / 'board.ts').read_text(encoding='utf-8')
     assert 'System32' in text and 'taskkill.exe' in text and 'spawn("taskkill"' not in text
+
+
+# --- stage 2 (j350 T11): the local server lease (D6 plumbing) ---
+
+LEASE_STUB = '''import json
+import os
+import sys
+import time
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+args = sys.orig_argv
+provider = args[args.index('--provider') + 1] if '--provider' in args else ''
+env = {name: os.environ.get(name) for name in ('PI_CODING_AGENT', 'PI_SESSION_ID', 'PI_SESSION_FILE')}
+
+
+def log(event):
+    with open(here / 'lease-calls.jsonl', 'a', encoding='utf-8') as out:
+        print(json.dumps({'event': event, 'provider': provider, 'orig': args, 'cwd': os.getcwd(), 'env': env}), file=out)
+
+
+log('start')
+answers = json.loads((here / 'lease-answers.json').read_text(encoding='utf-8'))
+answer = answers.get(provider, answers.get('*', {}))
+time.sleep(answer.get('sleep', 0))
+sys.stdout.buffer.write(answer.get('stdout', '').encode('utf-8'))
+sys.stdout.buffer.flush()
+sys.stderr.buffer.write(answer.get('stderr', '').encode('utf-8'))
+sys.stderr.buffer.flush()
+log('end')
+sys.exit(answer.get('exit', 0))
+'''
+
+
+def lease_reply(local: bool = True, *, pending: bool = False, line: str | None = None, key: str = 'lease:a:up',
+                **extra) -> dict:
+    """The lease verb's one JSON line (plus a scripted exit, stderr or sleep)."""
+    answer = {'local': local, 'leased': local and not pending, 'pending': pending, 'line': line, 'key': key}
+    return {'stdout': json.dumps(answer) + NEWLINE, **extra}
+
+
+class LeasePi(JoinPi):
+    """A JoinPi whose stub logs a start and an end line per call and answers per provider (`*` = any other)."""
+
+    STUB = LEASE_STUB
+
+    def __init__(self, root: Path, answers: dict | None = None, **options) -> None:
+        super().__init__(root, **options)
+        self.answers_file = self.stub.parent / 'lease-answers.json'
+        self.answers_file.write_text(json.dumps(answers or {'*': lease_reply()}), encoding='utf-8')
+        self.log_file = self.stub.parent / 'lease-calls.jsonl'
+
+    def events(self) -> list[dict]:
+        return [json.loads(line) for line in self.log_file.read_text(encoding='utf-8').splitlines()] \
+            if self.log_file.exists() else []
+
+    def starts(self) -> list[dict]:
+        return [event for event in self.events() if event['event'] == 'start']
+
+    def providers(self) -> list[str]:
+        return [event['provider'] for event in self.starts()]
+
+    def ended(self, count: int) -> dict:
+        """Until `count` calls ended (a bound for a loaded machine), then a beat: the extension reads the answer when
+        the process closes, a moment after the stub's last line."""
+        return {'do': 'untilText', 'path': str(self.log_file), 'text': '"end"', 'count': count, 'ms': 20_000,
+                'settle': 300}
+
+    def answer_with(self, answers: dict) -> dict:
+        return {'do': 'plant', 'path': str(self.answers_file), 'text': json.dumps(answers)}
+
+
+def select(provider: str, **extra) -> dict:
+    return emit('model_select', {'type': 'model_select', 'model': {'provider': provider, 'id': 'm'},
+                                 'previousModel': None, 'source': 'set'}, **extra)
+
+
+@needs_node
+def test_extension_lease_calls_argv_and_env(tmp_path):
+    """F2: the lease call is the one spawn path: `python -B sessions.py pi session lease --provider P`, Pi's env and the
+    session's cwd, no UI needed (print and RPC sessions use local servers too), nothing told to the person."""
+    pi = LeasePi(tmp_path)
+    out = pi.run([start(), pi.ended(1)], {}, has_ui=False, model='local-a')
+    assert [(event['orig'], event['cwd'], event['env']) for event in pi.starts()] == [(
+        [sys.executable, '-B', str(pi.stub), 'pi', 'session', 'lease', '--provider', 'local-a'], str(Path(pi.cwd)),
+        {'PI_CODING_AGENT': '1', 'PI_SESSION_ID': SID, 'PI_SESSION_FILE': pi.session_file})]
+    assert out['notices'] == [] and out['sent'] == []
+
+
+@needs_node
+def test_extension_lease_calls_local_true_repeats_each_turn(tmp_path):
+    """Start -> one call; two before_agent_start answered `local: true` -> two more."""
+    pi = LeasePi(tmp_path)
+    pi.run([start(), pi.ended(1), turn(), pi.ended(2), turn(), pi.ended(3)], {'*': pi.reply()}, model='local-a')
+    assert pi.providers() == ['local-a'] * 3
+
+
+@needs_node
+def test_extension_lease_calls_local_false_stops(tmp_path):
+    """`local: false` (a cloud model): no more calls at later turns."""
+    pi = LeasePi(tmp_path, {'*': lease_reply(False, key='lease:cloud:none')})
+    pi.run([start(), pi.ended(1), turn(), turn(), pause(700)], {'*': pi.reply()}, model='cloud')
+    assert pi.providers() == ['cloud']
+
+
+@needs_node
+def test_extension_lease_calls_pending_asks_again(tmp_path):
+    """`pending: true` (the server is starting): the next turn asks again; once `local: false, pending: false` it stops."""
+    pi = LeasePi(tmp_path, {'*': lease_reply(False, pending=True, key='k1')})
+    pi.run([start(), pi.ended(1), turn(), pi.ended(2), pi.answer_with({'*': lease_reply(False, key='k2')}),
+            turn(), pi.ended(3), turn(), turn(), pause(700)], {'*': pi.reply()}, model='local-a')
+    assert pi.providers() == ['local-a'] * 3
+
+
+@needs_node
+@pytest.mark.parametrize('failure', [{'exit': 1, 'stderr': 'refused'}, {'stdout': 'not json' + NEWLINE},
+                                     {'stdout': '[1]' + NEWLINE}], ids=['exit', 'unparsable', 'wrong-shape'])
+def test_extension_lease_calls_failure_asks_again_silently(tmp_path, failure):
+    """A refusal (non-zero exit), junk or a wrong shape counts as no answer: the next turn calls again; nothing is
+    notified or sent."""
+    pi = LeasePi(tmp_path, {'*': failure})
+    out = pi.run([start(), pi.ended(1), turn(), pi.ended(2)], {'*': pi.reply()}, model='local-a')
+    assert pi.providers() == ['local-a'] * 2
+    assert out['notices'] == [] and out['sent'] == []
+
+
+@needs_node
+def test_extension_lease_calls_model_select_always_calls(tmp_path):
+    """model_select calls for the event's provider even when the old one answered `local: false`; the next turn follows
+    ctx.model (here the new one)."""
+    pi = LeasePi(tmp_path, {'*': lease_reply(False, key='k')})
+    pi.run([start(), pi.ended(1), select('local-b', ctx={'model': {'provider': 'local-b'}}), pi.ended(2),
+            turn(ctx={'model': {'provider': 'local-b'}}), pause(700)], {'*': pi.reply()}, model='cloud')
+    assert pi.providers() == ['cloud', 'local-b']  # b answered local false: the turn stays quiet
+
+
+@needs_node
+def test_extension_lease_calls_no_provider_no_call(tmp_path):
+    """No model on ctx (and none on the event): no call at start or turn."""
+    pi = LeasePi(tmp_path)
+    pi.run([start(), turn(), emit('model_select', {'type': 'model_select'}), pause(700)], {'*': pi.reply()})
+    assert pi.starts() == []
+
+
+@needs_node
+def test_extension_lease_calls_one_in_flight_one_queued(tmp_path):
+    """Three calls while one is slow: one running, one queued, the last provider wins; never two at once."""
+    pi = LeasePi(tmp_path, {'*': lease_reply(sleep=1.0)})
+    pi.run([start(), select('b'), select('c'), select('d'), pi.ended(2), pause(1500)], {'*': pi.reply()}, model='a')
+    assert pi.providers() == ['a', 'd']
+    running = peak = 0
+    for event in pi.events():
+        running += 1 if event['event'] == 'start' else -1
+        peak = max(peak, running)
+    assert peak == 1
+
+
+@needs_node
+def test_extension_lease_calls_line_once_per_key(tmp_path):
+    """`line` goes out once per key (nextTurn, no UI notice); another key shows again; a null line sends nothing."""
+    pi = LeasePi(tmp_path, {'*': lease_reply(line='starting', key='lease:a:starting')})
+    out = pi.run([start(), pi.ended(1), turn(), pi.ended(2), pi.answer_with({'*': lease_reply(line='up', key='lease:a:up')}),
+                  turn(), pi.ended(3), turn(), pi.ended(4), pi.answer_with({'*': lease_reply(key='lease:a:none')}),
+                  turn(), pi.ended(5)], {'*': pi.reply()}, model='a')
+    assert [(one['message'], one['options']) for one in out['sent']] == [
+        ({'customType': 'sinter', 'content': 'starting', 'display': True}, {'deliverAs': 'nextTurn'}),
+        ({'customType': 'sinter', 'content': 'up', 'display': True}, {'deliverAs': 'nextTurn'})]
+    assert out['notices'] == []
+
+
+@needs_node
+def test_extension_lease_calls_reload_keeps_shown_keys(tmp_path):
+    """A reloaded extension (a second instance, the process env kept) shows no line it showed already."""
+    pi = LeasePi(tmp_path, {'*': lease_reply(line='starting', key='lease:a:starting')})
+    out = pi.run([start(), pi.ended(1), start(instance=1), pi.ended(2), pause(300)], {'*': pi.reply()}, instances=2,
+                 model='a')
+    assert pi.providers() == ['a', 'a'] and len(out['sent']) == 1
+
+
+def test_lease_timeout_pinned():
+    """The lease call's timeout is a named constant (a refusal is quick; a stuck verb must not hold a slot forever)."""
+    text = (SOURCE.parent / 'board.ts').read_text(encoding='utf-8')
+    assert re.search(r'LEASE_TIMEOUT_MS = 60_000;', text)
+
+
+@needs_node
+def test_failure_notice_names_the_verb_in_the_last_fallback(tmp_path):
+    """T9-m3: no stderr, stdout or error -> `<verb> ended with status N`, the verb the caller passes."""
+    pi = LeasePi(tmp_path)
+    runner = tmp_path / 'notice.mjs'
+    runner.write_text('import { pathToFileURL } from "node:url";' + NEWLINE
+                      + 'const board = await import(pathToFileURL(process.argv[2]).href);' + NEWLINE
+                      + 'const result = { status: 3, stdout: "", stderr: "" };' + NEWLINE
+                      + 'process.stdout.write(JSON.stringify([board.failureNotice(result, "lease"), '
+                        'board.failureNotice(result, "join")]), () => process.exit(0));' + NEWLINE, encoding='utf-8')
+    done = subprocess.run([NODE, str(runner), str(pi.ext / 'board.ts')], capture_output=True, text=True, encoding='utf-8',
+                          timeout=60)
+    if 'ERR_UNKNOWN_FILE_EXTENSION' in done.stderr:
+        pytest.skip('this node cannot strip TypeScript types')
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == ['lease ended with status 3', 'join ended with status 3']

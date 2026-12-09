@@ -7,6 +7,9 @@ import type { Config } from "./config.ts";
 
 // sessions_pi_session TREE_GIT_SECONDS (600 s) + 30 s: the join's tree make is the longest step (a test pins it)
 export const JOIN_TIMEOUT_MS = 630_000;
+// the lease verb answers in well under a second (one DB pass); a stuck run must not hold the one slot for a join's time
+export const LEASE_TIMEOUT_MS = 60_000;
+const LEASE_SHOWN_ENV = "SINTER_PI_LEASE_SHOWN"; // comma-joined keys of the lease lines shown: survives a reload, as MARK_ENV
 const OUTPUT_CAP = 262_144; // bytes kept of each stream: a briefing is a few KB
 const KILL_GRACE_MS = 2_000;
 const NOT_SET_UP = "Sinter: /sinter-join is not set up here: run `python sinter.py install --apply`, then restart Pi.";
@@ -16,6 +19,7 @@ const NO_SESSION = "Sinter: this Pi session has no id yet: try /sinter-join agai
 type CommandContext = {
   hasUI?: unknown;
   cwd?: unknown;
+  model?: unknown;
   ui?: { notify?: unknown };
   sessionManager?: { getSessionId?: unknown; getSessionFile?: unknown };
 };
@@ -145,7 +149,7 @@ export function failureNotice(result: SpawnResult, verb: string): string {
   const errors = linesOf(result.stderr);
   const first = errors[0];
   if (first !== undefined) return /^(Traceback|usage:)/.test(first) ? errors[errors.length - 1] : first;
-  return linesOf(result.stdout)[0] ?? result.error ?? `join ended with status ${result.status}`;
+  return linesOf(result.stdout)[0] ?? result.error ?? `${verb} ended with status ${result.status}`;
 }
 
 export type BoardLink = {
@@ -192,10 +196,108 @@ function registerJoin(pi: ExtensionAPI, config: Config | undefined, link: BoardL
   });
 }
 
+// D6: what the lease verb last said about one provider; line/key = the text to show once
+type LeaseAnswer = { local: boolean; pending: boolean; line: string | null; key: string | null };
+
+function providerOf(model: unknown): string | undefined {
+  const provider = typeof model === "object" && model !== null ? (model as { provider?: unknown }).provider : undefined;
+  return typeof provider === "string" && provider !== "" ? provider : undefined;
+}
+
+// Exit 0 and one JSON line (the last non-empty) with a boolean `local`; anything else = no answer (a refusal included)
+function parseLease(result: SpawnResult): LeaseAnswer | undefined {
+  if (result.status !== 0 || result.error !== undefined) return undefined;
+  const text = linesOf(result.stdout).pop();
+  if (text === undefined) return undefined;
+  try {
+    const value: unknown = JSON.parse(text);
+    if (typeof value !== "object" || value === null) return undefined;
+    const answer = value as Record<string, unknown>;
+    if (typeof answer.local !== "boolean") return undefined;
+    return {
+      local: answer.local,
+      pending: answer.pending === true,
+      line: typeof answer.line === "string" && answer.line !== "" ? answer.line : null,
+      key: typeof answer.key === "string" && answer.key !== "" ? answer.key : null,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+// D6 plumbing: `pi session lease --provider P` keeps a local model server up while this session uses it. Async (never
+// holds a turn), one run at a time with one queued (latest wins), every failure silent: only the verb's `line` is shown,
+// once per key. Works without a UI (print and RPC sessions use local servers too). Every rule lives in the verb.
+function registerLease(pi: ExtensionAPI, config: Config, link: BoardLink): void {
+  if (config.sessions === null) return;
+  const answers = new Map<string, LeaseAnswer>(); // provider -> its last answer (absent: none yet, or the last call failed)
+  let running = false;
+  let queued: { ctx: CommandContext; provider: string } | undefined;
+
+  const show = (answer: LeaseAnswer): void => {
+    if (answer.line === null || answer.key === null) return;
+    const shown = (process.env[LEASE_SHOWN_ENV] ?? "").split(",").filter((key) => key !== "");
+    if (shown.includes(answer.key)) return;
+    try {
+      pi.sendMessage({ customType: link.customType, content: answer.line, display: true }, { deliverAs: "nextTurn" });
+      process.env[LEASE_SHOWN_ENV] = [...shown, answer.key].join(",");
+    } catch {
+      // not sent, not marked: the next answer tries again
+    }
+  };
+
+  const run = async (ctx: CommandContext, provider: string): Promise<void> => {
+    running = true;
+    try {
+      const result = await spawnSessions(config, ctx, ["pi", "session", "lease", "--provider", provider], LEASE_TIMEOUT_MS);
+      const answer = parseLease(result);
+      if (answer === undefined) answers.delete(provider);
+      else {
+        answers.set(provider, answer);
+        show(answer);
+      }
+    } catch {
+      answers.delete(provider);
+    } finally {
+      running = false;
+      const next = queued;
+      queued = undefined;
+      if (next !== undefined) void run(next.ctx, next.provider);
+    }
+  };
+
+  const call = (ctx: CommandContext, provider: string | undefined): void => {
+    if (provider === undefined) return;
+    if (running) queued = { ctx, provider };
+    else void run(ctx, provider);
+  };
+
+  pi.on("session_start", (_event, ctx) => {
+    call(ctx as CommandContext, providerOf((ctx as CommandContext).model));
+  });
+
+  // always: a switch drops the old provider's lease, the verb does that in the same pass
+  pi.on("model_select", (event, ctx) => {
+    const context = ctx as CommandContext;
+    call(context, providerOf((event as { model?: unknown } | undefined)?.model) ?? providerOf(context.model));
+  });
+
+  // re-assert while nothing is known, the server is local (a stop, crash or restart clears leases) or still starting
+  pi.on("before_agent_start", (_event, ctx) => {
+    const context = ctx as CommandContext;
+    const provider = providerOf(context.model);
+    if (provider === undefined) return undefined;
+    const last = answers.get(provider);
+    if (last === undefined || last.local || last.pending) call(context, provider);
+    return undefined;
+  });
+}
+
 // config undefined: the hook cannot run, index.ts says so at session start; only the join command (which says so) is registered
 export function registerBoard(pi: ExtensionAPI, config: Config | undefined, link: BoardLink): void {
   registerJoin(pi, config, link);
   if (config === undefined) return;
+  registerLease(pi, config, link);
   let running = false; // a run is in progress: a message steers it, else it waits for the next turn
 
   pi.on("before_agent_start", () => {

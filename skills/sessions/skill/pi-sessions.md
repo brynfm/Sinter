@@ -47,6 +47,7 @@ Row = outside row like an Antigravity chat (`ag`): one implementation, `sessions
 ## Extension and hook (what a Pi session gets)
 - Files `<Pi agent dir>/extensions/sinter-session/`: `index.ts`, `joins.ts` and `guard/` (command check), `pi_session_hook.py` (read-only DB, budget < 1 s, any error = nothing injected), `outside_hook_core.py`, `outside_hook_cost.py` (cost parser), `outside_hook_process.py` (process identity), `session-command.json`.
 - Events: start, turn (busy; briefing once per name; "N new", "work cleared" lines), heartbeat, idle (busy off, cost), end (successor mark). Lines come once per notify key.
+- Local model lease: the extension runs `pi session lease` at start, on a model switch and each turn while the provider is local or starting, so its server stays up while the session uses it (a crash or restart is re-leased next turn). Bare `pi local stop` keeps a leased server (KEPT line); naming it from your terminal stops it (CUT_OFF line names the sessions cut off); a session naming it is refused.
 - Cost: shown only (board `costToday`, `pi models` "Pi sessions this month"). Never in worker caps or `provider_spend`.
 
 ## The tree and the fence (owner decision)
