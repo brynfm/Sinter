@@ -34,9 +34,9 @@ def marks(state: outside_rows.ChatState, successor: str) -> bool:
 
 
 def succeeded_by(folder: Path, row: str, successor: str, project: Path) -> bool:
-    """Whether Pi row `row`'s state (this project's) marks `successor` (marks). Not a Pi row (review M3), no mark,
-    another successor, a hook call after the end (the old session runs on, or was resumed), or another project's
-    state: False, the join stays BOUND (spec D3)."""
+    """The D3 mark check alone: whether Pi row `row`'s state (this project's) marks `successor` (marks). Not a Pi row
+    (review M3), no mark, another successor, a hook call after the end (the old session runs on, or was resumed), or
+    another project's state: False. The join checks `takeable` (the mark, or every listed process gone: D5)."""
     return outside_rows.harness_of(row) == outside_rows.PI \
         and marks(outside_rows.row_state(folder, row, project), successor)
 
@@ -106,10 +106,10 @@ def take_over(conn: Connection, folder: Path, project: Path, holder: dict, own: 
     if data is not None:
         _write_coordinator(conn, data, old_row, new_row, name, stamp)
     _repoint_waits(conn, old_row, new_row)  # a Claude session's status --on / wait on the role (Outside scope 1)
-    gone, into = store.key_of(conn, old_row), store.key_of(conn, new_row)
-    if gone is not None and into is not None:
-        current = store.current_job(conn, gone)
-        store.reown_open_jobs(conn, gone, into, stamp, owner_name=name)  # sets the current one aside
+    old_key, new_key = store.key_of(conn, old_row), store.key_of(conn, new_row)
+    if old_key is not None and new_key is not None:
+        current = store.current_job(conn, old_key)
+        store.reown_open_jobs(conn, old_key, new_key, stamp, owner_name=name)  # sets the current one aside
         if current is not None:
             store.make_current(conn, current['id'], stamp)
     cleared = outside_rows.row_state(folder, old_row, project).bound

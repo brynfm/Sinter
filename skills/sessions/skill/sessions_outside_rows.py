@@ -171,8 +171,8 @@ def _state_path(folder: Path, row_id: str) -> Path | None:
 
 def row_state(folder: Path, row_id: str, project: Path, today: str | None = None) -> ChatState:
     """The row's state file: its `project`, `seenAt`, `busy`; Pi's model, cost on `today` (a COST_DAY_FORMAT day),
-    extensionSeenAt, bound, successor, endedAt. Missing, damaged, or another project's (spec m1): UNSEEN. A value of
-    the wrong kind: as absent."""
+    extensionSeenAt, bound, successor, endedAt, extensionMark, noExtensionAt, processes (_processes_from). Missing,
+    damaged, or another project's (spec m1): UNSEEN. A value of the wrong kind: as absent."""
     path = _state_path(folder, row_id)
     try:
         data = json.loads(path.read_text(encoding='utf-8')) if path is not None else None

@@ -9,7 +9,6 @@ import json
 import os
 import sys
 import threading
-import time
 import types
 from pathlib import Path
 
@@ -452,11 +451,6 @@ def test_takeover_refused_when_queue_rebuild_drops_a_job(board, tmp_path, capsys
 # -- stage 2 spec D5: a role whose Pi processes are all gone ----------------------------------------------------------
 
 
-def slow_tree(project, role, made=None):
-    time.sleep(0.3)  # the first join holds the role's lock a while: the second meets it
-    return fake_tree(project, role, made)
-
-
 def test_takeover_gone_predicates(processes):
     """D5 on a ChatState: gone needs a non-empty list read, each entry GONE; may_take = a mark naming the caller, or
     no live mark naming another row and gone."""
@@ -620,15 +614,33 @@ def test_takeover_gone_rechecked_under_the_lock(board, tmp_path, capsys, monkeyp
 
 
 def test_takeover_gone_two_joins_race(board, tmp_path, monkeypatch, processes):
-    """D5 races: two sessions join one gone role at once; the role's join lock serialises them: exactly one bound, the
-    other refused (exit 2: JOIN_BUSY while waiting, or BOUND on the winner's live process). Its text unchecked:
+    """D5 races: two sessions join one gone role at once; the role's join lock serialises them: never two in make_tree
+    at once (T5-m1: without the lock the in-transaction re-check alone still leaves one winner), exactly one bound,
+    the other refused (exit 2: JOIN_BUSY while waiting, or BOUND on the winner's live process). Its text unchecked:
     sessions.main redirects the process's stdout, so two threads in it mix theirs; both restored after."""
     listed(OLD, (PID_OLD, 11))
     for chat, pid in ((NEW, PID_NEW), (THIRD, PID_THIRD)):
         pi_env(chat)  # its state file, as its extension's first event writes it
         listed(chat, (pid, pid + 1))
     processes.script.update({PID_OLD: State.GONE, PID_NEW: State.RUNNING, PID_THIRD: State.RUNNING})
-    monkeypatch.setattr(sessions_pi_session, 'make_tree', slow_tree)
+    guard, inside, most, second = threading.Lock(), [0], [0], threading.Event()
+
+    def overlapping_tree(project, role, made=None):
+        """A slow git: waits (1 s at most) for the other join to enter make_tree too, so an overlap is seen
+        whatever the timing; the lock keeps it out, so the wait runs out."""
+        with guard:
+            inside[0] += 1
+            most[0] = max(most[0], inside[0])
+            if inside[0] > 1:
+                second.set()
+        second.wait(timeout=1.0)
+        try:
+            return fake_tree(project, role, made)
+        finally:
+            with guard:
+                inside[0] -= 1
+
+    monkeypatch.setattr(sessions_pi_session, 'make_tree', overlapping_tree)
     barrier, codes = threading.Barrier(2), {}
 
     def join(chat):
@@ -642,6 +654,7 @@ def test_takeover_gone_two_joins_race(board, tmp_path, monkeypatch, processes):
         thread.start()
     for thread in threads:
         thread.join(timeout=60)
+    assert most[0] == 1, 'two joins in make_tree at once: the role join lock did not hold'
     assert sorted(codes.values()) == [0, 2], codes
     winner, loser = (NEW, THIRD) if codes[NEW] == 0 else (THIRD, NEW)
     assert (named(board, winner), named(board, loser), named(board, OLD)) == (NAME, None, None)
