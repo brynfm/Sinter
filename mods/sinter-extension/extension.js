@@ -13,6 +13,7 @@
 
 
 
+
 const vscode                          = require('vscode')
 const fs                           = require('node:fs')
 const path                             = require('node:path')
@@ -27,6 +28,8 @@ const {
 }           = require('./board.js')
 const { parseReady, setUpChildren, waitingHtml }             = require('./waiting.js')
 const { beforeOpen, putBackAfterOpen }               = require('./focusback.js')
+const { OpenRequests }                  = require('./openrequests.js')
+
 
 
 
@@ -982,8 +985,11 @@ class ReopenAsks extends BoardAsk {
 // elsewhere is never closed. Claim = rename to close.claimed.json, which stays, closed or refused. A stale ask: claimed
 // and dropped by the owner window only.
 class CloseAsks extends BoardAsk {
-  constructor(locate                     , board           ) {
+
+
+  constructor(locate                     , board           , terminals                 ) {
     super(locate, CLOSE_ASK, board)
+    this.terminals = terminals
   }
 
   claim(file        )          {
@@ -1011,6 +1017,10 @@ class CloseAsks extends BoardAsk {
       return // caught mid-write: left for its next change
     }
     const id = asked && typeof asked === 'object' && 'id' in asked && typeof asked.id === 'string' ? asked.id : null
+    if (id && this.terminals.holds(id)) { // j404 route D: a session opened in a terminal (openrequests.ts)
+      void this.terminals.closeAsked(text, id, path.dirname(file), () => this.claim(file))
+      return
+    }
     if (!id || !this.board.openedHere.has(id)) return // not this window's open: another window's, or none
     if (terminalAsk(text, Date.now()) !== id) {
       if (this.claim(file)) vscode.window.setStatusBarMessage('A close ask came too late: not acted on.', 5000)
@@ -1160,10 +1170,13 @@ class SeenStamp {
 
 
 
+                                                        // j404: the session the active opened terminal runs
 
 
-  constructor(locate                     , latest                            , pending                         ) {
+  constructor(locate                     , latest                            , pending                         ,
+    terminalSession                              ) {
     this.pending = pending
+    this.terminalSession = terminalSession
     this.locate = locate
     this.latest = latest
     this.timer = null
@@ -1185,9 +1198,16 @@ class SeenStamp {
   stampSeen(folder        )       {
     const group = vscode.window.tabGroups.activeTabGroup
     const front = group && group.activeTab
-    if (!front || !isClaudeTab(front)) return
+    if (!front || !isClaudeTab(front)) {
+      void this.terminalSession().then(id => { if (id) this.stamp(folder, id) }, () => {})
+      return
+    }
     const id = tabOwner(this.latest() ?? this.readBoard(folder), front.label)
     if (!id || !SESSION_ID.test(id) || this.pending(id)) return
+    this.stamp(folder, id)
+  }
+
+  stamp(folder        , id        )       {
     const file = path.join(folder, SEEN)
     let text                = null
     try {
@@ -1248,15 +1268,23 @@ function activate(context                     , stopAbove         = os.homedir()
   const notices = new Notices(() => board.locateHeld())
   const asks = new TerminalAsks(() => board.locateHeld(), board)
   const reopens = new ReopenAsks(() => board.locateHeld(), board)
-  const closes = new CloseAsks(() => board.locateHeld(), board)
+  const opens = new OpenRequests({ // j404 route D: `sessions.py open` requests -> a terminal running `launch`
+    fs, now: () => Date.now(), locate: () => board.locateHeld(), window: vscode.window, state: context.workspaceState,
+    roots: () => (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath), env: process.env,
+    platform: process.platform, home: os.homedir(), hasTmux, status: text => vscode.window.setStatusBarMessage(text, 5000),
+    recordOpened: (id, folder, at) => board.recordOpened(id, folder, at), forgetOpened: (id, folder) => board.forgetOpened(id, folder),
+  })
+  const closes = new CloseAsks(() => board.locateHeld(), board, opens)
   const focuses = new FocusAsks(() => board.locate(), board)
-  const seen = new SeenStamp(() => board.locateHeld(), () => board.latest, id => board.frontPending.has(id))
+  const seen = new SeenStamp(() => board.locateHeld(), () => board.latest, id => board.frontPending.has(id),
+    () => opens.activeSession())
   notices.start()
   asks.start()
   reopens.start()
   closes.start()
   focuses.start()
   seen.start()
+  opens.start(POLL_MS)
   board.writeTheme()
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('claudeBoard.view', board),
@@ -1287,6 +1315,8 @@ function activate(context                     , stopAbove         = os.homedir()
     vscode.window.tabGroups.onDidChangeTabGroups(() => seen.write(vscode.window.state)),
     vscode.window.onDidOpenTerminal(() => board.postTerminals()),
     vscode.window.onDidCloseTerminal(() => board.postTerminals()),
+    vscode.window.onDidCloseTerminal(terminal => void opens.terminalClosed(terminal)),
+    vscode.window.onDidChangeActiveTerminal(() => seen.write(vscode.window.state)), // j404: an opened terminal seen
     vscode.extensions.onDidChange(() => followClaudeCode(context, board.route)),
     { dispose: () => board.stop() },
     { dispose: () => { for (const end of [...board.focusBacks]) end() } },
@@ -1297,6 +1327,7 @@ function activate(context                     , stopAbove         = os.homedir()
     { dispose: () => focuses.stop() },
     { dispose: () => clearTimeout(board.focusTimer ?? undefined) },
     { dispose: () => seen.stop() },
+    { dispose: () => opens.stop() },
   )
 }
 

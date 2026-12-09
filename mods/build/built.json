@@ -32,35 +32,37 @@
       }
     },
     "sinter-extension/board.js": {
-      "sha256": "66c2cd353a424aa3a72866b82055c33cce875d1364102ea0b1f449c1c8abeeb6",
+      "sha256": "6c075d367914784b2dbcafae1ca3f2bc7b0dca220edb7d5569fc8aea41d57114",
       "inputs": {
         "build/build.mts": "fb704713e3c331bec7bb51c3a8184de8df397c87950d44528b89a9c03355ce11",
         "build/lib.mts": "5a0aad737f84e8b5a1cd1fa087f57882581e9703258fd75b19ce0216f2787f6a",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "coordinator/hooks/board.ts": "061e0c0f2b219252f326b5cf44297c9df0848553ffd342b3d0e4622250cfeef9",
-        "sinter-extension/board.ts": "6f666f895aa083546e255237a109c35ffb6fee3247919e5dcb4e5ba51b45a64f",
-        "sinter-extension/extension.ts": "eea6417c10338a1bfaffdd75f4bb98d7b21bed0befc02a37f39411aa0cb87856",
+        "sinter-extension/board.ts": "6c0eda0ca2aecf893a523d57eb0dd44a4f87937df2d2bfc089fb03155e556ef6",
+        "sinter-extension/extension.ts": "c2838a83ec337c3ccdf5da812003814683511ef33025a3a3f9268e4024eb9da2",
         "sinter-extension/focusback.ts": "d0a7b65cb9a851464a80edced4c8a568f24ca32db9ed68b1a013dbc2fbf7820b",
         "sinter-extension/look.ts": "2921f13fed6e495445a1d8bb2c7f238823d2fbc703f076f1899a2db65d58a8e2",
         "sinter-extension/main.ts": "b582cbc9b005beb65861e1c1d75dcfdba8849d554def394ad1ab957046fec2b6",
         "sinter-extension/messages.ts": "b3c9cd4757090a578b111957e154e3c13b26a32200a2244209e26180988a2614",
+        "sinter-extension/openrequests.ts": "f68e568ca596c2b07f12ad846b4cca56693534cc23045572c4d622229713b9a6",
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/waiting.ts": "8e863433974ad0b4a1edd86d6bfcd7e8a83b0ea4841f6f685e0686891728aac6"
       }
     },
     "sinter-extension/extension.js": {
-      "sha256": "75f70531442ce1c6e501b29b5dc1f69d72a3778f3ba86c07debea347c938b959",
+      "sha256": "5bcacc86beac7951b7c3caeea66c53e0cfb094b625f37f0e678e9737b21fb4cf",
       "inputs": {
         "build/build.mts": "fb704713e3c331bec7bb51c3a8184de8df397c87950d44528b89a9c03355ce11",
         "build/lib.mts": "5a0aad737f84e8b5a1cd1fa087f57882581e9703258fd75b19ce0216f2787f6a",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "coordinator/hooks/board.ts": "061e0c0f2b219252f326b5cf44297c9df0848553ffd342b3d0e4622250cfeef9",
-        "sinter-extension/board.ts": "6f666f895aa083546e255237a109c35ffb6fee3247919e5dcb4e5ba51b45a64f",
-        "sinter-extension/extension.ts": "eea6417c10338a1bfaffdd75f4bb98d7b21bed0befc02a37f39411aa0cb87856",
+        "sinter-extension/board.ts": "6c0eda0ca2aecf893a523d57eb0dd44a4f87937df2d2bfc089fb03155e556ef6",
+        "sinter-extension/extension.ts": "c2838a83ec337c3ccdf5da812003814683511ef33025a3a3f9268e4024eb9da2",
         "sinter-extension/focusback.ts": "d0a7b65cb9a851464a80edced4c8a568f24ca32db9ed68b1a013dbc2fbf7820b",
         "sinter-extension/look.ts": "2921f13fed6e495445a1d8bb2c7f238823d2fbc703f076f1899a2db65d58a8e2",
         "sinter-extension/main.ts": "b582cbc9b005beb65861e1c1d75dcfdba8849d554def394ad1ab957046fec2b6",
         "sinter-extension/messages.ts": "b3c9cd4757090a578b111957e154e3c13b26a32200a2244209e26180988a2614",
+        "sinter-extension/openrequests.ts": "f68e568ca596c2b07f12ad846b4cca56693534cc23045572c4d622229713b9a6",
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/waiting.ts": "8e863433974ad0b4a1edd86d6bfcd7e8a83b0ea4841f6f685e0686891728aac6"
       }
@@ -72,12 +74,13 @@
         "build/lib.mts": "5a0aad737f84e8b5a1cd1fa087f57882581e9703258fd75b19ce0216f2787f6a",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "coordinator/hooks/board.ts": "061e0c0f2b219252f326b5cf44297c9df0848553ffd342b3d0e4622250cfeef9",
-        "sinter-extension/board.ts": "6f666f895aa083546e255237a109c35ffb6fee3247919e5dcb4e5ba51b45a64f",
-        "sinter-extension/extension.ts": "eea6417c10338a1bfaffdd75f4bb98d7b21bed0befc02a37f39411aa0cb87856",
+        "sinter-extension/board.ts": "6c0eda0ca2aecf893a523d57eb0dd44a4f87937df2d2bfc089fb03155e556ef6",
+        "sinter-extension/extension.ts": "c2838a83ec337c3ccdf5da812003814683511ef33025a3a3f9268e4024eb9da2",
         "sinter-extension/focusback.ts": "d0a7b65cb9a851464a80edced4c8a568f24ca32db9ed68b1a013dbc2fbf7820b",
         "sinter-extension/look.ts": "2921f13fed6e495445a1d8bb2c7f238823d2fbc703f076f1899a2db65d58a8e2",
         "sinter-extension/main.ts": "b582cbc9b005beb65861e1c1d75dcfdba8849d554def394ad1ab957046fec2b6",
         "sinter-extension/messages.ts": "b3c9cd4757090a578b111957e154e3c13b26a32200a2244209e26180988a2614",
+        "sinter-extension/openrequests.ts": "f68e568ca596c2b07f12ad846b4cca56693534cc23045572c4d622229713b9a6",
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/waiting.ts": "8e863433974ad0b4a1edd86d6bfcd7e8a83b0ea4841f6f685e0686891728aac6"
       }
@@ -89,12 +92,13 @@
         "build/lib.mts": "5a0aad737f84e8b5a1cd1fa087f57882581e9703258fd75b19ce0216f2787f6a",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "coordinator/hooks/board.ts": "061e0c0f2b219252f326b5cf44297c9df0848553ffd342b3d0e4622250cfeef9",
-        "sinter-extension/board.ts": "6f666f895aa083546e255237a109c35ffb6fee3247919e5dcb4e5ba51b45a64f",
-        "sinter-extension/extension.ts": "eea6417c10338a1bfaffdd75f4bb98d7b21bed0befc02a37f39411aa0cb87856",
+        "sinter-extension/board.ts": "6c0eda0ca2aecf893a523d57eb0dd44a4f87937df2d2bfc089fb03155e556ef6",
+        "sinter-extension/extension.ts": "c2838a83ec337c3ccdf5da812003814683511ef33025a3a3f9268e4024eb9da2",
         "sinter-extension/focusback.ts": "d0a7b65cb9a851464a80edced4c8a568f24ca32db9ed68b1a013dbc2fbf7820b",
         "sinter-extension/look.ts": "2921f13fed6e495445a1d8bb2c7f238823d2fbc703f076f1899a2db65d58a8e2",
         "sinter-extension/main.ts": "b582cbc9b005beb65861e1c1d75dcfdba8849d554def394ad1ab957046fec2b6",
         "sinter-extension/messages.ts": "b3c9cd4757090a578b111957e154e3c13b26a32200a2244209e26180988a2614",
+        "sinter-extension/openrequests.ts": "f68e568ca596c2b07f12ad846b4cca56693534cc23045572c4d622229713b9a6",
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/waiting.ts": "8e863433974ad0b4a1edd86d6bfcd7e8a83b0ea4841f6f685e0686891728aac6"
       }
@@ -106,12 +110,31 @@
         "build/lib.mts": "5a0aad737f84e8b5a1cd1fa087f57882581e9703258fd75b19ce0216f2787f6a",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "coordinator/hooks/board.ts": "061e0c0f2b219252f326b5cf44297c9df0848553ffd342b3d0e4622250cfeef9",
-        "sinter-extension/board.ts": "6f666f895aa083546e255237a109c35ffb6fee3247919e5dcb4e5ba51b45a64f",
-        "sinter-extension/extension.ts": "eea6417c10338a1bfaffdd75f4bb98d7b21bed0befc02a37f39411aa0cb87856",
+        "sinter-extension/board.ts": "6c0eda0ca2aecf893a523d57eb0dd44a4f87937df2d2bfc089fb03155e556ef6",
+        "sinter-extension/extension.ts": "c2838a83ec337c3ccdf5da812003814683511ef33025a3a3f9268e4024eb9da2",
         "sinter-extension/focusback.ts": "d0a7b65cb9a851464a80edced4c8a568f24ca32db9ed68b1a013dbc2fbf7820b",
         "sinter-extension/look.ts": "2921f13fed6e495445a1d8bb2c7f238823d2fbc703f076f1899a2db65d58a8e2",
         "sinter-extension/main.ts": "b582cbc9b005beb65861e1c1d75dcfdba8849d554def394ad1ab957046fec2b6",
         "sinter-extension/messages.ts": "b3c9cd4757090a578b111957e154e3c13b26a32200a2244209e26180988a2614",
+        "sinter-extension/openrequests.ts": "f68e568ca596c2b07f12ad846b4cca56693534cc23045572c4d622229713b9a6",
+        "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
+        "sinter-extension/waiting.ts": "8e863433974ad0b4a1edd86d6bfcd7e8a83b0ea4841f6f685e0686891728aac6"
+      }
+    },
+    "sinter-extension/openrequests.js": {
+      "sha256": "13b5e81df44c99f85c8b3687d50b9955e8008554499eed1bd8837d65bd3ec6b2",
+      "inputs": {
+        "build/build.mts": "fb704713e3c331bec7bb51c3a8184de8df397c87950d44528b89a9c03355ce11",
+        "build/lib.mts": "5a0aad737f84e8b5a1cd1fa087f57882581e9703258fd75b19ce0216f2787f6a",
+        "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
+        "coordinator/hooks/board.ts": "061e0c0f2b219252f326b5cf44297c9df0848553ffd342b3d0e4622250cfeef9",
+        "sinter-extension/board.ts": "6c0eda0ca2aecf893a523d57eb0dd44a4f87937df2d2bfc089fb03155e556ef6",
+        "sinter-extension/extension.ts": "c2838a83ec337c3ccdf5da812003814683511ef33025a3a3f9268e4024eb9da2",
+        "sinter-extension/focusback.ts": "d0a7b65cb9a851464a80edced4c8a568f24ca32db9ed68b1a013dbc2fbf7820b",
+        "sinter-extension/look.ts": "2921f13fed6e495445a1d8bb2c7f238823d2fbc703f076f1899a2db65d58a8e2",
+        "sinter-extension/main.ts": "b582cbc9b005beb65861e1c1d75dcfdba8849d554def394ad1ab957046fec2b6",
+        "sinter-extension/messages.ts": "b3c9cd4757090a578b111957e154e3c13b26a32200a2244209e26180988a2614",
+        "sinter-extension/openrequests.ts": "f68e568ca596c2b07f12ad846b4cca56693534cc23045572c4d622229713b9a6",
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/waiting.ts": "8e863433974ad0b4a1edd86d6bfcd7e8a83b0ea4841f6f685e0686891728aac6"
       }
@@ -123,12 +146,13 @@
         "build/lib.mts": "5a0aad737f84e8b5a1cd1fa087f57882581e9703258fd75b19ce0216f2787f6a",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "coordinator/hooks/board.ts": "061e0c0f2b219252f326b5cf44297c9df0848553ffd342b3d0e4622250cfeef9",
-        "sinter-extension/board.ts": "6f666f895aa083546e255237a109c35ffb6fee3247919e5dcb4e5ba51b45a64f",
-        "sinter-extension/extension.ts": "eea6417c10338a1bfaffdd75f4bb98d7b21bed0befc02a37f39411aa0cb87856",
+        "sinter-extension/board.ts": "6c0eda0ca2aecf893a523d57eb0dd44a4f87937df2d2bfc089fb03155e556ef6",
+        "sinter-extension/extension.ts": "c2838a83ec337c3ccdf5da812003814683511ef33025a3a3f9268e4024eb9da2",
         "sinter-extension/focusback.ts": "d0a7b65cb9a851464a80edced4c8a568f24ca32db9ed68b1a013dbc2fbf7820b",
         "sinter-extension/look.ts": "2921f13fed6e495445a1d8bb2c7f238823d2fbc703f076f1899a2db65d58a8e2",
         "sinter-extension/main.ts": "b582cbc9b005beb65861e1c1d75dcfdba8849d554def394ad1ab957046fec2b6",
         "sinter-extension/messages.ts": "b3c9cd4757090a578b111957e154e3c13b26a32200a2244209e26180988a2614",
+        "sinter-extension/openrequests.ts": "f68e568ca596c2b07f12ad846b4cca56693534cc23045572c4d622229713b9a6",
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/waiting.ts": "8e863433974ad0b4a1edd86d6bfcd7e8a83b0ea4841f6f685e0686891728aac6"
       }

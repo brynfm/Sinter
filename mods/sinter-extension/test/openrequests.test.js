@@ -1,0 +1,255 @@
+// j404 route D, the extension side: `sessions.py open` writes `open-<uuid>.json` in the board folder; the window whose
+// workspace holds its cwd claims it by rename and opens a terminal running `sessions.py launch <uuid>`. A stand-in host:
+// no real terminal, claude, console or home folder; every file in a temp folder.
+const { test, beforeEach, afterEach } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { OpenRequests, OPEN_WAIT_SECONDS, OPEN_DROPPED_ENV } = require('../openrequests.js')
+
+const UUID = '5061669f-b8b8-4b80-be10-20554cbb8a6c'
+const NOW = Date.parse('2026-12-09T10:00:00.000Z')
+const tick = () => new Promise(r => setImmediate(r))
+
+let temp, home, project, folder, host, made, recorded
+beforeEach(() => {
+  temp = fs.mkdtempSync(path.join(os.tmpdir(), 'open-requests-'))
+  home = path.join(temp, 'home')
+  project = path.join(temp, 'acme')
+  folder = path.join(project, '.claude', 'session-roles', 'dashboard')
+  fs.mkdirSync(home)
+  fs.mkdirSync(folder, { recursive: true })
+  made = []
+  recorded = []
+  const kept = new Map()
+  host = {
+    fs,
+    now: () => NOW,
+    locate: () => folder,
+    roots: () => [project],
+    env: { PATH: 'bin' },
+    platform: 'win32',
+    home,
+    hasTmux: () => false,
+    pid: 4242, // what the next terminal's processId resolves to
+    window: {
+      terminals: [],
+      activeTerminal: undefined,
+      state: { focused: false, active: true },
+      createTerminal: options => {
+        if (host.beforeCreate) host.beforeCreate(options)
+        const terminal = { name: options.name, processId: Promise.resolve(host.pid), disposed: 0, dispose() { this.disposed++ } }
+        made.push(options)
+        host.window.terminals.push(terminal)
+        return terminal
+      },
+    },
+    state: { get: key => kept.get(key), update: (key, value) => { kept.set(key, value); return Promise.resolve() } },
+    recordOpened: (id, where, at) => recorded.push([id, where, at]),
+    forgetOpened: () => {},
+    status: () => {},
+  }
+})
+afterEach(() => fs.rmSync(temp, { recursive: true, force: true }))
+
+const requestFile = (uuid = UUID) => path.join(folder, `open-${uuid}.json`)
+const marker = (ending, uuid = UUID) => path.join(folder, `open-${uuid}.${ending}`)
+const writeRequest = (fields = {}, uuid = UUID) => fs.writeFileSync(requestFile(uuid), JSON.stringify({
+  uuid, name: 'weapons', cwd: project, at: new Date(NOW - 2_000).toISOString(), env: { CLAUDECODE: null }, ...fields,
+}))
+const script = (config = path.join(home, '.claude')) => path.join(config, 'skills', 'sessions', 'sessions.py')
+
+test('the copies hold the Python values (sources: sessions_open.py, sessions_launch.py)', () => {
+  assert.equal(OPEN_WAIT_SECONDS, 30)
+  assert.deepEqual([...OPEN_DROPPED_ENV], ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID',
+    'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN'])
+})
+
+test('ignores a request outside its workspace', () => {
+  host.roots = () => [path.join(temp, 'elsewhere')]
+  writeRequest()
+  new OpenRequests(host).check()
+  assert.deepEqual(made, [])
+  assert.ok(fs.existsSync(requestFile())) // left for the window whose workspace holds it
+  host.roots = () => [project]
+  writeRequest({ cwd: path.join(temp, 'acme-two') }) // a sibling sharing the prefix is not inside
+  new OpenRequests(host).check()
+  assert.deepEqual(made, [])
+  writeRequest({ cwd: 'acme' }) // relative: never inside
+  new OpenRequests(host).check()
+  assert.deepEqual(made, [])
+})
+
+test('ignores a request with a bad uuid', () => {
+  const other = '73239255-5541-4fe5-a139-c1bcc509206e'
+  writeRequest({ uuid: other }) // the body names another session than its file
+  fs.writeFileSync(path.join(folder, 'open-not-a-uuid.json'), JSON.stringify({ uuid: 'not-a-uuid', name: 'x', cwd: project,
+    at: new Date(NOW).toISOString(), env: {} }))
+  fs.writeFileSync(path.join(folder, 'open-terminal.json'), JSON.stringify({ id: UUID, at: new Date(NOW).toISOString() }))
+  new OpenRequests(host).check()
+  assert.deepEqual(made, [])
+  assert.ok(fs.existsSync(requestFile()))
+  assert.ok(fs.existsSync(path.join(folder, 'open-not-a-uuid.json')))
+  assert.ok(fs.existsSync(path.join(folder, 'open-terminal.json'))) // the pane's Open terminal ask: not this one's
+})
+
+test('ignores argv and unknown env keys in a request', () => {
+  const work = path.join(home, '.claude-work')
+  writeRequest({
+    argv: ['cmd', '/c', 'evil'], shellPath: 'evil', shellArgs: ['evil'],
+    env: { CLAUDECODE: null, CLAUDE_PID: null, CLAUDE_CODE_SESSION_ID: 'set, not dropped', PATH: null, EVIL: 'yes',
+      ANTHROPIC_MODEL: null, CLAUDE_CONFIG_DIR: work },
+  })
+  new OpenRequests(host).check()
+  assert.equal(made.length, 1)
+  assert.equal(made[0].shellPath, 'python')
+  assert.deepEqual(made[0].shellArgs, [script(work), 'launch', UUID])
+  assert.deepEqual(made[0].env, { CLAUDECODE: null, CLAUDE_PID: null, CLAUDE_CONFIG_DIR: work })
+})
+
+test('a CLAUDE_CONFIG_DIR other than its own or ~/.claude-<name> is ignored', () => {
+  host.env = { CLAUDE_CONFIG_DIR: path.join(home, 'accounts', 'mine') }
+  writeRequest({ env: { CLAUDE_CONFIG_DIR: path.join(temp, 'stranger') } })
+  new OpenRequests(host).check()
+  assert.deepEqual(made[0].env, {})
+  assert.deepEqual(made[0].shellArgs, [script(path.join(home, 'accounts', 'mine')), 'launch', UUID])
+  const second = '73239255-5541-4fe5-a139-c1bcc509206e'
+  writeRequest({ env: { CLAUDE_CONFIG_DIR: path.join(home, 'accounts', 'mine') } }, second)
+  const dots = '0e0a6b62-1f0c-4d8f-9b4e-3c5d7a9e1b2f'
+  writeRequest({ env: { CLAUDE_CONFIG_DIR: path.join(home, '.claude-..') } }, dots)
+  new OpenRequests(host).check()
+  const envs = Object.fromEntries(made.map(m => [m.shellArgs[m.shellArgs.length - 1], m.env])) // listing order varies
+  assert.deepEqual(envs, { [UUID]: {}, [second]: { CLAUDE_CONFIG_DIR: path.join(home, 'accounts', 'mine') }, [dots]: {} })
+  host.env = {} // none set: its own is ~/.claude; ~/.claude-<name> is taken
+  const third = 'aa0a6b62-1f0c-4d8f-9b4e-3c5d7a9e1b2f'
+  writeRequest({ env: { CLAUDE_CONFIG_DIR: path.join(home, '.claude-work') } }, third)
+  new OpenRequests(host).check()
+  assert.deepEqual(made[made.length - 1].env, { CLAUDE_CONFIG_DIR: path.join(home, '.claude-work') })
+})
+
+test('ignores a request older than OPEN_WAIT_SECONDS', () => {
+  writeRequest({ at: new Date(NOW - OPEN_WAIT_SECONDS * 1000 - 1).toISOString() })
+  new OpenRequests(host).check()
+  assert.deepEqual(made, [])
+  assert.ok(fs.existsSync(requestFile())) // Python withdraws its own
+  writeRequest({ at: new Date(NOW + 60_000).toISOString() }) // from the future: a clock off, not this request's
+  new OpenRequests(host).check()
+  assert.deepEqual(made, [])
+  writeRequest({ at: 'yesterday' })
+  new OpenRequests(host).check()
+  assert.deepEqual(made, [])
+  writeRequest({ at: new Date(NOW - OPEN_WAIT_SECONDS * 1000 + 1000).toISOString() })
+  new OpenRequests(host).check()
+  assert.equal(made.length, 1)
+})
+
+test('claims by rename before creating the terminal', () => {
+  writeRequest()
+  let seen = null
+  host.beforeCreate = () => {
+    seen = { request: fs.existsSync(requestFile()), claim: fs.existsSync(marker('claimed')) }
+  }
+  new OpenRequests(host).check()
+  assert.deepEqual(seen, { request: false, claim: true })
+})
+
+test('a request another window claimed or Python withdrew first opens nothing', () => {
+  writeRequest()
+  const requests = new OpenRequests(host)
+  const rename = host.fs.renameSync
+  host.fs = { ...fs, renameSync: () => { throw Object.assign(new Error('gone'), { code: 'ENOENT' }) } }
+  requests.check()
+  host.fs = { ...fs, renameSync: rename }
+  assert.deepEqual(made, [])
+})
+
+test('builds the launch argv itself', () => {
+  writeRequest()
+  new OpenRequests(host).check()
+  assert.deepEqual(made, [{ name: 'Claude: weapons (opened)', cwd: project, shellPath: 'python',
+    shellArgs: [script(), 'launch', UUID], env: { CLAUDECODE: null } }])
+})
+
+test('wraps the launch in tmux when tmux exists', () => {
+  host.platform = 'linux'
+  host.hasTmux = () => true
+  writeRequest()
+  new OpenRequests(host).check()
+  assert.equal(made[0].shellPath, 'tmux')
+  assert.deepEqual(made[0].shellArgs, ['new-session', '-A', '-s', 'acme-weapons-5061669f', '-c', project,
+    'python3', script(), 'launch', UUID])
+  host.hasTmux = () => false // none there: plain, ending with VS Code
+  writeRequest({}, '73239255-5541-4fe5-a139-c1bcc509206e')
+  new OpenRequests(host).check()
+  assert.equal(made[1].shellPath, 'python3')
+  host.platform = 'win32' // never on Windows
+  host.hasTmux = () => true
+  writeRequest({}, '0e0a6b62-1f0c-4d8f-9b4e-3c5d7a9e1b2f')
+  new OpenRequests(host).check()
+  assert.equal(made[2].shellPath, 'python')
+})
+
+test('terminal name does not end in [id]', () => {
+  writeRequest({ name: 'weapons [5061669f]' })
+  new OpenRequests(host).check()
+  assert.equal(made[0].name, 'Claude: weapons [5061669f] (opened)')
+  assert.ok(!made[0].name.endsWith(' [5061669f]'))
+  assert.ok(!made[0].name.endsWith(']'))
+})
+
+test('writes started and records opened after processId', async () => {
+  let resolvePid
+  host.window.createTerminal = options => {
+    made.push(options)
+    const terminal = { name: options.name, processId: new Promise(r => { resolvePid = r }), dispose() {} }
+    host.window.terminals.push(terminal)
+    return terminal
+  }
+  writeRequest()
+  new OpenRequests(host).check()
+  await tick()
+  assert.equal(fs.existsSync(marker('started')), false)
+  assert.deepEqual(recorded, [])
+  resolvePid(4242)
+  await tick()
+  await tick()
+  assert.equal(fs.readFileSync(marker('started'), 'utf8'), '4242')
+  assert.deepEqual(recorded, [[UUID, folder, NOW]])
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), { 4242: { id: UUID, name: 'Claude: weapons (opened)' } })
+  assert.equal(fs.existsSync(marker('claimed')), false)
+  assert.equal(fs.existsSync(marker('failed')), false)
+})
+
+test('writes failed when processId is undefined', async () => {
+  host.pid = undefined
+  writeRequest()
+  new OpenRequests(host).check()
+  await tick()
+  await tick()
+  assert.ok(fs.existsSync(marker('failed')))
+  assert.equal(fs.existsSync(marker('started')), false)
+  assert.equal(fs.existsSync(marker('claimed')), false)
+  assert.deepEqual(recorded, [])
+  assert.equal(host.state.get('sinter.openedTerminals'), undefined)
+})
+
+test('writes failed when the terminal cannot be made', async () => {
+  host.window.createTerminal = () => { throw new Error('no terminal') }
+  writeRequest()
+  new OpenRequests(host).check()
+  await tick()
+  assert.ok(fs.existsSync(marker('failed')))
+  assert.equal(fs.existsSync(marker('claimed')), false)
+})
+
+test('a closed opened terminal leaves the map', async () => {
+  writeRequest()
+  const requests = new OpenRequests(host)
+  requests.check()
+  await tick()
+  await tick()
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), { 4242: { id: UUID, name: 'Claude: weapons (opened)' } })
+  await requests.terminalClosed(host.window.terminals[0])
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), {})
+})

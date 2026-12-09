@@ -326,6 +326,11 @@ const sessionsScript = (env: Record<string, string | undefined>, platform: strin
   script: path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'skills', 'sessions', 'sessions.py'),
 })
 
+// j404: an opened session (`sessions.py open`) that never registered (sessions_nesting.py DID_NOT_START): no
+// conversation to open, so never reopened nor opened by open all.
+const DID_NOT_START = 'did not start'
+const didNotStart = (s: object): boolean => 'opened' in s && s.opened === DID_NOT_START
+
 // A reopen click (spec D3), before `state` is asked: the session must be on the latest board as not running, and not
 // open in a Claude tab here (`labels`), or Claude Code would start a second copy of it. j161: a closed session with no
 // work is only in closedBars (the graph's), so it is looked up there too.
@@ -340,6 +345,8 @@ const reopenAllowed = (data: DashboardData | null | undefined, id: string, label
   const name = entry.name
   if (gone && gone.transcriptGone)
     return { ok: false, why: `Its conversation file is gone: sessions.py recover-prompt "${name || id.slice(0, 8)}" rebuilds a starting prompt, or forget it.` }
+  if (gone && gone.opened === DID_NOT_START)
+    return { ok: false, why: `${name || id.slice(0, 8)} did not start: nothing to reopen; sessions.py forget "${name || id.slice(0, 8)}" clears it.` }
   // Ledger 4a M1: the mod's reopen skips it too (decide.ts runningNamed); before the tab check, whose tab is the twin's.
   const running = board && Array.isArray(board.sessions) ? board.sessions : []
   if (name && running.some(s => s && s.id !== id && s.name === name))
@@ -411,7 +418,7 @@ const openAllTargets = (data: DashboardData | null | undefined, labels: string[]
   const board = data && data.board
   if (!board) return []
   const all = namedSessions(board)
-  const targets = all.filter(s => labels.some(label => owns(all, label, s))).map(s => ({ id: s.id, name: s.name }))
+  const targets = all.filter(s => !didNotStart(s) && labels.some(label => owns(all, label, s))).map(s => ({ id: s.id, name: s.name }))
   const last = front === null ? -1 : targets.findIndex(t => owns(all, front, t))
   return last < 0 ? targets : [...targets.slice(0, last), ...targets.slice(last + 1), targets[last]]
 }

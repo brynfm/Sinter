@@ -55,6 +55,9 @@ const fake = {
   warnings: [], // showWarningMessage texts
   extensionsChanged: () => {}, // extensions.onDidChange's listener (the latest window's)
   terminalThrows: false, // set: createTerminal throws
+  activeTerminal: undefined, // window.activeTerminal
+  pid: undefined, // what a made terminal's processId resolves to
+  activeTerminalChanged: () => {}, // onDidChangeActiveTerminal's listener (the latest window's)
 }
 // The opened tab arrives after editor.open resolved, present and in front in one tab event (VS Code rebuilding the
 // whole model: a group new to the extension host).
@@ -99,7 +102,8 @@ require('node:child_process').execFile = (file, args, options, callback) => {
   return {}
 }
 // A terminal: what was shown, and what was typed into it (text, whether Enter followed).
-const terminal = name => ({ name, shown: 0, typed: [], show() { this.shown++ }, sendText(text, enter) { this.typed.push([text, enter]) } })
+const terminal = (name, pid = fake.pid) => ({ name, shown: 0, typed: [], disposed: 0, processId: Promise.resolve(pid),
+  show() { this.shown++ }, sendText(text, enter) { this.typed.push([text, enter]) }, dispose() { this.disposed++ } })
 class TabInputWebview {
   constructor(viewType) { this.viewType = viewType }
 }
@@ -139,6 +143,8 @@ const vscode = {
     showInformationMessage: text => { fake.told.push(text); return Promise.resolve() },
     showWarningMessage: text => { fake.warnings.push(text); return Promise.resolve() },
     get terminals() { return fake.terminals },
+    get activeTerminal() { return fake.activeTerminal },
+    onDidChangeActiveTerminal: f => { fake.activeTerminalChanged = f; return { dispose() {} } },
     createTerminal: options => {
       if (fake.terminalThrows) throw new Error('no terminal')
       fake.created.push(options)
@@ -203,7 +209,7 @@ const memento = () => {
   const kept = new Map()
   return { get: key => kept.get(key), update: (key, value) => { kept.set(key, value); return Promise.resolve() } }
 }
-const makeContext = (globalState = memento()) => ({ subscriptions: [], globalState })
+const makeContext = (globalState = memento(), workspaceState = memento()) => ({ subscriptions: [], globalState, workspaceState })
 
 // A webview view as VS Code hands one over.
 const makeView = () => {
@@ -278,6 +284,9 @@ beforeEach(() => {
   fake.warnings = []
   fake.extensionsChanged = () => {}
   fake.terminalThrows = false
+  fake.activeTerminal = undefined
+  fake.pid = undefined
+  fake.activeTerminalChanged = () => {}
   context = makeContext()
   activate(context)
 })
@@ -2618,4 +2627,80 @@ test('a window showing its one set-up child follows the board once the folder ha
   mock.timers.tick(30_000)
   assert.equal(shows.mock.calls.length, 1)
   assert.equal(v.view.webview.options.localResourceRoots[0].fsPath, dashboard())
+})
+
+// ---- j404 route D: a session opened in a VS Code terminal, closed and stamped seen by that terminal -----------------
+
+const OPENED_TERMINALS = 'sinter.openedTerminals' // workspaceState: {processId: {id, name}}: the session, its terminal's name
+
+test('closes an opened terminal from close.json', async () => {
+  writeBoard({ ...DATA, board: autoBoard() })
+  const opened = terminal('Claude: weapons (opened)', 5150)
+  const other = terminal('Claude: guns (opened)', 5151)
+  fake.terminals.push(opened, other)
+  await context.workspaceState.update(OPENED_TERMINALS, { 5150: { id: LOST, name: 'Claude: weapons (opened)' }, 5151: { id: GUNS, name: 'Claude: guns (opened)' } })
+  writeClose(LOST)
+  fake.foldersChanged()
+  await tick()
+  await tick()
+  assert.equal(opened.disposed, 1)
+  assert.equal(other.disposed, 0)
+  assert.equal(fs.existsSync(closeFile()), false)
+  assert.ok(fs.existsSync(closeClaimedFile()))
+  assert.deepEqual(context.workspaceState.get(OPENED_TERMINALS), { 5151: { id: GUNS, name: 'Claude: guns (opened)' } })
+  assert.ok(fake.status.includes('Closed Claude: weapons (opened), as the coordinator asked.'))
+  fake.focused = true // in use: the active terminal of a focused window is never closed
+  fake.activeTerminal = other
+  writeClose(GUNS)
+  fake.foldersChanged()
+  await tick()
+  await tick()
+  assert.equal(other.disposed, 0)
+  assert.ok(fake.status.includes('Claude: guns (opened) is in use: not closed.'))
+})
+
+test('stamps seen from the active opened terminal after a reload', async () => {
+  writeBoard(seenBoard)
+  const kept = memento()
+  await kept.update(OPENED_TERMINALS, { 5150: { id: GUNS, name: 'Claude: guns (opened)' } })
+  for (const s of context.subscriptions) s.dispose()
+  context = makeContext(memento(), kept) // a reload: a new activation, the workspace's state kept
+  const revived = terminal('Claude: guns (opened)', 5150) // VS Code revives it: the same process
+  fake.terminals.push(revived)
+  fake.activeTerminal = revived
+  activate(context)
+  fake.windowStateChanged({ focused: false, active: true })
+  await tick()
+  assert.equal(fs.existsSync(seenFile()), false)
+  fake.windowStateChanged({ focused: true, active: true })
+  await tick()
+  assert.deepEqual(Object.keys(seenNow()), [GUNS])
+  fake.focused = true
+  fs.rmSync(seenFile())
+  fake.activeTerminal = terminal('a shell', 6000) // not an opened one: nothing
+  fake.activeTerminalChanged()
+  await tick()
+  assert.equal(fs.existsSync(seenFile()), false)
+  fake.activeTerminal = revived // switched back to it: stamped at once
+  fake.activeTerminalChanged()
+  await tick()
+  assert.deepEqual(Object.keys(seenNow()), [GUNS])
+})
+
+test('a terminal whose process id an opened one had, under another name, is never closed nor stamped as it', async () => {
+  writeBoard({ ...DATA, board: autoBoard() })
+  const stranger = terminal('pwsh', 5150) // the opened terminal ended unseen (VS Code quit); its id came round again
+  fake.terminals.push(stranger)
+  await context.workspaceState.update(OPENED_TERMINALS, { 5150: { id: LOST, name: 'Claude: weapons (opened)' } })
+  writeClose(LOST)
+  fake.foldersChanged()
+  await tick()
+  await tick()
+  assert.equal(stranger.disposed, 0)
+  assert.ok(fs.existsSync(closeFile())) // left for the window that has it
+  fake.focused = true
+  fake.activeTerminal = stranger
+  fake.activeTerminalChanged()
+  await tick()
+  assert.equal(fs.existsSync(seenFile()), false)
 })

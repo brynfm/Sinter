@@ -377,7 +377,8 @@
                   "mods/sinter-extension/test/extension.test.js",
                   "mods/sinter-extension/test/page.test.js", "mods/sinter-extension/test/roadmap-page.test.js",
                   "mods/sinter-extension/test/contrast.test.js", "mods/sinter-extension/test/look.test.js",
-                  "mods/sinter-extension/test/main.test.js", "mods/sinter-extension/test/tokens.test.js"],
+                  "mods/sinter-extension/test/main.test.js", "mods/sinter-extension/test/tokens.test.js",
+                  "mods/sinter-extension/test/openrequests.test.js"],
       "one": ["{node}", "--test", "{test}"]
     },
     {

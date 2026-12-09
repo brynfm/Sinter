@@ -430,6 +430,24 @@ test('openAllTargets: board sessions with a tab here, coordinator first, closed 
   assert.deepEqual(openAllTargets(null, labels, null), [])
 })
 
+// j404 Task 4 review I1: an opened session that did not start has no conversation to open: never reopened, never opened.
+test('reopenAllowed refuses a did-not-start entry', () => {
+  const unstarted = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', open: 0, doing: null, parent: CO, opened: 'did not start' }] } }
+  assert.deepEqual(reopenAllowed(unstarted, GUNS, []),
+    { ok: false, why: 'weapons did not start: nothing to reopen; sessions.py forget "weapons" clears it.' })
+  const started = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', open: 0, doing: null, parent: CO, opened: 'running' }] } }
+  assert.deepEqual(reopenAllowed(started, GUNS, []), { ok: true, name: 'weapons' })
+})
+
+test('open all never picks a did-not-start entry', () => {
+  const d = { board: {
+    sessions: [{ name: 'guns', id: 'g' }],
+    notRunning: [{ name: 'flight', id: 'f', opened: 'did not start' }, { name: 'ships', id: 's', opened: 'running' }],
+  } }
+  assert.deepEqual(openAllTargets(d, ['flight', 'guns', 'ships'], null).map(t => t.id), ['g', 's'])
+  assert.deepEqual(openAllTargets(d, ['flight', 'guns'], 'flight').map(t => t.id), ['g'])
+})
+
 test('openAllTargets: a cut-short tab label two sessions could own opens neither (a guess could start a second copy)', () => {
   const d = { board: { coordinator: null, sessions: [{ name: 'guns', id: 'g' }, { name: 'guns two', id: 'g2' }, { name: 'ships yard', id: 's' }] } }
   assert.deepEqual(openAllTargets(d, ['guns\u2026', 'ships\u2026'], null).map(t => t.id), ['s'])
