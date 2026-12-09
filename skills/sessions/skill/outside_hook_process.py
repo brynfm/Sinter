@@ -1,6 +1,8 @@
-"""Process identity: whether the process behind a record is still that session (Windows, Linux, macOS, other POSIX).
+"""Process identity: whether the process behind a record is still that session (Windows, Linux, macOS, other POSIX),
+and the pid view it was recorded in.
 
-Moved from sessions_base (j350 T1) so the Pi session hook shares one copy. Stdlib only; sessions_base imports every name back."""
+One copy, shared by sessions.py and the Pi session hook. Stdlib only; sessions_base and sessions_land_state import
+their names back."""
 from __future__ import annotations
 
 import calendar

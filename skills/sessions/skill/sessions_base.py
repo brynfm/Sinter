@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from outside_hook_process import (  # noqa: F401 -- moved j350 T1; names re-exported unchanged
+from outside_hook_process import (  # noqa: F401 -- the hook's stdlib copy; names re-exported unchanged
     ERROR_INVALID_PARAMETER, FILETIME_PER_SECOND, LSTART_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, PS_SECONDS,
     STILL_ACTIVE, State, _creation_filetime, _darwin_state, _int_or_none, _kernel32, _linux_state, _lstart_seconds,
     _posix_state, _ps_start, _read_proc, _stat_fields, _windows_state, process_creation_time, process_state)
