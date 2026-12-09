@@ -1,9 +1,9 @@
 """Outside rows, the board's third class beside running and closed Claude sessions (AG spec D2, Pi sessions spec D1):
 a bound row of a harness outside Claude Code (Antigravity `ag-`, Pi `pi-`), the state its hook writes, busy or quiet
 by its age, a project's bound rows, the listing's cells, Pi sessions' month cost. Per-harness constants (busy stale,
-state folder) live here. Part of sessions.py, one module per area. Imports only base, files, store, state and
-outside_hook_core: sessions_directory imports this at top; sessions_ag_rows (the old name) re-exports it, and
-sessions_ag (which imports sessions_directory) re-exports AG_PREFIX from there."""
+state folder) live here. Part of sessions.py, one module per area. Imports only base, files, store, state,
+outside_hook_core and outside_hook_process: sessions_directory imports this at top; sessions_ag_rows (the old name)
+re-exports it, and sessions_ag (which imports sessions_directory) re-exports AG_PREFIX from there."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from pathlib import Path
 import outside_hook_core as core
 import sessions_store as store
 from outside_hook_core import PI_PREFIX
+from outside_hook_process import PID_MOST
 from sessions_base import _age, AG_PREFIX, _one_line, _parse_moment, _real, Refusal, _stamp, STUCK_ON_WORDS
 from sessions_files import load_session_files, _reading, SessionFile
 from sessions_state import env_value, state_dir
@@ -82,6 +83,7 @@ class ChatState:
     ended_at: str | None = None  # endedAt: that shutdown
     extension_mark: str | None = None  # extensionMark: sha256 of the extension's env mark its hook last saw (D5)
     no_extension_at: str | None = None  # noExtensionAt: sessions.py refused a caller without that mark (D5)
+    processes: tuple[tuple[int, int | None], ...] | None = None  # (pid, start) each (stage 2 D4); None: unread
 
 
 UNSEEN = ChatState(None, None, False)
@@ -205,7 +207,25 @@ def _state_from(data: object, project: Path, today: str | None) -> ChatState:
                      cost_today=_cost_on(data, today), extension_seen=extension,
                      bound=Bound(bound[core.BOUND_NAME], tree if isinstance(tree, str) else None)
                      if isinstance(bound, dict) and isinstance(bound.get(core.BOUND_NAME), str) else None,
-                     successor=successor, ended_at=ended, extension_mark=mark, no_extension_at=refused)
+                     successor=successor, ended_at=ended, extension_mark=mark, no_extension_at=refused,
+                     processes=_processes_from(data.get(core.KEY_PROCESSES)))
+
+
+def _processes_from(value: object) -> tuple[tuple[int, int | None], ...] | None:
+    """A state's `processes` (stage 2 spec D4, D5 M3) as (pid, start) pairs. No list, or any entry not the hook's
+    shape (a dict; pid an int 1..PID_MOST, never a bool; start an int or null, present): None, as absent, so a
+    takeover reads the row live."""
+    if not isinstance(value, list):
+        return None
+    found = []
+    for entry in value:
+        if not isinstance(entry, dict):
+            return None
+        pid, start = entry.get(core.PROCESS_PID), entry.get(core.PROCESS_START, False)
+        if type(pid) is not int or not 0 < pid <= PID_MOST or not (start is None or type(start) is int):
+            return None
+        found.append((pid, start))
+    return tuple(found)
 
 
 def mark_state(folder: Path, row_id: str) -> tuple[bool, str | None]:

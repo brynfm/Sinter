@@ -176,7 +176,8 @@ PI = Harness(
         other_name=('This Pi session is joined as {held}: one session, one name. To take {name} instead, run `pi '
                     'session leave` first (refused while {held} owns open jobs).'),
         bound=('{name} is bound to another Pi session. It frees when that session runs `pi session leave`, or when '
-               'the coordinator runs `external release {name}`.'),
+               'the coordinator runs `external release {name}`, or when its Pi process has ended (a crash or a closed '
+               'terminal): join again then.'),
         not_joined=('This Pi session holds no name here: join first (pi session join --role ROLE, a role the '
                     'coordinator added).'),
         leave_open=('{name} still owns open jobs: {jobs}. Finish each (pi session done j<id> --note-file F), or ask '

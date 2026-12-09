@@ -67,8 +67,9 @@ def run_session(env: Mapping[str, str], now: datetime, args: argparse.Namespace)
 def _join_checks(row: str, name: str, kept: Collection[str], payloads: list[dict], harness: outside.Harness,
                  folder: Path, project: Path) -> dict | None:
     """run_join's refusals, in its order: no such role, another name held by this row, the name bound elsewhere,
-    unless that row's state marks this one its successor (spec D3): then its payload, for the takeover. None: the
-    name free, or this row's."""
+    unless this row may take that one over (takeover.takeable: its state marks this one its successor, spec D3, or
+    every Pi process it listed is gone, stage 2 D5): then its payload, for the takeover. None: the name free, or this
+    row's."""
     if name not in kept:
         raise Refusal(outside.UNKNOWN_ROLE.format(name=name))
     held = (outside._own_payload(payloads, row) or {}).get('name')
@@ -76,7 +77,7 @@ def _join_checks(row: str, name: str, kept: Collection[str], payloads: list[dict
         raise Refusal(harness.texts.other_name.format(held=outside._one_line(held), name=name))
     holder = next((payload for payload in payloads if payload.get('name') == name and payload['sessionId'] != row),
                   None)
-    if holder is not None and not takeover.succeeded_by(folder, holder['sessionId'], row, project):
+    if holder is not None and not takeover.takeable(folder, holder['sessionId'], row, project):
         raise NameBound(harness.texts.bound.format(name=name))
     return holder
 
@@ -93,8 +94,8 @@ def join_own_tree(caller: outside.OutsideCaller, name: str, now: datetime, harne
     second join meanwhile: refused, JOIN_BUSY, before any git); under it the checks on a read, the extension seen
     (R4), the tree (git under no DB write), then the row in its own write transaction, the checks again, `bound`
     written under the state lock before it commits (R5). Same session, same name: the tree kept or remade, `bound`
-    rewritten, no row write. The name bound to a row whose state names this one its successor: taken over
-    (sessions_outside_takeover), under this same lock."""
+    rewritten, no row write. The name bound to a row whose state names this one its successor, or whose listed Pi
+    processes are all gone: taken over (sessions_outside_takeover), under this same lock."""
     folder, role = outside._state_of(caller), name[len(harness.name_prefix):]
     busy = JOIN_BUSY.replace('{name}', name)  # pid_lock fills {holder} and {path}
     with pid_lock(join_lock_file(folder, caller.project, role), now, JOIN_WAIT_SECONDS, busy):

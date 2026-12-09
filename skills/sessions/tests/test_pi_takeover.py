@@ -1,23 +1,32 @@
 """Successor takeover (j353 spec D3 [I4, R2-I1, R2-m8], plan T4c, R5, ruling T4c-a): a joined Pi session that ended
 with a successor mark (its old runtime's `session_shutdown`: /new, fork, resume) hands its name, open jobs, grant,
 today's starts and current job to the session the mark names, which joins once; no mark (a CLI --fork with the
-original still open) -> BOUND as before. The mark is modelled as the state entry the hook `end` writes (T7). Pi's
-tree is a fake path (no git): the git forms live in test_pi_session_verbs.py."""
+original still open) -> BOUND as before. The mark is modelled as the state entry the hook `end` writes (T7). Stage 2
+spec D5: a role whose every listed Pi process is gone (a crash, a closed terminal) taken over too; process_state
+scripted per pid, never a real check. Pi's tree is a fake path (no git): the git forms live in
+test_pi_session_verbs.py."""
 import json
 import os
+import sys
+import threading
+import time
+import types
 from pathlib import Path
 
 import pytest
 
 import outside_hook_core as core
+import outside_hook_process
 import sessions
 import sessions_coordination
 import sessions_files
 import sessions_outside_rows as outside_rows
+import sessions_outside_takeover as takeover
 import sessions_pi_session
 from helpers import NOW, SID_A, SID_C, START, coordinated, coordinator_file, crew, project, read_coordinator, store, \
     use_home
 from outside_cases import fake_tree, pi_env
+from outside_hook_process import State
 
 ROLE = 'mapper'
 NAME = 'pi:mapper'
@@ -34,6 +43,10 @@ DAY = {'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce':
 GRANTED = '2026-10-05T15:00:00Z'  # given the day before: a day roll carried it, its stamp kept
 GRANT = {'name': NAME, 'count': 3, 'tasks': 'three jobs', 'granted': GRANTED, 'pid': None, 'procStart': None}
 BOUND_TEXT = 'pi:mapper is bound to another Pi session.'
+GONE_TEXT = 'or when its Pi process has ended (a crash or a closed terminal): join again then.'  # stage 2 D5
+THIRD = '7e6d5c4b-3a29-4180-9f8e-7d6c5b4a3928'  # a third Pi session, racing NEW for the role
+AG_ROW = 'ag-1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5'
+PID_OLD, PID_SECOND, PID_NEW, PID_THIRD = 4101, 4102, 4201, 4301  # scripted pids: never a real process check
 
 
 @pytest.fixture
@@ -100,6 +113,60 @@ def named(folder, chat):
 def payload(folder, chat):
     with sessions._reading(folder) as conn:
         return next((each for each in store.read_sessions(conn) if each['sessionId'] == row(chat)), None)
+
+
+@pytest.fixture
+def processes(monkeypatch):
+    """outside_hook_process.process_state scripted per pid: `script` maps a pid to a State, or an exception it raises;
+    `calls` records each (pid, start) asked. A pid left unscripted fails the test: never a real check (a real pid
+    here may be any process)."""
+    scripted = types.SimpleNamespace(script={}, calls=[])
+
+    def process_state(pid, start):
+        scripted.calls.append((pid, start))
+        outcome = scripted.script[pid]
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(outside_hook_process, 'process_state', process_state)
+    yield scripted
+    assert {pid for pid, _ in scripted.calls} <= set(scripted.script), scripted.calls
+
+
+def listed(chat, *entries):
+    """The row's `processes` as the hook writes them (stage 2 spec D4): (pid, start) each."""
+    data = {**state(chat), core.KEY_PROCESSES: [{core.PROCESS_PID: pid, core.PROCESS_START: start}
+                                                for pid, start in entries]}
+    state_path(chat).write_text(json.dumps(data), encoding='utf-8')
+
+
+def shut_down(chat=OLD):
+    """What hook `end` writes for a session_shutdown with no target (a quit, a reload): endedAt, no successor."""
+    data = {key: value for key, value in state(chat).items() if key != core.KEY_SUCCESSOR}
+    state_path(chat).write_text(json.dumps({**data, core.KEY_SEEN_AT: SEEN, core.KEY_ENDED_AT: ENDED}),
+                                encoding='utf-8')
+
+
+def freed(how, processes):
+    """The old row made takeable: its shutdown's successor mark (spec D3), or every Pi process it listed gone (stage 2
+    spec D5: a crash, a closed terminal; no shutdown ran)."""
+    if how == 'successor mark':
+        mark()
+    else:
+        listed(OLD, (PID_OLD, 11), (PID_SECOND, 12))
+        processes.script.update({PID_OLD: State.GONE, PID_SECOND: State.GONE})
+
+
+def join_refused(board, tmp_path, capsys):
+    """NEW's join refused BOUND, its text naming the gone-process way out; OLD keeps the name and its `bound`."""
+    held = state(OLD)['bound']
+    capsys.readouterr()
+    assert pi(tmp_path, 'join', '--role', ROLE) == 2
+    out = capsys.readouterr().out
+    assert out.startswith(BOUND_TEXT) and GONE_TEXT in out, out
+    assert named(board, OLD) == NAME and named(board, NEW) is None
+    assert state(OLD)['bound'] == held and 'bound' not in state(NEW)
 
 
 def test_new_session_takes_over_after_shutdown_mark(board, tmp_path, capsys):
@@ -184,10 +251,12 @@ def test_cli_fork_with_original_open_bound(board, tmp_path, capsys):
     assert state(OLD)['bound']['name'] == NAME and 'bound' not in state(FORK)
 
 
-def test_takeover_moves_grant_starts_current_job(board, tmp_path, capsys):
+@pytest.mark.parametrize('how', ['successor mark', 'processes gone'])
+def test_takeover_moves_grant_starts_current_job(board, tmp_path, capsys, processes, how):
     """R2-m8, review I1: the grant, today's starts, every start under the grant's stamp whatever its day (a roll
     carries the grant unchanged), the current job and the other open jobs move with the name; an earlier day's start
-    under another grant stays: clearance neither resets nor leaks (the started job's go again spends nothing)."""
+    under another grant stays: clearance neither resets nor leaks (the started job's go again spends nothing). The
+    same for a role whose Pi processes are all gone (stage 2 D5)."""
     with sessions._writing(board) as conn:
         key = store.key_of(conn, row(OLD))
         started = store.new_job(conn, key, 'Map the hull', 'intake', STAMP, 'command', False)
@@ -205,7 +274,7 @@ def test_takeover_moves_grant_starts_current_job(board, tmp_path, capsys):
         sessions_coordination.grant_for(sessions.load_coordinator(board), row(OLD), None),
         sessions_files.load_session_files(board)[row(OLD)].starts)
     assert before == 1
-    mark()
+    freed(how, processes)
     assert pi(tmp_path, 'join', '--role', ROLE) == 0
     coordinator = sessions.load_coordinator(board)
     assert sessions_coordination.grant_for(coordinator, row(OLD), None) is None
@@ -375,3 +444,186 @@ def test_takeover_refused_when_queue_rebuild_drops_a_job(board, tmp_path, capsys
     assert named(board, OLD) == NAME and named(board, NEW) is None
     with sessions._reading(board) as conn:
         assert store.job(conn, 50)['closed_at'] is None
+
+
+# -- stage 2 spec D5: a role whose Pi processes are all gone ----------------------------------------------------------
+
+
+def slow_tree(project, role, made=None):
+    time.sleep(0.3)  # the first join holds the role's lock a while: the second meets it
+    return fake_tree(project, role, made)
+
+
+def test_takeover_gone_predicates(processes):
+    """D5 on a ChatState: gone needs a non-empty list read, each entry GONE; may_take = a mark naming the caller, or
+    no live mark naming another row and gone."""
+    processes.script.update({PID_OLD: State.GONE, PID_SECOND: State.GONE, PID_NEW: State.RUNNING})
+
+    def chat(listed_processes, successor=None, ended=None):
+        return outside_rows.ChatState('acme', SEEN, False, successor=successor, ended_at=ended,
+                                      processes=listed_processes)
+
+    assert takeover.gone(chat(((PID_OLD, 1), (PID_SECOND, None))))
+    assert (PID_OLD, 1) in processes.calls and (PID_SECOND, None) in processes.calls  # each with its start
+    assert not takeover.gone(chat(((PID_OLD, 1), (PID_NEW, 2))))
+    assert not takeover.gone(chat(())) and not takeover.gone(chat(None))
+    ended = ((PID_OLD, 1),)
+    assert takeover.may_take(chat(ended), row(NEW))
+    assert takeover.may_take(chat(((PID_NEW, 2),), successor=row(NEW), ended=ENDED), row(NEW))  # its mark (D3)
+    assert not takeover.may_take(chat(ended, successor=row(EARLIER), ended=ENDED), row(NEW))  # left for EARLIER
+    assert takeover.may_take(chat(ended, successor=row(EARLIER), ended='2026-10-06T19:00:00Z'), row(NEW))  # resumed
+    assert not takeover.may_take(chat(((PID_NEW, 2),)), row(NEW))
+
+
+def test_takeover_gone_rewrites_bound_and_deletes_wake(board, tmp_path, capsys, processes):
+    """D5: every Pi process the old row listed gone, no shutdown mark: the next join takes the role over; the old
+    row's `bound` removed, the new row's written, the old wake file deleted."""
+    tree = str(fake_tree(board, ROLE))
+    wake = core.wake_file(row(OLD), state_folder())
+    wake.write_text('', encoding='utf-8')
+    freed('processes gone', processes)
+    capsys.readouterr()
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    assert capsys.readouterr().out.startswith("You joined this project's board as pi:mapper")
+    assert named(board, NEW) == NAME and named(board, OLD) is None
+    assert 'bound' not in state(OLD) and state(NEW)['bound'] == {'name': NAME, 'tree': tree}
+    assert not wake.exists()
+    assert {(PID_OLD, 11), (PID_SECOND, 12)} <= set(processes.calls)
+
+
+@pytest.mark.parametrize('listed_as', [
+    {PID_OLD: State.RUNNING},
+    {PID_OLD: State.UNVERIFIED},
+    {PID_OLD: OSError('access denied')},  # a check that fails: alive
+    {PID_OLD: State.GONE, PID_SECOND: State.RUNNING},
+    {PID_OLD: State.GONE, PID_SECOND: State.UNVERIFIED},
+], ids=['running', 'unverified', 'check fails', 'one of two gone', 'gone and unverified'])
+def test_takeover_gone_refused_while_a_process_may_live(board, tmp_path, capsys, processes, listed_as):
+    """C1: the role moves only when every listed process reads GONE; RUNNING, UNVERIFIED or a failed check -> BOUND."""
+    listed(OLD, *((pid, 20 + index) for index, pid in enumerate(listed_as)))
+    processes.script.update(listed_as)
+    join_refused(board, tmp_path, capsys)
+
+
+@pytest.mark.parametrize('written', [
+    None, [], [{core.PROCESS_PID: True, core.PROCESS_START: 1}], {core.PROCESS_PID: PID_OLD, core.PROCESS_START: 11},
+    [{core.PROCESS_PID: PID_OLD, core.PROCESS_START: 11}, 'junk']],
+    ids=['absent', 'empty', 'bool pid', 'no list', 'one entry malformed'])
+def test_takeover_gone_refused_on_unreadable_processes(board, tmp_path, capsys, processes, written):
+    """C1, M3: no `processes` (an old extension, a row from before this stage), an empty list, a malformed one ->
+    BOUND, even beside an entry that would read GONE; no process checked."""
+    if written is not None:
+        state_path(OLD).write_text(json.dumps({**state(OLD), core.KEY_PROCESSES: written}), encoding='utf-8')
+    processes.script[PID_OLD] = State.GONE
+    join_refused(board, tmp_path, capsys)
+    assert processes.calls == []
+
+
+def test_takeover_gone_after_a_clean_end(board, tmp_path, processes):
+    """D5: a shutdown naming no successor (a quit), then its process gone: the next join takes over. A clean end has
+    no rule of its own (C1): the gone process frees the role."""
+    shut_down()
+    listed(OLD, (PID_OLD, 11))
+    processes.script[PID_OLD] = State.GONE
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    assert named(board, NEW) == NAME and named(board, OLD) is None
+
+
+def test_takeover_gone_refused_after_shutdown_without_target_running(board, tmp_path, capsys, processes):
+    """C1, review focus 1: Pi emits session_shutdown with no target and lives on (a reload, a switch without one): an
+    end mark alone never frees the role while its process runs."""
+    shut_down()
+    listed(OLD, (PID_OLD, 11))
+    processes.script[PID_OLD] = State.RUNNING
+    join_refused(board, tmp_path, capsys)
+
+
+def test_takeover_gone_refused_when_marked_for_another_row(board, tmp_path, capsys, processes):
+    """D5: the old runtime's shutdown named another successor, its process gone since: a third session's join BOUND;
+    the named one still takes the role over."""
+    mark(successor=EARLIER)
+    listed(OLD, (PID_OLD, 11))
+    processes.script[PID_OLD] = State.GONE
+    join_refused(board, tmp_path, capsys)
+    assert pi(tmp_path, 'join', '--role', ROLE, chat=EARLIER) == 0
+    assert named(board, EARLIER) == NAME and named(board, OLD) is None
+
+
+@pytest.mark.parametrize('how', ['process back', 'state rewritten'])
+def test_takeover_gone_rechecked_under_the_lock(board, tmp_path, capsys, monkeypatch, processes, how):
+    """D5: GONE at the join's checks, then by take_over's check under the core lock a listed process RUNNING, or the
+    state rewritten (a new Pi process on the session listed) -> BOUND, the transaction rolled back: the name, jobs,
+    grant and both `bound`s stay."""
+    with sessions._writing(board) as conn:
+        number = store.new_job(conn, store.key_of(conn, row(OLD)), 'Map the hull', 'intake', STAMP, 'command', True)
+    opened(tmp_path, grants={row(OLD): GRANT})
+    listed(OLD, (PID_OLD, 11))
+    processes.script.update({PID_OLD: State.GONE, PID_THIRD: State.RUNNING})
+    reown, reached = store.reown_open_jobs, []
+
+    def alive_again(*args, **kwargs):
+        reached.append(how)
+        if how == 'process back':
+            processes.script[PID_OLD] = State.RUNNING
+        else:
+            listed(OLD, (PID_OLD, 11), (PID_THIRD, 31))
+        return reown(*args, **kwargs)
+
+    monkeypatch.setattr(store, 'reown_open_jobs', alive_again)
+    join_refused(board, tmp_path, capsys)
+    assert reached == [how]  # refused by the check under the lock, inside take_over
+    coordinator = sessions.load_coordinator(board)
+    assert sessions_coordination.grant_for(coordinator, row(OLD), None) is not None
+    assert sessions_coordination.grant_for(coordinator, row(NEW), None) is None
+    with sessions._reading(board) as conn:
+        assert store.current_job(conn, store.key_of(conn, row(OLD)))['id'] == number
+
+
+def test_takeover_gone_two_joins_race(board, tmp_path, monkeypatch, processes):
+    """D5 races: two sessions join one gone role at once; the role's join lock serialises them: exactly one bound, the
+    other refused (exit 2: JOIN_BUSY while waiting, or BOUND on the winner's live process). Its text unchecked:
+    sessions.main redirects the process's stdout, so two threads in it mix theirs; both restored after."""
+    listed(OLD, (PID_OLD, 11))
+    for chat, pid in ((NEW, PID_NEW), (THIRD, PID_THIRD)):
+        pi_env(chat)  # its state file, as its extension's first event writes it
+        listed(chat, (pid, pid + 1))
+    processes.script.update({PID_OLD: State.GONE, PID_NEW: State.RUNNING, PID_THIRD: State.RUNNING})
+    monkeypatch.setattr(sessions_pi_session, 'make_tree', slow_tree)
+    barrier, codes = threading.Barrier(2), {}
+
+    def join(chat):
+        barrier.wait(timeout=30)
+        codes[chat] = pi(tmp_path, 'join', '--role', ROLE, chat=chat)
+
+    threads = [threading.Thread(target=join, args=(chat,)) for chat in (NEW, THIRD)]
+    monkeypatch.setattr(sys, 'stdout', sys.stdout)
+    monkeypatch.setattr(sys, 'stderr', sys.stderr)
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    assert sorted(codes.values()) == [0, 2], codes
+    winner, loser = (NEW, THIRD) if codes[NEW] == 0 else (THIRD, NEW)
+    assert (named(board, winner), named(board, loser), named(board, OLD)) == (NAME, None, None)
+    assert state(winner)['bound']['name'] == NAME and 'bound' not in state(loser) and 'bound' not in state(OLD)
+
+
+def test_takeover_gone_refused_for_an_antigravity_row(board, tmp_path, capsys, processes):
+    """D5 is Pi's only (review M3): an Antigravity row holding the name, a state where row_state reads it listing a
+    gone process -> BOUND, no process checked."""
+    old = payload(board, OLD)
+    with sessions._writing(board) as conn:
+        store.write_session(conn, {**old, 'name': None, 'updatedAt': STAMP}, STAMP)
+        store.write_session(conn, {**sessions_files._payload(None, AG_ROW), 'name': NAME, 'cwd': str(board),
+                                   'updatedAt': STAMP}, STAMP)
+    chats = state_folder() / 'chats'
+    chats.mkdir(parents=True, exist_ok=True)
+    (chats / f'{AG_ROW}.json').write_text(json.dumps({
+        core.KEY_PROJECT: state(OLD)[core.KEY_PROJECT], core.KEY_SEEN_AT: SEEN,
+        core.KEY_PROCESSES: [{core.PROCESS_PID: PID_OLD, core.PROCESS_START: 11}]}), encoding='utf-8')
+    processes.script[PID_OLD] = State.GONE
+    capsys.readouterr()
+    assert pi(tmp_path, 'join', '--role', ROLE) == 2
+    out = capsys.readouterr().out
+    assert out.startswith(BOUND_TEXT) and GONE_TEXT in out and named(board, NEW) is None, out
+    assert processes.calls == []

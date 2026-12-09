@@ -10,6 +10,7 @@ from datetime import timedelta
 import pytest
 
 import outside_hook_core as core
+import outside_hook_process
 import sessions
 import sessions_ag_rows
 import sessions_board
@@ -169,6 +170,42 @@ def test_row_state_reads_pi_keys(board, tmp_path):
     state_file(tmp_path, board, model=7, cost={core.COST_BY_DAY: {today(): 'lots'}}, bound='x', extensionSeenAt=1)
     found = outside.row_state(pi_state(tmp_path), PI_ROW, board, today=today())
     assert (found.model, found.cost_today, found.extension_seen, found.bound) == (None, None, None, None)
+
+
+def entry(pid, start):
+    return {core.PROCESS_PID: pid, core.PROCESS_START: start}
+
+
+@pytest.mark.parametrize('written, read', [
+    ([entry(1, 2), entry(3, None)], ((1, 2), (3, None))),
+    ([], ()),  # present and empty: a takeover still reads no process gone
+    ([entry(outside_hook_process.PID_MOST, 5)], ((outside_hook_process.PID_MOST, 5),)),
+    ([entry(True, 1)], None),  # a bool is no pid
+    ([{core.PROCESS_PID: '1'}], None),
+    ({core.PROCESS_PID: 1, core.PROCESS_START: 2}, None),  # no list
+    ('[]', None),
+    ([1], None),
+    ([[1, 2]], None),
+    ([entry(0, 1)], None),
+    ([entry(-4, 1)], None),
+    ([entry(outside_hook_process.PID_MOST + 1, 1)], None),  # past any pid: a Windows check would read another process
+    ([entry(1.0, 1)], None),
+    ([entry(1, 1.5)], None),
+    ([entry(1, False)], None),
+    ([entry(1, '2')], None),
+    ([{core.PROCESS_PID: 1}], None),  # start missing: not the hook's shape
+    ([entry(1, 2), 'junk'], None),  # one malformed entry: the whole list unread
+], ids=lambda value: repr(value)[:40])
+def test_state_processes(board, tmp_path, written, read):
+    """Stage 2 spec D5 (M3): `processes` read as (pid, start) pairs; any entry malformed -> None, as absent."""
+    state_file(tmp_path, board, seenAt=moment(NOW), processes=written)
+    assert outside.row_state(pi_state(tmp_path), PI_ROW, board).processes == read
+
+
+def test_state_processes_absent(board, tmp_path):
+    state_file(tmp_path, board, seenAt=moment(NOW))
+    assert outside.row_state(pi_state(tmp_path), PI_ROW, board).processes is None
+    assert outside.UNSEEN.processes is None
 
 
 def test_board_json_pi_sessions_keys(board, tmp_path):

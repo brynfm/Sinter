@@ -17,7 +17,7 @@ Row = outside row like an Antigravity chat (`ag`): one implementation, `sessions
 - `join` refuses until the row's state has `extensionSeenAt` (set by the hook only). No extension = no joined row.
 
 ## Pi session verbs (`pi session ...`)
-- `join --role R`: takes the name, makes the row's tree `.claude/worktrees/pi-<role>` on branch `pi/<role>` from main (size and free-disk checks as worktree-create), prints the briefing. Takes the name over from an ended row (successor mark from the old runtime's shutdown: new, fork, resume); else BOUND. Takeover carries open jobs, grant, starts, current job, plan items, status line.
+- `join --role R`: takes the name, makes the row's tree `.claude/worktrees/pi-<role>` on branch `pi/<role>` from main (size and free-disk checks as worktree-create), prints the briefing. Takes the name over from an ended row (successor mark from the old runtime's shutdown: new, fork, resume); else BOUND. A crashed or closed Pi frees its role for the next join: every Pi process the row listed has ended (one running or unchecked, or none listed: BOUND). Takeover carries open jobs, grant, starts, current job, plan items, status line.
 - `leave`: name back; refused while the row owns open jobs.
 - `status --doing T [--stuck T --on user|blocked|<session>]`: the board line. `--stuck ... --on user` = a question only the user can answer; stuck is the Pi row's way to the coordinator.
 - `inbox [--peek]`: messages (outbox) and cleared jobs. Never wakes anything by itself.
