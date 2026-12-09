@@ -804,3 +804,10 @@ def test_a_recent_start_resets_passed_over(tmp_path):
     own_job(tmp_path, SID_A, 'the recoil', at=_hours_ago(PASSED_OVER_HOURS + 30))
     assert 'passed over' not in _head(board(tmp_path, sid=SID_B, pid=101), 'guns')
     assert 'passedOver' not in session(board_json(tmp_path, sid=SID_B, pid=101), 'guns')
+
+
+def test_a_cleared_idle_session_whose_agents_work_is_not_flagged_as_holding_the_place(tmp_path):
+    # j395 review M2: idle only in its main loop; its agents work, so the place is in use
+    holding_setting(tmp_path)
+    assert sessions.run_agents(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, 1) == 0
+    assert not holds_place(tmp_path)

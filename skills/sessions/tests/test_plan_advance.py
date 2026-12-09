@@ -565,3 +565,15 @@ def test_past_the_share_raises_no_open_me_need(tmp_path, capsys, monkeypatch):
     _closed_ui_setting(tmp_path)
     monkeypatch.setattr(sessions_advance, 'past_share', lambda root, now: 50)
     assert [need['sig'] for need in advance(tmp_path, capsys, as_json=True)['needs']] == ['share:50']
+
+
+def test_a_session_released_this_run_while_its_agents_work_keeps_its_place(tmp_path, capsys):
+    # j395 review M1: its main loop idle, its agents at work: the release ends no Done turn, so the place stays held
+    setting(tmp_path, at_once=1)
+    plan(tmp_path, 'add', 'guns', 3, 'j1')
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    advance(tmp_path, capsys)
+    assert sessions.run_agents(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, 2) == 0
+    close(tmp_path, 1)
+    assert advance(tmp_path, capsys)[0] == 'Released guns: j1 done.'
+    assert states(tmp_path) == [('p1', 'done'), ('p2', 'pending')]

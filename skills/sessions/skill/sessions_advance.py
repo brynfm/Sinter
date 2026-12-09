@@ -201,8 +201,9 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             holding = []
             for row in _working(over, directory, caller.own, now):
                 file = directory.files.get(row.session_id)
-                if row.session_id in ending and not _clearance_of(over, row, file)[1] and _spoken(file, now) is None:
-                    continue  # busy only with its ending Done turn
+                if (row.session_id in ending and not _clearance_of(over, row, file)[1] and _spoken(file, now) is None
+                        and not directory.agents(row)):
+                    continue  # busy only with its ending Done turn (its agents at work still hold it: j395)
                 holding.append(row)
             return holding
 
@@ -454,8 +455,8 @@ def place_holders(coordinator: Coordinator, directory: Directory, holder, caller
                 continue
         elif record is None or record.status != 'idle' or record.status_updated_at is None or row.status.endswith(
                 ', unverified') or not _clearance_of(coordinator, row, file)[1] or park_of(
-                coordinator, row.session_id, file, now) is not None:
-            continue
+                coordinator, row.session_id, file, now) is not None or directory.agents(row):
+            continue  # j395: idle main loop, agents at work: the place is in use
         else:
             idle = int((now - record.status_updated_at).total_seconds() // 60)
         grant = grant_for(coordinator, row.session_id, record)

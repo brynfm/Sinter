@@ -431,8 +431,8 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
                                           entry.session_id in failed)]
     folded = _old_gone_line(directory)  # one line however many: the coordinator reads this board each wake
     spaces = project_spaces(caller.root)
-    agents = project_agents(caller.root)
-    pi = directory.pi  # j240: the Pi runs, read once for this board (_place reads the same)
+    agents = directory.saved_agents
+    pi = directory.pi  # j240: the Pi runs, read once for this board
     facts = close_facts_of(caller.root)
     closing = {row.session_id for row in rows if close_by_coordinator(
         row, directory.files.get(row.session_id), can_close(row, coordinator, directory, files,
@@ -1136,7 +1136,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                        'folders': list(space.folders)} for space in spaces.spaces]
     data['usage'] = project_usage(caller.root)
     data['tokens'] = _tokens_summary(root, now)
-    pi = directory.pi  # j240: the Pi runs, read once for this board (_place reads the same)
+    pi = directory.pi  # j240: the Pi runs, read once for this board
     data['pi'] = pi.summary(now)  # None without models.json
     data['tests'] = _tests_status(root, caller.root)
     data['roadmapAt'] = _roadmap_at(caller.root)
@@ -1149,7 +1149,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     # j108 D3: the marker of each key session (autonomous project); {} otherwise
     marks = board_marks(caller.root, os.environ if env is None else env, now, caller.records, state_of)
     limits = project_limits(caller.root)
-    agents = project_agents(caller.root)
+    agents = directory.saved_agents
     data['gates'] = project_gates(caller.root)
     data['jobs'], data['projects'] = _board_jobs(root, caller.root, directory, files, now)
     data['stuck'] = [item.data() for item in _stuck_work(coordinator, directory, files,

@@ -16,9 +16,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # annotations only: imported lazily where read
-    from sessions_pi_board import PiSnapshot
-
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     AGREEMENT, COORDINATOR_PART, _cut, FALLBACK, FILES_DIR, find_transcript, _int_or_none, load_records,
@@ -37,6 +34,9 @@ from sessions_pi_caller import (  # noqa: F401 - re-exported: spec D2 puts it be
     PiContext, pi_allowed, pi_context, pi_project, project_main_tree)
 from sessions_coordination import (
     Coordinator, holder_record, holder_running, load_coordinator, project_coordinator, _queued_of)
+
+if TYPE_CHECKING:  # annotations only: imported lazily where read
+    from sessions_pi_board import PiSnapshot
 
 
 @dataclasses.dataclass(frozen=True)
@@ -165,12 +165,14 @@ class Directory:
         return pi_snapshot(self.env)
 
     @functools.cached_property
-    def _saved_agents(self) -> dict[str, tuple[int, str]]:
+    def saved_agents(self) -> dict[str, tuple[int, str]]:
+        """Each session's agents as its mod last saved them (project_agents), read once per listing."""
         return project_agents(self.root)
 
     def agents(self, row: 'Row') -> int:
-        """`row`'s agents running now: its mod's saved count since its start, plus live Pi runs it dispatched."""
-        return agents_running(row.record, self._saved_agents.get(row.session_id)) + self.pi.live(row.session_id)
+        """`row`'s Claude agents running now (its mod's saved count since its start): they hold its place (j395). Pi
+        runs apart: a live one holds no place (Pi spec line 93; test_pi_run pins it)."""
+        return agents_running(row.record, self.saved_agents.get(row.session_id))
 
     def sharing(self, row: 'Row') -> int:
         """How many running sessions on the machine hold `row`'s address (0: it has none)."""
