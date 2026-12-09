@@ -231,6 +231,20 @@ def test_the_sandbox_linux_list_is_remote_and_reads_the_claude_folder():
     assert machine['settings']['permissions']['deny'] == ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)']
 
 
+CREDENTIAL_DENY = ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)']
+
+
+@pytest.mark.parametrize('path', sorted((ROOT / 'machines').glob('*.json')), ids=lambda path: path.name)
+def test_every_machine_list_denies_reading_the_login_file(path):
+    # j406 D1/D2: README says setup never reads login or credential files; a new machine list cannot drop the deny.
+    # `~` form: the rule follows the default config folder only; a moved CLAUDE_CONFIG_DIR is not covered (j406 M1).
+    machine = json.loads(path.read_text(encoding='utf-8'))
+    if machine.get('install') == 'files':  # j131 cloud: writes no settings at all; no login file there (env token)
+        assert machine['settings'] == {}, path.name
+        return
+    deny = machine['settings'].get('permissions', {}).get('deny', [])
+    assert set(CREDENTIAL_DENY) <= set(deny), path.name
+
 def test_linux_machine_list_is_the_sandbox_list_without_the_sandbox():
     # j48 spec 1: a headless Linux host (Coder, Remote-SSH, WSL) with the sandbox opt-in (install --sandbox).
     linux = json.loads((ROOT / 'machines' / 'linux.json').read_text(encoding='utf-8'))
