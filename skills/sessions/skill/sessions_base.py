@@ -40,6 +40,18 @@ DATABASE = FILES_DIR / store.DB_NAME
 # suggest.md's core roles, plus coordinator and project manager. Here (lowest part): merge's file planner and merge
 # --suggest both read it.
 CORE_ROLE_NAMES = frozenset({'coordinator', 'project manager', 'tests', 'security', 'backup'})
+CORE_ROLES = ('coordinator', 'pm', 'tests', 'security', 'backup')  # register --role, ready (j387 R12, R5)
+_ROLE_SUFFIX = re.compile(r'(?:^|[\s_-])(pm|project manager|tests|security|backup)$', re.IGNORECASE)
+
+
+def core_role_of(name: str | None, role: str = '') -> str:
+    """A session's core role: its `register --role` tag, else (untagged) its name's suffix (R12); '' none."""
+    if role:
+        return role
+    found = _ROLE_SUFFIX.search((name or '').strip())
+    return '' if found is None else 'pm' if found.group(1).lower() == 'project manager' else found.group(1).lower()
+
+
 IMPORTED_PREFIX = 'imported-'  # the JSON records moved aside once imported: the rollback's copy (spec 1a)
 EVENTS_DIR = 'events'  # the coordinator mod's event files, in FILES_DIR (spec J27, R30)
 NOTEBOOK = FILES_DIR / '_coordinator.md'  # coordinator.md "Your notebook"

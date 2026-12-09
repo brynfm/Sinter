@@ -33,8 +33,10 @@ from sessions_state_dir import (
 
 
 def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: str, coordinator: bool = False,
-                 state_of: Callable[[int, int | None], State] = process_state) -> int:
-    """`register`: set this session's note, then print its row as the listing now shows it."""
+                 state_of: Callable[[int, int | None], State] = process_state, role: str | None = None) -> int:
+    """`register`: set this session's note, then print its row as the listing now shows it. `role`: its core role
+    (j387 R12), kept until another --role; coordinator also takes the coordinator role, as --coordinator."""
+    coordinator = coordinator or role == 'coordinator'
     if not SESSION_ID.fullmatch(env.get('CLAUDE_CODE_SESSION_ID', '')):
         print('register must run inside a Claude Code session: CLAUDE_CODE_SESSION_ID is missing or malformed.')
         return 2
@@ -58,7 +60,8 @@ def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: s
             print(refusal)
             return 2
     mine, previous = _mine(caller, load_session_files(caller.root))
-    payload = {**_payload(mine, caller.session_id), 'note': text, **_identity(root, env, caller, now)}
+    payload = {**_payload(mine, caller.session_id), 'note': text, **_identity(root, env, caller, now),
+               **({'role': role} if role else {})}
     try:
         write_session_file(caller.root, payload, previous)
     except OSError as error:

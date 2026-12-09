@@ -21,7 +21,8 @@ Design: docs/ in the source folder.
     sessions.py setup --refresh [--style workspace|per-project] [--dry-run]
     sessions.py setup --coordinator | --no-coordinator [--dry-run]
     sessions.py setup --state-dir PATH [--user NAME] [--dry-run]   from your own terminal: Linux Bash sandbox
-    sessions.py register --note TEXT [--coordinator]
+    sessions.py register --note TEXT [--coordinator] [--role coordinator|pm|tests|security|backup]
+    sessions.py ready [--json]                        is the full setup in place: coordinator, core roles, board page
     sessions.py backlog                               this session's open requests, in full
     sessions.py backlog add --from SESSION --job LINE (--text TEXT | --text-file FILE)
     sessions.py backlog done j<id> [--note-file FILE]
@@ -120,6 +121,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_board              board, here, state, close-ask (j169)
     sessions_reach              reach: may a model's message go now; a merged source answers with its target (j219)
     sessions_publish            board --publish
+    sessions_ready              ready: the full setup's items and their fixes (j387)
     sessions_roadmap            roadmap: the page's data and files
     sessions_go                 go
     sessions_decisions          the owner's decisions go, grant and queue print: knowledge.py's lookup (j194)
@@ -250,6 +252,7 @@ import sessions_board_outside
 import sessions_board
 import sessions_reach
 import sessions_publish
+import sessions_ready
 import sessions_roadmap
 import sessions_go
 import sessions_autonomous
@@ -307,7 +310,7 @@ import sessions_worktrees_pi  # noqa: F401  (a part: its tuple below)
 from sessions_rename import run_rename_project
 from sessions_rename_names import run_rename_names
 from sessions_base import (
-    AGREEMENT, BUSY, CLAUDE_DEFAULT_CLEANUP_DAYS, config_root, COORDINATOR_PART, DEFAULT_AT_ONCE, FALLBACK,
+    AGREEMENT, BUSY, CLAUDE_DEFAULT_CLEANUP_DAYS, config_root, COORDINATOR_PART, CORE_ROLES, DEFAULT_AT_ONCE, FALLBACK,
     FILES_DIR, find_transcript, GRANT_MAX, _int_or_none, load_records, NEWER, NO_SANDBOX_RULE, process_state,
     PROJECT_PART, READ_ONLY, read_title, _record_data, _record_kind, record_state, RecordsForeign, RecordsUnavailable,
     Refusal, RUN_MAX, SANDBOX_RULE_HEADING, SPACES_PART, State,
@@ -346,6 +349,7 @@ from sessions_merge_text import merge_usage, run_merge
 from sessions_merge_apply import apply_merge
 from sessions_merge_suggest import run_merge_suggest
 from sessions_publish import run_publish
+from sessions_ready import run_ready
 from sessions_roadmap import run_roadmap
 from sessions_go import run_go
 from sessions_advance import run_advance, run_plan
@@ -522,7 +526,7 @@ def run_check(root: Path, env: Mapping[str, str]) -> int:
         results.append(_retention_check(root, path, settings, problem))
         role = project_coordinator(project)
         if role is None:
-            results.append((True, 'no coordinator'))
+            results.append((True, 'no coordinator: sessions.py ready says what the full setup lacks'))
         else:
             running = records is not None and holder_running(role, records)
             results.append((True, f'coordinator: {_holder_name(root, role, records or [])}, '
@@ -560,7 +564,9 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_setup(root, env, args.user, args.project_part, args.refresh, args.dry_run, args.coordinator,
                          args.state_dir, args.style, args.own_board)
     if args.command == 'register':
-        return run_register(root, env, now, args.note, args.coordinator)
+        return run_register(root, env, now, args.note, args.coordinator, role=args.role)
+    if args.command == 'ready':
+        return run_ready(root, env, args.json)
     if args.command == 'backlog':
         return run_backlog(root, env, now, args.action, getattr(args, 'sender', None),
                            getattr(args, 'job', None), getattr(args, 'text_file', None),
@@ -804,6 +810,11 @@ def build_parser() -> argparse.ArgumentParser:
     register.add_argument('--note', required=True, help='a line or two on what this session handles')
     register.add_argument('--coordinator', action='store_true',
                           help="take this project's coordinator role (when the user asks)")
+    register.add_argument('--role', choices=CORE_ROLES,
+                          help='its core role, kept until another --role; coordinator also takes the role')
+    ready = commands.add_parser('ready', help='is the full setup in place: coordinator, core roles, board page; '
+                                              'exit 1 with the fixes when not')
+    ready.add_argument('--json', action='store_true', help='coordinator, page, roles, fixes as JSON')
     backlog = commands.add_parser('backlog', help="this session's open requests")
     actions = backlog.add_subparsers(dest='action')
     add = actions.add_parser('add', help='record a request')
@@ -1358,7 +1369,7 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_claude_md, sessions_autonomous, sessions_routes, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_outside, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_closed,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
-          sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
+          sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_board, sessions_reach, sessions_publish, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
           sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
           sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_pi_board, sessions_pi, sessions_worktrees_pi,
