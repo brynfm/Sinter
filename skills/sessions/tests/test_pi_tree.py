@@ -82,11 +82,29 @@ def _two_landed_reset(repo):
     git_ok(repo, 'branch', '-f', BRANCH, b1)
 
 
-def _rebased_then_rebase(repo):
-    _rebased_landing(repo)
+def _rebase_branch(repo):
     git_ok(repo, 'checkout', '-q', BRANCH)
     git_ok(repo, 'rebase', '-q', 'main')
     git_ok(repo, 'checkout', '-q', 'main')
+
+
+def _rebased_then_rebase(repo):
+    _rebased_landing(repo)
+    _rebase_branch(repo)
+
+
+def _rebased_then_new(repo):
+    """A rebased landing, then the session's next commit C on top of B, the tree not rebased yet. C's sha."""
+    _rebased_landing(repo)
+    git_ok(repo, 'checkout', '-q', BRANCH)
+    c = _commit(repo, 'c.txt', 'C')
+    git_ok(repo, 'checkout', '-q', 'main')
+    return c
+
+
+def _rebased_then_new_then_rebase(repo):
+    _rebased_then_new(repo)
+    _rebase_branch(repo)
 
 
 def _noop_then_new(repo):
@@ -102,7 +120,10 @@ def _noop_then_new(repo):
     (_noop_landing, False),
     (_noop_then_new, False),
     (_two_landed_reset, True),
-], ids=['rebased-landing', 'after-rebase', 'noop-landing', 'noop-then-new-commit', 'two-landed-reset-to-first'])
+    (_rebased_then_new, True),
+    (_rebased_then_new_then_rebase, False),
+], ids=['rebased-landing', 'after-rebase', 'noop-landing', 'noop-then-new-commit', 'two-landed-reset-to-first',
+        'rebased-then-new-commit', 'rebased-then-new-commit-then-rebase'])
 def test_tree_holds_landed_cases(repo, setup, expected):
     setup(repo)
     assert pi_tree.tree_holds_landed(repo, ROLE) is expected
@@ -166,6 +187,17 @@ def test_branch_tip_cases(repo):
     assert pi_tree.branch_tip(repo, ROLE) == c
     git_ok(repo, 'branch', '-f', BRANCH, 'main')  # R empty
     assert pi_tree.branch_tip(repo, ROLE) is None
+
+
+def test_branch_tip_after_rebased_landing_and_new_commit(repo):
+    """T2-M4: a rebased landing, then C on top of B: C is the tip while the tree still holds B, C's rewrite once the
+    tree rebases (git drops B: its copy is on the target)."""
+    c = _rebased_then_new(repo)
+    assert pi_tree.branch_tip(repo, ROLE) == c
+    _rebase_branch(repo)
+    rewritten = git_ok(repo, 'rev-parse', BRANCH)
+    assert rewritten != c and pi_tree.branch_tip(repo, ROLE) == rewritten
+    assert git_ok(repo, 'rev-list', 'main..' + BRANCH).split() == [rewritten]
 
 
 def test_branch_tip_ancestor_of_landed(repo):
