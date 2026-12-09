@@ -176,6 +176,19 @@ def test_join_refused_without_extension_seen(pi_board, tmp_path, capsys):
     assert named(pi_board) is None and 'bound' not in state()
 
 
+def test_join_before_first_message(pi_board, tmp_path, capsys):
+    """Spec D2: Pi writes its session file at the first message; a path set but not on disk -> PI_FIRST_MESSAGE, before
+    any write (no tree, no row, no state). An empty path stays PI_EPHEMERAL."""
+    env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), **pi_env(CHAT_A)}
+    before = state()
+    for file, text in ((str(tmp_path / 'none.jsonl'), sessions_pi_caller.PI_FIRST_MESSAGE),
+                       ('', sessions_pi_caller.PI_EPHEMERAL)):
+        assert sessions.main(['pi', 'session', 'join', '--role', ROLE], {**env, 'PI_SESSION_FILE': file}, NOW) == 2
+        assert capsys.readouterr().out.strip() == text
+        assert not tree_of(pi_board).exists() and not has_branch(pi_board)
+        assert named(pi_board) is None and state() == before
+
+
 def test_join_creates_tree_and_branch(pi_board, tmp_path):
     assert pi(tmp_path, 'join', '--role', ROLE) == 0
     tree = tree_of(pi_board)

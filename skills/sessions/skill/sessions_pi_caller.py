@@ -46,6 +46,7 @@ PI_NO_SESSION_ID = ('This Pi shell carries no session id (a `!` command, or Pi s
                     'and `busy`.')
 PI_EPHEMERAL = ('This Pi session keeps no session file (started with --no-session): its project cannot be told. '
                 'Start Pi with a session in the project to work on its board.')
+PI_FIRST_MESSAGE = ('This Pi session has no session file yet: send Pi one message first, then /sinter-join <role>.')
 PI_NO_HEADER = ("The Pi session file {file} has no readable header line with the folder Pi started in (an absolute "
                 "`cwd`): its project cannot be told.")
 PI_OTHER_PROJECT = ('This Pi session belongs to {project} (where Pi started): run sessions.py there or in its '
@@ -160,9 +161,12 @@ def pi_project(env: Mapping[str, str], cwd: Path) -> Path:
 
 
 def _pi_started_in(session_file: str) -> Path:
-    """The header line's `cwd`: absolute, else refused."""
+    """The header line's `cwd`: absolute, else refused. Path empty: ephemeral; set but not yet on disk (Pi writes the
+    file at its first message): PI_FIRST_MESSAGE, before anything is written."""
     if not session_file:
         raise Refusal(PI_EPHEMERAL)
+    if not os.path.exists(session_file):
+        raise Refusal(PI_FIRST_MESSAGE)
     try:
         with open(session_file, 'rb') as handle:
             first = handle.readline(PI_HEADER_MAX)

@@ -215,10 +215,19 @@ def test_cwd_other_project_refused(tmp_path):
 
 def test_ephemeral_refused(tmp_path):
     acme = with_coordinator(tmp_path, project(tmp_path))
-    for env in (PI_ENV, {**PI_ENV, 'PI_SESSION_FILE': ''}, {**PI_ENV, 'PI_SESSION_FILE': str(tmp_path / 'gone.jsonl')}):
+    for env in (PI_ENV, {**PI_ENV, 'PI_SESSION_FILE': ''}, {**PI_ENV, 'PI_SESSION_FILE': '  '}):
         with pytest.raises(Refusal) as refused:
             caller.pi_project(env, acme)
         assert str(refused.value) == caller.PI_EPHEMERAL
+
+
+def test_session_file_not_yet_on_disk_refused_first_message(tmp_path):
+    """Spec D2: Pi writes the file at its first message; a path set but absent -> PI_FIRST_MESSAGE, not PI_EPHEMERAL."""
+    acme = with_coordinator(tmp_path, project(tmp_path))
+    env = {**PI_ENV, 'PI_SESSION_FILE': str(tmp_path / 'gone.jsonl')}
+    with pytest.raises(Refusal) as refused:
+        caller.pi_project(env, acme)
+    assert str(refused.value) == caller.PI_FIRST_MESSAGE
 
 
 def test_no_coordinator_refused(tmp_path):
