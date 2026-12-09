@@ -1112,7 +1112,11 @@ BEFORE_T7_PLAN = (  # the Claude plan below, taken before j215 T7 (the plugin's 
     'Write it: sinter.py install --machine box --harness claude --apply (a backup of everything replaced or removed goes '
     'to <tmp>/home/.claude/sinter/backup/ first).\n'
     'Third-party copies never checked against their sources here: python sinter.py packs.\n'
-    'Pi session extension: skipped, Pi is not set up here (no agent folder <tmp>/home/.pi/agent).\n')
+    'Pi session extension: skipped, Pi is not set up here (no agent folder <tmp>/home/.pi/agent).\n'
+    # j387 R14: the list leaves core pieces out
+    'Core pieces left out of this install: new-project, knowledge, testing, backup, guard, coordinator, sinter.sinter. '
+    'The session team, its checks and the board rest on them; to add one back, name it in the machine list. Recorded '
+    'in installed.json (declined_pieces); said again only when this set changes.\n')
 
 
 def claude_list(world):

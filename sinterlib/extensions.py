@@ -206,6 +206,21 @@ def plan(ctx) -> Extensions | None:
     return Extensions(tuple(needed), editors)
 
 
+def missing_own_line(home: Path) -> str:
+    """status (j387 5b): VS Code here (its list of installed extensions) without Sinter's own -> one line naming the
+    installer, with the part an install would use; else ''."""
+    for editor in EDITORS:
+        live = _installed(home, editor)
+        if editor is CODE_SERVER or live is None:
+            continue
+        if any(name.casefold() == SINTER_EXTENSION for name in live):
+            return ''
+        part = 'board' if editor.name == 'vscode-server' else 'both'  # a remote host draws no text: no fonts
+        return (f'Sinter extension: {editor.label} is here without it (no board in its side bar). In the Sinter '
+                f'folder: python {INSTALLER} --part {part}')
+    return ''
+
+
 def _remote(ctx, extensions: Extensions) -> bool:
     """A remote host: its machine list says `"remote": true`, or the only VS Code list here is VS Code Server's. Not
     when code-server is the only editor here: its window is a browser tab, no VS Code elsewhere (ledger T2-M4)."""

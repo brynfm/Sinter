@@ -55,7 +55,7 @@ The profile is yours: set each value to how you work.
    to the kind still reach you. They work only for lists the kind has, and an item named in both ends up removed.
    Core pieces (skills `sessions`, `new-project`, `knowledge`, `testing`, `backup`; mods `guard`, `coordinator`; the
    extension `sinter.sinter`): keep them. The session team, its checks and the board rest on them; leave one out only
-   when the user asks, after saying what it loses.
+   when the user asks, after saying what it loses. Left out anyway, the install warns once and records it.
    Your own skills, hooks and agents are never touched; after the
    apply, run `keep-local "<path>"` for each. The apply also installs the VS Code extensions the machine needs
    (`vscode_extensions`) and lists the others as `extra`: those are yours, never removed for Sinter. `--remove-extension

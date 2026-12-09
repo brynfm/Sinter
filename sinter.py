@@ -56,6 +56,7 @@ from sinterlib import chat_pack  # noqa: E402
 from sinterlib import apply as applying  # noqa: E402
 from sinterlib import clear_allow  # noqa: E402
 from sinterlib import config  # noqa: E402
+from sinterlib import core_pieces  # noqa: E402
 from sinterlib import doctor  # noqa: E402
 from sinterlib import extensions  # noqa: E402
 from sinterlib import machine_tokens  # noqa: E402
@@ -297,6 +298,10 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
                 machine, added = config.with_sandbox_rule(context.machine, 'install --sandbox')
                 context = dataclasses.replace(context, machine=machine, sandbox=context.sandbox or added)
             items = planning.build(context, record)
+            declined = core_pieces.declined(context)  # R14: warned once, recorded by the apply; never refuses
+            warned = core_pieces.warning(declined or [], record.declined_pieces)
+            if args.apply and declined is not None:
+                record.declined_pieces = declined
             vscode = extensions.plan(context) if full else None
             if args.apply:
                 extensions.check_removals(vscode, args.remove_extension)
@@ -350,6 +355,7 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
                 lines.insert(0, note)
             if context.renamed_from:
                 lines.insert(0, config.RENAMED.format(old=context.renamed_from, new=context.machine_name))
+            lines += warned  # after the plan's own lines: its first line stays the machine's
             if args.apply:  # D1: the record from disk, plan and lists anew; LAST line Check: pass / Check: FAIL
                 checked = migrate_install.check_lines(env, context, python_ok(context.values['python']), made, more, now)
                 failed = checked[-1] == statusing.CHECK_FAIL
@@ -368,6 +374,9 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
                 lines = statusing.header(context, record) + statusing.format_status(statusing.lists(
                     context, record, planning.build(context, record), python_ok(context.values['python'])),
                     statusing.hints(context))
+                if context.harness == config.CLAUDE and core_pieces.EXTENSION not in record.declined_pieces:
+                    own = extensions.missing_own_line(Path(context.values['home']))  # j387 5b
+                    lines += [own] if own else []
         elif args.command == 'uninstall':  # the record alone: the list may be gone
             claude_dir, data = config.harness_dirs(env, choice.name)
             if old_line:  # M1: a live old record's before-Sinter backup sits in its old folder: migrate first;
