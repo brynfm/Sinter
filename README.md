@@ -39,10 +39,10 @@ Sinter's own suite holds more than 8,000 automated tests (counted 2026-12-09), i
 ### What is advice
 
 The rules in `rules/` are instructions the model is asked to follow. Nothing refuses a breach unless the table above
-lists it. Some describe a way of working that you may not share. Setup lists seven and asks which to drop: how much
-process work gets by its risk, writing style, programming language choice, usage pacing, AI credit in commits, where
-changeable values live, and when conversations compact. The rest are kept: agent models and effort, testing, heavy
-work, Python use and your profile.
+lists it. Some describe a way of working that you may not share. Setup lists eight and asks which to drop: which model
+and effort each agent gets, how much process work gets by its risk, writing style, programming language choice, usage
+pacing, AI credit in commits, where changeable values live, and when conversations compact. The rest are kept:
+testing, heavy work, Python use and your profile.
 
 The test runner (`skills/testing/skill/testing.py`) sits between the two. Given a path map the project keeps in
 `.claude/tests.json`, it runs only the tests a change can affect, runs the whole suite when asked with `--full`, and

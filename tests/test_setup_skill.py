@@ -253,6 +253,15 @@ def test_preferences_recommend_keeping_all():
     assert 'Recommend keeping all' in preferences and 'unless it clashes' not in preferences, preferences
 
 
+def test_the_agents_rule_is_a_preference_setup_offers_to_drop():
+    # j407 (decided for the user 2026-12-09): one profile's model and effort tables were kept without asking.
+    preferences = ' '.join(step(4)[step(4).index('e. Preferences'):step(4).index('\nf. ')].split())
+    offered, kept = preferences.split('Kept without asking', 1)
+    assert '- `agents`:' in step(4) and '`agents`' in offered and '`agents`' not in kept, preferences
+    assert 'the eight below' in preferences
+    readme = ' '.join((ROOT / 'README.md').read_text(encoding='utf-8').split())
+    assert 'Setup lists eight and asks which to drop' in readme and 'which model and effort each agent gets' in readme
+
 def test_reload_is_per_surface():
     after = ' '.join(step(6).split())
     assert 'Reload Window' in after and 'Code tab' in after and '/reload-plugins' in after, after

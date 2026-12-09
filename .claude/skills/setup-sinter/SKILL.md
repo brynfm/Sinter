@@ -79,8 +79,9 @@ c. VS Code: "Is VS Code on this machine, or on another (Remote-SSH)?" Another = 
 d. Mods (plugins path only; copies path: none run, skip), one question: `guard` yes (agent context cap);
    `coordinator` yes (session board, pacing the team; recommend it); `screen-share` when they present. With
    coordinator: ask for heavy programs (pauses heavy work while one runs); none = left out.
-e. Preferences: ONE message, the seven below as a list, each with its line. Recommend keeping all: Sinter's checks and
+e. Preferences: ONE message, the eight below as a list, each with its line. Recommend keeping all: Sinter's checks and
    reviews assume them. End "Reply with the ones to drop, or say keep them all." A dropped rule leaves `rules`.
+   - `agents`: which model and effort each agent gets, how review rounds run; rows follow h's tier.
    - `working-with-the-user`: process weighed by risk, usable steps, reviews launched unasked.
    - `writing`: docs Claude reads are terse, for Claude; text for people plain.
    - `languages`: of h's languages, which by where code runs.
@@ -90,7 +91,7 @@ e. Preferences: ONE message, the seven below as a list, each with its line. Reco
    - `compacting`: sessions compact when the conversation reaches a set size (`autoCompactWindow` tokens per
      model: read the value from `settings/shared.json` now, never from memory). Drop also puts `modelSettings` in
      `settings_remove` (Sinter sets only the window there).
-   Kept without asking (how Sinter runs): `profile` (h), `agents` (h's tier picks its rows), `heavy-work`,
+   Kept without asking (how Sinter runs): `profile` (h), `heavy-work`,
    `testing`, `python`, `compact-instructions`. Per system: `.sandbox` when sandboxed.
 f. Fields the template fixes; name each and its answer in one message:
    - `root`: left out of the file; `--root` is recorded and wins.
