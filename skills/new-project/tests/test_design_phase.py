@@ -86,7 +86,10 @@ def test_end_of_phase_is_playback_yes_decision_note_and_later_changes():
 def test_resume_matches_only_the_templates_status_forms_and_never_overwrites():
     assert_marks('## Resume', ('first open section', 'never overwrite an existing `docs/design/design.md`',
                                'Status: draft (', 'Status: v1 agreed', '`docs/design/companion.md`',
-                               'code older than the document = an adopt that stopped', 'resume the document only'))
+                               'code older than the document = an adopt that stopped', 'resume the document only',
+                               # j387 R9/R8: step 1 writes the agreement; a new session re-registers
+                               'absent, or without a project part (`## This project`',
+                               'Present with a project part', 'takes over when the old holder is not running'))
 
 
 def test_setup_reads_the_document_never_the_chat_and_maps_the_other_outlines():

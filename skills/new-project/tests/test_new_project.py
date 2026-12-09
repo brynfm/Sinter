@@ -165,7 +165,7 @@ def test_each_gitignore_exists():
 def test_steps_in_spec_order():
     text = skill_text()
     marks = ['**Survey**', '**Empty or near-empty**', '**Scaffold**', '2. **Project design document:**', 'stacks skill', 'languages.md', '**Look:**', 'knowledge skill',
-             '/sessions setup', 'walking skeleton', 'testing skill']  # j446: the stack before the language rule
+             'sessions.py setup --project-part', 'walking skeleton', 'testing skill']  # j446: the stack before the language rule
     places = [text.index(mark) for mark in marks]
     assert places == sorted(places)
 
@@ -258,11 +258,59 @@ def test_every_setup_gets_the_board_and_the_core_session_set():
     text = ' '.join(skill_text().split())
     assert '`/sessions setup --user <name> --coordinator`' in text and '`sessions.py register --note "<what it handles>" --coordinator`' in text
     assert '(coordinator, project manager, tests, security, backup;' in text and 'never the coordinator' in text
-    assert "Sessions (step 6) always, not on yes: only the session count is the user's to trim." in text
-    assert 'ready only when it prints `its coordinator section matches` and `coordinator: <name>, running`' in text
-    assert '`ok no coordinator`, or a section line missing or saying it differs, = not ready' in text
+    assert 'Sessions (step 6) always, not on yes: the full set.' in text
     assert 'run once, in this folder' in text
     assert 'one session.' not in text and '~3+' not in text and 'sessions (step 6), backup' not in text
+    # j387 R1: no off-ramp for a core role; a decline is recorded, never recommended
+    for phrase in ("only the session count is the user's to trim", 'the user trims the count', 'each on yes: look',
+                   'until there is a lot to plan'):
+        assert phrase not in text, phrase
+    assert '`sessions.py decline <role>`' in text and 'never recommended' in text
+
+
+def test_step_10_is_ready_when_sessions_py_ready_passes_and_writes_the_roadmap():
+    # j387 R5: ready = `sessions.py ready` (coordinator, core roles registered or declined, board page)
+    text = flat(skill_text())
+    step = text[text.index('10. Commit by pathspec.'):text.index('Kind of project')]
+    for mark in ('`sessions.py roadmap`', 'Ready only when `ready` passes', 'each core role registered or declined',
+                 'the board page present where the surface has a board', 'the fix command `ready` names',
+                 '"Never read code" and "Staying cheap" apply', '`/loop` heartbeat starts'):
+        assert mark in step, mark
+    assert '`ok no coordinator`' not in text and 'its coordinator section matches' not in step
+
+
+def test_step_1_sets_up_the_coordinator_and_step_6_the_project_part_and_sessions():
+    # j387 R8: standard part + coordinator right after the scaffold; core and stack sessions after the design document
+    text = flat(skill_text())
+    scaffold = text[text.index('1. **Scaffold**'):text.index('2. **Project design document:**')]
+    for mark in ('`/sessions setup --user <name> --coordinator`', 'standard part only', 'no project part yet',
+                 '`sessions.py register --note "<what it handles>" --coordinator`', 'a workspace already set up: no setup',
+                 '"Never read code" and "Staying cheap" apply from step 10'):
+        assert mark in scaffold, mark
+    sessions = text[text.index('6. **Sessions and board:**'):text.index('7. **Backup:**')]
+    for mark in ('the agreement and the coordinator exist since step 1', '`sessions.py setup --project-part FILE`',
+                 'Asked for one session with agents: say what it loses', 'set up the full set unless they decline',
+                 "Sinter's README, `## What the session team costs and buys`"):
+        assert mark in sessions, mark
+    assert sessions.count('/sessions setup --user') == 0
+
+
+def test_the_existing_repo_gets_tests_backup_and_security_by_default():
+    # j387 R1 / softening audit 5: no menu; security named
+    text = flat(skill_text())
+    existing = text[text.index('**An existing repo**'):text.index('**A folder of repos**')]
+    assert 'By default, not on yes: tests:' in existing and "backup (step 7); security (the security session's audit plan" in existing
+    assert 'Only on yes: look (step 4' in existing
+    assert 'propose only the missing parts' not in existing
+
+
+def test_both_styles_get_the_core_set_and_the_style_line_names_what_each_suits():
+    # j387 R2: style question stays, no default; described by what each suits
+    text = flat(skill_text())
+    repos = text[text.index('**A folder of repos**'):text.index('Inner repos are never')]
+    assert 'Both get the coordinator and the core sessions.' in repos
+    assert 'one core set for the whole folder (coordinator, project manager, tests, security, backup)' in repos
+    assert 'colleague new to AI' not in text
 
 
 def flat(text: str) -> str:
@@ -293,8 +341,9 @@ def test_the_design_document_is_copied_after_git_init_and_committed_by_default()
 
 def test_knowledge_core_runs_before_step_2_always():
     text = flat(skill_text())
-    rule = ("Order: the survey (code name settled there), step 1, step 5's knowledge core (`knowledge.py setup`), step 2; "
-            "the project part after step 2. Steps 3-10 only after the user's yes on the design document.")
+    rule = ("Order: the survey (code name settled there), step 1 (scaffold, then the sessions agreement and the "
+            "coordinator), step 5's knowledge core (`knowledge.py setup`), step 2; the knowledge project part after "
+            "step 2. Steps 3-10 only after the user's yes on the design document.")
     assert rule in text and text.index(rule) < text.index('1. **Scaffold**')
     assert 'With a design document, step 5 runs before step 2' not in text
 
@@ -338,8 +387,11 @@ def test_the_survey_settles_the_code_name_and_offers_a_new_folder():
 def test_the_survey_offers_to_resume_an_unfinished_setup_before_the_branches():
     text = skill_text()
     survey = survey_text()
-    for mark in ('a line starting `Status: draft (` or `Status: v1 agreed`', 'no `.claude/rules/sessions.md`', 'an unfinished setup',
-                 'done ones checked, not redone',
+    # j387 R9: step 1 writes the agreement, so the marker is an agreement absent or without a project part
+    for mark in ('a line starting `Status: draft (` or `Status: v1 agreed`',
+                 '`.claude/rules/sessions.md` absent or without a project part (`## This project`) = an unfinished setup',
+                 "= this setup's own (step 1 wrote it): never offered for removal",
+                 'A resume in a new session registers it as the coordinator again', 'done ones checked, not redone',
                  '`draft` -> step 2 at the first open section, at the depth in the status line', '`v1 agreed` -> step 3 on',
                  '(or `docs/design/companion.md`)', '`${CLAUDE_SKILL_DIR}/adopt.md` instead, at its Design phase or Apply',
                  'A resume skips the two questions below'):
@@ -369,9 +421,13 @@ def test_without_the_mod_the_board_is_published_and_prompts_are_kept_in_files():
     text = skill_text()
     step = flat(text[text.index('6. **Sessions and board:**'):text.index('7. **Backup:**')])
     assert '`docs/sessions/<name>.md`' in step
-    assert 'Without the coordinator mod or Sinter extension' in step and '`sessions.py board --publish` once' in step
-    assert '`--loop`' in step and 'never a ready condition' in step
-    assert '`.claude/session-roles/dashboard/index.html`' in step
+    # j387 R6 (one board sentence) and R5 (the page is a ready condition where the surface has a board)
+    board = ("Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by "
+             "the coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build another.")
+    assert board in step
+    assert "Without the coordinator mod (Desktop's Code tab, sandbox, a CLI without mods): `sessions.py board --publish --loop`" in step
+    assert 'Claude Code on the web: no board.' in step
+    assert 'never a ready condition' not in step and 'plain CLI, sandbox, web' not in step
 
 
 def test_an_existing_repo_keeps_the_design_document_as_step_1_says():
@@ -435,7 +491,12 @@ def test_adopt_names_no_job_id():
 
 def test_adopt_sessions_always_set_up_and_unknown_running_state_asks_the_user():
     text = flat((SKILL / 'adopt.md').read_text(encoding='utf-8'))
-    assert 'sessions (step 6) always, not on yes' in text
+    assert 'Tests, backup, security and sessions (step 6) always, not on yes: the full set.' in text
+    assert '`sessions.py decline <role>`' in text and "only the session count is the user's to trim" not in text
+    # j387 R8: standard part and coordinator at adopt's start
+    who = text[text.index('## Who runs it'):text.index('## Detect')]
+    assert 'before Detect' in who and '`sessions.py register --note "<what it handles>" --coordinator`' in who
+    assert "`register` is refused before setup" not in text
     assert 'Running state unknown -> ask the user whether that session is still open before resuming it' in text
 
 

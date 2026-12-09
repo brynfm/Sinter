@@ -5,8 +5,9 @@
 - Folder of repos without Sinter: SKILL.md's style question first, then adopt per style: workspace -> once, at the folder; per project -> once per repo.
 
 ## Who runs it
-- Setup runs in a fresh session opened for it; that session becomes the coordinator (step 6).
+- Setup runs in a fresh session opened for it; that session becomes the coordinator.
 - Tell the user first: start it in a new tab, not in a session busy with work.
+- At the start, on the user's yes to adopt, before Detect: SKILL.md step 1's sessions lines (`/sessions setup --user <name> --coordinator`, standard part only; `sessions.py register --note "<what it handles>" --coordinator`). The project part and the other sessions come in Apply (step 6).
 
 ## Detect
 Read only. Report in plain lines:
@@ -27,7 +28,7 @@ Read only. Report in plain lines:
 - Folder of repos: no folder-level design document; per repo, on the user's word only.
 
 ## Sessions already here
-Runs after step 6: `register` is refused before setup.
+Runs after step 6: the roles are known then.
 - Running ones: `sessions.py` (bare listing).
 - Closed ones: `sessions.py closed` (title only: title, date, size, id, resume line). Running state unknown -> ask the user whether that session is still open before resuming it.
 - Map each to a role by title. No title -> pick by date, size, folder; else leave it closed.
@@ -38,13 +39,13 @@ Runs after step 6: `register` is refused before setup.
 - `sessions.py adopt`: only a registered closed session.
 
 ## Apply
-One list shown; each item on yes, except sessions (step 6) always, not on yes: only the session count is the user's to trim.
+One list shown. Tests, backup, security and sessions (step 6) always, not on yes: the full set. The user may decline a piece; a decline is recorded (a session: `sessions.py decline <role>`; another piece: `knowledge.py decide`), never recommended; never the coordinator. Look: on yes.
 - CLAUDE.md: theirs kept; missing template sections appended (`## Names` among them); diff shown. One pointer line to the other agents' rule files when present.
 - Knowledge: the project part (the core ran before the design phase, or runs now when the phase was skipped); existing docs indexed in place.
-- Tests: adopt mode of the test map on the existing test command. Step 8's gates only where none exist.
+- Tests: step 8's gates where none exist, then adopt mode of the test map on the test command.
 - Look (screens): design-systems `check` report; adopt only on yes.
-- Backup, security audit plan, sessions: as for a new project.
-- Then step 10's check.
+- Backup (step 7), security (the security session's audit plan), sessions (step 6: the project part, the core and stack sessions): as for a new project.
+- Then step 10: roadmap and `sessions.py ready`.
 
 ## Never
 - Move, rename, reformat or delete code.
