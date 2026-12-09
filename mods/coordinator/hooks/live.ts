@@ -42,6 +42,7 @@ export const live = {
   dashboard: null as string | null, // the project's dashboard folder, while this session is its coordinator
   firstTickAt: null as number | null, // this load's first tick: live.json keeps missing rows LIVE_GRACE_MS after it
   roles: null as string | null, // the project's session files (`.claude/session-roles`), watched by the beat
+  claudeSessions: null as string | null, // Claude Code's `<config>/sessions` folder, listed by the beat for busy/idle changes
   boardReadAt: null as number | null, // the last board read that worked: the mod is the heartbeat while it is recent
   loopToldAt: null as number | null, // a tick told the model to end its /loop: ticks within LOOP_TELL_MS are dropped
   gates: [] as RegExp[], // the board's gate patterns (R15)
