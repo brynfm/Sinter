@@ -56,6 +56,7 @@ from sessions_spend import spend_advice
 from sessions_raised import raised_data, start_refresh_when_due
 from sessions_remote import _name as _asker_name, read_remote
 import sessions_tokens  # the token view's summary (j743): read from its store, never a scan
+from sessions_nesting import nested_lines, read_openings, unstarted_data  # j404: opened sessions under their parent
 from sessions_pi_board import PiSnapshot, pi_snapshot
 from sessions_outside_rows import AG_HEADING, ag_cells, ag_item
 from sessions_board_outside import pi_block, pi_items
@@ -424,9 +425,10 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     empty = sum(1 for row in directory.running if row.empty)
     works = session_work(caller.root, directory, coordinator, now, files)
     failed = reopen_failed(caller.root, now)
-    gone = [(entry, line) for entry in directory.dormant
-            for line in _board_gone_lines(entry, coordinator, files, works.get(entry.session_id, NO_WORK),
-                                          entry.session_id in failed)]
+    gone = [(entry, block) for entry in directory.dormant
+            if (block := _board_gone_lines(entry, coordinator, files, works.get(entry.session_id, NO_WORK),
+                                           entry.session_id in failed))]
+    openings = read_openings(caller.root, now)  # j404: a child's lines directly under its parent's
     folded = _old_gone_line(directory)  # one line however many: the coordinator reads this board each wake
     spaces = project_spaces(caller.root)
     agents = directory.saved_agents
@@ -439,17 +441,18 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     unoffered = not_offered(coordinator, directory, holder.pid if holder is not None else None, caller.root,
                             now) if coordinator is not None else {}  # j191
     unseen = [row for row in rows if finished_unseen(row, directory.files.get(row.session_id), facts.seen, now)]  # j209
+    shown = {row.session_id: _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner,
+                                              directory, works.get(row.session_id, NO_WORK), row.session_id in closing,
+                                              unoffered.get(row.session_id), row in unseen) for row in rows}
     if not spaces.spaces:
-        for row in rows:
-            lines += _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner, directory,
-                                      works.get(row.session_id, NO_WORK), row.session_id in closing,
-                                      unoffered.get(row.session_id), row in unseen)
-        lines += [line for _, line in gone]
+        lines += nested_lines(openings, [(row.session_id, shown[row.session_id]) for row in rows]
+                              + [(entry.session_id, block) for entry, block in gone], openings.unstarted)
     else:  # each space in the agreement's order, then the sessions in none (spec §3)
         for label in [space.name for space in spaces.spaces] + [None]:
             members = [row for row in rows if space_of(spaces, row.name) == label]
-            closed = [line for entry, line in gone if space_of(spaces, entry.name) == label]
-            if not members and not closed:
+            closed = [(entry.session_id, block) for entry, block in gone if space_of(spaces, entry.name) == label]
+            unstarted = [row for row in openings.unstarted if space_of(spaces, row.name) == label]
+            if not members and not closed and not unstarted:
                 continue
             unknown = sum(1 for row in members if _unchecked(row))  # T2: neither busy nor idle
             busy = sum(1 for row in members if row.record is not None and row.record.status == 'busy'
@@ -461,11 +464,8 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
                 [f'{waiting} wait{"s" if waiting == 1 else ""} on the user'] if waiting else [])
             lines.append(f'[{label or "No space"}] {len(members)} running'
                          + (': ' + ', '.join(counts) if counts else ''))
-            for row in members:
-                lines += _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner,
-                                          directory, works.get(row.session_id, NO_WORK), row.session_id in closing,
-                                          unoffered.get(row.session_id), row in unseen)
-            lines += closed
+            lines += nested_lines(openings, [(row.session_id, shown[row.session_id]) for row in members] + closed,
+                                  unstarted)
     if directory.antigravity:  # spec D2: the third class, under the sessions
         held = outside_places(coordinator, directory, now)
         lines.append(AG_HEADING.format(count=len(directory.antigravity)))
@@ -1170,6 +1170,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     data['raised'] = raised_data(root, caller.root, [job for job in data['jobs'] if not job['closedAt']])
     works = session_work(caller.root, directory, coordinator, now, files)  # j161: work, ready, open me, can close
     failed = reopen_failed(caller.root, now)  # j161 Part 2: the mod's record of reopens that did not start today
+    openings = read_openings(caller.root, now)  # j404: each entry's parent and opened state
     data['staleJobs'] = len(stale_jobs(caller.root, directory, files, now, commits=False))  # j161 4c, mod: no copy
     if orphans := board_orphans(caller.root, directory):  # j219 M10: the key only when a merge left one
         data['mergeOrphans'] = orphans
@@ -1270,7 +1271,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             'canClose': closable, 'startedAt': _ms(started) if started is not None else None,  # j169 R2, R3
             'closeByCoordinator': close_by_coordinator(row, file, closable, facts, now),
             'triage': triage_due(coordinator, _ids_of(directory, row.session_id), work, now),
-            'finishedUnseen': finished_unseen(row, file, facts.seen, now)})  # j209 U4
+            'finishedUnseen': finished_unseen(row, file, facts.seen, now),  # j209 U4
+            **openings.data(row.session_id)})  # j404: parent's conversation id, opened state
     for entry in _closed_on_board(directory):
         file = files.get(entry.session_id)
         queued = _queued_of(coordinator, entry.session_id, file)
@@ -1292,7 +1294,9 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                                    'ready': work.ready, **top_data(work), **_passed_data(work),
                                    'triage': _closed_triage(coordinator, directory, entry, work, now),
                                    **({'coordinator': True} if entry.coordinator else {}),
-                                   **({'transcriptGone': True} if entry.transcript_gone else {})})
+                                   **({'transcriptGone': True} if entry.transcript_gone else {}),
+                                   **openings.data(entry.session_id)})
+    data['notRunning'] += [unstarted_data(row, space_of(spaces, row.name)) for row in openings.unstarted]  # j404
     # j161 d125: the graph draws every registered closed session; the lists keep reading notRunning
     for entry in (*directory.dormant, *directory.old):
         if entry.session_id in directory.aliases:

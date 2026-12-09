@@ -295,7 +295,8 @@ def test_a_closed_session_holding_only_queued_work_stays_in_view(tmp_path):
                                                              'openMe': False, 'work': 1, 'ready': 1,  # j161: gone
                                                              'top': 'j4', 'topTitle': 'Settings tab',
                                                              'triage': False,
-                                                             'transcriptGone': True}]
+                                                             'transcriptGone': True, 'parent': None,
+                                                             'opened': None}]
 
 
 def test_work_queued_after_a_clear_follows_a_second_clear_before_any_write(tmp_path, capsys):

@@ -103,6 +103,10 @@ export type BoardSession = {
   triage?: boolean // j161 4b: over TRIAGE_OVER open jobs, none stamped today (`sessions.py triage done`); absent in older data
   // j161 final review I2: hours ready work waited (sessions_base.py PASSED_OVER_HOURS); present only past it
   passedOver?: number
+  // j404: the session that opened it (`sessions.py open`), its conversation id; null: none. opened: 'opening' |
+  // 'running' | 'did not start' (sessions_nesting.py); null: never opened. A child lists under a listed parent.
+  parent: string | null
+  opened: string | null
 }
 
 // A session not running that holds requests, queued work or a status line (board truth §8): its tasks stay on the
@@ -130,6 +134,8 @@ export type BoardGone = {
   triage?: boolean // as BoardSession
   passedOver?: number // as BoardSession
   reopenFailed?: boolean // j161 Part 2: the mod's 2nd reopen today did not start: `opened NAME, it did not start`
+  parent?: string | null // j404: as BoardSession; opened 'did not start': an opened row with no record, top level
+  opened?: string | null
 }
 
 // j161: one bar per registered closed session (dormant, then old), work 0 too: the graph draws them dimmed.

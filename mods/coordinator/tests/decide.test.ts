@@ -21,6 +21,8 @@ const session = (name: string, over: Partial<BoardSession> = {}): BoardSession =
   open: [],
   waitsOn: null,
   countsAsWorking: false,
+  parent: null,
+  opened: null,
   ...over,
 })
 

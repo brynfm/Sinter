@@ -266,7 +266,8 @@ def test_sessions_not_running_appear_only_with_work(tmp_path):
                                                      'requests': [{'from': 'guns', 'job': 'draw the ammo counter',
                                                                    'received': '2026-10-06T19:00:00Z'}],
                                                      'queuedJobs': [], 'openMe': True, 'work': 1, 'ready': 1,
-                                                     'top': 'j1', 'topTitle': 'draw the ammo counter', 'triage': False}]
+                                                     'top': 'j1', 'topTitle': 'draw the ammo counter', 'triage': False,
+                                                     'parent': None, 'opened': None}]
     put_file(tmp_path, SID_D, 'UI.', updatedAt='2026-10-06T19:00:00Z')
     assert board_json(tmp_path)['notRunning'] == []
 

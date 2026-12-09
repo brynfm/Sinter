@@ -128,6 +128,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_merge_suggest      merge --suggest: candidates, pairs trading handovers and idle sessions; reads only (j235)
     sessions_board_outside      the board's Pi sessions block and piSessions[] items
     sessions_board              board, here, state, close-ask (j169)
+    sessions_nesting            board: opened sessions under their parent; parent, opened, did not start (j404)
     sessions_reach              reach: may a model's message go now; a merged source answers with its target (j219)
     sessions_publish            board --publish
     sessions_decline            decline: the agreement's Declined roles line (j387)
