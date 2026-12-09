@@ -170,6 +170,15 @@ test('refuses a session env changed beside sessions.py; a read of it goes throug
   expect(seen).toEqual(['echo ${CLAUDE_PID}; python sessions.py backlog'])
 })
 
+// dbwrite.ts (G9) is wired: a sessions database write outside sessions.py is refused, a read of the file goes through.
+test('refuses a sessions database write outside sessions.py; a read of the file goes through', async ($, on) => {
+  const { seen } = world(on)
+  const result = await $.tool.call({ tool: 'Bash', command: 'sqlite3 sessions.db "UPDATE asks SET answer = 1"' })
+  await $.tool.call({ tool: 'PowerShell', command: 'Select-String -Pattern x sessions.db' })
+  expect(result.deny).toBe("guard G9: writing the sessions database outside sessions.py forges other sessions' records: refused.")
+  expect(seen).toEqual(['Select-String -Pattern x sessions.db'])
+})
+
 test('applies the git rules in a repository set up for /sessions, from a folder inside it', async ($, on) => {
   // On Windows the folder is spelled as a user types it: lower-case drive, backslashes.
   const { seen } = world(on, { cwd: IS_POSIX_HOST ? `${ACME}/Saved/x` : ['c:', 'Dev', 'Acme', 'Saved', 'x'].join(BACKSLASH) })

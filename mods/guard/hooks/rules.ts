@@ -1,5 +1,6 @@
-// The guard's rules (design §4.2). G1, python with no program, G5, a search over a whole drive (drivesearch.ts), and
-// G8, claude without an explicit non-Fable model, apply everywhere. G2-G4, the git rules, apply only in a project
+// The guard's rules (design §4.2). G1, python with no program, G5, a search over a whole drive (drivesearch.ts),
+// G8, claude without an explicit non-Fable model, and G9, a shell write to the sessions database outside sessions.py
+// (dbwrite.ts, called from register.ts), apply everywhere. G2-G4, the git rules, apply only in a project
 // set up for /sessions, where several sessions share one working tree. Pure: the caller says which directories
 // belong to such a project (`sessionsAt`; undefined = not known, rules off) and what an absolute path is on disk
 // (`kindOf`; undefined = not known or not there).

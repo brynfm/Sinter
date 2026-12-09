@@ -11,6 +11,7 @@ import { registerWorktrees } from './worktrees.ts'
 import { driveTool } from './drivesearch.ts'
 import { sessionsMode } from './sessionsmode.ts'
 import { envForgery } from './envforge.ts'
+import { dbWrite } from './dbwrite.ts'
 import { registerLeftovers } from './leftovers.ts'
 import { commandOf, crashStreaks, shellCatch } from './crash.ts'
 
@@ -142,6 +143,8 @@ const judgeCommand = async ($: EngineInterface, command: string, shell: Shell): 
   if (switched) return switched
   const forged = envForgery(command) // j58 T8: raw text too; after G6, so G6 keeps its own text where it matches
   if (forged) return forged
+  const written = dbWrite(command) // G9: raw text too; after G6 and envforge, so each keeps its own text
+  if (written) return written
   let cwd: string | null = null
   try {
     cwd = absolute(await $.session.cwd())
