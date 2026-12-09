@@ -77,6 +77,13 @@ def env_delta(env: Mapping[str, str], home: Path | None = None) -> dict[str, str
     return delta
 
 
+def drive_case_only(written: str, own: str) -> bool:
+    """`written` and `own` are one Windows path, at most the drive letter's case apart: VS Code's terminal
+    upper-cases its cwd's (c:\\ -> C:\\), Claude Code keys folder trust by the path as written (final review I1).
+    A string check: any platform."""
+    return len(written) >= 2 and written[1] == ':' and written[1:] == own[1:] and written[0].lower() == own[:1].lower()
+
+
 def _same_folder(first: str | Path, second: str | Path) -> bool:
     return os.path.normcase(os.path.abspath(first)) == os.path.normcase(os.path.abspath(second))
 
@@ -158,8 +165,9 @@ def launch(project: Path, uuid: str, run: Callable[[list[str], Path, dict], int]
         return 1
     argv = _claude_argv(str(program), name, current, model, first_prompt(brief_copy(project, uuid)),
                         resume=transcript is not None)
+    written = found['cwd'] or ''  # the opener's folder string (record_opening), then the session's own (register)
     try:
-        return run(argv, project, child_env(env))
+        return run(argv, Path(written) if drive_case_only(written, str(project)) else project, child_env(env))
     except OSError as error:
         print(f'manual: {name} did not start ({error}): {manual}')
         return 1

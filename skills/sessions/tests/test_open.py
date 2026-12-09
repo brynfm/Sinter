@@ -169,11 +169,12 @@ def test_row_is_written_before_the_spawn(tmp_path):
     def during(argv):
         with sessions._reading(project(tmp_path)) as conn:  # another connection: only what was committed
             found = opened.opened_row(conn, argv[-1])
-        seen.append((found['name'], found['opened_state'], found['opened_model'], found['opened_route']))
+        seen.append((found['name'], found['opened_state'], found['opened_model'], found['opened_route'],
+                     found['cwd']))
         seen.append(launching.brief_copy(project(tmp_path), argv[-1]).read_text(encoding='utf-8'))
 
     assert opening(tmp_path, Runner(during=during), model='sonnet')[0] == 0
-    assert seen == [('scout', 'opening', 'sonnet', 'console'), BRIEF]
+    assert seen == [('scout', 'opening', 'sonnet', 'console', str(project(tmp_path))), BRIEF]  # cwd: final I1
 
 
 def test_failed_spawn_deletes_the_row_and_prints_manual(tmp_path):

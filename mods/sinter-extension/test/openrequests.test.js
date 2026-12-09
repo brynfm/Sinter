@@ -42,7 +42,8 @@ beforeEach(() => {
       state: { focused: false, active: true },
       createTerminal: options => {
         if (host.beforeCreate) host.beforeCreate(options)
-        const terminal = { name: options.name, processId: Promise.resolve(host.pid), disposed: 0, dispose() { this.disposed++ } }
+        const terminal = { name: options.name, processId: Promise.resolve(host.pid), disposed: 0, dispose() { this.disposed++ },
+          shown: [], show(preserveFocus) { this.shown.push(preserveFocus) } }
         made.push(options)
         host.window.terminals.push(terminal)
         return terminal
@@ -348,4 +349,16 @@ test('reopen of a closed route D session: its launch terminal, no request file, 
   host.pid = undefined
   assert.equal(await new OpenRequests(host).reopen(UUID, 'weapons', project, folder, false), false)
   assert.deepEqual(said, ["Could not open weapons's terminal."])
+})
+
+test('final review I1: the launch terminal shows, focus kept, on a request and on a reopen; a failed show still runs', async () => {
+  await openOne()
+  assert.deepEqual(host.window.terminals[0].shown, [true]) // a first-run prompt (folder trust) never waits unseen
+  await new OpenRequests(host).reopen(UUID, 'weapons', project, folder, false)
+  assert.deepEqual(host.window.terminals[1].shown, [true])
+  const made = host.window.createTerminal
+  host.window.createTerminal = options => Object.assign(made(options), { show() { throw new Error('no panel') } })
+  fs.rmSync(marker('started'))
+  await openOne()
+  assert.equal(fs.readFileSync(marker('started'), 'utf8'), '4242')
 })

@@ -3,6 +3,7 @@ terminal runs. First run or resume by its transcript; nothing started when it ru
 unknown id, a model outside the rule, or a cmd.exe program. Every run and state answer is injected: nothing starts."""
 import os
 import signal
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import pytest
 import sessions
 import sessions_launch as launching
 import sessions_opened_store as opened
-from helpers import SID_A, SID_B, SID_C, SID_D, jsonl, live_record, project, title, write_transcript
+from helpers import SID_A, SID_B, SID_C, SID_D, WINDOWS, jsonl, live_record, project, title, write_transcript
 
 STAMP = '2026-12-09T10:00:00Z'
 OPENED_AT = datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)
@@ -72,6 +73,39 @@ def test_launch_with_a_transcript_resumes(tmp_path):
     code, runs, _ = launch(tmp_path)
     (argv, _, _), = runs
     assert argv == [str(PROGRAM), '--resume', SID_B, '--model', 'sonnet'] and code == 7
+
+
+def set_row_cwd(root, cwd, sid=SID_B):
+    with sessions._writing(project(root)) as conn:
+        conn.execute('UPDATE sessions SET cwd = ? WHERE conversation_id = ?', (cwd, sid))
+
+
+def test_drive_case_only_is_a_string_check():
+    """Final review I1: VS Code's terminal upper-cases its cwd's drive letter; the same folder, any platform."""
+    same = launching.drive_case_only
+    assert same('c:\\Dev\\Sinter', 'C:\\Dev\\Sinter') and same('C:\\Dev', 'C:\\Dev')
+    assert not same('c:\\Dev\\sinter', 'C:\\Dev\\Sinter')  # any other letter: another string, never taken
+    assert not same('d:\\Dev', 'C:\\Dev') and not same('', 'C:\\Dev') and not same('/dev/x', '/Dev/x')
+
+
+@WINDOWS
+def test_launch_runs_claude_in_the_rows_folder_when_only_the_drive_case_differs(tmp_path):
+    """Final review I1: the opener's folder is c:\\..., VS Code starts launch in C:\\... (it upper-cases the drive):
+    Claude Code keys folder trust by the path as written, so its child runs in the row's own string."""
+    opened_session(tmp_path)
+    folder = str(project(tmp_path))
+    flipped = (folder[0].lower() if folder[0].isupper() else folder[0].upper()) + folder[1:]
+    set_row_cwd(tmp_path, flipped)
+    (_, cwd, _), = launch(tmp_path)[1]
+    assert str(cwd) == flipped
+
+
+def test_launch_keeps_its_own_folder_when_the_row_names_another(tmp_path):
+    opened_session(tmp_path)
+    for other in (str(tmp_path / 'Elsewhere'), ''):
+        set_row_cwd(tmp_path, other)
+        (_, cwd, _), = launch(tmp_path)[1]
+        assert cwd == project(tmp_path), other
 
 
 def test_launch_of_a_running_conversation_starts_nothing(tmp_path, capsys):

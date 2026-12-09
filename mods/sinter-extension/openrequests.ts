@@ -32,7 +32,7 @@ const TMUX_KILL_TIMEOUT_MS = 5_000
 type Env = Record<string, string | undefined>
 export type OpenRequest = { uuid: string; name: string; cwd: string; env: Record<string, string | null> }
 export type LaunchOptions = { name: string; cwd: string; shellPath: string; shellArgs: string[]; env: Record<string, string | null> }
-type Terminal = Pick<vs.Terminal, 'name' | 'processId' | 'dispose'>
+type Terminal = Pick<vs.Terminal, 'name' | 'processId' | 'dispose' | 'show'>
 type Opened = { id: string; name: string; tmux?: string } // tmux: its tmux session
 type TabGroup = { readonly viewColumn: number; readonly activeTab: { readonly label: string } | undefined }
 export type OpenHost = {
@@ -235,6 +235,11 @@ class OpenRequests {
       tmux = this.host.platform !== 'win32' && this.host.hasTmux()
       const terminal = this.host.window.createTerminal(launchOptions(request, this.host.env, this.host.platform, this.host.home, tmux))
       name = terminal.name
+      try {
+        terminal.show(true) // final review I1: a first-run prompt (folder trust) never waits unseen; focus stays put
+      } catch {
+        // not shown: it runs all the same
+      }
       pid = await terminal.processId
     } catch {
       pid = undefined

@@ -58,12 +58,13 @@ def _holder(conn: sqlite3.Connection, name: str, cutoff: str, is_live: Callable[
 
 
 def record_opening(conn: store.Connection, conversation_id: str, name: str, parent_key: int | None, route: str,
-                   model: str, stamp: str, live: Collection[str], *, unsure: bool = False) -> int:
+                   model: str, stamp: str, live: Collection[str], *, unsure: bool = False, cwd: str = '') -> int:
     """The opened session's row, written before its spawn: has_file 0 (no record: never listed as a session),
-    'opening' at `stamp`. A name an opening or a live running opened row holds (_holder; `live`: the directory's
-    running conversation ids; `unsure`: some records unread, every running one counts live; review M3): NameTaken,
-    nothing written. Ordinary running sessions: the caller checks. Check and
-    write run in the caller's write transaction (BEGIN IMMEDIATE): two openers queue, the second sees the first's."""
+    'opening' at `stamp`, `cwd` the opener's project folder as written (launch runs Claude Code there: final
+    review I1; its register write sets the same). A name an opening or a live running opened row holds (_holder;
+    `live`: the directory's running conversation ids; `unsure`: some records unread, every running one counts live;
+    review M3): NameTaken, nothing written. Ordinary running sessions: the caller checks. Check and write run in the
+    caller's write transaction (BEGIN IMMEDIATE): two openers queue, the second sees the first's."""
     if not conn.in_transaction:
         raise RuntimeError('record_opening: run inside the write transaction')
     if route not in ROUTES:
@@ -73,8 +74,8 @@ def record_opening(conn: store.Connection, conversation_id: str, name: str, pare
         if _holder(conn, name, _cutoff(moment), lambda conversation: unsure or conversation in live) is not None:
             raise NameTaken(name)
         cursor = conn.execute("INSERT INTO sessions (conversation_id, has_file, name, parent, opened_state, opened_at, "
-                              "opened_route, opened_model) VALUES (?, 0, ?, ?, 'opening', ?, ?, ?)",
-                              (conversation_id, name, parent_key, stamp, route, model))
+                              "opened_route, opened_model, cwd) VALUES (?, 0, ?, ?, 'opening', ?, ?, ?, ?)",
+                              (conversation_id, name, parent_key, stamp, route, model, cwd))
     return int(cursor.lastrowid or 0)
 
 

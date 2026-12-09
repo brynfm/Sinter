@@ -271,7 +271,7 @@ def open_session(project: Path, name: str, brief_file: Path, model: str, caller_
     try:
         with _writing(project) as conn:
             key = opened.record_opening(conn, uuid, name, caller_key, FIRST_ROUTE, model, stamp, running.keys(),
-                                        unsure=unsure)
+                                        unsure=unsure, cwd=str(project))
     except opened.NameTaken:
         copy.unlink(missing_ok=True)
         return _refused(f'{name} is taken: an opened session opening or running holds it; pick another name.')

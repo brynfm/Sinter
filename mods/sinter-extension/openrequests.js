@@ -236,6 +236,11 @@ class OpenRequests {
       tmux = this.host.platform !== 'win32' && this.host.hasTmux()
       const terminal = this.host.window.createTerminal(launchOptions(request, this.host.env, this.host.platform, this.host.home, tmux))
       name = terminal.name
+      try {
+        terminal.show(true) // final review I1: a first-run prompt (folder trust) never waits unseen; focus stays put
+      } catch {
+        // not shown: it runs all the same
+      }
       pid = await terminal.processId
     } catch {
       pid = undefined
