@@ -22,7 +22,7 @@ const os                           = require('node:os')
 const childProcess                                      = require('node:child_process') // called through the module, so a test's stand-in is seen
 const {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalFor, sessionOf,
-  askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, terminalOptions, terminalAsk,
+  askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, closeAllowed, terminalOptions, terminalAsk,
   openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   contributesCommand, noOpenCommandAll, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
   freshBoard, autoCloseMarked,
@@ -165,6 +165,7 @@ class BoardView                                   {
 
 
 
+
                                     // coordinator opens whose focus back is pending (focusback.ts): SeenStamp skips them
                                       // those waits' end functions (focusback.ts), run on deactivate
 
@@ -191,6 +192,7 @@ class BoardView                                   {
     this.lookAgain = null
     this.latest = null // the last data posted in: a run click is checked against it (S12)
     this.reopening = new Map() // session id -> until when another reopen of it is ignored (ms)
+    this.reopenTerminal = null // j404 review I2: OpenRequests.reopen, set once it exists
     this.closing = new Set() // session ids whose close is being checked: a second click waits for the first
     // Session ids this window opened on the coordinator's ask (j169 D7): only these may it close on a close ask. Gone on
     // reload, as the processes it opened are.
@@ -468,7 +470,10 @@ class BoardView                                   {
     childProcess.execFile(python, [script, 'state', id], options, (error, stdout) => {
       const said = String(stdout || '').trim()
       if (!error && said === 'not running') {
-        if (this.route.ok()) this.openInTab(id, allowed.name, folder, asked)
+        if (allowed.terminal) {
+          this.reopening.set(id, Date.now() + REOPEN_HOLD_MS)
+          void this.reopenTerminal?.(id, allowed.name, options.cwd, folder, asked)
+        } else if (this.route.ok()) this.openInTab(id, allowed.name, folder, asked)
         else {
           this.reopening.set(id, Date.now() + REOPEN_HOLD_MS)
           this.resumeInTerminal(id, allowed.name, folder)
@@ -476,8 +481,7 @@ class BoardView                                   {
         return
       }
       this.reopening.delete(id)
-      vscode.window.setStatusBarMessage(said === 'running' ? `${allowed.name} is running somewhere: not opened here.`
-        : `Could not tell whether ${allowed.name} is running: not opened.`, 5000)
+      vscode.window.setStatusBarMessage(reopenRefused(allowed.name, allowed.terminal === true, said), 5000)
     })
   }
 
@@ -1295,6 +1299,7 @@ function activate(context                     , stopAbove         = os.homedir()
     recordOpened: (id, folder, at) => board.recordOpened(id, folder, at), forgetOpened: (id, folder) => board.forgetOpened(id, folder),
     exec: runFile, recheck: (id, folder) => board.recheck(id, folder),
   })
+  board.reopenTerminal = (id, name, cwd, folder, asked) => opens.reopen(id, name, cwd, folder, asked)
   const closes = new CloseAsks(() => board.locateHeld(), board, opens)
   const focuses = new FocusAsks(() => board.locate(), board)
   const seen = new SeenStamp(() => board.locateHeld(), () => board.latest, id => board.frontPending.has(id),

@@ -214,6 +214,21 @@ class OpenRequests {
       return // Python withdrew it, or another window claimed it first
     }
     const openedAt = this.host.now()
+    const pid = await this.launch(request, started => {
+      this.answer(folder, uuid, 'started', String(started)) // first: a failed map save never hides a started terminal (review M1)
+      this.host.recordOpened(uuid, folder, openedAt)
+    })
+    if (pid === undefined) this.answer(folder, uuid, 'failed', 'no terminal process')
+    try {
+      fs.unlinkSync(claimed)
+    } catch {
+      // gone already: nothing to tidy
+    }
+  }
+
+  // The launch terminal for a request; its process id (undefined: none). `started` runs first once it has one, then the
+  // map save (a failed save: no coordinator close or seen stamp from this terminal; it runs).
+  async launch(request             , started                       )                              {
     let pid
     let name = ''
     let tmux = false
@@ -225,20 +240,28 @@ class OpenRequests {
     } catch {
       pid = undefined
     }
-    if (typeof pid === 'number') {
-      this.answer(folder, uuid, 'started', String(pid)) // first: a failed map save never hides a started terminal (review M1)
-      this.host.recordOpened(uuid, folder, openedAt)
-      try {
-        await this.remember(pid, { id: uuid, name, ...(tmux ? { tmux: tmuxSession(request) } : {}) })
-      } catch {
-        // workspaceState not saved: no coordinator close or seen stamp from this terminal; it runs
-      }
-    } else this.answer(folder, uuid, 'failed', 'no terminal process')
+    if (typeof pid !== 'number') return undefined
+    started(pid)
     try {
-      fs.unlinkSync(claimed)
+      await this.remember(pid, { id: request.uuid, name, ...(tmux ? { tmux: tmuxSession(request) } : {}) })
     } catch {
-      // gone already: nothing to tidy
+      // not saved: see above
     }
+    return pid
+  }
+
+  // A closed route D session reopened (review I2): its launch terminal, as a request's, with no request file; `launch`
+  // itself refuses a second copy. The opener's markers dropped, this window's account kept. `asked`: the coordinator's
+  // reopen (recorded opened, so it may close it), else the user's (never auto-closed). True: a terminal started.
+  async reopen(id        , name        , cwd        , folder        , asked         )                   {
+    const openedAt = this.host.now()
+    const env                                = Object.fromEntries(OPEN_DROPPED_ENV.map(key => [key, null]))
+    const pid = await this.launch({ uuid: id, name, cwd, env }, () => {
+      if (asked) this.host.recordOpened(id, folder, openedAt)
+      else this.host.forgetOpened(id, folder)
+    })
+    if (pid === undefined) this.host.status(`Could not open ${name}'s terminal.`)
+    return pid !== undefined
   }
 
   // `open-<uuid>.<ending>`, written whole (temp + rename): Python never reads it half-written.

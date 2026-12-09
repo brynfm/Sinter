@@ -119,7 +119,11 @@ def ask_vscode(folder: Path, request: Mapping[str, Any], waits: Waits) -> str:
     holds it now) or DID_NOT_START (claimed, no answer)."""
     uuid = str(request['uuid'])
     asked = folder / f'open-{uuid}.json'
-    write_atomic(asked, json.dumps(dict(request)))
+    try:
+        write_atomic(asked, json.dumps(dict(request)))
+    except OSError:
+        if not _present(asked):  # never out: no window can take it
+            return UNCLAIMED
     deadline = waits.clock() + OPEN_CLAIM_SECONDS
     while waits.clock() < deadline:
         if not _present(asked):
@@ -279,11 +283,16 @@ def open_session(project: Path, name: str, brief_file: Path, model: str, caller_
 
 def _spawn(project: Path, name: str, uuid: str, key: int, caller_key: int | None, runner: Runner, argv: list[str],
            copy: Path, env: Mapping[str, str], stamp: str) -> tuple[int, str]:
-    """Route D, then B; their answers as open_session's."""
+    """Route D, then B; their answers as open_session's. The row reads route 'vscode' before route D's request
+    can be out (review I1): a terminal that starts after did not start, or after the opener died, is restore's and
+    the board's route D session; back to 'console' only when no window holds the request (UNCLAIMED)."""
+    with _writing(project) as conn:
+        opened.set_route(conn, key, 'vscode')
     answer = runner.vscode({'uuid': uuid, 'name': name, 'cwd': str(project), 'at': stamp, 'env': env_delta(env)})
-    if answer == STARTED:
+    if answer == UNCLAIMED:
         with _writing(project) as conn:
-            opened.set_route(conn, key, 'vscode')
+            opened.set_route(conn, key, FIRST_ROUTE)
+    if answer == STARTED:
         return 0, _opened_text(name, uuid, 'vscode', copy, caller_key)
     if answer == DID_NOT_START:
         return 1, (f'{name} did not start: VS Code took the request ({uuid}) but its terminal never said it started; '

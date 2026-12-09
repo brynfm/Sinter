@@ -380,7 +380,7 @@ def test_claimed_without_started_is_did_not_start_exit_1(tmp_path):
     assert code == 1 and 'did not start' in text and consoles == []  # never a console after a claim
     assert 1 + sessions_open.OPEN_WAIT_SECONDS <= fake.now < 2 + sessions_open.OPEN_WAIT_SECONDS
     found, = opened_rows(tmp_path)
-    assert (found['opened_state'], found['opened_route']) == ('opening', 'console')  # the stale path clears it
+    assert (found['opened_state'], found['opened_route']) == ('opening', 'vscode')  # a late start: restore skips it
 
 
 def test_started_records_vscode_route(tmp_path):
@@ -509,3 +509,51 @@ def test_the_extension_copies_hold_the_python_values():
     dropped = re.search(r'const OPEN_DROPPED_ENV = \[(.*?)\] as const', text, re.DOTALL)
     assert dropped is not None
     assert tuple(re.findall(r"'([A-Z_]+)'", dropped.group(1))) == launching.OPEN_DROPPED_ENV
+
+
+def test_route_is_vscode_while_the_request_is_out(tmp_path):
+    """Review I1: the opener may die, or give up, while VS Code still starts the terminal: the row says route D."""
+    folder, consoles, seen = board_folder(tmp_path), [], []
+    extension = Extension(folder)
+
+    def claim():
+        extension.claim()
+        seen.append(opened_rows(tmp_path)[0]['opened_route'])
+
+    code, _ = opening(tmp_path, route_d(tmp_path, FakeTime([(1, claim)]), consoles))
+    assert seen == ['vscode'] and code == 1 and opened_rows(tmp_path)[0]['opened_route'] == 'vscode'
+
+
+def test_a_request_never_written_goes_to_the_console(tmp_path, monkeypatch):
+    """Review M1: the board folder not writable: no request out, so the console route, the row back to 'console'."""
+    folder, fake, consoles = board_folder(tmp_path), FakeTime(), []
+
+    real = sessions_open.write_atomic
+
+    def refuse(target, text):  # the brief's copy is written; route D's request is not
+        if Path(target).name.startswith('open-'):
+            raise PermissionError('read-only')
+        return real(target, text)
+
+    monkeypatch.setattr(sessions_open, 'write_atomic', refuse)
+    code, text = opening(tmp_path, route_d(tmp_path, fake, consoles))
+    assert code == 0 and len(consoles) == 1 and fake.now == 0 and left(folder) == ['index.html']
+    assert opened_rows(tmp_path)[0]['opened_route'] == 'console'
+
+
+def test_a_request_out_despite_a_write_error_waits_for_its_claim(tmp_path, monkeypatch):
+    """Review M1: written, then an error after (a folder sync): the request is out, so its claim is awaited."""
+    folder, consoles = board_folder(tmp_path), []
+    real = sessions_open.write_atomic
+
+    def late(target, text):
+        written = real(target, text)
+        if Path(target).name.startswith('open-'):
+            raise OSError('folder sync failed')
+        return written
+
+    monkeypatch.setattr(sessions_open, 'write_atomic', late)
+    extension = Extension(folder)
+    fake = FakeTime([(1, extension.claim), (2, lambda: extension.answer('started', '4242'))])
+    code, text = opening(tmp_path, route_d(tmp_path, fake, consoles))
+    assert code == 0 and consoles == [] and opened_rows(tmp_path)[0]['opened_route'] == 'vscode'

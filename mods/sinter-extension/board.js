@@ -336,7 +336,7 @@ const didNotStart = (s        )          => 'opened' in s && s.opened === DID_NO
 // open in a Claude tab here (`labels`), or Claude Code would start a second copy of it. j161: a closed session with no
 // work is only in closedBars (the graph's), so it is looked up there too.
 const reopenAllowed = (data                                  , id        , labels
-                                                        ) => {
+                                                                         ) => {
   const board = data && data.board
   const closed = board && Array.isArray(board.notRunning) ? board.notRunning : []
   const bars = board && Array.isArray(board.closedBars) ? board.closedBars : []
@@ -348,18 +348,21 @@ const reopenAllowed = (data                                  , id        , label
     return { ok: false, why: `Its conversation file is gone: sessions.py recover-prompt "${name || id.slice(0, 8)}" rebuilds a starting prompt, or forget it.` }
   if (gone && gone.opened === DID_NOT_START)
     return { ok: false, why: `${name || id.slice(0, 8)} did not start: nothing to reopen; sessions.py forget "${name || id.slice(0, 8)}" clears it.` }
-  // j404 task 7: route D's session (board `terminalTab`): its terminal tab revives it; a Claude tab would be a second copy.
-  if ('terminalTab' in entry && entry.terminalTab === true)
-    return { ok: false, why: `${name || id.slice(0, 8)} runs in its terminal tab (Claude: ${name || id.slice(0, 8)} (opened)): open it there; `
-      + `tab gone: sessions.py launch ${id} in a terminal in the project.` }
   // Ledger 4a M1: the mod's reopen skips it too (decide.ts runningNamed); before the tab check, whose tab is the twin's.
   const running = board && Array.isArray(board.sessions) ? board.sessions : []
   if (name && running.some(s => s && s.id !== id && s.name === name))
     return { ok: false, why: `${name}: a running session has the same name; adopt or forget the old one.` }
   if (name && labels.some(label => tabNames(label, name)))
     return { ok: false, why: `${name} is open in this window already.` }
+  // j404 review I2: route D's session (board `terminalTab`) reopens as its launch terminal, never a Claude tab (a copy).
+  if ('terminalTab' in entry && entry.terminalTab === true) return { ok: true, name: entry.name || id.slice(0, 8), terminal: true }
   return { ok: true, name: entry.name || id.slice(0, 8) }
 }
+
+// A reopen's status line when `sessions.py state` said other than not running; `terminal`: route D's session.
+const reopenRefused = (name        , terminal         , said        )         =>
+  said !== 'running' ? `Could not tell whether ${name} is running: not opened.`
+    : terminal ? `${name} runs in its terminal tab: open it there.` : `${name} is running somewhere: not opened here.`
 
 // A close's fresh `sessions.py board --json` output (null: the run failed) as the board; null when unreadable.
 const freshBoard = (stdout               )               => {
@@ -473,7 +476,7 @@ const seenMerge = (text               , id        , now        )         => {
 
 const api = {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalName, terminalFor, sessionOf,
-  askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, tmuxName, terminalOptions,
+  askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, closeAllowed, tmuxName, terminalOptions,
   terminalAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
   freshBoard, autoCloseMarked,

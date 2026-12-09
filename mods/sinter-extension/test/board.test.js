@@ -7,7 +7,7 @@ const path = require('node:path')
 const {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalName, terminalFor, sessionOf,
   tmuxName, terminalOptions, terminalAsk, openAllTargets, tabOwner, seenMerge,
-  askMatches, printable, projectFolder, sessionsScript, reopenAllowed, closeAllowed, tabNames, clearLineKeys,
+  askMatches, printable, projectFolder, sessionsScript, reopenAllowed, reopenRefused, closeAllowed, tabNames, clearLineKeys,
   resumeTerminalName, openGoneWarning, noOpenCommand, noOpenCommandAll, contributesCommand,
   targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove,
 } = require('../board.js')
@@ -311,15 +311,16 @@ test('reopenAllowed: a closed session only in closedBars (no work, so not in not
 
 // j404 task 7: a session `sessions.py open` started in a VS Code terminal tab (board `terminalTab`) comes back with
 // that tab; a Claude tab would be a second copy of it.
-test('reopen skips a vscode-route session', () => {
-  const why = 'weapons runs in its terminal tab (Claude: weapons (opened)): open it there; tab gone: sessions.py launch '
-    + `${GUNS} in a terminal in the project.`
+test('reopen skips a vscode-route session: a closed one reopens as its launch terminal, a running one stays', () => {
   const gone = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', open: 1, doing: null, terminalTab: true }] } }
-  assert.deepEqual(reopenAllowed(gone, GUNS, []), { ok: false, why })
+  assert.deepEqual(reopenAllowed(gone, GUNS, []), { ok: true, name: 'weapons', terminal: true }) // never a Claude tab
   const bars = { board: { sessions: [], notRunning: [], closedBars: [{ id: GUNS, name: 'weapons', space: null, work: 0, ready: 0, openMe: false, terminalTab: true }] } }
-  assert.deepEqual(reopenAllowed(bars, GUNS, []), { ok: false, why })
+  assert.deepEqual(reopenAllowed(bars, GUNS, []), { ok: true, name: 'weapons', terminal: true })
   const inConsole = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', open: 1, doing: null }] } }
   assert.deepEqual(reopenAllowed(inConsole, GUNS, []), { ok: true, name: 'weapons' })
+  assert.equal(reopenRefused('weapons', true, 'running'), 'weapons runs in its terminal tab: open it there.')
+  assert.equal(reopenRefused('weapons', false, 'running'), 'weapons is running somewhere: not opened here.')
+  assert.equal(reopenRefused('weapons', true, ''), 'Could not tell whether weapons is running: not opened.')
 })
 
 // Ledger 4a M1: a closed session sharing a running one's name shows `open me` until adopted or forgotten; the refusal

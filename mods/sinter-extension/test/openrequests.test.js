@@ -335,3 +335,17 @@ test('review M2: closeAsked answers false when no terminal of the id is here, an
   assert.equal(await requests.closeAsked(closeText(), UUID, folder, () => { claimed++; return true }), false)
   assert.equal(claimed, 0)
 })
+
+test('reopen of a closed route D session: its launch terminal, no request file, recorded opened when asked (review I2)', async () => {
+  assert.equal(await new OpenRequests(host).reopen(UUID, 'weapons', project, folder, true), true)
+  assert.equal(made.length, 1)
+  assert.deepEqual([made[0].shellPath, ...made[0].shellArgs], ['python', script(), 'launch', UUID])
+  assert.equal(made[0].name, 'Claude: weapons (opened)')
+  assert.equal(made[0].env.CLAUDECODE, null)
+  assert.deepEqual(fs.readdirSync(folder), []) // no request, no marker
+  assert.deepEqual(recorded.map(([id, where]) => [id, where]), [[UUID, folder]])
+  assert.ok(new OpenRequests(host).holds(UUID)) // mapped: seen stamps and the coordinator's close reach it
+  host.pid = undefined
+  assert.equal(await new OpenRequests(host).reopen(UUID, 'weapons', project, folder, false), false)
+  assert.deepEqual(said, ["Could not open weapons's terminal."])
+})
