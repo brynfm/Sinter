@@ -110,14 +110,6 @@ def test_a_sixth_and_an_eleventh_ask_are_stored_and_shown(tmp_path):
     assert [item['id'] for item in shown] == list(range(1, 12))
 
 
-def test_a_turns_question_no_longer_drops_the_oldest_turns_question(tmp_path):
-    crew(tmp_path)
-    put_file(tmp_path, SID_A, 'Weapons.')
-    for number in range(1, 7):
-        assert sessions.run_asked(tmp_path, me(tmp_path), NOW, f'Shall I go on with part {number}?') == 0
-    assert [item['why'] for item in read_file(tmp_path)['asks']] == [
-        f'Shall I go on with part {number}?' for number in range(1, 7)]
-
 
 def test_an_id_is_never_used_twice_though_its_ask_is_done(tmp_path):
     crew(tmp_path)

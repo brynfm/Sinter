@@ -887,7 +887,7 @@ def build_parser() -> argparse.ArgumentParser:
         totals.add_argument('--total', type=int, help='the most tasks the day may start')
         totals.add_argument('--unlimited', '--no-total', dest='unlimited', action='store_true',
                             help='no total: the day may start any number of tasks')
-    opening.add_argument('--auto', action='store_true', help='auto day, within --total')
+    opening.add_argument('--auto', action='store_true', help='auto day; --total optional (none = unlimited)')
     modes = setting.add_mutually_exclusive_group()
     modes.add_argument('--auto', dest='auto', action='store_const', const=True, help='auto day')
     modes.add_argument('--normal', dest='auto', action='store_const', const=False, help='normal day')

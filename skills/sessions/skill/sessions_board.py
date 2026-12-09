@@ -819,7 +819,7 @@ def _same_as(directory: Directory, groups: list[list[tuple[SessionFile, Ask]]]) 
 
 def _ask_summary(directory: Directory, groups: list[list[tuple[SessionFile, Ask]]], now: datetime) -> dict:
     """j171 D4 `askSummary`: the user's items open (a group once, later ones in), those asked on `now`'s local day
-    (by the group's shown ask), and the oldest item."""
+    (by the group's shown ask), the oldest item, and the text board's nudge line (j385: the page copies it)."""
     firsts = [_shown_of(group) for group in groups]
     today = now.astimezone().date()
     moments = [_parse_moment(ask.at) for _, ask in firsts]
@@ -827,23 +827,29 @@ def _ask_summary(directory: Directory, groups: list[list[tuple[SessionFile, Ask]
     return {'open': len(firsts), 'newToday': sum(1 for moment in moments
                                                  if moment is not None and moment.astimezone().date() == today),
             'oldest': None if oldest is None else {'name': _asker_name(directory, oldest[0]), 'id': oldest[1].id,
-                                                   'at': oldest[1].at}}
+                                                   'at': oldest[1].at},
+            'nudge': _ask_nudge(len(firsts))}
+
+
+def _ask_nudge(open_count: int) -> str | None:
+    """j385: no cap on asks, so from ASKS_NUDGE open a review nudge; past ASKS_WALK, a walk-through offer."""
+    if open_count > ASKS_WALK:
+        return (f'Past {ASKS_WALK}: the coordinator offers the user a chat walk-through (all at once, or the '
+                f'{ASKS_NUDGE} oldest first).')
+    if open_count >= ASKS_NUDGE:
+        return 'Review them: ask --done the answered ones.'
+    return None
 
 
 def _questions_lines(summary: dict, now: datetime) -> list[str]:
-    """j171 D4: the text board's line on the user's open questions; none when there are none. j385: no cap, so from
-    ASKS_NUDGE open a nudge line follows (own line: board lines cut at BOARD_LINE_MAX); past ASKS_WALK, a walk-through."""
+    """j171 D4: the text board's line on the user's open questions; none when there are none. j385: its nudge on a
+    line of its own (board lines cut at BOARD_LINE_MAX)."""
     oldest = summary['oldest']
     if not summary['open'] or oldest is None:
         return []
     line = (f"Questions: {summary['open']} open ({summary['newToday']} new today); "
             f"oldest {oldest['name']} a{oldest['id']}, {_age(oldest['at'], now)}.")
-    if summary['open'] > ASKS_WALK:
-        return [line, f'Past {ASKS_WALK}: the coordinator offers the user a chat walk-through (all at once, or the '
-                      f'{ASKS_NUDGE} oldest first).']
-    if summary['open'] >= ASKS_NUDGE:
-        return [line, 'Review them: ask --done the answered ones.']
-    return [line]
+    return [line, summary['nudge']] if summary['nudge'] else [line]
 
 
 def _asks_data(file: SessionFile | None, record: Record | None, now: datetime,

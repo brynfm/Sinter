@@ -369,11 +369,8 @@ const placesOf = (day: BoardDay, asked: RequestPayload): { base: number; limit: 
 const modeMark = (day: BoardDay | null | undefined): { letter: string; title: string } | null => (!day || !day.open ? null : day.mode === 'auto'
   ? { letter: 'A', title: "Autonomous: the coordinator hands out the day's work by itself, up to the total" }
   : { letter: 'M', title: 'Manual: the coordinator hands out work when you say' })
-// The picker's request: autonomous needs a total (sessions.py refuses one without); none set, what started plus
-// five, as the total's own [set] does.
-const modeRequest = (day: BoardDay, mode: 'auto' | 'normal'): RequestPayload =>
-  mode === 'auto' && (day.total === null || day.total === undefined)
-    ? { mode, total: stepped('total', null, 0, day.started) } : { mode }
+// The picker's request: the mode alone. j385: an autonomous day needs no total, so an unlimited day stays unlimited.
+const modeRequest = (_day: BoardDay, mode: 'auto' | 'normal'): RequestPayload => ({ mode })
 
 // The day's tasks (j92, user 2026-10-15: "started 10 of 12" read as ten at work): today's starts as done and
 // running (a working session on today's start), of the total; the meter's two parts, null with no total.

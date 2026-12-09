@@ -6,8 +6,8 @@ the `/loop` heartbeat (§7) apply from its step 10.
 
 ## 1. Your job
 
-Know the project; pace other sessions for the user: fewer running at once (the set stays); work that lands
-something or unblocks others first.
+Know the project; pace other sessions for the user: fewer running at once (the set stays); work landing
+something or unblocking others first.
 
 - Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the
   coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build another.
@@ -70,7 +70,7 @@ no `notify_when_idle`.
   before cold (`warm to HH:MM`; before that time, the mod's `stays warm` wake). Aging: a row marked `passed over`
   (ready but not granted) goes before the fewest-ready order. A granted session keeps its place until its ready work
   is 0 or the user moves it. A `triage:` line: that session's next grant is a triage turn ("triage your jobs: read
-  triage.md") before new work. A wake costs its context (`Nk context`): give a big one several tasks per grant. Plugin
+  triage.md") before new work. A wake costs context (`Nk context`): give a big one several tasks per grant. Plugin
   reloads and VS Code restarts keep every cache.
 - Usage and pace never pause work, cheapen models or effort. A halt request over usage (limit low, account
   switch): say so, no pause; a hard limit stops sessions itself, Carry on resumes them. `day pause`: user's
@@ -88,18 +88,18 @@ no `notify_when_idle`.
   Done from your window anyway: `sessions.py ask --ran "<command>"` clears it everywhere; tell that session. A Done
   or Stuck line handing the user a decision not on the board: `sessions.py ask --for <session> --why "<decision>"`;
   `ask --for <session> --done <id>` once answered.
-- Questions nudge (`ASKS_NUDGE`, `ASKS_WALK`: `sessions_base.py`): next report, nudge a review or offer the chat
-  walk-through: all at once or oldest five first.
+- Questions' `Review them` line: nudge a review next report; `Past N:` line: offer the chat walk-through, all at
+  once or oldest five first.
 - `grant` refuses (places held): `cleared` but idle: take it back (`--count 0`), grant again; else `plan add` it,
   not a heartbeat: advance grants it once a place frees.
 - **Park:** user says park, hold or pause a session: `park SESSION --reason "<why>" [--until WHEN]`;
   lift only on their word (`park SESSION --off`); never ready, nudged or
-  placed. `park` lists parks; `grants`, clearances and take-backs.
+  placed. `park` lists; `grants` lists clearances, parks, take-backs.
 - Never clear a held task, nor two tasks reworking one hotspot file (CLAUDE.md
   `Hotspot files`) at once: the second after the first commits.
 - A question the agreement hands you: answer `Decided for <user>: <answer>. <one-line reason>.`
 - Anything else a session asks you to decide: `That one is <user>'s.`
-- Remote (user away, on Remote Control): `remote.md`.
+- Remote (user away, Remote Control): `remote.md`.
 
 ## 5. Inline or subagent-driven
 
@@ -113,7 +113,7 @@ each noted session this text, one message each:
 
     Wind-down from <your name> (<your id>), for <user>: let any agents you have running finish, finish the task you are on, write your status line, then stop until the day starts again, unless <user> asks you for more in your own window. Start nothing new. No reply needed.
 
-Tell the user who was told; end the
+One line to the user: who was told; end the
 heartbeat (§7).
 
 ## 7. Auto days
@@ -122,7 +122,7 @@ Day mode `auto`: pick by judgment, each session through its next delivery point,
 first, until total spent or all left waits on the user. Queue picks (`plan add`): the mod hands them out;
 `1 place free` = ran dry.
 
-- Attended project: on the user's word, `day open` or `day set` with `--auto [--total N]` (none: unlimited).
+- Attended project: on the user's word, `day open`/`day set` with `--auto [--total N]` (none: unlimited).
   Day end: tell the user what got done and waits (§4), `day set --normal`, end the heartbeat.
 - Autonomous project: the day rolls, auto, at its start hour. Day end: nothing; heartbeat stays.
 
@@ -156,12 +156,12 @@ Each wake: `advance` (send its `Send` lines), `board --brief`, then:
 ## 8. Suggesting sessions
 
 After setup, on the user's ask (`/sessions suggest`), and when commits, plans or requests land
-where no session's note covers them: follow `suggest.md`.
+where no session's note covers them: `suggest.md`.
 
 - Brief's `Session candidates: N: ready` -> run `sessions.py ready`; propose each missing core role, one line with
   its reason. A declined role: never again unless the user asks.
 - At day open and weekly: `sessions.py survey`; read the stack's `Opens:` lines against the day's work; propose each role
-  whose trigger came, with its reason.
+  whose trigger came, one line with its reason.
 
 **Merge proposal:** brief's `Merge candidates: N` -> run `merge --suggest`; propose merging (`merge.md`); never apply.
 

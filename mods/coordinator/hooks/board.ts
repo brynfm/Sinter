@@ -297,7 +297,9 @@ export type Board = {
   // coordinator runs. Absent in older data.
   remote?: boolean
   // j171 D4: open asks of running sessions, duplicates once, later ones in; newToday on the local day. Absent in older data.
-  askSummary?: { open: number; newToday: number; oldest: { name: string; id: number; at: string } | null }
+  // nudge (j385): the text board's line under Questions, null below its threshold; absent in older data.
+  askSummary?: { open: number; newToday: number; oldest: { name: string; id: number; at: string } | null
+    nudge?: string | null }
   // j58: outside work (filed by a harness outside Claude Code) waiting for the coordinator's clear, oldest first, the
   // first few (sessions.py BOARD_SHOWN), then how many more; only on the coordinator's and the user's board, else
   // [] and 0. `title` cleaned, unescaped: outside text, unverified. Absent in older data.

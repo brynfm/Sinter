@@ -168,6 +168,15 @@ test('needs you (j171): the ask summary line under the title, only while asks ar
   assert.equal(page.askSummaryText(null, now), null)
 })
 
+test('needs you (j385): the nudge line under the Questions line is copied from the board data', () => {
+  const nudge = 'Review them: ask --done the answered ones.'
+  assert.equal(page.askNudgeText({ open: 5, newToday: 0, oldest: null, nudge }), nudge)
+  assert.equal(page.askNudgeText({ open: 4, newToday: 0, oldest: null, nudge: null }), null)
+  assert.equal(page.askNudgeText({ open: 4, newToday: 0, oldest: null }), null)
+  assert.equal(page.askNudgeText({ open: 0, newToday: 0, oldest: null, nudge }), null)
+  assert.equal(page.askNudgeText(undefined), null)
+})
+
 test('needs you (j142 review I1): a stuck line sessions.py marks answered asks nothing of the user; unmarked still does', () => {
   const at = new Date(Date.now() - 5 * 60_000).toISOString()
   const asks = [{ id: 1, run: '', why: 'Which sight first?', at, answered: true }]
@@ -1039,9 +1048,9 @@ test("the day's mode as a letter at the top: A autonomous, M manual; none with n
   assert.equal(page.modeMark(null), null)
 })
 
-test('the picker asks for manual as it is, for autonomous with a total: what started plus five when none is set', () => {
+test('the picker asks for the mode alone: an unlimited day stays unlimited in autonomous mode (j385)', () => {
   assert.deepEqual(page.modeRequest({ total: 12, started: 3 }, 'auto'), { mode: 'auto' })
-  assert.deepEqual(page.modeRequest({ total: null, started: 3 }, 'auto'), { mode: 'auto', total: 8 })
+  assert.deepEqual(page.modeRequest({ total: null, started: 3 }, 'auto'), { mode: 'auto' })
   assert.deepEqual(page.modeRequest({ total: null, started: 3 }, 'normal'), { mode: 'normal' })
 })
 

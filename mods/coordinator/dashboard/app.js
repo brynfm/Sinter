@@ -1012,11 +1012,8 @@ const placesOf = (day          , asked                )                         
 const modeMark = (day                             )                                           => (!day || !day.open ? null : day.mode === 'auto'
   ? { letter: 'A', title: "Autonomous: the coordinator hands out the day's work by itself, up to the total" }
   : { letter: 'M', title: 'Manual: the coordinator hands out work when you say' })
-// The picker's request: autonomous needs a total (sessions.py refuses one without); none set, what started plus
-// five, as the total's own [set] does.
-const modeRequest = (day          , mode                   )                 =>
-  mode === 'auto' && (day.total === null || day.total === undefined)
-    ? { mode, total: stepped('total', null, 0, day.started) } : { mode }
+// The picker's request: the mode alone. j385: an autonomous day needs no total, so an unlimited day stays unlimited.
+const modeRequest = (_day          , mode                   )                 => ({ mode })
 
 // The day's tasks (j92, user 2026-10-15: "started 10 of 12" read as ten at work): today's starts as done and
 // running (a working session on today's start), of the total; the meter's two parts, null with no total.
@@ -1430,6 +1427,10 @@ const askSummaryText = (summary                                        , now    
   const age = (now - ms(oldest.at)) / MIN
   return `${head}; oldest ${oldest.name} a${oldest.id}${Number.isFinite(age) ? `, ${span(age)}` : ''}.`
 }
+// j385: the text board's nudge line under the Questions line, copied as sessions.py writes it (its thresholds live
+// there); null when none or no asks open.
+const askNudgeText = (summary                                        )                =>
+  summary && summary.open > 0 && summary.nudge ? summary.nudge : null
 
 // One need as a row of its own: a group of one, as before T2.
 const needRow = (board              , n      , arrived             )              => {
@@ -1477,7 +1478,8 @@ const renderNeeds = (board              , needs        , arrived             )  
   const summary = byId('needs-summary')                       // absent in a page from before j171
   if (summary) {
     const line = askSummaryText(board?.askSummary, Date.now())
-    summary.textContent = line ?? ''
+    const nudge = line === null ? null : askNudgeText(board?.askSummary)
+    fill(summary, line ?? '', nudge ? h('br') : null, nudge)
     summary.hidden = line === null
   }
   const groups = needGroups(needs)
@@ -2490,7 +2492,7 @@ const accept = (next         )       => {
 
 // Loaded by a test (sinter-extension/test/page.test.js): hand over the pure parts and draw nothing.
 if (typeof module === 'object' && module.exports)
-  module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, boardNeedsCount, askSummaryText, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
+  module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, boardNeedsCount, askSummaryText, askNudgeText, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
     doingOf,
     spaceGroups, boardView, foldKey,
     signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,

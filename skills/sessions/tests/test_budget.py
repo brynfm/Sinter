@@ -541,7 +541,7 @@ def test_a_request_raises_a_total_past_two_hundred(tmp_path, capsys):
 
 
 def test_a_request_sets_the_days_mode_with_a_total_and_back(tmp_path, capsys):
-    # j104 (Robin 2026-10-15): the board's mode picker. Autonomous needs a total: the page sends one with it.
+    # j104 (Robin 2026-10-15): the board's mode picker; a total may come with it (j385: optional).
     paced(tmp_path, grants={SID_A: GRANT})
     ask(tmp_path, f'{NOW_MS - 2}-0000', {'at': NOW_MS - 2, 'mode': 'auto', 'total': 8})
     ask(tmp_path, f'{NOW_MS - 1}-0000', {'at': NOW_MS - 1, 'mode': 'normal'})

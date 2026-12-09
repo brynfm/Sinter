@@ -203,6 +203,10 @@ const askSummaryText = (summary: Board['askSummary'] | null | undefined, now: nu
   const age = (now - ms(oldest.at)) / MIN
   return `${head}; oldest ${oldest.name} a${oldest.id}${Number.isFinite(age) ? `, ${span(age)}` : ''}.`
 }
+// j385: the text board's nudge line under the Questions line, copied as sessions.py writes it (its thresholds live
+// there); null when none or no asks open.
+const askNudgeText = (summary: Board['askSummary'] | null | undefined): string | null =>
+  summary && summary.open > 0 && summary.nudge ? summary.nudge : null
 
 // One need as a row of its own: a group of one, as before T2.
 const needRow = (board: Board | null, n: Need, arrived: Set<string>): HTMLElement => {
@@ -250,7 +254,8 @@ const renderNeeds = (board: Board | null, needs: Need[], arrived: Set<string>): 
   const summary = byId('needs-summary') as HTMLElement | null // absent in a page from before j171
   if (summary) {
     const line = askSummaryText(board?.askSummary, Date.now())
-    summary.textContent = line ?? ''
+    const nudge = line === null ? null : askNudgeText(board?.askSummary)
+    fill(summary, line ?? '', nudge ? h('br') : null, nudge)
     summary.hidden = line === null
   }
   const groups = needGroups(needs)

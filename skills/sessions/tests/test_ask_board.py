@@ -115,11 +115,12 @@ def test_the_summary_counts_a_group_once_later_included_answered_and_closed_left
     summary = board(three)['askSummary']
     # sight (oldest: ships, yesterday) + zoom (today); the answered and the closed session's asks not counted
     assert summary == {'open': 2, 'newToday': 1,
-                       'oldest': {'name': 'ships', 'id': 1, 'at': stamp(midnight - timedelta(minutes=1))}}
+                       'oldest': {'name': 'ships', 'id': 1, 'at': stamp(midnight - timedelta(minutes=1))},
+                       'nudge': None}
 
 
 def test_the_summary_without_asks_is_empty(three):
-    assert board(three)['askSummary'] == {'open': 0, 'newToday': 0, 'oldest': None}
+    assert board(three)['askSummary'] == {'open': 0, 'newToday': 0, 'oldest': None, 'nudge': None}
 
 
 # -- the text board's line -------------------------------------------------------------------------------------------
@@ -155,6 +156,16 @@ def test_the_questions_line_offers_a_walk_through_past_ten_open(three, capsys):
     first, second = questions_lines(three, 11, capsys)
     assert first.startswith('Questions: 11 open') and first.endswith('oldest guns a1, 3 h.')
     assert second == 'Past 10: the coordinator offers the user a chat walk-through (all at once, or the 5 oldest first).'
+
+
+def test_the_board_data_carries_the_text_boards_nudge_line(three, capsys):
+    """j385 review I2: the page copies the nudge, never rebuilds the thresholds."""
+    put_file(three, SID_A, 'Guns.', asks=[asked(number, why=f'Which sight {number}?') for number in range(1, 5)],
+             askLast=4)
+    assert board(three)['askSummary']['nudge'] is None
+    for count in (5, 11):
+        first, second = questions_lines(three, count, capsys)
+        assert board(three)['askSummary']['nudge'] == second
 
 
 def test_the_text_board_has_no_questions_line_without_asks(three, capsys):
