@@ -16,6 +16,7 @@ ELSEWHERE = SKILL.with_name('elsewhere.md')  # the setup skill's side file: sess
 PUBLIC_TEXTS: list[Path] = [README, INSTALL, SKILL, ELSEWHERE]
 
 AGENTS_HEADING = '## For an AI agent asked to install Sinter'
+WORTH_HEADING = '## Is it worth installing?'  # j405 R2: reasons before procedure; the agents block follows it
 ASK_PHRASES = ('ask the user where', 'before cloning', 'never pick')
 HEADLESS_PHRASE = 'stop before cloning'
 CREDENTIALS_RE = re.compile(r'never reads?\b[^.\n]*\bcredential', re.I)
@@ -36,9 +37,9 @@ def one_line(text: str) -> str:
 
 
 def agents_block() -> str:
-    """README text after its first `## ` heading line up to the next `## ` heading; the heading itself left out."""
+    """README text after the agents heading line up to the next `## ` heading; the heading itself left out."""
     lines = README.read_text(encoding='utf-8').splitlines()
-    start = next(index for index, line in enumerate(lines) if line.startswith('## '))
+    start = lines.index(AGENTS_HEADING)
     end = next((index for index in range(start + 1, len(lines)) if lines[index].startswith('## ')), len(lines))
     return '\n'.join(lines[start + 1:end])
 
@@ -47,9 +48,9 @@ def agents_body() -> str:
     return '\n'.join(line for line in AGENTS.read_text(encoding='utf-8').splitlines() if not line.startswith('#'))
 
 
-def test_readme_first_section_is_the_agents_block():
-    first = next(line for line in README.read_text(encoding='utf-8').splitlines() if line.startswith('## '))
-    assert first == AGENTS_HEADING
+def test_readme_opens_with_the_value_section_then_the_agents_block():
+    sections = [line for line in README.read_text(encoding='utf-8').splitlines() if line.startswith('## ')]
+    assert sections[:2] == [WORTH_HEADING, AGENTS_HEADING], sections[:2]
     for name in ('.claude/skills/setup-sinter/SKILL.md', 'AGENTS.md', 'INSTALL.md'):
         assert name in agents_block(), name
         assert (ROOT / name).is_file(), name
@@ -245,7 +246,9 @@ def test_elsewhere_names_the_resolution_and_the_sandbox_stop():
 
 
 # j387: install-facing texts recommend the full set, state its value once, name the Desktop Code tab and the board.
-VALUE_HEADING = '## What the session team costs and buys'
+VALUE_HEADING = 'What the session team costs and buys'  # matched by text: a `###` under WORTH_HEADING (j405 R1)
+WORTH_SUBHEADINGS = ('What code enforces', 'What is advice', 'What install changes', 'What it costs', VALUE_HEADING,
+                     'What works in a single chat', 'Limits')
 BOARD_PAGE = '.claude/session-roles/dashboard/index.html'
 MODS_README = ROOT / 'mods' / 'README.md'
 HOW_TO = ROOT / 'chat' / 'HOW-TO.md'
@@ -259,9 +262,28 @@ def readme_section(heading: str) -> str:
     return README.read_text(encoding='utf-8').split('\n' + heading + '\n')[1].split('\n## ')[0].strip()
 
 
-def test_readme_value_section_is_one_paragraph_with_dated_preliminary_numbers():
-    section = readme_section(VALUE_HEADING)
-    assert '\n\n' not in section  # one paragraph: swapped whole when the numbers firm up
+def readme_titled(title: str) -> str:
+    """The README section whose heading, at any level, reads `title`, up to the next heading of any level."""
+    lines = README.read_text(encoding='utf-8').splitlines()
+    start = next(index for index, line in enumerate(lines) if line.startswith('#') and line.lstrip('#').strip() == title)
+    end = next((index for index in range(start + 1, len(lines)) if lines[index].startswith('#')), len(lines))
+    return '\n'.join(lines[start + 1:end]).strip()
+
+
+def test_readme_worth_section_holds_its_seven_subheadings_in_order():
+    worth = readme_section(WORTH_HEADING)
+    found = [line[4:].strip() for line in worth.splitlines() if line.startswith('### ')]
+    assert found == list(WORTH_SUBHEADINGS), found
+
+
+def test_readme_names_no_owner_or_home_pc():
+    readme = one_line(README.read_text(encoding='utf-8')).casefold()
+    for phrase in ('the owner', 'home pc'):
+        assert phrase not in readme, phrase
+
+
+def test_readme_value_section_has_dated_preliminary_numbers():
+    section = readme_titled(VALUE_HEADING)
     joined = one_line(section)
     for phrase in ('does not promise lower token use', 'Preliminary measurements suggest', '2026-12-07',
                    'You can decline any session'):
@@ -301,7 +323,7 @@ def test_board_sentence_where_agents_look():
 
 
 def test_agents_md_points_to_the_value_section():
-    assert VALUE_HEADING[3:] in one_line(AGENTS.read_text(encoding='utf-8'))
+    assert VALUE_HEADING in one_line(AGENTS.read_text(encoding='utf-8'))
 
 
 def test_install_names_the_core_pieces_to_keep():

@@ -11,7 +11,8 @@ SKILL_LIMIT = 13798  # characters: the skill loads whole on every setup; detail 
 # xcode-select, agy)
 OTHER_FLAGS = {'--dry-run', '--task', '--config', '--scope', '--part', '--publish', '--loop', '--title', '--body-file', '--install',
                '--text-file', '--post', '--strict', '--user-data-dir',  # --user-data-dir: VS Code's (INSTALL.md second account)
-               '--version'}  # `claude --version` (AGENTS.md: is Claude Code here)
+               '--version',  # `claude --version` (AGENTS.md: is Claude Code here)
+               '--full'}  # testing.py's (README "What is advice")
 SKILL_OTHER_FLAGS = {'--version', '--remove-extension'}  # `py -3 --version`; never offered (an `extra` is theirs)
 
 
