@@ -1,5 +1,7 @@
 """Tests for opened sessions' rows (j404 task 1, spec 2026-12-09 Design): schema 19's columns and an opened row's life
 (register, /clear, adopt, forget, stale), and the name check before the spawn."""
+import inspect
+import typing
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -15,6 +17,7 @@ STAMP = '2026-12-09T10:00:00Z'
 LATER = '2026-12-09T10:05:00Z'
 OPENED_AT = datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)
 COLUMNS = ['parent', 'opened_state', 'opened_at', 'opened_route', 'opened_model']
+STALE = sessions._stamp(NOW - timedelta(minutes=opened.OPEN_START_MINUTES, seconds=1))  # did not start, at NOW
 
 
 def writing(root):
@@ -35,11 +38,11 @@ def key(root, sid):
     return row(root, sid)['id']
 
 
-def opening(root, sid=SID_B, name='scout', parent=SID_A, route='console', model='opus', stamp=STAMP):
-    """An opened row for `sid`, its parent `parent`'s row (None: no parent)."""
+def opening(root, sid=SID_B, name='scout', parent=SID_A, route='console', model='opus', stamp=STAMP, live=()):
+    """An opened row for `sid`, its parent `parent`'s row (None: no parent); `live`: conversations running now."""
     with writing(root) as conn:
         parent_key = store.key_of(conn, parent) if parent else None
-        return opened.record_opening(conn, sid, name, parent_key, route, model, stamp)
+        return opened.record_opening(conn, sid, name, parent_key, route, model, stamp, live)
 
 
 def column_names(conn):
@@ -98,7 +101,7 @@ def test_name_taken_by_a_running_or_opening_row_is_refused(tmp_path):
     with writing(tmp_path) as conn:
         for name in ('Scout', 'GUNS'):
             with pytest.raises(opened.NameTaken):
-                opened.record_opening(conn, SID_D, name, None, 'console', 'opus', LATER)
+                opened.record_opening(conn, SID_D, name, None, 'console', 'opus', LATER, {SID_C})
     assert row(tmp_path, SID_D) is None
     opening(tmp_path, sid=SID_D, name='ships', parent=None, stamp=LATER)  # a free name
     assert opened_part(row(tmp_path, SID_D)) == (None, 'opening', LATER, 'console', 'opus')
@@ -176,18 +179,23 @@ def test_a_self_parent_becomes_null(tmp_path):
     assert row(tmp_path, SID_C)['parent'] is None
 
 
+def lead_running(root):
+    """lead (SID_A, process 100) running and registered: the caller of forget."""
+    write_record(root, 100, SID_A)
+    write_transcript(root, SID_A, jsonl(title(SID_A, 'lead')))
+    put_file(root, SID_A, 'Lead.')
+
+
 def test_forget_accepts_an_opened_row_without_a_file_and_clears_it(tmp_path, capsys):
-    write_record(tmp_path, 100, SID_A)
-    write_transcript(tmp_path, SID_A, jsonl(title(SID_A, 'lead')))
-    put_file(tmp_path, SID_A, 'Lead.')
-    opening(tmp_path)  # scout never started: no file
+    lead_running(tmp_path)
+    opening(tmp_path, stamp=STALE)  # scout never started: no file
     assert sessions.run_forget(tmp_path, me(tmp_path), NOW, 'scout', state_of=alive) == 0
     assert 'scout' in capsys.readouterr().out
     found = row(tmp_path, SID_B)
     assert (found['has_file'], found['parent'], found['opened_state']) == (0, None, None)
     with writing(tmp_path) as conn:
         assert opened.opened_row(conn, SID_B) is None
-    opening(tmp_path, sid=SID_C, name='ships')
+    opening(tmp_path, sid=SID_C, name='ships', stamp=STALE)
     assert sessions.run_forget(tmp_path, me(tmp_path), NOW, SID_C[:8], state_of=alive) == 0  # by its id's start
     assert opened_part(row(tmp_path, SID_C))[:2] == (None, None)
     opening(tmp_path, sid=SID_D, name='docks')
@@ -195,6 +203,51 @@ def test_forget_accepts_an_opened_row_without_a_file_and_clears_it(tmp_path, cap
     with writing(tmp_path) as conn:
         store.forget_session(conn, SID_D, LATER)
     assert opened_part(row(tmp_path, SID_D))[:2] == (None, None)
+
+
+def test_forget_refuses_an_opened_row_still_starting(tmp_path):
+    lead_running(tmp_path)
+    opening(tmp_path, stamp=sessions._stamp(NOW))  # opened just now: it may register yet
+    with pytest.raises(sessions.Refusal, match=r'^scout is still starting'):
+        sessions.run_forget(tmp_path, me(tmp_path), NOW, 'scout', state_of=alive)
+    assert row(tmp_path, SID_B)['opened_state'] == 'opening'
+
+
+def test_forget_of_an_ambiguous_name_never_falls_back_to_an_opened_row(tmp_path):
+    lead_running(tmp_path)
+    put_file(tmp_path, SID_C, 'One.', name='scout')
+    put_file(tmp_path, SID_D, 'Two.', name='scout')
+    opening(tmp_path, sid=SID_F, stamp=STALE)
+    with pytest.raises(sessions.Refusal, match=r'^2 closed sessions are called scout'):
+        sessions.run_forget(tmp_path, me(tmp_path), NOW, 'scout', state_of=alive)
+    assert row(tmp_path, SID_F)['opened_state'] == 'opening'
+
+
+def test_a_closed_opened_name_can_be_opened_again(tmp_path):
+    put_file(tmp_path, SID_A, 'Lead.')
+    opening(tmp_path, sid=SID_C, name='guns')
+    write(tmp_path, SID_C, 'guns')  # registered, then closed: not among the live conversations
+    again = opening(tmp_path, sid=SID_D, name='guns', stamp=LATER)
+    assert row(tmp_path, SID_D)['id'] == again
+
+
+def test_a_merge_into_a_session_with_a_file_carries_opening_as_running(tmp_path):
+    put_file(tmp_path, SID_A, 'Lead.')
+    gone = opening(tmp_path)  # scout: opening, no file
+    write(tmp_path, SID_C, 'scout two')  # a session with a file, never opened
+    with writing(tmp_path) as conn:
+        store._merge(conn, gone, store.key_of(conn, SID_C), LATER)  # the merge command's fold: no register after
+    assert opened_part(row(tmp_path, SID_C))[:2] == (key(tmp_path, SID_A), 'running')
+
+
+def test_the_stores_calls_into_opened_rows_are_typed():
+    protocol = typing.get_type_hints(store._opened)['return']
+    assert protocol is not typing.Any
+    for name in ('add_columns', 'repoint_parents', 'mark_running', 'clear_opened'):
+        wanted, found = inspect.signature(getattr(protocol, name)), inspect.signature(getattr(opened, name))
+        assert [(part.name, part.annotation) for part in list(wanted.parameters.values())[1:]] == [
+            (part.name, part.annotation) for part in found.parameters.values()]
+        assert wanted.return_annotation == found.return_annotation
 
 
 def test_stale_opening_is_listed_and_frees_its_name(tmp_path):
@@ -206,7 +259,8 @@ def test_stale_opening_is_listed_and_frees_its_name(tmp_path):
         assert opened.stale_opening(conn, OPENED_AT + minutes) == []
         assert opened.stale_opening(conn, late) == [number]
         with pytest.raises(opened.NameTaken):
-            opened.record_opening(conn, SID_C, 'scout', None, 'console', 'opus', sessions._stamp(OPENED_AT + minutes))
-        again = opened.record_opening(conn, SID_C, 'scout', None, 'console', 'opus', sessions._stamp(late))
+            opened.record_opening(conn, SID_C, 'scout', None, 'console', 'opus', sessions._stamp(OPENED_AT + minutes),
+                                  ())
+        again = opened.record_opening(conn, SID_C, 'scout', None, 'console', 'opus', sessions._stamp(late), ())
         assert opened.stale_opening(conn, late) == [number]  # the new one is not stale
     assert row(tmp_path, SID_C)['id'] == again

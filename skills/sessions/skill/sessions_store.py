@@ -18,7 +18,7 @@ import unicodedata
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import sessions_next as next_lines
 
@@ -348,7 +348,14 @@ _OPENED = ('parent INTEGER', "opened_state TEXT CHECK (opened_state IN ('opening
            "opened_route TEXT CHECK (opened_route IN ('vscode', 'console'))", 'opened_model TEXT')
 
 
-def _opened() -> Any:
+class _OpenedRows(Protocol):  # what this file calls of sessions_opened_store, typed (review M4)
+    def add_columns(self, conn: sqlite3.Connection, definitions: Iterable[str]) -> None: ...
+    def repoint_parents(self, conn: sqlite3.Connection, gone: int, into: int) -> None: ...
+    def mark_running(self, conn: sqlite3.Connection, key: int) -> None: ...
+    def clear_opened(self, conn: sqlite3.Connection, key: int) -> None: ...
+
+
+def _opened() -> _OpenedRows:
     import sessions_opened_store  # lazy: it imports this module
     return sessions_opened_store
 

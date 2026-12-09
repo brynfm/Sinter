@@ -16,7 +16,7 @@ from sessions_outside_rows import is_outside
 from sessions_files import forget_session_file, last_ask_id, load_session_files, _payload, SessionFile
 from sessions_coordination import project_coordinator, _queued_of
 from sessions_directory import build_directory, Directory, find_caller, _identity, _mine, _session_caller
-from sessions_resolve import resolve_session
+from sessions_resolve import resolve_session, UnknownSession
 from sessions_state import OLD_STATE_NAME, state_dir
 from sessions_handover import _write_own
 from sessions_opened_store import forget_unstarted
@@ -217,8 +217,8 @@ def run_forget(root: Path, env: Mapping[str, str], now: datetime, session: str |
     files = load_session_files(caller.root)
     try:
         who = _closed_target(root, directory, files, session or '')
-    except Refusal:  # j404: an opened session that never registered has no file
-        unstarted = forget_unstarted(caller.root, session or '', directory.aliases, _stamp(now))
+    except UnknownSession:  # j404: an opened session that never registered has no file; not-found only (review M1)
+        unstarted = forget_unstarted(caller.root, session or '', directory.aliases, now)
         if unstarted is None:
             raise
         print(f'Forgot {unstarted}: it never started.')
