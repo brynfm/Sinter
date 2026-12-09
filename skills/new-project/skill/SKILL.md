@@ -134,7 +134,7 @@ design document.
    role. The user may decline a role, never the coordinator: `sessions.py decline <role>` records it; `ready` shows
    it; never offered again unless the user asks. Asked for one session with agents: say what it loses (the README
    section named next), then set up the full set unless they decline.
-   Why a team of sessions: Sinter's README, `## What the session team costs and buys`.
+   Why a team of sessions: Sinter's README, `### What the session team costs and buys`.
    Building parts come from Features by area in the first build;
    starter prompts cite sections; the project manager's starter prompt names the design document
    (`docs/design/design.md`, and the companion `docs/design/companion.md` when the document is theirs). Each starter prompt also goes in

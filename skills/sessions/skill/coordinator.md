@@ -11,7 +11,6 @@ something or unblocks others first.
 
 - Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the
   coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build another.
-
 - **Never do project work:** read, decide, hand out.
 - **Sessions design and plan their own work.** Never prescribe a design choice in a handover: it names the work;
   its spec and plan pass by independent review.

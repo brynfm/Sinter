@@ -96,7 +96,7 @@ the script in this folder, as in SKILL.md.
 
        You are the <part> session for <project>, in the <space> space. You own <...>. Not: <...> (<session> owns that).
        Read first: <two to four files or folders>.
-       Register now with /sessions (a note in your own words) and write your status line. Tell <user> to name this session <name> with /rename; the listing picks the name up. Then wait: the coordinator (<name>) or <user> will give you your first task.
+       Register now with /sessions (a note in your own words; a core role adds `--role <coordinator|pm|tests|security|backup>`) and write your status line. Tell <user> to name this session <name> with /rename; the listing picks the name up. Then wait: the coordinator (<name>) or <user> will give you your first task.
 
    In a workspace, every starter prompt names the session's repositories (its space's folders) and says to cd there
    before git, tests, knowledge or backup. A space with no folders: it says to cd into the repository it works in.

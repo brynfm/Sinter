@@ -27,7 +27,7 @@ up the full set unless they decline.
    `--role coordinator|pm|tests|security|backup`.
 7. `sessions.py ready`: each failed item names its fix command; run it, then `ready` again. Set up when it passes.
 
-An agreement whose project part is empty (new-project's step 1 wrote the standard part only):
+An agreement with no project part (`## This project` absent, or only a `Declined roles:` line; new-project's step 1 wrote the standard part only):
 `setup --project-part <file>` fills it once.
 
 **Making a session the coordinator** (user asks; an agreement without the section): `sessions.py setup --coordinator

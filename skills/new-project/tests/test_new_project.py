@@ -293,7 +293,7 @@ def test_step_1_sets_up_the_coordinator_and_step_6_the_project_part_and_sessions
     sessions = text[text.index('6. **Sessions and board:**'):text.index('7. **Backup:**')]
     for mark in ('the agreement and the coordinator exist since step 1', '`sessions.py setup --project-part FILE`',
                  'Asked for one session with agents: say what it loses', 'set up the full set unless they decline',
-                 "Sinter's README, `## What the session team costs and buys`"):
+                 "Sinter's README, `### What the session team costs and buys`"):
         assert mark in sessions, mark
     assert sessions.count('/sessions setup --user') == 0
 

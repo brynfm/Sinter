@@ -153,6 +153,12 @@ def test_suggest_md_says_to_survey_and_propose_spaces_first_and_skill_md_points_
     assert '${CLAUDE_SKILL_DIR}/suggest.md' in skill and '**Spaces** group sessions on the board' in skill
 
 
+def test_suggest_md_starter_prompt_registers_a_core_role_with_role_flag():
+    # j387 2b fix: the starter prompt is all a core session reads; without --role it never tags itself (R12).
+    suggest = ' '.join(text('suggest.md').split())
+    assert 'a core role adds `--role <coordinator|pm|tests|security|backup>`' in suggest
+
+
 def test_suggest_md_names_the_tests_session_and_the_testing_skill():
     # Test strategy D6: every project gets a `tests` session owning .claude/tests.json; one session runs the skill.
     suggest = ' '.join(text('suggest.md').split())
