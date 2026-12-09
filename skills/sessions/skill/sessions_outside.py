@@ -329,7 +329,7 @@ def run_verb(env: Mapping[str, str], now: datetime, args: argparse.Namespace, ha
     if harness.own_tree:
         require_extension(caller.mark, _state_of(caller), caller.row_id, now, database_bound=caller.name is not None)
     if args.verb == 'join':
-        return run_join(caller, args.role, now, harness)
+        return run_join(caller, args.role, now, harness, getattr(args, 'add', False), getattr(args, 'nonce', None))
     if args.verb == 'leave':
         return run_leave(caller, now, harness)
     if args.verb == 'status':
@@ -343,16 +343,18 @@ def run_verb(env: Mapping[str, str], now: datetime, args: argparse.Namespace, ha
     return run_done(caller, now, args.job, args.note_file, harness)
 
 
-def run_join(caller: OutsideCaller, role: str, now: datetime, harness: Harness) -> int:
+def run_join(caller: OutsideCaller, role: str, now: datetime, harness: Harness, add: bool = False,
+             nonce: str | None = None) -> int:
     """Bind this session's row to <name_prefix><role> (a name on the externals list) and print the briefing. Same
     session, same name: the briefing again, nothing written. Another name held here, or this name bound to another
-    session: refused (AG: no takeover; Pi: a successor's takeover, sessions_pi_session)."""
+    session: refused (AG: no takeover; Pi: a successor's takeover, sessions_pi_session). `add`, `nonce`: Pi's
+    `--add` (sessions_pi_join_intent)."""
     name = harness.name_prefix + role.strip()
     if not valid_name(name):
         raise Refusal(BAD_ROLE.format(role=_one_line(role)))
     if harness.own_tree:
         import sessions_pi_session as trees  # call time: it sits above this part
-        return trees.join_own_tree(caller, name, now, harness)
+        return trees.join_own_tree(caller, name, now, harness, add, nonce)
     stamp = _stamp(now)
     with _writing(caller.project) as conn:
         if name not in store.externals(conn):
