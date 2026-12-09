@@ -785,42 +785,45 @@ def test_copied_values_equal_their_source(hook):
         assert f'`{{prefix}} {sessions_outside.PI.verb} ' in line, line
 
 
+def held_for(monkeypatch, harness, tmp_path, hold):
+    """Another writer holds this row's state lock `hold` seconds, on an injected clock (T3-N2: a timer thread raced
+    the hook's wait under load): a core.lock on it whose wait (None: core.LOCK_WAIT_S) outlasts the hold is taken at
+    once, a shorter one refused at once; other locks real. The waits asked, in order."""
+    held, real, waits = core.lock_file(core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A))), core.lock, []
+
+    def lock(path, wait=None):
+        if path != held:
+            return real(path, wait)
+        waits.append(core.LOCK_WAIT_S if wait is None else wait)
+        return waits[-1] > hold and real(path, 0)
+
+    monkeypatch.setattr(core, 'lock', lock)
+    return waits
+
+
 @PI_ONLY
-def test_end_waits_longer_for_the_lock(harness, joined, hook, tmp_path):
+def test_end_waits_longer_for_the_lock(harness, joined, hook, tmp_path, monkeypatch):
     """M2: `end`'s successor mark is once only: it waits for a held state lock longer than the other events (inside
     the hook's 1 s budget); a turn under the same hold writes nothing."""
-    lock = core.lock_file(core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A)))
-    before = state(tmp_path)
-    assert core.lock(lock)
-    try:
-        call(hook, harness, tmp_path, 'turn')
-    finally:
-        core.unlock(lock)
-    assert state(tmp_path) == before
     assert core.LOCK_WAIT_S + 0.2 <= hook.END_LOCK_WAIT_S <= 0.6
-    assert core.lock(lock)
-    release = threading.Timer(core.LOCK_WAIT_S + 0.1, core.unlock, (lock,))
-    release.start()
-    try:
-        call(hook, harness, tmp_path, 'end', value=str(session_path(tmp_path, OTHER_CHAT)))
-    finally:
-        release.join()
+    before = state(tmp_path)
+    waits = held_for(monkeypatch, harness, tmp_path, core.LOCK_WAIT_S + 0.1)
+    call(hook, harness, tmp_path, 'turn')
+    assert state(tmp_path) == before
+    call(hook, harness, tmp_path, 'end', value=str(session_path(tmp_path, OTHER_CHAT)))
     assert state(tmp_path)[core.KEY_SUCCESSOR] == harness.row(OTHER_CHAT)
+    assert waits == [core.LOCK_WAIT_S, hook.END_LOCK_WAIT_S]
 
 
 @PI_ONLY
-def test_start_waits_for_lock(harness, board, hook, tmp_path, scripted):
+def test_start_waits_for_lock(harness, board, hook, tmp_path, scripted, monkeypatch):
     """Spec D4: `start` lists the process and drops ended ones, so it outwaits a held state lock as `end` does (a hold
     past a turn's wait: a turn would write nothing)."""
     processes_after(hook, tmp_path, 'turn', None)
-    lock = core.lock_file(core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A)))
-    assert core.lock(lock)
-    release = threading.Timer(core.LOCK_WAIT_S + 0.1, core.unlock, (lock,))
-    release.start()
-    try:
-        assert processes_after(hook, tmp_path, 'start') == [listed(PID, 777)]
-    finally:
-        release.join()
+    waits = held_for(monkeypatch, harness, tmp_path, core.LOCK_WAIT_S + 0.1)
+    assert processes_after(hook, tmp_path, 'turn') is None
+    assert processes_after(hook, tmp_path, 'start') == [listed(PID, 777)]
+    assert waits == [core.LOCK_WAIT_S, hook.END_LOCK_WAIT_S]
 
 
 @PI_ONLY
@@ -1613,18 +1616,12 @@ def test_hook_version_notice_empty_reads_as_unknown(harness, board, hook, tmp_pa
 
 
 @PI_ONLY
-def test_hook_compact_waits_for_the_state_lock(harness, joined, hook, tmp_path):
+def test_hook_compact_waits_for_the_state_lock(harness, joined, hook, tmp_path, monkeypatch):
     """M2 (review): a compaction's brief has no notify key, so a busy state lock must not lose it: compact waits as
-    start and end do."""
-    path = core.state_file(tmp_path / 'pi-state', harness.row(CHAT_A))
-    assert core.lock(core.lock_file(path))
-    # held past the default wait (core.LOCK_WAIT_S), inside the longer one
-    timer = threading.Timer(hook.END_LOCK_WAIT_S * 0.8, core.unlock, args=(core.lock_file(path),))
-    timer.start()
-    try:
-        assert len(call(hook, harness, tmp_path, 'compact')['lines']) == 1
-    finally:
-        timer.join()
+    start and end do (held past the default wait, inside the longer one)."""
+    waits = held_for(monkeypatch, harness, tmp_path, hook.END_LOCK_WAIT_S * 0.8)
+    assert len(call(hook, harness, tmp_path, 'compact')['lines']) == 1
+    assert waits == [hook.END_LOCK_WAIT_S]
 
 
 def test_free_roles_skip_names_of_another_shape():
