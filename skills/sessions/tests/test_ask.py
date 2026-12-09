@@ -99,15 +99,24 @@ def test_done_of_an_id_not_held_is_refused_naming_the_ids_held(tmp_path):
         ask(tmp_path, done='the gates')
 
 
-def test_a_sixth_ask_is_refused(tmp_path):
+def test_a_sixth_and_an_eleventh_ask_are_stored_and_shown(tmp_path):
+    """j385: no cap on waiting asks; the board nudges a review instead."""
     crew(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.')
-    for number in range(sessions.ASKS_MAX):
-        ask(tmp_path, f'run {number}', WHY)
-    with pytest.raises(sessions.Refusal, match=r'^At most 5 things wait for the user: you have a1, a2, a3, a4, '
-                                               r'a5\. Mark the ones done with ask --done <id> first\.$'):
-        ask(tmp_path, 'run 6', WHY)
-    assert len(held(tmp_path)) == sessions.ASKS_MAX
+    for number in range(1, 12):
+        assert ask(tmp_path, f'run {number}', WHY) == 0
+    assert held(tmp_path) == [(number, f'run {number}') for number in range(1, 12)]
+    shown = next(row for row in board_json(tmp_path)['sessions'] if row['name'] == 'guns')['asks']
+    assert [item['id'] for item in shown] == list(range(1, 12))
+
+
+def test_a_turns_question_no_longer_drops_the_oldest_turns_question(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.')
+    for number in range(1, 7):
+        assert sessions.run_asked(tmp_path, me(tmp_path), NOW, f'Shall I go on with part {number}?') == 0
+    assert [item['why'] for item in read_file(tmp_path)['asks']] == [
+        f'Shall I go on with part {number}?' for number in range(1, 7)]
 
 
 def test_an_id_is_never_used_twice_though_its_ask_is_done(tmp_path):

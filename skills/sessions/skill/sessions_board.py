@@ -17,7 +17,7 @@ import sessions_gh_closed  # beside this script: asks for closed GitHub issues c
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    ACTIVE_MINUTES, _age, ASK_NOW_SLACK, BOARD_CLOSED_MAX, BOARD_LINE_MAX, BOARD_NEXT_MAX, CHEAP_CONTEXT, CLEARED_STUCK_HOURS, _clock,
+    ACTIVE_MINUTES, _age, ASK_NOW_SLACK, ASKS_NUDGE, ASKS_WALK, BOARD_CLOSED_MAX, BOARD_LINE_MAX, BOARD_NEXT_MAX, CHEAP_CONTEXT, CLEARED_STUCK_HOURS, _clock,
     CLOSE_FILE, CLOSE_IDLE_MINUTES, FILES_DIR, OPENED_FILE, REOPEN_WAIT_MINUTES, USER_QUIET_MINUTES,
     _cut, FRESH_START_SECONDS, HANDOVER_STUCK_HOURS, HERE_PART_MAX, NOT_RUNNING_DAYS, NOT_SET_UP, notebook_line, STUCK_NEEDS_YOU_TIMES, WAIT_STUCK_HOURS,
     _parse_moment, _parse_stamp, _plural, grant_job_ids,
@@ -416,9 +416,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
             lines.append(_stuck_line(own.status, owner, directory, own.asks))
         lines += _board_details(own)
     lines.append('')
-    questions = _questions_line(_ask_summary(directory, _shown_asks(directory), now), now)
-    if questions:  # j171 D4: above the rows whose asks it counts
-        lines.append(questions)
+    lines += _questions_lines(_ask_summary(directory, _shown_asks(directory), now), now)  # j171 D4: above its rows
     if _sees_outside(caller, holder):  # j58 T5: outside work waiting for the coordinator's clear or drop
         lines += _outside_lines(*_outside_waiting(root, caller.root, directory))
     rows = [row for row in directory.running
@@ -832,13 +830,20 @@ def _ask_summary(directory: Directory, groups: list[list[tuple[SessionFile, Ask]
                                                    'at': oldest[1].at}}
 
 
-def _questions_line(summary: dict, now: datetime) -> str | None:
-    """j171 D4: the text board's one line on the user's open questions; none when there are none."""
+def _questions_lines(summary: dict, now: datetime) -> list[str]:
+    """j171 D4: the text board's line on the user's open questions; none when there are none. j385: no cap, so from
+    ASKS_NUDGE open a nudge line follows (own line: board lines cut at BOARD_LINE_MAX); past ASKS_WALK, a walk-through."""
     oldest = summary['oldest']
     if not summary['open'] or oldest is None:
-        return None
-    return (f"Questions: {summary['open']} open ({summary['newToday']} new today); "
+        return []
+    line = (f"Questions: {summary['open']} open ({summary['newToday']} new today); "
             f"oldest {oldest['name']} a{oldest['id']}, {_age(oldest['at'], now)}.")
+    if summary['open'] > ASKS_WALK:
+        return [line, f'Past {ASKS_WALK}: the coordinator offers the user a chat walk-through (all at once, or the '
+                      f'{ASKS_NUDGE} oldest first).']
+    if summary['open'] >= ASKS_NUDGE:
+        return [line, 'Review them: ask --done the answered ones.']
+    return [line]
 
 
 def _asks_data(file: SessionFile | None, record: Record | None, now: datetime,

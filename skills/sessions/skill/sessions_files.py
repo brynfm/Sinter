@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, TypeVar
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from outside_hook_core import ROW_ID as OUTSIDE_ROW_ID
 from sessions_base import (
-    AGREEMENT, ASKS_MAX, COORDINATOR_FILE, CORE_ROLES, DATABASE, decode_text, FILES_DIR, FORMER_IDS_MAX, _home, IMPORTED_PREFIX,
+    AGREEMENT, COORDINATOR_FILE, CORE_ROLES, DATABASE, decode_text, FILES_DIR, FORMER_IDS_MAX, _home, IMPORTED_PREFIX,
     is_scratch_file, LIMIT_PERCENT, LINE_MAX, _number, parse_filetime, _parse_moment, _parse_stamp, QUEUE_DONE_MAX, _queue_items,
     read_text_file, _real, Record, Refusal, RUN_MAX, _same_start, SESSION_ID, SID_SHAPE, _stamp, STUCK_ON_WORDS,
     _stuck_kind, _text)
@@ -376,7 +376,7 @@ def _session_file(data: object, path: Path) -> SessionFile | None:
         former_ids=tuple(item for item in former
                          if isinstance(item, str) and SESSION_ID.fullmatch(item))[-FORMER_IDS_MAX:],
         queue_done=tuple(number for number in map(_number, done) if number is not None)[-QUEUE_DONE_MAX:],
-        asks=tuple(item for item in map(_ask, asks) if item is not None)[:ASKS_MAX],
+        asks=tuple(item for item in map(_ask, asks) if item is not None),
         ask_last=_number(data.get('askLast')) or 0,
         next_jobs=ids if status is not None and len(ids) == len(status.next) else (),
         current_job=_number(data.get('currentJob')),

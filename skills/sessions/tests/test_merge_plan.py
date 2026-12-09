@@ -183,13 +183,9 @@ def test_coordinator(tmp_path, monkeypatch):
         '(register --coordinator)']
 
 
-def test_asks_over_cap_names_ids(tmp_path, monkeypatch):
+def test_asks_past_five_pass(tmp_path, monkeypatch):
+    """j385: no cap on waiting asks, so none to answer before a merge."""
     board(tmp_path, monkeypatch, asks={'effects': [1, 2], 'SFX': [3, 4, 5], 'VFX': [6, 7]})
-    assert plan(tmp_path).refusals == ['answer or drop 2 asks first: effects 1, 2; SFX 3, 4, 5; VFX 6, 7']
-
-
-def test_asks_at_cap_pass(tmp_path, monkeypatch):
-    board(tmp_path, monkeypatch, asks={'effects': [1, 2], 'SFX': [3, 4], 'VFX': [5]})
     assert plan(tmp_path).refusals == []
 
 

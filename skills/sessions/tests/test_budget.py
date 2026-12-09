@@ -552,21 +552,19 @@ def test_a_request_sets_the_days_mode_with_a_total_and_back(tmp_path, capsys):
     assert (current.day.auto, current.day.total) == (False, 8) and [g.session_id for g in current.grants] == [SID_A]
 
 
-def test_autonomous_mode_with_no_total_is_refused(tmp_path, capsys):
+def test_autonomous_mode_with_no_total_runs_unlimited(tmp_path, capsys):
+    """j385: autonomous mode works with an unlimited day."""
     paced(tmp_path)
     ask(tmp_path, f'{NOW_MS}-0000', {'at': NOW_MS, 'mode': 'auto'})
-    assert requests(tmp_path, capsys)[0]['said'] == ('refused: Autonomous mode needs --total: the most tasks the day '
-                                                     'may start.')
-    assert not role(tmp_path).day.auto
+    assert requests(tmp_path, capsys)[0]['ok'] is True
+    assert (role(tmp_path).day.auto, role(tmp_path).day.total) == (True, None)
 
 
-def test_autonomous_mode_refuses_a_request_for_no_total(tmp_path, capsys):
+def test_autonomous_mode_takes_a_request_for_no_total(tmp_path, capsys):
     paced(tmp_path, day={**DAY, 'mode': 'auto', 'total': 10})
     ask(tmp_path, f'{NOW_MS}-0000', {'at': NOW_MS, 'total': None})
-    assert requests(tmp_path, capsys)[0] == {'id': f'{NOW_MS}-0000', 'ok': False,
-                                             'said': 'refused: Autonomous mode needs --total: the most tasks the day '
-                                                     'may start.'}
-    assert role(tmp_path).day.total == 10
+    assert requests(tmp_path, capsys)[0]['ok'] is True
+    assert (role(tmp_path).day.auto, role(tmp_path).day.total) == (True, None)
 
 
 def test_no_requests_print_nothing_and_a_temporary_file_is_left_alone(tmp_path, capsys):

@@ -105,16 +105,16 @@ def _until_moment(now: datetime, until: str) -> datetime:
 
 def _new_day(current: Day | None, now: datetime, action: str, at_once: int | None = None, total: int | None = None,
              unlimited: bool = False, auto: bool | None = None, until: str | None = None,
-             reason: str | None = None, pace: bool | None = None, roll: bool = False) -> Day:
+             reason: str | None = None, pace: bool | None = None) -> Day:
     """The day an action makes of the current one; refuses what the action cannot do. A day's total is a number or
-    unlimited, chosen on purpose (j364, the user 2026-10-20): `open` refuses without one. `roll` (j68 D6): the
-    autonomous roll carries the last day's settings, an unlimited auto day included."""
+    unlimited, chosen on purpose (j364, the user 2026-10-20): a normal `open` refuses without one. An autonomous day
+    needs none (j385): without one it is unlimited."""
     if total is not None and unlimited:
         raise Refusal('Give --total or --unlimited, not both.')
     if action == 'open':
         if current is not None and current.open:
             raise Refusal(f'A day is open since {_clock(current.id)}: close it first (day close).')
-        if total is None and not unlimited and not auto:  # autonomous: its own refusal below
+        if total is None and not unlimited and not auto:
             raise Refusal("Choose today's total: --total N, the most tasks the day may start, or --unlimited. Ask the "
                           'user which.')
         day = Day(id=_stamp(now), closed='', auto=bool(auto), at_once=at_once or DEFAULT_AT_ONCE, total=total,
@@ -132,8 +132,6 @@ def _new_day(current: Day | None, now: datetime, action: str, at_once: int | Non
         day = dataclasses.replace(current, paused_until='', pause_reason='')
     else:
         day = dataclasses.replace(current, closed=_stamp(now))
-    if day.auto and day.total is None and not roll:
-        raise Refusal('Autonomous mode needs --total: the most tasks the day may start.')
     return day
 
 
@@ -759,7 +757,7 @@ def _roll(caller: Caller, coordinator: Coordinator, now: datetime) -> tuple[str,
         return NO_ROLL
     # The record holds one day: today's replaces the last, closed or open (a close and an open, as one write).
     day = _new_day(None, now, 'open', at_once=last.at_once, total=last.total, unlimited=last.total is None,
-                   auto=True, pace=last.pace, roll=True)  # D6: always auto, even after a `day set --normal`
+                   auto=True, pace=last.pace)  # D6: always auto, even after a `day set --normal`
     until = _parse_stamp(last.paused_until)
     if until is not None and until > now:  # final review I3: a pause past the start hour (away till Monday) holds
         day = dataclasses.replace(day, paused_until=last.paused_until, pause_reason=last.pause_reason)

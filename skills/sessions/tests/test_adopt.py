@@ -124,13 +124,15 @@ def test_adopt_refuses_one_already_adopted(tmp_path):
     assert lost.exists()
 
 
-def test_more_commands_than_fit_are_said_not_dropped_silently(tmp_path, capsys):
+def test_every_command_is_carried_past_five(tmp_path, capsys):
+    """j385: no cap on waiting asks: adopt carries them all."""
     mine = {'asks': [{**ASK, 'id': n, 'run': f'run {n}'} for n in range(1, 5)], 'askLast': 4}
     theirs = {'asks': [{**ASK, 'id': 1, 'run': 'theirs 1'}, {**ASK, 'id': 2, 'run': 'theirs 2'}], 'askLast': 2}
     setting(tmp_path, mine=mine, theirs=theirs)
     adopt(tmp_path)
-    assert [item['run'] for item in read_file(tmp_path)['asks']] == ['run 1', 'run 2', 'run 3', 'run 4', 'theirs 1']
-    assert 'Not carried (at most 5 wait): theirs 2. Tell the user.' in capsys.readouterr().out
+    assert [item['run'] for item in read_file(tmp_path)['asks']] == ['run 1', 'run 2', 'run 3', 'run 4', 'theirs 1',
+                                                                     'theirs 2']
+    assert 'Not carried' not in capsys.readouterr().out
 
 
 def test_a_failed_write_keeps_the_adopted_file(tmp_path, monkeypatch):
@@ -213,12 +215,13 @@ def test_a_carried_question_keeps_its_job_its_hold_and_its_answer(tmp_path):
     assert carried['answer'] == 'The long one.'
 
 
-def test_a_question_not_carried_is_named_by_its_why(tmp_path, capsys):
+def test_a_question_is_carried_onto_a_card_already_holding_five(tmp_path, capsys):
     mine = {'asks': [{**ASK, 'id': n, 'run': f'run {n}'} for n in range(1, 6)], 'askLast': 5}
     theirs = {'asks': [{**ASK, 'id': 1, 'run': '', 'why': 'Which scope?'}], 'askLast': 1}
     setting(tmp_path, mine=mine, theirs=theirs)
     adopt(tmp_path)
-    assert 'Not carried (at most 5 wait): Which scope?. Tell the user.' in capsys.readouterr().out
+    assert read_file(tmp_path)['asks'][-1]['why'] == 'Which scope?'
+    assert 'Not carried' not in capsys.readouterr().out
 
 
 # Review M1: an adopted session's askLast stays held with no ask to carry (d111): the next ask passes it.

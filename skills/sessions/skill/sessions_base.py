@@ -141,7 +141,8 @@ STATUS_NEXT_MAX = 5
 FORMER_IDS_MAX = 10  # the ids a conversation had before /clear (or adopted) that its session file remembers
 NO_DAY_STARTS_MAX = 5  # starts kept while no day is on file: no new day would ever clear them
 QUEUE_DONE_MAX = 50  # finished queue ids a session file keeps: the coordinator prunes them at its next write
-ASKS_MAX = 5  # asks (commands, questions) a session may have waiting for the user at once
+ASKS_NUDGE = 5  # open questions on the board from which it nudges a review (j385: no cap on waiting asks)
+ASKS_WALK = 10  # open questions past which the coordinator offers the user a chat walk-through
 ASK_NOW_SLACK = timedelta(minutes=1)  # a turn's question this soon before its session went idle: waiting now
 RUN_MAX = 1000  # an ask's command: printable ASCII, typed unrun into a terminal (S13)
 QUEUE_ORPHAN_DAYS = 14  # a queue key naming no session file goes once its newest item is this old

@@ -43,7 +43,8 @@ Design: docs/ in the source folder.
     sessions.py land (--accept | --snapshot | --close [--given-up <task id>]...) <plan.md> <n> | land --status
     sessions.py roadmap                               the project's roadmap page, a static file; prints its path
     sessions.py bridge [--apply]                      this project's Claude rules as Antigravity's .agents/rules: a plan
-    sessions.py day open (--total N | --unlimited) [--at-once N] [--auto]
+    sessions.py day open (--total N | --unlimited) [--at-once N]
+    sessions.py day open --auto [--total N] [--at-once N]  autonomous; no --total = unlimited (j385)
     sessions.py day set [--at-once N] [--total N | --unlimited] [--auto | --normal]
     sessions.py day close
     sessions.py grant SESSION --count N --tasks LINE  the coordinator clears a session for its next N tasks

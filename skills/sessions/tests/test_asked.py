@@ -90,13 +90,14 @@ def test_an_answer_leaves_any_other_stuck_line_alone(tmp_path, stuck, on):
     assert read_file(tmp_path)['status']['stuck'] == stuck
 
 
-def test_a_full_list_drops_the_oldest_turns_question_never_an_ask_the_session_made(tmp_path):
+def test_a_turns_question_past_five_asks_drops_nothing(tmp_path):
+    """j385: no cap on waiting asks: a turn's question no longer drops the oldest turn's."""
     crew(tmp_path)
     assert sessions.run_ask(tmp_path, me(tmp_path), NOW, 'git push', 'push from outside the sandbox', None) == 0
     for number in range(1, 6):
         asked(tmp_path, f'Question {number}?')
     assert [item['why'] for item in asks(tmp_path)] == [
-        'push from outside the sandbox', 'Question 2?', 'Question 3?', 'Question 4?', 'Question 5?']
+        'push from outside the sandbox', 'Question 1?', 'Question 2?', 'Question 3?', 'Question 4?', 'Question 5?']
 
 
 @pytest.mark.parametrize('question, refusal', [

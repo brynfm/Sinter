@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from sessions_base import (
-    ASKS_MAX, find_transcript, FORMER_IDS_MAX, NOT_SET_UP, _plural, process_state, QUEUE_DONE_MAX, read_title,
+    find_transcript, FORMER_IDS_MAX, NOT_SET_UP, _plural, process_state, QUEUE_DONE_MAX, read_title,
     Refusal, SESSION_ID, _stamp, State, Who)
 from sessions_agreement import _script_path
 from sessions_outside_rows import is_outside
@@ -105,8 +105,7 @@ def run_adopt(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     held = mine.asks if mine is not None else ()
     last = max([mine.ask_last if mine is not None else 0, *(item.id for item in held),
                 last_ask_id(caller.root)])  # d111: carried asks take new project-wide ids
-    room = max(0, ASKS_MAX - len(held))
-    carried, dropped = theirs.asks[:room], theirs.asks[room:]
+    carried = theirs.asks
     for number, item in enumerate(carried, last + 1):
         payload['asks'].append({'id': number, 'run': item.run, 'why': item.why, 'at': item.at,
                                 **({'job': item.job} if item.job is not None else {}),
@@ -128,9 +127,6 @@ def run_adopt(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     _write_own(caller, payload, previous, f'adopt {who.name}', absorbs=theirs.session_id,
                carried_asks={item.id: number for number, item in enumerate(carried, last + 1)})
     lines = [f'Adopted {who.name} ({theirs.session_id[:8]}): {"; ".join(said) or "its ids alone"}.']
-    if dropped:
-        lines.append(f'Not carried (at most {ASKS_MAX} wait): {"; ".join(item.run or item.why for item in dropped)}. Tell the '
-                     'user.')
     if coordinator is not None and coordinator.holder == theirs.session_id:
         lines.append("It held this project's coordinator role: register --coordinator takes it, if the user asks.")
     if who.name != theirs.session_id[:8]:
