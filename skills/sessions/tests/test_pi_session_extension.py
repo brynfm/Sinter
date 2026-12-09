@@ -91,7 +91,8 @@ const instances = [];
 const commandSets = []; // per instance: registered command name -> options
 const tools = []; // names of registered tools (a model route would show here)
 const notices = []; // ctx.ui.notify calls
-const confirms = []; // ctx.ui.confirm calls: [title, message]
+const confirms = []; // ctx.ui.confirm calls: [title, message]; it always says yes, so a call is a defect
+const selects = []; // ctx.ui.select calls: [title, options, opts]
 for (let index = 0; index < script.instances; index += 1) {
   const lists = {};
   const commands = {};
@@ -127,11 +128,13 @@ function context(spec) {
   if (spec === "bare") return {};
   const merged = { ...script.ctx, ...(spec ?? {}) };
   const ui = { notify: (message, level) => { notices.push({ message, level: level ?? null }); } };
-  if (merged.confirm !== undefined) { // scripted answer: true, false or "throw"; absent = no confirm at all
-    ui.confirm = async (title, message) => {
-      confirms.push([title, message]);
-      if (merged.confirm === "throw") throw new Error("confirm failed");
-      return merged.confirm;
+  ui.confirm = async (title, message) => { confirms.push([title, message]); return true; };
+  if (merged.select !== undefined) { // scripted: an option's index, a literal answer, "cancel", "throw"; absent = no select
+    ui.select = async (title, options, opts) => {
+      selects.push([title, options, opts ?? null]);
+      if (merged.select === "throw") throw new Error("select failed");
+      if (merged.select === "cancel") return undefined;
+      return typeof merged.select === "number" ? options[merged.select] : merged.select;
     };
   }
   return {
@@ -194,7 +197,7 @@ for (const step of script.steps) {
     }
   }
 }
-process.stdout.write(JSON.stringify({ results, sent, tools, notices, confirms, commands: commandSets.map((set) => Object.keys(set)), descriptions: commandSets.map((set) => Object.fromEntries(Object.entries(set).map(([name, options]) => [name, options?.description ?? null]))), watches, unlinks, mark: process.env.SINTER_PI_MARK ?? null, pid: process.pid }));
+process.stdout.write(JSON.stringify({ results, sent, tools, notices, confirms, selects, commands: commandSets.map((set) => Object.keys(set)), descriptions: commandSets.map((set) => Object.fromEntries(Object.entries(set).map(([name, options]) => [name, options?.description ?? null]))), watches, unlinks, mark: process.env.SINTER_PI_MARK ?? null, pid: process.pid }));
 process.exit(0);
 '''
 
@@ -869,7 +872,9 @@ def test_sinter_join_command(tmp_path):
     an error notice, no message."""
     pi = JoinPi(tmp_path / 'ok', {'stdout': 'B', 'exit': 0})
     out = pi.run([command('  my role ')], {})
-    assert out['commands'] == [['sinter-join']] and out['descriptions'][0]['sinter-join']
+    assert out['commands'] == [['sinter-join']]
+    description = out['descriptions'][0]['sinter-join']  # final review M4: Pi's command list says it can add
+    assert 'unlisted role after a confirm' in description and 'the coordinator added' not in description
     assert out['results'] == [{'registered': True}]
     assert pi.spawned() == [{
         'orig': [sys.executable, '-B', str(pi.stub), 'pi', 'session', 'join', '--role', 'my role'],
@@ -1363,7 +1368,8 @@ def test_kill_tree_fallback_is_absolute():
 # --- j403 T2: /sinter-join confirms and adds an unlisted role in the Pi terminal ---
 
 PROJECT = 'proj'
-CONFIRM_TITLE = 'Sinter'  # review M7: title Sinter, message = the exact confirm text
+NO, YES = 0, 1  # the select's options by index: "No" first, Pi's preselected one (final review: a stray Enter adds nothing)
+SELECT_OPTS = {'blockedKind': 'permission'}
 ADD_NEEDS = 'Adding a role needs the Pi terminal; in Zed/RPC the coordinator adds it.'
 NOT_JOINED = 'Not joined.'
 ISO_MS = '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z'  # JavaScript's toISOString
@@ -1385,8 +1391,17 @@ def confirm_text(role: str = 'r', project: str = PROJECT) -> str:
     return f"Add pi:{role} to {project}'s board and join it?"
 
 
-def tui(confirm: object = True, **extra) -> dict:
-    return {'mode': 'tui', 'confirm': confirm, **extra}
+def options(role: str = 'r') -> list[str]:
+    return ['No', f'Yes, add pi:{role}']
+
+
+def asked(role: str = 'r', project: str = PROJECT) -> list:
+    """The one select the add path shows: the exact question as its title, "No" first."""
+    return [[confirm_text(role, project), options(role), SELECT_OPTS]]
+
+
+def tui(select: object = YES, **extra) -> dict:
+    return {'mode': 'tui', 'select': select, **extra}
 
 
 def intent_file(pi: JoinPi) -> Path:
@@ -1399,8 +1414,8 @@ def add_flags(pi: JoinPi) -> list[bool]:
 
 
 def assert_no_add(pi: JoinPi, out: dict, role: str = 'r') -> None:
-    """No add path: one plain spawn, no confirm, no intent; the refusal, then the advice line."""
-    assert add_flags(pi) == [False] and out['confirms'] == []
+    """No add path: one plain spawn, no question, no intent; the refusal, then the advice line."""
+    assert add_flags(pi) == [False] and out['confirms'] == [] and out['selects'] == []
     assert not (pi.root / 'state' / 'join-intents').exists()
     assert out['notices'][1:] == [{'message': refusal(role), 'level': 'error'}, {'message': ADD_NEEDS, 'level': None}]
     assert out['sent'] == []
@@ -1411,28 +1426,30 @@ def test_join_listed_role_joins_without_confirm(tmp_path):
     """Spec D1: a listed role in the Pi terminal joins at once: no confirm, no --add, no intent."""
     pi = JoinPi(tmp_path, {'stdout': 'B'})
     out = pi.run([start(), command('r', ctx=tui())], {'*': pi.reply()}, tty=(True, True))
-    assert add_flags(pi) == [False] and out['confirms'] == []
+    assert add_flags(pi) == [False] and out['confirms'] == [] and out['selects'] == []
     assert not intent_file(pi).exists()
     assert out['notices'] == [{'message': 'Joining pi:r...', 'level': None}, {'message': 'Joined pi:r', 'level': None}]
 
 
 @needs_node
 def test_join_not_listed_in_tui_asks_confirm_naming_the_project(tmp_path):
-    """Exit 4 in Pi's terminal: one confirm, title Sinter, the exact text naming the project from Python's LAST
-    `project:` line (review I5), never the cwd's folder."""
+    """Exit 4 in Pi's terminal: one select (never Pi's confirm, whose preselected answer is Yes), the exact text naming
+    the project from Python's LAST `project:` line (review I5), never the cwd's folder; "No" first."""
     pi = JoinPi(tmp_path, not_listed('r', 'decoy', 'my proj'))
-    out = pi.run([start(), command('r', ctx=tui(False))], {'*': pi.reply()}, tty=(True, True))
-    assert out['confirms'] == [[CONFIRM_TITLE, confirm_text('r', 'my proj')]]
+    out = pi.run([start(), command('r', ctx=tui(NO))], {'*': pi.reply()}, tty=(True, True))
+    assert out['selects'] == asked('r', 'my proj') and out['confirms'] == []
 
 
 @needs_node
-@pytest.mark.parametrize('answer', [False, 'throw', None], ids=['no', 'throws', 'absent'])
+@pytest.mark.parametrize('answer', [NO, 'cancel', 'throw', 'Yes', None],
+                         ids=['no', 'cancelled', 'throws', 'not-the-exact-yes', 'absent'])
 def test_join_confirm_no_writes_nothing_spawns_once(tmp_path, answer):
-    """Confirm no, a throwing or absent confirm (review M7): "Not joined.", no intent file, no second spawn."""
+    """No, a cancelled, throwing or absent select, or any answer but the exact yes (review M7): "Not joined.", no
+    intent file, no second spawn."""
     pi = JoinPi(tmp_path, not_listed(), {'stdout': 'B'})
     ctx = tui(answer) if answer is not None else {'mode': 'tui'}
     out = pi.run([start(), command('r', ctx=ctx)], {'*': pi.reply()}, tty=(True, True))
-    assert out['confirms'] == ([] if answer is None else [[CONFIRM_TITLE, confirm_text()]])
+    assert out['selects'] == ([] if answer is None else asked()) and out['confirms'] == []
     assert add_flags(pi) == [False]
     assert not (pi.root / 'state' / 'join-intents').exists()
     assert out['notices'][1:] == [{'message': NOT_JOINED, 'level': None}] and out['sent'] == []
@@ -1490,7 +1507,7 @@ def test_join_add_refused_shows_its_line(tmp_path):
     """The --add run's result is final (review M3): its refusal is the error notice; no second confirm."""
     pi = JoinPi(tmp_path, not_listed(), {'stdout': 'This add needs /sinter-join typed in the Pi terminal.', 'exit': 2})
     out = run_confirmed_add(pi)
-    assert add_flags(pi) == [False, True] and len(out['confirms']) == 1
+    assert add_flags(pi) == [False, True] and len(out['selects']) == 1
     assert out['notices'][1:] == [{'message': 'This add needs /sinter-join typed in the Pi terminal.', 'level': 'error'}]
 
 
@@ -1508,7 +1525,7 @@ def test_join_add_path_needs_tui_mode(tmp_path, mode, has_ui):
     if has_ui:
         assert_no_add(pi, out)
     else:
-        assert pi.spawned() == [] and out['notices'] == [] and out['confirms'] == []
+        assert pi.spawned() == [] and out['notices'] == [] and out['confirms'] == [] and out['selects'] == []
 
 
 @needs_node
@@ -1543,7 +1560,7 @@ def test_join_run_shaped_role_no_confirm(tmp_path):
     """Review M3: a role external add would refuse (run-shaped) gets no confirm: the refusal alone."""
     pi = JoinPi(tmp_path, not_listed('j12-3'), {'stdout': 'B'})
     out = run_confirmed_add(pi, 'j12-3')
-    assert add_flags(pi) == [False] and out['confirms'] == []
+    assert add_flags(pi) == [False] and out['confirms'] == [] and out['selects'] == []
     assert out['notices'][1:] == [{'message': refusal('j12-3'), 'level': 'error'}]
 
 

@@ -25,7 +25,6 @@ const INTENTS_FOLDER = "join-intents";
 const ROLE_SHAPE = /^[a-z0-9-]{1,32}$/;
 const RUN_SHAPED = /^j[0-9]+-[0-9]+$/;
 const NONCE_BYTES = 32;
-const CONFIRM_TITLE = "Sinter";
 const NOT_JOINED = "Not joined.";
 const ADD_NEEDS_TERMINAL = "Adding a role needs the Pi terminal; in Zed/RPC the coordinator adds it.";
 
@@ -35,7 +34,7 @@ type CommandContext = {
   mode?: unknown;
   cwd?: unknown;
   model?: unknown;
-  ui?: { notify?: unknown; confirm?: unknown };
+  ui?: { notify?: unknown; select?: unknown };
   sessionManager?: { getSessionId?: unknown; getSessionFile?: unknown };
 };
 // timedOutMs: set when the run was killed at its timeout
@@ -203,11 +202,12 @@ function addPlace(ctx: CommandContext, link: BoardLink): { rowId: string; state:
   }
 }
 
-// review M7: title Sinter, the exact text as message; absent, throwing or anything but true = no
-async function confirmed(ctx: CommandContext, message: string): Promise<boolean> {
+// A select, never Pi's confirm: confirm preselects Yes, so a stray Enter in a window that took focus would add. "No"
+// first (preselected); only the exact yes option proceeds; absent, throwing, cancelled or anything else = no (review M7)
+async function confirmed(ctx: CommandContext, question: string, yes: string): Promise<boolean> {
   try {
-    if (typeof ctx.ui?.confirm !== "function") return false;
-    return (await ctx.ui.confirm(CONFIRM_TITLE, message)) === true;
+    if (typeof ctx.ui?.select !== "function") return false;
+    return (await ctx.ui.select(question, ["No", yes], { blockedKind: "permission" })) === yes;
   } catch {
     return false;
   }
@@ -246,7 +246,7 @@ async function offerAdd(config: Config, ctx: CommandContext, link: BoardLink, ro
     notify(ctx, ADD_NEEDS_TERMINAL);
     return undefined;
   }
-  if (!(await confirmed(ctx, `Add pi:${role} to ${project}'s board and join it?`))) {
+  if (!(await confirmed(ctx, `Add pi:${role} to ${project}'s board and join it?`, `Yes, add pi:${role}`))) {
     notify(ctx, NOT_JOINED);
     return undefined;
   }
@@ -265,7 +265,7 @@ async function offerAdd(config: Config, ctx: CommandContext, link: BoardLink, ro
 // j403: a plain join first; an unlisted role (exit 4) may then be added through offerAdd.
 function registerJoin(pi: ExtensionAPI, config: Config | undefined, link: BoardLink): void {
   pi.registerCommand("sinter-join", {
-    description: "Join the Sinter board as a role the coordinator added: /sinter-join <role>",
+    description: "Join the Sinter board as a role: /sinter-join <role> (in the Pi terminal it can add an unlisted role after a confirm)",
     handler: async (args: string, rawContext: unknown) => {
       const ctx = rawContext as CommandContext;
       // print mode (`pi -p`) has no UI: refused. RPC mode has one and a model's bash can start it too: no boundary
