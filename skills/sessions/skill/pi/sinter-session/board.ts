@@ -232,7 +232,7 @@ function writeIntent(state: string, rowId: string, role: string, nonce: string):
   }
 }
 
-// Exit 4 (role not listed): the add offered only where spec D1 allows, after the owner's confirm; the --add run's result is
+// Exit 4 (role not listed): the add offered only where spec D1 allows, after the user's confirm; the --add run's result is
 // final (review M3). undefined = told here already, nothing more to show.
 async function offerAdd(config: Config, ctx: CommandContext, link: BoardLink, role: string, refused: SpawnResult): Promise<SpawnResult | undefined> {
   const project = projectOf(refused);

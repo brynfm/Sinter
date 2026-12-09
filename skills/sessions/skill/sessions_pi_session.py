@@ -227,7 +227,8 @@ def _queue_notice(conn: store.Connection, coordinator: Coordinator, payloads: li
     """The coordinator's backlog item naming the add (spec: the detection control), from this row, keyed by the
     coordinator's conversation id as read_coordinator keys its queue (plan review I3)."""
     holder = outside._own_payload(payloads, coordinator.holder) or {}
-    owner_name = holder.get('name') if isinstance(holder.get('name'), str) and holder.get('name') else 'coordinator'
+    found = holder.get('name')
+    owner_name = found if isinstance(found, str) and found else 'coordinator'
     store.queue_work(conn, coordinator.holder, owner_name, store.key_of(conn, caller.row_id), caller.row_id, name,
                      ADD_TITLE.format(name=name), ADD_NOTICE.format(name=name, project=caller.project.name), stamp)
 
