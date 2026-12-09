@@ -392,7 +392,8 @@ def test_the_survey_offers_to_resume_an_unfinished_setup_before_the_branches():
     survey = survey_text()
     # j387 R9: step 1 writes the agreement, so the marker is an agreement absent or without a project part
     for mark in ('a line starting `Status: draft (` or `Status: v1 agreed`',
-                 '`.claude/rules/sessions.md` absent or without a project part (`## This project`) = an unfinished setup',
+                 '`.claude/rules/sessions.md` absent or without a project part (`## This project` absent, or only a `Declined roles:`'
+                 ' line) = an unfinished setup',  # 3b review: decline writes the heading
                  "= this setup's own (step 1 wrote it): never offered for removal",
                  "or beside step 1's scaffold with no design document yet",  # task review M1
                  'A resume in a new session registers it as the coordinator again', 'done ones checked, not redone',

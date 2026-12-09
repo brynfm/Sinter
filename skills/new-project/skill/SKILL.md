@@ -17,13 +17,15 @@ Nothing is made, moved, renamed or deleted before the survey and the user's yes.
      (`.claude/rules/sessions.md`, `.claude/session-roles/`, `.sinter/`, `docs/backup.md`), each with its date, code
      beside it or not. Say which look like an earlier setup (made in one burst, nothing since). Removal per item,
      only on yes. Unremoved, they make the folder read as an existing project. An agreement
-     (`.claude/rules/sessions.md`) without a project part (`## This project`) beside a design document with the resume
+     (`.claude/rules/sessions.md`) without a project part (`## This project` absent, or only a `Declined roles:` line)
+     beside a design document with the resume
      check's status line, or beside step 1's scaffold with no design document yet, = this setup's own (step 1 wrote it): never offered for removal;
    - candidate design documents (top two levels: `*.pdf`, `*.docx`, `*.md` with design, GDD, brief or spec in the
      name).
 
    Resume check: `docs/design/design.md` (or `docs/design/companion.md`) with a line starting `Status: draft (` or
-   `Status: v1 agreed`, and `.claude/rules/sessions.md` absent or without a project part (`## This project`)
+   `Status: v1 agreed`, and `.claude/rules/sessions.md` absent or without a project part (`## This project` absent,
+   or only a `Declined roles:` line)
    = an unfinished setup (any other `Status:` line: an adopted repo's own document, no resume). Offer to resume: the
    empty-folder steps, done ones checked, not redone (existing files never overwritten); `draft` -> step 2 at the
    first open section, at the depth in the status line; `v1 agreed` -> step 3 on; each step checks its own output
