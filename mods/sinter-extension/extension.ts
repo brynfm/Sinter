@@ -52,6 +52,8 @@ const FOCUS_CLAIM_RETRY_MS = 500 // j348 F4: a refused rename (a lock, a scanner
 const MOST_RAISED = 3 // at once; the mod already sums a crowd into one
 const STATE_TIMEOUT_MS = 15_000 // sessions.py state reads the records and the files: seconds at most
 const READY_TIMEOUT_MS = 15_000 // sessions.py ready --json reads the same, once per look while no board is found
+const READY_GAP_START_MS = 60_000 // the same answer twice running: the next ask waits this long, then doubles to the cap
+const READY_GAP_MAX_MS = 300_000
 // Close's fresh sessions.py board --json (final review M-d): 0.3 s, 84 kB measured 2026-11-24; can take seconds (git
 // lookups up to 5 s per idle review job), far past state's.
 const CLOSE_CHECK_TIMEOUT_MS = 60_000
@@ -166,12 +168,18 @@ class BoardView implements vs.WebviewViewProvider {
   declare stopAbove: string // j348 F1: the walk-up for a board stops below this folder (home)
   declare readyAsk: number // j387 R15: the latest ready run; an older one's answer is dropped
   declare lastReady: { project: string; ready: Ready | null } | null // the last answer: the next look starts from it
+  declare readyInFlight: string | null // the project a ready run is going for: no second run starts for it (5a m3)
+  declare readyAfter: number // no new ask for lastReady's project before this time (ms): the answer keeps being the same
+  declare readyGap: number // the wait that set readyAfter (0: none)
 
   constructor(stopAbove: string) {
     this.route = new OpenRoute()
     this.stopAbove = stopAbove
     this.readyAsk = 0
     this.lastReady = null
+    this.readyInFlight = null
+    this.readyAfter = 0
+    this.readyGap = 0
     this.view = null
     this.folder = null
     this.watched = []
@@ -234,7 +242,7 @@ class BoardView implements vs.WebviewViewProvider {
     const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
     const found = this.locate()
     // R15: a window on a folder above projects: its one set-up child's board, or the list of several.
-    const children = found ? [] : setUpChildren(roots, folder => fs.readdirSync(folder), p => fs.existsSync(p))
+    const children = this.searchChildren(roots, found)
     const folder = found || (children.length === 1 ? boardIn(children[0]) : null)
     const webview = this.view.webview
     if (!folder || !fs.existsSync(path.join(folder, 'index.html'))) {
@@ -261,6 +269,22 @@ class BoardView implements vs.WebviewViewProvider {
     this.watch(path.join(folder, 'board-data.js'), () => this.send(true))
     // The mod copies a new page in when it loads: show the new one.
     for (const file of PAGE_FILES) this.watch(path.join(folder, file), () => this.show())
+    // A board shown from the one set-up child below: a second child, or a board of the folder's own, changes the look.
+    if (!found) this.lookAgain = setTimeout(() => this.recheckChild(children[0]), LOOK_AGAIN_MS)
+  }
+
+  // j387 R15: set-up projects directly below the window's folders, only while no board is held or found above (5a m4: capped).
+  searchChildren(roots: string[], found: string | null): string[] {
+    return found ? [] : setUpChildren(roots, folder => fs.readdirSync(folder), p => fs.existsSync(p))
+  }
+
+  // The 30 s tick of a window showing a child's board: the same one child and no board of its own -> look again, else show.
+  recheckChild(child: string): void {
+    if (!this.view) return
+    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
+    const now = this.searchChildren(roots, this.locate())
+    if (now.length === 1 && now[0] === child) this.lookAgain = setTimeout(() => this.recheckChild(child), LOOK_AGAIN_MS)
+    else this.show()
   }
 
   // The same page is not set again: each set reloads the view, and the look comes every 30 s.
@@ -272,11 +296,19 @@ class BoardView implements vs.WebviewViewProvider {
 
   // j387 R15: `sessions.py ready --json` in the project, the failed items and fixes put on the waiting page. Exit 1 =
   // not ready, its answer read the same; any other failure (no Python, a timeout, other text): today's note alone.
+  // 5a m3: no second run while one is going for the project; while the answer stays the same, asks come further apart.
   askReady(project: string, waiting: Waiting): void {
+    if (this.readyInFlight === project) return
+    if (this.lastReady && this.lastReady.project === project && Date.now() < this.readyAfter) return
     const ask = ++this.readyAsk
+    this.readyInFlight = project
     const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
     const answer = (ready: Ready | null): void => {
       if (ask !== this.readyAsk) return
+      this.readyInFlight = null
+      const same = !!this.lastReady && this.lastReady.project === project && JSON.stringify(this.lastReady.ready) === JSON.stringify(ready)
+      this.readyGap = same ? Math.min(this.readyGap ? this.readyGap * 2 : READY_GAP_START_MS, READY_GAP_MAX_MS) : 0
+      this.readyAfter = Date.now() + this.readyGap
       this.lastReady = { project, ready }
       this.showWaiting({ ...waiting, ready })
     }

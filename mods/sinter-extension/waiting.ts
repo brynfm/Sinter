@@ -1,5 +1,5 @@
 // The board view's waiting page (no board found yet), kept apart from `vscode` so it can be tested with plain Node.
-// j387 R15: it names each failed `sessions.py ready --json` item and its fix, shown as text to copy (never run); a window
+// j387 R15: it names each failed `sessions.py ready --json` item and its fix, shown as text (never run; a fix needs a Claude session, not a bare terminal); a window
 // on a folder above projects shows its one set-up child, or lists several with "open the project's folder".
 'use strict'
 
@@ -21,6 +21,8 @@ type Failed = { item: string; fix: string | null }
 const AGREEMENT = ['.claude', 'rules', 'sessions.md'] // sessions_base AGREEMENT: a project set up for sessions
 const BOARD_PAGE = ['.claude', 'session-roles', 'dashboard', 'index.html'] // sessions_base board_page
 const IN_WORKTREE = /(^|[\\/])\.claude[\\/]worktrees([\\/]|$)/i // board.ts: an agent worktree is never searched
+
+const MAX_CHILD_NAMES = 300 // names probed per searched folder: two existsSync each
 
 const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every(v => typeof v === 'string')
 
@@ -54,8 +56,10 @@ const failedItems = (ready: Ready): { items: Failed[]; rest: string[] } => {
 }
 
 // Immediate child folders set up for sessions (agreement or board page), sorted; none from an agent worktree. Only a
-// root that is no project itself (no agreement) is searched: a window on a folder above projects (R15).
-const setUpChildren = (roots: string[], list: (folder: string) => string[], exists: (file: string) => boolean): string[] => {
+// root that is no project itself (no agreement) is searched: a window on a folder above projects (R15). At most `limit`
+// names per root are probed (sorted order): this runs on the extension host every look, a huge folder must not stall it.
+const setUpChildren = (roots: string[], list: (folder: string) => string[], exists: (file: string) => boolean,
+  limit: number = MAX_CHILD_NAMES): string[] => {
   const found: string[] = []
   for (const root of roots) {
     if (IN_WORKTREE.test(root) || exists(path.join(root, ...AGREEMENT))) continue
@@ -65,7 +69,7 @@ const setUpChildren = (roots: string[], list: (folder: string) => string[], exis
     } catch {
       continue // unreadable: nothing found there
     }
-    for (const name of [...names].sort()) {
+    for (const name of [...names].sort().slice(0, limit)) {
       if (name.startsWith('.')) continue
       const child = path.join(root, name)
       if (exists(path.join(child, ...AGREEMENT)) || exists(path.join(child, ...BOARD_PAGE))) found.push(child)
@@ -88,9 +92,9 @@ const fixHtml = (fix: string): string => {
 
 const LOOK_AGAIN = 'This view looks again every 30 seconds.'
 
-const noBoardNote = (folder: string | null): string => `<p><b>No session board yet.</b> The coordinator mod writes it into
-<code>${escapeHtml(folder || '.claude/session-roles/dashboard')}</code> in this workspace, from the session that
-holds the coordinator role. ${LOOK_AGAIN}</p>`
+const noBoardNote = (folder: string | null): string => `<p><b>No session board yet.</b> The coordinator writes it into
+<code>${escapeHtml(folder || '.claude/session-roles/dashboard')}</code> in this workspace: its mod, or
+<code>sessions.py board --publish --loop</code> run in the session that holds the coordinator role. ${LOOK_AGAIN}</p>`
 
 const childrenNote = (children: string[]): string => `<p><b>No session board in this folder.</b> It holds several
 projects set up for sessions. Open the project's folder to see its board:</p>
@@ -105,7 +109,7 @@ const readyNote = (ready: Ready, project: string | null, script: string | null):
   const named = script ? ` <code>sessions.py</code> is <code>${escapeHtml(script)}</code>.` : ''
   return `<p>Setup check (<code>sessions.py ready</code>)${where}: not ready.</p>
 <ul>${rows.join('')}</ul>${fixes}
-<p class="hint">Copy a fix into a terminal in that folder, or ask Claude there to run it.${named}</p>`
+<p class="hint">Run each fix in a Claude session in this project (a role's fix in that role's own session): <code>register</code> needs a Claude Code session, a bare terminal cannot do it.${named}</p>`
 }
 
 // No board folder yet, so no style.css to load: the board's tokens are written into the style below by

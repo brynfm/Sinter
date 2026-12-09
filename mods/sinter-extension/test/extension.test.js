@@ -2370,7 +2370,7 @@ test('waiting page: each failed ready item is named with its fix beside it, as t
     assert.ok(html.includes(`<li>${item}<br>fix: <code class="fix">${htmlText(NOT_READY.fixes[i])}</code></li>`), item))
   for (const passed of ['role tests', 'role security', 'role docs', 'role coordinator']) assert.ok(!html.includes(passed), passed)
   assert.match(html, /user-select: all/)
-  assert.match(html, /ask Claude there to run it/)
+  assert.match(html, /Claude session in this project/)
 })
 
 test('waiting page: a fix in the board above keeps its folder as text; a plain sentence is no command', () => {
@@ -2409,7 +2409,7 @@ test('waiting page: ready unavailable (no Python, a timeout, other text, a refus
   }
 })
 
-test('waiting page: a later failed run puts the note back; an answer overtaken by a newer run is dropped', () => {
+test('waiting page: a later failed run puts the note back', () => {
   fake.answer = exit1(JSON.stringify(NOT_READY))
   const v = open()
   assert.match(v.view.webview.html, /Setup check/)
@@ -2417,15 +2417,6 @@ test('waiting page: a later failed run puts the note back; an answer overtaken b
   v.view.webview.html = ''
   fake.providers.get('claudeBoard.view').show()
   assert.doesNotMatch(v.view.webview.html, /Setup check/)
-  fake.hold = true
-  fake.answer = exit1(JSON.stringify(NOT_READY))
-  fake.providers.get('claudeBoard.view').show()
-  const first = fake.held
-  fake.answer = { error: Object.assign(new Error('spawn python ENOENT'), { code: 'ENOENT' }), stdout: '' }
-  fake.providers.get('claudeBoard.view').show()
-  fake.held()
-  first()
-  assert.doesNotMatch(v.view.webview.html, /Setup check/, 'the older answer lost')
 })
 
 test('a folder above projects with one set-up child: its board is shown', () => {
@@ -2487,4 +2478,144 @@ test('waiting.js: setUpChildren skips an agent worktree root and an unreadable o
     '{"coordinator": "x", "page": "x", "roles": {"a": 1}, "fixes": []}', '{"coordinator": "x", "page": "x", "roles": {}, "fixes": [1]}'])
     assert.equal(parseReady(text), null, text)
   assert.deepEqual(parseReady(JSON.stringify(NOT_READY)), NOT_READY)
+})
+
+// ---- j387 final fix pass B: waiting page text, escaping, ready spawns, child search -------------------------------------
+
+const unavailable = { error: Object.assign(new Error('spawn python ENOENT'), { code: 'ENOENT' }), stdout: '' }
+const mockClock = () => {
+  for (const s of context.subscriptions) s.dispose()
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  context = makeContext()
+  activate(context)
+}
+
+test('waiting page text: a fix runs in a Claude session in this project, not a bare terminal; the board is also written by board --publish --loop (I1, M2)', () => {
+  fake.answer = exit1(JSON.stringify(NOT_READY))
+  const html = open().view.webview.html
+  assert.match(html, /Claude session in this project/)
+  assert.match(html, /role.s fix in that role.s own session/)
+  assert.doesNotMatch(html, /into a terminal/)
+  assert.ok(html.includes('<code>sessions.py board --publish --loop</code>'))
+  assert.match(html, /The coordinator writes it/)
+  assert.doesNotMatch(html, /mod writes it/)
+})
+
+test('waiting page: a role fix that is a sentence shows as text with no code span', () => {
+  const sentence = 'in the session that handles pm, say: register this session as the pm'
+  fake.answer = exit1(JSON.stringify({ coordinator: 'running', page: 'present', roles: { pm: 'missing' }, fixes: [sentence] }))
+  const html = open().view.webview.html
+  assert.ok(html.includes(`<li>role pm: missing<br>fix: ${htmlText(sentence)}</li>`))
+  assert.ok(!html.includes('class="fix">in the session'))
+})
+
+test('waiting.js: a hostile value in any field of the page is escaped (5a m1)', () => {
+  const { waitingHtml } = require('../waiting.js')
+  const hostile = '<img src=x onerror=1>&"'
+  const html = waitingHtml({
+    folder: hostile, project: hostile, script: hostile, children: [],
+    ready: { coordinator: hostile, page: 'missing', roles: { [hostile]: 'missing' }, fixes: [hostile, `in ${hostile}: sessions.py ${hostile}`, hostile] },
+  })
+  assert.ok(!html.includes('<img'), 'no raw tag from a field')
+  assert.ok(html.includes('&lt;img src=x onerror=1&gt;&amp;&quot;'))
+  const several = waitingHtml({ folder: null, children: [hostile, 'b'] })
+  assert.ok(!several.includes('<img'), 'no raw tag from a child')
+  const unpaired = waitingHtml({ folder: hostile, ready: { coordinator: 'missing', page: 'present', roles: {}, fixes: [hostile, hostile] }, project: hostile, script: hostile })
+  assert.ok(!unpaired.includes('<img'))
+})
+
+test('waiting page: coordinator declined and page n/a (and declined roles) render no setup check (5a m2)', () => {
+  fake.answer = exit1(JSON.stringify({ coordinator: 'declined', page: 'n/a', roles: { coordinator: 'declined', pm: 'declined', docs: 'declined' }, fixes: [] }))
+  const html = open().view.webview.html
+  assert.match(html, /No session board yet/)
+  assert.doesNotMatch(html, /Setup check|fix:|Fixes:/)
+})
+
+test('waiting page: no second ready run starts while one is in flight for the same project (5a m3)', () => {
+  fake.hold = true
+  fake.answer = exit1(JSON.stringify(NOT_READY))
+  const v = open()
+  const provider = fake.providers.get('claudeBoard.view')
+  provider.show()
+  provider.show()
+  assert.equal(readyRuns().length, 1, 'one run in flight')
+  fake.held()
+  assert.match(v.view.webview.html, /Setup check/)
+  provider.show()
+  assert.equal(readyRuns().length, 2, 'the next look asks again once the run ended')
+})
+
+test('waiting page: an answer for a project the window no longer shows is dropped when a newer ask is for another project', () => {
+  const other = path.join(root, 'other')
+  fs.mkdirSync(other)
+  fake.hold = true
+  fake.answer = exit1(JSON.stringify(NOT_READY))
+  const v = open()
+  const first = fake.held
+  fake.roots = [other]
+  fake.answer = unavailable
+  fake.providers.get('claudeBoard.view').show()
+  assert.equal(readyRuns().length, 2, 'another project asks at once')
+  fake.held()
+  first()
+  assert.doesNotMatch(v.view.webview.html, /Setup check/, 'the older answer lost')
+})
+
+test('waiting page: while the ready answer stays the same the next asks come further apart; a changed answer starts over (5a m3)', (t) => {
+  mockClock()
+  t.after(() => mock.timers.reset())
+  fake.answer = exit1(JSON.stringify(NOT_READY))
+  open()
+  const runsAfter = seconds => { mock.timers.tick(seconds * 1000); return readyRuns().length }
+  assert.equal(readyRuns().length, 1) // t=0
+  assert.equal(runsAfter(30), 2) // t=30: answer unchanged -> next ask no sooner than 60 s later
+  assert.equal(runsAfter(30), 2) // t=60: held back
+  assert.equal(runsAfter(30), 3) // t=90: unchanged again -> 120 s gap
+  assert.equal(runsAfter(30), 3) // t=120
+  assert.equal(runsAfter(30), 3) // t=150
+  assert.equal(runsAfter(30), 3) // t=180
+  fake.answer = exit1(JSON.stringify({ ...NOT_READY, coordinator: 'missing' }))
+  assert.equal(runsAfter(30), 4) // t=210: asks, the answer changed -> back to every look
+  assert.equal(runsAfter(30), 5) // t=240
+})
+
+test('waiting.js: setUpChildren looks at no more than its cap of names in one folder (5a m4)', () => {
+  const { setUpChildren } = require('../waiting.js')
+  const names = Array.from({ length: 1000 }, (_, i) => `p${String(i).padStart(4, '0')}`)
+  const checked = []
+  const exists = file => { checked.push(file); return file.includes(path.join('p0001', '.claude', 'rules')) || file.includes(path.join('p0999', '.claude', 'rules')) }
+  assert.deepEqual(setUpChildren(['up'], () => names, exists), [path.join('up', 'p0001')])
+  assert.ok(checked.length <= 2 * 300 + 1, `${checked.length} probes`)
+  assert.deepEqual(setUpChildren(['up'], () => names, exists, 1000), [path.join('up', 'p0001'), path.join('up', 'p0999')], 'a given cap is kept')
+})
+
+test('a window showing its one set-up child looks again on the 30 s tick: a second child changes it to the list (5a m5)', (t) => {
+  mockClock()
+  t.after(() => mock.timers.reset())
+  const provider = fake.providers.get('claudeBoard.view')
+  setUp(path.join(root, 'acme'), true)
+  const v = open()
+  assert.equal(v.view.webview.options.enableScripts, true)
+  const shows = mock.method(provider, 'show')
+  mock.timers.tick(30_000)
+  assert.equal(shows.mock.calls.length, 0, 'nothing changed: the board is not reloaded')
+  setUp(path.join(root, 'beta'))
+  mock.timers.tick(30_000)
+  assert.equal(shows.mock.calls.length, 1)
+  assert.equal(v.view.webview.options.enableScripts, false)
+  assert.match(v.view.webview.html, /several/)
+})
+
+test('a window showing its one set-up child follows the board once the folder has its own (5a m5)', (t) => {
+  mockClock()
+  t.after(() => mock.timers.reset())
+  const provider = fake.providers.get('claudeBoard.view')
+  setUp(path.join(root, 'acme'), true)
+  const v = open()
+  const shows = mock.method(provider, 'show')
+  setUp(root)
+  writeBoard()
+  mock.timers.tick(30_000)
+  assert.equal(shows.mock.calls.length, 1)
+  assert.equal(v.view.webview.options.localResourceRoots[0].fsPath, dashboard())
 })
