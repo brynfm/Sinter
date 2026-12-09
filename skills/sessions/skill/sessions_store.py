@@ -23,7 +23,7 @@ from typing import Any
 import sessions_next as next_lines
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
@@ -343,13 +343,26 @@ _MERGES = (
         merge_id INTEGER REFERENCES merges(id))""",
 )
 
+# Schema 19 (j404): an opened session's own sessions columns; logic in sessions_opened_store (this file's line budget).
+_OPENED = ('parent INTEGER', "opened_state TEXT CHECK (opened_state IN ('opening', 'running'))", 'opened_at TEXT',
+           "opened_route TEXT CHECK (opened_route IN ('vscode', 'console'))", 'opened_model TEXT')
+
+
+def _opened() -> Any:
+    import sessions_opened_store  # lazy: it imports this module
+    return sessions_opened_store
+
+
+def _opened_columns(conn: Connection) -> None:
+    _opened().add_columns(conn, _OPENED)
+
 
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
     5: _PROJECT_DOCS, 6: _ASK_FIELDS, 7: _AGENTS, 8: _ASK_REMOTE, 9: _PROJECT_RANK, 10: _JOB_AGENT_LEVEL,
     11: _JOB_FACTS, 12: (_per_job_blocks,), 13: (_decisions,), 14: (_key_flag,), 15: (_ask_log,),
-    16: (_rebuild_jobs_v17, *_INBOX), 17: _MERGES}
+    16: (_rebuild_jobs_v17, *_INBOX), 17: _MERGES, 18: (_opened_columns,)}
 
 
 class StoreError(Exception):
@@ -510,6 +523,7 @@ def create(conn: Connection) -> None:
         _rebuild_jobs_v17(conn)  # the upgrade's own step: a fresh table and an upgraded one alike
         for statement in (*_INBOX, *_MERGES):
             conn.execute(statement)
+        _opened_columns(conn)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
 
@@ -770,6 +784,7 @@ def _merge(conn: Connection, gone: int, into: int, stamp: str, carried_asks: Map
     conn.execute('UPDATE OR IGNORE usage SET session = ? WHERE session = ?', (into, gone))  # the newer reading stays
     for table in ('statuses', 'waits', 'starts', 'asks', 'ask_answers', 'usage', 'agents'):
         conn.execute(f'DELETE FROM {table} WHERE session = ?', (gone,))
+    _opened().repoint_parents(conn, gone, into)  # j404: its children follow; its parent and state carry over
     conn.execute('DELETE FROM sessions WHERE id = ?', (gone,))
 
 
@@ -901,6 +916,7 @@ def write_session(conn: Connection, payload: Mapping, stamp: str, previous_id: s
                       payload.get('cwd') or '', payload.get('updatedAt') or '', payload.get('askLast') or 0,
                       json.dumps(done), json.dumps(extra) if extra else None, key))
         _write_former(conn, key, conversation_id, payload.get('formerIds') or [], stamp)
+        _opened().mark_running(conn, key)  # j404: an opened row's register; parent and opened_* never touched
         status = payload.get('status')
         conn.execute('DELETE FROM statuses WHERE session = ?', (key,))
         if isinstance(status, Mapping):
@@ -1113,6 +1129,7 @@ def forget_session(conn: Connection, conversation_id: str, stamp: str) -> list[s
         conn.execute('UPDATE projects SET lead = NULL WHERE lead = ?', (key,))  # D10: a forgotten lead leads nothing
         conn.execute("UPDATE sessions SET has_file = 0, note = NULL, pid = NULL, proc_start = NULL, "
                      "queue_done = '[]', extra = NULL WHERE id = ?", (key,))
+        _opened().clear_opened(conn, key)  # j404: no parent, no state: nests nothing, holds no name
     return freed
 
 

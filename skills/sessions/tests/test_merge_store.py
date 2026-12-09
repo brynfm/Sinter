@@ -50,7 +50,7 @@ def test_upgrade_17_to_18_runs_the_step(tmp_path):
     finally:
         old.close()
     with sessions._writing(project(tmp_path)) as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 18 == store.SCHEMA_VERSION
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         upgraded = table_sql(conn)
     assert set(upgraded) == set(TABLES)
     fresh = store.connect(tmp_path / 'fresh' / store.DB_NAME)
@@ -61,7 +61,7 @@ def test_upgrade_17_to_18_runs_the_step(tmp_path):
         assert table_sql(fresh) == upgraded
     finally:
         fresh.close()
-    assert list((db(tmp_path).parent / 'backup').glob('pre-v18-*.db'))
+    assert list((db(tmp_path).parent / 'backup').glob(f'pre-v{store.SCHEMA_VERSION}-*.db'))
 
 
 def test_record_merge_and_lookup(tmp_path):

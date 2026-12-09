@@ -84,6 +84,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_base               constants, errors, time stamps; Claude Code's records: processes, transcripts, warmth
     sessions_files              project root, each session's own file, the database scope a command writes in
     sessions_store              the database, sessions.db
+    sessions_opened_store       opened sessions' rows: parent, opening -> running, merge, forget, stale (j404)
     sessions_agreement          the agreement's parts and rendering
     sessions_coordination       the coordinator's file: day, grants, usage budget, queue
     sessions_accounts           Claude accounts by weekly reset: the machine-wide registry, in use, prompts, requests

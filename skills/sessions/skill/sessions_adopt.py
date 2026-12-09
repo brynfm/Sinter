@@ -19,6 +19,7 @@ from sessions_directory import build_directory, Directory, find_caller, _identit
 from sessions_resolve import resolve_session
 from sessions_state import OLD_STATE_NAME, state_dir
 from sessions_handover import _write_own
+from sessions_opened_store import forget_unstarted
 
 NAMES_FREE = 'names {names} are free again'  # forget of a merge target: its retired names (spec M7, R10)
 
@@ -214,7 +215,14 @@ def run_forget(root: Path, env: Mapping[str, str], now: datetime, session: str |
     caller = _session_caller(root, env)
     directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(caller.root)
-    who = _closed_target(root, directory, files, session or '')
+    try:
+        who = _closed_target(root, directory, files, session or '')
+    except Refusal:  # j404: an opened session that never registered has no file
+        unstarted = forget_unstarted(caller.root, session or '', directory.aliases, _stamp(now))
+        if unstarted is None:
+            raise
+        print(f'Forgot {unstarted}: it never started.')
+        return 0
     now_id = directory.aliases.get(who.session_id)
     own = files.get(caller.session_id)
     # A copy adopt could not delete (review D4): this conversation holds its role in its own file already.

@@ -28,7 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
-SCHEMA_EXPECTED = 18  # sessions_store.SCHEMA_VERSION: another schema -> no output
+SCHEMA_EXPECTED = 19  # sessions_store.SCHEMA_VERSION: another schema -> no output
 PREFIX_FILE = Path(__file__).with_name('ag-command.json')  # the plugin's own copy (D1); the Claude tree's never read
 LOCK_WAIT_S = 0.2  # spec D5 proposals
 LOCK_STALE_S = 10.0  # > the hooks.json timeout: a killed hook's lock clears soon
