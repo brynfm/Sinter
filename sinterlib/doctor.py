@@ -33,6 +33,10 @@ ENTRY_CAP = 1000
 REPO_NAME_CAP = 50
 EXTENSION_GLOB = 'anthropic.claude-code-*'
 SYSTEMS = {'win32': 'windows', 'linux': 'linux', 'darwin': 'macos'}
+SURFACE_VARIABLE = 'CLAUDE_CODE_ENTRYPOINT'  # set by Claude Code in its sessions' environment
+SURFACES = {'cli': 'CLI', 'vscode': 'VS Code', 'claude-vscode': 'VS Code', 'desktop': 'Desktop Code tab',
+            'claude-desktop': 'Desktop Code tab'}
+SDK_PREFIX = 'sdk-'  # sdk-ts, sdk-py, sdk-cli: the Agent SDK
 
 
 def run_tool(args: list[str], env: Mapping[str, str] | None, timeout: float) -> Ran | None:
@@ -139,6 +143,15 @@ def _claude(probes: Probes) -> dict:
 def _code(probes: Probes) -> dict:
     path = probes.which('code')
     return {'present': bool(path), 'path': posix(path) if path else None}
+
+
+def _surface(probes: Probes) -> dict:
+    """Which Claude surface runs doctor (j387 5b): the entrypoint as-is, plus a plain name."""
+    value = probes.env.get(SURFACE_VARIABLE) or None
+    if value is None:
+        return {'entrypoint': None, 'name': 'not in a Claude session'}
+    name = SURFACES.get(value) or ('Agent SDK' if value.startswith(SDK_PREFIX) else f'unknown ({value})')
+    return {'entrypoint': value, 'name': name}
 
 
 def _read_json(path: Path):
@@ -437,6 +450,7 @@ def survey(sinter: Path, probes: Probes) -> dict:
         'git': _git(probes),
         'claude': _claude(probes),
         'code': _code(probes),
+        'surface': _surface(probes),
         'sandbox': config.sandbox_source(probes.env),
         'marketplace_policy': _marketplace_policy(),
         'sinter': _sinter(probes, sinter, claude),

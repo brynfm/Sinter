@@ -643,8 +643,8 @@ def test_doctor_on_an_empty_config_dir_exits_0_and_prints_one_object(tmp_path, m
     assert code == 0
     found = json.loads(out)
     assert found['claude_dir']['exists'] is False and found['claude_dir']['record_machine'] is None
-    assert set(found) == {'os', 'python', 'git', 'claude', 'code', 'sandbox', 'marketplace_policy', 'sinter',
-                          'claude_dir', 'folders', 'memory', 'antigravity'}
+    assert set(found) == {'os', 'python', 'git', 'claude', 'code', 'surface', 'sandbox', 'marketplace_policy',
+                          'sinter', 'claude_dir', 'folders', 'memory', 'antigravity'}
 
 
 # antigravity block (j56 D5)
@@ -673,8 +673,8 @@ def test_doctor_old_keys_unchanged(tmp_path, monkeypatch):
     made, _ = probes(tmp_path, monkeypatch)
     before = doctor.survey(a_zip(tmp_path), made)
     assert list(before)[-1] == 'antigravity'
-    assert set(before) == {'os', 'python', 'git', 'claude', 'code', 'sandbox', 'marketplace_policy', 'sinter',
-                           'claude_dir', 'folders', 'memory', 'antigravity'}
+    assert set(before) == {'os', 'python', 'git', 'claude', 'code', 'surface', 'sandbox', 'marketplace_policy',
+                           'sinter', 'claude_dir', 'folders', 'memory', 'antigravity'}
     (made.home / '.gemini' / 'config' / 'plugins' / 'sinter').mkdir(parents=True)
     (made.home / '.gemini' / 'sinter').mkdir(parents=True)
     (made.home / '.gemini' / 'sinter' / 'installed.json').write_text('{"machine": "m"}', encoding='utf-8')
@@ -1045,3 +1045,22 @@ def test_memory_main_tree_matches_sessions_main_tree(tmp_path):
     for folder in (main, absolute, relative, no_commondir, not_gitdir, plain):
         assert doctor_memory.main_tree(folder) == theirs(folder), folder.name
     assert doctor_memory.main_tree(absolute) == main
+
+
+# surface (j387 5b): CLAUDE_CODE_ENTRYPOINT as-is, plus a plain name where known
+
+@pytest.mark.parametrize('value, name', [('cli', 'CLI'), ('vscode', 'VS Code'), ('claude-vscode', 'VS Code'),
+                                         ('desktop', 'Desktop Code tab'), ('claude-desktop', 'Desktop Code tab'),
+                                         ('sdk-py', 'Agent SDK'), ('sdk-ts', 'Agent SDK'),
+                                         ('something-new', 'unknown (something-new)')])
+def test_surface_shows_the_entrypoint_and_its_plain_name(tmp_path, monkeypatch, value, name):
+    made, _ = probes(tmp_path, monkeypatch, env={'CLAUDE_CODE_ENTRYPOINT': value})
+    assert doctor.survey(a_zip(tmp_path), made)['surface'] == {'entrypoint': value, 'name': name}
+
+
+def test_surface_unset_is_not_in_a_claude_session(tmp_path, monkeypatch):
+    made, _ = probes(tmp_path, monkeypatch)
+    found = doctor.survey(a_zip(tmp_path), made)
+    assert found['surface'] == {'entrypoint': None, 'name': 'not in a Claude session'}
+    keys = list(found)
+    assert keys.index('surface') == keys.index('code') + 1
