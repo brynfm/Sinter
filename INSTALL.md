@@ -51,6 +51,9 @@ first"); leave it out everywhere else. An example, placeholders in angle bracket
    Sinter skill you edited, leave it out of `skills`. A local list laid over a kind adds to or drops from the kind's
    lists with `<key>_add` and `<key>_remove` (for example `"skills_remove": ["redesign-page"]`), so later additions
    to the kind still reach you. They work only for lists the kind has, and an item named in both ends up removed.
+   Core pieces (skills `sessions`, `new-project`, `knowledge`, `testing`, `backup`; mods `guard`, `coordinator`; the
+   extension `sinter.sinter`): keep them. The session team, its checks and the board rest on them; leave one out only
+   when the user asks, after saying what it loses.
    Your own skills, hooks and agents are never touched; after the
    apply, run `keep-local "<path>"` for each. The apply also installs the VS Code extensions the machine needs
    (`vscode_extensions`) and lists the others as `extra`: those are yours, never removed for Sinter. `--remove-extension
@@ -136,10 +139,14 @@ since the end state was taken (`CLEAN_AFTER_DAYS` in `sinterlib/migrate_end.py`)
 
 ## Claude chat
 
-Claude chat (claude.ai in a browser, the Claude desktop app) and Claude Code on the web take Sinter as a pack of its
-skills. Build the pack: `python sinter.py chat-pack` in a clone writes a `sinter-chat-<date>-<commit>` folder next to
+Claude chat (claude.ai in a browser, the Claude desktop app's Chat tab) and Claude Code on the web take Sinter as a
+pack of its skills. Build the pack: `python sinter.py chat-pack` in a clone writes a `sinter-chat-<date>-<commit>` folder next to
 the Sinter folder. Install it as its `HOW-TO.md` (`chat/HOW-TO.md` here) says; that file also lists the skills and what
 to turn on in chat first. A Claude Code cloud session can also take the skills by install, as the next section says.
+
+The desktop app's Code tab is Claude Code, not chat: it takes the full install above. Its board opens in a browser;
+where the coordinator mod does not write it, step 5's `sessions.py board --publish --loop` does. Whether the mod loads
+in the Code tab is not yet checked.
 
 ## Claude Code cloud sessions
 

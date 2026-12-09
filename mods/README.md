@@ -31,7 +31,9 @@ handing each other work).
   everything. See "Screen share" below.
 - **sinter-extension**: one VS Code extension, `sinter.sinter`: the session board in the secondary side bar, and Sinter, a
   colour theme in the board's palette, with JetBrains Mono. It runs where Claude Code runs (on a remote host,
-  there); the fonts go where VS Code runs.
+  there); the fonts go where VS Code runs. The board is one page, `<project>/.claude/session-roles/dashboard/index.html`
+  (workspace style: the folder's), written by the coordinator: VS Code shows it in Sinter's side bar; elsewhere (a
+  terminal, the desktop app's Code tab) open it in a browser; never build another.
 
 ## Needs
 

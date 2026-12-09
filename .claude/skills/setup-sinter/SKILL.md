@@ -74,13 +74,13 @@ b. Projects folder `<root>`. List doctor's `.folders[].path` with `.folders[].wh
    now. Sandboxed: hand them `mkdir -p "<root>"` as its own command for their terminal; wait until they say it ran.
 c. VS Code: "Is VS Code on this machine, or on another (Remote-SSH)?" Another = `"remote": true` (fonts install
    where the window is: INSTALL.md step 6). Extensions: the template's `vscode_extensions` (Sinter's `sinter.sinter`,
-   `anthropic.claude-code`); any other id in the template: ask.
+   `anthropic.claude-code`); any other id in the template: ask. No VS Code (a terminal, Desktop's Code tab): keep the
+   list (installs nothing there); the board opens in a browser (step 7).
 d. Mods (plugins path only; copies path: none run, skip), one question: `guard` yes (agent context cap);
-   `coordinator` when they will run several sessions on one project; `screen-share` when they present. With
+   `coordinator` yes (session board, pacing the team; recommend it); `screen-share` when they present. With
    coordinator: ask for heavy programs (pauses heavy work while one runs); none = left out.
-e. Preferences: ONE message, the seven below as a list, each with its line and a recommendation (keep, unless it
-   clashes with how they work), ending "Reply with the ones to drop, or say keep them all." A dropped rule leaves
-   `rules`.
+e. Preferences: ONE message, the seven below as a list, each with its line. Recommend keeping all: Sinter's checks and
+   reviews assume them. End "Reply with the ones to drop, or say keep them all." A dropped rule leaves `rules`.
    - `working-with-the-user`: process weighed by risk, usable steps, reviews launched unasked.
    - `writing`: docs Claude reads are terse, for Claude; text for people plain.
    - `languages`: of h's languages, which by where code runs.
@@ -129,16 +129,8 @@ or policy line may come first) and a count of adds. `extra` VS Code lines = thei
 alone; never offer `--remove-extension`. Any `remove` or `replace` line on a first install: Stop section.
 Plugins path: check the plan's `sinter-mods` marketplace path is `<sinter>/mods`.
 
-Existing config: each `edited ... (no record)` line = theirs differs from Sinter's. Ask per item, then re-plan:
-- A setting (`settings:<key>`): take Sinter's (`--discard <id>`); or keep theirs by writing their value into the local
-  list's `settings`; or leave Sinter's key out with `settings_remove`. A list (such as
-  `permissions.additionalDirectories`): offer their entries plus Sinter's, written into the local list's `settings`.
-- A file Sinter manages (CLAUDE.md, a Sinter skill they edited): `--discard <id>` (the old file goes to the backup folder
-  the apply prints), or drop that skill from the local list's `skills`. CLAUDE.md is written from rules, then
-  `<.claude_dir.path>/sinter/own.md` when present (theirs; install never writes it): to keep their text, move it to
-  own.md, then `--discard CLAUDE.md`; say the old file's backup is `<.claude_dir.path>/sinter/backup/<time>/CLAUDE.md`.
-- Their own items Sinter does not ship (a skill, hook, agent: not in the plan) are never touched; after the apply they
-  become `keep-local "<path>"` (step 6).
+Existing config: an `edited ... (no record)` line = theirs differs from Sinter's: read `existing-config.md` beside this
+file, ask per item, re-plan.
 
 Run, once the plan shows no unanswered `edited` line:
 - Not sandboxed: on yes, step 5's plan command plus `--apply` and each `--discard <id>`.
@@ -156,7 +148,8 @@ Run, once the plan shows no unanswered `edited` line:
   step 5).
 - `N userConfig options not yet set` after a plugin install: optional settings, nothing to do now (`/plugin configure
   <plugin>` later); say so.
-- VS Code: "Developer: Reload Window" in each window, once, after the plugins (not at the apply's reload line).
+- Reload once, after the plugins (not at the apply's reload line): VS Code "Developer: Reload Window" in each window;
+  a terminal or Desktop's Code tab: a new session (`/reload-plugins` can miss a new mod).
 - `<py> "<sinter>/sinter.py" status` until it reads "This machine matches Sinter.". Each `here but unknown to Sinter` path
   (their own skills, hooks, agents) they keep: `<py> "<sinter>/sinter.py" keep-local "<path>"` (sandboxed: their terminal).
   `recorded but missing here: settings:...`: INSTALL.md step 7.
@@ -179,5 +172,10 @@ commands it printed; hand those to the user), then step 6. Anything left unexpla
 One paragraph to the user: what was installed (rules kept, mods or copies, skills); projects go in `"<root>"`; update:
 - a clone: `git -C "<sinter>" pull`, then `<py> "<sinter>/sinter.py" install --harness claude`, read it, then `--apply`;
 - a zip: rename the old folder away, unpack the new zip at the same path (the install records that path), then the
-  same two install commands;
-and that in a project folder, the `new-project` skill sets the project up.
+  same two install commands.
+Then, each its own line:
+- Why a team of sessions, honestly: README, "What the session team costs and buys" (one line from it; the full set is
+  the default, any piece declinable).
+- Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the
+  coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build another.
+- "Start your first project now: say "new project" in an empty folder." An existing project: `/sessions` there.

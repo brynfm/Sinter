@@ -61,14 +61,26 @@ install plan.
 
 Claude Code on the web (`CLAUDE_CODE_REMOTE=true`) keeps no folder between sessions, so there is nothing to ask: an
 install lasts one session, and INSTALL.md, "Claude Code cloud sessions" says how to repeat it. For Claude chat
-(claude.ai and the desktop app), see INSTALL.md, "Claude chat". Any other agent: read [AGENTS.md](AGENTS.md). The whole
-install, step by step, is in [INSTALL.md](INSTALL.md).
+(claude.ai and the desktop app's Chat tab), see INSTALL.md, "Claude chat". The desktop app's Code tab is Claude Code:
+it takes the full install, as a terminal does. Any other agent: read [AGENTS.md](AGENTS.md). The whole install, step by
+step, is in [INSTALL.md](INSTALL.md).
+
+## What the session team costs and buys
+
+Sinter runs a project as a team of Claude sessions, each owning one part, with a coordinator pacing them. It does not
+promise lower token use: each session carries its own instructions, so total use can be higher than one long chat. What
+it buys: each session's context stays on its own part instead of filling with everything; tests, security and backups
+have an owner from the first day instead of after something breaks; you open each session once, then the coordinator
+passes work between them; jobs, decisions and handovers are recorded, so work survives restarts and new chats.
+Preliminary measurements suggest it holds up at scale: over 28 days to 2026-12-07 on one machine, a game project's 20
+working sessions finished 789 jobs (about 200 a week), and Sinter's own 5 sessions finished 248. You can decline any
+session; the default is the full team because one added later rarely gets added.
 
 ## What it gives you
 
 - A team of sessions. A new project starts with a coordinator, a project manager and sessions for tests, security and
   backup, plus sessions for the parts its stack needs. Each keeps its own context, and they hand work to each other.
-  A session board in VS Code shows what each one is doing and what needs you.
+  A session board shows what each one is doing and what needs you: in VS Code's side bar, elsewhere in a browser.
 - Checks that prove work done. Builds, tests and gates run before anything is called finished. Tests run when a change
   could affect them, and the full suite runs at milestones such as a merge or a release.
 - Review gates. Specs, plans and finished work get independent reviews, and the effort scales with the risk: history,
@@ -97,8 +109,8 @@ install, step by step, is in [INSTALL.md](INSTALL.md).
 - Benchmarks: the owner's kit in `benchmark/` for measuring what Sinter costs and whether a change improved it. A clone
   has it; a zip leaves it out.
 
-The full setup runs in Claude Code, in a terminal or VS Code, on Windows, macOS and Linux, Coder workspaces included.
-Claude chat (claude.ai and the desktop app) and Claude Code on the web get its skills as a pack, and Google Antigravity
+The full setup runs in Claude Code, in a terminal, VS Code or the Claude desktop app's Code tab, on Windows, macOS and
+Linux, Coder workspaces included. Claude chat (claude.ai and the desktop app's Chat tab) and Claude Code on the web get its skills as a pack, and Google Antigravity
 gets its skills and rules.
 
 ## Where it runs
@@ -106,8 +118,9 @@ gets its skills and rules.
 | Where | Rules | Skills | Sessions | Mods | How to install |
 | --- | --- | --- | --- | --- | --- |
 | Claude Code in a terminal or VS Code (Windows, macOS, Linux) | Yes | Yes | Yes | Yes | "Install" below |
+| Claude desktop app, Code tab | Yes | Yes | Yes | Yes; whether the coordinator mod loads there is not yet checked | "Install" below. The board opens in a browser; without the coordinator mod, `sessions.py board --publish --loop` in the coordinator's session writes it |
 | Claude Code on the web | As the working-habits skill (not yet checked live) | Most | No | No | Build the pack with `python sinter.py chat-pack` in a clone, then chat/HOW-TO.md. Or `sinter.py install --machine cloud` from the environment's setup script: INSTALL.md, "Claude Code cloud sessions" |
-| Claude chat (claude.ai, desktop app) | Pasted into a Project, and the working-habits skill | Most | No | No | Build the pack with `python sinter.py chat-pack` in a clone, then chat/HOW-TO.md |
+| Claude chat (claude.ai, desktop app's Chat tab) | Pasted into a Project, and the working-habits skill | Most | No | No | Build the pack with `python sinter.py chat-pack` in a clone, then chat/HOW-TO.md |
 | Coder workspaces (Linux) | Yes | Yes | Yes | Yes | INSTALL.md, "Coder workspaces" |
 | Google Antigravity | Most, in one AGENTS.md | Most | No | A guard only (stops bare `python` and whole-drive searches; not yet checked live) | INSTALL.md, "Google Antigravity" |
 
@@ -116,16 +129,16 @@ chat/HOW-TO.md lists the chat skills, and INSTALL.md lists what Antigravity leav
 
 ## Using it
 
-Open Claude Code in a project and talk to it as usual. To work with several sessions, run `/sessions` in one: it sets
-the project up, suggests which sessions to start and makes one the coordinator. Name each session after its part.
+A project runs as a team from its first day. In an empty folder, say "new project": the `new-project` skill sets up the
+coordinator and the session board from the start, then the project's checks, the core sessions (project manager,
+tests, security, backup) and the sessions its stack needs. In an existing project, run `/sessions`: it sets the project
+up, makes one session the coordinator and names the sessions to open. Name each session after its part.
+`sessions.py ready` says whether the set is complete and what to run for a missing piece.
 
 The VS Code side bar holds the session board, which shows each session, what it is doing and what needs you. Buttons in
 its toolbar open the board in a browser and open the roadmap page. That page shows what finished and when, what is
 active and what comes next, by project. `sessions.py roadmap` writes it, and a project manager session groups the tasks
-and sets their order.
-
-For a new project, say so in an empty folder: the `new-project` skill sets it up with its checks first, then the
-session board and the sessions the project needs.
+and sets their order. Without VS Code, open `<project>/.claude/session-roles/dashboard/index.html` in a browser.
 
 ## Install
 
@@ -139,8 +152,8 @@ session board and the sessions the project needs.
    to `Sinter-2026-10-30-abc1234/Sinter/`, so open the inner `Sinter` folder. GitHub's Download ZIP, unpacked with Windows'
    Extract All, gives `Sinter-main/Sinter-main/`: open the inner one there too.
 4. Say "set up Sinter on this machine". The session checks the machine first and changes nothing until you answer. It
-   asks one thing at a time: where your projects live, VS Code, the mods, which of Sinter's working preferences to
-   keep. Then it shows the install plan and runs it on your yes. If your Bash is sandboxed, it gives you one command to
+   asks one thing at a time: where your projects live, VS Code, the mods (all recommended), which of Sinter's working
+   preferences to keep (keeping all is recommended). Then it shows the install plan and runs it on your yes. If your Bash is sandboxed, it gives you one command to
    run in your own terminal instead.
 
 The same install step by step, for a machine with no session to run it or an AI session asked to follow it:
