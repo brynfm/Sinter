@@ -177,6 +177,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_merge_apply        merge --apply: snapshot, one transaction, commit, then the files (j219)
     sessions_pi_state           pi: Pi workers' machine state: {pi_state}, models.json, ledger, start lock, run
                                 claims and liveness, provider spend, reconcile (j240)
+    sessions_pi_spend           pi: paid spend per provider: month total (workers + Pi sessions), levels, the level file (j402)
     sessions_pi_local           pi local: local-model provider records, URL and key rules, checksum, drift check (j272)
     sessions_pi_local_cli       pi local: setup, start, stop, status: records, key, Pi's provider, measure (j272)
     sessions_pi_local_fetch     pi local fetch: one file over https, size + yes, disk floor, resume, sha256, unzip (j272)
