@@ -23,7 +23,7 @@ import sessions_store as store  # beside this script: the project's sessions dat
 from outside_hook_core import ROW_ID as OUTSIDE_ROW_ID
 from sessions_base import (
     AGREEMENT, ASKS_MAX, COORDINATOR_FILE, CORE_ROLES, DATABASE, decode_text, FILES_DIR, FORMER_IDS_MAX, _home, IMPORTED_PREFIX,
-    is_scratch_file, LIMIT_PERCENT, LINE_MAX, _number, parse_filetime, _parse_moment, QUEUE_DONE_MAX, _queue_items,
+    is_scratch_file, LIMIT_PERCENT, LINE_MAX, _number, parse_filetime, _parse_moment, _parse_stamp, QUEUE_DONE_MAX, _queue_items,
     read_text_file, _real, Record, Refusal, RUN_MAX, _same_start, SESSION_ID, SID_SHAPE, _stamp, STUCK_ON_WORDS,
     _stuck_kind, _text)
 
@@ -898,6 +898,18 @@ def project_agents(project: Path) -> dict[str, tuple[int, str]]:
     """Each session's running agents as its mod last saved them (`agents`): (count, when), by conversation id."""
     with _reading(project) as conn:
         return store.agents_counts(conn) if conn is not None else {}
+
+
+def agents_running(record: Record | None, saved: tuple[int, str] | None) -> int:
+    """A running session's agents now, from its saved (count, when): none counted before its process started (they
+    died with the old one), none without a record."""
+    if record is None or saved is None:
+        return 0
+    count, at = saved
+    counted = _parse_stamp(at)
+    if counted is None or (record.started_at is not None and counted < record.started_at):
+        return 0
+    return count
 
 
 def project_limits(project: Path) -> dict[str, str]:

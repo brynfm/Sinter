@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
+import functools
 import os
 import re
 import sys
@@ -13,6 +14,10 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only: imported lazily where read
+    from sessions_pi_board import PiSnapshot
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
@@ -22,7 +27,8 @@ from sessions_base import (
     RecordsUnavailable, Refusal, _same_start, SESSION_ID, session_warmth, _stamp, State, TEMP_MAX_AGE,
     SHARED_ADDRESS, this_machine_stamp, UNKNOWN_ADDRESS, Warmth, warmth)
 from sessions_files import (
-    _claim, _continued, _key, load_session_files, merge_lookup, MergeLookup, project_root, _reading, SessionFile)
+    agents_running, _claim, _continued, _key, load_session_files, merge_lookup, MergeLookup, project_agents,
+    project_root, _reading, SessionFile)
 from sessions_outside_rows import (AG, AG_HEADING, ag_cells, ag_rows, is_outside, KIND, outside_rows, OutsideRow, PI,
                                    PI_HEADING, pi_cells)
 from sessions_agreement import _coordinator_part, _heading_at
@@ -150,6 +156,21 @@ class Directory:
     antigravity: list[OutsideRow] = dataclasses.field(default_factory=list)  # bound Antigravity rows: never dormant/old
     pi_sessions: list[OutsideRow] = dataclasses.field(default_factory=list)  # bound Pi rows (Pi spec D1): the same
     merged: MergeLookup = dataclasses.field(default_factory=MergeLookup)  # the caller's project's merges (j219 M7)
+    env: Mapping = dataclasses.field(default_factory=dict, repr=False, compare=False)  # the caller's: names Pi state
+
+    @functools.cached_property
+    def pi(self) -> 'PiSnapshot':
+        """The Pi runs (PiSnapshot), read once per listing and only when asked (j240): board and _place share it."""
+        from sessions_pi_board import pi_snapshot  # lazy: most listings never read the runs
+        return pi_snapshot(self.env)
+
+    @functools.cached_property
+    def _saved_agents(self) -> dict[str, tuple[int, str]]:
+        return project_agents(self.root)
+
+    def agents(self, row: 'Row') -> int:
+        """`row`'s agents running now: its mod's saved count since its start, plus live Pi runs it dispatched."""
+        return agents_running(row.record, self._saved_agents.get(row.session_id)) + self.pi.live(row.session_id)
 
     def sharing(self, row: 'Row') -> int:
         """How many running sessions on the machine hold `row`'s address (0: it has none)."""
@@ -403,7 +424,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
                      files={sid: file for sid, (_, file) in sessions.items()}  # AG files: clearance, take-back
                      | {row.session_id: files_in(caller.root)[row.session_id] for row in [*bound, *pi_bound]},
                      aliases=aliases, everything=everything, old=old, renamed=renamed, addresses=addresses,
-                     antigravity=bound, pi_sessions=pi_bound, merged=merged)
+                     antigravity=bound, pi_sessions=pi_bound, merged=merged, env=env)
 
 
 def outside_stand_ins(directory: Directory) -> list[Row]:

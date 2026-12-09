@@ -407,3 +407,16 @@ def test_board_local_model_lines_unreadable_say_so(tmp_path, state, monkeypatch)
 
     monkeypatch.setattr(sessions_pi_server, 'status_lines', broken)
     assert lines_of(state)[-1] == 'Local model: record unreadable.'
+
+
+def test_an_idle_session_whose_pi_run_is_live_holds_a_place(tmp_path, state):
+    # j395: a live Pi run is an agent of its dispatcher: idle ships still works, so it holds a place
+    from helpers import SID_C, START, coordinated, coordinator_file
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102,
+                     day={'id': '2026-10-06T19:12:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None})
+    record(state, 'j7-1', 'running', dispatcher=SID_B, live=True)
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    ships = next(row for row in data['sessions'] if row['id'] == SID_B)
+    assert (ships['place'], ships['countsAsWorking']) == ('busy', True) and data['day']['working'] == 1

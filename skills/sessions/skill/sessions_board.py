@@ -24,7 +24,7 @@ from sessions_base import (
     process_state, Queued, Record, RecordsUnavailable, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER, SESSION_ID,
     SID_SHAPE, STALE_GAP_MINUTES,
     STALE_MINUTES, _stamp, State, _stuck_kind, WARM_MINUTES)
-from sessions_files import (answered_stuck, Ask, ask_repeats_stuck, asks_on_user, DIALOG_MARK, group_asks, stuck_on_user, load_session_files, _own_key, project_agents, project_gates,
+from sessions_files import (agents_running as _agents_running, answered_stuck, Ask, ask_repeats_stuck, asks_on_user, DIALOG_MARK, group_asks, stuck_on_user, load_session_files, _own_key, project_agents, project_gates,
                             project_limits, project_usage, _reading, SessionFile, Status, write_atomic)
 from sessions_agreement import _agreement_owner, project_spaces, space_of
 from sessions_coordination import (
@@ -432,7 +432,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     folded = _old_gone_line(directory)  # one line however many: the coordinator reads this board each wake
     spaces = project_spaces(caller.root)
     agents = project_agents(caller.root)
-    pi = pi_snapshot(env)  # j240: the Pi runs, read once for this board
+    pi = directory.pi  # j240: the Pi runs, read once for this board (_place reads the same)
     facts = close_facts_of(caller.root)
     closing = {row.session_id for row in rows if close_by_coordinator(
         row, directory.files.get(row.session_id), can_close(row, coordinator, directory, files,
@@ -1003,16 +1003,6 @@ def _graph_facts(row: Row | None, now: datetime, agents: Mapping[str, tuple[int,
             + ((pi or pi_snapshot()).live(row.session_id) if row is not None else 0)}  # closed: no row, none shown
 
 
-def _agents_running(record: Record | None, saved: tuple[int, str] | None) -> int:
-    if record is None or saved is None:
-        return 0
-    count, at = saved
-    counted = _parse_stamp(at)
-    if counted is None or (record.started_at is not None and counted < record.started_at):
-        return 0
-    return count
-
-
 # Claude Code's `"auto"` window: 400k (2.1.336 prompt "Autocompact now defaults to 400k", 2026-12-05). Graph fill only.
 AUTO_WINDOW_TOKENS = 400_000
 
@@ -1146,7 +1136,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                        'folders': list(space.folders)} for space in spaces.spaces]
     data['usage'] = project_usage(caller.root)
     data['tokens'] = _tokens_summary(root, now)
-    pi = pi_snapshot(env)  # j240: the Pi runs, read once for this board
+    pi = directory.pi  # j240: the Pi runs, read once for this board (_place reads the same)
     data['pi'] = pi.summary(now)  # None without models.json
     data['tests'] = _tests_status(root, caller.root)
     data['roadmapAt'] = _roadmap_at(caller.root)
