@@ -32,6 +32,8 @@ Design: docs/ in the source folder.
     sessions.py wait --on SESSION --job LINE --then LINE
     sessions.py wait --done
     sessions.py status [--doing LINE] [--next LINE ...] [--stuck LINE [--job j<id>]]
+    sessions.py open --name N --brief-file F [--model M] [--dry-run]   a new session, named and briefed, under this one
+    sessions.py launch UUID                           an opened session's terminal runs it; never run it yourself
     sessions.py board                                 what every session here is doing, for the coordinator
     sessions.py board --brief                         the same without the Jobs block: counts for stuck work and projects
     sessions.py board --publish [--loop]              the board page, where the coordinator mod cannot load (-h: where)
@@ -112,6 +114,8 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_digest             decided, digest: decisions taken for the user, the digest (j68)
     sessions_routes             routes: Claude Code's undocumented open command and link, checked per version (j347)
     sessions_restore            restore: an autonomous project's sessions reopened, the logon task (j68)
+    sessions_open               open: a named, briefed session under its opener; its row first, then its route (j404)
+    sessions_launch             launch: an opened session's terminal starts or resumes it; model and env rules (j404)
     sessions_jobs               job stages a skill, plan script or gate moves
     sessions_next               a session's next lines as jobs
     sessions_work               queue, job, jobs, triage; job events
@@ -337,6 +341,8 @@ from sessions_remote import run_remote
 from sessions_autonomous import run_mode
 from sessions_digest import ASKED_MOST_DAYS, run_asked_most, run_decided, run_digest
 from sessions_restore import run_restore
+from sessions_launch import DEFAULT_MODEL, run_launch
+from sessions_open import HARNESSES, run_open
 from sessions_routes import run_routes
 from sessions_work import run_job, run_jobs, run_queue, run_triage
 from sessions_adopt import run_adopt, run_forget, run_recover_prompt
@@ -589,6 +595,10 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_status(root, env, now, args.doing, args.upcoming, args.stuck, args.on, args.job_done, job=args.job)
     if args.command == 'state':
         return run_state(root, env, args.session)
+    if args.command == 'open':
+        return run_open(root, env, now, args.name, args.brief_file, args.model, args.harness, args.dry_run)
+    if args.command == 'launch':
+        return run_launch(root, env, args.session)
     if args.command == 'reach':
         return run_reach(root, env, now, args.to, as_json=args.json)
     if args.command == 'merge' and args.suggest:
@@ -1168,6 +1178,17 @@ def build_parser() -> argparse.ArgumentParser:
     checking = commands.add_parser('state', help='is a session running? running, not running (exit 0) or unknown; '
                                                  'writes nothing (the side bar asks before it reopens one)')
     checking.add_argument('session', help='its id, or eight or more characters of it')
+    open_command = commands.add_parser('open', help='open a new Claude Code session, named and briefed, listed under '
+                                                    'this one: a console window, else manual steps (j404)')
+    open_command.add_argument('--name', required=True, help='its name, as the listing shows it: one or two words')
+    open_command.add_argument('--brief-file', required=True, help='its brief: copied; its first prompt reads the copy')
+    open_command.add_argument('--model', default=DEFAULT_MODEL, help='opus (default), sonnet, haiku, opusplan or a '
+                                                                     'claude-opus|sonnet|haiku id; never Fable')
+    open_command.add_argument('--harness', choices=HARNESSES, default=HARNESSES[0], help='claude, the only one')
+    open_command.add_argument('--dry-run', action='store_true', help='print route, argv and row; write and start nothing')
+    launch_command = commands.add_parser('launch', help="an opened session's terminal runs this: starts or resumes "
+                                                        'it; never run it yourself')
+    launch_command.add_argument('session', help='its id, as open printed it')
     reaching = commands.add_parser('reach', help="may a model's message to this session go? allow, or deny when it is "
                                                  'cold; writes nothing (the coordinator mod asks before every send)')
     reaching.add_argument('--to', required=True, help='the recipient as the message names it: an address, '

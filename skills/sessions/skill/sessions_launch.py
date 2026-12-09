@@ -1,0 +1,183 @@
+"""`launch <uuid>` (j404): the process an opened session's console window or VS Code terminal tab runs. It starts
+Claude Code there as its child and waits: a first run (name, id, model, one first prompt) while the conversation has
+no transcript, else a resume (a revived terminal reruns launch: no second brief). Starts nothing while the
+conversation runs or its state is unknown: a second copy would split it. Also the rules `open` shares: the model rule
+(guard G8's), the child's environment, the brief's copy and first prompt, launch's own argv.
+
+Spec: docs/2026-12-09-j404-coordinator-opens-sessions-spec.md, Design (open, launch). The two Claude Code argv lines
+below are the only starts with a model Sinter keeps (tests/test_no_headless_model_call.py OPEN_LAUNCH, OPEN_RESUME):
+a real terminal, a model the rule allows. Part of sessions.py, one module per area (j207)."""
+from __future__ import annotations
+
+import contextlib
+import functools
+import io
+import os
+import re
+import signal
+import sqlite3
+import subprocess
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+import sessions_opened_store as opened
+import sessions_usage_probe
+from sessions_base import config_root, FILES_DIR, find_transcript, process_state, State
+from sessions_board import run_state
+from sessions_fable import is_fable
+from sessions_files import _reading, project_root
+
+OPEN_DROPPED_ENV = ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID',
+                    'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN')  # the opener's markers
+MAIN_MODEL_ENV = 'ANTHROPIC_MODEL'  # dropped whatever it holds: --model names the child's model
+_ALIAS_MODEL_ENV = re.compile(r'ANTHROPIC_DEFAULT_\w+_MODEL', re.IGNORECASE)  # dropped when it names Fable
+KEPT_ENV = 'CLAUDE_CONFIG_DIR'  # the opener's account: the child runs on it
+MODELS_ALLOWED = ('opus', 'sonnet', 'haiku', 'opusplan')  # G8's aliases provably not Fable; ids: _MODEL_ID
+_ALIAS = re.compile(r'(?:opus|sonnet|haiku|opusplan)(?:\[[a-z0-9]+\])?')
+_MODEL_ID = re.compile(r'claude-(?:opus|sonnet|haiku)-[a-z0-9.-]+(?:\[[a-z0-9]+\])?')
+MODEL_RULE = 'opus, sonnet, haiku, opusplan or a claude-opus|sonnet|haiku-* id; never Fable, default or best'
+DEFAULT_MODEL = 'opus'
+OPENED_DIR = 'opened'  # in FILES_DIR: each opened session's brief, <uuid>.md
+SCRIPT = Path(__file__).resolve().with_name('sessions.py')
+_UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', re.IGNORECASE)
+RUNNING, NOT_RUNNING, UNKNOWN = 'running', 'not running', 'unknown'  # the state command's words
+CMD_SCRIPTS = ('.cmd', '.bat')  # cmd.exe re-reads their arguments: a prompt's characters would turn into commands
+
+
+def model_allowed(model: str) -> bool:
+    """Guard G8's rule: an alias in MODELS_ALLOWED (a `[...]` suffix allowed) or a claude-opus|sonnet|haiku id; never
+    Fable, `default`, `best` (either can resolve to Fable) or anything else."""
+    name = model.strip().lower()
+    return not is_fable(name) and (_ALIAS.fullmatch(name) is not None or _MODEL_ID.fullmatch(name) is not None)
+
+
+def _dropped(key: str, value: str) -> bool:
+    upper = key.upper()  # Windows names are case-insensitive
+    return upper in OPEN_DROPPED_ENV or upper == MAIN_MODEL_ENV or (
+        _ALIAS_MODEL_ENV.fullmatch(upper) is not None and 'fable' in value.lower())
+
+
+def env_delta(env: Mapping[str, str]) -> dict[str, str | None]:
+    """What a VS Code terminal's environment changes (route D; its own is VS Code's): None drops a variable. Every
+    OPEN_DROPPED_ENV key and ANTHROPIC_MODEL; a Fable-naming alias variable of `env`; CLAUDE_CONFIG_DIR as `env`
+    has it."""
+    delta: dict[str, str | None] = dict.fromkeys((*OPEN_DROPPED_ENV, MAIN_MODEL_ENV))
+    delta.update({key: None for key, value in env.items() if _dropped(key, value)})
+    if KEPT_ENV in env:
+        delta[KEPT_ENV] = env[KEPT_ENV]
+    return delta
+
+
+def child_env(env: Mapping[str, str]) -> dict[str, str]:
+    """`env` without what env_delta drops: a console window's and Claude Code's own environment."""
+    return {key: value for key, value in env.items() if not _dropped(key, value)}
+
+
+def brief_copy(project: Path, uuid: str) -> Path:
+    """Where open keeps the session's brief: the first prompt names it."""
+    return project / FILES_DIR / OPENED_DIR / f'{uuid}.md'
+
+
+def first_prompt(brief: Path) -> str:
+    return f'Read {brief.as_posix()} and follow it.'
+
+
+def launch_argv(project: Path, uuid: str, python: str) -> list[str]:
+    """The command a terminal runs for the opened session; `project` is its working folder (given beside, as cwd)."""
+    return [python, str(SCRIPT), 'launch', uuid]
+
+
+def manual_steps(project: Path, name: str, uuid: str) -> str:
+    """Today's steps (suggest.md step 6): a session the user opens, names, and sends its brief."""
+    return (f'open a new Claude Code session in {project}, name it {name} with /rename, and send it: '
+            f'{first_prompt(brief_copy(project, uuid))}')
+
+
+def _claude_argv(claude_program: str, name: str, uuid: str, model: str, first_prompt: str, resume: bool) -> list[str]:
+    """The opened session's start (spec Design, launch): resume once its transcript exists, else its first run."""
+    if resume:
+        return [claude_program, '--resume', uuid, '--model', model]
+    return [claude_program, '-n', name, '--session-id', uuid, '--model', model, '--', first_prompt]
+
+
+def _opened(project: Path, uuid: str) -> sqlite3.Row | None:
+    """The opened session's row (opened_row: its current id after a /clear); None for anything else."""
+    if not _UUID.fullmatch(uuid):
+        return None
+    with _reading(project) as conn:
+        return opened.opened_row(conn, uuid) if conn is not None else None
+
+
+def launch(project: Path, uuid: str, run: Callable[[list[str], Path, dict], int], state: Callable[[str], str], *,
+           env: Mapping[str, str] | None = None,
+           find_program: Callable[[Mapping[str, str]], Path | None] = sessions_usage_probe.claude_program) -> int:
+    """Starts the opened session `uuid` of `project` by `run` (argv, cwd, env) and returns its exit code. `state`
+    answers RUNNING, NOT_RUNNING or UNKNOWN for its current id. Claude Code's program is found again at each launch
+    (an extension update moves it). Starts nothing, exit 1 (0 when it runs already): unknown id, a model outside the
+    rule, running, state unknown, no program or a cmd.exe one."""
+    env = os.environ if env is None else env
+    found = _opened(project, uuid)
+    if found is None:
+        print(f'launch: no opened session has id {uuid} in {project}: nothing started.')
+        return 1
+    name, model, current = found['name'] or uuid[:8], found['opened_model'] or '', found['conversation_id']
+    if not model_allowed(model):
+        print(f'launch: {name} names model {model!r}, outside the model rule ({MODEL_RULE}): nothing started.')
+        return 1
+    answer = state(current)
+    if answer == RUNNING:
+        print(f'{name} is already open in its terminal tab or window: nothing started.')
+        return 0
+    transcript = find_transcript(config_root(env), current)
+    manual = (f'open Claude Code in {project} and resume {name} ({current}) from its session list.'
+              if transcript is not None else manual_steps(project, name, uuid))
+    if answer != NOT_RUNNING:
+        print(f'manual: could not tell whether {name} is running, so nothing started (a second copy would split '
+              f'it). If it is closed: {manual}')
+        return 1
+    program = find_program(env)
+    if program is None or program.suffix.lower() in CMD_SCRIPTS:
+        why = 'no Claude Code program found' if program is None else (
+            f'the Claude Code program here is {program}, a cmd.exe script that would re-read the prompt as commands')
+        print(f'manual: {why}, so nothing started: {manual}')
+        return 1
+    argv = _claude_argv(str(program), name, current, model, first_prompt(brief_copy(project, uuid)),
+                        resume=transcript is not None)
+    try:
+        return run(argv, project, child_env(env))
+    except OSError as error:
+        print(f'manual: {name} did not start ({error}): {manual}')
+        return 1
+
+
+def conversation_state(root: Path, env: Mapping[str, str], session_id: str,
+                       state_of: Callable[[int, int | None], State] = process_state) -> str:
+    """The state command's answer for `session_id` (sessions_board.run_state, its words): RUNNING, NOT_RUNNING, or
+    UNKNOWN, also when the check itself fails."""
+    said = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(said):
+            run_state(root, env, session_id, state_of)
+    except Exception:  # noqa: BLE001 - whatever stops the check: not sure, so nothing starts
+        return UNKNOWN
+    word = said.getvalue().strip()
+    return word if word in (RUNNING, NOT_RUNNING) else UNKNOWN
+
+
+def run_here(argv: list[str], cwd: Path, env: dict, popen: Callable[..., Any] = subprocess.Popen) -> int:
+    """Claude Code as this process's child, in this console; waits for it to end. Ctrl+C reaches every process on
+    the console: ignored here while it runs (subprocess.run would kill Claude Code on the first one); set after the
+    start, so the child keeps its own handling."""
+    child = popen(argv, cwd=cwd, env=env)
+    previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        return int(child.wait())
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+def run_launch(root: Path, env: Mapping[str, str], uuid: str) -> int:
+    """`launch <uuid>`: in the project its terminal started in (cwd)."""
+    return launch(project_root(Path(os.getcwd())), uuid, run_here, functools.partial(conversation_state, root, env),
+                  env=env)

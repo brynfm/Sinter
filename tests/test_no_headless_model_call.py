@@ -34,6 +34,14 @@ RESUME_TERMINAL = (('mods/sinter-extension/extension.ts', "--resume ' + id)"),
 # j310: the install rehearsal's live child is a model-calling `claude -p` by design: owner-run only (never in
 # tests.json), budget-capped, --no-session-persistence. Exactly this argv line in child_argv; any other start fails.
 LIVE_CHILD = ('rehearsal/child.py', "'-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',")
+# j404: `sessions.py launch` starts an opened session in a real terminal (console window or VS Code terminal tab): first
+# run with its name, id, model and one first prompt (no -p), the model checked against the rule (G8's, never Fable)
+# before. Exactly this argv line in sessions_launch.py; any other start still fails.
+OPEN_LAUNCH = ('skills/sessions/skill/sessions_launch.py',
+               "'-n', name, '--session-id', uuid, '--model', model, '--', first_prompt]")
+# j404: launch's resume of that session once its transcript exists: no prompt, no model turn until the user types (as
+# RESUME). Exactly this argv line in sessions_launch.py.
+OPEN_RESUME = ('skills/sessions/skill/sessions_launch.py', "'--resume', uuid, '--model', model]")
 
 
 def sources() -> list[str]:
@@ -50,7 +58,7 @@ def starts(rel: str, text: str) -> list[str]:
         for match in pattern.finditer(text):
             rest = match.group('rest')
             if (NO_MODEL.match(rest) or (rel, rest.split(']')[0].strip()) == PROBE or (rel, rest.strip()) == RESUME
-                    or (rel, rest.strip()) in RESUME_TERMINAL or (rel, rest.strip()) == LIVE_CHILD):
+                    or (rel, rest.strip()) in RESUME_TERMINAL or (rel, rest.strip()) in (LIVE_CHILD, OPEN_LAUNCH, OPEN_RESUME)):
                 continue
             if pattern is COMMAND and not re.match(r"""-|['"]""", rest):
                 continue  # prose ("claude did not start"), not a command
@@ -77,7 +85,7 @@ def test_the_scan_catches_a_start_with_or_without_print():
 
 
 def test_each_resume_exception_matches_exactly_once_in_its_file():
-    for rel, rest in (RESUME, *RESUME_TERMINAL, LIVE_CHILD):
+    for rel, rest in (RESUME, *RESUME_TERMINAL, LIVE_CHILD, OPEN_LAUNCH, OPEN_RESUME):
         text = (ROOT / rel).read_text(encoding='utf-8')
         hits = [m for pattern in (ARGV, COMMAND) for m in pattern.finditer(text) if m.group('rest').strip() == rest]
         assert len(hits) == 1, f'{rel}: {len(hits)} copies of the allowed resume line'
@@ -96,6 +104,17 @@ def test_the_live_child_exception_keeps_no_session_persistence():
     body = text[text.index('def child_argv('):text.index('return argv', text.index('def child_argv('))]
     assert LIVE_CHILD[1] in body and "'--no-session-persistence'" in body
     assert starts('rehearsal/stage.py', '[str(claude), ' + LIVE_CHILD[1])  # that line elsewhere still fails
+
+
+def test_open_launch_exception_with_dash_p_still_fails():
+    for rel, rest in (OPEN_LAUNCH, OPEN_RESUME):
+        assert not starts(rel, '[claude_program, ' + rest)
+        assert starts('skills/sessions/skill/sessions_open.py', '[claude_program, ' + rest)  # that line elsewhere fails
+    for text in ("[claude_program, '-p', '-n', name, '--session-id', uuid, '--model', model, '--', first_prompt]",
+                 "[claude_program, '-n', name, '--session-id', uuid, '--model', model, '-p', '--', first_prompt]",
+                 "[claude_program, '--resume', uuid, '--model', model, '-p', first_prompt]",
+                 "[claude_program, '-p', first_prompt]"):
+        assert starts(OPEN_LAUNCH[0], text), text
 
 
 def test_the_usage_probe_makes_no_model_call():

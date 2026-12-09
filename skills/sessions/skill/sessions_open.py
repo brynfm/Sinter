@@ -1,0 +1,195 @@
+"""`open` (j404): a session opens a new interactive Claude Code session itself: named, briefed, on a model the rule
+allows, listed under its opener. The row is written before the spawn (name check and write in one write transaction,
+committed first: the terminal's `launch` reads it). Routes in order: D, a VS Code terminal tab (task 7; a stub that no
+extension takes until then), B, a new console window (Windows), else manual steps. The terminal runs
+`sessions.py launch <uuid>` (sessions_launch), which starts Claude Code.
+
+Spec: docs/2026-12-09-j404-coordinator-opens-sessions-spec.md, Design (open, routes). No subagent check here: the
+coordinator mod's tool refuses open from a subagent. Part of sessions.py, one module per area (j207)."""
+from __future__ import annotations
+
+import os
+import shlex
+import subprocess
+import sys
+from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Protocol
+from uuid import uuid4
+
+import sessions_opened_store as opened
+import sessions_store as store
+from sessions_base import NOT_SET_UP, process_state, read_text_file, Refusal, _stamp, State
+from sessions_directory import build_directory, Caller, find_caller, _mine
+from sessions_files import _reading, _writing, load_session_files, write_atomic
+from sessions_launch import (brief_copy, child_env, env_delta, launch_argv, manual_steps, model_allowed, MODEL_RULE)
+from sessions_pi_job import BREAKAWAY, BREAKAWAY_FROM_JOB, job_stance, TRAPPED
+
+CREATE_NEW_CONSOLE = getattr(subprocess, 'CREATE_NEW_CONSOLE', 0x00000010)
+STARTED, FAILED, CANNOT, UNCLAIMED, DID_NOT_START = 'started', 'failed', 'cannot', 'unclaimed', 'did not start'
+HARNESSES = ('claude',)
+FIRST_ROUTE = 'console'  # the row's route until route D says it started the session ('vscode')
+WHERE = {'vscode': 'a VS Code terminal tab', 'console': 'a new console window'}
+
+
+class Runner(Protocol):
+    """The routes. vscode: STARTED, FAILED, UNCLAIMED or DID_NOT_START; console: STARTED, FAILED or CANNOT."""
+
+    def vscode(self, request: dict) -> str: ...
+
+    def console(self, argv: list[str], cwd: Path, env: dict[str, str]) -> str: ...
+
+
+class SystemRunner:
+    """The routes for real. vscode: route D comes in task 7; until then no extension takes a request. console: Popen
+    in a new console window (sessions_restore._resume_in_console's way), out of the opener's Job Object when that job
+    allows it; CANNOT when it keeps its children, or not on Windows."""
+
+    def __init__(self, stance: Callable[[], str] = job_stance, popen: Callable[..., Any] = subprocess.Popen,
+                 windows: bool | None = None) -> None:
+        self.stance, self.popen = stance, popen
+        self.windows = sys.platform == 'win32' if windows is None else windows
+
+    def vscode(self, request: dict) -> str:
+        return UNCLAIMED
+
+    def console(self, argv: list[str], cwd: Path, env: dict[str, str]) -> str:
+        if not self.windows:
+            return CANNOT
+        stance = self.stance()
+        if stance == TRAPPED:
+            return CANNOT
+        try:
+            self.popen(argv, cwd=cwd, env=env,
+                       creationflags=CREATE_NEW_CONSOLE | (BREAKAWAY_FROM_JOB if stance == BREAKAWAY else 0))
+        except OSError:
+            return FAILED
+        return STARTED
+
+
+def _command_line(argv: list[str]) -> str:
+    return subprocess.list2cmdline(argv) if sys.platform == 'win32' else shlex.join(argv)
+
+
+def _refused(why: str) -> tuple[int, str]:
+    return 1, f'open: refused: {why}'
+
+
+def _checked(name: str, brief_file: Path, model: str, running: Mapping[str, str | None]) -> tuple[str, str]:
+    """The brief's text, or why open refuses (then the text is '')."""
+    if not name:
+        return '', 'the session needs a name (--name).'
+    try:
+        brief = read_text_file(brief_file)
+    except (OSError, Refusal) as error:
+        return '', f'could not read the brief {brief_file} ({error}).'
+    if not brief.strip():
+        return '', f'the brief {brief_file} is empty.'
+    if not model_allowed(model):
+        return '', f'model {model!r} is outside the model rule ({MODEL_RULE}).'
+    if any((held or '').strip().casefold() == name.casefold() for held in running.values()):
+        return '', f'a running session is called {name}: pick another name.'
+    return brief, ''
+
+
+def _opened_text(name: str, uuid: str, route: str, copy: Path, caller_key: int | None) -> str:
+    under = 'under this session' if caller_key is not None else 'at the top level'
+    return (f'Opened {name}, id {uuid}, in {WHERE[route]}.\n'
+            f'Board: {name} shows as opening {under} until its first register.\n'
+            f'Brief: {copy.as_posix()}')
+
+
+def open_session(project: Path, name: str, brief_file: Path, model: str, caller_key: int | None, runner: Runner,
+                 dry_run: bool, *, env: Mapping[str, str] | None = None,
+                 running: Mapping[str, str | None] | None = None, now: datetime | None = None,
+                 python: str = sys.executable) -> tuple[int, str]:
+    """Opens session `name` in `project` with `brief_file` on `model`, its row's parent `caller_key`: (exit code, text
+    to print). `running`: the project's running conversation ids -> their names. Exit 0: started, or cannot start
+    (text's first line `manual:`, the row kept for `launch`); 1: refused (nothing written), failed (row deleted,
+    `manual:`), or route D's terminal did not start."""
+    env = os.environ if env is None else env
+    running = {} if running is None else running
+    name, model = name.strip(), model.strip().lower()
+    brief, refusal = _checked(name, brief_file, model, running)
+    if refusal:
+        return _refused(refusal)
+    uuid, stamp = str(uuid4()), _stamp(now or datetime.now(timezone.utc))
+    argv, copy = launch_argv(project, uuid, python), brief_copy(project, uuid)
+    if dry_run:
+        return 0, '\n'.join((
+            'dry run: nothing written, nothing started.',
+            'route: a VS Code terminal tab when the extension takes the request, else a new console window '
+            '(Windows), else manual steps',
+            f'argv: {_command_line(argv)}',
+            f'row: {name}, id {uuid}, model {model}, parent row {caller_key or "none"}, opening, route {FIRST_ROUTE}',
+            f'brief: {copy.as_posix()}, copied from {brief_file}'))
+    write_atomic(copy, brief)
+    try:
+        with _writing(project) as conn:
+            key = opened.record_opening(conn, uuid, name, caller_key, FIRST_ROUTE, model, stamp, running.keys())
+    except opened.NameTaken:
+        copy.unlink(missing_ok=True)
+        return _refused(f'{name} is taken: an opened session opening or running holds it; pick another name.')
+    except BaseException:
+        copy.unlink(missing_ok=True)
+        raise
+    return _spawn(project, name, uuid, key, caller_key, runner, argv, copy, env, stamp)
+
+
+def _spawn(project: Path, name: str, uuid: str, key: int, caller_key: int | None, runner: Runner, argv: list[str],
+           copy: Path, env: Mapping[str, str], stamp: str) -> tuple[int, str]:
+    """Route D, then B; their answers as open_session's."""
+    answer = runner.vscode({'uuid': uuid, 'name': name, 'cwd': str(project), 'at': stamp, 'env': env_delta(env)})
+    if answer == STARTED:
+        with _writing(project) as conn:
+            opened.set_route(conn, key, 'vscode')
+        return 0, _opened_text(name, uuid, 'vscode', copy, caller_key)
+    if answer == DID_NOT_START:
+        return 1, (f'{name} did not start: VS Code took the request ({uuid}) but its terminal never said it started; '
+                   f'nothing else opened. Once {opened.OPEN_START_MINUTES} minutes pass with no register, '
+                   f'`sessions.py forget {name}` frees the name.')
+    if answer != FAILED:
+        answer = runner.console(argv, project, child_env(env))
+    if answer == STARTED:
+        return 0, _opened_text(name, uuid, 'console', copy, caller_key)
+    if answer == CANNOT:
+        return 0, (f'manual: this shell cannot open a console window (not Windows, or its Job Object keeps its '
+                   f'children), so nothing started yet. In a terminal in {project}, run: {_command_line(argv)}\n'
+                   f'Or {manual_steps(project, name, uuid)}')
+    with _writing(project) as conn:
+        opened.delete_opening(conn, key)
+    return 1, (f'manual: {name} did not open ({answer}), so nothing started and its row is gone: '
+               f'{manual_steps(project, name, uuid)}')
+
+
+def _caller_key(caller: Caller) -> int | None:
+    """The opener's own row, as register finds its session (_mine: its file, or the one before a /clear); None when
+    it is no session or never registered."""
+    if not caller.session_id:
+        return None
+    mine, _ = _mine(caller, load_session_files(caller.root))
+    if mine is None:
+        return None
+    with _reading(caller.root) as conn:
+        return store.key_of(conn, mine.session_id) if conn is not None else None
+
+
+def run_open(root: Path, env: Mapping[str, str], now: datetime, name: str, brief_file: str, model: str, harness: str,
+             dry_run: bool, state_of: Callable[[int, int | None], State] = process_state,
+             runner: Runner | None = None) -> int:
+    """`open`: in the caller's project; a name any running session there shows is refused (the store refuses one an
+    opened session holds)."""
+    if harness not in HARNESSES:
+        raise Refusal(f'open: only these harnesses open sessions: {", ".join(HARNESSES)}.')
+    caller = find_caller(root, env)
+    if not caller.set_up:
+        raise Refusal(NOT_SET_UP)
+    directory = build_directory(root, env, now, state_of, caller=caller)
+    running: dict[str, str | None] = {row.session_id: directory.display.get(row.session_id) or row.name
+                                      for row in directory.running}
+    running.update({alias: running.get(current) for alias, current in directory.aliases.items() if alias not in running})
+    code, text = open_session(caller.root, name, Path(brief_file), model, _caller_key(caller),
+                              SystemRunner() if runner is None else runner, dry_run, env=env, running=running, now=now)
+    print(text)
+    return code
