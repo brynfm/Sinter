@@ -26,7 +26,7 @@ Autonomous project: spec/plan review and final review run `fable` `xhigh`; a sta
 |---|---|---|
 | Review of a spec or plan, or final whole-branch review, the most demanding work included | `opus` | `high` |
 | Review of one task's implementation | `sonnet`; `opus` only for a large or risky task | `high` |
-| Re-review of a fix: only as the `full` row says | `sonnet` | `high` |
+| Re-review of a fix: only when it changed a design or interface, is in a risky area, or its report says partly | `sonnet` | `high` |
 | Build | small or simple -> in the session; bounded -> `sonnet`; complex -> `opus` | `high` |
 | Other work | `sonnet` or `opus`, by task as above | by task, below |
 

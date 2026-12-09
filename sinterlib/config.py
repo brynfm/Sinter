@@ -816,8 +816,11 @@ def agents_for_tier(data: bytes, tier: str | None, path: Path | None = None) -> 
                       f'"{tier}" row set. Nothing was written.')
     if tier == 'standard':
         return data[:full_start] + data[standard_start:]
-    first_row = data.find(b'\n|', standard_start)
-    blank = -1 if first_row < 0 else data.find(b'\n\n', first_row + 1)  # the newline ending the table's last row
+    header_end = data.find(b'\n\n', standard_start)
+    if header_end < 0 or not data.startswith(b'|', header_end + 2):  # else the cut would run on into the shared text
+        raise Refusal('The agents rule has no table right after its `standard` tier line: cannot keep only the '
+                      f'"{tier}" row set. Nothing was written.')
+    blank = data.find(b'\n\n', header_end + 2)  # the newline ending the table's last row
     end = len(data) if blank < 0 else blank + 2
     return data[:standard_start] + data[end:]
 

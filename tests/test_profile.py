@@ -198,6 +198,36 @@ def test_a_tier_with_a_marker_missing_is_refused(tmp_path, tier):
     assert '`standard` tier' in str(refused.value) and 'Nothing was written' in str(refused.value)
 
 
+@pytest.mark.parametrize('case, agents, problem', [
+    ('no full marker', '# Agents\n\n`standard` tier S.\n\n| s |\n\nA.\n', '`full` tier'),
+    ('standard first', '# Agents\n\n`standard` tier S.\n\n| s |\n\n`full` tier F.\n\n| f |\n\nA.\n', 'before'),
+    ('no standard table', '# Agents\n\n`full` tier F.\n\n| f |\n\n`standard` tier S.\n\nA.\n\nB.\n', 'table'),
+])
+def test_a_misshapen_agents_rule_is_refused_for_a_full_machine(tmp_path, case, agents, problem):
+    # j394 review M2, M3: each refusal branch; a standard block without its table never cuts the rest of the rule
+    with pytest.raises(config.Refusal) as refused:
+        tiered(tmp_path, 'full', agents=agents)
+    assert problem in str(refused.value) and 'Nothing was written' in str(refused.value), case
+
+
+def test_each_tier_text_names_no_row_of_the_cut_table(tmp_path):
+    # j394 review I1: a row pointing at the other tier's table dangles once that table is cut
+    standard = ' '.join(tiered(tmp_path / 'standard', 'standard').split())
+    full = ' '.join(tiered(tmp_path / 'full', 'full').split())
+    for gone in ('`full` row', '`full` table'):
+        assert gone not in standard, gone
+    for gone in ('`standard` row', '`standard` table'):
+        assert gone not in full, gone
+
+
+def test_the_agents_rule_points_at_the_pi_workers_file():
+    # j394 review M4: the moved Pi workers text stays reachable from the always-loaded rule and the skill
+    assert 'pi-workers.md' in (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8')
+    assert (ROOT / 'skills' / 'sessions' / 'skill' / 'pi-workers.md').is_file()
+    assert '${CLAUDE_SKILL_DIR}/pi-workers.md' in (ROOT / 'skills' / 'sessions' / 'skill' / 'SKILL.md').read_text(
+        encoding='utf-8')
+
+
 def test_every_list_with_rules_names_the_profile_first():
     lists = [*sorted((ROOT / 'machines').glob('*.json')), ROOT / 'benchmark' / 'machine.json',
              ROOT / 'harness' / 'antigravity' / 'machine-example.json']
