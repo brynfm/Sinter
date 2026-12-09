@@ -383,6 +383,7 @@ DB_TIMEOUT_S = 0.3  # a writer holding the database past this: nothing read (the
 DATABASE = Path('.claude') / 'session-roles' / 'sessions.db'  # sessions_base.DATABASE
 AG_HARNESS = 'antigravity:'  # sessions_outside.AG.name_prefix: a bound Antigravity row's name starts so
 PI_HARNESS = 'pi:'  # sessions_outside_rows.PI_HARNESS
+ROLE_PATTERN = re.compile(r'[a-z0-9-]{1,32}')  # sessions_pi_state.NAME (parity tested): a role's shape
 PI_BRANCH = 'pi/{role}'  # sessions_outside.PI_BRANCH (parity tested)
 PI_VERSION_ENV = 'SINTER_PI_VERSION'  # sinter-session index.ts sets it at load: Pi's own version
 PI_TESTED_FROM = (1, 7, 0)  # Pi versions proven with the board lines, wake and the write fence: [FROM, BELOW)
@@ -473,8 +474,8 @@ def free_roles_in(conn: sqlite3.Connection, harness: str) -> list[str]:
     """Roles of the `externals` names starting `harness` that no sessions row holds, sorted (the roles a join can take)."""
     taken = {found[0] for found in conn.execute('SELECT name FROM sessions WHERE name IS NOT NULL')}
     named = (found[0] for found in conn.execute('SELECT name FROM externals ORDER BY name'))
-    return sorted({name[len(harness):] for name in named
-                   if isinstance(name, str) and name.startswith(harness) and name != harness and name not in taken})
+    return sorted({name[len(harness):] for name in named if isinstance(name, str) and name.startswith(harness)
+                   and name not in taken and ROLE_PATTERN.fullmatch(name[len(harness):])})
 
 
 def coordinator_data(conn: sqlite3.Connection) -> dict[str, Any]:

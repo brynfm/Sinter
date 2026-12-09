@@ -68,14 +68,16 @@ UNBOUND_HINT = ('Sinter: this Pi session is not on the board. Free roles: {roles
 HINT_ROLES_MOST = 8  # free roles the hint names; the rest "+N more"
 VERSION_NOTICE = ('Sinter: Pi {found} is outside the tested {from} to below {below}: board lines, wake and the write '
                   'fence may not work; tell the user.')
-VERSION_UNKNOWN = '(version unknown)'  # VERSION_NOTICE's {found} when Pi's version is not in the environment
-VERSION_SHOWN_MAX = 40  # characters of an unparsable version the notice (and its notify key) repeats
-PI_VERSION = re.compile(r'v?([0-9]+)[.]([0-9]+)[.]([0-9]+)(?:[-+].*)?', re.DOTALL)
+VERSION_UNKNOWN = '(version unknown)'  # VERSION_NOTICE's {found} when Pi's version is missing or empty
+VERSION_UNREADABLE = '(unreadable version)'  # ... when the text is no version shape: outside text never reaches the model
+VERSION_RAW_MAX = 64  # longer environment text is never parsed or shown
+VERSION_SHOWN = re.compile(r'[0-9A-Za-z.+-]{1,40}')  # the only text the notice and its notify key repeat
+PI_VERSION = re.compile(r'v?([0-9]{1,9})[.]([0-9]{1,9})[.]([0-9]{1,9})(?:[-+].*)?', re.DOTALL)
 NEW_LINE = 'Sinter: {count} new for you: run `{prefix} pi session inbox`'
 WORK_LINE = 'Sinter: work cleared: run `{prefix} pi session go --entry j{job}`'
 TAKEOVER_LINE = ('Sinter: the session joined as {name} ended into this one: run '
                  '`{prefix} pi session join --role {role}` to take its role over.')
-# M2: `end`'s mark is once only, `start` lists the process and drops ended ones (D4): both outwait a sessions.py writer
+# M2: `end`'s mark is once only, `compact`'s brief has no notify key (nothing retries it), `start` lists the process and drops ended ones (D4): both outwait a sessions.py writer
 # longer (1 s hook budget)
 END_LOCK_WAIT_S = 0.5
 # Pi's session file name `${fileTimestamp}_${sessionId}.jsonl` (session-manager.js newSession, createBranchedSession:
@@ -264,7 +266,7 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
     project = project_of(header.get('cwd') if header is not None else cwd, _home())  # no file yet: ctx.cwd (T7-d)
     if project is not None:
         try:
-            with core.locked(core.lock_file(state), END_LOCK_WAIT_S if event in ('start', 'end') else None):
+            with core.locked(core.lock_file(state), END_LOCK_WAIT_S if event in ('start', 'end', 'compact') else None):
                 return _locked(event, answer, state, folder, project, session_file, value, now, prefix_files, emit,
                                env)
         except core.LockBusy:
@@ -445,22 +447,30 @@ def _start_notices(found: Snapshot | None, bound: bool, version: str | None) -> 
         text = ', '.join(roles[:HINT_ROLES_MOST]) + (f', +{len(roles) - HINT_ROLES_MOST} more'
                                                      if len(roles) > HINT_ROLES_MOST else '')
         notices.append((f"hint:{','.join(roles)}", UNBOUND_HINT.format(roles=text)))
-    shown = _version_shown(version)
-    if shown is not None:
-        notices.append((f"version:{shown if version is not None else 'missing'}",
-                        VERSION_NOTICE.format(found=shown if version is not None else VERSION_UNKNOWN,
-                                              **{'from': _dotted(core.PI_TESTED_FROM)},
-                                              below=_dotted(core.PI_TESTED_BELOW))))
+    outside = _version_outside(version)
+    if outside is not None:
+        key, found = outside
+        notices.append((f'version:{key}', VERSION_NOTICE.format(found=found, **{'from': _dotted(core.PI_TESTED_FROM)},
+                                                                below=_dotted(core.PI_TESTED_BELOW))))
     return notices
 
 
-def _version_shown(version: str | None) -> str | None:
-    """None: the version is inside the tested range. Else the text the notice names (capped, printable)."""
-    text = (version or '').strip()
+def _version_outside(version: str | None) -> tuple[str, str] | None:
+    """None: Pi's version (outside text: the extension's environment) is inside the tested range. Else (notify key text,
+    the text the notice names): only text of the VERSION_SHOWN shape is repeated, else a fixed word; the length is capped
+    before any parse."""
+    raw = version or ''
+    if len(raw) > VERSION_RAW_MAX:
+        return 'unreadable', VERSION_UNREADABLE
+    text = raw.strip()
+    if not text:
+        return 'missing', VERSION_UNKNOWN
+    if VERSION_SHOWN.fullmatch(text) is None:
+        return 'unreadable', VERSION_UNREADABLE
     parsed = PI_VERSION.fullmatch(text)
     if parsed is not None and core.PI_TESTED_FROM <= tuple(int(part) for part in parsed.groups()) < core.PI_TESTED_BELOW:
         return None
-    return ''.join(each for each in text[:VERSION_SHOWN_MAX] if each.isprintable()) or 'missing'
+    return text, text
 
 
 def _dotted(version: tuple[int, ...]) -> str:
