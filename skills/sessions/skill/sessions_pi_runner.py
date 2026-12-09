@@ -36,13 +36,14 @@ from typing import IO, Any, Callable, NoReturn
 
 import outside_hook_cost as cost
 import sessions_pi_models
+import sessions_pi_spend
 from sessions_base import DETACHED_PROCESS, NO_WINDOW, TEXT_MAX, Refusal, process_creation_time
 from sessions_land_state import pid_view
 from sessions_pi_identity import hold_runner_mark, runner_env, worker_env
 from sessions_pi_job import (BREAKAWAY, BREAKAWAY_FROM_JOB, NEW_PROCESS_GROUP, TRAPPED, assign_self_to_new_job,
                              end_own_job, job_stance)
 from sessions_pi_state import (RUNS_FOLDER, Budget, Models, _write_atomic, append_ledger, claim_start,
-                               commit_identity, load_models, provider_spend, read_ledger, read_run, runs, start_lock,
+                               commit_identity, load_models, read_ledger, read_run, runs, start_lock,
                                write_record)
 from sessions_store import sanitize, title_of
 
@@ -438,13 +439,19 @@ class _Runner:
     # -- caps and the stop file
 
     def refresh_spend(self) -> None:
-        """The provider's month spend without this run (its record left out as read: M5.5). A read that fails (another
-        run's record locked past the retries: N4) keeps the last value."""
+        """The provider's month spend without this run (its record left out as read: M5.5) plus Pi sessions' (j402 D3);
+        then the level file. A read that fails (another run's record locked past the retries: N4) keeps the last
+        value."""
+        now = datetime.now(timezone.utc)
         try:
             others = [view for view in runs(self.state) if view.run != self.run]
-            self.provider_other = provider_spend(self.state, str(self.record.get('provider')),
-                                                 datetime.now(timezone.utc), views=others)
+            self.provider_other = sessions_pi_spend.month_spend(self.state, str(self.record.get('provider')), now,
+                                                                views=others).total
         except OSError:
+            pass
+        try:
+            sessions_pi_spend.refresh_levels(self.state, now)
+        except Exception:  # noqa: BLE001 -- advisory file (refresh_levels never raises; kept so a run never fails on it)
             pass
 
     def check(self, now: float, idle: bool = True) -> None:

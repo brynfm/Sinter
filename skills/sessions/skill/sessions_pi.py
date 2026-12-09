@@ -21,6 +21,7 @@ from typing import Any
 
 import sessions_pi_runner
 import sessions_pi_session_install
+import sessions_pi_spend
 import sessions_pi_state
 import sessions_store as store
 from sessions_ag_rows import OUTSIDE
@@ -35,7 +36,7 @@ from sessions_pi_land import VERDICTS, caller_ids, run_clean, run_diff, run_land
 from sessions_pi_session import add_session_parser, run_session
 from sessions_pi_models import add_models_parser, auth_check, run_models
 from sessions_pi_state import (ENDED_STATES, RUNNER_GONE, RUNS_FOLDER, TIERS, RunView, claim_run, end_run_forced,
-                               load_models, provider_spend, read_run, reconcile, runs, start_lock, state_dir,
+                               load_models, read_run, reconcile, runs, start_lock, state_dir,
                                write_record)
 from sessions_store import sanitize
 
@@ -56,7 +57,6 @@ UNCLEAN_IDENTITY = ("The project's git {key} {value!r} is one git would change i
 GIT_CRUD = ' ,:;<>"\\\''  # git's ident.c crud() (git keeps '.', 'J. Smith Jr.'): stripped from both ends of a name or email (with any control char)
 JOB_RUNNING = '{job} has a live Pi run already ({run}): pi status {run} shows it.'
 AT_ONCE_FULL = '{name} runs {count} of its {most} at once already ({runs}): wait for one to end (pi status).'
-BUDGET_SPENT = "{provider}'s month spend ${spent:.2f} has reached its cap ${cap:.2f}: no Pi run on it this month."
 NO_BUDGET = 'models.json has no budget for {provider}: the user sets one from the terminal (pi models budget).'
 PI_SETTINGS = "The user's Pi agent folder holds what every worker would load: {found}. Move it out, then run again."
 RESUME_LIMIT = '{run} has been resumed {count} times already (limit {limit}): take the work back to a Claude agent.'
@@ -242,15 +242,26 @@ def _refusals(state: Path, now: datetime, args: argparse.Namespace, job: str, re
     budget = models.budgets.get(entry.provider)
     if budget is None:
         raise Refusal(NO_BUDGET.format(provider=entry.provider))
-    spent = provider_spend(state, entry.provider, now)
-    if budget.monthly_usd is not None and spent >= budget.monthly_usd:
-        raise Refusal(BUDGET_SPENT.format(provider=entry.provider, spent=spent, cap=budget.monthly_usd))
+    _spend_refusal(state, now, entry.provider, budget, local is not None)
     problems = _agent_dir_problems(Path.home() / '.pi' / 'agent')
     if problems:
         raise Refusal(PI_SETTINGS.format(found='; '.join(problems)))
     auth_check(entry.provider, local)  # last: one Pi start (N8)
     return {'model': entry.name, 'piModel': entry.model, 'provider': entry.provider, 'thinking': entry.thinking,
             **(run_local.record_fields(local) if local is not None else {})}
+
+
+def _spend_refusal(state: Path, now: datetime, provider: str, budget: sessions_pi_state.Budget, local: bool) -> None:
+    """j402 D3: no new paid work from wind-down (workers + Pi sessions), nor when one more run at its own cap could
+    pass the monthly cap. The level file refreshed first, refused or not. A local provider is never gated (D5)."""
+    sessions_pi_spend.refresh_levels(state, now)
+    cap = budget.monthly_usd
+    if local or cap is None:
+        return
+    spend = sessions_pi_spend.month_spend(state, provider, now)
+    run_could_pass = budget.max_run_usd is not None and spend.total + budget.max_run_usd > cap
+    if sessions_pi_spend.level(spend.total, cap) in ('wind-down', 'spent') or run_could_pass:
+        raise Refusal(sessions_pi_spend.refusal_text(provider, spend, cap, now))
 
 
 def _resumed(state: Path, job: str, raw: str) -> dict[str, Any]:
