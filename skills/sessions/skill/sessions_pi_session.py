@@ -53,8 +53,8 @@ JOIN_NOT_LISTED_EXIT = 4  # role not on the externals list, no --add: the extens
 PROJECT_LINE = 'project: {project}'  # printed after the not-listed refusal: the extension's confirm names it (I5)
 ADD_REFUSED = 'This add needs /sinter-join typed in the Pi terminal.'
 ADD_TITLE = '{name} added through /sinter-join'
-ADD_NOTICE = ('{name} added through /sinter-join, confirmed in a Pi terminal, in {project}; external remove {name} '
-              'undoes it.')
+ADD_NOTICE = ('{name} added through /sinter-join, confirmed in a Pi terminal, in {project}; external release {name}, '
+              'then external remove {name}, undoes it.')  # remove alone is refused while bound (REMOVE_BOUND_PI)
 
 
 class NotListed(Refusal):
