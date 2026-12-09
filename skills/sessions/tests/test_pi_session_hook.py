@@ -1756,7 +1756,7 @@ def test_sessions_spend_alone_reaches_wind_down(harness, joined, hook, tmp_path)
 
 
 @PI_ONLY
-def test_level_file_missing_damaged_other_month_no_line(harness, joined, hook, tmp_path, monkeypatch):
+def test_level_file_missing_damaged_later_month_no_line(harness, joined, hook, tmp_path, monkeypatch):
     spend_entry(tmp_path, 0.0)
     call(hook, harness, tmp_path, 'heartbeat')
     call(hook, harness, tmp_path, 'turn')  # the briefing
@@ -1864,3 +1864,16 @@ def test_spend_text_failure_keeps_the_answer(harness, joined, hook, tmp_path):
     assert answer['lines'][0].startswith("Sinter: this session is on the project's board as ")
     for event in ('compact', 'heartbeat'):
         assert spend_lines(call(hook, harness, tmp_path, event)) == []
+
+
+@PI_ONLY
+def test_level_file_of_last_month_counts_sessions_alone(harness, joined, hook, tmp_path):
+    """Final review M1: no sessions.py caller ran this month (the file is last month's): its caps hold, workers 0."""
+    spend_levels(tmp_path, now=NOW - timedelta(days=31), anthropic=(95.0, 100.0))
+    call(hook, harness, tmp_path, 'turn')  # the briefing
+    spend_entry(tmp_path, 0.0)
+    call(hook, harness, tmp_path, 'heartbeat')
+    assert call(hook, harness, tmp_path, 'turn')['lines'] == []  # last month's 95 not counted
+    spend_entry(tmp_path, 90.0)
+    call(hook, harness, tmp_path, 'heartbeat')
+    assert call(hook, harness, tmp_path, 'turn')['lines'] == [WIND_DOWN_90]

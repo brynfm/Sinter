@@ -81,6 +81,7 @@ TAKEOVER_LINE = ('Sinter: the session joined as {name} ended into this one: run 
 # M2: `end`'s mark is once only, `compact`'s brief has no notify key (nothing retries it), `start` lists the process and drops ended ones (D4): both outwait a sessions.py writer
 # longer (1 s hook budget)
 END_LOCK_WAIT_S = 0.5
+MONTH_SHAPE = re.compile('[0-9]{4}-[0-9]{2}')  # core.COST_MONTH_FORMAT's text: compared as text
 RUN_KEY = 'spend:{month}:{provider}:wind-down:run'  # notify key: this agent run was told the wind-down line
 WIND_DOWN_LEVELS = ('wind-down', 'spent')  # usd_level's levels given the wind-down line (sessions_pi_spend.GATE_LEVELS)
 # Pi's session file name `${fileTimestamp}_${sessionId}.jsonl` (session-manager.js newSession, createBranchedSession:
@@ -404,7 +405,8 @@ def _run_key(key: str) -> bool:
 def _spend(folder: Path, data: Mapping[str, Any], now: datetime) -> Spend | None:
     """The row's provider (state `model` before '/') against the level file (folder / core.SPEND_LEVEL_FILE, written by
     sessions_pi_spend): total = its workersUsd + this month's Pi sessions for the provider + `unknown` (counted once).
-    None: no model, the provider not capped (local ones never are), the file missing, damaged or of another month, any
+    A file of an earlier month (no caller ran this month, so no worker did: M1): its caps, workersUsd 0.
+    None: no model, the provider not capped (local ones never are), the file missing, damaged or of a later month, any
     error, the line's text included (M5: the hook's answer never breaks on it)."""
     try:
         model = data.get(core.KEY_MODEL)
@@ -413,7 +415,10 @@ def _spend(folder: Path, data: Mapping[str, Any], now: datetime) -> Spend | None
         provider = model.split('/', 1)[0]
         month = now.astimezone().strftime(core.COST_MONTH_FORMAT)
         stored = json.loads((folder / core.SPEND_LEVEL_FILE).read_text(encoding='utf-8'))
-        providers = stored.get('providers') if isinstance(stored, dict) and stored.get('month') == month else None
+        written = stored.get('month') if isinstance(stored, dict) else None
+        if not isinstance(written, str) or not MONTH_SHAPE.fullmatch(written) or written > month:
+            return None
+        providers = stored.get('providers')
         entry = providers.get(provider) if isinstance(providers, dict) else None
         if not isinstance(entry, dict):
             return None
@@ -422,6 +427,7 @@ def _spend(folder: Path, data: Mapping[str, Any], now: datetime) -> Spend | None
                    and value >= 0 for value in values):
             return None
         workers, cap, warn_usd, wind_down_usd = (float(value) for value in values)
+        workers = workers if written == month else 0.0
         sessions = cost.sessions_month(folder / core.SESSIONS_FOLDER, month)
         total = workers + sessions.get(provider, 0.0) + (sessions.get(cost.UNKNOWN_PROVIDER, 0.0)
                                                          if provider != cost.UNKNOWN_PROVIDER else 0.0)
