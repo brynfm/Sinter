@@ -329,12 +329,12 @@ export type Board = {
   planNotRunning?: { item: string; id: string }[]
 }
 
-// sessions_pi_board.pi_summary: live runs, runs ended today, this month's spend per provider (budget null = none set).
+// sessions_pi_board.pi_summary: live runs, runs ended today, this month's spend per provider (usd = workers + Pi sessions, budget null = none set, level none|ok|warn|wind-down|spent).
 export type PiSummary = {
   running: { run: string; model: string | null; job: string | null }[]
   doneToday: number
   failedToday: number
-  spend: { provider: string; usd: number; budget: number | null }[]
+  spend: { provider: string; usd: number; budget: number | null; workersUsd: number; sessionsUsd: number; level: string }[]
 }
 
 // testing.py's status.json for one project, camelCase. Minutes = seconds / 60 to 0.1; `overBudget` holds 'full' for

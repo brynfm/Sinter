@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+import outside_hook_core as core
 import sessions
 import sessions_directory
 import sessions_pi_models
@@ -174,7 +175,7 @@ def test_models_list_spend_record_tier_up(state, capsys):
     assert 'haiku: mechanical 5 accepted, 0 rejected' in out
     assert 'sonnet: mechanical 1 accepted, 0 rejected; bounded 5 accepted, 1 rejected' in out
     assert 'anthropic: spent 2.00 USD this month of 5.00' in out
-    assert 'google: spent 0.00 USD this month, no budget' in out
+    assert 'google: spent 0.00 USD this month (workers 0.00, Pi sessions 0.00), no budget' in out
 
 
 def test_models_empty_list(capsys):
@@ -244,3 +245,90 @@ def test_models_apply_local_budget_checked_as_local(state, probe, tmp_path, caps
     assert pi('apply', str(_apply_file(tmp_path, [], {'sinter-local': budget}))) == 2
     assert 'is unchanged' in capsys.readouterr().out
     assert (state / 'models.json').read_bytes() == before and load_models(state).budgets == {}
+
+
+def _session(state, row, spent):
+    """A Pi session's state file with `spent` ({provider: USD}) booked this month (NOW's)."""
+    path = core.state_file(state, row)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    month = NOW.astimezone().strftime(core.COST_MONTH_FORMAT)
+    path.write_text(json.dumps({core.KEY_COST: {core.COST_BY_MONTH_PROVIDER: {month: spent}}}), encoding='utf-8')
+
+
+def _worker(state, provider, usd, run='j1-1'):
+    append_ledger(state, {'kind': 'end', 'run': run, 'provider': provider, 'costUsd': usd, 'status': 'done',
+                          'at': NOW.isoformat()})
+
+
+def _capped(state, cap):
+    save_models(state, Models({}, {'anthropic': Budget(cap, 1.0, 40, 30, 5, 2)}))
+
+
+def _levels(state):
+    return json.loads((state / core.SPEND_LEVEL_FILE).read_text(encoding='utf-8'))
+
+
+def test_models_line_combined(state, capsys):
+    _capped(state, 10.0)
+    _worker(state, 'anthropic', 2.0)
+    _session(state, 'pi-' + 'a' * 8, {'anthropic': 6.0})
+    assert pi() == 0
+    out = capsys.readouterr().out
+    assert ('  anthropic: spent 8.00 USD this month of 10.00 (workers 2.00, Pi sessions 6.00; 80%, warn); '
+            'monthly 10.00 USD, per run 1.00') in out
+    assert 'Pi sessions this month, by provider' not in out  # no separate sessions block
+
+
+def test_models_line_cap_zero(state, capsys):
+    _capped(state, 0.0)
+    assert pi() == 0
+    out = capsys.readouterr().out
+    assert '  anthropic: spent 0.00 USD this month of 0.00 (workers 0.00, Pi sessions 0.00; spent); monthly 0.00' in out
+    assert 'None' not in out and '%' not in out
+
+
+def test_models_line_no_monthly_cap(state, capsys):
+    save_models(state, Models({}, {'anthropic': Budget(None, 1.0, 40, 30, 5, 2)}))
+    _session(state, 'pi-' + 'a' * 8, {'anthropic': 1.5})
+    assert pi() == 0
+    assert ('  anthropic: spent 1.50 USD this month (workers 0.00, Pi sessions 1.50), no monthly cap; monthly none USD'
+            in capsys.readouterr().out)
+
+
+def test_models_unknown_line(state, capsys):
+    _capped(state, 10.0)
+    _session(state, 'pi-' + 'a' * 8, {'unknown': 1.25})
+    assert pi() == 0
+    out = capsys.readouterr().out
+    assert '  unknown: Pi sessions 1.25 USD this month (no provider named; counts toward every cap)' in out
+    assert 'Pi sessions 1.25; 12%, ok' in out  # counted in anthropic's sessions part
+
+
+def test_models_session_only_provider_shown(state, capsys):
+    save_models(state, Models({}, {}))
+    _session(state, 'pi-' + 'a' * 8, {'openai': 0.5})
+    (core.state_file(state, 'pi-' + 'b' * 8)).write_text('{', encoding='utf-8')  # damaged: skipped
+    assert pi() == 0
+    out = capsys.readouterr().out
+    assert 'Spend this local calendar month, by provider:' in out
+    assert '  openai: spent 0.50 USD this month (workers 0.00, Pi sessions 0.50), no budget' in out
+
+
+def test_budget_and_apply_refresh_levels(state, probe, tmp_path):
+    save_models(state, Models({}, {}))
+    assert not (state / core.SPEND_LEVEL_FILE).exists()
+    _worker(state, 'anthropic', 2.0)
+    assert pi('budget', 'anthropic', '--monthly-usd', '5', '--fix-rounds', '2') == 0
+    found = _levels(state)['providers']['anthropic']
+    assert (found['workersUsd'], found['capUsd']) == (2.0, 5.0)
+    budget = {'monthlyUsd': 1, 'maxRunUsd': 0.5, 'maxTurns': 20, 'maxMinutes': 10, 'idleMinutes': 3, 'fixRounds': 1}
+    assert pi('apply', str(_apply_file(tmp_path, [], {'anthropic': budget}))) == 0
+    assert _levels(state)['providers']['anthropic']['capUsd'] == 1.0
+    assert pi('budget', 'anthropic', '--monthly-usd', 'none') == 0
+    assert _levels(state)['providers'] == {}  # no cap: not in the file
+
+
+def test_list_refreshes_levels(state):
+    _capped(state, 10.0)
+    assert pi() == 0
+    assert _levels(state)['providers']['anthropic']['capUsd'] == 10.0

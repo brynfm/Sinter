@@ -45,7 +45,6 @@ KIND = {AG: AG_KIND, PI: PI_KIND}
 OUTSIDE_KINDS = (AG_KIND, PI_KIND)
 AG_HEADING = 'Antigravity ({count}, outside Claude Code: grant, queue, send --to external:<name>):'
 PI_HEADING = 'Pi sessions ({count}, outside Claude Code: grant, queue, send --to external:<name>):'
-PI_SESSIONS_MONTH = 'Pi sessions this month, by provider (shown only: never in worker spend or caps):'  # D8, Q2
 # spec D4: no message to send it; its next model call (the user's next message, or later in a turn) reads its backlog
 GRANT_AG_LINE = '{name} is cleared for {what}: {line}. An Antigravity chat: it sees it at its next turn.'
 GRANT_PI_LINE = '{name} is cleared for {what}: {line}. Its Pi session is not running: it sees it when it next runs.'
@@ -455,10 +454,3 @@ def pi_cells(row: OutsideRow, place: str | None = None) -> tuple[str, ...]:
     extra = ([f'model {model_quoted(row)}'] if row.model else []) + (
         [f'{row.cost_today:.2f} USD today'] if row.cost_today is not None else [])
     return name, state, short, (', '.join(extra) + '; ' if extra else '') + rest
-
-
-def pi_sessions_month(state: Path, now: datetime) -> dict[str, float]:
-    """USD by provider this local calendar month over every Pi session's state file (`cost.byMonthProvider`); counts
-    toward the provider's cap (j402 D1). Wrapper kept for `pi models` until j402 T5 drops it."""
-    from sessions_pi_spend import sessions_by_provider  # lazy: keeps sessions_pi_state off every directory load
-    return sessions_by_provider(state, now)

@@ -21,9 +21,10 @@ from typing import TYPE_CHECKING, Any
 
 import sessions_directory
 from sessions_base import NO_WINDOW, Refusal
-from sessions_outside_rows import PI_SESSIONS_MONTH, pi_sessions_month
+import outside_hook_cost as cost
+from sessions_pi_spend import Spend, level, month_spend, refresh_levels, sessions_by_provider
 from sessions_pi_state import (TIERS, Budget, ModelEntry, Models, budget_data, budget_from, entry_data,
-                               entry_from, load_models, models_from, provider_spend, read_ledger, save_models)
+                               entry_from, load_models, models_from, read_ledger, runs, save_models)
 from sessions_store import sanitize
 
 if TYPE_CHECKING:
@@ -60,6 +61,7 @@ FIX_ROUNDS_NEEDED = 'A new budget for {provider} needs --fix-rounds (how many te
 BUDGET_REFUSED = 'Budget refused: {detail}.'
 APPLY_DAMAGED = ('{path} cannot be applied ({detail}): it takes {{"entries": [...], "budgets": {{...}}}}, as '
                  'models.json holds them.')
+UNKNOWN_LINE = ('  unknown: Pi sessions {sessions:.2f} USD this month (no provider named; counts toward every cap)')
 NO_MODELS = 'No Pi models yet: add one from your terminal, pi models add NAME --model PROVIDER/ID --thinking LEVEL.'
 BUDGET_FLAGS = (('monthly_usd', 'monthlyUsd'), ('max_run_usd', 'maxRunUsd'), ('max_turns', 'maxTurns'),
                 ('max_minutes', 'maxMinutes'), ('idle_minutes', 'idleMinutes'), ('fix_rounds', 'fixRounds'))
@@ -221,8 +223,8 @@ def run_models(state: Path, env: Mapping[str, str], args: argparse.Namespace, no
         print(f'Removed {args.name}.')
         return 0
     if verb == 'budget':
-        return _budget(state, models, args)
-    return _apply(state, env, models, Path(args.file))
+        return _budget(state, models, args, now or datetime.now(timezone.utc))
+    return _apply(state, env, models, Path(args.file), now or datetime.now(timezone.utc))
 
 
 def _add(state: Path, env: Mapping[str, str], models: Models, args: argparse.Namespace) -> int:
@@ -263,7 +265,7 @@ def _set(state: Path, env: Mapping[str, str], models: Models, args: argparse.Nam
     return 0
 
 
-def _budget(state: Path, models: Models, args: argparse.Namespace) -> int:
+def _budget(state: Path, models: Models, args: argparse.Namespace, now: datetime) -> int:
     provider = args.provider
     current = models.budgets.get(provider)
     data = budget_data(current) if current is not None else {}
@@ -277,11 +279,12 @@ def _budget(state: Path, models: Models, args: argparse.Namespace) -> int:
     except ValueError as error:
         raise Refusal(BUDGET_REFUSED.format(detail=error)) from None
     save_models(state, replace(models, budgets={**models.budgets, provider: budget}))
+    refresh_levels(state, now)  # the Pi hook reads the cap from the level file (j402 D2)
     print(f'Budget {provider}: {_budget_text(budget)}')
     return 0
 
 
-def _apply(state: Path, env: Mapping[str, str], models: Models, path: Path) -> int:
+def _apply(state: Path, env: Mapping[str, str], models: Models, path: Path, now: datetime) -> int:
     """A file of entries + budgets, all checked as add checks them, then saved at once: one refusal changes nothing."""
     try:
         given = models_from(json.loads(path.read_text(encoding='utf-8')))
@@ -292,6 +295,7 @@ def _apply(state: Path, env: Mapping[str, str], models: Models, path: Path) -> i
     for entry in entries.values():
         check_entry(entry, env, models.local.get(entry.provider))
     save_models(state, replace(models, entries={**models.entries, **entries}, budgets={**models.budgets, **given.budgets}))
+    refresh_levels(state, now)
     print(f'Applied {len(entries)} model(s) and {len(given.budgets)} budget(s): '
           + (', '.join(sorted(entries) + sorted(given.budgets)) or 'nothing'))
     return 0
@@ -309,6 +313,20 @@ def _usd(value: float | None) -> str:
 def _budget_text(budget: Budget) -> str:
     return (f'monthly {_usd(budget.monthly_usd)} USD, per run {_usd(budget.max_run_usd)}, turns {budget.max_turns}, '
             f'minutes {budget.max_minutes}, idle {budget.idle_minutes}, fix rounds {budget.fix_rounds}')
+
+
+def _spend_line(provider: str, spend: Spend, budget: Budget | None) -> str:
+    """`anthropic: spent 8.00 USD this month of 10.00 (workers 2.00, Pi sessions 6.00; 80%, warn); <budget>`: the
+    month total (workers + Pi sessions) against the monthly cap; cap 0 drops the percent."""
+    parts = f'workers {spend.workers:.2f}, Pi sessions {spend.sessions:.2f}'
+    head = f'  {provider}: spent {spend.total:.2f} USD this month'
+    if budget is None:
+        return f'{head} ({parts}), no budget'
+    if budget.monthly_usd is None:
+        return f'{head} ({parts}), no monthly cap; {_budget_text(budget)}'
+    pct = cost.percent(spend.total, budget.monthly_usd)
+    shown = ('' if pct is None else f'{pct}%, ') + level(spend.total, budget.monthly_usd)
+    return f'{head} of {_usd(budget.monthly_usd)} ({parts}; {shown}); {_budget_text(budget)}'
 
 
 def _entry_line(entry: ModelEntry) -> str:
@@ -342,31 +360,29 @@ def _tier_up(entry: ModelEntry, record: Counter[tuple[str, str, str]]) -> str | 
 
 def _list(state: Path, now: datetime) -> int:
     models = load_models(state)
-    record = track_record(read_ledger(state))
+    ledger = read_ledger(state)
+    record = track_record(ledger)
     print(f'Pi models ({state}):' if models.entries else NO_MODELS)
     for entry in models.entries.values():
         local = models.local.get(entry.provider)
         print(f'  {entry.name}: {_entry_line(entry)}' + (f' (local, no spend, {local.mode})' if local else ''))
         if entry.notes:
             print(f'    {sanitize(entry.notes)}')
-    providers = sorted({entry.provider for entry in models.entries.values()} | set(models.budgets))
+    sessions = sessions_by_provider(state, now)  # one read for every provider
+    providers = sorted({entry.provider for entry in models.entries.values()} | set(models.budgets) | set(sessions))
     if providers:
         print('Spend this local calendar month, by provider:')
+    views = runs(state) if providers else None
     for provider in providers:
-        spent, budget = provider_spend(state, provider, now), models.budgets.get(provider)
+        budget = models.budgets.get(provider)
         if provider in models.local:
             print(f'  {provider}: local, no spend ({models.local[provider].mode})'
                   + (f'; {_budget_text(budget)}' if budget is not None else ', no budget'))
-        elif budget is None:
-            print(f'  {provider}: spent {spent:.2f} USD this month, no budget')
+        elif provider == cost.UNKNOWN_PROVIDER:  # no provider named: counted in every cap's sessions part, never capped
+            print(UNKNOWN_LINE.format(sessions=sessions.get(provider, 0.0)))
         else:
-            cap = f' of {_usd(budget.monthly_usd)}' if budget.monthly_usd is not None else ', no monthly cap'
-            print(f'  {provider}: spent {spent:.2f} USD this month{cap}; {_budget_text(budget)}')
-    sessions_spent = pi_sessions_month(state, now)  # Pi sessions spec D8: a line of its own, never provider_spend
-    if sessions_spent:
-        print(PI_SESSIONS_MONTH)
-    for provider, usd in sessions_spent.items():
-        print(f'  {provider}: {usd:.2f} USD')
+            print(_spend_line(provider, month_spend(state, provider, now, views, ledger, sessions), budget))
+    refresh_levels(state, now)
     judged = sorted({model for model, _, _ in record})
     if judged:
         print('Track record (latest verdict per run):')

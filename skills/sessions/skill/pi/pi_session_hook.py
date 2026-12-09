@@ -17,7 +17,7 @@ CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`
   seenAt's second. Project = the session file's header `cwd` (no header yet: the argv cwd, Pi's ctx.cwd; Pi writes
   the file only with the first message, ruling T7-d), a linked tree mapped to its main tree (no git: budget), then
   sessions_files.project_root's walk; a folder without the agreement: nothing written. Database read-only through
-  the core; unreadable: no lines, `pending` true (A-M2); a failure anywhere: no lines, no block.
+  the core; unreadable: no board lines, `pending` true (A-M2); a failure anywhere: no lines, no block.
 - path (value = the raw write/edit path): binding from the state file only, never the database (R5). Unbound: exit 0,
   nothing printed (the path left as Pi has it). Bound: exit 0 + the resolved absolute path (UTF-8), or exit 2 + the
   reason. Fails closed by design: damaged state, malformed `bound`, no tree, a deny root that cannot be found, any

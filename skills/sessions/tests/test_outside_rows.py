@@ -15,7 +15,6 @@ import sessions
 import sessions_ag_rows
 import sessions_board
 import sessions_outside_rows as outside
-import sessions_pi_state
 from helpers import (NOW, SID_A, SID_C, START, alive, coordinated, coordinator_file, crew, me, project, put_file,
                      use_home)
 
@@ -324,27 +323,3 @@ def test_pi_row_file_not_a_closed_session(board, tmp_path):
     assert found.display[PI_ROW] == NAME
     assert found.files[PI_ROW].name == NAME
     assert [ok for ok, _ in sessions._transcripts_gone(tmp_path, env_of(tmp_path))] == []
-
-
-def test_pi_models_sessions_line_display_only(tmp_path, capsys):
-    """D8, Q2: `pi models` shows Pi sessions' month cost on a line of its own; provider_spend (worker caps) never
-    counts it."""
-    state = sessions_pi_state.state_dir({})
-    month = NOW.astimezone().strftime(core.COST_MONTH_FORMAT)
-    for row, spent in ((PI_ROW, {'anthropic': 1.25, 'google': 0.5}), ('pi-' + 'b' * 8, {'anthropic': 2.0})):
-        path = core.state_file(state, row)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({core.KEY_PROJECT: str(tmp_path), core.KEY_COST: {
-            core.COST_BY_MONTH_PROVIDER: {month: spent, '2000-01': {'anthropic': 99.0}}}}), encoding='utf-8')
-    (state / core.SESSIONS_FOLDER / 'pi-c.json').write_text('{', encoding='utf-8')  # damaged: skipped
-    assert outside.pi_sessions_month(state, NOW) == {'anthropic': 3.25, 'google': 0.5}
-    assert sessions.main(['pi', 'models'], {}, NOW) == 0
-    out = capsys.readouterr().out.splitlines()
-    at = out.index(outside.PI_SESSIONS_MONTH)
-    assert out[at + 1:at + 3] == ['  anthropic: 3.25 USD', '  google: 0.50 USD']
-    assert sessions_pi_state.provider_spend(state, 'anthropic', NOW) == 0.0
-
-
-def test_pi_models_no_sessions_line_without_cost(tmp_path, capsys):
-    assert sessions.main(['pi', 'models'], {}, NOW) == 0
-    assert outside.PI_SESSIONS_MONTH not in capsys.readouterr().out
