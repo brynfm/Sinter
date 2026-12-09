@@ -112,8 +112,8 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
 
 # -- the decision both callers share (spec D3 [I5]): Claude go here, an Antigravity chat's in sessions_ag -------------
 
-GO_KINDS = ('dropped', 'held', 'gpu_held', 'no_coordinator', 'coordinator', 'started', 'parked', 'paused',
-            'sender_waits', 'share_spent', 'other_job', 'cleared', 'coordinator_gone', 'day_not_open',
+GO_KINDS = ('dropped', 'held', 'gpu_held', 'paid_spend', 'no_coordinator', 'coordinator', 'started', 'parked',
+            'paused', 'sender_waits', 'share_spent', 'other_job', 'cleared', 'coordinator_gone', 'day_not_open',
             'used_up_current', 'used_up', 'no_grant')  # go's rules, in the order they answer
 AFTER_SENDER = GO_KINDS[GO_KINDS.index('sender_waits') + 1:]  # answers a waiting sender overrides
 
@@ -139,6 +139,7 @@ class GoFacts:
     gpu_holder: str | None = None  # the stop text naming the other kind's holder (blocked_text); Claude go only
     gpu_kind: str | None = None  # the task's GPU need: engine or local
     gpu_stuck: str | None = None  # the stuck line a GPU stop writes; None: the caller's own engine step
+    paid_spend: str | None = None  # j402 D4: a Pi session's wind-down stop text; None: no stop (Claude, AG)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -164,6 +165,9 @@ def go_decision(facts: GoFacts, line: str, now: datetime) -> GoDecision:
     if facts.gpu_holder is not None:
         return GoDecision('gpu_held', STOP)
     coordinator = facts.coordinator
+    if facts.paid_spend is not None and not (coordinator is not None and coordinator.day is not None and any(
+            start.task == line and start.day == coordinator.day.id for start in facts.starts)):
+        return GoDecision('paid_spend', STOP)  # j402 D4: wind-down stops new work; today's started task goes on
     if coordinator is None:
         return GoDecision('no_coordinator', 0)
     if facts.is_coordinator:
@@ -405,6 +409,8 @@ def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previou
                 _set_gpu_stuck(caller, mine, previous, now, facts.gpu_stuck, number)
         except WriteFailed as failed:  # the stop stands without its stuck line; its sentence says so (T7-N3)
             print(failed)
+    elif kind == 'paid_spend':
+        print(facts.paid_spend)
     elif kind == 'started':
         if mine is not None and mine.status is not None and mine.status.stuck:  # resumed: no longer stuck (§2)
             payload = _payload(mine, caller.session_id)

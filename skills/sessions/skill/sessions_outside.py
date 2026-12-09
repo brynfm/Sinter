@@ -99,6 +99,7 @@ class Harness:
     # coordinator checks; None: cwd's project root
     own_tree: bool = False  # Pi spec D3 [I5]: join makes the row's worktree and writes state `bound` (R5)
     branch: str = ''  # an own-tree row's branch, {role} filled: the briefing's {branch}
+    paid_spend: Callable[[OutsideCaller, datetime], str | None] | None = None  # j402 D4: go's wind-down stop text
 
     @property
     def busy_stale_s(self) -> int:
@@ -584,6 +585,12 @@ def run_go(caller: OutsideCaller, now: datetime, entry: str, harness: Harness) -
         key = store.key_of(conn, caller.row_id)
         line = _own_job(conn, key, number, name, harness)['title'] or f'j{number}'
         facts = _facts(conn, pacing, number, key)
+    if harness.paid_spend is not None:
+        try:
+            stop = harness.paid_spend(caller, now)
+        except Exception:  # noqa: BLE001 -- fail closed: an unchecked spend starts no new paid work
+            stop = 'Pi paid spend could not be checked: no new paid work until it can (run sessions.py pi models).'
+        facts = dataclasses.replace(facts, paid_spend=stop)
     decision = sessions_go.go_decision(facts, line, now)
     if decision.code != 0:
         print(_stop_text(decision, facts, prefix, harness))
@@ -641,6 +648,8 @@ def _stop_text(decision: sessions_go.GoDecision, facts: sessions_go.GoFacts, pre
         return f'{_pause_text(day)}: start nothing new. {later}'
     if kind == 'share_spent':
         return SHARE_SPENT.format(share=facts.share_spent)
+    if kind == 'paid_spend' and facts.paid_spend is not None:
+        return facts.paid_spend
     if kind == 'other_job' and decision.named:
         handles = ', '.join(f'j{job}' for job in decision.named)
         return (f'Not cleared: your grant is for {handles}, not j{number}: {prefix} {verb} go --entry '

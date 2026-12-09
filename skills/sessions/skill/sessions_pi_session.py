@@ -21,6 +21,7 @@ import outside_hook_core as core
 import sessions_outside as outside
 import sessions_outside_rows as outside_rows
 import sessions_outside_takeover as takeover
+import sessions_pi_spend
 import sessions_room
 import sessions_store as store
 import sessions_wake_file as wake_file
@@ -49,7 +50,7 @@ JOIN_BUSY = 'Another join of {name} is under way ({holder}): join again when it 
 
 def harness() -> outside.Harness:
     """PI's Harness with this module's PREFIX_FILE, read now: a test's replacement reaches every verb."""
-    return dataclasses.replace(outside.PI, prefix_file=PREFIX_FILE)
+    return dataclasses.replace(outside.PI, prefix_file=PREFIX_FILE, paid_spend=sessions_pi_spend.go_gate)
 
 
 def added_text(name: str) -> str:

@@ -10,11 +10,15 @@ import math
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 import outside_hook_core as core
 import outside_hook_cost as cost
+from sessions_base import Refusal
 from sessions_pi_state import _month, _write_atomic, load_models, provider_spend, RunView
+
+if TYPE_CHECKING:
+    from sessions_outside import OutsideCaller
 
 WARN_AT = 0.80  # of the cap: warn
 WIND_DOWN_AT = 0.90  # of the cap: wind down (no new paid work)
@@ -126,3 +130,40 @@ def refresh_levels(state: Path, now: datetime, spends: dict[str, tuple[Spend, fl
             _write_atomic(path, json.dumps({'month': month, 'providers': merged}, indent=2) + '\n')
     except Exception:  # noqa: BLE001 -- a level file is advisory; its callers (go, run, board, runner) never fail on it
         return
+
+
+GATE_LEVELS = ('wind-down', 'spent')  # go answers STOP for new work at these
+
+
+def go_gate(caller: OutsideCaller, now: datetime) -> str | None:
+    """Pi go's paid-spend stop (j402 D4), sessions_outside.Harness.paid_spend: the wind-down text when the row's
+    provider is at wind-down or spent; None when it may start. Row state missing or no `model`: None. There but not a
+    JSON object: the first capped provider (by name) at those levels answers. Local or uncapped provider: None
+    (level none). Damaged models.json: its MODELS_DAMAGED text. Refreshes the level file."""
+    state: Path | None = caller.state  # an own-tree harness's {pi_state}
+    if state is None:
+        return None
+    try:
+        data = json.loads(core.state_file(state, caller.row_id).read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        data = None
+    try:
+        if isinstance(data, dict):
+            model = data.get(core.KEY_MODEL)
+            if not isinstance(model, str) or not model:
+                return None
+            providers = [model.split('/', 1)[0]]
+        else:
+            providers = sorted(provider for provider, budget in load_models(state).budgets.items()
+                               if budget.monthly_usd is not None)
+        for provider in providers:
+            found, spend, cap = provider_level(state, provider, now)
+            if found in GATE_LEVELS and cap is not None:
+                return cost.wind_down_text(provider, spend.total, cap)
+        return None
+    except Refusal as refused:  # models.json damaged: no new paid work until it is fixed
+        return str(refused)
+    finally:
+        refresh_levels(state, now)
