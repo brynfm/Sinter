@@ -154,12 +154,15 @@ def test_children_follow_their_parent_through_adopt(tmp_path):
 
 
 def test_a_merged_childs_parent_and_state_carry_over_when_into_has_none(tmp_path):
+    """Parent, state and when it opened carry; route and model never (final review I3): the target was never
+    opened in a terminal tab, nor on the child's model."""
     put_file(tmp_path, SID_A, 'Lead.')
     opening(tmp_path, route='vscode', model='sonnet')
     write(tmp_path, SID_B, 'scout')
     write(tmp_path, SID_C, 'scout two')
     write(tmp_path, SID_C, 'scout two', absorbs=SID_B)  # the child adopted by a session never opened
-    assert opened_part(row(tmp_path, SID_C)) == (key(tmp_path, SID_A), 'running', STAMP, 'vscode', 'sonnet')
+    assert opened_part(row(tmp_path, SID_C)) == (key(tmp_path, SID_A), 'running', STAMP, None, None)
+    assert opened.in_terminal_tab(project(tmp_path), [SID_C]) == set()  # restore and reopen treat it as any
     gone = opening(tmp_path, sid=SID_D, name='ships', parent=SID_A)
     into = opening(tmp_path, sid=SID_F, name='docks', parent=SID_C, route='console', model='haiku', stamp=LATER)
     with writing(tmp_path) as conn:

@@ -18,7 +18,7 @@ import sessions_routes
 from sessions_strays import Process
 import sessions_store as store
 from sessions_base import Refusal, State
-from helpers import NOW, SID_A, SID_B, SID_C, alive, cli, me, project, write_record
+from helpers import NOW, SID_A, SID_B, SID_C, SID_D, alive, cli, me, project, put_file, write_record
 
 TERMINAL_ONLY = 'Run it in your own terminal; a session hands it over with sessions.py ask --run "<command>".\n'
 URI = 'vscode://anthropic.claude-code/open?session='
@@ -202,6 +202,22 @@ def test_sessions_running_now_are_skipped(here, capsys):
     assert restore(root, calls) == 0
     assert calls.seen == [['code', '--open-url', URI + SID_B], ('sleep', 3), ['code', '--open-url', URI + SID_C]]
     assert capsys.readouterr().out.startswith('guns (fe81d7a0): running already, skipped\n')
+
+
+def test_restore_opens_a_plain_row_a_vscode_child_merged_into(here, capsys):
+    """Final review I3: a merge never stamps its target as opened in a terminal tab: restore opens it."""
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    put_list(folder)
+    put_file(root, SID_A, 'Guns.')  # guns: a plain row, never opened
+    with sessions._writing(folder) as conn:
+        child = opened.record_opening(conn, SID_D, 'scout', None, 'console', 'sonnet', sessions._stamp(NOW), ())
+        opened.set_route(conn, child, 'vscode')
+        store._merge(conn, child, store.key_of(conn, SID_A), sessions._stamp(NOW))  # `merge scout guns`
+    calls = Calls()
+    assert restore(root, calls) == 0
+    assert ['code', '--open-url', URI + SID_A] in calls.seen
+    assert 'terminal tab' not in capsys.readouterr().out
 
 
 def test_restore_skips_vscode_route_rows(here, capsys):

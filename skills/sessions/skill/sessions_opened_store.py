@@ -17,7 +17,9 @@ from sessions_base import FILES_DIR, Refusal, STAMP_FORMAT, _stamp
 
 OPEN_START_MINUTES = 10  # 'opening' this long, no register: did not start, name free (REOPEN_WAIT_MINUTES' span)
 ROUTES = ('vscode', 'console')
-_GROUP = ('opened_state', 'opened_at', 'opened_route', 'opened_model')  # carried over together by a merge
+# Carried over together by a merge; never opened_route/opened_model: the target was not opened in that terminal tab
+# nor on that model (final review I3: restore would skip it, a reopen resume it on the child's model).
+_GROUP = ('opened_state', 'opened_at')
 ID_START = 8  # a conversation id named by its start: at least this many characters (sessions_resolve's rule)
 OPENED_DIR = 'opened'  # in FILES_DIR: each opened session's brief, <uuid>.md
 
@@ -111,8 +113,8 @@ def delete_opening(conn: store.Connection, key: int) -> None:
 
 def repoint_parents(conn: sqlite3.Connection, gone: int, into: int) -> None:
     """Row `gone` merging into `into` (store._merge, before `gone` goes): its children move to `into`; its parent,
-    and its state group (_GROUP), carry over where `into` has none; 'opening' lands as 'running' on a row with a
-    record (the merge command registers nothing after; review M3); a row its own parent has none."""
+    and its state and when it opened (_GROUP), carry over where `into` has none; 'opening' lands as 'running' on a row
+    with a record (the merge command registers nothing after; review M3); a row its own parent has none."""
     conn.execute('UPDATE sessions SET parent = ? WHERE parent = ?', (into, gone))
     theirs = conn.execute(f'SELECT parent, {", ".join(_GROUP)} FROM sessions WHERE id = ?', (gone,)).fetchone()
     if theirs is not None:
