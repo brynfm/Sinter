@@ -117,7 +117,7 @@ def join_own_tree(caller: outside.OutsideCaller, name: str, now: datetime, harne
     rewritten, no row write. The name bound to a row whose state names this one its successor, or whose listed Pi
     processes are all gone: taken over (sessions_outside_takeover), under this same lock. `add` (j403): an unlisted
     role added in the same write, with the one-shot intent the extension wrote for this row (_add_checks); without
-    `add`, an unlisted role -> its refusal, the project line, JOIN_NOT_LISTED_EXIT."""
+    `add`, an unlisted role an add could take -> its refusal, the project line, JOIN_NOT_LISTED_EXIT."""
     folder, role = outside._state_of(caller), name[len(harness.name_prefix):]
     busy = JOIN_BUSY.replace('{name}', name)  # pid_lock fills {holder} and {path}
     try:
@@ -149,6 +149,10 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
     adding = add and name not in kept  # a listed role: a plain join, whatever the intent
     if adding:
         _add_checks(taken, name, kept, present)
+    elif name not in kept:  # plain join, unlisted: exit 4 only when an add could pass on this read (final review M1)
+        _list_rules(name, kept)
+        _join_checks(caller.row_id, name, [*kept, name], payloads, harness, folder, caller.project)
+        raise NotListed(outside.UNKNOWN_ROLE.format(name=name))
     _join_checks(caller.row_id, name, [*kept, name] if adding else kept, payloads, harness, folder, caller.project)
     if outside_rows.row_state(folder, caller.row_id, caller.project).extension_seen is None:
         raise Refusal(outside.NO_EXTENSION)
@@ -201,12 +205,18 @@ def _add_checks(taken: bool, name: str, kept: Collection[str], coordinator_prese
     run-shaped, NAMES_MAX), then a coordinator to tell. Refused -> nothing written, no tree."""
     if not taken:
         raise Refusal(ADD_REFUSED)
+    _list_rules(name, kept)
+    if not coordinator_present:
+        raise Refusal(PI_NO_COORDINATOR)
+
+
+def _list_rules(name: str, kept: Collection[str]) -> None:
+    """External add's own rules for a new name: not run-shaped, the list not full. Shared by the add and by a plain
+    join of an unlisted role, which offers the add (exit 4) only when these pass."""
     if RUN_SHAPED.fullmatch(name[len(outside.PI.name_prefix):]):
         raise Refusal(PI_RUN_SHAPED.format(name=name))
     if len(kept) >= NAMES_MAX:
         raise Refusal(NAMES_FULL.format(most=NAMES_MAX))
-    if not coordinator_present:
-        raise Refusal(PI_NO_COORDINATOR)
 
 
 def _add_external(conn: store.Connection, name: str, kept: Collection[str], stamp: str) -> Coordinator:

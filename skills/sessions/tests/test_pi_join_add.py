@@ -282,8 +282,9 @@ def test_add_empty_stdin_refused_intent_gone(pi_board, tmp_path, capsys, monkeyp
 
 
 def test_add_open_stdin_times_out(pi_board, tmp_path, capsys, monkeypatch):
-    """I7: stdin a pipe never closed: the bounded read gives up, refused before any join lock."""
-    write_intent()
+    """I7: stdin a pipe never closed: the bounded read gives up before the join lock; the refusal comes under it, at
+    take_intent, which consumes the intent."""
+    path = write_intent()
     blocking = Blocking()
     monkeypatch.setattr(sys, 'stdin', blocking)
     monkeypatch.setattr(intent, 'NONCE_READ_SECONDS', 0.05)
@@ -293,6 +294,7 @@ def test_add_open_stdin_times_out(pi_board, tmp_path, capsys, monkeypatch):
         blocking.release.set()
     assert capsys.readouterr().out.strip() == ADD_REFUSED
     nothing_added(pi_board)
+    assert not path.exists()
 
 
 # -- the CLI: the right intent ------------------------------------------------------------------------------------------
@@ -428,6 +430,39 @@ def test_not_listed_exit_4(pi_board, tmp_path, capsys):
     lines = capsys.readouterr().out.strip().splitlines()
     assert lines == [sessions_outside.UNKNOWN_ROLE.format(name=NEW_NAME), f'project: {pi_board.name}']
     nothing_added(pi_board)
+
+
+def test_plain_join_listed_at_read_removed_at_write_exit_4(pi_board, tmp_path, capsys, monkeypatch):
+    """T1-m2(a): a plain join, the role removed between the read and the write: exit 4 and the project line after
+    the tree is dropped (the extension may then offer the add), nothing added."""
+    def remove(project):
+        with sessions._writing(project) as conn:
+            store.remove_external(conn, NAME)
+    in_make_tree(monkeypatch, remove)
+    assert pi(tmp_path, 'join', '--role', ROLE) == sessions_pi_session.JOIN_NOT_LISTED_EXIT
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert lines == [sessions_outside.UNKNOWN_ROLE.format(name=NAME), f'project: {pi_board.name}']
+    assert kept(pi_board) == [] and named(pi_board) is None and notices(pi_board) == []
+    assert not (pi_board / '.claude' / 'worktrees' / 'pi-mapper').exists() and not has_branch(pi_board)
+
+
+def test_plain_join_unlisted_exit_2_when_the_add_would_be_refused(pi_board, tmp_path, capsys):
+    """Final review M1 (T2-m2, T2-m4): exit 4 only when an add could pass on the read; a run-shaped role, a full
+    list, or a row holding another name: that refusal, exit 2, no project line."""
+    assert pi(tmp_path, 'join', '--role', 'j12-3') == 2
+    assert capsys.readouterr().out.strip() == external.PI_RUN_SHAPED.format(name='pi:j12-3')
+    fill_names(pi_board, external.NAMES_MAX - 1)
+    assert pi(tmp_path, 'join', '--role', NEW_ROLE) == 2
+    assert capsys.readouterr().out.strip() == external.NAMES_FULL.format(most=external.NAMES_MAX)
+    with sessions._writing(pi_board) as conn:
+        store.remove_external(conn, 'pi:n0')
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    capsys.readouterr()
+    assert pi(tmp_path, 'join', '--role', NEW_ROLE) == 2
+    assert capsys.readouterr().out.strip() == sessions_pi_session.harness().texts.other_name.format(held=NAME,
+                                                                                                    name=NEW_NAME)
+    assert NEW_NAME not in kept(pi_board) and named(pi_board) == NAME and notices(pi_board) == []
+    assert not scout_tree(pi_board).exists() and not has_scout_branch(pi_board)
 
 
 def test_other_refusals_keep_exit_2(pi_board, tmp_path, capsys):
