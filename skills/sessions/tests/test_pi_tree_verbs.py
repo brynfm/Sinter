@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import shlex
 
 import pytest
 
@@ -119,7 +120,7 @@ def facts(folder, number=1):
 
 
 def rebase_text(tree):
-    return pi_tree.REBASE_FIRST.format(target='main', tree=tree)
+    return pi_tree.REBASE_FIRST.format(target='main', tree=shlex.quote(str(tree)), branch='main')
 
 
 # -- go: the rebase line --------------------------------------------------------------------------

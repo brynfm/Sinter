@@ -198,7 +198,8 @@ def test_installed_core_equals_source(tmp_path, agent, clean_prefix):
     script = ('import runpy, sys; runpy.run_path(sys.argv[1]); '
               "print(sys.modules['outside_hook_core'].__file__); print(sys.modules['outside_hook_cost'].__file__)")
     found = subprocess.run([sys.executable, '-I', '-c', script, str(folder / 'pi_session_hook.py')],
-                           capture_output=True, text=True, cwd=tmp_path, timeout=60, creationflags=NO_WINDOW)
+                           capture_output=True, text=True, cwd=tmp_path, timeout=60,
+                           creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
     assert found.returncode == 0, found.stderr
     assert [Path(line) for line in found.stdout.splitlines()] == [folder / 'outside_hook_core.py',
                                                                    folder / 'outside_hook_cost.py']

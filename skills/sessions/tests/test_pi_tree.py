@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 
@@ -197,7 +198,9 @@ def test_landed_through_is_land_rule(repo):
 def test_rebase_line(repo):
     _rebased_landing(repo)
     tree = repo / '.claude' / 'worktrees' / 'pi-r'
-    assert pi_tree.rebase_line(repo, ROLE, tree) == pi_tree.REBASE_FIRST.format(target='main', tree=tree)
+    assert pi_tree.rebase_line(repo, ROLE, tree) == pi_tree.REBASE_FIRST.format(target='main',
+                                                                                tree=shlex.quote(str(tree)),
+                                                                                branch='main')
     git_ok(repo, 'checkout', '-q', BRANCH)
     git_ok(repo, 'rebase', '-q', 'main')
     git_ok(repo, 'checkout', '-q', 'main')
@@ -230,4 +233,34 @@ def test_tree_of_is_under_the_repository_top(repo, tmp_path):
 def test_rebase_line_quotes_a_tree_path_with_spaces(repo):
     _rebased_landing(repo)
     tree = repo / 'a b' / 'pi-r'
-    assert pi_tree.rebase_line(repo, ROLE, tree) == pi_tree.REBASE_FIRST.format(target='main', tree=f'"{tree}"')
+    assert pi_tree.rebase_line(repo, ROLE, tree) == pi_tree.REBASE_FIRST.format(target='main', tree=f"'{tree}'",
+                                                                                branch='main')
+
+
+def _active(command):
+    """What a POSIX shell reads as syntax in `command`: characters outside quotes, and $ or a backtick inside double
+    quotes (single quotes keep everything literal)."""
+    found, quote = [], None
+    for char in command:
+        if quote == "'":
+            quote = None if char == "'" else quote
+        elif quote == '"':
+            quote = None if char == '"' else quote
+            found += [char] if char in '$`' else []
+        elif char in ("'", '"'):
+            quote = char
+        else:
+            found.append(char)
+    return ''.join(found)
+
+
+def test_rebase_line_is_shell_safe(tmp_path, monkeypatch):
+    """T4-N1: a model pastes the command into a shell: the tree path and the branch are one literal word each there,
+    whatever they hold ($, &, a backtick, parens, a quote): nothing of either outside single quotes."""
+    monkeypatch.setattr(pi_tree, 'tree_holds_landed', lambda project, role: True)
+    monkeypatch.setattr(pi_tree, 'target_of', lambda project: 'rel$x(1)')
+    tree = tmp_path / "a $HOME & `id` (x) it's" / 'pi-r'
+    line = pi_tree.rebase_line(tmp_path, ROLE, tree)
+    command = line[line.index('(git ') + 1:line.rindex(').')]
+    assert shlex.split(command) == ['git', '-C', str(tree), 'rebase', 'rel$x(1)']
+    assert not set(_active(command)) & set('$&`()'), command

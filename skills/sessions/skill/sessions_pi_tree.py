@@ -6,6 +6,7 @@ time only (it sits above it)."""
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -17,7 +18,7 @@ from sessions_outside import PI_TREE
 from sessions_pi_session import TREE_GIT_SECONDS
 
 REBASE_FIRST = ('First rebase your tree onto {target}: your landed commits are on it already (git -C {tree} rebase '
-                '{target}).')
+                '{branch}).')  # {tree}, {branch}: shell-quoted
 TIP_RECORDED = 'Recorded pi/{role} at {short} on j{id}: the coordinator has it landed.'
 TIP_KNOWN = 'pi/{role} at {short} is on j{id} already.'
 TIP_NONE = 'pi/{role} has nothing new beyond {target}: nothing to land.'
@@ -94,9 +95,9 @@ def branch_tip(project: Path, role: str) -> str | None:
 
 
 def rebase_line(project: Path, role: str, tree: Path) -> str | None:
-    """REBASE_FIRST when the tree still holds landed commits, else None."""
+    """REBASE_FIRST when the tree still holds landed commits, else None. A model pastes its command into a shell: the
+    path and the branch quoted, one literal word each whatever they hold (T4-N1: $, &, a backtick, parens)."""
     target = target_of(project)
     if target is None or not tree_holds_landed(project, role):
         return None
-    shown = f'"{tree}"' if ' ' in str(tree) else tree  # pasted into a shell
-    return REBASE_FIRST.format(target=target, tree=shown)
+    return REBASE_FIRST.format(target=target, tree=shlex.quote(str(tree)), branch=shlex.quote(target))
