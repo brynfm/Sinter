@@ -438,6 +438,18 @@ def test_board_summary_spend_fields(state):
     assert levels['providers']['anthropic']['workersUsd'] == 1.75
 
 
+def test_board_keeps_every_capped_provider_in_the_level_file(state):
+    """T5-m2: the board, refresh_levels' one `spends=` caller, passes every capped provider: one no entry or session
+    uses keeps its line in the level file."""
+    fill(state)
+    models = pi_state.load_models(state)
+    save_models(state, Models(models.entries, {**models.budgets, 'google': Budget(50.0, None, None, None, None, 1)},
+                              models.local))
+    pi_board.pi_summary(state, NOW)
+    levels = json.loads((state / core.SPEND_LEVEL_FILE).read_text(encoding='utf-8'))['providers']
+    assert sorted(levels) == ['anthropic', 'google'] and levels['google']['capUsd'] == 50.0
+
+
 def test_board_text_shows_level_at_warn():
     def line(usd, budget, level):
         return pi_board.pi_line({'running': [], 'doneToday': 0, 'failedToday': 0, 'spend': [

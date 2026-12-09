@@ -106,7 +106,8 @@ def _stored(path: Path, month: str) -> dict[str, Any]:
 
 def refresh_levels(state: Path, now: datetime, spends: dict[str, tuple[Spend, float | None]] | None = None) -> None:
     """Rewrite the level file for this month's capped providers (spends: {provider: (Spend, cap)} a caller already
-    computed; None -> read here). A stored workersUsd is kept when month and capUsd match and it is not below the new
+    computed, holding EVERY capped provider: one left out drops from the file, so the Pi hook gives its sessions no
+    line (T1-m2); None -> read here). A stored workersUsd is kept when month and capUsd match and it is not below the new
     one (month spend only grows); written only when the result differs. Never raises: on any failure the file is left
     as it was. No lock: a racing writer can regress workersUsd until the next runner refresh (accepted, spec D2)."""
     try:

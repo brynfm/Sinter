@@ -154,7 +154,8 @@ class GoDecision:
 def go_decision(facts: GoFacts, line: str, now: datetime) -> GoDecision:
     """go's rules in order, on facts alone; the first that applies answers. A project's order (dropped, held) comes
     before every pacing rule, no coordinator too (P1), then the GPU (j272 D5b: the coordinator and a task started
-    earlier are checked too); a task started today spends nothing; a park before the pause
+    earlier are checked too), then a Pi session's paid spend at wind-down (j402 D4: today's started task goes on, no
+    coordinator needed); a task started today spends nothing; a park before the pause
     (j55), the pause before a waiting sender; a grant's clearance before the coordinator running, the day open and
     the grant used up (j168: naming the open current job started today)."""
     number = facts.number

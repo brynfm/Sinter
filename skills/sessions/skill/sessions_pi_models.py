@@ -61,7 +61,7 @@ FIX_ROUNDS_NEEDED = 'A new budget for {provider} needs --fix-rounds (how many te
 BUDGET_REFUSED = 'Budget refused: {detail}.'
 APPLY_DAMAGED = ('{path} cannot be applied ({detail}): it takes {{"entries": [...], "budgets": {{...}}}}, as '
                  'models.json holds them.')
-UNKNOWN_LINE = ('  unknown: Pi sessions {sessions:.2f} USD this month (no provider named; counts toward every cap)')
+UNKNOWN_LINE = '  unknown: Pi sessions {sessions:.2f} USD this month (no provider named; counts toward every cap)'
 NO_MODELS = 'No Pi models yet: add one from your terminal, pi models add NAME --model PROVIDER/ID --thinking LEVEL.'
 BUDGET_FLAGS = (('monthly_usd', 'monthlyUsd'), ('max_run_usd', 'maxRunUsd'), ('max_turns', 'maxTurns'),
                 ('max_minutes', 'maxMinutes'), ('idle_minutes', 'idleMinutes'), ('fix_rounds', 'fixRounds'))

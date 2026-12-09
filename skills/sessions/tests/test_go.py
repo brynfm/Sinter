@@ -1012,7 +1012,7 @@ def test_failed_stuck_clear_still_goes(tmp_path, capsys, monkeypatch):
                                        'moment.\n')
 
 
-# -- j402 D4: a Pi session's paid spend at wind-down stops new work (go_decision on facts alone) -------------------------
+# -- j402 D4: a Pi session's paid spend at wind-down stops new work (go_decision on facts alone) ---------------------
 
 PAID = 'Pi paid spend at 91% of anthropic\'s cap: stop.'
 PAID_DAY = sessions_coordination.Day('2026-10-06T09:00:00Z', '', False, 3, None)
