@@ -131,8 +131,8 @@ A files-only list (`cloud`) writes `CLAUDE.md`, skills, agents and `sinter/insta
 | `cloud` | 18 | mattpocock, superpowers, frontend-design, cloudflare, humanizer | 13 | none (files only) |
 | `linux-sandbox` | 19 | mattpocock, superpowers, frontend-design, cloudflare, humanizer | 14 | `enabledPlugins`, `permissions.additionalDirectories`, `permissions.deny` |
 | `linux` | 18 | mattpocock, superpowers, frontend-design, cloudflare, humanizer | 13 | `enabledPlugins`, `permissions.additionalDirectories`, `permissions.deny`, `hooks.WorktreeCreate`, `hooks.WorktreeRemove` |
-| `macos` | 19 | mattpocock, cloudflare, humanizer | 13 | `enabledPlugins`, `hooks.WorktreeCreate`, `hooks.WorktreeRemove` |
-| `windows` | 19 | mattpocock, cloudflare, humanizer | 13 | `enabledPlugins`, `hooks.WorktreeCreate`, `hooks.WorktreeRemove` |
+| `macos` | 19 | mattpocock, cloudflare, humanizer | 13 | `permissions.deny`, `enabledPlugins`, `hooks.WorktreeCreate`, `hooks.WorktreeRemove` |
+| `windows` | 19 | mattpocock, cloudflare, humanizer | 13 | `permissions.deny`, `enabledPlugins`, `hooks.WorktreeCreate`, `hooks.WorktreeRemove` |
 
 ### Settings
 
@@ -149,7 +149,7 @@ A files-only list (`cloud`) writes `CLAUDE.md`, skills, agents and `sinter/insta
 | `modelSettings` | `autoCompactWindow` 400000 for opus, fable, sonnet, haiku | all but `cloud` | the conversation size at which a session compacts, per model |
 | `outputStyle` | `"Concise"` | all but `cloud` | shorter answers, so fewer output tokens |
 | `permissions.additionalDirectories` | `["{claude}"]` | `linux-sandbox`, `linux` | sessions may edit the Claude config folder, where handoff notes and Sinter's state live |
-| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)"]` | `linux-sandbox`, `linux` | sessions never read Claude Code's stored credentials or prompt history |
+| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)"]` | all but `cloud` | sessions never read Claude Code's stored credentials or prompt history |
 
 ### Hooks
 
