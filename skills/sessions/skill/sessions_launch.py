@@ -17,13 +17,17 @@ import re
 import signal
 import sqlite3
 import subprocess
+import sys
+import traceback
 from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import sessions_opened_store as opened
 import sessions_usage_probe
-from sessions_base import config_root, FILES_DIR, find_transcript, process_state, State
+from sessions_opened_store import brief_copy  # open imports it from here too
+from sessions_base import config_root, find_transcript, process_state, State
 from sessions_board import run_state
 from sessions_fable import is_fable
 from sessions_files import _reading, project_root
@@ -32,13 +36,13 @@ OPEN_DROPPED_ENV = ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION
                     'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN')  # the opener's markers
 MAIN_MODEL_ENV = 'ANTHROPIC_MODEL'  # dropped whatever it holds: --model names the child's model
 _ALIAS_MODEL_ENV = re.compile(r'ANTHROPIC_DEFAULT_\w+_MODEL', re.IGNORECASE)  # dropped when it names Fable
+SUBAGENT_MODEL_ENV = 'CLAUDE_CODE_SUBAGENT_MODEL'  # dropped when it names Fable (guard G8's list; review I2)
 KEPT_ENV = 'CLAUDE_CONFIG_DIR'  # the opener's account: the child runs on it
 MODELS_ALLOWED = ('opus', 'sonnet', 'haiku', 'opusplan')  # G8's aliases provably not Fable; ids: _MODEL_ID
 _ALIAS = re.compile(r'(?:opus|sonnet|haiku|opusplan)(?:\[[a-z0-9]+\])?')
 _MODEL_ID = re.compile(r'claude-(?:opus|sonnet|haiku)-[a-z0-9.-]+(?:\[[a-z0-9]+\])?')
 MODEL_RULE = 'opus, sonnet, haiku, opusplan or a claude-opus|sonnet|haiku-* id; never Fable, default or best'
 DEFAULT_MODEL = 'opus'
-OPENED_DIR = 'opened'  # in FILES_DIR: each opened session's brief, <uuid>.md
 SCRIPT = Path(__file__).resolve().with_name('sessions.py')
 _UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', re.IGNORECASE)
 RUNNING, NOT_RUNNING, UNKNOWN = 'running', 'not running', 'unknown'  # the state command's words
@@ -55,13 +59,13 @@ def model_allowed(model: str) -> bool:
 def _dropped(key: str, value: str) -> bool:
     upper = key.upper()  # Windows names are case-insensitive
     return upper in OPEN_DROPPED_ENV or upper == MAIN_MODEL_ENV or (
-        _ALIAS_MODEL_ENV.fullmatch(upper) is not None and 'fable' in value.lower())
+        (_ALIAS_MODEL_ENV.fullmatch(upper) is not None or upper == SUBAGENT_MODEL_ENV) and 'fable' in value.lower())
 
 
 def env_delta(env: Mapping[str, str]) -> dict[str, str | None]:
     """What a VS Code terminal's environment changes (route D; its own is VS Code's): None drops a variable. Every
-    OPEN_DROPPED_ENV key and ANTHROPIC_MODEL; a Fable-naming alias variable of `env`; CLAUDE_CONFIG_DIR as `env`
-    has it."""
+    OPEN_DROPPED_ENV key and ANTHROPIC_MODEL; a Fable-naming alias or subagent model variable of `env`;
+    CLAUDE_CONFIG_DIR as `env` has it."""
     delta: dict[str, str | None] = dict.fromkeys((*OPEN_DROPPED_ENV, MAIN_MODEL_ENV))
     delta.update({key: None for key, value in env.items() if _dropped(key, value)})
     if KEPT_ENV in env:
@@ -72,11 +76,6 @@ def env_delta(env: Mapping[str, str]) -> dict[str, str | None]:
 def child_env(env: Mapping[str, str]) -> dict[str, str]:
     """`env` without what env_delta drops: a console window's and Claude Code's own environment."""
     return {key: value for key, value in env.items() if not _dropped(key, value)}
-
-
-def brief_copy(project: Path, uuid: str) -> Path:
-    """Where open keeps the session's brief: the first prompt names it."""
-    return project / FILES_DIR / OPENED_DIR / f'{uuid}.md'
 
 
 def first_prompt(brief: Path) -> str:
@@ -111,11 +110,13 @@ def _opened(project: Path, uuid: str) -> sqlite3.Row | None:
 
 def launch(project: Path, uuid: str, run: Callable[[list[str], Path, dict], int], state: Callable[[str], str], *,
            env: Mapping[str, str] | None = None,
-           find_program: Callable[[Mapping[str, str]], Path | None] = sessions_usage_probe.claude_program) -> int:
+           find_program: Callable[[Mapping[str, str]], Path | None] = sessions_usage_probe.claude_program,
+           now: datetime | None = None) -> int:
     """Starts the opened session `uuid` of `project` by `run` (argv, cwd, env) and returns its exit code. `state`
     answers RUNNING, NOT_RUNNING or UNKNOWN for its current id. Claude Code's program is found again at each launch
     (an extension update moves it). Starts nothing, exit 1 (0 when it runs already): unknown id, a model outside the
-    rule, running, state unknown, no program or a cmd.exe one."""
+    rule, running, state unknown, a stale first run whose name another opened session took (`now`: the clock), no
+    program or a cmd.exe one."""
     env = os.environ if env is None else env
     found = _opened(project, uuid)
     if found is None:
@@ -136,6 +137,11 @@ def launch(project: Path, uuid: str, run: Callable[[list[str], Path, dict], int]
         print(f'manual: could not tell whether {name} is running, so nothing started (a second copy would split '
               f'it). If it is closed: {manual}')
         return 1
+    if transcript is None and _name_taken(project, found['id'], now or datetime.now(timezone.utc), state):
+        print(f'manual: {name} never started within {opened.OPEN_START_MINUTES} minutes and another opened session '
+              f'now holds the name {name}, so nothing started (two sessions would share it). Forget this one '
+              f'(`sessions.py forget {uuid[:opened.ID_START]}`) and open it again under another name.')
+        return 1
     program = find_program(env)
     if program is None or program.suffix.lower() in CMD_SCRIPTS:
         why = 'no Claude Code program found' if program is None else (
@@ -149,6 +155,12 @@ def launch(project: Path, uuid: str, run: Callable[[list[str], Path, dict], int]
     except OSError as error:
         print(f'manual: {name} did not start ({error}): {manual}')
         return 1
+
+
+def _name_taken(project: Path, key: int, now: datetime, state: Callable[[str], str]) -> bool:
+    """opened.held_elsewhere: a holder's conversation counts live unless `state` says NOT_RUNNING (unknown: live)."""
+    with _reading(project) as conn:
+        return conn is not None and opened.held_elsewhere(conn, key, now, lambda current: state(current) != NOT_RUNNING)
 
 
 def conversation_state(root: Path, env: Mapping[str, str], session_id: str,
@@ -177,7 +189,29 @@ def run_here(argv: list[str], cwd: Path, env: dict, popen: Callable[..., Any] = 
         signal.signal(signal.SIGINT, previous)
 
 
-def run_launch(root: Path, env: Mapping[str, str], uuid: str) -> int:
-    """`launch <uuid>`: in the project its terminal started in (cwd)."""
-    return launch(project_root(Path(os.getcwd())), uuid, run_here, functools.partial(conversation_state, root, env),
-                  env=env)
+CLOSE_PROMPT = 'Press Enter to close this window.'
+
+
+def _stdin_is_terminal() -> bool:
+    return sys.stdin is not None and sys.stdin.isatty()
+
+
+def run_launch(root: Path, env: Mapping[str, str], uuid: str, *, start: Callable[[], int] | None = None,
+               ask: Callable[[str], str] = input, interactive: bool | None = None) -> int:
+    """`launch <uuid>`: in the project its terminal started in (cwd). The window closes when this process ends: a
+    failure (non-zero exit, an exception: its traceback first) waits for Enter while stdin is a terminal, so its words
+    stay readable (review I1). A failure while sessions.py imports, before this runs, still closes at once.
+    `start`, `ask`, `interactive`: the tests' seams."""
+    begin = start or (lambda: launch(project_root(Path(os.getcwd())), uuid, run_here,
+                                     functools.partial(conversation_state, root, env), env=env))
+    code = 1
+    try:
+        code = begin()
+        return code
+    except Exception:
+        traceback.print_exc()
+        raise
+    finally:
+        if code != 0 and (_stdin_is_terminal() if interactive is None else interactive):
+            with contextlib.suppress(EOFError, KeyboardInterrupt, OSError):
+                ask(CLOSE_PROMPT)

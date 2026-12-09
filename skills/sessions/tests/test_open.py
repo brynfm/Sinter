@@ -11,7 +11,7 @@ import sessions
 import sessions_launch as launching
 import sessions_open
 import sessions_opened_store as opened
-from helpers import NOW, SID_A, alive, cli, jsonl, live_record, me, project, put_file, title, write_record, \
+from helpers import NOW, SID_A, SID_C, alive, cli, jsonl, live_record, me, project, put_file, title, write_record, \
     write_transcript
 from sessions_pi_job import BREAKAWAY, BREAKAWAY_FROM_JOB, FREE, TRAPPED
 
@@ -122,6 +122,10 @@ def test_env_delta_drops_markers_and_fable_vars(tmp_path):
     assert not set(launching.OPEN_DROPPED_ENV) & set(child) and 'ANTHROPIC_DEFAULT_OPUS_MODEL' not in child
     assert child['ANTHROPIC_DEFAULT_SONNET_MODEL'] == 'claude-sonnet-x' and child['CLAUDE_CONFIG_DIR'] == str(tmp_path)
     assert child['PATH'] == 'C:/bin'
+    for value, dropped in (('claude-fable-x', True), ('Fable', True), ('sonnet', False)):  # G8: subagents' model too
+        env = {**env_of(tmp_path), 'claude_code_subagent_model': value}
+        assert (launching.env_delta(env).get('claude_code_subagent_model', '') is None) is dropped, value
+        assert ('claude_code_subagent_model' not in launching.child_env(env)) is dropped, value
 
 
 def test_console_runner_gets_the_child_env(tmp_path):
@@ -179,7 +183,7 @@ def test_failed_spawn_deletes_the_row_and_prints_manual(tmp_path):
 def test_name_check_and_row_write_are_one_transaction(tmp_path, monkeypatch):
     real, locked, second = opened.record_opening, [], []
 
-    def spy(conn, *args):
+    def spy(conn, *args, **options):
         other = sqlite3.connect(project(tmp_path) / sessions.DATABASE, timeout=0)
         try:
             other.execute('BEGIN IMMEDIATE')  # the check runs under the write lock its write commits under
@@ -190,7 +194,7 @@ def test_name_check_and_row_write_are_one_transaction(tmp_path, monkeypatch):
             locked.append(False)
         finally:
             other.close()
-        return real(conn, *args)
+        return real(conn, *args, **options)
 
     monkeypatch.setattr(opened, 'record_opening', spy)
     first = opening(tmp_path, Runner(during=lambda argv: second.append(opening(tmp_path, Runner(), name=' SCOUT '))))
@@ -225,7 +229,7 @@ def test_dry_run_writes_nothing(tmp_path, capsys):
     assert code == 0 and runner.calls == []
     assert 'launch' in text and 'console' in text and 'scout' in text and 'opus' in text
     assert not (project(tmp_path) / sessions.DATABASE).exists()
-    assert not (project(tmp_path) / sessions.FILES_DIR / launching.OPENED_DIR).exists()
+    assert not (project(tmp_path) / sessions.FILES_DIR / opened.OPENED_DIR).exists()
     live_record(tmp_path)
     env = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': str(os.getpid())}
     assert cli(tmp_path, 'open', '--name', 'scout', '--brief-file', str(brief(tmp_path)), '--dry-run', **env) == 0
@@ -256,3 +260,19 @@ def test_harness_other_than_claude_is_refused(tmp_path, no_system_runner):
     with pytest.raises(SystemExit):
         cli(tmp_path, 'open', '--name', 'scout', '--brief-file', str(brief(tmp_path)), '--harness', 'pi')
     assert no_system_runner.calls == [] and opened_rows(tmp_path) == []
+
+
+def test_an_unreadable_record_keeps_an_opened_sessions_name(tmp_path, capsys):
+    write_record(tmp_path, 100, SID_A)
+    write_transcript(tmp_path, SID_A, jsonl(title(SID_A, 'lead')))
+    with sessions._writing(project(tmp_path)) as conn:  # scout: opened, registered, its conversation not listed
+        opened.mark_running(conn, opened.record_opening(conn, SID_C, 'scout', None, 'console', 'opus',
+                                                        sessions._stamp(NOW), ()))
+    (tmp_path / 'sessions' / '999.json').write_text('{', encoding='utf-8')  # it might be scout's: unknown, held
+    runner = Runner()
+    code = sessions_open.run_open(tmp_path, me(tmp_path), NOW, 'scout', str(brief(tmp_path)), 'opus', 'claude', False,
+                                  state_of=alive, runner=runner)
+    assert code == 1 and runner.calls == [] and 'taken' in capsys.readouterr().out
+    (tmp_path / 'sessions' / '999.json').unlink()  # every record read: scout is closed, its name free
+    assert sessions_open.run_open(tmp_path, me(tmp_path), NOW, 'scout', str(brief(tmp_path)), 'opus', 'claude',
+                                  False, state_of=alive, runner=runner) == 0

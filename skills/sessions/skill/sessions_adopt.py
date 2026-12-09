@@ -19,7 +19,7 @@ from sessions_directory import build_directory, Directory, find_caller, _identit
 from sessions_resolve import resolve_session, UnknownSession
 from sessions_state import OLD_STATE_NAME, state_dir
 from sessions_handover import _write_own
-from sessions_opened_store import forget_unstarted
+from sessions_opened_store import brief_ids, drop_briefs, forget_unstarted
 
 NAMES_FREE = 'names {names} are free again'  # forget of a merge target: its retired names (spec M7, R10)
 
@@ -237,7 +237,9 @@ def run_forget(root: Path, env: Mapping[str, str], now: datetime, session: str |
     file = files.get(who.session_id)
     if file is None:
         raise Refusal(f'{who.name} has no file in this project to forget.')
+    briefs = brief_ids(caller.root, file.session_id)  # an opened session's brief copy goes with it (review M4)
     freed = forget_session_file(caller.root, file.session_id, _stamp(now))
+    drop_briefs(caller.root, briefs)
     print(f'Forgot {who.name}: its file is deleted.')
     if freed:
         print(NAMES_FREE.format(names=', '.join(freed)))

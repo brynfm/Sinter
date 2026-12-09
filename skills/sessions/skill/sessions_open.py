@@ -103,9 +103,10 @@ def _opened_text(name: str, uuid: str, route: str, copy: Path, caller_key: int |
 def open_session(project: Path, name: str, brief_file: Path, model: str, caller_key: int | None, runner: Runner,
                  dry_run: bool, *, env: Mapping[str, str] | None = None,
                  running: Mapping[str, str | None] | None = None, now: datetime | None = None,
-                 python: str = sys.executable) -> tuple[int, str]:
+                 python: str = sys.executable, unsure: bool = False) -> tuple[int, str]:
     """Opens session `name` in `project` with `brief_file` on `model`, its row's parent `caller_key`: (exit code, text
-    to print). `running`: the project's running conversation ids -> their names. Exit 0: started, or cannot start
+    to print). `running`: the project's running conversation ids -> their names; `unsure`: some session records
+    unread, so every running opened session's name stays held (review M3). Exit 0: started, or cannot start
     (text's first line `manual:`, the row kept for `launch`); 1: refused (nothing written), failed (row deleted,
     `manual:`), or route D's terminal did not start."""
     env = os.environ if env is None else env
@@ -127,7 +128,8 @@ def open_session(project: Path, name: str, brief_file: Path, model: str, caller_
     write_atomic(copy, brief)
     try:
         with _writing(project) as conn:
-            key = opened.record_opening(conn, uuid, name, caller_key, FIRST_ROUTE, model, stamp, running.keys())
+            key = opened.record_opening(conn, uuid, name, caller_key, FIRST_ROUTE, model, stamp, running.keys(),
+                                        unsure=unsure)
     except opened.NameTaken:
         copy.unlink(missing_ok=True)
         return _refused(f'{name} is taken: an opened session opening or running holds it; pick another name.')
@@ -190,6 +192,7 @@ def run_open(root: Path, env: Mapping[str, str], now: datetime, name: str, brief
                                       for row in directory.running}
     running.update({alias: running.get(current) for alias, current in directory.aliases.items() if alias not in running})
     code, text = open_session(caller.root, name, Path(brief_file), model, _caller_key(caller),
-                              SystemRunner() if runner is None else runner, dry_run, env=env, running=running, now=now)
+                              SystemRunner() if runner is None else runner, dry_run, env=env, running=running,
+                              now=now, unsure=directory.unreadable > 0)
     print(text)
     return code

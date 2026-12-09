@@ -205,6 +205,32 @@ def test_forget_accepts_an_opened_row_without_a_file_and_clears_it(tmp_path, cap
     assert opened_part(row(tmp_path, SID_D))[:2] == (None, None)
 
 
+def brief_file(root, sid):
+    """The brief copy open keeps for `sid` (sessions_launch.brief_copy's place), written."""
+    path = project(root) / sessions.FILES_DIR / 'opened' / f'{sid}.md'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('Brief.', encoding='utf-8')
+    return path
+
+
+def test_forget_of_an_opened_row_removes_only_its_brief_copy(tmp_path):
+    lead_running(tmp_path)
+    kept = [brief_file(tmp_path, SID_F), brief_file(tmp_path, SID_A)]  # another opened session's; the lead's id
+    beside = project(tmp_path) / sessions.FILES_DIR / 'opened' / 'notes.md'
+    beside.write_text('Mine.', encoding='utf-8')
+    opening(tmp_path, stamp=STALE)  # scout never started: forgotten by the no-file path
+    scout = brief_file(tmp_path, SID_B)
+    assert sessions.run_forget(tmp_path, me(tmp_path), NOW, 'scout', state_of=alive) == 0
+    assert not scout.exists()
+    opening(tmp_path, sid=SID_C, name='docks', stamp=STALE)
+    docks = brief_file(tmp_path, SID_C)
+    write(tmp_path, SID_C, 'docks')
+    write(tmp_path, SID_D, 'docks', previous=SID_C)  # registered, /clear'd, closed: its brief named by its first id
+    assert sessions.run_forget(tmp_path, me(tmp_path), NOW, 'docks', state_of=alive) == 0
+    assert not docks.exists()
+    assert all(path.exists() for path in (*kept, beside))
+
+
 def test_forget_refuses_an_opened_row_still_starting(tmp_path):
     lead_running(tmp_path)
     opening(tmp_path, stamp=sessions._stamp(NOW))  # opened just now: it may register yet

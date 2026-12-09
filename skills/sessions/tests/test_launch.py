@@ -3,7 +3,10 @@ terminal runs. First run or resume by its transcript; nothing started when it ru
 unknown id, a model outside the rule, or a cmd.exe program. Every run and state answer is injected: nothing starts."""
 import os
 import signal
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import pytest
 
 import sessions
 import sessions_launch as launching
@@ -11,16 +14,20 @@ import sessions_opened_store as opened
 from helpers import SID_A, SID_B, SID_C, jsonl, live_record, project, title, write_transcript
 
 STAMP = '2026-12-09T10:00:00Z'
+OPENED_AT = datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)
+FRESH = OPENED_AT + timedelta(minutes=1)  # launch's clock: the row still opening
+STALE_NOW = OPENED_AT + timedelta(minutes=opened.OPEN_START_MINUTES, seconds=1)  # the row did not start
 PROGRAM = Path('C:/Tools/claude.exe')
 
 
-def opened_session(root, sid=SID_B, name='scout', model='opus', folder=None):
+def opened_session(root, sid=SID_B, name='scout', model='opus', folder=None, stamp=STAMP):
     with sessions._writing(folder or project(root)) as conn:
-        return opened.record_opening(conn, sid, name, None, 'console', model, STAMP, ())
+        return opened.record_opening(conn, sid, name, None, 'console', model, stamp, ())
 
 
-def launch(root, sid=SID_B, state='not running', program=PROGRAM, folder=None):
-    """Runs launch with a run that starts nothing; returns its exit code, the runs, and the states asked."""
+def launch(root, sid=SID_B, state='not running', program=PROGRAM, folder=None, now=FRESH):
+    """Runs launch with a run that starts nothing; returns its exit code, the runs, and the states asked. `state`:
+    one answer for every id, or a dict of id -> answer (others: not running)."""
     runs, asked = [], []
 
     def run(argv, cwd, env):
@@ -29,11 +36,11 @@ def launch(root, sid=SID_B, state='not running', program=PROGRAM, folder=None):
 
     def state_of(current):
         asked.append(current)
-        return state
+        return state.get(current, 'not running') if isinstance(state, dict) else state
 
     finder = program if callable(program) else (lambda env: program)
     code = launching.launch(folder or project(root), sid, run, state_of, find_program=finder,
-                            env={'CLAUDE_CONFIG_DIR': str(root), 'CLAUDECODE': '1', 'CLAUDE_PID': '100'})
+                            env={'CLAUDE_CONFIG_DIR': str(root), 'CLAUDECODE': '1', 'CLAUDE_PID': '100'}, now=now)
     return code, runs, asked
 
 
@@ -139,3 +146,59 @@ def test_state_is_the_state_commands_answer(tmp_path):
     assert launching.conversation_state(tmp_path, env, SID_A) == 'running'
     assert launching.conversation_state(tmp_path, env, SID_C) == 'not running'
     assert launching.conversation_state(tmp_path / 'nowhere', env, SID_A) == 'unknown'  # no records to read
+
+
+def test_a_stale_first_run_whose_name_another_holds_starts_nothing(tmp_path, capsys):
+    opened_session(tmp_path)  # scout, opened at STAMP: stale at STALE_NOW, its name free for another open
+    later = sessions._stamp(STALE_NOW)
+    opened_session(tmp_path, sid=SID_C, name='Scout', stamp=later)  # another open took the name
+    code, runs, _ = launch(tmp_path, now=STALE_NOW)
+    assert code == 1 and runs == []
+    assert capsys.readouterr().out.startswith('manual:')
+    code, runs, _ = launch(tmp_path, now=FRESH)  # still within its start time: the name is its own
+    assert code == 7 and len(runs) == 1
+
+
+def test_a_stale_first_run_counts_a_running_holder_unless_it_is_closed(tmp_path):
+    opened_session(tmp_path)
+    opened_session(tmp_path, sid=SID_C, name='scout', stamp=sessions._stamp(STALE_NOW))
+    with sessions._writing(project(tmp_path)) as conn:
+        opened.mark_running(conn, opened.opened_row(conn, SID_C)['id'])
+    opened_session(tmp_path, sid=SID_A, name='ships', stamp=sessions._stamp(STALE_NOW))  # another name: no matter
+    for holder, started in (('running', False), ('unknown', False), ('not running', True)):
+        code, runs, _ = launch(tmp_path, state={SID_C: holder}, now=STALE_NOW)
+        assert bool(runs) is started and code == (7 if started else 1), holder
+    write_transcript(tmp_path, SID_B, jsonl(title(SID_B, 'scout')))  # it started once: a resume, never refused
+    code, runs, _ = launch(tmp_path, state={SID_C: 'running'}, now=STALE_NOW)
+    assert code == 7 and runs[0][0][1] == '--resume'
+
+
+@pytest.mark.parametrize('outcome, paused', [(0, False), (1, True), (RuntimeError('boom'), True)])
+def test_a_failed_launch_keeps_its_console_open(tmp_path, capsys, outcome, paused):
+    asked = []
+
+    def start():
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    def ask(prompt):
+        asked.append(prompt)
+        return ''
+
+    for interactive in (True, False):
+        asked.clear()
+        if isinstance(outcome, Exception):
+            with pytest.raises(RuntimeError):
+                launching.run_launch(tmp_path, {}, SID_B, start=start, ask=ask, interactive=interactive)
+            assert 'boom' in capsys.readouterr().err  # said before the window waits
+        else:
+            assert launching.run_launch(tmp_path, {}, SID_B, start=start, ask=ask, interactive=interactive) == outcome
+        assert asked == (['Press Enter to close this window.'] if paused and interactive else []), interactive
+
+
+def test_the_close_prompt_survives_a_closed_input(tmp_path):
+    def ask(prompt):
+        raise EOFError
+
+    assert launching.run_launch(tmp_path, {}, SID_B, start=lambda: 1, ask=ask, interactive=True) == 1

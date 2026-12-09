@@ -8,17 +8,18 @@ caller's write transaction (sessions_files._writing); sessions_store calls in by
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import sessions_store as store
-from sessions_base import Refusal, STAMP_FORMAT, _stamp
+from sessions_base import FILES_DIR, Refusal, STAMP_FORMAT, _stamp
 
 OPEN_START_MINUTES = 10  # 'opening' this long, no register: did not start, name free (REOPEN_WAIT_MINUTES' span)
 ROUTES = ('vscode', 'console')
 _GROUP = ('opened_state', 'opened_at', 'opened_route', 'opened_model')  # carried over together by a merge
 ID_START = 8  # a conversation id named by its start: at least this many characters (sessions_resolve's rule)
+OPENED_DIR = 'opened'  # in FILES_DIR: each opened session's brief, <uuid>.md
 
 
 class NameTaken(Exception):
@@ -39,21 +40,29 @@ def _cutoff(now: datetime) -> str:
     return _stamp(now - timedelta(minutes=OPEN_START_MINUTES))
 
 
-def _holder(conn: sqlite3.Connection, name: str, cutoff: str, live: Collection[str]) -> sqlite3.Row | None:
-    """The opened row holding this name (casefold): 'opening', not stale; or 'running' with its conversation in
-    `live` (a closed one frees its name; review I1)."""
+def brief_copy(project: Path, uuid: str) -> Path:
+    """Where open keeps the session's brief: the first prompt names it."""
+    return project / FILES_DIR / OPENED_DIR / f'{uuid}.md'
+
+
+def _holder(conn: sqlite3.Connection, name: str, cutoff: str, is_live: Callable[[str], bool],
+            besides: int | None = None) -> sqlite3.Row | None:
+    """The opened row, other than `besides`, holding this name (casefold): 'opening', not stale; or 'running' with
+    `is_live` true of its conversation (a closed one frees its name; review I1)."""
     rows = conn.execute("SELECT id, conversation_id, opened_state, name FROM sessions WHERE opened_state = 'running' "
                         "OR (opened_state = 'opening' AND opened_at >= ?)", (cutoff,)).fetchall()
     wanted = name.strip().casefold()
-    return next((found for found in rows if (found['name'] or '').strip().casefold() == wanted
-                 and (found['opened_state'] == 'opening' or found['conversation_id'] in live)), None)
+    return next((found for found in rows
+                 if found['id'] != besides and (found['name'] or '').strip().casefold() == wanted
+                 and (found['opened_state'] == 'opening' or is_live(found['conversation_id']))), None)
 
 
 def record_opening(conn: store.Connection, conversation_id: str, name: str, parent_key: int | None, route: str,
-                   model: str, stamp: str, live: Collection[str]) -> int:
+                   model: str, stamp: str, live: Collection[str], *, unsure: bool = False) -> int:
     """The opened session's row, written before its spawn: has_file 0 (no record: never listed as a session),
     'opening' at `stamp`. A name an opening or a live running opened row holds (_holder; `live`: the directory's
-    running conversation ids): NameTaken, nothing written. Ordinary running sessions: the caller checks. Check and
+    running conversation ids; `unsure`: some records unread, every running one counts live; review M3): NameTaken,
+    nothing written. Ordinary running sessions: the caller checks. Check and
     write run in the caller's write transaction (BEGIN IMMEDIATE): two openers queue, the second sees the first's."""
     if not conn.in_transaction:
         raise RuntimeError('record_opening: run inside the write transaction')
@@ -61,12 +70,23 @@ def record_opening(conn: store.Connection, conversation_id: str, name: str, pare
         raise ValueError(f'record_opening: route {route!r} not one of {ROUTES}')
     moment = datetime.strptime(stamp, STAMP_FORMAT).replace(tzinfo=timezone.utc)
     with store.classified(conn.path):
-        if _holder(conn, name, _cutoff(moment), live) is not None:
+        if _holder(conn, name, _cutoff(moment), lambda conversation: unsure or conversation in live) is not None:
             raise NameTaken(name)
         cursor = conn.execute("INSERT INTO sessions (conversation_id, has_file, name, parent, opened_state, opened_at, "
                               "opened_route, opened_model) VALUES (?, 0, ?, ?, 'opening', ?, ?, ?)",
                               (conversation_id, name, parent_key, stamp, route, model))
     return int(cursor.lastrowid or 0)
+
+
+def held_elsewhere(conn: store.Connection, key: int, now: datetime, is_live: Callable[[str], bool]) -> bool:
+    """Row `key` is a stale 'opening' row (OPEN_START_MINUTES past at `now`) and another opened row holds its name
+    (_holder; `is_live`: true unless its conversation is surely closed): its first run would give two sessions one
+    name (review M2)."""
+    with store.classified(conn.path):
+        found = conn.execute('SELECT name, opened_state, opened_at FROM sessions WHERE id = ?', (key,)).fetchone()
+        cutoff = _cutoff(now)
+        return (found is not None and found['opened_state'] == 'opening' and found['opened_at'] < cutoff
+                and _holder(conn, found['name'] or '', cutoff, is_live, besides=key) is not None)
 
 
 def set_route(conn: store.Connection, key: int, route: str) -> None:
@@ -157,4 +177,34 @@ def forget_unstarted(project: Path, key: str, running: Collection[str], now: dat
             raise Refusal(f'{name} is still starting: forget it once {OPEN_START_MINUTES} minutes have passed since '
                           f'it opened ({found["opened_at"]}) with no register.')
         store.forget_session(conn, found['conversation_id'], _stamp(now))
+    drop_briefs(project, [found['conversation_id']])
     return name
+
+
+def brief_ids(project: Path, conversation_id: str) -> list[str]:
+    """The ids an opened session's row has had, now's first (its brief copy is named by the one open gave it, a
+    former id after a /clear); [] for a row never opened, or forgotten. Read before forget clears the row."""
+    from sessions_files import _reading
+    with _reading(project) as conn:
+        if conn is None:
+            return []
+        with store.classified(conn.path):
+            key = store._key_of(conn, conversation_id, follow_merged=False)
+            found = None if key is None else conn.execute(
+                'SELECT conversation_id FROM sessions WHERE id = ? AND opened_state IS NOT NULL', (key,)).fetchone()
+            if found is None:
+                return []
+            former = [row['conversation_id'] for row in conn.execute(
+                'SELECT conversation_id FROM former_ids WHERE session = ? ORDER BY position', (key,))]
+    return [found['conversation_id'], *former]
+
+
+def drop_briefs(project: Path, ids: Iterable[str]) -> None:
+    """A forgotten opened session's brief copies, once the forget is saved (review M4); only files named
+    <id>.md in OPENED_DIR, never anything else there."""
+    from sessions_files import _unlink_once_saved
+    for conversation_id in ids:
+        if conversation_id and Path(conversation_id).name == conversation_id:
+            path = brief_copy(project, conversation_id)
+            if path.is_file():
+                _unlink_once_saved(path)
