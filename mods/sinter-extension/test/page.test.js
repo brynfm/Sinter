@@ -2114,8 +2114,20 @@ test('goneRow through h(): the nested class is one combined class string, the un
     assert.ok(page.goneRow(kid, 'li', 0, 'parent').textContent.includes('under parent'))
     assert.ok(!page.goneRow(kid, 'li', 0).textContent.includes('under'))
   })
-  const js = dashSource()
-  assert.ok(js.slice(js.indexOf('const sessionRow'), js.indexOf('const sessionRow') + 700).includes('under'), 'sessionRow takes the marker')
+})
+
+test('sessionRow through h(): the under marker shows in the row, folded or asleep, and only when given (T5-RR-m1)', () => {
+  const dom = fakeDom([])
+  withDom(dom, () => {
+    const asleepKid = session({ id: 'k1', name: 'kid', state: 'idle', idleMinutes: 600 })
+    const awake = session({ id: 'k2', name: 'kid2', state: 'working', isBusy: true, idleMinutes: 0 })
+    for (const s of [asleepKid, awake]) {
+      const b = board([s])
+      assert.ok(page.sessionRow(s, b, new Set(), false, 1, 'parent').textContent.includes(' under parent'), `${s.id} shows it`)
+      assert.ok(!page.sessionRow(s, b, new Set(), false, 1, null).textContent.includes('under'), `${s.id} none without`)
+      assert.ok(page.sessionRow(s, b, new Set(), false, 1, null).className.includes('nested depth-1'), `${s.id} nested class`)
+    }
+  })
 })
 
 test('a did-not-start row has no reopen button and says forget NAME', () => {
