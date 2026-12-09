@@ -7,7 +7,9 @@ stops: sessions_pi_server.drop_lease), then P's added or replaced under its serv
 (sessions_pi_server._session_held), so every lease reader follows. Pi caller as the other `pi session` verbs (the D2 gate
 in sessions.py); no join, no coordinator: the project = where Pi started, mapped to the main tree. Output: one JSON
 line `{local, leased, pending, line, key}`; `pending` = a lease of this process left on another server (its lock busy,
-its file unreadable): the extension asks again. Part of sessions.py, one module per area (j207)."""
+its file unreadable): the extension asks again. Stop side (D6): a bare `pi local stop` keeps a server a live Pi session
+leases (KEPT; checked lock-free, decided under server.lock: SessionLeaseKept); named, it stops (CUT_OFF names them).
+Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
@@ -42,6 +44,16 @@ NOT_ABOVE = ('SINTER_PI_PID {pid} is not a process above this command: a lease f
              'it; none taken.')
 WALK_FAILED = 'Cannot read the processes above this command ({error}): no lease taken.'
 NO_START = 'Cannot read when Pi process {pid} started: no lease taken.'
+KEPT = 'Local model {name} kept: Pi session {row} uses it (name it to stop anyway).'
+CUT_OFF = 'Cut off: Pi session {row} used local model {name} (start it again: pi local start {name}).'
+
+
+class SessionLeaseKept(Exception):
+    """A bare `pi local stop` found a live Pi session's lease under server.lock: nothing stopped. `rows` = row[:8]."""
+
+    def __init__(self, rows: tuple[str, ...]) -> None:
+        super().__init__(', '.join(rows))
+        self.rows = rows
 
 
 def run_lease(env: Mapping[str, str], now: datetime, provider: str,
@@ -172,3 +184,25 @@ def _lease(env: Mapping[str, str], now: datetime, local: LocalProvider, wanted: 
         leases = [lease for lease in server._leases(record) if not _own(lease, wanted['job'])]
         _write(path, {**record, 'leases': [*leases, wanted]})
     return 'leased'
+
+
+# -- the stop side ---------------------------------------------------------------------------------------------------
+
+
+def session_rows(record: dict[str, Any]) -> tuple[str, ...]:
+    """The Pi sessions (row id[:8], once each) holding a live lease in a server record: pid and start both
+    (server._session_held), so a dead or reused pid keeps nothing up."""
+    return tuple(dict.fromkeys(str(lease.get('session', ''))[:8] for lease in server._leases(record)
+                               if server._session_held(lease)))
+
+
+def leased_rows(env: Mapping[str, str], name: str) -> tuple[str, ...]:
+    """session_rows read lock-free: advice only (a lease may land before server.lock; spare_session_leases decides)."""
+    return session_rows(_read_file(server_json(env, name)) or {})
+
+
+def spare_session_leases(record: dict[str, Any]) -> None:
+    """Under server.lock, a bare stop: SessionLeaseKept while a live Pi session leases this server."""
+    rows = session_rows(record)
+    if rows:
+        raise SessionLeaseKept(rows)

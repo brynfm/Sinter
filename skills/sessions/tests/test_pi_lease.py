@@ -17,12 +17,15 @@ import sessions_outside
 import sessions_pi_caller
 import sessions_pi_identity
 import sessions_pi_lease as lease
+import sessions_pi_local_cli as local_cli
 import sessions_pi_server as server
-from helpers import NOW
+import sessions_pi_state
+from helpers import NOW, SID_B
 from outside_cases import pi_env
 from sessions_base import Refusal, process_creation_time
 from sessions_land_state import pid_view
 from sessions_pi_state import MODELS_DAMAGED, MODELS_FILE, state_dir
+from test_pi_local_cli import pi_local, run_on_server, runner_killer, session_stop
 from test_pi_server import FIRST_SERVER_PID, exits, hold_lock, is_up, key_of, opened, provider, record, set_up, start
 from test_pi_server import ENV, machine  # noqa: F401 - machine: the fake PC fixture
 from test_pi_server import lease as worker_lease  # a worker run's Lease; lease.run_lease is the verb
@@ -367,3 +370,112 @@ def test_two_processes_two_leases(tmp_path, pi, capsys, monkeypatch):
     assert ask(capsys, p.name, lambda: [os.getpid(), 4343], SINTER_PI_PID='4343')['leased']
     assert jobs(p) == [JOB, 'pi-session:4343:888']
     assert re.fullmatch(r'pi-session:\d+:\d+', jobs(p)[1])
+
+
+# -- pi local stop (D6, stop side) ------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def stopper(pi, monkeypatch):
+    """`pi local stop` on the fake PC (test_pi_local_cli's seams): run records read by its process table, a runner's
+    kill recorded, never a real one."""
+    monkeypatch.setattr(sessions_pi_state, '_alive', pi.alive)
+    monkeypatch.setattr(local_cli, 'SLEEP', pi.sleep)
+    monkeypatch.setattr(local_cli, 'MONOTONIC', pi.monotonic)
+    runner_killer(pi, monkeypatch)
+    return pi
+
+
+def run_state(run='j7-1'):
+    return json.loads((state_dir(ENV) / 'runs' / f'{run}.json').read_text(encoding='utf-8'))['state']
+
+
+def kept(p):
+    return lease.KEPT.format(name=p.name, row=CHAT[:8])
+
+
+def test_stop_no_name_skips_leased(tmp_path, stopper, capsys):
+    """M1: a bare stop skips a server a live Pi session leases before anything ends (its run goes on); once that Pi
+    is gone (its pid no longer runs with that start), the bare stop ends the run and stops the server."""
+    p = set_up(provider())
+    run_on_server(tmp_path, p)
+    assert ask(capsys, p.name)['leased']
+    assert pi_local('stop') == 0
+    assert capsys.readouterr().out.splitlines() == [kept(p)]
+    assert stopper.events == [] and is_up(p) and jobs(p) == ['j7', JOB] and run_state() == 'running'
+    stopper.running.discard((PI_PID, PI_START))
+    stopper.running.add((PI_PID, 999))  # the pid reused: no longer that Pi
+    assert pi_local('stop') == 0
+    assert capsys.readouterr().out.splitlines() == [f'Local model {p.name} stopped.']
+    assert stopper.events == [('runner', 210), ('exit', FIRST_SERVER_PID)] and not is_up(p)
+
+
+def test_stop_named_terminal(tmp_path, stopper, capsys):
+    """Named from the user's terminal: stopped as before, a line naming the Pi session cut off."""
+    p = set_up(provider())
+    start(p, by='hand')
+    assert ask(capsys, p.name)['leased']
+    assert pi_local('stop', p.name) == 0
+    assert capsys.readouterr().out.splitlines() == [f'Local model {p.name} stopped.',
+                                                    lease.CUT_OFF.format(name=p.name, row=CHAT[:8])]
+    assert exits(stopper) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
+
+
+@pytest.mark.parametrize('named', [True, False])
+def test_stop_session_caller_refused(tmp_path, stopper, capsys, named):
+    """A session's stop: named, refused (_refuse_others names the Pi session beside the others' uses); bare, kept."""
+    p = set_up(provider())
+    start(p, by='hand')
+    assert ask(capsys, p.name)['leased']
+    code = session_stop(tmp_path, *([p.name] if named else []), sid=SID_B)
+    out = capsys.readouterr().out
+    if named:
+        assert code == 2 and f'(Pi session {CHAT[:8]})' in out and "only the user's terminal" in out, out
+    else:
+        assert code == 0 and out.splitlines() == [kept(p)], out
+    assert exits(stopper) == [] and is_up(p) and jobs(p) == [JOB]
+
+
+def test_lease_vs_stop_race(tmp_path, stopper, capsys, monkeypatch):
+    """The lock-free check is advice: a lease landing after it, before server.lock, keeps the server (the check under
+    the lock decides); the run the stop ended in that window stays ended (accepted)."""
+    p = set_up(provider())
+    run_on_server(tmp_path, p)
+    check, lock, armed = lease.leased_rows, server.server_lock, []
+
+    def checked(env, name):
+        armed.append(name)
+        return check(env, name)
+
+    def lease_then_lock(env, name, now, wait):
+        if armed:
+            armed.clear()
+            assert lease.run_lease(pi_shell(), NOW, p.name, above) == 0  # Pi's turn takes and lets go of the lock
+        return lock(env, name, now, wait)
+
+    monkeypatch.setattr(lease, 'leased_rows', checked)
+    monkeypatch.setattr(server, 'server_lock', lease_then_lock)
+    assert pi_local('stop') == 0
+    assert kept(p) in capsys.readouterr().out.splitlines()
+    assert stopper.events == [('runner', 210)] and is_up(p) and JOB in jobs(p) and run_state() == 'failed'
+
+
+def test_stop_texts_name_pi_session(tmp_path, pi, capsys, monkeypatch):
+    """A run-started server only a Pi session holds: its gpu holder and status line name the Pi session (no Claude
+    Code session or job), never as an orphan; two Pi processes on one row named once."""
+    p = set_up(provider())
+    start(p, worker_lease(tmp_path, 'j7'))
+    assert ask(capsys, p.name)['leased']
+    server.drop_lease(ENV, p.name, key_of(tmp_path, 'j7'), NOW, opened)
+    holder, = server.live_servers(ENV)
+    assert (holder.session, holder.job) == ('', '')
+    assert holder.what == f'{server.SERVER_WHAT}{p.name}, Pi session {CHAT[:8]}'
+    assert f'Pi session {CHAT[:8]}' in gpu.holder_text(holder) and 'orphan' not in gpu.holder_text(holder)
+    line, = server.status_lines(ENV, NOW)
+    assert f'Pi session {CHAT[:8]}' in line and 'orphan' not in line, line
+    pi.running.add((4343, 888))
+    monkeypatch.setattr(lease, 'process_creation_time', lambda pid: {PI_PID: PI_START, 4343: 888}.get(pid))
+    assert ask(capsys, p.name, lambda: [os.getpid(), 4343], SINTER_PI_PID='4343')['leased']
+    assert jobs(p) == [JOB, 'pi-session:4343:888']
+    line, = server.status_lines(ENV, NOW)
+    assert line.count('Pi session') == 1, line

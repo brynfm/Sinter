@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import sessions_busy
+import sessions_pi_lease as pi_lease
 import sessions_pi_local
 from sessions_base import Refusal
 from sessions_directory import _terminal_only
@@ -448,21 +449,32 @@ def _known(env: Mapping[str, str], name: str) -> bool:
 
 def _stop(project: Path, env: Mapping[str, str], now: datetime, name: str | None, caller: frozenset[str] | None) -> int:
     """Each named server, else every one; `caller` (stopper_ids): a session's ids, refused per server while another
-    session's live lease is on it (I1, ruling T5-d); None = the user's terminal. Exit 2 when any was refused."""
+    session's live lease is on it (I1, ruling T5-d); None = the user's terminal. Exit 2 when any was refused. A live
+    Pi session's lease (D6): a bare stop keeps that server (KEPT; skipped before any run ends, decided again under
+    server.lock); named, the user's terminal stops it (CUT_OFF names the Pi sessions), a session is refused."""
     names = [name] if name else server_names(env)
     if not names:
         print(NONE_UP)
         return 0
     code = 0
     for each in names:
+        rows = pi_lease.leased_rows(env, each)  # lock-free: advice; stop_server decides under server.lock
         try:
-            woken = stop_server(env, each, now, _end_run(state_dir(env), now), caller, job_not_closed)
+            if rows and name is None:
+                raise pi_lease.SessionLeaseKept(rows)
+            woken = stop_server(env, each, now, _end_run(state_dir(env), now), caller, job_not_closed,
+                                spare_session_leases=name is None)
+        except pi_lease.SessionLeaseKept as kept:
+            print(pi_lease.KEPT.format(name=each, row=', '.join(kept.rows)))
+            continue
         except (MachineBusy, Refusal) as error:  # NotOurs too: its record went; never killed
             _wake(woken_of(error), project)
             print(error)
             code = 2 if isinstance(error, Refusal) else code or sessions_busy.MACHINE_BUSY
             continue
         print(f'Local model {each} stopped.')
+        if rows and caller is None:
+            print(pi_lease.CUT_OFF.format(name=each, row=', '.join(rows)))
         _wake(woken, project)
     return code
 
