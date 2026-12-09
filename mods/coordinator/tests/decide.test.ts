@@ -530,6 +530,15 @@ describe('when the coordinator is woken', () => {
     expect(odd.wake!.find(r => r.key.startsWith('holding:'))!.text).toContain('grant two  spaces-0000 --count 0')
   })
 
+  test('a name that is not one plain word goes by its id in a command: spaces, a leading dash, shell marks, empty (j260 M3)', () => {
+    for (const name of ['sinter dev', '-x', '--count', 'a;b', "it's", '$(x)', 'a|b', '']) {
+      const d = decide(inputs(board([session(name, { idleMinutes: 40, cleared: cleared(2), holdsPlace: true })])))
+      expect(d.wake!.find(r => r.key.startsWith('holding:'))!.text).toContain(`grant ${name}-0000 --count 0`)
+    }
+    const plain = decide(inputs(board([session('guns.2_b-c', { idleMinutes: 40, cleared: cleared(2), holdsPlace: true })])))
+    expect(plain.wake!.find(r => r.key.startsWith('holding:'))!.text).toContain('grant guns.2_b-c --count 0')
+  })
+
   test('a cold wait: the wake command names a long-named holder by its id (j260 M3)', () => {
     const long = 'a-holder-with-a-name-of-more-than-forty-characters'
     const waiter = session('guns', { waitsOn: { name: long, job: 'the sights', since: '2026-10-13T18:00:00Z', id: `${long}-0000`, cold: true } })

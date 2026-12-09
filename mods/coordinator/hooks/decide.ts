@@ -167,9 +167,12 @@ export const headerName = (name: string): string =>
 const nameOf = (s: BoardSession) => headerName(s.name ?? s.shortId)
 // A notice's title names the session's space (spaces design §3); `who`, the crowd notice's list, stays the name alone.
 const tagged = (s: BoardSession) => (s.space ? `${nameOf(s)} (${headerName(s.space)})` : nameOf(s))
-// A name in a command the coordinator runs must resolve exactly (sessions_resolve.py: exact name or id of 8+ chars): a
-// name headerName would change goes by its id; display stays nameOf.
-const commandName = (s: BoardSession) => (s.name == null || s.name === headerName(s.name) ? nameOf(s) : s.id)
+// A name in a command the coordinator pastes must be one plain argument that resolves exactly (sessions_resolve.py:
+// exact name or id of 8+ chars; a duplicate name is refused there with the ids): else the session goes by its id
+// (spaces, a leading dash, shell marks, empty). Display stays nameOf.
+const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+const commandName = (s: BoardSession) =>
+  (s.name != null && PLAIN_NAME.test(s.name) && s.name.length <= NAME_MAX ? s.name : s.id)
 const isWaiting = (state: string | null | undefined) => state === 'waiting'
 // A stuck line's kind; a line from before kinds, or of a kind this mod does not know (a newer sessions.py), is the
 // user's (board truth §3): a toast too many beats a question nobody sees.
