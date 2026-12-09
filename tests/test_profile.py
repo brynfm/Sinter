@@ -129,9 +129,9 @@ def test_the_home_render_says_what_it_said_before_the_split(tmp_path):
                  'effort.',
                  '| Review of a spec or plan (brainstorming, writing-plans); final whole-branch review | `opus` | '
                  '`xhigh` |',
-                 '| The same, for the most demanding work: irreversible or hard to see (history, data, deployments, '
-                 'security, concurrency and timing) | `fable`; `opus` when Fable refuses or is unavailable (say it fell '
-                 'back) | `xhigh` |'):
+                 '| Final whole-branch review of the most demanding work: irreversible or hard to see (history, data, '
+                 'deployments, security, concurrency and timing); no other agent runs Fable | `fable`; `opus` when Fable '
+                 'refuses or is unavailable (say it fell back) | `xhigh` |'):
         assert line in ' '.join(full.split()), line
     assert full.replace('\r\n', '\n') in data.decode('utf-8')
 
@@ -150,10 +150,11 @@ def test_the_autonomous_fable_line_sits_under_the_full_table():
     agents = (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8')
     full = ' '.join(agents[agents.index('`full` tier'):agents.index('`standard` tier')].split())
     standard = ' '.join(agents[agents.index('`standard` tier'):].split())
-    line = ('Autonomous project: spec/plan review and final review run `fable` `xhigh`; a stand-in answering for the user '
-            'runs `fable` `high` (`xhigh` when irreversible or hard to see); `opus` when Fable refuses or is unavailable '
-            '(say it fell back): the same brief once, same effort, never reworded for Fable; `opus` refuses too -> '
-            '`sessions.py ask --job jN`; builders, task reviews, re-reviews unchanged.')
+    # j388 (owner 2026-12-08): Fable only for final reviews of the most demanding work; stand-ins on Opus
+    line = ('Autonomous project: spec/plan review runs `opus` `xhigh`; final review by the table (`fable` only for the '
+            'most demanding work); a stand-in answering for the user runs `opus` `high` (`xhigh` when irreversible or '
+            'hard to see); a Fable refusal -> `opus` with the same brief once, same effort, never reworded for Fable (say '
+            'it fell back); `opus` refuses -> `sessions.py ask --job jN`; builders, task reviews, re-reviews unchanged.')
     assert line in full
     assert 'Autonomous project' not in standard
 
@@ -168,7 +169,7 @@ def tiered(tmp_path, tier=None, agents=None) -> str:
 
 
 FULL_HEADER, STANDARD_HEADER = '`full` tier (Max 20x', '`standard` tier (Pro'
-FULL_ROW, STANDARD_ROW = '| The same, for the most demanding work', '| Review of a spec or plan, or final whole-branch'
+FULL_ROW, STANDARD_ROW = '| Final whole-branch review of the most demanding work', '| Review of a spec or plan, or final whole-branch'
 
 
 def test_a_full_tier_machine_gets_only_the_full_row_set(tmp_path):

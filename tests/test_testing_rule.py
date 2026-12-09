@@ -52,12 +52,16 @@ def test_code_review_labels_map_onto_the_ledger():
         assert needle in text, needle
 
 
-def test_screenshot_reviews_run_on_fable_in_the_full_tier():
-    # j144 (owner, d113): websites and dashboards; Opus near the Fable limit; image-heavy projects stay Opus.
+def test_screenshot_reviews_run_on_opus_in_the_full_tier():
+    # j388 (owner 2026-12-08): Fable only for final reviews of the most demanding work; screenshots move to Opus.
     agents = read('rules/agents.md')
     full = ' '.join(agents[agents.index('`full` tier'):agents.index('`standard` tier')].split())
     row = [line for line in full.split('| Review of ') if line.startswith('screenshots')]
-    assert row and '`fable`' in row[0] and 'near the Fable limit' in row[0] and 'image-heavy' in row[0]
+    shot = row[0].split('| |')[0] if row else ''
+    assert shot.endswith('`opus` | `high` ') and 'fable' not in shot.casefold(), shot
+    table = agents[agents.index('`full` tier'):agents.index('`standard` tier')].splitlines()
+    fable_rows = [line for line in table if line.startswith('| ') and '`fable`' in line]
+    assert len(fable_rows) == 1 and fable_rows[0].startswith('| Final whole-branch review'), fable_rows
 
 
 def test_carriers_point_at_the_tiers():

@@ -1,7 +1,7 @@
 {
   "env": {
     "PYTHON_BASIC_REPL": "1",
-    "SINTER_FABLE_SHARE": "100",
+    "SINTER_FABLE_SHARE": "50",
     "CLAUDE_CODE_SUBAGENT_EFFORT": "high"
   },
   "attribution": {
