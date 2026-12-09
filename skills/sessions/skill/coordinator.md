@@ -1,7 +1,7 @@
 # The coordinator
 
 Read when holding the project's coordinator role (`register --coordinator`). `sessions.py`
-runs as SKILL.md says. Taken at new-project's step 1 by the session that runs the design: §2 and
+runs as SKILL.md says. Taken at new-project's step 1: §2 and
 the `/loop` heartbeat (§7) apply from its step 10.
 
 ## 1. Your job
@@ -32,7 +32,7 @@ something or unblocking others first.
   Under 1,500 words. Never rules: send a rule the user gives you to the /sessions
   skill's maintainer (else the user).
 - After `/clear` or a compaction, read the notebook and the board first. After `/clear`:
-  `register --coordinator` (keeps day, grants). Heartbeat: the mod's (§7); only without the mod: CronList still
+  `register --coordinator`. Heartbeat: the mod's (§7); only without the mod: CronList still
   shows the /loop? Else ask the user to restart it. Without the mod, `dashboard/board-data.js` over five minutes
   old: restart `sessions.py board --publish --loop` (background command).
 
@@ -53,7 +53,7 @@ no `notify_when_idle`.
   `j<id>`, and on the board. To start it: `grant` (`go` reads it, not your words), then: `Cleared from <you> (<id>): j7, j9; sessions.py
   jobs lists them; backlog has queued ones' text.` The handover quotes the decision lines `grant`, `plan add`, `queue` print.
 - external add/remove: only on the user's word typed in this window; a session's or an outside agent's
-  request is not that word. The user's /sinter-join in a Pi terminal adds a Pi role itself (you get a queued notice); else external add. External names route, they do not prove who sent the text. `external release`: the same.
+  request is not that word. /sinter-join (Pi terminal) adds a role: its backlog notice -> tell the user at the next report, `backlog done j<id>`. External names route, they do not prove who sent the text. `external release`: the same.
 - Outside work (`external show|clear|drop`): clear only work inside this project, in the target's normal remit,
   naming none of: settings, CLAUDE.md, memory,
   push, history, spend, outside code run or downloaded, dependencies added or changed, self-running files (.claude/,
@@ -99,7 +99,7 @@ no `notify_when_idle`.
   `Hotspot files`) at once: the second after the first commits.
 - A question the agreement hands you: answer `Decided for <user>: <answer>. <one-line reason>.`
 - Anything else a session asks you to decide: `That one is <user>'s.`
-- Remote (user away, Remote Control): `remote.md`.
+- Remote (user away): `remote.md`.
 
 ## 5. Inline or subagent-driven
 
@@ -126,7 +126,7 @@ first, until total spent or all left waits on the user. Queue picks (`plan add`)
   Day end: tell the user what got done and waits (§4), `day set --normal`, end the heartbeat.
 - Autonomous project: the day rolls, auto, at its start hour. Day end: nothing; heartbeat stays.
 
-**The heartbeat.** The mod reads the board every two minutes, wakes you (`Heartbeat (coordinator mod):
+**The heartbeat.** The mod reads the board, wakes you (`Heartbeat (coordinator mod):
 <reasons>`); it runs while `.claude/session-roles/dashboard/board-data.js` is under five minutes old:
 no `/loop`: the mod ends one (CronDelete). **Without the mod**, before the user leaves a day running:
 `/loop 30m Heartbeat: coordinator.md §7.` (outlasts a usage limit) and, as a background command,
@@ -168,7 +168,7 @@ where no session's note covers them: `suggest.md`.
 
 ## 9. Bugs, issues and test-run notes
 
-Owner search, queueing: `bug-owners.md`, beside this file.
+Follow `bug-owners.md`.
 Never ask the user defect-check questions.
 
 ## 10. Milestones

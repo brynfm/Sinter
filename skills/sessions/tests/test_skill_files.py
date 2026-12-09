@@ -42,7 +42,7 @@ def test_the_coordinators_instructions_stay_under_2000_words():
 def test_coordinator_md_keeps_the_rules_the_word_cap_trim_cut_and_says_what_to_do_with_a_sinter_join_notice():
     # j403 final review I2, I3: the cap is met by trimming description, never these rules.
     coordinator = ' '.join(text('coordinator.md').split())
-    assert 'Reply in your window, not to the sender.' in coordinator
+    assert 'Reply here, not to the sender.' in coordinator
     assert '`sessions.py ask --ran "<command>"` clears it everywhere; tell that session.' in coordinator
     assert 'Day end: nothing; heartbeat stays.' in coordinator
     assert 'its backlog notice -> tell the user at the next report, `backlog done j<id>`' in coordinator
