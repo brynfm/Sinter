@@ -124,3 +124,20 @@ def test_json_carries_parent_and_opened(tmp_path):
     assert (by_name['terrain']['parent'], by_name['terrain']['opened']) == (SID_A, 'running')
     assert (by_name['guns']['parent'], by_name['guns']['opened']) == (None, None)
     assert SID_D not in [entry['id'] for entry in data['sessions'] + data['notRunning']]
+
+
+def test_json_marks_a_session_opened_in_a_terminal_tab(tmp_path):
+    """j404 task 7: `terminalTab` on a session route D started (opened_route 'vscode'): the extension never reopens it
+    in a Claude tab (its terminal tab revives it). Absent on every other entry."""
+    registered_crew(tmp_path)  # terrain: opened in a console window
+    open_child(tmp_path, SID_D, SID_A, 'UI')
+    with sessions._writing(project(tmp_path)) as conn:
+        opened.set_route(conn, store.key_of(conn, SID_D), 'vscode')
+    write_transcript(tmp_path, SID_D, jsonl(title(SID_D, 'UI')))
+    put_file(tmp_path, SID_D, 'UI.', updatedAt='2026-10-06T19:00:00Z',
+             backlog=[request(SID_A, 'guns', job='draw the ammo counter')])  # closed, with work: listed
+    data = board_json(tmp_path)
+    gone, = [entry for entry in data['notRunning'] if entry['id'] == SID_D]
+    bar, = [entry for entry in data['closedBars'] if entry['id'] == SID_D]
+    assert gone['terminalTab'] is True and bar['terminalTab'] is True
+    assert not any('terminalTab' in entry for entry in data['sessions'])  # terrain's console, guns never opened

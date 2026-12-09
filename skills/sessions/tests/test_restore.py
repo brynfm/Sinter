@@ -12,6 +12,7 @@ import pytest
 
 import sessions
 import sessions_directory
+import sessions_opened_store as opened
 import sessions_restore
 import sessions_routes
 from sessions_strays import Process
@@ -201,6 +202,23 @@ def test_sessions_running_now_are_skipped(here, capsys):
     assert restore(root, calls) == 0
     assert calls.seen == [['code', '--open-url', URI + SID_B], ('sleep', 3), ['code', '--open-url', URI + SID_C]]
     assert capsys.readouterr().out.startswith('guns (fe81d7a0): running already, skipped\n')
+
+
+def test_restore_skips_vscode_route_rows(here, capsys):
+    """j404: a session `open` started in a VS Code terminal tab comes back with that tab (VS Code revives it): a
+    second copy would split it. One opened in a console window is restored as any other."""
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    put_list(folder)
+    with sessions._writing(folder) as conn:
+        guns = opened.record_opening(conn, SID_A, 'guns', None, 'console', 'opus', sessions._stamp(NOW), ())
+        opened.set_route(conn, guns, 'vscode')
+        opened.record_opening(conn, SID_B, 'scout', None, 'console', 'opus', sessions._stamp(NOW), ())
+    calls = Calls()
+    assert restore(root, calls) == 0
+    assert calls.seen == [['code', '--open-url', URI + SID_B], ('sleep', 3), ['code', '--open-url', URI + SID_C]]
+    assert capsys.readouterr().out.startswith('guns (fe81d7a0): opened in a VS Code terminal tab, which brings it '
+                                              'back: skipped\n')
 
 
 def test_every_session_running_opens_nothing(here, capsys):

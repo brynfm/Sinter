@@ -1,9 +1,15 @@
-"""Tests for `sessions.py open` (j404 task 2, spec 2026-12-09 Design): the model rule, the child's environment, the
-row written before the spawn, the routes' answers (VS Code stub, console, cannot, failed) and what open prints.
+"""Tests for `sessions.py open` (j404 tasks 2 and 7, spec 2026-12-09 Design): the model rule, the child's environment,
+the row written before the spawn, the routes' answers (VS Code, console, cannot, failed) and what open prints. Route D
+runs against a board folder in the temp folder, the extension's moves made by hand on a fake clock.
 Nothing here starts a process: every runner is a fake, and the system runner gets a fake Popen."""
+import json
 import os
+import re
 import sqlite3
 import sys
+import time
+from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -82,7 +88,7 @@ def popen_spy(seen):
 def no_system_runner(monkeypatch):
     """The command line's runner, faked: it starts nothing and says started."""
     runner = Runner()
-    monkeypatch.setattr(sessions_open, 'SystemRunner', lambda: runner)
+    monkeypatch.setattr(sessions_open, 'SystemRunner', lambda **options: runner)
     return runner
 
 
@@ -111,20 +117,18 @@ def test_models_outside_the_g8_list_are_refused(tmp_path):
         assert launching.model_allowed(model), model
 
 
-def test_env_delta_drops_markers_and_fable_vars(tmp_path):
+def test_env_delta_nulls_the_markers_and_the_child_env_drops_fable_vars(tmp_path):
+    """The delta is what the extension takes (openrequests.ts acceptedEnv); launch's child_env drops the Fable vars
+    before Claude Code starts, whatever the terminal's own environment holds."""
     env = env_of(tmp_path)
     delta = launching.env_delta(env)
-    assert all(key in delta and delta[key] is None for key in launching.OPEN_DROPPED_ENV)
-    assert delta['ANTHROPIC_DEFAULT_OPUS_MODEL'] is None
-    assert 'ANTHROPIC_DEFAULT_SONNET_MODEL' not in delta and 'PATH' not in delta
-    assert delta['CLAUDE_CONFIG_DIR'] == str(tmp_path)
+    assert delta == {**dict.fromkeys(launching.OPEN_DROPPED_ENV), 'CLAUDE_CONFIG_DIR': str(tmp_path)}
     child = launching.child_env(env)
     assert not set(launching.OPEN_DROPPED_ENV) & set(child) and 'ANTHROPIC_DEFAULT_OPUS_MODEL' not in child
     assert child['ANTHROPIC_DEFAULT_SONNET_MODEL'] == 'claude-sonnet-x' and child['CLAUDE_CONFIG_DIR'] == str(tmp_path)
     assert child['PATH'] == 'C:/bin'
     for value, dropped in (('claude-fable-x', True), ('Fable', True), ('sonnet', False)):  # G8: subagents' model too
         env = {**env_of(tmp_path), 'claude_code_subagent_model': value}
-        assert (launching.env_delta(env).get('claude_code_subagent_model', '') is None) is dropped, value
         assert ('claude_code_subagent_model' not in launching.child_env(env)) is dropped, value
 
 
@@ -252,8 +256,8 @@ def test_the_vscode_route_is_tried_first_with_no_argv_and_no_full_env(tmp_path):
     assert (route, second) == ('vscode', 'console')
     assert set(request) == {'uuid', 'name', 'cwd', 'at', 'env'}
     assert request['env'] == launching.env_delta(env_of(tmp_path)) and request['name'] == 'scout'
-    assert sessions_open.SystemRunner(stance=lambda: FREE, popen=popen_spy([]), windows=True).vscode(request) \
-        == 'unclaimed'  # route D comes in task 7
+    assert sessions_open.SystemRunner(stance=lambda: FREE, popen=popen_spy([]), windows=True,
+                                      env=env_of(tmp_path)).vscode(request) == 'unclaimed'  # no board held here
 
 
 def test_harness_other_than_claude_is_refused(tmp_path, no_system_runner):
@@ -276,3 +280,232 @@ def test_an_unreadable_record_keeps_an_opened_sessions_name(tmp_path, capsys):
     (tmp_path / 'sessions' / '999.json').unlink()  # every record read: scout is closed, its name free
     assert sessions_open.run_open(tmp_path, me(tmp_path), NOW, 'scout', str(brief(tmp_path)), 'opus', 'claude',
                                   False, state_of=alive, runner=runner) == 0
+
+
+# ---- Route D (task 7): a request file in the board folder, the Sinter extension's answer by marker files ------------
+
+WALL = 1_800_000_000.0  # the sweep's clock (seconds since the epoch): a marker's age is WALL - its mtime
+EXTENSION = Path(launching.__file__).resolve().parents[3] / 'mods' / 'sinter-extension'
+
+
+class FakeTime:
+    """Route D's clock and sleep: each sleep moves the clock on, then runs the steps due by then (the extension's
+    moves, `(when, action)` in order)."""
+
+    def __init__(self, steps=()):
+        self.now, self.slept, self.steps = 0.0, [], list(steps)
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += seconds
+        while self.steps and self.steps[0][0] <= self.now:
+            self.steps.pop(0)[1]()
+
+
+class Extension:
+    """The Sinter extension's side (openrequests.ts take), by hand: claim by rename, answer by a marker written whole,
+    then the claim file gone."""
+
+    def __init__(self, folder):
+        self.folder, self.uuid, self.request = folder, None, None
+
+    def claim(self):
+        asked, = self.folder.glob('open-*.json')
+        self.request = json.loads(asked.read_text(encoding='utf-8'))
+        self.uuid = re.fullmatch(r'open-(.+)\.json', asked.name).group(1)
+        asked.rename(self.folder / f'open-{self.uuid}.claimed')
+
+    def answer(self, ending, text):
+        (self.folder / f'open-{self.uuid}.{ending}').write_text(text, encoding='utf-8')
+        (self.folder / f'open-{self.uuid}.claimed').unlink()
+
+
+def board_folder(root):
+    """The board this project's VS Code window holds: its page in the project's dashboard folder."""
+    folder = project(root) / sessions.FILES_DIR / 'dashboard'
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'index.html').write_text('<html></html>', encoding='utf-8')
+    return folder
+
+
+def route_d(root, fake, consoles, env=None, rename=os.rename, wall=time.time):
+    """The real runner on route D's fakes: time, and a console Popen that records instead of starting."""
+    waits = sessions_open.Waits(clock=fake.clock, wall=wall, sleep=fake.sleep, rename=rename)
+    return sessions_open.SystemRunner(stance=lambda: FREE, popen=popen_spy(consoles), windows=True,
+                                      env=env_of(root) if env is None else env, waits=waits)
+
+
+def left(folder):
+    return sorted(path.name for path in folder.iterdir())
+
+
+def renames_into(seen):
+    def rename(source, target):
+        seen.append((Path(source).name, Path(target).name))
+        os.rename(source, target)
+    return rename
+
+
+def test_unclaimed_request_is_withdrawn_then_console(tmp_path):
+    folder, fake, consoles, renamed = board_folder(tmp_path), FakeTime(), [], []
+    code, text = opening(tmp_path, route_d(tmp_path, fake, consoles, rename=renames_into(renamed)))
+    uuid = opened_rows(tmp_path)[0]['conversation_id']
+    assert code == 0 and 'a new console window' in text and len(consoles) == 1
+    assert renamed == [(f'open-{uuid}.json', f'open-{uuid}.withdrawn')]  # its own rename: no window takes it now
+    assert sessions_open.OPEN_CLAIM_SECONDS <= fake.now < sessions_open.OPEN_CLAIM_SECONDS + 1
+    assert left(folder) == ['index.html']  # .withdrawn deleted once won
+    assert opened_rows(tmp_path)[0]['opened_route'] == 'console'
+
+
+def test_claim_racing_withdraw_never_opens_a_console(tmp_path):
+    folder, consoles, renamed = board_folder(tmp_path), [], []
+    extension = Extension(folder)
+    claim_at = sessions_open.OPEN_CLAIM_SECONDS  # in the sleep that ends the claim wait: the withdraw finds it gone
+    fake = FakeTime([(claim_at, extension.claim), (claim_at + 2, lambda: extension.answer('started', '4242'))])
+    code, text = opening(tmp_path, route_d(tmp_path, fake, consoles, rename=renames_into(renamed)))
+    uuid = extension.uuid
+    assert renamed == [(f'open-{uuid}.json', f'open-{uuid}.withdrawn')]  # tried, lost: the extension's rename won
+    assert code == 0 and 'a VS Code terminal tab' in text and consoles == []
+    assert opened_rows(tmp_path)[0]['opened_route'] == 'vscode'
+
+
+def test_claimed_without_started_is_did_not_start_exit_1(tmp_path):
+    folder, consoles = board_folder(tmp_path), []
+    extension = Extension(folder)
+    fake = FakeTime([(1, extension.claim)])
+    code, text = opening(tmp_path, route_d(tmp_path, fake, consoles))
+    assert code == 1 and 'did not start' in text and consoles == []  # never a console after a claim
+    assert 1 + sessions_open.OPEN_WAIT_SECONDS <= fake.now < 2 + sessions_open.OPEN_WAIT_SECONDS
+    found, = opened_rows(tmp_path)
+    assert (found['opened_state'], found['opened_route']) == ('opening', 'console')  # the stale path clears it
+
+
+def test_started_records_vscode_route(tmp_path):
+    folder, consoles = board_folder(tmp_path), []
+    extension = Extension(folder)
+    fake = FakeTime([(1, extension.claim), (2, lambda: extension.answer('started', '4242'))])
+    code, text = opening(tmp_path, route_d(tmp_path, fake, consoles))
+    assert code == 0 and 'a VS Code terminal tab' in text and consoles == []
+    found, = opened_rows(tmp_path)
+    assert (found['conversation_id'], found['opened_route']) == (extension.uuid, 'vscode')
+    assert fake.now < 3
+
+
+def test_request_holds_no_argv_and_only_the_env_delta(tmp_path, monkeypatch):
+    folder, consoles, written = board_folder(tmp_path), [], []
+    real = sessions_open.write_atomic
+
+    def spy(target, text):
+        written.append(Path(target).name)
+        return real(target, text)
+
+    monkeypatch.setattr(sessions_open, 'write_atomic', spy)
+    extension = Extension(folder)
+    fake = FakeTime([(1, extension.claim), (2, lambda: extension.answer('started', '4242'))])
+    env = {**env_of(tmp_path), 'ANTHROPIC_MODEL': 'claude-fable-x', 'SECRET_TOKEN': 'x'}
+    assert opening(tmp_path, route_d(tmp_path, fake, consoles, env=env), env=env)[0] == 0
+    request, uuid = extension.request, extension.uuid
+    assert f'open-{uuid}.json' in written  # whole: a temp file, then the rename
+    assert set(request) == {'uuid', 'name', 'cwd', 'at', 'env'} and request['uuid'] == uuid
+    assert (request['name'], request['cwd']) == ('scout', str(project(tmp_path)))
+    assert request['at'].endswith('Z') and datetime.strptime(request['at'], '%Y-%m-%dT%H:%M:%SZ')
+    assert request['env'] == {**dict.fromkeys(launching.OPEN_DROPPED_ENV), 'CLAUDE_CONFIG_DIR': str(tmp_path)}
+    default = {**env, 'CLAUDE_CONFIG_DIR': str(Path.home() / '.claude')}  # the default account: never passed
+    assert 'CLAUDE_CONFIG_DIR' not in launching.env_delta(default)
+
+
+def test_marker_files_are_deleted_after_reading(tmp_path):
+    folder = board_folder(tmp_path)
+    for name, answer, code in (('scout', 'started', 0), ('ranger', 'failed', 1)):
+        extension, consoles = Extension(folder), []
+        fake = FakeTime([(1, extension.claim), (2, lambda: extension.answer(answer, 'no terminal process'))])
+        result, text = opening(tmp_path, route_d(tmp_path, fake, consoles), name=name)
+        assert result == code and consoles == [], text
+        assert left(folder) == ['index.html'], answer  # .started / .failed read, then deleted
+    assert text.startswith('manual:') and [found['name'] for found in opened_rows(tmp_path)] == ['scout']
+
+
+def test_a_withdraw_that_keeps_failing_waits_for_the_answer_never_a_second_open(tmp_path):
+    folder, consoles, tries = board_folder(tmp_path), [], []
+
+    def locked(source, target):  # the request held open (Windows: a reader's handle): never renamed
+        tries.append(Path(target).name)
+        raise PermissionError('in use')
+
+    extension = Extension(folder)
+    claim_at = sessions_open.OPEN_CLAIM_SECONDS + 1
+    fake = FakeTime([(claim_at, extension.claim), (claim_at + 1, lambda: extension.answer('started', '4242'))])
+    code, text = opening(tmp_path, route_d(tmp_path, fake, consoles, rename=locked))
+    assert len(tries) == sessions_open.WITHDRAW_TRIES  # retried briefly, then counted lost
+    assert code == 0 and 'a VS Code terminal tab' in text and consoles == []
+
+
+def test_a_withdraw_that_fails_once_is_retried_and_wins(tmp_path):
+    folder, consoles, tries = board_folder(tmp_path), [], []
+
+    def once(source, target):
+        tries.append(Path(target).name)
+        if len(tries) == 1:
+            raise PermissionError('in use')
+        os.rename(source, target)
+
+    code, text = opening(tmp_path, route_d(tmp_path, FakeTime(), consoles, rename=once))
+    assert len(tries) == 2 and code == 0 and len(consoles) == 1 and left(folder) == ['index.html']
+
+
+def test_route_d_needs_vs_code_and_a_board(tmp_path):
+    outside = {key: value for key, value in env_of(tmp_path).items() if key != 'CLAUDE_CODE_ENTRYPOINT'}
+    cases = ((env_of(tmp_path), False, False),  # the VS Code panel, no board: straight to the console
+             (outside, True, False),  # a board, a session outside VS Code: the same
+             ({**outside, 'TERM_PROGRAM': 'vscode'}, True, True))  # a CLI in VS Code's terminal, the board: D tried
+    for env, board, tried in cases:
+        if board:
+            board_folder(tmp_path)
+        fake, consoles = FakeTime(), []
+        name = f'scout-{len(opened_rows(tmp_path))}'
+        code, text = opening(tmp_path, route_d(tmp_path, fake, consoles, env=env), name=name, env=env)
+        assert code == 0 and len(consoles) == 1 and (fake.now > 0) is tried, (env, board)
+
+
+def test_old_markers_are_swept_and_fresh_ones_kept(tmp_path):
+    folder = board_folder(tmp_path)
+    old, fresh = SID_A, SID_C
+    window = sessions_open.OPEN_MARKER_SECONDS
+    endings = ('json', 'claimed', 'started', 'failed', 'withdrawn', 'started.4242.tmp')
+    for uuid, age in ((old, window + 1), (fresh, window - 1)):
+        for ending in endings:
+            path = folder / f'open-{uuid}.{ending}'
+            path.write_text('x', encoding='utf-8')
+            os.utime(path, (WALL - age, WALL - age))
+    for other in ('close.json', 'reopen.claimed.json', 'board-data.js'):  # never route D's
+        (folder / other).write_text('x', encoding='utf-8')
+        os.utime(folder / other, (WALL - window * 9, WALL - window * 9))
+    outside = {key: value for key, value in env_of(tmp_path).items() if key != 'CLAUDE_CODE_ENTRYPOINT'}
+    fake, consoles = FakeTime(), []
+    assert opening(tmp_path, route_d(tmp_path, fake, consoles, env=outside, wall=lambda: WALL), env=outside)[0] == 0
+    assert left(folder) == sorted(['board-data.js', 'close.json', 'index.html', 'reopen.claimed.json',
+                                   *(f'open-{fresh}.{ending}' for ending in endings)])
+
+
+def test_claim_and_wait_fit_the_mod_tool_limit():
+    """register.ts runs a sessions.py tool call for at most 60 s; the claim wait outlasts the extension's poll."""
+    worst = (sessions_open.OPEN_CLAIM_SECONDS + sessions_open.OPEN_WAIT_SECONDS
+             + sessions_open.WITHDRAW_TRIES * sessions_open.WITHDRAW_RETRY_SECONDS)
+    assert worst < 60
+    extension = (EXTENSION / 'extension.ts').read_text(encoding='utf-8')
+    poll_ms = int(re.search(r'const POLL_MS = ([\d_]+)', extension).group(1).replace('_', ''))
+    assert sessions_open.OPEN_CLAIM_SECONDS * 1000 > poll_ms
+    assert sessions_open.OPEN_MARKER_SECONDS > sessions_open.OPEN_CLAIM_SECONDS + sessions_open.OPEN_WAIT_SECONDS
+
+
+def test_the_extension_copies_hold_the_python_values():
+    """openrequests.ts copies OPEN_WAIT_SECONDS (source: sessions_open.py) and OPEN_DROPPED_ENV (sessions_launch.py)."""
+    text = (EXTENSION / 'openrequests.ts').read_text(encoding='utf-8')
+    wait = re.search(r'const OPEN_WAIT_SECONDS = ([\d_]+)', text)
+    assert wait is not None and int(wait.group(1).replace('_', '')) == sessions_open.OPEN_WAIT_SECONDS
+    dropped = re.search(r'const OPEN_DROPPED_ENV = \[(.*?)\] as const', text, re.DOTALL)
+    assert dropped is not None
+    assert tuple(re.findall(r"'([A-Z_]+)'", dropped.group(1))) == launching.OPEN_DROPPED_ENV

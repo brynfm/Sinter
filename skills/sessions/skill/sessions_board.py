@@ -1307,6 +1307,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                                    'work': work.work, 'ready': work.ready,
                                    'openMe': open_me(work, entry.transcript_gone), **top_data(work),
                                    'triage': _closed_triage(coordinator, directory, entry, work, now),
+                                   **openings.tab_data(entry.session_id),  # j404
                                    **({'coordinator': True} if entry.coordinator else {}),
                                    **({'transcriptGone': True} if entry.transcript_gone else {})})  # j167: drawn lost
     return data

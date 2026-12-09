@@ -347,6 +347,10 @@ const reopenAllowed = (data: DashboardData | null | undefined, id: string, label
     return { ok: false, why: `Its conversation file is gone: sessions.py recover-prompt "${name || id.slice(0, 8)}" rebuilds a starting prompt, or forget it.` }
   if (gone && gone.opened === DID_NOT_START)
     return { ok: false, why: `${name || id.slice(0, 8)} did not start: nothing to reopen; sessions.py forget "${name || id.slice(0, 8)}" clears it.` }
+  // j404 task 7: route D's session (board `terminalTab`): its terminal tab revives it; a Claude tab would be a second copy.
+  if ('terminalTab' in entry && entry.terminalTab === true)
+    return { ok: false, why: `${name || id.slice(0, 8)} runs in its terminal tab (Claude: ${name || id.slice(0, 8)} (opened)): open it there; `
+      + `tab gone: sessions.py launch ${id} in a terminal in the project.` }
   // Ledger 4a M1: the mod's reopen skips it too (decide.ts runningNamed); before the tab check, whose tab is the twin's.
   const running = board && Array.isArray(board.sessions) ? board.sessions : []
   if (name && running.some(s => s && s.id !== id && s.name === name))

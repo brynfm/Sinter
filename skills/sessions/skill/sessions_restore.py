@@ -18,6 +18,7 @@ from sessions_files import merge_lookup
 from sessions_directory import find_caller, merged_target_name, _terminal_caller
 from sessions_mode import AUTONOMOUS, read_mode
 from sessions_claude_md import PYTHON
+from sessions_opened_store import in_terminal_tab
 import sessions_routes
 
 # the coordinator mod's list of the project's running sessions (steps.ts writeLiveList)
@@ -256,10 +257,13 @@ def _reopen(root: Path, env: Mapping[str, str], project: Path, now: datetime, dr
     records = find_caller(root, env, need_records=False).records
     running = {record.session_id for record in records if record_state(record, state_of) != State.GONE}
     merged = merge_lookup(project).ids  # a merged source never comes back (j219 R9)
+    in_tab = in_terminal_tab(project, [str(row['id']) for row in rows])  # j404: VS Code revives its terminal
     waiting = []
     for row in rows:
         if row['id'] in running:
             print(f'{_restore_label(row)}: running already, skipped')
+        elif str(row['id']) in in_tab:
+            print(f'{_restore_label(row)}: opened in a VS Code terminal tab, which brings it back: skipped')
         elif str(row['id']) in merged:
             target = merged_target_name(root, project, merged[str(row['id'])])
             print(f'{_restore_label(row)}: merged into {target}, skipped')

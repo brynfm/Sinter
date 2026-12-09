@@ -11,7 +11,7 @@ import pytest
 import sessions
 import sessions_launch as launching
 import sessions_opened_store as opened
-from helpers import SID_A, SID_B, SID_C, jsonl, live_record, project, title, write_transcript
+from helpers import SID_A, SID_B, SID_C, SID_D, jsonl, live_record, project, title, write_transcript
 
 STAMP = '2026-12-09T10:00:00Z'
 OPENED_AT = datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)
@@ -79,6 +79,30 @@ def test_launch_of_a_running_conversation_starts_nothing(tmp_path, capsys):
     code, runs, _ = launch(tmp_path, state='running')
     assert code == 0 and runs == []
     assert 'already open in its terminal tab or window' in capsys.readouterr().out
+
+
+def test_launch_of_a_running_tmux_session_names_tmux_attach(tmp_path, capsys):
+    """Route D off Windows runs launch inside tmux, its session named as openrequests.ts tmuxSession names it."""
+    folder = project(tmp_path)  # .../Acme: the tmux name's project part
+    with sessions._writing(folder) as conn:
+        opened.set_route(conn, opened.record_opening(conn, SID_D, 'Weapons', None, 'console', 'opus', STAMP, ()),
+                         'vscode')
+    asked = []
+
+    def has(session):
+        asked.append(session)
+        return True
+
+    code = launching.launch(folder, SID_D, lambda *args: 7, lambda current: 'running', find_program=lambda env: PROGRAM,
+                            env={'CLAUDE_CONFIG_DIR': str(tmp_path)}, now=FRESH, tmux_has=has)
+    out = capsys.readouterr().out
+    assert code == 0 and asked == ['acme-weapons-5061669f']
+    assert 'Claude: Weapons (opened)' in out and 'tmux attach -t acme-weapons-5061669f' in out
+    assert launching.launch(folder, SID_D, lambda *args: 7, lambda current: 'running', env={}, now=FRESH,
+                            tmux_has=lambda session: False) == 0
+    assert 'tmux' not in capsys.readouterr().out  # no such tmux session here: the tab only
+    assert launching.tmux_session(Path('/w/My Proj.v2'), SID_D, ' Scout: 2 ') == 'my-proj-v2-scout-2-5061669f'
+    assert launching.tmux_session(Path('/w/ü'), SID_D, '...') == 'claude-5061669f-5061669f'
 
 
 def test_launch_when_state_is_unknown_starts_nothing(tmp_path, capsys):

@@ -14,6 +14,7 @@ import functools
 import io
 import os
 import re
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -47,6 +48,8 @@ SCRIPT = Path(__file__).resolve().with_name('sessions.py')
 _UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', re.IGNORECASE)
 RUNNING, NOT_RUNNING, UNKNOWN = 'running', 'not running', 'unknown'  # the state command's words
 CMD_SCRIPTS = ('.cmd', '.bat')  # cmd.exe re-reads their arguments: a prompt's characters would turn into commands
+SHORT_ID = 8  # board.ts shortId: an id's first characters, in a tmux session's name
+TMUX_CHECK_SECONDS = 5  # `tmux has-session`: a hung tmux never holds launch's answer
 
 
 def model_allowed(model: str) -> bool:
@@ -62,15 +65,20 @@ def _dropped(key: str, value: str) -> bool:
         (_ALIAS_MODEL_ENV.fullmatch(upper) is not None or upper == SUBAGENT_MODEL_ENV) and 'fable' in value.lower())
 
 
-def env_delta(env: Mapping[str, str]) -> dict[str, str | None]:
-    """What a VS Code terminal's environment changes (route D; its own is VS Code's): None drops a variable. Every
-    OPEN_DROPPED_ENV key and ANTHROPIC_MODEL; a Fable-naming alias or subagent model variable of `env`;
-    CLAUDE_CONFIG_DIR as `env` has it."""
-    delta: dict[str, str | None] = dict.fromkeys((*OPEN_DROPPED_ENV, MAIN_MODEL_ENV))
-    delta.update({key: None for key, value in env.items() if _dropped(key, value)})
-    if KEPT_ENV in env:
-        delta[KEPT_ENV] = env[KEPT_ENV]
+def env_delta(env: Mapping[str, str], home: Path | None = None) -> dict[str, str | None]:
+    """What a VS Code terminal's environment changes (route D's request; its own is VS Code's), as the extension takes
+    it (openrequests.ts acceptedEnv): every OPEN_DROPPED_ENV key None (dropped); CLAUDE_CONFIG_DIR as `env` has it,
+    unless that is the default ~/.claude (`home`: Path.home()). The model variables stay: launch's child_env drops
+    them before Claude Code starts."""
+    delta: dict[str, str | None] = dict.fromkeys(OPEN_DROPPED_ENV)
+    config = env.get(KEPT_ENV)
+    if config and not _same_folder(config, (home or Path.home()) / '.claude'):
+        delta[KEPT_ENV] = config
     return delta
+
+
+def _same_folder(first: str | Path, second: str | Path) -> bool:
+    return os.path.normcase(os.path.abspath(first)) == os.path.normcase(os.path.abspath(second))
 
 
 def child_env(env: Mapping[str, str]) -> dict[str, str]:
@@ -111,12 +119,12 @@ def _opened(project: Path, uuid: str) -> sqlite3.Row | None:
 def launch(project: Path, uuid: str, run: Callable[[list[str], Path, dict], int], state: Callable[[str], str], *,
            env: Mapping[str, str] | None = None,
            find_program: Callable[[Mapping[str, str]], Path | None] = sessions_usage_probe.claude_program,
-           now: datetime | None = None) -> int:
+           now: datetime | None = None, tmux_has: Callable[[str], bool] | None = None) -> int:
     """Starts the opened session `uuid` of `project` by `run` (argv, cwd, env) and returns its exit code. `state`
     answers RUNNING, NOT_RUNNING or UNKNOWN for its current id. Claude Code's program is found again at each launch
     (an extension update moves it). Starts nothing, exit 1 (0 when it runs already): unknown id, a model outside the
     rule, running, state unknown, a stale first run whose name another opened session took (`now`: the clock), no
-    program or a cmd.exe one."""
+    program or a cmd.exe one. `tmux_has`: whether a tmux session runs here (route D's, off Windows)."""
     env = os.environ if env is None else env
     found = _opened(project, uuid)
     if found is None:
@@ -128,7 +136,7 @@ def launch(project: Path, uuid: str, run: Callable[[list[str], Path, dict], int]
         return 1
     answer = state(current)
     if answer == RUNNING:
-        print(f'{name} is already open in its terminal tab or window: nothing started.')
+        print(_running_text(project, uuid, name, found['opened_route'], tmux_has))
         return 0
     transcript = find_transcript(config_root(env), current)
     manual = (f'open Claude Code in {project} and resume {name} ({current}) from its session list.'
@@ -155,6 +163,39 @@ def launch(project: Path, uuid: str, run: Callable[[list[str], Path, dict], int]
     except OSError as error:
         print(f'manual: {name} did not start ({error}): {manual}')
         return 1
+
+
+def tmux_session(project: Path, uuid: str, name: str) -> str:
+    """The tmux session route D's terminal runs launch in off Windows: openrequests.ts tmuxSession (board.ts tmuxName
+    of the project folder and the session's name, then the id's start), character for character."""
+    short = uuid[:SHORT_ID]
+    return f'{_tmux_part(project.name) or "claude"}-{_tmux_part(name) or short}-{short}'
+
+
+def _tmux_part(text: str) -> str:
+    return re.sub(r'^-+|-+$', '', re.sub(r'[^a-z0-9_-]+', '-', text.lower()))
+
+
+def tmux_has(session: str) -> bool:
+    """Whether tmux here runs `session` (exact name); never on Windows or with no tmux."""
+    if sys.platform == 'win32' or shutil.which('tmux') is None:
+        return False
+    try:
+        return subprocess.run(['tmux', 'has-session', '-t', f'={session}'], capture_output=True,
+                              timeout=TMUX_CHECK_SECONDS).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _running_text(project: Path, uuid: str, name: str, route: str | None,
+                  has: Callable[[str], bool] | None) -> str:
+    """launch's answer while the conversation runs: route D's names its terminal tab, and its tmux session when one
+    runs here."""
+    if route != 'vscode':
+        return f'{name} is already open in its terminal tab or window: nothing started.'
+    session = tmux_session(project, uuid, name)
+    attach = f' To see it here: tmux attach -t {session}' if (has or tmux_has)(session) else ''
+    return f'{name} is already open in its VS Code terminal tab (Claude: {name} (opened)): nothing started.{attach}'
 
 
 def _name_taken(project: Path, key: int, now: datetime, state: Callable[[str], str]) -> bool:

@@ -129,6 +129,17 @@ def clear_opened(conn: sqlite3.Connection, key: int) -> None:
     conn.execute('UPDATE sessions SET parent = NULL, opened_state = NULL WHERE id = ?', (key,))
 
 
+def in_terminal_tab(project: Path, ids: Iterable[str]) -> set[str]:
+    """The ids among `ids` whose opened row says route D started them (opened_route 'vscode', by opened_row: a
+    former id too): their VS Code terminal tab revives them, so restore and reopen leave them alone."""
+    from sessions_files import _reading
+    with _reading(project) as conn:
+        if conn is None:
+            return set()
+        return {found for found in ids
+                if (row := opened_row(conn, found)) is not None and row['opened_route'] == 'vscode'}
+
+
 def stale_opening(conn: store.Connection, now: datetime) -> list[int]:
     """'opening' rows past OPEN_START_MINUTES at `now` with no register: did not start. Read only: listed (the board's
     'did not start') until `forget` clears them; record_opening already counts their names free."""

@@ -1,17 +1,28 @@
 """`open` (j404): a session opens a new interactive Claude Code session itself: named, briefed, on a model the rule
 allows, listed under its opener. The row is written before the spawn (name check and write in one write transaction,
-committed first: the terminal's `launch` reads it). Routes in order: D, a VS Code terminal tab (task 7; a stub that no
-extension takes until then), B, a new console window (Windows), else manual steps. The terminal runs
-`sessions.py launch <uuid>` (sessions_launch), which starts Claude Code.
+committed first: the terminal's `launch` reads it). Routes in order: D, a VS Code terminal tab, B, a new console window
+(Windows), else manual steps. The terminal runs `sessions.py launch <uuid>` (sessions_launch), which starts Claude Code.
+
+Route D, this side of the handshake (the Sinter extension's: mods/sinter-extension/openrequests.ts): only under VS
+Code with the project's board held. `open-<uuid>.json` ({uuid, name, cwd, at, env}) written whole in the board folder;
+the extension claims it by rename (`.claimed`), answers `.started` (pid) or `.failed` (why). No claim in
+OPEN_CLAIM_SECONDS -> withdrawn by this side's own rename (`.withdrawn`); only a won rename falls through to B. Claimed
+-> `.started`/`.failed` awaited OPEN_WAIT_SECONDS, never B after. Markers read are deleted; those left past every
+window (OPEN_MARKER_SECONDS) are swept on each open.
 
 Spec: docs/2026-12-09-j404-coordinator-opens-sessions-spec.md, Design (open, routes). No subagent check here: the
 coordinator mod's tool refuses open from a subagent. Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
+import contextlib
+import dataclasses
+import json
 import os
+import re
 import shlex
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,7 +31,7 @@ from uuid import uuid4
 
 import sessions_opened_store as opened
 import sessions_store as store
-from sessions_base import NOT_SET_UP, process_state, read_text_file, Refusal, _stamp, State
+from sessions_base import board_page, NOT_SET_UP, process_state, read_text_file, Refusal, _stamp, State
 from sessions_directory import build_directory, Caller, find_caller, _mine
 from sessions_files import _reading, _writing, load_session_files, write_atomic
 from sessions_launch import (brief_copy, child_env, env_delta, launch_argv, manual_steps, model_allowed, MODEL_RULE)
@@ -31,6 +42,17 @@ STARTED, FAILED, CANNOT, UNCLAIMED, DID_NOT_START = 'started', 'failed', 'cannot
 HARNESSES = ('claude',)
 FIRST_ROUTE = 'console'  # the row's route until route D says it started the session ('vscode')
 WHERE = {'vscode': 'a VS Code terminal tab', 'console': 'a new console window'}
+# Route D's waits. Source of truth; openrequests.ts copies OPEN_WAIT_SECONDS (a test pins it). Claim > the extension's
+# POLL_MS; claim + wait + withdraw retries < 60 s, the coordinator mod's tool limit (register.ts runSessions).
+OPEN_CLAIM_SECONDS = 10
+OPEN_WAIT_SECONDS = 30
+OPEN_POLL_SECONDS = 0.25
+WITHDRAW_TRIES = 5  # the withdraw rename, on an error other than not found (Windows: a reader holds the file)
+WITHDRAW_RETRY_SECONDS = 0.1
+OPEN_MARKER_SECONDS = OPEN_CLAIM_SECONDS + OPEN_WAIT_SECONDS + 60  # older: no opener or window reads it again
+_MARKER = re.compile(r'open-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+                     r'\.(?:json|claimed|started|failed|withdrawn)(?:\.[^.]+\.tmp)?', re.IGNORECASE)
+VSCODE_MARKERS = (('CLAUDE_CODE_ENTRYPOINT', 'claude-vscode'), ('TERM_PROGRAM', 'vscode'))  # panel; its terminal
 
 
 class Runner(Protocol):
@@ -41,18 +63,37 @@ class Runner(Protocol):
     def console(self, argv: list[str], cwd: Path, env: dict[str, str]) -> str: ...
 
 
+@dataclasses.dataclass(frozen=True)
+class Waits:
+    """Route D's time and rename: the tests' seams. `clock` times the waits; `wall` ages a marker by its mtime."""
+    clock: Callable[[], float] = time.monotonic
+    wall: Callable[[], float] = time.time
+    sleep: Callable[[float], None] = time.sleep
+    rename: Callable[[Path, Path], None] = os.rename
+
+
 class SystemRunner:
-    """The routes for real. vscode: route D comes in task 7; until then no extension takes a request. console: Popen
-    in a new console window (sessions_restore._resume_in_console's way), out of the opener's Job Object when that job
-    allows it; CANNOT when it keeps its children, or not on Windows."""
+    """The routes for real. vscode: route D's handshake (module doc), UNCLAIMED at once when this process is not under
+    VS Code or the project holds no board; old markers swept either way. console: Popen in a new console window
+    (sessions_restore._resume_in_console's way), out of the opener's Job Object when that job allows it; CANNOT when
+    it keeps its children, or not on Windows. `env`: the opener's."""
 
     def __init__(self, stance: Callable[[], str] = job_stance, popen: Callable[..., Any] = subprocess.Popen,
-                 windows: bool | None = None) -> None:
+                 windows: bool | None = None, *, env: Mapping[str, str] | None = None,
+                 waits: Waits | None = None) -> None:
         self.stance, self.popen = stance, popen
         self.windows = sys.platform == 'win32' if windows is None else windows
+        self.env = os.environ if env is None else env
+        self.waits = Waits() if waits is None else waits
 
     def vscode(self, request: dict) -> str:
-        return UNCLAIMED
+        page = board_page(Path(request['cwd']))
+        if not page.is_file():
+            return UNCLAIMED
+        sweep_markers(page.parent, self.waits.wall())
+        if not under_vscode(self.env):
+            return UNCLAIMED
+        return ask_vscode(page.parent, request, self.waits)
 
     def console(self, argv: list[str], cwd: Path, env: dict[str, str]) -> str:
         if not self.windows:
@@ -66,6 +107,103 @@ class SystemRunner:
         except OSError:
             return FAILED
         return STARTED
+
+
+def under_vscode(env: Mapping[str, str]) -> bool:
+    """This process runs in VS Code: the Claude Code panel's session, or a CLI in its terminal."""
+    return any(env.get(name) == value for name, value in VSCODE_MARKERS)
+
+
+def ask_vscode(folder: Path, request: Mapping[str, Any], waits: Waits) -> str:
+    """Route D's handshake in board folder `folder` (module doc): STARTED, FAILED, UNCLAIMED (withdrawn: no window
+    holds it now) or DID_NOT_START (claimed, no answer)."""
+    uuid = str(request['uuid'])
+    asked = folder / f'open-{uuid}.json'
+    write_atomic(asked, json.dumps(dict(request)))
+    deadline = waits.clock() + OPEN_CLAIM_SECONDS
+    while waits.clock() < deadline:
+        if not _present(asked):
+            return _answer(folder, uuid, waits)
+        waits.sleep(OPEN_POLL_SECONDS)
+    if _withdrawn(asked, folder / f'open-{uuid}.withdrawn', waits):
+        return UNCLAIMED
+    return _answer(folder, uuid, waits)
+
+
+def _present(path: Path) -> bool:
+    """`path` exists; an error other than not found: unsure, so still there (a claim is never assumed)."""
+    try:
+        os.stat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _withdrawn(asked: Path, withdrawn: Path, waits: Waits) -> bool:
+    """The withdraw: True when this rename won (the request is gone: no window takes it; the marker deleted). Not
+    found: the extension claimed it. Any other error, retried WITHDRAW_TRIES times, then lost too: its answer is
+    awaited, never a second open."""
+    for attempt in range(WITHDRAW_TRIES):
+        if attempt:
+            waits.sleep(WITHDRAW_RETRY_SECONDS)
+        try:
+            waits.rename(asked, withdrawn)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            continue
+        with contextlib.suppress(OSError):
+            withdrawn.unlink()
+        return True
+    return False
+
+
+def _answer(folder: Path, uuid: str, waits: Waits) -> str:
+    """The claimed request's answer within OPEN_WAIT_SECONDS: STARTED, FAILED, else DID_NOT_START."""
+    deadline = waits.clock() + OPEN_WAIT_SECONDS
+    while True:
+        for ending, answer in (('started', STARTED), ('failed', FAILED)):
+            if _taken(folder / f'open-{uuid}.{ending}') is not None:
+                return answer
+        if waits.clock() >= deadline:
+            return DID_NOT_START
+        waits.sleep(OPEN_POLL_SECONDS)
+
+
+def _taken(marker: Path) -> str | None:
+    """A marker's text, the marker deleted once read; None when absent or not readable yet (the next poll looks
+    again)."""
+    try:
+        text = marker.read_text(encoding='utf-8')
+    except OSError:
+        return None
+    with contextlib.suppress(OSError):
+        marker.unlink()
+    return text
+
+
+def sweep_markers(folder: Path, now: float) -> list[str]:
+    """Route D's files in board folder `folder` older than OPEN_MARKER_SECONDS at `now` (epoch seconds, against each
+    mtime): requests, claims, answers, withdrawals and their temp files, left by a run that ended early or a terminal
+    whose process id never came. Deleted; their names returned. Younger ones, and every other file, untouched."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    swept = []
+    for name in names:
+        if not _MARKER.fullmatch(name):
+            continue
+        path = folder / name
+        try:
+            if now - path.stat().st_mtime > OPEN_MARKER_SECONDS:
+                path.unlink()
+                swept.append(name)
+        except OSError:
+            continue  # gone meanwhile, or held: the next open tries again
+    return swept
 
 
 def _command_line(argv: list[str]) -> str:
@@ -192,7 +330,7 @@ def run_open(root: Path, env: Mapping[str, str], now: datetime, name: str, brief
                                       for row in directory.running}
     running.update({alias: running.get(current) for alias, current in directory.aliases.items() if alias not in running})
     code, text = open_session(caller.root, name, Path(brief_file), model, _caller_key(caller),
-                              SystemRunner() if runner is None else runner, dry_run, env=env, running=running,
+                              SystemRunner(env=env) if runner is None else runner, dry_run, env=env, running=running,
                               now=now, unsure=directory.unreadable > 0)
     print(text)
     return code

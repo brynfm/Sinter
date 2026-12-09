@@ -309,6 +309,19 @@ test('reopenAllowed: a closed session only in closedBars (no work, so not in not
   assert.equal(reopenAllowed(older, GUNS, []).ok, false)
 })
 
+// j404 task 7: a session `sessions.py open` started in a VS Code terminal tab (board `terminalTab`) comes back with
+// that tab; a Claude tab would be a second copy of it.
+test('reopen skips a vscode-route session', () => {
+  const why = 'weapons runs in its terminal tab (Claude: weapons (opened)): open it there; tab gone: sessions.py launch '
+    + `${GUNS} in a terminal in the project.`
+  const gone = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', open: 1, doing: null, terminalTab: true }] } }
+  assert.deepEqual(reopenAllowed(gone, GUNS, []), { ok: false, why })
+  const bars = { board: { sessions: [], notRunning: [], closedBars: [{ id: GUNS, name: 'weapons', space: null, work: 0, ready: 0, openMe: false, terminalTab: true }] } }
+  assert.deepEqual(reopenAllowed(bars, GUNS, []), { ok: false, why })
+  const inConsole = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', open: 1, doing: null }] } }
+  assert.deepEqual(reopenAllowed(inConsole, GUNS, []), { ok: true, name: 'weapons' })
+})
+
 // Ledger 4a M1: a closed session sharing a running one's name shows `open me` until adopted or forgotten; the refusal
 // names that cause and the way out, before the tab check (the running one's tab would read as "open already").
 test('reopenAllowed: a running session of the same name refuses with the cause and the fix', () => {

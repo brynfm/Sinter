@@ -50,11 +50,16 @@ class Openings:
     start with no record."""
     by_id: Mapping[str, tuple[str | None, str | None]] = dataclasses.field(default_factory=dict)
     unstarted: Sequence[Unstarted] = ()
+    in_tab: frozenset[str] = frozenset()  # route D's (opened_route 'vscode'): its VS Code terminal tab revives it
 
     def data(self, session_id: str) -> dict:
         """A board json entry's `parent` and `opened`."""
         parent, state = self.by_id.get(session_id, (None, None))
-        return {'parent': parent, 'opened': state}
+        return {'parent': parent, 'opened': state, **self.tab_data(session_id)}
+
+    def tab_data(self, session_id: str) -> dict:
+        """`terminalTab: true` on route D's sessions (the extension never reopens one in a Claude tab); else none."""
+        return {'terminalTab': True} if session_id in self.in_tab else {}
 
     def entry(self, session_id: str, item: Item) -> BoardEntry[Item]:
         parent, state = self.by_id.get(session_id, (None, None))
@@ -71,17 +76,18 @@ def read_openings(project: Path, now: datetime) -> Openings:
         with store.classified(conn.path):
             rows = conn.execute(
                 'SELECT child.id, child.conversation_id, child.name, child.has_file, child.opened_state, '
-                'child.opened_at, mother.conversation_id AS parent_id FROM sessions child '
+                'child.opened_at, child.opened_route, mother.conversation_id AS parent_id FROM sessions child '
                 'LEFT JOIN sessions mother ON mother.id = child.parent '
                 'WHERE child.opened_state IS NOT NULL OR child.parent IS NOT NULL ORDER BY child.id').fetchall()
     by_id: dict[str, tuple[str | None, str | None]] = {}
     unstarted: list[Unstarted] = []
+    in_tab = frozenset(row['conversation_id'] for row in rows if row['opened_route'] == 'vscode')
     for row in rows:
         state = DID_NOT_START if row['id'] in stale else row['opened_state']
         by_id[row['conversation_id']] = (row['parent_id'], state)
         if state == DID_NOT_START and not row['has_file']:
             unstarted.append(Unstarted(row['conversation_id'], row['name'], row['parent_id'], row['opened_at']))
-    return Openings(by_id, unstarted)
+    return Openings(by_id, unstarted, in_tab)
 
 
 def nest(entries: Sequence[BoardEntry[Item]]) -> list[tuple[BoardEntry[Item], int]]:
