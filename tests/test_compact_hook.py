@@ -50,23 +50,40 @@ def scene(tmp, minutes_old=5, where='new'):
     return note, hooks, env
 
 
-PLACEHOLDER = 'C:/t/x.jsonl'  # payload()'s transcript path: never exists; run_py swaps in a real one
+PLACEHOLDER = 'C:/t/x.jsonl'  # payload()'s transcript path until with_transcript swaps a tmp one in; run_hook refuses it
 
 
 def payload(**extra):
     return json.dumps({'session_id': SESSION, 'source': 'compact', 'transcript_path': PLACEHOLDER, **extra}).encode()
 
 
+def run_hook(tmp, hooks, data, env, **options):
+    """One call of the hook installed in `hooks`. D6: it opens the payload's transcript, so that path lies under tmp
+    (spec D6 helpers: never a real or made-up path)."""
+    try:
+        transcript = json.loads(data).get('transcript_path') or ''
+    except ValueError:  # bad input: the hook parses nothing, opens nothing
+        transcript = ''
+    assert not transcript or Path(transcript).resolve().is_relative_to(Path(tmp).resolve()), transcript
+    return subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], input=data, capture_output=True, env=env,
+                          timeout=30, **options)
+
+
+def with_transcript(tmp, data, note):
+    """`data` with PLACEHOLDER swapped for a tmp transcript holding the Write of `note` (D6: fed as verified); its
+    subagent file is 10 minutes old, past SUBAGENT_MINUTES, so no warning."""
+    if PLACEHOLDER.encode() not in data:
+        return data
+    transcript = transcript_beside(tmp, 10, note=note)
+    return data.replace(PLACEHOLDER.encode(), json.dumps(transcript)[1:-1].encode())
+
+
 def run_py(tmp, data, minutes_old=5, env_extra=None, where='new'):
-    """The hook in `scene`. A payload naming PLACEHOLDER gets a tmp transcript holding the Write of the scene's note
-    (D6: fed as verified); its subagent file is 10 minutes old, past SUBAGENT_MINUTES, so no warning."""
+    """The hook in `scene`; a payload naming PLACEHOLDER gets with_transcript's tmp transcript."""
     note, hooks, env = scene(tmp, minutes_old, where)
-    if PLACEHOLDER.encode() in data:
-        transcript = transcript_beside(tmp, 10, note=note)
-        data = data.replace(PLACEHOLDER.encode(), json.dumps(transcript)[1:-1].encode())
+    data = with_transcript(tmp, data, note)
     shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
-    done = subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], input=data, capture_output=True,
-                          env={**env, **(env_extra or {})}, timeout=30)
+    done = run_hook(tmp, hooks, data, {**env, **(env_extra or {})})
     return done, note, hooks
 
 
@@ -115,8 +132,7 @@ def test_the_new_file_wins_over_an_old_scratchpad_note(tmp_path):
     note, hooks, env = scene(tmp_path)
     old = write_note(scratchpad_note(tmp_path), 5, text='# Old\n')
     shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
-    done = subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], input=payload(), capture_output=True,
-                          env=env, timeout=30)
+    done = run_hook(tmp_path, hooks, with_transcript(tmp_path, payload(), note), env)
     assert done.stdout.decode('utf-8').endswith(NOTE) and not note.exists() and old.exists()
 
 
@@ -139,9 +155,11 @@ def test_an_old_note_is_called_not_fresh(tmp_path):
 
 
 @pytest.mark.parametrize('source', ['compact', 'startup', 'resume', 'clear'])
-@pytest.mark.parametrize('extra', [{'agent_id': 'a1'}, {'transcript_path': 'C:/t/subagents/x.jsonl'}])
-def test_a_subagents_compaction_is_skipped_and_the_note_kept(tmp_path, extra, source):
+@pytest.mark.parametrize('sign', ['agent_id', 'subagent_path'])
+def test_a_subagents_compaction_is_skipped_and_the_note_kept(tmp_path, sign, source):
     # No path line either: it would name the parent's file to the subagent.
+    extra = ({'agent_id': 'a1'} if sign == 'agent_id' else
+             {'transcript_path': str(tmp_path / 'projects' / SESSION / 'subagents' / 'agent-a1.jsonl')})
     done, note, _ = run_py(tmp_path, payload(source=source, **extra))
     assert done.stdout == b'' and note.exists()
 
@@ -150,11 +168,11 @@ def test_a_subagents_compaction_is_skipped_and_the_note_kept(tmp_path, extra, so
 @pytest.mark.parametrize('odd', ['../x', 'a/b', 'a' + chr(92) + 'b', 'C:x', ''])
 def test_an_odd_session_id_names_no_file_and_touches_nothing(tmp_path, source, odd):
     # j143 review: the id becomes a path the hook prints and the session then writes; only [0-9A-Za-z-] passes.
-    _, hooks, env = scene(tmp_path)
+    note, hooks, env = scene(tmp_path)
     shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
+    data = with_transcript(tmp_path, payload(session_id=odd, source=source), note)
     before = tree(tmp_path)
-    done = subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], capture_output=True, env=env,
-                          input=payload(session_id=odd, source=source), timeout=30)
+    done = run_hook(tmp_path, hooks, data, env)
     assert (done.returncode, done.stdout) == (0, b'')
     assert tree(tmp_path) == before
 
@@ -248,19 +266,18 @@ def clear_scene(tmp, minutes_old=90, where='new'):
     def run(data, pid='4242'):
         extra = {'CLAUDE_PID': pid} if pid else {}
         child = {key: value for key, value in env.items() if key != 'CLAUDE_PID'}
-        return subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], input=data, capture_output=True,
-                              env={**child, **extra}, timeout=30)
+        return run_hook(tmp, hooks, with_transcript(tmp, data, note), {**child, **extra})
     return note, hooks, run
 
 
 def session_end(reason='clear'):
     return json.dumps({'session_id': SESSION, 'hook_event_name': 'SessionEnd', 'reason': reason,
-                       'transcript_path': f'C:/t/{SESSION}.jsonl'}).encode()
+                       'transcript_path': PLACEHOLDER}).encode()
 
 
 def clear_start():
     return json.dumps({'session_id': NEW_SESSION, 'hook_event_name': 'SessionStart', 'source': 'clear',
-                       'transcript_path': f'C:/t/{NEW_SESSION}.jsonl'}).encode()
+                       'transcript_path': PLACEHOLDER}).encode()
 
 
 def only_new_path_line(done, tmp):
@@ -332,14 +349,13 @@ def test_the_path_comes_from_the_config_root_never_the_working_folder(tmp_path):
     (repo / '.git').mkdir(parents=True)
     (repo / 'README.md').write_text('x\n', encoding='utf-8')
     before = tree(repo)
-    _, hooks, env = scene(tmp_path)
+    note, hooks, env = scene(tmp_path)
     shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
     inputs = [payload(source='startup', cwd=str(repo)), payload(source='resume', cwd=str(repo)),
               payload(cwd=str(repo)), session_end(), clear_start(), payload(source='compact', cwd=str(repo))]
     project = {**env, 'CLAUDE_PID': '4242', 'CLAUDE_PROJECT_DIR': str(repo)}
-    outputs = [subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], input=data, capture_output=True,
-                              cwd=repo, env=project, timeout=30).stdout.decode('utf-8')
-               for data in inputs]
+    outputs = [run_hook(tmp_path, hooks, with_transcript(tmp_path, data, note), project, cwd=repo)
+               .stdout.decode('utf-8') for data in inputs]
     assert tree(repo) == before
     named_paths = [line[len(PATH_LINE):] for text in outputs for line in text.splitlines() if line.startswith(PATH_LINE)]
     mine, after_clear = str(handoff_file(tmp_path)), str(handoff_file(tmp_path, NEW_SESSION))
@@ -491,8 +507,7 @@ def hook_scene(tmp, where='new', minutes_old=5):
     shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
 
     def run(source='compact'):
-        return subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], input=payload(source=source),
-                              capture_output=True, env=env, timeout=30)
+        return run_hook(tmp, hooks, with_transcript(tmp, payload(source=source), note), env)
     return note, run
 
 
