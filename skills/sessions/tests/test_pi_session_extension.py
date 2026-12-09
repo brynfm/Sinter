@@ -4,6 +4,7 @@ extension copy, its session-command.json, the fake hook, the wake folder; never 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,7 @@ PREFIX = 'PFX'
 WAKE_TEXT = f'Sinter: new work or a message for you: run `{PREFIX} pi session inbox`'
 UNAVAILABLE = 'Sinter session hook unavailable'
 HOOK_GONE = 'Sinter session hook missing: restart Pi; if it stays, run `python sinter.py install --apply`.'
+PI_VERSION = '1.7.3'  # the fake Pi package's VERSION
 needs_node = pytest.mark.skipif(NODE is None, reason='no node on PATH')
 
 FAKE_HOOK = '''import json
@@ -32,6 +34,8 @@ with open(here / 'calls.jsonl', 'a', encoding='utf-8') as log:
     print(json.dumps(sys.argv[1:]), file=log)
 with open(here / 'marks.jsonl', 'a', encoding='utf-8') as log:
     print(json.dumps(os.environ.get('SINTER_PI_MARK')), file=log)
+with open(here / 'env.jsonl', 'a', encoding='utf-8') as log:
+    print(json.dumps([os.environ.get('SINTER_PI_PID'), os.environ.get('SINTER_PI_VERSION')]), file=log)
 with open(here / 'flags.jsonl', 'a', encoding='utf-8') as log:
     print(json.dumps([sys.flags.isolated, sys.flags.dont_write_bytecode]), file=log)
 scenario = json.loads((here / 'scenario.json').read_text(encoding='utf-8'))
@@ -41,7 +45,7 @@ sys.stdout.buffer.flush()
 sys.exit(answer.get('exit', 0))
 '''
 
-# The fake Pi: one handler table per instance; fs.watch wrapped (syncBuiltinESMExports) so a test sees each watch
+# The fake Pi: one handler list per event and instance, run in order, result = the last non-undefined (as Pi's runner); fs.watch wrapped (syncBuiltinESMExports) so a test sees each watch
 # opened and closed; Date.now injected (the heartbeat clock).
 DRIVER = '''import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -75,9 +79,9 @@ const sent = [];
 let sendThrows = 0; // the next sendMessage calls that throw
 const instances = [];
 for (let index = 0; index < script.instances; index += 1) {
-  const handlers = {};
-  shim.default({
-    on: (name, handler) => { handlers[name] = handler; },
+  const lists = {};
+  await shim.default({
+    on: (name, handler) => { (lists[name] ??= []).push(handler); },
     sendMessage: (message, options) => {
       if (sendThrows > 0) {
         sendThrows -= 1;
@@ -86,6 +90,17 @@ for (let index = 0; index < script.instances; index += 1) {
       sent.push({ instance: index, message, options: options ?? null });
     },
   });
+  const handlers = {};
+  for (const [name, list] of Object.entries(lists)) {
+    handlers[name] = async (event, ctx) => {
+      let result;
+      for (const handler of list) {
+        const one = await handler(event, ctx);
+        if (one !== undefined) result = one;
+      }
+      return result;
+    };
+  }
   instances.push(handlers);
 }
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -134,7 +149,7 @@ for (const step of script.steps) {
   else if (step.do === "sendThrows") sendThrows = step.count;
   else if (step.do === "remove") realUnlink(step.path);
 }
-process.stdout.write(JSON.stringify({ results, sent, watches, unlinks, mark: process.env.SINTER_PI_MARK ?? null }));
+process.stdout.write(JSON.stringify({ results, sent, watches, unlinks, mark: process.env.SINTER_PI_MARK ?? null, pid: process.pid }));
 process.exit(0);
 '''
 
@@ -142,13 +157,22 @@ process.exit(0);
 class FakePi:
     """An installed-like extension folder: index.ts and guard/ copies, session-command.json, fake hook beside it."""
 
-    def __init__(self, root: Path, *, config: dict | None = None) -> None:
+    def __init__(self, root: Path, *, config: dict | None = None, version: str | None = PI_VERSION) -> None:
         self.root = root
         self.ext = root / 'agent' / 'extensions' / 'sinter-session'
         self.ext.mkdir(parents=True)
         shutil.copyfile(SOURCE, self.ext / 'index.ts')
         shutil.copytree(SOURCE.parent / 'guard', self.ext / 'guard')  # the command check's copies (j363 D1)
         shutil.copyfile(SOURCE.parent / 'joins.ts', self.ext / 'joins.ts')  # what joins a line's commands
+        shutil.copyfile(SOURCE.parent / 'config.ts', self.ext / 'config.ts')  # the config and the pid/version env
+        shutil.copyfile(SOURCE.parent / 'board.ts', self.ext / 'board.ts')  # the board's events
+        if version is not None:  # Pi's package as the extension's import finds it (the real loader aliases it)
+            package = root / 'node_modules' / '@earendil-works' / 'pi-coding-agent'
+            package.mkdir(parents=True)
+            (package / 'package.json').write_text(json.dumps(
+                {'name': '@earendil-works/pi-coding-agent', 'type': 'module', 'exports': {'.': './index.js'}}),
+                encoding='utf-8')
+            (package / 'index.js').write_text(f'export const VERSION = "{version}";' + NEWLINE, encoding='utf-8')
         (self.ext / 'pi_session_hook.py').write_text(FAKE_HOOK, encoding='utf-8')
         if config is None:
             config = {'python': sys.executable, 'prefix': PREFIX}
@@ -164,7 +188,8 @@ class FakePi:
         answer = {'bound': bound, 'rowId': ROW, 'wakePath': str(self.wake), 'pending': pending, 'lines': list(lines)}
         return {'stdout': json.dumps(answer) + NEWLINE}
 
-    def run(self, steps: list[dict], scenario: dict, *, instances: int = 1, has_ui: bool = True) -> dict:
+    def run(self, steps: list[dict], scenario: dict, *, instances: int = 1, has_ui: bool = True,
+            env: dict | None = None) -> dict:
         scenario_file = self.ext / 'scenario.json'
         scenario_file.write_text(json.dumps(scenario), encoding='utf-8')
         script = {'steps': steps, 'instances': instances, 'scenario': str(scenario_file),
@@ -174,7 +199,7 @@ class FakePi:
         assert NODE is not None
         done = subprocess.run([NODE, str(self.root / 'driver.mjs'), str(self.ext / 'index.ts'),
                                str(self.root / 'script.json')], capture_output=True, text=True, encoding='utf-8',
-                              timeout=120)
+                              timeout=120, env=env)
         if 'ERR_UNKNOWN_FILE_EXTENSION' in done.stderr:
             pytest.skip('this node cannot strip TypeScript types')
         assert done.returncode == 0, done.stderr
@@ -188,6 +213,11 @@ class FakePi:
 
     def head(self, event: str) -> list[str]:
         return [event, SID, self.cwd, self.session_file]
+
+    def env_log(self) -> list[list[str | None]]:
+        """Each hook call's [SINTER_PI_PID, SINTER_PI_VERSION]."""
+        log = self.ext / 'env.jsonl'
+        return [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()] if log.exists() else []
 
     def flags(self) -> list[list[int]]:
         """Each hook call's [sys.flags.isolated, sys.flags.dont_write_bytecode]."""
@@ -641,3 +671,75 @@ def test_hook_runs_isolated_without_bytecode(tmp_path):
     pi = FakePi(tmp_path)
     pi.run([start(), tool_call('write')], {'*': pi.reply(bound=True), 'path': PATH_UNBOUND})
     assert pi.flags() == [[1, 1], [1, 1]]
+
+
+# --- stage 2 (j350 T8): config.ts, board.ts, pid and version env, compact ---
+
+READ_CONFIG = '''import { pathToFileURL } from "node:url";
+const config = await import(pathToFileURL(process.argv[2]).href);
+process.stdout.write(JSON.stringify({ config: config.readConfig() ?? null }));
+'''
+
+
+def compact() -> dict:
+    return emit('session_compact', {'type': 'session_compact', 'fromExtension': False})
+
+
+@needs_node
+def test_extension_compact_event(tmp_path):
+    """G6: a compaction asks the hook for `compact`; its lines go out as one message, queued for the next turn while
+    idle and steered into a run in progress; no lines, a failing hook -> nothing sent."""
+    pi = FakePi(tmp_path)
+    scenario = {'compact': pi.reply(bound=True, lines=('L',)), '*': pi.reply()}
+    out = pi.run([compact(), turn(), compact(), settle(), compact()], scenario)
+    message = {'customType': 'sinter', 'content': 'L', 'display': True}
+    assert out['sent'] == [{'instance': 0, 'message': message, 'options': {'deliverAs': mode}}
+                           for mode in ('nextTurn', 'steer', 'nextTurn')]
+    assert pi.calls() == [pi.head('compact'), pi.head('turn'), pi.head('compact'), pi.head('idle'), pi.head('compact')]
+    for answer in (pi.reply(bound=True), {'stdout': '', 'exit': 0}, FAILED):
+        quiet = FakePi(tmp_path / f'quiet-{len(str(answer))}')
+        assert quiet.run([compact()], {'compact': answer})['sent'] == []
+        assert quiet.calls() == [quiet.head('compact')]
+
+
+@needs_node
+def test_extension_pid_version_env(tmp_path):
+    """D3: at load SINTER_PI_PID = Pi's own pid (an inherited value is overwritten), SINTER_PI_VERSION = VERSION of
+    Pi's package; the hook sees both. A Pi package that cannot be imported: no version, an inherited one dropped."""
+    pi = FakePi(tmp_path / 'present')  # apart: node finds a node_modules in any folder above
+    inherited = {**os.environ, 'SINTER_PI_PID': '1', 'SINTER_PI_VERSION': '0.0.1'}
+    out = pi.run([start()], {'start': pi.reply()}, env=inherited)
+    assert pi.env_log() == [[str(out['pid']), PI_VERSION]]
+    absent = FakePi(tmp_path / 'absent', version=None)
+    out = absent.run([start()], {'start': absent.reply()}, env=inherited)
+    assert absent.env_log() == [[str(out['pid']), None]]
+
+
+@needs_node
+@pytest.mark.parametrize('sessions', ['rel', 'rel/sessions.py', 5, None, 'OTHER', 'ABSOLUTE'])
+def test_read_config_sessions(tmp_path, sessions):
+    """`sessions` = an absolute path whose name is sessions.py, else null; the hook is called either way (it needs only
+    `python`). An old session-command.json without the key reads as null."""
+    absolute = (tmp_path / 'skill' / 'sessions.py').as_posix()
+    value = {'OTHER': (tmp_path / 'skill' / 'other.py').as_posix(), 'ABSOLUTE': absolute}.get(sessions, sessions)
+    config = {'python': sys.executable, 'prefix': PREFIX}
+    if sessions is not None:
+        config['sessions'] = value
+    pi = FakePi(tmp_path / 'pi', config=config)
+    pi.run([start()], {'start': pi.reply()})
+    assert pi.calls() == [pi.head('start')]
+    reader = pi.root / 'read-config.mjs'
+    reader.write_text(READ_CONFIG, encoding='utf-8')
+    done = subprocess.run([NODE, str(reader), str(pi.ext / 'config.ts')], capture_output=True, text=True,
+                          encoding='utf-8', timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {'config': {'python': sys.executable, 'prefix': PREFIX,
+                                                  'sessions': absolute if sessions == 'ABSOLUTE' else None}}
+
+
+def test_env_names_are_the_hooks():
+    """config.ts PID_ENV / VERSION_ENV = outside_hook_core.PI_PID_ENV / PI_VERSION_ENV."""
+    import outside_hook_core
+    text = (SOURCE.parent / 'config.ts').read_text(encoding='utf-8')
+    assert f'const PID_ENV = "{outside_hook_core.PI_PID_ENV}";' in text
+    assert f'const VERSION_ENV = "{outside_hook_core.PI_VERSION_ENV}";' in text

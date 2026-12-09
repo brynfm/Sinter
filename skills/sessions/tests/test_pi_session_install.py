@@ -20,6 +20,8 @@ SESSIONS = (SKILL / 'sessions.py').as_posix()  # session-command.json "sessions"
 PI_ENV = {'PI_CODING_AGENT': 'true', 'PI_SESSION_ID': '7c1e9a20-3b4d-4f5e-8a6b-9c0d1e2f3a4b'}
 COPIES = {'index.ts': SKILL / 'pi' / 'sinter-session' / 'index.ts',
           'joins.ts': SKILL / 'pi' / 'sinter-session' / 'joins.ts',
+          'config.ts': SKILL / 'pi' / 'sinter-session' / 'config.ts',
+          'board.ts': SKILL / 'pi' / 'sinter-session' / 'board.ts',
           'pi_session_hook.py': SKILL / 'pi' / 'pi_session_hook.py',
           'outside_hook_core.py': SKILL / 'outside_hook_core.py', 'outside_hook_cost.py': SKILL / 'outside_hook_cost.py',
           'outside_hook_process.py': SKILL / 'outside_hook_process.py',

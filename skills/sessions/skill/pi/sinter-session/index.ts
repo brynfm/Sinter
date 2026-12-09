@@ -1,8 +1,8 @@
 // Sinter's Pi session extension (Pi sessions spec D5, D6): event plumbing only; every rule lives in
-// pi_session_hook.py beside this file. Config: session-command.json beside this file = {python, prefix}; python
-// absolute (sinter.py install writes it). Hook call: `python -I -B pi_session_hook.py <event> <session id> <cwd>
-// <session file> [-- <value>]` (-B: no __pycache__ in the installed folder), spawnSync, 5 s timeout: calls never
-// interleave, `end` is done before shutdown returns.
+// pi_session_hook.py beside this file. Config (config.ts): session-command.json beside this file = {python, prefix,
+// sessions}; python absolute (sinter.py install writes it). Compact re-briefing: board.ts. Hook call: `python -I -B
+// pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]` (-B: no __pycache__ in the installed
+// folder), spawnSync, 5 s timeout: calls never interleave, `end` is done before shutdown returns.
 // Binding cache [R2-m1]: unknown until a reply; `path` skipped only after a reply (or `path`'s own empty answer)
 // said unbound; a call with no reply keeps the cache. Any tool not known as file-only (bash, powershell, other
 // extensions' tools) and a user `!` command make it unknown again: a join may have run there (R5). `path` failure ->
@@ -26,19 +26,19 @@
 // `-c alias.x='!...'`, `pwsh -wd`, junctions and links.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync, unlinkSync, watch, type FSWatcher } from "node:fs";
+import { unlinkSync, watch, type FSWatcher } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerBoard } from "./board.ts";
+import { BARE_PREFIX, readConfig, setPiEnv, type Config } from "./config.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HOOK = join(HERE, "pi_session_hook.py");
-const CONFIG = join(HERE, "session-command.json");
 const TIMEOUT_MS = 5_000;
 const HEARTBEAT_MS = 60_000; // turn_end calls `heartbeat` only past this since the last call (I9)
-const BARE_PREFIX = "sessions.py"; // sessions_outside.BARE_PREFIX: no prefix in the config
 const UNAVAILABLE = "Sinter session hook unavailable";
 // sessions_pi_caller PI_MARK_ENV (a test pins it): set at load, so Pi's shells and the hook inherit it; `start`
 // records its sha256, and sessions.py refuses a bound Pi caller without the matching mark (a Pi run with -ne)
@@ -115,26 +115,11 @@ type Guard = { check: CommandCheck; streaks: Streaks; count: number; crashed: st
 type Command = import("./guard/command.ts").Command;
 type Parsed = import("./guard/command.ts").Parsed;
 type Place = { tree: string; scratch: string };
-type Config = { python: string; prefix: string };
 type Session = { id: string; cwd: string; file: string };
 type Reply = { bound: boolean; rowId: string; wakePath: string; pending: boolean; lines: string[] };
 type Block = { block: true; reason: string };
 type Manager = { getSessionId?: unknown; getSessionFile?: unknown };
 type Context = { hasUI?: unknown; cwd?: unknown; sessionManager?: Manager };
-
-function readConfig(): Config | undefined {
-  try {
-    const text = readFileSync(CONFIG, "utf8");
-    const parsed: unknown = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
-    if (typeof parsed !== "object" || parsed === null) return undefined;
-    const { python, prefix } = parsed as Record<string, unknown>;
-    // absolute only: a relative python would resolve against PATH or the session's cwd, which the model writes
-    if (typeof python !== "string" || !isAbsolute(python)) return undefined;
-    return { python, prefix: typeof prefix === "string" && prefix.trim() !== "" ? prefix.trim() : BARE_PREFIX };
-  } catch {
-    return undefined;
-  }
-}
 
 function sessionOf(ctx: unknown): Session | undefined {
   try {
@@ -305,8 +290,9 @@ function parsePlace(stdout: string): Place | "unbound" | undefined {
   }
 }
 
-export default function (pi: ExtensionAPI): void {
+export default async function (pi: ExtensionAPI): Promise<void> {
   process.env[MARK_ENV] = randomBytes(MARK_BYTES).toString("hex"); // each load: a reload's session_start records it
+  await setPiEnv(); // SINTER_PI_PID and SINTER_PI_VERSION: Pi awaits the factory; before any hook call
   const config = readConfig(); // read once at load, as sinter-guard.ts
   let binding: "unknown" | "bound" | "unbound" = "unknown";
   let ended = false; // after `end`: no more event calls (a late idle would void the successor mark)
@@ -354,6 +340,8 @@ export default function (pi: ExtensionAPI): void {
   function forget(): void {
     if (binding === "unbound") binding = "unknown";
   }
+
+  registerBoard(pi, config, { ask, forget, customType: CUSTOM_TYPE });
 
   function commandBound(bound: boolean): void {
     commandBinding = bound ? "bound" : "unbound";
