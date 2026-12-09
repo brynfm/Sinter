@@ -2,7 +2,7 @@
 install whose machine list leaves one out warns once and records the set in installed.json `declined_pieces`; never
 refuses. Warned again only when the set changes. Names as INSTALL.md lists them."""
 from sinterlib import config
-from sinterlib.extensions import RETIRED, SINTER_EXTENSION
+from sinterlib.extensions import SINTER_EXTENSION, is_sinter_extension
 
 SKILLS = ('sessions', 'new-project', 'knowledge', 'testing', 'backup')
 MODS = ('guard', 'coordinator')
@@ -23,8 +23,7 @@ def declined(ctx) -> list | None:
     out += [name for name in MODS if not isinstance(plugins, dict)
             or plugins.get(f'{name}@{MODS_MARKETPLACE}') is not True]
     needed = ctx.machine.get('vscode_extensions') or []
-    named = {name.casefold() for name in needed if isinstance(name, str)}
-    if EXTENSION not in named and not named & set(RETIRED):
+    if not any(isinstance(name, str) and is_sinter_extension(name) for name in needed):
         out.append(EXTENSION)
     return out
 

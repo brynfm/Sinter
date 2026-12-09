@@ -154,3 +154,49 @@ def test_status_says_nothing_when_the_extension_was_declined(tmp_path):
     assert 'sinter.sinter' in record(world)['declined_pieces']
     vscode(world, 'anthropic.claude-code')
     assert extension_lines(world.run('status')[1]) == []
+
+
+# fix round (5b task review)
+
+def test_status_with_a_corrupt_vscode_list_keeps_its_output_and_flags_nothing(tmp_path):
+    world = World(tmp_path)
+    installed(world)
+    path = world.home / '.vscode' / 'extensions' / 'extensions.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('[{"identifier": ', encoding='utf-8')  # VS Code stopped mid-write
+    code, out = world.run('status')
+    assert code == 0 and 'This machine matches Sinter.' in out and extension_lines(out) == []
+
+
+def test_status_counts_a_retired_extension_id_as_the_sinter_extension(tmp_path):
+    world = World(tmp_path)
+    installed(world)
+    vscode(world, 'cide.claude-board')
+    assert extension_lines(world.run('status')[1]) == []
+
+
+def test_a_refused_apply_records_no_declined_pieces(tmp_path):
+    world = World(tmp_path)
+    installed(world)
+    world.live_file('skills/sessions/SKILL.md', 'edited here\n')
+    with_skills(world, ['sessions'], settings=FULL_SETTINGS, vscode_extensions=['sinter.sinter'])
+    code, out = world.run('install', '--apply', now=NOW)
+    assert code == 1 and 'Edited on this machine' in out
+    assert 'declined_pieces' not in record(world)
+
+
+def test_a_files_only_install_records_only_its_left_out_skills(tmp_path):
+    world = World(tmp_path)
+    with_skills(world, ['sessions'], install='files')
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0 and len(warning_lines(out)) == 1
+    assert record(world)['declined_pieces'] == ['new-project', 'knowledge', 'testing', 'backup']
+
+
+def test_a_mod_dropped_by_settings_remove_counts_as_left_out(tmp_path):
+    world = World(tmp_path)
+    world.shared(FULL_SETTINGS)
+    with_skills(world, ALL_SKILLS, vscode_extensions=['sinter.sinter'],
+                settings_remove=['enabledPlugins.guard@sinter-mods'])
+    [line] = warning_lines(world.run('install', '--machine', 'home')[1])
+    assert line.startswith('Core pieces left out of this install: guard.')

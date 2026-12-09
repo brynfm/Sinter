@@ -35,6 +35,11 @@ def retired_ids(current: str, old: str, base: tuple[str, ...]) -> tuple[str, ...
 # replaced by sinter.sinter; a list naming one means sinter.sinter
 RETIRED = retired_ids(SINTER_EXTENSION, OLD_EXTENSION, OLD_RETIRED_EXTENSIONS)
 RENAMED_EXTENSIONS = {OLD_EXTENSION: SINTER_EXTENSION}  # the rename: removed first, then the new one installs
+
+
+def is_sinter_extension(name: str) -> bool:
+    """sinter.sinter or an id it replaces (RETIRED), any case."""
+    return name.casefold() == SINTER_EXTENSION or name.casefold() in RETIRED
 CLASHING = 'cide.claude-board'  # same view container and view ids as sinter.sinter: its failed removal skips sinter.sinter
 # mods/sinter-extension/install.py holds the same ids (a test keeps them equal)
 KEPT = ('google.google-antigravity',)  # j215 spec D1 [22]: never offered for removal, never removed (casefold)
@@ -210,10 +215,13 @@ def missing_own_line(home: Path) -> str:
     """status (j387 5b): VS Code here (its list of installed extensions) without Sinter's own -> one line naming the
     installer, with the part an install would use; else ''."""
     for editor in EDITORS:
-        live = _installed(home, editor)
+        try:
+            live = _installed(home, editor)
+        except Refusal:  # a corrupt list: status keeps its output, flags nothing
+            return ''
         if editor is CODE_SERVER or live is None:
             continue
-        if any(name.casefold() == SINTER_EXTENSION for name in live):
+        if any(is_sinter_extension(name) for name in live):
             return ''
         part = 'board' if editor.name == 'vscode-server' else 'both'  # a remote host draws no text: no fonts
         return (f'Sinter extension: {editor.label} is here without it (no board in its side bar). In the Sinter '

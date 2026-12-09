@@ -46,7 +46,7 @@ on one machine first"); leave it out everywhere else. An example, placeholders i
 The profile is yours: set each value to how you work.
 
 3. `python "<sinter>/sinter.py" install --machine <name> --root "<folder>"` (or `--machine-file`). Read the plan.
-4. `python "<sinter>/sinter.py" install --machine <name> --root "<folder>" --apply` (the plan's last line prints it).
+4. `python "<sinter>/sinter.py" install --machine <name> --root "<folder>" --apply` (the plan's `Write it:` line prints it).
    A file edited on this machine blocks it, and the plan lists each one with two ways out: `--discard <id>` takes
    Sinter's, and `adopt <id>` keeps this machine's (only after the first install). With your own list, keep a setting
    of yours by putting your value in the list's `settings`, or leave Sinter's out with `settings_remove`. To keep a
