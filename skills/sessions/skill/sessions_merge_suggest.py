@@ -55,8 +55,8 @@ def _core_role(name: str | None, extra: str | None) -> bool:
         data = json.loads(extra) if extra else {}
     except ValueError:
         data = {}
-    role = data.get('role') if isinstance(data, dict) and isinstance(data.get('role'), str) else ''
-    return bool(core_role_of(name, role)) or (name or '').strip().casefold() == 'coordinator'
+    role = data.get('role') if isinstance(data, dict) else None
+    return bool(core_role_of(name, role if isinstance(role, str) else '')) or (name or '').strip().casefold() == 'coordinator'
 
 
 def _parties(conn: store.Connection, holder: str | None) -> dict[int, _Party]:

@@ -97,10 +97,11 @@ def test_brief_keeps_rows_gone_lines_and_counts(tmp_path):
     assert any(line.startswith('guns (') for line in brief) and '  cleared: 2 of 2 left (j1)' in brief
     assert any(line.startswith('  parked: waits (by coordinator since ') for line in brief)
     assert any(line.startswith('open me: UI, 1 ready (top: j') and line.endswith(' an icon)') for line in brief)
-    assert brief[-2:] == ['Stuck work: 1 (board)', 'Projects at risk: 1 (board)']
+    candidates = 'Session candidates: 4: ready'  # j387 R13: no pm, tests, security or backup session
+    assert brief[-3:] == ['Stuck work: 1 (board)', 'Projects at risk: 1 (board)', candidates]
     assert not any(line.startswith(('Jobs:', 'Projects:', '  p1 ', '  j1 ', '  intake:')) or 'empty Claude tab' in line
                    for line in brief)
-    assert set(brief) <= set(full) | {'Stuck work: 1 (board)', 'Projects at risk: 1 (board)'}  # nothing new but counts
+    assert set(brief) <= set(full) | {'Stuck work: 1 (board)', 'Projects at risk: 1 (board)', candidates}  # counts
 
 
 def test_brief_leaves_out_a_count_of_nothing(tmp_path):

@@ -129,8 +129,9 @@ def _assess(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | N
     roles = _core_states(project, text, declined, holder is not None) if text is not None else {
         role: 'missing' for role in CORE_ROLES}
     # declined stack roles, after the core ones (R11: ready shows them); a word naming no role (`none`) left out (R-m2)
-    roles.update({role: 'declined' for role, _ in (declined_items(text) if text is not None else [])
-                  if role not in roles and known_role(text, role)})
+    stack = [] if text is None else [role for role, _ in declined_items(text)
+                                     if role not in roles and known_role(text, role)]
+    roles.update({role: 'declined' for role in stack})
     role_fixes = {role: where(FIX_ROLE.format(role=role)) for role, state in roles.items()
                   if state == 'missing' and role != 'coordinator'}  # the coordinator's fix is coordinator_fix
     page_fix = where(FIX_PAGE) if page == 'missing' else None
