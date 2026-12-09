@@ -2010,13 +2010,38 @@ const canCloseSpan = (s              )                     => {
 
 // `showSpace`: the activity view on a board with spaces tags each row with its space, first on the meta line: beside
 // the name it cost the name its last letters at side-bar width. A one-line asleep row carries none.
-const sessionRow = (s              , board       , changed             , showSpace = false)              => {
+// j404: a session the coordinator opened (`parent`) lists right after its parent, indented by depth. Rows nest within
+// one list: a parent not in it (the coordinator is the header, a filter dropped it) leaves the child at top level, and
+// a did-not-start row is never a child. `root`: the top row of its family, whose kind or space places the family.
+
+
+const nestRows =                     (items     )                 => {
+  const listed = new Set(items.map(i => i.id))
+  const nests = (i   )          => Boolean(i.parent) && i.opened !== 'did not start' && i.parent !== i.id && listed.has(i.parent          )
+  const kids = new Map             ()
+  for (const i of items) if (nests(i)) kids.set(i.parent          , [...(kids.get(i.parent          ) ?? []), i])
+  const out                 = []
+  const seen = new Set        ()
+  const walk = (i   , depth        , root   )       => {
+    if (seen.has(i.id)) return
+    seen.add(i.id)
+    out.push({ item: i, depth, root })
+    for (const kid of kids.get(i.id) ?? []) walk(kid, depth + 1, root)
+  }
+  for (const i of items) if (!nests(i)) walk(i, 0, i)
+  for (const i of items) walk(i, 0, i) // a cycle of parents: no root above it, still drawn
+  return out
+}
+// The row's class suffix for its depth (style.css `.nested.depth-N`); none at top level.
+const nestedClass = (depth        )         => depth > 0 ? `.nested.depth-${Math.min(depth, 4)}` : ''
+
+const sessionRow = (s              , board       , changed             , showSpace = false, depth = 0)              => {
   const kind = kindOf(s)
   const st = stateText(s, board)
   const sleeping = asleep(s, board) && !needsYou(s)
   const folded = !sleeping && !openRows.has(s.id)
   const park = parkText(s)
-  const classes = `li.row.${kind}${sleeping ? '.asleep' : ''}${needsYou(s) ? '.needs' : ''}${changed.has(s.id) ? '.changed' : ''}${folded ? '.folded' : ''}${park !== null ? '.parked' : ''}`
+  const classes = `li.row.${kind}${sleeping ? '.asleep' : ''}${needsYou(s) ? '.needs' : ''}${changed.has(s.id) ? '.changed' : ''}${folded ? '.folded' : ''}${park !== null ? '.parked' : ''}${nestedClass(depth)}`
   const state = h(`span.state${st.tone ? `.${st.tone}` : ''}`, { title: s.unverified ? 'Its process could not be checked' : null }, st.text)
   // The name is never cut (j373, user 2026-10-20: at side-bar width it went first): its own line, the controls below;
   // an asleep row stays one line while it fits and wraps the rest below the name when it does not.
@@ -2185,15 +2210,24 @@ const writeFolded = (folded             )       => {
 // (its markup as before spaces), `li.row.gone` inside a space.
 // The Not running fold's summary (j105 D9); none closed: no text, and the fold is hidden. `holding`: how many hold
 // open or queued work, so the shut fold says what waits inside it (D8).
-const goneSummary = (count        , holding        )         =>
-  count > 0 ? `Not running ${count}${holding > 0 ? `, ${holding} ${holding === 1 ? 'holds' : 'hold'} work` : ''}` : ''
+// `didNotStart` (j404): opened sessions that never started count apart, not in `count`.
+const goneSummary = (count        , holding        , didNotStart = 0)         => {
+  if (count <= 0 && didNotStart <= 0) return ''
+  return [count > 0 ? `Not running ${count}` : 'Not running', didNotStart > 0 ? `${didNotStart} did not start` : '',
+    holding > 0 ? `${holding} ${holding === 1 ? 'holds' : 'hold'} work` : ''].filter(Boolean).join(', ')
+}
 // A closed session whose transcript is gone (j157): nothing to reopen; the marker says why and the way out.
-const goneMark = (g           )                                         => g.transcriptGone
+// j404: an opened session that did not start has no conversation to reopen: it says so and what clears it (`forget`).
+const goneMark = (g           )                                                          => g.opened === 'did not start'
+  ? { text: 'did not start', forget: `forget ${g.name || String(g.id).slice(0, 8)}`,
+      title: 'It never started. The row stays until it is forgotten: sessions.py forget.' }
+  : g.transcriptGone
   ? { text: 'transcript gone',
       title: `Its conversation file is gone: sessions.py recover-prompt "${g.name || String(g.id).slice(0, 8)}" rebuilds a starting prompt, or forget it.` }
   : null
-const goneRow = (g           , tag = 'li')              => { const mark = goneMark(g); return h(tag, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`),
+const goneRow = (g           , tag = 'li', depth = 0)              => { const mark = goneMark(g); return h(`${tag}${nestedClass(depth)}`, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`),
   mark ? h('span.dim', { title: mark.title }, ` ${mark.text} `) : null,
+  mark && mark.forget ? h('span.dim', { title: mark.title }, `${mark.forget} `) : null,
   vscode && !mark ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
     onclick: () => vscode.postMessage({ type: 'reopen', id: g.id }) }, 'reopen') : null,
   g.open ? h('span.warn', {}, `${g.open} open `) : null,
@@ -2216,7 +2250,8 @@ const spaceGroup = (g            , board       , changed             )          
       h('button.ctl.fold', { type: 'button', 'aria-expanded': String(open), title: open ? 'Fold this space' : 'Unfold this space',
         onclick: toggle }, foldMark(open)), ' ', g.name, ' ', h('span.count', {}, String(g.running.length)),
       g.needs ? h('span.warn', {}, ` ${g.needs} need${g.needs === 1 ? 's' : ''} you`) : null),
-    open ? h('ul.group-rows', {}, [...g.running.map(s => sessionRow(s, board, changed)), ...g.gone.map(x => goneRow(x, 'li.row.gone'))]) : null)
+    open ? h('ul.group-rows', {}, [...nestRows(g.running).map(r => sessionRow(r.item, board, changed, false, r.depth)),
+      ...nestRows(g.gone).map(r => goneRow(r.item, 'li.row.gone', r.depth))]) : null)
 }
 
 // The two views as a pair of switches; drawn only when the board has spaces.
@@ -2246,13 +2281,14 @@ const renderSessions = (whole                          , changed             )  
   if (view === 'space' && bySpace)
     return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : h('p.nothing', {}, none), ag, quiet)
   const list = sorted(board)
+  const nested = nestRows(list) // a family stays together, in its top row's kind
   const out                = []
   for (const group of GROUPS) {
-    const members = list.filter(s => kindOf(s) === group.kind)
+    const members = nested.filter(r => kindOf(r.root) === group.kind)
     if (!members.length) continue
     out.push(h('div.group', {},
       h('h3.group-title', {}, group.title, ' ', h('span.count', {}, String(members.length))),
-      h('ul.group-rows', {}, members.map(s => sessionRow(s, board, changed, Boolean(bySpace))))))
+      h('ul.group-rows', {}, members.map(r => sessionRow(r.item, board, changed, Boolean(bySpace), r.depth)))))
   }
   fill(groups, switcher, co, out.length ? out : h('p.nothing', {}, none), ag, quiet)
 }
@@ -2330,8 +2366,9 @@ const renderSide = (board                          )       => {
   const inSpaces = Boolean(board && boardView(board, sessionsView.read()) === 'space')
   const goneBox = document.getElementById('gone-box') // an older index.html has none
   if (goneBox) goneBox.hidden = inSpaces || gone.length === 0
-  byId('gone-title').textContent = goneSummary(gone.length, gone.filter(g => g.open || g.queued).length)
-  fill(byId('gone'), inSpaces ? [] : gone.map(g => goneRow(g)))
+  const unstarted = gone.filter(g => g.opened === 'did not start').length
+  byId('gone-title').textContent = goneSummary(gone.length - unstarted, gone.filter(g => g.open || g.queued).length, unstarted)
+  fill(byId('gone'), inSpaces ? [] : nestRows(gone).map(r => goneRow(r.item, 'li', r.depth)))
 }
 
 // ---- Live parts: the clock, the heartbeat, the data's age -----------------------------------------------------------
@@ -2501,7 +2538,7 @@ if (typeof module === 'object' && module.exports)
     jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
     projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens,
-    troubleLines, goneSummary, goneMark, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
+    troubleLines, goneSummary, goneMark, nestRows, nestedClass, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
 
 // The page itself, drawn only with a DOM: a test load has none and stops at the exports above.
 const start = ()       => {

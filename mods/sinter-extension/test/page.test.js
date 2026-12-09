@@ -2025,7 +2025,67 @@ test('goneSummary: the Not running fold says how many, and how many of them hold
   assert.equal(page.goneSummary(3, 2), 'Not running 3, 2 hold work')
   assert.equal(page.goneSummary(3, 1), 'Not running 3, 1 holds work')
   const js = dashSource()
-  assert.ok(js.includes('goneSummary(gone.length, gone.filter(g => g.open || g.queued).length)'))
+  assert.ok(js.includes('goneSummary(gone.length - unstarted, gone.filter(g => g.open || g.queued).length, unstarted)'))
+})
+
+// j404 Task 5: sessions the coordinator opened nest under the session that opened them.
+const family = () => [
+  { id: 'a', name: 'lead', parent: null, opened: null },
+  { id: 'b', name: 'other', parent: null, opened: null },
+  { id: 'c', name: 'kid', parent: 'a', opened: 'running' },
+  { id: 'd', name: 'grandkid', parent: 'c', opened: 'opening' },
+  { id: 'e', name: 'orphan', parent: 'co', opened: 'running' }, // the coordinator is the header, not a row
+]
+
+test('renders a child row under its parent', () => {
+  const rows = page.nestRows(family())
+  assert.deepEqual(rows.map(r => [r.item.id, r.depth, r.root.id]),
+    [['a', 0, 'a'], ['c', 1, 'a'], ['d', 2, 'a'], ['b', 0, 'b'], ['e', 0, 'e']])
+  // Closed sessions nest the same way.
+  assert.deepEqual(page.nestRows([{ id: 'x', parent: 'p', opened: 'running' }, { id: 'p', parent: null, opened: null }])
+    .map(r => [r.item.id, r.depth]), [['p', 0], ['x', 1]])
+  assert.equal(page.nestedClass(0), '')
+  assert.equal(page.nestedClass(1), '.nested.depth-1')
+  assert.equal(page.nestedClass(9), '.nested.depth-4')
+  const js = dashSource()
+  assert.ok(js.includes('nestRows(list)'), 'the kind groups draw the nested order')
+  assert.ok(js.includes('nestRows(gone)') || js.includes('nestRows(board.notRunning'), 'the Not running list too')
+  assert.ok(js.includes('nestedClass(depth)'), 'a row takes its depth class')
+  assert.match(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'coordinator', 'dashboard', 'style.css'), 'utf8'),
+    /\.nested\.depth-1/)
+})
+
+test('renders did not start at top level', () => {
+  const rows = page.nestRows([
+    { id: 'a', parent: null, opened: null },
+    { id: 'c', parent: 'a', opened: 'did not start' },
+    { id: 'b', parent: null, opened: null },
+  ])
+  assert.deepEqual(rows.map(r => [r.item.id, r.depth]), [['a', 0], ['c', 0], ['b', 0]])
+  // A cycle of parents never loops or drops a row.
+  const loop = page.nestRows([{ id: 'x', parent: 'y', opened: 'running' }, { id: 'y', parent: 'x', opened: 'running' }])
+  assert.deepEqual(loop.map(r => r.item.id).sort(), ['x', 'y'])
+})
+
+test('a did-not-start row has no reopen button and says forget NAME', () => {
+  const mark = page.goneMark({ id: 'u1', name: 'kid', opened: 'did not start' })
+  assert.equal(mark.text, 'did not start')
+  assert.equal(mark.forget, 'forget kid')
+  assert.equal(page.goneMark({ id: 'abcdef123456', name: null, opened: 'did not start' }).forget, 'forget abcdef12')
+  assert.equal(page.goneMark({ id: 'u1', name: 'kid', opened: 'running' }), null)
+  const js = dashSource()
+  const row = js.slice(js.indexOf('const goneRow'), js.indexOf('const spaceGroup = ('))
+  assert.ok(row.includes('vscode && !mark'), 'a mark hides reopen')
+  assert.ok(row.includes('mark.forget'), 'the row says the forget')
+})
+
+test('not-running summary counts did-not-start apart', () => {
+  assert.equal(page.goneSummary(2, 0, 1), 'Not running 2, 1 did not start')
+  assert.equal(page.goneSummary(0, 0, 3), 'Not running, 3 did not start')
+  assert.equal(page.goneSummary(2, 1, 1), 'Not running 2, 1 did not start, 1 holds work')
+  assert.equal(page.goneSummary(0, 0, 0), '')
+  const js = dashSource()
+  assert.ok(js.includes("g.opened === 'did not start'"), 'the page splits them out')
 })
 
 test('projectRowFacts: the counts beside the name, the other facts under it, never "no date" (j105 D10)', () => {

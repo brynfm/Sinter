@@ -686,6 +686,13 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px
 .row.asleep { padding-top: 5px; padding-bottom: 5px; }
 .row.asleep .name { font-weight: 400; color: var(--text-dim); }
 
+/* A session the coordinator opened, under the one that opened it (j404): indented by depth, deeper capped. */
+.nested { border-left: 2px solid var(--outline); }
+.nested.depth-1 { margin-left: 14px; }
+.nested.depth-2 { margin-left: 28px; }
+.nested.depth-3 { margin-left: 42px; }
+.nested.depth-4 { margin-left: 56px; }
+
 .nothing { color: var(--text-muted); padding: 2px 0 2px 12px; }
 
 /* ---- Jobs: by stage or by session; a click shows a job's text and history ------------------------------------ */

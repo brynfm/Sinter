@@ -36,8 +36,9 @@ const renderSide = (board: Board | null | undefined): void => {
   const inSpaces = Boolean(board && boardView(board, sessionsView.read()) === 'space')
   const goneBox = document.getElementById('gone-box') // an older index.html has none
   if (goneBox) goneBox.hidden = inSpaces || gone.length === 0
-  byId('gone-title').textContent = goneSummary(gone.length, gone.filter(g => g.open || g.queued).length)
-  fill(byId('gone'), inSpaces ? [] : gone.map(g => goneRow(g)))
+  const unstarted = gone.filter(g => g.opened === 'did not start').length
+  byId('gone-title').textContent = goneSummary(gone.length - unstarted, gone.filter(g => g.open || g.queued).length, unstarted)
+  fill(byId('gone'), inSpaces ? [] : nestRows(gone).map(r => goneRow(r.item, 'li', r.depth)))
 }
 
 // ---- Live parts: the clock, the heartbeat, the data's age -----------------------------------------------------------
