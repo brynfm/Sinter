@@ -259,9 +259,10 @@ def _spend_refusal(state: Path, now: datetime, provider: str, budget: sessions_p
     if local or cap is None:
         return
     spend = sessions_pi_spend.month_spend(state, provider, now)
-    run_could_pass = budget.max_run_usd is not None and spend.total + budget.max_run_usd > cap
-    if sessions_pi_spend.level(spend.total, cap) in ('wind-down', 'spent') or run_could_pass:
+    if sessions_pi_spend.level(spend.total, cap) in sessions_pi_spend.GATE_LEVELS:
         raise Refusal(sessions_pi_spend.refusal_text(provider, spend, cap, now))
+    if budget.max_run_usd is not None and spend.total + budget.max_run_usd > cap:  # M3: this cause named
+        raise Refusal(sessions_pi_spend.refusal_text(provider, spend, cap, now, max_run=budget.max_run_usd))
 
 
 def _resumed(state: Path, job: str, raw: str) -> dict[str, Any]:

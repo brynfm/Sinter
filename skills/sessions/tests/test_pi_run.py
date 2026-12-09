@@ -314,13 +314,52 @@ def test_run_refused_when_run_cap_would_pass_cap(pi, monkeypatch, capsys):
     monkeypatch.setattr(runner, 'launch', lambda state, run: pytest.fail('launched'))
     _spent(pi, 170.0, max_run=40.0)  # level warn (85%), but 170 + 40 > 200
     out = _refused(pi, capsys)
-    assert '(workers 170.00, Pi sessions 0.00; 85%)' in out, out
+    reason = '(workers 170.00, Pi sessions 0.00; 85%); one more run at its per-run cap 40.00 could pass the cap'
+    assert reason + ': no new paid work.' in out, out  # M3: the second cause named
 
 
 def test_run_no_max_run_usd_uses_level_only(pi, monkeypatch):
     monkeypatch.setattr(runner, 'launch', stand_in)
     _spent(pi, 170.0, max_run=None)
     assert pi.run() == 0 and pi_state.read_run(pi.state, 'j7-1').live
+
+
+def _gate(state, monthly, max_run=None, provider='anthropic', local=False):
+    """The worker gate pi run and resume call (sessions_pi._spend_refusal), directly: no git project."""
+    budget = Budget(monthly_usd=monthly, max_run_usd=max_run, max_turns=50, max_minutes=10, idle_minutes=5,
+                    fix_rounds=1)
+    sessions_pi._spend_refusal(state, NOW, provider, budget, local)
+
+
+def _refusal(state, monthly, **kwargs):
+    with pytest.raises(sessions.Refusal) as refused:
+        _gate(state, monthly, **kwargs)
+    return str(refused.value)
+
+
+def test_gate_sessions_part_decides(tmp_path):
+    """M7: workers alone at 50%; with a Pi session's 80 the shared total reaches wind-down."""
+    state = tmp_path / 'pi-state'
+    pi_state.append_ledger(state, {'kind': 'end', 'run': 'j1-1', 'provider': 'anthropic', 'costUsd': 100.0,
+                                   'at': NOW.isoformat()})
+    _gate(state, 200.0, max_run=5.0)
+    session = core.state_file(state, 'pi-' + 'a' * 8)
+    session.parent.mkdir(parents=True, exist_ok=True)
+    month = '%04d-%02d' % pi_state._month(NOW)
+    session.write_text(json.dumps({core.KEY_COST: {core.COST_BY_MONTH_PROVIDER: {month: {'anthropic': 80.0}}}}),
+                       encoding='utf-8')
+    shown = 'anthropic paid spend 180.00 of 200.00 USD this month (workers 100.00, Pi sessions 80.00; 90%)'
+    assert shown + ': no new paid work.' in _refusal(state, 200.0, max_run=5.0)
+
+
+def test_gate_cap_zero_refuses_and_local_never_gated(tmp_path):
+    """T2-m3: cap 0 (the user's off switch) refuses with nothing spent; T2-m2: a local provider is never gated, even
+    with a USD cap a hand-edited file could give it."""
+    state = tmp_path / 'pi-state'
+    assert _refusal(state, 0.0).startswith(
+        'anthropic paid spend 0.00 of 0.00 USD this month (workers 0.00, Pi sessions 0.00): no new paid work.')
+    _gate(state, 0.0, provider='sinter-local', local=True)
+    _gate(state, None, provider='sinter-local', local=True)
 
 
 def test_resume_refused_at_wind_down(pi, monkeypatch, capsys):

@@ -24,8 +24,9 @@ WARN_AT = 0.80  # of the cap: warn
 WIND_DOWN_AT = 0.90  # of the cap: wind down (no new paid work)
 
 REFUSAL_TEXT = ('{provider} paid spend {total:.2f} of {cap:.2f} USD this month (workers {workers:.2f}, Pi sessions '
-                '{sessions:.2f}{pct}): no new paid work. The user raises the cap (`pi models budget`; the board '
-                'once it has the control) or it resets on {reset}.')
+                '{sessions:.2f}{pct}){reason}: no new paid work. The user raises the cap (`pi models budget`; the '
+                'board once it has the control) or it resets on {reset}.')
+RUN_COULD_PASS = '; one more run at its per-run cap {max_run:.2f} could pass the cap'  # REFUSAL_TEXT's {reason}
 
 
 @dataclass(frozen=True)
@@ -72,11 +73,13 @@ def _reset_day(now: datetime) -> str:
     return f'{year:04d}-{month:02d}-01'
 
 
-def refusal_text(provider: str, spend: Spend, cap: float, now: datetime) -> str:
-    """Why a worker start or resume is refused; cap 0 shows no percent."""
+def refusal_text(provider: str, spend: Spend, cap: float, now: datetime, max_run: float | None = None) -> str:
+    """Why a worker start or resume is refused; cap 0 shows no percent. `max_run`: refused below wind-down because
+    one more run at that per-run cap could pass the cap (RUN_COULD_PASS)."""
     pct = cost.percent(spend.total, cap)
     return REFUSAL_TEXT.format(provider=provider, total=spend.total, cap=cap, workers=spend.workers,
                                sessions=spend.sessions, pct='' if pct is None else f'; {pct}%',
+                               reason='' if max_run is None else RUN_COULD_PASS.format(max_run=max_run),
                                reset=_reset_day(now))
 
 
@@ -135,7 +138,7 @@ def refresh_levels(state: Path, now: datetime, spends: dict[str, tuple[Spend, fl
         return
 
 
-GATE_LEVELS = ('wind-down', 'spent')  # go answers STOP for new work at these
+GATE_LEVELS = ('wind-down', 'spent')  # no new paid work at these: go answers STOP, pi run and resume refuse
 
 
 def go_gate(caller: OutsideCaller, now: datetime) -> str | None:
