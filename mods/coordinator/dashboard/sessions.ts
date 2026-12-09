@@ -400,7 +400,7 @@ const goneMark = (g: BoardGone): { text: string; title: string; forget?: string 
 const goneRow = (g: BoardGone, tag = 'li', depth = 0, under: string | null = null): HTMLElement => { const mark = goneMark(g); return h(`${tag}${nestedClass(depth)}`, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`), underMark(under),
   mark ? h('span.dim', { title: mark.title }, ` ${mark.text} `) : null,
   mark && mark.forget ? h('span.dim', { title: mark.title }, `${mark.forget} `) : null,
-  vscode && !mark ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
+  vscode && !mark ? h('button.ctl.reopen', { type: 'button', title: reopenTitle(g.terminalTab),
     onclick: () => vscode.postMessage({ type: 'reopen', id: g.id }) }, 'reopen') : null,
   g.open ? h('span.warn', {}, `${g.open} open `) : null,
   g.queued ? h('span.warn', {}, `${g.queued} queued `) : null,

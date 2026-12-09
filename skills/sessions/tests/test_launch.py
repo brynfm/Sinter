@@ -244,15 +244,27 @@ def test_a_failed_launch_keeps_its_console_open(tmp_path, capsys, outcome, pause
         asked.append(prompt)
         return ''
 
-    for interactive in (True, False):
-        asked.clear()
-        if isinstance(outcome, Exception):
-            with pytest.raises(RuntimeError):
-                launching.run_launch(tmp_path, {}, SID_B, start=start, ask=ask, interactive=interactive)
-            assert 'boom' in capsys.readouterr().err  # said before the window waits
-        else:
-            assert launching.run_launch(tmp_path, {}, SID_B, start=start, ask=ask, interactive=interactive) == outcome
-        assert asked == (['Press Enter to close this window.'] if paused and interactive else []), interactive
+    if isinstance(outcome, Exception):  # a console window or a VS Code terminal tab: stdin is a terminal
+        with pytest.raises(RuntimeError):
+            launching.run_launch(tmp_path, {}, SID_B, start=start, ask=ask, interactive=True)
+        assert 'boom' in capsys.readouterr().err  # said before the window waits
+    else:
+        assert launching.run_launch(tmp_path, {}, SID_B, start=start, ask=ask, interactive=True) == outcome
+    assert asked == (['Press Enter to close this window.'] if paused else [])
+
+
+def test_launch_outside_a_terminal_starts_nothing(tmp_path, capsys, monkeypatch):
+    """Final review M2: the guard lets launch's claude lines through for a real terminal only. Stdin no terminal (an
+    agent's Bash tool running the manual line): one line, exit 1, nothing started, no wait for Enter."""
+    started, asked = [], []
+    code = launching.run_launch(tmp_path, {}, SID_B, start=lambda: started.append(1) or 0, ask=asked.append,
+                                interactive=False)
+    out = capsys.readouterr().out
+    assert code == 1 and started == [] and asked == []
+    assert len(out.splitlines()) == 1 and 'nothing started' in out
+    monkeypatch.setattr(launching, '_stdin_is_terminal', lambda: True)  # unset: its own stdin decides
+    assert launching.run_launch(tmp_path, {}, SID_B, start=lambda: started.append(1) or 0, ask=asked.append) == 0
+    assert started == [1]
 
 
 def test_the_close_prompt_survives_a_closed_input(tmp_path):

@@ -2604,3 +2604,16 @@ test('board without antigravity renders as before', () => {
   assert.equal(page.placeHolders(board([])), '')
   assert.equal(page.agBlock(b, ''), null)
 })
+
+test('final review M4: a route D session (terminalTab) reopens as its terminal tab; each Reopen title says which', () => {
+  assert.equal(page.reopenTitle(true), 'Open its terminal tab again (sessions.py launch), if it runs nowhere')
+  assert.equal(page.reopenTitle(undefined), 'Open it in a Claude tab, if it runs nowhere')
+  const js = dashSource()
+  assert.ok(between(js, 'const goneRow', 'const spaceGroup = (').includes('title: reopenTitle(g.terminalTab)'))
+  assert.ok(between(js, 'const reopenLine', '\n}').includes('title: reopenTitle(n.closedTerminal)'))
+  const gone = { open: 0, doing: null, openMe: true, work: 1, ready: 1 }
+  const [tab, plain] = page.needsOf({ ...board([]), notRunning: [{ ...gone, id: 'tab-id', name: 'scout', terminalTab: true },
+    { ...gone, id: 'plain-id', name: 'ships' }] })
+  assert.equal(tab.closedTerminal, true)
+  assert.equal('closedTerminal' in plain, false)
+})

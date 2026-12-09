@@ -558,3 +558,9 @@ def test_a_request_out_despite_a_write_error_waits_for_its_claim(tmp_path, monke
     fake = FakeTime([(1, extension.claim), (2, lambda: extension.answer('started', '4242'))])
     code, text = opening(tmp_path, route_d(tmp_path, fake, consoles))
     assert code == 0 and consoles == [] and opened_rows(tmp_path)[0]['opened_route'] == 'vscode'
+
+
+def test_open_help_names_each_route_in_order():
+    """Final review M4: route D (a VS Code terminal tab) first, then a console window (Windows), then manual steps."""
+    text = ' '.join(sessions.build_parser().format_help().split())
+    assert 'a VS Code terminal tab, else a console window (Windows), else manual steps' in text

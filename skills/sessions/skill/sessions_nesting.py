@@ -8,7 +8,7 @@ budget); the reading is one read transaction on the project's database."""
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Generic, TypeVar
@@ -66,8 +66,10 @@ class Openings:
         return BoardEntry(session_id, parent, state, item)
 
 
-def read_openings(project: Path, now: datetime) -> Openings:
-    """Every row with a parent or an opened state, its parent's row as that row's conversation id now."""
+def read_openings(project: Path, now: datetime, running: Collection[str] = ()) -> Openings:
+    """Every row with a parent or an opened state, its parent's row as that row's conversation id now. A stale
+    opening whose conversation is in `running` (the directory's ids) is no 'did not start': it runs, unregistered
+    (a first-run prompt; final review M1), listed once as its running entry."""
     from sessions_files import _reading  # sessions_files loads the store first: no cycle at import
     with _reading(project) as conn:
         if conn is None:
@@ -83,7 +85,7 @@ def read_openings(project: Path, now: datetime) -> Openings:
     unstarted: list[Unstarted] = []
     in_tab = frozenset(row['conversation_id'] for row in rows if row['opened_route'] == 'vscode')
     for row in rows:
-        state = DID_NOT_START if row['id'] in stale else row['opened_state']
+        state = DID_NOT_START if row['id'] in stale and row['conversation_id'] not in running else row['opened_state']
         by_id[row['conversation_id']] = (row['parent_id'], state)
         if state == DID_NOT_START and not row['has_file']:
             unstarted.append(Unstarted(row['conversation_id'], row['name'], row['parent_id'], row['opened_at']))

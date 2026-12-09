@@ -7,7 +7,7 @@ import sessions
 import sessions_opened_store as opened
 import sessions_store as store
 from helpers import NOW, SID_A, SID_B, SID_C, SID_D, crew, jsonl, me, project, put_file, request, seen_all, title, \
-    write_transcript
+    write_record, write_transcript
 from sessions import State
 
 STALE = sessions._stamp(NOW - timedelta(minutes=opened.OPEN_START_MINUTES, seconds=1))  # did not start, at NOW
@@ -104,6 +104,20 @@ def test_did_not_start_is_top_level_never_nested(tmp_path):
     entry = next(item for item in data['notRunning'] if item['id'] == SID_D)
     assert entry['name'] == 'scout' and entry['opened'] == 'did not start' and entry['parent'] == SID_A
     assert SID_D not in [item['id'] for item in data['sessions']]
+
+
+def test_a_running_unregistered_stale_opening_is_listed_once_as_running(tmp_path):
+    """Final review M1: past OPEN_START_MINUTES with no register while its conversation runs (a first-run prompt in
+    its terminal): one running entry, never also 'did not start' with a forget line."""
+    registered_crew(tmp_path)
+    open_child(tmp_path, SID_D, SID_A, 'scout', stamp=STALE)
+    write_record(tmp_path, 103, SID_D)  # it runs; no register yet
+    write_transcript(tmp_path, SID_D, jsonl(title(SID_D, 'scout')))
+    assert 'did not start' not in board(tmp_path)
+    data = board_json(tmp_path)
+    assert SID_D not in [item['id'] for item in data['notRunning']]
+    entry, = [item for item in data['sessions'] if item['id'] == SID_D]
+    assert (entry['parent'], entry['opened']) == (SID_A, 'opening')
 
 
 def test_nest_keeps_a_did_not_start_entry_at_the_top_even_with_its_parent_listed():

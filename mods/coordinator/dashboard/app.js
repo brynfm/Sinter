@@ -19,6 +19,11 @@ const WARM_FALLBACK_MIN = 60 // the cache's own hour, for a board from before `w
 // The ids index.html holds; the few an older index.html lacks are checked where they are used.
 const byId = (id        )              => document.getElementById(id)
 const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : null
+// A Reopen button's title (Not running fold, Needs you): route D's session (board `terminalTab`) reopens as its launch
+// terminal, any other in a Claude tab (final review M4).
+const reopenTitle = (terminal                     )         => terminal === true
+  ? 'Open its terminal tab again (sessions.py launch), if it runs nowhere'
+  : 'Open it in a Claude tab, if it runs nowhere'
 // Motion follows the page's own switch, not the system's reduce-motion: the user asked for a moving board, and their
 // Windows animation effects are off (2026-10-13), which browsers report as reduce-motion.
 const STILL_KEY = 'claudeBoard.still'
@@ -1281,7 +1286,8 @@ const needsOf = (board       )         => {
   for (const g of board.notRunning ?? [])
     if (g.openMe && !g.coordinator && !g.transcriptGone)
       out.push({ id: null, term: null, name: g.name || `(no name) ${String(g.id).slice(0, 8)}`, space: g.space || null,
-        question: openMeText(g, board.lineMax), age: null, job: null, closed: g.id })
+        question: openMeText(g, board.lineMax), age: null, job: null, closed: g.id,
+        ...(g.terminalTab === true ? { closedTerminal: true } : {}) })
   // Sinter work raised from anywhere: yours to take up or drop, no session holds it (j1). A file's or an issue's title.
   for (const r of board.raised ?? []) {
     const age = (Date.now() - ms(r.at)) / MIN
@@ -1338,7 +1344,7 @@ const runLine = (n             )              =>
 const reopenLine = (n      )                     => {
   const id = n.closed
   return vscode && id
-    ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
+    ? h('button.ctl.reopen', { type: 'button', title: reopenTitle(n.closedTerminal),
         onclick: e => { e.stopPropagation(); vscode.postMessage({ type: 'reopen', id }) },
         onkeydown: e => e.stopPropagation() }, 'reopen')
     : null
@@ -2249,7 +2255,7 @@ const goneMark = (g           )                                                 
 const goneRow = (g           , tag = 'li', depth = 0, under                = null)              => { const mark = goneMark(g); return h(`${tag}${nestedClass(depth)}`, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`), underMark(under),
   mark ? h('span.dim', { title: mark.title }, ` ${mark.text} `) : null,
   mark && mark.forget ? h('span.dim', { title: mark.title }, `${mark.forget} `) : null,
-  vscode && !mark ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
+  vscode && !mark ? h('button.ctl.reopen', { type: 'button', title: reopenTitle(g.terminalTab),
     onclick: () => vscode.postMessage({ type: 'reopen', id: g.id }) }, 'reopen') : null,
   g.open ? h('span.warn', {}, `${g.open} open `) : null,
   g.queued ? h('span.warn', {}, `${g.queued} queued `) : null,
@@ -2559,7 +2565,7 @@ if (typeof module === 'object' && module.exports)
     jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
     projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens,
-    troubleLines, goneSummary, goneMark, goneRow, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
+    troubleLines, goneSummary, goneMark, goneRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
 
 // The page itself, drawn only with a DOM: a test load has none and stops at the exports above.
 const start = ()       => {

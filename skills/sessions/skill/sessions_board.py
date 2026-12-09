@@ -428,7 +428,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     gone = [(entry, block) for entry in directory.dormant
             if (block := _board_gone_lines(entry, coordinator, files, works.get(entry.session_id, NO_WORK),
                                            entry.session_id in failed))]
-    openings = read_openings(caller.root, now)  # j404: a child's lines directly under its parent's
+    openings = read_openings(caller.root, now, directory.aliases)  # j404: a child's lines directly under its parent's
     folded = _old_gone_line(directory)  # one line however many: the coordinator reads this board each wake
     spaces = project_spaces(caller.root)
     agents = directory.saved_agents
@@ -1170,7 +1170,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     data['raised'] = raised_data(root, caller.root, [job for job in data['jobs'] if not job['closedAt']])
     works = session_work(caller.root, directory, coordinator, now, files)  # j161: work, ready, open me, can close
     failed = reopen_failed(caller.root, now)  # j161 Part 2: the mod's record of reopens that did not start today
-    openings = read_openings(caller.root, now)  # j404: each entry's parent and opened state
+    openings = read_openings(caller.root, now, directory.aliases)  # j404: each entry's parent and opened state
     data['staleJobs'] = len(stale_jobs(caller.root, directory, files, now, commits=False))  # j161 4c, mod: no copy
     if orphans := board_orphans(caller.root, directory):  # j219 M10: the key only when a merge left one
         data['mergeOrphans'] = orphans

@@ -105,8 +105,10 @@ export type BoardSession = {
   passedOver?: number
   // j404: the session that opened it (`sessions.py open`), its conversation id; null: none. opened: 'opening' |
   // 'running' | 'did not start' (sessions_nesting.py); null: never opened. A child lists under a listed parent.
-  parent: string | null
-  opened: string | null
+  // Absent in older data.
+  parent?: string | null
+  opened?: string | null
+  terminalTab?: boolean // j404: route D started it (sessions_nesting tab_data): reopens as its launch terminal; absent: not
 }
 
 // A session not running that holds requests, queued work or a status line (board truth §8): its tasks stay on the
@@ -136,6 +138,7 @@ export type BoardGone = {
   reopenFailed?: boolean // j161 Part 2: the mod's 2nd reopen today did not start: `opened NAME, it did not start`
   parent?: string | null // j404: as BoardSession; opened 'did not start': an opened row with no record, top level
   opened?: string | null
+  terminalTab?: boolean // as BoardSession
 }
 
 // j161: one bar per registered closed session (dormant, then old), work 0 too: the graph draws them dimmed.
@@ -152,6 +155,7 @@ export type BoardClosedBar = {
   triage?: boolean
   reopenFailed?: boolean // as BoardGone
   transcriptGone?: boolean // as BoardGone: lost, drawn apart (j167)
+  terminalTab?: boolean // as BoardSession
 }
 
 export type BoardJobHistory = { stage: string; at: string; by: string; note: string }

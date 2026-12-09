@@ -1188,7 +1188,8 @@ def build_parser() -> argparse.ArgumentParser:
                                                  'writes nothing (the side bar asks before it reopens one)')
     checking.add_argument('session', help='its id, or eight or more characters of it')
     open_command = commands.add_parser('open', help='open a new Claude Code session, named and briefed, listed under '
-                                                    'this one: a console window, else manual steps (j404)')
+                                                    'this one: a VS Code terminal tab, else a console window '
+                                                    '(Windows), else manual steps (j404)')
     open_command.add_argument('--name', required=True, help='its name, as the listing shows it: one or two words')
     open_command.add_argument('--brief-file', required=True, help='its brief: copied; its first prompt reads the copy')
     open_command.add_argument('--model', default=DEFAULT_MODEL, help='opus (default), sonnet, haiku, opusplan or a '

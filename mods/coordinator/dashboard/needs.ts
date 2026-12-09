@@ -55,7 +55,8 @@ const needsOf = (board: Board): Need[] => {
   for (const g of board.notRunning ?? [])
     if (g.openMe && !g.coordinator && !g.transcriptGone)
       out.push({ id: null, term: null, name: g.name || `(no name) ${String(g.id).slice(0, 8)}`, space: g.space || null,
-        question: openMeText(g, board.lineMax), age: null, job: null, closed: g.id })
+        question: openMeText(g, board.lineMax), age: null, job: null, closed: g.id,
+        ...(g.terminalTab === true ? { closedTerminal: true } : {}) })
   // Sinter work raised from anywhere: yours to take up or drop, no session holds it (j1). A file's or an issue's title.
   for (const r of board.raised ?? []) {
     const age = (Date.now() - ms(r.at)) / MIN
@@ -112,7 +113,7 @@ const runLine = (n: CommandNeed): HTMLElement =>
 const reopenLine = (n: Need): HTMLElement | null => {
   const id = n.closed
   return vscode && id
-    ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
+    ? h('button.ctl.reopen', { type: 'button', title: reopenTitle(n.closedTerminal),
         onclick: e => { e.stopPropagation(); vscode.postMessage({ type: 'reopen', id }) },
         onkeydown: e => e.stopPropagation() }, 'reopen')
     : null

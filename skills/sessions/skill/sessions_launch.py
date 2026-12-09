@@ -239,6 +239,8 @@ def run_here(argv: list[str], cwd: Path, env: dict, popen: Callable[..., Any] = 
 
 
 CLOSE_PROMPT = 'Press Enter to close this window.'
+NOT_A_TERMINAL = ('launch: stdin is not a terminal, so nothing started (Claude Code needs one). Run it in your own '
+                  'terminal; a session hands it over with sessions.py ask --run "<command>".')
 
 
 def _stdin_is_terminal() -> bool:
@@ -247,10 +249,14 @@ def _stdin_is_terminal() -> bool:
 
 def run_launch(root: Path, env: Mapping[str, str], uuid: str, *, start: Callable[[], int] | None = None,
                ask: Callable[[str], str] = input, interactive: bool | None = None) -> int:
-    """`launch <uuid>`: in the project its terminal started in (cwd). The window closes when this process ends: a
-    failure (non-zero exit, an exception: its traceback first) waits for Enter while stdin is a terminal, so its words
-    stay readable (review I1). A failure while sessions.py imports, before this runs, still closes at once.
-    `start`, `ask`, `interactive`: the tests' seams."""
+    """`launch <uuid>`: in the project its terminal started in (cwd). Stdin no terminal (an agent's shell running the
+    manual line): NOT_A_TERMINAL, exit 1, nothing started: OPEN_LAUNCH and OPEN_RESUME may start a model for a real
+    terminal only (final review M2). The window closes when this process ends: a failure (non-zero exit, an
+    exception: its traceback first) waits for Enter, so its words stay readable (review I1). A failure while
+    sessions.py imports, before this runs, still closes at once. `start`, `ask`, `interactive`: the tests' seams."""
+    if not (_stdin_is_terminal() if interactive is None else interactive):
+        print(NOT_A_TERMINAL)
+        return 1
     begin = start or (lambda: launch(project_root(Path(os.getcwd())), uuid, run_here,
                                      functools.partial(conversation_state, root, env), env=env))
     code = 1
@@ -261,6 +267,6 @@ def run_launch(root: Path, env: Mapping[str, str], uuid: str, *, start: Callable
         traceback.print_exc()
         raise
     finally:
-        if code != 0 and (_stdin_is_terminal() if interactive is None else interactive):
+        if code != 0:
             with contextlib.suppress(EOFError, KeyboardInterrupt, OSError):
                 ask(CLOSE_PROMPT)
