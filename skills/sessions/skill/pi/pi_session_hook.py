@@ -11,8 +11,9 @@ CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`
   binding); lines (start, turn only; compact: the re-briefing, every time, busy kept) once per notify key, marked
   after the reply is out; start also marks extensionSeenAt, makes the scratch folder, and names a takeover; heartbeat
   and idle count cost (D8) and the model; start and turn add the provider's spend line (j402 D4, every row: warn once,
-  wind-down every time), compact the wind-down line; every event lists Pi's process (stage 2 D4: SINTER_PI_PID, start
-  measured once; an ended entry with its pid replaced), start and end drop ended ones; end (value = the successor's
+  wind-down every run start), compact the wind-down line, heartbeat it once a run (I1); every event lists Pi's
+  process (stage 2 D4: SINTER_PI_PID, start measured once; an ended entry with its pid replaced), start and end drop
+  ended ones; end (value = the successor's
   session file, from Pi's targetSessionFile) writes successor (the file's header `id`, else the id in Pi's file name) + endedAt in
   seenAt's second. Project = the session file's header `cwd` (no header yet: the argv cwd, Pi's ctx.cwd; Pi writes
   the file only with the first message, ruling T7-d), a linked tree mapped to its main tree (no git: budget), then
