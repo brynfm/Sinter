@@ -141,7 +141,7 @@ A files-only list (`cloud`) writes `CLAUDE.md`, skills, agents and `sinter/insta
 | Key | Value | Lists | Why |
 |---|---|---|---|
 | `env.PYTHON_BASIC_REPL` | `"1"` | all but `cloud` | a `python` started with no script exits at once, instead of printing an error without end when no console is attached |
-| `env.SINTER_FABLE_SHARE` | `"100"` | all but `cloud` | the share of the week's Fable allowance after which Sinter moves work off Fable; put your own value in your list's `settings` `env` |
+| `env.SINTER_FABLE_SHARE` | `"50"` | all but `cloud` | the share of the week's Fable allowance after which Sinter moves work off Fable; put your own value in your list's `settings` `env` |
 | `env.CLAUDE_CODE_SUBAGENT_EFFORT` | `"high"` | all but `cloud` | the effort a subagent runs at when its caller names none |
 | `attribution` | `{"commit": "", "pr": "", "sessionUrl": false}` | all but `cloud` | no AI credit line or session link in commits and pull requests |
 | `permissions.allow` | `["Edit(~/.claude/sinter/handoffs/**)"]` | all but `cloud` | sessions write their handoff notes without a prompt |
