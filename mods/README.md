@@ -221,6 +221,12 @@ the two pages (a disabled control is the one exception). To change a colour, edi
 A machine with an older install runs `python sinter.py migrate` (plan, then `--apply`) before reinstalling the mods:
 `../INSTALL.md`, "A machine with an older install".
 
+Third-party copies, for whoever maintains Sinter: a machine whose policy blocks marketplaces takes the plugins' skills
+as copies in `third-party/` (`../INSTALL.md` step 5). Refresh them where the plugins are installed with `sinter.py
+copy-plugins`, then commit `third-party/`. `sinter.py packs` says whether every copy in `third-party/` (plugin copies
+and the GitHub ones: mattpocock, cloudflare, humanizer) is still its source's current text; install reminds when that
+check is a week old or found one behind.
+
 A marketplace added from a folder is read from the folder itself: replace or edit the folder, then
 `/reload-plugins`. For the extension, run `python sinter-extension/install.py` again; for /sessions, its `install.py`.
 

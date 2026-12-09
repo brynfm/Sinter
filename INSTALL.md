@@ -3,118 +3,240 @@
 The guided way is in the [README](README.md). This is the same install, step by step, kept as reference. `"<sinter>"` is
 the folder holding `sinter.py`, wherever it is; keep the quotes.
 
+The install shows a plan first and writes nothing until you run it again with `--apply`. It backs up each file it
+replaces, and `sinter.py rollback` or `sinter.py uninstall` undoes it (README, "Removing Sinter"). "What the install
+writes", after the steps, lists every file, setting, hook, marketplace and plugin it adds.
+
+Words used below:
+
+- Machine list: a JSON file that says what one machine gets (skills, rules, settings, VS Code extensions).
+- Kind: one of Sinter's own machine lists in `machines/`, named for a kind of machine ("Machine lists", below).
+- Profile: three answers in your machine list about how you work; some rules take their wording from it.
+- Canary: the one machine that installs each Sinter update first; the others install only what it installed cleanly.
+- Autonomous project: one whose `CLAUDE.md` lets its lead and coordinator sessions answer design questions for you.
+
+## Steps
 
 1. Install Git, Python 3.10+, Claude Code (VS Code for the side bar). Ubuntu: also tmux (`sudo apt install tmux`),
-   so the side bar's `term` keeps each session's shell alive between visits. macOS: Git comes with Apple's
-   developer tools (`xcode-select --install`); install Python from python.org (the tools' `python3` is 3.9, too old).
-   Windows: on python.org's download page, take "Windows installer (64-bit)" and tick "Add python.exe to PATH" on its
-   first screen. Python found only under `AppData\Local\Microsoft\WindowsApps` (the Microsoft Store alias, and possibly
-   python.org's newer install manager) is refused by the install.
+   so the terminals the side bar opens (`term`) keep each session's shell alive between visits. macOS: Git comes with
+   Apple's developer tools (`xcode-select --install`); install Python from python.org (the tools' `python3` is 3.9, too
+   old). Windows: on python.org's download page, take "Windows installer (64-bit)" and tick "Add python.exe to PATH" on
+   its first screen. Python found only under `AppData\Local\Microsoft\WindowsApps` (the Microsoft Store alias, and
+   possibly python.org's newer install manager) is refused by the install. `python` below is `python3` on Ubuntu and
+   macOS (neither has `python`; Ubuntu gets one from `python-is-python3`).
 2. Clone or unpack Sinter at a folder you choose; README's rule and default apply.
+3. `python "<sinter>/sinter.py" install --machine <kind> --root "<folder>"` shows the plan and writes nothing. `<kind>`
+   names one of Sinter's machine lists and `<folder>` your projects folder, which must exist ("Machine lists", below,
+   also covers your own list and a machine whose policy sandboxes Bash). Read the plan.
+4. `python "<sinter>/sinter.py" install --machine <kind> --root "<folder>" --apply` writes it (the plan's `Write it:` line
+   prints this command). The apply checks itself and ends with `Check: pass` or `Check: FAIL`. Its "Reload Window"
+   line can wait until after step 5.
+5. Add the two marketplaces and install the mods and plugins:
 
-`python` below is `python3` on Ubuntu and macOS (neither has `python`; Ubuntu gets one from `python-is-python3`).
-The machine list's `"python"` is what the hooks run. A machine whose policy sandboxes Bash (a Team plan on Linux):
-docs/linux-team-sandbox.md says which steps run from your own terminal. Its CLAUDE.md takes `rules/sandbox.md`. A
-policy kept on the server leaves nothing to find, so pass `--sandbox` to `install` once there.
+   ```
+   claude plugin marketplace add anthropics/claude-plugins-official
+   claude plugin marketplace add "<sinter>/mods"
+   claude plugin install guard@sinter-mods
+   claude plugin install coordinator@sinter-mods
+   claude plugin install <plugin>
+   ```
 
-A machine list says what a machine gets: `--machine <name>` takes one of Sinter's, named by kind (`machines/*.json`:
-`windows`, `macos`, `linux` for a remote Linux host, `linux-sandbox` for one whose policy sandboxes Bash and blocks
-marketplaces, `cloud` for a Claude Code cloud session, below); `--machine-file "<file>"` takes your own whole list
-(default `"<sinter>/machine.local.json"`, which the guided setup writes). `--root "<folder>"` names your projects folder;
-it must exist, and the install records it. A list name Sinter has since renamed installs the list it became, and the plan
-says so, once your local list (below) holds that machine's projects folder and profile: until then install refuses,
-writes nothing and shows the file to write. It refuses the same way while the projects folder would move, unless
-`--root` names the new one.
+   Run the last line once for each plugin your machine list turns on ("What the install writes", "Marketplaces and
+   plugins"). Adding a marketplace that is there already is harmless. Then run VS Code's "Developer: Reload Window", or
+   restart open sessions: `/reload-plugins` can miss a new mod.
+6. VS Code: step 4 installs Sinter's one extension, `sinter.sinter` (the side bar and the Sinter themes, with JetBrains
+   Mono), with the other extensions; reload each VS Code window. The look (Sinter's colour theme and chat font) sets
+   itself once, only where no theme or chat font was chosen; else pick Sinter in Preferences: Color Theme
+   (`mods/README.md`, "The look"). VS Code on one machine, Claude Code on another (Remote-SSH, any OS either side): the
+   remote host first, steps 1-5 and 7 there, then, when step 4 found no `code` there, `--part board` from a VS Code
+   terminal connected to it; then the VS Code machine, `python "<sinter>/mods/sinter-extension/install.py"`: the
+   extension and the fonts. A remote host's machine list says `"remote": true` and leaves the fonts out
+   (`machines/linux.json`); install there says where they go. An install on the remote host alone installs no fonts:
+   they are drawn, and installed, where the window is.
+7. `python "<sinter>/sinter.py" status` reads clean: done. If it shows `recorded but missing here: settings:...` after
+   step 5, a Claude Code command rewrote settings.json without one of Sinter's keys: run step 4 again. A later `claude
+   plugin` command can do the same, so check status after one.
 
-Your own bits on a kind list: a kind list holds no profile (the profile rule's lines stay generic) and no projects
-folder of yours. Put yours in `<sinter>/machine.local.json` (gitignored) with `"base"` naming the kind, and install with
-`--machine <kind>`: the file lies over that list, each key it names replacing the list's (a list whole, an object key by
-key). `install --sandbox` records the sandbox rule there; `adopt` writes a key there when the file names it, else into
-the kind list. `"canary": true` there marks the one machine that installs each update first (README, "Updates are proven
-on one machine first"); leave it out everywhere else. An example, placeholders in angle brackets:
+### If step 4 stops or warns
+
+- A file edited on this machine blocks the apply, and the plan lists each one with two ways out: `--discard <id>` takes
+  Sinter's, and `adopt <id>` keeps this machine's (only after the first install). To keep a setting of yours, put your
+  value in your own list's `settings`, or leave Sinter's out with `settings_remove` ("Machine lists"). To keep a Sinter
+  skill you edited, leave it out of `skills`.
+- The plan warns when a core piece is left out ("What you can leave out", below). Leave one out only when the user
+  asks, after saying what it loses.
+- Your own skills are left as they were by install and by uninstall (test: `tests/test_uninstall.py`,
+  `test_uninstall_after_two_applies_leaves_the_machine_as_it_was`). `status` lists your own skills, hook scripts and
+  agents as "here but unknown to Sinter" (test: `tests/test_status.py`, `test_each_list_gets_its_items`); after the
+  apply, run `keep-local "<path>"` for each to say they are yours.
+- The apply also installs the VS Code extensions the machine needs (`vscode_extensions`) and lists the others as
+  `extra`: those are yours, never removed for Sinter. `--remove-extension <id>` is for an old Sinter extension the plan
+  names; check first that no other project uses it.
+- After `Check: FAIL`, fix what it names and run `install` then `--apply` again. To undo the install, `sinter.py
+  rollback` then `--apply` (it refuses an item you edited since and names it).
+- On a machine other than the canary, `--apply` refuses a commit the canary has not installed cleanly, and the plan
+  says so. Once the canary has installed it and published it (`python sinter.py publish`), `git fetch origin good` lets
+  it through; `--unproven` installs it anyway, only when you mean to.
+- The plan names a list Sinter has renamed, or a projects folder that would move: "A machine with an older install".
+
+### If step 5 does not go through
+
+- The coordinator takes `--config` to name heavy programs (while one runs, heavy work waits). With none, leave out
+  `--config`. `N userConfig options not yet set` after an install: optional settings, nothing to do now; set one later
+  with `/plugin configure <plugin>`.
+- No `claude` command (Claude Code only from the VS Code extension, as on a Mac or a Remote-SSH host): use the
+  extension's own, the newest under `~/.vscode/extensions` (a remote host: `~/.vscode-server/extensions`),
+  `C=$(ls -dt ~/.vscode*/extensions/anthropic.claude-code-*/resources/native-binary/claude | head -n 1)`, then
+  `"$C" plugin ...`; its folder changes with each extension update (`ls -dt`: macOS `sort` may lack `-V`).
+  On Windows the binary is
+  `%USERPROFILE%\.vscode\extensions\anthropic.claude-code-*\resources\native-binary\claude.exe`; in PowerShell,
+  `$C = (Get-ChildItem "$env:USERPROFILE\.vscode\extensions\anthropic.claude-code-*\resources\native-binary\claude.exe" |
+  Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName`, then `& $C plugin ...`.
+- An account whose managed policy limits marketplaces (`strictKnownMarketplaces`) must allow both, a `directory`
+  entry for `"<sinter>/mods"` and `anthropics/claude-plugins-official`: else `marketplace add` and the installs fail
+  ("No external marketplaces are allowed"), and the mods do not run there though install enables them. Such a machine
+  takes the plugins' skills as copies instead: its list names the packs in `third_party` and turns the plugins off
+  (`machines/linux-sandbox.json`); only the packs of plugins `shared.json` turns on, the others (off by default, such
+  as claude-code-setup) the `toolbox` skill sets up per project. Install reminds you when a copy may be behind its
+  source (`mods/README.md`, "Updating", says how the copies are refreshed).
+- With no coordinator mod the VS Code session board stays empty: in the coordinator's session run `sessions.py board
+  --publish --loop` as a background command (the board page and its data every two minutes; display only, no wakes,
+  notices or side-bar controls; it ends with the session).
+- Where an organization's policy refuses mods a user installs, an administrator can approve them instead: `python
+  sinter.py admin-kit [--out <folder>]` builds a zip to hand over. It holds the mods, the managed settings, and what
+  each mod does and what each policy changes. Check first what the policy sets: `/status`, `/plugin`, and `refused by`
+  lines in a debug log. With only the built-in guard the mods run as they are.
+
+## What the install writes
+
+<!-- generated: sinter.py install-doc; edit sinterlib/install_doc.py -->
+Generated from `settings/shared.json`, `machines/*.json`, `hooks/` and `agents/`.
+
+### Files
+
+Into the Claude config folder (`~/.claude`, or the folder `CLAUDE_CONFIG_DIR` names). Each file it replaces is backed up first under `sinter/backup/`.
+
+- `CLAUDE.md`: the rules the machine list names (`rules/<name>.md`), joined. The part you write yourself lives in `sinter/own.md` and is kept.
+- `skills/<name>/`: the Sinter skills the list names (`skills/<name>/skill/`) and the skills in its third-party packs (`third-party/<pack>/`).
+- `hooks/`: `compact-handoff.py`, `knowledge-nudge.py`, `sinter-notice.py`, `worktree-create.py`, `worktree-remove.py`. They run only from the hook entries below.
+- `agents/`: `lean-worker.md`.
+- `sinter/notice/sinterlib/`: a copy of `sinterlib/` that the startup notice runs.
+- `sinter/installed.json`: the record of what Sinter wrote. `status`, `rollback` and `uninstall` read it.
+- `settings.json`: the keys below, merged into yours. Keys Sinter did not write stay as they are.
+
+A files-only list (`cloud`) writes `CLAUDE.md`, skills and agents, and nothing else.
+
+| List | Sinter skills | Third-party packs | Rules | Settings on top of `settings/shared.json` |
+|---|---|---|---|---|
+| `cloud` | 18 | mattpocock, superpowers, frontend-design, cloudflare, humanizer | 13 | none (files only) |
+| `linux-sandbox` | 19 | mattpocock, superpowers, frontend-design, cloudflare, humanizer | 14 | `enabledPlugins`, `permissions.additionalDirectories`, `permissions.deny` |
+| `linux` | 18 | mattpocock, superpowers, frontend-design, cloudflare, humanizer | 13 | `enabledPlugins`, `permissions.additionalDirectories`, `permissions.deny`, `hooks.WorktreeCreate`, `hooks.WorktreeRemove` |
+| `macos` | 19 | mattpocock, cloudflare, humanizer | 13 | `enabledPlugins`, `hooks.WorktreeCreate`, `hooks.WorktreeRemove` |
+| `windows` | 19 | mattpocock, cloudflare, humanizer | 13 | `enabledPlugins`, `hooks.WorktreeCreate`, `hooks.WorktreeRemove` |
+
+### Settings
+
+`{claude}` is the Claude config folder and `{sinter}` the Sinter folder; install fills them in.
+
+| Key | Value | Lists | Why |
+|---|---|---|---|
+| `env.PYTHON_BASIC_REPL` | `"1"` | all but `cloud` | a `python` started with no script exits at once, instead of printing an error without end when no console is attached |
+| `env.SINTER_FABLE_SHARE` | `"100"` | all but `cloud` | the share of the week's Fable allowance after which Sinter moves work off Fable; put your own value in your list's `settings` `env` |
+| `env.CLAUDE_CODE_SUBAGENT_EFFORT` | `"high"` | all but `cloud` | the effort a subagent runs at when its caller names none |
+| `attribution` | `{"commit": "", "pr": "", "sessionUrl": false}` | all but `cloud` | no AI credit line or session link in commits and pull requests |
+| `permissions.allow` | `["Edit(~/.claude/sinter/handoffs/**)"]` | all but `cloud` | sessions write their handoff notes without a prompt |
+| `skillOverrides` | off: diagnosing-bugs, tdd, grill-with-docs; name-only: dataviz, update-config, keybindings-help, fewer-permission-prompts, claude-approvals, schedule, loop, run, workflow-authoring, production-change, project-tracker, project-analysis, project-design, project-report, security-test, redesign-page, routine, private-data | all but `cloud` | off: a skill another installed skill duplicates; name-only: a skill used now and then, listed by name only so its description stays out of every session |
+| `modelSettings` | `autoCompactWindow` 400000 for opus, fable, sonnet, haiku | all but `cloud` | the conversation size at which a session compacts, per model |
+| `outputStyle` | `"Concise"` | all but `cloud` | shorter answers, so fewer output tokens |
+| `permissions.additionalDirectories` | `["{claude}"]` | `linux-sandbox`, `linux` | sessions may edit the Claude config folder, where handoff notes and Sinter's state live |
+| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)"]` | `linux-sandbox`, `linux` | sessions never read Claude Code's stored credentials or prompt history |
+
+### Hooks
+
+Each runs a script Sinter installed, with the Python the machine list names.
+
+| Event | When (matcher): what runs | Lists | Why |
+|---|---|---|---|
+| SessionStart | `compact`, `clear`, `resume`: `hooks/compact-handoff.py`; `startup`: `hooks/sinter-notice.py`, `hooks/compact-handoff.py` | all but `cloud` | after a compaction, `/clear` or resume, feeds the session its handoff note back; at startup, one line when this machine differs from Sinter |
+| SessionEnd | `clear`: `hooks/compact-handoff.py`, `skills/sessions/sessions.py after-clear` | all but `cloud` | on `/clear`, keeps the old conversation's handoff note for the next one |
+| Stop | always: `hooks/knowledge-nudge.py` | all but `cloud` | after web research with nothing recorded, the turn end asks for a record (projects with a knowledge rule only) |
+| PreToolUse | `AskUserQuestion`: `skills/sessions/sessions.py remote --hook` | all but `cloud` | while you are away with Remote Control, a question goes to the board instead of a dialog |
+| PreModelSwitch | `.*fable.*`: `skills/sessions/sessions.py fable --hook` | all but `cloud` | refuses a switch to Fable past the week's Fable share |
+| PermissionRequest | always: `skills/sessions/sessions.py permission --hook` | all but `cloud` | in a project switched to autonomous, refuses a step that would wait on a permission prompt; elsewhere it does nothing |
+| WorktreeCreate | always: `hooks/worktree-create.py` | `linux`, `macos`, `windows` | makes agent worktrees with the path spelled as git spells it (a Windows drive-letter case mismatch made Claude Code refuse them) |
+| WorktreeRemove | always: `hooks/worktree-remove.py` | `linux`, `macos`, `windows` | removes such a worktree only when nothing in it would be lost |
+
+### Marketplaces and plugins
+
+Marketplaces added: these and no others.
+
+- `claude-plugins-official`: Anthropic's official marketplace, `anthropics/claude-plugins-official`.
+- `sinter-mods`: a `directory` marketplace at `{sinter}/mods`.
+
+| Plugin | Default (`settings/shared.json`) | Lists that change it |
+|---|---|---|
+| `superpowers@claude-plugins-official` | on | `linux-sandbox` off, `linux` off |
+| `frontend-design@claude-plugins-official` | on | `linux-sandbox` off, `linux` off |
+| `code-simplifier@claude-plugins-official` | on | `linux-sandbox` off, `linux` off |
+| `claude-security@claude-plugins-official` | off | none |
+| `playwright@claude-plugins-official` | off | none |
+| `claude-code-setup@claude-plugins-official` | off | none |
+| `guard@sinter-mods` | not set | `linux-sandbox` on, `linux` on, `macos` on, `windows` on |
+| `screen-share@sinter-mods` | not set | `linux-sandbox` on, `linux` on, `macos` on, `windows` on |
+| `coordinator@sinter-mods` | not set | `linux-sandbox` on, `linux` on, `macos` on, `windows` on |
+
+VS Code extensions: `anthropic.claude-code`, `sinter.sinter`. Others you have are left alone.
+
+### What you can leave out
+
+Core pieces (skills `sessions`, `new-project`, `knowledge`, `testing`, `backup`; mods `guard`, `coordinator`; the extension `sinter.sinter`): keep them. The session team, its checks and the board rest on them. An install that leaves one out warns once and records it.
+
+Guided setup asks about `attribution` and `modelSettings`. Any other setting leaves with `settings_remove` in your own list, and any list item with `<key>_remove` (Machine lists, below).
+<!-- end generated -->
+
+## Machine lists
+
+`--machine <kind>` takes one of Sinter's lists in `machines/`: `windows`, `macos`, `linux` for a remote Linux host,
+`linux-sandbox` for one whose policy sandboxes Bash and blocks marketplaces, `cloud` for a Claude Code cloud session
+("Claude Code cloud sessions", below). `--machine-file "<file>"` takes your own whole list instead (default
+`"<sinter>/machine.local.json"`, which the guided setup writes). `--root "<folder>"` names your projects folder; it must
+exist, and the install records it. The list's `"python"` is the command the hooks run.
+
+A machine whose policy sandboxes Bash (a Team plan on Linux): docs/linux-team-sandbox.md says which steps run from your
+own terminal. Its CLAUDE.md takes `rules/sandbox.md`. A policy kept on the server leaves nothing to find, so pass
+`--sandbox` to `install` once there.
+
+A kind list holds no profile (the rules that read it keep their generic lines) and no projects folder of yours. Put
+yours in `<sinter>/machine.local.json` (gitignored) with `"base"` naming the kind, and install with `--machine <kind>`:
+the file lies over that list, each key it names replacing the list's (a list whole, an object key by key). Your
+`settings` keep a value of yours over Sinter's, and `settings_remove` leaves one of Sinter's out. `<key>_add` and
+`<key>_remove` add to or drop from the kind's lists (for example `"skills_remove": ["redesign-page"]`), so later
+additions to the kind still reach you. They work only for lists the kind has, and an item named in both ends up
+removed. `install --sandbox` records the sandbox rule there; `adopt` writes a key there when the file names it, else
+into the kind list. `"canary": true` there marks the canary (README, "Updates are proven on one machine first"); leave
+it out everywhere else. An example, placeholders in angle brackets:
 
 ```json
 {
   "base": "windows",
   "root": "<your projects folder>",
-  "profile": {"reviews_code": false, "tier": "full", "languages": ["<language>", "<language>"]},
+  "profile": {"reviews_code": <true or false>, "tier": "<full or standard>", "languages": ["<language>", "<language>"]},
   "vscode_extensions": ["anthropic.claude-code", "sinter.sinter", "<extension id>"],
   "settings": {"permissions": {"additionalDirectories": ["{claude}", "<a scratch folder>"]}}
 }
 ```
 
-The profile is yours: set each value to how you work.
+The profile is yours: set each value to how you work. Left out, a key gets the generic line.
 
-3. `python "<sinter>/sinter.py" install --machine <name> --root "<folder>"` (or `--machine-file`). Read the plan.
-4. `python "<sinter>/sinter.py" install --machine <name> --root "<folder>" --apply` (the plan's `Write it:` line prints it).
-   A file edited on this machine blocks it, and the plan lists each one with two ways out: `--discard <id>` takes
-   Sinter's, and `adopt <id>` keeps this machine's (only after the first install). With your own list, keep a setting
-   of yours by putting your value in the list's `settings`, or leave Sinter's out with `settings_remove`. To keep a
-   Sinter skill you edited, leave it out of `skills`. A local list laid over a kind adds to or drops from the kind's
-   lists with `<key>_add` and `<key>_remove` (for example `"skills_remove": ["redesign-page"]`), so later additions
-   to the kind still reach you. They work only for lists the kind has, and an item named in both ends up removed.
-   Core pieces (skills `sessions`, `new-project`, `knowledge`, `testing`, `backup`; mods `guard`, `coordinator`; the
-   extension `sinter.sinter`): keep them. The session team, its checks and the board rest on them; leave one out only
-   when the user asks, after saying what it loses. Left out anyway, the install warns once and records it.
-   Your own skills, hooks and agents are never touched; after the
-   apply, run `keep-local "<path>"` for each. The apply also installs the VS Code extensions the machine needs
-   (`vscode_extensions`) and lists the others as `extra`: those are yours, never removed for Sinter. `--remove-extension
-   <id>` is for an old Sinter extension the plan names; check first that no other project uses it. The settings set
-   `SINTER_FABLE_SHARE`, the share of the week's Fable allowance after which Sinter moves work off Fable; set your own value in the list's `settings` `env`.
-   The apply checks itself and ends with `Check: pass` or `Check: FAIL`. Its "Reload Window" line can wait: reload once,
-   after step 5. `install` then `--apply` again after a fix, or
-   `sinter.py rollback` then `--apply` to undo the install (it refuses an item you edited since and names it). On a
-   machine other than the canary, `--apply` refuses a commit the canary has not installed cleanly, and the plan says
-   so. Once the canary has installed it and published it (`python sinter.py publish`), `git fetch origin good` lets it
-   through; `--unproven` installs it anyway, only when you mean to.
-5. `claude plugin marketplace add anthropics/claude-plugins-official` (a fresh Claude Code may not know it yet;
-   harmless when added already); `claude plugin marketplace add "<sinter>/mods"`; `claude plugin install guard@sinter-mods`;
-   `claude plugin install coordinator@sinter-mods`; `claude plugin install <each third-party plugin>` the machine
-   enables (`settings/shared.json` `enabledPlugins`). Coordinator with no heavy programs: leave out `--config`.
-   `N userConfig options not yet set` after an install: optional settings, nothing to do now; set one later with
-   `/plugin configure <plugin>`.
-   Then VS Code's "Developer: Reload Window" (or restart open sessions): `/reload-plugins` can miss a new mod.
-   No `claude` command (Claude Code only from the VS Code extension, as on a Mac or a Remote-SSH host): use the
-   extension's own, the newest under `~/.vscode/extensions` (a remote host: `~/.vscode-server/extensions`),
-   `C=$(ls -dt ~/.vscode*/extensions/anthropic.claude-code-*/resources/native-binary/claude | head -n 1)`, then
-   `"$C" plugin ...`; its folder changes with each extension update (`ls -dt`: macOS `sort` may lack `-V`).
-   On Windows the binary is
-   `%USERPROFILE%\.vscode\extensions\anthropic.claude-code-*\resources\native-binary\claude.exe`; in PowerShell,
-   `$C = (Get-ChildItem "$env:USERPROFILE\.vscode\extensions\anthropic.claude-code-*\resources\native-binary\claude.exe" |
-   Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName`, then `& $C plugin ...`.
-   An account whose managed policy limits marketplaces (`strictKnownMarketplaces`) must allow both, a `directory`
-   entry for `"<sinter>/mods"` and `anthropics/claude-plugins-official`: else `marketplace add` and the installs
-   fail ("No external marketplaces are allowed"), and the mods do not run there though install enables them.
-   Such a machine takes the plugins' skills as copies instead: its list names the packs in `third_party` and turns
-   the plugins off (`machines/linux-sandbox.json`); only the packs of plugins `shared.json` turns on, the others (off
-   by default, such as claude-code-setup) the `toolbox` skill sets up per project. Refresh the copies where the plugins are installed:
-   `sinter.py copy-plugins`, then commit `third-party/`. `sinter.py packs` says whether every copy in `third-party/`
-   (plugin copies and the GitHub ones: mattpocock, cloudflare, humanizer) is still its source's current text; install
-   reminds when that check is a week old or found one behind. With no coordinator mod the VS Code session board stays
-   empty: in the coordinator's session run `sessions.py board --publish --loop` as a background command (the board
-   page and its data every two minutes; display only, no wakes, notices or side-bar controls; it ends with the
-   session).
+- `reviews_code`: whether you read code. `true`: at a job's close Claude points you at the diff and the review. `false`:
+  Claude proves work by the checks it ran and never asks you to review code, a spec or a plan. Left out: treated as
+  `false` until you say otherwise.
+- `tier`: which row set of the `agents` rule picks the model for each agent; that rule says which plans each fits.
+  Left out: `standard`.
+- `languages`: the languages Claude may pick for new code. Left out: those the project already uses.
 
-   Where an organization's policy refuses mods a user installs, an administrator can approve them instead:
-   `python sinter.py admin-kit [--out <folder>]` builds a zip to hand over. It holds the mods, the managed settings, and
-   what each mod does and what each policy changes. Check first what the policy sets: `/status`, `/plugin`, and
-   `refused by` lines in a debug log. With only the built-in guard the mods run as they are.
-   Mods already registered from another folder: install does not move them (the settings path alone changes
-   nothing). Note `pluginConfigs` in settings.json first: `claude plugin marketplace remove sinter-mods` deletes the
-   mods' options. Then add and install as above, put `pluginConfigs` back, and `/reload-plugins` in open sessions.
-6. VS Code: step 4 installs Sinter's one extension, `sinter.sinter` (the side bar and the Sinter themes, with JetBrains
-   Mono), with the other extensions, and removes the two old ones it replaces (`cide.claude-board`,
-   `cide.cide-look`); reload each VS Code window. The look sets itself once, only where no theme or chat font was
-   chosen, else pick Sinter in Preferences: Color Theme (`mods/README.md`, "The look"). VS Code on one machine, Claude
-   Code on another (Remote-SSH, any OS either side): the remote host first, steps 1-5 and 7 there, then, when
-   step 4 found no `code` there, `--part board` from a VS Code terminal connected to it; then the VS Code machine,
-   `python "<sinter>/mods/sinter-extension/install.py"`: the extension and the fonts. A remote host's machine list says
-   `"remote": true` and leaves the fonts out (`machines/linux.json`); install there says where they go. An install
-   on the remote host alone installs no fonts: they are drawn, and installed, where the window is.
-7. `python "<sinter>/sinter.py" status` reads clean: done. `recorded but missing here: settings:...` after step 5:
-   that Claude Code rewrote settings.json without a key it does not know (2.1.146 dropped `attribution.sessionUrl`,
-   2.1.296 keeps it). Run step 4 again; a later `claude plugin` command can do it again, so check status
-   after one.
+`additionalDirectories` with `{claude}` lets sessions edit the Claude config folder, where handoff notes and Sinter's
+state live; add your own folders after it.
 
 ## A machine with an older install
 
@@ -138,6 +260,17 @@ plugin cache. After that, rollback is refused and the fix goes forward on the ne
 `migrate --end` takes the files as they are now as the end state, with `--check` and `--accept-loss` as for rollback.
 The old `cide` folders stay until `migrate --clean`, which removes them once a set number of days have passed
 since the end state was taken (`CLEAN_AFTER_DAYS` in `sinterlib/migrate_end.py`); after a clean, rollback is refused. `--rehearse <folder>` runs any of these against a copy.
+
+Old machine list names: a list name Sinter has since renamed installs the list it became, and the plan says so, once
+your local list ("Machine lists") holds that machine's projects folder and profile. Until then install refuses, writes
+nothing and shows the file to write. It refuses the same way while the projects folder would move, unless `--root`
+names the new one.
+
+Step 4 removes the two old extensions `sinter.sinter` replaced, `cide.claude-board` and `cide.cide-look`.
+
+Mods already registered from another folder: install does not move them (the settings path alone changes nothing).
+Note `pluginConfigs` in settings.json first: `claude plugin marketplace remove sinter-mods` deletes the mods' options.
+Then add and install as in step 5, put `pluginConfigs` back, and `/reload-plugins` in open sessions.
 
 ## Claude chat
 
@@ -251,8 +384,8 @@ Problems: open an issue on the repository, and leave out work details.
 
 Each time a Coder workspace starts, `scripts/coder-start.sh` fetches Sinter at one commit into `~/sinter` and runs
 `sinter.py install --machine linux --apply`. Nobody needs to be at a terminal, and the output goes to the script's log in
-Coder. The install never uses sudo and never writes to `/etc`, so managed settings under `/etc/claude-code` stay under
-the template's control.
+Coder. Neither the script nor the install code calls `sudo` (a search finds none; no test checks it yet), so managed
+settings under `/etc/claude-code`, which need root to change, stay under the template's control.
 
 For a template, an administrator copies `scripts/coder-start.sh`, taken at the commit being pinned, into the template
 folder and adds:
@@ -334,7 +467,7 @@ install prints the commands to run there by hand. A code-server in `/tmp/code-se
 workspace. The mods' pane, board and notifications have not been tried in code-server, and Sinter has not been tried on
 WSL or Alpine.
 
-## A second Claude account
+## Optional: a second Claude account on one PC
 
 On Windows you can use two Claude accounts on one PC by running a second VS Code window for the second account. Each
 account keeps its own login, settings, sessions database, board and coordinator.
@@ -359,9 +492,10 @@ A terminal opened in the second window has the variable set, so `sessions.py` th
 database. Run from a terminal of the first window, it reads the first account's database, even on a project the second
 account works on.
 
-## Sessions back after a restart
+## Optional: sessions back after a restart
 
-In a project switched to autonomous, `sessions.py restore` reopens the sessions that were running before the PC
+In a project switched to autonomous (its `CLAUDE.md` has a `## Decisions: autonomous project`
+section), `sessions.py restore` reopens the sessions that were running before the PC
 restarted, with the coordinator last. It reads the list the coordinator keeps in `.claude/session-roles/live.json`, skips
 sessions that are already running and leaves out any not seen for 24 hours. Run it from your own terminal in the project
 folder; add `--dry-run` to see what it would open. In a project that is not autonomous it only prints the list.
