@@ -34,6 +34,7 @@ SCRIPT = re.compile(r'\.(?:py|sh|ps1|js|mjs|cmd|bat)$')
 BACKTICKED = re.compile(r'`([^`]+)`')
 BARE_COMMAND = re.compile(r'\b(?:python3?|pytest|git|npm|npx|node|cargo)\s+[-\w]')
 EXIT_WORD = re.compile(r'\b(?:exit(?:s|ed)?|green|red|pass(?:es|ed)?|fail(?:s|ed)?|succeed(?:s|ed)?)\b', re.IGNORECASE)
+BARE_COMMIT = re.compile(r'\s*commit\.?\s*', re.IGNORECASE)
 SHOWN = 120  # characters of a flagged line shown
 
 
@@ -60,7 +61,8 @@ class Unit:
 def _has_command(body: str) -> bool:
     for span in BACKTICKED.findall(body):
         words = span.split()
-        if words and (words[0] in COMMAND_WORDS or SCRIPT.search(words[0])):
+        if words and (words[0] in COMMAND_WORDS or SCRIPT.search(words[0]) or words[0].startswith('--')
+                      or 'testing.py' in span):  # `--one`, `--since <BASE>`: the plan's runner by its flags
             return True
     return bool(BARE_COMMAND.search(body))
 
@@ -117,6 +119,8 @@ def units(text: str) -> list[Unit]:
         sections = [unit for unit in tasks if unit.title]
     else:
         sections = [unit for unit in sections if not BACKGROUND.match(unit.title)]
+    for unit in sections:  # a bare `commit.` step is bookkeeping, not a requirement
+        unit.items = [item for item in unit.items if not BARE_COMMIT.fullmatch(STEP_LEAD.sub('', item.body, count=1))]
     checked = [unit for unit in sections if unit.items]
     for unit in checked:
         unit.flagged = [item for item in unit.items if proof(item.body) is None]

@@ -31,6 +31,14 @@ def test_a_vague_item_is_flagged(item):
     assert flagged_items(item) == [item]
 
 
+@pytest.mark.parametrize('item', [
+    '- [ ] **Step 4:** green `--one`; targeted `--since <BASE>`.',
+    '- [ ] **Step 5:** commit.',
+])
+def test_a_flag_command_with_an_exit_word_or_a_bare_commit_step_is_not_flagged(item):
+    assert flagged_items(item) == []
+
+
 def test_a_continuation_line_joins_its_item():
     text = '## Item 2\n- New module renders the section\n  into `sinterlib/install_doc.py`\n'
     assert [unit.flagged for unit in testing_done_when.units(text)] == [[]]

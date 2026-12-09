@@ -133,10 +133,34 @@ def test_an_id_opening_a_ledger_line_is_a_finding_without_a_review_entry(closed)
     assert 'RR-m1  NO PROOF' in result.out, result.out
 
 
-def test_unread_review_lines_are_listed(closed):
+def test_unread_review_lines_count_as_not_closed(closed):
     repo, sha = closed
     result = run(repo, 'I1. bug\n- Minor: summary has no DOM test.\n', f'- I1 fixed {sha[:8]}\n')
-    assert result.code == 0 and 'unread' in result.out and 'summary has no DOM test' in result.out, result.out
+    assert result.code == 1 and 'give these an id' in result.out and 'summary has no DOM test' in result.out, result.out
+
+
+def test_a_path_with_a_folder_must_match_a_tracked_path_end(closed):
+    repo, _ = closed
+    result = run(repo, 'M1. nit\n', '- M1 ruling: see docs/bogus/nowhere/tokens.ts\n')
+    assert result.code == 1 and 'MISSING' in result.out, result.out
+
+
+def test_a_fix_line_quoting_a_ruling_word_stays_fixed(closed):
+    repo, _ = closed
+    result = run(repo, 'M6. nit\n', '- M6 fixed: src/tokens.ts says "only if you accept"\n')
+    assert 'M6  NO PROOF: fixed' in result.out, result.out
+
+
+def test_a_negated_fix_never_fixes(closed):
+    repo, sha = closed
+    result = run(repo, 'M2. nit\n', f'- M2 not fixed yet; wrongly blamed {sha[:8]}\n')
+    assert result.code == 1 and 'M2  OPEN' in result.out, result.out
+
+
+def test_a_fix_line_with_an_existing_commit_ignores_a_path_outside_the_repo(closed):
+    repo, sha = closed
+    result = run(repo, 'I1. bug\n', f'- I1 fixed {sha[:8]}: writes sinter/installed.json\n')
+    assert result.code == 0, result.out
 
 
 def test_no_finding_ids_at_all_exits_2(closed):

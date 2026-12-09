@@ -1,6 +1,6 @@
 ---
 name: testing
-description: "Use when giving a project its test map, when a test run flags OVER BUDGET, SLOWER, FELL BACK or CHECK DUE, or as a project's testing role: adopt mode writes .claude/tests.json, check mode is the routine that keeps tests cheap and the map whole."
+description: "Use when giving a project its test map, when a test run flags OVER BUDGET, SLOWER, FELL BACK or CHECK DUE, when checking review findings, done-when lines or subagent models, or as a project's testing role: adopt mode writes .claude/tests.json, check mode is the routine that keeps tests cheap and the map whole."
 ---
 
 # testing: run what a change can affect; reuse a passed run on identical content
@@ -9,10 +9,10 @@ Runner: `python "${CLAUDE_SKILL_DIR}/testing.py"` (`python3` where `python` is a
 Tiers: the `testing` rule.
 
 **Role:** the `tests` session (else the only one) owns `.claude/tests.json`, budgets, slow and flaky tests,
-CI test rules; feature-test findings go to their owners.
+the test lines in its CLAUDE.md, CI test rules; feature-test findings go to their owners.
 
 **Commands:**
-- `testing.py run`: changed paths -> targets -> run or REUSED. Pick one: `--since REF`, `--files P...`, `--full`, `--target NAME...`,
+- `testing.py run`: changed paths -> targets -> run or REUSED. Pick one: `--since REF`, `--files P...`, `--full`, `--target NAME...` (exactly these),
   `--one TARGET TEST` (unrecorded).
   Low priority (`SINTER_TESTS_NORMAL_PRIORITY=1`: normal); a 30 s+ target waits for a free machine. `--fresh` reuses nothing; `--plan`; `--json`; `--no-record`.
 - `testing.py status`: runs, times, slowest, flags (`--json`; `--all`).
@@ -21,10 +21,7 @@ CI test rules; feature-test findings go to their owners.
 - `testing.py sizes`: code files past the line limits (`fileLines`); exit 1 = one new or grown past hard
   (`--since REF`).
 
-**Review checks** (read-only; 1 = flagged):
-- `testing.py findings --review R... --ledger L...`: findings fixed (commit) or ruled (commit, path).
-- `testing.py done-when FILE`: tasks naming no command+exit, file or number.
-- `testing.py models [SESSION]`: subagent model asked vs ran (`--last N`).
+**Review checks** `findings`, `done-when`, `models`: read-only, 1 = flagged; `--help` each.
 
 **Exit codes:** 0 = PASS, REUSED, or NOTHING TO TEST. 1 = a failure or timeout: fix it.
 2 = map error, bad `--since`, nothing changed, NOT COVERED: the reason says.
@@ -35,11 +32,11 @@ paths, argv `command`, `one`, `tier: full`, `inputs`, budgets, `junit`), `no_tes
 `tier: full`: `inputs` wait for the full tier, `paths` still select. Placeholders: `{python}` = the running Python; `{junit}` = the report file
 (`junit: true`); `{node}` = `SINTER_NODE`, else `node` on PATH, else VS Code's runtime (`ELECTRON_RUN_AS_NODE=1`); none found -> CANNOT RUN.
 
-**Record** (per machine): `{claude}/sinter/tests/<repo>/` (`SINTER_TESTS_DIR`). Reuse = same content id within `reuse_max_age_hours`. `SINTER_TESTS_NOW`: test clock, never in a real run.
+**Record** (per machine): `{claude}/sinter/tests/<repo>/` (`SINTER_TESTS_DIR`). Reuse = same content id within `reuse_max_age_hours`. `SINTER_TESTS_NOW`: test clock, never in a real run. Pauses add `kind: paused`; runs `peak_rss_bytes`.
 
 **Flags** -> check mode: OVER BUDGET, SLOWER (1.5x
 recent median), FELL BACK (full_on forced full), CHECK DUE (30 days since `checked`, or a raised flag).
 
-**Modes**:
+**Modes** (read only the job's file):
 1. `${CLAUDE_SKILL_DIR}/adopt.md`: the project has no `.claude/tests.json`.
 2. `${CLAUDE_SKILL_DIR}/check.md`: a flag is raised, or CHECK DUE.

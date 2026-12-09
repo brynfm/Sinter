@@ -2,14 +2,15 @@
 an existing commit or path). Line-based heuristic over markdown:
 - Review files give ids: a line or heading opening with an id (`I1.`, `- M1 (Minor)`, `### I1`, `| T2-M1 |`), or a
   numbered item (`1.`) under a Critical/Important/Minor heading. A finding line with no id (`- Minor: ...`) is unread.
-- Ledger files give fates: each line naming an id (ranges `M2-M6`, `T9-M1..M6`, `T2-M1/M2` expand) with a fix or
-  ruling word; fix word + commit = fixed, else a ruling word = ruled. Commits = 7-12 or 40 hex chars (digit and
+- Ledger files give fates: per run of ids (`I1, I2, M2-M6`, `T9-M1..M6`, `T2-M1/M2` expand) the word right after
+  it (fixed / ruling, accepted, rejected, deferred, no action), else the last such word before it (`Fixes A: <sha>
+  (I1)`, `Ruling: ...`); `not fixed`, `to fix`, `unfixed` never fix. Commits = 7-12 or 40 hex chars (digit and
   letter). Paths = names with a known extension, a trailing `/` or a drive; resolved from the ledger's folder, its
-  repo root, the working repo, else as a tracked file's path end or name. A named commit or a path with a folder
-  that resolves nowhere -> MISSING; a bare name found nowhere is a word.
-Limits: one physical line = one fate, its ids share it (a summary line listing ids beside a fix word counts); the
-shown ref is the line's first; ids are not scoped (a ledger reusing I1 for two reviews mixes them); a review's `M1`
-never matches a ledger's `T2-M1`."""
+  repo root, the working repo, else as a tracked file's path end (a bare name: any folder). A named commit, or a
+  path with a folder on a line with no existing commit, that resolves nowhere -> MISSING; a bare name is a word.
+- A review line naming a severity but no id is unread: it counts as not closed.
+Limits: refs are per line (every claim on a line shares them; the shown ref is the first); ids are not scoped (a
+ledger reusing I1 for two reviews mixes them); a review's `M1` never matches a ledger's `T2-M1`."""
 from __future__ import annotations
 
 import argparse
@@ -34,6 +35,11 @@ UNNAMED = re.compile(r'^\s*(?:[-*+]\s+)?(?:\*\*)?(?:critical|important|minor)\b(
 RULED = re.compile(r"\b(?:rul(?:ed|ing)|accept(?:ed|s)?|reject(?:ed|s)?|defer(?:red|s)?|no[ -](?:action|change)|"
                    r"won'?t fix)\b", re.IGNORECASE)
 FIXED = re.compile(r'\bfix(?:ed|es)?\b', re.IGNORECASE)
+FATE_WORD = re.compile(f'{FIXED.pattern}|{RULED.pattern}', re.IGNORECASE)
+NEGATED = re.compile(r'\b(?:not|un)\s*$', re.IGNORECASE)  # `not fixed`: searched up to the fate word
+NEGATIONS = frozenset({'not', 'unfixed', 'to', 'still', 'needs', 'pending', 'unruled'})
+GROUP_GAP = re.compile(r'(?:[\s,/+&]|\band\b)*')
+AFTER = re.compile(r"[\s:" + EN_DASH + chr(0x2014) + r"-]*([A-Za-z']+)(?:\s+([A-Za-z']+))?")
 COMMIT = re.compile(r'(?<![\w/-])([0-9a-f]{7,40})(?![\w/-])')
 COMMIT_LENGTHS = (*range(7, 13), 40)  # short or full sha; an agent id (17) is neither
 
@@ -157,8 +163,8 @@ class Resolver:
             return True
         if relative.endswith('/'):  # a folder: some tracked file sits in a folder of that path end
             return any(('/' + path).find('/' + relative) >= 0 for path in self.tracked())
-        name = relative.rsplit('/', 1)[-1]
-        return any(path == relative or path.endswith('/' + relative) or path.rsplit('/', 1)[-1] == name
+        bare = '/' not in relative  # a name alone may match any folder; a token with a folder must match its path end
+        return any(path == relative or path.endswith('/' + relative) or (bare and path.rsplit('/', 1)[-1] == relative)
                    for path in self.tracked())
 
 
@@ -173,21 +179,58 @@ def ledger_fates(text: str, where: str, resolver: Resolver) -> tuple[dict[str, l
     opening: list[str] = []
     for number, line in enumerate(text.splitlines(), 1):
         opening.extend(item for item in _opening_ids(line) if item not in opening)
-        named = ids_in(line)
-        commits = commits_in(line)
-        fixed, ruled = FIXED.search(line), RULED.search(line)
-        kind = 'fixed' if fixed and (commits or not ruled) else 'ruled' if ruled else None
-        if kind is None or not named:
+        claims = []
+        for start, end in _id_groups(line):
+            after = AFTER.match(line, end)
+            kind = _fate_after(*after.groups()) if after else None
+            kind = _fate_before(line[:start]) if kind is None else kind
+            if kind in ('fixed', 'ruled'):
+                claims.append((ids_in(line[start:end]), kind))
+        if not claims:
             continue
-        missing = [sha for sha in commits if not resolver.commit(sha)]
+        commits = commits_in(line)
+        existing = [sha for sha in commits if resolver.commit(sha)]
+        missing = [sha for sha in commits if sha not in existing]
         named_paths = paths_in(line)
         paths = [path for path in named_paths if resolver.path(path)]
-        # A bare name found nowhere (`live.json`, a runtime file) is a word; one with a folder must exist.
-        missing += [path for path in named_paths if path not in paths and ('/' in path or DRIVE.match(path))]
-        fate = Fate(f'{where}:{number}', kind, [sha for sha in commits if sha not in missing], paths, missing)
-        for item in named:
-            fates.setdefault(item, []).append(fate)
+        if not existing:  # beside an existing commit an unresolved path is a word (a runtime file, another repo)
+            # A bare name found nowhere (`live.json`) is a word; one with a folder must exist.
+            missing += [path for path in named_paths if path not in paths and ('/' in path or DRIVE.match(path))]
+        for named, kind in claims:
+            fate = Fate(f'{where}:{number}', kind, existing, paths, missing)
+            for item in named:
+                fates.setdefault(item, []).append(fate)
     return fates, opening
+
+
+def _id_groups(line: str) -> list[list[int]]:
+    """[start, end] of each run of ids (`I1, I2, M2-M6`, `T2-M1/M2`)."""
+    groups: list[list[int]] = []
+    for match in ID.finditer(line):
+        if groups and GROUP_GAP.fullmatch(line, groups[-1][1], match.start()):
+            groups[-1][1] = match.end()
+        else:
+            groups.append([match.start(), match.end()])
+    return groups
+
+
+def _fate_after(first: str, second: str | None) -> str | None:
+    """The fate the word right after the ids gives: 'fixed', 'ruled', 'none' (negated), None (no fate word)."""
+    word = first.lower()
+    if word == 'no':
+        return 'ruled' if (second or '').lower() in ('action', 'change') else 'none'
+    if word in NEGATIONS:
+        return 'none'
+    return 'fixed' if FIXED.fullmatch(word) else 'ruled' if RULED.fullmatch(word) else None
+
+
+def _fate_before(head: str) -> str | None:
+    """The last fate word before the ids (`Fixes A: <sha> (I1)`, `Ruling: T2-M4 ...`), unless negated."""
+    kind = None
+    for match in FATE_WORD.finditer(head):
+        negated = NEGATED.search(head, 0, match.start())
+        kind = None if negated else 'fixed' if FIXED.fullmatch(match.group(0)) else 'ruled'
+    return kind
 
 
 def verdict(finding: str, fates: list[Fate]) -> Verdict:
@@ -255,7 +298,10 @@ def command(args: argparse.Namespace) -> int:
         print(f'{item.finding}  {item.state} {item.detail}' if item.closed else f'{item.finding}  {item.state}: {item.detail}')
     for name, number, text in unread:
         print(f'unread (no id, not checked): {name}:{number} {text[:120]}')
+    if unread:
+        print(f'findings: {len(unread)} review lines name no id: give these an id (I1, M2) and a ledger line each')
     still = [item for item in verdicts if not item.closed]
     print(f'findings: {len(verdicts) - len(still)} of {len(verdicts)} closed' +
-          (f'; {len(still)} not: ' + ', '.join(item.finding for item in still) if still else ''))
-    return 1 if still else 0
+          (f'; {len(still)} not: ' + ', '.join(item.finding for item in still) if still else '') +
+          (f'; {len(unread)} unread' if unread else ''))
+    return 1 if still or unread else 0

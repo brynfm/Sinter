@@ -81,6 +81,11 @@ def test_an_unknown_request_reports_what_ran_only(repo, project):
     assert result.code == 0 and 'a1  ?  claude-opus-5-5' in result.out, result.out
 
 
+def test_a_model_the_call_did_not_name_is_marked_default(repo, project):
+    write_agent(project, 'a1', ['claude-haiku-5-5'], {'model': 'claude-haiku-5-5', 'modelNotNamed': True})
+    assert 'a1  claude-haiku-5-5 (default)  claude-haiku-5-5  ok' in repo.cli('models').out
+
+
 def test_synthetic_entries_are_not_a_model(repo, project):
     write_agent(project, 'a1', ['claude-opus-5-5', '<synthetic>'], {'model': 'opus'})
     result = repo.cli('models')
