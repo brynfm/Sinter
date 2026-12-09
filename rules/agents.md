@@ -54,6 +54,7 @@ Review rounds:
 - A fix proves itself: its test fails first, then passes, and the targeted tests for its change are green; the controller
   reads the report and run record, runs tests only when the code changed since. Re-review only as the table says.
 - The final review reads the ledger; ONE fix pass closes its findings and every ledger Minor, and ends with the full tier (a key gate). No re-review, no second wave. Ledger empty at the end.
+- A job closes only when `testing.py findings --review <review files> --ledger <ledger>` exits 0: every finding fixed or ruled.
 
 Agent type: builder, task review, re-review -> `lean-worker` (file, search and shell tools only). `general-purpose` when the job needs a skill, MCP, the web or nested agents, or the session started before
 the type was installed.
