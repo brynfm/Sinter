@@ -48,9 +48,9 @@ Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, 
    `inputs` only wait for the full tier; give its cheap drift check (pins, lists) a target of its own.
    A catch-all target (the tests no named target claims) takes `"fallback": true`: a changed path selects it
    only when no other target matches that path; its paths still count as mapped.
-   A check every change needs (secret scan, licence header) takes `"always": true`: any changed path in its `paths`
-   (default all) selects it; it never counts as mapping a path, so check-map still lists unmapped files. Never
-   `paths: ["**"]` for this.
+   A check every change needs (secret scan, licence header) takes `"always": true`: any changed path it reads
+   (`paths`, default all, plus `inputs`) selects it; it never counts as mapping a path, so check-map still lists
+   unmapped files. Never `paths: ["**"]` for this.
 9. CLAUDE.md "Done"/gates lines: targeted per task (`testing.py run --since <BASE>`), full at key gates
    (`testing.py run --full`), the record replaces re-runs.
 10. A project with its own router (a gate script that picks gates from the change) keeps it: the map names its gate

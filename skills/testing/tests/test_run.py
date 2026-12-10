@@ -488,6 +488,34 @@ def test_a_docs_commit_after_a_full_run_reruns_only_the_always_target(project):
     assert line_of('REUSED', 'a', again.out) and line_of('REUSED', 'b', again.out), again.out
 
 
+def test_a_docs_commit_after_a_full_command_run_reruns_it_when_it_covers_an_always_target(project):
+    # j301 review I1: docs leave the full id alone; the always target's own id must stop a whole reuse.
+    project.repo.write('tools/scan.py', script('scan'))
+    project.data['targets'].append({'name': 'scan', 'command': ['{python}', 'tools/scan.py'], 'always': True})
+    with_full_command(project, 'all')
+    first = project.run('--full')
+    assert first.code == 0 and project.ran() == ['full'], first.out
+    project.repo.write('docs/x.md', 'a secret maybe\n')
+    project.repo.commit()
+    again = project.run('--full')
+    assert again.code == 0 and line_of('REUSED', 'full', again.out) is None, again.out
+    assert project.ran() == ['full', 'full']
+
+
+def test_an_always_target_with_its_own_paths_is_selected_by_what_it_reads(project):
+    # j301 review M2: explicit paths plus inputs: a changed input selects it, a path outside both does not.
+    project.repo.write('tools/scan.py', script('scan'))
+    project.data['targets'].append({'name': 'scan', 'command': ['{python}', 'tools/scan.py'], 'always': True,
+                                    'paths': ['src/**'], 'inputs': ['cfg/x']})
+    project.set_map()
+    project.repo.commit()
+    for changed in ('src/m.py', 'cfg/x'):
+        plan = project.run('--files', changed, '--plan')
+        assert line_of('RUN', 'scan', plan.out), (changed, plan.out)
+    docs = project.run('--files', 'docs/x.md', '--plan')
+    assert line_of('RUN', 'scan', docs.out) is None, docs.out
+
+
 def _junit_cases(cases: str) -> str:
     """A script body writing a JUnit report holding `cases` to argv[1]."""
     xml = '<testsuites><testsuite name="s">' + cases + '</testsuite></testsuites>'
@@ -510,6 +538,8 @@ def test_an_all_skipped_junit_passes_but_says_nothing_proven_and_is_never_reused
     first = project.run('--since', 'HEAD')
     assert first.code == 0 and 'all skipped: nothing proven' in (line_of('PASS', 'a', first.out) or ''), first.out
     assert project.lines()[-1]['passed'] is True and project.lines()[-1]['reason'] == 'all skipped'
+    status = json.loads(project.repo.cli('status', '--json').out)  # j301 review M3: a reviewer reads it here
+    assert status['targets']['a']['last']['reason'] == 'all skipped', status['targets']['a']
     again = project.run('--since', 'HEAD')
     assert again.code == 0 and line_of('REUSED', 'a', again.out) is None and project.ran() == ['a', 'a'], again.out
 
@@ -521,6 +551,22 @@ def test_an_all_skipped_target_is_left_out_of_a_full_line_and_reruns(project):
     assert first.code == 0 and 'a' not in project.lines()[-1]['covers_ids'], first.out
     again = project.run('--full')
     assert again.code == 0 and project.ran() == ['a', 'b', 'a'] and line_of('REUSED', 'b', again.out), again.out
+
+
+def test_an_all_skipped_full_command_is_never_reused_whole(project):
+    # j301 review M2: the full line takes the full command's `all skipped` reason, so the next --full runs it again.
+    data = copy.deepcopy(project.data)
+    data['full'] = {'command': ['{python}', 'ci/full.py', '{junit}'], 'covers': 'all', 'budget_minutes': 5,
+                    'junit': True}
+    data['full_on'] = ['ci/**']
+    project.set_map(data)
+    project.repo.write('ci/full.py', script('full', body=_junit_cases(SKIPPED_CASE)))
+    project.repo.commit()
+    first = project.run('--full')
+    assert first.code == 0 and project.lines()[-1]['reason'] == 'all skipped', first.out
+    again = project.run('--full')
+    assert again.code == 0 and line_of('REUSED', 'full', again.out) is None, again.out
+    assert project.ran() == ['full', 'full']
 
 
 def test_a_junit_with_one_skipped_and_one_passed_is_a_normal_pass(project):

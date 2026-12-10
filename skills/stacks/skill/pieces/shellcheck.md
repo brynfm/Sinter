@@ -34,8 +34,8 @@ description: Lint every shell script as a project test: shellcheck found by env,
 - A comment line starting `# shellcheck <word>` is parsed as a directive (SC1072/SC1073) -> write
   `# Runs the shellcheck tool ...` (a server platform repo, 2026-12).
 - SKIP exits 0 -> recorded as a pass -> REUSED after the tool is installed, so the lint never ran -> a
-  `tool_versions` entry printing the tool's version or `none` (testing skill, adopt.md step 3); a JUnit report of
-  all skipped tests is never reused (a server platform repo, 2026-12).
+  `tool_versions` entry printing the tool's version or `none` (a server platform repo, 2026-12). The testing skill
+  (adopt.md step 3) gives this rule, and never reuses a JUnit report of only skipped tests.
 - Sourced helpers: `# shellcheck source=<path>` directives, else SC1091 on every `source` (a server platform repo, 2026-12).
 
 ## Proven by
