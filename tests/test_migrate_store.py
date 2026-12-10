@@ -406,6 +406,23 @@ def test_move_bulk_merge_keeps_newer(tmp_path):
     assert BulkList(stamp).moves() == []
 
 
+def test_move_bulk_merge_never_enters_a_link(tmp_path):
+    """Review T9-M7: merging into an existing new bulk folder never moves files out of a linked child (a foreign
+    folder emptied) nor into a linked target child (foreign files written): both stay as they are, left beside."""
+    source, target = tmp_path / 'oldp' / 'tests', tmp_path / 'newp' / 'tests'
+    foreign_out, foreign_in = tmp_path / 'elsewhere' / 'out', tmp_path / 'elsewhere' / 'in'
+    _write(foreign_out / 'f.jsonl', 'foreign, linked from old')
+    _write(foreign_in / 'g.jsonl', 'foreign, linked from new')
+    _write(target / 's1' / 'r.jsonl', 'new s1')
+    _link_folder(foreign_out, source / 's1')
+    _write(source / 's2' / 'h.jsonl', 'old s2')
+    _link_folder(foreign_in, target / 's2')
+    move_bulk(source, target, BulkList(tmp_path / 'stamp' / STAMP))
+    assert sorted(path.name for path in foreign_out.iterdir()) == ['f.jsonl']
+    assert sorted(path.name for path in foreign_in.iterdir()) == ['g.jsonl']
+    assert not (target / 's1' / 'f.jsonl').exists() and (source / 's2' / 'h.jsonl').is_file()
+
+
 def test_bulk_paths_cover_every_llama_folder(old_home):
     old, new = old_home.local / OLD_STATE, old_home.local / NEW_STATE
     bulk = bulk_in('local', old)
