@@ -24,6 +24,11 @@ CONFINED_PREFIXES = ('test_migrate', 'test_rename_map', 'test_old_names', 'test_
 ROOT_VARIABLES = ('CLAUDE_CONFIG_DIR', 'USERPROFILE', 'HOME', 'LOCALAPPDATA', 'APPDATA')
 REFUSED_PROGRAMS = frozenset({'claude', 'code', 'code-insiders', 'agy', 'antigravity', 'schtasks'})
 SHELLS = frozenset({'cmd', 'powershell', 'pwsh', 'sh', 'bash', 'zsh', 'dash'})  # their arguments are command text
+LAUNCHERS = frozenset({'env', 'npx', 'nohup', 'sudo'})  # each runs a program an argument names (review T1-N2)
+# os functions that start a program without Popen -> index of their program path (argv follows it); os.spawnl and
+# os.execl* reach these through os's own globals
+OS_LAUNCHES = {'spawnv': 1, 'spawnve': 1, 'spawnvp': 1, 'spawnvpe': 1, 'execv': 0, 'execve': 0, 'execvp': 0,
+               'execvpe': 0, 'posix_spawn': 0, 'posix_spawnp': 0}
 TOOL_WORDS = re.compile(r'(?<![\w.-])(?:' + '|'.join(sorted(map(re.escape, REFUSED_PROGRAMS), key=len, reverse=True))
                         + r')(?=\.(?:exe|cmd|bat|com|ps1)\b|[^\w./\\-]|$)')
 # After a product env prefix (helpers.env_prefixes(), old and new): each names a state file or folder in the shipped
@@ -137,6 +142,8 @@ def refused_programs(args, executable=None) -> list[str]:
         parts = [os.fsdecode(part) for part in args]
         commands = [' '.join(parts[1:])] if parts and _stem(parts[0]) in SHELLS else []
     stems = ([_stem(os.fsdecode(executable))] if executable else []) + ([_stem(parts[0])] if parts else [])
+    if parts and _stem(parts[0]) in LAUNCHERS:  # `env X=1 claude`, `npx code`: every argument's stem
+        stems += [_stem(part) for part in parts[1:]]
     return [stem for stem in stems if stem in REFUSED_PROGRAMS] + [word for text in commands
                                                                     for word in command_words(text)]
 
@@ -151,6 +158,14 @@ def _guarded(original):
         _refuse(refused_programs(args, executable), args)
         return original(self, args, executable, *rest, **named)
     return execute_child
+
+
+def _guarded_launch(original, path_index: int):
+    def launch(*args, **named):
+        path, argv = args[path_index], args[path_index + 1] if len(args) > path_index + 1 else ()
+        _refuse(refused_programs([os.fsdecode(part) for part in argv], path), (path, argv))
+        return original(*args, **named)
+    return launch
 
 
 def _guarded_system(original):
@@ -195,6 +210,9 @@ def confined(monkeypatch, base: Path, registry, env_prefixes: tuple[str, ...],
     monkeypatch.setattr(Path, 'home', classmethod(lambda cls: home))
     monkeypatch.setattr(subprocess.Popen, '_execute_child', _guarded(subprocess.Popen._execute_child))
     monkeypatch.setattr(os, 'system', _guarded_system(os.system))
+    for name, path_index in OS_LAUNCHES.items():
+        if hasattr(os, name):
+            monkeypatch.setattr(os, name, _guarded_launch(getattr(os, name), path_index))
     if hasattr(os, 'startfile'):
         monkeypatch.setattr(os, 'startfile', _guarded_startfile(os.startfile))
     with font_registry_kept(registry):

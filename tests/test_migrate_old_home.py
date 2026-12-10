@@ -213,6 +213,27 @@ def test_subprocess_guard_reads_shell_commands(command, tmp_path):
                        timeout=30)
 
 
+@pytest.mark.parametrize('command', [['env', 'claude', '--version'], ['env', 'X=1', 'code', '.'],
+                                     ['npx', 'code', '.'], ['/usr/bin/env', 'agy']])
+def test_subprocess_guard_reads_launcher_arguments(command, tmp_path):
+    """Review T1-N2: a launcher (env, npx) runs its argument: that program is refused too."""
+    missing = tmp_path / 'missing.exe'  # a guard miss fails on this missing program: the tool never starts
+    with pytest.raises(RuntimeError, match='refused'):
+        subprocess.run(command, executable=str(missing), capture_output=True, timeout=30)
+
+
+@pytest.mark.parametrize('name', ['spawnv', 'spawnl', 'execv', 'execl'])
+def test_os_spawn_and_exec_refuse_listed_tools(name, tmp_path):
+    """Review T1-N2: os.spawn* and os.exec* start programs without Popen: the guard covers them too."""
+    missing = str(tmp_path / 'claude.exe')  # missing: a guard miss fails on the file, nothing starts or is replaced
+    launch = getattr(os, name)
+    with pytest.raises(RuntimeError, match='refused'):
+        if name.startswith('spawn'):
+            launch(os.P_WAIT, missing, *((['claude', '--version'],) if name == 'spawnv' else ('claude', '--version')))
+        else:
+            launch(missing, *((['claude', '--version'],) if name == 'execv' else ('claude', '--version')))
+
+
 def test_subprocess_guard_lets_others_run():
     assert subprocess.run([sys.executable, '-c', 'print(1)'], capture_output=True, timeout=60).stdout.strip() == b'1'
 
