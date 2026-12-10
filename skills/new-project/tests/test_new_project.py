@@ -684,3 +684,20 @@ def test_chat_steps_carry_dependency_licences_and_the_manifest_field():
     for mark in ('UNLICENSED', 'PEP 639', 'pyproject.toml: none, no field', 'SPDX-License-Identifier',
                  '`.license` sidecar'):
         assert mark in step4, mark
+
+
+def test_chat_variant_writes_licence_from_the_packed_text():
+    # Spec B8: chat has no design-phase.md and no shell skill, so its steps carry the licence rules
+    chat = flat(CHAT_VARIANT.read_text(encoding='utf-8'))
+    step1 = chat[chat.index('1. **Design document:**'):chat.index('2. **Stack:**')]
+    step3 = chat[chat.index('3. **Scaffold**'):chat.index('4. **First plan')]
+    in_chat = chat[chat.index('## In chat'):chat.index('## In Claude Code')]
+    for mark in ('only when it will be shared', "the stacks skill's licences piece", 'holder: the name the user gives',
+                 'never inferred', 'none (all rights reserved)', 'else none (all rights reserved)',
+                 'employer or client'):
+        assert mark in step1, mark
+    for mark in ('`<skill folder>/licences/<SPDX id>.txt`', 'byte for byte', 'Required Notice:', '`LICENSES/<id>.txt`',
+                 '`<file>.license`', "never the skill's own LICENSE.txt", 'Open questions',
+                 'README licence section'):
+        assert mark in step3, mark
+    assert '`LICENSE` (copied from the packed licence text) goes in the zip' in in_chat

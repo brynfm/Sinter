@@ -22,6 +22,13 @@ Order, whatever the surface:
      reply.
    - Names: a `code name` (lowercase letters and digits; folder, repo, modules, file names) and a `product name`
      (asked after what and who); never the product name in a file, folder or identifier name.
+   - Licence (How, right after how it reaches people): asked once, only when it will be shared, published or
+     open-sourced. Offer the stacks skill's licences piece recommendation for the kind, one line why; the holder is
+     asked with it and the line reads holder: the name the user gives (own, pen or company name), never inferred from
+     an account or the machine. Private: no question; the line is none (all rights reserved) and why. Work or client:
+     no open licence unless the employer or client has decided one and named licence and holder; a side project on
+     employer time or equipment: ask the employer first (not legal advice). One page: user said shared -> the
+     recommendation drafted, marked recommended, holder a placeholder; else none (all rights reserved).
    - Never invent: no answer goes to Open questions.
    - End: your own pass for contradictions, then your own separate review pass (no agents here; say so), a
      one-screen playback and the user's yes; the status line then reads `Status: v1 agreed <date>`. The design
@@ -43,6 +50,15 @@ Order, whatever the surface:
    keeps its original title), with the `.gitattributes` line `docs/design/source/** -text`,
    unless the user calls it confidential or it is very large; confidential ->
    `docs/design/design.md` stays out of git too.
+   Licence files from the document's Licence line; a licence file already in a brought project: nothing written,
+   the line records it. One id: `LICENSE` copied byte for byte from `<skill folder>/licences/<SPDX id>.txt` by a
+   shell copy (cp), never retyped, never the skill's own LICENSE.txt at the skill folder's root; MIT: then fill its
+   `Copyright (c) <year> <copyright holders>` line only; PolyForm Noncommercial: `LICENSE` = the line
+   `Required Notice: Copyright <year> <holder>`, a blank line, then the text unchanged; GPL and AGPL: the text
+   serves -only and -or-later alike. Code and assets differ: `LICENSES/<id>.txt` per id (verbatim copies, no root
+   `LICENSE`), SPDX headers in files that take comments, a `<file>.license` sidecar for each file that cannot. No
+   shipped text for the id or no holder named: no file, one Open questions line. none (all rights reserved): no
+   file. The README licence section as the README template says.
 4. **First plan = walking skeleton + gates:** the thinnest end-to-end path (the target = the document's Scope: first
    build) plus gate scripts (build, test, run check)
    that exit non-zero on failure, print only failures and a summary naming their log, and pass. The test gate keeps
@@ -80,6 +96,8 @@ No repository here: build the scaffold in the sandbox and hand it over as one zi
 - Make the project folder in the sandbox: every template filled (step 3), and for a code project the walking
   skeleton's files with their gate scripts (no code: the checkers its branch names). Run what the sandbox can run (the gate scripts, the tests) and report each result; what it
   cannot run is unverified.
+- Licence (step 3): `LICENSE` (copied from the packed licence text) goes in the zip, or `LICENSES/` for two
+  licences.
 - Zip the folder into the outputs folder and name it in the reply, with the first commands the user runs after
   unzipping (`git init`, the gates).
 
