@@ -662,12 +662,12 @@ test('a second click while state runs, or just after the conversation opened, op
 test('a session not on the board as closed, or open in a Claude tab here, is refused before state runs', () => {
   const v = ready(closedBoard())
   v.say({ type: 'reopen', id: GUNS })
-  fake.tabs = [['weapons', 'mainThreadWebview-claudeVSCodePanel']]
+  fake.tabs = [['weapons', 'mainThreadWebview-claudeVSCodePanel'], ['weap…', 'mainThreadWebview-claudeVSCodePanel']]
   v.say({ type: 'reopen', id: LOST })
   v.say({ type: 'reopen', id: 'not an id' })
   assert.deepEqual(fake.execs, [])
   assert.deepEqual(fake.status, ['That session is not on the board as closed: look again.',
-    'weapons is open in this window already.'])
+    'More than one Claude tab here could be weapons: bring its tab to the front by hand.'])
 })
 
 // ---- Close (j161 Part 3): one idle session's Claude tab, after a fresh sessions.py board --json says it may close ----
@@ -897,6 +897,9 @@ test('where no change events come (a network drive, WSL on a Windows disk), the 
 // ---- The coordinator's reopen ask (j161): reopen.json, claimed by renaming it to reopen.claimed.json ------------------
 
 const CLAUDE_TAB = 'mainThreadWebview-claudeVSCodePanel'
+// j433: one tab of its name is a restored tab to revive; two that could be it are refused before state
+const TWO_TABS = [['weapons', CLAUDE_TAB], ['weap…', CLAUDE_TAB]]
+const TWO_TABS_WHY = 'More than one Claude tab here could be weapons: bring its tab to the front by hand.'
 const reopenFile = () => path.join(dashboard(), 'reopen.json')
 const claimedFile = () => path.join(dashboard(), 'reopen.claimed.json')
 const writeReopen = (id, at = new Date().toISOString()) => {
@@ -987,7 +990,7 @@ test('a reopen ask for a session whose conversation file is gone, open here alre
   writeReopen(LOST)
   fake.foldersChanged()
   writeBoard(closedBoard())
-  fake.tabs = [['weapons', CLAUDE_TAB]]
+  fake.tabs = TWO_TABS
   writeReopen(LOST)
   fake.foldersChanged()
   fake.tabs = []
@@ -1072,11 +1075,11 @@ test('j365: another window holds the lock: after state, nothing opens, said; the
 test('j427: an asked reopen refused before state (open here) or by state (running) writes why by the claim\'s id and at', () => {
   writeBoard(closedBoard())
   const at = new Date().toISOString()
-  fake.tabs = [['weapons', CLAUDE_TAB]]
+  fake.tabs = TWO_TABS
   fs.writeFileSync(reopenFile(), JSON.stringify({ id: LOST, at }))
   fake.foldersChanged()
   assert.deepEqual(fake.execs, [])
-  assert.deepEqual(withoutMoment(refusalOf()), { id: LOST, at, refused: 'weapons is open in this window already.' })
+  assert.deepEqual(withoutMoment(refusalOf()), { id: LOST, at, refused: TWO_TABS_WHY })
   assert.deepEqual(JSON.parse(fs.readFileSync(claimedFile(), 'utf8')), { id: LOST, at })
   fake.tabs = []
   fake.answer = { error: Object.assign(new Error('exit 1'), { code: 1 }), stdout: 'running\n' }
@@ -1134,13 +1137,13 @@ test('j427: a click refused (lock held, open here, state) writes nothing into a 
   holdLock(LOST)
   v.say({ type: 'reopen', id: LOST })
   fs.rmSync(lockFolder(LOST), { recursive: true })
-  fake.tabs = [['weapons', CLAUDE_TAB]]
+  fake.tabs = TWO_TABS
   v.say({ type: 'reopen', id: LOST })
   fake.tabs = []
   fake.answer = { error: Object.assign(new Error('exit 1'), { code: 1 }), stdout: 'running\n' }
   v.say({ type: 'reopen', id: LOST })
   assert.deepEqual(fake.ran, [])
-  assert.deepEqual(fake.status, ['weapons is being opened in another window.', 'weapons is open in this window already.',
+  assert.deepEqual(fake.status, ['weapons is being opened in another window.', TWO_TABS_WHY,
     'weapons is running somewhere: not opened here.'])
   assert.equal(fs.readFileSync(claimedFile(), 'utf8'), text)
   assert.equal(fs.existsSync(refusedFile()), false)
@@ -1155,9 +1158,9 @@ test('j427 review m1: an ask while this window holds its own reopen of the sessi
   assert.deepEqual(fake.execs, [])
   assert.deepEqual(fake.status, ['weapons is being opened in this window already.'])
   assert.equal(withoutMoment(refusalOf()).refused, 'weapons is being opened in this window already.')
-  fake.tabs = [['weapons', CLAUDE_TAB]] // its tab here by now: that reason instead
+  fake.tabs = TWO_TABS // two tabs here by now: that reason instead
   askReopen()
-  assert.equal(withoutMoment(refusalOf()).refused, 'weapons is open in this window already.')
+  assert.equal(withoutMoment(refusalOf()).refused, TWO_TABS_WHY)
 })
 
 test('j427 review m1: a stale ask is claimed, opens nothing, and says how old it was; one from ahead says so', () => {
@@ -1185,7 +1188,7 @@ test('j427 review m1: an ask with no board data to read says why', () => {
 
 test('j427 review m2: a refusal whose write is refused (Python reading it) is tried once more; failing again, its temp goes', async () => {
   writeBoard(closedBoard())
-  fake.tabs = [['weapons', CLAUDE_TAB]]
+  fake.tabs = TWO_TABS
   const realRename = fs.renameSync
   let refuse = 1
   try {
@@ -1196,7 +1199,7 @@ test('j427 review m2: a refusal whose write is refused (Python reading it) is tr
     askReopen()
     assert.equal(fs.existsSync(refusedFile()), false)
     await new Promise(r => setTimeout(r, 400))
-    assert.equal(withoutMoment(refusalOf()).refused, 'weapons is open in this window already.')
+    assert.equal(withoutMoment(refusalOf()).refused, TWO_TABS_WHY)
     fs.rmSync(refusedFile())
     refuse = 2
     askReopen()
@@ -3008,4 +3011,80 @@ test('a terminal whose process id an opened one had, under another name, is neve
   fake.activeTerminalChanged(stranger)
   await settleOpened()
   assert.equal(fs.existsSync(seenFile()), false)
+})
+
+// ---- j433: a Claude tab Claude Code restored after a VS Code restart, its session not running, is revived ------------
+const { REOPEN_HOLD_MS } = require('../board.js')
+const RESTORED_DID_NOT_START = "weapons's restored tab did not start: close it, then reopen weapons."
+
+test('j433: a reopen click on a closed session with its restored tab here brings that tab to the front, no new open', async () => {
+  const v = ready(closedBoard())
+  fake.tabs = [['notes', NOTES, 1], ['weapons', CLAUDE_TAB, 2]]
+  fake.front = 'notes'
+  v.say({ type: 'reopen', id: LOST })
+  await tick()
+  assert.deepEqual(fake.execs.map(([, args]) => args.slice(1)), [['state', LOST]])
+  assert.deepEqual(fake.ran, [['workbench.action.focusSecondEditorGroup'], ['workbench.action.openEditorAtIndex', 0]])
+  assert.deepEqual([fake.front, fake.frontColumn], ['weapons', 2])
+  assert.deepEqual(fake.status, [])
+  assert.deepEqual(fake.closed, []) // j169: never closed here
+})
+
+test('j433: the restored tab of a session state calls running keeps the refusal: nothing brought forward', () => {
+  const v = ready(closedBoard())
+  fake.tabs = [['weapons', CLAUDE_TAB]]
+  fake.answer = { error: Object.assign(new Error('exit 1'), { code: 1 }), stdout: 'running\n' }
+  v.say({ type: 'reopen', id: LOST })
+  assert.equal(fake.execs.length, 1)
+  assert.deepEqual(fake.ran, [])
+  assert.deepEqual(fake.status, ['weapons is open in this window already.'])
+})
+
+test('j433: an asked reopen revives the restored tab; not running after the wait: said, written by the claim, lock freed', async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  writeBoard(closedBoard())
+  fake.tabs = [['weapons', CLAUDE_TAB]]
+  const at = new Date().toISOString()
+  fs.writeFileSync(reopenFile(), JSON.stringify({ id: LOST, at }))
+  fake.foldersChanged()
+  await tick()
+  assert.deepEqual(fake.ran, [['workbench.action.focusFirstEditorGroup'], ['workbench.action.openEditorAtIndex', 0]])
+  assert.equal(fake.front, 'weapons')
+  assert.equal(fs.existsSync(refusedFile()), false)
+  mock.timers.tick(REOPEN_HOLD_MS - 1)
+  assert.equal(fake.execs.length, 1)
+  mock.timers.tick(1)
+  assert.deepEqual(fake.execs.map(([, args]) => args.slice(1)), [['state', LOST], ['state', LOST]])
+  assert.deepEqual(fake.status, [RESTORED_DID_NOT_START])
+  assert.deepEqual(withoutMoment(refusalOf()), { id: LOST, at, refused: RESTORED_DID_NOT_START })
+  assert.equal(fs.existsSync(openedFile()), false) // whose tab it was is unknown: never the coordinator's to close
+  assert.deepEqual(fake.closed, [])
+  freeToOthers(LOST)
+})
+
+test('j433: a revived tab whose session started says nothing after the wait', async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  const v = ready(closedBoard())
+  fake.tabs = [['weapons', CLAUDE_TAB]]
+  fake.answers = [{ error: null, stdout: 'not running\n' }, { error: null, stdout: 'running\n' }]
+  v.say({ type: 'reopen', id: LOST })
+  await tick()
+  mock.timers.tick(REOPEN_HOLD_MS)
+  assert.equal(fake.execs.length, 2)
+  assert.deepEqual(fake.status, [])
+})
+
+test('j433: the restored tab gone between the check and the revive: nothing opened, said', async () => {
+  const v = ready(closedBoard())
+  fake.tabs = [['weapons', CLAUDE_TAB]]
+  fake.hold = true
+  v.say({ type: 'reopen', id: LOST })
+  fake.tabs = []
+  fake.held()
+  await tick()
+  assert.deepEqual(fake.ran, [])
+  assert.deepEqual(fake.status, ["weapons's tab closed or moved meanwhile: not opened; reopen it again."])
+  freeToOthers(LOST)
 })

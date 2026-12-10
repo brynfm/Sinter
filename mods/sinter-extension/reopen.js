@@ -15,10 +15,10 @@ const path                             = require('node:path')
 const os                           = require('node:os')
 const childProcess                                      = require('node:child_process') // called through the module, so a test's stand-in is seen
 const {
-  projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, resumeTerminalName, REOPEN_HOLD_MS,
-  takeReopenLock, dropReopenLock, claimedRefusal,
+  projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, restoredDidNotStart, resumeTerminalName,
+  REOPEN_HOLD_MS, takeReopenLock, dropReopenLock, claimedRefusal,
 }           = require('./board.js')
-const { beforeOpen, putBackAfterOpen }               = require('./focusback.js')
+const { beforeOpen, putBackAfterOpen, bringToFront }               = require('./focusback.js')
 const { writeAtomic, writeAtomicRetried }            = require('./atomic.js')
 const { SESSION_ID, OPEN_COMMAND, OpenRoute, isClaudeTab, claudeTabs }           = require('./route.js')
 
@@ -29,6 +29,7 @@ const REOPEN_REFUSED = 'reopen.refused.json' // j427 review m2: why the claimed 
 const OPENED = 'opened.json' // {id: openedAt ms}: sessions the coordinator's reopen ask opened; Python's closeByCoordinator reads it
 const OPENED_KEEP_MS = 7 * 24 * 3_600_000 // older entries are pruned on each write
 const STATE_TIMEOUT_MS = 15_000 // sessions.py state reads the records and the files: seconds at most
+const REVIVE_CHECK_MS = REOPEN_HOLD_MS // j433: a revived tab's session asked about again after the reopen hold
 
 // BoardView's reopen half (extension.ts: BoardView extends it): the state a start of a closed session keeps, the
 // start itself, why one did not start, and opened.json.
@@ -40,7 +41,7 @@ class Reopener {
 
 
                                     // coordinator opens whose focus back is pending (focusback.ts): SeenStamp skips them
-                                      // those waits' end functions (focusback.ts), run on deactivate
+                                      // those waits' and revive checks' end functions, run on deactivate
 
   constructor() {
     this.route = new OpenRoute()
@@ -53,9 +54,9 @@ class Reopener {
     this.focusBacks = new Set()
   }
 
-  // A closed session's conversation in a Claude tab (spec D3): only one the latest board lists as not running, with no
-  // Claude tab of its name here, and only when `sessions.py state` says not running at that moment (S5): Claude Code
-  // starts a second copy of a running one. One check at a time per session. The coordinator's ask (ReopenAsks) brings
+  // A closed session's conversation in a Claude tab (spec D3): only one the latest board lists as not running, and only
+  // when `sessions.py state` says not running at that moment (S5): Claude Code starts a second copy of a running one.
+  // Its Claude tab here (j433, restored after a restart): revived, never opened again. One check at a time per session. The coordinator's ask (ReopenAsks) brings
   // its own data and folder: the side bar may be closed. Claude Code's editor.open has no way to keep the focus where
   // it is (j161 4b: it never passes preserveFocus). `asked`: the coordinator's ask, whose open, once it resolves, is
   // recorded as coordinator-opened (j169 D3) and gives the front back to the tab that held it (rev 3 R5: putBack);
@@ -87,7 +88,12 @@ class Reopener {
           return
         }
         const failed = ()       => dropReopenLock(fs, folder, id, lockAt, process.pid) // review m3: free it at once
-        if (allowed.terminal) {
+        const askState = (answer                        )       => {
+          childProcess.execFile(python, [script, 'state', id], options, (stateError, stateOut) =>
+            answer(stateError ? '' : String(stateOut || '').trim()))
+        }
+        if (allowed.restored !== undefined) this.revive(id, allowed.name, allowed.restored, folder, asked, askState, failed)
+        else if (allowed.terminal) {
           this.reopening.set(id, Date.now() + REOPEN_HOLD_MS)
           void this.reopenTerminal?.(id, allowed.name, options.cwd, folder, asked).then(started => started, () => false)
             .then(started => {
@@ -103,8 +109,41 @@ class Reopener {
         return
       }
       this.reopening.delete(id)
-      this.notStarted(id, folder, asked, reopenRefused(allowed.name, allowed.terminal === true, said))
+      this.notStarted(id, folder, asked,
+        reopenRefused(allowed.name, allowed.terminal === true, said, allowed.restored !== undefined))
     })
+  }
+
+  // j433: a Claude tab Claude Code restored after a VS Code restart, its session not running: shown, Claude Code resumes
+  // the conversation in it. Brought to the front (focusback.ts bringToFront), never opened again (a second copy) nor
+  // closed (j169: never auto-close the user's tab). After REVIVE_CHECK_MS `state` again: still not running -> said (an
+  // asked one in reopen.refused.json too), its lock freed. Out of opened.json, as a click's: whose tab it was is unknown,
+  // so the coordinator never closes it. No focus back for an asked one: hidden again, it may not start.
+  revive(id        , name        , label        , folder        , asked         ,
+    askState                                          , failed            )       {
+    this.reopening.set(id, Infinity)
+    const notRevived = (why        )       => {
+      failed()
+      this.reopening.delete(id)
+      this.notStarted(id, folder, asked, why)
+    }
+    void new Promise         (resolve => resolve(bringToFront(tab => isClaudeTab(tab) && tab.label === label))).then(shown => {
+      if (!shown) return notRevived(`${name}'s tab closed or moved meanwhile: not opened; reopen it again.`)
+      this.forgetOpened(id, folder)
+      const end = ()       => {
+        clearTimeout(timer)
+        this.focusBacks.delete(end)
+      }
+      const timer = setTimeout(() => {
+        end()
+        askState(said => {
+          if (said === 'not running') notRevived(restoredDidNotStart(name))
+          else this.reopening.delete(id) // started (its lock lapses), or cannot tell: nothing to say
+        })
+      }, REVIVE_CHECK_MS)
+      timer.unref?.() // never holds a process open (tests)
+      this.focusBacks.add(end)
+    }, error => notRevived(`Could not bring ${name}'s tab to the front: ${error instanceof Error ? error.message : String(error)}`))
   }
 
   // j427: a reopen that did not start says why on the status bar; the coordinator's ask (`asked`) also in

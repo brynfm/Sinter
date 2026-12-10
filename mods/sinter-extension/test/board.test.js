@@ -9,7 +9,7 @@ const {
   tmuxName, terminalOptions, terminalAsk, openAllTargets, tabOwner, seenMerge,
   askMatches, printable, projectFolder, sessionsScript, reopenAllowed, reopenRefused, closeAllowed, tabNames, clearLineKeys,
   resumeTerminalName, openGoneWarning, noOpenCommand, noOpenCommandAll, contributesCommand,
-  targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove,
+  targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, restoredDidNotStart,
 } = require('../board.js')
 
 const data = { board: { projectName: 'Acme', sessions: [] }, error: null, mod: { writtenAt: '2026-10-13T20:00:00.000Z' } }
@@ -297,8 +297,8 @@ test('reopenAllowed: only a session the latest board lists as not running, and n
   const closed = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', open: 1, doing: null }] } }
   assert.deepEqual(reopenAllowed(closed, GUNS, []), { ok: true, name: 'weapons' })
   assert.deepEqual(reopenAllowed(closed, GUNS, ['ships']), { ok: true, name: 'weapons' })
-  assert.deepEqual(reopenAllowed(closed, GUNS, ['weapons']), { ok: false, why: 'weapons is open in this window already.' })
-  assert.deepEqual(reopenAllowed(closed, GUNS, ['weap…']), { ok: false, why: 'weapons is open in this window already.' })
+  assert.deepEqual(reopenAllowed(closed, GUNS, ['weapons']), { ok: true, name: 'weapons', restored: 'weapons' }) // j433
+  assert.deepEqual(reopenAllowed(closed, GUNS, ['weap…', 'weapons']), { ok: false, why: 'More than one Claude tab here could be weapons: bring its tab to the front by hand.' })
   assert.deepEqual(reopenAllowed(closed, CO, []), { ok: false, why: 'That session is not on the board as closed: look again.' })
   assert.deepEqual(reopenAllowed(null, GUNS, []), { ok: false, why: 'That session is not on the board as closed: look again.' })
   const unnamed = { board: { notRunning: [{ id: GUNS, name: null }] } }
@@ -318,7 +318,7 @@ test('reopenAllowed: a session whose conversation file is gone is refused with t
 test('reopenAllowed: a closed session only in closedBars (no work, so not in notRunning) reopens too (j161)', () => {
   const bars = { board: { sessions: [], notRunning: [], closedBars: [{ id: GUNS, name: 'weapons', space: null, work: 0, ready: 0, openMe: false }] } }
   assert.deepEqual(reopenAllowed(bars, GUNS, []), { ok: true, name: 'weapons' })
-  assert.deepEqual(reopenAllowed(bars, GUNS, ['weapons']), { ok: false, why: 'weapons is open in this window already.' })
+  assert.deepEqual(reopenAllowed(bars, GUNS, ['weapons']), { ok: true, name: 'weapons', restored: 'weapons' }) // j433
   assert.deepEqual(reopenAllowed(bars, CO, []), { ok: false, why: 'That session is not on the board as closed: look again.' })
   const older = { board: { sessions: [], notRunning: [] } }
   assert.equal(reopenAllowed(older, GUNS, []).ok, false)
@@ -351,6 +351,29 @@ test('reopenAllowed: a running session of the same name refuses with the cause a
   assert.deepEqual(reopenAllowed(other, GUNS, []), { ok: true, name: 'weapons' })
   const unnamed = { board: { sessions: [{ id: CO, name: null }], notRunning: [{ id: GUNS, name: null }] } }
   assert.deepEqual(reopenAllowed(unnamed, GUNS, []), { ok: true, name: '5061669f' })
+})
+
+// j433: after a VS Code restart Claude Code restores its tabs, named, their sessions not running: the reopen revives that
+// tab (`restored`: its label) once state says not running, never a new open. Only one tab no other session could own.
+test('reopenAllowed: a Claude tab of its name here is a restored tab to revive; two, or one another session could own, refused', () => {
+  const closed = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', open: 1, doing: null }] } }
+  assert.deepEqual(reopenAllowed(closed, GUNS, ['ships', 'weapons']), { ok: true, name: 'weapons', restored: 'weapons' })
+  assert.deepEqual(reopenAllowed(closed, GUNS, ['weap…']), { ok: true, name: 'weapons', restored: 'weap…' })
+  const bars = { board: { sessions: [], notRunning: [], closedBars: [{ id: GUNS, name: 'weapons', openMe: false }] } }
+  assert.deepEqual(reopenAllowed(bars, GUNS, ['weapons']), { ok: true, name: 'weapons', restored: 'weapons' })
+  assert.deepEqual(reopenAllowed(closed, GUNS, ['weapons', 'weap…']),
+    { ok: false, why: 'More than one Claude tab here could be weapons: bring its tab to the front by hand.' })
+  const kin = { board: { sessions: [{ id: CO, name: 'weaponry' }], notRunning: [{ id: GUNS, name: 'weapons' }] } }
+  assert.deepEqual(reopenAllowed(kin, GUNS, ['weap…']),
+    { ok: false, why: "weapons's tab could be another session's: bring it to the front by hand." })
+  assert.deepEqual(reopenAllowed(kin, GUNS, ['weapons']), { ok: true, name: 'weapons', restored: 'weapons' })
+  const coordinated = { board: { coordinator: { id: CO, name: 'weapons lead' }, sessions: [], notRunning: [{ id: GUNS, name: 'weapons' }] } }
+  assert.equal(reopenAllowed(coordinated, GUNS, ['weapons…']).ok, false)
+  const terminal = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', terminalTab: true }] } }
+  assert.deepEqual(reopenAllowed(terminal, GUNS, ['weapons']), { ok: true, name: 'weapons', restored: 'weapons' })
+  assert.equal(reopenRefused('weapons', false, 'running', true), 'weapons is open in this window already.')
+  assert.equal(reopenRefused('weapons', false, '', true), 'Could not tell whether weapons is running: not opened.')
+  assert.equal(restoredDidNotStart('weapons'), "weapons's restored tab did not start: close it, then reopen weapons.")
 })
 
 // ---- Close (j161 Part 3): one idle session's Claude tab, only when nothing could make it the wrong tab ---------------

@@ -80,6 +80,18 @@ const putBack = async (before        , opened                          )        
   await vscode.commands.executeCommand('workbench.action.openEditorAtIndex', index)
 }
 
+// j433: the one tab `wanted` matches made the active editor of its group, that group focused (VS Code has no tab reveal
+// API): putBack's route. False, nothing run: no tab or more than one matches now, or its group is past the eighth.
+const bringToFront = async (wanted                          )                   => {
+  const found = vscode.window.tabGroups.all.flatMap(group =>
+    group.tabs.flatMap((tab, index) => (wanted(tab) ? [{ column: group.viewColumn, index }] : [])))
+  const ordinal = found.length === 1 ? GROUP_ORDINALS[found[0].column - 1] : undefined
+  if (!ordinal) return false
+  await vscode.commands.executeCommand(`workbench.action.focus${ordinal}EditorGroup`)
+  await vscode.commands.executeCommand('workbench.action.openEditorAtIndex', found[0].index)
+  return true
+}
+
 // After editor.open resolved: looks now and on each tab event. VS Code reports a tab opened into an existing group in two
 // events, present behind the front, then in front (T6 re-review N1). The opened tab (`opened`) in front -> put back once
 // (`before` null: nothing to give back); another tab in front, neither `before` nor opened (the user moved) -> stop;
@@ -114,7 +126,7 @@ const putBackAfterOpen = (before               , opened                         
   look()
 }
 
-const api = { beforeOpen, putBackAfterOpen, PUT_BACK_WAIT_MS }
+const api = { beforeOpen, putBackAfterOpen, bringToFront, PUT_BACK_WAIT_MS }
 module.exports = api
 
 

@@ -340,11 +340,13 @@ const sessionsScript = (env: Record<string, string | undefined>, platform: strin
 const DID_NOT_START = 'did not start'
 const didNotStart = (s: object): boolean => 'opened' in s && s.opened === DID_NOT_START
 
-// A reopen click (spec D3), before `state` is asked: the session must be on the latest board as not running, and not
-// open in a Claude tab here (`labels`), or Claude Code would start a second copy of it. j161: a closed session with no
-// work is only in closedBars (the graph's), so it is looked up there too.
+// A reopen click (spec D3), before `state` is asked: the session must be on the latest board as not running. j161: a
+// closed session with no work is only in closedBars (the graph's), so it is looked up there too. j433: a Claude tab of its
+// name here (`labels`) is one Claude Code restored after a VS Code restart, not started until shown: `restored`, its
+// label, for the reopen to bring to the front once state says not running (a new open would start a second copy). One
+// such tab only, and one no other named session could own: else refused, as the wrong session would start.
 const reopenAllowed = (data: DashboardData | null | undefined, id: string, labels: string[]):
-  { ok: false; why: string } | { ok: true; name: string; terminal?: true } => {
+  { ok: false; why: string } | { ok: true; name: string; terminal?: true; restored?: string } => {
   const board = data && data.board
   const closed = board && Array.isArray(board.notRunning) ? board.notRunning : []
   const bars = board && Array.isArray(board.closedBars) ? board.closedBars : []
@@ -360,17 +362,28 @@ const reopenAllowed = (data: DashboardData | null | undefined, id: string, label
   const running = board && Array.isArray(board.sessions) ? board.sessions : []
   if (name && running.some(s => s && s.id !== id && s.name === name))
     return { ok: false, why: `${name}: a running session has the same name; adopt or forget the old one.` }
-  if (name && labels.some(label => tabNames(label, name)))
-    return { ok: false, why: `${name} is open in this window already.` }
+  const mine = name ? labels.filter(label => tabNames(label, name)) : []
+  if (mine.length > 1) return { ok: false, why: `More than one Claude tab here could be ${name}: bring its tab to the front by hand.` }
+  if (name && mine.length === 1) {
+    const others = [board ? board.coordinator : null, ...running, ...closed, ...bars]
+      .map(other => (other && other.id !== id ? other.name : null)).filter((other): other is string => typeof other === 'string' && other !== '')
+    if (others.some(other => tabNames(mine[0], other)))
+      return { ok: false, why: `${name}'s tab could be another session's: bring it to the front by hand.` }
+    return { ok: true, name, restored: mine[0] }
+  }
   // j404 review I2: route D's session (board `terminalTab`) reopens as its launch terminal, never a Claude tab (a copy).
   if ('terminalTab' in entry && entry.terminalTab === true) return { ok: true, name: entry.name || id.slice(0, 8), terminal: true }
   return { ok: true, name: entry.name || id.slice(0, 8) }
 }
 
-// A reopen's status line when `sessions.py state` said other than not running; `terminal`: route D's session.
-const reopenRefused = (name: string, terminal: boolean, said: string): string =>
+// A reopen's status line when `sessions.py state` said other than not running; `terminal`: route D's session;
+// `restored`: its Claude tab is here (j433), so a running one runs in it.
+const reopenRefused = (name: string, terminal: boolean, said: string, restored = false): string =>
   said !== 'running' ? `Could not tell whether ${name} is running: not opened.`
+    : restored ? `${name} is open in this window already.`
     : terminal ? `${name} runs in its terminal tab: open it there.` : `${name} is running somewhere: not opened here.`
+// j433: a revived tab's session still not running after the wait (reopen.ts revive).
+const restoredDidNotStart = (name: string): string => `${name}'s restored tab did not start: close it, then reopen ${name}.`
 
 // j365: one reopen of a session at a time across windows (a click here, the coordinator's ask taken by another, both
 // past `state`). Review I1: each take makes its own `<board folder>/reopening/<id>/<at ms>-<pid>.lock` (exclusive
@@ -592,7 +605,7 @@ const seenMerge = (text: string | null, id: string, now: number): string => {
 
 const api = {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalName, terminalFor, sessionOf,
-  askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, closeAllowed, tmuxName, terminalOptions,
+  askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, restoredDidNotStart, closeAllowed, tmuxName, terminalOptions,
   terminalAsk, droppedAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
   freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, dropReopenLock, claimedRefusal,
