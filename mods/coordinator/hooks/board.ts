@@ -50,10 +50,14 @@ export type AgBoardRow = {
   open: number; place: string | null
 }
 
-// A Pi session's row (`piSessions[]`, j381): an `antigravity[]` row's keys + `model` (marked as outside text; null: the
-// state keeps none), `costToday` (USD; null: none) and `noExtension` (Pi spec D5). Display only. Each late key is
-// optional: absent in older data.
-export type PiBoardRow = AgBoardRow & { model?: string | null; costToday?: number | null; noExtension?: boolean }
+// A Pi session's row (`sessions.py board --json` `piSessions[]`, j381): an `antigravity[]` row's keys + `model` (marked as
+// outside text; null: the state keeps none), `costToday` (USD; null: none), `noExtension` (Pi spec D5). Display only.
+// Spelled out, not `AgBoardRow &`: the contract check (tests/board_contract.py) reads object types only.
+export type PiBoardRow = {
+  name: string; id: string; status: string | null; seenAt: string | null; busy: boolean; quietSeconds: number | null
+  open: number; place: string | null
+  model: string | null; costToday: number | null; noExtension: boolean
+}
 
 export type BoardSession = {
   name: string | null
