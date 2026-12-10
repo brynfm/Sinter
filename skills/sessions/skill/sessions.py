@@ -231,7 +231,10 @@ from pathlib import Path
 os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 
 if __name__ == '__main__' and sys.argv[1:] == ['background', '--hook']:  # review m8: the Stop hook, every turn end
-    from sessions_background import hook_main  # its own part alone: the rest costs ~0.2 s a call
+    try:  # re-review R-m2: a kit missing its part (half updated) still ends the turn silently
+        from sessions_background import hook_main  # its own part alone: the rest costs ~0.2 s a call
+    except BaseException:  # noqa: B036
+        sys.exit(0)
     sys.exit(hook_main())
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)

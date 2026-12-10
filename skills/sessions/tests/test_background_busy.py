@@ -5,6 +5,10 @@ and backgrounded), saved by `sessions.py background --hook`; trusted only for th
 most BACKGROUND_BUSY_MINUTES. Black box: board JSON and advance only, so the store layout stays the builder's call."""
 import io
 import json
+import os
+import shutil
+import subprocess
+import sys
 from datetime import timedelta
 from pathlib import Path
 
@@ -244,3 +248,31 @@ def test_a_session_on_its_background_run_has_not_finished_unseen(tmp_path, monke
     assert guns_unseen(tmp_path) is True  # control
     hook_at(tmp_path, monkeypatch, project(tmp_path), [SHELL], IDLE_AT, session=SID_A)
     assert guns_unseen(tmp_path) is False
+
+
+def test_a_file_a_reader_holds_is_not_trusted_after_the_next_stop(tmp_path, monkeypatch):
+    # re-review R-m1: on Windows a reader holding the file makes unlink fail; the idle-spell tie already drops it
+    scene(tmp_path)
+    stop_hook(tmp_path, monkeypatch, [SHELL], NOW - timedelta(minutes=90))
+    unlink = Path.unlink
+
+    def held(self, *args, **kwargs):
+        if self.name == saved_file(tmp_path).name:
+            raise PermissionError('a reader holds it')
+        return unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', held)
+    stop_hook(tmp_path, monkeypatch, [], NOW - timedelta(minutes=40))
+    monkeypatch.setattr(Path, 'unlink', unlink)
+    assert ships(tmp_path)['isBusy'] is False
+
+
+def test_the_fast_path_stays_silent_when_its_part_cannot_load(tmp_path):
+    # re-review R-m2: a half-updated kit (sessions.py without sessions_background.py) never fails a turn end
+    kit = tmp_path / 'kit'
+    kit.mkdir()
+    shutil.copy(Path(sessions.__file__), kit / 'sessions.py')
+    done = subprocess.run([sys.executable, '-I', str(kit / 'sessions.py'), 'background', '--hook'], input=b'{}',
+                          capture_output=True, cwd=tmp_path, timeout=60,
+                          env=dict(os.environ, CLAUDE_CONFIG_DIR=str(tmp_path / 'config')))
+    assert (done.returncode, done.stdout, done.stderr) == (0, b'', b'')
