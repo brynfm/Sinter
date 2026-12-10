@@ -2,9 +2,9 @@
 never silently: the listing against the current end.json first, one typed yes to absorb it (refused without a
 terminal; --accept-loss skips it), end.json written, then clean. `migrate --clean`, per stamp folder: the live stamp
 (the one the new state folders' `.migrated` names), CLEAN_AFTER_DAYS after its own end.json, no rollback started and
-no install pending -> its stamp folder moved into CLEANING_DIR first (out of every rollback's reach), then the old state folders its
-marker names, then the moved folder; a finished rollback's stamp -> its folder only, days from the finish; any other
-stamp left, one line. Plain `rollback` refuses the migration install
+no install pending -> its stamp folder moved into CLEANING_DIR first (out of every rollback's reach), then the old
+state folders its marker names, then the moved folder; a finished rollback's stamp -> its folder only, days from
+the finish; any other stamp left, one line. Plain `rollback` refuses the migration install
 (refuse_migration_install). Roots from `env` only. No backup tool walks <claude> (T10b Step 0): nothing to skip."""
 from __future__ import annotations
 
