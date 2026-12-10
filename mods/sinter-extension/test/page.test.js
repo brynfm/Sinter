@@ -2617,6 +2617,59 @@ test('board without antigravity renders as before', () => {
   assert.equal(page.agBlock(b, ''), null)
 })
 
+const piRow = over => agRow({ name: 'Piper', id: 'pi-1111-2222', model: '(outside, unverified) "gpt-x"', costToday: 1.5, noExtension: false, ...over })
+
+test('j381 Pi block renders: rows with name, state, status, model and cost today under the label Pi', () => {
+  const b = { ...board([]), piSessions: [
+    piRow({ busy: true, open: 1 }),
+    piRow({ name: 'Cold', id: 'pi-c', seenAt: null, model: null, costToday: null, status: null }),
+    piRow({ name: 'Free', id: 'pi-f', costToday: 0, noExtension: true }),
+  ] }
+  const rows = page.piEntries(b, '')
+  assert.deepEqual(rows.map(r => [r.name, r.state.text, r.model, r.cost, r.noExtension]),
+    [['Piper', 'busy', '(outside, unverified) "gpt-x"', '1.50 USD today', false], ['Cold', 'never seen', '', '', false],
+      ['Free', 'idle', '(outside, unverified) "gpt-x"', '0.00 USD today', true]])
+  assert.equal(rows[0].status, '(outside, unverified) "porting"')
+  assert.equal(rows[1].status, 'No status.')
+  assert.equal(page.piEntries(b, 'cold').length, 1)
+  const dom = fakeDom([])
+  withDom(dom, () => {
+    const block = page.piBlock(b, '')
+    const text = block.textContent
+    assert.ok(text.includes('Pi') && !text.includes('Antigravity') && text.includes('Piper') && text.includes('1.50 USD today')
+      && text.includes('gpt-x') && text.includes('(no extension: restart Pi)'))
+    assert.equal(page.agBlock(b, ''), null) // the Antigravity group never takes the Pi rows
+  })
+})
+
+test('j381 Pi block has no control (G12 is a later job)', () => {
+  const dom = fakeDom([])
+  withDom(dom, () => {
+    const control = n => ['button', 'a', 'input', 'select', 'textarea'].includes(n.tag) || Boolean(n.listeners)
+      || Object.keys(n.attributes || {}).some(key => key.startsWith('data-') || ['href', 'tabindex', 'role'].includes(key))
+    const all = node => [node, ...(node.children || []).flatMap(all)]
+    const nodes = all(page.piBlock({ ...board([]), piSessions: [piRow({ place: 'cleared' }), piRow({ name: 'Q', id: 'pi-q', quietSeconds: 60 })] }, ''))
+    assert.ok(nodes.length > 5)
+    assert.deepEqual(nodes.filter(control), [])
+  })
+})
+
+test('j381 place holders title names a Pi holder, after the sessions and the Antigravity chats', () => {
+  const b = { ...board([session({ name: 'guns', id: 'g', place: 'busy' })]), antigravity: [agRow({ place: 'cleared' })],
+    piSessions: [piRow({ place: 'busy' }), piRow({ name: 'Idle', id: 'pi-i' })] }
+  assert.equal(page.placeHolders(b), 'guns: busy\nGem (Antigravity): cleared\nPiper (Pi): busy')
+  assert.equal(page.placeHolders({ ...board([]), piSessions: [piRow({ place: 'x' })] }), 'Piper (Pi): x')
+})
+
+test('j381 board without piSessions renders as before: no Pi rows, no throw', () => {
+  const b = board([session({ name: 'guns', id: 'g', place: 'busy' })])
+  assert.deepEqual(page.piEntries(b, ''), [])
+  assert.equal(page.piBlock(b, ''), null)
+  assert.equal(page.piBlock(null, ''), null)
+  assert.equal(page.placeHolders(b), 'guns: busy')
+  assert.deepEqual(page.piEntries({ ...b, piSessions: null }, ''), [])
+})
+
 test('final review M4: a route D session (terminalTab) reopens as its terminal tab; each Reopen title says which', () => {
   assert.equal(page.reopenTitle(true), 'Open its terminal tab again (sessions.py launch), if it runs nowhere')
   assert.equal(page.reopenTitle(undefined), 'Open it in a Claude tab, if it runs nowhere')

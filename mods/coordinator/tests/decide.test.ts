@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'claude-code/testing'
-import type { AgBoardRow, Board, BoardAccount, BoardJob, BoardQueued, BoardSession, Usage } from '../hooks/board.ts'
+import type { AgBoardRow, Board, BoardAccount, BoardJob, BoardQueued, BoardSession, PiBoardRow, Usage } from '../hooks/board.ts'
 import { CLOSE_ATTEMPTS, closeAsked, closeChoice, closedNews, DIGEST_COLD_MS, decide, digestWaitMs, freshMemory, reopenChoice,
   REOPEN_ATTEMPTS_TOTAL, reopenWritten, wakePrompt, type CloseMemory, type Inputs, type Memory, type ReopenMemory } from '../hooks/decide.ts'
 
@@ -2488,5 +2488,24 @@ describe('Antigravity rows are display only', () => {
     }
     expect(JSON.stringify(closeChoice(withAg, {}, NOW))).not.toContain('ag-')
     expect(JSON.stringify(ticks(withAg, 4))).not.toContain('ag-')
+  })
+})
+
+describe('Pi rows are display only (j381)', () => {
+  const piRow = (over: Partial<PiBoardRow> = {}): PiBoardRow => ({
+    name: 'Piper', id: 'pi-1111-2222', status: '(outside, unverified) "porting"', seenAt: null, busy: false, quietSeconds: null,
+    open: 3, place: 'cleared', model: '(outside, unverified) "gpt-x"', costToday: 1.5, noExtension: false, ...over,
+  })
+
+  test('a board with Pi rows decides as the same board without; older data without piSessions parses', () => {
+    const plain = board([session('guns', { idleMinutes: 12, cleared: cleared(2) }), session('ships', { idleMinutes: 40, canClose: true })])
+    const withPi: Board = { ...plain, piSessions: [piRow(), piRow({ id: 'pi-3333', name: 'Pro', busy: true, quietSeconds: 7200 })] }
+    expect(plain.piSessions).toBeUndefined()
+    for (const nudge of [false, true]) {
+      const after = decide(inputs(withPi, { nudge }))
+      expect(after).toEqual(decide(inputs(plain, { nudge })))
+      expect(JSON.stringify(after)).not.toContain('pi-')
+    }
+    expect(JSON.stringify(ticks(withPi, 4))).not.toContain('pi-')
   })
 })

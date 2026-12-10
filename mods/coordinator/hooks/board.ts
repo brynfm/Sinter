@@ -50,6 +50,11 @@ export type AgBoardRow = {
   open: number; place: string | null
 }
 
+// A Pi session's row (`piSessions[]`, j381): an `antigravity[]` row's keys + `model` (marked as outside text; null: the
+// state keeps none), `costToday` (USD; null: none) and `noExtension` (Pi spec D5). Display only. Each late key is
+// optional: absent in older data.
+export type PiBoardRow = AgBoardRow & { model?: string | null; costToday?: number | null; noExtension?: boolean }
+
 export type BoardSession = {
   name: string | null
   id: string
@@ -267,6 +272,7 @@ export type Board = {
   day: BoardDay | null
   sessions: BoardSession[]
   antigravity?: AgBoardRow[] // Antigravity chats, shown only; absent: none (older data, or none bound)
+  piSessions?: PiBoardRow[] // Pi sessions, shown only; absent in older data
   // Claude tabs never typed into (§6): not in `sessions`. Absent in older data.
   emptyTabs?: { id: string; shortId: string; openedAt: string | null }[]
   notRunning: BoardGone[]
