@@ -604,6 +604,10 @@ G10_LOGIN = [
     'grep -r accessToken ~/.claude', 'rg accessToken ~/.claude',
     # M5: evasion spellings: cmd caret, 8.3 short names
     'cmd /c type %USERPROFILE%@.claude@.cred^entials.json', 'type C:@Users@Robin@CLAUDE~1@CREDEN~1.JSO',
+    # R2: the name as its own piece with a leading slash (`+ '/.credentials.json'`)
+    '''python -c "import os; print(open(os.path.expanduser('~/.claude') + '/.credentials.json').read())"''',
+    '''node -e "fs.readFileSync(os.homedir() + '/.claude' + '/.credentials.json')"''',
+    'cat /home/robin/.claude/.credentials.json', 'cat C:/Users/Robin/.claude/.credentials.json',  # R4
 ]
 G10_HISTORY = [
     'tail -n 5 ~/.claude/history.jsonl', 'Get-Content ~@.claude@history.jsonl -Tail 3', 'cat ~/.claude/history*',
@@ -613,6 +617,8 @@ G10_HISTORY = [
     'robocopy $env:USERPROFILE@.claude C:@tmp history.jsonl',  # I1
     'Get-Content ~@.claude@*.jsonl',  # M2
     'type C:@Users@Robin@CLAUDE~1@HISTOR~1.JSO',  # M5
+    '''python -c "import os; open(os.path.expanduser('~') + '/.claude' + '/history.jsonl')"''',  # R2
+    'cat D:/profiles/.claude-work/history.jsonl',  # R3: history.jsonl in any config folder
 ]
 G10_ACCOUNT = [
     'cat ~/.claude.json', 'jq .oauthAccount $HOME/.claude.json', 'Get-Content $env:USERPROFILE@.claude.json',
@@ -621,6 +627,8 @@ G10_ACCOUNT = [
     '''python -c "from pathlib import Path; print((Path.home() / '.claude.json').read_text())"''',  # I1
     'cat C:/Users/Robin/.claude.json.backup', 'cat ~/.claude/backups/.claude.json.backup.1',  # M1: Claude Code's copies
     'Get-Content $env:HOMEDRIVE$env:HOMEPATH@.claude.json', 'Get-Content ${env:HOMEDRIVE}${env:HOMEPATH}@.claude.json',  # M5
+    '''python -c "import os; open(os.path.expanduser('~') + '/.claude.json')"''',  # R2
+    'cat ~/.claude/backups/*', 'cat ~/.claude/backups/.claude.json.corrupted.1',  # R5: the backups folder
 ]
 G10_ALLOWED = [
     'cat docs/history-notes.md', 'cat history.md', 'cat ~/history-notes.md', 'cat config/.credentials.json.example',
@@ -633,7 +641,9 @@ G10_ALLOWED = [
     'cat ~/.claude/settings*.json',  # M2: the glob matches neither file
     'cat .claude/*.json', 'ls .claude/rules', 'cat .claude/tests.json', 'ls .claude/worktrees',  # M2: a project's folder
     'grep -rn history .claude/rules',
-    'cat .claude/history-of-decisions.md',  # M6: history only in the home config folder
+    'cat .claude/history-of-decisions.md',  # R3: only history.jsonl outside the home config folder
+    'cat /srv/home/proj/.claude/*.json', 'cat /work/root/.claude/*.json',  # R4: `home` inside a path is no home
+    'grep -r x /srv/home/proj/.claude',
 ]
 
 
@@ -682,8 +692,16 @@ def test_g10_m6_a_bare_word_is_not_a_path(platform, home):
 
 
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_r3_history_relative_from_the_home(platform, home):
+    """R3: history.jsonl in any `.claude*` folder, so a relative `.claude/history.jsonl` from the home counts."""
+    said = g10('''python -c "open('.claude/history.jsonl')"''', home, platform, home.as_posix()) or ''
+    assert 'conversation history' in said, said
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
 def test_g10_m3_long_config_runs_are_linear(platform, home):
-    for command in ('cat ' + '.claude/' * 12800, 'cat ~/.claude/' + '*?' * 20000 + 'x'):  # a crafted glob too (M2)
+    crafted = ('*?' * 20000 + 'x', '[' * 100000, '[a' * 50000, '[!a' * 33000)  # crafted globs (M2, R1)
+    for command in ('cat ' + '.claude/' * 12800, *('cat ~/.claude/' + glob for glob in crafted)):
         started = time.perf_counter()
         g10(command, home, platform)
         assert time.perf_counter() - started < 1, command[:30]

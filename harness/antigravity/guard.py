@@ -293,7 +293,10 @@ def search_refusal(argv, cwd, home, dialect=False, host_windows=None):
 
 
 # G10 (j415): a command naming Claude's login file, history or account file. Port of mods/guard/hooks/claudefiles.ts
-# (its header holds the rule): same matching, same texts (a test holds the texts to the mod's).
+# (its header holds the rule): same matching, same texts (a test holds the texts to the mod's). Blind, as the mod:
+# recursive readers outside the grep family (`find ~/.claude -exec cat`, `| xargs cat`, `gci ~\.claude | gc`,
+# `tar cf - ~/.claude`, `git grep`, `grep -d recurse`), home globs reading the account file (`Get-Content ~\*.json`,
+# `cat ~/.c*`), Windows trailing-dot and `::$DATA` names, bash's brace form (`{.credentials.json,x}`).
 CLAUDE_FILE_TEXTS = {
     'login': ("Claude's login file, which holds the account's sign-in token. The Read tool is denied this file on every "
               'Sinter machine and this guard refuses the shell the same way; nothing in Sinter needs it.'),
@@ -311,8 +314,9 @@ _END = r'(?![^/\\])'  # the name ends its segment
 _LAST = r'(?![^/\\]*[/\\])'  # no folder follows: a file
 _FOLDER = r'(?:\.claude[\w.\-]*|claude~\d+)'  # a config folder's name; its 8.3 short name
 _CONFIG_VARIABLE = r'(?:\$\{?(?:env:)?CLAUDE_CONFIG_DIR\}?|%CLAUDE_CONFIG_DIR%)'
+_PATH_START = r'(?:^|[=:])(?:[/\\][a-z](?=[/\\]))?'  # R4: `/srv/home/x` is no home; MSYS `/c/Users`
 _HOME = (r'(?:(?<![\w.\-~])~[\w.\-]*|\$\{?(?:env:)?(?:HOME|USERPROFILE|HOMEPATH)\}?|%(?:USERPROFILE|HOMEPATH)%'
-         rf'|[/\\](?:users|home){_SEP}{_SEGMENT}|[/\\]root)')
+         rf'|{_PATH_START}[/\\](?:users|home){_SEP}{_SEGMENT}|{_PATH_START}[/\\]root)')
 _DOT = re.compile(r'(?:^|(?<=[/\\]))\.(?:[/\\]+|$)')
 _PARENT = re.compile(r'(?:^|(?<=[/\\]))(?!\.\.(?:[/\\]|$))[^/\\]+[/\\]+\.\.(?:[/\\]+|$)')
 
@@ -328,10 +332,15 @@ _CREDENTIALS = (rf'(?:(?:\.credentials\.json|creden~\d+(?:\.jso\w?)?){_END}'
 _ACCOUNT = (rf'(?:(?:\.claude\.json(?:\.backup[\w.\-]*)?|claude~\d+\.jso\w?){_END}'
             rf'|{_spelled(".claude.json.backup", 8)}{_LAST})')
 _HISTORY = rf'(?:history|histor~\d+|{_spelled("history", 1)}){_LAST}'
+_HISTORY_FILE = (rf'(?:(?:history\.jsonl|histor~\d+(?:\.jso\w?)?){_END}'
+                 rf'|{_spelled("history.jsonl", 4)}{_LAST})')
 # M3: names found by one scan each, the folder looked for once in the text before the last: linear in the piece.
 _LOGIN_NAME = re.compile(rf'[/\\]{_CREDENTIALS}', re.I)
 _ACCOUNT_NAME = re.compile(rf'[/\\]{_ACCOUNT}', re.I)
+_HISTORY_NAME = re.compile(rf'[/\\]{_HISTORY_FILE}', re.I)  # R3: any config folder, home or not
 _CONFIG_THEN_SEP = re.compile(rf'(?:(?<![\w.\-]){_FOLDER}|{_CONFIG_VARIABLE})[/\\]', re.I)
+_BACKUPS = re.compile(rf'(?:(?<![\w.\-]){_FOLDER}|{_CONFIG_VARIABLE})[/\\]+backups[/\\]*\Z', re.I)
+_ACCOUNT_COPY = re.compile(r'^\.claude\.json\.', re.I)
 # Bare pieces (no separator) for the across-pieces read.
 _BARE_FOLDER = re.compile(rf'^{_FOLDER}[/\\]*\Z', re.I)
 _BARE_LOGIN = re.compile(rf'^{_CREDENTIALS}', re.I)
@@ -341,6 +350,8 @@ _HOME_WORD = re.compile(r'(?<![\w.\-~])~(?![\w.\-~])|\$\{?(?:env:)?(?:HOME|USERP
                         r'|%(?:USERPROFILE|HOMEPATH)%|expanduser|Path\.home|homedir|GetFolderPath', re.I)
 _WILDCARD = re.compile(r'[*?\[]')
 _SEPARATOR = re.compile(r'[/\\]')
+_LEADING_SEPARATORS = re.compile(r'^[/\\]+')
+_LONGEST_NAME = 255  # R1: a file name's limit; a longer glob segment is not matched (a `[` run is quadratic)
 _BARE_WORD = re.compile(r'^[\w-]+\Z')  # no dot or slash: a verb or a filter (`git log -- history`), no path (M6)
 _HOMES = {}  # by home: (account, history, root); a long command tests many pieces
 
@@ -428,11 +439,22 @@ def _globbed(text, root):
     """M2: a wildcard segment directly in the home config folder matching the login or history file whole."""
     cut = max(text.rfind('/'), text.rfind('\\'))
     segment = text[cut + 1:]
-    if cut < 0 or not _WILDCARD.search(segment) or not root.search(text[:cut + 1]):
+    if cut < 0 or len(segment) > _LONGEST_NAME or not _WILDCARD.search(segment):
+        return None
+    if not root.search(text[:cut + 1]):
         return None
     if _glob_matches(segment, '.credentials.json'):
         return 'login'
     return 'history' if _glob_matches(segment, 'history.jsonl') else None
+
+
+def _backed_up(text):
+    """R5: a glob or a `.claude.json.*` copy (`.backup*`, `.corrupted*`) in a config folder's `backups`."""
+    cut = max(text.rfind('/'), text.rfind('\\'))
+    segment = text[cut + 1:]
+    if cut < 0 or not (_WILDCARD.search(segment) or _ACCOUNT_COPY.search(segment)):
+        return False
+    return bool(_BACKUPS.search(text[:cut + 1]))
 
 
 def claude_file(path, home=None):
@@ -441,9 +463,9 @@ def claude_file(path, home=None):
     account, history, root = _home_patterns(home)
     if _under_config(_LOGIN_NAME, text):
         return 'login'
-    if history.search(text):
+    if history.search(text) or _under_config(_HISTORY_NAME, text):
         return 'history'
-    if account.search(text) or _under_config(_ACCOUNT_NAME, text):
+    if account.search(text) or _under_config(_ACCOUNT_NAME, text) or _backed_up(text):
         return 'account'
     return _globbed(text, root)
 
@@ -465,15 +487,17 @@ def claude_text_refusal(command, home):
     plain = [_folded(piece) for piece in pieces]
     home_named = bool(_HOME_WORD.search(visible))
     root = _home_patterns(home)[2]
-    config_named = any(root.search(piece) or (home_named and _BARE_FOLDER.search(piece)) for piece in plain)
-    for piece in plain:
-        if _SEPARATOR.search(piece):
+    names = [_LEADING_SEPARATORS.sub('', piece) for piece in plain]  # R2: `'~/.claude' + '/.credentials.json'`
+    config_named = any(root.search(piece) or (home_named and _BARE_FOLDER.search(name))
+                       for piece, name in zip(plain, names))
+    for piece, name in zip(plain, names):
+        if _SEPARATOR.search(name):
             continue
-        if config_named and _BARE_LOGIN.search(piece):
+        if config_named and _BARE_LOGIN.search(name):
             return claude_file_refusal(piece, 'login')
-        if config_named and _BARE_HISTORY.search(piece):
+        if config_named and _BARE_HISTORY.search(name):
             return claude_file_refusal(piece, 'history')
-        if home_named and _BARE_ACCOUNT.search(piece):
+        if home_named and _BARE_ACCOUNT.search(name):
             return claude_file_refusal(piece, 'account')
     return None
 

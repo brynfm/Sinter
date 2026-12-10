@@ -113,7 +113,7 @@ const folder = (raw: string | null | undefined): string | undefined =>
   typeof raw === 'string' && raw !== '' ? (absolute(raw) ?? undefined) : undefined
 
 // A shell command's refusal, or null to let it run. cwd, home: raw, as the host gives them (null/undefined: unknown).
-// onError hears each disk lookup that failed open; its own failure changes nothing.
+// onError hears each disk lookup that failed open; its own failure changes nothing. parseCommand: a test's seam (R7).
 export const judgeCommand = async (
   fs: GuardFs,
   cwd: string | null,
@@ -121,6 +121,7 @@ export const judgeCommand = async (
   command: string,
   shell: Shell,
   onError: (error: unknown) => void | Promise<void>,
+  parseCommand: typeof parse = parse,
 ): Promise<string | null> => {
   const switched = sessionsMode(command) // G6: raw text, needs no parse or disk
   if (switched) return switched
@@ -135,7 +136,7 @@ export const judgeCommand = async (
       // Reporting is a courtesy: it never turns a lookup's fail-open into a refusal.
     }
   }
-  const parsed = parse(command, shell, { cwd: folder(cwd) ?? null, home: folder(home) })
+  const parsed = parseCommand(command, shell, { cwd: folder(cwd) ?? null, home: folder(home) })
   const worded = claudeWords(parsed) // G10 words half: each command's resolved words, no disk
   if (worded) return worded
   for (const dir of hookSkippingPushes(parsed)) if (await autonomousProject(fs, dir)) return AUTONOMOUS_PUSH

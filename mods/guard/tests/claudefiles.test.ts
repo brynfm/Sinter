@@ -76,6 +76,12 @@ const LOGIN: Case[] = [
   // M5: evasion spellings: cmd caret, 8.3 short names
   ['cmd /c type %USERPROFILE%@.claude@.cred^entials.json', 'powershell'],
   ['type C:@Users@Robin@CLAUDE~1@CREDEN~1.JSO', 'powershell'],
+  // R2: the name as its own piece with a leading slash (`+ '/.credentials.json'`)
+  [`python -c "import os; print(open(os.path.expanduser('~/.claude') + '/.credentials.json').read())"`],
+  [`node -e "fs.readFileSync(os.homedir() + '/.claude' + '/.credentials.json')"`],
+  // R4: a home at a path's start or after a drive
+  ['cat /home/robin/.claude/.credentials.json'],
+  ['cat C:/Users/Robin/.claude/.credentials.json'],
 ]
 
 const HISTORY: Case[] = [
@@ -92,6 +98,9 @@ const HISTORY: Case[] = [
   ['robocopy $env:USERPROFILE@.claude C:@tmp history.jsonl', 'powershell'], // I1
   ['Get-Content ~@.claude@*.jsonl', 'powershell'], // M2
   ['type C:@Users@Robin@CLAUDE~1@HISTOR~1.JSO', 'powershell'], // M5
+  [`python -c "import os; open(os.path.expanduser('~') + '/.claude' + '/history.jsonl')"`], // R2
+  ['cat D:/profiles/.claude-work/history.jsonl'], // R3: history.jsonl in any config folder
+  [`python -c "open('.claude/history.jsonl')"`, 'bash', HOME], // R3: relative, from the home
 ]
 
 const ACCOUNT: Case[] = [
@@ -111,6 +120,9 @@ const ACCOUNT: Case[] = [
   ['cat ~/.claude/backups/.claude.json.backup.1'],
   ['Get-Content $env:HOMEDRIVE$env:HOMEPATH@.claude.json', 'powershell'], // M5
   ['Get-Content ${env:HOMEDRIVE}${env:HOMEPATH}@.claude.json', 'powershell'],
+  [`python -c "import os; open(os.path.expanduser('~') + '/.claude.json')"`], // R2
+  ['cat ~/.claude/backups/*'], // R5: a glob in the backups folder
+  ['cat ~/.claude/backups/.claude.json.corrupted.1'], // R5: any copy there
 ]
 
 const ALLOWED: Case[] = [
@@ -138,8 +150,11 @@ const ALLOWED: Case[] = [
   ['cat .claude/tests.json'],
   ['ls .claude/worktrees'],
   ['grep -rn history .claude/rules'],
-  ['cat .claude/history-of-decisions.md'], // M6: history only in the home config folder
+  ['cat .claude/history-of-decisions.md'], // R3: only history.jsonl outside the home config folder
   ['git log -- history', 'bash', win('C:@Users@Robin@.claude')], // M6: a bare word is not read as a path
+  ['cat /srv/home/proj/.claude/*.json'], // R4: `home` inside a path is no home
+  ['cat /work/root/.claude/*.json'],
+  ['grep -r x /srv/home/proj/.claude'],
 ]
 
 const judgedCase = ([command, shell, cwd]: Case) => judged(command, shell, cwd)
@@ -169,8 +184,13 @@ test('G10: a home outside Users/ and home/ is known by the session home the host
 })
 
 test('G10 (M3): a long run of config-folder segments in one piece is judged in linear time', async () => {
-  for (const command of ['cat ' + '.claude/'.repeat(12800), 'cat ~/.claude/' + '*?'.repeat(20000) + 'x']) {
-    const started = Date.now() // the second: a crafted glob (M2)
+  const crafted = ['['.repeat(100000), '[a'.repeat(50000), '[!a'.repeat(33000)] // R1: bracket runs
+  for (const command of [
+    'cat ' + '.claude/'.repeat(12800),
+    'cat ~/.claude/' + '*?'.repeat(20000) + 'x',
+    ...crafted.map(glob => 'cat ~/.claude/' + glob),
+  ]) {
+    const started = Date.now() // from the second: a crafted glob (M2, R1)
     await judged(command)
     expect(Date.now() - started).toBeLessThan(1000)
   }
@@ -180,6 +200,14 @@ test('G10 (M4): the raw half refuses without a parse, so a parse crash cannot hi
   expect(claudeText('cat ~/.claude/.credentials.json', 'C:/Users/Robin') ?? '').toContain('guard G10')
   expect(claudeText('cat ~/.claude/.credentials.json', undefined) ?? '').toContain('guard G10')
   expect(claudeText('cat ~/.claude/settings.json', 'C:/Users/Robin')).toBeNull()
+})
+
+test('G10 (R7): the raw half runs before the parse, so a parse that throws still meets the refusal', async () => {
+  const broken = () => {
+    throw new Error('parse broke')
+  }
+  const command = 'cat ~/.claude/.credentials.json'
+  expect((await judgeCommand(nothing, 'C:/Work/App', HOME, command, 'bash', () => {}, broken)) ?? '').toContain('guard G10')
 })
 
 describe('G10 text', () => {
