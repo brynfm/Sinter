@@ -48,7 +48,7 @@
 //   (`[ ] { } ,` kept), segments as pushSegments, taken two ways: whole with Bash's brace groups (`{a,b}`, `{a..b}`) as
 //   `*`, and cut at `[ ] { } ,` (a list, a join's commas). A unit can be a name: the name, its 8.3 name, any glob
 //   matching it (claudefiles.ts globMatcher: `*`, `?`, classes). The folder: `sinter` or `cide` then `pi` (one word;
-//   across words both plain names, `os.path.join(d, 'sinter', 'pi')`); SINTER_PI_STATE or CIDE_PI_STATE anywhere
+//   across words both plain names, a join's string parts); SINTER_PI_STATE or CIDE_PI_STATE anywhere
 //   (`$X`, `${X}`, `%X%`, `$env:X`, `os.environ['X']`); a session's folder inside a `sinter/pi` or `cide/pi` folder.
 //   Checked with `\` kept and dropped (Bash's escape).
 // Accepted false refusals: any line but a plain read naming a `sinter/pi` folder (or `*/pi`, `{a,b}/pi`) and
