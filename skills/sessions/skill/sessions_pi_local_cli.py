@@ -292,11 +292,11 @@ def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.
     measured = earlier is not None and (earlier.vram_gb is not None or earlier.ram_gb is not None)
     if measured and earlier is not None and earlier.checksum == p.checksum:  # final review M5: same server, same load
         p = replace(p, vram_gb=earlier.vram_gb, ram_gb=earlier.ram_gb, vram_measurable=earlier.vram_measurable)
-    earlier = _write_template(template)
+    template_before = _write_template(template)
     try:
         _save_setup(files, p, entry, key, secret)
     except BaseException:  # review I1: the earlier provider's start may name this file
-        _restore_template(template, earlier)
+        _restore_template(template, template_before)
         raise
     _template_line(template)
     if args.measure or args.fit:
@@ -319,7 +319,7 @@ def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalPro
             print(held)
             return sessions_busy.MACHINE_BUSY
         made = done = wrote = False
-        earlier: bytes | None = None
+        template_before: bytes | None = None
         try:
             if _read_file(server_json(env, p.name), locked=True) is not None or _pidfile(env, p.name).exists():
                 raise Refusal(SERVER_UP.format(name=p.name))  # started since the check above
@@ -327,7 +327,7 @@ def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalPro
             if reasons:
                 print(BUSY_NOW.format(reasons='; '.join(reasons)))
                 return sessions_busy.MACHINE_BUSY
-            earlier, wrote = _write_template(template), True  # before the trial load: its start names the file
+            template_before, wrote = _write_template(template), True  # before the trial load: its start names the file
             if not key.exists():
                 write_key(key, secret)
                 made = True
@@ -352,7 +352,7 @@ def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalPro
             if made and not done:
                 key.unlink(missing_ok=True)
             if wrote and not done:  # review I1: as it was, as the key
-                _restore_template(template, earlier)
+                _restore_template(template, template_before)
 
 
 def _fitted(p: LocalProvider, argument: ContextArgument, result: FitResult) -> LocalProvider:
