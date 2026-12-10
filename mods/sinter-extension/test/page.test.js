@@ -2629,3 +2629,65 @@ test('final review M4: a route D session (terminalTab) reopens as its terminal t
   assert.equal(tab.closedTerminal, true)
   assert.equal('closedTerminal' in plain, false)
 })
+
+// ---- Pi spend and its Set cap control (j417) -------------------------------------------------------------------
+
+const PI = { running: [], doneToday: 0, failedToday: 0, spend: [
+  { provider: 'anthropic', usd: 18.5, budget: 20, workersUsd: 2, sessionsUsd: 16.5, level: 'wind-down' },
+  { provider: 'google', usd: 1, budget: null, workersUsd: 1, sessionsUsd: 0, level: 'none' }] }
+const PI_IDS = ['pi-spend', 'pi-title', 'gauges', 'usage', 'usage-title', 'accounts', 'accounts-title', 'tokens', 'tokens-title', 'work-week', 'day-mode']
+const nodesIn = (node, pick) => [...(pick(node) ? [node] : []), ...(node.children || []).flatMap(c => nodesIn(c, pick))]
+// app.js loaded afresh as the side bar loads it: a webview API whose posts the test reads.
+const sideBarPage = () => {
+  const posted = []
+  const file = require.resolve('../../coordinator/dashboard/app.js')
+  const saved = require.cache[file]
+  delete require.cache[file]
+  globalThis.acquireVsCodeApi = () => ({ postMessage: m => posted.push(m), getState: () => undefined, setState: () => {} })
+  try { return { side: require(file), posted } } finally { delete globalThis.acquireVsCodeApi; require.cache[file] = saved }
+}
+
+test('renderPiSpend: a row per provider, its total, cap and level; a browser page has no control; no Pi, no section', () => {
+  const dom = fakeDom(PI_IDS)
+  withDom(dom, () => {
+    page.renderPiSpend({ ...board([]), pi: PI })
+    const text = dom.byId['pi-spend'].textContent
+    assert.ok(text.includes('anthropic') && text.includes('$18.50 of $20.00') && text.includes('wind-down'), text)
+    assert.ok(text.includes('google') && text.includes('$1.00') && !text.includes('$1.00 of'), text)
+    assert.equal(dom.byId['pi-spend'].hidden, false)
+    assert.equal(dom.byId['pi-title'].hidden, false)
+    assert.deepEqual(nodesIn(dom.byId['pi-spend'], n => n.tag === 'button' || n.tag === 'input'), [])
+    page.renderPiSpend({ ...board([]), pi: null })
+    assert.equal(dom.byId['pi-spend'].hidden, true)
+    assert.equal(dom.byId['pi-title'].hidden, true)
+    assert.equal(dom.byId['pi-spend'].children.length, 0)
+  })
+})
+
+test('renderPiSpend: an older page without #pi-spend draws nothing and throws nothing', () => {
+  withDom(fakeDom([]), () => assert.doesNotThrow(() => page.renderPiSpend({ ...board([]), pi: PI })))
+})
+
+test('Set cap: in the side bar on capped rows only; Save posts a pi-cap request with the number; the asked cap shows while it waits', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  withDom(dom, () => {
+    side.renderPiSpend({ ...board([]), pi: PI })
+    const saves = nodesIn(dom.byId['pi-spend'], n => n.tag === 'button')
+    assert.equal(saves.length, 1) // anthropic's: google has no cap
+    assert.match(saves[0].attributes.title, /sessions\.py pi models budget anthropic --monthly-usd/)
+    const inputs = nodesIn(dom.byId['pi-spend'], n => n.tag === 'input')
+    assert.equal(inputs.length, 1)
+    assert.equal(inputs[0].attributes.value, '20')
+    inputs[0].value = '25.5'
+    saves[0].listeners.click({ stopPropagation() {} })
+    assert.deepEqual(posted, [{ type: 'request', kind: 'pi-cap', provider: 'anthropic', usd: 25.5 }])
+    side.renderPiSpend({ ...board([]), pi: PI })
+    assert.ok(dom.byId['pi-spend'].textContent.includes('asked $25.50'), dom.byId['pi-spend'].textContent)
+    // Not a number: nothing is posted.
+    const again = nodesIn(dom.byId['pi-spend'], n => n.tag === 'input')[0]
+    again.value = 'lots'
+    nodesIn(dom.byId['pi-spend'], n => n.tag === 'button')[0].listeners.click({ stopPropagation() {} })
+    assert.equal(posted.length, 1)
+  })
+})

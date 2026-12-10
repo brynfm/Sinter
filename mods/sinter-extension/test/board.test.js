@@ -164,6 +164,18 @@ test("requestBody: the day's mode (j104), autonomous with the total it needs; an
   for (const mode of ['fast', true, null, 'Auto']) assert.equal(requestBody({ type: 'request', mode }, at), null, String(mode))
 })
 
+test("requestBody: a pi-cap request (j417), alone in its file: a provider and a finite usd; its range is sessions.py requests' to refuse, so the reply says why", () => {
+  const at = 1791316800000
+  const cap = fields => requestBody({ type: 'request', kind: 'pi-cap', ...fields }, at)
+  assert.deepEqual(cap({ provider: 'anthropic', usd: 25.5 }), { at, kind: 'pi-cap', provider: 'anthropic', usd: 25.5 })
+  assert.deepEqual(cap({ provider: 'anthropic', usd: 20000 }), { at, kind: 'pi-cap', provider: 'anthropic', usd: 20000 })
+  assert.deepEqual(cap({ provider: 'anthropic', usd: 0, at: 1 }), { at, kind: 'pi-cap', provider: 'anthropic', usd: 0 })
+  for (const bad of [{ provider: '', usd: 5 }, { provider: 7, usd: 5 }, { usd: 5 }, { provider: 'anthropic' },
+    { provider: 'anthropic', usd: '5' }, { provider: 'anthropic', usd: NaN }, { provider: 'anthropic', usd: Infinity },
+    { provider: 'anthropic', usd: 5, atOnce: 4 }]) assert.equal(cap(bad), null, JSON.stringify(bad))
+  assert.equal(requestBody({ type: 'request', kind: 'other', provider: 'anthropic', usd: 5 }, at), null)
+})
+
 test('requestBody accepts a valid account request', () => {
   const at = 1791316800000
   const account = a => requestBody({ type: 'request', account: a }, at)

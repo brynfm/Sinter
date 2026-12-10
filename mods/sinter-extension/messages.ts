@@ -8,7 +8,8 @@ export type ExtensionMessage =
   | { type: 'openAll'; done: number; total: number } // open all's progress
   | { type: 'terminals'; ids: string[] } // sessions with a terminal open
 
-// A control's click (the day's limit and total, its mode, the budget's week, an account): the fields `requestBody` takes.
+// A control's click (the day's limit and total, its mode, the budget's week, an account, a Pi cap): the fields
+// `requestBody` takes.
 export type RequestPayload = {
   atOnce?: number
   total?: number | null
@@ -16,6 +17,9 @@ export type RequestPayload = {
   mode?: 'auto' | 'normal'
   pace?: boolean // j440: the places at once follow the week's pace
   account?: AccountRequest // alone in its request
+  kind?: 'pi-cap' // j417, alone in its request: a capped provider's monthly Pi cap, `usd` USD
+  provider?: string
+  usd?: number
 }
 
 // An account answer or change (j276 D3), as `sessions.py requests` applies it: `anchor` names the account (seconds into

@@ -160,6 +160,7 @@ const renderGauges = (board: Board | null | undefined): void => {
   renderUsage(budget, five, weekPace, counted, advised)
   renderAccounts(accounts, accountRows, now, weekDays, (board && board.fableGuard) || null)
   renderTokens(board)
+  keepFocus(document, () => document.getElementById('pi-spend'), () => renderPiSpend(board))
   renderWorkWeek(budget, weekDays)
   renderDayMode(board)
 }

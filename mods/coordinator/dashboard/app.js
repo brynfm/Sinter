@@ -1,4 +1,4 @@
-// Generated from helpers.ts, header.ts, tokens.ts, graph.ts, needs.ts, jobs.ts, sessions.ts, render.ts, app.ts by mods/build/build.mts: edit the .ts and rebuild.
+// Generated from helpers.ts, header.ts, tokens.ts, pispend.ts, graph.ts, needs.ts, jobs.ts, sessions.ts, render.ts, app.ts by mods/build/build.mts: edit the .ts and rebuild.
 (() => {
 'use strict'
 // Board page part: constants, the page's state, DOM and time helpers, what each session is.
@@ -417,6 +417,7 @@ const renderGauges = (board                          )       => {
   renderUsage(budget, five, weekPace, counted, advised)
   renderAccounts(accounts, accountRows, now, weekDays, (board && board.fableGuard) || null)
   renderTokens(board)
+  keepFocus(document, () => document.getElementById('pi-spend'), () => renderPiSpend(board))
   renderWorkWeek(budget, weekDays)
   renderDayMode(board)
 }
@@ -1066,6 +1067,56 @@ const staleness = (mod                             , now        )               
   const next = ms(mod?.nextTickAt)
   const after = Number.isFinite(next) && next > written ? 2 * (next - written) + STALE_SLACK_MS : STALE_MS
   return { stale: now - written > after, minutes: Math.floor((now - written) / MIN) }
+}
+
+// Board page part: Pi's paid spend this month per provider (board `pi.spend`, j402), and on a capped provider's row
+// the side bar's Set cap (j417): a `pi-cap` request, applied by `sessions.py requests` through `pi models budget`'s writer.
+// Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
+
+
+
+const PI_LEVELS_SHOWN = ['warn', 'wind-down', 'spent'] // sessions_pi_board.py SHOWN_LEVELS
+const piCapDrafts = new Map                () // what is typed in a cap box, by provider: a redraw keeps it
+const piCapCommand = (provider        )         => `sessions.py pi models budget ${provider} --monthly-usd N`
+const dollars = (usd        )         => `$${usd.toFixed(2)}`
+
+// A capped row's Set cap: a number box (the cap, or what is typed) and Save; Save posts the box's number, nothing when
+// it is not one. The cap's range is `sessions.py requests`' to refuse; its reply shows with the other results.
+const piCapControl = (provider        , cap        )                     => {
+  if (!vscode) return null
+  const box = h('input.cap', { type: 'number', min: 0, step: 0.01, value: piCapDrafts.get(provider) ?? String(cap),
+    'aria-label': `${provider} monthly cap, USD`, 'data-focus': `pi-cap:${provider}`,
+    oninput: () => { piCapDrafts.set(provider, box.value) } })
+  const save = ()       => {
+    const text = String(box.value ?? '').trim()
+    const usd = Number(text)
+    if (text === '' || !Number.isFinite(usd)) return
+    piCapDrafts.clear()
+    ask({ kind: 'pi-cap', provider, usd })
+  }
+  return controls(box, h('button.ctl', { type: 'button', onclick: save,
+    title: `Set ${provider}'s monthly Pi cap in USD, shared by every workspace. Without the side bar: ${piCapCommand(provider)}` },
+  'Set cap'))
+}
+
+const renderPiSpend = (board                          )       => {
+  const el = document.getElementById('pi-spend') // an older index.html has none
+  if (!el) return
+  const rows               = (board && board.pi && board.pi.spend) || []
+  const out                = []
+  for (const row of rows) {
+    const warn = PI_LEVELS_SHOWN.includes(row.level)
+    const waiting = asked.kind // `asked` empties once no request waits (app.ts) === 'pi-cap' && asked.provider === row.provider && asked.usd !== undefined
+    out.push(h('dt', {}, row.provider), h(`dd${warn ? '.warn' : ''}`, { title: `Set the cap: ${piCapCommand(row.provider)}` },
+      row.budget === null ? null : meter(row.budget > 0 ? row.usd / row.budget : 1, warn),
+      dollars(row.usd) + (row.budget === null ? '' : ` of ${dollars(row.budget)}`) + (warn ? ` (${row.level})` : ''),
+      waiting ? h('span.muted', {}, ` asked ${dollars(asked.usd          )}`) : null,
+      row.budget === null ? null : piCapControl(row.provider, row.budget)))
+  }
+  el.hidden = out.length === 0
+  const title = document.getElementById('pi-title')
+  if (title) title.hidden = el.hidden
+  fill(el, out)
 }
 
 // Board page part: the graph of running sessions.
@@ -2564,7 +2615,7 @@ if (typeof module === 'object' && module.exports)
     stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, unseenMark, closeControl,
     jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
-    projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens,
+    projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend,
     troubleLines, goneSummary, goneMark, goneRow, sessionRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
 
 // The page itself, drawn only with a DOM: a test load has none and stops at the exports above.

@@ -195,7 +195,8 @@ const accountRequest = (value         )                        => {
 
 // A control's click as the request file holds it (`sessions.py requests` reads it): the day's limit (1-20), its total
 // (1 or more, or null for none), its mode (auto or normal, j104), the usage budget's week (5, 7, or 0 for off), with
-// the time from this side's clock; or an account request alone (j276).
+// the time from this side's clock; or an account request alone (j276); or a Pi cap alone (j417: a provider and a
+// finite usd; its range and decimals are `sessions.py requests`' to refuse, so the reply says why).
 // Null for anything else: nothing is written.
 const requestBody = (message         , now        )                     => {
   if (!message || typeof message !== 'object' || !('type' in message) || message.type !== 'request') return null
@@ -206,6 +207,14 @@ const requestBody = (message         , now        )                     => {
     if (account === null || others.length > 0) return null
     body.account = account
     return body
+  }
+  if ('kind' in message) {
+    const fields                          = { ...message }
+    const others = Object.keys(fields).filter(key => !['type', 'kind', 'provider', 'usd', 'at'].includes(key))
+    const { kind, provider, usd } = fields
+    if (kind !== 'pi-cap' || others.length > 0 || typeof provider !== 'string' || provider === '' ||
+      typeof usd !== 'number' || !Number.isFinite(usd)) return null
+    return { at: now, kind, provider, usd }
   }
   if ('atOnce' in message) {
     if (!whole(message.atOnce, 1, 20)) return null
