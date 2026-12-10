@@ -117,6 +117,6 @@ def test_includes_list_every_page_file():
     wanted = {f'roadmap/{name}': f'mods/coordinator/roadmap/{name}' for name in roadmap.PAGE_FILES}
     wanted |= {f'roadmap/{roadmap.FONTS_DIR}/{font.name}': f'mods/sinter-extension/fonts/{font.name}'
                for font in FONTS.iterdir()}
-    assert len(wanted) == len(roadmap.PAGE_FILES) + 3  # regular, bold, licence
+    assert len(wanted) == len(roadmap.PAGE_FILES) + 6  # JetBrains Mono regular, bold, licence; Inter the same (j308)
     assert {inner: source for inner, source in includes.items() if inner.startswith('roadmap/')} == wanted
     assert all((SINTER / source).is_file() for source in wanted.values())

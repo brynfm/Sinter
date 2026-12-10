@@ -26,7 +26,9 @@ const THEMES = ['sinter', 'dark', 'light'] // palette.json's key for each theme;
 const DS = 'design-system/sinter'
 const DS_FILES = [`${DS}/design-system.json`, `${DS}/build/tokens.css`, `${DS}/build/design_tokens.py`]
 const DS_GUIDANCE = ['principles', 'components', 'tone'].map(name => `${DS}/guidance/${name}.md`)
-const FONT_FILES = ['JetBrainsMono-Bold.ttf', 'JetBrainsMono-Regular.ttf', 'OFL.txt'].map(name => `sinter-extension/fonts/${name}`)
+// Sorted as the manifest lists them; OFL.txt = JetBrains Mono's licence, Inter-OFL.txt = Inter's.
+const FONT_NAMES = ['Inter-OFL.txt', 'Inter-Regular.ttf', 'Inter-SemiBold.ttf', 'JetBrainsMono-Bold.ttf', 'JetBrainsMono-Regular.ttf', 'OFL.txt']
+const FONT_FILES = FONT_NAMES.map(name => `sinter-extension/fonts/${name}`)
 const BEGIN = '/* tokens:begin (generated: make_themes.py) */'
 const END = '/* tokens:end */'
 const read = file => fs.readFileSync(path.join(MODS, file), 'utf8')
@@ -470,6 +472,25 @@ test('the guidance says the theme review rules (j308): accent allowed list, ink 
     assert.ok(components.includes(words), `components.md: ${words}`)
 })
 
+test('Inter for reading (j308 P6): first in the sans stack, a face per bundled weight in tokens.css; the sinter body stays mono', () => {
+  const { type } = JSON.parse(read('build/palette.json'))
+  assert.equal(type.stacks.sans, '"Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif')
+  assert.deepEqual(type.body, { sinter: 'mono', dark: 'sans', light: 'sans' })
+  const css = read(`${DS}/build/tokens.css`)
+  for (const [family, file, weight] of [['JetBrains Mono', 'JetBrainsMono-Regular.ttf', 400], ['JetBrains Mono', 'JetBrainsMono-Bold.ttf', 700],
+    ['Inter', 'Inter-Regular.ttf', 400], ['Inter', 'Inter-SemiBold.ttf', 600]])
+    assert.ok(css.includes(`@font-face {\n  font-family: "${family}";\n  src: url("fonts/${file}") format("truetype");\n  font-weight: ${weight};`), file)
+  assert.ok(read('sinter-extension/fonts/Inter-OFL.txt').includes('SIL Open Font License, Version 1.1'))
+})
+
+test('counts, clock and status words take the mono stack with tabular figures (j308 P6); the readout sentence does not', () => {
+  for (const selector of ['.state', '.clock', '.gauges dd', '.label .count']) {
+    const rule = ruleOf(PAGES[0], selector)
+    assert.ok(rule.includes('font-family: var(--font-mono);') && rule.includes('font-variant-numeric: tabular-nums;'), selector)
+  }
+  assert.equal(ruleOf(PAGES[0], '.readout').includes('--font-mono'), false)
+})
+
 test('a build-file change with an unchanged design-system version is refused: exit 2, nothing written; a raised version writes', t => {
   const copy = copyOfMods(t)
   const palette = JSON.parse(copy.text('build/palette.json'))
@@ -508,7 +529,7 @@ test('the manifest names every guidance file and hashes the fonts the skill ship
   assert.equal(guidance.length, 3)
   assert.deepEqual(manifest.guidance, guidance.map(name => `guidance/${name}`))
   assert.deepEqual(Object.keys(manifest.fonts.files),
-    ['fonts/JetBrainsMono-Bold.ttf', 'fonts/JetBrainsMono-Regular.ttf', 'fonts/OFL.txt'])
+    FONT_NAMES.map(name => `fonts/${name}`))
   assert.equal(manifest.fonts.licence, 'fonts/OFL.txt')
   assert.equal(manifest.shipped, true)
   assert.deepEqual(manifest.platforms, { web: 'build/tokens.css', python: 'build/design_tokens.py' })
@@ -530,5 +551,5 @@ test('system litter in the fonts folder is never listed in the manifest', t => {
   const run = generator('--root', copy.root, '--check')
   assert.equal(run.status, 0, output(run))
   assert.deepEqual(Object.keys(JSON.parse(copy.text(`${DS}/design-system.json`)).fonts.files),
-    ['fonts/JetBrainsMono-Bold.ttf', 'fonts/JetBrainsMono-Regular.ttf', 'fonts/OFL.txt'])
+    FONT_NAMES.map(name => `fonts/${name}`))
 })

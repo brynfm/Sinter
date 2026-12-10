@@ -1,5 +1,7 @@
 @font-face { font-family: "JetBrains Mono"; src: local("JetBrains Mono Regular"), local("JetBrainsMono-Regular"), url("fonts/JetBrainsMono-Regular.ttf"); font-weight: 400; }
 @font-face { font-family: "JetBrains Mono"; src: local("JetBrains Mono Bold"), local("JetBrainsMono-Bold"), url("fonts/JetBrainsMono-Bold.ttf"); font-weight: 700; }
+@font-face { font-family: "Inter"; src: local("Inter Regular"), local("Inter-Regular"), url("fonts/Inter-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "Inter"; src: local("Inter SemiBold"), local("Inter-SemiBold"), url("fonts/Inter-SemiBold.ttf"); font-weight: 600; }
 /* The board's tokens, per theme: mods/build/palette.json by role, written here by make_themes.py. Never edit between
    the markers; no colour is written anywhere else in this file, nor in app.ts. */
 /* tokens:begin (generated: make_themes.py) */
@@ -54,7 +56,7 @@
   --tint-shine: rgba(16, 20, 24, 0.3);
   --on-fill: #ffffff;
   --glow-tint: rgba(0, 83, 139, 0);
-  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --bold: 600;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --space-1: 4px;
@@ -85,7 +87,7 @@
   --tint-shine: rgba(245, 247, 249, 0.3);
   --on-fill: #151a1f;
   --glow-tint: rgba(141, 197, 241, 0.5);
-  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --bold: 600;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --space-1: 4px;

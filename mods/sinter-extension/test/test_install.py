@@ -398,8 +398,10 @@ def test_sinter_dark_takes_the_boards_palette():
 
 def test_the_fonts_ship_with_their_open_font_licence():
     assert sorted(path.name for path in (BOARD / 'fonts').iterdir()) == [
-        'JetBrainsMono-Bold.ttf', 'JetBrainsMono-Regular.ttf', 'OFL.txt']
-    assert 'SIL Open Font License, Version 1.1' in (BOARD / 'fonts' / 'OFL.txt').read_text(encoding='utf-8')
+        'Inter-OFL.txt', 'Inter-Regular.ttf', 'Inter-SemiBold.ttf', 'JetBrainsMono-Bold.ttf', 'JetBrainsMono-Regular.ttf',
+        'OFL.txt']
+    for licence in ('OFL.txt', 'Inter-OFL.txt'):
+        assert 'SIL Open Font License, Version 1.1' in (BOARD / 'fonts' / licence).read_text(encoding='utf-8')
 
 
 def test_windows_fonts_go_to_the_users_font_folder_and_are_registered(tmp_path):

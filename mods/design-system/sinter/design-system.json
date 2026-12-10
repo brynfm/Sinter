@@ -1,6 +1,6 @@
 {
   "name": "sinter",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Sinter's look: quiet surfaces, steel-blue accent for state, amber only for what waits on a person; three themes.",
   "shipped": true,
   "platforms": {
@@ -8,10 +8,10 @@
     "python": "build/design_tokens.py"
   },
   "files": {
-    "build/tokens.css": "cacb6b31dba4fae761d569d149a90ce3bd83220311bcd116162c2b4e26506916",
-    "build/design_tokens.py": "2e0ea5551ce4833b33e0a461ab7c2117183c5b9bb2bea58dd1b5ea0d7966c49b"
+    "build/tokens.css": "5424c5dcf122df13af262714c2c4e0d80882271aada1c6be0dd14592a57112d6",
+    "build/design_tokens.py": "c2f35b7845f75fade5632440fcb50b7740621d39747e1f59d222ffa0ad06339f"
   },
-  "released": "1.2.0",
+  "released": "1.3.0",
   "guidance": [
     "guidance/components.md",
     "guidance/principles.md",
@@ -19,6 +19,9 @@
   ],
   "fonts": {
     "files": {
+      "fonts/Inter-OFL.txt": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a",
+      "fonts/Inter-Regular.ttf": "587306cea196dddaf75d73d096ad7dcf687f84b128b73ddbb7e335849988190c",
+      "fonts/Inter-SemiBold.ttf": "638cec664f57330208c05434be3896426a947d32cc50977b9c74fff768f682ea",
       "fonts/JetBrainsMono-Bold.ttf": "57e5fcab1da20262a9e5df13ad274a61af8390afdf70d79371579b6088a0aafa",
       "fonts/JetBrainsMono-Regular.ttf": "3ba987680a2aec4659f23d4a42c5398961bf5ec4af0ead4355f04b13ea6edfce",
       "fonts/OFL.txt": "30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad"

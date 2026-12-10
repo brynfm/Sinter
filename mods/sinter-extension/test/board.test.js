@@ -89,6 +89,9 @@ test('the board and roadmap pages name no third-party URL: the font is local (D-
     const style = fs.readFileSync(path.join(coordinator, file), 'utf8')
     assert.match(style, /@font-face \{ font-family: "JetBrains Mono"; src: local\("JetBrains Mono Regular"\), local\("JetBrainsMono-Regular"\), url\([^)]*JetBrainsMono-Regular\.ttf"\); font-weight: 400; \}/, file)
     assert.match(style, /@font-face \{ font-family: "JetBrains Mono"; src: local\("JetBrains Mono Bold"\), local\("JetBrainsMono-Bold"\), url\([^)]*JetBrainsMono-Bold\.ttf"\); font-weight: 700; \}/, file)
+    // j308 P6: Inter for reading in dark/light, the same way (installed first, bundled copy second).
+    assert.match(style, /@font-face \{ font-family: "Inter"; src: local\("Inter Regular"\), local\("Inter-Regular"\), url\([^)]*Inter-Regular\.ttf"\); font-weight: 400; \}/, file)
+    assert.match(style, /@font-face \{ font-family: "Inter"; src: local\("Inter SemiBold"\), local\("Inter-SemiBold"\), url\([^)]*Inter-SemiBold\.ttf"\); font-weight: 600; \}/, file)
   }
 })
 

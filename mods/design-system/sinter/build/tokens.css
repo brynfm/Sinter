@@ -14,6 +14,20 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/Inter-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/Inter-SemiBold.ttf") format("truetype");
+  font-weight: 600;
+  font-display: swap;
+}
+
 :root {
   --surface-ground: #060709;
   --surface-raised: #13161a;
@@ -79,7 +93,7 @@
   --danger-tint: rgba(172, 26, 28, 0.14);
   --success: #15632f;
   --success-tint: rgba(21, 99, 47, 0.14);
-  --font-body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-body: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --weight-bold: 600;
   --space-1: 4px;
@@ -122,7 +136,7 @@
   --danger-tint: rgba(255, 148, 138, 0.14);
   --success: #8fdca4;
   --success-tint: rgba(143, 220, 164, 0.14);
-  --font-body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-body: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --weight-bold: 600;
   --space-1: 4px;
@@ -166,7 +180,7 @@
     --danger-tint: rgba(172, 26, 28, 0.14);
     --success: #15632f;
     --success-tint: rgba(21, 99, 47, 0.14);
-    --font-body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --font-body: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
     --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
     --weight-bold: 600;
     --space-1: 4px;

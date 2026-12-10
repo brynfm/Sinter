@@ -199,7 +199,9 @@ again.
 ## The look
 
 The extension brings **Sinter**, a colour theme in the board's palette, and the installer puts JetBrains Mono
-(SIL Open Font License 1.1, `sinter-extension/fonts/OFL.txt`) in your user font folder. VS Code hands its
+(SIL Open Font License 1.1, `sinter-extension/fonts/OFL.txt`) in your user font folder. The board and roadmap
+pages in Sinter Dark and Sinter Light read in Inter (same licence, `sinter-extension/fonts/Inter-OFL.txt`), from a
+copy beside the pages when it is not installed; counts and status words stay in JetBrains Mono. VS Code hands its
 theme colours to the Claude chat too, so the sessions take the board's look; Claude's own orange accents, spacing and
 code colours stay. The first time it runs on a machine it sets itself in VS Code's user settings there (`LOOK` in
 `sinter-extension/look.ts`): the theme, and the two `chat.*` font settings, since the Claude chat reads its fonts only

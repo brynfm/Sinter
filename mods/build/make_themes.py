@@ -45,7 +45,9 @@ FONTS = 'sinter-extension/fonts'  # the design system's fonts: ship from here, n
 # The design system's own selectors (D1): the default theme on :root, each further theme by data-theme.
 DS_SELECTORS = {'sinter': ':root', 'light': '[data-theme="light"]', 'dark': '[data-theme="dark"]'}
 DEVICE_LIGHT = ':root:not([data-theme])'  # under @media (prefers-color-scheme: light): no theme picked, a light device
-FONT_FACES = (('JetBrainsMono-Regular.ttf', '400'), ('JetBrainsMono-Bold.ttf', '700'))
+# (family, file, weight): every face the design system bundles; Inter for reading (j308 P6), JetBrains Mono for labels.
+FONT_FACES = (('JetBrains Mono', 'JetBrainsMono-Regular.ttf', '400'), ('JetBrains Mono', 'JetBrainsMono-Bold.ttf', '700'),
+              ('Inter', 'Inter-Regular.ttf', '400'), ('Inter', 'Inter-SemiBold.ttf', '600'))
 PLACEHOLDER = re.compile(r'\{([a-z]+)\}([0-9a-f]{2})?')
 HEX = re.compile(r'#[0-9a-f]{6}')
 
@@ -164,8 +166,8 @@ def header(palette: dict) -> str:
 
 
 def tokens_css(palette: dict) -> str:
-    faces = [f'@font-face {{\n  font-family: "JetBrains Mono";\n  src: url("fonts/{file}") format("truetype");\n'
-             f'  font-weight: {weight};\n  font-display: swap;\n}}' for file, weight in FONT_FACES]
+    faces = [f'@font-face {{\n  font-family: "{family}";\n  src: url("fonts/{file}") format("truetype");\n'
+             f'  font-weight: {weight};\n  font-display: swap;\n}}' for family, file, weight in FONT_FACES]
     rules, kinds = [], {}
     for theme, _file, _name, kind, _selector in THEMES:
         lines = [f'  {token}: {value};' for token, value in design_tokens(palette, theme).items()]
