@@ -5,7 +5,6 @@
     "raised":       { "sinter": "#13161a", "dark": "#242a30", "light": "#f5f7f9" },
     "hover":        { "sinter": "#1c2024", "dark": "#2c323a", "light": "#e4e8ec" },
     "select":       { "sinter": "#253542", "dark": "#334759", "light": "#c9dcec" },
-    "selecthover":  { "sinter": "#314555", "dark": "#3d556a", "light": "#bad1e6" },
     "line":         { "sinter": "#1f2225", "dark": "#2e3339", "light": "#dbdee2" },
     "outline":      { "sinter": "#31363b", "dark": "#414950", "light": "#bfc5ca" },
     "ghost":        { "sinter": "#5e646a", "dark": "#6e757e", "light": "#80878e" },
