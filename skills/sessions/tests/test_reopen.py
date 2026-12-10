@@ -10,7 +10,7 @@ import pytest
 
 import sessions
 import sessions_store as store
-from helpers import NOW, SID_C, SID_D, alive, jsonl, me, project, put_file, title, write_record, write_transcript
+from helpers import NOW, SID_A, SID_C, SID_D, alive, jsonl, me, project, put_file, title, write_record, write_transcript
 from sessions_base import (Refusal, FILES_DIR, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE, REOPEN_FILE, REOPEN_REFUSED_FILE,
                            REOPEN_WAIT_MINUTES)
 from test_board_json import SID_E, board_json, closed_entry, bar, closed_session
@@ -270,3 +270,42 @@ def test_a_reason_not_for_this_closed_run_is_left_out(tmp_path, capsys, case):
     assert 'reopenWhy' not in closed_entry(board_json(tmp_path, sid=SID_C, pid=102), SID_D)
     text = board_text(tmp_path, capsys)
     assert 'it did not start' not in text and 'open me: UI' in text
+
+
+# -- j433 Part B: a granted session that closed (a restart) keeps its place, plan order before open sessions ----------
+
+def granted_then_closed(root, capsys, at_once):
+    """guns granted p1 (j1), then closed (its record gone); ships's j3 planned as p2."""
+    setting(root, at_once=at_once)
+    plan(root, 'add', 'guns', 1, 'j1')
+    advance(root, capsys)
+    (root / 'sessions' / '100.json').unlink()  # guns closes
+    plan(root, 'add', 'ships', 1, 'j3')
+
+
+def test_a_granted_closed_session_is_first_to_reopen_and_holds_its_place(tmp_path, capsys):
+    granted_then_closed(tmp_path, capsys, at_once=1)
+    out = advance(tmp_path, capsys, as_json=True)
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'pending')]  # open, idle ships waits behind guns
+    assert not [need for need in out['needs'] if need['sig'].startswith('free:')]
+    assert board_json(tmp_path, sid=SID_C, pid=102)['planNotRunning'] == [{'item': 'p1', 'id': SID_A}]
+
+
+def test_a_granted_closed_session_takes_one_place_only(tmp_path, capsys):
+    granted_then_closed(tmp_path, capsys, at_once=2)
+    assert send('ships', 'j3') in advance(tmp_path, capsys)
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'granted')]
+
+
+def test_a_granted_closed_session_being_reopened_is_counted_once(tmp_path, capsys):
+    granted_then_closed(tmp_path, capsys, at_once=2)
+    ask(tmp_path, sid=SID_A)  # the stand-in holds guns's place already
+    assert send('ships', 'j3') in advance(tmp_path, capsys)
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'granted')]
+
+
+def test_a_granted_closed_session_whose_reopen_failed_today_holds_no_place(tmp_path, capsys):
+    granted_then_closed(tmp_path, capsys, at_once=1)
+    failed(tmp_path, sid=SID_A)
+    assert send('ships', 'j3') in advance(tmp_path, capsys)
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'granted')]

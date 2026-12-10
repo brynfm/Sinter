@@ -29,7 +29,7 @@ from sessions_files import (agents_running as _agents_running, answered_stuck, A
 from sessions_agreement import _agreement_owner, project_spaces, space_of
 from sessions_coordination import (
     _budget, _budget_data, clearance, Coordinator, Grant, grant_for, holder_record, holder_running, plan_items,
-    plan_line, _plan_named, _spent_text, project_coordinator, _queued_of, _today_start, _tomorrow)
+    plan_line, _spent_text, project_coordinator, _queued_of, _today_start, _tomorrow)
 from sessions_background import is_working
 from sessions_directory import (
     build_directory, Caller, _columns, _coordinator_instructions, Directory, Dormant, find_caller,
@@ -61,10 +61,10 @@ from sessions_nesting import nested_lines, read_openings, unstarted_data  # j404
 from sessions_pi_board import PiSnapshot, pi_snapshot
 from sessions_outside_rows import AG_HEADING, ag_cells, ag_item
 from sessions_board_outside import pi_block, pi_items
-from sessions_day import (outside_places, _clearance_of, _item_row, past_share, _place, _place_name, _releases, _spoken,
+from sessions_day import (outside_places, _clearance_of, past_share, _place, _place_name, _releases, _spoken,
                           _started_today, weighted_used, _working)
 from sessions_reopen import _dashboard_json, reopen_failed, reopen_pending, reopen_refused
-from sessions_advance import _hand_releases, not_offered, place_holders, _room
+from sessions_advance import _hand_releases, not_offered, place_holders, plan_not_running, _room
 from sessions_seen import read_seen
 from sessions_workload import (NO_WORK, _ids_of, open_me, open_me_text, ready_text, reopen_failed_text, session_work,
                                top_data, triage_due, triage_text, Work)
@@ -1134,8 +1134,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         'closeIdleMinutes': CLOSE_IDLE_MINUTES,  # j161 4c: the mod's finished-not-closed wait, no TS copy
         'userQuietMinutes': USER_QUIET_MINUTES,  # j169 final I1: the mod's wait before re-asking a refused close
         # j161 Part 2: the mod's reopen choice reads these, no TS copy. reopening: the fresh ask holding a place
-        # (reopen_pending); planNotRunning: pending plan items whose session is not running (advance's blocker
-        # 'not running'), in order.
+        # (reopen_pending); planNotRunning: pending or granted plan items whose session is not running (advance's
+        # plan_not_running: a granted one closed by a restart reopens first in its turn, j433), in order.
         'reopenWaitMinutes': REOPEN_WAIT_MINUTES, 'reopening': None, 'planNotRunning': [],
         'today': {'date': now.astimezone().date().isoformat(), 'endsAt': _stamp(_tomorrow(now))},
         'remote': read_remote(caller.root).on,  # the switch (j631); in force only while the coordinator runs
@@ -1202,7 +1202,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                                  if holder is not None and row.session_id == holder.session_id), None), now, agents, pi)}
         working = {row.session_id for row in _working(coordinator, directory, holder, now)}
         data['reopening'] = reopen_pending(directory, now)
-        data['planNotRunning'] = _plan_not_running(coordinator, directory, files, works)
+        data['planNotRunning'] = plan_not_running(plan_items(coordinator.data), directory, files, works)
         holds_place = place_holders(coordinator, directory, holder, caller, now, env)
         releases = _releases(coordinator)
         release_holds = _hand_releases(coordinator, now)
@@ -1326,29 +1326,6 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
 def _passed_data(work: Work) -> dict:
     """`passedOver` (hours) of a running or closed entry in the board JSON: only once aged (final review I2)."""
     return {'passedOver': work.passed_over} if work.passed_over is not None else {}
-
-
-def _plan_not_running(coordinator: Coordinator, directory: Directory, files: Mapping[str, SessionFile],
-                      works: Mapping[str, Work]) -> list[dict]:
-    """Pending plan items whose session is not running and one of whose named jobs is ready in that session (its
-    `Work.jobs`: an item naming only held, blocked or closed jobs would reopen a tab advance cannot use, final review
-    M-b), in plan order: `{item, id}` (j161 R11: the mod's reopen target is the first openMe one). id: the closed
-    session's current id when the item names one it had before a /clear (closedBars are keyed by it)."""
-    items = [entry for entry in plan_items(coordinator.data)
-             if entry['state'] == 'pending' and _item_row(entry, directory) is None]
-    if not items:
-        return []
-    closed = [entry.session_id for entry in (*directory.dormant, *directory.old)]
-
-    def current(sid: str) -> str:
-        if sid in closed:
-            return sid
-        return next((now_id for now_id in closed
-                     if sid in getattr(files.get(now_id), 'former_ids', ())), sid)
-
-    found = [(entry, current(entry['sessionId'])) for entry in items]
-    return [{'item': entry['id'], 'id': sid} for entry, sid in found
-            if set(_plan_named(entry['tasks'])) & set(works.get(sid, NO_WORK).jobs)]
 
 
 def _park_data(park: Park) -> dict:

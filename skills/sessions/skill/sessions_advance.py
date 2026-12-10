@@ -22,11 +22,11 @@ from sessions_decisions import print_decisions
 from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row, _grant_words, _ids_of, _item_row,
                           _jobs, _no_longer_cleared, past_share, _releases, _releases_kept, _spoken,
                           _started_today, _take_back, _working)
-from sessions_reopen import reopen_failed
+from sessions_reopen import reopen_failed, reopen_pending
 from sessions_pace import places_now
 from sessions_park import park_of
 from sessions_mode import AUTONOMOUS, read_mode, SHARE_SPENT
-from sessions_workload import NO_WORK, open_me, open_me_text, reopen_failed_text, session_work
+from sessions_workload import NO_WORK, open_me, open_me_text, reopen_failed_text, session_work, Work
 
 
 ON_THE_USER = ('asks the user', 'stuck')  # _blocker's words for a wait only a person lifts (j191: the blocked need)
@@ -215,13 +215,21 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
         spent_share = past_share(caller.root, now) if filling else None  # j68 T9 (D10): its week's share used
         if spent_share is not None:
             needs.append({'sig': f'share:{spent_share}', 'text': SHARE_SPENT.format(share=spent_share)})
+        works = session_work(caller.root, directory, current, now, files) if filling else {}
+        failed = reopen_failed(caller.root, now) if filling else set()
+        # j433: a granted item whose session closed (a restart) holds a place for the items after it, so an open idle
+        # session never jumps ahead of it; the mod reopens it first (planNotRunning).
+        waiting = _waiting(items, directory, files, works, failed, now) if filling else set()
+        ahead = 0
         for entry in items if filling else []:
+            if entry['id'] in waiting:
+                ahead += 1
             if entry['state'] != 'pending':
                 continue
             row = _item_row(entry, directory)
             open_jobs = [n for n in _named(entry['tasks']) if not closed(n)]
             blocker = _blocker(entry, row, current, directory, closed, held, hand, caller.root, per_job, now,
-                               lambda: working(current), places)
+                               lambda: working(current), places - ahead)
             if blocker is not None or row is None or row.record is None:
                 blockers.append((entry, blocker or 'not running'))
                 continue
@@ -263,7 +271,7 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             room = _room(day, current, directory, files, spent_share)
             ready = [row for row in directory.running if _ready(row, current, directory, held, ending, caller, now,
                                                                      per_job)]
-            free = places - len(holding)
+            free = places - len(holding) - len(waiting)
             on_user = [(entry, why) for entry, why in blockers if why in ON_THE_USER]
             shown = blockers if ready else on_user
             if free > 0 and room and (ready or on_user):
@@ -281,8 +289,6 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
         # another session is ready (spec [M2]); its own key per session and ready jobs.
         # j161 Part 2: the mod's second reopen today did not start -> `opened NAME, it did not start` in its place.
         if filling and spent_share is None:
-            works = session_work(caller.root, directory, current, now, files)
-            failed = reopen_failed(caller.root, now)
             for entry in (*directory.dormant, *directory.old):
                 work = works.get(entry.session_id, NO_WORK)
                 if not entry.coordinator and entry.session_id not in directory.aliases and open_me(
@@ -316,6 +322,43 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             lines.append(f'{_pause_text(day)}: advance grants nothing until then; day resume lifts it.')
         print('\n'.join(lines) if lines else 'Nothing to advance.')
         return 0
+
+
+def plan_not_running(items: list[dict], directory: Directory, files: Mapping[str, SessionFile],
+                     works: Mapping[str, Work]) -> list[dict]:
+    """Pending or granted plan items whose session is not running and one of whose named jobs is ready in that session
+    (its `Work.jobs`: an item naming only held, blocked or closed jobs would reopen a tab advance cannot use, final
+    review M-b), in plan order: `{item, id}` (j161 R11: the mod's reopen target is the first openMe one; j433: a
+    granted one closed by a restart comes first in its turn). id: the closed session's current id when the item names
+    one it had before a /clear (closedBars are keyed by it)."""
+    found = [entry for entry in items
+             if entry['state'] in ('pending', 'granted') and _item_row(entry, directory) is None]
+    if not found:
+        return []
+    closed = [entry.session_id for entry in (*directory.dormant, *directory.old)]
+
+    def current(sid: str) -> str:
+        if sid in closed:
+            return sid
+        return next((now_id for now_id in closed
+                     if sid in getattr(files.get(now_id), 'former_ids', ())), sid)
+
+    return [{'item': entry['id'], 'id': sid} for entry, sid in ((entry, current(entry['sessionId'])) for entry in found)
+            if set(_named(entry['tasks'])) & set(works.get(sid, NO_WORK).jobs)]
+
+
+def _waiting(items: list[dict], directory: Directory, files: Mapping[str, SessionFile], works: Mapping[str, Work],
+             failed: set[str], now: datetime) -> set[str]:
+    """j433: granted plan items whose session closed (a restart) and that the mod would reopen: openMe, not the
+    coordinator, not failed today. Each holds a place in plan order. The session the current reopen ask names is
+    left out: its stand-in in `_working` counts it already."""
+    asked = reopen_pending(directory, now)
+    closed = {entry.session_id: entry for entry in (*directory.dormant, *directory.old)}
+    granted = {entry['id'] for entry in items if entry['state'] == 'granted'}
+    return {found['item'] for found in plan_not_running(items, directory, files, works)
+            if found['item'] in granted and (entry := closed.get(found['id'])) is not None and not entry.coordinator
+            and open_me(works.get(entry.session_id, NO_WORK), entry.transcript_gone) and entry.session_id not in failed
+            and (asked is None or asked['id'] != entry.session_id)}
 
 
 def _blocker(entry: dict, row: Row | None, coordinator: Coordinator, directory: Directory,
