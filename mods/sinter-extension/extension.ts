@@ -5,13 +5,16 @@
 'use strict'
 
 import type * as vs from 'vscode'
-import type { FSWatcher, Stats } from 'node:fs'
 import type { DashboardData } from '../coordinator/hooks/board'
 import type { AskRef, BoardApi, SessionRef } from './board'
 import type { ExtensionMessage, PageMessage } from './messages'
-import type { FocusBackApi } from './focusback'
 import type { OpenRequestsApi } from './openrequests'
 import type { Ready, Waiting, WaitingApi } from './waiting'
+import type { AsksApi, Listener } from './asks'
+import type { AtomicApi } from './atomic'
+import type { ReopenApi } from './reopen'
+import type { RouteApi } from './route'
+import type { SeenApi } from './seen'
 
 const vscode: typeof import('vscode') = require('vscode')
 const fs: typeof import('node:fs') = require('node:fs')
@@ -20,43 +23,22 @@ const crypto: typeof import('node:crypto') = require('node:crypto')
 const os: typeof import('node:os') = require('node:os')
 const childProcess: typeof import('node:child_process') = require('node:child_process') // called through the module, so a test's stand-in is seen
 const {
-  parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalFor, sessionOf,
-  askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, closeAllowed, terminalOptions, terminalAsk, droppedAsk,
-  openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
-  contributesCommand, noOpenCommandAll, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
-  freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, dropReopenLock, claimedRefusal,
+  parseData, pageHtml, themeScript, findFolder, requestBody, requestName, terminalFor, sessionOf, askMatches, printable,
+  projectFolder, tabNames, sessionsScript, closeAllowed, terminalOptions, openAllTargets, clearLineKeys, noOpenCommand,
+  noOpenCommandAll, targetFolder, sameFolder, FOCUS_ASK_SECONDS, findFolderAbove, boardIn, freshBoard, autoCloseMarked,
 }: BoardApi = require('./board.js')
 const { parseReady, setUpChildren, waitingHtml }: WaitingApi = require('./waiting.js')
-const { beforeOpen, putBackAfterOpen }: FocusBackApi = require('./focusback.js')
 const { OpenRequests, runFile }: OpenRequestsApi = require('./openrequests.js')
-type OpenedTerminals = InstanceType<OpenRequestsApi['OpenRequests']>
+const {
+  LOOK_AGAIN_MS, POLL_MS, FOCUS_ASK, Notices, TerminalAsks, ReopenAsks, CloseAsks, FocusAsks,
+}: AsksApi = require('./asks.js')
+const { writeAtomic }: AtomicApi = require('./atomic.js')
+const { STATE_TIMEOUT_MS, Reopener }: ReopenApi = require('./reopen.js')
+const { SESSION_ID, OPEN_COMMAND, claudeTabs }: RouteApi = require('./route.js')
+const { SeenStamp }: SeenApi = require('./seen.js')
+type OpenRoute = InstanceType<RouteApi['OpenRoute']>
 
-type Listener = (now: Stats, before: Stats) => void
-
-const LOOK_AGAIN_MS = 30_000 // no board yet: look for one this often
-const POLL_MS = 3_000 // how often the data and page files are checked for a change
 const PAGE_FILES = ['index.html', 'style.css', 'app.js']
-const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const CLAUDE_PANEL = /claudeVSCodePanel$/ // Claude Code's session tabs (VS Code reports `mainThreadWebview-<type>`)
-const NOTIFIED = 'notified.json' // beside board-data.js: the last notice any window on this board raised
-const TERMINAL_ASK = 'open-terminal.json' // beside board-data.js: the session pane's Open terminal (coordinator/hooks/pane.ts)
-const REOPEN_ASK = 'reopen.json' // beside board-data.js: the coordinator asks a closed session reopened (pane.ts REOPEN_ASK)
-const REOPEN_CLAIMED = 'reopen.claimed.json' // the ask, renamed by the window that took it: Python still holds its place (R21)
-const REOPEN_REFUSED = 'reopen.refused.json' // j427 review m2: why the claimed ask did not start (board.ts claimedRefusal)
-const REFUSED_RETRY_MS = 200 // a write refused (Python reading the file, on Windows) is tried once more after this
-// j169: names from sessions_base (OPENED_FILE, CLOSE_FILE, CLOSE_CLAIMED_FILE), all beside board-data.js.
-const SEEN = 'seen.json' // {id: ISO} (j209): the Claude tab in front while focused and active; Python's finished-not-seen and closeByCoordinator rules read it
-const SEEN_STAMP_MS = 60_000 // re-stamped this often while focused and active: well inside sessions_base USER_QUIET_MINUTES
-const OPENED = 'opened.json' // {id: openedAt ms}: sessions the coordinator's reopen ask opened; Python's closeByCoordinator reads it
-const OPENED_KEEP_MS = 7 * 24 * 3_600_000 // older entries are pruned on each write
-const CLOSE_ASK = 'close.json' // {id, at}: sessions.py close-ask asks a coordinator-opened idle session's tab closed
-const CLOSE_CLAIMED = 'close.claimed.json' // the close ask, renamed by the window that took it
-const FOCUS_ASK = 'focus.json' // {id, folder, at} (j348): Open on a session another window holds; FocusAsks takes it
-const FOCUS_CLAIMED = 'focus.claimed.json' // the focus ask, renamed by the window that took it, read back, removed
-const FOCUS_CLAIM_DEFER_MS = 1000 // j348 F3: a window without the session's tab waits this long, so one with it wins
-const FOCUS_CLAIM_RETRY_MS = 500 // j348 F4: a refused rename (a lock, a scanner; not gone) is tried once more after this
-const MOST_RAISED = 3 // at once; the mod already sums a crowd into one
-const STATE_TIMEOUT_MS = 15_000 // sessions.py state reads the records and the files: seconds at most
 const READY_TIMEOUT_MS = 15_000 // sessions.py ready --json reads the same, once per look while no board is found
 const READY_GAP_START_MS = 60_000 // the same answer twice running: the next ask waits this long, then doubles to the cap
 const READY_GAP_MAX_MS = 300_000
@@ -65,69 +47,7 @@ const READY_GAP_MAX_MS = 300_000
 const CLOSE_CHECK_TIMEOUT_MS = 60_000
 const BOARD_JSON_MAX = 64 * 1024 * 1024 // sessions.py board --json: 84 kB measured 2026-11-24; execFile's default is 1 MB
 const OPEN_ALL_GAP_MS = 1_000 // open all: between two tabs, so each shown loads before the next takes the front
-const OPEN_COMMAND = 'claude-vscode.editor.open' // Claude Code's undocumented open route (j347 route A)
-const CLAUDE_CODE = 'anthropic.claude-code'
 const ROUTES_SEEN = 'sinter.routesCheckedFor' // globalState: the Claude Code version sessions.py routes last ran for
-
-// j347 D3: whether Claude Code still has the open command, per version. getCommands (registered commands) asked once
-// Claude Code runs (it starts onStartupFinished); until that answer lands, its package.json's contributed commands say
-// (sessions_routes reads the same). No Claude Code = has it (today's behaviour). Synchronous: reopen opens right after state.
-class OpenRoute {
-  declare version: string | null
-  declare available: boolean | null
-  declare asking: string | null // the version whose list is being read
-  declare warned: Set<string> // versions this window warned of
-  constructor() {
-    this.version = null
-    this.available = null
-    this.asking = null
-    this.warned = new Set()
-  }
-
-  installed(): vs.Extension<unknown> | undefined {
-    return vscode.extensions.getExtension(CLAUDE_CODE)
-  }
-
-  current(): string | null {
-    const found = this.installed()
-    const version = found && found.packageJSON && found.packageJSON.version
-    return typeof version === 'string' ? version : null
-  }
-
-  refresh(): void {
-    const version = this.current()
-    if (version !== this.version) {
-      this.version = version
-      this.available = null
-    }
-    const found = this.installed()
-    if (!version || !found || !found.isActive || this.available !== null || this.asking === version) return
-    this.asking = version
-    void Promise.resolve(vscode.commands.getCommands(true)).then(list => {
-      if (this.asking === version) this.asking = null
-      if (this.version !== version) return
-      this.available = list.includes(OPEN_COMMAND)
-      if (!this.available) this.warn(version)
-    }, () => {
-      if (this.asking === version) this.asking = null
-    })
-  }
-
-  warn(version: string): void {
-    if (this.warned.has(version)) return
-    this.warned.add(version)
-    void vscode.window.showWarningMessage(openGoneWarning(version))
-  }
-
-  ok(): boolean {
-    this.refresh()
-    if (this.available !== null) return this.available
-    const found = this.installed()
-    if (!found || !this.version || contributesCommand(found.packageJSON, OPEN_COMMAND)) return true
-    this.warn(this.version)
-    return false
-  }
-}
 
 // tmux on this machine: its version answers. Asked when a terminal is made, which is rare.
 const hasTmux = (): boolean => {
@@ -151,25 +71,14 @@ const shellOf = (terminal: vs.Terminal): string | null => {
   return typeof profile === 'string' && profile ? profile : null
 }
 
-// A Claude Code session tab; Claude Code's session tabs in this window.
-const isClaudeTab = (tab: vs.Tab): boolean =>
-  tab.input instanceof vscode.TabInputWebview && CLAUDE_PANEL.test(tab.input.viewType)
-const claudeTabs = (): vs.Tab[] => vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(isClaudeTab)
-
-class BoardView implements vs.WebviewViewProvider {
+class BoardView extends Reopener implements vs.WebviewViewProvider {
   declare view: vs.WebviewView | null
   declare folder: string | null
   declare watched: [string, Listener][]
   declare lookAgain: ReturnType<typeof setTimeout> | null
   declare latest: DashboardData | null
-  declare reopening: Map<string, number>
-  declare reopenTerminal: ((id: string, name: string, cwd: string, folder: string, asked: boolean) => Promise<boolean>) | null
   declare closing: Set<string>
-  declare openedHere: Set<string>
-  declare frontPending: Set<string> // coordinator opens whose focus back is pending (focusback.ts): SeenStamp skips them
-  declare focusBacks: Set<() => void> // those waits' end functions (focusback.ts), run on deactivate
   declare openingAll: boolean
-  declare route: OpenRoute
   declare focusTimer: ReturnType<typeof setTimeout> | null // j348 D4: this window's focus ask, until taken or lapsed
   declare stopAbove: string // j348 F1: the walk-up for a board stops below this folder (home)
   declare readyAsk: number // j387 R15: the latest ready run; an older one's answer is dropped
@@ -179,7 +88,7 @@ class BoardView implements vs.WebviewViewProvider {
   declare readyGap: number // the wait that set readyAfter (0: none)
 
   constructor(stopAbove: string) {
-    this.route = new OpenRoute()
+    super()
     this.stopAbove = stopAbove
     this.readyAsk = 0
     this.lastReady = null
@@ -191,14 +100,7 @@ class BoardView implements vs.WebviewViewProvider {
     this.watched = []
     this.lookAgain = null
     this.latest = null // the last data posted in: a run click is checked against it (S12)
-    this.reopening = new Map() // session id -> until when another reopen of it is ignored (ms)
-    this.reopenTerminal = null // j404 review I2: OpenRequests.reopen, set once it exists
     this.closing = new Set() // session ids whose close is being checked: a second click waits for the first
-    // Session ids this window opened on the coordinator's ask (j169 D7): only these may it close on a close ask. Gone on
-    // reload, as the processes it opened are.
-    this.openedHere = new Set()
-    this.frontPending = new Set()
-    this.focusBacks = new Set()
     this.openingAll = false // open all is going through the tabs
     this.focusTimer = null
   }
@@ -448,154 +350,6 @@ class BoardView implements vs.WebviewViewProvider {
     this.post({ type: 'pending', count })
   }
 
-  // A closed session's conversation in a Claude tab (spec D3): only one the latest board lists as not running, with no
-  // Claude tab of its name here, and only when `sessions.py state` says not running at that moment (S5): Claude Code
-  // starts a second copy of a running one. One check at a time per session. The coordinator's ask (ReopenAsks) brings
-  // its own data and folder: the side bar may be closed. Claude Code's editor.open has no way to keep the focus where
-  // it is (j161 4b: it never passes preserveFocus). `asked`: the coordinator's ask, whose open, once it resolves, is
-  // recorded as coordinator-opened (j169 D3) and gives the front back to the tab that held it (rev 3 R5: putBack);
-  // a click keeps the new tab in front (the user asked for it).
-  reopen(id: string, data: DashboardData | null = this.latest, folder: string | null = this.folder, asked = false): void {
-    if (!folder || typeof id !== 'string' || !SESSION_ID.test(id)) return
-    const allowed = reopenAllowed(data, id, claudeTabs().map(tab => tab.label))
-    if ((this.reopening.get(id) || 0) > Date.now()) {
-      // j427 review m1: this window checks or just started it; an ask says why, a click's second press stays quiet
-      if (asked) this.notStarted(id, folder, true, allowed.ok ? `${allowed.name} is being opened in this window already.` : allowed.why)
-      return
-    }
-    if (!allowed.ok) {
-      this.notStarted(id, folder, asked, allowed.why)
-      return
-    }
-    const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
-    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
-    const options = { cwd: projectFolder(folder, roots), timeout: STATE_TIMEOUT_MS, windowsHide: true }
-    this.reopening.set(id, Infinity)
-    childProcess.execFile(python, [script, 'state', id], options, (error, stdout) => {
-      const said = String(stdout || '').trim()
-      if (!error && said === 'not running') {
-        // j365: another window's click or ask may have passed state too: one start across windows (board.ts)
-        const lockAt = Date.now()
-        if (takeReopenLock(fs, folder, id, lockAt, process.pid) === 'held') {
-          this.reopening.delete(id)
-          this.notStarted(id, folder, asked, `${allowed.name} is being opened in another window.`)
-          return
-        }
-        const failed = (): void => dropReopenLock(fs, folder, id, lockAt, process.pid) // review m3: free it at once
-        if (allowed.terminal) {
-          this.reopening.set(id, Date.now() + REOPEN_HOLD_MS)
-          void this.reopenTerminal?.(id, allowed.name, options.cwd, folder, asked).then(started => started, () => false)
-            .then(started => {
-              if (started) return
-              failed()
-              if (asked) this.recordRefused(id, folder, `Could not open ${allowed.name}'s terminal.`)
-            })
-        } else if (this.route.ok()) this.openInTab(id, allowed.name, folder, asked, failed)
-        else {
-          this.reopening.set(id, Date.now() + REOPEN_HOLD_MS)
-          this.resumeInTerminal(id, allowed.name, folder, asked, failed)
-        }
-        return
-      }
-      this.reopening.delete(id)
-      this.notStarted(id, folder, asked, reopenRefused(allowed.name, allowed.terminal === true, said))
-    })
-  }
-
-  // j427: a reopen that did not start says why on the status bar; the coordinator's ask (`asked`) also in
-  // reopen.refused.json, which Python's board shows (reopenWhy). A click's: the status bar only.
-  notStarted(id: string, folder: string, asked: boolean, why: string): void {
-    vscode.window.setStatusBarMessage(why, 5000)
-    if (asked) this.recordRefused(id, folder, why)
-  }
-
-  // Why, by the claimed ask's id and at, while the claim still names this id (a later ask's is left alone). Review m2:
-  // its own file, never the claim. Accepted: two windows' refusals race; the later write wins, and Python shows it only
-  // while it matches the claim.
-  recordRefused(id: string, folder: string, why: string): void {
-    let text
-    try {
-      text = fs.readFileSync(path.join(folder, REOPEN_CLAIMED), 'utf8')
-    } catch {
-      return // gone: nothing holds the place to say why on
-    }
-    const refused = claimedRefusal(text, id, why, Date.now())
-    if (refused !== null) writeAtomicRetried(path.join(folder, REOPEN_REFUSED), refused)
-  }
-
-  // reopen's open by Claude Code's command, after state said not running; `failed` frees its lock.
-  openInTab(id: string, name: string, folder: string, asked: boolean, failed: () => void): void {
-    const openedAt = Date.now() // before editor.open: a late resolve must not pass the start of the run it made
-    this.reopening.set(id, openedAt + REOPEN_HOLD_MS)
-    const before = asked ? beforeOpen() : null
-    if (asked) this.frontPending.add(id) // m1: not stamped seen while its tab passes the front
-    // In a promise: a synchronous throw is a failed open too (T6 re-review M2).
-    void new Promise(resolve => resolve(vscode.commands.executeCommand(OPEN_COMMAND, id))).then(() => {
-      if (asked) {
-        try {
-          this.recordOpened(id, folder, openedAt)
-        } catch {
-          // Final review M4: not expected (writeAtomic answers false); the wait below still runs and clears frontPending.
-        }
-        // R5 focus back (focusback.ts). By name, not tabOwner: the data lists it closed; reopenAllowed saw no Claude
-        // tab of that name here, so one now is this open's.
-        putBackAfterOpen(before, tab => isClaudeTab(tab) && Boolean(name) && tabNames(tab.label, name),
-          () => this.frontPending.delete(id), this.focusBacks)
-      } else this.forgetOpened(id, folder) // reopened by hand: the user's, never auto-closed (review M2)
-    }, error => {
-      failed()
-      this.frontPending.delete(id)
-      vscode.window.setStatusBarMessage(`Could not open ${name}.`, 5000)
-      if (asked) this.recordRefused(id, folder, `Could not open ${name}: ${error instanceof Error ? error.message : String(error)}`)
-    })
-  }
-
-  // j347 D3: Claude Code has no open command: the conversation resumes in a terminal of its own, in the project folder,
-  // after state said not running. No tab, so never in opened.json (the close path closes Claude tabs only; an older
-  // entry goes) and no focus back. The guard test (test_no_headless_model_call RESUME_TERMINAL) allows this one line.
-  // `failed` frees its lock; `asked`: the coordinator's ask, whose failure says why (j427 review m1).
-  resumeInTerminal(id: string, name: string | null, folder: string, asked: boolean, failed: () => void): void {
-    this.forgetOpened(id, folder)
-    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
-    const session = { id, name, shortId: id.slice(0, 8) }
-    try {
-      const terminal = vscode.window.createTerminal({ name: resumeTerminalName(session), cwd: projectFolder(folder, roots) })
-      terminal.show()
-      terminal.sendText('claude --resume ' + id)
-    } catch (error) {
-      failed()
-      this.reopening.delete(id) // as a failed tab open: the next click tries again
-      vscode.window.setStatusBarMessage(`Could not open ${name || session.shortId}.`, 5000)
-      if (asked) this.recordRefused(id, folder, `Could not open ${name || session.shortId} in a terminal: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-
-  // A coordinator-asked open that resolved (j169 D3): this window's set, and `opened.json` for Python's closeByCoordinator rule.
-  // `openedAt` replaces any older entry of the id (review I1): every recorded open followed `state` = not running, so
-  // it is a new run; an old entry (closed by hand, reload, quit since) would keep that run from ever auto-closing.
-  // Entries past OPENED_KEEP_MS go. Unreadable or damaged: rewritten with this entry alone.
-  recordOpened(id: string, folder: string, openedAt: number): void {
-    this.openedHere.add(id)
-    const kept = this.openedEntries(folder, Date.now())
-    kept[id] = openedAt
-    writeAtomic(path.join(folder, OPENED), JSON.stringify(kept))
-  }
-
-  // opened.json's entries younger than OPENED_KEEP_MS, ms integers; {} when missing or damaged.
-  openedEntries(folder: string, now: number): Record<string, number> {
-    let before: unknown = null
-    try {
-      before = JSON.parse(fs.readFileSync(path.join(folder, OPENED), 'utf8'))
-    } catch {
-      // None yet, or damaged: start again.
-    }
-    const kept: Record<string, number> = {}
-    if (before && typeof before === 'object' && !Array.isArray(before))
-      for (const [key, at] of Object.entries(before))
-        if (typeof at === 'number' && Number.isFinite(at) && at > now - OPENED_KEEP_MS) kept[key] = Math.round(at)
-    return kept
-  }
-
   // Close (j161 Part 3, user 2026-11-23: an idle tab costs about 1 GB): one click on a canClose row closes that
   // session's one Claude tab here. Checked on the latest board (closeAllowed: canClose, not the coordinator, one tab
   // only it could own), then again on a fresh `sessions.py board --json`: `state` says only running or not, so the
@@ -698,16 +452,6 @@ class BoardView implements vs.WebviewViewProvider {
       if (askFolder) this.forgetOpened(id, askFolder)
       vscode.window.setStatusBarMessage(askFolder ? `Closed ${again.name} (coordinator).` : `Closed ${again.name}.`, 5000)
     }, () => vscode.window.setStatusBarMessage(`Could not close ${again.name}.`, 5000))
-  }
-
-  // A session no longer the coordinator's to close (closed by its ask, or reopened by hand): out of this window's set
-  // and opened.json.
-  forgetOpened(id: string, folder: string): void {
-    this.openedHere.delete(id)
-    const kept = this.openedEntries(folder, Date.now())
-    if (!(id in kept)) return
-    delete kept[id]
-    writeAtomic(path.join(folder, OPENED), JSON.stringify(kept))
   }
 
   // open all (user, 2026-10-16): after a window reload the Claude tabs are back but each loads only once shown; this
@@ -855,493 +599,6 @@ class BoardView implements vs.WebviewViewProvider {
   }
 }
 
-// A file in the board's folder, watched the side bar open or not; no board yet, looked for again every 30 s.
-// `instant`: also the folder's change events, where the system gives them, so a change is seen at once, not at the
-// next 3 s look (which stays, for a folder that gives none: a network drive, WSL on a Windows disk).
-abstract class BoardFile {
-  declare locate: () => string | null
-  declare name: string
-  declare instant: boolean
-  declare file: string | null
-  declare listener: Listener | null
-  declare events: FSWatcher | null
-  declare lookAgain: ReturnType<typeof setTimeout> | null
-
-  constructor(locate: () => string | null, name: string, instant = false) {
-    this.locate = locate // where the board is now
-    this.name = name
-    this.instant = instant
-    this.file = null
-    this.listener = null
-    this.events = null
-    this.lookAgain = null
-  }
-
-  abstract check(): void
-
-  start(): void {
-    this.stop()
-    const folder = this.locate()
-    if (!folder) {
-      this.lookAgain = setTimeout(() => this.start(), LOOK_AGAIN_MS)
-      return
-    }
-    this.file = path.join(folder, this.name)
-    this.listener = (now, before) => {
-      if (now.mtimeMs !== before.mtimeMs) this.check()
-    }
-    fs.watchFile(this.file, { interval: POLL_MS }, this.listener)
-    if (this.instant) this.watchFolder(folder)
-    this.check()
-  }
-
-  watchFolder(folder: string): void {
-    try {
-      this.events = fs.watch(folder, (_event, name) => {
-        if (!name || name === this.name) this.check()
-      })
-      this.events.on('error', () => this.stopEvents())
-    } catch {
-      this.events = null
-    }
-  }
-
-  stopEvents(): void {
-    if (this.events) this.events.close()
-    this.events = null
-  }
-
-  stop(): void {
-    if (this.listener && this.file) fs.unwatchFile(this.file, this.listener)
-    this.listener = null
-    this.stopEvents()
-    clearTimeout(this.lookAgain ?? undefined)
-    this.lookAgain = null
-  }
-}
-
-// The mod's notifications raised as VS Code ones, the side bar open or not: plain information messages, which hide
-// by themselves into the bell. Two windows on one board share `notified.json`, so each notice comes once.
-class Notices extends BoardFile {
-  declare since: number
-
-  constructor(locate: () => string | null) {
-    super(locate, 'board-data.js')
-    this.since = Date.now() // a notice from before this window opened is old news
-  }
-
-  check(): void {
-    const mode = vscode.workspace.getConfiguration('claudeBoard').get('notify', 'remote')
-    if (!this.file || !notifies(mode, vscode.env.remoteName)) return
-    let data
-    try {
-      data = parseData(fs.readFileSync(this.file, 'utf8'))
-    } catch {
-      return
-    }
-    if (!data) return // caught half-written: the next rewrite brings it
-    const shared = path.join(path.dirname(this.file), NOTIFIED)
-    let shown = 0
-    try {
-      shown = Number(JSON.parse(fs.readFileSync(shared, 'utf8')).last) || 0
-    } catch {
-      // No window has raised one yet.
-    }
-    const { fresh, last } = freshNotices(data.mod.notices, { since: this.since, shown })
-    if (last !== shown) writeAtomic(shared, JSON.stringify({ last }))
-    for (const notice of fresh.slice(-MOST_RAISED)) void vscode.window.showInformationMessage(noticeMessage(notice))
-  }
-}
-
-// An ask the mod writes beside the board's data, {id, at}: of two windows on one board only the one whose claim
-// succeeds acts on it. A stale ask is claimed and dropped; one caught mid-write is left for its next change.
-abstract class BoardAsk extends BoardFile {
-  declare board: BoardView
-
-  constructor(locate: () => string | null, name: string, board: BoardView) {
-    super(locate, name, true) // a press waits on it (user, 2026-10-16: 3 s felt laggy)
-    this.board = board
-  }
-
-  // Takes the ask from the other windows; false when another window took it first.
-  abstract claim(file: string): boolean
-
-  abstract act(id: string, data: DashboardData, folder: string): void
-
-  // A claimed ask not acted on (stale, no board data): none of this kind says why.
-  dropped(_id: string, _folder: string, _why: string): void {}
-
-  check(): void {
-    const file = this.file
-    if (!file) return // not started: nothing to read
-    let text
-    try {
-      text = fs.readFileSync(file, 'utf8')
-    } catch {
-      return // none waiting
-    }
-    const now = Date.now()
-    const id = terminalAsk(text, now)
-    if (id === undefined) return
-    if (!this.claim(file)) return
-    if (id) this.open(id, path.dirname(file), true)
-    else {
-      const stale = droppedAsk(text, now)
-      if (stale) this.dropped(stale.id, path.dirname(file), stale.why)
-    }
-  }
-
-  // The data caught half-written is read again a second later, once.
-  open(id: string, folder: string, retry: boolean): void {
-    const none = 'No board data could be read in this window: not opened.'
-    let data = null
-    try {
-      data = parseData(fs.readFileSync(path.join(folder, 'board-data.js'), 'utf8'))
-    } catch {
-      this.dropped(id, folder, none)
-      return
-    }
-    if (data) this.act(id, data, folder)
-    else if (retry) setTimeout(() => this.open(id, folder, false), 1000)
-    else this.dropped(id, folder, none)
-  }
-}
-
-// The session pane's Open terminal (user, 2026-10-16): the window that deletes the ask opens that session's terminal
-// as term does.
-class TerminalAsks extends BoardAsk {
-  constructor(locate: () => string | null, board: BoardView) {
-    super(locate, TERMINAL_ASK, board)
-  }
-
-  claim(file: string): boolean {
-    try {
-      fs.unlinkSync(file)
-      return true
-    } catch {
-      return false
-    }
-  }
-
-  act(id: string, data: DashboardData, folder: string): void {
-    this.board.terminal(id, data, folder)
-  }
-}
-
-// The coordinator's reopen (j161): the window that renames reopen.json to reopen.claimed.json reopens the session as
-// the Reopen click does, same checks. The rename replaces an earlier claimed file; it fails only when the ask is gone,
-// taken by another window. The claimed file stays, opened or refused: Python counts it as the session's held place
-// until it registers or the wait lapses, and the mod counts a refused one as a failed attempt.
-class ReopenAsks extends BoardAsk {
-  constructor(locate: () => string | null, board: BoardView) {
-    super(locate, REOPEN_ASK, board)
-  }
-
-  claim(file: string): boolean {
-    try {
-      fs.renameSync(file, path.join(path.dirname(file), REOPEN_CLAIMED))
-      return true
-    } catch {
-      return false
-    }
-  }
-
-  act(id: string, data: DashboardData, folder: string): void {
-    this.board.reopen(id, data, folder, true)
-  }
-
-  // j427 review m1: a claimed ask that opens nothing says why, as a refused reopen does.
-  dropped(id: string, folder: string, why: string): void {
-    this.board.recordRefused(id, folder, why)
-  }
-}
-
-// The coordinator's close ask (j169 D7, `sessions.py close-ask` writes it): taken only by the window that opened that
-// session on a coordinator ask (its `openedHere`) and holds its one Claude tab (closeAllowed on board-data.js, as
-// BoardAsk.open reads it: never the side bar's `latest`). Any other window leaves the file alone, so a same-label tab
-// elsewhere is never closed. Claim = rename to close.claimed.json, which stays, closed or refused. A stale ask: claimed
-// and dropped by the owner window only.
-class CloseAsks extends BoardAsk {
-  declare terminals: OpenedTerminals
-
-  constructor(locate: () => string | null, board: BoardView, terminals: OpenedTerminals) {
-    super(locate, CLOSE_ASK, board)
-    this.terminals = terminals
-  }
-
-  claim(file: string): boolean {
-    try {
-      fs.renameSync(file, path.join(path.dirname(file), CLOSE_CLAIMED))
-      return true
-    } catch {
-      return false
-    }
-  }
-
-  check(retry = true): void {
-    const file = this.file
-    if (!file) return
-    let text
-    try {
-      text = fs.readFileSync(file, 'utf8')
-    } catch {
-      return // none waiting
-    }
-    let asked: unknown = null
-    try {
-      asked = JSON.parse(text)
-    } catch {
-      return // caught mid-write: left for its next change
-    }
-    const id = asked && typeof asked === 'object' && 'id' in asked && typeof asked.id === 'string' ? asked.id : null
-    if (id && this.terminals.holds(id)) { // j404 route D: a session opened in a terminal (openrequests.ts); none here: its tab
-      void this.terminals.closeAsked(text, id, path.dirname(file), () => this.claim(file))
-        .then(taken => { if (!taken) this.tabAsk(file, text, id, retry) }, () => {})
-      return
-    }
-    if (id) this.tabAsk(file, text, id, retry)
-  }
-
-  // The ask for a Claude tab this window opened (openedHere).
-  tabAsk(file: string, text: string, id: string, retry: boolean): void {
-    if (!this.board.openedHere.has(id)) return // not this window's open: another window's, or none
-    if (terminalAsk(text, Date.now()) !== id) {
-      if (this.claim(file)) vscode.window.setStatusBarMessage('A close ask came too late: not acted on.', 5000)
-      return
-    }
-    const folder = path.dirname(file)
-    let data = null
-    try {
-      data = parseData(fs.readFileSync(path.join(folder, 'board-data.js'), 'utf8'))
-    } catch {
-      return // no board data: nothing to check against
-    }
-    if (!data) {
-      if (retry) setTimeout(() => this.check(false), 1000) // caught half-written: once more a second later
-      return
-    }
-    const allowed = closeAllowed(data, id, claudeTabs().map(tab => tab.label))
-    if (!allowed.ok) return // no tab of it here (or one it cannot tell apart): another window may hold it
-    if (this.claim(file)) this.board.closeAsked(id, allowed.name, folder)
-  }
-
-  act(): void {
-    // check() acts itself: its ownership checks come before the claim.
-  }
-}
-
-// j348 D3: Open on another window's board (focus.json, BoardView.openClicked): taken only by a window with the ask's
-// folder among its workspace folders (sameFolder), while fresh (FOCUS_ASK_SECONDS: a window just opened for it is still
-// starting). A window holding the session's tab claims at once; one without waits FOCUS_CLAIM_DEFER_MS and looks again,
-// so the tab's window wins (F3). Claim = rename to focus.claimed.json, read back, removed (F2). That window comes
-// forward, then brings the session's tab forward, or with none here reopens it as a Reopen click does (state first;
-// never recorded as the coordinator's). A stale ask: removed by any window, acted on by none.
-class FocusAsks extends BoardAsk {
-  declare waits: Set<ReturnType<typeof setTimeout>> // a deferred look or a claim retry, cleared on stop
-
-  constructor(locate: () => string | null, board: BoardView) {
-    super(locate, FOCUS_ASK, board)
-    this.waits = new Set()
-  }
-
-  // Renamed: true; gone (another window took it): false; any other refusal is thrown, for one retry (F4).
-  claim(file: string): boolean {
-    try {
-      fs.renameSync(file, path.join(path.dirname(file), FOCUS_CLAIMED))
-      return true
-    } catch (error) {
-      if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return false
-      throw error
-    }
-  }
-
-  later(run: () => void, ms: number): void {
-    const wait = setTimeout(() => {
-      this.waits.delete(wait)
-      run()
-    }, ms)
-    this.waits.add(wait)
-  }
-
-  stop(): void {
-    super.stop()
-    for (const wait of this.waits) clearTimeout(wait)
-    this.waits.clear()
-  }
-
-  // `waited`: the ask this window deferred on or failed to rename; the same ask still there and fresh is claimed now.
-  // `retried`: its rename was refused once already.
-  check(waited?: string, retried = false): void {
-    const file = this.file
-    if (!file) return
-    let text
-    try {
-      text = fs.readFileSync(file, 'utf8')
-    } catch {
-      return // none waiting
-    }
-    const ask = focusAsk(text, Date.now())
-    if (ask === undefined || ask === null) return // caught mid-write, or late: the asking window's timer removes it
-    if (ask === 'expired') {
-      try {
-        fs.unlinkSync(file)
-      } catch {
-        // another window removed it first
-      }
-      return
-    }
-    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
-    if (!roots.some(root => sameFolder(root, ask.folder, process.platform))) return // another window's
-    if (waited !== text && !this.tabHere(ask.id, path.dirname(file))) {
-      this.later(() => this.check(text), FOCUS_CLAIM_DEFER_MS)
-      return
-    }
-    try {
-      if (!this.claim(file)) return
-    } catch {
-      if (!retried) this.later(() => this.check(text, true), FOCUS_CLAIM_RETRY_MS)
-      return
-    }
-    // F2: acted on only when the ask renamed is the one read: not one written between the read and the rename.
-    const claimed = path.join(path.dirname(file), FOCUS_CLAIMED)
-    let taken = null
-    try {
-      taken = fs.readFileSync(claimed, 'utf8')
-    } catch {
-      // gone: nothing to compare
-    }
-    try {
-      fs.unlinkSync(claimed) // nothing reads it
-    } catch {
-      // already gone
-    }
-    if (taken === text && SESSION_ID.test(ask.id)) this.open(ask.id, path.dirname(file), true)
-  }
-
-  // Whether this window holds the session's Claude tab, by its name in the board data; data unreadable: no.
-  tabHere(id: string, folder: string): boolean {
-    let data = null
-    try {
-      data = parseData(fs.readFileSync(path.join(folder, 'board-data.js'), 'utf8'))
-    } catch {
-      return false
-    }
-    const name = data ? sessionOf(data, id)?.name : undefined
-    return !!name && claudeTabs().some(tab => tabNames(tab.label, name))
-  }
-
-  act(id: string, data: DashboardData, folder: string): void {
-    try {
-      void Promise.resolve(vscode.commands.executeCommand('workbench.action.focusWindow')).catch(() => {})
-    } catch {
-      // coming forward is a nicety: the tab still opens
-    }
-    const name = sessionOf(data, id)?.name
-    if (name && claudeTabs().some(tab => tabNames(tab.label, name))) this.board.openSession(id, name)
-    else this.board.reopen(id, data, folder, false)
-  }
-}
-
-// j209 U2: the Claude tab in front is stamped seen (`seen.json`) on a start, on each window state change, on a tab
-// change, and every SEEN_STAMP_MS, only while focused AND active (`focused` = OS foreground only: a window left in front
-// is not in use, final review I1; `active` = interacted with lately: VS Code drops it after a short idle). Stamped for
-// the one board session owning its label (tabOwner) on the board data this window holds (`latest`: BoardView's, posted
-// to its view; review M4: no file read per tab event; none held: board-data.js read); none or two owners: nothing.
-// Python's finished_unseen and closeByCoordinator read the stamps. No board folder: nothing written. No presence file
-// (j169 rev 3 R4: automation is the same at the PC and away).
-class SeenStamp {
-  declare locate: () => string | null
-  declare latest: () => DashboardData | null
-  declare pending: (id: string) => boolean
-  declare terminalSession: () => Promise<string | null> // j404: the session the active opened terminal runs
-  declare timer: ReturnType<typeof setInterval> | null
-
-  constructor(locate: () => string | null, latest: () => DashboardData | null, pending: (id: string) => boolean,
-    terminalSession: () => Promise<string | null>) {
-    this.pending = pending
-    this.terminalSession = terminalSession
-    this.locate = locate
-    this.latest = latest
-    this.timer = null
-  }
-
-  start(): void {
-    this.stop()
-    this.write(vscode.window.state)
-    this.timer = setInterval(() => this.write(vscode.window.state), SEEN_STAMP_MS)
-  }
-
-  write(state: vs.WindowState): void {
-    if (!state.focused || !state.active) return
-    const folder = this.locate()
-    if (!folder) return
-    this.stampSeen(folder)
-  }
-
-  stampSeen(folder: string): void {
-    const group = vscode.window.tabGroups.activeTabGroup
-    const front = group && group.activeTab
-    if (!front || !isClaudeTab(front)) {
-      void this.terminalSession().then(id => { if (id) this.stamp(folder, id) }, () => {})
-      return
-    }
-    const id = tabOwner(this.latest() ?? this.readBoard(folder), front.label)
-    if (!id || !SESSION_ID.test(id) || this.pending(id)) return
-    this.stamp(folder, id)
-  }
-
-  stamp(folder: string, id: string): void {
-    const file = path.join(folder, SEEN)
-    let text: string | null = null
-    try {
-      text = fs.readFileSync(file, 'utf8')
-    } catch {
-      text = null // none yet
-    }
-    writeAtomic(file, seenMerge(text, id, Date.now()))
-  }
-
-  // The board view never opened since a reload: no data held, so board-data.js once; unreadable -> null.
-  readBoard(folder: string): DashboardData | null {
-    try {
-      return parseData(fs.readFileSync(path.join(folder, 'board-data.js'), 'utf8'))
-    } catch {
-      return null
-    }
-  }
-
-  stop(): void {
-    if (this.timer) clearInterval(this.timer)
-    this.timer = null
-  }
-}
-
-// A lost race between two windows costs one notice raised twice; a half-written note is never read. The temporary
-// name ends `.tmp`, never `.json`: no reader of `requests/` takes it. False when it could not be written.
-const atomicTemp = (file: string): string => `${file}.${process.pid}.tmp`
-const writeAtomic = (file: string, text: string): boolean => {
-  const temp = atomicTemp(file)
-  try {
-    fs.writeFileSync(temp, text)
-    fs.renameSync(temp, file)
-    return true
-  } catch {
-    return false // read-only or gone: a notice is still raised
-  }
-}
-// j427 review m2: writeAtomic tried once more after REFUSED_RETRY_MS; both failed: its temporary file removed.
-const writeAtomicRetried = (file: string, text: string): void => {
-  if (writeAtomic(file, text)) return
-  setTimeout(() => {
-    if (writeAtomic(file, text)) return
-    try {
-      fs.rmSync(atomicTemp(file), { force: true })
-    } catch {
-      // Held open: left, as before this retry.
-    }
-  }, REFUSED_RETRY_MS)
-}
-
 // j347 D3: a Claude Code version not seen before: its command list is read, and sessions.py routes re-checks both open
 // routes in the background so its record (claude-routes.json) follows the install. Output ignored: restore reads the record.
 function followClaudeCode(context: vs.ExtensionContext, route: OpenRoute): void {
@@ -1443,4 +700,5 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
 
 function deactivate(): void {}
 
+export type { BoardView }
 module.exports = { activate, deactivate }

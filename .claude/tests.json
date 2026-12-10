@@ -187,7 +187,7 @@
                  "skills/production-change/skill/**", "skills/project-report/skill/**",
                  "skills/project-tracker/skill/**", "skills/knowledge/skill/**",
                  "hooks/worktree-create.py", "settings/shared.json", "harness/antigravity/ag_hook.py",
-                 "mods/sinter-extension/openrequests.ts", "mods/sinter-extension/extension.ts",
+                 "mods/sinter-extension/openrequests.ts", "mods/sinter-extension/asks.ts",
                  "mods/guard/hooks/**"],
       "command": ["{python}", "-m", "pytest", "skills/sessions/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--ignore=skills/sessions/tests/test_land_flow.py",

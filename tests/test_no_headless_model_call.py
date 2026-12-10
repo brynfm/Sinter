@@ -29,8 +29,8 @@ PROBE = ('skills/sessions/skill/sessions_usage_probe.py', '*ARGUMENTS')
 RESUME = ('skills/sessions/skill/sessions_restore.py', "'--resume', str(row['id'])])")
 # j347 D3: the extension's fallback types claude --resume into a VS Code terminal (a real terminal, no prompt): no model
 # turn until the user types. Exactly this sendText line, source and built; any other start still fails.
-RESUME_TERMINAL = (('mods/sinter-extension/extension.ts', "--resume ' + id)"),
-                   ('mods/sinter-extension/extension.js', "--resume ' + id)"))
+RESUME_TERMINAL = (('mods/sinter-extension/reopen.ts', "--resume ' + id)"),
+                   ('mods/sinter-extension/reopen.js', "--resume ' + id)"))
 # j310: the install rehearsal's live child is a model-calling `claude -p` by design: owner-run only (never in
 # tests.json), budget-capped, --no-session-persistence. Exactly this argv line in child_argv; any other start fails.
 LIVE_CHILD = ('rehearsal/child.py', "'-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',")
@@ -93,10 +93,10 @@ def test_each_resume_exception_matches_exactly_once_in_its_file():
 
 def test_the_terminal_resume_exception_is_that_one_line_in_that_one_file():
     allowed = "terminal.sendText('claude --resume ' + id)"
-    assert not starts('mods/sinter-extension/extension.ts', allowed)
+    assert not starts('mods/sinter-extension/reopen.ts', allowed)
     assert starts('mods/sinter-extension/board.ts', allowed)
     for text in ("terminal.sendText('claude --resume ' + id + ' -p hi')", "terminal.sendText('claude -p ' + id)"):
-        assert starts('mods/sinter-extension/extension.ts', text), text
+        assert starts('mods/sinter-extension/reopen.ts', text), text
 
 
 def test_the_live_child_exception_keeps_no_session_persistence():

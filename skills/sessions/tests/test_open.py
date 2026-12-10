@@ -528,8 +528,8 @@ def test_claim_and_wait_fit_the_mod_tool_limit():
     worst = (sessions_open.OPEN_CLAIM_SECONDS + sessions_open.OPEN_WAIT_SECONDS
              + sessions_open.WITHDRAW_TRIES * sessions_open.WITHDRAW_RETRY_SECONDS)
     assert worst < 60
-    extension = (EXTENSION / 'extension.ts').read_text(encoding='utf-8')
-    poll_ms = int(re.search(r'const POLL_MS = ([\d_]+)', extension).group(1).replace('_', ''))
+    asks = (EXTENSION / 'asks.ts').read_text(encoding='utf-8')  # POLL_MS: the board files' look
+    poll_ms = int(re.search(r'const POLL_MS = ([\d_]+)', asks).group(1).replace('_', ''))
     assert sessions_open.OPEN_CLAIM_SECONDS * 1000 > poll_ms
     assert sessions_open.OPEN_MARKER_SECONDS > sessions_open.OPEN_CLAIM_SECONDS + sessions_open.OPEN_WAIT_SECONDS
 
