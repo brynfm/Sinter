@@ -21,6 +21,9 @@ ARGV = re.compile(r"""\[\s*(?:str\(\s*)?(?:['"]claude(?:\.exe)?['"]|\w*(?:claude
                   r"""\s*(?P<rest>[^\n]*)""", re.IGNORECASE)
 # A command string: `"claude ...` or a shell line starting with claude.
 COMMAND = re.compile(r"""(?:['"]|^\s*(?:&\s*)?)claude(?:\.exe)?\s+(?P<rest>\S[^\n]*)""", re.IGNORECASE | re.MULTILINE)
+# j371: a JS/TS template string: `claude ...` (a backtick in a .py docstring or a // comment is prose).
+TEMPLATE = re.compile(r'`\s*claude(?:\.exe)?\s+(?P<rest>[^`\n]*)', re.IGNORECASE)
+SCRIPT = ('.ts', '.mts', '.js', '.mjs')
 # claude's subcommands that call no model; `config` is none (guard G8 CLAUDE_SUBCOMMANDS: it runs as a prompt).
 NO_MODEL = re.compile(r"""['"]?(?:plugin|mcp|doctor|update|auth|install|--version|-v|--help|-h)['"\s,]""")
 PROBE = ('skills/sessions/skill/sessions_usage_probe.py', '*ARGUMENTS')
@@ -54,14 +57,22 @@ def sources() -> list[str]:
 def starts(rel: str, text: str) -> list[str]:
     """Each claude main-command start in a file's text: `file:line: text`."""
     found = []
-    for pattern in (ARGV, COMMAND):
+    for pattern in (ARGV, COMMAND, TEMPLATE):
+        if pattern is TEMPLATE and not rel.endswith(SCRIPT):
+            continue
         for match in pattern.finditer(text):
-            rest = match.group('rest')
+            rest = match.group('rest') + (' ' if pattern is TEMPLATE else '')  # the template's end closes a word
             if (NO_MODEL.match(rest) or (rel, rest.split(']')[0].strip()) == PROBE or (rel, rest.strip()) == RESUME
                     or (rel, rest.strip()) in RESUME_TERMINAL or (rel, rest.strip()) in (LIVE_CHILD, OPEN_LAUNCH, OPEN_RESUME)):
                 continue
             if pattern is COMMAND and not re.match(r"""-|['"]""", rest):
                 continue  # prose ("claude did not start"), not a command
+            if pattern is TEMPLATE:
+                start = text.rfind('\n', 0, match.start()) + 1
+                if text[start:match.start()].lstrip().startswith(('//', '*', '/*')):
+                    continue  # a comment naming the command
+                if not re.match(r"""-|['"$]""", rest):
+                    continue  # prose, not a command
             if pattern is ARGV and 'claude' not in match.group(0).lower() and rel != PROBE[0]:
                 continue  # a `program` that is no claude
             line = text.count('\n', 0, match.start()) + 1
@@ -82,6 +93,17 @@ def test_the_scan_catches_a_start_with_or_without_print():
     for text in ("run([claude, 'plugin', 'validate', x])", "run([str(local_bin), '--version'])", "[claude / 'CLAUDE.md']",
                  "f'claude did not start: {error}'", '`claude -p` in a docstring'):
         assert not starts('x.py', text), text
+
+
+def test_the_scan_catches_a_start_in_a_template_string():
+    # j371: JS/TS backtick template strings
+    for text in ("execSync(`claude -p ${prompt}`)", "spawn(`claude --model fable ${x}`)", "exec(`claude ${prompt}`)"):
+        assert starts('x.ts', text), text
+        assert starts('x.js', text), text
+    for text in ("// A headless `claude -p` run is screened in sessions.py", " * `claude -p` in a doc comment",
+                 "exec(`claude --help`)", "`claude did not start`"):
+        assert not starts('x.ts', text), text
+    assert not starts('x.py', "execSync(`claude -p ${prompt}`)")  # a .py backtick: docstring prose
 
 
 def test_each_resume_exception_matches_exactly_once_in_its_file():
