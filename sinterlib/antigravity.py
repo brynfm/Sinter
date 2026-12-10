@@ -87,10 +87,13 @@ def _holds_run(parts: list, run: tuple) -> bool:
     return any(tuple(parts[at:at + len(run)]) == run for at in range(len(parts)))
 
 
-def hook_command(interpreter: str, guard: str) -> str:
+def hook_command(interpreter: str, guard: str, isolated: bool = False) -> str:
     """The hook's command line: each path quoted only when it holds whitespace (a bare `cmd /c` strips the outer
-    pair of a line with more than two quotes, so the common case carries none)."""
-    return ' '.join(f'"{path}"' if any(char.isspace() for char in path) else path for path in (interpreter, guard))
+    pair of a line with more than two quotes, so the common case carries none). isolated: `-I` after the interpreter
+    (j431: no script folder, cwd, PYTHON* env or user site on sys.path, so a planted json.py beside a hook never
+    loads); only for scripts that find their siblings themselves (guard.py by path, ag_hook.py appends its folder)."""
+    quoted = [f'"{path}"' if any(char.isspace() for char in path) else path for path in (interpreter, guard)]
+    return ' '.join([quoted[0], '-I', quoted[1]] if isolated else quoted)
 
 
 def short_commit(version: str) -> str:
@@ -241,7 +244,7 @@ def refuse_spaced_hook_paths(interpreter: str, plugin: str, platform: str) -> No
     if platform != 'win32':
         return
     if any(character.isspace() for character in interpreter + plugin):
-        raise Refusal(HOOK_PATH_SPACED.format(command=hook_command(interpreter, f'{plugin}/{GUARD}')))
+        raise Refusal(HOOK_PATH_SPACED.format(command=hook_command(interpreter, f'{plugin}/{GUARD}', isolated=True)))
 
 
 def sessions_command(ctx) -> str:
@@ -398,8 +401,8 @@ def _hooks(ctx, interpreter: str, write_tools: tuple) -> Want:
         raise Refusal(f'{source} is not valid JSON ({error}). Nothing was written.') from None
     # Scripts by absolute path: a workspace cwd must never run a repo's own scripts/guard.py (plan deviation).
     plugin = ctx.values['claude']  # the plugin folder (config.harness_dirs)
-    hooks = config.expand(template, {'command': hook_command(interpreter, f'{plugin}/{GUARD}'),
-                                     'board_command': hook_command(interpreter, f'{plugin}/{BOARD_HOOK}'),
+    hooks = config.expand(template, {'command': hook_command(interpreter, f'{plugin}/{GUARD}', isolated=True),
+                                     'board_command': hook_command(interpreter, f'{plugin}/{BOARD_HOOK}', isolated=True),
                                      'board_matcher': board_matcher(write_tools)})
     return Want((json.dumps(hooks, indent=2) + '\n').encode('utf-8'), source)
 

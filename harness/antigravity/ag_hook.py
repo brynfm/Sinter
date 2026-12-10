@@ -9,8 +9,8 @@ Reads the project's sessions database read-only (own `mode=ro` connection, one r
 The rules it shares with the Pi hook (row id, state folder, env reader, database read, lock, atomic write, notify keys)
 live in outside_hook_core.py (j361), found beside this file (the plugin: `scripts/`, the install ships both) or in the
 repo's skills/sessions/skill/ (only when this file runs from the repo's harness/antigravity/, never from an installed
-plugin). Antigravity runs `<python> <plugin>/scripts/ag_hook.py`, no `-I`: this folder is sys.path[0]; under `-I` the
-code below appends it, after the standard library. No core beside it (a half install): exits 0, prints nothing.
+plugin). Antigravity runs `<python> -I <plugin>/scripts/ag_hook.py` (j431): this folder is not on sys.path; the code
+below appends it, after the standard library. No core beside it (a half install): exits 0, prints nothing.
 A hook that exits non-zero or prints non-JSON blocks the agent's tool (L1): main() always exits 0, prints '' or one
 JSON object."""
 

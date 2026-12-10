@@ -319,7 +319,7 @@ def test_hooks_json_shape(tmp_path):
     ag(world)
     guard = f'{plugin(world).as_posix()}/scripts/guard.py'  # ag() skipped a temp path with a space: no quote
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
-    board = f'{INTERPRETER} {plugin(world).as_posix()}/scripts/ag_hook.py'
+    board = f'{INTERPRETER} -I {plugin(world).as_posix()}/scripts/ag_hook.py'  # j431: isolated, no cwd or env path
 
     def run(event):
         return {'type': 'command', 'command': f'{board} {event}', 'timeout': 5}
@@ -327,7 +327,7 @@ def test_hooks_json_shape(tmp_path):
     assert json.loads(installed(world, 'hooks.json')) == {
         'sinter-guard': {'enabled': True, 'PreToolUse': [
             {'matcher': '^run_command$', 'hooks': [
-                {'type': 'command', 'command': f'{INTERPRETER} {guard}', 'timeout': 5}]}]},  # no space: no quote
+                {'type': 'command', 'command': f'{INTERPRETER} -I {guard}', 'timeout': 5}]}]},  # no space: no quote
         'sinter-board': {'enabled': True, 'PreInvocation': [run('PreInvocation')], 'Stop': [run('Stop')],
                        'PreToolUse': [{'matcher': '^(' + '|'.join(ag_hook.WRITE_TOOLS) + ')$',
                                        'hooks': [run('PreToolUse')]}]}}  # no SessionStart (spec D1 m6)
@@ -353,6 +353,13 @@ def test_board_matcher_takes_every_write_tool():
     ('C:/P P/python.exe', 'C:/Some Dir/g.py', '"C:/P P/python.exe" "C:/Some Dir/g.py"')])
 def test_hook_command_quotes_only_a_path_with_whitespace(interpreter, guard, command):
     assert antigravity.hook_command(interpreter, guard) == command
+
+
+def test_an_isolated_hook_command_puts_dash_i_after_the_interpreter():
+    # j431: the two hooks run `python -I` (no script folder, cwd, PYTHON* env or user site on sys.path); sessions.py
+    # lines stay plain (they import their sibling modules from the script's folder).
+    assert antigravity.hook_command('C:/P P/python.exe', 'C:/g.py', isolated=True) == '"C:/P P/python.exe" -I C:/g.py'
+    assert antigravity.hook_command('C:/Py/python.exe', 'C:/g.py') == 'C:/Py/python.exe C:/g.py'
 
 
 BREAKERS = [' ', '"', "'", '$', '&', ';', '(', ')', '`', '@', '{', '}', '%', ',', '|', '<', '>', '^', '!', '[']
@@ -1601,7 +1608,7 @@ def test_antigravity_only_install_takes_a_spaced_python_or_claude_config_path(tm
         code, out = plugin_install(world, *more)
         assert code == 0 and prefix_refusals(out) == [], out
     guard = json.loads(installed(world, 'hooks.json'))['sinter-guard']['PreToolUse'][0]['hooks'][0]['command']
-    assert guard == antigravity.hook_command(interpreter, f'{plugin(world).as_posix()}/scripts/guard.py')
+    assert guard == antigravity.hook_command(interpreter, f'{plugin(world).as_posix()}/scripts/guard.py', isolated=True)
 
 
 def test_windows_refuses_a_spaced_hook_path_whatever_the_claude_install(tmp_path, monkeypatch):
