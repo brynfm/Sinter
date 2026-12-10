@@ -667,6 +667,8 @@ const changeDir = (
     if (shell === 'powershell' && /^-(path|literalpath|passthru)$/i.test(a)) continue
     if (shell === 'powershell' && /^-stackname$/i.test(a)) i++
     else if (shell === 'bash' && /^(-[LPe@]+|--)$/.test(a)) continue
+    // cmd's `cd /d X` (a cmd /c program is read as Bash): /d switches drive too, never the target (j396 M5)
+    else if (shell === 'bash' && /^\/d$/i.test(a) && i + 1 < argv.length) continue
     else args.push(a)
   }
   if (name === 'pushd' || name === 'push-location') pushed.push(dir)

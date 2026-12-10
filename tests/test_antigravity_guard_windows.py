@@ -268,3 +268,71 @@ def test_windows_drive_path_not_whole(path):
 def test_g5_judges_a_shell_runners_program_on_posix_too():
     assert 'guard G5' in (verdict('bash -c "find / -name x"', 'linux') or '')
     assert verdict('bash -c "find . -name x"', 'linux') is None
+
+
+# --- j396: review Minors 2-5 of j391 (drivesearch.ts parity where shared) ---
+
+@pytest.mark.parametrize('command', [
+    'gci -Depth 50 C:@', 'Get-ChildItem -Depth 4 C:@', 'gci -Recurse:$true C:@', 'gci -r:$TRUE C:@',
+    'dir /s/b C:@', 'dir /b/s C:@', 'cmd /c "dir /s/b C:@"'])
+def test_g5_windows_refuses_depth_alone_recurse_true_and_glued_switches(command):
+    """M2: -Depth N past the bound recurses without -Recurse; -Recurse:$true is -Recurse; cmd takes `/s/b` glued."""
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') or ''), command
+
+
+@pytest.mark.parametrize('command', [
+    'gci -Depth 2 C:@', 'gci -Depth 3 C:@', 'gci -Recurse:$false C:@', 'dir /b/a C:@', 'dir /s/b C:@Dev'])
+def test_g5_windows_allows_bounded_depth_recurse_false_and_glued_non_recursive(command):
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') is None, command
+
+
+@pytest.mark.parametrize('command', ['gci -r /d', 'Get-ChildItem -Recurse /c', 'gci -r /cygdrive/d', 'dir /s /d'])
+def test_g5_powershell_and_cmd_read_slash_letter_as_a_folder(command):
+    """M3: in PowerShell/cmd `/d` is the folder `@d` on the current drive, not drive D:."""
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') is None, command
+
+
+@pytest.mark.parametrize('command', ['bash -c "find /c -name x"', 'bash -c "grep -r x /d"',
+                                     'bash -c "find /cygdrive/c -name x"'])
+def test_g5_git_bash_reads_slash_letter_as_a_drive(command):
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') or ''), command
+
+
+def test_windows_drive_path_slash_letter_by_dialect():
+    assert guard.windows_drive_path('/d', 'C:/Dev/Sinter', 'C:/Users/Robin', posix=True)
+    assert not guard.windows_drive_path('/d', 'C:/Dev/Sinter', 'C:/Users/Robin', posix=False)
+    assert guard.windows_drive_path('/', 'C:/Dev/Sinter', 'C:/Users/Robin', posix=False)
+    assert guard.windows_drive_path('/d/..', 'C:/Dev/Sinter', 'C:/Users/Robin', posix=False)
+
+
+@pytest.mark.parametrize('command', ['tree /?', 'tree C:@Dev /?', 'dir /s /?', 'dir /s/?', 'dir //s //?',
+                                     'where /r /?', 'cmd /c "tree /?"'])
+def test_g5_help_switch_is_no_root(command):
+    """M4: `/?` asks for help; the wildcard cut once read it as `/`."""
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') is None, command
+
+
+@pytest.mark.parametrize('command', [
+    'cmd /c "cd /d C:@Dev && dir /s"', 'bash -c "cd proj && grep -r x ."', 'powershell -Command "cd C:@Dev; gci -r"',
+    'cmd /c "cd C:@Dev & dir /s ."'])
+def test_g5_follows_cd_inside_a_runners_program_allowed(command):
+    """M5: cwd = home; the program moves out of it before its search."""
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') is None, command
+
+
+@pytest.mark.parametrize('command', [
+    'cmd /c "cd /d C:@ && dir /s"', 'powershell -Command "Set-Location C:@; gci -r"', 'bash -c "cd / && find . -name x"',
+    'bash -c "cd /c && find . -name x"', 'cmd /c "cd /d %USERPROFILE% && dir /s"',
+    'powershell -Command "cd C:@Dev; cmd /c dir /s .."'])
+def test_g5_follows_cd_inside_a_runners_program_refused(command):
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') or ''), command
+
+
+def test_g5_cd_to_braced_home_is_home():
+    for command in ('cd ${HOME}; gci -r', 'cd ${env:HOME}; gci -r', 'powershell -Command "cd ${HOME}; gci -r"'):
+        assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') or ''), command
+
+
+def test_g5_follows_cd_inside_a_runners_program_on_posix():
+    assert 'guard G5' in (verdict('bash -c "cd / && find . -name x"', 'linux') or '')
+    assert verdict('bash -c "cd /home/u/proj && find . -name x"', 'linux') is None

@@ -284,14 +284,24 @@ def search_refusal(argv, cwd, home, dialect=False, host_windows=None):
     roots = _search_roots(name, argv[1:], dialect)
     if roots is None:
         return None
-    whole = windows_drive_path if (bool(dialect) if host_windows is None else host_windows) else drive_path
-    root = next((path for path in roots if whole(path, cwd, home)), None)
+    if bool(dialect) if host_windows is None else host_windows:
+        root = next((path for path in roots if windows_drive_path(path, cwd, home, not dialect)), None)
+    else:
+        root = next((path for path in roots if drive_path(path, cwd, home)), None)
     if root is None:
         return None
     return (
         f'guard G5: `{name} {root}` searches a whole drive or home folder. It can run for hours, slows everything '
         'on this machine, and keeps running after the agent that started it is gone. Search the folder the file is '
         "in. Sinter's skills are in ~/.gemini/config/plugins/sinter/skills/<name>.")
+
+
+def _drive_search(argv, cwd, home, dialect=False, host_windows=None):
+    """G5 alone in a guard: a bug in it means no G5 refusal, never the other rules skipped (j396 M6)."""
+    try:
+        return search_refusal(argv, cwd, home, dialect, host_windows)
+    except Exception:  # noqa: BLE001 -- any bug in G5 fails open for G5 only
+        return None
 
 
 # G10 (j415): a command naming Claude's login file, history or account file. Port of mods/guard/hooks/claudefiles.ts
@@ -961,12 +971,18 @@ def session_refusal(argv, depth=0, windows=False, scope=None, piped=False, place
         programs = _shell_programs(argv)
     for program, dialect in programs:  # each program judged in its own dialect, whatever the host
         inner_scope = WindowsScope()
+        inner_place = place  # cd inside the program followed from the outer cwd (j396 M5)
         for inner, flag in (_windows_parse(program, dialect == 'cmd') if dialect else segments(program)) or []:
             text = inner and (python_refusal(inner, flag, dialect)
-                              or (place and search_refusal(inner, place[0], place[1], dialect, place[2]))
-                              or session_refusal(inner, depth + 1, dialect, inner_scope, flag and dialect, place))
+                              or (inner_place and _drive_search(inner, inner_place[0], inner_place[1], dialect,
+                                                                inner_place[2]))
+                              or session_refusal(inner, depth + 1, dialect, inner_scope, flag and dialect, inner_place))
             if text:
                 return text
+            if inner and inner_place:
+                cwd = windows_location(inner, inner_place[0], inner_place[1], not dialect,
+                                       not dialect and inner_place[2])
+                inner_place = (cwd, inner_place[1], inner_place[2])
     return None
 
 
@@ -993,12 +1009,12 @@ def judge(payload, home, platform='linux'):
         if not argv:
             continue
         if windows:
-            text = (python_refusal(argv, stdin, True) or search_refusal(argv, cwd, home, True)
+            text = (python_refusal(argv, stdin, True) or _drive_search(argv, cwd, home, True)
                     or session_refusal(argv, 0, True, scope, stdin, (cwd, home, True))
                     or claude_words_refusal(argv, cwd, home))
             cwd = windows_location(argv, cwd, home)
         else:
-            text = (python_refusal(argv, stdin) or search_refusal(argv, cwd, home)
+            text = (python_refusal(argv, stdin) or _drive_search(argv, cwd, home)
                     or session_refusal(argv, place=(cwd, home, False))
                     or (stdin and piped_shell_refusal(previous, argv))
                     or claude_words_refusal(argv, here, home))

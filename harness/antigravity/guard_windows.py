@@ -328,36 +328,49 @@ WINDOWS_SEARCHES = {'ls', 'dir', 'gci', 'get-childitem', 'where', 'tree', 'find'
 HOME_OR_DRIVE_VARIABLE = re.compile(
     r'^(\$\{?(env:)?(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)\}?|%(USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)%)$', re.I)
 GIT_BASH_DRIVE = re.compile(r'^/(cygdrive/|mnt/)?[a-z]/*$', re.I)  # /c, /cygdrive/c, /mnt/c: a whole drive
-RECURSE = re.compile(r'^-r(e(c(u(r(s(e)?)?)?)?)?)?$', re.I)
+RECURSE = re.compile(r'^-r(e(c(u(r(s(e)?)?)?)?)?)?(:\$true)?$', re.I)  # -Recurse:$true too (j396 M2)
 DEPTH = re.compile(r'^-de(p(t(h)?)?)?$', re.I)
 POWERSHELL_PATH = re.compile(r'^-(path|pspath|literalpath|lp)$', re.I)
 POWERSHELL_VALUE = re.compile(r'^-(filter|include|exclude|attributes|depth|de|dep|dept|fi|in|ex|at)$', re.I)
-CMD_SWITCH = re.compile(r'^//?[a-z](:.*)?$', re.I)
+CMD_SWITCH = re.compile(r'^//?[a-z?](:.*)?$', re.I)  # `/?` = help, never a root (M4)
+GLUED_SWITCHES = re.compile(r'^(//?[a-z?](:[^/]*)?){2,}$', re.I)  # cmd's `/s/b` = `/s /b` (M2)
 
 
-def _depth_bounded(args, max_depth):
-    """`-Depth N` (any prefix down to -de) with N <= max_depth: a bounded look stays allowed."""
+def _depth(args):
+    """The number after `-Depth` (any prefix down to -de); None when absent or unreadable."""
     at = next((index for index, arg in enumerate(args) if DEPTH.match(arg)), None)
     try:
-        return at is not None and int(args[at + 1]) <= max_depth
+        return None if at is None else int(args[at + 1])
     except (IndexError, ValueError):
-        return False
+        return None
+
+
+def _cmd_switches(args):
+    return [part for arg in args
+            for part in (re.findall(r'//?[^/]+', arg) if GLUED_SWITCHES.match(arg) else [arg])]
 
 
 def windows_search_roots(name, args, powershell, max_depth):
     """The folders a Windows command walks recursively, as typed; None when it is no recursive search. `dir /s` in
     either dialect; PowerShell: Get-ChildItem and its aliases with -Recurse (any prefix) unless -Depth is bounded;
-    `where /r ROOT`; `tree`; Windows `find` is a text search of named files: none."""
+    `where /r ROOT`; `tree`; Windows `find` is a text search of named files: none. `-Depth N` past max_depth recurses
+    alone; glued cmd switches split; `/?` asks for help, never a root."""
+    if name in ('dir', 'where', 'tree'):
+        args = _cmd_switches(args)
     if name == 'dir' and any(re.match(r'^//?s$', arg, re.I) for arg in args):
         return [arg for arg in args if not CMD_SWITCH.match(arg)] or ['.']
     if name == 'where':
         at = next((index for index, arg in enumerate(args) if re.match(r'^//?r$', arg, re.I)), None)
-        return [args[at + 1]] if at is not None and at + 1 < len(args) else None
+        found = at is not None and at + 1 < len(args) and not CMD_SWITCH.match(args[at + 1])
+        return [args[at + 1]] if found else None
     if name == 'tree':
-        return [arg for arg in args if not arg.startswith('-') and not re.match(r'^/[fa]$', arg, re.I)] or ['.']
+        return [arg for arg in args if not arg.startswith('-') and not re.match(r'^/[fa?]$', arg, re.I)] or ['.']
     if name == 'find' or not powershell:
         return None
-    if not any(RECURSE.match(arg) for arg in args) or _depth_bounded(args, max_depth):
+    depth = _depth(args)
+    if depth is not None and depth <= max_depth:
+        return None
+    if depth is None and not any(RECURSE.match(arg) for arg in args):
         return None
     roots = []
     words = iter(args)
@@ -395,17 +408,17 @@ def _comparable(path):
     return ntpath.normpath(path).replace(ntpath.sep, '/').rstrip('/').lower()
 
 
-def windows_drive_path(path, cwd, home):
+def windows_drive_path(path, cwd, home, posix=True):
     """Whether a Windows path names a drive, the root, the home folder or the folder holding the homes. Backslash =
     slash, case ignored; cut from the first segment holding a wildcard (`C:/*.sln` walks C:/); $HOME,
-    $env:USERPROFILE, %USERPROFILE%, ~ = home; Git Bash drives (/c, /cygdrive/c, /mnt/c) count. Other variables:
-    unknown, allowed."""
+    $env:USERPROFILE, %USERPROFILE%, ~ = home; Git Bash drives (/c, /cygdrive/c, /mnt/c) count when posix (Git Bash's
+    dialect); PowerShell/cmd read `/d` as the folder `/d` on the cwd's drive (M3). Other variables: unknown, allowed."""
     if path == '':
         return False
     text = re.sub(r'/[^/]*[*?].*$', '/', _slashed(path))
     if HOME_OR_DRIVE_VARIABLE.match(text.rstrip('/')):
         return True
-    if re.match(r'^/+$', text) or GIT_BASH_DRIVE.match(text):
+    if re.match(r'^/+$', text) or (posix and GIT_BASH_DRIVE.match(text)):
         return True
     if re.search(r'[$`*?%]', text):
         return False
@@ -419,9 +432,10 @@ def windows_drive_path(path, cwd, home):
     return target == home_folder or target == posixpath.dirname(home_folder)
 
 
-def windows_location(argv, cwd, home):
+def windows_location(argv, cwd, home, posix=False, git_bash=False):
     """The cwd after a PowerShell/cmd segment: cd, Set-Location, pushd... move it (`cd /d X` too); a target that
-    cannot be read (a variable) makes it unknown (None); any other command leaves it."""
+    cannot be read (a variable) makes it unknown (None); any other command leaves it. posix: `/x` is a path, no
+    switch; git_bash (posix on Windows): `/c/x`, `/cygdrive/c/x`, `/mnt/c/x` = `c:/x`."""
     if program_name(argv[0], True) not in WIN_LOCATION:
         return cwd
     words = iter(argv[1:])
@@ -430,14 +444,17 @@ def windows_location(argv, cwd, home):
         if POWERSHELL_PATH.match(arg):
             target = next(words, None)
             break
-        if not arg.startswith('-') and not CMD_SWITCH.match(arg):
+        if not arg.startswith('-') and (posix or not CMD_SWITCH.match(arg)):
             target = arg
             break
     if target is None:
         return cwd
     text = _slashed(target)
     if HOME_OR_DRIVE_VARIABLE.match(text.rstrip('/')):
-        return home if re.search(r'HOME$|USERPROFILE', text, re.I) else None
+        return home if re.search(r'HOME\}?/*$|USERPROFILE', text, re.I) else None  # `${HOME}` too (M5)
     if re.search(r'[$`*?%]', text):
         return None
+    drive = re.match(r'^/(?:cygdrive/|mnt/)?([a-z])(?=/|$)', text, re.I) if git_bash else None
+    if drive:
+        text = drive.group(1) + ':' + (text[drive.end():] or '/')
     return _rooted(text, cwd, home)

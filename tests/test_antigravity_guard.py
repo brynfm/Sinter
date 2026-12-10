@@ -1127,3 +1127,17 @@ def test_g11_fix_6_refuses(command, platform, home):
 @pytest.mark.parametrize('command', G11_FIX6_ALLOWED)
 def test_g11_fix_6_allows(command, platform, home):
     assert judged_raw(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
+
+
+# --- j396 M6: an exception in G5 never skips the other rules ---
+
+def test_a_raising_g5_skips_only_g5(home, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError('G5 bug')
+    monkeypatch.setattr(guard, 'search_refusal', broken)
+    assert 'guard G7' in (verdict(f'python3 {SESSIONS} status', home) or '')
+    assert 'guard G7' in (verdict(f'bash -c "python3 {SESSIONS} status"', home) or '')
+    assert 'guard G7' in (winverdict(f'python {WIN_SESSIONS} key s on', home) or '')
+    assert 'guard G7' in (winverdict(f'cmd /c "python {WIN_SESSIONS} key s on"', home) or '')
+    assert verdict('find / -name x', home) is None  # G5 itself: no refusal, no crash
+    assert winverdict('gci -Recurse C:/', home) is None

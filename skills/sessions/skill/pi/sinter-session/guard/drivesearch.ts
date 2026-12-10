@@ -8,15 +8,22 @@ import { cmdName, resolvePath, type Command } from './shell.ts'
 const MAX_DEPTH = 3 // `find / -maxdepth 2`: a bounded look at the top of a drive stays allowed
 const VARIABLE = /^(\$\{?(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)\}?|\$env:(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)|%(USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)%)$/i
 
-// Whether `path` names a drive, the filesystem's root, a home folder or the folder holding the homes.
-export const drivePath = (path: string, dir: string | null, home?: string): boolean => {
+// Whether `path` names a drive, the filesystem's root, a home folder or the folder holding the homes. shell
+// 'powershell' on Windows reads `/d` as the folder `\d` on the cwd's drive; else (Git Bash) as drive D: (j396 M3).
+export const drivePath = (path: string, dir: string | null, home?: string, shell?: Command['shell']): boolean => {
   if (path === '') return false
   // Cut from the first segment holding a wildcard: `C:\*.sln`, `C:\Users\*\x` search from `C:/`, `C:/Users/` (D-F9).
   const text = path.replace(/\\/g, '/').replace(/\/[^/]*[*?].*$/, '/')
   if (VARIABLE.test(text.replace(/\/+$/, ''))) return true
-  if (/^\/+$/.test(text) || /^\/mnt\/[a-zA-Z]\/*$/.test(text)) return true
+  if (/^\/+$/.test(text) || (shell !== 'powershell' && /^\/mnt\/[a-zA-Z]\/*$/.test(text))) return true
   const posix = dir?.startsWith('/') ?? false
-  const full = resolvePath(dir, text, home, posix)
+  let typed = text
+  if (shell === 'powershell' && !posix && /^\/[^/]/.test(text)) {
+    const drive = /^[a-zA-Z]:/.exec(dir ?? '')?.[0]
+    if (drive === undefined) return false
+    typed = drive + text
+  }
+  const full = resolvePath(dir, typed, home, posix)
   if (full === null) return false
   const same = (value: string) => {
     const clean = value.replace(/\\/g, '/').replace(/\/+$/, '')
@@ -36,6 +43,15 @@ const bounded = (args: string[], flag: RegExp) => {
   const at = args.findIndex(a => flag.test(a))
   return at >= 0 && Number(args[at + 1]) <= MAX_DEPTH
 }
+// The number after a depth flag; NaN when absent or unreadable.
+const depthOf = (args: string[], flag: RegExp) => {
+  const at = args.findIndex(a => flag.test(a))
+  return at >= 0 ? Number(args[at + 1]) : NaN
+}
+// cmd takes switches glued (`/s/b` = `/s /b`); `/?` asks for help, never a root (j396 M2, M4).
+const GLUED = /^(\/\/?[a-z?](:[^/]*)?){2,}$/i
+const CMD_SWITCH = /^\/\/?[a-z?](:.*)?$/i
+const cmdSwitches = (args: string[]) => args.flatMap(a => (GLUED.test(a) ? (a.match(/\/\/?[^/]+/g) ?? [a]) : [a]))
 
 const findRoots = (args: string[]): string[] | null => {
   if (bounded(args, /^-maxdepth$/)) return null
@@ -48,11 +64,16 @@ const findRoots = (args: string[]): string[] | null => {
 
 const POWERSHELL_PATH = /^-(path|pspath|literalpath|lp)$/i
 const POWERSHELL_VALUE = /^-(filter|include|exclude|attributes|depth|de|dep|dept|fi|in|ex|at)$/i
+const RECURSE = /^-r(e(c(u(r(s(e)?)?)?)?)?)?(:\$true)?$/i // -Recurse:$true too
+const DEPTH = /^-de(p(t(h)?)?)?$/i
 
-const listRoots = (name: string, args: string[], shell: Command['shell']): string[] | null => {
-  if (name === 'dir' && args.some(a => /^\/\/?s$/i.test(a))) return orHere(args.filter(a => !/^\/\/?[a-z](:.*)?$/i.test(a)))
+const listRoots = (name: string, typed: string[], shell: Command['shell']): string[] | null => {
+  const args = name === 'dir' ? cmdSwitches(typed) : typed
+  if (name === 'dir' && args.some(a => /^\/\/?s$/i.test(a))) return orHere(args.filter(a => !CMD_SWITCH.test(a)))
   if (shell === 'powershell') {
-    if (!args.some(a => /^-r(e(c(u(r(s(e)?)?)?)?)?)?$/i.test(a)) || bounded(args, /^-de(p(t(h)?)?)?$/i)) return null
+    const depth = depthOf(args, DEPTH) // -Depth past the bound recurses without -Recurse (j396 M2)
+    const recursive = depth > MAX_DEPTH || args.some(a => RECURSE.test(a))
+    if (!recursive || depth <= MAX_DEPTH) return null
     const roots: string[] = []
     for (let i = 0; i < args.length; i++) {
       if (POWERSHELL_PATH.test(args[i])) roots.push(args[++i] ?? '')
@@ -98,10 +119,11 @@ const searchRoots = (cmd: Command): string[] | null => {
     case 'du':
       return orHere(words(args))
     case 'tree':
-      return orHere(words(args).filter(a => !/^\/[fa]$/i.test(a)))
+      return orHere(words(cmdSwitches(args)).filter(a => !/^\/[fa?]$/i.test(a)))
     case 'where': {
-      const at = args.findIndex(a => /^\/\/?r$/i.test(a))
-      return at >= 0 && args[at + 1] ? [args[at + 1]] : null
+      const switched = cmdSwitches(args)
+      const at = switched.findIndex(a => /^\/\/?r$/i.test(a))
+      return at >= 0 && switched[at + 1] && !CMD_SWITCH.test(switched[at + 1]) ? [switched[at + 1]] : null
     }
     default:
       return null
@@ -118,7 +140,7 @@ const refusal = (shown: string) =>
   '`$TEMP/claude/bundled-skills/<version>/<hash>/plugin-authoring/types`, or load the plugin-authoring skill.'
 
 export const driveSearch = (cmd: Command, home?: string): string | null => {
-  const root = searchRoots(cmd)?.find(path => drivePath(path, cmd.dir, home))
+  const root = searchRoots(cmd)?.find(path => drivePath(path, cmd.dir, home, cmd.shell))
   return root === undefined ? null : refusal(`${cmdName(cmd.argv[0])} ${root}`)
 }
 

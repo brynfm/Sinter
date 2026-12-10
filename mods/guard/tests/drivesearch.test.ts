@@ -207,3 +207,37 @@ describe('Glob and Grep from a whole drive', () => {
     expect(seen).toEqual(['**/x.ts', '**/y.ts', 'C:/Dev/**/z.ts', 'g', 'h'])
   })
 })
+
+// j396: review Minors 2-5 of j391, shared with the Antigravity guard (tests/test_antigravity_guard_windows.py).
+describe('G5 j396: depth alone, -Recurse:$true, glued switches, /d by dialect, /? help, cd in a runner', () => {
+  const atHome = (text: string, shell: Shell = 'powershell') =>
+    judge(parse(text, shell, { cwd: 'C:/Users/Robin', home: 'C:/Users/Robin' }), () => false)
+
+  const refused = ['gci -Depth 50 C:/', 'Get-ChildItem -Depth 4 C:/', 'gci -Recurse:$true C:/', 'gci -r:$TRUE C:/',
+    'cmd /c dir /s/b C:/', 'cmd /c "dir /b/s C:/"', 'cmd /c "cd /d C:/ && dir /s"', 'bash -c "cd /c && find . -name x"']
+  for (const text of refused) test(`PowerShell refuses: ${text}`, () => expect(verdict(text, 'powershell')).toContain('guard G5'))
+
+  const allowed = ['gci -Depth 2 C:/', 'gci -Depth 3 C:/', 'gci -Recurse:$false C:/', 'gci -r /d', 'Get-ChildItem -Recurse /c',
+    'gci -r /cygdrive/d', 'tree /?', 'tree C:/Dev /?', 'dir /s /?', 'cmd /c dir /s/?', 'cmd /c "tree /?"', 'where.exe /r /?',
+    'cmd /c dir /s/b C:/Dev']
+  for (const text of allowed) test(`PowerShell allows: ${text}`, () => expect(verdict(text, 'powershell')).toBeNull())
+
+  for (const text of ['ls -R /c', 'ls -R /d/', 'grep -r x /d']) {
+    test(`Git Bash refuses: ${text}`, () => expect(verdict(text)).toContain('guard G5'))
+  }
+  for (const text of ['tree /?', 'dir /s/?']) test(`bash allows: ${text}`, () => expect(verdict(text)).toBeNull())
+
+  for (const text of ['cmd /c "cd /d C:/Dev && dir /s"', 'cmd /c "cd /D C:/Dev && dir /s ."', 'bash -c "cd proj && grep -r x ."',
+    'powershell -Command "cd C:/Dev; gci -r"']) {
+    test(`a runner's cd is followed, home cwd allows: ${text}`, () => expect(atHome(text)).toBeNull())
+  }
+
+  test('drivePath reads /d by dialect', () => {
+    expect(drivePath('/d', 'C:/Dev/Sinter', 'C:/Users/Robin')).toBe(true)
+    expect(drivePath('/d', 'C:/Dev/Sinter', 'C:/Users/Robin', 'bash')).toBe(true)
+    expect(drivePath('/d', 'C:/Dev/Sinter', 'C:/Users/Robin', 'powershell')).toBe(false)
+    expect(drivePath('/d/..', 'C:/Dev/Sinter', 'C:/Users/Robin', 'powershell')).toBe(true)
+    expect(drivePath('/', 'C:/Dev/Sinter', 'C:/Users/Robin', 'powershell')).toBe(true)
+    expect(drivePath('/d', '/home/robin', '/home/robin', 'powershell')).toBe(false)
+  })
+})
