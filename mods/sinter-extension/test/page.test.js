@@ -2381,7 +2381,7 @@ test('the copy: Roadmap, Motion, the filter and the controls by their plain word
 test('controls are outlined pills: muted, accent when pressed, half strength when disabled; ghost never colours text (j105 D11, D22)', () => {
   const css = dashFile('style.css')
   const ctl = ruleOf(css, '.ctl')
-  for (const part of ['border: 1px solid var(--outline)', 'border-radius: 3px', 'padding: 0 5px', 'font-size: 12px', 'white-space: nowrap',
+  for (const part of ['border: 1px solid var(--outline)', 'border-radius: 3px', 'padding: 0 var(--space-1)', 'font-size: 12px', 'white-space: nowrap',
     'color: var(--text-muted)'])
     assert.ok(ctl.includes(part), part)
   assert.ok(ruleOf(css, '.ctls').includes('flex-wrap: wrap'))
@@ -2401,7 +2401,7 @@ test('controls are outlined pills: muted, accent when pressed, half strength whe
   assert.equal(rulesOf(css).includes('.view-switch .ctl[aria-pressed'), false)
   // Motion: the same pill; pressed is its on state.
   const toggle = ruleOf(css, '.toggle')
-  for (const part of ['border: 1px solid var(--outline)', 'border-radius: 3px', 'padding: 0 5px', 'color: var(--text-muted)'])
+  for (const part of ['border: 1px solid var(--outline)', 'border-radius: 3px', 'padding: 0 var(--space-1)', 'color: var(--text-muted)'])
     assert.ok(toggle.includes(part), part)
   const on = ruleOf(css, '.toggle[aria-pressed="true"]')
   assert.ok(on.includes('color: var(--accent)') && on.includes('border-color: var(--accent)'), on)

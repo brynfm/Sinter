@@ -553,3 +553,67 @@ test('system litter in the fonts folder is never listed in the manifest', t => {
   assert.deepEqual(Object.keys(JSON.parse(copy.text(`${DS}/design-system.json`)).fonts.files),
     FONT_NAMES.map(name => `fonts/${name}`))
 })
+
+// j308 P7: spacing on the 4px grid. Drawing geometry keeps its literals; each entry says why (key: selector | property).
+const GRID_EXEMPT = {
+  '.graph-box | gap': 'graph columns; .graph-agents mirrors it',
+  '.graph-box | padding': 'plot: top under the cold line calc, left mirrored by .graph-agents, right 38px for the axis labels',
+  '.graph-box::before, .graph-box::after | right': 'axis labels inside the plot',
+  '.graph-box::before | top': 'axis label "now"',
+  '.graph-box::after | bottom': 'axis label "3 d" centred on the floor line',
+  '.graph-cold | bottom': 'cold line height, over the box top padding',
+  '.graph-cold::after | right': 'axis label "cold"',
+  '.graph-cold::after | top': 'axis label "cold"',
+  '.bar.coordinator | margin-right': 'graph column spacer; .agent-col.coordinator mirrors it',
+  '.agent-col.coordinator | margin-right': 'graph column spacer; mirrors .bar.coordinator',
+  '.graph-agents | gap': 'graph columns; mirrors .graph-box',
+  '.graph-agents | padding': 'sides mirror .graph-box; 3px top and bottom fit AGENT_BOXES_MOST boxes in its 36px',
+  '.spark | padding-top': 'spark chart: room for the week marker tick',
+  '.spark > i > b | top': 'spark chart: the week marker tick',
+}
+const SPACING = /^(margin(-[a-z]+)?|padding(-[a-z]+)?|scroll-margin|gap|row-gap|column-gap|top|right|bottom|left|inset|--gutter)$/
+// Spacing declarations after the token block, as [selector, property, value]; a rule in @media keeps its own selector.
+const spacing = file => {
+  const css = split(file).rest
+  const found = [], open = []
+  let last = 0
+  for (let at = 0; at < css.length; at++) {
+    if (css[at] === '{') { open.push(css.slice(last, at).trim().replace(/\s+/g, ' ')); last = at + 1 }
+    else if (css[at] === ';' || css[at] === '}') {
+      const declaration = css.slice(last, at).match(/^\s*([a-z-]+)\s*:\s*([\s\S]*?)\s*$/)
+      if (declaration && open.length && SPACING.test(declaration[1])) found.push([open.at(-1), declaration[1], declaration[2]])
+      if (css[at] === '}') open.pop()
+      last = at + 1
+    }
+  }
+  return found
+}
+
+test('board and roadmap spacing sits on the 4px grid through --space-n (j308 P7): no off-grid literal, no step written as px', () => {
+  const steps = new Set(Object.entries(JSON.parse(read('build/palette.json')).general)
+    .filter(([name]) => name.startsWith('--space-')).map(([, value]) => parseFloat(value)))
+  const problems = [], declared = new Set()
+  for (const file of PAGES) {
+    assert.ok(split(file).rest.includes('var(--space-'), file)
+    for (const [selector, property, value] of spacing(file)) {
+      const key = `${selector} | ${property}`
+      declared.add(key)
+      if (key in GRID_EXEMPT) continue
+      for (const [, number] of value.matchAll(/(-?\d+(?:\.\d+)?)px/g)) {
+        const size = Math.abs(Number(number))
+        if (size > 2 && (size % 4 !== 0 || steps.has(size))) problems.push(`${file}: ${selector} { ${property}: ${value} }`) // 1-2px: hairline
+      }
+    }
+  }
+  assert.deepEqual(problems, [])
+  for (const key of Object.keys(GRID_EXEMPT)) assert.ok(declared.has(key), `exempt entry names no declaration: ${key}`)
+})
+
+test('the grid keeps the binding worked examples (proposal P7)', () => {
+  const board = PAGES[0]
+  assert.ok(ruleOf(board, '.readout').includes('margin-top: var(--space-2);') && ruleOf(board, '.readout').includes('padding: 0 var(--space-1);'))
+  assert.ok(ruleOf(board, '.row-top').includes('gap: var(--space-3);'))
+  assert.ok(ruleOf(board, '.ask-summary').includes('margin: 0 0 var(--space-2);'))
+  assert.ok(ruleOf(board, '.run').includes('padding: var(--space-1) var(--space-2);'))
+  assert.ok(ruleOf(board, '.ctl').includes('padding: 0 var(--space-1);'))
+})
