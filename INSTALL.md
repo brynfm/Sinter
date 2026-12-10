@@ -358,7 +358,7 @@ python3 sinter.py status --harness antigravity
 What works: Sinter's skills; Sinter's rules, all in one `rules/AGENTS.md`; `testing.py`; the guard. On every system the
 guard stops a bare `python` and searches of a whole drive or your home folder, such as `find /` on macOS and Linux
 or `Get-ChildItem -Recurse C:\` and `dir /s C:\` on Windows, any command naming Claude's login file, history or
-`~/.claude.json`, and a command writing into a board's request folder or running `sessions.py pi models budget`: only
+`~/.claude.json`, and a command touching a board's request folder other than a plain read, or running `sessions.py pi models budget` or `apply`: only
 you raise a paid cap (not yet checked live in Antigravity).
 
 What does not: mods (side bar, coordinator, screen share), the statusline, Claude Code's own hooks, the sessions
