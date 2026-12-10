@@ -1,9 +1,9 @@
 """Sinter, Sinter Light and Sinter Dark, both pages' colour tokens, and Sinter's design system, from one palette by role name.
 
-palette.json: `roles` (role -> a colour per theme), `page` (CSS token -> role; a role per theme; or role + alpha),
+palette.json: `roles` (role -> a colour per theme), `page` (CSS token -> role; role + alpha; or per theme either one),
 `type` (font `stacks`; per theme the `body` stack and `bold` weight), `general` (token -> value, the same in every
 theme: space, font size, radius), `design-system` (name, version, description, `tokens`: the design system's colour
-token -> role or role + alpha).
+token, the same forms as `page`). Each page block also gets `--font`, `--bold`, `--font-mono` and general's `--space-*`.
 A role without a #rrggbb colour for a theme, or one nothing reads, is refused (exit 2, nothing written).
 theme-template.json: the VS Code theme, each colour `{role}` or `{role}aa` (aa = alpha).
 Writes sinter-extension/themes/*.json and, in coordinator/dashboard/style.css, coordinator/roadmap/style.css and
@@ -85,9 +85,15 @@ def roles_read(template, page: dict) -> set[str]:
         placeholder = PLACEHOLDER.fullmatch(template) if isinstance(template, str) else None
         found = {placeholder.group(1)} if placeholder else set()
     for spec in page.values():
-        named = [value for key, value in spec.items() if key != 'alpha'] if isinstance(spec, dict) else [spec]
-        found.update(role for role in named if isinstance(role, str))
+        found.update(spec_roles(spec))
     return found
+
+
+def spec_roles(spec) -> list[str]:
+    """The roles one token spec names: a role, role + alpha, or per theme either one."""
+    if isinstance(spec, dict):
+        return [role for key, value in spec.items() if key != 'alpha' for role in spec_roles(value)]
+    return [spec] if isinstance(spec, str) else []
 
 
 def theme_text(template: dict, roles: dict, theme: str, name: str, kind: str) -> str:
@@ -101,12 +107,17 @@ def token_value(spec, roles: dict, theme: str, token: str) -> str:
     if isinstance(spec, str):
         return role_colour(roles, spec, theme, where)
     if isinstance(spec, dict) and set(spec) == {'role', 'alpha'}:
+        alpha = spec['alpha']
+        if isinstance(alpha, bool) or not isinstance(alpha, (int, float)) or not 0 <= alpha <= 1:
+            raise Refused(f'{where}: alpha {alpha!r} is not a number from 0 to 1')
         colour = role_colour(roles, spec['role'], theme, where)
         red, green, blue = (int(colour[at:at + 2], 16) for at in (1, 3, 5))
-        return f'rgba({red}, {green}, {blue}, {spec["alpha"]})'
+        return f'rgba({red}, {green}, {blue}, {alpha})'
     if isinstance(spec, dict) and set(spec) == {key for key, *_ in THEMES}:
-        return role_colour(roles, spec[theme], theme, where)
-    raise Refused(f'{where}: a role, a role per theme, or {{"role", "alpha"}}')
+        chosen = spec[theme]  # one level only: a role or role + alpha, never another per-theme object
+        if isinstance(chosen, str) or (isinstance(chosen, dict) and set(chosen) == {'role', 'alpha'}):
+            return token_value(chosen, roles, theme, token)
+    raise Refused(f'{where}: a role, {{"role", "alpha"}}, or per theme either one')
 
 
 def type_tokens(palette: dict, theme: str) -> tuple[str, str]:
@@ -123,7 +134,8 @@ def token_block(palette: dict, selectors: dict | None = None) -> str:
         lines = [f'  {token}: {token_value(spec, palette["roles"], theme, token)};'
                  for token, spec in palette['page'].items()]
         font, bold = type_tokens(palette, theme)
-        lines += [f'  --font: {font};', f'  --bold: {bold};']
+        lines += [f'  --font: {font};', f'  --bold: {bold};', f'  --font-mono: {palette["type"]["stacks"]["mono"]};']
+        lines += [f'  {token}: {value};' for token, value in palette['general'].items() if token.startswith('--space-')]
         rules.append('\n'.join([f'{selectors[theme] if selectors else selector} {{', *lines, f'  color-scheme: {kind};', '}']))
     return '\n'.join([BEGIN, *rules, END])
 

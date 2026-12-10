@@ -143,8 +143,17 @@ body {
   --tint-amber: rgba(246, 207, 109, 0.14);
   --tint-ghost: rgba(153, 159, 166, 0.25);
   --tint-shine: rgba(242, 244, 245, 0.3);
+  --on-fill: #060709;
+  --glow-tint: rgba(138, 190, 231, 0.5);
   --font: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --bold: 700;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
   color-scheme: dark;
 }
 body.vscode-light {
@@ -165,8 +174,17 @@ body.vscode-light {
   --tint-amber: rgba(124, 80, 0, 0.14);
   --tint-ghost: rgba(84, 92, 100, 0.25);
   --tint-shine: rgba(16, 20, 24, 0.3);
+  --on-fill: #ffffff;
+  --glow-tint: rgba(0, 83, 139, 0);
   --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --bold: 600;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
   color-scheme: light;
 }
 body[data-vscode-theme-name="Sinter Dark"] {
@@ -187,8 +205,17 @@ body[data-vscode-theme-name="Sinter Dark"] {
   --tint-amber: rgba(247, 203, 101, 0.14);
   --tint-ghost: rgba(173, 181, 190, 0.25);
   --tint-shine: rgba(245, 247, 249, 0.3);
+  --on-fill: #151a1f;
+  --glow-tint: rgba(141, 197, 241, 0.5);
   --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --bold: 600;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
   color-scheme: dark;
 }
 /* tokens:end */

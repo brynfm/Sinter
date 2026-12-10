@@ -15,6 +15,8 @@ TEXT_MUTED = '#999fa6'
 TEXT_FAINT = '#8c9094'
 ACCENT = '#8abee7'
 ACCENT_TINT = 'rgba(138, 190, 231, 0.14)'
+ACCENT_INK = '#060709'
+GLOW_TINT = 'rgba(138, 190, 231, 0.5)'
 WARNING = '#f6cf6d'
 WARNING_TINT = 'rgba(246, 207, 109, 0.14)'
 DANGER = '#fb7668'
@@ -55,6 +57,8 @@ THEMES = {
         "TEXT_FAINT": "#8c9094",
         "ACCENT": "#8abee7",
         "ACCENT_TINT": "rgba(138, 190, 231, 0.14)",
+        "ACCENT_INK": "#060709",
+        "GLOW_TINT": "rgba(138, 190, 231, 0.5)",
         "WARNING": "#f6cf6d",
         "WARNING_TINT": "rgba(246, 207, 109, 0.14)",
         "DANGER": "#fb7668",
@@ -94,6 +98,8 @@ THEMES = {
         "TEXT_FAINT": "#5e646a",
         "ACCENT": "#00538b",
         "ACCENT_TINT": "rgba(0, 83, 139, 0.14)",
+        "ACCENT_INK": "#ffffff",
+        "GLOW_TINT": "rgba(0, 83, 139, 0)",
         "WARNING": "#7c5000",
         "WARNING_TINT": "rgba(124, 80, 0, 0.14)",
         "DANGER": "#ac1a1c",
@@ -133,6 +139,8 @@ THEMES = {
         "TEXT_FAINT": "#9fa5ac",
         "ACCENT": "#8dc5f1",
         "ACCENT_TINT": "rgba(141, 197, 241, 0.14)",
+        "ACCENT_INK": "#151a1f",
+        "GLOW_TINT": "rgba(141, 197, 241, 0.5)",
         "WARNING": "#f7cb65",
         "WARNING_TINT": "rgba(247, 203, 101, 0.14)",
         "DANGER": "#ff948a",

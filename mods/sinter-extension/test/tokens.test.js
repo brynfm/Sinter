@@ -51,7 +51,7 @@ const split = (file, css = read(file)) => {
 // theme -> { '--token': value }, from the block's three rules.
 const tokens = file => Object.fromEntries(
   [...split(file).block.matchAll(/:root(?:\[data-theme="([a-z]+)"\])? \{([^}]*)\}/g)].map(([, theme, body]) =>
-    [theme ?? 'sinter', Object.fromEntries([...body.matchAll(/(--[a-z-]+): ([^;]+);/g)].map(([, name, value]) => [name, value]))]))
+    [theme ?? 'sinter', Object.fromEntries([...body.matchAll(/(--[a-z0-9-]+): ([^;]+);/g)].map(([, name, value]) => [name, value]))]))
 
 const rgba = value => {
   const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/.exec(value)
@@ -186,6 +186,8 @@ test('a palette the generator cannot build from is refused by the role at fault:
     'a colour that is no text': [palette => { palette.roles.accent.dark = 5 }, "role 'accent'"],
     'a token that names no role': [palette => { palette.page['--accent'] = ['accent'] }, '--accent'],
     'a role nothing reads': [palette => { palette.roles.spare = spare }, "role 'spare'"],
+    'a per-theme alpha outside 0 to 1': [palette => { palette.page['--glow-tint'].light = { role: 'accent', alpha: 2 } }, '--glow-tint'],
+    'a per-theme value nested past role + alpha': [palette => { palette.page['--glow-tint'].dark = { sinter: 'accent' } }, '--glow-tint'],
   }
   for (const [what, [spoil, named]] of Object.entries(spoils)) {
     const copy = copyOfMods(t)
@@ -209,7 +211,7 @@ test('every role the template and the page tokens name has a colour in the palet
   const palette = JSON.parse(read('build/palette.json'))
   const inTemplate = [...read('build/theme-template.json').matchAll(/"\{([a-z]+)\}(?:[0-9a-f]{2})?"/g)].map(found => found[1])
   const inPage = Object.values(palette.page)
-    .flatMap(spec => typeof spec === 'string' ? [spec] : spec.role ? [spec.role] : Object.values(spec))
+    .flatMap(function roles(spec) { return typeof spec === 'string' ? [spec] : spec.role ? [spec.role] : Object.values(spec).flatMap(roles) })
   assert.ok(inTemplate.length > 0 && inPage.length > 0)
   const missing = [...new Set([...inTemplate, ...inPage])].flatMap(role =>
     THEMES.filter(theme => !/^#[0-9a-f]{6}$/.test(palette.roles[role]?.[theme] ?? '')).map(theme => `${role}.${theme}`))
@@ -260,7 +262,9 @@ for (const file of PAGES) {
     const names = Object.fromEntries(Object.entries(tokens(file)).map(([theme, token]) => [theme, Object.keys(token)]))
     assert.deepEqual(Object.keys(names).sort(), [...THEMES].sort())
     for (const theme of THEMES) assert.deepEqual(names[theme], names.sinter, theme)
-    assert.ok(names.sinter.includes('--font') && names.sinter.includes('--bold'))
+    for (const name of ['--font', '--bold', '--font-mono', '--on-fill', '--glow-tint', '--space-1', '--space-6']) {
+      assert.ok(names.sinter.includes(name), name)
+    }
   })
 
   test(`${file}: no colour is written outside the generated token block`, () => {
@@ -303,7 +307,7 @@ test('--window is gone with the boxes: not in the palette, a page, the waiting n
 const REQUIRED = [
   '--surface-ground', '--surface-raised', '--surface-sunken', '--surface-hover', '--surface-selected',
   '--line', '--line-strong', '--text-strong', '--text', '--text-muted', '--text-faint',
-  '--accent', '--accent-tint', '--warning', '--warning-tint', '--danger', '--danger-tint', '--success', '--success-tint',
+  '--accent', '--accent-tint', '--accent-ink', '--glow-tint', '--warning', '--warning-tint', '--danger', '--danger-tint', '--success', '--success-tint',
   '--font-body', '--font-mono', '--weight-bold',
   '--space-1', '--space-2', '--space-3', '--space-4', '--space-5', '--space-6',
   '--font-size-1', '--font-size-2', '--font-size-3', '--font-size-4', '--font-size-5',
@@ -319,7 +323,7 @@ const designTokens = (css = read(`${DS}/build/tokens.css`)) => Object.fromEntrie
 }))
 
 test(`the design system sets the ${REQUIRED.length} required tokens, the same names in the :root rule and each [data-theme] rule`, () => {
-  assert.equal(REQUIRED.length, 37)
+  assert.equal(REQUIRED.length, 39)
   const css = designTokens()
   for (const theme of Object.keys(DS_SELECTORS)) {
     const { 'color-scheme': scheme, ...named } = css[theme]
@@ -371,6 +375,48 @@ test('the board block keeps its own names: --font and --bold from palette type, 
     assert.equal(board['--font'], type.stacks[type.body[theme]], theme)
     assert.equal(board['--bold'], type.bold[theme], theme)
     assert.deepEqual(Object.keys(board).filter(name => name.startsWith('--surface-')), [], theme)
+  }
+})
+
+test('ink on a fill: --on-fill reads at TEXT_FLOOR on the accent, red and amber fills of every theme; the design system has it as --accent-ink', () => {
+  const { roles } = JSON.parse(read('build/palette.json'))
+  const css = designTokens()
+  for (const file of PAGES) {
+    for (const theme of THEMES) {
+      const token = tokens(file)[theme]
+      assert.equal(token['--on-fill'], roles.onfill[theme], `${file} ${theme}`)
+      const short = ['--accent', '--red', '--amber'].map(fill => [fill, contrast(rgba(token['--on-fill']), rgba(token[fill]))])
+        .filter(([, ratio]) => ratio < TEXT_FLOOR)
+      assert.deepEqual(short, [], `${file} ${theme}`)
+    }
+  }
+  for (const theme of THEMES) assert.equal(css[theme]['--accent-ink'], roles.onfill[theme], theme)
+})
+
+test('glow: --glow-tint is the accent at half strength in the dark themes and fully clear in light, on both pages and the design system', () => {
+  const { roles } = JSON.parse(read('build/palette.json'))
+  const css = designTokens()
+  for (const theme of THEMES) {
+    const [r, g, b] = rgba(roles.accent[theme])
+    const want = `rgba(${r}, ${g}, ${b}, ${theme === 'light' ? 0 : 0.5})`
+    for (const file of PAGES) assert.equal(tokens(file)[theme]['--glow-tint'], want, `${file} ${theme}`)
+    assert.equal(css[theme]['--glow-tint'], want, theme)
+  }
+})
+
+test('the page block carries --font-mono and the 4px space steps, copied from palette type and general', () => {
+  const { type, general } = JSON.parse(read('build/palette.json'))
+  const spaces = Object.entries(general).filter(([name]) => name.startsWith('--space-'))
+  assert.equal(spaces.length, 6)
+  for (const file of [...PAGES, WAITING]) {
+    const text = read(file)
+    assert.ok(text.includes(`  --font-mono: ${type.stacks.mono};`), file)
+    for (const [name, value] of spaces) assert.ok(text.includes(`  ${name}: ${value};`), `${file} ${name}`)
+  }
+  for (const theme of THEMES) {
+    const board = tokens(PAGES[0])[theme]
+    assert.equal(board['--font-mono'], type.stacks.mono, theme)
+    for (const [name, value] of spaces) assert.equal(board[name], value, `${theme} ${name}`)
   }
 })
 

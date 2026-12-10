@@ -44,7 +44,9 @@
     "--tint-accent": { "role": "accent", "alpha": 0.14 },
     "--tint-amber": { "role": "amber", "alpha": 0.14 },
     "--tint-ghost": { "role": "muted", "alpha": 0.25 },
-    "--tint-shine": { "role": "strong", "alpha": 0.3 }
+    "--tint-shine": { "role": "strong", "alpha": 0.3 },
+    "--on-fill": "onfill",
+    "--glow-tint": { "sinter": { "role": "accent", "alpha": 0.5 }, "dark": { "role": "accent", "alpha": 0.5 }, "light": { "role": "accent", "alpha": 0 } }
   },
   "type": {
     "stacks": {
@@ -61,14 +63,15 @@
   },
   "design-system": {
     "name": "sinter",
-    "version": "1.0.1",
+    "version": "1.1.0",
     "description": "Sinter's look: quiet surfaces, steel-blue accent for state, amber only for what waits on a person; three themes.",
     "tokens": {
       "--surface-ground": "ground", "--surface-raised": "raised", "--surface-sunken": "chrome",
       "--surface-hover": "hover", "--surface-selected": "select",
       "--line": "line", "--line-strong": "outline",
       "--text-strong": "strong", "--text": "text", "--text-muted": "muted", "--text-faint": "disabled",
-      "--accent": "accent", "--accent-tint": { "role": "accent", "alpha": 0.14 },
+      "--accent": "accent", "--accent-tint": { "role": "accent", "alpha": 0.14 }, "--accent-ink": "onfill",
+      "--glow-tint": { "sinter": { "role": "accent", "alpha": 0.5 }, "dark": { "role": "accent", "alpha": 0.5 }, "light": { "role": "accent", "alpha": 0 } },
       "--warning": "amber", "--warning-tint": { "role": "amber", "alpha": 0.14 },
       "--danger": "red", "--danger-tint": { "role": "red", "alpha": 0.14 },
       "--success": "green", "--success-tint": { "role": "green", "alpha": 0.14 }

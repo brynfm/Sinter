@@ -28,6 +28,8 @@
   --text-faint: #8c9094;
   --accent: #8abee7;
   --accent-tint: rgba(138, 190, 231, 0.14);
+  --accent-ink: #060709;
+  --glow-tint: rgba(138, 190, 231, 0.5);
   --warning: #f6cf6d;
   --warning-tint: rgba(246, 207, 109, 0.14);
   --danger: #fb7668;
@@ -69,6 +71,8 @@
   --text-faint: #5e646a;
   --accent: #00538b;
   --accent-tint: rgba(0, 83, 139, 0.14);
+  --accent-ink: #ffffff;
+  --glow-tint: rgba(0, 83, 139, 0);
   --warning: #7c5000;
   --warning-tint: rgba(124, 80, 0, 0.14);
   --danger: #ac1a1c;
@@ -110,6 +114,8 @@
   --text-faint: #9fa5ac;
   --accent: #8dc5f1;
   --accent-tint: rgba(141, 197, 241, 0.14);
+  --accent-ink: #151a1f;
+  --glow-tint: rgba(141, 197, 241, 0.5);
   --warning: #f7cb65;
   --warning-tint: rgba(247, 203, 101, 0.14);
   --danger: #ff948a;
