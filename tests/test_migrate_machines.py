@@ -188,7 +188,9 @@ def _git(*args: str) -> str:
 def target_inputs(root: Path) -> list[str]:
     """j419: the migrate-machines target's inputs in the test map: what the runner's record covers."""
     tests_map = json.loads((root / '.claude' / 'tests.json').read_text(encoding='utf-8'))
-    return next(target['inputs'] for target in tests_map['targets'] if target['name'] == 'migrate-machines')
+    inputs = next((target['inputs'] for target in tests_map['targets'] if target['name'] == 'migrate-machines'), None)
+    assert inputs is not None, 'no migrate-machines target in .claude/tests.json'
+    return inputs
 
 
 def uncommitted_inputs(root: Path, inputs: list[str]) -> list[str]:
