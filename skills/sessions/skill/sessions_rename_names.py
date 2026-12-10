@@ -134,17 +134,23 @@ def rename_names(project: Path, from_prefix: str, to_prefix: str, apply: bool) -
     """`project`'s database: every name column's whole value starting with `from_prefix` takes `to_prefix` instead;
     `coordinator.data` string values exactly equal to a name so renamed too. `apply` False: read-only, nothing written.
     `apply` True: written only when the dry run found matches and no collision; a failure while writing (busy,
-    SQLite error) rolls the database back and comes back as `error`, never raised. A database with a newer schema:
-    StoreNewer (from the read-only look). No database in `project`: counts all zero."""
+    SQLite error) rolls the database back and comes back as `error`, never raised; so does a failing read-only look
+    under `apply` (review T4-N2: an earlier database may have committed). Dry run: a newer schema raises StoreNewer,
+    an unreadable database StoreError or sqlite3.Error. No database in `project`: counts all zero."""
     path = project / DATABASE
     if not path.is_file():
         return NamesResult(path, dict.fromkeys(COUNT_KEYS, 0), [], [])
-    conn = store.connect(path, read_only=True)
     try:
-        store.version(conn)
-        planned = _plan(conn, from_prefix, to_prefix)[0]
-    finally:
-        conn.close()
+        conn = store.connect(path, read_only=True)
+        try:
+            store.version(conn)
+            planned = _plan(conn, from_prefix, to_prefix)[0]
+        finally:
+            conn.close()
+    except (store.StoreError, sqlite3.Error) as error:
+        if not apply:
+            raise
+        return _refused(path, str(error))
     if not apply or planned.error is not None or not any(planned.counts.values()):
         return planned
     try:
@@ -178,8 +184,9 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
                                             'merged_sessions.name and name_key) whose whole value starts with P '
                                             '(case-sensitive; P and Q end in a space), and coordinator.data strings '
                                             'exactly equal to a name so renamed. One transaction per database, only '
-                                            'for a database with matches; a newer schema refuses the run, nothing '
-                                            'written (exit 2). A new name already present beside its old one: that '
+                                            'for a database with matches; a newer or unreadable database refuses '
+                                            'the run, nothing written (exit 2). A new name already present beside '
+                                            'its old one: that '
                                             'database is refused ("collision: <name>"), nothing written to it. '
                                             '--json prints a list, one object per database, always the whole list: '
                                             '{"db": path, "counts": {"table.column": n}, "renamed": [[old, new]], '
@@ -223,14 +230,19 @@ def run_rename_names(project: Path, projects_folder: str | None, from_prefix: st
         projects = [folder]
     else:
         projects = project_folders(folder) if projects_folder else [project] if (project / DATABASE).is_file() else []
-    newer = []
+    newer: list[str] = []
+    unreadable: list[str] = []
     for each in projects:  # read-only first: no write unless every database can be read
         try:
             rename_names(each, from_prefix, to_prefix, apply=False)
         except store.StoreNewer as error:
             newer.append(f'{(each / DATABASE).as_posix()} ({error.detail})')
+        except (store.StoreError, sqlite3.Error) as error:  # review T4-N1: busy, damaged, not a database
+            unreadable.append(f'{(each / DATABASE).as_posix()} ({error})')
     if newer:
         raise Refusal('Refused, nothing written: a database is newer than this sessions.py: ' + '; '.join(newer))
+    if unreadable:
+        raise Refusal('Refused, nothing written: a database cannot be read: ' + '; '.join(unreadable))
     results = [rename_names(each, from_prefix, to_prefix, apply) for each in projects]
     code = EXIT_FAILED if apply and any(result.error is not None for result in results) else 0
     if as_json:

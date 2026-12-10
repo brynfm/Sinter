@@ -3,6 +3,7 @@ name columns in each project's sessions.db, and the title read that must leave t
 (`oldp `, `newp `), monkeypatched into the module's pair: no test names a product."""
 import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -208,6 +209,43 @@ def test_rename_names_refuses_newer_schema(tmp_path, capsys):
     out = capsys.readouterr()
     assert 'Refused, nothing written' in out.out + out.err and db_path(second).as_posix() in out.out + out.err
     assert {path: path.read_bytes() for path in before} == before
+
+
+def test_rename_names_refuses_an_unreadable_db_before_any_write(tmp_path, capsys):
+    """Review T4-N1: a database that cannot be read (not SQLite) refuses the run as a newer one does: exit 2, the
+    --json error object naming it, nothing written anywhere."""
+    first, second = project(tmp_path, 'Acme'), project(tmp_path, 'Beta')
+    fill(first)
+    fill(second)
+    db_path(second).write_bytes(b'not a database at all, just text' * 64)
+    for name in ('-wal', '-shm'):
+        db_path(second).with_name(db_path(second).name + name).unlink(missing_ok=True)
+    before = {path: path.read_bytes() for path in (db_path(first), db_path(second))}
+    assert run(tmp_path, '--apply', '--json', '--projects-folder', str(tmp_path / 'work')) == 2
+    error = json.loads(capsys.readouterr().out)['error']
+    assert error.startswith('Refused, nothing written') and db_path(second).as_posix() in error
+    assert {path: path.read_bytes() for path in before} == before
+
+
+def test_rename_names_read_failing_after_a_commit_is_listed_not_raised(tmp_path, capsys, monkeypatch):
+    """Review T4-N2: a database busy only at --apply's own read (after the read-only pass, after an earlier database
+    committed) comes back as that database's error in the whole list (exit 3); the committed one is reported."""
+    first, second = project(tmp_path, 'Acme'), project(tmp_path, 'Beta')
+    fill(first)
+    fill(second, name=OLD + 'ui')
+    real, seen = store.version, []
+
+    def version(conn):
+        seen.append(conn.path)
+        if Path(conn.path) == db_path(second) and seen.count(conn.path) == 2:
+            raise store.StoreBusy(conn.path, 'database is locked')
+        return real(conn)
+    monkeypatch.setattr(store, 'version', version)
+    before = dump(second)
+    assert run(tmp_path, '--apply', '--json', '--projects-folder', str(tmp_path / 'work')) == 3
+    one, two = json.loads(capsys.readouterr().out)
+    assert one['error'] is None and one['counts']['sessions.name'] == 2 and 'locked' in two['error']
+    assert NEW + 'dev' in values(first)['sessions.name'] and dump(second) == before
 
 
 def test_rename_names_without_projects_folder_is_this_project_only(tmp_path):
