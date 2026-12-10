@@ -1961,7 +1961,8 @@ const coordinatorRow = (board       , query        )                     => {
         fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))))
 }
 
-// ---- Antigravity chats (sessions.py board --json `antigravity[]`): shown, never counted, never acted on ---------------
+// ---- Antigravity chats and Pi sessions (board --json `antigravity[]`, `piSessions[]`): shown, never acted on; -------
+// a place they hold comes from sessions.py (placeHolders), never counted here.
 
 // Who holds a place, one `name: why` line each: the sessions, then the Antigravity chats, then the Pi sessions (never a
 // clickable id).
