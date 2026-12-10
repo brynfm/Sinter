@@ -2,7 +2,7 @@
 // `<project>/.claude/session-roles/dashboard/requests/` (the sinter extension; `sessions.py requests` applies it, a
 // `pi-cap` one raising a Pi provider's paid cap); `sessions.py pi models budget` sets that cap from a terminal (it
 // refuses a session itself: `_terminal_only`; this is the second lock). Acts in every project. Pure: text in, no parse,
-// no disk. harness/antigravity/guard.py ports the shell half: same lists, same texts.
+// no disk. harness/antigravity/guard_requests.py ports the shell half: same lists, same texts.
 // The folder: the names `session-roles`, `dashboard`, `requests` in a row (any case; an 8.3 short name; a glob that
 // starts spelling the name, `req*`; trailing dots and spaces dropped, as Windows does; `.` and `..` folded).
 // File tools (requestsFile): a path into any project's request folder, raw or against the session's folder.

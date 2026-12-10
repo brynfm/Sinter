@@ -20,15 +20,18 @@ def payload(command):
     return {'toolCall': {'name': 'run_command', 'args': {'command': command}}}
 
 
-def run_copy(tmp_path, names, command, broken=None):
+def run_copy(tmp_path, names, command, broken=None, appended=None):
     """guard.py run as Antigravity runs it (`python -I`), from a folder holding only `names`; `broken`: a part whose
-    import raises. HOME at the temp root."""
+    import raises; `appended`: (file, text) added to that copy's end. HOME at the temp root."""
     scripts = tmp_path / 'scripts'
     scripts.mkdir(parents=True)
     for name in names:
         shutil.copyfile(HARNESS / name, scripts / name)
     if broken:
         (scripts / broken).write_text("raise RuntimeError('a broken part')\n", encoding='utf-8')
+    if appended:
+        with open(scripts / appended[0], 'a', encoding='utf-8', newline='\n') as copy:
+            copy.write(appended[1])
     env = {**os.environ, 'HOME': str(tmp_path), 'USERPROFILE': str(tmp_path), 'PYTHONDONTWRITEBYTECODE': '1'}
     done = subprocess.run([sys.executable, '-I', str(scripts / 'guard.py')], input=json.dumps(payload(command)).encode(),
                           capture_output=True, env=env, cwd=tmp_path, timeout=60)
@@ -61,6 +64,15 @@ def test_a_missing_part_denies_on_the_raw_path_too(tmp_path, missing, command):
 def test_a_part_that_raises_on_import_denies_every_call_naming_it(tmp_path, broken, dialect):
     names = ['guard.py', *dialect, *(part for part in PARTS if part != broken)]
     assert_names(run_copy(tmp_path, names, 'ls', broken), broken)
+
+
+@pytest.mark.parametrize('part, name', [('guard_claudefiles.py', 'claude_words_refusal'),
+                                        ('guard_requests.py', 'requests_line_refusal')])
+def test_a_part_lacking_a_re_exported_name_denies_every_call_naming_it(tmp_path, part, name):
+    """M1 (j436 review): a part that loads but lacks a name guard.py re-exports (an older or renamed copy) is broken:
+    deny JSON naming it, exit 0, never an ImportError's traceback and exit 1."""
+    names = ['guard.py', 'guard_windows.py', *PARTS]
+    assert_names(run_copy(tmp_path, names, 'ls', appended=(part, f'del {name}\n')), part)
 
 
 def test_with_every_part_an_ordinary_command_passes(tmp_path):

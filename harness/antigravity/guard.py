@@ -54,23 +54,36 @@ PARTS = ('guard_claudefiles', 'guard_requests')
 REINSTALL = 'reinstall Sinter for Antigravity (`python sinter.py install --harness antigravity --apply`)'
 
 
+def _part_text(name):
+    return f'guard: {name}.py beside guard.py is missing or broken, so every command is refused: {REINSTALL}.'
+
+
 def _part_missing():
     """Loads PARTS in order: None, or the deny text naming the first one missing or broken."""
     for name in PARTS:
         try:
             _load_sibling(name)
         except Exception:
-            return f'guard: {name}.py beside guard.py is missing or broken, so every command is refused: {REINSTALL}.'
+            return _part_text(name)
     return None
 
 
+# Re-exported for callers and tests; new code imports from the part itself. A part lacking one of these names (an
+# older or renamed copy) is broken too: ImportError -> PART_MISSING, never a traceback and exit 1 (review M1).
 PART_MISSING = _part_missing()
-if PART_MISSING is None:  # re-exported for callers and tests; new code imports from the part itself
-    from guard_claudefiles import (  # noqa: F401
-        CLAUDE_FILE_TEXTS, _tokens_of, claude_file, claude_file_refusal, claude_text_refusal, claude_words_refusal)
-    from guard_requests import (  # noqa: F401
-        BUDGET_FILE_LINE_TEXT, BUDGET_TEXT, CAP_TAIL, PI_CAP_TAIL, REQUEST_LINE_TEXT, _FILTERS, _READERS,
-        requests_line_refusal, requests_refusal)
+if PART_MISSING is None:
+    try:
+        from guard_claudefiles import (  # noqa: F401
+            CLAUDE_FILE_TEXTS, _tokens_of, claude_file, claude_file_refusal, claude_text_refusal, claude_words_refusal)
+    except ImportError:
+        PART_MISSING = _part_text('guard_claudefiles')
+if PART_MISSING is None:
+    try:
+        from guard_requests import (  # noqa: F401
+            BUDGET_FILE_LINE_TEXT, BUDGET_TEXT, CAP_TAIL, PI_CAP_TAIL, REQUEST_LINE_TEXT, _FILTERS, _READERS,
+            requests_line_refusal, requests_refusal)
+    except ImportError:
+        PART_MISSING = _part_text('guard_requests')
 
 ARG_KEYS = ('command', 'CommandLine', 'commandLine', 'cmd')
 CWD_KEYS = ('Cwd', 'cwd')

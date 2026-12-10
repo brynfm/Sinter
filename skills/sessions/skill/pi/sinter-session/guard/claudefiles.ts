@@ -5,7 +5,7 @@
 // `backups` that matches such a copy whole). Machines deny the Read tool the first two
 // (machines/*.json permissions.deny); a shell command (`cat`, `Get-Content`, `python -c open(...)`, `< file`) still
 // read them. Naming the file is enough, whatever the program: a program list misses one. Acts in every project. Pure.
-// harness/antigravity/guard.py ports it: same matching, same text.
+// harness/antigravity/guard_claudefiles.py ports it: same matching, same text.
 // Config folder: any folder named `.claude*` (CLAUDE_CONFIG_DIR may move it: `.claude-work`), its 8.3 name `claude~1`,
 // or the variable itself (`$CLAUDE_CONFIG_DIR`, `${...}`, `$env:`, `%...%`). Home config folder: one directly in a
 // home, or the variable. Home: `~`, `$HOME`, `$USERPROFILE`, `$HOMEPATH`, `$env:`/`${env:}` forms, `%USERPROFILE%`,
