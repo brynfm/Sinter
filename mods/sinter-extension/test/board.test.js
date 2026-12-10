@@ -369,8 +369,13 @@ test('reopenAllowed: a Claude tab of its name here is a restored tab to revive; 
   assert.deepEqual(reopenAllowed(kin, GUNS, ['weapons']), { ok: true, name: 'weapons', restored: 'weapons' })
   const coordinated = { board: { coordinator: { id: CO, name: 'weapons lead' }, sessions: [], notRunning: [{ id: GUNS, name: 'weapons' }] } }
   assert.equal(reopenAllowed(coordinated, GUNS, ['weapons…']).ok, false)
+  // review M3 (j404 review I2): route D's session reopens only as its launch terminal, never a Claude tab: the old refusal
   const terminal = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', terminalTab: true }] } }
-  assert.deepEqual(reopenAllowed(terminal, GUNS, ['weapons']), { ok: true, name: 'weapons', restored: 'weapons' })
+  assert.deepEqual(reopenAllowed(terminal, GUNS, ['weapons']), { ok: false, why: 'weapons is open in this window already.' })
+  assert.deepEqual(reopenAllowed(terminal, GUNS, ['weapons', 'weap…']), { ok: false, why: 'weapons is open in this window already.' })
+  const terminalBar = { board: { sessions: [], notRunning: [], closedBars: [{ id: GUNS, name: 'weapons', terminalTab: true }] } }
+  assert.deepEqual(reopenAllowed(terminalBar, GUNS, ['weap…']), { ok: false, why: 'weapons is open in this window already.' })
+  assert.deepEqual(reopenAllowed(terminal, GUNS, ['ships']), { ok: true, name: 'weapons', terminal: true })
   assert.equal(reopenRefused('weapons', false, 'running', true), 'weapons is open in this window already.')
   assert.equal(reopenRefused('weapons', false, '', true), 'Could not tell whether weapons is running: not opened.')
   assert.equal(restoredDidNotStart('weapons'), "weapons's restored tab did not start: close it, then reopen weapons.")

@@ -363,6 +363,10 @@ const reopenAllowed = (data: DashboardData | null | undefined, id: string, label
   if (name && running.some(s => s && s.id !== id && s.name === name))
     return { ok: false, why: `${name}: a running session has the same name; adopt or forget the old one.` }
   const mine = name ? labels.filter(label => tabNames(label, name)) : []
+  // j404 review I2: route D's session (board `terminalTab`) reopens as its launch terminal, never a Claude tab (a copy).
+  // Review M3: so a Claude tab of its name here is never revived: refused, as before j433.
+  const terminal = 'terminalTab' in entry && entry.terminalTab === true
+  if (terminal && mine.length > 0) return { ok: false, why: `${name} is open in this window already.` }
   if (mine.length > 1) return { ok: false, why: `More than one Claude tab here could be ${name}: bring its tab to the front by hand.` }
   if (name && mine.length === 1) {
     const others = [board ? board.coordinator : null, ...running, ...closed, ...bars]
@@ -371,8 +375,7 @@ const reopenAllowed = (data: DashboardData | null | undefined, id: string, label
       return { ok: false, why: `${name}'s tab could be another session's: bring it to the front by hand.` }
     return { ok: true, name, restored: mine[0] }
   }
-  // j404 review I2: route D's session (board `terminalTab`) reopens as its launch terminal, never a Claude tab (a copy).
-  if ('terminalTab' in entry && entry.terminalTab === true) return { ok: true, name: entry.name || id.slice(0, 8), terminal: true }
+  if (terminal) return { ok: true, name: entry.name || id.slice(0, 8), terminal: true }
   return { ok: true, name: entry.name || id.slice(0, 8) }
 }
 

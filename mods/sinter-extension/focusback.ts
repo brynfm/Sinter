@@ -80,15 +80,26 @@ const putBack = async (before: Before, opened: (tab: vs.Tab) => boolean): Promis
 }
 
 // j433: the one tab `wanted` matches made the active editor of its group, that group focused (VS Code has no tab reveal
-// API): putBack's route. False, nothing run: no tab or more than one matches now, or its group is past the eighth.
-const bringToFront = async (wanted: (tab: vs.Tab) => boolean): Promise<boolean> => {
+// API): putBack's route. 'gone': no tab or more than one matches now, nothing run. 'unreachable' (review M1): its group
+// past the eighth, nothing run; or the focus command focused a group without it (a floating window's: the commands may
+// follow the main grid), so openEditorAtIndex never runs there (it would show, and start, another tab). 'missed':
+// another tab in front after the commands (moved meanwhile). 'shown': it is its group's active tab, that group in front.
+type Brought = 'shown' | 'gone' | 'unreachable' | 'missed'
+const bringToFront = async (wanted: (tab: vs.Tab) => boolean): Promise<Brought> => {
   const found = vscode.window.tabGroups.all.flatMap(group =>
     group.tabs.flatMap((tab, index) => (wanted(tab) ? [{ column: group.viewColumn, index }] : [])))
-  const ordinal = found.length === 1 ? GROUP_ORDINALS[found[0].column - 1] : undefined
-  if (!ordinal) return false
+  if (found.length !== 1) return 'gone'
+  const { column, index } = found[0]
+  const ordinal = GROUP_ORDINALS[column - 1]
+  if (!ordinal) return 'unreachable'
   await vscode.commands.executeCommand(`workbench.action.focus${ordinal}EditorGroup`)
-  await vscode.commands.executeCommand('workbench.action.openEditorAtIndex', found[0].index)
-  return true
+  const focused = vscode.window.tabGroups.activeTabGroup
+  if (!focused || focused.viewColumn !== column || !focused.tabs.some(wanted)) return 'unreachable'
+  const there = focused.tabs[index]
+  if (!there || !wanted(there)) return 'missed'
+  await vscode.commands.executeCommand('workbench.action.openEditorAtIndex', index)
+  const now = frontTab()
+  return now && now.column === column && wanted(now.tab) ? 'shown' : 'missed'
 }
 
 // After editor.open resolved: looks now and on each tab event. VS Code reports a tab opened into an existing group in two
@@ -128,4 +139,4 @@ const putBackAfterOpen = (before: Before | null, opened: (tab: vs.Tab) => boolea
 const api = { beforeOpen, putBackAfterOpen, bringToFront, PUT_BACK_WAIT_MS }
 module.exports = api
 export type FocusBackApi = typeof api
-export type { Before, Front }
+export type { Before, Front, Brought }

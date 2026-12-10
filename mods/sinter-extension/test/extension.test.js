@@ -48,6 +48,7 @@ const fake = {
   openColumn: null, // set: the group that tab opens in (null: the active group)
   openFirst: false, // set: the tab is in front before editor.open resolves (a window's first Claude group); else showOpened()
   groupFront: {}, // column -> label of the active tab of a group not in front
+  commandHook: null, // set: called with each executeCommand's args after its effect (a throw is the command's)
   answers: [], // set: the next execFile calls say these in turn, before `answer`
   claudeCode: null, // set {version, isActive}: Claude Code installed (j347 D3); null = none
   commandList: [], // what commands.getCommands answers
@@ -182,6 +183,7 @@ const vscode = {
         const tab = vscode.window.tabGroups.activeTabGroup.tabs[args[1]]
         if (tab) fake.front = tab.label
       }
+      if (fake.commandHook) fake.commandHook(args)
       return Promise.resolve()
     },
   },
@@ -273,6 +275,7 @@ beforeEach(() => {
   fake.tabListeners = []
   fake.openFirst = false
   fake.groupFront = {}
+  fake.commandHook = null
   fake.openFails = false
   fake.openFolderFails = false
   fake.openThrows = false
@@ -3016,6 +3019,9 @@ test('a terminal whose process id an opened one had, under another name, is neve
 // ---- j433: a Claude tab Claude Code restored after a VS Code restart, its session not running, is revived ------------
 const { REOPEN_HOLD_MS } = require('../board.js')
 const RESTORED_DID_NOT_START = "weapons's restored tab did not start: close it, then reopen weapons."
+const OTHER_OPENED = 'bb22cc33-0000-4000-8000-000000000002' // another session the coordinator opened
+const UNREACHABLE = "weapons's tab is in a group the keyboard commands cannot reach: bring it to the front by hand."
+const MISSED = "Could not bring weapons's tab to the front: bring it to the front by hand."
 
 test('j433: a reopen click on a closed session with its restored tab here brings that tab to the front, no new open', async () => {
   const v = ready(closedBoard())
@@ -3045,10 +3051,13 @@ test('j433: an asked reopen revives the restored tab; not running after the wait
   t.after(() => mock.timers.reset())
   writeBoard(closedBoard())
   fake.tabs = [['weapons', CLAUDE_TAB]]
+  const kept = Date.now() - 1000
+  fs.writeFileSync(openedFile(), JSON.stringify({ [LOST]: kept, [OTHER_OPENED]: kept })) // review M2: an earlier asked open of it
   const at = new Date().toISOString()
   fs.writeFileSync(reopenFile(), JSON.stringify({ id: LOST, at }))
   fake.foldersChanged()
   await tick()
+  assert.deepEqual(JSON.parse(fs.readFileSync(openedFile(), 'utf8')), { [OTHER_OPENED]: kept }) // its id gone, the rest kept
   assert.deepEqual(fake.ran, [['workbench.action.focusFirstEditorGroup'], ['workbench.action.openEditorAtIndex', 0]])
   assert.equal(fake.front, 'weapons')
   assert.equal(fs.existsSync(refusedFile()), false)
@@ -3058,7 +3067,9 @@ test('j433: an asked reopen revives the restored tab; not running after the wait
   assert.deepEqual(fake.execs.map(([, args]) => args.slice(1)), [['state', LOST], ['state', LOST]])
   assert.deepEqual(fake.status, [RESTORED_DID_NOT_START])
   assert.deepEqual(withoutMoment(refusalOf()), { id: LOST, at, refused: RESTORED_DID_NOT_START })
-  assert.equal(fs.existsSync(openedFile()), false) // whose tab it was is unknown: never the coordinator's to close
+  // whose tab it was is unknown: never the coordinator's to close
+  assert.deepEqual(JSON.parse(fs.readFileSync(openedFile(), 'utf8')), { [OTHER_OPENED]: kept })
+  assert.equal(boardView().openedHere.has(LOST), false)
   assert.deepEqual(fake.closed, [])
   freeToOthers(LOST)
 })
@@ -3087,4 +3098,130 @@ test('j433: the restored tab gone between the check and the revive: nothing open
   assert.deepEqual(fake.ran, [])
   assert.deepEqual(fake.status, ["weapons's tab closed or moved meanwhile: not opened; reopen it again."])
   freeToOthers(LOST)
+})
+
+// j433 review I1: an asked revive gives the front back (rev 3 R5) once its tab was in front, as an asked open does.
+test('j433 review I1: an asked revive gives the front back to the tab and group that held it; not stamped seen meanwhile', async () => {
+  const board = { ...closedBoard(), board: { ...closedBoard().board, sessions: [{ id: LOST, name: 'weapons' }] } }
+  writeBoard(board)
+  open().say({ type: 'ready' })
+  fake.focused = true
+  fake.tabs = [['notes', NOTES, 1], ['plan', NOTES, 2], ['weapons', CLAUDE_TAB, 2]]
+  fake.front = 'notes'
+  fake.groupFront = { 2: 'plan' }
+  let pendingInFront = null
+  fake.commandHook = args => {
+    if (args[0] !== 'workbench.action.openEditorAtIndex' || fake.front !== 'weapons') return
+    pendingInFront = boardView().frontPending.has(LOST)
+    fake.tabsChanged() // its tab event: the seen stamp looks now
+  }
+  boardView().reopen(LOST, board, dashboard(), true)
+  await tick()
+  assert.deepEqual(fake.ran, [['workbench.action.focusSecondEditorGroup'], ['workbench.action.openEditorAtIndex', 1],
+    ['workbench.action.openEditorAtIndex', 0], ['workbench.action.focusFirstEditorGroup'], ['workbench.action.openEditorAtIndex', 0]])
+  assert.deepEqual([fake.front, fake.frontColumn, fake.groupFront[2]], ['notes', 1, 'plan'])
+  assert.equal(pendingInFront, true)
+  assert.equal(fs.existsSync(seenFile()), false)
+  assert.equal(boardView().frontPending.has(LOST), false)
+  assert.equal(fake.tabListeners.length, 2) // the waiter gone; the seen stamp's two stay
+  assert.deepEqual(fake.status, [])
+  assert.deepEqual(fake.closed, [])
+})
+
+test('j433 review M1: a restored tab in a group past the eighth: no command reaches it, said so, lock freed', async () => {
+  const v = ready(closedBoard())
+  fake.tabs = [['notes', NOTES, 1], ['weapons', CLAUDE_TAB, 9]]
+  fake.front = 'notes'
+  v.say({ type: 'reopen', id: LOST })
+  await tick()
+  assert.deepEqual(fake.ran, [])
+  assert.deepEqual(fake.status, [UNREACHABLE])
+  assert.equal(fake.front, 'notes')
+  assert.equal(boardView().reopening.has(LOST), false)
+  freeToOthers(LOST)
+})
+
+test("j433 review M1: the focus command reaches another group (a floating window's tab): nothing opened there, said by the claim, lock freed", async () => {
+  writeBoard(closedBoard())
+  fake.tabs = [['notes', NOTES, 1], ['weapons', CLAUDE_TAB, 2]]
+  fake.front = 'notes'
+  fake.commandHook = args => {
+    if (args[0] !== 'workbench.action.focusSecondEditorGroup') return
+    fake.frontColumn = 1 // the main grid's group, not the one holding the tab
+    fake.front = 'notes'
+  }
+  const at = new Date().toISOString()
+  writeReopen(LOST, at)
+  fake.foldersChanged()
+  await tick()
+  assert.deepEqual(fake.ran, [['workbench.action.focusSecondEditorGroup']]) // never openEditorAtIndex: another tab there
+  assert.deepEqual(fake.status, [UNREACHABLE])
+  assert.deepEqual(withoutMoment(refusalOf()), { id: LOST, at, refused: UNREACHABLE })
+  assert.equal(boardView().frontPending.has(LOST), false)
+  assert.equal(boardView().reopening.has(LOST), false)
+  freeToOthers(LOST)
+})
+
+test('j433 review M1: another tab in front after the commands: said, lock freed, no check after the hold', async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  const v = ready(closedBoard())
+  fake.tabs = [['notes', NOTES], ['weapons', CLAUDE_TAB]]
+  fake.front = 'notes'
+  fake.commandHook = args => { if (args[0] === 'workbench.action.openEditorAtIndex') fake.front = 'notes' } // moved meanwhile
+  v.say({ type: 'reopen', id: LOST })
+  await tick()
+  assert.deepEqual(fake.ran, [['workbench.action.focusFirstEditorGroup'], ['workbench.action.openEditorAtIndex', 1]])
+  assert.deepEqual(fake.status, [MISSED])
+  assert.equal(boardView().reopening.has(LOST), false)
+  freeToOthers(LOST)
+  mock.timers.tick(REOPEN_HOLD_MS)
+  assert.equal(fake.execs.length, 1)
+})
+
+test('j433 review M2: bringing the tab forward throws: lock freed, said by the claim, nothing pending', async () => {
+  writeBoard(closedBoard())
+  fake.tabs = [['notes', NOTES], ['weapons', CLAUDE_TAB]]
+  fake.front = 'notes'
+  fake.commandHook = args => { if (args[0] === 'workbench.action.openEditorAtIndex') throw new Error('no editor there') }
+  const at = new Date().toISOString()
+  writeReopen(LOST, at)
+  fake.foldersChanged()
+  await tick()
+  const why = "Could not bring weapons's tab to the front: no editor there"
+  assert.deepEqual(fake.status, [why])
+  assert.deepEqual(withoutMoment(refusalOf()), { id: LOST, at, refused: why })
+  assert.equal(boardView().frontPending.has(LOST), false)
+  assert.equal(boardView().reopening.has(LOST), false)
+  freeToOthers(LOST)
+})
+
+test('j433 review M2: the extension stopping ends a revive wait: no state asked after the hold', async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  const v = ready(closedBoard())
+  fake.tabs = [['weapons', CLAUDE_TAB]]
+  v.say({ type: 'reopen', id: LOST })
+  await tick()
+  assert.equal(fake.front, 'weapons')
+  const view = boardView()
+  assert.equal(view.focusBacks.size, 1)
+  for (const s of context.subscriptions) s.dispose()
+  context = { subscriptions: [] }
+  assert.equal(view.focusBacks.size, 0)
+  mock.timers.tick(REOPEN_HOLD_MS)
+  assert.equal(fake.execs.length, 1)
+  assert.deepEqual(fake.status, [])
+})
+
+// j404 review I2: route D's session reopens only as its launch terminal; its name on a Claude tab here is not its tab.
+test('j433 review M3: a route D session (terminalTab) with a Claude tab of its name here keeps the refusal: no state, nothing brought forward', () => {
+  const terminal = closedBoard()
+  terminal.board.notRunning[0].terminalTab = true
+  const v = ready(terminal)
+  fake.tabs = [['weapons', CLAUDE_TAB]]
+  v.say({ type: 'reopen', id: LOST })
+  assert.equal(fake.execs.length, 0)
+  assert.deepEqual(fake.ran, [])
+  assert.deepEqual(fake.status, ['weapons is open in this window already.'])
 })

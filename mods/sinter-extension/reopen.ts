@@ -4,7 +4,8 @@
 
 import type { DashboardData } from '../coordinator/hooks/board'
 import type { BoardApi } from './board'
-import type { FocusBackApi } from './focusback'
+import type * as vs from 'vscode'
+import type { FocusBackApi, Brought } from './focusback'
 import type { AtomicApi } from './atomic'
 import type { RouteApi } from './route'
 
@@ -115,20 +116,31 @@ class Reopener {
 
   // j433: a Claude tab Claude Code restored after a VS Code restart, its session not running: shown, Claude Code resumes
   // the conversation in it. Brought to the front (focusback.ts bringToFront), never opened again (a second copy) nor
-  // closed (j169: never auto-close the user's tab). After REVIVE_CHECK_MS `state` again: still not running -> said (an
-  // asked one in reopen.refused.json too), its lock freed. Out of opened.json, as a click's: whose tab it was is unknown,
-  // so the coordinator never closes it. No focus back for an asked one: hidden again, it may not start.
+  // closed (j169: never auto-close the user's tab). Not brought (review M1): said why, its lock freed, nothing else.
+  // `asked` (review I1): the front given back as openInTab's (rev 3 R5), by putBackAfterOpen once bringToFront's commands
+  // resolved with the tab in front (openInTab's signal: its open resolved, the tab in front), and not stamped seen
+  // meanwhile (frontPending); a click keeps it in front. After REVIVE_CHECK_MS `state` again: still not running -> said
+  // (an asked one in reopen.refused.json too), its lock freed. Out of opened.json, as a click's: whose tab it was is
+  // unknown, so the coordinator never closes it.
   revive(id: string, name: string, label: string, folder: string, asked: boolean,
     askState: (answer: (said: string) => void) => void, failed: () => void): void {
     this.reopening.set(id, Infinity)
+    const before = asked ? beforeOpen() : null
+    if (asked) this.frontPending.add(id)
     const notRevived = (why: string): void => {
       failed()
       this.reopening.delete(id)
+      this.frontPending.delete(id)
       this.notStarted(id, folder, asked, why)
     }
-    void new Promise<boolean>(resolve => resolve(bringToFront(tab => isClaudeTab(tab) && tab.label === label))).then(shown => {
-      if (!shown) return notRevived(`${name}'s tab closed or moved meanwhile: not opened; reopen it again.`)
+    const revived = (tab: vs.Tab): boolean => isClaudeTab(tab) && tab.label === label
+    void new Promise<Brought>(resolve => resolve(bringToFront(revived))).then(brought => {
+      if (brought === 'gone') return notRevived(`${name}'s tab closed or moved meanwhile: not opened; reopen it again.`)
+      if (brought === 'unreachable')
+        return notRevived(`${name}'s tab is in a group the keyboard commands cannot reach: bring it to the front by hand.`)
+      if (brought === 'missed') return notRevived(`Could not bring ${name}'s tab to the front: bring it to the front by hand.`)
       this.forgetOpened(id, folder)
+      if (asked) putBackAfterOpen(before, revived, () => this.frontPending.delete(id), this.focusBacks)
       const end = (): void => {
         clearTimeout(timer)
         this.focusBacks.delete(end)
