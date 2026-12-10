@@ -173,3 +173,95 @@ def test_a_missing_input_file_exits_2(closed):
     repo, _ = closed
     result = repo.cli('findings', '--review', 'temp/none.md', '--ledger', 'temp/none.md')
     assert result.code == 2, result.out
+
+
+def run_many(repo, reviews: dict, ledger: str, *flags: str):
+    """Reviews {name: text} under temp/, one ledger; flags default to one `--review` with every review."""
+    for name, text in reviews.items():
+        repo.write(f'temp/{name}', text)
+    repo.write('temp/ledger.md', ledger)
+    paths = [f'temp/{name}' for name in reviews]
+    review_args = list(flags) if flags else ['--review', *paths]
+    return repo.cli('findings', *review_args, '--ledger', 'temp/ledger.md')
+
+
+def test_hyphenated_ids_are_read_never_skipped(closed):
+    """j308 review-2: `I-1`, `M-a`, `I-2` were skipped and the check closed 2 of 2."""
+    repo, sha = closed
+    review = '| Id | Finding |\n|---|---|\n| I-1 | bug |\n| M-a | nit |\n| I-2 | bug |\n'
+    result = run(repo, review, f'- I-1 fixed {sha[:8]}\n- I-2 fixed {sha[:8]}\n')
+    assert result.code == 1 and 'M-a  OPEN' in result.out and '2 of 3 closed' in result.out, result.out
+
+
+def test_a_hyphenated_review_with_one_fix_names_the_open_lettered_id(closed):
+    repo, sha = closed
+    result = run(repo, '- I-1: bug\n- M-a: nit\n', f'- I-1 fixed {sha[:8]}\n')
+    assert result.code == 1 and 'M-a  OPEN' in result.out and 'I1  fixed' in result.out, result.out
+
+
+def test_round_lettered_ids_close_through_the_ledger(closed):
+    repo, sha = closed
+    result = run(repo, 'F1. bug\nR2. nit\n', f'- F1 fixed {sha[:8]}\n- R2 ruling: src/tokens.ts guards it\n')
+    assert result.code == 0 and '2 of 2 closed' in result.out, result.out
+
+
+def test_a_review_of_only_round_lettered_ids_is_read(closed):
+    repo, sha = closed
+    review = '### F9 a\n### S3 b\n### T2 c\n### U4 d\n### V1 e\n'
+    ledger = f'- F9, S3, T2, U4 fixed {sha[:8]}\n'
+    result = run(repo, review, ledger)
+    assert result.code == 1 and 'V1  OPEN' in result.out and '4 of 5 closed' in result.out, result.out
+
+
+def test_an_id_shaped_token_the_parser_cannot_place_is_unread(closed):
+    repo, sha = closed
+    result = run(repo, 'I1. bug\n- I-1a: odd id\n', f'- I1 fixed {sha[:8]}\n')
+    assert result.code == 1 and 'I-1a: odd id' in result.out, result.out
+
+
+@pytest.mark.parametrize('sha', ['1234567', 'abcdefab'])
+def test_a_short_sha_of_one_character_kind_counts_when_it_resolves(closed, monkeypatch, sha):
+    """Bugs 3 and 5: a digits-only (or letters-only) short sha read as no commit; a fresh tmp commit hit it at random."""
+    repo, _ = closed
+    monkeypatch.setattr(testing_findings.Resolver, 'commit', lambda self, token: token == sha)
+    result = run(repo, 'M1. nit\n', f'- M1: FIXED {sha}\n')
+    assert result.code == 0 and f'M1  fixed {sha}' in result.out, result.out
+
+
+def test_a_digits_only_number_that_resolves_nowhere_is_a_word(closed):
+    repo, sha = closed
+    result = run(repo, 'I1. bug\n', f'- I1 fixed {sha[:8]}: 20261210 run\n')
+    assert result.code == 0, result.out
+
+
+@pytest.mark.parametrize('style', ['spaced', 'repeated'])
+def test_every_review_file_is_read(closed, style):
+    repo, sha = closed
+    reviews = {'review-a.md': 'I1. bug\n', 'review-b.md': 'I2. bug\n', 'review-c.md': 'M1. nit\n'}
+    flags = () if style == 'spaced' else tuple(
+        part for name in reviews for part in ('--review', f'temp/{name}'))
+    result = run_many(repo, reviews, f'- I1 fixed {sha[:8]}\n', *flags)
+    assert result.code == 1 and 'I2  OPEN' in result.out and 'M1  OPEN' in result.out, result.out
+
+
+@pytest.mark.parametrize('ledger', ['- T2 M1: FIXED {sha}\n- T3 M1: fixed {sha}\n',
+                                    '- T2-M1 fixed {sha}\n- T3-M1 fixed {sha}\n'])
+def test_a_shared_id_closes_by_the_ledger_task_prefix(closed, ledger):
+    repo, sha = closed
+    reviews = {'review-t2.md': 'M1. nit\n', 'review-t3.md': 'M1. other nit\n'}
+    result = run_many(repo, reviews, ledger.format(sha=sha[:8]))
+    assert result.code == 0 and '2 of 2 closed' in result.out, result.out
+
+
+def test_a_task_prefix_closes_only_its_own_review(closed):
+    repo, sha = closed
+    reviews = {'review-t2.md': 'M1. nit\n', 'review-t3.md': 'M1. other nit\n'}
+    result = run_many(repo, reviews, f'- T2 M1: FIXED {sha[:8]}\n')
+    assert result.code == 1 and 'T3 M1  OPEN' in result.out and '1 of 2 closed' in result.out, result.out
+
+
+def test_an_unprefixed_ledger_line_for_a_shared_id_is_ambiguous(closed):
+    repo, sha = closed
+    reviews = {'review-t2.md': 'M1. nit\n', 'review-t3.md': 'M1. other nit\n'}
+    result = run_many(repo, reviews, f'- M1 fixed {sha[:8]}\n')
+    assert result.code == 1 and 'AMBIGUOUS' in result.out and '0 of 2 closed' in result.out, result.out

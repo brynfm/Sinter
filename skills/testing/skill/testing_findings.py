@@ -1,16 +1,20 @@
 """`testing.py findings`: every review finding ends fixed (an existing commit) or ruled (ruling/accept/reject/defer +
-an existing commit or path). Line-based heuristic over markdown:
-- Review files give ids: a line or heading opening with an id (`I1.`, `- M1 (Minor)`, `### I1`, `| T2-M1 |`), or a
-  numbered item (`1.`) under a Critical/Important/Minor heading. A finding line with no id (`- Minor: ...`) is unread.
-- Ledger files give fates: per run of ids (`I1, I2, M2-M6`, `T9-M1..M6`, `T2-M1/M2` expand) the word right after
-  it (fixed / ruling, accepted, rejected, deferred, no action), else the last such word before it (`Fixes A: <sha>
-  (I1)`, `Ruling: ...`); `not fixed`, `to fix`, `unfixed` never fix. Commits = 7-12 or 40 hex chars (digit and
-  letter). Paths = names with a known extension, a trailing `/` or a drive; resolved from the ledger's folder, its
-  repo root, the working repo, else as a tracked file's path end (a bare name: any folder). A named commit, or a
-  path with a folder on a line with no existing commit, that resolves nowhere -> MISSING; a bare name is a word.
-- A review line naming a severity but no id is unread: it counts as not closed.
-Limits: refs are per line (every claim on a line shares them; the shown ref is the first); ids are not scoped (a
-ledger reusing I1 for two reviews mixes them); a review's `M1` never matches a ledger's `T2-M1`."""
+an existing commit or path). Line-based heuristic over markdown; never a false close: what it cannot read fails.
+- Ids: one to three capitals, optional `-`, digits (`I1`, `I-1` = `I1`, `F9`), a lowercase `m` (`RR-m1`), a capital
+  and lowercase letter (`M-a`, literal); ranges `M2-M6`, `T9-M1..M6`; a task prefix `T2-M1`.
+- Review files give ids: a line or heading opening with an id (`I1.`, `- M1 (Minor)`, `### I1`, `| T2-M1 |`, `1. I1`),
+  or a numbered item (`1.`) under a Critical/Important/Minor heading. Unread (not closed): a finding line with no id
+  (`- Minor: ...`, `### Important: ...`) or opening with an id-shaped token no id rule reads (`I-1a`).
+- A review's tag = last `T2`-shaped token of its file name (`review-t2.md`). A ledger's `T2 M1` / `T2-M1` closes M1 of
+  the review tagged T2; an id two reviews share closes only so (an unprefixed claim = AMBIGUOUS).
+- Ledger files give fates: per run of ids (`I1, I2, M2-M6`, `T2-M1/M2` expand) the word right after it (fixed /
+  ruling, accepted, rejected, deferred, no action), else the last such word before it (`Fixes A: <sha> (I1)`,
+  `Ruling: ...`); `not fixed`, `to fix`, `unfixed` never fix. Commits = 7-40 hex chars that resolve; one that does
+  not and looks like a sha (7-12 or 40, digit and letter) -> MISSING, else a word. Paths = names with a known
+  extension, a trailing `/` or a drive; resolved from the ledger's folder, its repo root, the working repo, else as a
+  tracked file's path end (a bare name: any folder). A path with a folder on a line with no existing commit that
+  resolves nowhere -> MISSING; a bare name is a word.
+Limits: refs are per line (every claim on a line shares them; the shown ref is the first)."""
 from __future__ import annotations
 
 import argparse
@@ -23,15 +27,26 @@ from typing import Any, Iterable
 from testing_refs import DRIVE, paths_in
 
 EN_DASH = chr(0x2013)
-# Prefix (`T2-`, `RR-`) never an id itself: `M2-M6` is a range. En dash ranges too.
-ID = re.compile(r'(?<![\w-])((?:(?![CIMN]\d)[A-Z]{1,3}\d*-)?)([CIMNm])(\d+)(?:(?:\.\.|-|' + EN_DASH +
-                r')\1?\2?(\d+))?(?![\w-])')
+RANGE_DASH = r'(?:\.\.|-|' + EN_DASH + ')'
+# Prefix (`T2-`, `RR-`) never an id itself: `M2-M6`, `F1-F3` are ranges. `I-1` = `I1`; `M-a` is literal.
+ID = re.compile(
+    r'(?<![\w-])(?:'
+    r'(?P<prefix>(?:(?![CIMN]\d)(?!(?P<range_letters>[A-Z]{1,3})\d+' + RANGE_DASH + r'(?P=range_letters)-?\d)'
+    r'[A-Z]{1,3}\d*-)?)'
+    r'(?P<letters>[A-Z]{1,3}|m)(?P<dash>-?)(?P<first>\d+)'
+    r'(?:' + RANGE_DASH + r'(?P=prefix)?(?P=letters)?(?P=dash)?(?P<last>\d+))?'
+    r'|(?P<lettered>[A-Z]{1,3}-[a-z])'
+    r')(?![\w-])')
+ID_SHAPED = re.compile(r'[A-Z]{1,3}[-_.]?\d')  # opens a line yet no ID reads it (`I-1a`, `I_1`): unread
 RANGE_MAX = 50  # a wider range is a typo: its first id only
 SEVERITY = {'critical': 'C', 'important': 'I', 'minor': 'M'}
 HEADING = re.compile(r'^\s{0,3}#{1,6}\s+(.*)$')
-LEAD = re.compile(r'^\s*(?:[-*+]\s+|\|\s*)?(?:\*\*)?')  # bullet or table cell, then bold
-NUMBERED = re.compile(r'^\s{0,3}(\d+)[.)]\s')
+LEAD = re.compile(r'^\s*(?:[-*+]\s+|\|\s*)?(?:\*\*)?[\[(]?')  # bullet or table cell, then bold, bracket
+NUMBERED = re.compile(r'^\s{0,3}(\d+)[.)]\s+')
 UNNAMED = re.compile(r'^\s*(?:[-*+]\s+)?(?:\*\*)?(?:critical|important|minor)\b(?:\*\*)?\s*[:(]', re.IGNORECASE)
+UNNAMED_HEADING = re.compile(r'^(?:\*\*)?(?:critical|important|minor)\b(?:\*\*)?\s*[:' + EN_DASH + chr(0x2014) +
+                             r'-]\s*(?!none\b)[^\d\s]', re.IGNORECASE)  # `### Important: X breaks`; not `: 2`
+TAG = re.compile(r'[A-Za-z]{1,3}\d+')
 RULED = re.compile(r"\b(?:rul(?:ed|ing)|accept(?:ed|s)?|reject(?:ed|s)?|defer(?:red|s)?|no[ -](?:action|change)|"
                    r"won'?t fix)\b", re.IGNORECASE)
 FIXED = re.compile(r'\bfix(?:ed|es)?\b', re.IGNORECASE)
@@ -41,7 +56,15 @@ NEGATIONS = frozenset({'not', 'unfixed', 'to', 'still', 'needs', 'pending', 'unr
 GROUP_GAP = re.compile(r'(?:[\s,/+&]|\band\b)*')
 AFTER = re.compile(r"[\s:" + EN_DASH + chr(0x2014) + r"-]*([A-Za-z']+)(?:\s+([A-Za-z']+))?")
 COMMIT = re.compile(r'(?<![\w/-])([0-9a-f]{7,40})(?![\w/-])')
-COMMIT_LENGTHS = (*range(7, 13), 40)  # short or full sha; an agent id (17) is neither
+SHA_LENGTHS = (*range(7, 13), 40)  # unresolved, only these look like a sha; an agent id (17) is neither
+
+
+@dataclass(frozen=True)
+class Ref:
+    """An id a ledger names: `T2-M1` and `T2 M1` -> prefix 'T2', base 'M1'."""
+    full: str
+    prefix: str
+    base: str
 
 
 @dataclass(frozen=True)
@@ -63,7 +86,7 @@ class Fate:
 @dataclass
 class Verdict:
     finding: str
-    state: str  # 'fixed' | 'ruled' | 'OPEN' | 'NO PROOF' | 'MISSING'
+    state: str  # 'fixed' | 'ruled' | 'OPEN' | 'NO PROOF' | 'MISSING' | 'AMBIGUOUS'
     detail: str
     fates: list[Fate] = field(default_factory=list)
 
@@ -77,36 +100,54 @@ def _testing() -> Any:
     return testing
 
 
-def _expand(match: re.Match) -> list[str]:
-    prefix, letter, first, last = match.group(1), match.group(2), int(match.group(3)), match.group(4)
+def _expand(match: re.Match) -> list[Ref]:
+    if match.group('lettered'):
+        return [Ref(match.group('lettered'), '', match.group('lettered'))]
+    prefix, letters = match.group('prefix'), match.group('letters')
+    first, last = int(match.group('first')), match.group('last')
     end = int(last) if last is not None else first
     if end < first or end - first > RANGE_MAX:
         end = first
-    return [f'{prefix}{letter}{number}' for number in range(first, end + 1)]
+    return [Ref(f'{prefix}{letters}{number}', prefix[:-1], f'{letters}{number}') for number in range(first, end + 1)]
+
+
+def _prefixed(ref: Ref, prefix: str) -> Ref:
+    return Ref(f'{prefix}-{ref.base}', prefix, ref.base)
+
+
+def refs_in(text: str, tags: frozenset[str] = frozenset()) -> list[Ref]:
+    """Every id the text names, ranges expanded. `T2-M1/M2`: M2 is T2-M2; `T2 M1` (T2 a review's tag): T2-M1."""
+    found: list[Ref] = []
+    matches = list(ID.finditer(text))
+    carry, last_end, after_tag = '', -1, False
+    for index, match in enumerate(matches):
+        refs = _expand(match)
+        if match.group('prefix'):
+            carry = match.group('prefix')[:-1]
+        elif after_tag or (carry and text[last_end:match.start()] == '/'):
+            refs = [_prefixed(ref, carry) for ref in refs]
+        else:
+            carry = ''
+        after_tag, last_end = False, match.end()
+        following = matches[index + 1] if index + 1 < len(matches) else None
+        if (len(refs) == 1 and not refs[0].prefix and refs[0].full in tags and following is not None
+                and not following.group('prefix') and re.fullmatch(r'[ \t]+', text[match.end():following.start()])):
+            carry, after_tag = refs[0].full, True  # a task tag, not an id
+            continue
+        found.extend(ref for ref in refs if ref not in found)
+    return found
 
 
 def ids_in(text: str) -> list[str]:
     """Every id the text names, ranges expanded, first-seen order."""
-    found: list[str] = []
-    prefix, last_end = '', -1
-    for match in ID.finditer(text):
-        items = _expand(match)
-        if match.group(1):
-            prefix = match.group(1)
-        elif prefix and text[last_end:match.start()] == '/':
-            items = [prefix + item for item in items]  # `T2-M1/M2/M4`: M2 is T2-M2
-        else:
-            prefix = ''
-        last_end = match.end()
-        found.extend(item for item in items if item not in found)
-    return found
+    return [ref.full for ref in refs_in(text)]
 
 
-def _opening_ids(line: str) -> list[str]:
-    """Ids a line opens with (after a bullet, table bar or bold), else none."""
+def _opening(line: str) -> tuple[list[str], str]:
+    """(ids a line opens with after a bullet, table bar, bold or bracket, else none; the rest after that lead)."""
     rest = line[LEAD.match(line).end():]  # type: ignore[union-attr]  # LEAD matches every string
     match = ID.match(rest)
-    return _expand(match) if match else []
+    return ([ref.full for ref in _expand(match)] if match else []), rest
 
 
 def review_ids(text: str) -> ReviewIds:
@@ -116,21 +157,33 @@ def review_ids(text: str) -> ReviewIds:
     for number, line in enumerate(text.splitlines(), 1):
         heading = HEADING.match(line)
         if heading:
-            named = _opening_ids(heading.group(1))
+            named, rest = _opening(heading.group(1))
             if not named:
                 words = {SEVERITY[word] for word in re.findall(r'critical|important|minor', heading.group(1).lower())}
                 letter = words.pop() if len(words) == 1 else None
+                if UNNAMED_HEADING.match(heading.group(1)) or ID_SHAPED.match(rest):
+                    unread.append((number, line.strip()))
             ids.extend(item for item in named if item not in ids)
             continue
-        named = _opening_ids(line)
+        named, rest = _opening(line)
         numbered = NUMBERED.match(line)
-        if not named and numbered and letter:
-            named = [f'{letter}{numbered.group(1)}']
+        if not named and numbered:
+            if letter:
+                named = [f'{letter}{numbered.group(1)}']
+            else:
+                named, rest = _opening(line[numbered.end():])
         if named:
             ids.extend(item for item in named if item not in ids)
-        elif UNNAMED.match(line) and not re.search(r':\s*none\b', line, re.IGNORECASE):
+        elif ((UNNAMED.match(line) and not re.search(r':\s*none\b', line, re.IGNORECASE))
+              or ID_SHAPED.match(rest)):
             unread.append((number, line.strip()))
     return ReviewIds(ids, unread)
+
+
+def review_tag(path: Path) -> str | None:
+    """`review-t2.md` -> 'T2': the last letters-then-digits token of the file name."""
+    tokens = [token for token in re.split(r'[^A-Za-z0-9]+', path.stem) if TAG.fullmatch(token)]
+    return tokens[-1].upper() if tokens else None
 
 
 class Resolver:
@@ -169,42 +222,50 @@ class Resolver:
 
 
 def commits_in(text: str) -> list[str]:
-    return [sha for sha in COMMIT.findall(text)
-            if len(sha) in COMMIT_LENGTHS and re.search(r'\d', sha) and re.search(r'[a-f]', sha)]
+    """Every hex token a commit could be (7-40 chars, digits-only and letters-only included)."""
+    return COMMIT.findall(text)
 
 
-def ledger_fates(text: str, where: str, resolver: Resolver) -> tuple[dict[str, list[Fate]], list[str]]:
-    """{id: fates in line order}, and the ids that open a ledger line (findings with no review entry)."""
-    fates: dict[str, list[Fate]] = {}
-    opening: list[str] = []
+def _looks_like_sha(token: str) -> bool:
+    return len(token) in SHA_LENGTHS and bool(re.search(r'\d', token)) and bool(re.search(r'[a-f]', token))
+
+
+def ledger_fates(text: str, where: str, resolver: Resolver,
+                 tags: frozenset[str] = frozenset()) -> tuple[list[tuple[Ref, Fate]], list[Ref]]:
+    """(each (ref, fate) claim in line order, the refs that open a ledger line: findings maybe with no review entry)."""
+    claims_all: list[tuple[Ref, Fate]] = []
+    opening: list[Ref] = []
     for number, line in enumerate(text.splitlines(), 1):
-        opening.extend(item for item in _opening_ids(line) if item not in opening)
+        lead_end = LEAD.match(line).end()  # type: ignore[union-attr]  # LEAD matches every string
+        groups = _id_groups(line)
+        if groups and groups[0][0] == lead_end:
+            first = refs_in(line[groups[0][0]:groups[0][1]], tags)[:1]
+            opening.extend(ref for ref in first if ref not in opening)
         claims = []
-        for start, end in _id_groups(line):
+        for start, end in groups:
             after = AFTER.match(line, end)
             kind = _fate_after(*after.groups()) if after else None
             kind = _fate_before(line[:start]) if kind is None else kind
             if kind in ('fixed', 'ruled'):
-                claims.append((ids_in(line[start:end]), kind))
+                claims.append((refs_in(line[start:end], tags), kind))
         if not claims:
             continue
         commits = commits_in(line)
         existing = [sha for sha in commits if resolver.commit(sha)]
-        missing = [sha for sha in commits if sha not in existing]
+        missing = [sha for sha in commits if sha not in existing and _looks_like_sha(sha)]
         named_paths = paths_in(line)
         paths = [path for path in named_paths if resolver.path(path)]
         if not existing:  # beside an existing commit an unresolved path is a word (a runtime file, another repo)
             # A bare name found nowhere (`live.json`) is a word; one with a folder must exist.
             missing += [path for path in named_paths if path not in paths and ('/' in path or DRIVE.match(path))]
-        for named, kind in claims:
+        for refs, kind in claims:
             fate = Fate(f'{where}:{number}', kind, existing, paths, missing)
-            for item in named:
-                fates.setdefault(item, []).append(fate)
-    return fates, opening
+            claims_all.extend((ref, fate) for ref in refs)
+    return claims_all, opening
 
 
 def _id_groups(line: str) -> list[list[int]]:
-    """[start, end] of each run of ids (`I1, I2, M2-M6`, `T2-M1/M2`)."""
+    """[start, end] of each run of ids (`I1, I2, M2-M6`, `T2-M1/M2`, `T2 M1`)."""
     groups: list[list[int]] = []
     for match in ID.finditer(line):
         if groups and GROUP_GAP.fullmatch(line, groups[-1][1], match.start()):
@@ -259,29 +320,70 @@ def _repos(files: Iterable[Path]) -> list[Path]:
     return repos
 
 
+def _claims_on(finding: str, tag: str | None, shared: bool,
+               claims: list[tuple[Ref, Fate]]) -> tuple[list[Fate], list[Fate]]:
+    """(fates closing one review's finding, unprefixed claims an id two reviews share leaves AMBIGUOUS)."""
+    fates: list[Fate] = []
+    ambiguous: list[Fate] = []
+    for ref, fate in claims:
+        if ref.prefix and tag is not None and ref.prefix.upper() == tag and ref.base == finding:
+            fates.append(fate)
+        elif ref.full == finding:
+            (ambiguous if shared and not ref.prefix else fates).append(fate)
+    return fates, ambiguous
+
+
 def check(reviews: list[Path], ledgers: list[Path]) -> tuple[list[Verdict], list[tuple[str, int, str]]]:
-    """(one verdict per finding id, unread review lines as (file, line, text))."""
+    """(one verdict per finding, unread review lines as (file, line, text))."""
     resolver = Resolver(_repos([*reviews, *ledgers]), sorted({path.parent for path in ledgers}))
-    ids: list[str] = []
+    read: list[tuple[Path, str | None, list[str]]] = []
     unread: list[tuple[str, int, str]] = []
-    for path in reviews:
+    for path in dict.fromkeys(path.resolve() for path in reviews):  # one file named twice is read once
         found = review_ids(path.read_text(encoding='utf-8', errors='replace'))
-        ids.extend(item for item in found.ids if item not in ids)
+        read.append((path, review_tag(path), found.ids))
         unread.extend((path.name, number, text) for number, text in found.unread)
-    fates: dict[str, list[Fate]] = {}
+    tags = frozenset(tag for _, tag, _ in read if tag)
+    claims: list[tuple[Ref, Fate]] = []
+    opening: list[Ref] = []
     for path in ledgers:
-        found_fates, opening = ledger_fates(path.read_text(encoding='utf-8', errors='replace'), path.name, resolver)
-        for item, items in found_fates.items():
-            fates.setdefault(item, []).extend(items)
-        ids.extend(item for item in opening if item not in ids)
-    return [verdict(item, fates.get(item, [])) for item in ids], unread
+        found_claims, found_opening = ledger_fates(path.read_text(encoding='utf-8', errors='replace'), path.name,
+                                                   resolver, tags)
+        claims.extend(found_claims)
+        opening.extend(ref for ref in found_opening if ref not in opening)
+    owners: dict[str, list[str | None]] = {}
+    for _, tag, ids in read:
+        for item in ids:
+            owners.setdefault(item, []).append(tag)
+    verdicts: list[Verdict] = []
+    for path, tag, ids in read:
+        for item in ids:
+            shared = len(owners[item]) > 1
+            fates, ambiguous = _claims_on(item, tag, shared, claims)
+            label = item if not shared else f'{tag} {item}' if tag else f'{path.name}:{item}'
+            if ambiguous:
+                where = ', '.join(fate.where for fate in ambiguous)
+                verdicts.append(Verdict(label, 'AMBIGUOUS', f'{item} is in {len(owners[item])} reviews; prefix the '
+                                        f"ledger id with its review's tag (T2 {item}; tag = file name token like "
+                                        f'review-t2.md) ({where})', fates))
+            else:
+                verdicts.append(verdict(label, fates))
+    placed = {(tag, item) for _, tag, ids in read for item in ids}
+    for ref in opening:  # a ledger id with no review entry is a finding of its own
+        if (ref.prefix.upper() or None, ref.base) in placed or any(ref.full == item for _, item in placed):
+            continue
+        if any(verdict_.finding == ref.full for verdict_ in verdicts):
+            continue
+        verdicts.append(verdict(ref.full, [fate for claim, fate in claims if claim.full == ref.full]))
+    return verdicts, unread
 
 
 def add_parser(commands: Any) -> None:
     findings = commands.add_parser('findings', help='each review finding fixed (commit) or ruled (commit or path); '
-                                   'exit 1 when any is OPEN or proves nothing')
-    findings.add_argument('--review', nargs='*', default=[], metavar='R', help='review files: the finding ids')
-    findings.add_argument('--ledger', nargs='+', required=True, metavar='L', help='ledger files: each finding\'s fate')
+                                   'exit 1 when any is OPEN, AMBIGUOUS, unread or proves nothing')
+    findings.add_argument('--review', nargs='*', action='extend', default=[], metavar='R',
+                          help='review files: the finding ids (repeat or list)')
+    findings.add_argument('--ledger', nargs='+', action='extend', required=True, metavar='L',
+                          help='ledger files: each finding\'s fate (repeat or list)')
 
 
 def command(args: argparse.Namespace) -> int:
@@ -292,7 +394,7 @@ def command(args: argparse.Namespace) -> int:
         return 2
     verdicts, unread = check(reviews, ledgers)
     if not verdicts:
-        print('findings: no finding ids found (a finding needs an id such as I1, M2, RR-m1)', file=sys.stderr)
+        print('findings: no finding ids found (a finding needs an id such as I1, M2, F9, RR-m1)', file=sys.stderr)
         return 2
     for item in verdicts:
         print(f'{item.finding}  {item.state} {item.detail}' if item.closed else f'{item.finding}  {item.state}: {item.detail}')
