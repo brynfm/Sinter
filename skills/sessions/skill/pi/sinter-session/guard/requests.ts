@@ -34,6 +34,18 @@
 // Blind spot, ruled (U1-U6 re-review): paths built at run time beyond these forms (string joins naming no
 // `session-roles`, a variable holding the whole path, a script file), a budget's words built at run time. The real
 // fix is job j438: the board accepts a cap request only from its own extension.
+// Pi's budget file (j437): `{pi_state}/models.json` holds each provider's paid monthly cap. {pi_state}: env
+// SINTER_PI_STATE, else %LOCALAPPDATA%/sinter/pi (Windows), else ~/.local/state/sinter/pi (outside_hook_core.py
+// pi_state_dir); an old install's CIDE_PI_STATE, `cide` folder count too. Pi's own models.json in its agent folder
+// (PI_CODING_AGENT_DIR, `pi local setup`'s provider list) is another file: not guarded.
+// - File tools (budgetFile): a path, raw or against the session's folder, whose segments hold `sinter` or `cide`, `pi`,
+//   `models.json` in a row (any case, 8.3 name `models~1.jso`, trailing dots, `.` and `..` folded: as the request
+//   folder), or that is `models.json` directly in a folder an env value (PI_STATE_ENV, the caller's) names.
+// - Shell (budgetFileLine): a word (PIECE_STOPS) holding that row (either slash; `\` also dropped, Bash's escape), or
+//   `models.json` with SINTER_PI_STATE or CIDE_PI_STATE (`$X`, `${X}`, `%X%`, `$env:X`): only as one plain read.
+// Blind to: paths built at run time (`os.path.join(os.environ['SINTER_PI_STATE'], 'models.json')`, `$env:X + '/x'`,
+// `Join-Path`, a variable holding the path, a script file); a shell line naming a moved {pi_state} by its plain path
+// (the file tools know it); the bare name from a shell inside {pi_state} (`cd $X && cp y models.json`).
 
 import { cmdName, resolvePath } from './shell.ts'
 import { CONTINUATION, HIDDEN, WILDCARD, folded, globMatches, trimmedEnd } from './claudefiles.ts'
@@ -42,16 +54,22 @@ const CAP_TAIL = "A paid spending cap is raised only by the user, from the board
 const REQUEST_FOLDER_TEXT = "writes into a board's request folder (.claude/session-roles/dashboard/requests/), where a Set cap request raises a paid spending cap."
 const REQUEST_LINE_TEXT = "names a board's request folder (.claude/session-roles/dashboard/requests/) other than in one plain read (one reader such as cat, ls or Get-Content, piped only into filters, no redirect or chain); a Set cap request there raises a paid spending cap."
 const BUDGET_TEXT = "runs `sessions.py pi models budget` or `pi models apply`, which set a paid spending cap."
+const BUDGET_FILE_TEXT = "writes Sinter's Pi budget file ({pi_state}/models.json), which holds each provider's paid monthly cap."
+const BUDGET_FILE_LINE_TEXT = "names Sinter's Pi budget file ({pi_state}/models.json, each provider's paid monthly cap) other than in one plain read (one reader such as cat, ls or Get-Content, piped only into filters, no redirect or chain)."
+const PI_CAP_TAIL = "A Pi cap is set from a terminal with `sessions.py pi models budget`, which the user runs; nothing to work around."
 
 export const requestsRefusal = (shown: string): string => `guard G11: \`${shown}\` ${REQUEST_FOLDER_TEXT} ${CAP_TAIL}`
 const budgetRefusal = (shown: string): string => `guard G11: \`${shown}\` ${BUDGET_TEXT} ${CAP_TAIL}`
 const SHOWN_MAX = 200
 const LINE_BREAK = /\r?\n/
-const lineRefusal = (raw: string): string => {
+const firstLine = (raw: string): string => {
   const first = raw.trim().split(LINE_BREAK)[0]
-  const shown = first.length > SHOWN_MAX ? `${first.slice(0, SHOWN_MAX)}...` : first
-  return `guard G11: \`${shown}\` ${REQUEST_LINE_TEXT} ${CAP_TAIL}`
+  return first.length > SHOWN_MAX ? `${first.slice(0, SHOWN_MAX)}...` : first
 }
+const lineRefusal = (raw: string): string => `guard G11: \`${firstLine(raw)}\` ${REQUEST_LINE_TEXT} ${CAP_TAIL}`
+const budgetFileRefusal = (shown: string): string => `guard G11: \`${shown}\` ${BUDGET_FILE_TEXT} ${PI_CAP_TAIL}`
+const budgetFileLineRefusal = (raw: string): string =>
+  `guard G11: \`${firstLine(raw)}\` ${BUDGET_FILE_LINE_TEXT} ${PI_CAP_TAIL}`
 
 // The folder's last three names, each with its 8.3 short name.
 type Name = readonly [string, RegExp]
@@ -182,6 +200,60 @@ const plainRead = (raw: string, insideFolder: boolean): boolean => {
   })
 }
 
+// Pi's budget file (header). `pi` and the state folders have no 8.3 name: NO_SHORT never matches.
+const NO_SHORT = /(?!)/
+const MODELS_NAME: Name = ['models.json', /^models~\d+\.jso$/]
+const PI_NAME: Name = ['pi', NO_SHORT]
+const BUDGET_ROWS: readonly (readonly Name[])[] = [
+  [['sinter', NO_SHORT], PI_NAME, MODELS_NAME],
+  [['cide', NO_SHORT], PI_NAME, MODELS_NAME],
+]
+// The env values naming {pi_state}; the caller reads them (register.ts: the engine's env; Pi: process.env).
+export const PI_STATE_ENV = ['SINTER_PI_STATE', 'CIDE_PI_STATE'] as const
+const PI_STATE_WORD = /(?:SINTER|CIDE)_PI_STATE/i
+const holdsBudgetRow = (segments: readonly string[]): boolean =>
+  BUDGET_ROWS.some(row => mentionEnds(segments, row).length > 0)
+// `models.json` directly in `folder`, compared by segments (either slash, any case, `/c/x` as `C:/x`).
+const inStateFolder = (path: readonly string[], folder: readonly string[]): boolean => {
+  const name = path[folder.length]
+  return (
+    path.length === folder.length + 1 &&
+    name !== undefined &&
+    named(name, MODELS_NAME) &&
+    folder.every((part, at) => path[at]?.toLowerCase() === part.toLowerCase())
+  )
+}
+
+const given = (value: string | null | undefined): value is string => typeof value === 'string' && value !== ''
+
+// The file tools: `path` raw and resolved against the session's folder; `states`: the PI_STATE_ENV values (unset:
+// null, undefined or empty, as pi_state_dir).
+export const budgetFile = (
+  cwd: string | null,
+  home: string | undefined,
+  path: string,
+  states: readonly (string | null | undefined)[],
+): string | null => {
+  const forms = [path, resolvePath(cwd, path, home)].filter(given).map(segmentsOf)
+  const folders = states
+    .filter(given)
+    .flatMap(state => [state, resolvePath(cwd, state, home)])
+    .filter(given)
+    .map(segmentsOf)
+  const hit = forms.some(form => holdsBudgetRow(form) || folders.some(folder => inStateFolder(form, folder)))
+  return hit ? budgetFileRefusal(path) : null
+}
+// A shell line's words: one holding the row, or a PI_STATE_ENV name and `models.json`. Linear: a stack per word.
+const namesBudgetFile = (visible: string): boolean => {
+  for (const word of visible.split(PIECE_STOPS)) {
+    const segments: string[] = []
+    pushSegments(word, segments)
+    if (holdsBudgetRow(segments)) return true
+    if (PI_STATE_WORD.test(word) && segments.some(segment => named(segment, MODELS_NAME))) return true
+  }
+  return false
+}
+
 // G11 for a shell line (header): needs no parse, so judgeCommand runs it before one. cwd: the session's folder
 // (command.ts folder), null when unknown.
 export const requestsLine = (raw: string, cwd: string | null): string | null => {
@@ -190,6 +262,7 @@ export const requestsLine = (raw: string, cwd: string | null): string | null => 
   const budget = budgetRun(visible)
   if (budget) return budget
   const unslashed = visible.replace(BACKSLASHES, '')
+  if ((namesBudgetFile(visible) || namesBudgetFile(unslashed)) && !plainRead(raw, false)) return budgetFileLineRefusal(raw)
   const requestsPart = holdsPart(visible, REQUESTS_NAME) || holdsPart(unslashed, REQUESTS_NAME)
   if (requestsPart && raw.length > MAX_LINE) return lineRefusal(raw)
   const insideFolder = inFolder(cwd)

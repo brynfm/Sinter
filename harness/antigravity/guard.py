@@ -12,8 +12,8 @@ agent that drops its ANTIGRAVITY_ variables would pass the sessions.py caller ch
 beyond --version/--help, on every platform: agentapi is reachable from the agent's shell. G10 (j415) no command
 naming Claude's login file, history or account file (port of mods/guard/hooks/claudefiles.ts; its raw half needs
 no parse and no guard_windows.py, judged first in hook_output). G11 (j422) any line naming a board's request folder
-but a plain read, and `sessions.py pi models budget` or `apply` (port of mods/guard/hooks/requests.ts; raw half as
-G10's).
+or (j437) Pi's budget file {pi_state}/models.json but a plain read, and `sessions.py pi models budget` or `apply`
+(port of mods/guard/hooks/requests.ts; raw half as G10's).
 Allow on doubt: anything unparsed, unknown or unreadable (variables, scripts' own walks, heredoc bodies) passes."""
 import importlib.util
 import json
@@ -719,6 +719,17 @@ REQUEST_LINE_TEXT = ("names a board's request folder (.claude/session-roles/dash
                      "read (one reader such as cat, ls or Get-Content, piped only into filters, no redirect or chain); a "
                      "Set cap request there raises a paid spending cap.")
 BUDGET_TEXT = "runs `sessions.py pi models budget` or `pi models apply`, which set a paid spending cap."
+# j437: Pi's budget file, {pi_state}/models.json (requests.ts header: what counts, what it is blind to). Antigravity has
+# no file-tool hook: the shell half only.
+BUDGET_FILE_LINE_TEXT = ("names Sinter's Pi budget file ({pi_state}/models.json, each provider's paid monthly cap) other "
+                         "than in one plain read (one reader such as cat, ls or Get-Content, piped only into filters, no "
+                         "redirect or chain).")
+PI_CAP_TAIL = "A Pi cap is set from a terminal with `sessions.py pi models budget`, which the user runs; nothing to work around."
+_NO_SHORT = re.compile(r'(?!)')  # `pi` and the state folders have no 8.3 name
+_MODELS_NAME = ('models.json', re.compile(r'^models~\d+\.jso\Z'))
+_PI_NAME = ('pi', _NO_SHORT)
+_BUDGET_ROWS = ((('sinter', _NO_SHORT), _PI_NAME, _MODELS_NAME), (('cide', _NO_SHORT), _PI_NAME, _MODELS_NAME))
+_PI_STATE_WORD = re.compile(r'(?:SINTER|CIDE)_PI_STATE', re.I)
 _ROLES_NAME = ('session-roles', re.compile(r'^sessio~\d+\Z'))
 _REQUESTS_NAME = ('requests', re.compile(r'^reques~\d+\Z'))
 _REQUEST_NAMES = (_ROLES_NAME, ('dashboard', re.compile(r'^dashbo~\d+\Z')), _REQUESTS_NAME)  # each with its 8.3 name
@@ -756,9 +767,13 @@ def requests_refusal(shown):
     return f'guard G11: `{shown}` {REQUEST_LINE_TEXT} {CAP_TAIL}'
 
 
-def _line_refusal(command):
+def _shown_line(command):
     first = _LINE_BREAK.split(command.strip(), 1)[0]
-    return requests_refusal(first[:_SHOWN_MAX] + '...' if len(first) > _SHOWN_MAX else first)
+    return first[:_SHOWN_MAX] + '...' if len(first) > _SHOWN_MAX else first
+
+
+def _line_refusal(command):
+    return requests_refusal(_shown_line(command))
 
 
 def _request_named(segment, name, short):
@@ -882,6 +897,19 @@ def _plain_read(command, inside_folder):
     return True
 
 
+def _names_budget_file(visible):
+    """j437 (requests.ts namesBudgetFile): a word holding `sinter` or `cide`, `pi`, `models.json` in a row, or a
+    {pi_state} variable and `models.json`. Linear: a stack per word."""
+    for word in _G11_PIECE_STOPS.split(visible):
+        segments_ = []
+        _push_segments(word, segments_)
+        if any(_mention_ends(segments_, row) for row in _BUDGET_ROWS):
+            return True
+        if _PI_STATE_WORD.search(word) and any(_request_named(segment, *_MODELS_NAME) for segment in segments_):
+            return True
+    return False
+
+
 def requests_line_refusal(command, cwd):
     """G11 for a shell line (requests.ts requestsLine): needs no parse. cwd: the session's folder, None if unknown."""
     joined = _CONTINUATION.sub('', command)
@@ -890,6 +918,8 @@ def requests_line_refusal(command, cwd):
     if budget:
         return budget
     unslashed = visible.replace('\\', '')
+    if (_names_budget_file(visible) or _names_budget_file(unslashed)) and not _plain_read(command, False):
+        return f'guard G11: `{_shown_line(command)}` {BUDGET_FILE_LINE_TEXT} {PI_CAP_TAIL}'
     requests_part = _holds_part(visible, _REQUESTS_NAME) or _holds_part(unslashed, _REQUESTS_NAME)
     if requests_part and len(command) > _MAX_LINE:
         return _line_refusal(command)

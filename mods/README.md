@@ -16,7 +16,8 @@ handing each other work).
   (`.credentials.json`), its conversation history or `~/.claude.json`: the machine's Read deny covers only the Read
   tool. In every project it refuses a model's write into a board's request folder
   (`.claude/session-roles/dashboard/requests/`, by a file tool; from the shell any line naming it except one plain read,
-  optionally piped into filters) and `sessions.py pi models budget` or `apply`: only
+  optionally piped into filters), a write to Sinter's Pi budget file (`models.json` in Sinter's Pi state folder,
+  the same way) and `sessions.py pi models budget` or `apply`: only
   you raise a paid spending cap: the board's Set cap types the command into a terminal and you press Enter, or you
   run it in your own terminal. When a subagent reports, it stops any background command that agent
   left running. It also caps each subagent's context in every project: past 80% of the cap the agent is told its context, at the cap its tool calls are refused and it reports (option
