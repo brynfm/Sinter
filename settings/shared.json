@@ -86,11 +86,6 @@
             "type": "command",
             "command": "{python} \"{claude}/hooks/knowledge-nudge.py\"",
             "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "{python} \"{claude}/skills/sessions/sessions.py\" background --hook",
-            "timeout": 5
           }
         ]
       }
