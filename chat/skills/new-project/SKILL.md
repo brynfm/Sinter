@@ -14,7 +14,8 @@ Order, whatever the surface:
    holds the gap answers, each citing its source section, and the document stays the authority on intent, never
    edited.
    - Full depth: one question at a time, each with your recommended answer and its reason in one line and marked
-     `section <k> of <n>`; the user may reply "take your recommendations for this section"; ask a section's open
+     `section <k> of <n>` (k = sections filled so far, never a position; n = sections in the
+     outline); the user may reply "take your recommendations for this section"; ask a section's open
      points as one numbered round when the user wants rounds. After each section the status line under the title
      reads `Status: draft (<depth>), section <k> of <n>`.
    - One page: draft the whole page from the first message, recommended answers marked; the user corrects in one
@@ -26,14 +27,17 @@ Order, whatever the surface:
      one-screen playback and the user's yes; the status line then reads `Status: v1 agreed <date>`. The design
      document is plain text for people. Steps 2-4 read the document, never the conversation.
 2. **Stack:** reads the design document's How (where it runs, stack leaning, data, how it reaches people) and writes
-   the pick back into How; a section the outline lacks: one page -> How; companion -> the source section its Source
-   map names. The stacks skill: a starter stack for this kind of app, or the document's How says why not.
+   the pick back into How, in every outline; a companion line reading "see" plus a section -> the source section its
+   Source map names. The stacks skill: a starter stack for this kind of app, or the document's How says why not.
 3. **Scaffold** from the templates (`<skill folder>/templates/`, `<skill folder>` = the folder this file was read
-   from): `.gitignore` from `gitignore-<kind>.txt` (web, python, desktop, unreal; combine when the project mixes
-   them); `README.md` and `CLAUDE.md` from their templates, placeholders filled from step 1 (README title = the
+   from): `.gitignore` from `gitignore-<kind>.txt` (web, python, desktop, unreal, mobile, game = engine
+   undecided; combine when the project mixes them); `README.md` and `CLAUDE.md` from their templates,
+   placeholders filled from step 1 (README title = the
    product name, CLAUDE.md title = the code name). An existing README or
    CLAUDE.md is never overwritten: show which template sections it lacks, ask. The design document goes in
-   `docs/design/source/<name>`, unless the user calls it confidential or it is very large; confidential ->
+   `docs/design/source/brief.<ext>` (a neutral name: the user's file name may hold the product name; the Source map
+   keeps its original title), with the `.gitattributes` line `docs/design/source/** -text`,
+   unless the user calls it confidential or it is very large; confidential ->
    `docs/design/design.md` stays out of git too.
 4. **First plan = walking skeleton + gates:** the thinnest end-to-end path (the target = the document's Scope: first
    build) plus gate scripts (build, test, run check)
@@ -76,7 +80,7 @@ In a cloud session the folder is a git clone already: no `git init`. A local fol
 
 - Look first: an empty or near-empty repo (a README, a `.gitignore`) takes every step; an existing one gets no
   scaffold: read its README and CLAUDE.md, then propose only the missing parts, each on yes. Either way, a design
-  document still goes in `docs/design/source/<name>` (step 3's rule).
+  document still goes in `docs/design/source/brief.<ext>` (step 3's rule).
 - After the scaffold: the knowledge skill's setup mode (its `setup` command, then the project part), then one decision
   note: the design document v1 at its path.
 - Once the first plan's test gate passes: the testing skill's adopt mode writes `.claude/tests.json` (targets, the full

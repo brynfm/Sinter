@@ -48,7 +48,7 @@ def test_inputs_are_played_back_and_uncovered_sections_asked():
 
 
 def test_size_and_pace_keep_the_phase_short():
-    assert_marks('## Size and pace', ('"Take your recommendations for this section"', 'unmeasured',
+    assert_marks('## Size and pace', ('"Take your recommendations for this section"',
                                       'Each question carries "section k of n"', 'one page = draft then confirm',
                                       'companion: one playback, then the gaps'))
 
@@ -100,6 +100,32 @@ def test_setup_reads_the_document_never_the_chat_and_maps_the_other_outlines():
 def test_shipped_text_holds_no_job_id_url_machine_path_or_skill_dir():
     assert not re.search(r'\bj\d+\b|://|[A-Za-z]:[\\/]|/home/|Users/', text())
     assert '${CLAUDE_SKILL_DIR}' not in text()
+
+
+K_OF_N_DEFINITION = '`<k>` = outline sections filled (progress, never position)'
+
+
+def test_section_k_of_n_is_defined_once_in_depth():
+    # j322 F1: one definition; the other files point to it
+    skill = TEXT_PATH.parent
+    texts = [path.read_text(encoding='utf-8') for path in (TEXT_PATH, skill / 'SKILL.md', skill / 'templates' / 'design.md')]
+    assert sum(' '.join(text.split()).count(K_OF_N_DEFINITION) for text in texts) == 1
+    assert_marks('## Depth', (K_OF_N_DEFINITION, '`<n>` = sections in the chosen outline',
+                              'First open section = the first unfilled section in outline order'))
+
+
+def test_enough_offers_the_setup_critical_sections_and_findings_wait_for_wrap_up():
+    # j322 F2, F12: setup reads Scope and How, so "enough" never leaves them open unasked
+    assert_marks('## Inputs', ('offer to fill the setup-critical sections (Scope: first build, How)',))
+    assert_marks('## End of phase', ('one at a time, unless the user asked to wrap up: then one numbered round',
+                                     'Review brief:'))
+
+
+def test_size_line_is_the_dated_measurement_and_said_again_on_resume():
+    # j322 F3, F12
+    assert_marks('## Size and pace', ('measured 2026-12-05', 'about 25-30 questions, about 45-60 minutes',
+                                      'a contradiction pass and a review round'))
+    assert_marks('## Resume', ('say the size left',))
 
 
 def test_setup_reads_core_roles_always_and_stack_roles_with_work_now():

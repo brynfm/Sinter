@@ -2,7 +2,7 @@
 
 Status: draft (<depth>), section <k> of <n>
 
-<!-- For Claude. Keep the chosen outline below, delete the other two and every comment. <depth> is full, one page or companion; the chosen depth lives in the status line, never only in a comment. Update the status line after each section. After the user's yes it reads `Status: v1 agreed <date>`. Write for people: plain words, no jargon, nothing the reader must decode. -->
+<!-- For Claude. Keep the chosen outline below, delete the other two and every comment. <depth> is full, one page or companion; the chosen depth lives in the status line, never only in a comment. Update the status line after each section (k and n: design-phase.md, Depth). After the user's yes it reads `Status: v1 agreed <date>`. Write for people: plain words, no jargon, nothing the reader must decode. -->
 
 <!-- outline: full -->
 ## Names
@@ -20,6 +20,10 @@ Status: draft (<depth>), section <k> of <n>
 ## Who it is for
 
 <Who uses it, what they want to get done, what they use today, and who it is not for.>
+
+## Who builds it
+
+<Who builds it: their skill (new to coding, some, experienced; tools they know) and the hours a week they can give.>
 
 ## Features by area
 
@@ -72,6 +76,10 @@ Status: draft (<depth>), section <k> of <n>
 
 <The few things it has to do, one per line.>
 
+## Look and feel
+
+<One line: how it should look and feel to use, or "No screens.">
+
 ## First build
 
 <What the first usable version holds.>
@@ -100,9 +108,13 @@ Status: draft (<depth>), section <k> of <n>
 
 <The product name and the code name as the source documents give them, or the pair agreed now.>
 
+## In one line
+
+<One sentence: what it is and who it is for.>
+
 ## Source map
 
-<Each source document the project came with, and what each one covers.>
+<Each source document the project came with: its path, its original title, and what each of its sections covers.>
 
 ## Playback summary
 
@@ -112,9 +124,21 @@ Status: draft (<depth>), section <k> of <n>
 
 <The answers to what the sources left open, each citing its source section.>
 
+## Features by area
+
+<One group per area, or "see" and the source section.>
+
+## Look and feel
+
+<One line, or "see" and the source section; "No screens." when it has none.>
+
+## First build
+
+<What the first usable version holds, or "see" and the source section.>
+
 ## How
 
-<Six bullets, same labels in the same order. Fill a line only where the source is silent; elsewhere write "see" and the source section.>
+<Six bullets, same labels in the same order. Fill a line only where the source is silent; elsewhere write "see" and the source section. The stack pick is written here.>
 
 - Where it runs: <one line>
 - Stack: <leaning, or "the stacks skill picks">

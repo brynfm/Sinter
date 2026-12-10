@@ -9,6 +9,12 @@ The user reviews no code, so a project starts with the checks that prove work do
 
 Nothing is made, moved, renamed or deleted before the survey and the user's yes.
 
+Empty-folder yes: asked once, at the survey's end, after its questions, as one message combining the go-ahead and the
+depth question (design-phase.md Depth: Claude's recommended depth by kind, from the user's words or brought document;
+kind unclear -> ask what they want to make in the same message). It approves step 1, step 5's knowledge core and
+step 2 (repo, scaffold, sessions agreement, coordinator, knowledge core, design document). Steps 3-10 wait for the yes
+on the design document. A resume asks neither; a run sent to a new code-name folder asks neither here.
+
 0. **Survey** the folder the session is in, then report it in plain lines:
    - what is there (top level: folders, files, rough size);
    - whether it is a repo (`git rev-parse --show-toplevel`; a parent's repo counts);
@@ -28,20 +34,23 @@ Nothing is made, moved, renamed or deleted before the survey and the user's yes.
    or only a `Declined roles:` line)
    = an unfinished setup (any other `Status:` line: an adopted repo's own document, no resume). Offer to resume: the
    empty-folder steps, done ones checked, not redone (existing files never overwritten); `draft` -> step 2 at the
-   first open section, at the depth in the status line; `v1 agreed` -> step 3 on; each step checks its own output
+   first open section, at the depth in the status line (both defined in design-phase.md Depth);
+   `v1 agreed` -> step 3 on; each step checks its own output
    first. A resume in a new session registers it as the coordinator again (step 1's `register` line; it takes over
    when the old holder is not running). Code older than the document (an adopt that stopped):
    `${CLAUDE_SKILL_DIR}/adopt.md` instead, at its Design phase or Apply. A resume skips the two questions below.
 
-   Ask once: "Do you have a design document, brief or notes?" (a path or an attachment). Nothing is copied yet.
-
-   Code name, empty or near-empty folder: ask "Will people see `<folder>` as the product's name?" No, and the folder
-   name fits `lowercase ASCII letters and digits, starting with a letter`: the folder name is the code name. Yes, or no
-   fit: one plain line why a project has two names (the code name in files and systems, neutral and fixed; the product
-   name people see, free to change), a few neutral candidates, then `the user makes a new empty folder named with the
-   chosen code name`, opens a session there and `runs new-project again` (Windows cannot rename a folder a session has
-   open; the old one is theirs to delete). Keeping the product-name folder: only as the
+   Code name first, empty or near-empty folder: ask "Will people see `<folder>` as the product's name?" No, and the folder
+   name fits `lowercase ASCII letters and digits, starting with a letter`: the folder name is the code name; then ask
+   the product name, one question (a working title is fine; nothing carries over from a run that sent the user here).
+   Yes, or no fit: one plain line why a project has two names (the code name in files and systems, neutral and fixed;
+   the product name people see, free to change), a few neutral candidates, then `the user makes a new empty folder
+   named with the chosen code name`, opens a session there and `runs new-project again` (Windows cannot rename a folder
+   a session has open; the old one is theirs to delete). That closing message also says: the new run asks for the
+   idea and the product name again. Nothing more is asked here. Keeping the product-name folder: only as the
    user's explicit choice, recorded by `knowledge.py decide` once the knowledge core exists (before step 2).
+
+   Ask once: "Do you have a design document, brief or notes?" (a path or an attachment). Nothing is copied yet.
 
 Then the branch the survey found:
 - **Empty or near-empty** (nothing, or only leftovers, a README, a `.gitignore`): the steps below.
@@ -50,7 +59,7 @@ Then the branch the survey found:
   session's audit plan, step 6). Only on yes: look (step 4, a repo with screens).
   Sessions (step 6) always, not on yes: the full set. The user may decline a piece; a decline is recorded (a session:
   `sessions.py decline <role>`; another piece: `knowledge.py decide`), never recommended.
-  A design document: step 1's copy rule (`docs/design/source/<name>`, committed by default).
+  A design document: step 1's copy rule (`docs/design/source/brief.<ext>`, committed by default).
   Design phase: offered, one line, skippable: the short form (one page, or a companion for a found design document;
   `design-phase.md`). Names: the code name is the name the code uses now, the product name what users see now;
   nothing renamed.
@@ -79,12 +88,17 @@ name settled there), step 1 (scaffold, then the sessions agreement and the coord
 (`knowledge.py setup`), step 2; the knowledge project part after step 2. Steps 3-10 only after the user's yes on the
 design document.
 1. **Scaffold** (templates in `${CLAUDE_SKILL_DIR}/templates/`): `git init` unless already a repo; `.gitignore` from
-   `gitignore-<kind>.txt` (web, python, desktop, unreal; combine when the project mixes them; kind unknown at step 1
-   -> step 3 completes it); `README.md` and `CLAUDE.md` from their templates, placeholders left for step 2 (README
-   title = the product name, CLAUDE.md title = the code name). An existing README or CLAUDE.md is
-   never overwritten: show which template sections it lacks, ask. A design document the user gave: copied after
-   `git init` to `docs/design/source/<name>` and committed; one the user calls confidential, or very large:
-   gitignored, its path recorded in CLAUDE.md. Confidential (that source, or an idea the user calls confidential):
+   `gitignore-<kind>.txt` (web, python, desktop, unreal, mobile, game = engine undecided, step 3 adds the
+   engine's; combine when the project mixes them; kind unknown at step 1 -> step 3 completes it); `README.md` and
+   `CLAUDE.md` from their templates, placeholders left for step 2 (README title = the product name, CLAUDE.md title =
+   the code name). An existing README or CLAUDE.md is never overwritten: show which template sections it lacks, ask.
+   A design document the user gave: copied after
+   `git init` to `docs/design/source/brief.<ext>` and committed (a neutral name, its own extension, `brief-2.<ext>`
+   and on for more: the user's file name may hold the product name; the Source map keeps its original title), with
+   the `.gitattributes` line `docs/design/source/** -text` (git keeps it byte-identical on checkout). The original
+   stays where it was, untracked; step 10's list says so. One the user calls confidential, or very large:
+   gitignored, its path recorded in CLAUDE.md's confidential-paths line.
+   Confidential (that source, or an idea the user calls confidential):
    `docs/design/design.md` and `docs/design/design.html` gitignored too (and `docs/design/companion.md` when made),
    before any commit; tracked only on the user's yes.
    Then sessions, the standard part only: `/sessions setup --user <name> --coordinator` (`--style workspace` on that
@@ -97,7 +111,8 @@ design document.
    the brainstorming skill. Input = the user's idea, a brief, notes or a document; output = `docs/design/design.md`
    from `templates/design.md` (an existing one is resumed, never overwritten). Depth by kind, the user picks; no skip
    for a new project. After a compaction or in a new session: re-read `${CLAUDE_SKILL_DIR}/design-phase.md` and
-   `docs/design/design.md`, resume at the first open section. Names: the code name in files and systems, the product
+   `docs/design/design.md`, resume at the first open section (design-phase.md Depth).
+   Names: the code name in files and systems, the product
    name where people read it; never a product name in a file, folder, module, identifier, env var or config key name.
    With a brought document:
    - read it: PDF by page ranges (Read tool, at most 20 pages a call); DOCX as text,
@@ -105,17 +120,19 @@ design document.
      about 30 pages: read and play back part by part;
    - play it back on one screen: what it is, who it is for, core loop or features, scope, platform; what it already
      decides on stack and look;
-   - its gaps and contradictions, each with its section, ranked by build impact, asked one at a time; never ask what
-     the document answers;
+   - its gaps and contradictions, each with its section, ranked by build impact, asked one at a time (one numbered
+     round when the user asked to wrap up); never ask what the document answers;
    - the companion holds the gap answers, each citing its source section; the document is the authority on intent,
      never edited.
 
    Ends with the user's yes on the one-screen playback, then `knowledge.py decide` (the document at v1), commit by
    pathspec, and a markdown link to `docs/design/design.md` for the user.
-3. **Stack:** Steps 3-8 read the document, never the chat. A section the chosen outline lacks: one page -> First
-   build / Must-do features / How; companion -> the source section its Source map names. Picks written back: one page
-   -> How; companion -> Changes since (the source never edited). Reads the document's How and writes the pick back
-   into How. The stacks skill: a starter stack for this kind of app, or the document's How says why not.
+3. **Stack:** Steps 3-8 read the document, never the chat. Every outline holds In one line, Features by area, Look
+   and feel and How; the rest per design-phase.md "Setup reads the document" (one page: Must-do features, First
+   build; companion: a "see" line -> the source section its Source map names). Reads the document's How and Who
+   builds it (full; else ask once if it would change the pick) and writes the pick back into How, every outline
+   (the source never edited; companion -> Changes since lists only what differs from the source).
+   The stacks skill: a starter stack for this kind of app, or the document's How says why not.
    Language by the Languages rule (Sinter `rules/languages.md`): where the code runs decides. Code name: not a
    well-known package name in the stack's registry, re-asked only on a clash. Kind unknown at step 1: completes the
    `.gitignore`.
@@ -135,8 +152,10 @@ design document.
    it; never offered again unless the user asks. Asked for one session with agents: say what it loses (the README
    section named next), then set up the full set unless they decline.
    Why a team of sessions: Sinter's README, `### What the session team costs and buys`.
-   Building parts come from Features by area in the first build;
-   starter prompts cite sections; the project manager's starter prompt names the design document
+   Building parts come from Features by area in the first build; how many run at once: Who builds it (hours a
+   week; full only); starter prompts cite sections; confidential (design-phase.md Confidential): the starter prompts,
+   `docs/sessions/` and the coordinator's project part cite section names and paths, never the document's content;
+   the project manager's starter prompt names the design document
    (`docs/design/design.md`, and the companion `docs/design/companion.md` when the document is theirs). Each starter prompt also goes in
    `docs/sessions/<name>.md`: the user pastes it from the file.
    Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the
@@ -146,7 +165,8 @@ design document.
    Claude Code on the web: no board. In a sandboxed Bash, `sessions.py check` says whether Sinter's sandbox rules are
    installed, and gives the user's command when not. Sandboxed: `.cache/` in `.gitignore` (the rules' scratch folder).
 7. **Backup:** the backup skill: machine mode when this machine has no record yet, then project and plan modes
-   (`docs/backup.md`), run by the project's session. What it covers: How: data kept.
+   (`docs/backup.md`), run by the project's session. What it covers: How: data kept; confidential: the local-only
+   (gitignored) design files by path (`docs/design/design.md`, the source, the companion): git does not hold them.
 8. **First plan = walking skeleton + gates:** the thinnest end-to-end path (the target = the document's Scope: first
    build) plus gate scripts (build, test, run check; from How: how we know it works) that exit non-zero on failure, print only failures and a summary naming their log, and pass. The test
    gate keeps every test off the project's real data: a temp folder as each test's working directory and a
@@ -158,7 +178,8 @@ design document.
 9. **Test map:** once the first plan's test gate passes, the testing skill's adopt mode: it writes
    `.claude/tests.json` (targets with their paths, the full command, a budget) and records the first full run. From
    then on: targeted tests while working, the full suite at key gates (Sinter rule `testing`).
-10. Commit by pathspec. Then list what was set up, one line each; run `sessions.py roadmap` (the project's roadmap
+10. Commit by pathspec. Then list what was set up, one line each (a brought document: its original stays where it
+    was, untracked: the copy in `docs/design/source/` is the one kept); run `sessions.py roadmap` (the project's roadmap
     page; give the user a markdown link to the path it prints) and `sessions.py ready`. Ready only when `ready`
     passes: coordinator registered and running, each core role registered or declined, the board page present where
     the surface has a board. A failed item: its fix, then `ready` again. A role's fix runs in that role's own session,

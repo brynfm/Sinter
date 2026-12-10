@@ -21,12 +21,17 @@ def test_skill_frontmatter():
 
 
 DESIGN_OUTLINES = {
-    'full': ['## Names', '## In one line', '## What it is', '## Who it is for', '## Features by area',
+    'full': ['## Names', '## In one line', '## What it is', '## Who it is for', '## Who builds it', '## Features by area',
              '## Look and feel', '## Scope', '## Not doing', '## How', '## Open questions'],
-    'one page': ['## Names', '## In one line', '## What and who', '## Must-do features', '## First build',
-                 '## Not doing', '## How', '## Open questions'],
-    'companion': ['## Names', '## Source map', '## Playback summary', '## Gap answers', '## How',
-                  '## Changes since', '## Open questions']}
+    'one page': ['## Names', '## In one line', '## What and who', '## Must-do features', '## Look and feel',
+                 '## First build', '## Not doing', '## How', '## Open questions'],
+    'companion': ['## Names', '## In one line', '## Source map', '## Playback summary', '## Gap answers',
+                  '## Features by area', '## Look and feel', '## First build', '## How', '## Changes since',
+                  '## Open questions']}
+# j322 F6: the sections setup steps read, by outline (one page: Must-do features stands for Features by area)
+SETUP_READS = {'full': ('## In one line', '## Features by area', '## Look and feel', '## Scope', '## How'),
+               'one page': ('## In one line', '## Must-do features', '## Look and feel', '## First build', '## How'),
+               'companion': ('## In one line', '## Features by area', '## Look and feel', '## First build', '## How')}
 HOW_LABELS = ['- Where it runs:', '- Stack:', '- Data kept and where:', '- Outside services and accounts:',
               '- How it reaches people:', '- How we know it works:']
 CHAT_CLAUDE_TEMPLATE = SKILL.parent.parent.parent / 'chat' / 'skills' / 'new-project' / 'templates' / 'CLAUDE.md'
@@ -64,6 +69,39 @@ def test_design_template_how_lists_where_stack_data_services_reach_checks():
         lines = how.splitlines()
         reach = next(i for i, line in enumerate(lines) if line.startswith('- How it reaches people:'))
         assert lines[reach + 1].startswith('- How we know it works:'), depth
+
+
+def test_every_outline_holds_the_sections_setup_reads():
+    # j322 F6: setup steps 1-8 find their section in every outline; one rule maps what differs
+    outlines = design_outlines()
+    for depth, headings in SETUP_READS.items():
+        found = re.findall(r'^## .*$', outlines[depth], flags=re.M)
+        assert all(heading in found for heading in headings), depth
+    phase = ' '.join((SKILL / 'design-phase.md').read_text(encoding='utf-8').split())
+    assert 'one page: Must-do features stands for Features by area' in phase
+    assert 'Picks are written back into How in every outline' in phase
+    assert 'Who builds it' in phase  # j322 F11: read by steps 3 and 6
+
+
+def test_a_brought_document_is_copied_under_a_neutral_name():
+    # j322 F5: the user's file name may hold the product name
+    texts = {path.name: path.read_text(encoding='utf-8') for path in (SKILL / 'SKILL.md', SKILL / 'design-phase.md')}
+    texts['chat'] = CHAT_VARIANT.read_text(encoding='utf-8')
+    for name, text in texts.items():
+        assert not re.search(r'source/<', text), name
+        assert '`docs/design/source/brief.<ext>`' in text, name
+    scaffold = flat(texts['SKILL.md'][texts['SKILL.md'].index('1. **Scaffold**'):])
+    assert 'the Source map keeps its original title' in scaffold
+    assert 'The original stays where it was, untracked' in scaffold
+
+
+def test_the_scaffold_marks_the_brought_source_as_binary_for_git():
+    # j322 F8: CRLF conversion broke byte-identity on checkout
+    text = skill_text()
+    scaffold = flat(text[text.index('1. **Scaffold**'):text.index('2. **Project design document:**')])
+    assert '`.gitattributes` line `docs/design/source/** -text`' in scaffold
+    end = flat((SKILL / 'design-phase.md').read_text(encoding='utf-8').split('## End of phase', 1)[1])
+    assert '`.gitattributes`' in end.split('## Resume', 1)[0]
 
 
 def test_design_template_companion_cites_sections_and_fills_only_silences():
@@ -158,7 +196,7 @@ def test_no_code_work_gets_its_own_checks_not_a_code_scaffold():
 
 
 def test_each_gitignore_exists():
-    for kind in ('web', 'python', 'desktop', 'unreal'):
+    for kind in ('web', 'python', 'desktop', 'unreal', 'mobile', 'game'):  # j322 F12: mobile, engine-undecided game
         assert (TEMPLATES / f'gitignore-{kind}.txt').read_text(encoding='utf-8').strip(), kind
 
 
@@ -337,7 +375,7 @@ def test_the_design_document_is_copied_after_git_init_and_committed_by_default()
     # owner call 1 (2026-12-05): committed by default; out only if confidential or very large
     text = skill_text()
     scaffold = flat(text[text.index('1. **Scaffold**'):text.index('2. **Project design document:**')])
-    assert 'after `git init` to `docs/design/source/<name>` and committed' in scaffold
+    assert 'after `git init` to `docs/design/source/brief.<ext>` and committed' in scaffold
     assert 'confidential, or very large: gitignored, its path recorded in CLAUDE.md' in scaffold
     assert '`docs/design/design.md` and `docs/design/design.html` gitignored too' in scaffold
     assert '`docs/design/companion.md`' in scaffold and "tracked only on the user's yes" in scaffold
@@ -442,10 +480,10 @@ def test_an_existing_repo_keeps_the_design_document_as_step_1_says():
     # j262 review M5: the survey asks in every branch; the existing repo gets no scaffold but still the copy rule
     text = skill_text()
     existing = flat(text[text.index('**An existing repo**'):text.index('**A folder of repos**')])
-    assert "A design document: step 1's copy rule (`docs/design/source/<name>`, committed by default)." in existing
+    assert "A design document: step 1's copy rule (`docs/design/source/brief.<ext>`, committed by default)." in existing
     chat = flat(CHAT_VARIANT.read_text(encoding='utf-8'))
     look_first = chat[chat.index('Look first:'):chat.index('After the scaffold:')]
-    assert "a design document still goes in `docs/design/source/<name>` (step 3's rule)" in look_first
+    assert "a design document still goes in `docs/design/source/brief.<ext>` (step 3's rule)" in look_first
 
 
 ADOPT_POINTER = '`${CLAUDE_SKILL_DIR}/adopt.md`'

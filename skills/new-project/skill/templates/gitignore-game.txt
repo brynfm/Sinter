@@ -1,0 +1,9 @@
+build/
+builds/
+export/
+exports/
+*.exe
+*.app
+*.zip
+.env
+*.log
