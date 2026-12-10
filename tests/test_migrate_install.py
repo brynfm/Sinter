@@ -908,11 +908,16 @@ def test_install_failure_keeps_pending_and_end(tmp_path, plan_seams, monkeypatch
 
 def test_install_clears_pending_and_cleans(tmp_path, plan_seams):
     """R5: install calls migrate --clean on every run: the migration's install says when the old folders go (the
-    window counts from its end rewrite); a later install, the window passed, removes them and the stamp folder."""
+    window counts from its end rewrite); a later install, the window passed, removes them and the stamp folder. While
+    another harness's install is pending, clean leaves both (review N3)."""
     built, checkout = _migrated(tmp_path / 'machine')
     stamp_dir = _stamp_dir(built)
     code, out = _install(built, checkout)
     assert code == 0 and _pending(built) == [config.ANTIGRAVITY], out
+    assert f'left {stamp_dir} and the old state folders it replaced: install pending for {config.ANTIGRAVITY}' in out
+    assert out.splitlines()[-1] == statusing.CHECK_PASS
+    code, out = _install(built, checkout, '--harness', config.ANTIGRAVITY)
+    assert code == 0 and _pending(built) == [], out
     assert f'kept {stamp_dir} and the old state folders it replaced until' in out, out
     assert out.splitlines()[-1] == statusing.CHECK_PASS
     code, out = _install(built, checkout, now=NOW + timedelta(days=migrate_end.CLEAN_AFTER_DAYS))
