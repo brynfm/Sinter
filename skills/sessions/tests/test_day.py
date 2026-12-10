@@ -355,6 +355,16 @@ def test_a_parked_busy_session_holds_a_busy_place(tmp_path):
         grant(tmp_path, 'UI', 1)
 
 
+def test_grant_refuses_a_busy_session_while_another_busy_one_holds_the_only_place(tmp_path):
+    # j293: a session already holding a place is no exemption when the others fill every place
+    coordinated_crew(tmp_path)
+    write_record(tmp_path, 100, SID_A, status='busy')
+    write_record(tmp_path, 101, SID_B, status='busy')
+    day(tmp_path, 'open', unlimited=True, at_once=1)
+    with pytest.raises(sessions.Refusal, match=r'2 sessions hold places \(guns: busy, ships: busy\)'):
+        grant(tmp_path, 'ships', 1)
+
+
 def test_a_release_of_a_session_with_no_grant_takes_nothing_back(tmp_path, capsys):
     coordinated_crew(tmp_path)
     day(tmp_path, 'open', unlimited=True)

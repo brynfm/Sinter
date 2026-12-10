@@ -157,6 +157,23 @@ def test_a_session_the_user_spoke_to_holds_a_place_and_says_when(tmp_path):
     assert data['day']['working'] == 1 and session(data, 'guns')['spokenAt'] is None
 
 
+def test_a_granted_session_idle_at_its_usage_limit_holds_a_limited_place(tmp_path):
+    # j293: its clearance spent by go, the turn ended by the usage limit: it holds its place until the reset
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102,
+                     day={'id': '2026-10-06T19:12:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 1, 'total': None},
+                     grants={SID_A: {'name': 'guns', 'count': 1, 'tasks': 'j1', 'granted': '2026-10-06T19:30:00Z',
+                                     'pid': 100, 'procStart': str(START + 100)}})
+    put_file(tmp_path, SID_A, 'Weapons.', starts=[{'day': '2026-10-06T19:12:00Z', 'task': 'Sights',
+                                                   'at': '2026-10-06T19:31:00Z', 'by': 'grant',
+                                                   'grant': '2026-10-06T19:30:00Z'}])
+    assert sessions.run_usage(tmp_path, me(tmp_path), NOW, five_hour=100.0,
+                              five_hour_resets='2026-10-06T22:00:00Z') == 0
+    guns = session(board_json(tmp_path, sid=SID_C, pid=102), 'guns')
+    assert (guns['place'], guns['countsAsWorking']) == ('limited', True)
+
+
 def test_board_json_park_object_and_null(tmp_path):
     crew(tmp_path)
     coordinated(tmp_path)

@@ -88,8 +88,9 @@ export type BoardSession = {
   queued?: BoardQueued[]
   asks?: BoardAsk[]
   countsAsWorking: boolean
-  // Why it holds a place at once (j289): its turn runs, clearance left, or the user prompted it lately (spokenAt).
-  place?: 'busy' | 'cleared' | 'spoken' | null
+  // Why it holds a place at once (j289): its turn runs, clearance left, granted and stopped at a usage limit not yet
+  // reset (j293), or the user prompted it lately (spokenAt).
+  place?: 'busy' | 'cleared' | 'limited' | 'spoken' | null
   spokenAt?: string | null
   space?: string | null
   park?: Park | null // absent (older sessions.py) or null: not parked; readers test `!= null`

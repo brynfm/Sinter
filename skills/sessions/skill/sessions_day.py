@@ -20,7 +20,7 @@ from sessions_base import (
     _parse_stamp, parse_filetime, process_state, Record, Refusal, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE,
     REOPEN_FILE, REOPEN_WAIT_MINUTES, ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text, Who)
 from sessions_pace import places_now
-from sessions_files import load_session_files, once_saved, _reading, SessionFile
+from sessions_files import load_session_files, once_saved, project_limits, _reading, SessionFile
 from sessions_coordination import (
     Budget, _budget, clearance, Coordinator, Day, _day_data, Grant, grant_for, holder_record, _pause_text,
     plan_items, _plan_named, project_coordinator, _save_coordinator, _spent_text, _tomorrow)
@@ -275,9 +275,9 @@ def _spoken(file: SessionFile | None, now: datetime) -> datetime | None:
 
 def _place(coordinator: Coordinator, row: Row, directory: Directory, now: datetime) -> str | None:
     """Why a running session holds a place at once: 'busy' (a turn running, or idle with agents at work: j395),
-    'cleared' (clearance left), 'spoken' (the user prompted it lately; a release does not undo that); None: it holds
-    none. Parked (j55): busy or spoken only, never its clearance. An outside stand-in (AG spec D2, Pi D7): fresh busy
-    or clearance left, never spoken."""
+    'cleared' (clearance left), 'limited' (granted, stopped at a usage limit not yet reset: j293), 'spoken' (the user
+    prompted it lately; a release does not undo that); None: it holds none. Parked (j55): busy or spoken only, never
+    its grant. An outside stand-in (AG spec D2, Pi D7): fresh busy or clearance left, never spoken."""
     file = directory.files.get(row.session_id)
     if row.kind in OUTSIDE_KINDS:
         return 'busy' if row.status == 'busy' else 'cleared' if _clearance_of(coordinator, row, file)[1] else None
@@ -285,8 +285,13 @@ def _place(coordinator: Coordinator, row: Row, directory: Directory, now: dateti
         return 'reopening'  # j161 R11: _working's stand-in for a fresh reopen ask
     if row.record.status == 'busy' or directory.agents(row):
         return 'busy'
-    if park_of(coordinator, row.session_id, file, now) is None and _clearance_of(coordinator, row, file)[1]:
-        return 'cleared'
+    if park_of(coordinator, row.session_id, file, now) is None:
+        grant, left = _clearance_of(coordinator, row, file)
+        if left:
+            return 'cleared'
+        until = _parse_moment(project_limits(directory.root).get(row.session_id)) if grant is not None else None
+        if until is not None and until > now:  # read only here: idle, granted, clearance spent (a database read)
+            return 'limited'
     return 'spoken' if _spoken(file, now) is not None else None
 
 
@@ -471,7 +476,7 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
                           f'other sessions, and {count} more. Grant fewer, or ask the user.')
     working = _working(coordinator, directory, caller.own, now)
     places, why = places_now(day, coordinator, caller.root, now, env)
-    if who.session_id not in {other.session_id for other in working} and len(working) >= places:
+    if len([other for other in working if other.session_id != who.session_id]) >= places:  # j293: as advance
         names = ', '.join(_place_name(coordinator, other, directory, now) for other in working)
         raise Refusal(f'{len(working)} sessions hold places ({names}), and the day allows {places} at once'
                       + (f' ({why})' if why else '') + ': wait for one to finish with plan add (advance grants it '

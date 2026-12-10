@@ -340,9 +340,8 @@ def _blocker(entry: dict, row: Row | None, coordinator: Coordinator, directory: 
                'released by hand' if row.session_id in hand else
                'the user is talking to it' if _spoken(file, now) is not None else
                f'held by {_handles(waiting_on)}' if waiting_on else None)
-    if blocker is None:
-        taken = holding()
-        if row.session_id not in {other.session_id for other in taken} and len(taken) >= places:
+    if blocker is None:  # j293: a place it holds already is no exemption while the others fill every place
+        if len([other for other in holding() if other.session_id != row.session_id]) >= places:
             blocker = 'no place free'
     return blocker
 
