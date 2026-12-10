@@ -11,7 +11,8 @@ an existing commit or path). Line-based heuristic over markdown; never a false c
   share closes only so (an unprefixed claim, or two reviews with one tag = AMBIGUOUS).
 - Ledger files give fates: per run of ids (`I1, I2, M2-M6`, `T2-M1/M2` expand) the word right after it (fixed /
   ruling, accepted, rejected, deferred, no action), else the last such word before it (`Fixes A: <sha> (I1)`,
-  `Ruling: ...`); `not fixed`, `to fix`, `unfixed` never fix. Commits = 7-40 hex chars that resolve; one that does
+  `Ruling: ...`); `not fixed`, `to fix`, `unfixed` never fix. A line opening with ids (`- M1, M2: FIXED`): only
+  those claim; ids in its prose (`M1 scope = writers`) never do. Commits = 7-40 hex chars that resolve; one that does
   not and looks like a sha (7-12 or 40, digit and letter) -> MISSING, else a word. Paths = names with a known
   extension, a trailing `/` or a drive; resolved from the ledger's folder, its repo root, the working repo, else as a
   tracked file's path end (a bare name: any folder). A path with a folder on a line with no existing commit that
@@ -253,11 +254,12 @@ def ledger_fates(text: str, where: str, resolver: Resolver) -> tuple[list[tuple[
     for number, line in enumerate(text.splitlines(), 1):
         lead_end = LEAD.match(line).end()  # type: ignore[union-attr]  # LEAD matches every string
         groups = _id_groups(line)
-        if groups and groups[0][0] == lead_end:
+        headed = bool(groups) and groups[0][0] == lead_end
+        if headed:
             first = refs_in(line[groups[0][0]:groups[0][1]])[:1]
             opening.extend(ref for ref in first if ref not in opening)
         claims = []
-        for start, end in groups:
+        for start, end in groups[:1] if headed else groups:  # a line opening with ids: only they claim, never prose
             after = AFTER.match(line, end)
             kind = _fate_after(*after.groups()) if after else None
             kind = _fate_before(line[:start]) if kind is None else kind

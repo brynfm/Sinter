@@ -351,3 +351,18 @@ def test_a_ledger_id_closes_its_review_form(closed, review, ledger_id):
 
 def test_a_round_range_expands():
     assert testing_findings.ids_in('- F1-F3 fixed') == ['F1', 'F2', 'F3']
+
+
+def test_an_id_in_a_ledger_lines_prose_never_claims(closed):
+    """Real use: `M1 scope = writers` in N1's ruling line overrode M1's own FIXED line."""
+    repo, sha = closed
+    repo.write('temp/x.md', 'ruling\n')
+    ledger = f'- M1 FIXED {sha[:8]}\n- N1 RULED temp/x.md: spec accepts it; M1 scope = writers\n'
+    result = run(repo, 'M1. bug\nN1. nit\n', ledger)
+    assert f'M1  fixed {sha[:8]}' in result.out and 'N1  ruled temp/x.md' in result.out, result.out
+
+
+def test_an_id_run_at_a_ledger_lines_head_claims_each(closed):
+    repo, sha = closed
+    result = run(repo, 'M1. nit\nM2. nit\n', f'- M1, M2: FIXED {sha[:8]}\n')
+    assert result.code == 0 and '2 of 2 closed' in result.out, result.out
