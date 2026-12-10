@@ -801,16 +801,18 @@ export const decide = (inputs: Inputs): Decision => {
 // to open (reopen.json), and which asks failed. Pure; the caller runs `sessions.py busy` (exit 75: hold) before it
 // writes, then records the write with reopenWritten. Every number is the board's (no copy of a sessions.py constant):
 // reopenWaitMinutes, day.room/shareSpent (advance's _room), day.working/atOnceNow, planNotRunning, closedBars.
-// target: the first pending plan item whose session is not running and is openMe in closedBars (never the coordinator,
-// never held-only: openMe false), while the coordinator's own board, the day open and not paused, room, a place
-// free, no ask pending (board.reopening, or one of ours still inside the wait and not registered), under
+// target: the first pending or granted plan item whose session is not running and is openMe in closedBars (never the
+// coordinator, never held-only: openMe false), while the coordinator's own board, the day open and not paused, room, a
+// place free, no ask pending (board.reopening, or one of ours still inside the wait and not registered), under
 // REOPEN_ATTEMPTS since it last ran and REOPEN_ATTEMPTS_TOTAL today. Every project mode (j169 rev 3 R1).
-// failed: {id: day} for sessions whose last of REOPEN_ATTEMPTS today passed the wait unregistered: sessions.py reads it
-// (reopen-failed.json) and shows `opened NAME, it did not start` in Needs you, no mod needed to read it.
+// failed: {id: day} for sessions whose last of REOPEN_ATTEMPTS, or of REOPEN_ATTEMPTS_TOTAL today, passed the wait
+// unregistered: sessions.py reads it (reopen-failed.json) and shows `opened NAME, it did not start` in Needs you, no
+// mod needed to read it.
 // reopens: memory with today's entries only.
 export const REOPEN_ATTEMPTS = 2
 // Final review M3: seen running resets `attempts` (review I1), never this: a session that starts, is seen, then dies
-// is not reopened without end. Past it: no line; the board's own `open me` stays.
+// is not reopened without end. Past it, once its last wait passed unregistered: in `failed` (j433 review BI1), so
+// sessions.py frees the place its granted plan item keeps.
 export const REOPEN_ATTEMPTS_TOTAL = 4
 export type ReopenChoice = { target: { id: string; name: string } | null; failed: Record<string, string>; reopens: ReopenMemory }
 
@@ -834,8 +836,11 @@ export const reopenChoice = (board: Board, reopens: ReopenMemory, now: number): 
   for (const [id, r] of Object.entries(kept))
     if (registered(id)) kept[id] = { day: r.day, attempts: 0, at: r.at, total: r.total ?? r.attempts }
   const failed: Record<string, string> = {}
+  // j433 review BI1: past the day's total too (reopened, seen running, closed again): never tried again today, so
+  // sessions.py frees the place its granted plan item keeps.
   for (const [id, r] of Object.entries(kept))
-    if (r.attempts >= REOPEN_ATTEMPTS && now - r.at >= waitMs && !registered(id)) failed[id] = r.day
+    if ((r.attempts >= REOPEN_ATTEMPTS || (r.total ?? r.attempts) >= REOPEN_ATTEMPTS_TOTAL) && now - r.at >= waitMs &&
+      !registered(id)) failed[id] = r.day
   const day = board.day
   const pending = board.reopening != null ||
     Object.entries(kept).some(([id, r]) => r.attempts > 0 && now - r.at < waitMs && !registered(id))

@@ -2224,6 +2224,20 @@ describe('reopen on grant', () => {
     expect(choice.target?.id).toBe('map-0000')
   })
 
+  // j433 review BI1: reopened and seen running REOPEN_ATTEMPTS_TOTAL times today (attempts reset each time), closed
+  // again: never tried again today, so failed once its last wait passed; sessions.py then frees the place its granted
+  // plan item keeps (reopen-failed.json).
+  test('a closed session past the day total of reopens is failed once its last wait passed', () => {
+    const spent: ReopenMemory = { 'ui-0000': { day: '2026-10-13', attempts: 0, at: NOW - (WAIT - 1) * MIN, total: REOPEN_ATTEMPTS_TOTAL } }
+    expect(reopenChoice(reopenBoard(), spent, NOW).failed).toEqual({}) // its last reopen may still start
+    const later = reopenChoice(reopenBoard(), spent, NOW + MIN)
+    expect(later.failed).toEqual({ 'ui-0000': '2026-10-13' })
+    expect(later.target?.id).toBe('map-0000')
+    const running = reopenBoard()
+    running.sessions.push(session('ui'))
+    expect(reopenChoice(running, spent, NOW + MIN).failed).toEqual({}) // running again: registered
+  })
+
   test('test_reopen_skips_held_only: a closed session with no ready work is never the target', () => {
     expect(target(reopenBoard({ closedBars: [bar('ui', { ready: 0, openMe: false }), bar('map')] }))).toBe('map-0000')
   })
@@ -2298,7 +2312,7 @@ describe('reopen on grant', () => {
     expect(asked.length).toBe(REOPEN_ATTEMPTS_TOTAL)
     const after = reopenChoice(reopenBoard(), reopens, at)
     expect(after.target?.id).toBe('map-0000') // the next item; ui waits for tomorrow
-    expect(after.failed).toEqual({}) // it did start: no 'did not start' line
+    expect(after.failed).toEqual({ 'ui-0000': '2026-10-13' }) // j433 review BI1: never tried again today
     const tomorrow = reopenBoard({ today: { date: '2026-10-14', endsAt: '' } })
     expect(reopenChoice(tomorrow, reopens, at + DAY).target?.id).toBe('ui-0000')
   })
