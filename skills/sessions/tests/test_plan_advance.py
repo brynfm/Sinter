@@ -556,6 +556,39 @@ def test_a_granted_session_idle_at_its_usage_limit_keeps_its_place_until_the_res
     assert out['sends'] == [] and granted(tmp_path) == ['guns']
 
 
+def _guns_place_name(root, now):
+    import sessions_day
+    directory = sessions.build_directory(root, me(root, sid=SID_C, pid=102), now, alive)
+    guns = next(row for row in directory.running if row.session_id == SID_A)
+    return sessions_day._place_name(sessions.load_coordinator(project(root)), guns, directory, now)
+
+
+def _limited_until(reset, now):
+    """The expected text in this machine's zone: the clock alone on the same local day, else the date first."""
+    moment, today = sessions._parse_stamp(reset).astimezone(), now.astimezone().date()
+    return f'guns: limited until {moment.strftime("%H:%M" if moment.date() == today else "%a %d %b %H:%M")}'
+
+
+def test_a_limited_place_names_its_reset(tmp_path, capsys):
+    # j300 m2: the coordinator tells a reset in minutes from one days off.
+    limited_guns(tmp_path, capsys)
+    soon = '2026-10-06T20:10:00Z'  # the same local day from UTC-12 to UTC+3:49
+    assert sessions.run_usage(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, five_hour=100.0,
+                              five_hour_resets=soon) == 0
+    now = NOW + timedelta(minutes=1)
+    assert _guns_place_name(tmp_path, now) == _limited_until(soon, now)
+
+
+def test_a_limited_place_on_another_day_names_the_date(tmp_path, capsys):
+    limited_guns(tmp_path, capsys)
+    week = '2026-10-09T22:00:00Z'
+    assert sessions.run_usage(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, seven_day=100.0,
+                              seven_day_resets=week) == 0
+    now = NOW + timedelta(hours=3)
+    assert _guns_place_name(tmp_path, now) == _limited_until(week, now)
+    assert ' Oct ' in _limited_until(week, now)
+
+
 def test_the_limit_hold_lapses_at_the_reset(tmp_path, capsys):
     limited_guns(tmp_path, capsys)
     out = advance(tmp_path, capsys, as_json=True, now=NOW + timedelta(hours=2, minutes=1))  # 22:01

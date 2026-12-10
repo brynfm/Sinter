@@ -290,10 +290,15 @@ def _place(coordinator: Coordinator, row: Row, directory: Directory, now: dateti
         grant, left = _clearance_of(coordinator, row, file)
         if left:
             return 'cleared'
-        until = _parse_moment(project_limits(directory.root).get(row.session_id)) if grant is not None else None
+        until = _limit_reset(directory, row) if grant is not None else None
         if until is not None and until > now:  # read only here: idle, granted, clearance spent (a database read)
             return 'limited'
     return 'spoken' if _spoken(file, now) is not None else None
+
+
+def _limit_reset(directory: Directory, row: Row) -> datetime | None:
+    """When the session's usage limit resets (its newest reading at the limit), else None."""
+    return _parse_moment(project_limits(directory.root).get(row.session_id))
 
 
 def _working(coordinator: Coordinator, directory: Directory, holder: Record | None, now: datetime) -> list[Row]:
@@ -388,6 +393,11 @@ def _place_name(coordinator: Coordinator, row: Row, directory: Directory, now: d
                 f'holds to {lapse.astimezone().strftime("%H:%M")}')
     if place == 'busy' and row.record is not None and row.record.status != 'busy':
         return f'{name}: {"background run" if row.background else "agents running"}'
+    reset = _limit_reset(directory, row) if place == 'limited' else None
+    if reset is not None:  # j300 m2: a five-hour reset reads apart from a weekly one days off
+        local = reset.astimezone()
+        shape = '%H:%M' if local.date() == now.astimezone().date() else '%a %d %b %H:%M'
+        return f'{name}: limited until {local.strftime(shape)}'
     return f'{name}: {place}'
 
 

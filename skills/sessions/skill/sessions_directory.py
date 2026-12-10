@@ -22,7 +22,7 @@ from sessions_base import (
     NOT_RUNNING_DAYS, NOT_SET_UP, _parse_stamp, process_state, PROJECT_PART, read_title, Record, record_state,
     RecordsUnavailable, Refusal, _same_start, SESSION_ID, session_warmth, _stamp, State, TEMP_MAX_AGE,
     SHARED_ADDRESS, this_machine_stamp, UNKNOWN_ADDRESS, Warmth, warmth)
-from sessions_background import background_running
+from sessions_background import background_running, is_working
 from sessions_files import (
     agents_running, _claim, _continued, _key, load_session_files, merge_lookup, MergeLookup, project_agents,
     project_root, _reading, SessionFile)
@@ -231,12 +231,13 @@ def _aliases(sessions: Mapping[str, tuple[Record, SessionFile | None]]) -> dict[
 
 def _warnings(sessions: Mapping[str, tuple[Record, SessionFile | None]], display: Mapping[str, str],
               coordinated: Iterable[str] = (), aliases: Mapping[str, str] | None = None,
-              outside: Iterable[str] = ()) -> list[str]:
+              outside: Iterable[str] = (), working: Iterable[str] = ()) -> list[str]:
     """What the listing warns about, each naming who should act. A session in a project with a coordinator holds
     its requests until it is cleared for them (`coordinated`): that is no cause for a warning. Waits and requests
     name sessions through `aliases` (_aliases), so a /clear on either side changes nothing. A wait on a bound outside
-    row while it is live (`outside`: Pi, Antigravity; j397) is no cause either: the row's done ends it."""
-    paced, bound = set(coordinated), set(outside)
+    row while it is live (`outside`: Pi, Antigravity; j397) is no cause either: the row's done ends it. One idle on its
+    own background run (`working`, j291) is not idle: no take-them-up nudge."""
+    paced, bound, busy = set(coordinated), set(outside), set(working)
     aliases = aliases if aliases is not None else {sid: sid for sid in sessions}
     waits = {sid: file.waiting for sid, (_, file) in sessions.items() if file is not None and file.waiting}
     out = []
@@ -262,7 +263,7 @@ def _warnings(sessions: Mapping[str, tuple[Record, SessionFile | None]], display
                        'again; if one has, run wait --done.')
     for sid, (record, file) in sorted(sessions.items()):
         if (file is not None and file.backlog and file.waiting is None and record.status == 'idle'
-                and sid not in paced):
+                and sid not in paced and sid not in busy):
             out.append(f'{display[sid]} is idle with {len(file.backlog)} open and waits on no one: '
                        f'{display[sid]}, take them up unless they wait on an answer from the user.')
     return out
@@ -364,6 +365,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
                         warmth=session_warmth(record, transcript, now), merged_into=merged_into))
     merged = dataclasses.replace(merged, ids=merged_ids)
     rows.sort(key=lambda row: (row.name is None, (row.name or row.address or '').casefold()))
+    working = [row.session_id for row in rows if is_working(row)]
     display = {row.session_id: row.name or row.short_id for row in rows}
     running_names = {row.name.casefold() for row in rows if row.name and row.merged_into is None}
     cutoff = now - timedelta(days=NOT_RUNNING_DAYS)
@@ -429,7 +431,8 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
     outside = [row.session_id for row in [*bound, *pi_bound]
                if (row.busy or row.quiet is None) and not ended_since_seen(row.ended_at, row.seen_at)]
     return Directory(root=caller.root, set_up=caller.set_up, running=rows, dormant=dormant,
-                     unreadable=caller.unreadable, warnings=_warnings(sessions, display, coordinated, aliases, outside),
+                     unreadable=caller.unreadable, warnings=_warnings(sessions, display, coordinated, aliases, outside,
+                                                                    working),
                      stale=stale, waits=waits, display=display,
                      files={sid: file for sid, (_, file) in sessions.items()}  # AG files: clearance, take-back
                      | {row.session_id: files_in(caller.root)[row.session_id] for row in [*bound, *pi_bound]},

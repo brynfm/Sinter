@@ -230,6 +230,10 @@ from pathlib import Path
 # Windows: an exe in the starting folder must not run in place of git, py, tasklist; Claude Code sets this, a plain terminal does not.
 os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 
+if __name__ == '__main__' and sys.argv[1:] == ['background', '--hook']:  # review m8: the Stop hook, every turn end
+    from sessions_background import hook_main  # its own part alone: the rest costs ~0.2 s a call
+    sys.exit(hook_main())
+
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import outside_hook_process
 import sessions_base
@@ -346,7 +350,7 @@ from sessions_setup import (
     effective_kept_days, read_settings, run_backup, run_migrate, run_register, run_setup, run_tidy, STYLE_FLAGS)
 from sessions_project_commands import run_gates, run_project, run_projects
 from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
-from sessions_background import run_background_hook
+from sessions_background import hook_main, run_background_hook
 from sessions_remote import run_remote
 from sessions_autonomous import run_mode
 from sessions_digest import ASKED_MOST_DAYS, run_asked_most, run_decided, run_digest
@@ -1345,6 +1349,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
          now: datetime | None = None) -> int:
     words = sys.argv[1:] if argv is None else list(argv)
+    if words == ['background', '--hook']:
+        return hook_main(env, now)  # the script's own start takes this before the other parts load (review m8)
     if words[:1] in (['fable'], ['permission'], ['remote'], ['background']) and '--hook' in words:
         return _hook_main(words, env, now)
     return _main(words, env, now)

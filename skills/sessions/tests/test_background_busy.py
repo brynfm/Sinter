@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import sessions
-from helpers import NOW, SID_B, SID_C, SID_D, START, coordinated, coordinator_file, crew, project, write_record
+from helpers import NOW, SID_A, SID_B, SID_C, SID_D, START, coordinated, coordinator_file, crew, project, write_record
 from test_board_json import board_json, session
 from test_plan_advance import advance, plan, send, setting
 
@@ -186,3 +186,61 @@ def test_a_stop_saved_just_before_the_idle_flip_counts_inside_the_slack(tmp_path
     scene(tmp_path)
     stop_hook(tmp_path, monkeypatch, [SHELL], NOW - timedelta(minutes=40, seconds=seconds))
     assert ships(tmp_path)['isBusy'] is busy
+
+
+# -- review m4: the two place-deciding readers, each red without its line ---------------------------------------------
+
+def test_a_cleared_session_idle_on_its_background_run_is_not_flagged_as_holding_a_place(tmp_path, monkeypatch):
+    from test_board import holding_setting, holds_place
+    holding_setting(tmp_path, idle_since=NOW_MS - 40 * 60_000)  # guns cleared, idle 40 min, ships waits
+    assert holds_place(tmp_path) is True  # control: idle past HOLD_IDLE_MINUTES with nothing running
+    assert hook_at(tmp_path, monkeypatch, project(tmp_path), [SHELL], NOW - timedelta(minutes=40), session=SID_A) == 0
+    assert not holds_place(tmp_path)
+
+
+def test_a_session_released_this_run_while_its_background_run_works_keeps_its_place(tmp_path, capsys, monkeypatch):
+    # its Done turn has ended; the run it left still works: the place stays held (as j395's agents)
+    from test_plan_advance import close, states
+    setting(tmp_path, at_once=1)
+    plan(tmp_path, 'add', 'guns', 3, 'j1')
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    advance(tmp_path, capsys)
+    write_record(tmp_path, 100, SID_A, statusUpdatedAt=NOW_MS - 5 * 60_000)
+    assert hook_at(tmp_path, monkeypatch, project(tmp_path), [SHELL], NOW - timedelta(minutes=5), session=SID_A) == 0
+    close(tmp_path, 1)
+    assert advance(tmp_path, capsys)[0] == 'Released guns: j1 done.'
+    assert states(tmp_path) == [('p1', 'done'), ('p2', 'pending')]
+
+
+# -- review m6: the readers that prompt action on an idle session read a background run as working ---------------------
+
+def test_a_session_on_its_background_run_has_no_finished_looking_job(tmp_path, capsys, monkeypatch):
+    from test_jobs_stale import at, idle, repo, ships_job, stale
+    crew(tmp_path)
+    repo(tmp_path, monkeypatch)
+    ships_job(tmp_path, 'build', at(18, 30))
+    minutes = sessions.CLOSE_IDLE_MINUTES + 5
+    idle(tmp_path, minutes)
+    assert stale(tmp_path, capsys) == [f'j1 open, last commit none, idle {minutes}m (ships)']  # control
+    hook_at(tmp_path, monkeypatch, project(tmp_path), [SHELL], NOW - timedelta(minutes=minutes))
+    assert stale(tmp_path, capsys) == ['No job looks finished.']
+
+
+def test_a_session_on_its_background_run_is_not_told_to_take_up_its_open_requests(tmp_path, monkeypatch):
+    from helpers import listing, put_file, request
+    crew(tmp_path)
+    idle_ships(tmp_path, 10)
+    put_file(tmp_path, SID_B, 'Craft.', backlog=[request(SID_A, 'guns')])
+    nudge = 'ships is idle with 1 open'
+    assert nudge in listing(tmp_path)  # control
+    hook_at(tmp_path, monkeypatch, project(tmp_path), [SHELL], NOW - timedelta(minutes=10))
+    assert nudge not in listing(tmp_path)
+
+
+def test_a_session_on_its_background_run_has_not_finished_unseen(tmp_path, monkeypatch):
+    from test_finished_unseen import IDLE_AT, guns_unseen, scene as unseen_scene, seen_file
+    unseen_scene(tmp_path)
+    seen_file(tmp_path, {SID_A: IDLE_AT - timedelta(minutes=5)})
+    assert guns_unseen(tmp_path) is True  # control
+    hook_at(tmp_path, monkeypatch, project(tmp_path), [SHELL], IDLE_AT, session=SID_A)
+    assert guns_unseen(tmp_path) is False

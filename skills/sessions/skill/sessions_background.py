@@ -7,20 +7,36 @@ warm. Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
 import contextlib
+import io
 import json
+import os
+import sys
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sessions_base import (AGREEMENT, BACKGROUND_BUSY_MINUTES, FILES_DIR, load_records, _parse_moment, Record,
-                           RecordsUnavailable, SESSION_ID, _stamp, STOP_SLACK_SECONDS, this_machine_stamp)
+from sessions_base import (AGREEMENT, BACKGROUND_BUSY_MINUTES, config_root, FILES_DIR, load_records, _parse_moment,
+                           Record, RecordsUnavailable, SESSION_ID, _stamp, STOP_SLACK_SECONDS, this_machine_stamp)
 from sessions_files import project_root, write_atomic
 
 if TYPE_CHECKING:  # annotations only: sessions_directory imports this module
     from sessions_directory import Row
 
 BACKGROUND_DIR = FILES_DIR / 'background'  # `<session id>.json` = {running, at}; a stale one is harmless (the tie)
+
+
+def hook_main(env: Mapping[str, str] | None = None, now: datetime | None = None) -> int:
+    """`background --hook` from sessions.py before its other parts load (review m8: Stop runs at every turn end, in
+    every project). Exit 0 and silent whatever fails: a Stop hook's non-zero exit or stdout reaches Claude Code."""
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            env = os.environ if env is None else env
+            run_background_hook(config_root(env), env, sys.stdin.buffer.read().decode('utf-8-sig', 'replace'),
+                                now or datetime.now(timezone.utc))
+    except BaseException:  # noqa: B036 - a broken save never blocks a turn end
+        pass
+    return 0
 
 
 def run_background_hook(root: Path, env: Mapping[str, str], text: str, now: datetime) -> int:

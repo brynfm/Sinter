@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+from sessions_background import is_working
 from sessions_base import CLOSE_IDLE_MINUTES, process_state, _parse_stamp, _stamp, State
 from sessions_files import load_session_files, _reading, SessionFile
 from sessions_directory import build_directory, Directory, _session_caller
@@ -64,9 +65,9 @@ def _last_job_commit(repo: Path, number: int, since: datetime | None = None) -> 
 def stale_jobs(project: Path, directory: Directory, files: Mapping[str, SessionFile], now: datetime,
                commits: bool = True) -> list[Stale]:
     """Running sessions whose current job looks finished (j161 4c): the job open, the session idle CLOSE_IDLE_MINUTES+
-    (as can_close reads idle: never busy), and its last `(jN)` commit after the job reached review or gates, or its
-    status `doing` empty. Git runs only for those idle with an open current job; `commits=False` skips it where
-    `doing` alone decides (the board's count). Unverified and empty rows: never."""
+    (as can_close reads idle: never busy, nor on its own background run: j291), and its last `(jN)` commit after the
+    job reached review or gates, or its status `doing` empty. Git runs only for those idle with an open current job;
+    `commits=False` skips it where `doing` alone decides (the board's count). Unverified and empty rows: never."""
     found: list[tuple[str, int, bool, datetime | None, int]] = []
     with _reading(project) as conn:
         if conn is None:
@@ -74,7 +75,7 @@ def stale_jobs(project: Path, directory: Directory, files: Mapping[str, SessionF
         for row in directory.running:
             record = row.record
             if (record is None or row.empty or row.status.endswith(', unverified') or record.status != 'idle'
-                    or record.status_updated_at is None
+                    or is_working(row) or record.status_updated_at is None
                     or now - record.status_updated_at < timedelta(minutes=CLOSE_IDLE_MINUTES)):
                 continue
             job = None

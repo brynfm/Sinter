@@ -634,14 +634,15 @@ def _board_gone_lines(entry: Dormant, coordinator: Coordinator | None, files: Ma
 
 
 def finished_unseen(row: Row, file: SessionFile | None, seen: Mapping[str, datetime], now: datetime) -> bool:
-    """j209 U3: its work ended while the user was not watching. A verified idle record with a state change; not the
-    coordinator, not an empty row; nothing waiting on the user (an ask, a prompt, a stuck line: Needs you shows those);
+    """j209 U3: its work ended while the user was not watching. A verified idle record with a state change, no
+    background run of its own (j291: still working); not the coordinator, not an empty row; nothing waiting on the
+    user (an ask, a prompt, a stuck line: Needs you shows those);
     seen (SEEN_FILE's stamp, else its process start: never looked at since) before it went idle, FRESH_START_SECONDS
     or more after its process started (sooner = the start itself, no work). A prompt makes it
     busy, so the state ends by itself. `now`: the caller's clock, for a stamp ahead of it (clocks) read as now."""
     record = row.record
     if record is None or row.empty or row.coordinator or _unchecked(row) or record.status != 'idle' or (
-            record.status_updated_at is None or row.status.startswith('waiting')):
+            is_working(row) or record.status_updated_at is None or row.status.startswith('waiting')):
         return False
     if _asks_of(file) or _stuck_on_user(file):
         return False

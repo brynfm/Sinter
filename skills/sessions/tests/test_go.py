@@ -484,6 +484,17 @@ def test_go_for_a_task_already_started_still_passes_while_parked(tmp_path, capsy
     assert go(tmp_path, 'attachments task 6') == sessions.STOP
 
 
+def test_go_for_a_task_already_started_stops_once_the_park_ends(tmp_path, capsys):
+    # j300 m1 ruling: `park --off` drops the park and its release stamp, so nothing stored tells the park's take-back
+    # from the coordinator's; the started task waits for a re-grant (`plan add`) like any taken-back grant.
+    paced(tmp_path, grants={SID_A: GRANT})
+    assert go(tmp_path, 'attachments task 5') == 0
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, parks=PARKED)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY)  # park lifted: grant still taken back
+    capsys.readouterr()
+    assert go(tmp_path, 'attachments task 5') == sessions.STOP
+
+
 # -- decisions (j194 D4): go prints the owner's matching decisions after the start, never changing its answer --------
 
 GO_LINE = 'Go: 2 more cleared after this one. Think which of your skills fit it, then start.'
