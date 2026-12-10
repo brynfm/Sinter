@@ -22,9 +22,11 @@ import sessions_pi_state
 from helpers import NOW, SID_A, SID_B, cli, crew
 from sessions_land_state import pid_view
 from sessions_pi_local import key_env_name, key_path, local_root
+from sessions_pi_local_template import later_system_fixed, template_path
 from sessions_pi_state import Budget, Models, load_models, save_models, state_dir, write_record
 from test_pi_server import (ENV, FIRST_SERVER_PID, KEY, Machine, engine_take, exits, is_up, key_of, lease, provider,
                             record, seam, set_up)
+from test_pi_local_template import QWEN_LIKE, model_with_template
 
 URL = 'http://127.0.0.1:9931/v1'
 PI_FIELDS = {'api': 'openai-completions', 'authHeader': True,
@@ -652,3 +654,56 @@ def test_stop_from_a_session_reads_a_starting_lease_by_its_session(tmp_path, mac
     assert 'starting for j7' in capsys.readouterr().out and is_up(p)
     assert session_stop(tmp_path, p.name, sid=SID_A) == 0, capsys.readouterr().out
     assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
+
+
+# -- setup's chat template (j359) -------------------------------------------------------------------------------------
+
+
+def template_setup(tmp_path, model, *flags):
+    argv = [str(program()), '--api-key-file', '{keyFile}', '--jinja', '-m', str(model), '--port', '9931', *flags]
+    return ('setup', 'sinter-local', '--mode', 'on-demand', '--alias', 'model-a', '--base-url', URL,
+            '--start-file', str(start_file(tmp_path, argv)))
+
+
+def stored_start():
+    return load_models(state_dir(ENV)).local['sinter-local'].start
+
+
+def test_setup_writes_the_fixed_template_and_appends_its_flag(tmp_path, capsys):
+    path = template_path(ENV, 'sinter-local')
+    assert pi_local(*template_setup(tmp_path, model_with_template(tmp_path))) == 0, capsys.readouterr().out
+    assert path.read_text(encoding='utf-8') == later_system_fixed(QWEN_LIKE)
+    p = load_models(state_dir(ENV)).local['sinter-local']
+    assert p.start[-2:] == ('--chat-template-file', os.path.abspath(path)) and '--jinja' in p.start
+    assert p.checksum == sessions_pi_local.provider_checksum(p)
+    assert local_cli.TEMPLATE_WRITTEN.format(path=os.path.abspath(path)) in capsys.readouterr().out
+
+
+def test_setup_without_jinja_keeps_the_start(tmp_path, capsys):
+    argv = [str(program()), '--api-key-file', '{keyFile}', '-m', str(model_with_template(tmp_path)), '--port', '9931']
+    assert pi_local('setup', 'sinter-local', '--mode', 'on-demand', '--alias', 'model-a', '--base-url', URL,
+                    '--start-file', str(start_file(tmp_path, argv))) == 0
+    assert '--chat-template-file' not in stored_start() and not template_path(ENV, 'sinter-local').exists()
+    assert 'Chat template' not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('flags', [('--chat-template-file', 'C:/mine.jinja'), ('--chat-template=chatml',)])
+def test_setup_with_a_template_flag_keeps_the_start(tmp_path, flags):
+    assert pi_local(*template_setup(tmp_path, model_with_template(tmp_path), *flags)) == 0
+    assert stored_start()[-len(flags):] == flags and stored_start().count('--chat-template-file') <= 1
+    assert not template_path(ENV, 'sinter-local').exists()
+
+
+def test_setup_with_a_template_without_the_raise_keeps_the_start(tmp_path):
+    model = model_with_template(tmp_path, "{{- '<|im_start|>' + message.role }}")
+    assert pi_local(*template_setup(tmp_path, model)) == 0
+    assert '--chat-template-file' not in stored_start() and not template_path(ENV, 'sinter-local').exists()
+
+
+def test_setup_refused_when_the_template_cannot_be_written(tmp_path, capsys):
+    blocker = template_path(ENV, 'sinter-local').parent
+    blocker.parent.mkdir(parents=True, exist_ok=True)
+    blocker.write_text('a file where the folder goes', encoding='utf-8')
+    assert pi_local(*template_setup(tmp_path, model_with_template(tmp_path))) == 2
+    assert 'cannot be written' in capsys.readouterr().out
+    assert nothing_written()

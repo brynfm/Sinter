@@ -33,6 +33,7 @@ from sessions_pi_land import stopper_ids
 from sessions_pi_local_fetch import run_fetch
 from sessions_pi_local_fit import (FIT_MULTI_GPU, FIT_NO_READER, ContextArgument, FitLimits, FitResult, context_argument,
                                    fit_limits, run_fit, with_context)
+from sessions_pi_local_template import gguf_chat_template, later_system_fixed, template_path
 from sessions_pi_run_local import project_of
 from sessions_pi_server import (BUSY_NOW, NOT_LOCAL, MachineBusy, _lock_wait, acquire, reconcile_local, server_lock,
                                  status_lines, stop_server)
@@ -69,6 +70,9 @@ MEASURE_DROPPED = ('{name}: its start command or baseUrl changed, so its vramGb 
 VRAM_FLOOR = ('{name}: the measured video memory drop ({measured} GB) was below its model file ({size} GB): the file '
               'size was recorded.')
 MODEL_FLAGS = ('-m', '--model')  # llama.cpp: the model file argument
+TEMPLATE_FLAGS = ('--chat-template', '--chat-template-file')  # a start naming its own template keeps it (j359)
+TEMPLATE_WRITTEN = 'Chat template: {path} (the model\'s own, later system turns allowed: Claude Code sends them).'
+TEMPLATE_UNWRITTEN = 'Chat template {path} cannot be written ({detail}): setup stopped, nothing changed.'
 GIB = 1024 ** 3  # free_vram_gb's unit
 
 
@@ -267,6 +271,9 @@ def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.
     start = _start_argv(args, key) if args.mode == 'on-demand' else ()
     limits = fit_limits() if args.fit else None  # j374 D1: limits and -c refused before any card read or write
     argument = context_argument(start, limits.context_floor) if limits is not None else None
+    template = _chat_template(env, name, start) if args.mode == 'on-demand' else None
+    if template is not None:  # in the start before its checksum: spawn and ownership use the start verbatim
+        start = (*start, '--chat-template-file', template[0])
     secret = _given_key(args.key_file) if args.key_file else secrets.token_hex(32)
     entry = _pi_entry(args, name)
     p = LocalProvider(name=name, mode=args.mode, base_url=args.base_url, alias=args.alias, key_file=str(key),
@@ -278,12 +285,13 @@ def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.
     if limits is not None and argument is not None:
         cards = sessions_busy.gpu_cards()
         if cards is not None and len(cards) == 1:
-            return _setup_fit(project, env, now, p, entry, key, secret, limits, argument, cards[0][0])
+            return _setup_fit(project, env, now, p, entry, key, secret, limits, argument, cards[0][0], template)
         print((FIT_MULTI_GPU if cards else FIT_NO_READER).format(cards=len(cards or []), asked=argument.asked))
     earlier = files.models.local.get(name)
     measured = earlier is not None and (earlier.vram_gb is not None or earlier.ram_gb is not None)
     if measured and earlier is not None and earlier.checksum == p.checksum:  # final review M5: same server, same load
         p = replace(p, vram_gb=earlier.vram_gb, ram_gb=earlier.ram_gb, vram_measurable=earlier.vram_measurable)
+    _write_template(template)
     _save_setup(files, p, entry, key, secret)
     if args.measure or args.fit:
         return _measure(project, env, now, p)
@@ -293,7 +301,8 @@ def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.
 
 
 def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalProvider, entry: dict[str, Any],
-               key: Path, secret: str, limits: FitLimits, argument: ContextArgument, total: float) -> int:
+               key: Path, secret: str, limits: FitLimits, argument: ContextArgument, total: float,
+               template: tuple[str, str] | None = None) -> int:
     """--fit (j374 D1, D2), all under server.lock: busy -> 75, nothing written; the key written first when absent (a
     trial load needs it), removed again on any non-success (refusal, 75, error, Ctrl-C); the trial loads (run_fit stops
     a trial server left up); then both models files read afresh, checked and written with the fitted -c."""
@@ -311,6 +320,7 @@ def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalPro
             if reasons:
                 print(BUSY_NOW.format(reasons='; '.join(reasons)))
                 return sessions_busy.MACHINE_BUSY
+            _write_template(template)  # before the trial load: its start names the file
             if not key.exists():
                 write_key(key, secret)
                 made = True
@@ -361,6 +371,30 @@ def _sized_entry(entry: dict[str, Any], context: int) -> dict[str, Any]:
 
 def _gib_rounded_up(size: int) -> float:
     return (size * 10 + GIB - 1) // GIB / 10
+
+
+def _chat_template(env: Mapping[str, str], name: str, start: Sequence[str]) -> tuple[str, str] | None:
+    """(absolute path, text) of the model's own template with later system turns allowed (j359), when `start` holds
+    --jinja and no template flag, its model file reads as GGUF and the fix is known; else None (start unchanged)."""
+    joined = tuple(f'{flag}=' for flag in TEMPLATE_FLAGS)
+    if '--jinja' not in start or any(item in TEMPLATE_FLAGS or item.startswith(joined) for item in start):
+        return None
+    model = _model_file(start)
+    original = gguf_chat_template(Path(model)) if model else None
+    fixed = later_system_fixed(original) if original is not None else None
+    return None if fixed is None else (os.path.abspath(template_path(env, name)), fixed)
+
+
+def _write_template(template: tuple[str, str] | None) -> None:
+    """The template file by temp + replace, then its line; a failure refuses setup before anything else is written."""
+    if template is None:
+        return
+    path, text = template
+    try:
+        _write_atomic(Path(path), text)
+    except OSError as error:
+        raise Refusal(TEMPLATE_UNWRITTEN.format(path=path, detail=error.strerror or error)) from None
+    print(TEMPLATE_WRITTEN.format(path=path))
 
 
 def _model_file(start: Sequence[str]) -> str | None:
