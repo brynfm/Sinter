@@ -67,6 +67,29 @@ def test_guard_loads_its_windows_module_by_path_not_the_cwd(tmp_path):
     assert done.returncode == 0 and json.loads(done.stdout)['decision'] == 'deny', done
 
 
+def test_guard_under_isolated_python_loads_its_windows_module_and_no_planted_one(tmp_path):
+    """j431 M2: Antigravity runs the guard as `python -I` (no script folder, cwd or PYTHON* env on sys.path). guard.py
+    still loads guard_windows.py by path (else DIALECT_LOADED is False and every command passes) and denies a
+    PowerShell program; a json.py planted beside it, in the cwd and on PYTHONPATH never loads."""
+    scripts = tmp_path / 'scripts'
+    scripts.mkdir()
+    for name in ('guard.py', 'guard_windows.py'):
+        shutil.copyfile(HARNESS / name, scripts / name)
+    marker = tmp_path / 'planted-ran.txt'
+    planted = f"import pathlib\npathlib.Path({str(marker)!r}).write_text('ran')\nraise ImportError('planted json.py')\n"
+    for folder in (scripts, tmp_path):
+        (folder / 'json.py').write_text(planted, encoding='utf-8')
+    env = {**os.environ, 'HOME': str(tmp_path), 'USERPROFILE': str(tmp_path), 'PYTHONDONTWRITEBYTECODE': '1',
+           'PYTHONPATH': str(scripts)}
+    done = subprocess.run([sys.executable, '-I', str(scripts / 'guard.py')],
+                          input=json.dumps(payload('powershell -Command "python"')).encode(), capture_output=True,
+                          env=env, cwd=tmp_path, timeout=60)
+    assert done.returncode == 0 and done.stderr == b'', done
+    said = json.loads(done.stdout)
+    assert said['decision'] == 'deny' and 'guard G1' in said['reason'], said
+    assert not marker.exists()
+
+
 # --- T3-N1: a Windows backslash path to sessions.py inside a POSIX program ---
 
 @pytest.mark.parametrize('platform', ['win32', 'linux'])

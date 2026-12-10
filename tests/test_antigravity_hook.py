@@ -845,8 +845,8 @@ def plugin_copy(tmp_path, core_text=None):
 
 
 def run_isolated(tmp_path, script, event, **extra):
-    """The copy under `python -I`, the stricter run (Antigravity itself runs `<python> script`, no `-I`, so its folder is
-    sys.path[0]): no script folder, no PYTHON* settings on sys.path; the hook finds its core by appending its folder."""
+    """The copy under `python -I`, as Antigravity runs it (j431): no script folder, no PYTHON* settings on sys.path; the
+    hook finds its core by appending its folder."""
     env = {**os.environ, 'HOME': str(tmp_path), 'USERPROFILE': str(tmp_path), 'PYTHONDONTWRITEBYTECODE': '1',
            **hook_env(tmp_path)}
     return subprocess.run([sys.executable, '-I', str(script), event], capture_output=True, env=env, timeout=60,
