@@ -108,5 +108,9 @@
       ]
     }
   ],
-  "unwatched": []
+  "unwatched": [
+    "docs/**",
+    "skills/*/docs/**",
+    "mods/docs/**"
+  ]
 }
