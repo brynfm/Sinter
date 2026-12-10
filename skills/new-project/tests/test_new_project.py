@@ -34,7 +34,7 @@ SETUP_READS = {'full': ('## In one line', '## Who builds it', '## Features by ar
                'companion': ('## In one line', '## Who builds it', '## Features by area', '## Look and feel',
                              '## First build', '## How')}  # review I2: one home for Who builds it
 HOW_LABELS = ['- Where it runs:', '- Stack:', '- Data kept and where:', '- Outside services and accounts:',
-              '- How it reaches people:', '- How we know it works:']
+              '- How it reaches people:', '- Licence:', '- How we know it works:']
 CHAT_CLAUDE_TEMPLATE = SKILL.parent.parent.parent / 'chat' / 'skills' / 'new-project' / 'templates' / 'CLAUDE.md'
 
 
@@ -69,7 +69,21 @@ def test_design_template_how_lists_where_stack_data_services_reach_checks():
         assert [next(label for label in HOW_LABELS if bullet.startswith(label)) for bullet in bullets] == HOW_LABELS, depth
         lines = how.splitlines()
         reach = next(i for i, line in enumerate(lines) if line.startswith('- How it reaches people:'))
-        assert lines[reach + 1].startswith('- How we know it works:'), depth
+        assert lines[reach + 1].startswith('- Licence:'), depth
+        assert lines[reach + 2].startswith('- How we know it works:'), depth
+
+
+def test_design_template_how_holds_the_licence_line_in_every_outline():
+    for depth, outline in design_outlines().items():
+        how = outline.split('## How', 1)[1].split('\n## ', 1)[0]
+        licence = next(l for l in how.splitlines() if l.startswith('- Licence:'))
+        labels = [l.split(':', 1)[0] for l in how.splitlines() if l.startswith('- ')]
+        assert labels[labels.index('- How it reaches people') + 1] == '- Licence', depth
+        if depth == 'companion': assert 'source is silent' in licence
+        else:
+            for mark in ('SPDX id', 'code: <id>; assets: <id or none>>; holder: <the name the user gives>',
+                         'none (all rights reserved)'):
+                assert mark in licence, (depth, mark)
 
 
 def test_every_outline_holds_the_sections_setup_reads():

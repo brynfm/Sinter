@@ -143,3 +143,13 @@ def test_setup_reads_core_roles_always_and_stack_roles_with_work_now():
     assert '"with work now" is kept' not in body
     assert 'the core set always (coordinator, project manager, tests, security, backup)' in body
     assert "stack roles with work now (the first build's areas count as work now)" in body
+
+
+def test_method_asks_the_licence_only_when_shared_and_keeps_work_projects_closed():
+    assert_marks('## Method', ('- Licence: only when it will be shared, published or open-sourced',
+        "the stacks skill's licences piece", 'the closed-source row', 'one reply accepts it',
+        'holder: the name the user gives', 'nothing inferred from git config', 'Private: no question',
+        'none (all rights reserved)', 'a licence already in the repo: recorded, no question',
+        'Work or client: no open licence unless the employer or client has decided one',
+        'ask the employer first', 'not legal advice', 'One page: no question', 'marked recommended',
+        'else none (all rights reserved)'))

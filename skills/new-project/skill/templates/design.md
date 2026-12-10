@@ -46,13 +46,14 @@ Status: draft (<depth>), section <k> of <n>
 
 ## How
 
-<Six bullets, one per label below, each a few plain words or a short line.>
+<One bullet per label below, each a few plain words or a short line.>
 
 - Where it runs: <device, browser, server or cloud>
 - Stack: <leaning, or "the stacks skill picks">
 - Data kept and where: <what is stored, and in which place>
 - Outside services and accounts: <what it depends on beyond itself>
 - How it reaches people: <how a person gets and starts it>
+- Licence: <shared or published: SPDX id, or code: <id>; assets: <id or none>>; holder: <the name the user gives>; <why, one line> | private or work: none (all rights reserved), and why>
 - How we know it works: <the checks that prove it, in plain words>
 
 ## Open questions
@@ -90,13 +91,14 @@ Status: draft (<depth>), section <k> of <n>
 
 ## How
 
-<Six bullets, same labels in the same order, one short line each.>
+<One bullet per label, same labels in the same order, one short line each.>
 
 - Where it runs: <one line>
 - Stack: <leaning, or "the stacks skill picks">
 - Data kept and where: <one line>
 - Outside services and accounts: <one line>
 - How it reaches people: <one line>
+- Licence: <shared or published: SPDX id, or code: <id>; assets: <id or none>>; holder: <the name the user gives>; <why, one line> | private or work: none (all rights reserved), and why>
 - How we know it works: <one line>
 
 ## Open questions
@@ -142,13 +144,14 @@ Status: draft (<depth>), section <k> of <n>
 
 ## How
 
-<Six bullets, same labels in the same order. Fill a line only where the source is silent; elsewhere write "see" and the source section. The stack pick is written here.>
+<One bullet per label, same labels in the same order. Fill a line only where the source is silent; elsewhere write "see" and the source section. The stack pick is written here.>
 
 - Where it runs: <one line>
 - Stack: <leaning, or "the stacks skill picks">
 - Data kept and where: <one line>
 - Outside services and accounts: <one line>
 - How it reaches people: <one line>
+- Licence: <one line where the source is silent; a gap to ask when it will be shared>
 - How we know it works: <one line>
 
 ## Changes since

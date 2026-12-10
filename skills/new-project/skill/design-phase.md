@@ -57,6 +57,14 @@ Full depth:
   - Data kept and where.
   - Outside services and accounts.
   - How it reaches people.
+  - Licence: only when it will be shared, published or open-sourced; asked once.
+    - Offer the stacks skill's licences piece recommendation for the kind (its table, the closed-source row included), one line why; one reply accepts it.
+    - Holder asked with it; the line reads holder: the name the user gives (own, pen or company name); nothing inferred from git config, the OS or accounts.
+    - Private: no question; the line is "none (all rights reserved)" and why.
+    - Work or client: no open licence unless the employer or client has decided one; they name licence and holder, never Claude or the user alone.
+    - Side project on employer time or equipment: one line, ask the employer first, marked not legal advice.
+    - Adopt: a licence already in the repo: recorded, no question; the line names it and its holder.
+    - One page: no question. User said shared -> the piece's recommendation drafted, marked recommended, holder a placeholder; else none (all rights reserved). Settled in the one correction reply.
   - How we know it works: checks the user can see.
 
 one page: the draft-then-confirm flow (Size and pace). companion: Brought document.
