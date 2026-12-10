@@ -77,6 +77,7 @@
 - [encrypted-archive-backup](pieces/encrypted-archive-backup.md) piece, proven: Scripted 7-Zip encrypted archive copied to a synced folder, for data and secrets git does not hold; proven by a restore.
 - [gate-scripts](pieces/gate-scripts.md) piece, proven: Test, lint/build and run-check scripts: exit non-zero, print only failures, enforce a minimum test count.
 - [hosting-checklist](pieces/hosting-checklist.md) piece, suggested: Small-scale hosting checklist: shipping, config as files, accounts and access, running it; each rule marked do now, later or not at our size.
+- [licences](pieces/licences.md) piece, suggested: Choosing a licence for a project that will be shared or published: MIT, Apache-2.0, GPL-3.0, AGPL-3.0, MPL-2.0, PolyForm Noncommercial, none (all rights reserved), CC licences for docs, media and data; what each lets others do, what it obliges, which fits which project.
 - [mcp-thin-adapter](pieces/mcp-thin-adapter.md) piece, proven: Local MCP server as a thin adapter over the project's core: typed access for sessions; what it exposes is the safety boundary.
 - [python](pieces/python.md) piece, proven: Python: proven language for local apps, data work, tools that run anywhere, editor scripts.
 - [rust](pieces/rust.md) piece, tried: Rust: new tools or apps doing heavy work in their own loops, always-running or instant-start programs, a single binary.

@@ -156,7 +156,7 @@
       "variant_of": "skills/stacks/skill/SKILL.md",
       "pins": {
         "skills/stacks/skill/SKILL.md": "4e28689fcfd279c2622956889d2f35e62cc11b45e40f8c1bd714a5a2a4735264",
-        "skills/stacks/skill/choose.md": "5530fa5499f90ade36bfef96bae925065948db8a435ad3ce5756e5a8f6d0e1db",
+        "skills/stacks/skill/choose.md": "c0e02c5e44d49397616bdc3a813fbeff7150830c464a03002b3caaa4b4072a43",
         "skills/stacks/skill/pieces/ci-pipelines.md": "a1e6a99d83b91b91212c5497f39535f975cf998267f3bd071602002fb8ea09b4",
         "skills/stacks/skill/pieces/python.md": "d08e251980334bf342339178d61d38716a7bc680a95a907089e6d79c623a29e1",
         "skills/stacks/skill/stacks/public-web-site.md": "93815d0d868f0465e43b1856533734034766cbad5d2d969b2304353cec0ae9ef",
@@ -438,6 +438,11 @@
           "source": "skills/stacks/skill/pieces/shared-tree-sessions.md",
           "action": "drop",
           "why": "several Claude Code sessions in one working tree: Sinter's own way of working"
+        },
+        {
+          "path": "pieces/licences.md",
+          "source": "skills/stacks/skill/pieces/licences.md",
+          "action": "copy"
         },
         {
           "source": "skills/stacks/skill/pieces/local-model-runners.md",

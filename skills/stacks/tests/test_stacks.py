@@ -199,3 +199,11 @@ def test_recurring_report_is_the_routine_stack():
     assert 'confidential' in gaps and 'scheduling' in gaps and 'cowork-schedule' in gaps
     fields, piece = split_front(SKILL / 'pieces/docs-artifact.md')
     assert fields['description'].startswith('Docs artifact') and 'recurring-report' in piece
+
+
+def test_licences_piece_is_not_legal_advice_and_names_the_cloning_trap():
+    # j305 (j290 spec A): the piece warns once, up front, and keeps the trap a newcomer hits first.
+    fields, body = split_front(SKILL / 'pieces/licences.md')
+    assert fields['realm'] == 'any' and fields['status'] == 'suggested'
+    assert 'Not legal advice' in body
+    assert '"Permissive stops cloning": false.' in body

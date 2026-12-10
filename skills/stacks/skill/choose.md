@@ -1,6 +1,6 @@
 # Choosing a stack or a piece
 
-1. Read `INDEX.md`. Starting a project: the stack for this kind of app. One piece: the pieces of its realm and `any`.
+1. Read `INDEX.md`. Starting a project: the stack for this kind of app; shared or published: also the licences piece. One piece: the pieces of its realm and `any`.
    An office output (a deck, a dashboard, a recurring report): the office realm.
 2. Read that stack, then only the pieces it needs.
 3. Adopt, swap or add pieces to fit the project: the project decides. Language still follows the Languages rule
