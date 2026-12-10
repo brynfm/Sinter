@@ -728,7 +728,8 @@ PI_CAP_TAIL = "A Pi cap is set from a terminal with `sessions.py pi models budge
 _NO_SHORT = re.compile(r'(?!)')  # `pi` and the state folders have no 8.3 name
 _MODELS_NAME = ('models.json', re.compile(r'^models~\d+\.jso\Z'))
 _PI_NAME = ('pi', _NO_SHORT)
-_BUDGET_ROWS = ((('sinter', _NO_SHORT), _PI_NAME, _MODELS_NAME), (('cide', _NO_SHORT), _PI_NAME, _MODELS_NAME))
+_STATE_NAMES = (('sinter', _NO_SHORT), ('cide', _NO_SHORT))
+_STATE_ROWS = tuple((state, _PI_NAME) for state in _STATE_NAMES)
 _PI_STATE_WORD = re.compile(r'(?:SINTER|CIDE)_PI_STATE', re.I)
 _ROLES_NAME = ('session-roles', re.compile(r'^sessio~\d+\Z'))
 _REQUESTS_NAME = ('requests', re.compile(r'^reques~\d+\Z'))
@@ -745,6 +746,9 @@ _JS_SPACE = r'\t\n\v\f\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\u
 _JS_BLANK = re.compile(rf'[{_JS_SPACE}]')
 _BLANKS = re.compile(rf'[{_JS_SPACE}\x85]+')
 _G11_PIECE_STOPS = re.compile(rf'[{_JS_SPACE}\x85;|&<>(),+\[\]]+')  # requests.ts PIECE_STOPS; G10's stays
+_BUDGET_WORD_STOPS = re.compile(rf'[{_JS_SPACE}\x85;|&<>()+]+')  # requests.ts BUDGET_WORD_STOPS: `[ ] { } ,` kept
+_LIST_STOPS = re.compile(r'[\[\]{},]+')
+_MAYBE_MODELS = re.compile(r'models|[*?\[{]', re.I)  # no unit can be `models.json` without one
 _PARTS = re.compile(rf'''[{_JS_SPACE}\x85'"`=:/\\(),;|&<>{{}}+\[\]]+''')  # where a program's text or an option ends a path
 # A path built at run time: a variable, a substitution, a brace, a join, a glob, a cmd `%VAR%` (V3: a lone `%` is not).
 _RUN_TIME = re.compile(rf'[$`{{+*?[]|%[^%{_JS_SPACE}]+%')
@@ -897,17 +901,79 @@ def _plain_read(command, inside_folder):
     return True
 
 
-def _names_budget_file(visible):
-    """j437 (requests.ts namesBudgetFile): a word holding `sinter` or `cide`, `pi`, `models.json` in a row, or a
-    {pi_state} variable and `models.json`. Linear: a stack per word."""
-    for word in _G11_PIECE_STOPS.split(visible):
+def _braces_as_star(segment):
+    """Bash's brace expansion (requests.ts bracesAsStar): each outermost `{...}` holding `,` or `..` as `*`. Linear."""
+    if '{' not in segment:
+        return segment
+    size = len(segment)
+    close_at = [-1] * size
+    marks = [0] * (size + 1)  # `,` or `..` starting before each index
+    opened = []
+    for at, char in enumerate(segment):
+        if char == '{':
+            opened.append(at)
+        elif char == '}' and opened:
+            close_at[opened.pop()] = at
+        mark = char == ',' or (char == '.' and segment[at + 1:at + 2] == '.')
+        marks[at + 1] = marks[at] + (1 if mark else 0)
+    kept = []
+    at = 0
+    while at < size:
+        close = close_at[at]
+        if close >= 0 and marks[close] > marks[at + 1]:
+            kept.append('*')
+            at = close + 1
+        else:
+            kept.append(segment[at])
+            at += 1
+    return ''.join(kept)
+
+
+def _budget_unit(text, word):
+    """A unit and the names it can be (requests.ts unitOf): (word, wild, state, pi, models); one glob parse."""
+    lower = text.lower()
+    wild = bool(_WILDCARD.search(lower))
+    tokens = _tokens_of(lower) if wild else None
+
+    def can(name, short):
+        return lower == name or bool(short.match(lower)) or (tokens is not None and _tokens_match(tokens, name))
+    return word, wild, any(can(*name) for name in _STATE_NAMES), can(*_PI_NAME), can(*_MODELS_NAME)
+
+
+def _budget_units(visible):
+    """A line's units two ways (requests.ts unitsOf): each segment whole, braces as `*`; each cut at `[ ] { } ,`."""
+    whole, pieces = [], []
+    for word, text in enumerate(_BUDGET_WORD_STOPS.split(visible)):
         segments_ = []
-        _push_segments(word, segments_)
-        if any(_mention_ends(segments_, row) for row in _BUDGET_ROWS):
-            return True
-        if _PI_STATE_WORD.search(word) and any(_request_named(segment, *_MODELS_NAME) for segment in segments_):
-            return True
-    return False
+        _push_segments(text, segments_)
+        for segment in segments_:
+            whole.append(_budget_unit(_braces_as_star(segment), word))
+            for piece in _LIST_STOPS.split(segment):
+                part = piece.rstrip('. ')
+                if part:
+                    pieces.append(_budget_unit(part, word))
+    return [whole, pieces]
+
+
+def _names_state_run(units):
+    """`sinter` or `cide` then `pi`: in one word, or across words when both are plain names."""
+    return any(unit[2] and following[3] and (following[0] == unit[0] or not (unit[1] or following[1]))
+               for unit, following in zip(units, units[1:]))
+
+
+def _names_budget_file(visible, unslashed, cwd):
+    """j437 (requests.ts namesBudgetFile): a unit that can be `models.json` and the state folder (a run, a {pi_state}
+    variable, or the session's folder inside a state folder), anywhere in the line. Linear."""
+    if not _MAYBE_MODELS.search(visible) and not _MAYBE_MODELS.search(unslashed):
+        return False
+    lists = _budget_units(visible)
+    if unslashed != visible:
+        lists += _budget_units(unslashed)
+    if not any(unit[4] for units in lists for unit in units):
+        return False
+    if _PI_STATE_WORD.search(visible) or any(_names_state_run(units) for units in lists):
+        return True
+    return bool(cwd) and any(_mention_ends(_request_segments(cwd), row) for row in _STATE_ROWS)
 
 
 def requests_line_refusal(command, cwd):
@@ -918,7 +984,7 @@ def requests_line_refusal(command, cwd):
     if budget:
         return budget
     unslashed = visible.replace('\\', '')
-    if (_names_budget_file(visible) or _names_budget_file(unslashed)) and not _plain_read(command, False):
+    if _names_budget_file(visible, unslashed, cwd) and not _plain_read(command, False):
         return f'guard G11: `{_shown_line(command)}` {BUDGET_FILE_LINE_TEXT} {PI_CAP_TAIL}'
     requests_part = _holds_part(visible, _REQUESTS_NAME) or _holds_part(unslashed, _REQUESTS_NAME)
     if requests_part and len(command) > _MAX_LINE:

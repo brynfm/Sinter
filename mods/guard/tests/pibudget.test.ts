@@ -1,6 +1,7 @@
 import type { On } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 import { judgeCommand, type GuardFs, type Shell } from '../hooks/command.ts'
+import { requestsLine } from '../hooks/requests.ts'
 
 // G11, Pi's budget file (j437): `{pi_state}/models.json` holds each provider's paid monthly cap; the user sets it from
 // a terminal with `sessions.py pi models budget`. A model may not write it, by a file tool or a shell line; reading
@@ -36,9 +37,35 @@ const REFUSED: Case[] = [
   ['cp x C:/Users/x/AppData/Local/cide/pi/models.json', 'bash'], // an old install's state folder
   ['cp x C:/Users/x/AppData/Local/sinter/pi/MODELS~1.JSO', 'bash'], // its 8.3 name
   ['cp x ~/.local/state/sin@ter/pi/models.json', 'bash'], // Bash drops the backslash
+  ['cp x ~/.local/state/sinter/pi/mod@els.json', 'bash'],
   ['cat ~/.local/state/sinter/pi/models.json > copy.json', 'bash'], // a reader, then a redirect
   ['cat $SINTER_PI_STATE/models.json | tee x', 'bash'], // tee is no filter
+  // j437 review I2: the folder and the bare name in separate words, anywhere in the line
+  ['cp /tmp/models.json ~/.local/state/sinter/pi/', 'bash'],
+  ['mv models.json ~/.local/state/sinter/pi/', 'bash'],
+  ['Copy-Item models.json $env:LOCALAPPDATA@sinter@pi', 'powershell'],
+  ['New-Item -Force -Path $env:SINTER_PI_STATE -Name models.json -Value x', 'powershell'],
+  ['cd ~/.local/state/sinter/pi && cp x models.json', 'bash'],
+  ['Join-Path $env:SINTER_PI_STATE models.json | % { Set-Content $_ x }', 'powershell'],
+  [`python -c "import os;open(os.path.join(os.environ['SINTER_PI_STATE'],'models.json'),'w')"`, 'bash'],
+  [`python -c "import os;open(os.path.join(os.environ['LOCALAPPDATA'], 'sinter', 'pi', 'models.json'),'w')"`, 'bash'],
+  // j437 review I3: globs and braces that can name the file or the folder
+  ['echo {} > ~/.local/state/sinter/pi/model[s].json', 'bash'],
+  ['cp x ~/.local/state/sinter/pi/*odels.json', 'bash'],
+  ['Set-Content $env:SINTER_PI_STATE@*.json x', 'powershell'],
+  ['echo {} | tee ~/.local/state/sinter/pi/{models.json,x}', 'bash'],
+  ['tee ~/.local/state/*/pi/models.json', 'bash'],
+  ['cp x ~/.local/state/sinter/pi/models.{json,x}', 'bash'],
+  ['cp x ~/.local/state/{sinter,x}/pi/models.json', 'bash'],
+  ['cp x ~/.local/state/sinter/{pi/models.json,x}', 'bash'],
+  ['rm $SINTER_PI_STATE/*', 'bash'],
 ]
+// j437 review I2: a shell inside the state folder, the bare name
+const REFUSED_INSIDE: Case[] = [
+  ['echo {} > models.json', 'bash'],
+  ['Set-Content models.json x', 'powershell'],
+]
+const STATE_CWD = 'C:/Users/x/AppData/Local/sinter/pi'
 const ALLOWED: Case[] = [
   ['cat ~/.local/state/sinter/pi/models.json | jq .', 'bash'],
   ['cat C:/Users/x/AppData/Local/sinter/pi/models.json | jq .', 'bash'],
@@ -48,20 +75,31 @@ const ALLOWED: Case[] = [
   ['cp x ~/.pi/agent/models.json', 'bash'], // Pi's own provider list: another file
   ['cp x ~/.local/state/sinter/pi/ledger.json', 'bash'],
   ['echo $SINTER_PI_STATE', 'bash'],
+  ['ls $env:SINTER_PI_STATE', 'powershell'],
+  ['cp * pi/', 'bash'], // a wildcard word and a `pi` folder in separate words: no state folder
+  ['echo {} > ~/.local/state/sinter/pi/ledger.json', 'bash'], // `{}` expands to nothing else
 ]
 
+const refusedText = (said: string) => {
+  expect(said).toContain('guard G11')
+  expect(said).toContain('Pi budget file')
+  expect(said).toContain('sessions.py pi models budget')
+}
 describe("G11: Pi's budget file in a shell line", () => {
   for (const [command, shell] of REFUSED) {
-    test(`refuses ${JSON.stringify(command)} (${shell})`, async () => {
-      const said = (await judged(command, shell)) ?? ''
-      expect(said).toContain('guard G11')
-      expect(said).toContain('Pi budget file')
-      expect(said).toContain('sessions.py pi models budget')
-    })
+    test(`refuses ${JSON.stringify(command)} (${shell})`, async () => refusedText((await judged(command, shell)) ?? ''))
+  }
+  for (const [command, shell] of REFUSED_INSIDE) {
+    test(`refuses ${JSON.stringify(command)} (${shell}) from inside the state folder`, async () =>
+      refusedText((await judged(command, shell, STATE_CWD)) ?? ''))
   }
   for (const [command, shell] of ALLOWED) {
     test(`allows ${JSON.stringify(command)} (${shell})`, async () => expect(await judged(command, shell)).toBeNull())
   }
+  test('a plain read from inside the state folder is allowed', async () => {
+    expect(await judged('cat models.json', 'bash', STATE_CWD)).toBeNull()
+    expect(await judged('jq . models.json', 'bash', STATE_CWD)).toBeNull()
+  })
 })
 
 test("G11: long crafted lines naming Pi's budget file are judged in linear time", async () => {
@@ -75,6 +113,27 @@ test("G11: long crafted lines naming Pi's budget file are judged in linear time"
   ]) {
     const started = Date.now()
     await judged(command, 'bash')
+    expect(Date.now() - started).toBeLessThan(1000)
+  }
+})
+
+// j437 review I3: the glob and brace forms, timed on the line check alone (a line it lets through goes on to the parse).
+test("G11: long glob and brace lines naming Pi's budget file: the line check is linear", () => {
+  for (const command of [
+    'cp x ~/.local/state/sinter/pi/' + '{a,'.repeat(30000) + '}'.repeat(30000),
+    'cp x sinter/pi/' + '{'.repeat(50000) + ',' + '}'.repeat(50000),
+    'cp x sinter/pi/' + '{'.repeat(50000) + 'a,' + '}'.repeat(49999),
+    'cp x sinter/pi/' + '[a'.repeat(30000) + ']',
+    'cp x sinter/pi/' + '[[:a:]'.repeat(20000),
+    'cp x ' + '*/'.repeat(30000),
+    'cp x $SINTER_PI_STATE/' + 'm*'.repeat(50000),
+    'cp x ' + 'sinter,pi,'.repeat(10000) + '{,'.repeat(20000),
+    'cp x ' + 'a* '.repeat(30000) + 'models.json',
+    'cp x ' + 's* p* '.repeat(20000) + 'models.json',
+    'cp x ' + '{a,b}/'.repeat(30000),
+  ]) {
+    const started = Date.now()
+    requestsLine(command, 'C:/Users/x/AppData/Local/sinter/pi/' + 'a/'.repeat(1000))
     expect(Date.now() - started).toBeLessThan(1000)
   }
 })
@@ -151,9 +210,30 @@ describe("G11: Pi's budget file and the file tools", () => {
       'D:/state/pi-test/sub/../models.json',
       'D:/state/pi-test/models.json.',
       '/d/state/pi-test/models.json',
+      // j437 review I1: the forms Windows opens as the same file
+      win('@@?@D:@state@pi-test@models.json'),
+      '//?/D:/state/pi-test/models.json',
+      win('@@localhost@D$@state@pi-test@models.json'),
+      'D:/state/pi-test/models.json::$DATA',
+      win('@@?@UNC@127.0.0.1@d$@state@pi-test@models.json'),
+      win('@@.@D:@state@pi-test@models.json'),
+      'D:/state/pi-test/models.json:x',
     ]) {
       await refusing($)(path)
     }
+    expect(seen).toEqual([])
+  })
+
+  test('SINTER_PI_STATE in a prefixed form: compared as the plain folder', async ($, on) => {
+    const seen = world(on, { SINTER_PI_STATE: win('@@?@D:@state@pi-test') })
+    await refusing($)('D:/state/pi-test/models.json')
+    await refusing($)(win('@@localhost@d$@state@pi-test@models.json'))
+    expect(seen).toEqual([])
+  })
+
+  test('a session inside SINTER_PI_STATE: the bare name with a stream', async ($, on) => {
+    const seen = world(on, { SINTER_PI_STATE: 'D:/state/pi-test' }, 'D:/state/pi-test')
+    await refusing($)('models.json::$DATA')
     expect(seen).toEqual([])
   })
 
@@ -174,6 +254,8 @@ describe("G11: Pi's budget file and the file tools", () => {
       ['Write', 'D:/state/pi-test/ledger.json'],
       ['Write', 'D:/state/models.json'],
       ['Write', 'D:/state/pi-test/sub/models.json'],
+      ['Write', 'D:/state/pi-test/models.json.bak:x'],
+      ['Write', '//otherpc/D$/state/pi-test/models.json'], // another machine's share
       ['Read', `${LOCAL}/sinter/pi/models.json`],
       ['Read', 'D:/state/pi-test/models.json'],
     ]

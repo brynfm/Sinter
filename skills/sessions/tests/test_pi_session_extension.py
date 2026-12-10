@@ -467,6 +467,22 @@ def test_a_write_to_the_pi_budget_file_is_refused(tmp_path, tool):
 
 
 @needs_node
+@pytest.mark.parametrize('tool', ['write', 'edit'])
+def test_a_prefixed_or_streamed_form_of_the_pi_budget_file_is_refused(tmp_path, tool):
+    """j437 review I1 (pibudget.test.ts twin): the forms Windows opens as the same file, against SINTER_PI_STATE:
+    `\\\\?\\`, `//?/`, an admin share on this machine, an NTFS stream. Text only."""
+    pi = FakePi(tmp_path)
+    paths = [r'\\?\D:\state\pi-test\models.json', '//?/D:/state/pi-test/models.json',
+             r'\\localhost\D$\state\pi-test\models.json', 'D:/state/pi-test/models.json::$DATA']
+    steps = [tool_call(tool, path) for path in paths] + [tool_call(tool, 'D:/state/pi-test/ledger.json')]
+    results = pi.run(steps, {'path': PATH_UNBOUND}, env={**os.environ, 'SINTER_PI_STATE': 'D:/state/pi-test'})['results']
+    for refused in results[:-1]:
+        said = refused['result'] or {}
+        assert said.get('block') is True and 'Pi budget file' in said.get('reason', ''), refused
+    assert results[-1]['result'] is None
+
+
+@needs_node
 def test_hook_gone_after_load_says_restart(tmp_path):
     """N-M2: the hook file removed under a running Pi (uninstall): Python exits 2, nothing on stdout -> the block says
     restart Pi, then install; exit 2 with text stays the hook's own refusal (test_tool_call_blocks_on_exit_2)."""

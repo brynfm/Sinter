@@ -316,6 +316,11 @@ const tokensMatch = (tokens: readonly GlobToken[], name: string): boolean => {
   return token === tokens.length
 }
 export const globMatches = (glob: string, name: string): boolean => tokensMatch(globParse.tokensOf(glob), name)
+// One parse asked for several names (requests.ts: a shell line's unit against the Pi budget file's names).
+export const globMatcher = (glob: string): ((name: string) => boolean) => {
+  const tokens = globParse.tokensOf(glob)
+  return name => tokensMatch(tokens, name)
+}
 // I2: the glob parsed once for every name.
 const globMatchesAny = (glob: string, names: readonly string[]): boolean => {
   const tokens = globParse.tokensOf(glob)
