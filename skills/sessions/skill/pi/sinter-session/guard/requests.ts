@@ -20,14 +20,17 @@
 // A mentioning line runs only as one plain read: one reader (READERS) whose words are paths and flags, piped only into
 // FILTERS; no BREAKS character once the ends are trimmed (a chain, redirect, heredoc, substitution, script block,
 // second line, any continuation, any backtick); no OUTPUT_OPTION (`-o` in a lower-case flag cluster, `-O*`, `--o*`,
-// `--l*`, `--pa*`, `--pr*`); no filter word naming `requests`; no pipe from a session inside the folder.
+// `--l*`, `--pa*`, `--pr*`); no filter word holding a path (PATH_WORD: a filter reads stdin, so a path is a file
+// argument, and any may be its output: `sort -Ro`, `uniq - out`) or naming `requests`; no pipe from a session inside
+// the folder.
 // Budget: `sessions.py` (any path), then `pi`, `models` and at once `budget` or `apply` (sets budgets from a file), in
 // one command.
 // Accepted false refusals: any other command naming the folder (awk, sed, tee, xargs, ag, ack, `python -m json.tool`,
 // ForEach-Object, Out-File, a cd before the read), any line but a plain read holding `dashboard` then `requests`
 // (`src/dashboard/requests/`, a commit message saying so), a `2>&1` or `2>/dev/null`, a continued line, `grep -o`,
-// `ls -o`, `grep --line-number`, `-OutVariable`, a filter word holding `requests`, any line but a plain read naming
-// `session-roles` with a RUN_TIME character, a job text holding `sessions.py pi models budget`.
+// `ls -o`, `grep --line-number`, `-OutVariable`, lower-case PowerShell options (`-force`, `-encoding`), a filter
+// with a path (`| grep -f pats/x.txt`) or a word holding `requests`, any line but a plain read naming
+// `session-roles` with a RUN_TIME form, a job text holding `sessions.py pi models budget`.
 // Blind spot, ruled (U1-U6 re-review): paths built at run time beyond these forms (string joins naming no
 // `session-roles`, a variable holding the whole path, a script file), a budget's words built at run time. The real
 // fix is job j438: the board accepts a cap request only from its own extension.
@@ -121,7 +124,8 @@ const budgetRun = (visible: string): string | null => {
 
 const MAX_LINE = 64 * 1024
 const BACKSLASHES = /\\/g
-const RUN_TIME = /[$`{+%*?[]/ // a path built at run time: a variable, a substitution, a brace, a join, a glob
+// A path built at run time: a variable, a substitution, a brace, a join, a glob, a cmd `%VAR%` (V3: a lone `%` is not).
+const RUN_TIME = /[$`{+*?[]|%[^%\s]+%/
 
 // A word's segments onto `into`, `.` and `..` folded within the word by a stack.
 const pushSegments = (word: string, into: string[]): void => {
@@ -168,6 +172,7 @@ const FILTERS = new Set([
 const BREAKS = /[;&<>`(){}\r\n]/
 const OUTPUT_OPTION = /^(?:-[a-z]*o|-O|--(?:o|l|pa|pr))/ // -o in a cluster (`-ro`), -Out*, --o=, --pag; not -Force
 const BLANKS = /[\s\u0085]+/
+const PATH_WORD = /[/\\]|[A-Za-z]:/ // a separator or a drive colon (V1, V2)
 // One reader piped only into filters. U1: no continuation joined, whatever the shell: any inner line end refuses.
 const plainRead = (raw: string, insideFolder: boolean): boolean => {
   const trimmedLine = raw.trim() // S6: a trailing line end is no second line
@@ -178,7 +183,8 @@ const plainRead = (raw: string, insideFolder: boolean): boolean => {
     const [first, ...words] = stage.trim().split(BLANKS)
     const program = cmdName(first)
     if (program === '' || words.some(word => OUTPUT_OPTION.test(word))) return false
-    return at === 0 ? reads(program, words) : FILTERS.has(program) && !words.some(word => holdsPart(word, REQUESTS_NAME))
+    if (at === 0) return reads(program, words)
+    return FILTERS.has(program) && !words.some(word => PATH_WORD.test(word) || holdsPart(word, REQUESTS_NAME))
   })
 }
 

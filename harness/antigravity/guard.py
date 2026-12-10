@@ -629,7 +629,9 @@ _JS_BLANK = re.compile(rf'[{_JS_SPACE}]')
 _BLANKS = re.compile(rf'[{_JS_SPACE}\x85]+')
 _G11_PIECE_STOPS = re.compile(rf'[{_JS_SPACE}\x85;|&<>(),+\[\]]+')  # requests.ts PIECE_STOPS; G10's stays
 _PARTS = re.compile(rf'''[{_JS_SPACE}\x85'"`=:/\\(),;|&<>{{}}+\[\]]+''')  # where a program's text or an option ends a path
-_RUN_TIME = re.compile(r'[$`{+%*?[]')  # a path built at run time: a variable, a substitution, a brace, a join, a glob
+# A path built at run time: a variable, a substitution, a brace, a join, a glob, a cmd `%VAR%` (V3: a lone `%` is not).
+_RUN_TIME = re.compile(rf'[$`{{+*?[]|%[^%{_JS_SPACE}]+%')
+_PATH_WORD = re.compile(r'[/\\]|[A-Za-z]:')  # a separator or a drive colon (V1, V2)
 _READERS = frozenset({
     'cat', 'head', 'tail', 'less', 'more', 'ls', 'dir', 'wc', 'stat', 'du', 'grep', 'egrep', 'fgrep', 'zgrep', 'jq',
     'diff', 'cmp', 'md5sum', 'sha1sum', 'sha256sum', 'type', 'findstr', 'get-content', 'gc', 'get-childitem', 'gci',
@@ -768,7 +770,8 @@ def _plain_read(command, inside_folder):
             return False
         if at == 0 and not _reads(program, words[1:]):
             return False
-        if at > 0 and (program not in _FILTERS or any(_holds_part(word, _REQUESTS_NAME) for word in words[1:])):
+        if at > 0 and (program not in _FILTERS or any(
+                _PATH_WORD.search(word) or _holds_part(word, _REQUESTS_NAME) for word in words[1:])):
             return False
     return True
 

@@ -1099,3 +1099,31 @@ def test_g11_fix_5_session_under_roles_refuses_a_run_time_path(platform, home):
     """U6: a session folder under session-roles counts as a session-roles part: `$` in a non-read line refuses."""
     said = judged_raw('cp x re$(echo q)uests/a.json', home, platform, IN_DASHBOARD[platform]) or ''
     assert 'guard G11' in said, said
+
+
+# Fix round 6 (j422 re-review V1-V3).
+P_DASHBOARD = 'C:/p/.claude/session-roles/dashboard'
+G11_FIX6_REFUSED = [
+    f'cat x.json | sort -Ro {P_DASHBOARD}/r[e]quests/b.json',  # V1, V2: a filter's file argument may be its output
+    f'cat x.json | sort -uRo {P_DASHBOARD}/re{B}quests/b.json', f'cat x.json | uniq - {P_DASHBOARD}/re{B}quests/b.json',
+    f'cat x.json | uniq - {P_DASHBOARD}/r[e]quests/b.json',
+    'cp x .claude/session-roles/dashboard/%VAR%/a.json',  # V3: still a variable
+]
+G11_FIX6_ALLOWED = [
+    f'cat {REQUESTS}/a.json | jq .', f'cat {REQUESTS}/a.json | head -5', f'cat {REQUESTS}/a.json | grep -c x',
+    f'Get-Content {PS_FOLDER}{B}a.json | Select-Object Name', f'cat {REQUESTS}/a.json | sort',
+    'git log --format=%h -- session-roles',  # V3: one `%` is no variable
+]
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_FIX6_REFUSED)
+def test_g11_fix_6_refuses(command, platform, home):
+    said = judged_raw(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
+    assert 'guard G11' in said and 'request folder' in said, said
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_FIX6_ALLOWED)
+def test_g11_fix_6_allows(command, platform, home):
+    assert judged_raw(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None

@@ -467,3 +467,36 @@ describe('G11 fix round 5 (U1-U6)', () => {
     expect(said).toContain('guard G11')
   })
 })
+
+// Fix round 6 (j422 re-review V1-V3). Backslashes built by code.
+const P_DASHBOARD = 'C:/p/.claude/session-roles/dashboard'
+const FIX6_REFUSED: string[] = [
+  `cat x.json | sort -Ro ${P_DASHBOARD}/r[e]quests/b.json`, // V1, V2: a filter's file argument may be its output
+  `cat x.json | sort -uRo ${P_DASHBOARD}/re${B}quests/b.json`,
+  `cat x.json | uniq - ${P_DASHBOARD}/re${B}quests/b.json`,
+  `cat x.json | uniq - ${P_DASHBOARD}/r[e]quests/b.json`,
+  'cp x .claude/session-roles/dashboard/%VAR%/a.json', // V3: still a variable
+]
+const FIX6_ALLOWED: Case[] = [
+  [`cat ${REQUESTS}/a.json | jq .`],
+  [`cat ${REQUESTS}/a.json | head -5`],
+  [`Get-Content ${PS_FOLDER}${B}a.json | Select-Object Name`, 'powershell'],
+  [`cat ${REQUESTS}/a.json | grep -c x`],
+  [`cat ${REQUESTS}/a.json | sort`],
+  ['git log --format=%h -- session-roles'], // V3: one `%` is no variable
+]
+
+describe('G11 fix round 6 (V1-V3)', () => {
+  for (const command of FIX6_REFUSED) {
+    for (const shell of ['bash', 'powershell'] as const) {
+      test(`refuses ${JSON.stringify(command)} (${shell})`, async () => {
+        const said = (await judgedRaw(command, shell)) ?? ''
+        expect(said).toContain('guard G11')
+        expect(said).toContain('request folder')
+      })
+    }
+  }
+  for (const [command, shell = 'bash'] of FIX6_ALLOWED) {
+    test(`allows ${JSON.stringify(command)} (${shell})`, async () => expect(await judgedRaw(command, shell)).toBeNull())
+  }
+})
