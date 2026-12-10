@@ -510,7 +510,7 @@ def test_advance_names_parked_before_holds_a_grant(tmp_path, capsys):
     assert out['needs'][-1]['text'].endswith('p1 guns: parked')
 
 
-# -- j293 (a game project 2026-12-04): advance never grants past the day's at-once -----------------------------------
+# -- j293 (2026-12-04): advance never grants past the day's at-once ---------------------------------------------------
 
 def granted(root):
     return [grant.name for grant in role(root).grants]

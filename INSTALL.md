@@ -159,7 +159,7 @@ Each runs a script Sinter installed, with the Python the machine list names.
 |---|---|---|---|
 | SessionStart | `compact`, `clear`, `resume`: `hooks/compact-handoff.py`; `startup`: `hooks/sinter-notice.py`, `hooks/compact-handoff.py` | all but `cloud` | after a compaction or `/clear`, feeds the session its handoff note back; at startup and resume, tells it where that note lives; at startup, also one line when this machine differs from Sinter |
 | SessionEnd | `clear`: `hooks/compact-handoff.py`, `skills/sessions/sessions.py after-clear` | all but `cloud` | on `/clear`, records the old conversation, so its handoff note and its session file carry over to the next one |
-| Stop | always: `hooks/knowledge-nudge.py` | all but `cloud` | after web research with nothing recorded, the turn end asks for a record (projects with a knowledge rule only) |
+| Stop | always: `hooks/knowledge-nudge.py`, `skills/sessions/sessions.py background --hook` | all but `cloud` | after web research with nothing recorded, the turn end asks for a record (projects with a knowledge rule only) |
 | PreToolUse | `AskUserQuestion`: `skills/sessions/sessions.py remote --hook` | all but `cloud` | while you are away with Remote Control, a question goes to the board instead of a dialog |
 | PreModelSwitch | `.*fable.*`: `skills/sessions/sessions.py fable --hook` | all but `cloud` | refuses a switch to Fable past the week's Fable share |
 | PermissionRequest | always: `skills/sessions/sessions.py permission --hook` | all but `cloud` | in a project switched to autonomous, refuses a step that would wait on a permission prompt; elsewhere it does nothing |
