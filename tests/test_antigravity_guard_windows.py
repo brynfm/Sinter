@@ -379,3 +379,37 @@ def test_g5_git_bash_recursive_ls_refused(command):
 @pytest.mark.parametrize('command', ['bash -c "ls -l /c"', 'bash -c "ls -r /c"', 'bash -c "ls -R ."'])
 def test_g5_git_bash_plain_ls_allowed(command):
     assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') is None, command
+
+
+# --- j439 review round: I1-I2, M1-M4, POSIX dir parity ---
+
+@pytest.mark.parametrize('command', [
+    'dir -Recurse C:@ /?', 'dir -r C:@ -Include /?',  # I1: `/?` is a value in PowerShell, not help
+    'bash -c "dir -R /c /?"',  # I1: in Git Bash `/?` is a path
+    'gci -Depth: 50 C:@',  # I2: a blank colon value takes the next word
+    'gci -Recurse -Path:C:@', 'gci -Recurse -LiteralPath:C:@', 'gci -Depth:50 -Path:C:@', 'gci -Recurse -Path: C:@',
+    'gci -r -lp:C:@',  # M1: colon-form path parameters are roots
+    'bash -c "ls -1R /c"', 'bash -c "ls --recur /c"', 'bash -c "ls --rec /c"',  # M3
+    'where /q/r C:@ x',  # M4: known letters split
+    'bash -c "dir -R /c"', 'bash -c "dir --recursive /c"',  # POSIX dir = the mod's dir rule
+])
+def test_g5_review_round_refused(command):
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') or ''), command
+
+
+@pytest.mark.parametrize('command', [
+    'gci -Depth: 2 C:@', 'gci -Recurse -Path:C:@Dev', 'gci -Recurse -Path: C:@Dev', 'bash -c "ls -1 /c"',
+    'bash -c "dir /c"', 'bash -c "dir -l /c"'])
+def test_g5_review_round_allowed(command):
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') is None, command
+
+
+@pytest.mark.parametrize('command', ['tree /f/a', 'cmd /c "tree /f/a"'])
+def test_g5_glued_known_tree_switches_at_home_refused(command):
+    """M4: `/f/a` splits into tree's own switches, so tree walks the home cwd."""
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') or ''), command
+
+
+@pytest.mark.parametrize('command', ['dir /s /?', 'dir /s/?'])
+def test_g5_cmd_help_at_home_still_allowed(command):
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') is None, command

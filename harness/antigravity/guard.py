@@ -42,7 +42,7 @@ try:
     from guard_windows import (  # noqa: F401 (windows_segments: the tests' entry point)
         ASSIGNMENT, ENV_REFUSAL, TEXT_COMMANDS, WHITESPACE, WindowsScope, _cmd_programs, _joined, _powershell_programs,
         _windows_parse, agentapi_refusal, program_name, windows_drive_path, windows_env_refusal, windows_location,
-        windows_search_roots, windows_segments, WINDOWS_SEARCHES)
+        posix_recursive, windows_search_roots, windows_segments, WINDOWS_SEARCHES)
     DIALECT_LOADED = True
 except Exception:
     DIALECT_LOADED = False
@@ -313,9 +313,10 @@ def _search_roots(name, args, dialect=False):
         return _past_pattern(args, r'^(-e|-f|--regexp(=.*)?|--file(=.*)?|--files)$')
     if name in ('du', 'tree'):
         return _or_here(_words(args))
-    if name == 'ls':  # -R, also combined (-lR), or --recursive (j439 M4)
-        recursive = any(re.match(r'^-[a-zA-Z]*R', arg) or arg == '--recursive' for arg in args)
-        return _or_here(_words(args)) if recursive else None
+    if name == 'ls':  # -R, also combined (-lR, -1R), or --recursive down to --rec (j439 M4, review M3)
+        return _or_here(_words(args)) if posix_recursive(args) else None
+    if name == 'dir':  # Git Bash's dir: the mod's rule (/s, /?, -R)
+        return windows_search_roots('dir', args, False, MAX_DEPTH, posix=True)
     return None
 
 

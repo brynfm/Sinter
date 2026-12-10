@@ -272,3 +272,25 @@ describe('G5 j439: -Depth:N, /? at home, Git Bash tree paths, cd to a home varia
   }
   test('a cd to a drive variable is unknown', () => expect(verdict('cd $env:SystemDrive; gci -r', 'powershell')).toBeNull())
 })
+
+// j439 review round: I1-I2, M1-M4 (tests/test_antigravity_guard_windows.py, test_g5_review_round_*).
+describe('G5 j439 review: /? beside recursion, -Depth: N, -Path:X, ${env:X}, ls -1R, known-letter split', () => {
+  const atHome = (text: string, shell: Shell = 'powershell') =>
+    judge(parse(text, shell, { cwd: 'C:/Users/Robin', home: 'C:/Users/Robin' }), () => false)
+
+  const refused = ['dir -Recurse C:\\ /?', 'dir -r C:\\ -Include /?', 'gci -Depth: 50 C:\\', 'gci -Recurse -Path:C:\\',
+    'gci -Recurse -LiteralPath:C:\\', 'gci -Depth:50 -Path:C:\\', 'gci -Recurse -Path: C:\\', 'gci -r -lp:C:\\',
+    'cd ${env:HOME}; gci -r', 'gci -r ${env:USERPROFILE}', 'where /q/r C:\\ x']
+  for (const text of refused) test(`PowerShell refuses: ${text}`, () => expect(verdict(text, 'powershell')).toContain('guard G5'))
+
+  const allowed = ['gci -Depth: 2 C:\\', 'gci -Recurse -Path:C:\\Dev', 'gci -Recurse -Path: C:\\Dev']
+  for (const text of allowed) test(`PowerShell allows: ${text}`, () => expect(verdict(text, 'powershell')).toBeNull())
+
+  for (const text of ['dir -R /c /?', 'ls -1R /c', 'ls --recur /c', 'ls --rec /c', 'dir --recursive /c']) {
+    test(`Git Bash refuses: ${text}`, () => expect(verdict(text)).toContain('guard G5'))
+  }
+  for (const text of ['ls -1 /c', 'dir -l /c']) test(`Git Bash allows: ${text}`, () => expect(verdict(text)).toBeNull())
+
+  test('tree /f/a at home splits into its own switches and walks home', () => expect(atHome('tree /f/a')).toContain('guard G5'))
+  for (const text of ['dir /s /?', 'dir /s/?']) test(`help at home still allowed: ${text}`, () => expect(atHome(text)).toBeNull())
+})

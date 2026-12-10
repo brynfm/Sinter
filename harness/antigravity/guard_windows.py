@@ -337,16 +337,24 @@ GLUED_SWITCHES = re.compile(r'^(//?[a-z?](:[^/]*)?){2,}$', re.I)  # cmd's `/s/b`
 # tree/where split glued text only into their own switches: Git Bash's `tree /c/d` is a path (j439 M3)
 KNOWN_SWITCHES = {'tree': 'fa?', 'where': 'rqft?'}
 HELP = re.compile(r'^//?\?$')
+# Git Bash's ls/dir recursion: -R alone or combined (-lR, -1R), --recursive down to --rec (j439 review M3)
+POSIX_RECURSIVE = re.compile(r'^(-[a-zA-Z0-9]*R|--rec(u(r(s(i(v(e)?)?)?)?)?)?$)')
+
+
+def _colon(arg):
+    """`-Name:value` -> (`-Name`, value); no colon -> (arg, ''). A blank value takes the next word, as PowerShell does."""
+    flag, _, value = arg.partition(':')
+    return flag, value.strip()
 
 
 def _depth(args):
-    """The number after `-Depth` or `-Depth:` (any prefix down to -de); None when absent or unreadable."""
+    """The number after `-Depth`, `-Depth:N` or `-Depth: N` (any prefix down to -de); None when absent or unreadable."""
     at = next((index for index, arg in enumerate(args) if DEPTH.match(arg)), None)
     if at is None:
         return None
-    _, colon, value = args[at].partition(':')
+    value = _colon(args[at])[1]
     try:
-        return int(value) if colon else int(args[at + 1])
+        return int(value) if value else int(args[at + 1])
     except (IndexError, ValueError):
         return None
 
@@ -362,17 +370,23 @@ def _cmd_switches(args, known=None):
     return out
 
 
-def windows_search_roots(name, args, powershell, max_depth):
+def windows_search_roots(name, args, powershell, max_depth, posix=False):
     """The folders a Windows command walks recursively, as typed; None when it is no recursive search. `dir /s` in
     either dialect; PowerShell: Get-ChildItem and its aliases with -Recurse (any prefix) unless -Depth is bounded;
     `where /r ROOT`; `tree`; Windows `find` is a text search of named files: none. `-Depth N` past max_depth recurses
-    alone; glued cmd switches split (tree/where: only into their own); `/?` anywhere = help only, no root (j439 M2)."""
+    alone; glued cmd switches split (tree/where: only into their own); `/?` = help only, no root (j439 M2), for dir
+    only when no other reading recurses (PowerShell: a value; Git Bash: a path). posix: Git Bash's dir (ls -R rule)."""
     if name in ('dir', 'where', 'tree'):
         args = _cmd_switches(args, KNOWN_SWITCHES.get(name))
-        if any(HELP.match(arg) for arg in args):
+        help_asked = any(HELP.match(arg) for arg in args)
+        if help_asked and name != 'dir':
+            return None
+        if help_asked and not _other_recursion(args, max_depth):
             return None
     if name == 'dir' and any(re.match(r'^//?s$', arg, re.I) for arg in args):
         return [arg for arg in args if not CMD_SWITCH.match(arg)] or ['.']
+    if name == 'dir' and posix:
+        return ([arg for arg in args if not arg.startswith('-')] or ['.']) if posix_recursive(args) else None
     if name == 'where':
         at = next((index for index, arg in enumerate(args) if re.match(r'^//?r$', arg, re.I)), None)
         found = at is not None and at + 1 < len(args) and not CMD_SWITCH.match(args[at + 1])
@@ -389,13 +403,25 @@ def windows_search_roots(name, args, powershell, max_depth):
     roots = []
     words = iter(args)
     for arg in words:
-        if POWERSHELL_PATH.match(arg):
-            roots.append(next(words, ''))
-        elif POWERSHELL_VALUE.match(arg):
-            next(words, None)
+        flag, value = _colon(arg) if arg.startswith('-') else (arg, '')
+        if POWERSHELL_PATH.match(flag):  # `-Path:X` too (j439 review M1)
+            roots.append(value or next(words, ''))
+        elif POWERSHELL_VALUE.match(flag):
+            if not value:
+                next(words, None)
         elif not arg.startswith('-'):
             roots.append(arg)
     return roots or ['.']
+
+
+def posix_recursive(args):
+    return any(POSIX_RECURSIVE.match(arg) for arg in args)
+
+
+def _other_recursion(args, max_depth):
+    """Recursion by PowerShell's or Git Bash's reading of dir: then `/?` is a value or a path, not help (j439 I1)."""
+    depth = _depth(args)
+    return (depth is not None and depth > max_depth) or any(RECURSE.match(arg) for arg in args) or posix_recursive(args)
 
 
 def _slashed(path):

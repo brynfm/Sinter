@@ -42,15 +42,21 @@ const bounded = (args: string[], flag: RegExp) => {
   const at = args.findIndex(a => flag.test(a))
   return at >= 0 && Number(args[at + 1]) <= MAX_DEPTH
 }
-// The number after a depth flag, or after its colon (`-Depth:9`, j439 M1); NaN when absent or unreadable.
+// `-Name:value` -> [`-Name`, value]; no colon -> [arg, '']. A blank value takes the next word, as PowerShell does.
+const colonOf = (arg: string): [string, string] => {
+  const at = arg.indexOf(':')
+  return at < 0 ? [arg, ''] : [arg.slice(0, at), arg.slice(at + 1).trim()]
+}
+// The number after a depth flag, after its colon (`-Depth:9`, j439 M1) or past a blank one (`-Depth: 9`); NaN when
+// absent or unreadable.
 const depthOf = (args: string[], flag: RegExp) => {
   const at = args.findIndex(a => flag.test(a))
   if (at < 0) return NaN
-  const colon = args[at].indexOf(':')
-  if (colon < 0) return Number(args[at + 1])
-  const value = args[at].slice(colon + 1)
-  return value.trim() === '' ? NaN : Number(value)
+  const value = colonOf(args[at])[1]
+  return value !== '' ? Number(value) : Number(args[at + 1])
 }
+// Git Bash's ls/dir recursion: -R alone or combined (-lR, -1R), --recursive down to --rec (j439 review M3).
+const POSIX_RECURSIVE = /^(-[a-zA-Z0-9]*R|--rec(u(r(s(i(v(e)?)?)?)?)?)?$)/
 // cmd takes switches glued (`/s/b` = `/s /b`); `/?` anywhere asks for help: no root (j396 M2, M4; j439 M2).
 const GLUED = /^(\/\/?[a-z?](:[^/]*)?){2,}$/i
 const CMD_SWITCH = /^\/\/?[a-z?](:.*)?$/i
@@ -82,21 +88,24 @@ const DEPTH = /^-de(p(t(h)?)?)?(:.*)?$/i // `-Depth:N` too (j439 M1)
 
 const listRoots = (name: string, typed: string[], shell: Command['shell']): string[] | null => {
   const args = name === 'dir' ? cmdSwitches(typed) : typed
-  if (name === 'dir' && helpOnly(args)) return null
+  const depth = depthOf(args, DEPTH) // -Depth past the bound recurses without -Recurse (j396 M2)
+  const recursive = depth > MAX_DEPTH || args.some(a => RECURSE.test(a))
+  const posixRecursive = args.some(a => POSIX_RECURSIVE.test(a))
+  // `/?` is help only when no other reading recurses: a value in PowerShell, a path in Git Bash (j439 I1)
+  if (name === 'dir' && helpOnly(args) && !recursive && !posixRecursive) return null
   if (name === 'dir' && args.some(a => /^\/\/?s$/i.test(a))) return orHere(args.filter(a => !CMD_SWITCH.test(a)))
   if (shell === 'powershell') {
-    const depth = depthOf(args, DEPTH) // -Depth past the bound recurses without -Recurse (j396 M2)
-    const recursive = depth > MAX_DEPTH || args.some(a => RECURSE.test(a))
     if (!recursive || depth <= MAX_DEPTH) return null
     const roots: string[] = []
     for (let i = 0; i < args.length; i++) {
-      if (POWERSHELL_PATH.test(args[i])) roots.push(args[++i] ?? '')
-      else if (POWERSHELL_VALUE.test(args[i])) i++
+      const [flag, value] = args[i].startsWith('-') ? colonOf(args[i]) : [args[i], '']
+      if (POWERSHELL_PATH.test(flag)) roots.push(value !== '' ? value : (args[++i] ?? '')) // `-Path:X` too (review M1)
+      else if (POWERSHELL_VALUE.test(flag)) i += value !== '' ? 0 : 1
       else if (!args[i].startsWith('-')) roots.push(args[i])
     }
     return orHere(roots)
   }
-  return args.some(a => /^-[a-zA-Z]*R/.test(a) || a === '--recursive') ? orHere(words(args)) : null
+  return posixRecursive ? orHere(words(args)) : null
 }
 
 // Words past the pattern: the first word is the pattern unless a flag gave it (or, for ripgrep, there is none).

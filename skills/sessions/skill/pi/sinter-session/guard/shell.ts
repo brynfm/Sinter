@@ -41,7 +41,8 @@ export const cmdName = (word: string): string =>
 // An absolute path, or null when it cannot be known here. Windows: forward slashes, upper-case drive, MSYS
 // `/c/...` read as a drive. POSIX (`posix`, else a base starting with `/`): `/` rooted, `\` an ordinary character.
 // A home or drive variable, typed whole: G5 reads it as that folder; a cd to a home one moves home.
-export const VARIABLE = /^(\$\{?(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)\}?|\$env:(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)|%(USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)%)$/i
+// $X, ${X}, $env:X, ${env:X}, %X%: guard_windows.py HOME_OR_DRIVE_VARIABLE
+export const VARIABLE = /^(\$\{?(env:)?(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)\}?|%(USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)%)$/i
 
 export const resolvePath = (
   base: string | null,
