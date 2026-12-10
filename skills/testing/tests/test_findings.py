@@ -265,3 +265,89 @@ def test_an_unprefixed_ledger_line_for_a_shared_id_is_ambiguous(closed):
     reviews = {'review-t2.md': 'M1. nit\n', 'review-t3.md': 'M1. other nit\n'}
     result = run_many(repo, reviews, f'- M1 fixed {sha[:8]}\n')
     assert result.code == 1 and 'AMBIGUOUS' in result.out and '0 of 2 closed' in result.out, result.out
+
+
+def test_another_tasks_prefix_never_closes_a_tagged_review(closed):
+    """Review I1 (1): `T3 M1` closed review-t2's M1 when T3 was no tag in the call."""
+    repo, sha = closed
+    result = run_many(repo, {'review-t2.md': 'M1. nit\n'}, f'- T2 M1: not fixed\n- T3 M1: FIXED {sha[:8]}\n')
+    assert result.code == 1 and 'M1  OPEN' in result.out, result.out
+
+
+def test_a_prefixed_ledger_line_never_closes_an_untagged_review(closed):
+    """Review I1 (2)."""
+    repo, sha = closed
+    result = run(repo, 'M1. nit\n', f'- T2 M1: FIXED {sha[:8]}\n')
+    assert result.code == 1 and 'M1  OPEN' in result.out, result.out
+
+
+def test_a_task_prefix_never_closes_a_round_id_of_its_name(closed):
+    """Review I1 (3): a review whose round ids are T1, T2; `T2 M1` is T2-M1, not T2."""
+    repo, sha = closed
+    result = run(repo, 'T1. bug\nT2. bug\n', f'- T2 M1: FIXED {sha[:8]}\n')
+    assert result.code == 1 and 'T2  OPEN' in result.out, result.out
+
+
+def test_a_task_prefix_holds_across_a_comma_run(closed):
+    """Review I1 (4): `T3 M1, M2` is T3-M1, T3-M2: review-t2's M2 stays open."""
+    repo, sha = closed
+    reviews = {'review-t2.md': 'M1. nit\nM2. nit\n', 'review-t3.md': 'M1. nit\n'}
+    result = run_many(repo, reviews, f'- T3 M1, M2: FIXED {sha[:8]}\n')
+    assert result.code == 1 and 'M2  OPEN' in result.out and 'T3 M1  fixed' in result.out, result.out
+
+
+def test_task_prefixed_ledger_lines_add_no_round_findings(closed):
+    """Review I1 (5), j327: a final review run against a ledger of `T<n> M1` lines."""
+    repo, sha = closed
+    ledger = ''.join(f'- T{task} M1: FIXED {sha[:8]}\n' for task in range(1, 7)) + f'- F1 fixed {sha[:8]}\n'
+    result = run_many(repo, {'final-review.md': 'F1. bug\n'}, ledger)
+    rows = [line.split('  ')[0] for line in result.out.splitlines()]
+    assert result.code == 0 and not {f'T{task}' for task in range(1, 7)} & set(rows), result.out
+
+
+@pytest.mark.parametrize('token', ['M-ab', 'M-A', 'M-a1', 'Minor-1', '#I2'])
+def test_an_id_like_token_no_rule_reads_is_unread(closed, token):
+    """Review I2: these were skipped silently and the run closed."""
+    repo, sha = closed
+    result = run(repo, f'I1. bug\n- {token}: odd id\n', f'- I1 fixed {sha[:8]}\n')
+    assert result.code == 1 and f'{token}: odd id' in result.out, result.out
+
+
+def test_two_reviews_with_one_tag_leave_a_prefixed_claim_ambiguous(closed):
+    """Review M1."""
+    repo, sha = closed
+    reviews = {'review-t2.md': 'M1. nit\n', 'rereview-t2.md': 'M1. nit\n'}
+    result = run_many(repo, reviews, f'- T2 M1: FIXED {sha[:8]}\n')
+    assert result.code == 1 and 'AMBIGUOUS' in result.out and '0 of 2 closed' in result.out, result.out
+
+
+def test_a_severity_heading_with_text_is_unread(closed):
+    repo, sha = closed
+    result = run(repo, 'I1. bug\n### Important: the lock leaks\n', f'- I1 fixed {sha[:8]}\n')
+    assert result.code == 1 and 'the lock leaks' in result.out, result.out
+
+
+@pytest.mark.parametrize('text, ids', [
+    ('## Findings\n1. I1 bug\n', ['I1']),
+    ('- [I1] bug\n- (M2) nit\n', ['I1', 'M2']),
+])
+def test_numbered_and_bracketed_openers_are_ids(text, ids):
+    assert testing_findings.review_ids(text).ids == ids
+
+
+def test_a_review_named_twice_is_read_once(closed):
+    repo, sha = closed
+    result = run_many(repo, {'review.md': 'M1. nit\n'}, f'- M1 fixed {sha[:8]}\n',
+                      '--review', 'temp/review.md', 'temp/review.md')
+    assert result.code == 0 and '1 of 1 closed' in result.out, result.out
+
+
+@pytest.mark.parametrize('review, ledger_id', [('- M-a: nit\n', 'M-a'), ('- I-1: bug\n', 'I1')])
+def test_a_ledger_id_closes_its_review_form(closed, review, ledger_id):
+    repo, sha = closed
+    result = run(repo, review, f'- {ledger_id} fixed {sha[:8]}\n')
+    assert result.code == 0 and '1 of 1 closed' in result.out, result.out
+
+
+def test_a_round_range_expands():
+    assert testing_findings.ids_in('- F1-F3 fixed') == ['F1', 'F2', 'F3']
