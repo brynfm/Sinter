@@ -205,11 +205,11 @@ test('the device-follow pair is its own: not in LOOK, its flag is not APPLIED', 
   assert.notEqual(look.PREFERRED_DONE, look.APPLIED)
 })
 
-test('preferredUpdates: each key the user holds no value for, none once done', () => {
-  assert.deepEqual(look.preferredUpdates(false, () => undefined), look.PREFERRED)
-  assert.deepEqual(look.preferredUpdates(false, key => ({ 'workbench.preferredDarkColorTheme': 'Monokai' })[key]),
+// Once done: activate checks the flag itself ('a later start writes nothing' below pins it).
+test('preferredUpdates: each key the user holds no value for', () => {
+  assert.deepEqual(look.preferredUpdates(() => undefined), look.PREFERRED)
+  assert.deepEqual(look.preferredUpdates(key => ({ 'workbench.preferredDarkColorTheme': 'Monokai' })[key]),
     [look.PREFERRED[1]])
-  assert.deepEqual(look.preferredUpdates(true, () => undefined), [])
 })
 
 test('a machine with the look applied before this gets the pair once; a later start writes nothing', async () => {

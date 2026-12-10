@@ -44,9 +44,9 @@ const PLAIN_THEMES = ['Sinter Light', 'Sinter Dark']
 const lookUpdates = (applied: boolean, userValue: (key: string) => unknown): Setting[] =>
   applied || LOOK.some(setting => userValue(setting.key) !== undefined) ? [] : [...LOOK]
 
-// The pair still to write: none once done, else each key the user holds no value for.
-const preferredUpdates = (done: boolean, userValue: (key: string) => unknown): Setting[] =>
-  done ? [] : PREFERRED.filter(setting => userValue(setting.key) === undefined)
+// The pair still to write: each key the user holds no value for (activate skips it once PREFERRED_DONE is set).
+const preferredUpdates = (userValue: (key: string) => unknown): Setting[] =>
+  PREFERRED.filter(setting => userValue(setting.key) === undefined)
 
 // j23: a plain theme takes the chat to VS Code's standard font, Sinter brings JetBrains Mono back. `saved`: the user's
 // own value; a font they chose themselves stays. undefined = remove the setting.
@@ -81,7 +81,7 @@ async function activate(context: vs.ExtensionContext): Promise<void> {
   }
   if (context.globalState.get<boolean>(PREFERRED_DONE) !== true) {
     try {
-      for (const setting of preferredUpdates(false, key => config.inspect(key)?.globalValue))
+      for (const setting of preferredUpdates(key => config.inspect(key)?.globalValue))
         await config.update(setting.key, setting.value, vscode.ConfigurationTarget.Global)
       await context.globalState.update(PREFERRED_DONE, true)
     } catch {

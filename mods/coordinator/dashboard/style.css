@@ -240,6 +240,8 @@ button { font: inherit; color: inherit; }
 .roadmap-link:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 /* Every focus ring glows faintly in the dark themes (--glow-tint is clear in light). */
 :focus-visible { box-shadow: 0 0 6px var(--glow-tint); }
+/* Boxless inputs keep their own focus mark (the filter's underline): no glowing box. */
+.filter:focus-visible, input.cap:focus-visible { box-shadow: none; }
 
 .clock {
   font-variant-numeric: tabular-nums;

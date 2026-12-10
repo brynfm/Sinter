@@ -448,6 +448,8 @@ test('glow, from --glow-tint (clear in light): the live cursor and every focus r
   assert.ok(ruleOf(PAGES[0], '.cursor').includes(glow))
   assert.ok(ruleOf(PAGES[0], '.board.stale .cursor').includes('box-shadow: none;'))
   for (const file of PAGES) assert.ok(ruleOf(file, ':focus-visible').includes(glow), file)
+  // Boxless inputs (filter: a line to type on; Set cap) keep their own focus mark, no glowing box.
+  assert.ok(ruleOf(PAGES[0], '.filter:focus-visible, input.cap:focus-visible').includes('box-shadow: none;'))
 })
 
 test('tokens.css follows the device: with no data-theme, a light device gets the light rule word for word', () => {
