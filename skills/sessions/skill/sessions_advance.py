@@ -14,6 +14,7 @@ from sessions_base import (ACTIVE_MINUTES, GRANT_MAX, HOLD_IDLE_MINUTES, _line, 
 from sessions_files import asks_on_user, load_session_files, once_saved, _reading, SessionFile, stuck_holds
 from sessions_coordination import (_coordinator_from, Coordinator, Day, _grant, grant_for, _pause_text,
                                    _plan_named as _named, plan_items, _queued_of, _save_coordinator)
+from sessions_background import is_working
 from sessions_directory import build_directory, Directory, _holder_name, Row, send_address
 from sessions_outside_rows import OUTSIDE_KINDS, seen_minutes
 from sessions_resolve import resolve_session
@@ -202,8 +203,8 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             for row in _working(over, directory, caller.own, now):
                 file = directory.files.get(row.session_id)
                 if (row.session_id in ending and not _clearance_of(over, row, file)[1] and _spoken(file, now) is None
-                        and not directory.agents(row)):
-                    continue  # busy only with its ending Done turn (its agents at work still hold it: j395)
+                        and not directory.agents(row) and not row.background):
+                    continue  # busy only with its ending Done turn (its agents or background run still hold it)
                 holding.append(row)
             return holding
 
@@ -392,7 +393,7 @@ def not_ready(row: Row, coordinator: Coordinator, directory: Directory, held: se
                  for item in _queued_of(coordinator, row.session_id, file))
     released = _hand_releases(coordinator, now).get(row.session_id)
     return ('cleared' if _clearance_of(coordinator, row, file)[1] else  # review M1: what the row shows, first
-            'busy' if record.status == 'busy' and row.session_id not in ending else
+            'busy' if is_working(row) and row.session_id not in ending else
             'no next line' if not (own_next or queued) else
             'stuck' if stuck and (stuck_job is None or not per_job) else
             'asks the user' if any(item.turn or item.blocks is None or not per_job for item in on_user) else
@@ -454,8 +455,8 @@ def place_holders(coordinator: Coordinator, directory: Directory, holder, caller
                 continue
         elif record is None or record.status != 'idle' or record.status_updated_at is None or row.status.endswith(
                 ', unverified') or not _clearance_of(coordinator, row, file)[1] or park_of(
-                coordinator, row.session_id, file, now) is not None or directory.agents(row):
-            continue  # j395: idle main loop, agents at work: the place is in use
+                coordinator, row.session_id, file, now) is not None or directory.agents(row) or row.background:
+            continue  # j395, j291: idle main loop, agents or a background run at work: the place is in use
         else:
             idle = int((now - record.status_updated_at).total_seconds() // 60)
         grant = grant_for(coordinator, row.session_id, record)

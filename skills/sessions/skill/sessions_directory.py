@@ -19,10 +19,10 @@ from typing import TYPE_CHECKING
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     AGREEMENT, COORDINATOR_PART, _cut, FALLBACK, FILES_DIR, find_transcript, _int_or_none, load_records,
-    NOT_RUNNING_DAYS, NOT_SET_UP, _parse_stamp, process_state, PROJECT_PART, read_title, Record,
-    record_state,
+    NOT_RUNNING_DAYS, NOT_SET_UP, _parse_stamp, process_state, PROJECT_PART, read_title, Record, record_state,
     RecordsUnavailable, Refusal, _same_start, SESSION_ID, session_warmth, _stamp, State, TEMP_MAX_AGE,
     SHARED_ADDRESS, this_machine_stamp, UNKNOWN_ADDRESS, Warmth, warmth)
+from sessions_background import background_running
 from sessions_files import (
     agents_running, _claim, _continued, _key, load_session_files, merge_lookup, MergeLookup, project_agents,
     project_root, _reading, SessionFile)
@@ -119,6 +119,7 @@ class Row:
     empty: bool = False  # an empty tab (opened or /clear'd): no transcript, no session file (board truth §6)
     warmth: Warmth = dataclasses.field(default_factory=Warmth)  # whether a message to it re-writes its prompt cache
     merged_into: str | None = None  # a merged source's tab: its target's conversation id; no name, note MERGED_TAB
+    background: int = 0  # j291: background tasks its last Stop left running, while idle since (background_running)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -352,7 +353,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
         if state is State.UNVERIFIED:
             status += ', unverified'
         rows.append(Row(name=None if merged_into else name or None, address=record.address, status=status,
-                        short_id=record.session_id[:8],
+                        short_id=record.session_id[:8], background=background_running(record, project, now),
                         session_id=record.session_id, note=file.note if file else None,
                         is_you=caller.own is not None and record.pid == caller.own.pid, changed=changed,
                         folder=project.name or str(project), kind=record.kind,

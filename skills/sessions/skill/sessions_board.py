@@ -30,6 +30,7 @@ from sessions_agreement import _agreement_owner, project_spaces, space_of
 from sessions_coordination import (
     _budget, _budget_data, clearance, Coordinator, Grant, grant_for, holder_record, holder_running, plan_items,
     plan_line, _plan_named, _spent_text, project_coordinator, _queued_of, _today_start, _tomorrow)
+from sessions_background import is_working
 from sessions_directory import (
     build_directory, Caller, _columns, _coordinator_instructions, Directory, Dormant, find_caller,
     former_names, _holder_name, _mine, outside_stand_ins, _owner_name, Row, _session_caller)
@@ -307,9 +308,10 @@ def _stuck_work(coordinator: Coordinator | None, directory: Directory, files: Ma
         record = row.record if row is not None else None
         grant, left = _clearance_of(coordinator, row, file) if coordinator is not None and row is not None \
             else (None, 0)
-        # Busy, or waiting on the user or another session: its Needs you item or wait already says so.
-        held = (record is not None and record.status in ('busy', 'waiting')) or (file is not None and (
-            bool(file.asks) or file.waiting is not None or (file.status is not None and bool(file.status.stuck))))
+        # Busy (j291: its background run too), or waiting on the user or another session: its item or wait says so.
+        held = (record is not None and record.status in ('busy', 'waiting')) or bool(row and row.background) or (
+            file is not None and (bool(file.asks) or file.waiting is not None
+                                  or (file.status is not None and bool(file.status.stuck))))
         if grant is not None and left and not held:
             numbers = [int(number) for number in GRANT_HANDLE.findall(grant.tasks)]
             current = file.current_job if file is not None else None
@@ -455,8 +457,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
             if not members and not closed and not unstarted:
                 continue
             unknown = sum(1 for row in members if _unchecked(row))  # T2: neither busy nor idle
-            busy = sum(1 for row in members if row.record is not None and row.record.status == 'busy'
-                       and not _unchecked(row))
+            busy = sum(1 for row in members if is_working(row) and not _unchecked(row))
             waiting = sum(1 for row in members if _asks_of(directory.files.get(row.session_id))
                           or row.status.startswith('waiting')  # unknown too: its record may hold a prompt
                           or _stuck_on_user(directory.files.get(row.session_id)))
@@ -663,9 +664,9 @@ def can_close(row: Row, coordinator: Coordinator | None, directory: Directory, f
         return False  # a merged source's tab: its row says to close it; never a retired name in can close (R9)
     if _agents_running(record, agents.get(row.session_id)) or (pi or pi_snapshot()).live(row.session_id):  # Pi run = agent
         return False
-    if record.status != 'idle' or record.status_updated_at is None or (
+    if record.status != 'idle' or row.background or record.status_updated_at is None or (
             now - record.status_updated_at < timedelta(minutes=CLOSE_IDLE_MINUTES)):
-        return False
+        return False  # j291: idle on its own background run is working
     file = directory.files.get(row.session_id) or files.get(row.session_id)
     return ((coordinator is None or grant_for(coordinator, row.session_id, record) is None)
             and row.session_id not in directory.waits.values()
@@ -1004,7 +1005,7 @@ def _graph_facts(row: Row | None, now: datetime, agents: Mapping[str, tuple[int,
     `agents`: each session's saved count (`project_agents`); one saved before its process started counts none (a
     reload restarts the session and its mod, and its agents died with the old process)."""
     record = row.record if row is not None else None
-    busy = record is not None and record.status == 'busy'
+    busy = row is not None and is_working(row)  # j291: its background run too; warmth reads the record alone
     deadline = _warm_deadline(row) if row is not None else None
     return {'isBusy': busy, 'cold': row.warmth.cold if row is not None else False,
             'warmUntil': _stamp(deadline) if deadline is not None else None,

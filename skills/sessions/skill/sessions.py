@@ -98,6 +98,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_ag_rows            sessions_outside_rows' old name: its Antigravity names, re-exported
     sessions_pi_caller          pi session: a Pi caller, a refused Pi shell or none; a Pi caller's project (j353)
     sessions_directory          who is calling; the listing (no command, all)
+    sessions_background         background --hook: a session idle on its own background run is working (j291)
     sessions_resolve            name -> session: the resolver, a merged session's retired names (j219)
     sessions_park               parks: the data a parked session is read from (j55)
     sessions_workload           each session's work and ready counts; open me (j161)
@@ -345,6 +346,7 @@ from sessions_setup import (
     effective_kept_days, read_settings, run_backup, run_migrate, run_register, run_setup, run_tidy, STYLE_FLAGS)
 from sessions_project_commands import run_gates, run_project, run_projects
 from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
+from sessions_background import run_background_hook
 from sessions_remote import run_remote
 from sessions_autonomous import run_mode
 from sessions_digest import ASKED_MOST_DAYS, run_asked_most, run_decided, run_digest
@@ -627,6 +629,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
                           buzz=args.buzz)
     if args.command == 'after-clear':
         return run_after_clear(root, env, sys.stdin.buffer.read().decode('utf-8-sig', 'replace'))
+    if args.command == 'background':
+        return run_background_hook(_hook_input(), now)
     if args.command == 'adopt':
         return run_adopt(root, env, now, args.session)
     if args.command == 'forget':
@@ -1185,6 +1189,9 @@ def build_parser() -> argparse.ArgumentParser:
     remoting.add_argument('--agent', action='store_true', help="with --check: an agent's text (report to the caller)")
     commands.add_parser('after-clear', help="Claude Code's SessionEnd hook on /clear (hook input on stdin): the "
                                             'conversation after it keeps the session file; never run it yourself')
+    commands.add_parser('background', help="Claude Code's Stop hook (hook input on stdin): saves the background tasks "
+                        'the turn left running (j291); never run it yourself').add_argument(
+        '--hook', action='store_true', required=True, help='read the hook input from stdin')
     checking = commands.add_parser('state', help='is a session running? running, not running (exit 0) or unknown; '
                                                  'writes nothing (the side bar asks before it reopens one)')
     checking.add_argument('session', help='its id, or eight or more characters of it')
@@ -1338,15 +1345,15 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
          now: datetime | None = None) -> int:
     words = sys.argv[1:] if argv is None else list(argv)
-    if words[:1] in (['fable'], ['permission'], ['remote']) and '--hook' in words:
+    if words[:1] in (['fable'], ['permission'], ['remote'], ['background']) and '--hook' in words:
         return _hook_main(words, env, now)
     return _main(words, env, now)
 
 
 def _hook_main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) -> int:
-    """`fable --hook` (PreModelSwitch, j116 M14), `permission --hook` (j123) and `remote --hook` (PreToolUse on
-    AskUserQuestion; B-M2: the Pi gate's refusal too): a non-zero exit would block, so any failure (argument parsing,
-    sessions.py's refusals, a write error) prints nothing and exits 0."""
+    """`fable --hook` (PreModelSwitch, j116 M14), `permission --hook` (j123), `remote --hook` (PreToolUse on
+    AskUserQuestion; B-M2: the Pi gate's refusal too) and `background --hook` (Stop, j291): a non-zero exit would block,
+    so any failure (argument parsing, sessions.py's refusals, a write error) prints nothing and exits 0."""
     _utf8_output()
     said = io.StringIO()
     try:

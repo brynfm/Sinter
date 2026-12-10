@@ -219,7 +219,9 @@ SESSIONS_HOOKS = {'hooks': {
         {'type': 'command', 'command': '{python} "{claude}/hooks/compact-handoff.py"'},
         {'type': 'command', 'command': '{python} "{claude}/skills/sessions/sessions.py" after-clear'}]}],
     'PreToolUse': [{'matcher': 'AskUserQuestion', 'hooks': [
-        {'type': 'command', 'command': '{python} "{claude}/skills/sessions/sessions.py" remote --hook'}]}]}}
+        {'type': 'command', 'command': '{python} "{claude}/skills/sessions/sessions.py" remote --hook'}]}],
+    'Stop': [{'hooks': [  # j291
+        {'type': 'command', 'command': '{python} "{claude}/skills/sessions/sessions.py" background --hook'}]}]}}
 ASK = 'settings:hooks.PreToolUse.AskUserQuestion:'
 
 
@@ -235,12 +237,14 @@ def test_a_list_without_sessions_gets_no_hook_that_runs_its_script(tmp_path):
     items = items_of(sessions_world(tmp_path, []))
     assert not any(each.startswith(ASK) for each in items)
     assert not any('after-clear' in each for each in items)
+    assert not any('background --hook' in each for each in items)
     assert any('compact-handoff' in each for each in items)  # a hook naming no skill stays
 
 
 def test_a_list_with_sessions_keeps_both_hooks(tmp_path):
     items = items_of(sessions_world(tmp_path, ['sessions']))
     assert any(each.startswith(ASK) for each in items) and any('after-clear' in each for each in items)
+    assert any('background --hook' in each for each in items)
 
 
 def test_dropping_sessions_plans_its_recorded_hooks_as_removals(tmp_path):
@@ -250,6 +254,7 @@ def test_dropping_sessions_plans_its_recorded_hooks_as_removals(tmp_path):
     actions = {item_id: item.action for item_id, item in items_of(world).items()}
     assert [action for item_id, action in actions.items() if item_id.startswith(ASK)] == ['remove']
     assert [action for item_id, action in actions.items() if 'after-clear' in item_id] == ['remove']
+    assert [action for item_id, action in actions.items() if 'background --hook' in item_id] == ['remove']
 
 
 def test_the_plan_notes_a_rule_or_skill_that_runs_sessions_py_without_the_sessions_skill(tmp_path):

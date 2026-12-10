@@ -20,6 +20,7 @@ from sessions_base import (
     _parse_stamp, parse_filetime, process_state, Record, Refusal, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE,
     REOPEN_FILE, REOPEN_WAIT_MINUTES, ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text, Who)
 from sessions_pace import places_now
+from sessions_background import is_working
 from sessions_files import load_session_files, once_saved, project_limits, _reading, SessionFile
 from sessions_coordination import (
     Budget, _budget, clearance, Coordinator, Day, _day_data, Grant, grant_for, holder_record, _pause_text,
@@ -274,16 +275,16 @@ def _spoken(file: SessionFile | None, now: datetime) -> datetime | None:
 
 
 def _place(coordinator: Coordinator, row: Row, directory: Directory, now: datetime) -> str | None:
-    """Why a running session holds a place at once: 'busy' (a turn running, or idle with agents at work: j395),
-    'cleared' (clearance left), 'limited' (granted, stopped at a usage limit not yet reset: j293), 'spoken' (the user
-    prompted it lately; a release does not undo that); None: it holds none. Parked (j55): busy or spoken only, never
-    its grant. An outside stand-in (AG spec D2, Pi D7): fresh busy or clearance left, never spoken."""
+    """Why a running session holds a place at once: 'busy' (a turn running, idle with agents at work: j395, or on its
+    background run: j291), 'cleared' (clearance left), 'limited' (granted, stopped at a usage limit not yet reset:
+    j293), 'spoken' (the user prompted it lately; a release does not undo that); None: it holds none. Parked (j55):
+    busy or spoken only, never its grant. An outside stand-in (AG spec D2, Pi D7): fresh busy or clearance left only."""
     file = directory.files.get(row.session_id)
     if row.kind in OUTSIDE_KINDS:
         return 'busy' if row.status == 'busy' else 'cleared' if _clearance_of(coordinator, row, file)[1] else None
     if row.record is None:
         return 'reopening'  # j161 R11: _working's stand-in for a fresh reopen ask
-    if row.record.status == 'busy' or directory.agents(row):
+    if is_working(row) or directory.agents(row):
         return 'busy'
     if park_of(coordinator, row.session_id, file, now) is None:
         grant, left = _clearance_of(coordinator, row, file)
@@ -386,7 +387,7 @@ def _place_name(coordinator: Coordinator, row: Row, directory: Directory, now: d
         return (f'{name}: the user spoke at {spoken.astimezone().strftime("%H:%M")}, '
                 f'holds to {lapse.astimezone().strftime("%H:%M")}')
     if place == 'busy' and row.record is not None and row.record.status != 'busy':
-        return f'{name}: agents running'
+        return f'{name}: {"background run" if row.background else "agents running"}'
     return f'{name}: {place}'
 
 

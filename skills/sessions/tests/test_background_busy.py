@@ -1,0 +1,137 @@
+"""j291: a session parked on its own background work (Bash/PowerShell run_in_background, a background agent, a Monitor)
+is working: busy on the board (so the mod's stall filter sends no Carry on), holding its place at once, never
+closeable. Signal: Claude Code's Stop hook input `background_tasks` (2.1.332: taskRegistry entries running or pending
+and backgrounded), saved by `sessions.py background --hook`; trusted only for the idle period that Stop began, and at
+most BACKGROUND_BUSY_MINUTES. Black box: board JSON and advance only, so the store layout stays the builder's call."""
+import io
+import json
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+
+import sessions
+from helpers import NOW, SID_B, SID_C, START, coordinated, coordinator_file, crew, project, write_record
+from test_board_json import board_json, session
+from test_plan_advance import advance, plan, send, setting
+
+NOW_MS = 1791316800000  # NOW in ms
+SHELL = {'id': 'b1', 'type': 'shell', 'status': 'running', 'description': 'full test tier',
+         'command': 'python -m pytest tests'}
+AGENT = {'id': 'a9', 'type': 'subagent', 'status': 'running', 'description': 'task review',
+         'agent_type': 'lean-worker'}
+
+
+def idle_ships(root, minutes=40):
+    """ships (101): its turn ended `minutes` ago (Claude Code's record says idle since then)."""
+    write_record(root, 101, SID_B, statusUpdatedAt=NOW_MS - minutes * 60_000)
+
+
+def stop_hook(root, monkeypatch, tasks, at, event='Stop'):
+    """ships's Stop hook as Claude Code feeds it. The hook env holds no session id: the command reads stdin's."""
+    hook = {'session_id': SID_B, 'transcript_path': '', 'cwd': str(project(root)), 'hook_event_name': event,
+            'stop_hook_active': False, 'background_tasks': tasks, 'session_crons': []}
+    if event == 'SubagentStop':
+        hook.update(agent_id='a1', agent_type='general-purpose', agent_transcript_path='')
+    monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(json.dumps(hook).encode('utf-8'))))
+    return sessions.main(['background', '--hook'], {'CLAUDE_CONFIG_DIR': str(root)}, at)
+
+
+def scene(root, minutes=40):
+    """guns (100), ships (101), terrain (102) the coordinator; ships idle `minutes`, nothing queued."""
+    crew(root)
+    coordinated(root)
+    coordinator_file(root, SID_C, 102, START + 102)
+    idle_ships(root, minutes)
+
+
+def ships(root):
+    return session(board_json(root, sid=SID_C, pid=102), 'ships')
+
+
+# -- control: today's reading, passes before and after the fix -----------------------------------------------------
+
+def test_control_idle_with_nothing_saved_reads_idle(tmp_path):
+    scene(tmp_path)
+    row = ships(tmp_path)
+    assert (row['isBusy'], row['idleMinutes']) == (False, 40)
+
+
+def test_control_advance_gives_an_idle_sessions_place_away(tmp_path, capsys):
+    setting(tmp_path, at_once=1)
+    idle_ships(tmp_path)
+    plan(tmp_path, 'add', 'guns', 2, 'j1, j2')
+    assert advance(tmp_path, capsys) == [send('guns', 'j1, j2')]
+
+
+# -- the bug: red until `background --hook` and its readers exist ----------------------------------------------------
+
+def test_a_session_parked_on_its_background_run_is_busy_on_the_board(tmp_path, monkeypatch, capsys):
+    scene(tmp_path)
+    assert stop_hook(tmp_path, monkeypatch, [SHELL], NOW - timedelta(minutes=40)) == 0
+    assert capsys.readouterr().out == ''  # a Stop hook's stdout is read by Claude Code: say nothing
+    row = ships(tmp_path)
+    assert (row['isBusy'], row['idleMinutes'], row['canClose']) == (True, None, False)
+
+
+def test_a_background_agent_counts_too(tmp_path, monkeypatch):
+    scene(tmp_path)
+    stop_hook(tmp_path, monkeypatch, [AGENT], NOW - timedelta(minutes=40))
+    assert ships(tmp_path)['isBusy'] is True
+
+
+def test_advance_keeps_the_place_of_a_session_parked_on_its_background_run(tmp_path, capsys, monkeypatch):
+    setting(tmp_path, at_once=1)
+    idle_ships(tmp_path)
+    plan(tmp_path, 'add', 'guns', 2, 'j1, j2')
+    stop_hook(tmp_path, monkeypatch, [SHELL], NOW - timedelta(minutes=40))
+    assert advance(tmp_path, capsys) == ['Nothing to advance.']
+
+
+# -- the bounds: a stale list never holds a session busy -------------------------------------------------------------
+
+def test_the_run_ended_and_its_notification_turn_saved_none_idle_again(tmp_path, monkeypatch):
+    scene(tmp_path)
+    stop_hook(tmp_path, monkeypatch, [SHELL], NOW - timedelta(minutes=90))
+    stop_hook(tmp_path, monkeypatch, [], NOW - timedelta(minutes=40))
+    assert ships(tmp_path)['isBusy'] is False
+
+
+def test_a_list_from_an_earlier_idle_period_is_not_trusted(tmp_path, monkeypatch):
+    # a later turn ended with no Stop hook (Esc, an API error): the saved list describes an older idle period
+    scene(tmp_path)
+    assert stop_hook(tmp_path, monkeypatch, [SHELL], NOW - timedelta(minutes=90)) == 0
+    assert ships(tmp_path)['isBusy'] is False
+
+
+def test_a_run_past_the_bound_no_longer_holds_the_session_busy(tmp_path, monkeypatch):
+    from sessions_base import BACKGROUND_BUSY_MINUTES
+    idle = BACKGROUND_BUSY_MINUTES + 5
+    scene(tmp_path, minutes=idle)
+    assert stop_hook(tmp_path, monkeypatch, [SHELL], NOW - timedelta(minutes=idle)) == 0
+    row = ships(tmp_path)
+    assert (row['isBusy'], row['idleMinutes']) == (False, idle)
+
+
+def test_a_subagent_stop_saves_nothing(tmp_path, monkeypatch):
+    scene(tmp_path)
+    assert stop_hook(tmp_path, monkeypatch, [SHELL], NOW - timedelta(minutes=40), event='SubagentStop') == 0
+    assert ships(tmp_path)['isBusy'] is False
+
+
+@pytest.mark.parametrize('text', ['{not json', '[]', '', json.dumps({'session_id': '../x', 'hook_event_name': 'Stop'})])
+def test_a_damaged_hook_input_saves_nothing_and_exits_zero(tmp_path, monkeypatch, text):
+    scene(tmp_path)
+    monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(text.encode('utf-8'))))
+    assert sessions.main(['background', '--hook'], {'CLAUDE_CONFIG_DIR': str(tmp_path)}, NOW) == 0
+    assert ships(tmp_path)['isBusy'] is False
+
+
+# -- the hook in every setup (CLAUDE.md: mod first, never mod only) -------------------------------------------------
+
+def test_shared_settings_run_the_hook_on_every_stop_each_stop_hook_inside_the_slack():
+    from sessions_base import STOP_SLACK_SECONDS
+    shared = json.loads((Path(__file__).resolve().parents[3] / 'settings' / 'shared.json').read_text(encoding='utf-8'))
+    stops = [hook for group in shared['hooks']['Stop'] for hook in group['hooks']]
+    assert any(hook['command'] == '{python} "{claude}/skills/sessions/sessions.py" background --hook' for hook in stops)
+    assert all(hook['timeout'] < STOP_SLACK_SECONDS for hook in stops)  # a save lands inside the tie's slack
