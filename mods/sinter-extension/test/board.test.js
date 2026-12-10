@@ -668,51 +668,87 @@ test('focusAsk: id and folder while younger than FOCUS_ASK_SECONDS; expired past
 // ---- j365: one reopen at a time across windows; j427: an asked reopen that did not start says why --------------------
 const lockFs = require('node:fs')
 const LOCK_ID = '73239255-5541-4fe5-a139-c1bcc509206e'
-const { takeReopenLock, claimedRefusal, REOPEN_HOLD_MS } = require('../board.js')
+const { takeReopenLock, dropReopenLock, claimedRefusal, REOPEN_HOLD_MS } = require('../board.js')
+// Review I1: each window's own lock, reopening/<id>/<at>-<pid>.lock; `lockAt(at, pid)` names one.
 const withLockFolder = run => {
   const folder = lockFs.mkdtempSync(path.join(require('node:os').tmpdir(), 'reopen-lock-'))
   try {
-    run(folder, path.join(folder, 'reopening', `${LOCK_ID}.lock`))
+    run(folder, (at, pid) => path.join(folder, 'reopening', LOCK_ID, `${at}-${pid}.lock`))
   } finally {
     lockFs.rmSync(folder, { recursive: true, force: true })
   }
 }
+const locksIn = folder => lockFs.readdirSync(path.join(folder, 'reopening', LOCK_ID)).sort()
 const lockOf = file => JSON.parse(lockFs.readFileSync(file, 'utf8'))
+const putLock = (file, text = '') => {
+  lockFs.mkdirSync(path.dirname(file), { recursive: true })
+  lockFs.writeFileSync(file, text)
+}
 
-test('takeReopenLock: none yet -> taken, its folder made, the lock holds {pid, at}', () => withLockFolder((folder, file) => {
-  assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 11), 'taken')
-  assert.deepEqual(lockOf(file), { pid: 11, at: 1_000 })
-}))
+test('takeReopenLock: none yet -> taken, its folder made, its own lock named by at and pid, holding {pid, at}', () =>
+  withLockFolder((folder, lockAt) => {
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 11), 'taken')
+    assert.deepEqual(locksIn(folder), ['1000-11.lock'])
+    assert.deepEqual(lockOf(lockAt(1_000, 11)), { pid: 11, at: 1_000 })
+  }))
 
-test('takeReopenLock: another window holds a fresh one -> held, left as it was; this window its own -> taken again', () =>
-  withLockFolder((folder, file) => {
+test('takeReopenLock: another window holds a fresh one -> held, its own removed, the other left; this window again -> taken', () =>
+  withLockFolder(folder => {
     assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 11), 'taken')
     assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000 + REOPEN_HOLD_MS - 1, 22), 'held')
-    assert.deepEqual(lockOf(file), { pid: 11, at: 1_000 })
+    assert.deepEqual(locksIn(folder), ['1000-11.lock'])
     assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 2_000, 11), 'taken')
-    assert.deepEqual(lockOf(file), { pid: 11, at: 2_000 })
+    assert.deepEqual(locksIn(folder), ['2000-11.lock']) // its older own goes
   }))
 
-test('takeReopenLock: a stale lock (as old as the hold, from the future, unreadable, empty) is removed and taken', () =>
-  withLockFolder((folder, file) => {
+test('takeReopenLock: a lock as old as the hold, or ahead by the hold, is removed and taken; ahead by less holds', () => {
+  withLockFolder(folder => {
     assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 11), 'taken')
     assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000 + REOPEN_HOLD_MS, 22), 'taken')
-    assert.deepEqual(lockOf(file), { pid: 22, at: 1_000 + REOPEN_HOLD_MS })
-    lockFs.writeFileSync(file, JSON.stringify({ pid: 33, at: 5_000 + REOPEN_HOLD_MS }))
+    assert.deepEqual(locksIn(folder), [`${1_000 + REOPEN_HOLD_MS}-22.lock`])
+  })
+  withLockFolder((folder, lockAt) => {
+    putLock(lockAt(5_000 + REOPEN_HOLD_MS, 33))
     assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 5_000, 44), 'taken')
-    for (const text of ['{"pid": 3', '', 'null', JSON.stringify({ pid: 33 })]) {
-      lockFs.writeFileSync(file, text)
-      assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 5_000, 44), 'taken', text)
-      assert.deepEqual(lockOf(file), { pid: 44, at: 5_000 })
-    }
+    assert.deepEqual(locksIn(folder), ['5000-44.lock'])
+  })
+  withLockFolder((folder, lockAt) => {
+    putLock(lockAt(5_000 + REOPEN_HOLD_MS - 1, 33))
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 5_000, 44), 'held')
+    assert.deepEqual(locksIn(folder), [`${5_000 + REOPEN_HOLD_MS - 1}-33.lock`])
+  })
+})
+
+test('takeReopenLock: a name that does not parse is timed by its mtime: fresh holds, past the hold is removed', () =>
+  withLockFolder(folder => {
+    const odd = path.join(folder, 'reopening', LOCK_ID, 'odd.lock')
+    putLock(odd)
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, Date.now(), 44), 'held')
+    const old = (Date.now() - 2 * REOPEN_HOLD_MS) / 1000
+    lockFs.utimesSync(odd, old, old)
+    const now = Date.now()
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, now, 44), 'taken')
+    assert.deepEqual(locksIn(folder), [`${now}-44.lock`])
   }))
 
-test('takeReopenLock: two windows take at once -> exactly one taken', () => withLockFolder((folder, file) => {
+test("takeReopenLock: 1fcb6638's single reopening/<id>.lock is ignored and removed", () => withLockFolder(folder => {
+  const single = path.join(folder, 'reopening', `${LOCK_ID}.lock`)
+  putLock(single, JSON.stringify({ pid: 22, at: 1_000 }))
+  assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 11), 'taken')
+  assert.equal(lockFs.existsSync(single), false)
+}))
+
+test('takeReopenLock: no lock can be written (its folder a file) -> taken, as before the lock', () => withLockFolder(folder => {
+  lockFs.writeFileSync(path.join(folder, 'reopening'), '')
+  assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 11), 'taken')
+}))
+
+test('takeReopenLock: two windows take at once -> exactly one taken', () => withLockFolder(folder => {
   const results = []
   let raced = false
-  // The other window creates its lock between this one's look and its create.
+  // The other window takes whole between this one's mkdir and its create.
   const racing = {
-    ...['mkdirSync', 'writeSync', 'closeSync', 'readFileSync', 'unlinkSync'].reduce((all, name) => ({ ...all, [name]: lockFs[name] }), {}),
+    ...lockFs,
     openSync: (target, flags) => {
       if (!raced) {
         raced = true
@@ -724,8 +760,53 @@ test('takeReopenLock: two windows take at once -> exactly one taken', () => with
   results.push(takeReopenLock(racing, folder, LOCK_ID, 1_000, 11))
   assert.equal(raced, true)
   assert.deepEqual(results, ['taken', 'held'])
-  assert.deepEqual(lockOf(file), { pid: 22, at: 1_000 })
+  assert.deepEqual(locksIn(folder), ['1000-22.lock'])
 }))
+
+// Review I1 probe: the other window's whole take runs inside this one's first call of `hook` (real fs).
+const interleaved = (folder, hook) => {
+  const results = []
+  let fired = false
+  const racing = {
+    ...lockFs,
+    [hook]: (...args) => {
+      if (!fired) {
+        fired = true
+        results.push(['B', takeReopenLock(lockFs, folder, LOCK_ID, 50_000, 22)])
+      }
+      return lockFs[hook](...args)
+    },
+  }
+  results.push(['A', takeReopenLock(racing, folder, LOCK_ID, 50_000, 11)])
+  assert.equal(fired, true)
+  return results
+}
+
+test('takeReopenLock (review I1): the other window looks while this one is still writing its new lock -> one taken', () =>
+  withLockFolder(folder => {
+    assert.deepEqual(interleaved(folder, 'writeSync'), [['B', 'held'], ['A', 'taken']])
+    assert.deepEqual(locksIn(folder), ['50000-11.lock'])
+  }))
+
+test('takeReopenLock (review I1): two windows clear one stale lock at once -> one taken, its fresh lock never removed', () =>
+  withLockFolder((folder, lockAt) => {
+    const stale = 50_000 - REOPEN_HOLD_MS - 1
+    putLock(path.join(folder, 'reopening', `${LOCK_ID}.lock`), JSON.stringify({ pid: 99, at: stale })) // 1fcb6638's
+    putLock(lockAt(stale, 99), JSON.stringify({ pid: 99, at: stale }))
+    assert.deepEqual(interleaved(folder, 'unlinkSync'), [['B', 'held'], ['A', 'taken']])
+    assert.deepEqual(locksIn(folder), ['50000-11.lock'])
+  }))
+
+test('dropReopenLock (review m3): removes only that take of this process; the session is free to another window', () =>
+  withLockFolder(folder => {
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 11), 'taken')
+    dropReopenLock(lockFs, folder, LOCK_ID, 999, 11)
+    dropReopenLock(lockFs, folder, LOCK_ID, 1_000, 12)
+    assert.deepEqual(locksIn(folder), ['1000-11.lock'])
+    dropReopenLock(lockFs, folder, LOCK_ID, 1_000, 11)
+    assert.deepEqual(locksIn(folder), [])
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_001, 22), 'taken')
+  }))
 
 test('claimedRefusal: the claim of that id kept, its reason and moment added on one line; another id or unreadable -> null', () => {
   const at = '2026-12-10T02:05:00.000Z'

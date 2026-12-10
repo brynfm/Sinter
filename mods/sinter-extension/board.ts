@@ -373,57 +373,76 @@ const reopenRefused = (name: string, terminal: boolean, said: string): string =>
     : terminal ? `${name} runs in its terminal tab: open it there.` : `${name} is running somewhere: not opened here.`
 
 // j365: one reopen of a session at a time across windows (a click here, the coordinator's ask taken by another, both
-// past `state`). `<board folder>/reopening/<id>.lock` {pid, at ms}, made by exclusive create right before a start;
-// never removed after one: it lapses. Another process's lock under REOPEN_HOLD_MS old = held. Older, from the future,
-// unreadable, or this process's own (its `reopening` map guards this window): removed, the create tried once more.
-// No lock can be written (folder read-only or gone): taken, the reopen goes on as before the lock.
+// past `state`). Review I1: each take makes its own `<board folder>/reopening/<id>/<at ms>-<pid>.lock` (exclusive
+// create; at and pid in the name, so none is read half-written), then lists the folder: another pid's lock under
+// REOPEN_HOLD_MS from now (the name's at, else the file's mtime; ahead of now counts up to the hold too) -> its own
+// removed, held. Two at once may both back off: nothing opens, the next ask or click tries again. Another's lock inside
+// the hold is never removed (an unlink after a look could take one written meanwhile); past the hold, anyone's goes,
+// and this process's older own (its `reopening` map guards this window). A started reopen leaves its lock to lapse; a
+// failed one drops it (dropReopenLock). No lock can be written (folder read-only or gone): taken, the reopen goes on as
+// before the lock. 1fcb6638's single `reopening/<id>.lock`: ignored, removed.
 const REOPEN_HOLD_MS = 30_000 // after a reopen, its session's record may lag its tab: no second one meanwhile
 const REOPEN_LOCKS = 'reopening'
-type LockFs = Pick<typeof import('node:fs'), 'mkdirSync' | 'openSync' | 'writeSync' | 'closeSync' | 'readFileSync' | 'unlinkSync'>
+const LOCK_NAME = /^(\d+)-(\d+)\.lock$/
+type LockFs = Pick<typeof import('node:fs'), 'mkdirSync' | 'openSync' | 'writeSync' | 'closeSync' | 'readdirSync' | 'statSync' | 'unlinkSync'>
+const lockName = (at: number, pid: number): string => `${at}-${pid}.lock`
 const takeReopenLock = (fs: LockFs, folder: string, id: string, now: number, pid: number): 'taken' | 'held' => {
-  const locks = path.join(folder, REOPEN_LOCKS)
-  const file = path.join(locks, `${id}.lock`)
+  const locks = path.join(folder, REOPEN_LOCKS, id)
+  const own = lockName(now, pid)
   try {
     fs.mkdirSync(locks, { recursive: true })
   } catch {
     // The create below says.
   }
-  for (const last of [false, true]) {
-    if (lockCreated(fs, file, now, pid)) return 'taken'
-    if (last || lockHeld(fs, file, now, pid)) return 'held'
-    try {
-      fs.unlinkSync(file)
-    } catch {
-      // Gone meanwhile, or held open: the create says.
-    }
-  }
-  return 'held'
-}
-// False only when the lock exists already.
-const lockCreated = (fs: LockFs, file: string, now: number, pid: number): boolean => {
   try {
-    const handle = fs.openSync(file, 'wx')
+    const handle = fs.openSync(path.join(locks, own), 'wx')
     try {
       fs.writeSync(handle, JSON.stringify({ pid, at: now }))
     } finally {
       fs.closeSync(handle)
     }
-    return true
   } catch (error) {
-    return !(error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST')
+    if (!(error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST')) return 'taken'
+    // EEXIST: this process's own, made this same ms: the list says.
   }
-}
-const lockHeld = (fs: LockFs, file: string, now: number, pid: number): boolean => {
-  let lock: unknown = null
+  let names: string[] = []
   try {
-    lock = JSON.parse(fs.readFileSync(file, 'utf8'))
+    names = fs.readdirSync(locks)
   } catch {
-    return false
+    // Its own was just made there: a list that fails is read as no other.
   }
-  if (!lock || typeof lock !== 'object') return false
-  const { pid: holder, at } = lock as Record<string, unknown>
-  return holder !== pid && typeof at === 'number' && Math.abs(now - at) < REOPEN_HOLD_MS
+  let held = false
+  for (const name of names) {
+    if (name === own) continue
+    const lock = lockOf(fs, path.join(locks, name), name)
+    if (lock === null) continue // gone meanwhile
+    if (lock.pid !== pid && Math.abs(now - lock.at) < REOPEN_HOLD_MS) held = true
+    else removeQuietly(fs, path.join(locks, name))
+  }
+  if (held) removeQuietly(fs, path.join(locks, own))
+  removeQuietly(fs, path.join(folder, REOPEN_LOCKS, `${id}.lock`))
+  return held ? 'held' : 'taken'
 }
+// A lock's {at, pid} by its name; a name that does not parse: its mtime, no pid. Null when gone.
+const lockOf = (fs: LockFs, file: string, name: string): { at: number; pid: number | null } | null => {
+  const parsed = LOCK_NAME.exec(name)
+  if (parsed) return { at: Number(parsed[1]), pid: Number(parsed[2]) }
+  try {
+    return { at: fs.statSync(file).mtimeMs, pid: null }
+  } catch {
+    return null
+  }
+}
+const removeQuietly = (fs: Pick<LockFs, 'unlinkSync'>, file: string): void => {
+  try {
+    fs.unlinkSync(file)
+  } catch {
+    // Gone meanwhile, or held open: it lapses.
+  }
+}
+// Review m3: a start known to have failed frees its session at once: this process's lock of that take removed.
+const dropReopenLock = (fs: Pick<LockFs, 'unlinkSync'>, folder: string, id: string, at: number, pid: number): void =>
+  removeQuietly(fs, path.join(folder, REOPEN_LOCKS, id, lockName(at, pid)))
 
 // j427: reopen.claimed.json's new text when the coordinator's asked reopen did not start: the claim kept, its reason
 // on one line and its moment added ({id, at, refused, refusedAt}; sessions_day.reopen_refused reads them). Null when
@@ -556,7 +575,7 @@ const api = {
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, closeAllowed, tmuxName, terminalOptions,
   terminalAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
-  freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, claimedRefusal,
+  freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, dropReopenLock, claimedRefusal,
 }
 module.exports = api
 export type BoardApi = typeof api

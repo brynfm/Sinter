@@ -1014,12 +1014,21 @@ test('a reopen ask for an id that is no session: claimed, no state, nothing open
   assert.equal(fs.readFileSync(claimedFile(), 'utf8'), bad)
 })
 
-// ---- j365: one reopen at a time across windows (reopening/<id>.lock); j427: an asked reopen that did not start says
-// why in the claimed file --------------------------------------------------------------------------------------------
-const lockFile = id => path.join(dashboard(), 'reopening', `${id}.lock`)
+// ---- j365: one reopen at a time across windows (reopening/<id>/<at>-<pid>.lock); j427: an asked reopen that did not
+// start says why in the claimed file ---------------------------------------------------------------------------------
+const { takeReopenLock } = require('../board.js')
+const lockFolder = id => path.join(dashboard(), 'reopening', id)
+const locksOf = id => fs.existsSync(lockFolder(id)) ? fs.readdirSync(lockFolder(id)) : []
 const holdLock = (id, pid = process.pid + 1) => {
-  fs.mkdirSync(path.dirname(lockFile(id)), { recursive: true })
-  fs.writeFileSync(lockFile(id), JSON.stringify({ pid, at: Date.now() }))
+  const at = Date.now()
+  fs.mkdirSync(lockFolder(id), { recursive: true })
+  fs.writeFileSync(path.join(lockFolder(id), `${at}-${pid}.lock`), JSON.stringify({ pid, at }))
+}
+// Review m3: no lock of this window left, and another window's take of it goes ahead; its lock then cleared.
+const freeToOthers = id => {
+  assert.deepEqual(locksOf(id), [])
+  assert.equal(takeReopenLock(fs, dashboard(), id, Date.now(), process.pid + 1), 'taken')
+  fs.rmSync(path.join(dashboard(), 'reopening'), { recursive: true, force: true })
 }
 const claimOf = () => JSON.parse(fs.readFileSync(claimedFile(), 'utf8'))
 const withoutMoment = claim => {
@@ -1037,9 +1046,9 @@ test('j365: a reopen takes the lock right before it opens, as this window; its o
   const v = ready(closedBoard())
   v.say({ type: 'reopen', id: LOST })
   assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
-  const lock = JSON.parse(fs.readFileSync(lockFile(LOST), 'utf8'))
-  assert.equal(lock.pid, process.pid)
-  assert.ok(Math.abs(lock.at - Date.now()) < 60_000)
+  const [at, pid] = locksOf(LOST).map(name => name.replace('.lock', '').split('-').map(Number))[0]
+  assert.equal(pid, process.pid)
+  assert.ok(Math.abs(at - Date.now()) < 60_000)
   boardView().reopening.clear()
   v.say({ type: 'reopen', id: LOST })
   assert.equal(fake.ran.length, 2)
@@ -1095,13 +1104,31 @@ test('j427: an asked reopen whose open command rejects, or whose terminal reopen
   assert.equal(withoutMoment(claimOf()).refused, "Could not open weapons's terminal.")
 })
 
+test('j365 review m3: a start that failed (open rejected, terminal reopen false) frees its lock to another window at once', async () => {
+  const v = ready(closedBoard())
+  fake.openFails = true
+  v.say({ type: 'reopen', id: LOST })
+  await tick()
+  assert.deepEqual(fake.status, ['Could not open weapons.'])
+  freeToOthers(LOST)
+  const terminal = closedBoard()
+  terminal.board.notRunning[0].terminalTab = true
+  writeBoard(terminal)
+  boardView().reopening.clear()
+  boardView().reopenTerminal = async () => false
+  askReopen()
+  await tick()
+  assert.equal(fake.execs.length, 2)
+  freeToOthers(LOST)
+})
+
 test('j427: a click refused (lock held, open here, state) writes nothing into a claimed file of its id', () => {
   const v = ready(closedBoard())
   const text = JSON.stringify({ id: LOST, at: ASKED_AT })
   fs.writeFileSync(claimedFile(), text)
   holdLock(LOST)
   v.say({ type: 'reopen', id: LOST })
-  fs.rmSync(lockFile(LOST))
+  fs.rmSync(lockFolder(LOST), { recursive: true })
   fake.tabs = [['weapons', CLAUDE_TAB]]
   v.say({ type: 'reopen', id: LOST })
   fake.tabs = []
@@ -2092,6 +2119,15 @@ test('no open command, the terminal cannot be made: the status line says so and 
   fake.terminalThrows = false
   v.say({ type: 'reopen', id: LOST })
   assert.equal(fake.created.length, 1)
+})
+
+test('j365 review m3: no open command, the terminal cannot be made: its lock is freed to another window at once', async () => {
+  await withClaudeCode('2.9.0', false)
+  const v = ready(closedBoard())
+  fake.terminalThrows = true
+  v.say({ type: 'reopen', id: LOST })
+  assert.deepEqual(fake.status, ['Could not open weapons.'])
+  freeToOthers(LOST)
 })
 
 test('no open command: open all opens nothing, runs nothing, and the status line says to open the tabs by hand', async () => {

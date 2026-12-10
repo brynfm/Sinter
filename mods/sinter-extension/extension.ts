@@ -24,7 +24,7 @@ const {
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, closeAllowed, terminalOptions, terminalAsk,
   openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   contributesCommand, noOpenCommandAll, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
-  freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, claimedRefusal,
+  freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, dropReopenLock, claimedRefusal,
 }: BoardApi = require('./board.js')
 const { parseReady, setUpChildren, waitingHtml }: WaitingApi = require('./waiting.js')
 const { beforeOpen, putBackAfterOpen }: FocusBackApi = require('./focusback.js')
@@ -469,21 +469,25 @@ class BoardView implements vs.WebviewViewProvider {
       const said = String(stdout || '').trim()
       if (!error && said === 'not running') {
         // j365: another window's click or ask may have passed state too: one start across windows (board.ts)
-        if (takeReopenLock(fs, folder, id, Date.now(), process.pid) === 'held') {
+        const lockAt = Date.now()
+        if (takeReopenLock(fs, folder, id, lockAt, process.pid) === 'held') {
           this.reopening.delete(id)
           this.notStarted(id, folder, asked, `${allowed.name} is being opened in another window.`)
           return
         }
+        const failed = (): void => dropReopenLock(fs, folder, id, lockAt, process.pid) // review m3: free it at once
         if (allowed.terminal) {
           this.reopening.set(id, Date.now() + REOPEN_HOLD_MS)
           void this.reopenTerminal?.(id, allowed.name, options.cwd, folder, asked).then(started => started, () => false)
             .then(started => {
-              if (!started && asked) this.recordRefused(id, folder, `Could not open ${allowed.name}'s terminal.`)
+              if (started) return
+              failed()
+              if (asked) this.recordRefused(id, folder, `Could not open ${allowed.name}'s terminal.`)
             })
-        } else if (this.route.ok()) this.openInTab(id, allowed.name, folder, asked)
+        } else if (this.route.ok()) this.openInTab(id, allowed.name, folder, asked, failed)
         else {
           this.reopening.set(id, Date.now() + REOPEN_HOLD_MS)
-          this.resumeInTerminal(id, allowed.name, folder)
+          this.resumeInTerminal(id, allowed.name, folder, failed)
         }
         return
       }
@@ -512,8 +516,8 @@ class BoardView implements vs.WebviewViewProvider {
     if (refused !== null) writeAtomic(file, refused)
   }
 
-  // reopen's open by Claude Code's command, after state said not running.
-  openInTab(id: string, name: string, folder: string, asked: boolean): void {
+  // reopen's open by Claude Code's command, after state said not running; `failed` frees its lock.
+  openInTab(id: string, name: string, folder: string, asked: boolean, failed: () => void): void {
     const openedAt = Date.now() // before editor.open: a late resolve must not pass the start of the run it made
     this.reopening.set(id, openedAt + REOPEN_HOLD_MS)
     const before = asked ? beforeOpen() : null
@@ -532,6 +536,7 @@ class BoardView implements vs.WebviewViewProvider {
           () => this.frontPending.delete(id), this.focusBacks)
       } else this.forgetOpened(id, folder) // reopened by hand: the user's, never auto-closed (review M2)
     }, error => {
+      failed()
       this.frontPending.delete(id)
       vscode.window.setStatusBarMessage(`Could not open ${name}.`, 5000)
       if (asked) this.recordRefused(id, folder, `Could not open ${name}: ${error instanceof Error ? error.message : String(error)}`)
@@ -541,7 +546,8 @@ class BoardView implements vs.WebviewViewProvider {
   // j347 D3: Claude Code has no open command: the conversation resumes in a terminal of its own, in the project folder,
   // after state said not running. No tab, so never in opened.json (the close path closes Claude tabs only; an older
   // entry goes) and no focus back. The guard test (test_no_headless_model_call RESUME_TERMINAL) allows this one line.
-  resumeInTerminal(id: string, name: string | null, folder: string): void {
+  // `failed` frees its lock.
+  resumeInTerminal(id: string, name: string | null, folder: string, failed: () => void): void {
     this.forgetOpened(id, folder)
     const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
     const session = { id, name, shortId: id.slice(0, 8) }
@@ -550,6 +556,7 @@ class BoardView implements vs.WebviewViewProvider {
       terminal.show()
       terminal.sendText('claude --resume ' + id)
     } catch {
+      failed()
       this.reopening.delete(id) // as a failed tab open: the next click tries again
       vscode.window.setStatusBarMessage(`Could not open ${name || session.shortId}.`, 5000)
     }
