@@ -88,7 +88,7 @@ def test_columns_stack_then_sit_three_abreast():
     css = (PAGE / 'style.css').read_text(encoding='utf-8')
     assert '.columns { display: grid; grid-template-columns: minmax(0, 1fr);' in css
     wide = css[css.index('@media (min-width: 720px)'):]
-    assert '.columns { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }' in wide
+    assert '.columns { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-5); }' in wide
     assert '.column.done { order: -1; }' in wide
     # app.ts opens the Done fold at the same width the columns sit side by side.
     assert "const WIDE = '(min-width: 720px)'" in (PAGE / 'app.ts').read_text(encoding='utf-8')
