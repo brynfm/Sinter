@@ -43,6 +43,8 @@ description: Run only the tests a change can affect: the testing skill's map, pl
 - Rust `-p` measured: shared system-bindings crate lost features other crates add, it and dependents recompiled, test binary hash differed from the workspace build's. Cargo's feature-unification setting gave the same hash as without it: not honoured on stable -> compile `--workspace`, run selected binaries; one build for all targets (a native desktop app, cargo 1.99 stable, 2026-10-30).
 - vitest 5 dropped `--findRelatedTests` -> `vitest related <file> --run` (no watch) (a public marketplace web app,
   2026-11).
+- A test that SKIPs when its optional tool is missing exits 0 -> recorded pass -> REUSED after the tool is installed:
+  key the tool's version in `tool_versions` ([shellcheck](shellcheck.md); a server platform repo, 2026-12).
 
 ## Proven by
 

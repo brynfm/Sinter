@@ -74,7 +74,7 @@ missing here = not packed; say so, never guess its content.
      login or raw HTTP beside a Dash app: [flask-routes](pieces/flask-routes.md) (the Dash entries are not in this
      pack).
    - Gates and test selection: [gate-scripts](pieces/gate-scripts.md), [test-selection](pieces/test-selection.md)
-     (both lean on the testing skill).
+     (both lean on the testing skill); shell script lint: [shellcheck](pieces/shellcheck.md).
    - Tools for Claude Code, scripts and CLIs: [python-stdlib-cli](pieces/python-stdlib-cli.md),
      [electron-node-tests](pieces/electron-node-tests.md),
      [typescript-committed-js](pieces/typescript-committed-js.md),

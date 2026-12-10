@@ -10,7 +10,10 @@ Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, 
 3. `paths` = the target's own files. `inputs` = files outside it that its tests read or import: grep the tests for
    parent paths, `require(`, imports, fixtures. A doc a test reads goes in that target's `paths`/`inputs`, never
    `no_tests`. A gitignored file never keys an id or selects a target: a test reading one -> un-ignore it, or carry
-   its version in `tool_versions`/`env_keys`.
+   its version in `tool_versions`/`env_keys`. A test that skips when an optional tool is missing: add a
+   `tool_versions` command printing the tool's version, or `none` when missing (found the way the test finds it):
+   installing it changes every id, so the skipped pass is never reused. A JUnit report of only skipped tests passes
+   but is never reused.
 4. Dependents: derive where the stack can (`cargo metadata`, package manifests' dependencies, `.uplugin` `Plugins`
    arrays: a dependency's paths join the dependent's `inputs`); hand-write else, one line in the map's commit message
    says how. Cargo workspace: `cargo test -p` resolves features for the chosen packages only, so a subset can build
@@ -45,6 +48,9 @@ Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, 
    `inputs` only wait for the full tier; give its cheap drift check (pins, lists) a target of its own.
    A catch-all target (the tests no named target claims) takes `"fallback": true`: a changed path selects it
    only when no other target matches that path; its paths still count as mapped.
+   A check every change needs (secret scan, licence header) takes `"always": true`: any changed path in its `paths`
+   (default all) selects it; it never counts as mapping a path, so check-map still lists unmapped files. Never
+   `paths: ["**"]` for this.
 9. CLAUDE.md "Done"/gates lines: targeted per task (`testing.py run --since <BASE>`), full at key gates
    (`testing.py run --full`), the record replaces re-runs.
 10. A project with its own router (a gate script that picks gates from the change) keeps it: the map names its gate

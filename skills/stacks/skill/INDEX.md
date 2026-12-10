@@ -81,6 +81,7 @@
 - [python](pieces/python.md) piece, proven: Python: proven language for local apps, data work, tools that run anywhere, editor scripts.
 - [rust](pieces/rust.md) piece, tried: Rust: new tools or apps doing heavy work in their own loops, always-running or instant-start programs, a single binary.
 - [shared-tree-sessions](pieces/shared-tree-sessions.md) piece, proven: Several Claude sessions in one git working tree and index: commit by pathspec, never stash, where isolated builds are costly.
+- [shellcheck](pieces/shellcheck.md) piece, tried: Lint every shell script as a project test: shellcheck found by env, PATH or the Python user scripts dir, SKIP when missing, its version keys reuse.
 - [sqlite-sqlalchemy-alembic](pieces/sqlite-sqlalchemy-alembic.md) piece, proven: SQLite WAL + SQLAlchemy 2 ORM + Alembic behind a repository layer; schema kept Postgres-portable.
 - [test-selection](pieces/test-selection.md) piece, tried: Run only the tests a change can affect: the testing skill's map, plus per-stack selectors (pytest, nextest, vitest, jest).
 - [visual-review](pieces/visual-review.md) piece, tried: Visual checks that cost little: numeric and text checks first, then a cropped or downscaled image, sheets judged by a short agent that returns words.

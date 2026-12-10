@@ -90,6 +90,24 @@ def test_ids_ignore_no_tests_paths(repo, simple_map):
     assert after_targets == targets
 
 
+def test_an_always_target_leaves_the_full_id_alone(repo, simple_map):
+    """j294: an always `**` target counts no path for the full id: a docs change keeps it, its own id moves."""
+    data = simple_map()
+    repo.write_map(data)
+    repo.write('a/x.py')
+    repo.write('docs/guide.md', 'one\n')
+    repo.commit()
+    plain = testing.load_config(repo.path)
+    data['targets'].append({'name': 'scan', 'command': ['{python}', '-c', 'pass'], 'always': True})
+    repo.write_map(data)
+    full, targets, entries = _ids(repo)
+    assert full == testing.full_id(plain, entries, testing.extras_text(plain, repo.path))
+    repo.write('docs/guide.md', 'two\n')
+    after_full, after_targets, _ = _ids(repo)
+    assert after_full == full and after_targets['a'] == targets['a']
+    assert after_targets['scan'] != targets['scan']
+
+
 def test_a_doc_in_a_targets_paths_keys_its_id(repo, simple_map):
     """Selection puts a target's paths before no_tests; the ids follow the same order, so a doc a test reads (in its
     paths, under a no_tests glob) is selected AND changes the ids: never a reuse of a run on the old doc."""

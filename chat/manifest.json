@@ -165,7 +165,7 @@
         "skills/stacks/skill/stacks/unreal-multiplayer-game.md": "67ed3d34ee458c3ab2cd897d0bee0b8d689d25ea8317f4eabce3bfab65ee7200",
         "skills/stacks/skill/pieces/encrypted-archive-backup.md": "c8534d0cd56b28138087870fccce59661527aec79434f0d912fe4f2f322b171d",
         "skills/stacks/skill/pieces/gate-scripts.md": "e9338fb1e53ca3448d85e9da9d21c70e9b7f1fc5923cf7ae576ffa8016891d1d",
-        "skills/stacks/skill/pieces/test-selection.md": "09cc745c3a16bd1ff771a1724856b64668807fd7ccf99c582144ac88ea7c27b4",
+        "skills/stacks/skill/pieces/test-selection.md": "8664b425a2b9cfbd0586359826790ad0d7425b932a2ad3db44807373185e3ac9",
         "skills/stacks/skill/pieces/vercel.md": "bdfe9dc906436d78fa5850ef08ed397bdd01af108e76894e34a9152080e162ca",
         "skills/stacks/skill/pieces/pwa.md": "90a5643e967c55da4f140ec5db52ca2a191356dee1a230d23fc5c27afa4a75f0",
         "skills/stacks/skill/pieces/electron.md": "8c6befb62eb009840525253cb74fbdf69b5a1577c11d4d03bee80245aff7feba",
@@ -445,6 +445,11 @@
           "why": "a model server on the user's own machine, set up through Sinter's scripts for Pi: nothing chat can run"
         },
         {
+          "path": "pieces/shellcheck.md",
+          "source": "skills/stacks/skill/pieces/shellcheck.md",
+          "action": "copy"
+        },
+        {
           "path": "pieces/sqlite-sqlalchemy-alembic.md",
           "source": "skills/stacks/skill/pieces/sqlite-sqlalchemy-alembic.md",
           "action": "copy"
@@ -706,7 +711,7 @@
       "variant_of": "skills/testing/skill/SKILL.md",
       "pins": {
         "skills/testing/skill/SKILL.md": "e6cc6875b4d8bb6c81794332cfc8decb4b5e7955220fcab2ada99139059af0db",
-        "skills/testing/skill/adopt.md": "c4d8761116552a61c4196862265ce0a70cc133cfa1957350b3eef2d6690f2e59"
+        "skills/testing/skill/adopt.md": "5fb5d0642485175b3de27691d48ae8206b77d2121c2bd7440a005448ac513cfb"
       },
       "files": [
         {

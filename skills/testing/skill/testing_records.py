@@ -309,9 +309,11 @@ def rebuild_status(folder: Path, config: Config | None, root: Path, now: datetim
 # --- reuse: the passed record a run may stand on ---------------------------------------------------------------------
 
 def _young_passes(config: Config, records: Sequence[Mapping[str, Any]], now: datetime) -> list[Mapping[str, Any]]:
-    """Passed run lines younger than reuse_max_age_hours, latest first."""
+    """Passed run lines younger than reuse_max_age_hours, latest first. An all-skipped pass (an optional tool missing)
+    proves nothing: never reused, so the tool, once installed, runs."""
     limit = timedelta(hours=config.reuse_max_age_hours)
     return [r for r in reversed(records) if r.get('kind') == 'run' and r.get('passed') is True
+            and r.get('reason') != 'all skipped'
             and (moment := parse_time(r.get('time'))) is not None and -CLOCK_SKEW <= now - moment < limit]
 
 
