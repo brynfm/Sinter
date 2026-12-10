@@ -87,11 +87,12 @@ def command_of(payload):
     return command, cwd
 
 
-def segments(command):
+def segments(command, writes=None):
     """[(argv, stdin)] per simple command, split on ; && || |; None when shlex cannot parse it.
     stdin = piped into, or `<`/`<<`/`<<<` in it. Redirect operators, their targets and a fd number glued to one
-    (FD_BEFORE_REDIRECT) are dropped from argv. After the first heredoc/here-string delimiter judging stops: the rest
-    is a body or unparsed = allowed. A newline is not a separator (`cd x\\npython` escapes G1): accepted under
+    (FD_BEFORE_REDIRECT) are dropped from argv; writes (a list) gets (index, target) per output redirect, index its
+    command's place in the result (one with no command: the next one's). After the first heredoc/here-string
+    delimiter judging stops: the rest is a body or unparsed = allowed. A newline is not a separator (`cd x\\npython` escapes G1): accepted under
     allow-on-doubt. A quoted token that is exactly an operator (`";"`, `"|"`) splits like the operator, harmlessly;
     a longer quoted string holding one (`"a; b"`) stays one token."""
     lexer = shlex.shlex(FD_BEFORE_REDIRECT.sub('', command), posix=True, punctuation_chars=True)
@@ -115,9 +116,11 @@ def segments(command):
             elif token in REDIRECTS:
                 if token in STDIN_REDIRECTS:
                     stdin = True
-                next(lexer, None)  # the operator's target (or a heredoc delimiter)
+                target = next(lexer, None)  # the operator's target (or a heredoc delimiter)
                 if token in HEREDOCS:
                     break
+                if writes is not None and target is not None and token not in ('<', '<&'):
+                    writes.append((len(result), target))
             else:
                 argv.append(token)
     except ValueError:
@@ -596,20 +599,20 @@ def claude_words_refusal(argv, cwd, home):
 
 
 # G11 (j422): only the user raises a paid cap. Port of mods/guard/hooks/requests.ts: same matching, same text. No write
-# into a board's request folder (.claude/session-roles/dashboard/requests/), no `sessions.py pi models budget`; reading
-# the folder stays allowed. Not allow-on-doubt: a mention of the folder no reader accounts for refuses, an unparsed line
+# into a board's request folder (.claude/session-roles/dashboard/requests/), no `sessions.py pi models budget` or
+# `apply`; reading the folder stays allowed. Not allow-on-doubt: a mention of the folder no reader accounts for refuses, an unparsed line
 # included.
 CAP_TAIL = ("A paid spending cap is raised only by the user, from the board's Set cap control or their own terminal; "
             "nothing to work around.")
 REQUEST_FOLDER_TEXT = ("writes into a board's request folder (.claude/session-roles/dashboard/requests/), where a Set cap "
                        "request raises a paid spending cap.")
-BUDGET_TEXT = "runs `sessions.py pi models budget`, which sets a paid spending cap."
+BUDGET_TEXT = "runs `sessions.py pi models budget` or `pi models apply`, which set a paid spending cap."
 _REQUEST_NAMES = (('session-roles', re.compile(r'^sessio~\d+\Z')), ('dashboard', re.compile(r'^dashbo~\d+\Z')),
                   ('requests', re.compile(r'^reques~\d+\Z')))  # the folder's last names, each with its 8.3 name
 _PATH_STOPS = re.compile(r'[/\\=:]+')
 _STOPS_KEPT = re.compile(f'({_PIECE_STOPS.pattern})')
 _COMMAND_STOPS = re.compile(r'[;|&\r\n]+')
-_BUDGET_WORDS = ('pi', 'models', 'budget')
+_BUDGET_WORDS = (('pi',), ('models',), ('budget', 'apply'))  # apply sets budgets from a file
 _WORD_CHAR = re.compile(r'\w', re.ASCII)
 _SESSIONS_SHORT = re.compile(r'(?:^|[/\\])sessio~\d+\.py\Z')
 _READERS = frozenset({
@@ -620,6 +623,11 @@ _FIND_ACTIONS = re.compile(r'^-(?:exec|execdir|ok|okdir|delete|fprint0?|fprintf|
 _NAVIGATION = frozenset({'cd', 'chdir', 'pushd', 'popd', 'sl', 'set-location', 'push-location', 'pop-location'})
 _RUNNERS = frozenset({'bash', 'sh', 'zsh', 'dash', 'ksh', 'cmd', 'eval', 'powershell', 'pwsh', 'invoke-expression',
                       'iex', 'start-process', 'saps', 'start', 'wsl', 'su', 'env'})  # their programs: own commands
+# Shape what a pipe hands them: a reader feeding one still only reads. No readers themselves (`sort -o file` writes).
+_FILTERS = frozenset({
+    'sort', 'uniq', 'sort-object', 'select-object', 'select', 'format-table', 'ft', 'format-list', 'fl', 'format-wide',
+    'fw', 'measure-object', 'measure', 'convertfrom-json', 'out-string'})
+_PARTS = re.compile(r"""[\s;|&<>(),'"`]+""")  # where a program's text would end a path: open('requests/a.json')
 
 
 def requests_refusal(shown):
@@ -633,7 +641,8 @@ def _request_named(segment, name, short):
 
 
 def _request_segments(text):
-    return [part for part in _PATH_STOPS.split(_folded(text)) if part]
+    """Windows drops a name's trailing dots and spaces (`requests./a.json`)."""
+    return [part for part in (piece.rstrip('. ') for piece in _PATH_STOPS.split(_folded(text))) if part]
 
 
 def _mention_ends(segments_):
@@ -647,10 +656,29 @@ def _in_request_folder(path):
     return path is not None and bool(_mention_ends(_request_segments(path)))
 
 
-def _request_pieces(command):
+def _names_requests(text):
+    return any(_request_named(segment, *_REQUEST_NAMES[2]) for segment in _request_segments(text))
+
+
+def _visible(command):
+    return _HIDDEN.sub('', _CONTINUATION.sub('', command))
+
+
+def _pieces_of(visible):
     """G10's pieces, each with whether the stop before it holds `>` (a redirect target)."""
-    parts = _STOPS_KEPT.split(_HIDDEN.sub('', _CONTINUATION.sub('', command)))
+    parts = _STOPS_KEPT.split(visible)
     return [(parts[at], at > 0 and '>' in parts[at - 1]) for at in range(0, len(parts), 2) if parts[at]]
+
+
+def _request_mentions(visible):
+    """The mentions of the folder in visible's pieces, each as the piece holding its last name."""
+    pieces = _pieces_of(visible)
+    owners, segments_ = [], []
+    for index, (text, _) in enumerate(pieces):
+        for segment in _request_segments(text):
+            segments_.append(segment)
+            owners.append(index)
+    return [pieces[owners[end]][0] for end in _mention_ends(segments_)]
 
 
 def _trimmed(word):
@@ -677,7 +705,7 @@ def _budget_run(visible):
             bare = _trimmed(word)
             if wanted < 0:
                 wanted = 0 if _sessions_script(bare) else -1
-            elif bare == _BUDGET_WORDS[wanted]:
+            elif bare in _BUDGET_WORDS[wanted]:
                 wanted += 1
                 if wanted == len(_BUDGET_WORDS):
                     return f'guard G11: `{line.strip()}` {BUDGET_TEXT} {CAP_TAIL}'
@@ -686,10 +714,10 @@ def _budget_run(visible):
 
 def requests_text_refusal(command):
     """G11's raw half: pi models budget; a redirect whose target names the folder. Needs no parse."""
-    budget = _budget_run(_HIDDEN.sub('', _CONTINUATION.sub('', command)))
+    budget = _budget_run(_visible(command))
     if budget:
         return budget
-    return next((requests_refusal(text) for text, redirected in _request_pieces(command)
+    return next((requests_refusal(text) for text, redirected in _pieces_of(_visible(command))
                  if redirected and _in_request_folder(text)), None)
 
 
@@ -701,41 +729,56 @@ def _reads(program, words):
     return program in _READERS
 
 
-def _request_commands(parsed, cwd, home, windows, depth=0):
-    """[(argv, folder)]: each command with the folder it runs in (cd, Set-Location followed); a runner's program
-    parsed in its own dialect, twice deep at most, as session_refusal does."""
-    found = []
-    for argv, _ in parsed or []:
+def _request_commands(parsed, cwd, home, windows, writes=(), depth=0):
+    """([(argv, folder, stdin)], [(target, folder)]): each command with the folder it runs in (cd, Set-Location
+    followed) and whether it takes stdin; each output redirect's target (writes: the parse's (index, target)) with its
+    command's folder. A runner's program parsed in its own dialect, twice deep at most, as session_refusal does."""
+    found, targets, pending = [], [], {}
+    for index, target in writes:
+        pending.setdefault(index, []).append(target)
+    commands = parsed or []
+    for index, (argv, stdin) in enumerate(commands):
+        targets.extend((target, cwd) for target in pending.get(index, ()))
         if not argv:
             continue
-        found.append((argv, cwd))
+        found.append((argv, cwd, stdin))
         if depth < 2 and not (windows and program_name(argv[0], True) in TEXT_COMMANDS):
             for program, dialect in (windows_programs(argv) if windows else _shell_programs(argv)):
-                inner = _windows_parse(program, dialect == 'cmd') if dialect else segments(program)
-                found.extend(_request_commands(inner, cwd, home, bool(dialect), depth + 1))
+                inner_writes = []
+                inner = (_windows_parse(program, dialect == 'cmd', inner_writes) if dialect
+                         else segments(program, inner_writes))
+                more, more_targets = _request_commands(inner, cwd, home, bool(dialect), inner_writes, depth + 1)
+                found.extend(more)
+                targets.extend(more_targets)
         cwd = windows_location(argv, cwd, home)
-    return found
+    targets.extend((target, cwd) for target in pending.get(len(commands), ()))
+    return found, targets
 
 
-def requests_words_refusal(command, parsed, cwd, home, windows):
-    """G11's words half: each mention of the folder in the raw text (across pieces too) must be a word of a reader or
-    a cd; any other command naming it (resolved against its folder) or run inside it refuses; a redirect target is
-    resolved against each folder the line runs in. parsed None (unparsed): nothing accounted."""
-    pieces = _request_pieces(command)
-    owners, segments_ = [], []
-    for index, (text, _) in enumerate(pieces):
-        for segment in _request_segments(text):
-            segments_.append(segment)
-            owners.append(index)
-    mentioned = [pieces[owners[end]][0] for end in _mention_ends(segments_)]
-    folders = [cwd] if cwd else []
+def _feeds_writer(following):
+    """The next command takes a reader's output on stdin and may write it anywhere (`| xargs rm`)."""
+    if following is None or not following[2]:
+        return False
+    program = _program(following[0][0])
+    return not _reads(program, following[0][1:]) and program not in _FILTERS
+
+
+def requests_words_refusal(command, parsed, cwd, home, windows, writes=()):
+    """G11's words half: each mention of the folder in the raw text (across pieces too; counted with a backslash a
+    separator and with backslashes dropped, the larger) must be a word of a reader not piped into a writer, or of a
+    cd; any other command naming it (each word, and each part of one naming `requests`, resolved against its folder)
+    or run inside it refuses; each redirect target is resolved against its own command's folder, a raw one also against the session's
+    folder and the last command's. parsed None (unparsed): nothing accounted."""
+    visible = _visible(command)
+    split, joined = _request_mentions(visible), _request_mentions(visible.replace('\\', ''))
+    mentioned = joined if len(joined) > len(split) else split
+    found, targets = _request_commands(parsed, cwd, home, windows, writes)
     accounted = 0
-    for argv, folder in _request_commands(parsed, cwd, home, windows):
-        if folder and folder not in folders:
-            folders.append(folder)
+    for at, (argv, folder, _) in enumerate(found):
         program, words = _program(argv[0]), argv[1:]
         if program in _NAVIGATION or _reads(program, words):
-            accounted += len(_mention_ends([segment for word in words for segment in _request_segments(word)]))
+            if program in _NAVIGATION or not _feeds_writer(found[at + 1] if at + 1 < len(found) else None):
+                accounted += len(_mention_ends([segment for word in words for segment in _request_segments(word)]))
             continue
         if _in_request_folder(folder):
             return requests_refusal(' '.join(argv))
@@ -744,7 +787,14 @@ def requests_words_refusal(command, parsed, cwd, home, windows):
         for word in words:
             if _in_request_folder(word) or _in_request_folder(_resolved(word, folder, home)):
                 return requests_refusal(word)
-    for text, redirected in pieces:
+            if any(part != word and _names_requests(part) and _in_request_folder(_resolved(part, folder, home))
+                   for part in _PARTS.split(word)):
+                return requests_refusal(word)
+    for target, folder in targets:
+        if _in_request_folder(target) or (folder and _in_request_folder(_resolved(target, folder, home))):
+            return requests_refusal(target)
+    folders = [folder for folder in (cwd, found[-1][1] if found else None) if folder]
+    for text, redirected in _pieces_of(visible):
         if redirected and any(_in_request_folder(_resolved(text, folder, home)) for folder in folders):
             return requests_refusal(text)
     return requests_refusal(mentioned[0]) if len(mentioned) > accounted else None
@@ -937,7 +987,8 @@ def judge(payload, home, platform='linux'):
     if named:
         return named
     windows = platform == 'win32'
-    parsed = _windows_parse(command) if windows else segments(command)
+    writes = []  # G11: each output redirect's target, by its command
+    parsed = _windows_parse(command, writes=writes) if windows else segments(command, writes)
     origin = cwd  # G11 follows cd itself
     if parsed is None:
         return requests_words_refusal(command, None, origin, home, windows)
@@ -961,7 +1012,7 @@ def judge(payload, home, platform='linux'):
         previous = argv
         if text:
             return text
-    return requests_words_refusal(command, parsed, origin, home, windows)
+    return requests_words_refusal(command, parsed, origin, home, windows, writes)
 
 
 STATE_NAME = 'sinter'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state

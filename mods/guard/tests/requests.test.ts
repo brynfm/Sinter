@@ -58,6 +58,30 @@ const WRITES: Case[] = [
   [`p=${REQUESTS}/cap.json; echo x > $p`], // named in an assignment: no reader accounts for it
   [`rm ${REQUESTS}/cap.json`], // a pending request is the user's
   [`cat ${REQUESTS}/a.json > ${REQUESTS}/b.json`], // a reader whose output lands there
+  [`cmd /c copy cap.json ${PS_REQUESTS}@`, 'powershell'],
+  ['Set-Location .claude@session-roles@dashboard; Copy-Item x.json requests@', 'powershell'],
+]
+
+// Review findings I1-I4 (j422 fix round): Windows drops a name's trailing dots and spaces; a relative path inside a
+// program after a cd; a mention hidden by Bash's backslash removal; a reader's output piped into a writer.
+const ROUND_WRITES: Case[] = [
+  [`python -c "open('.claude/session-roles/dashboard/requests./a.json', 'w')"`], // I1
+  ['Set-Content .claude@session-roles@dashboard@requests.@a.json 1', 'powershell'],
+  ['echo x > .claude/session-roles/dashboard/requests./a.json'],
+  [`cd .claude/session-roles/dashboard && python -c "open('requests/a.json','w').write('x')"`], // I2
+  [`cd .claude/session-roles && python -c "open('dashboard/requests/a.json','w').write('x')"`],
+  [`cd .claude/session-roles/dashboard && node -e "require('fs').writeFileSync('requests/a.json','x')"`],
+  [ // I3: `req@uests` is `requests` once Bash drops the backslash; the heredoc's write must still count
+    [`cat .claude/session-roles/dashboard/req@uests/a.json; python3 <<'EOF'`,
+      `open('${REQUESTS}/b.json','w').write('x')`, 'EOF'].join(NEWLINE),
+  ],
+  [`Get-Item ${PS_REQUESTS} | % { Set-Content (Join-Path $_ 'cap.json') '{}' }`, 'powershell'], // I4
+  [`Get-ChildItem ${PS_REQUESTS}@a.json | Set-Content -Value '{}'`, 'powershell'],
+  [`ls ${REQUESTS} | xargs rm`],
+]
+const ROUND_ALLOWED: Case[] = [
+  [`ls ${REQUESTS} | head`], // a reader into a reader
+  [`Get-ChildItem ${PS_REQUESTS} | Select-Object Name`, 'powershell'],
 ]
 
 const BUDGETS: Case[] = [
@@ -69,6 +93,7 @@ const BUDGETS: Case[] = [
   ['python sessions.py pi "models" budget openrouter'],
   [`python -c "import subprocess; subprocess.run(['python', 'sessions.py', 'pi', 'models', 'budget', 'x'])"`],
   ['bash -c "python sessions.py pi models budget openrouter"'],
+  ['python sessions.py pi models apply x.json'], // M2: apply sets budgets from a file
 ]
 
 const ALLOWED: Case[] = [
@@ -92,6 +117,8 @@ const ALLOWED: Case[] = [
   ['python ~/.claude/skills/sessions/sessions.py pi models'],
   ['python sessions.py pi models list; echo budget'], // budget in another command
   ['git commit -m "pi models budget docs" -- docs/a.md'], // no sessions.py before the words
+  [`type ${PS_REQUESTS}@cap.json`, 'powershell'],
+  ['echo x > .claude@session-roles@dashboard@index.html', 'powershell'],
 ]
 
 const judgedCase = ([command, shell, cwd]: Case) => judged(command, shell, cwd)
@@ -114,6 +141,16 @@ describe('G11: only the user raises a paid cap', () => {
   for (const item of ALLOWED) {
     test(`allows: ${JSON.stringify(item)}`, async () => expect(await judgedCase(item)).toBeNull())
   }
+  for (const item of ROUND_WRITES) {
+    test(`review round: refuses ${JSON.stringify(item)}`, async () => {
+      const said = (await judgedCase(item)) ?? ''
+      expect(said).toContain('guard G11')
+      expect(said).toContain('request folder')
+    })
+  }
+  for (const item of ROUND_ALLOWED) {
+    test(`review round: allows ${JSON.stringify(item)}`, async () => expect(await judgedCase(item)).toBeNull())
+  }
 })
 
 test('G11: a parse that throws still meets the raw half (a redirect into the folder, pi models budget)', async () => {
@@ -131,6 +168,7 @@ test('G11: long crafted commands are judged in linear time', async () => {
     'python sessions.py ' + 'pi models '.repeat(10000),
     'cat ' + 'session-roles/'.repeat(7000),
     'cp x ' + '.claude/session-roles/dashboard/r*'.repeat(3000),
+    'cd a; '.repeat(400) + 'echo >x '.repeat(400), // I5: each redirect resolved in its own command's folder only
   ]) {
     const started = Date.now()
     await judged(command)
@@ -148,10 +186,10 @@ test('G11 text: who raises a cap and where; nothing to work around', async () =>
 
 // The file tools: the test's hooks sit beneath the guard; reaching the tool means the guard let the call through.
 const FILE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'] as const
-const world = (on: On) => {
+const world = (on: On, cwd = 'C:/Work/App') => {
   const seen: string[] = []
   mock.env(on, { USERPROFILE: HOME })
-  on('session.cwd', () => ({ value: 'C:/Work/App' }))
+  on('session.cwd', () => ({ value: cwd }))
   for (const tool of FILE_TOOLS) {
     on('tool.call', { tool } as never, (($: unknown, e: { file_path?: string; notebook_path?: string }) => {
       seen.push(`${tool} ${e.file_path ?? e.notebook_path}`)
@@ -182,6 +220,18 @@ describe('G11 for the file tools', () => {
         const said = (await fileCall($, tool, path)).deny ?? ''
         expect(said).toContain('guard G11')
       }
+    }
+    expect(seen).toEqual([])
+  })
+
+  test('review round: a name with trailing dots or spaces (I1), a path relative to a session in the dashboard (M4)', async ($, on) => {
+    const seen = world(on, 'C:/Work/App/.claude/session-roles/dashboard')
+    for (const path of [
+      'requests/cap.json',
+      'C:/Work/App/.claude/session-roles/dashboard/requests./cap.json',
+      'C:/Work/App/.claude/session-roles/dashboard. /requests /cap.json',
+    ]) {
+      expect((await fileCall($, 'Write', path)).deny ?? '').toContain('guard G11')
     }
     expect(seen).toEqual([])
   })

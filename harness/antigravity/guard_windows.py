@@ -58,12 +58,12 @@ class CalledWord(str):
     """The first word of a command a call operator (`&`) opened: `& $env:X` runs it, `$env:X` alone prints it."""
 
 
-def _windows_parse(command, cmd=False):
+def _windows_parse(command, cmd=False, writes=None):
     """[(argv, piped)] per simple command of a PowerShell/cmd line; None when a quote is left open. Split on ; && ||
     | & and a newline; a leading `&` is dropped (the word is a CalledWord); piped = fed by `|` or `<`. Quotes: "" with
     backtick escape, '' ; backslash is plain; `#` and `<# #>` comment; redirects (`> f`, `2>&1`, `*>> f`, `a>f`) are
     dropped with their target; braces and parentheses stay in words. cmd: cmd's line, where `#` and `<#` are plain
-    (T3-N4)."""
+    (T3-N4). writes (a list) gets (index, target) per output redirect, index its command's place in the result."""
     result = []
     argv = []
     token = []
@@ -73,6 +73,8 @@ def _windows_parse(command, cmd=False):
         nonlocal token, started, quoted, skip_target, called
         if started:
             if skip_target:
+                if skip_target == 'out' and writes is not None:
+                    writes.append((len(result), ''.join(token)))
                 skip_target = False
             else:
                 word = ''.join(token)
@@ -135,11 +137,13 @@ def _windows_parse(command, cmd=False):
             else:
                 end_token()
             reads_file = reads_file or char == '<'
+            operators = index
             while index < size and command[index] in '<>':
                 index += 1
+            writing = '>' in command[operators:index]
             merge = re.match(r'&\d+', command[index:])  # `2>&1`: no target word
             index += merge.end() if merge else 0
-            skip_target = not merge
+            skip_target = False if merge else ('out' if writing else 'in')
         elif char in ' \t':
             end_token()
             index += 1

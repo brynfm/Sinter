@@ -3,6 +3,7 @@ Case lists ported from mods/guard/tests/rules.test.ts (G1) and drivesearch.test.
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -755,6 +756,7 @@ G11_WRITES_POSIX = [
     'cd .claude/session-roles/dashboard && cp ~/cap.json requests/',  # a relative word, resolved after the cd
     'cd .claude/session-roles/dashboard && echo x > requests/cap.json',  # a relative redirect target
     f'''cd {REQUESTS} && python -c "open('cap.json', 'w')"''',  # a writer run inside the folder
+    '''python -c "from pathlib import Path; (Path('.claude/session-roles/dashboard') / 'requests' / 'c.json').write_text('1')"''',
     'echo x > .Claude/Session-Roles/Dashboard/Requests/cap.json',  # any case
     'echo x > .claude/session-roles/x/../dashboard/requests/cap.json',  # `..` folded
     'echo x > CLAUDE~1/SESSIO~1/DASHBO~1/REQUES~1/cap.json',  # 8.3 short names
@@ -776,6 +778,8 @@ G11_BUDGETS = [
     'python "C:/Users/Robin/.claude/skills/sessions/sessions.py" pi models budget openrouter',
     'py -3 sessions.py pi models budget openrouter', 'python sessions.py pi "models" budget openrouter',
     '''python -c "import subprocess; subprocess.run(['python', 'sessions.py', 'pi', 'models', 'budget', 'x'])"''',
+    './sessions.py pi models budget openrouter', 'bash -c "python sessions.py pi models budget openrouter"',
+    'python sessions.py pi models apply x.json',  # M2: apply sets budgets from a file
 ]
 G11_ALLOWED_POSIX = [
     f'cat {REQUESTS}/cap.json', f'ls {REQUESTS}', f'ls -la {REQUESTS}/ 2>/dev/null', f'head -n 5 {REQUESTS}/cap.json',
@@ -843,10 +847,61 @@ def test_g11_raw_half_denies_without_the_windows_dialect(home, monkeypatch):
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
 def test_g11_long_crafted_commands_are_linear(platform, home):
     for command in ('echo x > ' + 'session-roles/dashboard/' * 4000, 'python sessions.py ' + 'pi models ' * 10000,
-                    'cat ' + 'session-roles/' * 7000, 'cp x ' + '.claude/session-roles/dashboard/r*' * 3000):
+                    'cat ' + 'session-roles/' * 7000, 'cp x ' + '.claude/session-roles/dashboard/r*' * 3000,
+                    'cd a; ' * 400 + 'echo >x ' * 400):  # I5: each redirect resolved in its own command's folder
         started = time.perf_counter()
         g10(command, home, platform)
         assert time.perf_counter() - started < 1, command[:30]
+
+
+# Review findings I1-I4 (j422 fix round): Windows drops a name's trailing dots and spaces; a relative path inside a
+# program after a cd; a mention hidden by Bash's backslash removal; a reader's output piped into a writer.
+G11_ROUND_BOTH = [
+    '''python -c "open('.claude/session-roles/dashboard/requests./a.json', 'w')"''',  # I1
+    'Set-Content .claude/session-roles/dashboard/requests./a.json 1', 'echo x > .claude/session-roles/dashboard/requests./a.json',
+    '''cd .claude/session-roles/dashboard && python -c "open('requests/a.json','w').write('x')"''',  # I2
+    '''cd .claude/session-roles && python -c "open('dashboard/requests/a.json','w').write('x')"''',
+    '''cd .claude/session-roles/dashboard && node -e "require('fs').writeFileSync('requests/a.json','x')"''',
+    f'ls {REQUESTS} | xargs rm',  # I4
+]
+G11_ROUND_LINUX = [  # I3: `req@uests` is `requests` once Bash drops the backslash; the heredoc's write must still count
+    f"cat .claude/session-roles/dashboard/req@uests/a.json; python3 <<'EOF'\nopen('{REQUESTS}/b.json','w').write('x')\nEOF",
+]
+G11_ROUND_WINDOWS = [  # I4
+    f"Get-Item {PS_REQUESTS} | % {{ Set-Content (Join-Path $_ 'cap.json') '{{}}' }}",
+    f"Get-ChildItem {PS_REQUESTS}@a.json | Set-Content -Value '{{}}'",
+]
+
+
+@pytest.mark.parametrize('platform, command', [
+    *((platform, command) for command in G11_ROUND_BOTH for platform in ('linux', 'win32')),
+    *(('linux', command) for command in G11_ROUND_LINUX), *(('win32', command) for command in G11_ROUND_WINDOWS)])
+def test_g11_review_round_refuses(platform, command, home):
+    said = g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
+    assert 'guard G11' in said and 'request folder' in said, said
+
+
+@pytest.mark.parametrize('platform, command', [
+    ('linux', f'ls {REQUESTS} | head'), ('win32', f'ls {REQUESTS} | head'),  # a reader into a reader
+    ('win32', f'Get-ChildItem {PS_REQUESTS} | Select-Object Name')])
+def test_g11_review_round_allows_a_reader_into_a_reader(platform, command, home):
+    assert g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
+
+
+def _ts_set(source, name):
+    """The words of `const <name> = new Set([...])` in a mod's source."""
+    found = re.search(rf'const {name} = new Set\(\[(.*?)\]\)', source, re.DOTALL)
+    assert found, name
+    return frozenset(re.findall(r"'([^']*)'", found.group(1)))
+
+
+def test_g11_word_lists_are_the_mods():
+    """M1: one runner, reader, cd and pipe filter list in both guards."""
+    source = (ROOT / 'mods' / 'guard' / 'hooks' / 'requests.ts').read_text(encoding='utf-8')
+    assert _ts_set(source, 'RUNNERS') == guard._RUNNERS
+    assert _ts_set(source, 'READERS') == guard._READERS
+    assert _ts_set(source, 'NAVIGATION') == guard._NAVIGATION
+    assert _ts_set(source, 'FILTERS') == guard._FILTERS
 
 
 def test_g11_texts_are_the_mods():

@@ -438,6 +438,19 @@ def test_tool_call_blocks_on_exit_2(tmp_path, tool):
 
 
 @needs_node
+@pytest.mark.parametrize('tool', ['write', 'edit'])
+def test_a_write_into_a_request_folder_is_refused_bound_or_not(tmp_path, tool):
+    """j422 I6: the write and edit tools meet guard G11 (command.ts judgeWrite) before the fence, in an unbound
+    session too; a write elsewhere goes on. The path is text only: the check never reads the disk."""
+    pi = FakePi(tmp_path)
+    steps = [tool_call(tool, 'a.py'), tool_call(tool, '.claude/session-roles/dashboard/requests/cap.json'),
+             tool_call(tool, 'src/y.py')]
+    first, second, third = pi.run(steps, {'path': PATH_UNBOUND})['results']
+    assert first['result'] is None and third['result'] is None
+    assert second['result']['block'] is True and 'guard G11' in second['result']['reason']
+
+
+@needs_node
 def test_hook_gone_after_load_says_restart(tmp_path):
     """N-M2: the hook file removed under a running Pi (uninstall): Python exits 2, nothing on stdout -> the block says
     restart Pi, then install; exit 2 with text stays the hook's own refusal (test_tool_call_blocks_on_exit_2)."""

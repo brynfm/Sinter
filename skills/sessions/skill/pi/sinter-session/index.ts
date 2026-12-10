@@ -567,6 +567,21 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     }
   }
 
+  // G11 for write and edit (command.ts judgeWrite): no write into a board's request folder, in any session, bound or
+  // not. Fails open, as judgeWrite: the fence after it still runs.
+  async function checkWrite(input: unknown, ctx: unknown): Promise<Block | undefined> {
+    const loaded = await loadGuard();
+    if (typeof loaded === "string") return undefined;
+    const path = typeof input === "object" && input !== null ? (input as Record<string, unknown>).path : undefined;
+    if (typeof path !== "string") return undefined; // the fence refuses a call without a path
+    try {
+      const deny = loaded.check.judgeWrite(cwdOf(ctx), homedir(), path);
+      return deny === null ? undefined : { block: true, reason: ruled(deny) };
+    } catch {
+      return undefined;
+    }
+  }
+
   function take(wakePath: string): boolean {
     for (let tried = 1; ; tried += 1) {
       try {
@@ -748,6 +763,8 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     const name = call?.toolName;
     if (typeof name !== "string") return undefined;
     if (FENCED_TOOLS.has(name)) {
+      const capped = await checkWrite(call?.input, ctx); // G11, bound or not
+      if (capped !== undefined) return capped;
       if (binding === "unbound") return undefined;
       try {
         return fence(call?.input, ctx);
