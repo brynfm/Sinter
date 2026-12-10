@@ -63,6 +63,13 @@ test('stillChoice: the stored Motion choice stands; none stored, the device deci
   assert.equal(page.stillChoice(true, false), true)
 })
 
+test('motion: every duration token is 150ms at most, so a transition is a short fade (j308 P8)', () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'coordinator', 'dashboard', 'style.css'), 'utf8')
+  const durations = [...css.matchAll(/--(fast|mid|slow): ([0-9]+)ms;/g)].map(([, name, ms]) => [name, Number(ms)])
+  assert.deepEqual(durations.map(([name]) => name), ['fast', 'mid', 'slow'])
+  assert.deepEqual(durations.filter(([, ms]) => ms > 150), [])
+})
+
 test('the board page says it can paint dark or light before its style loads', () => {
   const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'coordinator', 'dashboard', 'index.html'), 'utf8')
   assert.ok(html.includes('<meta name="color-scheme" content="dark light">'))

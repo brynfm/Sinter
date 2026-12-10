@@ -108,8 +108,8 @@
 :root {
   --ease: cubic-bezier(0.215, 0.61, 0.355, 1); /* ease-out cubic */
   --fast: 120ms;
-  --mid: 220ms;
-  --slow: 380ms;
+  --mid: 150ms; /* j308 P8: motion is short fades, 150ms at most */
+  --slow: 150ms;
 
   --gutter: 12px; /* the page's side margin; Needs you bleeds across it */
 }
