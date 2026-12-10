@@ -58,12 +58,13 @@ Full depth:
   - Outside services and accounts.
   - How it reaches people.
   - Licence: only when it will be shared, published or open-sourced; asked once.
+    - First the repo, at any depth: a licence already there or other authors in its history (End of phase, item 6 defines both), new project or adopt: no question. The line names the found licence, its file and holder; other authors, no licence and it will be shared: `none yet: relicensing needs the other authors' consent`, plus an Open questions line.
     - Offer the stacks skill's licences piece recommendation for the kind (its table, the closed-source row included), one line why; one reply accepts it.
     - Holder asked with it; the line reads holder: the name the user gives (own, pen or company name); nothing inferred from git config, the OS or accounts.
     - Private: no question; the line is "none (all rights reserved)" and why.
     - Work or client: no open licence unless the employer or client has decided one; they name licence and holder, never Claude or the user alone.
     - Side project on employer time or equipment: one line, ask the employer first, marked not legal advice.
-    - Adopt: a licence already in the repo: recorded, no question; the line names it and its holder.
+    - Companion: the line always in full form (the source's licence id and holder copied, its section cited), never a bare "see"; a gap when the source is silent and it will be shared.
     - One page: no question. User said shared -> the piece's recommendation drafted, marked recommended, holder a placeholder; else none (all rights reserved). Settled in the one correction reply.
   - How we know it works: checks the user can see.
 
@@ -94,7 +95,7 @@ Every new project has a code name and a product name, two separate words, both s
 ## Brought document
 
 - The user's document stays the authority on intent and is never edited, here or by any later step. It sits at `docs/design/source/brief.<ext>` after step 1 (a neutral name: the user's file name may hold the product name; `brief-2.<ext>` and on for more); the Source map keeps its original title.
-- `docs/design/design.md` is the companion, outline `companion`: Names (as the sources give them, or the pair agreed now); In one line; Source map (each source document's path, original title and its sections, one line each); Playback summary; Gap answers, each citing its source section; Who builds it, Features by area, Look and feel, First build and How, each filled only where the source is silent and "see" plus the source section elsewhere (setup reads these); Changes since (what differs from the sources after the playback).
+- `docs/design/design.md` is the companion, outline `companion`: Names (as the sources give them, or the pair agreed now); In one line; Source map (each source document's path, original title and its sections, one line each); Playback summary; Gap answers, each citing its source section; Who builds it, Features by area, Look and feel, First build and How, each filled only where the source is silent and "see" plus the source section elsewhere (setup reads these; How's Licence line always in full form (Method)); Changes since (what differs from the sources after the playback).
 - When `docs/design/design.md` already exists and is the user's own (an adopted repo, or a brought document at that path): never overwrite it. The companion goes to `docs/design/companion.md`, same outline, and every later mention of the design document means that path.
 - Later changes to the product go to the companion's Changes since, never into the source.
 - Full depth on a brought source: the independent review reads the companion and the cited source sections, never the whole source again.
@@ -117,15 +118,21 @@ When step 1's source is gitignored, or the user calls the idea confidential:
    Review brief: "Review the project design document `<path>` (a companion: it and the source sections it cites). Report, never rewrite. Find: contradictions across sections; sections setup reads (Who builds it, Features by area, Look and feel, Scope: first build, How) vague, open or unasked; anything the first build needs that is missing; detail the user never gave. Each finding: section, the problem, why it matters for the first build, one question for the user. Ranked by build impact."
 3. Playback on one screen: each heading with one line. Wait for the user's yes. Then the status line reads `Status: v1 agreed <date>`.
 4. `knowledge.py decide`: one note, decision = the document at v1 at its path. Answers given inside the phase live in the document, not in notes. Later changes: a note each. Chat: no note (no knowledge store); the status line records the yes.
-5. CLAUDE.md "What it is" and `## Names`, README title, one line and `## Licence`: written from the document (confidential: shown first, Confidential). `## Licence` as the template says: `Licence: <SPDX id> (LICENSE)`; Apache-2.0, GPL, AGPL, MPL and CC add `Copyright <year> <holder>.`; two licences: names both (`LICENSES/`); none: `All rights reserved.` (any visibility: no probing). A licence left open (item 6): no section until it is settled.
+5. CLAUDE.md "What it is" and `## Names`, README title, one line and `## Licence`: written from the document (confidential: shown first, Confidential). `## Licence` as the template says:
+   - One id: `Licence: <SPDX id> (LICENSE)`; Apache-2.0, GPL, AGPL, MPL, CC BY and CC BY-SA add `Copyright <year> <holder>.`; MIT, PolyForm-Noncommercial-1.0.0 and CC0-1.0 add nothing (the file carries it, or none applies).
+   - Code and assets: `Code: <id>. Assets: <id>.` (texts in `LICENSES/`), plus the copyright line when either id takes one; assets none: `Assets: all rights reserved.`
+   - none: `All rights reserved.` (any visibility: no probing).
+   - A licence found in the repo: the README names its file (`Licence: <id> (<file>)`, such as `COPYING`); a licence section the README already has (`## License` or `## Licence`) is kept and none added.
+   - A `none yet` line or a licence left open (item 6): no section until it is settled.
 6. Licence files, from the document's Licence line. Never overwrite.
-   - A licence file already there (`LICEN[CS]E*`, `COPYING*`, `LICENSES/`, a manifest licence field) or other authors in the history (adopt.md's Detect): nothing written; the Licence line records what exists.
+   - A licence already there (`LICEN[CS]E*`, `COPYING*`, `LICENSES/`, a manifest licence field) or other authors in the history: nothing written; the Licence line records what exists (Method). Other authors = names in `git shortlog -sne HEAD` (adopt.md's Detect) other than the user's own identities (one person may use several names or addresses: ask when unclear); no commits yet: no authors.
    - One id: shell copy (cp / Copy-Item) of `licences/<SPDX-id>.txt` beside this file to `LICENSE` at the root; never retyped or written from memory, never Read then Write.
      - MIT: then fill its `Copyright (c) <year> <copyright holders>` line (this year, the holder); no second line.
      - PolyForm-Noncommercial-1.0.0: nothing in the text to fill; its Notices clause carries lines beginning `Required Notice:`. `LICENSE` = `Required Notice: Copyright <year> <holder>`, a blank line, then the shipped text appended by shell, unchanged.
-     - Every other id: `LICENSE` stays byte for byte. GPL and AGPL: the id says or-later (`-or-later`); the text is the same for -only and -or-later, unchanged.
-   - `code: <id>; assets: <id or none>`: REUSE layout: `LICENSES/<id>.txt` per id, verbatim shell copies (MIT placeholder kept), no root `LICENSE`. Per-file marking: SPDX headers in files that take comments (step 8's skeleton, kept by the CLAUDE.md rule); a `<file>.license` sidecar for each file that cannot (images, audio, binaries), written when the asset is added. Assets none on a public repo: recommend keeping the assets out of it.
-   - No shipped text for the id. No holder named (no `holder:` in the line, or the one-page placeholder left unfilled). A companion line holding a gap or "see ...". Each: no licence file; one Open questions line naming what is missing; the user decides.
+     - Fills and the notice by bash (`sed -i`; `printf` for the notice lines, then `cat` the text onto them): LF, no BOM. Never PowerShell `>`, `Out-File`, `Set-Content` or `Add-Content`: they change the encoding or line endings.
+     - Every other id: `LICENSE` stays byte for byte. GPL and AGPL: the shipped ids are or-later (`-or-later`); a `-only` id has no shipped text (the no-shipped-text rule below).
+   - `code: <id>; assets: <id or none>`: REUSE layout: `LICENSES/<id>.txt` per id, verbatim shell copies (MIT placeholder kept), no root `LICENSE`. Per-file marking: SPDX headers in files that take comments (step 8's skeleton, kept by the CLAUDE.md rule) and a `<file>.license` sidecar for each licensed asset that cannot (images, audio, binaries), written when the asset is added; both hold the two SPDX lines (Setup reads the document, step 8's licence). Assets none: no sidecar, the README says so; on a public repo recommend keeping the assets out of it.
+   - No shipped text for the id. No holder named (no `holder:` in the line, or the one-page placeholder left unfilled). A Licence line holding a gap (a companion whose source is silent). Each: no licence file; one Open questions line naming what is missing; the user decides.
    - none (all rights reserved): no licence file.
 7. Commit by pathspec, each path named: `docs/design/` (minus gitignored files), `docs/knowledge/` (core and the v1 note), `.claude/rules/knowledge.md`, CLAUDE.md, README.md, `.gitignore`, `.gitattributes`, `LICENSE`, `LICENSES/` (when written). Give the user a markdown link to the document.
 
@@ -135,7 +142,7 @@ When step 1's source is gitignored, or the user calls the idea confidential:
 - `.claude/rules/sessions.md` absent, or without a project part (`## This project` absent, or only a `Declined roles:` line; SKILL.md step 1 writes it without one): an unfinished setup (the SKILL.md survey offers it); code older than the document = an adopt that stopped: `adopt.md` beside this file, at its Design phase (`draft`) or Apply (`v1 agreed`). Present with a project part (an existing Sinter repo offered the phase): a `draft` line = the phase stopped: resume the document only.
 - A resume in a new session: `sessions.py register --note "<what it handles>" --coordinator` first (it takes over when the old holder is not running).
 - `Status: draft (...)`: read `<depth>` and `<k>` from the line, re-read this file and the document, say the size left (Size and pace), and continue at the first open section (Depth). Do not re-ask what the document answers.
-- `Status: v1 agreed`: setup from step 3 (an adopt: Apply). Each step checks its own output first and skips what is done.
+- `Status: v1 agreed`: End of phase items 4-7 first (the v1 note, the CLAUDE.md and README lines, licence files, the commit), each checked and finished where missing; then setup from step 3 (an adopt: Apply, whose one diff holds items 5-6). Each step checks its own output first and skips what is done.
 - Done steps are checked, not redone: never overwrite an existing `docs/design/design.md`, nor any other file that exists.
 
 ## Setup reads the document
@@ -154,5 +161,13 @@ Setup reads the file, never the chat. Each step names the section it reads. The 
 | 8 First plan | Scope: first build; How: how we know it works becomes the gates; licence goes into the manifest; the product name moves into one code source |
 
 Every outline holds In one line, Features by area, Look and feel and How. What differs: one page: Must-do features stands for Features by area (one area unless grouped), First build for Scope: first build; companion: First build for Scope: first build, and a line reading "see" plus a section -> the source section its Source map names. Who builds it: full and companion hold it; one page has none (a small tool): step 3 asks once only if the answer would change the pick, step 6 plans one building session. Picks are written back into How in every outline (the companion's too; Changes since only lists what differs from the source); never the source. Steps never edit the brought document.
+
+Step 8's licence, from the Licence line:
+- The manifest's licence field carries the SPDX id; code and assets: the code id, or `<code id> AND <assets id>` (such as `MIT AND CC-BY-4.0`) when the package ships the assets.
+  - package.json `"license"`; none: `"UNLICENSED"` + `"private": true`.
+  - pyproject.toml `license` + `license-files` (PEP 639, when its build backend supports it: check the backend's docs; else no field; the licence file alone; none: no field).
+  - Cargo.toml `license`; none: no field, `publish = false`.
+  - No manifest: nothing.
+- Licensed: files that take comments open with `SPDX-License-Identifier: <id>` (the file's own licence id: code or assets) and `SPDX-FileCopyrightText: <year> <holder>`; a licensed file that cannot (images, audio, binaries) gets a `.license` sidecar with the same two lines. A rule written into the project's CLAUDE.md Architecture rules keeps them on new files.
 
 The setup session writes the document until step 10 (picks from steps 3 and 4 written back, committed again); then the project manager.

@@ -36,8 +36,8 @@ The run that sends the user to a new code-name folder asks neither; the new run 
    = an unfinished setup (any other `Status:` line: an adopted repo's own document, no resume). Offer to resume: the
    empty-folder steps, done ones checked, not redone (existing files never overwritten); `draft` -> step 2 at the
    first open section, at the depth in the status line (both defined in design-phase.md Depth);
-   `v1 agreed` -> step 3 on; each step checks its own output
-   first. A resume in a new session registers it as the coordinator again (step 1's `register` line; it takes over
+   `v1 agreed` -> design-phase.md End of phase items 4-7 checked first, then step 3 on; each step checks its own
+   output first. A resume in a new session registers it as the coordinator again (step 1's `register` line; it takes over
    when the old holder is not running). Code older than the document (an adopt that stopped):
    `${CLAUDE_SKILL_DIR}/adopt.md` instead, at its Design phase or Apply. A resume skips the two questions below.
 
@@ -136,7 +136,8 @@ design document.
    The stacks skill: a starter stack for this kind of app, or the document's How says why not.
    Ships or is hosted (private too): list the main dependencies' licences from the package manager's metadata
    (unknown stays unknown, never guessed) and flag copyleft against the document's Licence line: GPL or AGPL in a
-   permissive or closed product, AGPL in a hosted service (the stacks skill's licences piece, its traps); a clash ->
+   permissive, source-available or closed product, AGPL in a hosted service (the stacks skill's licences piece, its
+   traps); a clash ->
    Open questions, the user decides.
    Language by the Languages rule (Sinter `rules/languages.md`): where the code runs decides. Code name: not a
    well-known package name in the stack's registry, re-asked only on a clash. Kind unknown at step 1: completes the
@@ -182,12 +183,8 @@ design document.
    left in it (testing skill, adopt step 6). CLAUDE.md "How work is checked" names each gate's one command. Then
    the smallest feature the user can try; the product name moves into one code source (the stack's display-name
    setting, else one constant or string resource); CLAUDE.md `## Names` then points there.
-   The skeleton's manifest carries the Licence line's SPDX id: package.json `"license"` (none: `"UNLICENSED"` +
-   `"private": true`), pyproject.toml `license` + `license-files` (PEP 639, when its build backend supports it: check
-   the backend's docs), pyproject.toml: none, no field; Cargo.toml `license` (none: no field, `publish = false`); no
-   manifest: nothing; licensed: files that take comments open with `SPDX-License-Identifier: <id>` and
-   `SPDX-FileCopyrightText: <year> <holder>`, a `.license` sidecar for each file that cannot (images, audio,
-   binaries), a rule written into the project's CLAUDE.md Architecture rules.
+   The skeleton's manifest carries the Licence line's SPDX id and licensed files their SPDX lines
+   (design-phase.md, Setup reads the document: Step 8's licence).
 9. **Test map:** once the first plan's test gate passes, the testing skill's adopt mode: it writes
    `.claude/tests.json` (targets with their paths, the full command, a budget) and records the first full run. From
    then on: targeted tests while working, the full suite at key gates (Sinter rule `testing`).

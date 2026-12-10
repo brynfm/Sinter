@@ -53,7 +53,7 @@ Status: draft (<depth>), section <k> of <n>
 - Data kept and where: <what is stored, and in which place>
 - Outside services and accounts: <what it depends on beyond itself>
 - How it reaches people: <how a person gets and starts it>
-- Licence: <shared or published: SPDX id, or code: <id>; assets: <id or none>>; holder: <the name the user gives>; <why, one line> | private or work: none (all rights reserved), and why>
+- Licence: <shared or published: <SPDX id> or code: <id>; assets: <id or none>; holder: <the name the user gives>; <why, one line> | private or work: none (all rights reserved), and why>
 - How we know it works: <the checks that prove it, in plain words>
 
 ## Open questions
@@ -98,7 +98,7 @@ Status: draft (<depth>), section <k> of <n>
 - Data kept and where: <one line>
 - Outside services and accounts: <one line>
 - How it reaches people: <one line>
-- Licence: <shared or published: SPDX id, or code: <id>; assets: <id or none>>; holder: <the name the user gives>; <why, one line> | private or work: none (all rights reserved), and why>
+- Licence: <shared or published: <SPDX id> or code: <id>; assets: <id or none>; holder: <the name the user gives>; <why, one line> | private or work: none (all rights reserved), and why>
 - How we know it works: <one line>
 
 ## Open questions
@@ -151,7 +151,7 @@ Status: draft (<depth>), section <k> of <n>
 - Data kept and where: <one line>
 - Outside services and accounts: <one line>
 - How it reaches people: <one line>
-- Licence: <one line where the source is silent; a gap to ask when it will be shared>
+- Licence: <the source's licence in full: <SPDX id>; holder: <name>; its section cited | the source is silent: a gap to ask when it will be shared>
 - How we know it works: <one line>
 
 ## Changes since

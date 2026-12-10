@@ -17,7 +17,7 @@ Read only. Report in plain lines:
 - Folders of docs, specs, plans.
 - Design documents (the SKILL.md survey's candidates).
 - Licence: a `LICEN[CS]E*` or `COPYING*` file at the root, a `LICENSES/` folder, or a manifest licence field (package.json, pyproject.toml, Cargo.toml). Found: reported, nothing asked.
-- Authors: `git shortlog -sne HEAD` (read only; the explicit `HEAD` is required: without a revision the command reads stdin and prints nothing from a tool call).
+- Authors: `git shortlog -sne HEAD` (read only; the explicit `HEAD` is required: without a revision the command reads stdin and prints nothing from a tool call). Other authors = authors other than the user's own identities (one person may use several names or addresses: ask when unclear); no commits yet: no authors (the command fails with no `HEAD`).
 
 ## Design phase
 - Offered after Detect, before Apply: one line, skippable.
@@ -44,7 +44,7 @@ Runs after step 6: the roles are known then.
 One list shown. Tests, backup, security and sessions (step 6) always, not on yes: the full set. The user may decline a piece; a decline is recorded (a session: `sessions.py decline <role>`; another piece: `knowledge.py decide`), never recommended; never the coordinator. Look: on yes.
 - CLAUDE.md: theirs kept; missing template sections appended (`## Names` among them); diff shown. One pointer line to the other agents' rule files when present.
 - Knowledge: the project part (the core ran before the design phase, or runs now when the phase was skipped); existing docs indexed in place.
-- Licence: none found and the user says it is shared (no check of the remote's visibility): the Licence question once (the design document's Licence line when the phase ran); files as `design-phase.md`'s End of phase writes them, shown in this diff; never written unasked. Work or client project: no licence question. History with other authors: say relicensing their code needs their consent; no `LICENSE` written.
+- Licence: none found and the user says it is shared (no check of the remote's visibility): the Licence question once (the design document's Licence line when the phase ran; phase skipped and no licence found: Apply's list asks once whether it will be shared); files and the README section as `design-phase.md`'s End of phase writes them, shown in this diff; never written unasked. Work or client project: no licence question. History with other authors: say relicensing their code needs their consent; no `LICENSE` written.
 - Tests: step 8's gates where none exist, then adopt mode of the test map on the test command.
 - Look (screens): design-systems `check` report; adopt only on yes.
 - Backup (step 7), security (the security session's audit plan), sessions (step 6: the project part, the core and stack sessions): as for a new project.

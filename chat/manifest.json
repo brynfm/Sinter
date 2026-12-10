@@ -789,7 +789,7 @@
       "variant": "chat/skills/new-project/SKILL.md",
       "variant_of": "skills/new-project/skill/SKILL.md",
       "pins": {
-        "skills/new-project/skill/SKILL.md": "5453b35f4e2df3c21af27d29e2c528ee43b1da169ed35639f0d00d4de30306fc",
+        "skills/new-project/skill/SKILL.md": "a7f60b79d820dd8ad58810bb76f44b16b6f3f0e0c277166d8843455316c51f70",
         "skills/new-project/skill/templates/CLAUDE.md": "7495312739b811b12b08fe2770abf9aae8643581bb2c85e3086858eb33f64049",
         "rules/compact-instructions.md": "c716bfb1d4b4978b4487e49843bf3d73d79cfed9d553526e7875d530f27993d1"
       },

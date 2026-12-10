@@ -79,9 +79,16 @@ def test_design_template_how_holds_the_licence_line_in_every_outline():
         licence = next(l for l in how.splitlines() if l.startswith('- Licence:'))
         labels = [l.split(':', 1)[0] for l in how.splitlines() if l.startswith('- ')]
         assert labels[labels.index('- How it reaches people') + 1] == '- Licence', depth
-        if depth == 'companion': assert 'source is silent' in licence
+        # T2 review M1: every placeholder bracket closes, none closes early
+        depths = [licence[:i + 1].count('<') - licence[:i + 1].count('>') for i in range(len(licence))]
+        assert min(depths) >= 0 and depths[-1] == 0, (depth, licence)
+        if depth == 'companion':
+            # final review F2 (T2 review M3): the source's licence copied in full, a gap when it is silent
+            for mark in ("<the source's licence in full: <SPDX id>; holder: <name>; its section cited",
+                         'the source is silent: a gap to ask when it will be shared'):
+                assert mark in licence, (depth, mark)
         else:
-            for mark in ('SPDX id', 'code: <id>; assets: <id or none>>; holder: <the name the user gives>',
+            for mark in ('<SPDX id>', 'code: <id>; assets: <id or none>; holder: <the name the user gives>',
                          'none (all rights reserved)'):
                 assert mark in licence, (depth, mark)
 
@@ -176,8 +183,15 @@ def test_readme_template_holds_the_licence_section():
     lines = (TEMPLATES / 'README.md').read_text(encoding='utf-8').splitlines()
     assert lines.index('## Licence') > lines.index('## Check')
     section = ' '.join(lines[lines.index('## Licence') + 1:])
-    for mark in ('Licence: <SPDX id> (LICENSE)', 'Copyright <year> <holder>.', 'Apache-2.0, GPL, AGPL, MPL and CC',
-                 'LICENSES/', 'All rights reserved.'):
+    for mark in ('Licence: <SPDX id> (LICENSE)', 'Copyright <year> <holder>.', 'All rights reserved.',
+                 # final review F5: CC0 takes no copyright line; F3: the two-part form and assets none
+                 'Apache-2.0, GPL, AGPL, MPL, CC BY and CC BY-SA then add', 'MIT, PolyForm and CC0 add nothing',
+                 '"Code: <id>. Assets: <id>." (texts in "LICENSES/")', 'assets none: "Assets: all rights reserved."',
+                 # final review F1, F9: a found licence names its own file; an existing section stays
+                 'A licence already in the repo: name its own file, such as COPYING',
+                 'A README that already has a licence section keeps it: leave this section out',
+                 # T3 review M1: not settled -> no section
+                 "Licence not settled, or the other authors' consent still needed: leave this section out"):
         assert mark in section, mark
 
 
@@ -482,7 +496,9 @@ def test_the_survey_offers_to_resume_an_unfinished_setup_before_the_branches():
                  "= this setup's own (step 1 wrote it): never offered for removal",
                  "or beside step 1's scaffold with no design document yet",  # task review M1
                  'A resume in a new session registers it as the coordinator again', 'done ones checked, not redone',
-                 '`draft` -> step 2 at the first open section, at the depth in the status line', '`v1 agreed` -> step 3 on',
+                 '`draft` -> step 2 at the first open section, at the depth in the status line',
+                 # final review F8: the phase-end writes are checked before step 3
+                 '`v1 agreed` -> design-phase.md End of phase items 4-7 checked first, then step 3 on',
                  '(or `docs/design/companion.md`)', '`${CLAUDE_SKILL_DIR}/adopt.md` instead, at its Design phase or Apply',
                  'A resume skips the two questions below'):
         assert mark in survey, mark
@@ -578,12 +594,19 @@ def test_adopt_detects_a_licence_and_asks_only_when_shared():
     detect = text[text.index('## Detect'):text.index('## Design phase')]
     design = text[text.index('## Design phase'):text.index('## Sessions already here')]
     apply = text[text.index('## Apply'):text.index('## Never')]
-    for mark in ('`LICEN[CS]E*`', '`COPYING*`', '`LICENSES/`', 'manifest licence field', '`git shortlog -sne HEAD`'):
+    for mark in ('`LICEN[CS]E*`', '`COPYING*`', '`LICENSES/`', 'manifest licence field', '`git shortlog -sne HEAD`',
+                 # T5 review M3: nothing asked; why HEAD is explicit
+                 'Found: reported, nothing asked', 'without a revision the command reads stdin',
+                 # T5 review M1: other authors defined; no commits = no authors
+                 "Other authors = authors other than the user's own identities", 'ask when unclear',
+                 'no commits yet: no authors'):
         assert mark in detect, mark
     assert "CLAUDE.md, README and licence file changes join Apply's one shown diff, never written alone" in design
     for mark in ('the user says it is shared', 'no check of the remote', 'the Licence question once',
                  'never written unasked', 'Work or client project: no licence question', 'other authors',
-                 'needs their consent', 'no `LICENSE` written', 'End of phase'):
+                 'needs their consent', 'no `LICENSE` written', 'End of phase',
+                 # T5 review M2 (spec B6): with no design phase, Apply's list raises "shared"
+                 "phase skipped and no licence found: Apply's list asks once whether it will be shared"):
         assert mark in apply, mark
 
 
@@ -660,29 +683,40 @@ def test_chat_steps_read_the_design_document():
 def test_stack_step_lists_dependency_licences_and_flags_copyleft():
     text = flat(skill_text())
     step = text[text.index('3. **Stack:**'):text.index('4. **Look:**')]
-    for mark in ("package manager's metadata", 'never guessed', 'GPL or AGPL in a permissive or closed product',
-                 'AGPL in a hosted service', 'licences piece', 'Open questions'):
+    for mark in ("package manager's metadata", 'never guessed', 'AGPL in a hosted service', 'licences piece',
+                 'Open questions',
+                 # final review F6: a source-available product clashes with copyleft too
+                 'GPL or AGPL in a permissive, source-available or closed product'):
         assert mark in step, mark
 
 
 def test_first_plan_manifest_carries_the_licence_id():
+    # T4 review M1: step 8 keeps one pointer; the forms live in design-phase.md (test_design_phase.py pins them)
     text = flat(skill_text())
     step = text[text.index('8. **First plan'):text.index('9. **Test map:**')]
-    for mark in ('`"license"`', '`"UNLICENSED"`', '`"private": true`', '`license-files`', 'PEP 639',
-                 'build backend supports it', 'pyproject.toml: none, no field', 'Cargo.toml', '`publish = false`',
-                 'no manifest: nothing', '`SPDX-License-Identifier: <id>`', '`SPDX-FileCopyrightText: <year> <holder>`',
-                 'files that take comments', '`.license` sidecar', 'CLAUDE.md Architecture rules'):
-        assert mark in step, mark
+    assert ("The skeleton's manifest carries the Licence line's SPDX id and licensed files their SPDX lines "
+            "(design-phase.md, Setup reads the document: Step 8's licence)") in step
+    for detail in ('UNLICENSED', 'PEP 639', 'publish = false', 'SPDX-FileCopyrightText', 'sidecar'):
+        assert detail not in step, detail
 
 
 def test_chat_steps_carry_dependency_licences_and_the_manifest_field():
     chat = flat(CHAT_VARIANT.read_text(encoding='utf-8'))
     step2 = chat[chat.index('2. **Stack:**'):chat.index('3. **Scaffold**')]
     step4 = chat[chat.index('4. **First plan'):chat.index('Kind of project')]
-    for mark in ("package manager's metadata", 'AGPL in a hosted service'):
+    for mark in ("package manager's metadata", 'AGPL in a hosted service',
+                 # T4 review M5; final review F6
+                 'licences piece', 'Open questions', 'GPL or AGPL in a permissive, source-available or closed product'):
         assert mark in step2, mark
-    for mark in ('UNLICENSED', 'PEP 639', 'pyproject.toml: none, no field', 'SPDX-License-Identifier',
-                 '`.license` sidecar'):
+    for mark in ('UNLICENSED', 'PEP 639', 'SPDX-License-Identifier', '`.license` sidecar', 'Architecture rules',
+                 # T4 review M2, M3: none folded into the pyproject clause; a backend without PEP 639
+                 "pyproject.toml license + license-files (PEP 639, when its build backend supports it: check the "
+                 "backend's docs; else no field; the licence file alone; none: no field)",
+                 # T4 review M4: the two-part line's manifest id and per-file id
+                 'the code id, or <code id> AND <assets id> (such as MIT AND CC-BY-4.0) when the package ships the assets',
+                 "(the file's own licence id: code or assets)",
+                 # final review F3: sidecars only for licensed files
+                 'a licensed file that cannot (images, audio, binaries) gets a `.license` sidecar'):
         assert mark in step4, mark
 
 
@@ -695,13 +729,32 @@ def test_chat_variant_writes_licence_from_the_packed_text():
     for mark in ('only when it will be shared', "the stacks skill's licences piece", 'holder: the name the user gives',
                  'never inferred', 'none (all rights reserved)', 'else none (all rights reserved)',
                  'employer or client', 'ask the employer first', 'holder a placeholder', 'closed-source row',
-                 'licence already in a brought project: recorded, no question',
-                 'assets none on a public repo: recommend keeping the assets out of it'):
+                 'assets none on a public repo: recommend keeping the assets out of it',
+                 # final review F1: the same found-licence and other-authors rule as design-phase.md's Method
+                 'First the repo or brought project: a licence already there, or other authors in its history',
+                 "(authors other than the user's own identities; ask when unclear): no question",
+                 "none yet: relicensing needs the other authors' consent, plus an Open questions line",
+                 # final review F2
+                 "Companion: the line always in full form (the source's licence id and holder copied, its section "
+                 "cited), a gap when the source is silent"):
         assert mark in step1, mark
     for mark in ('`<skill folder>/licences/<SPDX id>.txt`', 'byte for byte', 'Required Notice:', '`LICENSES/<id>.txt`',
                  '`<file>.license`', 'the licence texts are under licences/ only', 'Open questions',
                  'README licence section', 'shell copy (cp)', 'Copyright (c) <year> <copyright holders>',
                  'by shell (sed), never retyped', 'appended by shell, unchanged', '-or-later',
-                 'Code and assets named (assets none included)'):
+                 'Code and assets named (assets none included)',
+                 # T3 review M2; final review F4, F3, F2, F1
+                 'printf, then cat: LF, no BOM; never PowerShell >, Out-File, Set-Content or Add-Content',
+                 'GPL and AGPL: the packed texts are the -or-later ids; a -only id has no shipped text',
+                 'a `<file>.license` sidecar for each licensed asset that cannot (assets none: no sidecar)',
+                 'a gap in the line', 'a licence already there or other authors in its history: nothing written'):
         assert mark in step3, mark
+    assert 'serves -only and -or-later alike' not in step3
     assert '`LICENSE` (copied from the packed licence text) goes in the zip' in in_chat
+
+
+def test_the_test_map_reruns_these_tests_when_chat_or_stacks_text_changes():
+    # final review F7: these tests read the chat variant and the stacks skill
+    test_map = json.loads((SKILL.parent.parent.parent / '.claude' / 'tests.json').read_text(encoding='utf-8'))
+    target = next(entry for entry in test_map['targets'] if entry['name'] == 'new-project')
+    assert {'chat/skills/new-project/**', 'skills/stacks/skill/**'} <= set(target['inputs'])

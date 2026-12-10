@@ -23,14 +23,19 @@ Order, whatever the surface:
    - Names: a `code name` (lowercase letters and digits; folder, repo, modules, file names) and a `product name`
      (asked after what and who); never the product name in a file, folder or identifier name.
    - Licence (How, right after how it reaches people): asked once, only when it will be shared, published or
-     open-sourced; a licence already in a brought project: recorded, no question. Offer the stacks skill's licences
+     open-sourced. First the repo or brought project: a licence already there, or other authors in its history
+     (authors other than the user's own identities; ask when unclear): no question; the line names the found
+     licence, its file and holder, or, shared with other authors and no licence, reads none yet: relicensing
+     needs the other authors' consent, plus an Open questions line. Offer the stacks skill's licences
      piece recommendation for the kind (its closed-source row included), one line why; the holder is
      asked with it and the line reads holder: the name the user gives (own, pen or company name), never inferred from
      an account or the machine. Private: no question; the line is none (all rights reserved) and why. Work or client:
      no open licence unless the employer or client has decided one and named licence and holder; a side project on
      employer time or equipment: ask the employer first (not legal advice). One page: user said shared -> the
-     recommendation drafted, marked recommended, holder a placeholder; else none (all rights reserved). Code and
-     assets licensed apart, assets none on a public repo: recommend keeping the assets out of it.
+     recommendation drafted, marked recommended, holder a placeholder; else none (all rights reserved).
+     Companion: the line always in full form (the source's licence id and holder copied, its section cited), a
+     gap when the source is silent. Code and assets licensed apart, assets none on a public repo: recommend
+     keeping the assets out of it.
    - Never invent: no answer goes to Open questions.
    - End: your own pass for contradictions, then your own separate review pass (no agents here; say so), a
      one-screen playback and the user's yes; the status line then reads `Status: v1 agreed <date>`. The design
@@ -40,7 +45,8 @@ Order, whatever the surface:
    Source map names. The stacks skill: a starter stack for this kind of app, or the document's How says why not.
    Ships or is hosted (private too): list the main dependencies' licences from the package manager's metadata
    (unknown stays unknown, never guessed) and flag copyleft against the document's Licence line: GPL or AGPL in a
-   permissive or closed product, AGPL in a hosted service (the stacks skill's licences piece, its traps); a clash ->
+   permissive, source-available or closed product, AGPL in a hosted service (the stacks skill's licences piece,
+   its traps); a clash ->
    Open questions, the user decides.
 3. **Scaffold** from the templates (`<skill folder>/templates/`, `<skill folder>` = the folder this file was read
    from): `.gitignore` from `gitignore-<kind>.txt` (web, python, desktop, unreal, mobile, game = engine
@@ -52,16 +58,17 @@ Order, whatever the surface:
    keeps its original title), with the `.gitattributes` line `docs/design/source/** -text`,
    unless the user calls it confidential or it is very large; confidential ->
    `docs/design/design.md` stays out of git too.
-   Licence files from the document's Licence line; a licence file already in a brought project: nothing written,
-   the line records it. One id: `LICENSE` copied byte for byte from `<skill folder>/licences/<SPDX id>.txt` by a
-   shell copy (cp), never retyped; the licence texts are under licences/ only. MIT: then fill its
+   Licence files from the document's Licence line; a licence already there or other authors in its history: nothing
+   written, the line records it. One id: `LICENSE` copied byte for byte from `<skill folder>/licences/<SPDX id>.txt`
+   by a shell copy (cp), never retyped; the licence texts are under licences/ only. MIT: then fill its
    `Copyright (c) <year> <copyright holders>` line only, by shell (sed), never retyped; PolyForm Noncommercial:
    `LICENSE` = the line `Required Notice: Copyright <year> <holder>`, a blank line, then the text appended by shell,
-   unchanged; GPL and AGPL: the text serves -only and -or-later alike. Code and assets named (assets none
-   included): `LICENSES/<id>.txt` per id (verbatim copies, no root
-   `LICENSE`), SPDX headers in files that take comments, a `<file>.license` sidecar for each file that cannot. No
-   shipped text for the id or no holder named: no file, one Open questions line. none (all rights reserved): no
-   file. The README licence section as the README template says.
+   unchanged (printf, then cat: LF, no BOM; never PowerShell >, Out-File, Set-Content or Add-Content). GPL and
+   AGPL: the packed texts are the -or-later ids; a -only id has no shipped text. Code and assets named (assets none
+   included): `LICENSES/<id>.txt` per id (verbatim copies, no root `LICENSE`), SPDX headers in files that take
+   comments, a `<file>.license` sidecar for each licensed asset that cannot (assets none: no sidecar). No shipped
+   text for the id, no holder named or a gap in the line: no file, one Open questions line. none (all rights
+   reserved): no file. The README licence section as the README template says.
 4. **First plan = walking skeleton + gates:** the thinnest end-to-end path (the target = the document's Scope: first
    build) plus gate scripts (build, test, run check)
    that exit non-zero on failure, print only failures and a summary naming their log, and pass. The test gate keeps
@@ -69,12 +76,15 @@ Order, whatever the surface:
    (pytest: a conftest fixture) failing any test that deletes or overwrites under the project's folders (a red run
    executes the bug). The temp folder is the run's own, and a passing run fails on anything left in it (the testing
    skill's adopt mode, step 6). The CLAUDE.md gates table names each gate's one command. Then the smallest feature the user
-   can try. The skeleton's manifest carries the Licence line's SPDX id: package.json "license" (none: "UNLICENSED" +
-   "private": true), pyproject.toml license + license-files (PEP 639, when its build backend supports it: check the
-   backend's docs), pyproject.toml: none, no field; Cargo.toml license (none: no field, publish = false); no manifest:
-   nothing; licensed: files that take comments open with SPDX-License-Identifier: <id> and SPDX-FileCopyrightText:
-   <year> <holder>, a `.license` sidecar for each file that cannot (images, audio, binaries), a rule written into the
-   CLAUDE.md Architecture rules.
+   can try. The skeleton's manifest carries the Licence line's SPDX id (code and assets: the code id, or
+   <code id> AND <assets id> (such as MIT AND CC-BY-4.0) when the package ships the assets): package.json
+   "license" (none: "UNLICENSED" + "private": true); pyproject.toml license + license-files (PEP 639, when its build
+   backend supports it: check the backend's docs; else no field; the licence file alone; none: no field);
+   Cargo.toml license (none: no field, publish = false). No manifest: nothing. Licensed: files that take comments
+   open with SPDX-License-Identifier: <id> (the file's own licence id: code or assets) and
+   SPDX-FileCopyrightText: <year> <holder>; a licensed file that cannot (images, audio, binaries) gets a
+   `.license` sidecar with the same two lines; a rule written into the CLAUDE.md Architecture rules keeps them on
+   new files.
 
 Kind of project (mix where it spans two):
 - **Code** (web, desktop, game, tool): the stacks skill's INDEX picks the stack by realm in step 2; the stack's
