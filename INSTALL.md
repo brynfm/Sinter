@@ -251,6 +251,14 @@ migrate and install in one sitting, from a terminal, with every Claude window, V
 
 A machine that pulled and did not migrate keeps running the old install.
 
+Close every Claude window, VS Code and Antigravity yourself before `--apply`. Migrate checks for them and stops if
+one runs, but on macOS and Linux that check, which reads `ps` (and `lsof` on macOS), has run only against sample
+output, never on a real machine.
+
+An old install you already removed with the old uninstall leaves nothing to migrate: the next install starts fresh.
+The old `cide` folder in the Claude config folder (handoff notes, `tokens.db`) stays where it was, and nothing reads
+or removes it. Copy what you need from it, then delete it by hand.
+
 Undo: `migrate --rollback` (the last migration; `--rollback <id>` another). `--rollback --check` lists what it would
 lose and changes nothing; `--rollback --accept-loss` skips the typed yes.
 
@@ -259,7 +267,8 @@ plugin cache. After that, rollback is refused and the fix goes forward on the ne
 
 `migrate --end` takes the files as they are now as the end state, with `--check` and `--accept-loss` as for rollback.
 The old `cide` folders stay until `migrate --clean`, which removes them once a set number of days have passed
-since the end state was taken (`CLEAN_AFTER_DAYS` in `sinterlib/migrate_end.py`); after a clean, rollback is refused. `--rehearse <folder>` runs any of these against a copy.
+since the end state was taken (`CLEAN_AFTER_DAYS` in `sinterlib/migrate_end.py`) and every install migrate listed
+has run; after a clean, rollback is refused. `--rehearse <folder>` runs any of these against a copy.
 
 Old machine list names: a list name Sinter has since renamed installs the list it became, and the plan says so, once
 your local list ("Machine lists") holds that machine's projects folder and profile. Until then install refuses, writes
