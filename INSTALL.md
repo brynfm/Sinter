@@ -259,6 +259,10 @@ An old install you already removed with the old uninstall leaves nothing to migr
 The old `cide` folder in the Claude config folder (handoff notes, `tokens.db`) stays where it was, and nothing reads
 or removes it. Copy what you need from it, then delete it by hand.
 
+A link (a junction or symbolic link) inside an old state folder does not stay a link: the new folder gets a copy
+of its files, or an empty folder. What the link points to is never changed. Move such a link out before you
+migrate, and make it again in the new folder afterwards.
+
 Undo: `migrate --rollback` (the last migration; `--rollback <id>` another). `--rollback --check` lists what it would
 lose and changes nothing; `--rollback --accept-loss` skips the typed yes.
 
