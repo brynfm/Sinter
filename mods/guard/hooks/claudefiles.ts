@@ -10,7 +10,8 @@
 // or the variable itself (`$CLAUDE_CONFIG_DIR`, `${...}`, `$env:`, `%...%`). Home config folder: one directly in a
 // home, or the variable. Home: `~`, `$HOME`, `$USERPROFILE`, `$HOMEPATH`, `$env:`/`${env:}` forms, `%USERPROFILE%`,
 // `%HOMEPATH%`, `/Users/<name>`, `/home/<name>`, `/root` at a path's start (or after a drive, `=`, `/c`, `/mnt/c`,
-// `/cygdrive/c`, `/var`, `\\wsl$\<distro>`, `\\wsl.localhost\<distro>`), the session's own home. Either slash, any
+// `/cygdrive/c`, `/host_mnt/c`, `/run/desktop/mnt/host/c`, `/var`, `/private/var`, `/Volumes/<disk>`,
+// `\\wsl$\<distro>`, `\\wsl.localhost\<distro>`), the session's own home. Either slash, any
 // case.
 // A glob counts when it starts spelling the name (`.cred*`, `hist*`; from `.claude.` on for the account file, so
 // `~/.claude*` still lists the folders), and, directly in the home config folder, when it matches the login or history
@@ -23,7 +24,8 @@
 // form and a bare `.claude.json`. Each
 // command's words past its program, resolved against the folder it runs in (`cd ~/.claude && cat history.jsonl`); a
 // bare word (no dot or slash: `git log -- history`) is no path; a recursive search (grep -r, rg, ag, ack, findstr /s,
-// Select-String -Recurse) of the home config folder names the login file (claudeWords). `.` and `..` folded first.
+// Select-String -Recurse) of the home config folder names the login file (claudeWords). `.` and `..` folded first, a
+// segment's trailing dots and spaces dropped (Windows does).
 // Accepted false positives (as G6's R38): a commit message or search pattern holding such a path: reword it; a glob in
 // the home config folder matching the file (`ls ~/.claude/*.json`, `cd ~/.claude && ls *`): list the folder instead;
 // `history.jsonl` in any `.claude*` folder, a test fixture too (`.claude/worktrees/x/tests/fixtures/history.jsonl`).
@@ -31,7 +33,7 @@
 // plain path, to a recursive search from inside the config folder naming no folder (`cd ~/.claude && rg x`), to
 // recursive readers outside the grep family (`find ~/.claude -exec cat`, `| xargs cat`, `gci ~\.claude | gc`,
 // `tar cf - ~/.claude`, `git grep`, `grep -d recurse`), to home globs reading the account file (`Get-Content ~\*.json`,
-// `cat ~/.c*`), to Windows trailing-dot and `::$DATA` names, to bash's brace form (`{.credentials.json,x}`), to a
+// `cat ~/.c*`), to Windows `::$DATA` names, to bash's brace form (`{.credentials.json,x}`), to a
 // config folder and the history name joined with no home named (`open('.claude' + '/history.jsonl')`).
 
 import { cmdName, resolvePath, type Command, type Parsed } from './shell.ts'
@@ -50,6 +52,7 @@ export const claudeFileRefusal = (shown: string, kind: ClaudeFile): string =>
 export const CONTINUATION = /(?:\\|`)\r?\n/g
 export const HIDDEN = /['"`^\u2018-\u201f]/g // quotes (smart: PowerShell's), backticks, caret (`.cred^entials`)
 export const PIECE_STOPS = /[\s;|&<>(),]+/
+const CARET_CLASS = /\[\^/g
 const SEP = String.raw`[/\\]+`
 const SEGMENT = String.raw`[^/\\]+`
 const END = String.raw`(?![^/\\])` // the name ends its segment
@@ -57,9 +60,11 @@ const LAST = String.raw`(?![^/\\]*[/\\])` // no folder follows: a file
 const FOLDER = String.raw`(?:\.claude[\w.\-]*|claude~\d+)` // a config folder's name; its 8.3 short name
 const CONFIG_VARIABLE = String.raw`(?:\$\{?(?:env:)?CLAUDE_CONFIG_DIR\}?|%CLAUDE_CONFIG_DIR%)`
 // R4: `/srv/home/x` is no home. S2: a drive or share may come first (`/mnt/c`, `/cygdrive/c`, `/var`, `\\wsl$\x`).
+// T3: macOS `/Volumes/<disk>`, `/private/var`; Docker Desktop's `/host_mnt/c`, `/run/desktop/mnt/host/c`.
 const DRIVE_OR_SHARE = [
-  String.raw`[/\\](?:mnt[/\\]|cygdrive[/\\])?[a-z](?=[/\\])`,
-  String.raw`[/\\]var(?=[/\\])`,
+  String.raw`[/\\](?:mnt[/\\]|cygdrive[/\\]|host_mnt[/\\]|run[/\\]desktop[/\\]mnt[/\\]host[/\\])?[a-z](?=[/\\])`,
+  String.raw`[/\\](?:private[/\\])?var(?=[/\\])`,
+  String.raw`[/\\]volumes[/\\][^/\\]+`,
   String.raw`[/\\]{2}wsl(?:\$|\.localhost)[/\\][^/\\]+`,
 ].join('|')
 const PATH_START = String.raw`(?:^|[=:])(?:${DRIVE_OR_SHARE})?`
@@ -92,7 +97,11 @@ const CONFIG_THEN_SEP = new RegExp(String.raw`(?:(?<![\w.\-])${FOLDER}|${CONFIG_
 const BACKUPS = new RegExp(String.raw`(?:(?<![\w.\-])${FOLDER}|${CONFIG_VARIABLE})[/\\]+backups[/\\]*$`, 'i')
 const ACCOUNT_COPY = /^\.claude\.json\./i
 // S3: the copies Claude Code writes in `backups`; a glob there counts when it matches one whole (`*`, not `*.tmp`).
-const ACCOUNT_COPIES = ['.claude.json.backup', '.claude.json.backup.1765432100000', '.claude.json.corrupted.1765432100000']
+// T2: sample stamps holding every digit, one per last digit: `*1`, `*[2-9]`, `*5*` each match one.
+const ACCOUNT_COPIES = [
+  '.claude.json.backup',
+  ...['backup', 'corrupted'].flatMap(kind => [...'0123456789'].map(last => `.claude.json.${kind}.176543210987${last}`)),
+]
 // Bare pieces (no separator) for the across-pieces read.
 const BARE_FOLDER = new RegExp(String.raw`^${FOLDER}[/\\]*$`, 'i')
 const BARE_LOGIN = new RegExp(`^${CREDENTIALS}`, 'i')
@@ -125,12 +134,23 @@ const homePatterns = (home = ''): HomePatterns => {
   return made
 }
 
-// `.` and `..` segments folded by a stack in one pass, separators kept: linear (S8: a crafted `a/../` run).
+// Windows drops a name's trailing dots and spaces (`requests./a.json`). By hand: a regex end anchor is quadratic.
+export const trimmedEnd = (part: string): string => {
+  let end = part.length
+  while (end > 0 && (part[end - 1] === '.' || part[end - 1] === ' ')) end--
+  return part.slice(0, end)
+}
+
+// `.` and `..` segments folded by a stack in one pass, separators kept: linear (S8: a crafted `a/../` run). T4: a
+// segment holding more than dots and spaces loses its trailing ones, as Windows does (`.credentials.json.`).
 export const folded = (path: string): string => {
   const lead = LEADING_SEPARATORS.exec(path)?.[0] ?? ''
   const kept: string[] = [] // each a segment with its trailing separators
   const names: string[] = []
-  for (const [token, name = ''] of path.slice(lead.length).matchAll(FOLD_TOKEN)) {
+  for (const [whole, raw = ''] of path.slice(lead.length).matchAll(FOLD_TOKEN)) {
+    const trimmed = trimmedEnd(raw)
+    const name = trimmed === '' ? raw : trimmed
+    const token = name + whole.slice(raw.length)
     if (name === '.') continue
     if (name === '..' && names.length > 0 && names[names.length - 1] !== '..') {
       names.pop()
@@ -150,20 +170,42 @@ const underConfig = (name: RegExp, text: string): boolean => {
   return at >= 0 && CONFIG_THEN_SEP.test(text.slice(0, at + 1))
 }
 
-// One whole-name wildcard test, case-blind: `*` any run, `?` one character, `[...]` a class (`[!...]` negated), the
-// rest literal. Two pointers, no regex: a crafted glob cannot backtrack.
+// One whole-name wildcard test, case-blind: `*` any run, `?` one character, `[...]` a class (`[!...]`, `[^...]`
+// negated; a leading `]` a member; `[:name:]`, `[.x.]`, `[=x=]` members), the rest literal. Two pointers, no regex: a
+// crafted glob cannot backtrack.
 type GlobToken = '*' | ((char: string) => boolean)
-// S1: one pass: the next `]` found once and kept (none left: remembered), so a `[` run costs O(n); `*+` -> `*`.
+const MEMBER_MARKS = ':.=' // `[:name:]`, `[.x.]`, `[=x=]`
+// S1, T1: where a class whose members start at each index ends (-1: none), by one pass from the right: linear.
+const classEnds = (glob: string): Int32Array => {
+  const size = glob.length
+  const marks = new Map<string, Int32Array>() // per mark: the nearest `X]` at or after each index
+  for (const mark of MEMBER_MARKS) {
+    const nearest = new Int32Array(size + 2).fill(-1)
+    for (let at = size - 2; at >= 0; at--) {
+      nearest[at] = glob[at] === mark && glob[at + 1] === ']' ? at : (nearest[at + 1] ?? -1)
+    }
+    marks.set(mark, nearest)
+  }
+  const ends = new Int32Array(size + 1).fill(-1)
+  for (let at = size - 1; at >= 0; at--) {
+    const shut = glob[at] === '[' ? (marks.get(glob.charAt(at + 1))?.[at + 2] ?? -1) : -1 // a `[:name:]` member's own `:]`
+    ends[at] = glob[at] === ']' ? at : ((shut >= 0 ? ends[shut + 2] : ends[at + 1]) ?? -1)
+  }
+  return ends
+}
+// `*+` -> `*`; a `[` with no class end is literal.
 const globParts = (glob: string): string[] => {
   const parts: string[] = []
-  let close = -1
-  let noneLeft = false
+  let ends: Int32Array | undefined // built at the first `[`: most globs hold none
   for (let at = 0; at < glob.length; ) {
-    const char = glob[at]
-    if (char === '[' && !noneLeft) {
-      if (close < at + 1) close = glob.indexOf(']', at + 1)
-      if (close < 0) noneLeft = true
-      else if (close > at + 1) {
+    const char = glob.charAt(at)
+    if (char === '[') {
+      ends ??= classEnds(glob)
+      let first = at + 1
+      if (glob[first] === '!' || glob[first] === '^') first++
+      if (glob[first] === ']') first++
+      const close = (first < glob.length ? ends[first] : -1) ?? -1
+      if (close >= 0) {
         parts.push(glob.slice(at, close + 1))
         at = close + 1
         continue
@@ -174,23 +216,66 @@ const globParts = (glob: string): string[] => {
   }
   return parts
 }
+// A named class asked of a lowercase name's character (the names held are ASCII); an unknown name matches any.
+const NAMED_CLASSES = new Map<string, RegExp>([
+  ['alpha', /[a-z]/],
+  ['upper', /[a-z]/],
+  ['lower', /[a-z]/],
+  ['alnum', /[a-z0-9]/],
+  ['word', /[a-z0-9_]/],
+  ['digit', /[0-9]/],
+  ['xdigit', /[0-9a-f]/],
+  ['punct', /[!-/:-@[-`{-~]/],
+  ['graph', /[!-~]/],
+  ['print', /[ -~]/],
+  ['space', /\s/],
+  ['blank', /[ \t]/],
+  ['cntrl', /[\x00-\x1f\x7f]/],
+])
+type ClassMember = (char: string) => boolean
+// A class's members in one pass; each mark's `X]` found once and kept, so a `[:` run costs O(n).
+const classMembers = (set: string): ClassMember[] => {
+  const members: ClassMember[] = []
+  const found = new Map<string, number>() // per mark: the last `X]` found (-1: none left)
+  for (let index = 0; index < set.length; ) {
+    const mark = set[index + 1]
+    if (set[index] === '[' && mark !== undefined && MEMBER_MARKS.includes(mark)) {
+      let shut = found.get(mark)
+      if (shut === undefined || (shut >= 0 && shut < index + 2)) shut = set.indexOf(`${mark}]`, index + 2)
+      found.set(mark, shut)
+      if (shut >= 0) {
+        const name = set.slice(index + 2, shut)
+        const named = NAMED_CLASSES.get(name)
+        if (mark !== ':') members.push(char => name.length !== 1 || char === name)
+        else members.push(named ? char => named.test(char) : () => true)
+        index = shut + 2
+        continue
+      }
+    }
+    const low = set.charAt(index)
+    if (set[index + 1] === '-' && index + 2 < set.length) {
+      const high = set.charAt(index + 2)
+      members.push(char => low <= char && char <= high)
+      index += 3
+    } else {
+      members.push(char => char === low)
+      index++
+    }
+  }
+  return members
+}
 const globToken = (part: string): GlobToken => {
   if (part === '*') return '*'
   if (part === '?') return () => true
   if (part.length === 1) return char => char === part
   const inner = part.slice(1, -1)
-  const negated = inner.length > 1 && inner.startsWith('!')
-  const set = negated ? inner.slice(1) : inner
+  const negated = inner[0] === '!' || inner[0] === '^'
+  const members = classMembers(negated ? inner.slice(1) : inner)
   const known = new Map<string, boolean>() // a long class is read once per character asked
   return char => {
     const answer = known.get(char)
     if (answer !== undefined) return answer
-    let hit = false
-    for (let index = 0; index < set.length && !hit; index++) {
-      const ranged = set[index + 1] === '-' && index + 2 < set.length
-      hit = ranged ? set[index] <= char && char <= set[index + 2] : set[index] === char
-      if (ranged) index += 2
-    }
+    const hit = members.some(member => member(char))
     known.set(char, hit !== negated)
     return hit !== negated
   }
@@ -253,7 +338,8 @@ export const claudeFile = (path: string, home?: string): ClaudeFile | null => {
 
 // G10's raw half (M4): needs no parse, so judgeCommand runs it before one. `home`: the session's, as a folder.
 export const claudeText = (raw: string, home?: string): string | null => {
-  const visible = raw.replace(CONTINUATION, '').replace(HIDDEN, '')
+  // T1: bash's `[^...]` class kept as `[!...]` before the caret goes
+  const visible = raw.replace(CONTINUATION, '').replace(CARET_CLASS, '[!').replace(HIDDEN, '')
   const pieces = visible.split(PIECE_STOPS).filter(piece => piece !== '')
   for (const piece of pieces) {
     const kind = claudeFile(piece, home)

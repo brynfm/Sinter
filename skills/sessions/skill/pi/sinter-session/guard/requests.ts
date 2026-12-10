@@ -36,7 +36,7 @@
 // fix is job j438: the board accepts a cap request only from its own extension.
 
 import { cmdName, resolvePath } from './shell.ts'
-import { CONTINUATION, HIDDEN, WILDCARD, folded, globMatches } from './claudefiles.ts'
+import { CONTINUATION, HIDDEN, WILDCARD, folded, globMatches, trimmedEnd } from './claudefiles.ts'
 
 const CAP_TAIL = "A paid spending cap is raised only by the user, from the board's Set cap control or their own terminal; nothing to work around."
 const REQUEST_FOLDER_TEXT = "writes into a board's request folder (.claude/session-roles/dashboard/requests/), where a Set cap request raises a paid spending cap."
@@ -63,12 +63,6 @@ const named = (segment: string, [name, short]: Name): boolean => {
   const lower = segment.toLowerCase()
   if (lower === name || short.test(lower)) return true
   return WILDCARD.test(lower) && lower[0] === name[0] && globMatches(lower, name)
-}
-// Windows drops a name's trailing dots and spaces (`requests./a.json`). By hand: a regex end anchor is quadratic.
-const trimmedEnd = (part: string): string => {
-  let end = part.length
-  while (end > 0 && (part[end - 1] === '.' || part[end - 1] === ' ')) end--
-  return part.slice(0, end)
 }
 const segmentsOf = (text: string): string[] =>
   folded(text)

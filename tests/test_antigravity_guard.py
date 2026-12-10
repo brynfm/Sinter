@@ -611,6 +611,10 @@ G10_LOGIN = [
     'cat /home/robin/.claude/.credentials.json', 'cat C:/Users/Robin/.claude/.credentials.json',  # R4
     # S1: a long glob is matched whole, never skipped
     'cat ~/.claude/' + '*' * 256 + '.json', 'cat ~/.claude/' + '*' * 256, 'cat ~/.claude/[.' + 'a' * 300 + ']*.json',
+    # T1: bash's `[^...]` negation; a leading `]` and `[:name:]` inside a class
+    'cat ~/.claude/[^a]credentials.json', 'cd ~/.claude && cat [^a]*', 'cat ~/.claude/[].]credentials.json',
+    'cat ~/.claude/[[:punct:]]credentials.json',
+    'cat ~/.claude./.credentials.json', 'cat ~/.claude/.credentials.json.',  # T4: Windows drops trailing dots, spaces
 ]
 G10_HISTORY = [
     'tail -n 5 ~/.claude/history.jsonl', 'Get-Content ~@.claude@history.jsonl -Tail 3', 'cat ~/.claude/history*',
@@ -639,6 +643,13 @@ G10_ACCOUNT = [
     'cat /mnt/c/Users/Robin/.claude.json', 'cat /cygdrive/c/Users/Robin/.claude.json', 'cat /mnt/d/home/robin/.claude.json',
     'cat /var/home/robin/.claude.json', 'Get-Content @@wsl$@Ubuntu@home@robin@.claude.json',
     'Get-Content @@wsl.localhost@Ubuntu@home@robin@.claude.json',
+    # T2: a glob in backups matching a timestamped copy by its last digits
+    'cat ~/.claude/backups/*[2-9]', 'cat ~/.claude/backups/*1', 'cat ~/.claude/backups/*7',
+    'cat ~/.claude/backups/.claude.json.backup.????????????1',
+    # T3: macOS volumes and /private/var, Docker Desktop's host mounts
+    'cat /Volumes/Mac/Users/x/.claude.json', 'cat /private/var/root/.claude.json', 'cat /host_mnt/c/Users/x/.claude.json',
+    'cat /run/desktop/mnt/host/c/Users/x/.claude.json',
+    'cat ~/.claude.json.',  # T4
 ]
 G10_ALLOWED = [
     'cat docs/history-notes.md', 'cat history.md', 'cat ~/history-notes.md', 'cat config/.credentials.json.example',
