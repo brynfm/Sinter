@@ -720,7 +720,8 @@ REQUEST_LINE_TEXT = ("names a board's request folder (.claude/session-roles/dash
                      "Set cap request there raises a paid spending cap.")
 BUDGET_TEXT = "runs `sessions.py pi models budget` or `pi models apply`, which set a paid spending cap."
 # j437: Pi's budget file, {pi_state}/models.json (requests.ts header: what counts, what it is blind to). Antigravity has
-# no file-tool hook: the shell half only.
+# no file-tool hook: the shell half only. Blind, as the mod, to deleting or moving the whole state folder (`rm -rf
+# <state>`, `Remove-Item -Recurse`, `mv <state> x`, `ls | xargs rm` from inside it).
 BUDGET_FILE_LINE_TEXT = ("names Sinter's Pi budget file ({pi_state}/models.json, each provider's paid monthly cap) other "
                          "than in one plain read (one reader such as cat, ls or Get-Content, piped only into filters, no "
                          "redirect or chain).")
@@ -901,6 +902,62 @@ def _plain_read(command, inside_folder):
     return True
 
 
+_MEMBER_KINDS = ':=.'
+
+
+def _posix_classes_as_any(word):
+    """j437 N1 (requests.ts posixClassesAsAny): each bracket class holding a POSIX member (`[:name:]`, `[=x=]`,
+    `[.x.]`), negated or not, as `?`, before `:`/`=` cut the word; an unclosed class stays as is. Linear: member ends
+    from one backward table per kind; a failed scan marks its plain positions, so a later scan reaching one fails."""
+    if '[' not in word:
+        return word
+    length = len(word)
+    member_ends = []
+    for kind in _MEMBER_KINDS:
+        following = [-1] * (length + 1)  # first `kind]` at or after each index
+        for at in range(length - 2, -1, -1):
+            following[at] = at if word[at] == kind and word[at + 1] == ']' else following[at + 1]
+        member_ends.append(following)
+    failed = bytearray(length)
+
+    def class_end(start):
+        """End (after `]`) of the class opening at start and whether it holds a member; -1 when unclosed."""
+        at = start + 1
+        if at < length and word[at] in '!^':
+            at += 1
+        if at < length and word[at] == ']':
+            at += 1
+        member = False
+        visited = []
+        while at < length and not failed[at]:
+            visited.append(at)
+            char = word[at]
+            if char == ']':
+                return at + 1, member
+            kind = _MEMBER_KINDS.find(word[at + 1]) if char == '[' and at + 1 < length else -1
+            close = member_ends[kind][at + 2] if kind >= 0 else -1
+            if close >= 0:
+                member = True
+                at = close + 2
+            else:
+                at += 1
+        for position in visited:
+            failed[position] = 1
+        return -1, False
+
+    kept = []
+    at = 0
+    while at < length:
+        end, member = class_end(at) if word[at] == '[' else (-1, False)
+        if end < 0:
+            kept.append(word[at])
+            at += 1
+        else:
+            kept.append('?' if member else word[at:end])
+            at = end
+    return ''.join(kept)
+
+
 def _braces_as_star(segment):
     """Bash's brace expansion (requests.ts bracesAsStar): each outermost `{...}` holding `,` or `..` as `*`. Linear."""
     if '{' not in segment:
@@ -945,7 +1002,7 @@ def _budget_units(visible):
     whole, pieces = [], []
     for word, text in enumerate(_BUDGET_WORD_STOPS.split(visible)):
         segments_ = []
-        _push_segments(text, segments_)
+        _push_segments(_posix_classes_as_any(text), segments_)
         for segment in segments_:
             whole.append(_budget_unit(_braces_as_star(segment), word))
             for piece in _LIST_STOPS.split(segment):

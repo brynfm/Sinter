@@ -59,6 +59,13 @@ const REFUSED: Case[] = [
   ['cp x ~/.local/state/{sinter,x}/pi/models.json', 'bash'],
   ['cp x ~/.local/state/sinter/{pi/models.json,x}', 'bash'],
   ['rm $SINTER_PI_STATE/*', 'bash'],
+  // j437 re-review N1: POSIX classes in a bracket (`[:name:]`, `[=x=]`, `[.x.]`) hold `:` or `=`
+  ['cp x ~/.local/state/sinter/pi/mod[[:alpha:]]ls.json', 'bash'],
+  ['cp x ~/.local/state/sinter/pi/[[:lower:]]odels.json', 'bash'],
+  ['cp x ~/.local/state/sinter/pi/mod[[=e=]]ls.json', 'bash'],
+  ['cp x ~/.local/state/sinter/pi/mod[![:digit:]]ls.json', 'bash'],
+  ['cp x ~/.local/state/sinter/pi/models.js[[:alpha:]]n', 'bash'],
+  ['cp x ~/.local/state/[[:lower:]]inter/pi/models.json', 'bash'],
 ]
 // j437 review I2: a shell inside the state folder, the bare name
 const REFUSED_INSIDE: Case[] = [
@@ -78,6 +85,8 @@ const ALLOWED: Case[] = [
   ['ls $env:SINTER_PI_STATE', 'powershell'],
   ['cp * pi/', 'bash'], // a wildcard word and a `pi` folder in separate words: no state folder
   ['echo {} > ~/.local/state/sinter/pi/ledger.json', 'bash'], // `{}` expands to nothing else
+  ["grep '[[:alpha:]]' notes.txt", 'bash'], // a POSIX class, no state folder
+  ['jq . ~/.local/state/sinter/pi/models.json', 'bash'],
 ]
 
 const refusedText = (said: string) => {
@@ -125,6 +134,7 @@ test("G11: long glob and brace lines naming Pi's budget file: the line check is 
     'cp x sinter/pi/' + '{'.repeat(50000) + 'a,' + '}'.repeat(49999),
     'cp x sinter/pi/' + '[a'.repeat(30000) + ']',
     'cp x sinter/pi/' + '[[:a:]'.repeat(20000),
+    'cp x sinter/pi/' + '[[:a:]'.repeat(6700), // under MAX_LINE: the POSIX class scan runs
     'cp x ' + '*/'.repeat(30000),
     'cp x $SINTER_PI_STATE/' + 'm*'.repeat(50000),
     'cp x ' + 'sinter,pi,'.repeat(10000) + '{,'.repeat(20000),

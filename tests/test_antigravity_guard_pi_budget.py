@@ -63,6 +63,13 @@ REFUSED = [
     'cp x ~/.local/state/{sinter,x}/pi/models.json',
     'cp x ~/.local/state/sinter/{pi/models.json,x}',
     'rm $SINTER_PI_STATE/*',
+    # j437 re-review N1: POSIX classes in a bracket (`[:name:]`, `[=x=]`, `[.x.]`) hold `:` or `=`
+    'cp x ~/.local/state/sinter/pi/mod[[:alpha:]]ls.json',
+    'cp x ~/.local/state/sinter/pi/[[:lower:]]odels.json',
+    'cp x ~/.local/state/sinter/pi/mod[[=e=]]ls.json',
+    'cp x ~/.local/state/sinter/pi/mod[![:digit:]]ls.json',
+    'cp x ~/.local/state/sinter/pi/models.js[[:alpha:]]n',
+    'cp x ~/.local/state/[[:lower:]]inter/pi/models.json',
 ]
 # j437 review I2: a shell inside the state folder, the bare name
 REFUSED_INSIDE = ['echo {} > models.json', 'Set-Content models.json x']
@@ -79,6 +86,8 @@ ALLOWED = [
     'ls $env:SINTER_PI_STATE',
     'cp * pi/',  # a wildcard word and a `pi` folder in separate words: no state folder
     'echo {} > ~/.local/state/sinter/pi/ledger.json',  # `{}` expands to nothing else
+    "grep '[[:alpha:]]' notes.txt",  # a POSIX class, no state folder
+    'jq . ~/.local/state/sinter/pi/models.json',
 ]
 
 
@@ -125,6 +134,7 @@ def test_g11_pi_budget_file_long_glob_and_brace_lines_are_linear():
                     'cp x sinter/pi/' + '{' * 50000 + 'a,' + '}' * 49999,
                     'cp x sinter/pi/' + '[a' * 30000 + ']',
                     'cp x sinter/pi/' + '[[:a:]' * 20000,
+                    'cp x sinter/pi/' + '[[:a:]' * 6700,  # under MAX_LINE: the POSIX class scan runs
                     'cp x ' + '*/' * 30000,
                     'cp x $SINTER_PI_STATE/' + 'm*' * 50000,
                     'cp x ' + 'sinter,pi,' * 10000 + '{,' * 20000,

@@ -45,7 +45,8 @@
 //   as `D:\`; a stream after the last name (`:x`, `::$DATA`) dropped.
 // - Shell (requestsLine, namesBudgetFile): the whole line, as the request folder: a line but a plain read is refused
 //   when it holds a unit that can be `models.json` and names the state folder, anywhere. Units: its own word split
-//   (`[ ] { } ,` kept), segments as pushSegments, taken two ways: whole with Bash's brace groups (`{a,b}`, `{a..b}`) as
+//   (`[ ] { } ,` kept), a class holding a POSIX member (`[[:alpha:]]`, `[[=e=]]`) as `?` (posixClassesAsAny),
+//   segments as pushSegments, taken two ways: whole with Bash's brace groups (`{a,b}`, `{a..b}`) as
 //   `*`, and cut at `[ ] { } ,` (a list, a join's commas). A unit can be a name: the name, its 8.3 name, any glob
 //   matching it (claudefiles.ts globMatcher: `*`, `?`, classes). The folder: `sinter` or `cide` then `pi` (one word;
 //   across words both plain names, a join's string parts); SINTER_PI_STATE or CIDE_PI_STATE anywhere
@@ -59,7 +60,8 @@
 // Remove-Item`); a shell line naming a moved {pi_state} by its plain path (the file tools know it); a `**` standing for
 // the folders (`~/.local/**/models.json`); the 8.3 name of a long-named SINTER_PI_STATE folder (`D:/state/PI-TES~1`);
 // an admin share by the machine's own name; a folder only the old CIDE_PI_STATE names, to the file tools (no mod reads
-// an old name: tests/test_sinter_data_dir.py).
+// an old name: tests/test_sinter_data_dir.py); deleting or moving the whole state folder (`rm -rf <state>`,
+// `Remove-Item -Recurse`, `mv <state> x`, `ls | xargs rm` from inside it).
 
 import { cmdName, resolvePath } from './shell.ts'
 import { CONTINUATION, HIDDEN, WILDCARD, folded, globMatcher, globMatches, trimmedEnd } from './claudefiles.ts'
@@ -278,6 +280,54 @@ export const budgetFile = (
 const BUDGET_WORD_STOPS = /[\s\u0085;|&<>()+]+/
 const MAYBE_MODELS = /models|[*?[{]/i // no unit can be `models.json` without one: most lines skip the units
 const LIST_STOPS = /[[\]{},]+/
+// N1: each bracket class holding a POSIX member (`[:name:]`, `[=x=]`, `[.x.]`), negated or not, as `?`, before
+// `:`/`=` cut the word (a class matches one character: may only add refusals). An unclosed class stays as is.
+// Linear: a member's end from one backward table per kind; a failed scan marks its plain positions, so a later scan
+// reaching one fails at once (from a plain position every scan goes on alike).
+const MEMBER_KINDS = ':=.'
+const posixClassesAsAny = (word: string): string => {
+  if (!word.includes('[')) return word
+  const length = word.length
+  const memberEnds = [...MEMBER_KINDS].map(kind => {
+    const next = new Int32Array(length + 1).fill(-1) // first `kind]` at or after each index
+    for (let at = length - 2; at >= 0; at--)
+      next[at] = word.charAt(at) === kind && word.charAt(at + 1) === ']' ? at : (next[at + 1] ?? -1)
+    return next
+  })
+  const failed = new Uint8Array(length)
+  // End (after `]`) of the class opening at `start` and whether it holds a member; -1 when unclosed.
+  const classEnd = (start: number): [number, boolean] => {
+    let at = start + 1
+    if (word.charAt(at) === '!' || word.charAt(at) === '^') at++
+    if (word.charAt(at) === ']') at++
+    let member = false
+    const visited: number[] = []
+    while (at < length && failed[at] === 0) {
+      visited.push(at)
+      const char = word.charAt(at)
+      if (char === ']') return [at + 1, member]
+      const kind = char === '[' && at + 1 < length ? MEMBER_KINDS.indexOf(word.charAt(at + 1)) : -1
+      const close = kind >= 0 ? (memberEnds[kind]?.[at + 2] ?? -1) : -1
+      if (close >= 0) {
+        member = true
+        at = close + 2
+      } else at++
+    }
+    for (const position of visited) failed[position] = 1
+    return [-1, false]
+  }
+  const kept: string[] = []
+  let at = 0
+  while (at < length) {
+    const [end, member] = word.charAt(at) === '[' ? classEnd(at) : [-1, false]
+    if (end < 0) kept.push(word.charAt(at++))
+    else {
+      kept.push(member ? '?' : word.slice(at, end))
+      at = end
+    }
+  }
+  return kept.join('')
+}
 // Bash's brace expansion: each outermost `{...}` holding `,` or `..` as `*`, a glob matching every name it makes.
 // Linear: the pairs by one stack, the marks by a running count.
 const bracesAsStar = (segment: string): string => {
@@ -325,7 +375,7 @@ const unitsOf = (visible: string): Unit[][] => {
   const pieces: Unit[] = []
   visible.split(BUDGET_WORD_STOPS).forEach((text, word) => {
     const segments: string[] = []
-    pushSegments(text, segments)
+    pushSegments(posixClassesAsAny(text), segments)
     for (const segment of segments) {
       whole.push(unitOf(bracesAsStar(segment), word))
       for (const piece of segment.split(LIST_STOPS)) {
