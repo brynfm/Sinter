@@ -648,27 +648,28 @@ test('Set cap with a value that could break out of the command warns and types n
   assert.ok(fake.warnings[0].includes('"a; rm -rf ~"'), fake.warnings[0])
 })
 
-// Fix I1: a page rewritten to post setCap in a loop types the line once; the same text again within 10 s is nothing.
-test('Set cap: the same command again within 10 s types nothing; after 10 s, or another value, it types', () => {
-  let now = 1_800_000_000_000
-  mock.method(Date, 'now', () => now)
-  try {
-    const v = ready(crew())
-    v.say({ type: 'setCap', provider: 'anthropic', usd: 25.5 })
-    now += 300
-    v.say({ type: 'setCap', provider: 'anthropic', usd: 25.5 })
-    now += 9_000
-    v.say({ type: 'setCap', provider: 'anthropic', usd: 25.5 })
-    assert.equal(named('Sinter: set cap').typed.length, 1)
-    assert.equal(named('Sinter: set cap').shown, 1)
-    now += 10_001
-    v.say({ type: 'setCap', provider: 'anthropic', usd: 25.5 })
-    assert.equal(named('Sinter: set cap').typed.length, 2)
-    v.say({ type: 'setCap', provider: 'anthropic', usd: 30 })
-    assert.deepEqual(named('Sinter: set cap').typed.map(([text]) => text.endsWith('30.00')), [false, false, true])
-  } finally {
-    mock.restoreAll()
-  }
+// Fix R1: no repeat guard: every valid setCap replaces the line and types it, the terminal made again when closed.
+// show(true) keeps the focus where the user types, so a loop of posts cannot steer their Enter (fix I1).
+test('Set cap: the same value twice types twice, focus kept each time', () => {
+  const v = ready(crew())
+  v.say({ type: 'setCap', provider: 'anthropic', usd: 25.5 })
+  v.say({ type: 'setCap', provider: 'anthropic', usd: 25.5 })
+  assert.deepEqual(named('Sinter: set cap').typed, [[capTyped('anthropic', 25.5), false], [capTyped('anthropic', 25.5), false]])
+  assert.deepEqual(named('Sinter: set cap').showArgs, [true, true])
+})
+
+test('Set cap: its terminal closed, the same value again makes a new one and types the line', () => {
+  const v = ready(crew())
+  v.say({ type: 'setCap', provider: 'anthropic', usd: 25.5 })
+  const first = named('Sinter: set cap')
+  first.dispose()
+  fake.terminals = fake.terminals.filter(t => t !== first) // VS Code drops a closed terminal from window.terminals
+  v.say({ type: 'setCap', provider: 'anthropic', usd: 25.5 })
+  assert.equal(fake.created.length, 2)
+  const second = named('Sinter: set cap')
+  assert.notEqual(second, first)
+  assert.deepEqual(second.typed, [[capTyped('anthropic', 25.5), false]])
+  assert.deepEqual(second.showArgs, [true])
 })
 
 test('Set cap refused tells the page, so its row drops the typed hint (fix M2)', () => {

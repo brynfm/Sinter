@@ -339,8 +339,6 @@ const CAP_PROVIDER = /^[a-z0-9][a-z0-9._-]*$/
 // (backslash escapes in fish; pwsh reads U+2018-U+201B as single quotes). Control characters anywhere.
 const CAP_UNQUOTABLE                                    = {
   win32: /["$`%!\u2018-\u201f\x00-\x1f\x7f]/, posix: /['\\\u2018-\u201b\x00-\x1f\x7f]/ }
-// Set cap's same command again within this long types nothing (fix I1: a page posting in a loop types once).
-const CAP_REPEAT_MS = 10_000
 
 // The exact text Set cap types, or null: a provider name, 0 to CAP_USD_MOST USD in whole cents (float noise allowed),
 // printed with two decimals; python a bare word; the script path quoted for the platform's shells.
@@ -637,7 +635,7 @@ const api = {
   terminalAsk, droppedAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
   freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, dropReopenLock, claimedRefusal, capCommand, capWarning,
-  CAP_USD_MOST, CAP_TERMINAL, CAP_REPEAT_MS,
+  CAP_USD_MOST, CAP_TERMINAL,
 }
 module.exports = api
 

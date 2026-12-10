@@ -26,7 +26,7 @@ const {
   parseData, pageHtml, themeScript, findFolder, requestBody, requestName, terminalFor, sessionOf, askMatches, printable,
   projectFolder, tabNames, sessionsScript, closeAllowed, terminalOptions, openAllTargets, clearLineKeys, noOpenCommand,
   noOpenCommandAll, targetFolder, sameFolder, FOCUS_ASK_SECONDS, findFolderAbove, boardIn, freshBoard, autoCloseMarked,
-  capCommand, capWarning, CAP_TERMINAL, CAP_REPEAT_MS,
+  capCommand, capWarning, CAP_TERMINAL,
 }: BoardApi = require('./board.js')
 const { parseReady, setUpChildren, waitingHtml }: WaitingApi = require('./waiting.js')
 const { OpenRequests, runFile }: OpenRequestsApi = require('./openrequests.js')
@@ -87,7 +87,6 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
   declare readyInFlight: string | null // the project a ready run is going for: no second run starts for it (5a m3)
   declare readyAfter: number // no new ask for lastReady's project before this time (ms): the answer keeps being the same
   declare readyGap: number // the wait that set readyAfter (0: none)
-  declare lastCap: { text: string; at: number } | null // Set cap's last typed command and when (fix I1)
 
   constructor(stopAbove: string) {
     super()
@@ -97,7 +96,6 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     this.readyInFlight = null
     this.readyAfter = 0
     this.readyGap = 0
-    this.lastCap = null
     this.view = null
     this.folder = null
     this.watched = []
@@ -326,8 +324,8 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
 
   // Set cap (j438): `pi models budget` typed into the Sinter: set cap terminal, never run (sendText's Enter off), so a
   // model driving the page can only type a command the user sees. Shown without the focus (fix I1): the user's next
-  // Enter stays where they type; the same command again within CAP_REPEAT_MS is nothing. Bad values: a warning naming
-  // them, nothing typed, and the page hears capRefused.
+  // Enter stays where they type. Each valid one replaces the line, in a new terminal if that one was closed. Bad values:
+  // a warning naming them, nothing typed, and the page hears capRefused.
   setCap(provider: unknown, usd: unknown): void {
     if (!this.folder) return
     const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
@@ -337,9 +335,6 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
       this.post({ type: 'capRefused', provider: typeof provider === 'string' ? provider : '' })
       return
     }
-    const now = Date.now()
-    if (this.lastCap && this.lastCap.text === command && now - this.lastCap.at < CAP_REPEAT_MS) return
-    this.lastCap = { text: command, at: now }
     const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
     const terminal = vscode.window.terminals.find(t => t.name === CAP_TERMINAL) ||
       vscode.window.createTerminal({ name: CAP_TERMINAL, cwd: projectFolder(this.folder, roots) })
