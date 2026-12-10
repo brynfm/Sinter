@@ -839,12 +839,30 @@ def plugin_copy(tmp_path, core_text=None):
 
 
 def run_isolated(tmp_path, script, event, **extra):
-    """The copy as Antigravity would run it, under `python -I`: no script folder, no PYTHON* settings on sys.path."""
+    """The copy under `python -I`, the stricter run (Antigravity itself runs `<python> script`, no `-I`, so its folder is
+    sys.path[0]): no script folder, no PYTHON* settings on sys.path; the hook finds its core by appending its folder."""
     env = {**os.environ, 'HOME': str(tmp_path), 'USERPROFILE': str(tmp_path), 'PYTHONDONTWRITEBYTECODE': '1',
            **hook_env(tmp_path)}
     return subprocess.run([sys.executable, '-I', str(script), event], capture_output=True, env=env, timeout=60,
                           input=json.dumps(payload(tmp_path, event, **extra)).encode('utf-8'),
                           cwd=str(folder_of(tmp_path)))
+
+
+def test_installed_copy_never_loads_a_core_from_beyond_its_plugin(joined, tmp_path):
+    """j361 m2: the repo fallback (skills/sessions/skill/ beside harness/) is for the repo's own hook only: an installed
+    copy without its core, with a decoy core where the fallback would look, exits 0 silently and never runs the decoy."""
+    script = plugin_copy(tmp_path, '')
+    decoy_folder = tmp_path / 'skills' / 'sessions' / 'skill'  # <plugin parent>/skills/sessions/skill
+    decoy_folder.mkdir(parents=True)
+    marker = tmp_path / 'decoy-ran.txt'
+    (decoy_folder / CORE_PATH.name).write_text(
+        f"import pathlib\npathlib.Path({str(marker)!r}).write_text('ran')\nprint('decoy ran')\n", encoding='utf-8')
+    target = str(joined / '.claude' / 'settings.json')
+    for event in EVENTS:
+        extra = {'toolCall': {'name': 'write_file', 'args': {'Path': target}}} if event == 'PreToolUse' else {}
+        ran = run_isolated(tmp_path, script, event, **extra)
+        assert (ran.returncode, ran.stdout, ran.stderr) == (0, b'', b''), (event, ran.stdout, ran.stderr)
+    assert not marker.exists()
 
 
 def test_installed_copy_loads_the_core_beside_it(joined, tmp_path):

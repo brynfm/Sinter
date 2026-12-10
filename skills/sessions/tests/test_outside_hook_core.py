@@ -401,7 +401,9 @@ def test_ag_hook_holds_no_copy_of_the_core():
     for name in sorted(set(mine) & set(theirs)):
         node = mine[name]
         body = node.body if isinstance(node, ast.FunctionDef) else []
-        delegate = (len(body) == 1 + (ast.get_docstring(node) is not None) and isinstance(body[-1], ast.Return)
+        can_document = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))  # an Assign has no docstring
+        documented = can_document and ast.get_docstring(node) is not None
+        delegate = (len(body) == 1 + documented and isinstance(body[-1], ast.Return)
                     and isinstance(body[-1].value, ast.Call) and isinstance(body[-1].value.func, ast.Attribute)
                     and isinstance(body[-1].value.func.value, ast.Name) and body[-1].value.func.value.id == 'core'
                     and body[-1].value.func.attr == name)

@@ -154,7 +154,7 @@
  "import_only": ["cidelib/migrate*.py", "tests/test_migrate*.py", "tests/old_home.py", "tests/test_old_names.py"],
  "env_convenience": [
   ["CIDE_ACCOUNTS", "convenience", "a person moves the account registry: env_value in sessions_accounts.py"],
-  ["CIDE_AG_STATE", "convenience", "a person moves the Antigravity chat state: env_value in sessions_outside_rows.py, ag_hook.py"],
+  ["CIDE_AG_STATE", "convenience", "a person moves the Antigravity chat state: env_value in sessions_outside_rows.py, outside_hook_core.py"],
   ["CIDE_BACKUP_MACHINE", "convenience", "a person moves the machine record: env_value in backup.py"],
   ["CIDE_BASH", "convenience", "a person names Git bash for the test runner: env_value in testing_argv.py"],
   ["CIDE_BLOCK_FILE", "identifier", "a test constant, not a variable"],

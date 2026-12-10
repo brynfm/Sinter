@@ -463,6 +463,15 @@ def test_missing_harness_file_refuses_nothing_written(tmp_path):
     assert code == 1 and 'harness/antigravity/guard.py is missing' in out and 'Nothing was written.' in out, out
 
 
+def test_missing_core_source_refuses_nothing_written(tmp_path):
+    # j361: the board hook's core ships beside it; a Sinter checkout without it refuses before anything is written
+    world = World(tmp_path)
+    ag(world)
+    (world.sinter / CORE_SOURCE).unlink()
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 1 and f'{CORE_SOURCE} is missing' in out and 'Nothing was written.' in out, out
+
+
 def test_bad_hooks_template_refuses_nothing_written(tmp_path):
     world = World(tmp_path)
     ag(world)

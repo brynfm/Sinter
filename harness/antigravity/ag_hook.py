@@ -8,8 +8,9 @@ Reads the project's sessions database read-only (own `mode=ro` connection, one r
 `ag-command.json`; writes only `<ag state>/chats/<row id>.json` under its lock. Stdlib only, never imports sessions.py.
 The rules it shares with the Pi hook (row id, state folder, env reader, database read, lock, atomic write, notify keys)
 live in outside_hook_core.py (j361), found beside this file (the plugin: `scripts/`, the install ships both) or in the
-repo's skills/sessions/skill/. `python -I` puts neither on sys.path: this file does, after the standard library (a
-planted json.py never wins). No core beside it (a half install): exits 0, prints nothing.
+repo's skills/sessions/skill/ (only when this file runs from the repo's harness/antigravity/, never from an installed
+plugin). Antigravity runs `<python> <plugin>/scripts/ag_hook.py`, no `-I`: this folder is sys.path[0]; under `-I` the
+code below appends it, after the standard library. No core beside it (a half install): exits 0, prints nothing.
 A hook that exits non-zero or prints non-JSON blocks the agent's tool (L1): main() always exits 0, prints '' or one
 JSON object."""
 
@@ -28,11 +29,13 @@ from pathlib import Path
 from typing import NamedTuple
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-# the repo: harness/antigravity/ -> skills/sessions/skill/
-_REPO_CORE = os.path.join(os.path.dirname(os.path.dirname(_HERE)), 'skills', 'sessions', 'skill')
-for _folder in (_HERE, _REPO_CORE):
+_FOLDERS = [_HERE]
+if (os.path.basename(_HERE), os.path.basename(os.path.dirname(_HERE))) == ('antigravity', 'harness'):
+    # the repo's own copy only (an installed plugin never looks outside itself): harness/antigravity/ -> skills/sessions/skill/
+    _FOLDERS.append(os.path.join(os.path.dirname(os.path.dirname(_HERE)), 'skills', 'sessions', 'skill'))
+for _folder in _FOLDERS:
     if _folder not in sys.path:
-        sys.path.append(_folder)  # after the standard library: a planted json.py never wins
+        sys.path.append(_folder)  # appended: after the standard library
 try:
     import outside_hook_core as core
 except Exception:  # noqa: BLE001 -- half install (no core, a damaged one): as bad input, print nothing, exit 0
