@@ -4,9 +4,7 @@
 
 ## What it is
 
-<One paragraph: what it does, who uses it, the smallest thing the user can try. Source: `docs/design/design.md`.>
-
-Confidential paths (kept out of git; prompts, notes and shared text cite them, never their content): <the gitignored paths, or delete this line>.
+<One paragraph: what it does, who uses it, the smallest thing the user can try. Source: `docs/design/design.md`. Confidential paths, if any: kept out of git; prompts and shared text cite them, never their content.>
 
 ## Names
 
