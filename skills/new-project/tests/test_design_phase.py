@@ -153,3 +153,18 @@ def test_method_asks_the_licence_only_when_shared_and_keeps_work_projects_closed
         'Work or client: no open licence unless the employer or client has decided one',
         'ask the employer first', 'not legal advice', 'One page: no question', 'marked recommended',
         'else none (all rights reserved)'))
+
+
+def test_end_of_phase_writes_licence_files_from_the_shipped_text_only():
+    assert_marks('## End of phase', ('A licence file already there', '`LICEN[CS]E*`', '`COPYING*`', '`LICENSES/`',
+        'other authors', 'nothing written', '`licences/<SPDX-id>.txt` beside this file', 'shell copy',
+        'never retyped or written from memory', '`Copyright (c) <year> <copyright holders>`',
+        '`Required Notice: Copyright <year> <holder>`', 'byte for byte', '`LICENSES/<id>.txt`',
+        'no root `LICENSE`', '`<file>.license`', 'SPDX headers in files that take comments',
+        'GPL and AGPL: the id says or-later', 'No shipped text', 'No holder named', 'Open questions',
+        'none (all rights reserved): no licence file', '`LICENSE`, `LICENSES/`'))
+
+
+def test_end_of_phase_readme_names_the_licence_and_holder():
+    assert_marks('## End of phase', ('`Licence: <SPDX id> (LICENSE)`', '`Copyright <year> <holder>.`',
+        'Apache-2.0, GPL, AGPL, MPL and CC', 'both', '`All rights reserved.`'))

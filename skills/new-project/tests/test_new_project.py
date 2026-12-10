@@ -172,6 +172,15 @@ def test_readme_template_title_is_the_product_name():
     assert '"In one line"' in lines[2]
 
 
+def test_readme_template_holds_the_licence_section():
+    lines = (TEMPLATES / 'README.md').read_text(encoding='utf-8').splitlines()
+    assert lines.index('## Licence') > lines.index('## Check')
+    section = ' '.join(lines[lines.index('## Licence') + 1:])
+    for mark in ('Licence: <SPDX id> (LICENSE)', 'Copyright <year> <holder>.', 'Apache-2.0, GPL, AGPL, MPL and CC',
+                 'LICENSES/', 'All rights reserved.'):
+        assert mark in section, mark
+
+
 def test_each_kind_of_project_has_a_paragraph():
     # Review A-F13: code defers to the stacks INDEX; work system and no-code work keep their own branch.
     text = skill_text()

@@ -117,8 +117,17 @@ When step 1's source is gitignored, or the user calls the idea confidential:
    Review brief: "Review the project design document `<path>` (a companion: it and the source sections it cites). Report, never rewrite. Find: contradictions across sections; sections setup reads (Who builds it, Features by area, Look and feel, Scope: first build, How) vague, open or unasked; anything the first build needs that is missing; detail the user never gave. Each finding: section, the problem, why it matters for the first build, one question for the user. Ranked by build impact."
 3. Playback on one screen: each heading with one line. Wait for the user's yes. Then the status line reads `Status: v1 agreed <date>`.
 4. `knowledge.py decide`: one note, decision = the document at v1 at its path. Answers given inside the phase live in the document, not in notes. Later changes: a note each. Chat: no note (no knowledge store); the status line records the yes.
-5. CLAUDE.md "What it is" and `## Names`, README title and one line: written from the document (confidential: shown first, Confidential).
-6. Commit by pathspec, each path named: `docs/design/` (minus gitignored files), `docs/knowledge/` (core and the v1 note), `.claude/rules/knowledge.md`, CLAUDE.md, README.md, `.gitignore`, `.gitattributes`. Give the user a markdown link to the document.
+5. CLAUDE.md "What it is" and `## Names`, README title, one line and `## Licence`: written from the document (confidential: shown first, Confidential). `## Licence` as the template says: `Licence: <SPDX id> (LICENSE)`; Apache-2.0, GPL, AGPL, MPL and CC add `Copyright <year> <holder>.`; two licences: names both (`LICENSES/`); none: `All rights reserved.` (any visibility: no probing). A licence left open (item 6): no section until it is settled.
+6. Licence files, from the document's Licence line. Never overwrite.
+   - A licence file already there (`LICEN[CS]E*`, `COPYING*`, `LICENSES/`, a manifest licence field) or other authors in the history (adopt.md's Detect): nothing written; the Licence line records what exists.
+   - One id: shell copy (cp / Copy-Item) of `licences/<SPDX-id>.txt` beside this file to `LICENSE` at the root; never retyped or written from memory, never Read then Write.
+     - MIT: then fill its `Copyright (c) <year> <copyright holders>` line (this year, the holder); no second line.
+     - PolyForm-Noncommercial-1.0.0: nothing in the text to fill; its Notices clause carries lines beginning `Required Notice:`. `LICENSE` = `Required Notice: Copyright <year> <holder>`, a blank line, then the shipped text appended by shell, unchanged.
+     - Every other id: `LICENSE` stays byte for byte. GPL and AGPL: the id says or-later (`-or-later`); the text is the same for -only and -or-later, unchanged.
+   - `code: <id>; assets: <id or none>`: REUSE layout: `LICENSES/<id>.txt` per id, verbatim shell copies (MIT placeholder kept), no root `LICENSE`. Per-file marking: SPDX headers in files that take comments (step 8's skeleton, kept by the CLAUDE.md rule); a `<file>.license` sidecar for each file that cannot (images, audio, binaries), written when the asset is added. Assets none on a public repo: recommend keeping the assets out of it.
+   - No shipped text for the id. No holder named (no `holder:` in the line, or the one-page placeholder left unfilled). A companion line holding a gap or "see ...". Each: no licence file; one Open questions line naming what is missing; the user decides.
+   - none (all rights reserved): no licence file.
+7. Commit by pathspec, each path named: `docs/design/` (minus gitignored files), `docs/knowledge/` (core and the v1 note), `.claude/rules/knowledge.md`, CLAUDE.md, README.md, `.gitignore`, `.gitattributes`, `LICENSE`, `LICENSES/` (when written). Give the user a markdown link to the document.
 
 ## Resume
 
