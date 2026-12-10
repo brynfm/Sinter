@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -63,6 +64,11 @@ APPLY_DAMAGED = ('{path} cannot be applied ({detail}): it takes {{"entries": [..
                  'models.json holds them.')
 UNKNOWN_LINE = '  unknown: Pi sessions {sessions:.2f} USD this month (no provider named; counts toward every cap)'
 NO_MODELS = 'No Pi models yet: add one from your terminal, pi models add NAME --model PROVIDER/ID --thinking LEVEL.'
+CAP_USD_MOST = 10000  # j417: the board's Set cap takes 0 to this many USD a month, cents at most
+CAP_REFUSED_USD = f'refused: usd must be a number of USD, 0 to {CAP_USD_MOST}, at most 2 decimals'
+CAP_NO_BUDGET = ('refused: {provider} has no Pi budget: set one first (sessions.py pi models budget {provider} '
+                 '--monthly-usd N --fix-rounds N)')
+CAP_LOCAL = 'refused: {provider} is a local provider: no spend, so no USD cap'
 BUDGET_FLAGS = (('monthly_usd', 'monthlyUsd'), ('max_run_usd', 'maxRunUsd'), ('max_turns', 'maxTurns'),
                 ('max_minutes', 'maxMinutes'), ('idle_minutes', 'idleMinutes'), ('fix_rounds', 'fixRounds'))
 
@@ -266,12 +272,18 @@ def _set(state: Path, env: Mapping[str, str], models: Models, args: argparse.Nam
 
 
 def _budget(state: Path, models: Models, args: argparse.Namespace, now: datetime) -> int:
-    provider = args.provider
+    changes = {key: getattr(args, option) for option, key in BUDGET_FLAGS
+               if hasattr(args, option)}  # SUPPRESS default: absent unless given; `none` clears
+    budget = set_budget(state, models, args.provider, changes, now)
+    print(f'Budget {args.provider}: {_budget_text(budget)}')
+    return 0
+
+
+def set_budget(state: Path, models: Models, provider: str, changes: Mapping[str, Any], now: datetime) -> Budget:
+    """The one budget writer (`pi models budget`, the board's pi-cap request): `changes` (models.json keys) over the
+    provider's current budget, checked, saved, the level file refreshed. Refusal on a bad budget."""
     current = models.budgets.get(provider)
-    data = budget_data(current) if current is not None else {}
-    for option, key in BUDGET_FLAGS:
-        if hasattr(args, option):  # SUPPRESS default: absent unless given; `none` clears
-            data[key] = getattr(args, option)
+    data = {**(budget_data(current) if current is not None else {}), **changes}
     if data.get('fixRounds') is None:
         raise Refusal(FIX_ROUNDS_NEEDED.format(provider=sanitize(str(provider))))
     try:
@@ -280,8 +292,30 @@ def _budget(state: Path, models: Models, args: argparse.Namespace, now: datetime
         raise Refusal(BUDGET_REFUSED.format(detail=error)) from None
     save_models(state, replace(models, budgets={**models.budgets, provider: budget}))
     refresh_levels(state, now)  # the Pi hook reads the cap from the level file (j402 D2)
-    print(f'Budget {provider}: {_budget_text(budget)}')
-    return 0
+    return budget
+
+
+def cap_request(state: Path, provider: object, usd: object, now: datetime) -> tuple[bool, str]:
+    """The board's Set cap (j417, a side-bar `pi-cap` request): a capped provider's monthly USD cap, through
+    set_budget. Only a provider with a budget already, never a local one; usd 0 to CAP_USD_MOST, cents at most.
+    (applied, what it said); a refusal writes nothing."""
+    if not isinstance(provider, str) or not provider:
+        return False, 'refused: provider must be a provider name'
+    if (isinstance(usd, bool) or not isinstance(usd, (int, float)) or not math.isfinite(usd)
+            or not 0 <= usd <= CAP_USD_MOST or abs(usd * 100 - round(usd * 100)) > 1e-6):
+        return False, CAP_REFUSED_USD
+    try:
+        models = load_models(state)
+        if provider not in models.budgets:
+            return False, CAP_NO_BUDGET.format(provider=sanitize(provider))
+        if provider in models.local:
+            return False, CAP_LOCAL.format(provider=sanitize(provider))
+        budget = set_budget(state, models, provider, {'monthlyUsd': float(usd)}, now)
+    except Refusal as refusal:
+        return False, f'refused: {refusal}'
+    except OSError:
+        return False, 'refused: models.json cannot be written'
+    return True, f'Pi cap {provider}: {_usd(budget.monthly_usd)} USD a month.'
 
 
 def _apply(state: Path, env: Mapping[str, str], models: Models, path: Path, now: datetime) -> int:

@@ -289,8 +289,21 @@ def _apply_account_request(body: dict, now: datetime, accounts: Path) -> tuple[b
     return applied, said if applied else f'refused: {said}'
 
 
+def _apply_kind_request(body: dict, env: Mapping[str, str], now: datetime) -> tuple[bool, str]:
+    """A request named by its `kind`, alone in its file: `pi-cap` (j417, the board's Set cap on a capped provider's
+    spend row) sets that provider's monthly Pi cap through the same writer as `pi models budget`."""
+    kind = body['kind']
+    if kind != 'pi-cap':
+        return False, f'refused: unknown kind {store.sanitize(str(kind))}'
+    if body.keys() - {'at', 'kind', 'provider', 'usd'}:
+        return False, 'refused: a pi-cap request changes nothing else'
+    import sessions_pi_models  # lazy: the Pi modules load only for a Pi request
+    from sessions_pi_state import state_dir
+    return sessions_pi_models.cap_request(state_dir(env), body.get('provider'), body.get('usd'), now)
+
+
 def _apply_request(body: dict, moment: datetime, now: datetime, day: Day | None, ledger: Budget,
-                   accounts: Path) -> tuple[bool, str | None, Day | None, Budget]:
+                   accounts: Path, env: Mapping[str, str]) -> tuple[bool, str | None, Day | None, Budget]:
     """One side-bar request, against the day and ledger as the requests before it left them: whether it applied,
     what it said (None: not yet, try again next run), and the day and ledger after it. Values are absolute (the page
     sends the new limit, not +1), so one applied twice changes nothing more."""
@@ -300,6 +313,8 @@ def _apply_request(body: dict, moment: datetime, now: datetime, day: Day | None,
         return False, 'refused: its time is in the future', day, ledger
     if 'account' in body:
         return (*_apply_account_request(body, now, accounts), day, ledger)
+    if 'kind' in body:
+        return (*_apply_kind_request(body, env, now), day, ledger)
     if 'atOnce' in body and not _whole(body['atOnce'], 1, AT_ONCE_MAX):
         return False, f'refused: atOnce must be 1-{AT_ONCE_MAX}', day, ledger
     if 'total' in body and body['total'] is not None and not _whole(body['total'], 1):
@@ -362,12 +377,12 @@ def run_requests(root: Path, env: Mapping[str, str], now: datetime,
                 replies.append({'id': path.stem, 'ok': False, 'said': 'unreadable'})
                 answered.append(path)
                 continue
-            ok, said, day, ledger = _apply_request(body, moment, now, day, ledger, accounts)
+            ok, said, day, ledger = _apply_request(body, moment, now, day, ledger, accounts, env)
             if said is None:
                 continue
             replies.append({'id': path.stem, 'ok': ok, 'said': said})
             answered.append(path)
-            changed = changed or (ok and 'account' not in body)
+            changed = changed or (ok and not {'account', 'kind'} & body.keys())  # those leave the record alone
         if changed:
             data = dict(coordinator.data)
             if ledger != _budget(coordinator.data.get('budget')):
