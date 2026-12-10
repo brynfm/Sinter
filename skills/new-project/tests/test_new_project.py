@@ -641,3 +641,32 @@ def test_chat_steps_read_the_design_document():
                  'README title = the product name, CLAUDE.md title = the code name', 'Scope: first build',
                  'project-analysis skill is the design phase there', 'one page usually'):
         assert mark in chat, mark
+
+
+def test_stack_step_lists_dependency_licences_and_flags_copyleft():
+    text = flat(skill_text())
+    step = text[text.index('3. **Stack:**'):text.index('4. **Look:**')]
+    for mark in ("package manager's metadata", 'never guessed', 'GPL or AGPL in a permissive or closed product',
+                 'AGPL in a hosted service', 'licences piece', 'Open questions'):
+        assert mark in step, mark
+
+
+def test_first_plan_manifest_carries_the_licence_id():
+    text = flat(skill_text())
+    step = text[text.index('8. **First plan'):text.index('9. **Test map:**')]
+    for mark in ('`"license"`', '`"UNLICENSED"`', '`"private": true`', '`license-files`', 'PEP 639',
+                 'build backend supports it', 'pyproject.toml: none, no field', 'Cargo.toml', '`publish = false`',
+                 'no manifest: nothing', '`SPDX-License-Identifier: <id>`', '`SPDX-FileCopyrightText: <year> <holder>`',
+                 'files that take comments', '`.license` sidecar', 'CLAUDE.md Architecture rules'):
+        assert mark in step, mark
+
+
+def test_chat_steps_carry_dependency_licences_and_the_manifest_field():
+    chat = flat(CHAT_VARIANT.read_text(encoding='utf-8'))
+    step2 = chat[chat.index('2. **Stack:**'):chat.index('3. **Scaffold**')]
+    step4 = chat[chat.index('4. **First plan'):chat.index('Kind of project')]
+    for mark in ("package manager's metadata", 'AGPL in a hosted service'):
+        assert mark in step2, mark
+    for mark in ('UNLICENSED', 'PEP 639', 'pyproject.toml: none, no field', 'SPDX-License-Identifier',
+                 '`.license` sidecar'):
+        assert mark in step4, mark

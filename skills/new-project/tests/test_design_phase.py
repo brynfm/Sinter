@@ -168,3 +168,13 @@ def test_end_of_phase_writes_licence_files_from_the_shipped_text_only():
 def test_end_of_phase_readme_names_the_licence_and_holder():
     assert_marks('## End of phase', ('`Licence: <SPDX id> (LICENSE)`', '`Copyright <year> <holder>.`',
         'Apache-2.0, GPL, AGPL, MPL and CC', 'both', '`All rights reserved.`'))
+
+
+def test_setup_reads_the_licence_line_at_steps_3_and_8():
+    # Two-column table: the Licence line sits in How in every outline (the paragraph under the table).
+    rows = {line.split('|')[1].strip(): line for line in text().splitlines() if line.startswith('| ')}
+    assert rows['3 Stack'].startswith('| 3 Stack | How: where it runs, stack leaning, data kept, how it reaches people, '
+                                      'licence (dependency licences checked against it); Who builds it')
+    assert rows['8 First plan'].startswith('| 8 First plan | Scope: first build; How: how we know it works becomes the '
+                                           'gates; licence goes into the manifest; the product name moves')
+    assert 'Every outline holds In one line, Features by area, Look and feel and How' in section('## Setup reads the document')

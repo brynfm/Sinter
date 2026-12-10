@@ -134,6 +134,10 @@ design document.
    builds it (full; else ask once if it would change the pick) and writes the pick back into How, every outline
    (the source never edited; companion -> Changes since lists only what differs from the source).
    The stacks skill: a starter stack for this kind of app, or the document's How says why not.
+   Ships or is hosted (private too): list the main dependencies' licences from the package manager's metadata
+   (unknown stays unknown, never guessed) and flag copyleft against the document's Licence line: GPL or AGPL in a
+   permissive or closed product, AGPL in a hosted service (the stacks skill's licences piece, its traps); a clash ->
+   Open questions, the user decides.
    Language by the Languages rule (Sinter `rules/languages.md`): where the code runs decides. Code name: not a
    well-known package name in the stack's registry, re-asked only on a clash. Kind unknown at step 1: completes the
    `.gitignore`;
@@ -178,6 +182,12 @@ design document.
    left in it (testing skill, adopt step 6). CLAUDE.md "How work is checked" names each gate's one command. Then
    the smallest feature the user can try; the product name moves into one code source (the stack's display-name
    setting, else one constant or string resource); CLAUDE.md `## Names` then points there.
+   The skeleton's manifest carries the Licence line's SPDX id: package.json `"license"` (none: `"UNLICENSED"` +
+   `"private": true`), pyproject.toml `license` + `license-files` (PEP 639, when its build backend supports it: check
+   the backend's docs), pyproject.toml: none, no field; Cargo.toml `license` (none: no field, `publish = false`); no
+   manifest: nothing; licensed: files that take comments open with `SPDX-License-Identifier: <id>` and
+   `SPDX-FileCopyrightText: <year> <holder>`, a `.license` sidecar for each file that cannot (images, audio,
+   binaries), a rule written into the project's CLAUDE.md Architecture rules.
 9. **Test map:** once the first plan's test gate passes, the testing skill's adopt mode: it writes
    `.claude/tests.json` (targets with their paths, the full command, a budget) and records the first full run. From
    then on: targeted tests while working, the full suite at key gates (Sinter rule `testing`).

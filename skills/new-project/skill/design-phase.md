@@ -145,13 +145,13 @@ Setup reads the file, never the chat. Each step names the section it reads. The 
 | Step | Reads |
 |---|---|
 | 1 Scaffold | How: the `.gitignore` kind. Kind unknown at step 1: step 3 completes it |
-| 3 Stack | How: where it runs, stack leaning, data kept, how it reaches people; Who builds it: skill. Writes the pick back into How. Code-name registry check |
+| 3 Stack | How: where it runs, stack leaning, data kept, how it reaches people, licence (dependency licences checked against it); Who builds it: skill. Writes the pick back into How. Code-name registry check |
 | Skills named in setup | How and kind: design-systems (screens), website (a site), private-data (confidential data), production-change (a deployment), a security audit plan (data, accounts, services) |
 | 4 Look | Look and feel; none when the product has no screens. Writes the design system back into Look and feel |
 | 5 Knowledge project part | one row: `docs/design/` (what, who, scope, names; will NOT answer: current behaviour) |
 | 6 Sessions | the core set always (coordinator, project manager, tests, security, backup); Features by area that sit in the first build become the building parts (a new repo has no commit history for the sizing); stack roles with work now (the first build's areas count as work now); Who builds it: hours a week, for how many building sessions run at once; the coordinator's project part; starter prompts cite sections (confidential: never content); the project manager's prompt names the document |
 | 7 Backup | How: data kept; confidential: the local-only design files |
-| 8 First plan | Scope: first build; How: how we know it works becomes the gates; the product name moves into one code source |
+| 8 First plan | Scope: first build; How: how we know it works becomes the gates; licence goes into the manifest; the product name moves into one code source |
 
 Every outline holds In one line, Features by area, Look and feel and How. What differs: one page: Must-do features stands for Features by area (one area unless grouped), First build for Scope: first build; companion: First build for Scope: first build, and a line reading "see" plus a section -> the source section its Source map names. Who builds it: full and companion hold it; one page has none (a small tool): step 3 asks once only if the answer would change the pick, step 6 plans one building session. Picks are written back into How in every outline (the companion's too; Changes since only lists what differs from the source); never the source. Steps never edit the brought document.
 

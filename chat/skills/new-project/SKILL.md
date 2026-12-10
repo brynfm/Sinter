@@ -29,6 +29,10 @@ Order, whatever the surface:
 2. **Stack:** reads the design document's How (where it runs, stack leaning, data, how it reaches people) and writes
    the pick back into How, in every outline; a companion line reading "see" plus a section -> the source section its
    Source map names. The stacks skill: a starter stack for this kind of app, or the document's How says why not.
+   Ships or is hosted (private too): list the main dependencies' licences from the package manager's metadata
+   (unknown stays unknown, never guessed) and flag copyleft against the document's Licence line: GPL or AGPL in a
+   permissive or closed product, AGPL in a hosted service (the stacks skill's licences piece, its traps); a clash ->
+   Open questions, the user decides.
 3. **Scaffold** from the templates (`<skill folder>/templates/`, `<skill folder>` = the folder this file was read
    from): `.gitignore` from `gitignore-<kind>.txt` (web, python, desktop, unreal, mobile, game = engine
    undecided; combine when the project mixes them); `README.md` and `CLAUDE.md` from their templates,
@@ -46,7 +50,12 @@ Order, whatever the surface:
    (pytest: a conftest fixture) failing any test that deletes or overwrites under the project's folders (a red run
    executes the bug). The temp folder is the run's own, and a passing run fails on anything left in it (the testing
    skill's adopt mode, step 6). The CLAUDE.md gates table names each gate's one command. Then the smallest feature the user
-   can try.
+   can try. The skeleton's manifest carries the Licence line's SPDX id: package.json "license" (none: "UNLICENSED" +
+   "private": true), pyproject.toml license + license-files (PEP 639, when its build backend supports it: check the
+   backend's docs), pyproject.toml: none, no field; Cargo.toml license (none: no field, publish = false); no manifest:
+   nothing; licensed: files that take comments open with SPDX-License-Identifier: <id> and SPDX-FileCopyrightText:
+   <year> <holder>, a `.license` sidecar for each file that cannot (images, audio, binaries), a rule written into the
+   CLAUDE.md Architecture rules.
 
 Kind of project (mix where it spans two):
 - **Code** (web, desktop, game, tool): the stacks skill's INDEX picks the stack by realm in step 2; the stack's
