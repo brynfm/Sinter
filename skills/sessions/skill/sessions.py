@@ -102,6 +102,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_resolve            name -> session: the resolver, a merged session's retired names (j219)
     sessions_park               parks: the data a parked session is read from (j55)
     sessions_workload           each session's work and ready counts; open me (j161)
+    sessions_reopen             reopen files read: an ask's held place, failed reopens, why one did not start (j427)
     sessions_mode               autonomous mode's store: the switch, day start, shares of the week (j68)
     sessions_state_dir          setup --state-dir: the state outside .claude, linked
     sessions_state              state_dir, env_value: the state folder and settings read by old or new name (j285)
@@ -254,6 +255,7 @@ import sessions_directory
 import sessions_resolve
 import sessions_park
 import sessions_workload
+import sessions_reopen
 import sessions_mode
 import sessions_claude_md
 import sessions_state_dir
@@ -1433,7 +1435,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
 
 _PARTS = (outside_hook_process, sessions_base, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_outside_rows, sessions_wake_file, sessions_ag_rows, sessions_pi_caller, sessions_directory, sessions_resolve,
           sessions_mode,
-          sessions_claude_md, sessions_autonomous, sessions_routes, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
+          sessions_claude_md, sessions_autonomous, sessions_routes, sessions_restore, sessions_park, sessions_workload, sessions_reopen, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_outside, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_closed,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_board, sessions_reach, sessions_publish, sessions_decline, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,

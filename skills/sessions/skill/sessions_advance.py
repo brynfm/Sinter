@@ -20,8 +20,9 @@ from sessions_outside_rows import OUTSIDE_KINDS, seen_minutes
 from sessions_resolve import resolve_session
 from sessions_decisions import print_decisions
 from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row, _grant_words, _ids_of, _item_row,
-                          _jobs, _no_longer_cleared, past_share, _releases, _releases_kept, reopen_failed, _spoken,
+                          _jobs, _no_longer_cleared, past_share, _releases, _releases_kept, _spoken,
                           _started_today, _take_back, _working)
+from sessions_reopen import reopen_failed
 from sessions_pace import places_now
 from sessions_park import park_of
 from sessions_mode import AUTONOMOUS, read_mode, SHARE_SPENT

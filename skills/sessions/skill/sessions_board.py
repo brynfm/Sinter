@@ -61,8 +61,9 @@ from sessions_nesting import nested_lines, read_openings, unstarted_data  # j404
 from sessions_pi_board import PiSnapshot, pi_snapshot
 from sessions_outside_rows import AG_HEADING, ag_cells, ag_item
 from sessions_board_outside import pi_block, pi_items
-from sessions_day import (outside_places, _clearance_of, _dashboard_json, _item_row, past_share, _place, _place_name, _releases, reopen_failed,
-                          reopen_pending, reopen_refused, _spoken, _started_today, weighted_used, _working)
+from sessions_day import (outside_places, _clearance_of, _item_row, past_share, _place, _place_name, _releases, _spoken,
+                          _started_today, weighted_used, _working)
+from sessions_reopen import _dashboard_json, reopen_failed, reopen_pending, reopen_refused
 from sessions_advance import _hand_releases, not_offered, place_holders, _room
 from sessions_seen import read_seen
 from sessions_workload import (NO_WORK, _ids_of, open_me, open_me_text, ready_text, reopen_failed_text, session_work,

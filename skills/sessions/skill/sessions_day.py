@@ -16,10 +16,9 @@ import sessions_projects  # beside this script: holds between jobs (spec 2026-10
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_accounts import accounts_path, Account, active, anchors_match, load as load_accounts, Registry
 from sessions_base import (
-    ACTIVE_MINUTES, _clock, DEFAULT_AT_ONCE, FILES_DIR, find_transcript, GRANT_MAX, _line, _named, notebook_line,
-    _parse_moment,
-    _parse_stamp, parse_filetime, process_state, Record, Refusal, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE,
-    REOPEN_FILE, REOPEN_REFUSED_FILE, REOPEN_WAIT_MINUTES, ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text, Who)
+    ACTIVE_MINUTES, _clock, DEFAULT_AT_ONCE, GRANT_MAX, _line, _named, notebook_line, _parse_moment, _parse_stamp,
+    parse_filetime, process_state, Record, Refusal, ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text,
+    Who)
 from sessions_pace import places_now
 from sessions_background import is_working
 from sessions_files import load_session_files, once_saved, project_limits, _reading, SessionFile
@@ -33,6 +32,7 @@ from sessions_outside_rows import OUTSIDE_KINDS, outside_grant_line
 import sessions_wake_file as wake_file  # write_wake read at call time: the seam tests replace
 from sessions_park import park_found, park_key, park_of, parks, parks_data
 from sessions_workload import _ids_of  # j161: moved there, beside the work counts it serves
+from sessions_reopen import reopen_pending  # j427 review m5: the reopen readers
 from sessions_mode import AUTONOMOUS, read_day_start, read_mode, read_share, SHARE_SPENT
 from sessions_decisions import print_decisions
 
@@ -327,85 +327,6 @@ def outside_places(coordinator: Coordinator | None, directory: Directory, now: d
     """Each bound outside row's `_place` (Antigravity, Pi), by row id; none without a coordinator."""
     return {row.session_id: _place(coordinator, row, directory, now)
             for row in outside_stand_ins(directory)} if coordinator is not None else {}
-
-
-def _dashboard_json(project: Path, name: str) -> Any:
-    """A JSON file the coordinator mod writes in FILES_DIR/dashboard; None when missing or unreadable."""
-    try:
-        return json.loads((project / FILES_DIR / 'dashboard' / name).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return None
-
-
-def reopen_pending(directory: Directory, now: datetime) -> dict | None:
-    """The mod's reopen ask (REOPEN_FILE, j161 Part 2), or the extension's claim of it (REOPEN_CLAIMED_FILE, R21),
-    `{id, at}` while it holds a place: under REOPEN_WAIT_MINUTES old (a minute ahead allowed: clocks) and its session
-    not running yet, by any id it has had or (a new, unlinked id) by its name. Else None. A file present but unreadable
-    (read mid-write: the mod's write is not atomic) holds the place too, timed by its mtime, id ''."""
-    for name in (REOPEN_FILE, REOPEN_CLAIMED_FILE):
-        ask = _reopen_ask(directory.root / FILES_DIR / 'dashboard' / name)
-        if ask is None:
-            continue
-        sid, at = ask
-        if not timedelta(minutes=-1) <= now - at < timedelta(minutes=REOPEN_WAIT_MINUTES):
-            continue
-        shown = directory.display.get(sid) if sid else None
-        if sid and (sid in directory.aliases or any(row.session_id == sid or (shown and row.name == shown)
-                                                    for row in directory.running)):
-            continue  # registered: its own place rules count it now
-        return {'id': sid, 'at': at.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')}
-    return None
-
-
-def _reopen_ask(path: Path) -> tuple[str, datetime] | None:
-    """A reopen file's (id, at): None when missing or holding no id; ('', mtime) when unreadable."""
-    try:
-        text = path.read_text(encoding='utf-8')
-        mtime = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-    except OSError:
-        return None
-    try:
-        ask = json.loads(text)
-    except ValueError:
-        return '', mtime
-    if not isinstance(ask, dict) or not isinstance(ask.get('id'), str) or not ask['id']:
-        return None
-    at = _parse_moment(ask.get('at'))
-    return (ask['id'], at) if at is not None else None
-
-
-def reopen_failed(project: Path, now: datetime) -> set[str]:
-    """Sessions whose second reopen today did not start (REOPEN_FAILED_FILE, the mod's record): `{id: local date}`,
-    today's only."""
-    failed = _dashboard_json(project, REOPEN_FAILED_FILE)
-    today = now.astimezone().date().isoformat()
-    return {sid for sid, day in failed.items() if day == today} if isinstance(failed, dict) else set()
-
-
-REOPEN_WHY_MAX = 300  # characters of the extension's reason kept (board.ts REFUSED_MAX)
-
-
-def reopen_refused(root: Path, project: Path, now: datetime) -> dict[str, str]:
-    """j427: why the extension did not start the claimed reopen ask (REOPEN_REFUSED_FILE `refused`, `refusedAt`), by
-    its session id, on one line: for the ask the claim holds now (REOPEN_CLAIMED_FILE's id and at, review m2), refused
-    today (local, as reopen_failed), and its transcript not written since (else the session ran after it: the reason
-    is old)."""
-    claim = _reopen_ask(project / FILES_DIR / 'dashboard' / REOPEN_CLAIMED_FILE)
-    refusal = _dashboard_json(project, REOPEN_REFUSED_FILE)
-    if claim is None or not isinstance(refusal, dict):
-        return {}
-    sid, why, at = refusal.get('id'), refusal.get('refused'), _parse_moment(refusal.get('refusedAt'))
-    if not isinstance(sid, str) or not isinstance(why, str) or not why.strip() or at is None:
-        return {}
-    if (sid, _parse_moment(refusal.get('at'))) != claim:
-        return {}
-    if at.astimezone().date() != now.astimezone().date():
-        return {}
-    transcript = find_transcript(root, sid)
-    with contextlib.suppress(OSError):
-        if transcript is not None and transcript.stat().st_mtime > at.timestamp():
-            return {}
-    return {sid: ' '.join(why.split())[:REOPEN_WHY_MAX]}
 
 
 def _place_name(coordinator: Coordinator, row: Row, directory: Directory, now: datetime) -> str:

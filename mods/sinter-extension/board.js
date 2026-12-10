@@ -446,7 +446,7 @@ const dropReopenLock = (fs                            , folder        , id      
   removeQuietly(fs, path.join(folder, REOPEN_LOCKS, id, lockName(at, pid)))
 
 // j427: reopen.refused.json's text when the coordinator's asked reopen did not start: the claim's id and at (that ask),
-// its reason on one line, its moment ({id, at, refused, refusedAt}; sessions_day.reopen_refused shows it while the
+// its reason on one line, its moment ({id, at, refused, refusedAt}; sessions_reopen.reopen_refused shows it while the
 // claim is that ask). Review m2: the claim itself is never rewritten. Null when the claim is unreadable or another
 // session's (a later ask's).
 const REFUSED_MAX = 300
