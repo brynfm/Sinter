@@ -573,6 +573,20 @@ def test_adopt_offers_the_design_phase_before_apply_and_renames_nothing():
     assert 'step 0' not in text
 
 
+def test_adopt_detects_a_licence_and_asks_only_when_shared():
+    text = flat((SKILL / 'adopt.md').read_text(encoding='utf-8'))
+    detect = text[text.index('## Detect'):text.index('## Design phase')]
+    design = text[text.index('## Design phase'):text.index('## Sessions already here')]
+    apply = text[text.index('## Apply'):text.index('## Never')]
+    for mark in ('`LICEN[CS]E*`', '`COPYING*`', '`LICENSES/`', 'manifest licence field', '`git shortlog -sne HEAD`'):
+        assert mark in detect, mark
+    assert "CLAUDE.md, README and licence file changes join Apply's one shown diff, never written alone" in design
+    for mark in ('the user says it is shared', 'no check of the remote', 'the Licence question once',
+                 'never written unasked', 'Work or client project: no licence question', 'other authors',
+                 'needs their consent', 'no `LICENSE` written', 'End of phase'):
+        assert mark in apply, mark
+
+
 def test_adopt_names_no_job_id():
     # shipped text: an installed machine cannot resolve a job id
     text = (SKILL / 'adopt.md').read_text(encoding='utf-8')
