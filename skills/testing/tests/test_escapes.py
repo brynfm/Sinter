@@ -91,6 +91,31 @@ def test_key_and_value_case_and_spaces_are_normalised(repo, dated):
     assert rows['2026-12']['install'] == 1 and rows['2026-12']['build'] == 1 and rows['2026-12']['other'] == 0
 
 
+def test_an_empty_escape_value_is_unparsed(repo, dated):
+    dated('2026-12-01', 'fix', 'Escape:')
+    sha = repo.git('rev-parse', '--short', 'HEAD')
+    result = escapes(repo)
+    assert table(result.out)['2026-12']['escapes'] == 0
+    assert any(line.startswith('unparsed:') and sha in line for line in result.out.splitlines()), result.out
+
+
+def test_a_comma_list_counts_each_stage_once(repo, dated):
+    dated('2026-12-01', 'fix', 'Escape: build, install')
+    rows = table(escapes(repo).out)
+    assert rows['2026-12']['build'] == 1 and rows['2026-12']['install'] == 1 and rows['2026-12']['escapes'] == 2
+
+
+def test_a_failed_git_log_cannot_run_and_prints_no_table(repo, dated, monkeypatch):
+    import testing_escapes
+    dated('2026-12-01', 'fix', 'Escape: build')
+    real = testing_escapes._git
+    monkeypatch.setattr(testing_escapes, '_git', lambda cwd, *args: None if args[0] == 'log' else real(cwd, *args))
+    result = escapes(repo)
+    assert result.code == 3
+    assert 'CANNOT RUN' in result.out + result.err
+    assert 'month' not in result.out
+
+
 def test_a_trailer_inside_prose_is_unparsed(repo, dated):
     dated('2026-12-01', 'fix', 'Escape: build\nmore prose about it', 'last words.')
     sha = repo.git('rev-parse', '--short', 'HEAD')

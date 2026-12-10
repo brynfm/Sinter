@@ -1,7 +1,9 @@
 """`testing.py escapes`: per calendar month, fixes to landed work by the earliest stage that should have caught them
 (`Escape: <stage>` trailer, the commit message's last paragraph), over HEAD's history, merges left out. Read-only;
 exit 0 always (a value outside the set -> `other`, an Escape line git does not parse as a trailer -> `unparsed`, both
-with short shas); exit 3 outside a git repo."""
+with short shas); exit 3 outside a git repo or when a git call fails (never a zero table).
+Edge: `--since` reads local time, the month comes from `%cs` (committer's zone): the oldest month can lose about a
+day of commits."""
 from __future__ import annotations
 
 import argparse
@@ -46,10 +48,14 @@ def window(today: datetime.date, months: int) -> list[str]:
     return [f'{number // 12:04d}-{number % 12 + 1:02d}' for number in range(index - months + 1, index + 1)]
 
 
-def count(cwd: Path, today: datetime.date, months: int) -> tuple[dict[str, dict[str, int]], list, list] | None:
-    """({month: {column: n}}, [(month, sha, value)] other, [(month, sha)] unparsed); None outside a git repo."""
+class CannotRun(Exception):
+    """No git repo, or a git call failed: no counts to show."""
+
+
+def count(cwd: Path, today: datetime.date, months: int) -> tuple[dict[str, dict[str, int]], list, list]:
+    """({month: {column: n}}, [(month, sha, value)] other, [(month, sha)] unparsed); CannotRun when git fails."""
     if _git(cwd, 'rev-parse', '--git-dir') is None:
-        return None
+        raise CannotRun('not a git repository (or git missing)')
     keys = window(today, months)
     rows = {key: dict.fromkeys(COLUMNS, 0) for key in keys}
     others: list[tuple[str, str, str]] = []
@@ -58,7 +64,9 @@ def count(cwd: Path, today: datetime.date, months: int) -> tuple[dict[str, dict[
         return rows, others, unparsed  # no commit yet
     since = f'--since={keys[0]}-01 00:00:00'
     log = _git(cwd, 'log', '--no-merges', since,
-               '--format=%h%x1f%cs%x1f%(trailers:key=Escape,valueonly,separator=%x2C)%x1e') or ''
+               '--format=%h%x1f%cs%x1f%(trailers:key=Escape,valueonly,separator=%x2C)%x1e')
+    if log is None:
+        raise CannotRun('git log failed')
     parsed: set[str] = set()
     for record in log.split(RECORD):
         parts = record.strip('\r\n').split(FIELD)  # never strip(): \x1e and \x1f count as whitespace
@@ -77,7 +85,9 @@ def count(cwd: Path, today: datetime.date, months: int) -> tuple[dict[str, dict[
                 row['other'] += 1
                 others.append((month, sha, value))
             row['escapes'] += 1
-    grep = _git(cwd, 'log', '--no-merges', '-i', '-E', '--grep=^escape:', since, '--format=%h%x1f%cs') or ''
+    grep = _git(cwd, 'log', '--no-merges', '-i', '-E', '--grep=^escape:', since, '--format=%h%x1f%cs')
+    if grep is None:
+        raise CannotRun('git log --grep failed')
     for line in grep.split('\n'):
         sha, _, day = line.partition(FIELD)
         if day[:7] in rows and sha not in parsed:
@@ -87,11 +97,11 @@ def count(cwd: Path, today: datetime.date, months: int) -> tuple[dict[str, dict[
 
 def command(args: argparse.Namespace, today: datetime.date | None = None) -> int:
     today = args.today or today or datetime.date.today()
-    counted = count(Path.cwd(), today, args.months)
-    if counted is None:
-        print('CANNOT RUN escapes: not a git repository (or git missing)')
+    try:
+        rows, others, unparsed = count(Path.cwd(), today, args.months)
+    except CannotRun as reason:
+        print(f'CANNOT RUN escapes: {reason}')
         return 3
-    rows, others, unparsed = counted
     keys = list(rows)
     print(f'escapes: {keys[0]}..{keys[-1]} ({keys[-1]}* partial), HEAD\'s history, merges left out; '
           f'stage = earliest that should have caught the fix')
