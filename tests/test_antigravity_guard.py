@@ -559,3 +559,94 @@ def test_m10_env_long_option_prefix(home):
         assert 'guard G8' in verdict(command, home), command
     assert verdict('env --unset=FOO python x.py', home) is None
     assert verdict('env --chdir=/tmp python x.py', home) is None
+
+
+# --- j415: G10, a command naming Claude's login file, history or account file (mods/guard/hooks/claudefiles.ts) ---
+# Made-up paths only: the rule reads text, never the disk. `@` stands for a backslash.
+
+def at_backslash(text):
+    return text.replace('@', chr(92))
+
+
+def g10(command, home, platform, cwd='C:/w'):
+    args = {'command': at_backslash(command), 'Cwd': cwd}
+    return guard.judge({'toolCall': {'name': 'run_command', 'args': args}}, home.as_posix(), platform)
+
+
+G10_LOGIN = [
+    'cat ~/.claude/.credentials.json', 'cat "$HOME/.claude/.credentials.json"', 'cat ${HOME}/.claude/.credentials.json',
+    'Get-Content $env:USERPROFILE@.claude@.credentials.json', 'Get-Content "${env:USERPROFILE}@.claude@.credentials.json"',
+    'cmd /c type %USERPROFILE%@.claude@.credentials.json', 'Get-Content C:@Users@Someone@.claude@.credentials.json',
+    'Get-Content ~@.claude@.credentials.json', 'Select-String token C:@Users@x@.claude@.credentials.json',
+    'findstr token %USERPROFILE%@.claude@.credentials.json',
+    'head -c 99 C:/Users/Other/.Claude/.Credentials.JSON',  # case-blind
+    'cat /c/Users/x/.claude/.credentials.json', 'cat /home/x/.claude/.credentials.json',
+    '''python -c "print(open('/home/x/.claude/.credentials.json').read())"''',
+    'base64 < ~/.claude/.credentials.json',  # a redirect: the parser drops its target, the raw text keeps it
+    'xxd $CLAUDE_CONFIG_DIR/.credentials.json', 'Get-Content $env:CLAUDE_CONFIG_DIR@.credentials.json',
+    'cmd /c type %CLAUDE_CONFIG_DIR%@.credentials.json',
+    'cat D:/profiles/.claude-work/.credentials.json',  # any .claude-named folder (CLAUDE_CONFIG_DIR moved it)
+    'cat ~/.claude/backup/.credentials.json', 'cat ~/.claude/.cred*', 'cat ~/.claude/x/../.credentials.json',
+    'bash -c "cat ~/.claude/.credentials.json"',
+    *(f'{program} ~/.claude/.credentials.json'
+      for program in ('cat', 'less', 'more', 'xxd', 'base64', 'strings', 'head', 'tail', 'od', 'jq .', 'cp', 'awk 1')),
+]
+G10_HISTORY = [
+    'tail -n 5 ~/.claude/history.jsonl', 'Get-Content ~@.claude@history.jsonl -Tail 3', 'cat ~/.claude/history*',
+    'cat "$HOME/.claude/hist"*', 'wc -l C:/Users/Robin/.claude/History.jsonl.bak',
+    'cat ~/.claude/projects/../history.jsonl', 'cat $CLAUDE_CONFIG_DIR/history.jsonl',
+    "python - <<EOF\nprint(open('/home/me/.claude/history.jsonl').read())\nEOF",  # a heredoc body
+]
+G10_ACCOUNT = [
+    'cat ~/.claude.json', 'jq .oauthAccount $HOME/.claude.json', 'Get-Content $env:USERPROFILE@.claude.json',
+    'Get-Content C:@Users@Robin@.claude.json', 'cmd /c type %USERPROFILE%@.claude.json', 'cat /c/Users/x/.claude.json',
+    'cat /home/x/.claude.json', 'cat $CLAUDE_CONFIG_DIR/.claude.json', 'cat ~/.claude.j*',
+]
+G10_ALLOWED = [
+    'cat docs/history-notes.md', 'cat history.md', 'cat ~/history-notes.md', 'cat config/.credentials.json.example',
+    'cat ~/.claude/.credentials.json.example', 'cat C:/w/.credentials.json', 'cat tests/fixtures/.claude.json',
+    'ls ~/.claude/', 'cat ~/.claude/settings.json', 'ls -d ~/.claude*', 'cp -r ~/.claude ~/backup',
+    'cat ~/.claude/projects/x/history.md', 'cat ~/.claude/historical-notes.md', 'cat C:/w/.claude/rules/sessions.md',
+    'Get-Content $env:USERPROFILE@.claude@settings.json',
+]
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('kind, command', [
+    *(('login file', command) for command in G10_LOGIN), *(('conversation history', command) for command in G10_HISTORY),
+    *(('account file', command) for command in G10_ACCOUNT)])
+def test_g10_refuses_any_program_naming_the_file(kind, command, platform, home):
+    said = g10(command, home, platform) or ''
+    assert 'guard G10' in said and kind in said, said
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G10_ALLOWED)
+def test_g10_allows_other_names(command, platform, home):
+    assert g10(command, home, platform) is None
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_relative_names_resolve_against_the_folder(platform, home):
+    """A bare name counts in the folder the command runs in: the payload's cwd, then each cd or Set-Location."""
+    config = home.as_posix() + '/.claude'
+    assert 'login file' in (g10('cat .credentials.json', home, platform, config) or '')
+    assert 'login file' in (g10('cd ~/.claude && cat .credentials.json', home, platform) or '')
+    assert 'conversation history' in (g10('cd ~/.claude; tail history.jsonl', home, platform) or '')
+    assert 'account file' in (g10('cd ~ && cat .claude.json', home, platform) or '')
+    assert 'account file' in (g10('cat .claude.json', home, platform, home.as_posix()) or '')
+    assert g10('history', home, platform, config) is None  # the shell's own history: a program, not a file
+    assert g10('cat history.md .credentials.json', home, platform) is None
+
+
+def test_g10_set_location_on_windows(home):
+    assert 'conversation history' in (g10('Set-Location ~@.claude; Get-Content history.jsonl', home, 'win32') or '')
+
+
+def test_g10_texts_are_the_mods():
+    """Same id and text as the Claude guard: each kind's sentence appears verbatim in claudefiles.ts."""
+    source = (ROOT / 'mods' / 'guard' / 'hooks' / 'claudefiles.ts').read_text(encoding='utf-8')
+    assert set(guard.CLAUDE_FILE_TEXTS) == {'login', 'history', 'account'}
+    for text in guard.CLAUDE_FILE_TEXTS.values():
+        assert f'"{text}"' in source, text
+    assert guard.claude_file_refusal('x', 'login') == f'guard G10: `x` names {guard.CLAUDE_FILE_TEXTS["login"]}'

@@ -24,11 +24,12 @@ These act whatever the model decides. The first three exist because of a recorde
 | Python with no program | Refused | One such tool call wrote 266 GB of error output until the disk was full (2026-09-30) | `mods/guard/hooks/rules.ts` |
 | Search over a whole drive or home folder | Refused | Three such searches ran 3 to 4 hours after their agents had ended and made every test on the machine about six times slower (2026-10-30) | `mods/guard/hooks/drivesearch.ts` |
 | Helper agent past its context cap | Warned near the cap, then its tool calls are refused | Agents ran to 313k to 335k tokens against a 250k limit that was only written in their instructions | `mods/guard/hooks/cap.ts` |
+| Shell command naming Claude's login file, history or `~/.claude.json` | Refused | Each machine denies the Read tool these files; a shell command such as `cat` would still read them | `mods/guard/hooks/claudefiles.ts` |
 | Conversation compacted | The handover note the model wrote beforehand is fed back in, to that conversation only | Compaction drops detail the next step needs | `hooks/compact-handoff.py` |
 | Install | Shows a plan and changes nothing until `--apply`; backs up what it replaces; ends with `Check: pass` or `Check: FAIL`; `uninstall` puts your own files back | | `sinter.py` |
 | Releases | This repository receives only versions that one test machine installed with `Check: pass` first | | `sinterlib/proven.py` |
 
-The first three need the guard mod, which loads as a Claude Code plugin. A sandboxed session that cannot load plugins
+The first four need the guard mod, which loads as a Claude Code plugin. A sandboxed session that cannot load plugins
 runs without them. The guard reads the command's text: what it cannot read, such as a path held in a variable, passes.
 The context cap lets a call through when the cap's own check fails. The handover is only as good as the note the
 model wrote.
@@ -192,7 +193,7 @@ its skills as a pack, and Google Antigravity gets its skills and rules.
 | Claude Code on the web | As the working-habits skill (not yet checked live) | Most | No | No | Build the pack with `python sinter.py chat-pack` in a clone, then chat/HOW-TO.md. Or `sinter.py install --machine cloud` from the environment's setup script: INSTALL.md, "Claude Code cloud sessions" |
 | Claude chat (claude.ai, desktop app's Chat tab) | Pasted into a Project, and the working-habits skill | Most | No | No | Build the pack with `python sinter.py chat-pack` in a clone, then chat/HOW-TO.md |
 | Coder workspaces (Linux) | Yes | Yes | Yes | Yes | INSTALL.md, "Coder workspaces" |
-| Google Antigravity | Most, in one AGENTS.md | Most | No | A guard only (stops bare `python` and whole-drive searches; not yet checked live) | INSTALL.md, "Google Antigravity" |
+| Google Antigravity | Most, in one AGENTS.md | Most | No | A guard only (stops bare `python`, whole-drive searches and shell reads of Claude's login file and history; not yet checked live) | INSTALL.md, "Google Antigravity" |
 
 Chat, the web and Antigravity leave out the skills that need Claude Code on your own machine, such as sessions.
 chat/HOW-TO.md lists the chat skills, and INSTALL.md lists what Antigravity leaves out.

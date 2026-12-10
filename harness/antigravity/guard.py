@@ -9,7 +9,8 @@ G7 sessions.py: only `ag <verb>` and the inbox verbs (inbox, send --external, ex
 flags); G8 no change to the session-identity env (CLAUDE_CODE_SESSION_ID, CLAUDE_PID, any ANTIGRAVITY_ name, any
 case) by assignment, export, unset, env -i/-u, $env:, set, Remove-Item/Set-Item Env:, SetEnvironmentVariable (D8: an
 agent that drops its ANTIGRAVITY_ variables would pass the sessions.py caller check); G9 (D8) no agentapi, no agy
-beyond --version/--help, on every platform: agentapi is reachable from the agent's shell.
+beyond --version/--help, on every platform: agentapi is reachable from the agent's shell. G10 (j415) no command
+naming Claude's login file, history or account file (port of mods/guard/hooks/claudefiles.ts; raw text, any host).
 Allow on doubt: anything unparsed, unknown or unreadable (variables, scripts' own walks, heredoc bodies) passes."""
 import importlib.util
 import json
@@ -35,8 +36,8 @@ try:
     _load_windows_dialect()
     from guard_windows import (  # noqa: F401 (windows_segments: the tests' entry point)
         ASSIGNMENT, ENV_REFUSAL, TEXT_COMMANDS, WHITESPACE, WindowsScope, _cmd_programs, _joined, _powershell_programs,
-        _windows_parse, agentapi_refusal, program_name, windows_drive_path, windows_env_refusal, windows_location,
-        windows_search_roots, windows_segments, WINDOWS_SEARCHES)
+        _rooted, _slashed, _windows_parse, agentapi_refusal, program_name, windows_drive_path, windows_env_refusal,
+        windows_location, windows_search_roots, windows_segments, WINDOWS_SEARCHES)
     DIALECT_LOADED = True
 except Exception:
     DIALECT_LOADED = False
@@ -290,6 +291,94 @@ def search_refusal(argv, cwd, home, dialect=False, host_windows=None):
         "in. Sinter's skills are in ~/.gemini/config/plugins/sinter/skills/<name>.")
 
 
+# G10 (j415): a command naming Claude's login file, history or account file. Port of mods/guard/hooks/claudefiles.ts
+# (its header holds the rule): same matching, same texts (a test holds the texts to the mod's).
+CLAUDE_FILE_TEXTS = {
+    'login': ("Claude's login file, which holds the account's sign-in token. The Read tool is denied this file on every "
+              'Sinter machine and this guard refuses the shell the same way; nothing in Sinter needs it.'),
+    'history': ("Claude's conversation history. The Read tool is denied this file on every Sinter machine and this guard "
+                'refuses the shell the same way; nothing in Sinter needs it.'),
+    'account': ("Claude's account file, which holds the account and MCP server settings, keys among them. This guard "
+                'keeps it out of reach like the login file; nothing in Sinter needs it.'),
+}
+_CONTINUATION = re.compile(r'(?:\\|`)\r?\n')
+_PIECE_STOPS = re.compile(r'[\s;|&<>(),]+')
+_SEP = r'[/\\]+'
+_SEGMENT = r'[^/\\]+'
+_END = r'(?![^/\\])'  # the name ends its segment
+_LAST = r'(?![^/\\]*[/\\])'  # no folder follows: a file
+_CONFIG = r'(?:(?<![\w.\-])\.claude[\w.\-]*|\$\{?(?:env:)?CLAUDE_CONFIG_DIR\}?|%CLAUDE_CONFIG_DIR%)'
+_HOME = (r'(?:(?<![\w.\-~])~[\w.\-]*|\$\{?(?:env:)?(?:HOME|USERPROFILE)\}?|%(?:USERPROFILE|HOMEPATH)%'
+         rf'|[/\\](?:users|home){_SEP}{_SEGMENT}|[/\\]root)')
+_DOT = re.compile(r'(?:^|(?<=[/\\]))\.(?:[/\\]+|$)')
+_PARENT = re.compile(r'(?:^|(?<=[/\\]))(?!\.\.(?:[/\\]|$))[^/\\]+[/\\]+\.\.(?:[/\\]+|$)')
+
+
+def _spelled(name, shortest):
+    """name's prefixes from `shortest` characters on, each before a wildcard: a glob that starts spelling the name."""
+    prefixes = '|'.join(re.escape(name[:length]) for length in range(len(name), shortest - 1, -1))
+    return rf'(?:{prefixes})[*?\[]'
+
+
+_CREDENTIALS = rf'(?:\.credentials\.json{_END}|{_spelled(".credentials.json", 2)}{_LAST})'
+_ACCOUNT = rf'(?:\.claude\.json{_END}|{_spelled(".claude.json", 8)}{_LAST})'
+_LOGIN = re.compile(rf'{_CONFIG}(?:{_SEP}{_SEGMENT})*?{_SEP}{_CREDENTIALS}', re.I)
+_HISTORY = re.compile(rf'{_CONFIG}{_SEP}(?:history|{_spelled("history", 1)}){_LAST}', re.I)
+
+
+def _account_file(home):
+    """`.claude.json` in a home (the session's own too) or a config folder; re caches the compiled pattern."""
+    parts = [part for part in re.split(r'[/\\]+', home or '') if part]
+    own = (r'|(?<![^/\\:])' + _SEP.join(re.escape(part) for part in parts)) if parts else ''
+    return re.compile(rf'(?:{_HOME}|{_CONFIG}{own}){_SEP}{_ACCOUNT}', re.I)
+
+
+def _folded(path):
+    text = _DOT.sub('', path)
+    while True:
+        folded = _PARENT.sub('', text, count=1)
+        if folded == text:
+            return text
+        text = folded
+
+
+def claude_file(path, home=None):
+    """Which Claude file path names ('login', 'history', 'account'), or None; home: the session's home folder."""
+    text = _folded(path)
+    if _LOGIN.search(text):
+        return 'login'
+    if _HISTORY.search(text):
+        return 'history'
+    return 'account' if _account_file(home).search(text) else None
+
+
+def claude_file_refusal(shown, kind):
+    return f'guard G10: `{shown}` names {CLAUDE_FILE_TEXTS[kind]}'
+
+
+def claude_text_refusal(command, home):
+    """G10 on the raw text in pieces (continuations joined, quotes and backticks deleted, cut at blanks and `;|&<>(),`):
+    a redirect target, a `python -c` program, a runner's program or a heredoc body counts; needs no parse."""
+    visible = re.sub('[\'"`]', '', _CONTINUATION.sub('', command))
+    for piece in _PIECE_STOPS.split(visible):
+        kind = claude_file(piece, home) if piece else None
+        if kind:
+            return claude_file_refusal(piece, kind)
+    return None
+
+
+def claude_words_refusal(argv, cwd, home):
+    """G10 on a command's words past its program, resolved against the folder it runs in (`cd ~/.claude; cat x`)."""
+    for word in argv[1:]:
+        if re.search(r'[$`*?%]', word):
+            continue
+        full = _rooted(_slashed(word), cwd, home)
+        kind = claude_file(full, home) if full else None
+        if kind:
+            return claude_file_refusal(word, kind)
+    return None
+
+
 SHELL_RUNNERS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell', 'su'}
 SHELL_COMMAND_FLAG = re.compile(r'^(-[a-zA-Z]*c[a-zA-Z]*|--command|-Command)$')
 VERB_WORD = re.compile(r'^[a-z][a-z0-9-]*$')
@@ -467,28 +556,36 @@ def session_refusal(argv, depth=0, windows=False, scope=None, piped=False, place
 
 def judge(payload, home, platform='linux'):
     """Deny text for the payload's command, or None. home = posix string. platform 'win32' = PowerShell/cmd rules,
-    cd/Set-Location followed across segments; anything else = POSIX shell rules. Both: G1, G5, G7, G8, G9."""
+    cd/Set-Location followed across segments (G10 follows cd on POSIX too); anything else = POSIX shell rules. Both:
+    G1, G5, G7, G8, G9, G10."""
     found = command_of(payload)
     if found is None:
         return None
     command, cwd = found
+    named = claude_text_refusal(command, home)  # G10: raw text, before any parse
+    if named:
+        return named
     windows = platform == 'win32'
     parsed = _windows_parse(command) if windows else segments(command)
     if parsed is None:
         return None
     previous = []
     scope = WindowsScope()
+    here = cwd  # G10's folder on POSIX: cd followed (G5 keeps the payload's cwd there)
     for argv, stdin in parsed:
         if not argv:
             continue
         if windows:
             text = (python_refusal(argv, stdin, True) or search_refusal(argv, cwd, home, True)
-                    or session_refusal(argv, 0, True, scope, stdin, (cwd, home, True)))
+                    or session_refusal(argv, 0, True, scope, stdin, (cwd, home, True))
+                    or claude_words_refusal(argv, cwd, home))
             cwd = windows_location(argv, cwd, home)
         else:
             text = (python_refusal(argv, stdin) or search_refusal(argv, cwd, home)
                     or session_refusal(argv, place=(cwd, home, False))
-                    or (stdin and piped_shell_refusal(previous, argv)))
+                    or (stdin and piped_shell_refusal(previous, argv))
+                    or claude_words_refusal(argv, here, home))
+            here = windows_location(argv, here, home)
         previous = argv
         if text:
             return text

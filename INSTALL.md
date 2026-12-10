@@ -357,7 +357,8 @@ python3 sinter.py status --harness antigravity
 
 What works: Sinter's skills; Sinter's rules, all in one `rules/AGENTS.md`; `testing.py`; the guard. On every system the
 guard stops a bare `python` and searches of a whole drive or your home folder, such as `find /` on macOS and Linux
-or `Get-ChildItem -Recurse C:\` and `dir /s C:\` on Windows (not yet checked live in Antigravity).
+or `Get-ChildItem -Recurse C:\` and `dir /s C:\` on Windows, and any command naming Claude's login file, history or
+`~/.claude.json` (not yet checked live in Antigravity).
 
 What does not: mods (side bar, coordinator, screen share), the statusline, Claude Code's own hooks, the sessions
 skill, token-audit, new-project, a project's `CLAUDE.md` and `.claude/rules` (Antigravity reads `AGENTS.md` and
