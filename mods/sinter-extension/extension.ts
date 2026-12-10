@@ -317,7 +317,7 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     }
     if (session.name) this.openSession(id, session.name, true)
     const terminal = this.terminalOf(session, this.latest, this.folder)
-    terminal.show()
+    terminal.show(true) // j440: no focus, so a re-posted click (a model driving the page) never takes the user's Enter
     terminal.sendText(clearLineKeys(process.platform, shellOf(terminal)) + ask.run, false)
     this.postTerminals()
   }

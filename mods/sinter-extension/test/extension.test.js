@@ -563,6 +563,17 @@ test("a run click brings the session's tab forward and types the command into it
   assert.equal(named('guns [5061669f]').shown, 1)
 })
 
+// j440 (j438 review I1): the run click shows the terminal without the focus, so a page re-posting the click (a model
+// driving it) cannot leave the user's next Enter in the terminal under a typed command. No repeat guard: each click
+// clears the line first, so a repeat types the same line again (j438 R1).
+test('a run click keeps the focus where the user types, each time', () => {
+  const v = ready(crew())
+  v.say({ type: 'run', session: GUNS, ask: { id: 1, at: ASK.at, run: ASK.run } })
+  v.say({ type: 'run', session: GUNS, ask: { id: 1, at: ASK.at, run: ASK.run } })
+  assert.deepEqual(named('guns [5061669f]').showArgs, [true, true])
+  assert.equal(named('guns [5061669f]').typed.length, 2)
+})
+
 test('a run click for a session not open in this window still types the command, and says nothing of the tab', () => {
   onPlatform('win32', () => { // any non-Windows platform adds a tmux line here: its own tests, "on Linux ..." below
     const v = ready(crew())
