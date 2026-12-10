@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { judgeCommand, type GuardFs, type Shell } from '../hooks/command.ts'
+import { claudeText } from '../hooks/claudefiles.ts'
 
 // G10 (j411): a shell command naming Claude's login file, its history or the account file. Made-up paths only: the
 // rule reads text, never the disk (the fake disk answers nothing). `@` stands for a backslash: none in this file's text.
@@ -54,6 +55,27 @@ const LOGIN: Case[] = [
     (program): Case => [`${program} ~/.claude/.credentials.json`],
   ),
   ['cp ~/.claude/.credentials.json /tmp/x'],
+  // I1: the folder and the name as separate pieces of one command
+  [`python -c "import os; print(open(os.path.join(os.path.expanduser('~'), '.claude', '.credentials.json')).read())"`],
+  [`python -c "from pathlib import Path; print((Path.home() / '.claude' / '.credentials.json').read_text())"`],
+  [
+    `node -e "console.log(require('fs').readFileSync(require('path').join(require('os').homedir(), '.claude', '.credentials.json'), 'utf8'))"`,
+  ],
+  ['Get-Content (Join-Path $HOME .claude .credentials.json)', 'powershell'],
+  ['robocopy %USERPROFILE%@.claude C:@tmp .credentials.json', 'powershell'],
+  ['find ~/.claude -maxdepth 1 -name .credentials.json -exec cat {} +'],
+  ['Get-ChildItem $env:USERPROFILE@.claude -Force -Filter .credentials.json | Get-Content', 'powershell'],
+  // M2: a wildcard directly in the home config folder that matches the name; a recursive search of that folder
+  ['Get-Content ~@.claude@*.json', 'powershell'],
+  ['Select-String -Path $env:USERPROFILE@.claude@* -Pattern token', 'powershell'],
+  ['cat ~/.claude/.*'],
+  ['grep -r accessToken ~/.claude'],
+  ['grep -rn accessToken .', 'bash', win('C:@Users@Robin@.claude')],
+  ['rg accessToken ~/.claude'],
+  ['Set-Location ~@.claude; Get-Content *.json', 'powershell'],
+  // M5: evasion spellings: cmd caret, 8.3 short names
+  ['cmd /c type %USERPROFILE%@.claude@.cred^entials.json', 'powershell'],
+  ['type C:@Users@Robin@CLAUDE~1@CREDEN~1.JSO', 'powershell'],
 ]
 
 const HISTORY: Case[] = [
@@ -67,6 +89,9 @@ const HISTORY: Case[] = [
   ['cat ~/.claude/projects/../history.jsonl'],
   ['cat $CLAUDE_CONFIG_DIR/history.jsonl'],
   [['python - <<EOF', "print(open('/home/me/.claude/history.jsonl').read())", 'EOF'].join(NEWLINE)], // a heredoc body
+  ['robocopy $env:USERPROFILE@.claude C:@tmp history.jsonl', 'powershell'], // I1
+  ['Get-Content ~@.claude@*.jsonl', 'powershell'], // M2
+  ['type C:@Users@Robin@CLAUDE~1@HISTOR~1.JSO', 'powershell'], // M5
 ]
 
 const ACCOUNT: Case[] = [
@@ -81,6 +106,11 @@ const ACCOUNT: Case[] = [
   ['cat ~/.claude.j*'],
   ['cd ~ && cat .claude.json'],
   ['cat .claude.json', 'bash', HOME],
+  [`python -c "from pathlib import Path; print((Path.home() / '.claude.json').read_text())"`], // I1
+  ['cat C:/Users/Robin/.claude.json.backup'], // M1: Claude Code's copies of the file
+  ['cat ~/.claude/backups/.claude.json.backup.1'],
+  ['Get-Content $env:HOMEDRIVE$env:HOMEPATH@.claude.json', 'powershell'], // M5
+  ['Get-Content ${env:HOMEDRIVE}${env:HOMEPATH}@.claude.json', 'powershell'],
 ]
 
 const ALLOWED: Case[] = [
@@ -100,6 +130,16 @@ const ALLOWED: Case[] = [
   ['cat C:/Work/App/.claude/rules/sessions.md'],
   ['history | tail -n 5', 'bash', win('C:@Users@Robin@.claude')], // the shell's own history, a command
   ['Get-Content $env:USERPROFILE@.claude@settings.json', 'powershell'],
+  ['git add .claude/rules/a.md docs/history.md'], // I1: a project's folder, no home named
+  ['cat tests/fixtures/.claude.json.backup'], // M1: not in the home or a config folder
+  ['cat ~/.claude/settings*.json'], // M2: the glob matches neither file
+  ['cat .claude/*.json'], // M2: a project's folder
+  ['ls .claude/rules'],
+  ['cat .claude/tests.json'],
+  ['ls .claude/worktrees'],
+  ['grep -rn history .claude/rules'],
+  ['cat .claude/history-of-decisions.md'], // M6: history only in the home config folder
+  ['git log -- history', 'bash', win('C:@Users@Robin@.claude')], // M6: a bare word is not read as a path
 ]
 
 const judgedCase = ([command, shell, cwd]: Case) => judged(command, shell, cwd)
@@ -126,6 +166,20 @@ test('G10: a home outside Users/ and home/ is known by the session home the host
   expect((await inProfile('cat D:/Profiles/robin/.claude.json', 'C:/Work/App')) ?? '').toContain('guard G10')
   expect(await inProfile('cat D:/Profiles/other/.claude.json', 'C:/Work/App')).toBeNull()
   expect(await inProfile('cat D:/Profiles/robinson/.claude.json', 'C:/Work/App')).toBeNull()
+})
+
+test('G10 (M3): a long run of config-folder segments in one piece is judged in linear time', async () => {
+  for (const command of ['cat ' + '.claude/'.repeat(12800), 'cat ~/.claude/' + '*?'.repeat(20000) + 'x']) {
+    const started = Date.now() // the second: a crafted glob (M2)
+    await judged(command)
+    expect(Date.now() - started).toBeLessThan(1000)
+  }
+})
+
+test('G10 (M4): the raw half refuses without a parse, so a parse crash cannot hide the file', () => {
+  expect(claudeText('cat ~/.claude/.credentials.json', 'C:/Users/Robin') ?? '').toContain('guard G10')
+  expect(claudeText('cat ~/.claude/.credentials.json', undefined) ?? '').toContain('guard G10')
+  expect(claudeText('cat ~/.claude/settings.json', 'C:/Users/Robin')).toBeNull()
 })
 
 describe('G10 text', () => {

@@ -10,7 +10,8 @@ flags); G8 no change to the session-identity env (CLAUDE_CODE_SESSION_ID, CLAUDE
 case) by assignment, export, unset, env -i/-u, $env:, set, Remove-Item/Set-Item Env:, SetEnvironmentVariable (D8: an
 agent that drops its ANTIGRAVITY_ variables would pass the sessions.py caller check); G9 (D8) no agentapi, no agy
 beyond --version/--help, on every platform: agentapi is reachable from the agent's shell. G10 (j415) no command
-naming Claude's login file, history or account file (port of mods/guard/hooks/claudefiles.ts; raw text, any host).
+naming Claude's login file, history or account file (port of mods/guard/hooks/claudefiles.ts; its raw half needs
+no parse and no guard_windows.py, judged first in hook_output).
 Allow on doubt: anything unparsed, unknown or unreadable (variables, scripts' own walks, heredoc bodies) passes."""
 import importlib.util
 import json
@@ -302,13 +303,15 @@ CLAUDE_FILE_TEXTS = {
                 'keeps it out of reach like the login file; nothing in Sinter needs it.'),
 }
 _CONTINUATION = re.compile(r'(?:\\|`)\r?\n')
+_HIDDEN = re.compile('[\'"`^]')  # quotes, backticks, cmd's caret escape (`.cred^entials`)
 _PIECE_STOPS = re.compile(r'[\s;|&<>(),]+')
 _SEP = r'[/\\]+'
 _SEGMENT = r'[^/\\]+'
 _END = r'(?![^/\\])'  # the name ends its segment
 _LAST = r'(?![^/\\]*[/\\])'  # no folder follows: a file
-_CONFIG = r'(?:(?<![\w.\-])\.claude[\w.\-]*|\$\{?(?:env:)?CLAUDE_CONFIG_DIR\}?|%CLAUDE_CONFIG_DIR%)'
-_HOME = (r'(?:(?<![\w.\-~])~[\w.\-]*|\$\{?(?:env:)?(?:HOME|USERPROFILE)\}?|%(?:USERPROFILE|HOMEPATH)%'
+_FOLDER = r'(?:\.claude[\w.\-]*|claude~\d+)'  # a config folder's name; its 8.3 short name
+_CONFIG_VARIABLE = r'(?:\$\{?(?:env:)?CLAUDE_CONFIG_DIR\}?|%CLAUDE_CONFIG_DIR%)'
+_HOME = (r'(?:(?<![\w.\-~])~[\w.\-]*|\$\{?(?:env:)?(?:HOME|USERPROFILE|HOMEPATH)\}?|%(?:USERPROFILE|HOMEPATH)%'
          rf'|[/\\](?:users|home){_SEP}{_SEGMENT}|[/\\]root)')
 _DOT = re.compile(r'(?:^|(?<=[/\\]))\.(?:[/\\]+|$)')
 _PARENT = re.compile(r'(?:^|(?<=[/\\]))(?!\.\.(?:[/\\]|$))[^/\\]+[/\\]+\.\.(?:[/\\]+|$)')
@@ -320,17 +323,42 @@ def _spelled(name, shortest):
     return rf'(?:{prefixes})[*?\[]'
 
 
-_CREDENTIALS = rf'(?:\.credentials\.json{_END}|{_spelled(".credentials.json", 2)}{_LAST})'
-_ACCOUNT = rf'(?:\.claude\.json{_END}|{_spelled(".claude.json", 8)}{_LAST})'
-_LOGIN = re.compile(rf'{_CONFIG}(?:{_SEP}{_SEGMENT})*?{_SEP}{_CREDENTIALS}', re.I)
-_HISTORY = re.compile(rf'{_CONFIG}{_SEP}(?:history|{_spelled("history", 1)}){_LAST}', re.I)
+_CREDENTIALS = (rf'(?:(?:\.credentials\.json|creden~\d+(?:\.jso\w?)?){_END}'
+                rf'|{_spelled(".credentials.json", 2)}{_LAST})')
+_ACCOUNT = (rf'(?:(?:\.claude\.json(?:\.backup[\w.\-]*)?|claude~\d+\.jso\w?){_END}'
+            rf'|{_spelled(".claude.json.backup", 8)}{_LAST})')
+_HISTORY = rf'(?:history|histor~\d+|{_spelled("history", 1)}){_LAST}'
+# M3: names found by one scan each, the folder looked for once in the text before the last: linear in the piece.
+_LOGIN_NAME = re.compile(rf'[/\\]{_CREDENTIALS}', re.I)
+_ACCOUNT_NAME = re.compile(rf'[/\\]{_ACCOUNT}', re.I)
+_CONFIG_THEN_SEP = re.compile(rf'(?:(?<![\w.\-]){_FOLDER}|{_CONFIG_VARIABLE})[/\\]', re.I)
+# Bare pieces (no separator) for the across-pieces read.
+_BARE_FOLDER = re.compile(rf'^{_FOLDER}[/\\]*\Z', re.I)
+_BARE_LOGIN = re.compile(rf'^{_CREDENTIALS}', re.I)
+_BARE_HISTORY = re.compile(rf'^(?:(?:history\.jsonl|histor~\d+(?:\.jso\w?)?){_END}|{_spelled("history", 4)})', re.I)
+_BARE_ACCOUNT = re.compile(rf'^\.claude\.json(?:\.backup[\w.\-]*)?{_END}', re.I)
+_HOME_WORD = re.compile(r'(?<![\w.\-~])~(?![\w.\-~])|\$\{?(?:env:)?(?:HOME|USERPROFILE|HOMEPATH)\}?'
+                        r'|%(?:USERPROFILE|HOMEPATH)%|expanduser|Path\.home|homedir|GetFolderPath', re.I)
+_WILDCARD = re.compile(r'[*?\[]')
+_SEPARATOR = re.compile(r'[/\\]')
+_BARE_WORD = re.compile(r'^[\w-]+\Z')  # no dot or slash: a verb or a filter (`git log -- history`), no path (M6)
+_HOMES = {}  # by home: (account, history, root); a long command tests many pieces
 
 
-def _account_file(home):
-    """`.claude.json` in a home (the session's own too) or a config folder; re caches the compiled pattern."""
-    parts = [part for part in re.split(r'[/\\]+', home or '') if part]
+def _home_patterns(home):
+    """(account, history, root) for a home, the session's own too: the account file directly in a home, history
+    directly in the home config folder, a piece that is that folder."""
+    key = home or ''
+    known = _HOMES.get(key)
+    if known:
+        return known
+    parts = [part for part in re.split(r'[/\\]+', key) if part]
     own = (r'|(?<![^/\\:])' + _SEP.join(re.escape(part) for part in parts)) if parts else ''
-    return re.compile(rf'(?:{_HOME}|{_CONFIG}{own}){_SEP}{_ACCOUNT}', re.I)
+    home_config = rf'(?:(?:{_HOME}{own}){_SEP}{_FOLDER}|{_CONFIG_VARIABLE})'
+    made = (re.compile(rf'(?:{_HOME}{own}){_SEP}{_ACCOUNT}', re.I), re.compile(rf'{home_config}{_SEP}{_HISTORY}', re.I),
+            re.compile(rf'{home_config}[/\\]*\Z', re.I))
+    _HOMES[key] = made
+    return made
 
 
 def _folded(path):
@@ -342,14 +370,82 @@ def _folded(path):
         text = folded
 
 
+def _under_config(name, text):
+    """name (starting at a separator) under a config folder at any depth."""
+    last = None
+    for last in name.finditer(text):
+        pass
+    return last is not None and bool(_CONFIG_THEN_SEP.search(text[:last.start() + 1]))
+
+
+def _glob_token(part):
+    if part == '*':
+        return '*'
+    if part == '?':
+        return lambda char: True
+    if len(part) == 1:
+        return lambda char: char == part
+    inner = part[1:-1]
+    negated = len(inner) > 1 and inner.startswith('!')
+    chars = inner[1:] if negated else inner
+
+    def test(char):
+        hit = False
+        index = 0
+        while index < len(chars) and not hit:
+            ranged = index + 2 < len(chars) and chars[index + 1] == '-'
+            hit = chars[index] <= char <= chars[index + 2] if ranged else chars[index] == char
+            index += 3 if ranged else 1
+        return hit != negated
+    return test
+
+
+def _glob_matches(glob, name):
+    """One whole-name wildcard test, case-blind: `*` any run, `?` one character, `[...]` a class (`[!...]` negated),
+    the rest literal. Two pointers, no regex: a crafted glob cannot backtrack."""
+    tokens = [_glob_token(part) for part in re.findall(r'\[[^\]]+\]|[\s\S]', glob.lower())]
+    text = name.lower()
+    token = at = 0
+    star, star_at = -1, 0
+    while at < len(text):
+        current = tokens[token] if token < len(tokens) else None
+        if current == '*':
+            star, token, star_at = token, token + 1, at
+        elif current is not None and current(text[at]):
+            token, at = token + 1, at + 1
+        elif star >= 0:
+            token = star + 1
+            star_at += 1
+            at = star_at
+        else:
+            return False
+    while token < len(tokens) and tokens[token] == '*':
+        token += 1
+    return token == len(tokens)
+
+
+def _globbed(text, root):
+    """M2: a wildcard segment directly in the home config folder matching the login or history file whole."""
+    cut = max(text.rfind('/'), text.rfind('\\'))
+    segment = text[cut + 1:]
+    if cut < 0 or not _WILDCARD.search(segment) or not root.search(text[:cut + 1]):
+        return None
+    if _glob_matches(segment, '.credentials.json'):
+        return 'login'
+    return 'history' if _glob_matches(segment, 'history.jsonl') else None
+
+
 def claude_file(path, home=None):
     """Which Claude file path names ('login', 'history', 'account'), or None; home: the session's home folder."""
     text = _folded(path)
-    if _LOGIN.search(text):
+    account, history, root = _home_patterns(home)
+    if _under_config(_LOGIN_NAME, text):
         return 'login'
-    if _HISTORY.search(text):
+    if history.search(text):
         return 'history'
-    return 'account' if _account_file(home).search(text) else None
+    if account.search(text) or _under_config(_ACCOUNT_NAME, text):
+        return 'account'
+    return _globbed(text, root)
 
 
 def claude_file_refusal(shown, kind):
@@ -357,22 +453,87 @@ def claude_file_refusal(shown, kind):
 
 
 def claude_text_refusal(command, home):
-    """G10 on the raw text in pieces (continuations joined, quotes and backticks deleted, cut at blanks and `;|&<>(),`):
-    a redirect target, a `python -c` program, a runner's program or a heredoc body counts; needs no parse."""
-    visible = re.sub('[\'"`]', '', _CONTINUATION.sub('', command))
-    for piece in _PIECE_STOPS.split(visible):
-        kind = claude_file(piece, home) if piece else None
+    """G10's raw half: the text in pieces (continuations joined; quotes, backticks, cmd's `^` deleted; cut at blanks
+    and `;|&<>(),`), then across the pieces (I1: `Join-Path $HOME .claude .credentials.json`). Needs no parse and no
+    guard_windows.py: hook_output runs it first (M4)."""
+    visible = _HIDDEN.sub('', _CONTINUATION.sub('', command))
+    pieces = [piece for piece in _PIECE_STOPS.split(visible) if piece]
+    for piece in pieces:
+        kind = claude_file(piece, home)
         if kind:
             return claude_file_refusal(piece, kind)
+    plain = [_folded(piece) for piece in pieces]
+    home_named = bool(_HOME_WORD.search(visible))
+    root = _home_patterns(home)[2]
+    config_named = any(root.search(piece) or (home_named and _BARE_FOLDER.search(piece)) for piece in plain)
+    for piece in plain:
+        if _SEPARATOR.search(piece):
+            continue
+        if config_named and _BARE_LOGIN.search(piece):
+            return claude_file_refusal(piece, 'login')
+        if config_named and _BARE_HISTORY.search(piece):
+            return claude_file_refusal(piece, 'history')
+        if home_named and _BARE_ACCOUNT.search(piece):
+            return claude_file_refusal(piece, 'account')
+    return None
+
+
+def _resolved(word, cwd, home):
+    """word as an absolute path (slashes), a wildcard in its last segment kept (`*.json` in the folder it runs in);
+    None when unknown (a variable, a wildcard folder)."""
+    if re.search(r'[$`%]', word):
+        return None
+    text = _slashed(word)
+    cut = text.rfind('/')
+    last = text[cut + 1:]
+    if not _WILDCARD.search(last):
+        return None if _WILDCARD.search(text) else _rooted(text, cwd, home)
+    head = text[:cut + 1]
+    if _WILDCARD.search(head):
+        return None
+    folder = _rooted(head or '.', cwd, home)
+    return None if folder is None else folder.rstrip('/') + '/' + last
+
+
+# M2: a recursive search reads every file under its folder. Value: the recursive flag; None = always recursive.
+_GREP_RECURSIVE = re.compile(r'^(?:-[a-zA-Z]*[rR][a-zA-Z]*|--(?:dereference-)?recursive|--directories=recurse)\Z')
+_RECURSE = re.compile(r'^-recurse\Z', re.I)
+_RECURSIVE_SEARCHES = {'grep': _GREP_RECURSIVE, 'egrep': _GREP_RECURSIVE, 'fgrep': _GREP_RECURSIVE,
+                       'zgrep': _GREP_RECURSIVE, 'rg': None, 'ag': None, 'ack': None, 'select-string': _RECURSE,
+                       'sls': _RECURSE, 'findstr': re.compile(r'^[/-]s\Z', re.I)}
+
+
+def _program(word):
+    """The command word as the mod's cmdName reads it: basename, lower case, `.exe` dropped."""
+    return re.sub(r'\.exe\Z', '', re.sub(r'^.*[\\/]', '', word).lower())
+
+
+def _searched_root(argv, cwd, home):
+    """M2: the word naming the home config folder in a recursive search (grep -r, rg, findstr /s...), or None."""
+    program = _program(argv[0])
+    if program not in _RECURSIVE_SEARCHES:
+        return None
+    flag = _RECURSIVE_SEARCHES[program]
+    if flag and not any(flag.search(word) for word in argv[1:]):
+        return None
+    root = _home_patterns(home)[2]
+    for word in argv[1:]:
+        full = _resolved(word, cwd, home)
+        if root.search(_folded(word)) or (full is not None and root.search(_folded(full))):
+            return word
     return None
 
 
 def claude_words_refusal(argv, cwd, home):
-    """G10 on a command's words past its program, resolved against the folder it runs in (`cd ~/.claude; cat x`)."""
+    """G10's words half: a command's words past its program, resolved against the folder it runs in (`cd ~/.claude;
+    cat x`); a bare word is no path (M6); a recursive search of the home config folder names the login file (M2)."""
+    searched = _searched_root(argv, cwd, home)
+    if searched is not None:
+        return claude_file_refusal(searched, 'login')
     for word in argv[1:]:
-        if re.search(r'[$`*?%]', word):
+        if _BARE_WORD.search(word):
             continue
-        full = _rooted(_slashed(word), cwd, home)
+        full = _resolved(word, cwd, home)
         kind = claude_file(full, home) if full else None
         if kind:
             return claude_file_refusal(word, kind)
@@ -625,13 +786,28 @@ def main(stdin_text, home, platform=sys.platform):
     return json.dumps({'decision': 'deny', 'reason': text}) if text else ''
 
 
+def _raw_claude_refusal(text, home):
+    """M4: G10's raw half alone (json, command_of, re), so a missing guard_windows.py (F1) or a parse crash cannot
+    hide the file; any error -> None."""
+    try:
+        found = command_of(json.loads(text))
+        return claude_text_refusal(found[0], home.as_posix()) if found else None
+    except Exception:
+        return None
+
+
 def hook_output(raw, home, platform=sys.platform):
     """main() on stdin's bytes, never raising: undecodable bytes are replaced; any error (RecursionError from deep
-    JSON) or no guard_windows.py beside this file (F1) -> '' = allowed."""
+    JSON) or no guard_windows.py beside this file (F1) -> '' = allowed. G10's raw half first, on its own (M4); a
+    payload it refuses skips main's opt-in log."""
+    text = raw.decode('utf-8', 'replace')
+    named = _raw_claude_refusal(text, home)
+    if named:
+        return json.dumps({'decision': 'deny', 'reason': named})
     if not DIALECT_LOADED:
         return ''
     try:
-        return main(raw.decode('utf-8', 'replace'), home, platform)
+        return main(text, home, platform)
     except Exception:
         return ''
 

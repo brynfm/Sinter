@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -590,17 +591,36 @@ G10_LOGIN = [
     'bash -c "cat ~/.claude/.credentials.json"',
     *(f'{program} ~/.claude/.credentials.json'
       for program in ('cat', 'less', 'more', 'xxd', 'base64', 'strings', 'head', 'tail', 'od', 'jq .', 'cp', 'awk 1')),
+    # I1: the folder and the name as separate pieces of one command
+    '''python -c "import os; print(open(os.path.join(os.path.expanduser('~'), '.claude', '.credentials.json')).read())"''',
+    '''python -c "from pathlib import Path; print((Path.home() / '.claude' / '.credentials.json').read_text())"''',
+    ('''node -e "console.log(require('fs').readFileSync(require('path').join(require('os').homedir(), '.claude', '''
+     ''''.credentials.json'), 'utf8'))"'''),
+    'Get-Content (Join-Path $HOME .claude .credentials.json)', 'robocopy %USERPROFILE%@.claude C:@tmp .credentials.json',
+    'find ~/.claude -maxdepth 1 -name .credentials.json -exec cat {} +',
+    'Get-ChildItem $env:USERPROFILE@.claude -Force -Filter .credentials.json | Get-Content',
+    # M2: a wildcard directly in the home config folder that matches the name; a recursive search of that folder
+    'Get-Content ~@.claude@*.json', 'Select-String -Path $env:USERPROFILE@.claude@* -Pattern token', 'cat ~/.claude/.*',
+    'grep -r accessToken ~/.claude', 'rg accessToken ~/.claude',
+    # M5: evasion spellings: cmd caret, 8.3 short names
+    'cmd /c type %USERPROFILE%@.claude@.cred^entials.json', 'type C:@Users@Robin@CLAUDE~1@CREDEN~1.JSO',
 ]
 G10_HISTORY = [
     'tail -n 5 ~/.claude/history.jsonl', 'Get-Content ~@.claude@history.jsonl -Tail 3', 'cat ~/.claude/history*',
     'cat "$HOME/.claude/hist"*', 'wc -l C:/Users/Robin/.claude/History.jsonl.bak',
     'cat ~/.claude/projects/../history.jsonl', 'cat $CLAUDE_CONFIG_DIR/history.jsonl',
     "python - <<EOF\nprint(open('/home/me/.claude/history.jsonl').read())\nEOF",  # a heredoc body
+    'robocopy $env:USERPROFILE@.claude C:@tmp history.jsonl',  # I1
+    'Get-Content ~@.claude@*.jsonl',  # M2
+    'type C:@Users@Robin@CLAUDE~1@HISTOR~1.JSO',  # M5
 ]
 G10_ACCOUNT = [
     'cat ~/.claude.json', 'jq .oauthAccount $HOME/.claude.json', 'Get-Content $env:USERPROFILE@.claude.json',
     'Get-Content C:@Users@Robin@.claude.json', 'cmd /c type %USERPROFILE%@.claude.json', 'cat /c/Users/x/.claude.json',
     'cat /home/x/.claude.json', 'cat $CLAUDE_CONFIG_DIR/.claude.json', 'cat ~/.claude.j*',
+    '''python -c "from pathlib import Path; print((Path.home() / '.claude.json').read_text())"''',  # I1
+    'cat C:/Users/Robin/.claude.json.backup', 'cat ~/.claude/backups/.claude.json.backup.1',  # M1: Claude Code's copies
+    'Get-Content $env:HOMEDRIVE$env:HOMEPATH@.claude.json', 'Get-Content ${env:HOMEDRIVE}${env:HOMEPATH}@.claude.json',  # M5
 ]
 G10_ALLOWED = [
     'cat docs/history-notes.md', 'cat history.md', 'cat ~/history-notes.md', 'cat config/.credentials.json.example',
@@ -608,6 +628,12 @@ G10_ALLOWED = [
     'ls ~/.claude/', 'cat ~/.claude/settings.json', 'ls -d ~/.claude*', 'cp -r ~/.claude ~/backup',
     'cat ~/.claude/projects/x/history.md', 'cat ~/.claude/historical-notes.md', 'cat C:/w/.claude/rules/sessions.md',
     'Get-Content $env:USERPROFILE@.claude@settings.json',
+    'git add .claude/rules/a.md docs/history.md',  # I1: a project's folder, no home named
+    'cat tests/fixtures/.claude.json.backup',  # M1: not in the home or a config folder
+    'cat ~/.claude/settings*.json',  # M2: the glob matches neither file
+    'cat .claude/*.json', 'ls .claude/rules', 'cat .claude/tests.json', 'ls .claude/worktrees',  # M2: a project's folder
+    'grep -rn history .claude/rules',
+    'cat .claude/history-of-decisions.md',  # M6: history only in the home config folder
 ]
 
 
@@ -641,6 +667,35 @@ def test_g10_relative_names_resolve_against_the_folder(platform, home):
 
 def test_g10_set_location_on_windows(home):
     assert 'conversation history' in (g10('Set-Location ~@.claude; Get-Content history.jsonl', home, 'win32') or '')
+    assert 'login file' in (g10('Set-Location ~@.claude; Get-Content *.json', home, 'win32') or '')  # M2, after the cd
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_m2_recursive_search_from_inside_the_folder(platform, home):
+    assert 'login file' in (g10('grep -rn accessToken .', home, platform, home.as_posix() + '/.claude') or '')
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_m6_a_bare_word_is_not_a_path(platform, home):
+    """M6: from inside the config folder, a bare word (a git path filter, a verb) is not read as the history file."""
+    assert g10('git log -- history', home, platform, home.as_posix() + '/.claude') is None
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_m3_long_config_runs_are_linear(platform, home):
+    for command in ('cat ' + '.claude/' * 12800, 'cat ~/.claude/' + '*?' * 20000 + 'x'):  # a crafted glob too (M2)
+        started = time.perf_counter()
+        g10(command, home, platform)
+        assert time.perf_counter() - started < 1, command[:30]
+
+
+def test_g10_m4_raw_half_denies_without_the_windows_dialect(home, monkeypatch):
+    """M4: with guard_windows.py missing (F1) the hook still refuses a command naming the file in its raw text."""
+    monkeypatch.setattr(guard, 'DIALECT_LOADED', False)
+    raw = json.dumps(payload('cat ~/.claude/.credentials.json')).encode()
+    said = json.loads(guard.hook_output(raw, home, 'linux'))
+    assert said['decision'] == 'deny' and 'guard G10' in said['reason']
+    assert guard.hook_output(json.dumps(payload('python')).encode(), home, 'linux') == ''  # G1 needs the parse
 
 
 def test_g10_texts_are_the_mods():

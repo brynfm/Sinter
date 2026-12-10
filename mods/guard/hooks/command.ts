@@ -11,7 +11,7 @@ import { gitDirs, hookSkippingPushes, judge, type KindOf } from './rules.ts'
 import { driveTool } from './drivesearch.ts'
 import { sessionsMode } from './sessionsmode.ts'
 import { envForgery } from './envforge.ts'
-import { claudeFiles } from './claudefiles.ts'
+import { claudeText, claudeWords } from './claudefiles.ts'
 
 export { gitDirs } from './rules.ts'
 export { parse, type Command, type Parsed, type Shell } from './shell.ts'
@@ -126,6 +126,8 @@ export const judgeCommand = async (
   if (switched) return switched
   const forged = envForgery(command) // j58 T8: raw text too; after G6, so G6 keeps its own text where it matches
   if (forged) return forged
+  const named = claudeText(command, folder(home)) // G10 raw half: before the parse, so a parse crash cannot hide it
+  if (named) return named
   const report = async (error: unknown) => {
     try {
       await onError(error)
@@ -134,8 +136,8 @@ export const judgeCommand = async (
     }
   }
   const parsed = parse(command, shell, { cwd: folder(cwd) ?? null, home: folder(home) })
-  const named = claudeFiles(command, parsed) // G10: raw text and each command's resolved words, no disk
-  if (named) return named
+  const worded = claudeWords(parsed) // G10 words half: each command's resolved words, no disk
+  if (worded) return worded
   for (const dir of hookSkippingPushes(parsed)) if (await autonomousProject(fs, dir)) return AUTONOMOUS_PUSH
   const projects = new Map<string, boolean>()
   for (const dir of gitDirs(parsed)) {
