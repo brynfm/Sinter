@@ -257,6 +257,18 @@ def test_machine_list_old_tokens_map_with_notice(tmp_path, monkeypatch):
     assert context.tokens_mapped.endswith('home.json')
 
 
+def test_the_old_marketplace_maps_as_a_whole_key_only_under_extra_known_marketplaces(tmp_path, monkeypatch):
+    """Review T3-N2: the old marketplace name as a key elsewhere (a person's own settings object) stays as written;
+    under extraKnownMarketplaces it reads as today's (neutral)."""
+    neutral_tokens(monkeypatch, OLD_TOKENS, TODAYS_TOKENS)
+    world = World(tmp_path)
+    world.machine({'root': 'C:/Dev', 'settings': {'own': {'oldp-mods': 1},
+                                                  'extraKnownMarketplaces': {'oldp-mods': {'source': 'x'}}}})
+    settings = ctx(world).machine['settings']
+    assert settings['own'] == {'oldp-mods': 1}
+    assert settings['extraKnownMarketplaces'] == {'newp-mods': {'source': 'x'}}
+
+
 def test_an_old_plugin_key_in_a_machine_file_is_read_as_todays(tmp_path, monkeypatch):
     """install --machine-file with a list copied before the rename: its plugin keys mean today's mods; where the same
     file names today's key too, today's value wins (neutral)."""
