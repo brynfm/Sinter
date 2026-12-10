@@ -630,7 +630,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'after-clear':
         return run_after_clear(root, env, sys.stdin.buffer.read().decode('utf-8-sig', 'replace'))
     if args.command == 'background':
-        return run_background_hook(_hook_input(), now)
+        return run_background_hook(root, env, _hook_input(), now)
     if args.command == 'adopt':
         return run_adopt(root, env, now, args.session)
     if args.command == 'forget':

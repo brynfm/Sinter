@@ -6,13 +6,15 @@ warm. Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
+import contextlib
 import json
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sessions_base import (AGREEMENT, BACKGROUND_BUSY_MINUTES, FILES_DIR, _parse_moment, Record, SESSION_ID, _stamp,
-                           STOP_SLACK_SECONDS)
+from sessions_base import (AGREEMENT, BACKGROUND_BUSY_MINUTES, FILES_DIR, load_records, _parse_moment, Record,
+                           RecordsUnavailable, SESSION_ID, _stamp, STOP_SLACK_SECONDS, this_machine_stamp)
 from sessions_files import project_root, write_atomic
 
 if TYPE_CHECKING:  # annotations only: sessions_directory imports this module
@@ -21,11 +23,12 @@ if TYPE_CHECKING:  # annotations only: sessions_directory imports this module
 BACKGROUND_DIR = FILES_DIR / 'background'  # `<session id>.json` = {running, at}; a stale one is harmless (the tie)
 
 
-def run_background_hook(text: str, now: datetime) -> int:
+def run_background_hook(root: Path, env: Mapping[str, str], text: str, now: datetime) -> int:
     """`background --hook`, Claude Code's Stop hook: saves how many background tasks the ending turn left running, 0
     included (the list it replaces is over). Session and project from the hook input (its env may lack the session
     id). Silent: Claude Code reads a Stop hook's stdout. Another event, a bad id, a project not set up, no list or bad
-    input: saves nothing. A write failure is the hook runner's (sessions.py `_hook_main`: exit 0, nothing said)."""
+    input: saves nothing. None running: its file goes (missing reads as 0). A write failure is the hook runner's
+    (sessions.py `_hook_main`: exit 0, nothing said)."""
     try:
         hook = json.loads(text)
     except ValueError:
@@ -36,11 +39,32 @@ def run_background_hook(text: str, now: datetime) -> int:
     if not (isinstance(session_id, str) and SESSION_ID.fullmatch(session_id) and isinstance(cwd, str) and cwd
             and isinstance(tasks, list)):
         return 0
-    project = project_root(Path(cwd))
-    if (project / AGREEMENT).is_file():
-        write_atomic(project / BACKGROUND_DIR / f'{session_id}.json',
-                     json.dumps({'running': len(tasks), 'at': _stamp(now)}))
+    project = _project(root, env, session_id, cwd)
+    if not (project / AGREEMENT).is_file():
+        return 0
+    path = project / BACKGROUND_DIR / f'{session_id}.json'
+    if tasks:
+        write_atomic(path, json.dumps({'running': len(tasks), 'at': _stamp(now)}))
+    else:
+        with contextlib.suppress(FileNotFoundError):
+            path.unlink()
     return 0
+
+
+def _project(root: Path, env: Mapping[str, str], session_id: str, cwd: str) -> Path:
+    """The project the board reads this session under (review I1): its record's start folder, as build_directory
+    reads it (a `cd` never moves it), found by the hook's session id, else by the process env names; else
+    CLAUDE_PROJECT_DIR; else the hook's cwd."""
+    try:
+        records = load_records(root, this_machine_stamp(root, env)[0])[0]
+    except RecordsUnavailable:
+        records = []
+    pid = env.get('CLAUDE_PID', '')
+    record = (next((each for each in records if each.session_id == session_id), None)
+              or next((each for each in records if str(each.pid) == pid), None))
+    if record is not None and record.cwd:
+        return project_root(Path(record.cwd))
+    return project_root(Path(env.get('CLAUDE_PROJECT_DIR') or cwd))
 
 
 def background_running(record: Record, project: Path, now: datetime) -> int:

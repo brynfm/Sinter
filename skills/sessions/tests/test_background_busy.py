@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import sessions
-from helpers import NOW, SID_B, SID_C, START, coordinated, coordinator_file, crew, project, write_record
+from helpers import NOW, SID_B, SID_C, SID_D, START, coordinated, coordinator_file, crew, project, write_record
 from test_board_json import board_json, session
 from test_plan_advance import advance, plan, send, setting
 
@@ -135,3 +135,54 @@ def test_shared_settings_run_the_hook_on_every_stop_each_stop_hook_inside_the_sl
     stops = [hook for group in shared['hooks']['Stop'] for hook in group['hooks']]
     assert any(hook['command'] == '{python} "{claude}/skills/sessions/sessions.py" background --hook' for hook in stops)
     assert all(hook['timeout'] < STOP_SLACK_SECONDS for hook in stops)  # a save lands inside the tie's slack
+
+
+# -- review fixes: the project by the record, the file gone when none run, the guards ---------------------------------
+
+def hook_at(root, monkeypatch, cwd, tasks, at, session=SID_B):
+    hook = {'session_id': session, 'transcript_path': '', 'cwd': str(cwd), 'hook_event_name': 'Stop',
+            'stop_hook_active': False, 'background_tasks': tasks, 'session_crons': []}
+    monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(json.dumps(hook).encode('utf-8'))))
+    return sessions.main(['background', '--hook'], {'CLAUDE_CONFIG_DIR': str(root)}, at)
+
+
+def saved_file(root, session=SID_B):
+    return project(root) / '.claude' / 'session-roles' / 'background' / f'{session}.json'
+
+
+def test_a_session_cd_into_an_inner_repository_still_saves_under_its_board_project(tmp_path, monkeypatch):
+    # review I1: the hook's cwd drifts with `cd`; the board reads the record's start folder
+    scene(tmp_path)
+    inner = project(tmp_path) / 'inner'
+    (inner / '.git').mkdir(parents=True)
+    assert hook_at(tmp_path, monkeypatch, inner, [SHELL], NOW - timedelta(minutes=40)) == 0
+    assert ships(tmp_path)['isBusy'] is True
+
+
+def test_a_stop_with_nothing_running_removes_the_saved_file(tmp_path, monkeypatch):
+    # review m3: no file per conversation kept forever; a missing file reads as none running
+    scene(tmp_path)
+    stop_hook(tmp_path, monkeypatch, [SHELL], NOW - timedelta(minutes=90))
+    assert saved_file(tmp_path).is_file()
+    stop_hook(tmp_path, monkeypatch, [], NOW - timedelta(minutes=40))
+    assert not saved_file(tmp_path).exists() and ships(tmp_path)['isBusy'] is False
+
+
+def test_a_bad_session_id_with_a_real_folder_and_list_writes_nothing(tmp_path, monkeypatch):
+    scene(tmp_path)
+    assert hook_at(tmp_path, monkeypatch, project(tmp_path), [SHELL], NOW, session='../x') == 0
+    assert not (project(tmp_path) / '.claude' / 'session-roles' / 'background').exists()
+
+
+def test_a_project_not_set_up_gets_no_file(tmp_path, monkeypatch):
+    scene(tmp_path)
+    loose = project(tmp_path, name='Loose', set_up=False)
+    assert hook_at(tmp_path, monkeypatch, loose, [SHELL], NOW, session=SID_D) == 0
+    assert not (loose / '.claude').exists()
+
+
+@pytest.mark.parametrize('seconds, busy', [(30, True), (90, False)])
+def test_a_stop_saved_just_before_the_idle_flip_counts_inside_the_slack(tmp_path, monkeypatch, seconds, busy):
+    scene(tmp_path)
+    stop_hook(tmp_path, monkeypatch, [SHELL], NOW - timedelta(minutes=40, seconds=seconds))
+    assert ships(tmp_path)['isBusy'] is busy
