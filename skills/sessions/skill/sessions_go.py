@@ -22,7 +22,7 @@ from sessions_coordination import (
     project_coordinator)
 from sessions_directory import (build_directory, Caller, Directory, _holder_name, _identity, _mine, _owner_name,
                                 _session_caller, _waits_on)
-from sessions_day import past_share
+from sessions_day import past_share, _releases
 from sessions_decisions import print_decisions
 from sessions_handover import _job_ref, _write_own
 from sessions_mode import SHARE_SPENT
@@ -175,7 +175,7 @@ def go_decision(facts: GoFacts, line: str, now: datetime) -> GoDecision:
         return GoDecision('coordinator', 0)
     day = coordinator.day
     day_id = day.id if day is not None else ''
-    if any(start.task == line and start.day == day_id for start in facts.starts):
+    if any(start.task == line and start.day == day_id and _resumable(start, facts) for start in facts.starts):
         return GoDecision('started', 0)
     if facts.park is not None:
         return GoDecision('parked', STOP)
@@ -204,6 +204,12 @@ def go_decision(facts: GoFacts, line: str, now: datetime) -> GoDecision:
             return GoDecision('used_up_current', STOP)
         return GoDecision('used_up', STOP)
     return GoDecision('no_grant', STOP)
+
+
+def _resumable(start: Start, facts: GoFacts) -> bool:
+    """j292: a start made under a grant resumes free only while the session holds a grant (any: a re-grant mid-task
+    keeps it) or is parked (j55, owner 2026-12-05: a park stops new work only). Taken back: the grant rules answer."""
+    return start.by != 'grant' or facts.grant is not None or facts.park is not None
 
 
 def _following(facts: GoFacts, named: tuple[int, ...], day_id: str) -> int | None:
@@ -368,6 +374,8 @@ def _shell_word(name: str) -> str:
 
 NO_GRANT = ('Not cleared: this waits for the coordinator, who sees it on the board. If it told you to go, no grant is '
             'on record, and this decides: send it one line. Write your status line and stop.')
+TAKEN_BACK = ('Not cleared: your grant was taken back at {}; this waits for the coordinator, who sees it on the '
+              'board. Write your status line and stop.')
 REPOSITORY = 'Repository: {}: cd there before git, testing.py, knowledge.py or backup.py; name it in agent briefs.'
 NO_REPOSITORY = ('Repository: none named (sessions.py space change {} --folder ...): cd into the repository you '
                  'work in before git, testing.py, knowledge.py or backup.py.')
@@ -389,7 +397,10 @@ def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previou
         assert coordinator is not None  # every rule naming it comes after no_coordinator
         return _holder_name(root, coordinator, caller.records)
 
-    if kind in PLAIN:
+    released = _releases(coordinator).get(caller.session_id) if kind == 'no_grant' and coordinator else None
+    if released is not None:  # j292: the take-back's stamp, while the coordinator's record keeps it
+        print(TAKEN_BACK.format(_clock(_stamp(released))))
+    elif kind in PLAIN:
         print(PLAIN[kind])
         if decision.code == 0:
             try:

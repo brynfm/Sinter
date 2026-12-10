@@ -67,7 +67,7 @@ no `notify_when_idle`.
   ask its session. Off the plan: ask the user. At risk or late project: tell the user.
 - Pacing: priority first, the project manager's order (rank, lowest first), unless today blocks it: tell them.
   Equals: approved work in progress first, then fewest ready jobs first (the board's `N ready`), then warm
-  before cold (`warm to HH:MM`; before that time, the mod's `stays warm` wake). Aging: a row marked `passed over`
+  before cold (`warm to HH:MM`; before then, the mod's `stays warm` wake). Aging: a row marked `passed over`
   (ready but not granted) goes before the fewest-ready order. A granted session keeps its place until its ready work
   is 0 or the user moves it. A `triage:` line: that session's next grant is a triage turn ("triage your jobs: read
   triage.md") before new work. A wake costs context (`Nk context`): give a big one several tasks per grant. Plugin
@@ -78,7 +78,7 @@ no `notify_when_idle`.
   `grant` refuses `Paused until HH:MM`: grant nothing, it lapses. An untracked account: ask the user, then run
   what the reason says (`account`).
 - A session holds a place while busy, cleared, or user-prompted within `ACTIVE_MINUTES`. Off the plan:
-  `sessions.py grant SESSION --count 0` takes back the rest and its plan items; not ready for `ACTIVE_MINUTES`.
+  `sessions.py grant SESSION --count 0` takes back the rest, its plan items, free resumes; not ready for `ACTIVE_MINUTES`.
 - A Stuck line, or a session shown `waiting (…)`, `asks you:` or `run:`: it waits on the user. `grant
   SESSION --count 0`; leave it, they answer
   in its window; `plan add` re-adds once answered (its Done). `stuck, waiting on X:`: send X one line,
