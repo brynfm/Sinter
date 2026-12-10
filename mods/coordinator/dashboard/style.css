@@ -412,6 +412,7 @@ button { font: inherit; color: inherit; }
 /* Controls (j105 D11): outlined pills, no brackets; a pressed one (the chosen week, view, pace) in the accent. */
 /* They wrap whole, never inside a label (the user, 2026-10-22: Teams Premium ran off a narrow side bar). */
 .ctls { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 8px; }
+input.cap { width: 7em; } /* j417 Set cap: room for 10000.00 in a narrow side bar */
 .ctl {
   padding: 0 5px;
   white-space: nowrap;

@@ -5,7 +5,9 @@
 type PiSpendRow = import('../hooks/board').PiSummary['spend'][number]
 
 const PI_LEVELS_SHOWN = ['warn', 'wind-down', 'spent'] // sessions_pi_board.py SHOWN_LEVELS
-const piCapDrafts = new Map<string, string>() // what is typed in a cap box, by provider: a redraw keeps it
+// What is typed in a cap box, by provider: kept through Save and redraws (a refusal keeps it to fix), dropped once
+// the board shows that cap.
+const piCapDrafts = new Map<string, string>()
 const piCapCommand = (provider: string): string => `sessions.py pi models budget ${provider} --monthly-usd N`
 const dollars = (usd: number): string => `$${usd.toFixed(2)}`
 
@@ -20,7 +22,6 @@ const piCapControl = (provider: string, cap: number): HTMLElement | null => {
     const text = String(box.value ?? '').trim()
     const usd = Number(text)
     if (text === '' || !Number.isFinite(usd)) return
-    piCapDrafts.clear()
     ask({ kind: 'pi-cap', provider, usd })
   }
   return controls(box, h('button.ctl', { type: 'button', onclick: save,
@@ -34,8 +35,11 @@ const renderPiSpend = (board: Board | null | undefined): void => {
   const rows: PiSpendRow[] = (board && board.pi && board.pi.spend) || []
   const out: HTMLElement[] = []
   for (const row of rows) {
+    const draft = piCapDrafts.get(row.provider)
+    if (draft !== undefined && row.budget !== null && Number(draft) === row.budget) piCapDrafts.delete(row.provider)
     const warn = PI_LEVELS_SHOWN.includes(row.level)
-    const waiting = asked.kind // `asked` empties once no request waits (app.ts) === 'pi-cap' && asked.provider === row.provider && asked.usd !== undefined
+    // `asked` empties once no request waits (app.ts): only the row its request names says asked.
+    const waiting = asked.kind === 'pi-cap' && asked.provider === row.provider && asked.usd !== undefined
     out.push(h('dt', {}, row.provider), h(`dd${warn ? '.warn' : ''}`, { title: `Set the cap: ${piCapCommand(row.provider)}` },
       row.budget === null ? null : meter(row.budget > 0 ? row.usd / row.budget : 1, warn),
       dollars(row.usd) + (row.budget === null ? '' : ` of ${dollars(row.budget)}`) + (warn ? ` (${row.level})` : ''),

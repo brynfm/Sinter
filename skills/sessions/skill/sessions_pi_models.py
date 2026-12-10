@@ -301,8 +301,12 @@ def cap_request(state: Path, provider: object, usd: object, now: datetime) -> tu
     (applied, what it said); a refusal writes nothing."""
     if not isinstance(provider, str) or not provider:
         return False, 'refused: provider must be a provider name'
-    if (isinstance(usd, bool) or not isinstance(usd, (int, float)) or not math.isfinite(usd)
-            or not 0 <= usd <= CAP_USD_MOST or abs(usd * 100 - round(usd * 100)) > 1e-6):
+    # The range first: a comparison is safe on a JSON integer of any size (math.isfinite overflows on 10**400) and
+    # false for NaN. Then whole cents, within float noise (0.1 + 0.2), stored rounded.
+    if isinstance(usd, bool) or not isinstance(usd, (int, float)) or not 0 <= usd <= CAP_USD_MOST:
+        return False, CAP_REFUSED_USD
+    cents = round(float(usd), 2)
+    if abs(usd - cents) > 1e-9:
         return False, CAP_REFUSED_USD
     try:
         models = load_models(state)
@@ -310,7 +314,7 @@ def cap_request(state: Path, provider: object, usd: object, now: datetime) -> tu
             return False, CAP_NO_BUDGET.format(provider=sanitize(provider))
         if provider in models.local:
             return False, CAP_LOCAL.format(provider=sanitize(provider))
-        budget = set_budget(state, models, provider, {'monthlyUsd': float(usd)}, now)
+        budget = set_budget(state, models, provider, {'monthlyUsd': cents}, now)
     except Refusal as refusal:
         return False, f'refused: {refusal}'
     except OSError:

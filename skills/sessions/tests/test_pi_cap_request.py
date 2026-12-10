@@ -81,6 +81,26 @@ def test_a_bad_pi_cap_request_is_refused_and_writes_nothing(tmp_path, capsys, fi
     assert models_file().read_bytes() == before and role(tmp_path).data == data and not path.exists()
 
 
+# Review I2: a huge JSON integer overflows math.isfinite; review M1: a fraction of a cent is no cap.
+@pytest.mark.parametrize('usd', ['1' + '0' * 400, '-' + '1' + '0' * 400, '0.000000005', '12.3400001'])
+def test_a_huge_or_sub_cent_pi_cap_is_refused_and_the_file_consumed(tmp_path, capsys, usd):
+    paced(tmp_path)
+    capped()
+    before = models_file().read_bytes()
+    path = ask(tmp_path, NAME, '{"at": %d, "kind": "pi-cap", "provider": "anthropic", "usd": %s}' % (NOW_MS, usd))
+    assert requests(tmp_path, capsys) == [{'id': NAME, 'ok': False, 'said': 'refused: usd must be a number of USD, 0 '
+                                                                          'to 10000, at most 2 decimals'}]
+    assert models_file().read_bytes() == before and not path.exists()
+
+
+def test_a_pi_cap_within_float_noise_of_cents_is_stored_rounded(tmp_path, capsys):
+    paced(tmp_path)
+    capped()
+    ask(tmp_path, NAME, cap_request(provider='anthropic', usd=0.1 + 0.2))
+    assert requests(tmp_path, capsys)[0]['ok']
+    assert pi_state.load_models(pi_root()).budgets['anthropic'].monthly_usd == 0.3
+
+
 def test_a_nan_pi_cap_is_refused(tmp_path, capsys):
     paced(tmp_path)
     capped()

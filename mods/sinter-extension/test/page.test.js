@@ -2691,3 +2691,34 @@ test('Set cap: in the side bar on capped rows only; Save posts a pi-cap request 
     assert.equal(posted.length, 1)
   })
 })
+
+// Review I1, M3, M4: only the saved provider's row says asked; a typed box keeps its text through Save and redraws
+// (another provider's too) until the board shows that cap.
+test('Set cap: only the row whose request waits shows asked; drafts stay until the board shows the cap', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  const two = { ...PI, spend: [...PI.spend, { provider: 'openai', usd: 3, budget: 10, workersUsd: 3, sessionsUsd: 0, level: 'ok' }] }
+  const rowText = provider => { const kids = dom.byId['pi-spend'].children
+    return kids[kids.findIndex(k => k.textContent === provider) + 1].textContent }
+  const boxOf = provider => nodesIn(dom.byId['pi-spend'], n => n.tag === 'input')
+    .find(n => n.attributes['data-focus'] === `pi-cap:${provider}`)
+  withDom(dom, () => {
+    side.renderPiSpend({ ...board([]), pi: two })
+    boxOf('openai').value = '12'
+    boxOf('openai').listeners.input({})
+    boxOf('anthropic').value = '25.5'
+    boxOf('anthropic').listeners.input({})
+    nodesIn(dom.byId['pi-spend'], n => n.tag === 'button')[0].listeners.click({ stopPropagation() {} })
+    assert.deepEqual(posted, [{ type: 'request', kind: 'pi-cap', provider: 'anthropic', usd: 25.5 }])
+    side.renderPiSpend({ ...board([]), pi: two })
+    assert.ok(rowText('anthropic').includes('asked $25.50'), rowText('anthropic'))
+    assert.ok(!rowText('openai').includes('asked'), rowText('openai'))
+    assert.ok(!rowText('google').includes('asked'), rowText('google'))
+    assert.equal(boxOf('anthropic').attributes.value, '25.5') // M4: not the old cap while it waits
+    assert.equal(boxOf('openai').attributes.value, '12') // M3: another provider's typing kept
+    const applied = { ...two, spend: two.spend.map(r => r.provider === 'anthropic' ? { ...r, budget: 25.5 } : r) }
+    side.renderPiSpend({ ...board([]), pi: applied })
+    side.renderPiSpend({ ...board([]), pi: two }) // the draft went once the board showed 25.5
+    assert.equal(boxOf('anthropic').attributes.value, '20')
+  })
+})

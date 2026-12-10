@@ -377,7 +377,10 @@ def run_requests(root: Path, env: Mapping[str, str], now: datetime,
                 replies.append({'id': path.stem, 'ok': False, 'said': 'unreadable'})
                 answered.append(path)
                 continue
-            ok, said, day, ledger = _apply_request(body, moment, now, day, ledger, accounts, env)
+            try:
+                ok, said, day, ledger = _apply_request(body, moment, now, day, ledger, accounts, env)
+            except OverflowError:  # a JSON integer past any float (review I2): refused, never a file that blocks the rest
+                ok, said = False, 'refused: a number out of range'
             if said is None:
                 continue
             replies.append({'id': path.stem, 'ok': ok, 'said': said})
