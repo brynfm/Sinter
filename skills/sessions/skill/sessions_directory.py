@@ -26,8 +26,8 @@ from sessions_base import (
 from sessions_files import (
     agents_running, _claim, _continued, _key, load_session_files, merge_lookup, MergeLookup, project_agents,
     project_root, _reading, SessionFile)
-from sessions_outside_rows import (AG, AG_HEADING, ag_cells, ag_rows, is_outside, KIND, outside_rows, OutsideRow, PI,
-                                   PI_HEADING, pi_cells)
+from sessions_outside_rows import (AG, AG_HEADING, ag_cells, ag_rows, ended_since_seen, is_outside, KIND, outside_rows,
+                                   OutsideRow, PI, PI_HEADING, pi_cells)
 from sessions_agreement import _coordinator_part, _heading_at
 from sessions_strays import agy_above, claude_above, pi_above, Process, read_processes
 from sessions_pi_caller import (  # noqa: F401 - re-exported: spec D2 puts it beside antigravity_decision
@@ -234,7 +234,7 @@ def _warnings(sessions: Mapping[str, tuple[Record, SessionFile | None]], display
     """What the listing warns about, each naming who should act. A session in a project with a coordinator holds
     its requests until it is cleared for them (`coordinated`): that is no cause for a warning. Waits and requests
     name sessions through `aliases` (_aliases), so a /clear on either side changes nothing. A wait on a bound outside
-    row (`outside`: Pi, Antigravity; j397) is no cause either: the row's done ends it."""
+    row while it is live (`outside`: Pi, Antigravity; j397) is no cause either: the row's done ends it."""
     paced, bound = set(coordinated), set(outside)
     aliases = aliases if aliases is not None else {sid: sid for sid in sessions}
     waits = {sid: file.waiting for sid, (_, file) in sessions.items() if file is not None and file.waiting}
@@ -424,7 +424,9 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
              if file is not None and file.waiting is not None and file.waiting.on_id in aliases}
     bound = ag_rows(caller.root, env, now, files=files_in(caller.root))
     pi_bound = outside_rows(caller.root, env, now, files_in(caller.root), PI)
-    outside = [row.session_id for row in [*bound, *pi_bound]]
+    # Live by the board's rule (outside_stand_ins: busy, or seen within its stale time) and not ended since seen.
+    outside = [row.session_id for row in [*bound, *pi_bound]
+               if (row.busy or row.quiet is None) and not ended_since_seen(row.ended_at, row.seen_at)]
     return Directory(root=caller.root, set_up=caller.set_up, running=rows, dormant=dormant,
                      unreadable=caller.unreadable, warnings=_warnings(sessions, display, coordinated, aliases, outside),
                      stale=stale, waits=waits, display=display,

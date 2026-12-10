@@ -249,7 +249,8 @@ def run_wait(root: Path, env: Mapping[str, str], now: datetime, on: str | None, 
 
 
 WAITS_ENDED = 'Ended the wait on you of {names}: each has a notice in its backlog.'
-WAIT_NOTICE = '{name} closed j{id}, which ended your wait on it. Carry on from your --then: {then}'
+WAIT_NOTICE = ('{name} closed j{id}, which ended your wait on it (any done does). Not the work you waited for: wait on it '
+               'again. Else carry on from your --then: {then}')
 FOLLOW_UP = 'follow up: '  # a hand-back's backlog line (SKILL.md, Receiving)
 
 
@@ -258,19 +259,22 @@ def end_waits_on(conn: store.Connection, row_id: str, row_name: str, number: int
     (the stuck line too when it names the row), and each waiter a queued notice from the row (queue_work, as a hand-back
     lands: `follow up: <its wait's job>`, its --then in the text; never the done note, which waits for the
     coordinator's clear). Returns the waiters' rows, in row order."""
-    waiters = conn.execute('SELECT waits.session, waits.job, waits.then_text, sessions.conversation_id, sessions.name '
-                           'FROM waits JOIN sessions ON sessions.id = waits.session WHERE waits.on_id = ? '
-                           'ORDER BY waits.session', (row_id,)).fetchall()
+    with store.classified(conn.path):  # sqlite's errors as the store's one-line ones
+        waiters = conn.execute('SELECT waits.session, waits.job, waits.then_text, sessions.conversation_id, '
+                               'sessions.name FROM waits JOIN sessions ON sessions.id = waits.session '
+                               'WHERE waits.on_id = ? ORDER BY waits.session', (row_id,)).fetchall()
+        for waiter in waiters:
+            conn.execute('DELETE FROM waits WHERE session = ?', (waiter['session'],))
+            conn.execute("UPDATE statuses SET stuck = '', stuck_on = NULL, stuck_job = NULL, at = ? "
+                         "WHERE session = ? AND stuck_on = ? AND stuck != ''", (stamp, waiter['session'], row_id))
     sender = store.key_of(conn, row_id)
     ended = []
     for waiter in waiters:
-        conn.execute('DELETE FROM waits WHERE session = ?', (waiter['session'],))
-        conn.execute("UPDATE statuses SET stuck = '', stuck_on = NULL, stuck_job = NULL, at = ? "
-                     "WHERE session = ? AND stuck_on = ? AND stuck != ''", (stamp, waiter['session'], row_id))
         job = waiter['job'] or f'j{number}'
         room = LINE_MAX - len(FOLLOW_UP)
         title = FOLLOW_UP + (job if len(job) <= room else job[:room - 1] + '…')
-        store.queue_work(conn, waiter['conversation_id'], waiter['name'] or waiter['conversation_id'][:8], sender, row_id, row_name, title,
+        owner = waiter['name'] or waiter['conversation_id'][:8]
+        store.queue_work(conn, waiter['conversation_id'], owner, sender, row_id, row_name, title,
                          WAIT_NOTICE.format(name=row_name, id=number, then=waiter['then_text'] or job), stamp)
         ended.append(waiter['session'])
     return ended

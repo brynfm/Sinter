@@ -4,12 +4,17 @@ state, home and project only."""
 from __future__ import annotations
 
 import json
+import sqlite3
+from datetime import timedelta
 
 import pytest
+
+import outside_hook_core as core
 
 import sessions
 import sessions_handover
 import sessions_outside
+import sessions_outside_rows as outside_rows
 from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, project, store,
                      use_home)
 from outside_cases import harness  # noqa: F401 -- the fixture
@@ -160,3 +165,82 @@ def test_done_without_waits_as_before(harness, joined, tmp_path, capsys):
     assert out.startswith(f'Closed j{number}: Map the hull.')
     assert sessions_handover.WAITS_ENDED.split('{', 1)[0] not in out
     assert all(notices(joined, sid) == [] for sid in (SID_A, SID_B, SID_C))
+
+
+# -- j397 review fixes ------------------------------------------------------------------------------------------------
+
+def _state(harness, tmp_path, **data):
+    """ROLE's row state, `data` merged in (seenAt, endedAt as the hook writes them)."""
+    env = claude_env(tmp_path, SID_A, 100)
+    path = outside_rows._state_path(outside_rows.state_folder(harness.harness.key, env), harness.row(CHAT_A))
+    old = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({core.KEY_PROJECT: str(project(tmp_path)), **old, **data}), encoding='utf-8')
+
+
+def _warned(harness, tmp_path):
+    env = claude_env(tmp_path, SID_A, 100)
+    directory = sessions.build_directory(tmp_path, env, NOW, alive, caller=sessions.find_caller(tmp_path, env))
+    return [line for line in directory.warnings if f'waits on {harness.name(ROLE)}, which is not running' in line]
+
+
+SEEN = (NOW - timedelta(minutes=5)).strftime('%Y-%m-%dT%H:%M:%SZ')
+STALE = (NOW - timedelta(seconds=outside_rows.AG_BUSY_STALE_S + 60)).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+@pytest.mark.parametrize('state, warns', [({core.KEY_SEEN_AT: SEEN}, False),
+                                          ({core.KEY_SEEN_AT: STALE}, True),
+                                          ({core.KEY_SEEN_AT: SEEN, core.KEY_ENDED_AT: SEEN}, True)],
+                         ids=['live', 'stale', 'ended'])
+def test_wait_on_dead_bound_row_still_warns(harness, joined, tmp_path, state, warns):
+    """I1: the board's liveness rule (busy or seen within its stale time, not ended since): only a live row's wait is
+    no cause for a warning."""
+    assert wait(tmp_path, harness.name(ROLE)) == 0
+    _state(harness, tmp_path, **state)
+    assert bool(_warned(harness, tmp_path)) is warns
+
+
+def test_wait_on_left_row_warns(harness, joined, tmp_path):
+    """M4a: a wait on a row that left (unbound) still says not running."""
+    assert wait(tmp_path, harness.name(ROLE)) == 0
+    assert outside(harness, tmp_path, 'leave') == 0
+    assert _warned(harness, tmp_path)
+
+
+def test_notice_says_to_wait_again_for_other_work(harness, joined, tmp_path):
+    """M2: any done of the row ends the wait; the notice says to check the job and wait again if it is not the one."""
+    number = started_job(harness, tmp_path, joined)
+    assert wait(tmp_path, harness.name(ROLE)) == 0
+    assert outside(harness, tmp_path, 'done', f'j{number}') == 0
+    [notice] = notices(joined, SID_A)
+    assert notice['text'] == sessions_handover.WAIT_NOTICE.format(name=harness.name(ROLE), id=number,
+                                                                    then='Test the mount')
+    assert 'wait on it again' in notice['text']
+
+
+def test_waiter_private_name_shown_as_id_start(harness, joined, tmp_path, capsys):
+    """M4c: a waiter whose name is on the project's private list reaches the row as its id start."""
+    number = started_job(harness, tmp_path, joined)
+    assert wait(tmp_path, harness.name(ROLE)) == 0
+    assert wait(tmp_path, harness.name(ROLE), sid=SID_B, pid=101) == 0
+    with sessions._writing(joined) as conn:
+        for sid, name in ((SID_A, 'Zebedee'), (SID_B, 'ships')):
+            conn.execute('UPDATE sessions SET name = ? WHERE conversation_id = ?', (name, sid))
+    (joined / 'private-names.local.txt').write_text('Zebedee = a person\n', encoding='utf-8')  # the temp project's
+    capsys.readouterr()
+    assert outside(harness, tmp_path, 'done', f'j{number}') == 0
+    out = capsys.readouterr().out
+    assert sessions_handover.WAITS_ENDED.format(names=f'{SID_A[:8]}, ships') in out
+    assert 'Zebedee' not in out
+
+
+def test_end_waits_busy_database_is_the_stores_refusal():
+    """M1: a sqlite error inside end_waits_on comes out as the store's own (StoreBusy), not raw."""
+    class Locked:
+        path = None
+
+        def execute(self, *args):
+            raise sqlite3.OperationalError('database is locked')
+
+    with pytest.raises(store.StoreBusy):
+        sessions_handover.end_waits_on(Locked(), 'pi-x', 'pi:x', 1, STAMP)
