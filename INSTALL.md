@@ -285,6 +285,10 @@ Mods already registered from another folder: install does not move them (the set
 Note `pluginConfigs` in settings.json first: `claude plugin marketplace remove sinter-mods` deletes the mods' options.
 Then add and install as in step 5, put `pluginConfigs` back, and `/reload-plugins` in open sessions.
 
+The board's Set cap now types the `sessions.py pi models budget` command into a terminal named `Sinter: set cap`,
+and you press Enter to apply it. Install `sessions.py` first, then reload each VS Code window: until the reload, an
+older side bar's Set cap is refused with a note saying to reload.
+
 ## Claude chat
 
 Claude chat (claude.ai in a browser, the Claude desktop app's Chat tab) and Claude Code on the web take Sinter as a

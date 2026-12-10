@@ -204,7 +204,7 @@ Module._resolveFilename = function (request, ...rest) {
 }
 require.cache.vscode = { id: 'vscode', filename: 'vscode', loaded: true, exports: vscode }
 const extension = require('../extension.js')
-const { clearLineKeys } = require('../board.js')
+const { clearLineKeys, capCommand, sessionsScript } = require('../board.js')
 // j348 F1: every test's project sits in tempRoot, the stop the board walk-up never reaches: no test looks outside it.
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-board-run-'))
 after(() => fs.rmSync(tempRoot, { recursive: true, force: true }))
@@ -612,6 +612,49 @@ test('a terminal opened or closed elsewhere: the page hears which sessions have 
   fake.terminals.push(terminal('guns two [73239255]'))
   fake.terminalsChanged()
   assert.deepEqual(v.posted.at(-1), { type: 'terminals', ids: [SHIPS] })
+})
+
+// ---- Set cap (j438): the budget command typed into its own terminal, unrun: only the user's Enter applies it ------
+
+const capTyped = (provider, usd) => {
+  const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
+  return clearLineKeys(process.platform, null) + capCommand(provider, usd, python, script, process.platform)
+}
+
+test('Set cap types pi models budget into the Sinter: set cap terminal, unrun, in the project folder; the next reuses it', () => {
+  const v = ready(crew())
+  v.say({ type: 'setCap', provider: 'anthropic', usd: 25.5 })
+  assert.deepEqual(fake.created, [{ name: 'Sinter: set cap', cwd: root }])
+  assert.deepEqual(named('Sinter: set cap').typed, [[capTyped('anthropic', 25.5), false]])
+  assert.match(named('Sinter: set cap').typed[0][0], /pi models budget anthropic --monthly-usd 25\.50$/)
+  assert.equal(named('Sinter: set cap').shown, 1)
+  v.say({ type: 'setCap', provider: 'openai', usd: 10 })
+  assert.equal(fake.created.length, 1)
+  assert.deepEqual(named('Sinter: set cap').typed.map(([, enter]) => enter), [false, false])
+  assert.equal(named('Sinter: set cap').shown, 2)
+  assert.deepEqual(fake.warnings, [])
+  assert.equal(fs.existsSync(requests()), false) // no request file: nothing applies without the user
+})
+
+test('Set cap with a value that could break out of the command warns and types nothing', () => {
+  const v = ready(crew())
+  for (const [provider, usd] of [['a; rm -rf ~', 5], ['anthropic', 1.005], ['anthropic', -1], [7, 5], ['anthropic', '5']])
+    v.say({ type: 'setCap', provider, usd })
+  assert.deepEqual(fake.created, [])
+  assert.equal(fake.warnings.length, 5)
+  assert.ok(fake.warnings[0].includes('"a; rm -rf ~"'), fake.warnings[0])
+})
+
+test('Set cap with no board here types nothing', () => {
+  const v = open()
+  v.say({ type: 'setCap', provider: 'anthropic', usd: 25.5 })
+  assert.deepEqual(fake.created, [])
+})
+
+test('an old page\'s pi-cap request writes no request file (j438)', () => {
+  const v = ready(crew())
+  v.say({ type: 'request', kind: 'pi-cap', provider: 'anthropic', usd: 25.5 })
+  assert.equal(fs.existsSync(requests()), false)
 })
 
 // ---- Reopen: a closed session's conversation, only after sessions.py state says it is not running (stage D) ---------

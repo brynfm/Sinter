@@ -27,6 +27,9 @@ from sessions_coordination import (
 from sessions_directory import _session_caller
 from sessions_day import _coordinating, _day_text, _local_date, _new_day, _owner, _week_days, WEEK_USED, weighted_used
 
+PI_CAP_REFUSED = ('refused: the side bar no longer applies a cap; reload the window (Set cap types the command for you) '
+                  'or run sessions.py pi models budget <provider> --monthly-usd <usd>')
+
 
 def run_budget(root: Path, env: Mapping[str, str], now: datetime, percent: float, resets_at: str | None, at: str,
                state_of: Callable[[int, int | None], State] = process_state) -> int:
@@ -289,17 +292,13 @@ def _apply_account_request(body: dict, now: datetime, accounts: Path) -> tuple[b
     return applied, said if applied else f'refused: {said}'
 
 
-def _apply_kind_request(body: dict, env: Mapping[str, str], now: datetime) -> tuple[bool, str]:
-    """A request named by its `kind`, alone in its file: `pi-cap` (j417, the board's Set cap on a capped provider's
-    spend row) sets that provider's monthly Pi cap through the same writer as `pi models budget`."""
+def _apply_kind_request(body: dict) -> tuple[bool, str]:
+    """A request named by its `kind`. `pi-cap` (j417) no longer applies (j438): the file is model-writable, so Set cap
+    types `pi models budget` into a terminal, unrun. The reply names no value from the file."""
     kind = body['kind']
-    if kind != 'pi-cap':
-        return False, f'refused: unknown kind {store.sanitize(str(kind))}'
-    if body.keys() - {'at', 'kind', 'provider', 'usd'}:
-        return False, 'refused: a pi-cap request changes nothing else'
-    import sessions_pi_models  # lazy: the Pi modules load only for a Pi request
-    from sessions_pi_state import state_dir
-    return sessions_pi_models.cap_request(state_dir(env), body.get('provider'), body.get('usd'), now)
+    if kind == 'pi-cap':
+        return False, PI_CAP_REFUSED
+    return False, f'refused: unknown kind {store.sanitize(str(kind))}'
 
 
 def _apply_request(body: dict, moment: datetime, now: datetime, day: Day | None, ledger: Budget,
@@ -314,7 +313,7 @@ def _apply_request(body: dict, moment: datetime, now: datetime, day: Day | None,
     if 'account' in body:
         return (*_apply_account_request(body, now, accounts), day, ledger)
     if 'kind' in body:
-        return (*_apply_kind_request(body, env, now), day, ledger)
+        return (*_apply_kind_request(body), day, ledger)
     if 'atOnce' in body and not _whole(body['atOnce'], 1, AT_ONCE_MAX):
         return False, f'refused: atOnce must be 1-{AT_ONCE_MAX}', day, ledger
     if 'total' in body and body['total'] is not None and not _whole(body['total'], 1):

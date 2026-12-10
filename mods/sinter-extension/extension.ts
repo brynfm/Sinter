@@ -26,6 +26,7 @@ const {
   parseData, pageHtml, themeScript, findFolder, requestBody, requestName, terminalFor, sessionOf, askMatches, printable,
   projectFolder, tabNames, sessionsScript, closeAllowed, terminalOptions, openAllTargets, clearLineKeys, noOpenCommand,
   noOpenCommandAll, targetFolder, sameFolder, FOCUS_ASK_SECONDS, findFolderAbove, boardIn, freshBoard, autoCloseMarked,
+  capCommand, capWarning, CAP_TERMINAL,
 }: BoardApi = require('./board.js')
 const { parseReady, setUpChildren, waitingHtml }: WaitingApi = require('./waiting.js')
 const { OpenRequests, runFile }: OpenRequestsApi = require('./openrequests.js')
@@ -141,6 +142,7 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
       if (message && message.type === 'reopen') this.reopen(message.id)
       if (message && message.type === 'close') this.close(message.id)
       if (message && message.type === 'openAll') void this.openAll()
+      if (message && message.type === 'setCap') this.setCap(message.provider, message.usd)
     })
     this.show()
   }
@@ -318,6 +320,23 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     terminal.show()
     terminal.sendText(clearLineKeys(process.platform, shellOf(terminal)) + ask.run, false)
     this.postTerminals()
+  }
+
+  // Set cap (j438): `pi models budget` typed into the Sinter: set cap terminal, never run (sendText's Enter off), so a
+  // model driving the page can only type a command the user sees. Bad values: a warning naming them, nothing typed.
+  setCap(provider: unknown, usd: unknown): void {
+    if (!this.folder) return
+    const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
+    const command = capCommand(provider, usd, python, script, process.platform)
+    if (command === null) {
+      void vscode.window.showWarningMessage(capWarning(provider, usd))
+      return
+    }
+    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
+    const terminal = vscode.window.terminals.find(t => t.name === CAP_TERMINAL) ||
+      vscode.window.createTerminal({ name: CAP_TERMINAL, cwd: projectFolder(this.folder, roots) })
+    terminal.show()
+    terminal.sendText(clearLineKeys(process.platform, shellOf(terminal)) + command, false)
   }
 
   // A control's click (the day's limit and total, the budget's week): a request file in the board's `requests`

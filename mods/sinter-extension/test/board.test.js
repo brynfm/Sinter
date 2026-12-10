@@ -9,7 +9,8 @@ const {
   tmuxName, terminalOptions, terminalAsk, openAllTargets, tabOwner, seenMerge,
   askMatches, printable, projectFolder, sessionsScript, reopenAllowed, reopenRefused, closeAllowed, tabNames, clearLineKeys,
   resumeTerminalName, openGoneWarning, noOpenCommand, noOpenCommandAll, contributesCommand,
-  targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, restoredDidNotStart,
+  targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, restoredDidNotStart, capCommand, capWarning,
+  CAP_USD_MOST, CAP_TERMINAL,
 } = require('../board.js')
 
 const data = { board: { projectName: 'Acme', sessions: [] }, error: null, mod: { writtenAt: '2026-10-13T20:00:00.000Z' } }
@@ -167,16 +168,52 @@ test("requestBody: the day's mode (j104), autonomous with the total it needs; an
   for (const mode of ['fast', true, null, 'Auto']) assert.equal(requestBody({ type: 'request', mode }, at), null, String(mode))
 })
 
-test("requestBody: a pi-cap request (j417), alone in its file: a provider and a finite usd; its range is sessions.py requests' to refuse, so the reply says why", () => {
+test('requestBody: a kind field is never a request file (j438: Set cap types a command instead)', () => {
   const at = 1791316800000
-  const cap = fields => requestBody({ type: 'request', kind: 'pi-cap', ...fields }, at)
-  assert.deepEqual(cap({ provider: 'anthropic', usd: 25.5 }), { at, kind: 'pi-cap', provider: 'anthropic', usd: 25.5 })
-  assert.deepEqual(cap({ provider: 'anthropic', usd: 20000 }), { at, kind: 'pi-cap', provider: 'anthropic', usd: 20000 })
-  assert.deepEqual(cap({ provider: 'anthropic', usd: 0, at: 1 }), { at, kind: 'pi-cap', provider: 'anthropic', usd: 0 })
-  for (const bad of [{ provider: '', usd: 5 }, { provider: 7, usd: 5 }, { usd: 5 }, { provider: 'anthropic' },
-    { provider: 'anthropic', usd: '5' }, { provider: 'anthropic', usd: NaN }, { provider: 'anthropic', usd: Infinity },
-    { provider: 'anthropic', usd: 5, atOnce: 4 }]) assert.equal(cap(bad), null, JSON.stringify(bad))
+  assert.equal(requestBody({ type: 'request', kind: 'pi-cap', provider: 'anthropic', usd: 25.5 }, at), null)
   assert.equal(requestBody({ type: 'request', kind: 'other', provider: 'anthropic', usd: 5 }, at), null)
+  assert.equal(requestBody({ type: 'request', kind: 'pi-cap', atOnce: 4 }, at), null)
+})
+
+test('capCommand (j438): pi models budget for the terminal, unrun; quoted for the platform; cents printed', () => {
+  const win = 'C:\\Users\\Ann Lee\\.claude\\skills\\sessions\\sessions.py'
+  const posix = '/home/ann lee/.claude/skills/sessions/sessions.py'
+  assert.equal(capCommand('anthropic', 25.5, 'python', win, 'win32'),
+    `python "${win}" pi models budget anthropic --monthly-usd 25.50`)
+  assert.equal(capCommand('anthropic', 25.5, 'python3', posix, 'linux'),
+    `python3 '${posix}' pi models budget anthropic --monthly-usd 25.50`)
+  assert.equal(capCommand('open-ai.v2_x', 0, 'python', win, 'win32'),
+    `python "${win}" pi models budget open-ai.v2_x --monthly-usd 0.00`)
+  assert.equal(capCommand('anthropic', CAP_USD_MOST, 'python', win, 'win32'),
+    `python "${win}" pi models budget anthropic --monthly-usd ${CAP_USD_MOST}.00`)
+  assert.equal(capCommand('anthropic', 0.1 + 0.2, 'python', win, 'win32'),
+    `python "${win}" pi models budget anthropic --monthly-usd 0.30`) // float noise is cents
+})
+
+test('capCommand (j438): a provider or usd that could break out of the command, or no cap, is null', () => {
+  const win = 'C:\\Users\\Ann\\.claude\\skills\\sessions\\sessions.py'
+  const cap = (provider, usd) => capCommand(provider, usd, 'python', win, 'win32')
+  for (const provider of ['a;b', 'a b', "a'b", 'a"b', 'a\nb', 'a$(x)', 'a`x`', '-a', '', 'Anthropic', 'a&b', 'a|b', 7, null])
+    assert.equal(cap(provider, 5), null, JSON.stringify(provider))
+  for (const usd of [NaN, Infinity, -Infinity, -1, CAP_USD_MOST + 0.01, 1.005, 12.345, '5', null, undefined])
+    assert.equal(cap('anthropic', usd), null, String(usd))
+})
+
+test('capCommand (j438): a python or script path the quoting cannot hold is null', () => {
+  const good = 'C:\\Users\\Ann\\.claude\\skills\\sessions\\sessions.py'
+  assert.equal(capCommand('anthropic', 5, 'py thon', good, 'win32'), null)
+  assert.equal(capCommand('anthropic', 5, 'python;x', good, 'win32'), null)
+  for (const bad of ['C:\\a"b\\sessions.py', 'C:\\a$b\\sessions.py', 'C:\\a`b\\sessions.py', 'C:\\a%b%\\sessions.py', 'C:\\a\nb\\sessions.py', ''])
+    assert.equal(capCommand('anthropic', 5, 'python', bad, 'win32'), null, JSON.stringify(bad))
+  for (const bad of ["/home/a'b/sessions.py", '/home/a\nb/sessions.py'])
+    assert.equal(capCommand('anthropic', 5, 'python3', bad, 'linux'), null, JSON.stringify(bad))
+})
+
+test('capWarning (j438): names the values Set cap refused', () => {
+  const text = capWarning('a;b', 1.005)
+  assert.ok(text.includes('"a;b"') && text.includes('1.005') && text.includes(String(CAP_USD_MOST)), text)
+  assert.ok(capWarning('x'.repeat(500), 5).length < 300)
+  assert.equal(CAP_TERMINAL, 'Sinter: set cap')
 })
 
 test('requestBody accepts a valid account request', () => {

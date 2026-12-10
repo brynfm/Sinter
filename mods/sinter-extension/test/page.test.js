@@ -2762,7 +2762,9 @@ test('renderPiSpend: an older page without #pi-spend draws nothing and throws no
   withDom(fakeDom([]), () => assert.doesNotThrow(() => page.renderPiSpend({ ...board([]), pi: PI })))
 })
 
-test('Set cap: in the side bar on capped rows only; Save posts a pi-cap request with the number; the asked cap shows while it waits', () => {
+const TYPED = 'typed into the Sinter: set cap terminal: press Enter to apply'
+
+test('Set cap (j438): in the side bar on capped rows only; Save posts setCap with the number, never a request; the row says where it went', () => {
   const { side, posted } = sideBarPage()
   const dom = fakeDom(PI_IDS)
   withDom(dom, () => {
@@ -2770,14 +2772,16 @@ test('Set cap: in the side bar on capped rows only; Save posts a pi-cap request 
     const saves = nodesIn(dom.byId['pi-spend'], n => n.tag === 'button')
     assert.equal(saves.length, 1) // anthropic's: google has no cap
     assert.match(saves[0].attributes.title, /sessions\.py pi models budget anthropic --monthly-usd/)
+    assert.ok(saves[0].attributes.title.includes(TYPED), saves[0].attributes.title)
     const inputs = nodesIn(dom.byId['pi-spend'], n => n.tag === 'input')
     assert.equal(inputs.length, 1)
     assert.equal(inputs[0].attributes.value, '20')
     inputs[0].value = '25.5'
     saves[0].listeners.click({ stopPropagation() {} })
-    assert.deepEqual(posted, [{ type: 'request', kind: 'pi-cap', provider: 'anthropic', usd: 25.5 }])
-    side.renderPiSpend({ ...board([]), pi: PI })
-    assert.ok(dom.byId['pi-spend'].textContent.includes('asked $25.50'), dom.byId['pi-spend'].textContent)
+    assert.deepEqual(posted, [{ type: 'setCap', provider: 'anthropic', usd: 25.5 }])
+    const text = dom.byId['pi-spend'].textContent
+    assert.ok(text.includes(TYPED), text)
+    assert.ok(!text.includes('asked'), text) // nothing waits on a request file
     // Not a number: nothing is posted.
     const again = nodesIn(dom.byId['pi-spend'], n => n.tag === 'input')[0]
     again.value = 'lots'
@@ -2786,9 +2790,9 @@ test('Set cap: in the side bar on capped rows only; Save posts a pi-cap request 
   })
 })
 
-// Review I1, M3, M4: only the saved provider's row says asked; a typed box keeps its text through Save and redraws
-// (another provider's too) until the board shows that cap.
-test('Set cap: only the row whose request waits shows asked; drafts stay until the board shows the cap', () => {
+// j417 review M3, M4: a typed box keeps its text through Save and redraws (another provider's too) until the board
+// shows that cap; j438: only the saved provider's row says where the command went, until then.
+test('Set cap: only the saved row says typed; drafts stay until the board shows the cap', () => {
   const { side, posted } = sideBarPage()
   const dom = fakeDom(PI_IDS)
   const two = { ...PI, spend: [...PI.spend, { provider: 'openai', usd: 3, budget: 10, workersUsd: 3, sessionsUsd: 0, level: 'ok' }] }
@@ -2803,15 +2807,16 @@ test('Set cap: only the row whose request waits shows asked; drafts stay until t
     boxOf('anthropic').value = '25.5'
     boxOf('anthropic').listeners.input({})
     nodesIn(dom.byId['pi-spend'], n => n.tag === 'button')[0].listeners.click({ stopPropagation() {} })
-    assert.deepEqual(posted, [{ type: 'request', kind: 'pi-cap', provider: 'anthropic', usd: 25.5 }])
+    assert.deepEqual(posted, [{ type: 'setCap', provider: 'anthropic', usd: 25.5 }])
     side.renderPiSpend({ ...board([]), pi: two })
-    assert.ok(rowText('anthropic').includes('asked $25.50'), rowText('anthropic'))
-    assert.ok(!rowText('openai').includes('asked'), rowText('openai'))
-    assert.ok(!rowText('google').includes('asked'), rowText('google'))
-    assert.equal(boxOf('anthropic').attributes.value, '25.5') // M4: not the old cap while it waits
+    assert.ok(rowText('anthropic').includes(TYPED), rowText('anthropic'))
+    assert.ok(!rowText('openai').includes('typed'), rowText('openai'))
+    assert.ok(!rowText('google').includes('typed'), rowText('google'))
+    assert.equal(boxOf('anthropic').attributes.value, '25.5') // M4: not the old cap while the user decides
     assert.equal(boxOf('openai').attributes.value, '12') // M3: another provider's typing kept
     const applied = { ...two, spend: two.spend.map(r => r.provider === 'anthropic' ? { ...r, budget: 25.5 } : r) }
     side.renderPiSpend({ ...board([]), pi: applied })
+    assert.ok(!rowText('anthropic').includes('typed'), rowText('anthropic')) // the board shows it: applied
     side.renderPiSpend({ ...board([]), pi: two }) // the draft went once the board showed 25.5
     assert.equal(boxOf('anthropic').attributes.value, '20')
   })

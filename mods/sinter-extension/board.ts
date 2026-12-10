@@ -194,9 +194,8 @@ const accountRequest = (value: unknown): AccountRequest | null => {
 
 // A control's click as the request file holds it (`sessions.py requests` reads it): the day's limit (1-20), its total
 // (1 or more, or null for none), its mode (auto or normal, j104), the usage budget's week (5, 7, or 0 for off), with
-// the time from this side's clock; or an account request alone (j276); or a Pi cap alone (j417: a provider and a
-// finite usd; its range and decimals are `sessions.py requests`' to refuse, so the reply says why).
-// Null for anything else: nothing is written.
+// the time from this side's clock; or an account request alone (j276). Null for anything else, a `kind` too (j438: the
+// Pi cap is Set cap's typed command now, capCommand): nothing is written.
 const requestBody = (message: unknown, now: number): RequestBody | null => {
   if (!message || typeof message !== 'object' || !('type' in message) || message.type !== 'request') return null
   const body: RequestBody = { at: now }
@@ -207,14 +206,7 @@ const requestBody = (message: unknown, now: number): RequestBody | null => {
     body.account = account
     return body
   }
-  if ('kind' in message) {
-    const fields: Record<string, unknown> = { ...message }
-    const others = Object.keys(fields).filter(key => !['type', 'kind', 'provider', 'usd', 'at'].includes(key))
-    const { kind, provider, usd } = fields
-    if (kind !== 'pi-cap' || others.length > 0 || typeof provider !== 'string' || provider === '' ||
-      typeof usd !== 'number' || !Number.isFinite(usd)) return null
-    return { at: now, kind, provider, usd }
-  }
+  if ('kind' in message) return null
   if ('atOnce' in message) {
     if (!whole(message.atOnce, 1, 20)) return null
     body.atOnce = message.atOnce
@@ -334,6 +326,34 @@ const sessionsScript = (env: Record<string, string | undefined>, platform: strin
   python: platform === 'win32' ? 'python' : 'python3',
   script: path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'skills', 'sessions', 'sessions.py'),
 })
+
+// Set cap (j438): `pi models budget` typed into this terminal unrun; only the user's Enter applies it. A page message
+// is model-drivable (the page files are writable), so nothing here runs a command or writes a request.
+const CAP_TERMINAL = 'Sinter: set cap'
+// Copy of sessions_pi_models.py CAP_USD_MOST (source; a Python test pins this one).
+const CAP_USD_MOST = 10000
+const CAP_PROVIDER = /^[a-z0-9][a-z0-9._-]*$/
+// What each quoting cannot hold: win32 double quotes (PowerShell, cmd, Git Bash all read them; `$` and backtick expand
+// in PowerShell and bash, `%` in cmd); elsewhere POSIX single quotes. Control characters anywhere.
+const CAP_UNQUOTABLE: Record<'win32' | 'posix', RegExp> = { win32: /["$`%\x00-\x1f\x7f]/, posix: /['\x00-\x1f\x7f]/ }
+
+// The exact text Set cap types, or null: a provider name, 0 to CAP_USD_MOST USD in whole cents (float noise allowed),
+// printed with two decimals; python a bare word; the script path quoted for the platform's shells.
+const capCommand = (provider: unknown, usd: unknown, python: string, script: string, platform: string): string | null => {
+  if (typeof provider !== 'string' || !CAP_PROVIDER.test(provider)) return null
+  if (typeof usd !== 'number' || !(usd >= 0 && usd <= CAP_USD_MOST)) return null // NaN fails both
+  if (Math.abs(usd * 100 - Math.round(usd * 100)) > 1e-6) return null
+  if (!/^[A-Za-z0-9._-]+$/.test(python) || script === '') return null
+  const windows = platform === 'win32'
+  if (CAP_UNQUOTABLE[windows ? 'win32' : 'posix'].test(script)) return null
+  const quoted = windows ? `"${script}"` : `'${script}'`
+  return `${python} ${quoted} pi models budget ${provider} --monthly-usd ${usd.toFixed(2)}`
+}
+
+// Set cap's warning when capCommand refuses: the values as given, the provider cut short.
+const capWarning = (provider: unknown, usd: unknown): string =>
+  `Set cap typed nothing: provider ${JSON.stringify(String(provider).slice(0, 40))}, ${String(usd).slice(0, 40)} USD. ` +
+  `It takes a provider name and 0 to ${CAP_USD_MOST} USD in cents.`
 
 // j404: an opened session (`sessions.py open`) that never registered (sessions_nesting.py DID_NOT_START): no
 // conversation to open, so never reopened nor opened by open all.
@@ -611,7 +631,8 @@ const api = {
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, restoredDidNotStart, closeAllowed, tmuxName, terminalOptions,
   terminalAsk, droppedAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
-  freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, dropReopenLock, claimedRefusal,
+  freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, dropReopenLock, claimedRefusal, capCommand, capWarning,
+  CAP_USD_MOST, CAP_TERMINAL,
 }
 module.exports = api
 export type BoardApi = typeof api

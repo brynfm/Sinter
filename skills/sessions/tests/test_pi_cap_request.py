@@ -1,19 +1,28 @@
-"""j417: the board's Set cap control -> a `pi-cap` side-bar request -> `sessions.py requests` sets a provider's
-monthly paid-spend cap, through the same writer as `pi models budget`. Pi state: conftest's temp folder only."""
+"""j438: the side bar no longer sets a Pi cap. A `pi-cap` request file (an old extension, or anything that writes one)
+is refused and consumed; Set cap types `pi models budget` into a terminal, unrun, and that verb checks the USD value
+(0 to CAP_USD_MOST, whole cents). Pi state: conftest's temp folder only."""
 import json
 import os
+import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
+import sessions
+import sessions_pi_models
 import sessions_pi_state as pi_state
-from test_budget import NOW_MS, ask, paced, requests, role
+from test_budget import DAY, NOW_MS, ask, paced, requests, role
 from test_pi_server import provider
 
 LOCAL = 'sinter-local'
 COUNTS = {'monthly_usd': None, 'max_run_usd': None, 'max_turns': 50, 'max_minutes': 10, 'idle_minutes': 5,
           'fix_rounds': 1}
 NAME = f'{NOW_MS}-cap0'
+NOW = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+REFUSED = ('refused: the side bar no longer applies a cap; reload the window (Set cap types the command for you) or '
+           'run sessions.py pi models budget <provider> --monthly-usd <usd>')
+BOARD_TS = Path(sessions_pi_models.__file__).resolve().parents[3] / 'mods' / 'sinter-extension' / 'board.ts'
 
 
 def pi_root() -> Path:
@@ -32,103 +41,48 @@ def capped():
         {LOCAL: provider(LOCAL)}))
 
 
-def cap_request(**fields):
-    return {'at': NOW_MS, 'kind': 'pi-cap', **fields}
+def budget(*argv: str) -> int:
+    """`pi models budget ...` as the user's terminal runs it; a parser refusal is its exit code."""
+    try:
+        return sessions.main(['pi', 'models', 'budget', *argv], {}, NOW)
+    except SystemExit as raised:
+        return int(raised.code or 0)
 
 
-def test_a_pi_cap_request_sets_the_monthly_cap_and_keeps_the_rest(tmp_path, capsys):
-    paced(tmp_path)
-    capped()
-    before = role(tmp_path).data
-    path = ask(tmp_path, NAME, cap_request(provider='anthropic', usd=35.5))
-    assert requests(tmp_path, capsys) == [{'id': NAME, 'ok': True, 'said': 'Pi cap anthropic: 35.50 USD a month.'}]
-    budget = pi_state.load_models(pi_root()).budgets['anthropic']
-    assert (budget.monthly_usd, budget.max_run_usd, budget.fix_rounds) == (35.5, 2.0, 3)
-    assert role(tmp_path).data == before and not path.exists()  # the coordinator's record untouched
+# -- the request file: refused, consumed, nothing written -------------------------------------------------------------
 
 
-@pytest.mark.parametrize('usd', [0, 10000])
-def test_a_pi_cap_takes_zero_and_the_upper_bound(tmp_path, capsys, usd):
-    paced(tmp_path)
-    capped()
-    ask(tmp_path, NAME, cap_request(provider='anthropic', usd=usd))
-    assert requests(tmp_path, capsys)[0]['ok']
-    assert pi_state.load_models(pi_root()).budgets['anthropic'].monthly_usd == usd
-
-
-@pytest.mark.parametrize('fields, said', [
-    ({'provider': 'openai', 'usd': 10}, 'refused: openai has no Pi budget: set one first (sessions.py pi models '
-                                        'budget openai --monthly-usd N --fix-rounds N)'),
-    ({'provider': LOCAL, 'usd': 10}, f'refused: {LOCAL} is a local provider: no spend, so no USD cap'),
-    ({'provider': 'anthropic', 'usd': -1}, 'refused: usd must be a number of USD, 0 to 10000, at most 2 decimals'),
-    ({'provider': 'anthropic', 'usd': '20'}, 'refused: usd must be a number of USD, 0 to 10000, at most 2 decimals'),
-    ({'provider': 'anthropic', 'usd': True}, 'refused: usd must be a number of USD, 0 to 10000, at most 2 decimals'),
-    ({'provider': 'anthropic', 'usd': None}, 'refused: usd must be a number of USD, 0 to 10000, at most 2 decimals'),
-    ({'provider': 'anthropic', 'usd': 10000.01},
-     'refused: usd must be a number of USD, 0 to 10000, at most 2 decimals'),
-    ({'provider': 'anthropic', 'usd': 12.345}, 'refused: usd must be a number of USD, 0 to 10000, at most 2 decimals'),
-    ({'provider': 'anthropic'}, 'refused: usd must be a number of USD, 0 to 10000, at most 2 decimals'),
-    ({'usd': 10}, 'refused: provider must be a provider name'),
-    ({'provider': 7, 'usd': 10}, 'refused: provider must be a provider name'),
-    ({'provider': 'anthropic', 'usd': 10, 'atOnce': 4}, 'refused: a pi-cap request changes nothing else'),
+@pytest.mark.parametrize('body', [
+    {'at': NOW_MS, 'kind': 'pi-cap', 'provider': 'anthropic', 'usd': 35.5},
+    {'at': NOW_MS, 'kind': 'pi-cap', 'provider': 'anthropic', 'usd': 35.5, 'atOnce': 4},
+    {'at': NOW_MS, 'kind': 'pi-cap'},
 ])
-def test_a_bad_pi_cap_request_is_refused_and_writes_nothing(tmp_path, capsys, fields, said):
+def test_a_pi_cap_request_is_refused_and_consumed(tmp_path, capsys, body):
     paced(tmp_path)
     capped()
     before, data = models_file().read_bytes(), role(tmp_path).data
-    path = ask(tmp_path, NAME, cap_request(**fields))
-    assert requests(tmp_path, capsys) == [{'id': NAME, 'ok': False, 'said': said}]
+    path = ask(tmp_path, NAME, body)
+    assert requests(tmp_path, capsys) == [{'id': NAME, 'ok': False, 'said': REFUSED}]
     assert models_file().read_bytes() == before and role(tmp_path).data == data and not path.exists()
 
 
-# Review I2: a huge JSON integer overflows math.isfinite; review M1: a fraction of a cent is no cap.
-@pytest.mark.parametrize('usd', ['1' + '0' * 400, '-' + '1' + '0' * 400, '0.000000005', '12.3400001'])
-def test_a_huge_or_sub_cent_pi_cap_is_refused_and_the_file_consumed(tmp_path, capsys, usd):
+def test_a_pi_cap_request_names_no_value_from_the_file(tmp_path, capsys):
+    """The file is model-writable: the reply holds the command's shape, never its provider or usd."""
     paced(tmp_path)
     capped()
-    before = models_file().read_bytes()
-    path = ask(tmp_path, NAME, '{"at": %d, "kind": "pi-cap", "provider": "anthropic", "usd": %s}' % (NOW_MS, usd))
-    assert requests(tmp_path, capsys) == [{'id': NAME, 'ok': False, 'said': 'refused: usd must be a number of USD, 0 '
-                                                                          'to 10000, at most 2 decimals'}]
-    assert models_file().read_bytes() == before and not path.exists()
+    ask(tmp_path, NAME, {'at': NOW_MS, 'kind': 'pi-cap', 'provider': 'x; rm -rf ~', 'usd': 1})
+    assert requests(tmp_path, capsys)[0]['said'] == REFUSED
 
 
-def test_a_pi_cap_within_float_noise_of_cents_is_stored_rounded(tmp_path, capsys):
+def test_a_day_request_beside_a_pi_cap_request_still_applies(tmp_path, capsys):
     paced(tmp_path)
     capped()
-    ask(tmp_path, NAME, cap_request(provider='anthropic', usd=0.1 + 0.2))
-    assert requests(tmp_path, capsys)[0]['ok']
-    assert pi_state.load_models(pi_root()).budgets['anthropic'].monthly_usd == 0.3
-
-
-def test_a_nan_pi_cap_is_refused(tmp_path, capsys):
-    paced(tmp_path)
-    capped()
-    before = models_file().read_bytes()
-    ask(tmp_path, NAME, '{"at": %d, "kind": "pi-cap", "provider": "anthropic", "usd": NaN}' % NOW_MS)
-    assert requests(tmp_path, capsys)[0] == {'id': NAME, 'ok': False, 'said': 'refused: usd must be a number of USD, 0 to '
-                                                                       '10000, at most 2 decimals'}
-    assert models_file().read_bytes() == before
-
-
-def test_a_pi_cap_with_no_models_file_is_refused_and_creates_none(tmp_path, capsys):
-    paced(tmp_path)
-    ask(tmp_path, NAME, cap_request(provider='anthropic', usd=10))
-    reply = requests(tmp_path, capsys)[0]
-    assert reply['ok'] is False and reply['said'].startswith('refused: anthropic has no Pi budget')
-    assert not models_file().exists()
-
-
-def test_a_pi_cap_request_refreshes_the_level_file(tmp_path, capsys, monkeypatch):
-    """The Pi hook reads the cap from the level file (j402 D2): the board path refreshes it as the CLI does."""
-    import sessions_pi_models
-    calls = []
-    monkeypatch.setattr(sessions_pi_models, 'refresh_levels', lambda state, now: calls.append(state))
-    paced(tmp_path)
-    capped()
-    ask(tmp_path, NAME, cap_request(provider='anthropic', usd=30))
-    assert requests(tmp_path, capsys)[0]['ok']
-    assert calls == [pi_root()]
+    ask(tmp_path, f'{NOW_MS - 5000}-a1b2', {'at': NOW_MS - 5000, 'atOnce': 4})
+    ask(tmp_path, NAME, {'at': NOW_MS, 'kind': 'pi-cap', 'provider': 'anthropic', 'usd': 30})
+    replies = requests(tmp_path, capsys)
+    assert [reply['ok'] for reply in replies] == [True, False]
+    assert role(tmp_path).day.at_once == 4 and role(tmp_path).day.id == DAY['id']
+    assert pi_state.load_models(pi_root()).budgets['anthropic'].monthly_usd == 20.0
 
 
 def test_an_unknown_request_kind_is_refused(tmp_path, capsys):
@@ -137,9 +91,58 @@ def test_an_unknown_request_kind_is_refused(tmp_path, capsys):
     assert requests(tmp_path, capsys) == [{'id': NAME, 'ok': False, 'said': 'refused: unknown kind other'}]
 
 
-def test_the_models_file_is_json_the_cli_reads(tmp_path, capsys):
-    paced(tmp_path)
+def test_cap_request_is_gone():
+    assert not hasattr(sessions_pi_models, 'cap_request')
+
+
+# -- `pi models budget`: the USD checks the request path had ----------------------------------------------------------
+
+
+@pytest.mark.parametrize('usd', ['nan', 'NaN', 'inf', '-inf', '1e400', '-1', '10000.01', '0.001', '12.345'])
+def test_budget_refuses_a_usd_out_of_range_or_finer_than_cents(capsys, usd):
     capped()
-    ask(tmp_path, NAME, cap_request(provider='anthropic', usd=12.5))
-    requests(tmp_path, capsys)
+    before = models_file().read_bytes()
+    assert budget('anthropic', f'--monthly-usd={usd}') == 2  # `=`: argparse reads a bare -inf as an option
+    assert 'at most 2 decimals' in capsys.readouterr().err
+    assert models_file().read_bytes() == before
+
+
+def test_budget_refuses_a_max_run_usd_finer_than_cents(capsys):
+    capped()
+    before = models_file().read_bytes()
+    assert budget('anthropic', '--max-run-usd', '0.005') == 2
+    assert models_file().read_bytes() == before
+
+
+@pytest.mark.parametrize('usd, stored', [('0', 0.0), ('10000', 10000.0), ('35.5', 35.5), ('12.30', 12.3)])
+def test_budget_takes_zero_to_the_most_in_cents(usd, stored):
+    capped()
+    assert budget('anthropic', '--monthly-usd', usd) == 0
+    held = pi_state.load_models(pi_root()).budgets['anthropic']
+    assert (held.monthly_usd, held.max_run_usd, held.fix_rounds) == (stored, 2.0, 3)
+
+
+def test_budget_none_still_clears_the_cap():
+    capped()
+    assert budget('anthropic', '--monthly-usd', 'none') == 0
+    assert pi_state.load_models(pi_root()).budgets['anthropic'].monthly_usd is None
+
+
+def test_budget_refuses_a_usd_cap_on_a_local_provider(capsys):
+    capped()
+    before = models_file().read_bytes()
+    assert budget(LOCAL, '--monthly-usd', '10') == 2
+    assert f'{LOCAL} is a local provider: no spend, so no USD cap' in capsys.readouterr().out
+    assert models_file().read_bytes() == before
+
+
+def test_the_extension_copy_of_cap_usd_most_matches():
+    """board.ts's capCommand copies CAP_USD_MOST (source: sessions_pi_models.py)."""
+    found = re.search(r'const CAP_USD_MOST = ([\d_]+)', BOARD_TS.read_text(encoding='utf-8'))
+    assert found is not None and int(found.group(1).replace('_', '')) == sessions_pi_models.CAP_USD_MOST
+
+
+def test_the_models_file_stays_json_the_cli_reads():
+    capped()
+    assert budget('anthropic', '--monthly-usd', '12.5') == 0
     assert json.loads(models_file().read_text(encoding='utf-8'))['budgets']['anthropic']['monthlyUsd'] == 12.5

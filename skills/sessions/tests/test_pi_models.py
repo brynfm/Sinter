@@ -203,8 +203,10 @@ def test_models_set_projects_and_no_projects_exclusive(state, probe, capsys):
 
 
 def test_models_budget_nan_refused(state, probe, capsys):
-    """M2.2: `--monthly-usd nan` would never stop a run."""
-    assert pi('budget', 'anthropic', '--monthly-usd', 'nan', '--fix-rounds', '2') == 2
+    """M2.2: `--monthly-usd nan` would never stop a run. j438: the parser refuses it."""
+    with pytest.raises(SystemExit) as raised:
+        pi('budget', 'anthropic', '--monthly-usd', 'nan', '--fix-rounds', '2')
+    assert raised.value.code == 2
     assert not (state / 'models.json').exists() or load_models(state).budgets == {}
 
 

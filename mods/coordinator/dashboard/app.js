@@ -1074,7 +1074,8 @@ const staleness = (mod                             , now        )               
 }
 
 // Board page part: Pi's paid spend this month per provider (board `pi.spend`, j402), and on a capped provider's row
-// the side bar's Set cap (j417): a `pi-cap` request, applied by `sessions.py requests` through `pi models budget`'s writer.
+// the side bar's Set cap (j417): a `setCap` message; the extension types `pi models budget` into a terminal, unrun
+// (j438): only the user's Enter applies it. No request file, so nothing waits and `asked` is never set.
 // Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
 
 
@@ -1083,11 +1084,15 @@ const PI_LEVELS_SHOWN = ['warn', 'wind-down', 'spent'] // sessions_pi_board.py S
 // What is typed in a cap box, by provider: kept through Save and redraws (a refusal keeps it to fix), dropped once
 // the board shows that cap.
 const piCapDrafts = new Map                ()
+// Providers whose Set cap typed a command: the row says where it went until the board shows that cap.
+const piCapTyped = new Set        ()
+const PI_CAP_TYPED = 'typed into the Sinter: set cap terminal: press Enter to apply'
+let piSpendBoard                           = null // the last drawn: Save redraws it
 const piCapCommand = (provider        )         => `sessions.py pi models budget ${provider} --monthly-usd N`
 const dollars = (usd        )         => `$${usd.toFixed(2)}`
 
 // A capped row's Set cap: a number box (the cap, or what is typed) and Save; Save posts the box's number, nothing when
-// it is not one. The cap's range is `sessions.py requests`' to refuse; its reply shows with the other results.
+// it is not one. The extension refuses a bad value with a warning; `pi models budget` checks it again.
 const piCapControl = (provider        , cap        )                     => {
   if (!vscode) return null
   const box = h('input.cap', { type: 'number', min: 0, step: 0.01, value: piCapDrafts.get(provider) ?? String(cap),
@@ -1097,28 +1102,33 @@ const piCapControl = (provider        , cap        )                     => {
     const text = String(box.value ?? '').trim()
     const usd = Number(text)
     if (text === '' || !Number.isFinite(usd)) return
-    ask({ kind: 'pi-cap', provider, usd })
+    vscode?.postMessage({ type: 'setCap', provider, usd })
+    piCapTyped.add(provider)
+    renderPiSpend(piSpendBoard)
   }
   return controls(box, h('button.ctl', { type: 'button', onclick: save,
-    title: `Set ${provider}'s monthly Pi cap in USD, shared by every workspace. Without the side bar: ${piCapCommand(provider)}` },
+    title: `Set ${provider}'s monthly Pi cap in USD, shared by every workspace: the command is ${PI_CAP_TYPED}. ` +
+      `Without the side bar: ${piCapCommand(provider)}` },
   'Set cap'))
 }
 
 const renderPiSpend = (board                          )       => {
+  piSpendBoard = board
   const el = document.getElementById('pi-spend') // an older index.html has none
   if (!el) return
   const rows               = (board && board.pi && board.pi.spend) || []
   const out                = []
   for (const row of rows) {
     const draft = piCapDrafts.get(row.provider)
-    if (draft !== undefined && row.budget !== null && Number(draft) === row.budget) piCapDrafts.delete(row.provider)
+    if (draft !== undefined && row.budget !== null && Number(draft) === row.budget) {
+      piCapDrafts.delete(row.provider)
+      piCapTyped.delete(row.provider) // applied: the board shows it
+    }
     const warn = PI_LEVELS_SHOWN.includes(row.level)
-    // `asked` empties once no request waits (app.ts): only the row its request names says asked.
-    const waiting = asked.kind === 'pi-cap' && asked.provider === row.provider && asked.usd !== undefined
     out.push(h('dt', {}, row.provider), h(`dd${warn ? '.warn' : ''}`, { title: `Set the cap: ${piCapCommand(row.provider)}` },
       row.budget === null ? null : meter(row.budget > 0 ? row.usd / row.budget : 1, warn),
       dollars(row.usd) + (row.budget === null ? '' : ` of ${dollars(row.budget)}`) + (warn ? ` (${row.level})` : ''),
-      waiting ? h('span.muted', {}, ` asked ${dollars(asked.usd          )}`) : null,
+      piCapTyped.has(row.provider) ? h('span.muted', {}, ` ${PI_CAP_TYPED}`) : null,
       row.budget === null ? null : piCapControl(row.provider, row.budget)))
   }
   el.hidden = out.length === 0
