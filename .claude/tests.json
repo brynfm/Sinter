@@ -170,6 +170,7 @@
       "name": "new-project",
       "budget_seconds": 10,
       "paths": ["skills/new-project/**"],
+      "inputs": ["skills/stacks/skill/pieces/licences.md", "chat/manifest.json", ".gitattributes"],
       "command": ["{python}", "-m", "pytest", "skills/new-project/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
