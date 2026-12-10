@@ -70,6 +70,8 @@ MEASURE_DROPPED = ('{name}: its start command or baseUrl changed, so its vramGb 
                    'until setup runs again with --measure.')
 VRAM_FLOOR = ('{name}: the measured video memory drop ({measured} GB) was below its model file ({size} GB): the file '
               'size was recorded.')
+MEASURE_CHANGED = ('{name} changed while measuring (another pi local setup): not recorded. Measure again with '
+                   'pi local setup ... --measure.')
 MODEL_FLAGS = ('-m', '--model')  # llama.cpp: the model file argument
 TEMPLATE_FLAGS = ('--chat-template', '--chat-template-file')  # a start naming its own template keeps it (j359)
 TEMPLATE_WRITTEN = 'Chat template: {path} (the model\'s own, later system turns allowed: Claude Code sends them).'
@@ -476,6 +478,9 @@ def _measure(project: Path, env: Mapping[str, str], now: datetime, p: LocalProvi
     measured = replace(p, vram_gb=vram, ram_gb=ram, vram_measurable=vram_before is not None)
     with models_lock(state, now):  # reloaded under it: only this provider's record changes (j423)
         models = load_models(state)
+        if models.local.get(p.name) != p:  # another setup rewrote it meanwhile: this measure is of the old one
+            print(MEASURE_CHANGED.format(name=p.name))
+            return 2
         save_models(state, replace(models, local={**models.local, p.name: measured}))
     print(f'Measured {p.name}: video memory {vram} GB, memory {ram} GB.' if vram is not None else
           f'Measured {p.name}: memory {ram} GB. No video memory reader here: the video memory check is skipped.')

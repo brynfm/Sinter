@@ -318,7 +318,7 @@ def set_budget(state: Path, provider: str, changes: Mapping[str, Any], now: date
         except ValueError as error:
             raise Refusal(BUDGET_REFUSED.format(detail=error)) from None
         save_models(state, replace(models, budgets={**models.budgets, provider: budget}))
-    refresh_levels(state, now)  # the Pi hook reads the cap from the level file (j402 D2)
+        refresh_levels(state, now)  # the Pi hook reads the cap from it (j402 D2); under the lock: never an older cap
     return budget
 
 
@@ -337,7 +337,7 @@ def _apply(state: Path, env: Mapping[str, str], models: Models, path: Path, now:
         models = load_models(state)
         save_models(state, replace(models, entries={**models.entries, **entries},
                                    budgets={**models.budgets, **given.budgets}))
-    refresh_levels(state, now)
+        refresh_levels(state, now)
     print(f'Applied {len(entries)} model(s) and {len(given.budgets)} budget(s): '
           + (', '.join(sorted(entries) + sorted(given.budgets)) or 'nothing'))
     return 0

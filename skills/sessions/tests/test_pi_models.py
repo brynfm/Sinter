@@ -336,13 +336,15 @@ def test_list_refreshes_levels(state):
     assert _levels(state)['providers']['anthropic']['capUsd'] == 10.0
 
 
-# -- j423: every writer reloads under models.lock; a probe runs outside it ----------------------------------------------
+# -- j423: every writer reloads under models.lock; a probe runs outside it ---------------------------------------------
 
-def _during_probe(monkeypatch, change):
-    """check_entry as it is, then `change`: another writer's save while this verb probes Pi."""
+def _during_probe(monkeypatch, state, change):
+    """check_entry as it is, then `change`: another writer's save while this verb probes Pi. The probe runs with
+    models.lock free (review M3): a probe inside it would hold every other writer for seconds."""
     real = sessions_pi_models.check_entry
 
     def checked(entry, env, local=None):
+        assert not (state / 'models.lock').exists()
         real(entry, env, local)
         change()
 
@@ -357,15 +359,19 @@ def _haiku(model='anthropic/claude-haiku-4-5'):
     return ModelEntry('haiku', model, 'off', (), 1, (), '')
 
 
+def _sonnet_meanwhile(state):
+    return lambda: save_models(state, Models({'haiku': _haiku('anthropic/claude-sonnet-4-5')}, {}))
+
+
 def test_add_keeps_a_budget_written_during_its_probe(state, probe, monkeypatch):
-    _during_probe(monkeypatch, _budget_meanwhile(state))
+    _during_probe(monkeypatch, state, _budget_meanwhile(state))
     assert pi(*HAIKU) == 0
     models = load_models(state)
     assert 'haiku' in models.entries and models.budgets['anthropic'].fix_rounds == 2
 
 
 def test_add_refuses_a_name_added_during_its_probe(state, probe, monkeypatch, capsys):
-    _during_probe(monkeypatch, lambda: save_models(state, Models({'haiku': _haiku('anthropic/claude-sonnet-4-5')}, {})))
+    _during_probe(monkeypatch, state, _sonnet_meanwhile(state))
     assert pi(*HAIKU) == 2
     assert 'on the list already' in capsys.readouterr().out
     assert load_models(state).entries['haiku'].model == 'anthropic/claude-sonnet-4-5'
@@ -373,7 +379,7 @@ def test_add_refuses_a_name_added_during_its_probe(state, probe, monkeypatch, ca
 
 def test_set_keeps_a_budget_written_during_its_probe(state, probe, monkeypatch):
     save_models(state, Models({'haiku': _haiku()}, {}))
-    _during_probe(monkeypatch, _budget_meanwhile(state))
+    _during_probe(monkeypatch, state, _budget_meanwhile(state))
     assert pi('set', 'haiku', '--notes', 'x') == 0
     models = load_models(state)
     assert models.entries['haiku'].notes == 'x' and models.budgets['anthropic'].fix_rounds == 2
@@ -381,7 +387,7 @@ def test_set_keeps_a_budget_written_during_its_probe(state, probe, monkeypatch):
 
 def test_set_refuses_a_model_changed_during_its_probe(state, probe, monkeypatch, capsys):
     save_models(state, Models({'haiku': _haiku()}, {}))
-    _during_probe(monkeypatch, lambda: save_models(state, Models({'haiku': _haiku('anthropic/claude-sonnet-4-5')}, {})))
+    _during_probe(monkeypatch, state, _sonnet_meanwhile(state))
     assert pi('set', 'haiku', '--notes', 'x') == 2
     assert 'changed while checking' in capsys.readouterr().out
     assert load_models(state).entries['haiku'] == _haiku('anthropic/claude-sonnet-4-5')
@@ -389,7 +395,7 @@ def test_set_refuses_a_model_changed_during_its_probe(state, probe, monkeypatch,
 
 def test_apply_keeps_an_entry_added_during_its_check(state, probe, monkeypatch, tmp_path):
     flash = ModelEntry('flash', 'google/gemini-flash', 'low', (), 1, ('C:/Dev/Acme',), '')
-    _during_probe(monkeypatch, lambda: save_models(state, Models({'flash': flash}, {})))
+    _during_probe(monkeypatch, state, lambda: save_models(state, Models({'flash': flash}, {})))
     path = _apply_file(tmp_path, [{'name': 'haiku', 'model': 'anthropic/claude-haiku-4-5', 'thinking': 'off',
                                    'tiers': [], 'atOnce': 1, 'projects': [], 'notes': ''}], {})
     assert pi('apply', str(path)) == 0
@@ -418,3 +424,27 @@ def test_writer_refused_while_another_holds_the_models_lock(state, probe, monkey
         done.set()
         thread.join()
     assert not (state / 'models.json').exists()
+
+
+def test_level_file_ends_with_the_last_saved_cap(state, monkeypatch):
+    """Review M1: a second cap writer during the first one's refresh: the level file ends with models.json's cap,
+    never the older one (the refresh runs under models_lock)."""
+    import threading
+
+    import sessions_pi_spend
+    real, second = sessions_pi_spend.load_models, []
+
+    def reading(at):
+        models = real(at)
+        if not second:  # the first refresh has read cap 5: a second writer saves cap 7 now
+            second.append(threading.Thread(target=sessions_pi_models.set_budget,
+                                           args=(state, 'anthropic', {'monthlyUsd': 7}, NOW)))
+            second[0].start()
+            second[0].join(0.5)  # unlocked: done by now; under the lock: waits for this refresh to end
+        return models
+
+    monkeypatch.setattr(sessions_pi_spend, 'load_models', reading)
+    sessions_pi_models.set_budget(state, 'anthropic', {'monthlyUsd': 5, 'fixRounds': 2}, NOW)
+    second[0].join(10)
+    assert load_models(state).budgets['anthropic'].monthly_usd == 7
+    assert _levels(state)['providers']['anthropic']['capUsd'] == 7

@@ -776,3 +776,23 @@ def test_setup_and_measure_save_under_the_models_lock(tmp_path, machine, capsys,
     monkeypatch.setattr(server, 'read_key', lambda p, env: KEY)
     assert pi_local(*setup_args(tmp_path, 'sinter-local', '--measure')) == 0, capsys.readouterr().out
     assert held == [True, True]
+
+
+def test_measure_never_saves_over_a_record_changed_meanwhile(tmp_path, machine, capsys, monkeypatch):
+    """Review M2: another setup rewrites the provider's record while it measures: that record stays, not measured."""
+    reads, state = [], state_dir(ENV)
+
+    def free_vram():
+        reads.append(1)
+        if len(reads) == 2:  # after the load: the record changes under the measure
+            models = load_models(state)
+            changed = replace(models.local['sinter-local'], alias='model-b')
+            save_models(state, replace(models, local={'sinter-local': changed}))
+        return machine.vram
+
+    monkeypatch.setattr(sessions_busy, 'free_vram_gb', free_vram)
+    monkeypatch.setattr(server, 'read_key', lambda p, env: KEY)
+    assert pi_local(*setup_args(tmp_path, 'sinter-local', '--measure')) == 2
+    assert 'changed while measuring' in capsys.readouterr().out
+    p = load_models(state).local['sinter-local']
+    assert (p.alias, p.vram_gb, p.vram_measurable) == ('model-b', None, False)
