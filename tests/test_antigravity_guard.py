@@ -630,7 +630,7 @@ G10_HISTORY = [
     'cat /mnt/c/Users/Robin/.claude/history.jsonl.bak',  # S2: WSL's drive mount
     'cat ~/.claude/hist*',  # S4: a glob directly in the home config folder
     'cat .claude/worktrees/agent-1/tests/fixtures/history.jsonl',  # S4: accepted false positive
-    'cat D:/profiles/.claude-work/history.jsonl.',  # T4, M2: history.jsonl's trailing dot in any config folder
+    'cat D:/profiles/.claude-work/history.jsonl.',  # N2: regression guard, refused at BASE too (trailing dot)
 ]
 G10_ACCOUNT = [
     'cat ~/.claude.json', 'jq .oauthAccount $HOME/.claude.json', 'Get-Content $env:USERPROFILE@.claude.json',
@@ -741,12 +741,16 @@ def test_g10_m3_long_config_runs_are_linear(platform, home):
 
 
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
-def test_g10_i2_a_long_glob_in_backups_is_parsed_once(platform, home):
-    """I2: every copy shape tested on one parse: BASE 0.17 s, one parse per sample name 2.1 s (2026-12-10)."""
-    command = 'cat ~/.claude/backups/' + '[' * 160000 + ' ~/.claude/.credentials.json'
+def test_g10_i2_a_long_glob_in_backups_is_parsed_once(platform, home, monkeypatch):
+    """I2, N1: every copy shape tested on one parse of the glob (a parse per copy shape: three); still fast."""
+    glob = '[' * 160000
+    parsed = []
+    tokens_of = guard._tokens_of
+    monkeypatch.setattr(guard, '_tokens_of', lambda text: parsed.append(text) or tokens_of(text))
     started = time.perf_counter()
-    said = g10(command, home, platform) or ''
+    said = g10('cat ~/.claude/backups/' + glob + ' ~/.claude/.credentials.json', home, platform) or ''
     assert time.perf_counter() - started < 1 and 'guard G10' in said
+    assert [text for text in parsed if text == glob] == [glob]
 
 
 def test_g10_m4_raw_half_denies_without_the_windows_dialect(home, monkeypatch):

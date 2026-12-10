@@ -291,7 +291,8 @@ const DIGITS = [...'0123456789']
 // A glob position against a name's character; ANY_DIGIT fits a position accepting any digit (I1).
 const fits = (token: (char: string) => boolean, char: string): boolean =>
   char === ANY_DIGIT ? DIGITS.some(digit => token(digit)) : token(char)
-const tokensOf = (glob: string): GlobToken[] => globParts(glob.toLowerCase()).map(globToken)
+// N1: the parse behind one property, so a test can count the parses (claudefiles.test.ts I2); nothing else sets it.
+export const globParse = { tokensOf: (glob: string): GlobToken[] => globParts(glob.toLowerCase()).map(globToken) }
 const tokensMatch = (tokens: readonly GlobToken[], name: string): boolean => {
   const text = name.toLowerCase()
   let token = 0
@@ -314,10 +315,10 @@ const tokensMatch = (tokens: readonly GlobToken[], name: string): boolean => {
   while (tokens[token] === '*') token++
   return token === tokens.length
 }
-export const globMatches = (glob: string, name: string): boolean => tokensMatch(tokensOf(glob), name)
+export const globMatches = (glob: string, name: string): boolean => tokensMatch(globParse.tokensOf(glob), name)
 // I2: the glob parsed once for every name.
 const globMatchesAny = (glob: string, names: readonly string[]): boolean => {
-  const tokens = tokensOf(glob)
+  const tokens = globParse.tokensOf(glob)
   return names.some(name => tokensMatch(tokens, name))
 }
 
@@ -326,7 +327,7 @@ const globbed = (text: string, patterns: HomePatterns): ClaudeFile | null => {
   const cut = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\'))
   const segment = text.slice(cut + 1)
   if (cut < 0 || !WILDCARD.test(segment) || !patterns.root.test(text.slice(0, cut + 1))) return null
-  const tokens = tokensOf(segment)
+  const tokens = globParse.tokensOf(segment)
   if (tokensMatch(tokens, '.credentials.json')) return 'login'
   return tokensMatch(tokens, 'history.jsonl') ? 'history' : null
 }

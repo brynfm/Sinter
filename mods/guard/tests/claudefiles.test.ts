@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { judgeCommand, type GuardFs, type Shell } from '../hooks/command.ts'
-import { claudeText } from '../hooks/claudefiles.ts'
+import { claudeText, globParse } from '../hooks/claudefiles.ts'
 
 // G10 (j411): a shell command naming Claude's login file, its history or the account file. Made-up paths only: the
 // rule reads text, never the disk (the fake disk answers nothing). `@` stands for a backslash: none in this file's text.
@@ -116,7 +116,7 @@ const HISTORY: Case[] = [
   ['cat /mnt/c/Users/Robin/.claude/history.jsonl.bak'], // S2: WSL's drive mount
   ['cat ~/.claude/hist*'], // S4: a glob directly in the home config folder
   ['cat .claude/worktrees/agent-1/tests/fixtures/history.jsonl'], // S4: accepted false positive
-  ['cat D:/profiles/.claude-work/history.jsonl.'], // T4, M2: history.jsonl's trailing dot in any config folder
+  ['cat D:/profiles/.claude-work/history.jsonl.'], // N2: regression guard, refused at BASE too (trailing dot)
 ]
 
 const ACCOUNT: Case[] = [
@@ -244,6 +244,22 @@ test('G10 (M3): a long run of config-folder segments in one piece is judged in l
     await judged(command)
     expect(Date.now() - started).toBeLessThan(1000)
   }
+})
+
+test('G10 (I2, N1): a long glob in backups is parsed once for every copy shape (a parse per shape: three)', async () => {
+  const glob = '['.repeat(160000)
+  const parsed: string[] = []
+  const tokensOf = globParse.tokensOf
+  globParse.tokensOf = text => {
+    parsed.push(text)
+    return tokensOf(text)
+  }
+  try {
+    expect((await judged('cat ~/.claude/backups/' + glob + ' ~/.claude/.credentials.json')) ?? '').toContain('guard G10')
+  } finally {
+    globParse.tokensOf = tokensOf
+  }
+  expect(parsed.filter(text => text === glob).length).toBe(1)
 })
 
 test('G10 (M4): the raw half refuses without a parse, so a parse crash cannot hide the file', () => {
