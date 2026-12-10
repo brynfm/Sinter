@@ -26,12 +26,13 @@ DESIGN_OUTLINES = {
     'one page': ['## Names', '## In one line', '## What and who', '## Must-do features', '## Look and feel',
                  '## First build', '## Not doing', '## How', '## Open questions'],
     'companion': ['## Names', '## In one line', '## Source map', '## Playback summary', '## Gap answers',
-                  '## Features by area', '## Look and feel', '## First build', '## How', '## Changes since',
+                  '## Who builds it', '## Features by area', '## Look and feel', '## First build', '## How', '## Changes since',
                   '## Open questions']}
 # j322 F6: the sections setup steps read, by outline (one page: Must-do features stands for Features by area)
-SETUP_READS = {'full': ('## In one line', '## Features by area', '## Look and feel', '## Scope', '## How'),
+SETUP_READS = {'full': ('## In one line', '## Who builds it', '## Features by area', '## Look and feel', '## Scope', '## How'),
                'one page': ('## In one line', '## Must-do features', '## Look and feel', '## First build', '## How'),
-               'companion': ('## In one line', '## Features by area', '## Look and feel', '## First build', '## How')}
+               'companion': ('## In one line', '## Who builds it', '## Features by area', '## Look and feel',
+                             '## First build', '## How')}  # review I2: one home for Who builds it
 HOW_LABELS = ['- Where it runs:', '- Stack:', '- Data kept and where:', '- Outside services and accounts:',
               '- How it reaches people:', '- How we know it works:']
 CHAT_CLAUDE_TEMPLATE = SKILL.parent.parent.parent / 'chat' / 'skills' / 'new-project' / 'templates' / 'CLAUDE.md'
@@ -95,11 +96,31 @@ def test_a_brought_document_is_copied_under_a_neutral_name():
     assert 'The original stays where it was, untracked' in scaffold
 
 
+def test_a_new_code_name_folder_run_asks_its_own_go_ahead():
+    # j322 review I1: only the run that sends the user away skips the go-ahead
+    text = flat(skill_text())
+    top = text[:text.index('**Survey**')]
+    assert 'The run that sends the user to a new code-name folder asks neither; the new run asks both as a fresh run.' in top
+    assert 'asks neither here' not in text
+
+
+def test_step_5_and_step_3_cover_confidential_rows_and_the_game_template():
+    # j322 review M6, M7
+    text = skill_text()
+    step5 = flat(text[text.index('5. **Knowledge:**'):text.index('6. **Sessions and board:**')])
+    assert 'confidential: the row and notes name paths only, never content' in step5
+    step3 = flat(text[text.index('3. **Stack:**'):text.index('4. **Look:**')])
+    assert "a `game` template: adds the picked engine's ignore list" in step3
+    game = (TEMPLATES / 'gitignore-game.txt').read_text(encoding='utf-8').split()
+    assert '*.zip' not in game and '*.app' not in game
+
+
 def test_the_scaffold_marks_the_brought_source_as_binary_for_git():
     # j322 F8: CRLF conversion broke byte-identity on checkout
     text = skill_text()
     scaffold = flat(text[text.index('1. **Scaffold**'):text.index('2. **Project design document:**')])
     assert '`.gitattributes` line `docs/design/source/** -text`' in scaffold
+    assert 'written first, then the copy is added' in scaffold  # review M5: before git add, else autocrlf normalises
     end = flat((SKILL / 'design-phase.md').read_text(encoding='utf-8').split('## End of phase', 1)[1])
     assert '`.gitattributes`' in end.split('## Resume', 1)[0]
 

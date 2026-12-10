@@ -13,7 +13,8 @@ Empty-folder yes: asked once, at the survey's end, after its questions, as one m
 depth question (design-phase.md Depth: Claude's recommended depth by kind, from the user's words or brought document;
 kind unclear -> ask what they want to make in the same message). It approves step 1, step 5's knowledge core and
 step 2 (repo, scaffold, sessions agreement, coordinator, knowledge core, design document). Steps 3-10 wait for the yes
-on the design document. A resume asks neither; a run sent to a new code-name folder asks neither here.
+on the design document. A resume asks neither.
+The run that sends the user to a new code-name folder asks neither; the new run asks both as a fresh run.
 
 0. **Survey** the folder the session is in, then report it in plain lines:
    - what is there (top level: folders, files, rough size);
@@ -95,7 +96,7 @@ design document.
    A design document the user gave: copied after
    `git init` to `docs/design/source/brief.<ext>` and committed (a neutral name, its own extension, `brief-2.<ext>`
    and on for more: the user's file name may hold the product name; the Source map keeps its original title), with
-   the `.gitattributes` line `docs/design/source/** -text` (git keeps it byte-identical on checkout). The original
+   the `.gitattributes` line `docs/design/source/** -text` (written first, then the copy is added: git keeps it byte-identical on checkout). The original
    stays where it was, untracked; step 10's list says so. One the user calls confidential, or very large:
    gitignored, its path recorded in CLAUDE.md's confidential-paths line.
    Confidential (that source, or an idea the user calls confidential):
@@ -135,14 +136,16 @@ design document.
    The stacks skill: a starter stack for this kind of app, or the document's How says why not.
    Language by the Languages rule (Sinter `rules/languages.md`): where the code runs decides. Code name: not a
    well-known package name in the stack's registry, re-asked only on a clash. Kind unknown at step 1: completes the
-   `.gitignore`.
+   `.gitignore`;
+   a `game` template: adds the picked engine's ignore list (unreal: `gitignore-unreal.txt`).
 4. **Look:** reads Look and feel; a project with screens: adopt a design system: a family one (registered on this machine), Sinter's
    (`sinter`), or its own started from Sinter's (`design_system.py new <name> --to <folder>`); none for a project
    without UI. `python "$HOME/.claude/skills/design-systems/design_system.py" list`, then `adopt <name>` (plan),
    then `--apply` (`python3` where `python` is absent); `--to` where the stack's app loads assets (Dash under gui/:
    `--to web=gui/assets --to python=gui`); writes the adopted design system back into Look and feel.
 5. **Knowledge:** the knowledge skill's setup mode, then the project
-   part: one row `docs/design/` (what, who, scope, names; will NOT answer: current behaviour).
+   part: one row `docs/design/` (what, who, scope, names; will NOT answer: current behaviour);
+   confidential: the row and notes name paths only, never content.
 6. **Sessions and board:** the agreement and the coordinator exist since step 1. Now the project part, drafted from
    the design document: `sessions.py setup --project-part FILE` (first fill of an empty project part). Then `/sessions
    suggest`, in one message: the core sessions (coordinator, project manager, tests, security, backup; workspace

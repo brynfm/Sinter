@@ -124,6 +124,10 @@ Status: draft (<depth>), section <k> of <n>
 
 <The answers to what the sources left open, each citing its source section.>
 
+## Who builds it
+
+<Who builds it: their skill and the hours a week they can give, or "see" and the source section.>
+
 ## Features by area
 
 <One group per area, or "see" and the source section.>

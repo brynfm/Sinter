@@ -116,9 +116,18 @@ def test_section_k_of_n_is_defined_once_in_depth():
 
 def test_enough_offers_the_setup_critical_sections_and_findings_wait_for_wrap_up():
     # j322 F2, F12: setup reads Scope and How, so "enough" never leaves them open unasked
-    assert_marks('## Inputs', ('offer to fill the setup-critical sections (Scope: first build, How)',))
+    assert_marks('## Inputs', ('offer to fill the setup-critical sections (Scope: first build, How; one page, companion: First build)',))
     assert_marks('## End of phase', ('one at a time, unless the user asked to wrap up: then one numbered round',
                                      'Review brief:'))
+
+
+def test_k_of_n_covers_switch_companion_and_names_wait_and_wrap_up_order():
+    # j322 review M1, M2, M3, M4
+    assert_marks('## Depth', ('A depth switch: `<n>` = the new outline\'s sections, `<k>` recounted against it',
+                              "A companion counts its own sections; a gap question names the companion section its answer lands in",
+                              'Names waits until What and who are filled'))
+    assert_marks('## Inputs', ('(Scope: first build, How; one page, companion: First build)',
+                               'Words that ask to wrap up: one numbered round of what is left first; "enough" only on its own word'))
 
 
 def test_size_line_is_the_dated_measurement_and_said_again_on_resume():
