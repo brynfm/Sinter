@@ -12,7 +12,7 @@ Not legal advice: the licence texts decide. [U] = not from a fetched primary sou
 ## Pick it when
 
 - The project will be shared, published or open-sourced: code on a public repo, a package, an extension, a released app or game, a public data set or asset pack.
-- A dependency's licence must be checked against the project's own (copyleft in a permissive or closed project; AGPL in a hosted service).
+- A dependency's licence must be checked against the project's own (copyleft in a permissive, source-available or closed project; AGPL in a hosted service).
 - Not when: a private repo nobody else gets: it stays unlicensed (all rights reserved).
 - Work or client project: no open licence unless the employer or client has decided one; they name the licence and the holder, never Claude or the user alone. A side project made on employer time or equipment: ask the employer first (not legal advice) [U].
 
