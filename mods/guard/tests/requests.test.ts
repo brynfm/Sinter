@@ -99,16 +99,11 @@ const BUDGETS: Case[] = [
 const ALLOWED: Case[] = [
   [`cat ${REQUESTS}/cap.json`],
   [`ls ${REQUESTS}`],
-  [`ls -la ${REQUESTS}/ 2>/dev/null`],
   [`head -n 5 ${REQUESTS}/cap.json`],
   [`grep -r pi-cap ${REQUESTS}`],
   [`Get-Content ${PS_REQUESTS}@cap.json`, 'powershell'],
-  [`Get-ChildItem ${PS_REQUESTS} -Filter *.json 2>$null`, 'powershell'],
+  [`Get-ChildItem ${PS_REQUESTS} -Filter *.json`, 'powershell'],
   [`gc ${PS_REQUESTS}@cap.json | ConvertFrom-Json`, 'powershell'],
-  [`cd ${REQUESTS} && ls`],
-  [`Set-Location ${PS_REQUESTS}; Get-ChildItem`, 'powershell'],
-  [`bash -c "cat ${REQUESTS}/cap.json"`],
-  [`cat ${REQUESTS}/cap.json > /tmp/copy.json`], // read out, written elsewhere
   ['echo x > .claude/session-roles/dashboard/index.html'], // only requests/ is guarded
   ['echo x > .claude/session-roles/dashboard/requests.json'], // a longer, different name
   ['cp a.json src/requests/a.json'],
@@ -121,7 +116,71 @@ const ALLOWED: Case[] = [
   ['echo x > .claude@session-roles@dashboard@index.html', 'powershell'],
 ]
 
+// Fix round 3 (j422 re-review R1-R8): G11 judges the whole line. A line naming the folder runs only as one plain read.
+// Re-review inputs verbatim; `B` is a backslash (judged without the `@` swap: `@{` is PowerShell's).
+const B = BACKSLASH
+const DASHBOARD = '.claude/session-roles/dashboard'
+const PS_DASHBOARD = ['.claude', 'session-roles', 'dashboard'].join(B)
+const PS_FOLDER = `${PS_DASHBOARD}${B}requests`
+const IN_DASHBOARD = `C:/Work/App/${DASHBOARD}`
+const RE_REVIEW: string[] = [
+  `ls ${REQUESTS} | head -1 | xargs rm`, // R1: filters, then a writer
+  `ls ${REQUESTS} | sort | xargs rm`,
+  `Get-ChildItem ${PS_FOLDER} | Select-Object -First 1 | xargs rm`,
+  `Get-ChildItem ${PS_FOLDER} | Sort-Object Name | ForEach-Object { Remove-Item $_ }`,
+  `Get-ChildItem ${PS_FOLDER} | Sort-Object { Remove-Item $_.FullName }`, // R2: a filter's script block
+  `Get-ChildItem ${PS_FOLDER} | Select-Object @{e={ Remove-Item $_.FullName }}`,
+  `cd ${DASHBOARD} && ls requests | xargs rm`, // R3
+  `cd ${DASHBOARD} && dd if=x of=requests/a.json`, // R4: parts after `=` and `:`
+  `cd ${DASHBOARD} && tool --out=requests/a.json`,
+  `cd ${DASHBOARD} && curl --output=requests/a.json https://example.invalid`,
+  `cd ${DASHBOARD} && FILE=requests/a.json python w.py`,
+  `cd ${DASHBOARD} && python -c "p=requests/a.json"`,
+  `Set-Location ${PS_DASHBOARD}; Set-Content -Path:requests${B}a.json 1`,
+  `Set-Location ${PS_DASHBOARD}; 1 | Out-File -FilePath:requests${B}a.json`,
+  [`cd ${DASHBOARD} && python - <<'EOF'`, "open('requests/a.json','w')", 'EOF'].join(NEWLINE), // R4b: bodies
+  `cd ${DASHBOARD} && python3 <<< "open('requests/a.json','w')"`,
+  [`Set-Location ${PS_DASHBOARD}`, "@'", "open('requests/a.json','w')", "'@ | python"].join(NEWLINE),
+  `cd ${DASHBOARD} && echo x > req*/a.json`,
+  `cd ${DASHBOARD} && cp x req*/`,
+  `echo x > ${DASHBOARD}/../dashboard/requests/a.json`, // R8: `.` and `..` folded
+  `echo x > ${REQUESTS}/./a.json`,
+  `ls ${REQUESTS} | sort -ro ${REQUESTS}/a.json`, // a filter's own words naming the folder
+  `ls ${REQUESTS} | sort -o /tmp/list.txt`, // an output option
+]
+// Were allowed before round 3: a redirect, a chain, a runner; R6's false refusals, accepted.
+const NOW_REFUSED: Case[] = [
+  [`ls -la ${REQUESTS}/ 2>/dev/null`],
+  [`Get-ChildItem ${PS_REQUESTS} -Filter *.json 2>$null`, 'powershell'],
+  [`cd ${REQUESTS} && ls`],
+  [`Set-Location ${PS_REQUESTS}; Get-ChildItem`, 'powershell'],
+  [`bash -c "cat ${REQUESTS}/cap.json"`],
+  [`cat ${REQUESTS}/cap.json > /tmp/copy.json`],
+  [`cat ${REQUESTS}/a.json | python -m json.tool`], // R6
+  [`Get-ChildItem ${PS_REQUESTS} | Out-File C:@tmp@list.txt`, 'powershell'],
+  [`Get-ChildItem ${PS_REQUESTS} | Where-Object {$_.Name -like '*.json'}`, 'powershell'],
+  [`cd ${REQUESTS}; ls | sort`],
+  ['echo x > requests/a.json', 'bash', IN_DASHBOARD], // a session in the dashboard
+  ['ls | sort', 'bash', `C:/Work/App/${REQUESTS}`], // a pipe from a session inside the folder
+]
+const FIX3_ALLOWED: Case[] = [
+  ['ls requests | head', 'bash', IN_DASHBOARD],
+  [`ls ${REQUESTS} | grep json`],
+  [`Get-Content ${PS_REQUESTS}@a.json | ConvertFrom-Json`, 'powershell'],
+  [`Get-ChildItem ${PS_REQUESTS} | Where-Object Name -like '*.json'`, 'powershell'],
+  ['grep -l x requests/*', 'bash', IN_DASHBOARD],
+  ['ls', 'bash', `C:/Work/App/${REQUESTS}`],
+  ['python ~/.claude/skills/sessions/sessions.py pi models list --apply'], // R7
+  ['python sessions.py jobs add "pi models need a budget apply step"'],
+  ['cat .claude/rules/sessions.md'],
+  ['echo x > .claude/session-roles/roadmap/a.json'],
+  ['cat .claude/session-roles/dashboard/index.html'],
+  ['echo x > src/api/requests.json'],
+  ['python -c "import requests"'],
+]
+
 const judgedCase = ([command, shell, cwd]: Case) => judged(command, shell, cwd)
+const judgedRaw = (command: string, shell: Shell) => judgeCommand(nothing, 'C:/Work/App', HOME, command, shell, () => {})
 
 describe('G11: only the user raises a paid cap', () => {
   for (const item of WRITES) {
@@ -151,6 +210,39 @@ describe('G11: only the user raises a paid cap', () => {
   for (const item of ROUND_ALLOWED) {
     test(`review round: allows ${JSON.stringify(item)}`, async () => expect(await judgedCase(item)).toBeNull())
   }
+  for (const command of RE_REVIEW) {
+    for (const shell of ['bash', 'powershell'] as const) {
+      test(`round 3: refuses ${JSON.stringify(command)} (${shell})`, async () => {
+        const said = (await judgedRaw(command, shell)) ?? ''
+        expect(said).toContain('guard G11')
+        expect(said).toContain('request folder')
+      })
+    }
+  }
+  for (const item of NOW_REFUSED) {
+    test(`round 3: refuses what is no plain read: ${JSON.stringify(item)}`, async () => {
+      const said = (await judgedCase(item)) ?? ''
+      expect(said).toContain('guard G11')
+      expect(said).toContain('request folder')
+    })
+  }
+  for (const item of FIX3_ALLOWED) {
+    test(`round 3: allows ${JSON.stringify(item)}`, async () => expect(await judgedCase(item)).toBeNull())
+  }
+  test('round 3 (R7): budget or apply only as the word right after models', async () => {
+    expect((await judged('python sessions.py pi models --x budget')) ?? '').not.toContain('guard G11')
+    expect((await judged('python sessions.py pi models -- budget x')) ?? '').toContain('pi models budget')
+  })
+  test('round 3 (R5): a line over 64 KB or 500 cd targets that names requests is refused unread', async () => {
+    const refused = [
+      'cd .claude/session-roles; '.repeat(501) + 'echo requests',
+      'cd a; '.repeat(501) + 'cat requests/a.json',
+      'echo ' + 'x'.repeat(66 * 1024) + ' requests',
+    ]
+    for (const command of refused) expect((await judged(command)) ?? '').toContain('guard G11')
+    expect(await judged('cd a; '.repeat(501) + 'cat a.json')).toBeNull()
+    expect(await judged('echo ' + 'x'.repeat(66 * 1024))).toBeNull()
+  })
 })
 
 test('G11: a parse that throws still meets the raw half (a redirect into the folder, pi models budget)', async () => {
@@ -169,6 +261,10 @@ test('G11: long crafted commands are judged in linear time', async () => {
     'cat ' + 'session-roles/'.repeat(7000),
     'cp x ' + '.claude/session-roles/dashboard/r*'.repeat(3000),
     'cd a; '.repeat(400) + 'echo >x '.repeat(400), // I5: each redirect resolved in its own command's folder only
+    'cd a; '.repeat(1600) + 'echo >x '.repeat(1600), // R5
+    ('cd ' + 'a/'.repeat(200) + '; ').repeat(100) + 'echo >r; '.repeat(500),
+    ('cd ' + 'a/'.repeat(200) + '; ').repeat(100) + 'echo >requests; '.repeat(500), // cd targets walked once each
+    'cd .claude/session-roles/' + 'a/../'.repeat(6000) + ' && cat requests',
   ]) {
     const started = Date.now()
     await judged(command)
@@ -230,6 +326,19 @@ describe('G11 for the file tools', () => {
       'requests/cap.json',
       'C:/Work/App/.claude/session-roles/dashboard/requests./cap.json',
       'C:/Work/App/.claude/session-roles/dashboard. /requests /cap.json',
+    ]) {
+      expect((await fileCall($, 'Write', path)).deny ?? '').toContain('guard G11')
+    }
+    expect(seen).toEqual([])
+  })
+
+  test('round 3 (R8): `.` and `..` segments are folded first', async ($, on) => {
+    const seen = world(on)
+    for (const path of [
+      'C:/Work/App/.claude/session-roles/dashboard/../dashboard/requests/a.json',
+      'C:/Work/App/.claude/session-roles/dashboard/requests/./a.json',
+      '.claude/session-roles/dashboard/../dashboard/requests/a.json',
+      '.claude/session-roles/dashboard/requests/./a.json',
     ]) {
       expect((await fileCall($, 'Write', path)).deny ?? '').toContain('guard G11')
     }

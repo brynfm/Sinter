@@ -12,7 +12,7 @@ import { driveTool } from './drivesearch.ts'
 import { sessionsMode } from './sessionsmode.ts'
 import { envForgery } from './envforge.ts'
 import { claudeText, claudeWords } from './claudefiles.ts'
-import { requestsFile, requestsText, requestsWords } from './requests.ts'
+import { requestsFile, requestsLine } from './requests.ts'
 
 export { gitDirs } from './rules.ts'
 export { parse, type Command, type Parsed, type Shell } from './shell.ts'
@@ -130,7 +130,7 @@ export const judgeCommand = async (
   if (forged) return forged
   const named = claudeText(command, folder(home)) // G10 raw half: before the parse, so a parse crash cannot hide it
   if (named) return named
-  const capped = requestsText(command) // G11 raw half: before the parse too
+  const capped = requestsLine(command, folder(cwd) ?? null) // G11: the whole line, before the parse too
   if (capped) return capped
   const report = async (error: unknown) => {
     try {
@@ -142,8 +142,6 @@ export const judgeCommand = async (
   const parsed = parseCommand(command, shell, { cwd: folder(cwd) ?? null, home: folder(home) })
   const worded = claudeWords(parsed) // G10 words half: each command's resolved words, no disk
   if (worded) return worded
-  const asked = requestsWords(command, parsed) // G11 words half: every mention of the request folder a reader's
-  if (asked) return asked
   for (const dir of hookSkippingPushes(parsed)) if (await autonomousProject(fs, dir)) return AUTONOMOUS_PUSH
   const projects = new Map<string, boolean>()
   for (const dir of gitDirs(parsed)) {

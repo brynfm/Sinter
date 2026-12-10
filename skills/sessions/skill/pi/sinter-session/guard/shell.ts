@@ -8,16 +8,8 @@ export type Shell = 'bash' | 'powershell'
 // env: the `NAME=value` assignments the command's own prefix sets (`X=1 cmd`, `env X=1 cmd`, PowerShell `$env:X = 1`);
 // present only when there are any.
 export type Command = { argv: string[]; stdin: boolean; dir: string | null; shell: Shell; env?: string[] }
-// An output redirect's target (`> f`, `>> f`, `>& f`) and the folder its command runs in; one with no command too.
-export type Write = { target: string; dir: string | null }
 // fallbackDir: the session's folder, where a command whose folder cannot be read is judged (D-F1).
-export type Parsed = {
-  commands: Command[]
-  uncertain: boolean
-  home?: string
-  fallbackDir: string | null
-  writes: Write[]
-}
+export type Parsed = { commands: Command[]; uncertain: boolean; home?: string; fallbackDir: string | null }
 
 // The engine's tools that run a shell command, with the shells each may use (D-F11: claude-code.d.ts
 // BuiltinToolInputs; Monitor's `command` is a "Shell command or script", its shell not stated: read as both).
@@ -30,16 +22,16 @@ export type Where = { cwd: string | null; home?: string }
 
 type Word = { v: string; subs: string[] }
 type Tok = { t: 'w'; w: Word } | { t: 'op'; v: string }
-type State = { uncertain: boolean; depth: number; writes: Write[] }
+type State = { uncertain: boolean; depth: number }
 
 const MAX_DEPTH = 8
 // What a stripped heredoc leaves behind: `<<` and a target no later pass reads as a heredoc again.
 const HEREDOC_MARK = '<< \u0001'
 
 export const parse = (text: string, shell: Shell, where: Where): Parsed => {
-  const st: State = { uncertain: false, depth: 0, writes: [] }
+  const st: State = { uncertain: false, depth: 0 }
   const commands = run(text, shell, where.cwd, where.home, false, st)
-  return { commands, uncertain: st.uncertain, home: where.home, fallbackDir: where.cwd, writes: st.writes }
+  return { commands, uncertain: st.uncertain, home: where.home, fallbackDir: where.cwd }
 }
 
 // The command word as the rules compare it: basename, lower case, `.exe` dropped.
@@ -638,7 +630,6 @@ const build = (
       if (target === null) words.push(tok.w)
       else {
         if (target === '<' || target === '<<' || target === '<<<') redirectedIn = true
-        else if (target === '>' || target === '>&') st.writes.push({ target: tok.w.v, dir })
         target = null
       }
       continue
