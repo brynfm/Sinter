@@ -124,7 +124,7 @@ def _bare(match: re.Match) -> bool:
 
 
 def _task_prefix(match: re.Match, following: re.Match | None, text: str) -> bool:
-    """`T3 M1`: a single non-C/I/M/N id, spaces, then a C/I/M/N id = task prefix + id (j327 ledgers)."""
+    """`T3 M1`: a single non-C/I/M/N id, spaces, then a C/I/M/N id = task prefix + id."""
     return (following is not None and _bare(match) and match.group('last') is None
             and match.group('letters') not in SEVERITY_LETTERS and _bare(following)
             and following.group('letters').upper() in SEVERITY_LETTERS
