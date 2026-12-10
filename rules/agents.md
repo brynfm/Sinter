@@ -55,6 +55,9 @@ Review rounds:
   reads the report and run record, runs tests only when the code changed since. Re-review only as the table says.
 - The final review reads the ledger; ONE fix pass closes its findings and every ledger Minor, and ends with the full tier (a key gate). No re-review, no second wave. Ledger empty at the end.
 - A job closes only when `testing.py findings --review <review files> --ledger <ledger>` exits 0: every finding fixed or ruled.
+- A fix to work landed on the main branch (its job or task closed): trailer `Escape: <stage>` as the commit message's
+  last paragraph (spec-review, build, task-review, final-review, full-tier, install, use): the earliest stage that
+  should have caught it. Monthly count: `testing.py escapes` (testing check mode).
 
 Agent type: builder, task review, re-review -> `lean-worker` (file, search and shell tools only). `general-purpose` when the job needs a skill, MCP, the web or nested agents, or the session started before
 the type was installed.

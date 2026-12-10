@@ -2,9 +2,9 @@
   "about": "docs/2026-11-06-chat-pack-spec.md, docs/2026-11-07-account-pack-spec.md: what sinter.py chat-pack puts in each skill. frontmatter = the packed SKILL.md name and description; variant (body only) or surfaces + the frontmatter generator = its body. pins = sha256 of each source a variant, chat copy or replace edit rewrites: a change refuses the pack until re-read and re-pinned. origins = where a third-party skill came from: its LICENSE.txt and NOTICE.txt. dropped = each skill folder not packed, with why (for = the packed skill that does its job). instructions.pins = sha256 of each rule chat/INSTRUCTIONS.md copies by hand: a rule edit refuses the pack until the copy is re-read.",
   "instructions": {
     "pins": {
-      "rules/testing.md": "453bc4a6bc774a3072830b485a890e59300c2e7dcb33404fb71801d5d55de6ce",
+      "rules/testing.md": "8c7a387c9833db07cd1a7640acd0072b5b8f450c878c22a85d4f1f61763b00ce",
       "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-      "rules/working-with-the-user.md": "cd580bfa37553cfea2e4d7cecdbacb5397a4cceceb1f9d96f3891ddd0e1d0cf7",
+      "rules/working-with-the-user.md": "3fcfb34ec17a3be02e90ba9adde2a0d35dc41c3682481351be48fa896e4f7cfc",
       "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77"
     }
   },
@@ -715,7 +715,7 @@
       "variant": "chat/skills/testing/SKILL.md",
       "variant_of": "skills/testing/skill/SKILL.md",
       "pins": {
-        "skills/testing/skill/SKILL.md": "e6cc6875b4d8bb6c81794332cfc8decb4b5e7955220fcab2ada99139059af0db",
+        "skills/testing/skill/SKILL.md": "5f8f717cd2e450fca74e0ff7d73f53c7c386ebfdb96a60851ac4806c7f3a459a",
         "skills/testing/skill/adopt.md": "9e2a031ba265b61180e74256ba2e536218819984652dc89dbd638b555dd3606a"
       },
       "files": [
@@ -757,6 +757,11 @@
         {
           "path": "testing_models.py",
           "source": "skills/testing/skill/testing_models.py",
+          "action": "copy"
+        },
+        {
+          "path": "testing_escapes.py",
+          "source": "skills/testing/skill/testing_escapes.py",
           "action": "copy"
         },
         {
@@ -1001,9 +1006,9 @@
       "variant_of": "rules/working-with-the-user.md",
       "pins": {
         "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-        "rules/working-with-the-user.md": "cd580bfa37553cfea2e4d7cecdbacb5397a4cceceb1f9d96f3891ddd0e1d0cf7",
+        "rules/working-with-the-user.md": "3fcfb34ec17a3be02e90ba9adde2a0d35dc41c3682481351be48fa896e4f7cfc",
         "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77",
-        "rules/testing.md": "453bc4a6bc774a3072830b485a890e59300c2e7dcb33404fb71801d5d55de6ce",
+        "rules/testing.md": "8c7a387c9833db07cd1a7640acd0072b5b8f450c878c22a85d4f1f61763b00ce",
         "rules/budget.md": "5e99bbeadfe9f4c619e190471679cdba946c6aa6f7b4541ddfde20953b6ba146",
         "rules/attribution.md": "f0aa7dd1647743e34546a41e227b27806f3d5ca438bd255dd5ed82ea05a5345d"
       }

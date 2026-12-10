@@ -94,3 +94,23 @@ def test_worktrees_names_the_plan_batch_rule():
     for needle in ('`sessions.py batch', 'passed batch only', 'run the tasks in order',
                    'plan review checks independence', 'up to 3 builders'):
         assert needle in worktrees, needle
+
+
+def test_a_fix_to_landed_work_carries_its_escape_stage():
+    agents = read('rules/agents.md')
+    rounds = ' '.join(agents[agents.index('Review rounds:'):agents.index('Agent type:')].split())
+    for needle in ('trailer `Escape: <stage>`', 'last paragraph', 'the earliest stage that should have caught it',
+                   '`testing.py escapes`'):
+        assert needle in rounds, needle
+
+
+def test_a_trap_met_twice_becomes_a_test_hook_or_check():
+    text = ' '.join(read('rules/working-with-the-user.md').split())
+    for needle in ('met a second time', 'a test, hook or check that fails on it', 'not another prose line'):
+        assert needle in text, needle
+
+
+def test_a_change_a_person_sees_ends_with_one_real_run():
+    text = ' '.join(read('rules/testing.md').split())
+    for needle in ('one real run of that use', 'tests alone do not close it', 'unverified, and why'):
+        assert needle in text, needle

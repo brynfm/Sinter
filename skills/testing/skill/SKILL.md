@@ -21,7 +21,8 @@ the test lines in its CLAUDE.md, CI test rules; feature-test findings go to thei
 - `testing.py sizes`: code files past the line limits (`fileLines`); exit 1 = one new or grown past hard
   (`--since REF`).
 
-**Review checks** `findings`, `done-when`, `models`: read-only, 1 = flagged; `--help` each.
+**Review checks** `findings`, `done-when`, `models`: read-only, 1 = flagged; `--help` each. `escapes`: read-only
+count, exit 0.
 
 **Exit codes:** 0 = PASS, REUSED, or NOTHING TO TEST. 1 = a failure or timeout: fix it.
 2 = map error, bad `--since`, nothing changed, NOT COVERED: the reason says.

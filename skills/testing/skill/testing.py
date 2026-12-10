@@ -40,6 +40,7 @@ if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 sys.modules.setdefault('testing', sys.modules[__name__])
 import testing_done_when
+import testing_escapes
 import testing_findings
 import testing_models
 import testing_sizes
@@ -1412,7 +1413,8 @@ def _is_heavy(config: Config, records: Sequence[Mapping[str, Any]], unit: str, f
 
 # --- CLI ------------------------------------------------------------------------------------------------------------
 
-REVIEW_CHECKS = {'findings': testing_findings, 'done-when': testing_done_when, 'models': testing_models}  # read-only
+REVIEW_CHECKS = {'findings': testing_findings, 'done-when': testing_done_when, 'models': testing_models,
+                 'escapes': testing_escapes}  # read-only
 
 
 def build_parser() -> argparse.ArgumentParser:
