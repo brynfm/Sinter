@@ -48,7 +48,7 @@ export const claudeFileRefusal = (shown: string, kind: ClaudeFile): string =>
   `guard G10: \`${shown}\` names ${WHAT[kind]}`
 
 export const CONTINUATION = /(?:\\|`)\r?\n/g
-export const HIDDEN = /['"`^]/g // quotes, backticks, cmd's caret escape (`.cred^entials`)
+export const HIDDEN = /['"`^\u2018-\u201f]/g // quotes (smart: PowerShell's), backticks, caret (`.cred^entials`)
 export const PIECE_STOPS = /[\s;|&<>(),]+/
 const SEP = String.raw`[/\\]+`
 const SEGMENT = String.raw`[^/\\]+`
@@ -70,8 +70,7 @@ const HOME = [
   String.raw`${PATH_START}[/\\](?:users|home)${SEP}${SEGMENT}`,
   String.raw`${PATH_START}[/\\]root`,
 ].join('|')
-const DOT = /(?:^|(?<=[/\\]))\.(?:[/\\]+|$)/g
-const PARENT = /(?:^|(?<=[/\\]))(?!\.\.(?:[/\\]|$))[^/\\]+[/\\]+\.\.(?:[/\\]+|$)/
+const FOLD_TOKEN = /([^/\\]+)[/\\]*/g // a segment and the separators after it
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // `name`'s prefixes from `shortest` characters on, each before a wildcard: a glob that starts spelling the name.
@@ -126,10 +125,22 @@ const homePatterns = (home = ''): HomePatterns => {
   return made
 }
 
+// `.` and `..` segments folded by a stack in one pass, separators kept: linear (S8: a crafted `a/../` run).
 export const folded = (path: string): string => {
-  let text = path.replace(DOT, '')
-  for (let next = text.replace(PARENT, ''); next !== text; next = text.replace(PARENT, '')) text = next
-  return text
+  const lead = LEADING_SEPARATORS.exec(path)?.[0] ?? ''
+  const kept: string[] = [] // each a segment with its trailing separators
+  const names: string[] = []
+  for (const [token, name = ''] of path.slice(lead.length).matchAll(FOLD_TOKEN)) {
+    if (name === '.') continue
+    if (name === '..' && names.length > 0 && names[names.length - 1] !== '..') {
+      names.pop()
+      kept.pop()
+      continue
+    }
+    names.push(name)
+    kept.push(token)
+  }
+  return lead + kept.join('')
 }
 
 // `name` (global, starting at a separator) under a config folder at any depth.

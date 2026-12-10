@@ -898,10 +898,9 @@ def _ts_set(source, name):
 
 
 def test_g11_word_lists_are_the_mods():
-    """M1: one reader, cd and pipe filter list in both guards."""
+    """M1: one reader and pipe filter list in both guards."""
     source = (ROOT / 'mods' / 'guard' / 'hooks' / 'requests.ts').read_text(encoding='utf-8')
     assert _ts_set(source, 'READERS') == guard._READERS
-    assert _ts_set(source, 'NAVIGATION') == guard._NAVIGATION
     assert _ts_set(source, 'FILTERS') == guard._FILTERS
 
 
@@ -1001,9 +1000,58 @@ def test_g11_round_3_budget_only_right_after_models(platform, home):
 
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
 def test_g11_round_3_cost_cap(platform, home):
-    """R5: a line over 64 KB or with over 500 cd targets that names requests is refused unread."""
-    for command in ('cd .claude/session-roles; ' * 501 + 'echo requests', 'cd a; ' * 501 + 'cat requests/a.json',
-                    'echo ' + 'x' * (66 * 1024) + ' requests'):
+    """R5: a line over 64 KB that names requests is refused unread (fix 4: no cd walk; session-roles named counts)."""
+    for command in ('cd .claude/session-roles; ' * 501 + 'echo requests', 'echo ' + 'x' * (66 * 1024) + ' requests'):
         assert 'guard G11' in (g10(command, home, platform) or ''), command[:30]
     assert g10('cd a; ' * 501 + 'cat a.json', home, platform) is None
     assert g10('echo ' + 'x' * (66 * 1024), home, platform) is None
+
+
+# Fix round 4 (j422 re-review S1-S8). Smart quotes built by code.
+SINGLES, DOUBLES, TICK = chr(0x2018) + chr(0x2019), chr(0x201C) + chr(0x201D), chr(96)
+G11_FIX4_REFUSED = [
+    f'cat {REQUESTS}/a.json {TICK}{NEWLINE}cp x {REQUESTS}/b.json{TICK}{NEWLINE}',  # S1: backtick-newline
+    f'D={DASHBOARD}; echo x > $D/requests/a.json',  # S2: paths built at run time
+    f'''python -c "import os; os.chdir('{DASHBOARD}'); open('requests/a.json','w')"''',
+    NEWLINE.join(["python - <<'EOF'", f"import os; os.chdir('{DASHBOARD}'); open('requests/a.json','w')", 'EOF']),
+    f'git -C {DASHBOARD} checkout x -- requests/a.json',
+    f'cp x {DASHBOARD}/re$(echo q)uests/a.json', f'cp x {DASHBOARD}/req$()uests/a.json',
+    'cp x ' + DASHBOARD + '/req${X}uests/a.json',
+    f'cp x .claude/session-ro{SINGLES}les/dashboard/requests/a.json',  # S4
+    f'cp x {DASHBOARD}/req{DOUBLES}uests/a.json',
+    f'ls {REQUESTS} | sort -ro /tmp/x', f'ls {REQUESTS} | sort --o=/tmp/x',  # S5: output options
+    f"ack --pag='tee x' -h x {REQUESTS}/f",
+]
+G11_FIX4_ALLOWED = [
+    f'cat {REQUESTS}/a.json{NEWLINE}',  # S6: a trailing line end
+    f'cat {REQUESTS}/a.json', 'ls .claude/session-roles/coordinator/', 'python -c "import requests"',  # S2
+]
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_FIX4_REFUSED)
+def test_g11_fix_4_refuses(command, platform, home):
+    said = judged_raw(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
+    assert 'guard G11' in said and 'request folder' in said, said
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_FIX4_ALLOWED)
+def test_g11_fix_4_allows(command, platform, home):
+    assert judged_raw(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_fix_4_smart_quotes_dropped(platform, home):
+    """S4: PowerShell joins smart quotes like plain ones; G10 shares the hidden set."""
+    said = judged_raw(f'cat ~/.claude/.cred{SINGLES}entials.json', home, platform) or ''
+    assert 'guard G10' in said, said
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g11_fix_4_many_parents_fold_in_linear_time(platform, home):
+    """S8: `.` and `..` folded in one pass: a session folder and a command word of 20000 `..`."""
+    path = 'a/' * 20000 + '../' * 20000 + 'x'
+    started = time.perf_counter()
+    judged_raw(f'cat {path}', home, platform, path)
+    assert time.perf_counter() - started < 1

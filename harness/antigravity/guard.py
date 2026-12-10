@@ -11,8 +11,9 @@ case) by assignment, export, unset, env -i/-u, $env:, set, Remove-Item/Set-Item 
 agent that drops its ANTIGRAVITY_ variables would pass the sessions.py caller check); G9 (D8) no agentapi, no agy
 beyond --version/--help, on every platform: agentapi is reachable from the agent's shell. G10 (j415) no command
 naming Claude's login file, history or account file (port of mods/guard/hooks/claudefiles.ts; its raw half needs
-no parse and no guard_windows.py, judged first in hook_output). G11 (j422) no write into a board's request folder, no
-`sessions.py pi models budget` (port of mods/guard/hooks/requests.ts; raw half as G10's).
+no parse and no guard_windows.py, judged first in hook_output). G11 (j422) any line naming a board's request folder
+but a plain read, and `sessions.py pi models budget` or `apply` (port of mods/guard/hooks/requests.ts; raw half as
+G10's).
 Allow on doubt: anything unparsed, unknown or unreadable (variables, scripts' own walks, heredoc bodies) passes."""
 import importlib.util
 import json
@@ -90,8 +91,8 @@ def command_of(payload):
 def segments(command):
     """[(argv, stdin)] per simple command, split on ; && || |; None when shlex cannot parse it.
     stdin = piped into, or `<`/`<<`/`<<<` in it. Redirect operators, their targets and a fd number glued to one
-    (FD_BEFORE_REDIRECT) are dropped from argv. After the first heredoc/here-string
-    delimiter judging stops: the rest is a body or unparsed = allowed. A newline is not a separator (`cd x\\npython` escapes G1): accepted under
+    (FD_BEFORE_REDIRECT) are dropped from argv. After the first heredoc/here-string delimiter judging stops: the rest
+    is a body or unparsed = allowed. A newline is not a separator (`cd x\\npython` escapes G1): accepted under
     allow-on-doubt. A quoted token that is exactly an operator (`";"`, `"|"`) splits like the operator, harmlessly;
     a longer quoted string holding one (`"a; b"`) stays one token."""
     lexer = shlex.shlex(FD_BEFORE_REDIRECT.sub('', command), posix=True, punctuation_chars=True)
@@ -115,7 +116,7 @@ def segments(command):
             elif token in REDIRECTS:
                 if token in STDIN_REDIRECTS:
                     stdin = True
-                target = next(lexer, None)  # the operator's target (or a heredoc delimiter)
+                next(lexer, None)  # the operator's target (or a heredoc delimiter)
                 if token in HEREDOCS:
                     break
             else:
@@ -308,7 +309,7 @@ CLAUDE_FILE_TEXTS = {
                 'keeps it out of reach like the login file; nothing in Sinter needs it.'),
 }
 _CONTINUATION = re.compile(r'(?:\\|`)\r?\n')
-_HIDDEN = re.compile('[\'"`^]')  # quotes, backticks, cmd's caret escape (`.cred^entials`)
+_HIDDEN = re.compile('[\'"`^\u2018-\u201f]')  # quotes (smart: PowerShell's), backticks, caret (`.cred^entials`)
 _PIECE_STOPS = re.compile(r'[\s;|&<>(),]+')
 _SEP = r'[/\\]+'
 _SEGMENT = r'[^/\\]+'
@@ -322,8 +323,7 @@ _DRIVE_OR_SHARE = (r'[/\\](?:mnt[/\\]|cygdrive[/\\])?[a-z](?=[/\\])|[/\\]var(?=[
 _PATH_START = rf'(?:^|[=:])(?:{_DRIVE_OR_SHARE})?'
 _HOME = (r'(?:(?<![\w.\-~])~[\w.\-]*|\$\{?(?:env:)?(?:HOME|USERPROFILE|HOMEPATH)\}?|%(?:USERPROFILE|HOMEPATH)%'
          rf'|{_PATH_START}[/\\](?:users|home){_SEP}{_SEGMENT}|{_PATH_START}[/\\]root)')
-_DOT = re.compile(r'(?:^|(?<=[/\\]))\.(?:[/\\]+|$)')
-_PARENT = re.compile(r'(?:^|(?<=[/\\]))(?!\.\.(?:[/\\]|$))[^/\\]+[/\\]+\.\.(?:[/\\]+|$)')
+_FOLD_TOKEN = re.compile(r'([^/\\]+)[/\\]*')  # a segment and the separators after it
 
 
 def _spelled(name, shortest):
@@ -378,12 +378,20 @@ def _home_patterns(home):
 
 
 def _folded(path):
-    text = _DOT.sub('', path)
-    while True:
-        folded = _PARENT.sub('', text, count=1)
-        if folded == text:
-            return text
-        text = folded
+    """`.` and `..` segments folded by a stack in one pass, separators kept: linear (S8: a crafted `a/../` run)."""
+    lead = len(path) - len(path.lstrip('/\\'))
+    kept, names = [], []  # each kept item a segment with its trailing separators
+    for match in _FOLD_TOKEN.finditer(path, lead):
+        name = match.group(1)
+        if name == '.':
+            continue
+        if name == '..' and names and names[-1] != '..':
+            names.pop()
+            kept.pop()
+            continue
+        names.append(name)
+        kept.append(match.group(0))
+    return path[:lead] + ''.join(kept)
 
 
 def _under_config(name, text):
@@ -615,17 +623,13 @@ _SESSIONS_SHORT = re.compile(r'(?:^|[/\\])sessio~\d+\.py\Z')
 _SHOWN_MAX = 200
 _LINE_BREAK = re.compile(r'\r?\n')
 _MAX_LINE = 64 * 1024
-_MAX_CD_TARGETS = 500
 _PARTS = re.compile(r"""[\s'"`=:/\\(),;|&<>{}]+""")  # where a program's text or an option would end a path
-_NAVIGATION = frozenset({'cd', 'chdir', 'pushd', 'popd', 'sl', 'set-location', 'push-location', 'pop-location'})
-_WORDS_KEPT = re.compile(r'([\s;|&<>(),{}]+)')  # words and the stops between them
-_COMMAND_END = re.compile(r'[;|&(){}\r\n]')
-_ROOTED = re.compile(r'^(?:[/\\~$]|[a-z]:)', re.I)
-_SEPARATORS = re.compile(r'[/\\]+')
+_RUN_TIME = re.compile(r'[$`{]')  # a path built at run time: a variable, a substitution, a brace
+_BACKSLASH_CONTINUATION = re.compile(r'\\\r?\n')
 _READERS = frozenset({
-    'cat', 'head', 'tail', 'less', 'more', 'ls', 'dir', 'wc', 'stat', 'du', 'grep', 'egrep', 'fgrep', 'zgrep', 'ag',
-    'ack', 'jq', 'diff', 'cmp', 'md5sum', 'sha1sum', 'sha256sum', 'type', 'findstr', 'get-content', 'gc',
-    'get-childitem', 'gci', 'get-item', 'gi', 'test-path', 'select-string', 'sls', 'get-filehash', 'format-hex'})
+    'cat', 'head', 'tail', 'less', 'more', 'ls', 'dir', 'wc', 'stat', 'du', 'grep', 'egrep', 'fgrep', 'zgrep', 'jq',
+    'diff', 'cmp', 'md5sum', 'sha1sum', 'sha256sum', 'type', 'findstr', 'get-content', 'gc', 'get-childitem', 'gci',
+    'get-item', 'gi', 'test-path', 'select-string', 'sls', 'get-filehash', 'format-hex'})
 _FIND_ACTIONS = re.compile(r'^-(?:exec|execdir|ok|okdir|delete|fprint0?|fprintf|fls)\Z')
 # Only shape what a pipe hands them; with no script block (_BREAKS) or output option none writes.
 _FILTERS = frozenset({
@@ -633,7 +637,7 @@ _FILTERS = frozenset({
     'fw', 'measure-object', 'measure', 'convertfrom-json', 'out-string', 'where-object', 'where', '?', 'cut', 'tr', 'nl',
     'rev', 'fold', 'column', 'wc', 'head', 'tail', 'jq', 'grep', 'egrep', 'fgrep', 'findstr', 'select-string', 'sls'})
 _BREAKS = re.compile(r'[;&<>`(){}\r\n]')
-_OUTPUT_OPTION = re.compile(r'^(?:-o|--(?:out|log-file|pager|pre))', re.I)
+_OUTPUT_OPTION = re.compile(r'^(?:-[A-Za-z]*o|--(?:o|l|pa|pr))', re.I)  # -o in a cluster (`-ro`), --o=, --pag
 
 
 def requests_refusal(shown):
@@ -703,7 +707,7 @@ def _budget_run(visible):
 
 
 def _push_segments(word, into):
-    """A word's segments onto into, `.` and `..` folded within the word by a stack: linear (_folded's passes are not)."""
+    """A word's segments onto into, `.` and `..` folded within the word by a stack."""
     start = len(into)
     for raw in _PATH_STOPS.split(word):
         if raw == '..':
@@ -722,52 +726,8 @@ def _holds_run(visible):
     return bool(_mention_ends(segments_))
 
 
-def _holds_requests_part(text):
-    return any(_request_named(part.rstrip('. '), *_REQUESTS_NAME) for part in _PARTS.split(text))
-
-
-def _enter(place, path):
-    """place = [segments, how many are named session-roles]: walk path from it (a rooted one from scratch)."""
-    if _ROOTED.match(path):
-        place[0], place[1] = [], 0
-    for raw in _SEPARATORS.split(path):
-        if raw == '..':
-            if place[0] and _request_named(place[0].pop(), *_ROLES_NAME):
-                place[1] -= 1
-            continue
-        part = raw.rstrip('. ')
-        if part:
-            place[0].append(part)
-            if _request_named(part, *_ROLES_NAME):
-                place[1] += 1
-
-
-def _visits_roles(visible, cwd):
-    """Whether the session's folder or a cd target lies at or under a `session-roles` folder; None: over
-    _MAX_CD_TARGETS. Every word after a _NAVIGATION word up to the command's end is a target, walked in turn."""
-    place = [[], 0]
-    if cwd:
-        _enter(place, cwd)
-    visited, targets, navigating = place[1] > 0, 0, False
-    parts = _WORDS_KEPT.split(visible)
-    for at in range(0, len(parts), 2):
-        if at and _COMMAND_END.search(parts[at - 1]):
-            navigating = False
-        word = parts[at]
-        if not word:
-            continue
-        if not navigating:
-            navigating = _program(word) in _NAVIGATION
-            continue
-        colon = word.find(':')
-        if word.startswith('-') and colon < 0:
-            continue
-        targets += 1
-        if targets > _MAX_CD_TARGETS:
-            return None
-        _enter(place, word[colon + 1:] if word.startswith('-') else word)
-        visited = visited or place[1] > 0
-    return visited
+def _holds_part(text, name):
+    return any(_request_named(part.rstrip('. '), *name) for part in _PARTS.split(text))
 
 
 def _reads(program, words):
@@ -778,8 +738,9 @@ def _reads(program, words):
     return program in _READERS
 
 
-def _plain_read(joined, inside_folder):
-    """One reader piped only into filters. joined: continuations joined, quotes kept."""
+def _plain_read(command, inside_folder):
+    """One reader piped only into filters. S1: only Bash's `\\`-newline joined, so any backtick refuses."""
+    joined = _BACKSLASH_CONTINUATION.sub('', command).strip()  # S6: a trailing line end is no second line
     if _BREAKS.search(joined):
         return False
     stages = _HIDDEN.sub('', joined).split('|')
@@ -792,7 +753,7 @@ def _plain_read(joined, inside_folder):
             return False
         if at == 0 and not _reads(program, words[1:]):
             return False
-        if at > 0 and (program not in _FILTERS or any(_holds_requests_part(word) for word in words[1:])):
+        if at > 0 and (program not in _FILTERS or any(_holds_part(word, _REQUESTS_NAME) for word in words[1:])):
             return False
     return True
 
@@ -805,18 +766,15 @@ def requests_line_refusal(command, cwd):
     if budget:
         return budget
     unslashed = visible.replace('\\', '')
-    requests_part = _holds_requests_part(visible) or _holds_requests_part(unslashed)
+    requests_part = _holds_part(visible, _REQUESTS_NAME) or _holds_part(unslashed, _REQUESTS_NAME)
     if requests_part and len(command) > _MAX_LINE:
         return _line_refusal(command)
     inside = _in_request_folder(cwd)
-    mentioned = inside or _holds_run(visible) or _holds_run(unslashed)
-    if not mentioned and requests_part:
-        slashed = _visits_roles(visible, cwd)
-        escaped = None if slashed is None else _visits_roles(unslashed, cwd)
-        if slashed is None or escaped is None:
-            return _line_refusal(command)
-        mentioned = slashed or escaped
-    return _line_refusal(command) if mentioned and not _plain_read(joined, inside) else None
+    roles = (_holds_part(visible, _ROLES_NAME) or _holds_part(unslashed, _ROLES_NAME)
+             or (bool(cwd) and any(_request_named(part, *_ROLES_NAME) for part in _request_segments(cwd))))
+    mentioned = (inside or _holds_run(visible) or _holds_run(unslashed)
+                 or (roles and (requests_part or bool(_RUN_TIME.search(command)))))
+    return _line_refusal(command) if mentioned and not _plain_read(command, inside) else None
 
 
 SHELL_RUNNERS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell', 'su'}

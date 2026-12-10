@@ -233,10 +233,9 @@ describe('G11: only the user raises a paid cap', () => {
     expect((await judged('python sessions.py pi models --x budget')) ?? '').not.toContain('guard G11')
     expect((await judged('python sessions.py pi models -- budget x')) ?? '').toContain('pi models budget')
   })
-  test('round 3 (R5): a line over 64 KB or 500 cd targets that names requests is refused unread', async () => {
+  test('round 3 (R5): a line over 64 KB that names requests is refused unread (fix 4: no cd walk)', async () => {
     const refused = [
       'cd .claude/session-roles; '.repeat(501) + 'echo requests',
-      'cd a; '.repeat(501) + 'cat requests/a.json',
       'echo ' + 'x'.repeat(66 * 1024) + ' requests',
     ]
     for (const command of refused) expect((await judged(command)) ?? '').toContain('guard G11')
@@ -356,4 +355,67 @@ describe('G11 for the file tools', () => {
       `Write C:/Work/App/${REQUESTS}/../board.json`,
     ])
   })
+})
+
+// Fix round 4 (j422 re-review S1-S8). Smart quotes, U+0085 and backslashes built by code: none in this file's text.
+const NEL = String.fromCharCode(0x85) // PowerShell whitespace; JS's whitespace class misses it (S3)
+const SINGLES = String.fromCharCode(0x2018) + String.fromCharCode(0x2019) // PowerShell joins smart quotes (S4)
+const DOUBLES = String.fromCharCode(0x201c) + String.fromCharCode(0x201d)
+const TICK = String.fromCharCode(96)
+const FIX4_REFUSED: string[] = [
+  `cat ${REQUESTS}/a.json ${TICK}${NEWLINE}cp x ${REQUESTS}/b.json${TICK}${NEWLINE}`, // S1: backtick-newline
+  `D=${DASHBOARD}; echo x > $D/requests/a.json`, // S2: paths built at run time
+  `python -c "import os; os.chdir('${DASHBOARD}'); open('requests/a.json','w')"`,
+  ["python - <<'EOF'", `import os; os.chdir('${DASHBOARD}'); open('requests/a.json','w')`, 'EOF'].join(NEWLINE),
+  `git -C ${DASHBOARD} checkout x -- requests/a.json`,
+  `cp x ${DASHBOARD}/re$(echo q)uests/a.json`,
+  `cp x ${DASHBOARD}/req$()uests/a.json`,
+  'cp x ' + DASHBOARD + '/req${X}uests/a.json',
+  `cp x .claude/session-ro${SINGLES}les/dashboard/requests/a.json`, // S4
+  `cp x ${DASHBOARD}/req${DOUBLES}uests/a.json`,
+  `ls ${REQUESTS} | sort -ro /tmp/x`, // S5: output options
+  `ls ${REQUESTS} | sort --o=/tmp/x`,
+  `ack --pag='tee x' -h x ${REQUESTS}/f`,
+]
+const FIX4_ALLOWED: string[] = [
+  `cat ${REQUESTS}/a.json${NEWLINE}`, // S6: a trailing line end
+  `cat ${REQUESTS}/a.json`, // S2: a plain read; no requests part, no `$`
+  'ls .claude/session-roles/coordinator/',
+  'python -c "import requests"',
+]
+
+describe('G11 fix round 4 (S1-S8)', () => {
+  for (const command of FIX4_REFUSED) {
+    for (const shell of ['bash', 'powershell'] as const) {
+      test(`refuses ${JSON.stringify(command)} (${shell})`, async () => {
+        const said = (await judgedRaw(command, shell)) ?? ''
+        expect(said).toContain('guard G11')
+        expect(said).toContain('request folder')
+      })
+    }
+  }
+  for (const command of FIX4_ALLOWED) {
+    for (const shell of ['bash', 'powershell'] as const) {
+      test(`allows ${JSON.stringify(command)} (${shell})`, async () => expect(await judgedRaw(command, shell)).toBeNull())
+    }
+  }
+  test('S3: U+0085 ends a word as PowerShell whitespace does', async () => {
+    const said = (await judgedRaw(`Copy-Item x ${PS_FOLDER}${NEL}`, 'powershell')) ?? ''
+    expect(said).toContain('guard G11')
+  })
+  test('S4: smart quotes are dropped for G10 too', async () => {
+    const said = (await judgedRaw(`cat ~/.claude/.cred${SINGLES}entials.json`, 'powershell')) ?? ''
+    expect(said).toContain('guard G10')
+  })
+})
+
+test('G11 (S8): a path of many `..` is folded in linear time, in a shell line and a file tool', async ($, on) => {
+  const path = 'a/'.repeat(20000) + '../'.repeat(20000) + 'x'
+  world(on)
+  let started = Date.now()
+  await fileCall($, 'Write', path)
+  expect(Date.now() - started).toBeLessThan(1000)
+  started = Date.now()
+  await judgeCommand(nothing, path, HOME, `cat ${path}`, 'bash', () => {})
+  expect(Date.now() - started).toBeLessThan(1000)
 })

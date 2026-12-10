@@ -7,26 +7,31 @@
 // starts spelling the name, `req*`; trailing dots and spaces dropped, as Windows does; `.` and `..` folded).
 // File tools (requestsFile): a path into any project's request folder, raw or against the session's folder.
 // Shell (requestsLine): the whole line (round 3: judging each command kept missing forms; G11 is a backstop, false
-// refusals of rare reads accepted). A line mentions the folder when:
+// refusals of rare reads accepted). Whitespace includes U+0085 (PowerShell's). A line mentions the folder when:
 // - its text, heredoc and here-string bodies too, holds the three names in a row, in a word or across words
 //   (`os.path.join('.claude', 'session-roles', 'dashboard', 'requests')`); `\` a separator, then dropped (Bash's
-//   escape, `req\uests`);
-// - or the session's folder or a cd target (after a NAVIGATION word; each walked once, in turn) lies at or under a
-//   `session-roles` folder, and a word part (PARTS) is `requests` or a glob spelling it (`cd dashboard && cp x req*/`);
+//   escape, `req\uests`); quotes (smart ones too, U+2018-U+201F) and backticks dropped;
+// - or it, or the session's folder, holds a `session-roles` part (PARTS), and the line a `requests` part or a glob
+//   spelling it (`cd dashboard && cp x req*/`, `os.chdir(...)`, `git -C`) or any `$`, backtick or `{` (a path built
+//   at run time: `$D/requests`, `re$(echo q)uests`);
 // - or the session's folder lies inside the request folder;
-// - or the line is over MAX_LINE or MAX_CD_TARGETS and holds such a word part (the cost cap: refused unread).
+// - or the line is over MAX_LINE and holds a `requests` part (the cost cap: refused unread).
 // A mentioning line runs only as one plain read: one reader (READERS) whose words are paths and flags, piped only into
-// FILTERS; no BREAKS character anywhere (a chain, redirect, heredoc, substitution, script block, second line); no
-// OUTPUT_OPTION; no filter word naming `requests`; no pipe from a session inside the folder.
+// FILTERS; no BREAKS character, judged with only Bash's `\`-newline joined and the ends trimmed (a chain, redirect,
+// heredoc, substitution, script block, second line; any backtick); no OUTPUT_OPTION (`-o` in a flag cluster, `--o*`,
+// `--l*`, `--pa*`, `--pr*`); no filter word naming `requests`; no pipe from a session inside the folder.
 // Budget: `sessions.py` (any path), then `pi`, `models` and at once `budget` or `apply` (sets budgets from a file), in
 // one command.
-// Accepted false refusals: any other command naming the folder (awk, sed, tee, xargs, `python -m json.tool`,
-// ForEach-Object, Out-File, a `2>/dev/null`, a cd before the read), a commit message or search naming it, a job text
-// holding `sessions.py pi models budget`. Blind to a path built at run time (a variable, a script file), a glob that
-// does not start spelling a name (`*/requests`), a budget's words built at run time.
+// Accepted false refusals: any other command naming the folder (awk, sed, tee, xargs, ag, ack, `python -m json.tool`,
+// ForEach-Object, Out-File, a cd before the read), a `2>&1` or `2>/dev/null`, `grep -o`, `ls -o`, `grep --line-number`,
+// `-OutVariable`, a filter word holding `requests`, PowerShell's backtick continuation, any line but a plain read
+// naming `session-roles` with a `$`, backtick or `{`, a commit message or search naming the folder, a job text holding
+// `sessions.py pi models budget`. Blind to a path built at run time with no `session-roles` named (a variable holding
+// the whole path, a script file), a glob that does not start spelling a name (`*/requests`), a budget's words built
+// at run time.
 
 import { cmdName, resolvePath } from './shell.ts'
-import { CONTINUATION, HIDDEN, PIECE_STOPS, WILDCARD, folded, globMatches } from './claudefiles.ts'
+import { CONTINUATION, HIDDEN, WILDCARD, folded, globMatches } from './claudefiles.ts'
 
 const CAP_TAIL = "A paid spending cap is raised only by the user, from the board's Set cap control or their own terminal; nothing to work around."
 const REQUEST_FOLDER_TEXT = "writes into a board's request folder (.claude/session-roles/dashboard/requests/), where a Set cap request raises a paid spending cap."
@@ -113,10 +118,11 @@ const budgetRun = (visible: string): string | null => {
 }
 
 const MAX_LINE = 64 * 1024
-const MAX_CD_TARGETS = 500
 const BACKSLASHES = /\\/g
+const RUN_TIME = /[$`{]/ // a path built at run time: a variable, a substitution, a brace
+const BACKSLASH_CONTINUATION = /\\\r?\n/g
 
-// A word's segments onto `into`, `.` and `..` folded within the word by a stack: linear (folded's passes are not).
+// A word's segments onto `into`, `.` and `..` folded within the word by a stack.
 const pushSegments = (word: string, into: string[]): void => {
   const start = into.length
   for (const raw of word.split(PATH_STOPS)) {
@@ -128,69 +134,21 @@ const pushSegments = (word: string, into: string[]): void => {
     if (part !== '') into.push(part)
   }
 }
+const PIECE_STOPS = /[\s\u0085;|&<>(),]+/ // claudefiles.ts PIECE_STOPS and U+0085 (S3)
 const holdsRun = (visible: string): boolean => {
   const segments: string[] = []
   for (const word of visible.split(PIECE_STOPS)) pushSegments(word, segments)
   return mentionEnds(segments).length > 0
 }
 // Where a program's text or an option would end a path: `of=requests/a`, `-Path:requests\a`, `open('requests/a')`.
-const PARTS = /[\s'"`=:/\\(),;|&<>{}]+/
-const holdsRequestsPart = (text: string): boolean => text.split(PARTS).some(part => named(trimmedEnd(part), REQUESTS_NAME))
-
-const NAVIGATION = new Set(['cd', 'chdir', 'pushd', 'popd', 'sl', 'set-location', 'push-location', 'pop-location'])
-const WORDS_KEPT = /([\s;|&<>(),{}]+)/ // words and the stops between them
-const COMMAND_END = /[;|&(){}\r\n]/
-const ROOTED = /^(?:[/\\~$]|[a-z]:)/i
-const SEPARATORS = /[/\\]+/
-type Place = { segments: string[]; roles: number } // roles: how many segments are named session-roles
-const enter = (place: Place, path: string): void => {
-  if (ROOTED.test(path)) {
-    place.segments = []
-    place.roles = 0
-  }
-  for (const raw of path.split(SEPARATORS)) {
-    if (raw === '..') {
-      const gone = place.segments.pop()
-      if (gone !== undefined && named(gone, ROLES_NAME)) place.roles--
-      continue
-    }
-    const part = trimmedEnd(raw)
-    if (part === '') continue
-    place.segments.push(part)
-    if (named(part, ROLES_NAME)) place.roles++
-  }
-}
-// Whether the session's folder or a cd target lies at or under a `session-roles` folder; null: over MAX_CD_TARGETS.
-// Every word after a NAVIGATION word up to the command's end is a target, walked in turn (`-Path:x` gives x).
-const visitsRoles = (visible: string, cwd: string | null): boolean | null => {
-  const place: Place = { segments: [], roles: 0 }
-  if (cwd !== null) enter(place, cwd)
-  let visited = place.roles > 0
-  let targets = 0
-  let navigating = false
-  const parts = visible.split(WORDS_KEPT)
-  for (let at = 0; at < parts.length; at += 2) {
-    if (at > 0 && COMMAND_END.test(parts[at - 1])) navigating = false
-    const word = parts[at]
-    if (word === '') continue
-    if (!navigating) {
-      navigating = NAVIGATION.has(cmdName(word))
-      continue
-    }
-    const colon = word.indexOf(':')
-    if (word.startsWith('-') && colon < 0) continue
-    if (++targets > MAX_CD_TARGETS) return null
-    enter(place, word.startsWith('-') ? word.slice(colon + 1) : word)
-    visited ||= place.roles > 0
-  }
-  return visited
-}
+const PARTS = /[\s\u0085'"`=:/\\(),;|&<>{}]+/
+const holdsPart = (text: string, name: Name): boolean => text.split(PARTS).some(part => named(trimmedEnd(part), name))
 
 // Programs that only read or list what they are named; `find` without an action, `rg` without a preprocessor.
 const READERS = new Set([
-  'cat', 'head', 'tail', 'less', 'more', 'ls', 'dir', 'wc', 'stat', 'du', 'grep', 'egrep', 'fgrep', 'zgrep', 'ag',
-  'ack', 'jq', 'diff', 'cmp', 'md5sum', 'sha1sum', 'sha256sum', 'type', 'findstr', 'get-content', 'gc',
-  'get-childitem', 'gci', 'get-item', 'gi', 'test-path', 'select-string', 'sls', 'get-filehash', 'format-hex',
+  'cat', 'head', 'tail', 'less', 'more', 'ls', 'dir', 'wc', 'stat', 'du', 'grep', 'egrep', 'fgrep', 'zgrep', 'jq',
+  'diff', 'cmp', 'md5sum', 'sha1sum', 'sha256sum', 'type', 'findstr', 'get-content', 'gc', 'get-childitem', 'gci',
+  'get-item', 'gi', 'test-path', 'select-string', 'sls', 'get-filehash', 'format-hex',
 ])
 const FIND_ACTIONS = /^-(?:exec|execdir|ok|okdir|delete|fprint0?|fprintf|fls)$/
 const reads = (program: string, words: readonly string[]): boolean => {
@@ -205,10 +163,11 @@ const FILTERS = new Set([
   'rev', 'fold', 'column', 'wc', 'head', 'tail', 'jq', 'grep', 'egrep', 'fgrep', 'findstr', 'select-string', 'sls',
 ])
 const BREAKS = /[;&<>`(){}\r\n]/
-const OUTPUT_OPTION = /^(?:-o|--(?:out|log-file|pager|pre))/i
-const BLANKS = /\s+/
-// One reader piped only into filters. joined: continuations joined, quotes kept.
-const plainRead = (joined: string, insideFolder: boolean): boolean => {
+const OUTPUT_OPTION = /^(?:-[A-Za-z]*o|--(?:o|l|pa|pr))/i // -o in a cluster (`-ro`), --o=, --pag
+const BLANKS = /[\s\u0085]+/
+// One reader piped only into filters. S1: only Bash's `\`-newline joined, so any backtick refuses.
+const plainRead = (raw: string, insideFolder: boolean): boolean => {
+  const joined = raw.replace(BACKSLASH_CONTINUATION, '').trim() // S6: a trailing line end is no second line
   if (BREAKS.test(joined)) return false
   const stages = joined.replace(HIDDEN, '').split('|')
   if (insideFolder && stages.length > 1) return false
@@ -216,7 +175,7 @@ const plainRead = (joined: string, insideFolder: boolean): boolean => {
     const [first, ...words] = stage.trim().split(BLANKS)
     const program = cmdName(first)
     if (program === '' || words.some(word => OUTPUT_OPTION.test(word))) return false
-    return at === 0 ? reads(program, words) : FILTERS.has(program) && !words.some(holdsRequestsPart)
+    return at === 0 ? reads(program, words) : FILTERS.has(program) && !words.some(word => holdsPart(word, REQUESTS_NAME))
   })
 }
 
@@ -228,15 +187,14 @@ export const requestsLine = (raw: string, cwd: string | null): string | null => 
   const budget = budgetRun(visible)
   if (budget) return budget
   const unslashed = visible.replace(BACKSLASHES, '')
-  const requestsPart = holdsRequestsPart(visible) || holdsRequestsPart(unslashed)
+  const requestsPart = holdsPart(visible, REQUESTS_NAME) || holdsPart(unslashed, REQUESTS_NAME)
   if (requestsPart && raw.length > MAX_LINE) return lineRefusal(raw)
   const insideFolder = inFolder(cwd)
-  let mentioned = insideFolder || holdsRun(visible) || holdsRun(unslashed)
-  if (!mentioned && requestsPart) {
-    const slashed = visitsRoles(visible, cwd)
-    const escaped = slashed === null ? null : visitsRoles(unslashed, cwd)
-    if (slashed === null || escaped === null) return lineRefusal(raw)
-    mentioned = slashed || escaped
-  }
-  return mentioned && !plainRead(joined, insideFolder) ? lineRefusal(raw) : null
+  const roles =
+    holdsPart(visible, ROLES_NAME) ||
+    holdsPart(unslashed, ROLES_NAME) ||
+    (cwd !== null && segmentsOf(cwd).some(segment => named(segment, ROLES_NAME)))
+  const mentioned =
+    insideFolder || holdsRun(visible) || holdsRun(unslashed) || (roles && (requestsPart || RUN_TIME.test(raw)))
+  return mentioned && !plainRead(raw, insideFolder) ? lineRefusal(raw) : null
 }
