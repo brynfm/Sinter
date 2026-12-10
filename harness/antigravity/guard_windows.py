@@ -324,13 +324,16 @@ def _cmd_programs(rest):
 
 
 # --- G5 on Windows: recursive listings and Windows paths (ported from mods/guard/hooks/drivesearch.ts) ---
+# Blind, as the mod (drivesearch.ts header): commands built at run time, aliases or functions set in a profile,
+# PowerShell splatting (`gci @options`).
 WINDOWS_SEARCHES = {'ls', 'dir', 'gci', 'get-childitem', 'where', 'tree', 'find'}
 HOME_OR_DRIVE_VARIABLE = re.compile(
     r'^(\$\{?(env:)?(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)\}?|%(USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)%)$', re.I)
 GIT_BASH_DRIVE = re.compile(r'^/(cygdrive/|mnt/)?[a-z]/*$', re.I)  # /c, /cygdrive/c, /mnt/c: a whole drive
 RECURSE = re.compile(r'^-r(e(c(u(r(s(e)?)?)?)?)?)?(:\$true)?$', re.I)  # -Recurse:$true too (j396 M2)
 DEPTH = re.compile(r'^-de(p(t(h)?)?)?(:.*)?$', re.I)  # `-Depth:N` too (j439 M1)
-POWERSHELL_PATH = re.compile(r'^-(path|pspath|literalpath|lp)$', re.I)
+# Every prefix of -Path, -PSPath, -LiteralPath; ambiguous -p, -l count too: over-refusing is safe (j439 R1)
+POWERSHELL_PATH = re.compile(r'^-(p(a(t(h)?)?)?|ps(p(a(t(h)?)?)?)?|l(i(t(e(r(a(l(p(a(t(h)?)?)?)?)?)?)?)?)?)?|lp)$', re.I)
 POWERSHELL_VALUE = re.compile(r'^-(filter|include|exclude|attributes|depth|de|dep|dept|fi|in|ex|at)$', re.I)
 CMD_SWITCH = re.compile(r'^//?[a-z?](:.*)?$', re.I)  # `/?` = help, never a root (M4)
 GLUED_SWITCHES = re.compile(r'^(//?[a-z?](:[^/]*)?){2,}$', re.I)  # cmd's `/s/b` = `/s /b` (M2)
@@ -342,21 +345,37 @@ POSIX_RECURSIVE = re.compile(r'^(-[a-zA-Z0-9]*R|--rec(u(r(s(i(v(e)?)?)?)?)?)?$)'
 
 
 def _colon(arg):
-    """`-Name:value` -> (`-Name`, value); no colon -> (arg, ''). A blank value takes the next word, as PowerShell does."""
+    """`-Name:value` -> (`-Name`, value); no colon -> (arg, '')."""
     flag, _, value = arg.partition(':')
     return flag, value.strip()
 
 
+def _flag_value(args, at):
+    """(value, index past it) of the flag at args[at]: after its colon, else the next word unless that word is a flag
+    (then none: N1)."""
+    value = _colon(args[at])[1]
+    if value:
+        return value, at + 1
+    if at + 1 < len(args) and not args[at + 1].startswith('-'):
+        return args[at + 1], at + 2
+    return None, at + 1
+
+
+def _listed(text):
+    """PowerShell's comma list `C:/,C:/Dev`: each item a root (j439 (b))."""
+    return [part for part in text.split(',') if part]
+
+
 def _depth(args):
-    """The number after `-Depth`, `-Depth:N` or `-Depth: N` (any prefix down to -de); None when absent or unreadable."""
+    """The number after `-Depth`, `-Depth:N` or `-Depth: N` (any prefix down to -de); None when absent. Unreadable
+    (`0x32`, `5kb`, none) = past any bound: fails closed (j439 (a))."""
     at = next((index for index, arg in enumerate(args) if DEPTH.match(arg)), None)
     if at is None:
         return None
-    value = _colon(args[at])[1]
     try:
-        return int(value) if value else int(args[at + 1])
-    except (IndexError, ValueError):
-        return None
+        return int(_flag_value(args, at)[0])
+    except (TypeError, ValueError):
+        return float('inf')
 
 
 def _cmd_switches(args, known=None):
@@ -389,8 +408,8 @@ def windows_search_roots(name, args, powershell, max_depth, posix=False):
         return ([arg for arg in args if not arg.startswith('-')] or ['.']) if posix_recursive(args) else None
     if name == 'where':
         at = next((index for index, arg in enumerate(args) if re.match(r'^//?r$', arg, re.I)), None)
-        found = at is not None and at + 1 < len(args) and not CMD_SWITCH.match(args[at + 1])
-        return [args[at + 1]] if found else None
+        root = None if at is None else next((arg for arg in args[at + 1:] if not arg.startswith('/')), None)
+        return None if root is None else [root]  # the first word past /r that is no switch (j439 (c))
     if name == 'tree':
         return [arg for arg in args if not arg.startswith('-') and not re.match(r'^/[fa?]$', arg, re.I)] or ['.']
     if name == 'find' or not powershell:
@@ -401,16 +420,19 @@ def windows_search_roots(name, args, powershell, max_depth, posix=False):
     if depth is None and not any(RECURSE.match(arg) for arg in args):
         return None
     roots = []
-    words = iter(args)
-    for arg in words:
-        flag, value = _colon(arg) if arg.startswith('-') else (arg, '')
+    at = 0
+    while at < len(args):
+        arg = args[at]
+        flag = _colon(arg)[0] if arg.startswith('-') else ''
         if POWERSHELL_PATH.match(flag):  # `-Path:X` too (j439 review M1)
-            roots.append(value or next(words, ''))
+            value, at = _flag_value(args, at)
+            roots.extend(_listed(value or ''))
         elif POWERSHELL_VALUE.match(flag):
-            if not value:
-                next(words, None)
-        elif not arg.startswith('-'):
-            roots.append(arg)
+            at = _flag_value(args, at)[1]
+        else:
+            if not arg.startswith('-'):
+                roots.extend(_listed(arg))
+            at += 1
     return roots or ['.']
 
 
@@ -478,15 +500,20 @@ def windows_location(argv, cwd, home, posix=False, git_bash=False):
     switch; git_bash (posix on Windows): `/c/x`, `/cygdrive/c/x`, `/mnt/c/x` = `c:/x`."""
     if program_name(argv[0], True) not in WIN_LOCATION:
         return cwd
-    words = iter(argv[1:])
+    args = argv[1:]
     target = None
-    for arg in words:
-        if POWERSHELL_PATH.match(arg):
-            target = next(words, None)
-            break
+    at = 0
+    while at < len(args):
+        arg = args[at]
+        if arg.startswith('-') and POWERSHELL_PATH.match(_colon(arg)[0]):  # `-Path:X` too (j439 R1)
+            target, at = _flag_value(args, at)
+            if target is not None:
+                break
+            continue
         if not arg.startswith('-') and (posix or not CMD_SWITCH.match(arg)):
             target = arg
             break
+        at += 1
     if target is None:
         return cwd
     text = _slashed(target)

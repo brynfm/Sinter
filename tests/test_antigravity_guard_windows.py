@@ -413,3 +413,32 @@ def test_g5_glued_known_tree_switches_at_home_refused(command):
 @pytest.mark.parametrize('command', ['dir /s /?', 'dir /s/?'])
 def test_g5_cmd_help_at_home_still_allowed(command):
     assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') is None, command
+
+
+# --- j439 re-review: R1, N1, unreadable Depth, comma lists, where's root ---
+
+@pytest.mark.parametrize('command', [
+    'gci -pa:C:@ -r', 'gci -pat:C:@ -Recurse', 'gci -li:C:@ -r', 'gci -ps:C:@ -r', 'gci -literalp:C:@ -r',  # R1
+    'gci -PsPa:C:@ -r', 'Set-Location -Path:C:@; gci -r', 'Set-Location -li:C:@; gci -r', 'cd -pa: C:@; gci -r',
+    'gci -Depth 0x32 C:@', 'gci -Depth:5kb C:@', 'gci -Recurse -Depth x C:@',  # (a) unreadable Depth fails closed
+    'gci -r C:@,C:@Dev', 'gci -r -Path:C:@,C:@Dev', 'gci -r C:@Dev,C:@', 'gci -r -Path C:@Dev,C:@',  # (b) comma lists
+    'where /r/q C:@ x', 'where /r /q C:@ x',  # (c) where's root skips switches
+])
+def test_g5_re_review_refused(command):
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') or ''), command
+
+
+@pytest.mark.parametrize('command', ['gci -Path: -r', 'gci -r -Path:', 'gci -r -Filter: -Depth:9'])
+def test_g5_blank_colon_before_a_flag_takes_no_value(command):
+    """N1: `-Path:` before a flag (or at the end) has no value: the cwd (home) is the root."""
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') or ''), command
+
+
+@pytest.mark.parametrize('command', ['where /q x', 'gci -pa:C:@Dev -r', 'gci -Depth:2 C:@', 'gci -r C:@Dev,C:@Dev@src'])
+def test_g5_re_review_allowed(command):
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') is None, command
+
+
+@pytest.mark.parametrize('command', ['Set-Location -Path:C:@Dev; gci -r', 'Set-Location -pa: C:@Dev; gci -r'])
+def test_g5_set_location_colon_path_moves_the_cwd(command):
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') is None, command

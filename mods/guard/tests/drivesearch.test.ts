@@ -294,3 +294,26 @@ describe('G5 j439 review: /? beside recursion, -Depth: N, -Path:X, ${env:X}, ls 
   test('tree /f/a at home splits into its own switches and walks home', () => expect(atHome('tree /f/a')).toContain('guard G5'))
   for (const text of ['dir /s /?', 'dir /s/?']) test(`help at home still allowed: ${text}`, () => expect(atHome(text)).toBeNull())
 })
+
+// j439 re-review: R1, N1, unreadable Depth, comma lists, where's root (test_antigravity_guard_windows.py, test_g5_re_review_*).
+describe('G5 j439 re-review: path prefixes with a colon, blank colon before a flag, unreadable Depth, where root', () => {
+  const atHome = (text: string) => judge(parse(text, 'powershell', { cwd: 'C:/Users/Robin', home: 'C:/Users/Robin' }), () => false)
+
+  const refused = ['gci -pa:C:\\ -r', 'gci -pat:C:\\ -Recurse', 'gci -li:C:\\ -r', 'gci -ps:C:\\ -r', 'gci -literalp:C:\\ -r',
+    'gci -PsPa:C:\\ -r', 'Set-Location -Path:C:\\; gci -r', 'Set-Location -li:C:\\; gci -r', 'cd -pa: C:\\; gci -r',
+    'gci -Depth 0x32 C:\\', 'gci -Depth:5kb C:\\', 'gci -Recurse -Depth x C:\\',
+    'gci -r C:\\,C:\\Dev', 'gci -r -Path:C:\\,C:\\Dev', 'gci -r C:\\Dev,C:\\', 'gci -r -Path C:\\Dev,C:\\',
+    'where /r/q C:\\ x', 'where /r /q C:\\ x']
+  for (const text of refused) test(`PowerShell refuses: ${text}`, () => expect(verdict(text, 'powershell')).toContain('guard G5'))
+
+  for (const text of ['gci -Path: -r', 'gci -r -Path:', 'gci -r -Filter: -Depth:9']) {
+    test(`a blank colon before a flag takes no value, home is the root: ${text}`, () => expect(atHome(text)).toContain('guard G5'))
+  }
+
+  for (const text of ['where /q x', 'gci -pa:C:\\Dev -r', 'gci -Depth:2 C:\\', 'gci -r C:\\Dev,C:\\Dev\\src']) {
+    test(`PowerShell allows: ${text}`, () => expect(verdict(text, 'powershell')).toBeNull())
+  }
+  for (const text of ['Set-Location -Path:C:\\Dev; gci -r', 'Set-Location -pa: C:\\Dev; gci -r']) {
+    test(`Set-Location with a colon path moves the cwd: ${text}`, () => expect(atHome(text)).toBeNull())
+  }
+})

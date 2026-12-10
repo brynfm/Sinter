@@ -2,8 +2,10 @@
 // Sinter files outlived their agents for 3-4 h and held ~30M handles; every test on the machine ran 6x slower. A tool
 // call past its timeout moves to the background and keeps running, so nothing ever ends such a search. Acts in every
 // project: the cost is the machine's. Pure. What it cannot read (a variable, a script's own walk) it lets through.
+// Blind spots (j439): a command built at run time (`iex $text`, `& $name`, `bash -c "$cmd"`), an alias or function
+// set in a profile (`function ff { gci -r C:/ }`), PowerShell splatting (`gci @options`): read as no search.
 
-import { cmdName, resolvePath, VARIABLE, type Command } from './shell.ts'
+import { cmdName, colonOf, flagValue, POWERSHELL_PATH, resolvePath, VARIABLE, type Command } from './shell.ts'
 
 const MAX_DEPTH = 3 // `find / -maxdepth 2`: a bounded look at the top of a drive stays allowed
 
@@ -42,18 +44,14 @@ const bounded = (args: string[], flag: RegExp) => {
   const at = args.findIndex(a => flag.test(a))
   return at >= 0 && Number(args[at + 1]) <= MAX_DEPTH
 }
-// `-Name:value` -> [`-Name`, value]; no colon -> [arg, '']. A blank value takes the next word, as PowerShell does.
-const colonOf = (arg: string): [string, string] => {
-  const at = arg.indexOf(':')
-  return at < 0 ? [arg, ''] : [arg.slice(0, at), arg.slice(at + 1).trim()]
-}
 // The number after a depth flag, after its colon (`-Depth:9`, j439 M1) or past a blank one (`-Depth: 9`); NaN when
-// absent or unreadable.
+// absent. Unreadable (`5kb`, none) = past any bound: fails closed (j439 (a)).
 const depthOf = (args: string[], flag: RegExp) => {
   const at = args.findIndex(a => flag.test(a))
   if (at < 0) return NaN
-  const value = colonOf(args[at])[1]
-  return value !== '' ? Number(value) : Number(args[at + 1])
+  const value = flagValue(args, at)[0]
+  const depth = value === null || value.trim() === '' ? NaN : Number(value)
+  return Number.isNaN(depth) ? Infinity : depth
 }
 // Git Bash's ls/dir recursion: -R alone or combined (-lR, -1R), --recursive down to --rec (j439 review M3).
 const POSIX_RECURSIVE = /^(-[a-zA-Z0-9]*R|--rec(u(r(s(i(v(e)?)?)?)?)?)?$)/
@@ -81,7 +79,6 @@ const findRoots = (args: string[]): string[] | null => {
   return orHere(roots)
 }
 
-const POWERSHELL_PATH = /^-(path|pspath|literalpath|lp)$/i
 const POWERSHELL_VALUE = /^-(filter|include|exclude|attributes|depth|de|dep|dept|fi|in|ex|at)$/i
 const RECURSE = /^-r(e(c(u(r(s(e)?)?)?)?)?)?(:\$true)?$/i // -Recurse:$true too
 const DEPTH = /^-de(p(t(h)?)?)?(:.*)?$/i // `-Depth:N` too (j439 M1)
@@ -97,11 +94,16 @@ const listRoots = (name: string, typed: string[], shell: Command['shell']): stri
   if (shell === 'powershell') {
     if (!recursive || depth <= MAX_DEPTH) return null
     const roots: string[] = []
-    for (let i = 0; i < args.length; i++) {
-      const [flag, value] = args[i].startsWith('-') ? colonOf(args[i]) : [args[i], '']
-      if (POWERSHELL_PATH.test(flag)) roots.push(value !== '' ? value : (args[++i] ?? '')) // `-Path:X` too (review M1)
-      else if (POWERSHELL_VALUE.test(flag)) i += value !== '' ? 0 : 1
-      else if (!args[i].startsWith('-')) roots.push(args[i])
+    for (let i = 0; i < args.length; ) {
+      const flag = args[i].startsWith('-') ? colonOf(args[i])[0] : ''
+      if (POWERSHELL_PATH.test(flag) || POWERSHELL_VALUE.test(flag)) {
+        const [value, next] = flagValue(args, i) // `-Path:X` too (review M1)
+        if (POWERSHELL_PATH.test(flag) && value !== null) roots.push(value)
+        i = next
+      } else {
+        if (!args[i].startsWith('-')) roots.push(args[i])
+        i++
+      }
     }
     return orHere(roots)
   }
@@ -149,7 +151,8 @@ const searchRoots = (cmd: Command): string[] | null => {
       const switched = cmdSwitches(args, KNOWN_SWITCHES.where)
       if (helpOnly(switched)) return null
       const at = switched.findIndex(a => /^\/\/?r$/i.test(a))
-      return at >= 0 && switched[at + 1] && !CMD_SWITCH.test(switched[at + 1]) ? [switched[at + 1]] : null
+      const root = at < 0 ? undefined : switched.slice(at + 1).find(a => !a.startsWith('/')) // past switches (j439 (c))
+      return root === undefined ? null : [root]
     }
     default:
       return null
