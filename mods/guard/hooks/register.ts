@@ -1,11 +1,11 @@
 // The guard (design §4): refuses shell commands (SHELL_TOOLS: Bash, PowerShell, Monitor) that break the shared-tree
-// rules. The judgement is command.ts (pure, given a disk; the Pi extension runs copies of it); this file wires it to
+// rules, and a file tool's write into a board's request folder (G11, requests.ts). The judgement is command.ts (pure, given a disk; the Pi extension runs copies of it); this file wires it to
 // the engine: the session's folder, home, the disk, the error log. A disk it cannot read lets the command through; a
 // crash in its own check refuses the command (crash.ts, j112). Either leaves a line in the error log.
 
 import type { EngineInterface, Register } from 'claude-code'
 import { parse, SHELL_TOOLS, type Shell } from './shell.ts'
-import { absolute, judgeCommand, judgeWalk, type GuardFs } from './command.ts'
+import { absolute, judgeCommand, judgeWalk, judgeWrite, type GuardFs } from './command.ts'
 import { registerCap } from './cap.ts'
 import { registerWorktrees } from './worktrees.ts'
 import { registerLeftovers } from './leftovers.ts'
@@ -80,6 +80,22 @@ const walkVerdict = async ($: EngineInterface, tool: string, path?: string, patt
   }
 }
 
+// G11 for the file tools (command.ts judgeWrite). Fails open on any error, the folder's read too.
+const FILE_TOOLS = [
+  { tool: 'Write', key: 'file_path' },
+  { tool: 'Edit', key: 'file_path' },
+  { tool: 'MultiEdit', key: 'file_path' },
+  { tool: 'NotebookEdit', key: 'notebook_path' },
+] as const
+const writeVerdict = async ($: EngineInterface, path: string): Promise<string | null> => {
+  try {
+    const cwd = await $.session.cwd().catch(() => null)
+    return judgeWrite(cwd, await rawHome($).catch(() => undefined), path)
+  } catch {
+    return null
+  }
+}
+
 export const register: Register = (on, options) => {
   // `agentContextCap`'s default lives in plugin.json: the engine fills it in when unset and refuses to load
   // a non-number, so the fallback only guards a host that passes no options (CIDE #2).
@@ -96,6 +112,14 @@ export const register: Register = (on, options) => {
     const deny = await walkVerdict($, 'Grep', e.path, undefined)
     return deny ? { deny } : next(e)
   }).catch(($, e, next) => next(e))
+
+  for (const { tool, key } of FILE_TOOLS) {
+    on('tool.call', { tool }, async ($, e, next) => {
+      const path = (e as Record<string, unknown>)[key]
+      const deny = typeof path === 'string' ? await writeVerdict($, path) : null
+      return deny ? { deny } : next(e)
+    }).catch(($, e, next) => next(e))
+  }
 
   // Every tool that runs a shell command (SHELL_TOOLS, D-F11); one whose shell is not stated is read as each.
   for (const { tool, shells } of SHELL_TOOLS) {

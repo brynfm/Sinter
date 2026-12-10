@@ -17,7 +17,7 @@ def test_the_copy_list_is_command_ts_crash_ts_and_their_imports():
     """crash.ts joins as a second root (j363 D2: the Pi side counts check failures as the guard does)."""
     assert copies.ROOTS == ('command.ts', 'crash.ts')
     assert copies.copy_list() == ['claudefiles.ts', 'command.ts', 'crash.ts', 'drivesearch.ts', 'envforge.ts',
-                                  'rules.ts', 'sessionsmode.ts', 'shell.ts']
+                                  'requests.ts', 'rules.ts', 'sessionsmode.ts', 'shell.ts']
 
 
 def test_pi_install_ships_exactly_the_copy_list():

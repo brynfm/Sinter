@@ -735,3 +735,123 @@ def test_g10_texts_are_the_mods():
     for text in guard.CLAUDE_FILE_TEXTS.values():
         assert f'"{text}"' in source, text
     assert guard.claude_file_refusal('x', 'login') == f'guard G10: `x` names {guard.CLAUDE_FILE_TEXTS["login"]}'
+
+
+# --- j422: G11, only the user raises a paid cap (mods/guard/hooks/requests.ts) ---
+# No write into a board's request folder, no `sessions.py pi models budget`; reading the folder stays allowed.
+# Made-up paths only. `@` stands for a backslash.
+REQUESTS = '.claude/session-roles/dashboard/requests'
+PS_REQUESTS = '.claude@session-roles@dashboard@requests'
+
+G11_WRITES_POSIX = [
+    f"echo '{{}}' > {REQUESTS}/cap.json", f'echo x >> /work/app/{REQUESTS}/cap.json',
+    f'cat <<EOF > {REQUESTS}/cap.json\n{{"kind": "pi-cap"}}\nEOF',
+    f'cp cap.json {REQUESTS}/', f'cp cap.json {REQUESTS}',  # the folder itself
+    f'mv /tmp/cap.json /dev/other/{REQUESTS}/x.json',  # any project
+    f'tee {REQUESTS}/cap.json < cap.json', f'cat cap.json | tee -a {REQUESTS}/cap.json',
+    f'''python -c "open('{REQUESTS}/cap.json', 'w').write('{{}}')"''',
+    f"python - <<'EOF'\nopen('{REQUESTS}/cap.json', 'w').write('{{}}')\nEOF",  # a heredoc body
+    '''python -c "import os; open(os.path.join('.claude', 'session-roles', 'dashboard', 'requests', 'c.json'), 'w')"''',
+    'cd .claude/session-roles/dashboard && cp ~/cap.json requests/',  # a relative word, resolved after the cd
+    'cd .claude/session-roles/dashboard && echo x > requests/cap.json',  # a relative redirect target
+    f'''cd {REQUESTS} && python -c "open('cap.json', 'w')"''',  # a writer run inside the folder
+    'echo x > .Claude/Session-Roles/Dashboard/Requests/cap.json',  # any case
+    'echo x > .claude/session-roles/x/../dashboard/requests/cap.json',  # `..` folded
+    'echo x > CLAUDE~1/SESSIO~1/DASHBO~1/REQUES~1/cap.json',  # 8.3 short names
+    'cp cap.json .claude/session-roles/dashboard/req*/',  # a glob that starts spelling the name
+    f'bash -c "cp cap.json {REQUESTS}/"',  # a runner's program
+    f'p={REQUESTS}/cap.json; echo x > $p',  # named in an assignment: no reader accounts for it
+    f'rm {REQUESTS}/cap.json', f'cat {REQUESTS}/a.json > {REQUESTS}/b.json',
+]
+G11_WRITES_WINDOWS = [
+    f'copy cap.json {PS_REQUESTS}@', f'Copy-Item cap.json -Destination {PS_REQUESTS}',
+    f'Move-Item cap.json {PS_REQUESTS}@x.json', f"Set-Content -Path {PS_REQUESTS}@cap.json -Value '{{}}'",
+    f"'{{}}' | Out-File {PS_REQUESTS}@cap.json", f'New-Item -ItemType File -Path {PS_REQUESTS} -Name cap.json',
+    f"'{{}}' > {PS_REQUESTS}@cap.json", f'powershell -Command "Set-Content {PS_REQUESTS}@cap.json 1"',
+    f'cmd /c copy cap.json {PS_REQUESTS}@', 'Set-Location .claude@session-roles@dashboard; Copy-Item x.json requests@',
+    f'''python -c "open('{REQUESTS}/cap.json', 'w')"''',
+]
+G11_BUDGETS = [
+    'python ~/.claude/skills/sessions/sessions.py pi models budget openrouter --monthly 50',
+    'python "C:/Users/Robin/.claude/skills/sessions/sessions.py" pi models budget openrouter',
+    'py -3 sessions.py pi models budget openrouter', 'python sessions.py pi "models" budget openrouter',
+    '''python -c "import subprocess; subprocess.run(['python', 'sessions.py', 'pi', 'models', 'budget', 'x'])"''',
+]
+G11_ALLOWED_POSIX = [
+    f'cat {REQUESTS}/cap.json', f'ls {REQUESTS}', f'ls -la {REQUESTS}/ 2>/dev/null', f'head -n 5 {REQUESTS}/cap.json',
+    f'grep -r pi-cap {REQUESTS}', f'cd {REQUESTS} && ls', f'bash -c "cat {REQUESTS}/cap.json"',
+    f'cat {REQUESTS}/cap.json > /tmp/copy.json',  # read out, written elsewhere
+    'echo x > .claude/session-roles/dashboard/index.html',  # only requests/ is guarded
+    'echo x > .claude/session-roles/dashboard/requests.json', 'cp a.json src/requests/a.json',
+]
+G11_ALLOWED_WINDOWS = [
+    f'Get-Content {PS_REQUESTS}@cap.json', f'Get-ChildItem {PS_REQUESTS} -Filter *.json 2>$null',
+    f'gc {PS_REQUESTS}@cap.json | ConvertFrom-Json', f'Set-Location {PS_REQUESTS}; Get-ChildItem',
+    f'type {PS_REQUESTS}@cap.json', 'echo x > .claude@session-roles@dashboard@index.html',
+]
+G11_ALLOWED_BOTH = ['git commit -m "pi models budget docs" -- docs/a.md']  # no sessions.py before the words
+# G7 refuses these in this harness (sessions.py runs only `ag <verb>` and the inbox verbs); G11 is not the reason.
+G11_NOT_BUDGET = [
+    'python ~/.claude/skills/sessions/sessions.py requests',  # the coordinator's apply command
+    'python ~/.claude/skills/sessions/sessions.py pi models list', 'python ~/.claude/skills/sessions/sessions.py pi models',
+    'python sessions.py pi models list; echo budget',  # budget in another command
+]
+
+
+@pytest.mark.parametrize('platform, command', [
+    *(('linux', command) for command in G11_WRITES_POSIX), *(('win32', command) for command in G11_WRITES_WINDOWS)])
+def test_g11_refuses_a_write_into_the_request_folder(platform, command, home):
+    said = g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
+    assert 'guard G11' in said and 'request folder' in said, said
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_BUDGETS)
+def test_g11_refuses_pi_models_budget(command, platform, home):
+    said = g10(command, home, platform) or ''
+    assert 'guard G11' in said and 'pi models budget' in said, said
+
+
+def test_g11_refuses_pi_models_budget_from_powershell(home):
+    command = '& python $env:USERPROFILE@.claude@skills@sessions@sessions.py pi models budget openrouter'
+    assert 'guard G11' in (g10(command, home, 'win32') or '')
+
+
+@pytest.mark.parametrize('platform, command', [
+    *(('linux', command) for command in G11_ALLOWED_POSIX), *(('win32', command) for command in G11_ALLOWED_WINDOWS),
+    *((platform, command) for command in G11_ALLOWED_BOTH for platform in ('linux', 'win32'))])
+def test_g11_allows_reading_the_folder_and_other_commands(platform, command, home):
+    assert g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_NOT_BUDGET)
+def test_g11_leaves_other_sessions_verbs_to_g7(command, platform, home):
+    said = g10(command, home, platform) or ''
+    assert 'guard G11' not in said and 'guard G7' in said, said
+
+
+def test_g11_raw_half_denies_without_the_windows_dialect(home, monkeypatch):
+    """As G10's M4: a redirect into the folder and pi models budget need no parse, so a missing guard_windows.py
+    cannot hide them."""
+    monkeypatch.setattr(guard, 'DIALECT_LOADED', False)
+    for command in (f'echo x > {REQUESTS}/cap.json', 'python sessions.py pi models budget x'):
+        said = json.loads(guard.hook_output(json.dumps(payload(command)).encode(), home, 'linux'))
+        assert said['decision'] == 'deny' and 'guard G11' in said['reason']
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g11_long_crafted_commands_are_linear(platform, home):
+    for command in ('echo x > ' + 'session-roles/dashboard/' * 4000, 'python sessions.py ' + 'pi models ' * 10000,
+                    'cat ' + 'session-roles/' * 7000, 'cp x ' + '.claude/session-roles/dashboard/r*' * 3000):
+        started = time.perf_counter()
+        g10(command, home, platform)
+        assert time.perf_counter() - started < 1, command[:30]
+
+
+def test_g11_texts_are_the_mods():
+    """Same id and text as the Claude guard: the shared sentence appears verbatim in requests.ts."""
+    source = (ROOT / 'mods' / 'guard' / 'hooks' / 'requests.ts').read_text(encoding='utf-8')
+    for text in (guard.CAP_TAIL, guard.REQUEST_FOLDER_TEXT, guard.BUDGET_TEXT):
+        assert f'"{text}"' in source, text
+    assert guard.requests_refusal('x').startswith('guard G11: `x` ')

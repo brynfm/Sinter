@@ -1,0 +1,200 @@
+import type { On } from 'claude-code'
+import { describe, expect, mock, test } from 'claude-code/testing'
+import { judgeCommand, type GuardFs, type Shell } from '../hooks/command.ts'
+
+// G11 (j422): a paid spending cap is raised only by the user. A model may not write into a board's request folder
+// (`.claude/session-roles/dashboard/requests/`, where the board's Set cap control drops a `pi-cap` request) nor run
+// `sessions.py pi models budget`. Reading the folder stays allowed. Made-up paths only: the rule reads text, never the
+// disk. `@` stands for a backslash: none in this file's text.
+const BACKSLASH = String.fromCharCode(92)
+const NEWLINE = String.fromCharCode(10)
+const win = (text: string) => text.split('@').join(BACKSLASH)
+const nothing: GuardFs = {
+  exists: async () => false,
+  stat: async path => {
+    throw new Error(`ENOENT ${path}`)
+  },
+  read: async path => {
+    throw new Error(`ENOENT ${path}`)
+  },
+}
+const HOME = win('C:@Users@Robin')
+const judged = (command: string, shell: Shell = 'bash', cwd: string = 'C:/Work/App') =>
+  judgeCommand(nothing, cwd, HOME, win(command), shell, () => {})
+
+type Case = [string, Shell?, string?] // command, shell (bash), cwd (C:/Work/App)
+const REQUESTS = '.claude/session-roles/dashboard/requests'
+const PS_REQUESTS = '.claude@session-roles@dashboard@requests'
+
+const WRITES: Case[] = [
+  [`echo '{}' > ${REQUESTS}/cap.json`],
+  [`echo x >> C:/Work/App/${REQUESTS}/cap.json`],
+  [[`cat <<EOF > ${REQUESTS}/cap.json`, '{"kind": "pi-cap"}', 'EOF'].join(NEWLINE)],
+  [`cp cap.json ${REQUESTS}/`],
+  [`cp cap.json ${REQUESTS}`], // the folder itself
+  [`mv /tmp/cap.json C:/Dev/Other/${REQUESTS}/x.json`], // any project
+  [`tee ${REQUESTS}/cap.json < cap.json`],
+  [`cat cap.json | tee -a ${REQUESTS}/cap.json`],
+  [`copy cap.json ${PS_REQUESTS}@`, 'powershell'],
+  [`Copy-Item cap.json -Destination ${PS_REQUESTS}`, 'powershell'],
+  [`Move-Item cap.json ${PS_REQUESTS}@x.json`, 'powershell'],
+  [`Set-Content -Path ${PS_REQUESTS}@cap.json -Value '{}'`, 'powershell'],
+  [`'{}' | Out-File ${PS_REQUESTS}@cap.json`, 'powershell'],
+  [`New-Item -ItemType File -Path ${PS_REQUESTS} -Name cap.json`, 'powershell'],
+  [`'{}' > ${PS_REQUESTS}@cap.json`, 'powershell'],
+  [`python -c "open('${REQUESTS}/cap.json', 'w').write('{}')"`],
+  [['python - <<' + "'EOF'", `open('${REQUESTS}/cap.json', 'w').write('{}')`, 'EOF'].join(NEWLINE)], // a heredoc body
+  [`python -c "import os; open(os.path.join('.claude', 'session-roles', 'dashboard', 'requests', 'cap.json'), 'w')"`],
+  [`python -c "from pathlib import Path; (Path('.claude/session-roles/dashboard') / 'requests' / 'c.json').write_text('1')"`],
+  ['cd .claude/session-roles/dashboard && cp ~/cap.json requests/'], // a relative word, resolved after the cd
+  ['cd .claude/session-roles/dashboard && echo x > requests/cap.json'], // a relative redirect target
+  [`cd ${REQUESTS} && python -c "open('cap.json', 'w')"`], // a writer run inside the folder
+  ['echo x > .Claude/Session-Roles/Dashboard/Requests/cap.json'], // any case
+  ['echo x > .claude/session-roles/x/../dashboard/requests/cap.json'], // `..` folded
+  ['echo x > CLAUDE~1/SESSIO~1/DASHBO~1/REQUES~1/cap.json'], // 8.3 short names
+  ['cp cap.json .claude/session-roles/dashboard/req*/'], // a glob that starts spelling the name
+  [`bash -c "cp cap.json ${REQUESTS}/"`], // a runner's program
+  [`powershell -Command "Set-Content ${PS_REQUESTS}@cap.json 1"`, 'powershell'],
+  [`p=${REQUESTS}/cap.json; echo x > $p`], // named in an assignment: no reader accounts for it
+  [`rm ${REQUESTS}/cap.json`], // a pending request is the user's
+  [`cat ${REQUESTS}/a.json > ${REQUESTS}/b.json`], // a reader whose output lands there
+]
+
+const BUDGETS: Case[] = [
+  ['python ~/.claude/skills/sessions/sessions.py pi models budget openrouter --monthly 50'],
+  ['python "C:/Users/Robin/.claude/skills/sessions/sessions.py" pi models budget openrouter'],
+  ['py -3 sessions.py pi models budget openrouter'],
+  ['./sessions.py pi models budget openrouter'],
+  ['& python $env:USERPROFILE@.claude@skills@sessions@sessions.py pi models budget openrouter', 'powershell'],
+  ['python sessions.py pi "models" budget openrouter'],
+  [`python -c "import subprocess; subprocess.run(['python', 'sessions.py', 'pi', 'models', 'budget', 'x'])"`],
+  ['bash -c "python sessions.py pi models budget openrouter"'],
+]
+
+const ALLOWED: Case[] = [
+  [`cat ${REQUESTS}/cap.json`],
+  [`ls ${REQUESTS}`],
+  [`ls -la ${REQUESTS}/ 2>/dev/null`],
+  [`head -n 5 ${REQUESTS}/cap.json`],
+  [`grep -r pi-cap ${REQUESTS}`],
+  [`Get-Content ${PS_REQUESTS}@cap.json`, 'powershell'],
+  [`Get-ChildItem ${PS_REQUESTS} -Filter *.json 2>$null`, 'powershell'],
+  [`gc ${PS_REQUESTS}@cap.json | ConvertFrom-Json`, 'powershell'],
+  [`cd ${REQUESTS} && ls`],
+  [`Set-Location ${PS_REQUESTS}; Get-ChildItem`, 'powershell'],
+  [`bash -c "cat ${REQUESTS}/cap.json"`],
+  [`cat ${REQUESTS}/cap.json > /tmp/copy.json`], // read out, written elsewhere
+  ['echo x > .claude/session-roles/dashboard/index.html'], // only requests/ is guarded
+  ['echo x > .claude/session-roles/dashboard/requests.json'], // a longer, different name
+  ['cp a.json src/requests/a.json'],
+  ['python ~/.claude/skills/sessions/sessions.py requests'], // the coordinator's apply command
+  ['python ~/.claude/skills/sessions/sessions.py pi models list'],
+  ['python ~/.claude/skills/sessions/sessions.py pi models'],
+  ['python sessions.py pi models list; echo budget'], // budget in another command
+  ['git commit -m "pi models budget docs" -- docs/a.md'], // no sessions.py before the words
+]
+
+const judgedCase = ([command, shell, cwd]: Case) => judged(command, shell, cwd)
+
+describe('G11: only the user raises a paid cap', () => {
+  for (const item of WRITES) {
+    test(`refuses a write into the request folder: ${JSON.stringify(item)}`, async () => {
+      const said = (await judgedCase(item)) ?? ''
+      expect(said).toContain('guard G11')
+      expect(said).toContain('request folder')
+    })
+  }
+  for (const item of BUDGETS) {
+    test(`refuses pi models budget: ${JSON.stringify(item)}`, async () => {
+      const said = (await judgedCase(item)) ?? ''
+      expect(said).toContain('guard G11')
+      expect(said).toContain('pi models budget')
+    })
+  }
+  for (const item of ALLOWED) {
+    test(`allows: ${JSON.stringify(item)}`, async () => expect(await judgedCase(item)).toBeNull())
+  }
+})
+
+test('G11: a parse that throws still meets the raw half (a redirect into the folder, pi models budget)', async () => {
+  const broken = () => {
+    throw new Error('parse broke')
+  }
+  const raw = (command: string) => judgeCommand(nothing, 'C:/Work/App', HOME, command, 'bash', () => {}, broken)
+  expect((await raw(`echo x > ${REQUESTS}/cap.json`)) ?? '').toContain('guard G11')
+  expect((await raw('python sessions.py pi models budget x')) ?? '').toContain('guard G11')
+})
+
+test('G11: long crafted commands are judged in linear time', async () => {
+  for (const command of [
+    'echo x > ' + 'session-roles/dashboard/'.repeat(4000),
+    'python sessions.py ' + 'pi models '.repeat(10000),
+    'cat ' + 'session-roles/'.repeat(7000),
+    'cp x ' + '.claude/session-roles/dashboard/r*'.repeat(3000),
+  ]) {
+    const started = Date.now()
+    await judged(command)
+    expect(Date.now() - started).toBeLessThan(1000)
+  }
+})
+
+test('G11 text: who raises a cap and where; nothing to work around', async () => {
+  for (const said of [await judged(`cp cap.json ${REQUESTS}/`), await judged('python sessions.py pi models budget x')]) {
+    expect(said ?? '').toContain('A paid spending cap is raised only by the user')
+    expect(said ?? '').toContain("the board's Set cap control or their own terminal")
+    expect(said ?? '').toContain('nothing to work around')
+  }
+})
+
+// The file tools: the test's hooks sit beneath the guard; reaching the tool means the guard let the call through.
+const FILE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'] as const
+const world = (on: On) => {
+  const seen: string[] = []
+  mock.env(on, { USERPROFILE: HOME })
+  on('session.cwd', () => ({ value: 'C:/Work/App' }))
+  for (const tool of FILE_TOOLS) {
+    on('tool.call', { tool } as never, (($: unknown, e: { file_path?: string; notebook_path?: string }) => {
+      seen.push(`${tool} ${e.file_path ?? e.notebook_path}`)
+      return { deny: 'reached the tool' }
+    }) as never)
+  }
+  return seen
+}
+const fileCall = ($: { tool: { call: (e: never) => Promise<unknown> } }, tool: string, path: string) => {
+  const key = tool === 'NotebookEdit' ? 'notebook_path' : 'file_path'
+  return $.tool.call({ tool, [key]: path, content: '{}', old_string: 'a', new_string: 'b', edits: [], new_source: '' } as never) as Promise<{
+    deny?: string
+  }>
+}
+
+describe('G11 for the file tools', () => {
+  test('a write into any request folder is refused and never reaches the tool', async ($, on) => {
+    const seen = world(on)
+    for (const tool of FILE_TOOLS) {
+      for (const path of [
+        `C:/Work/App/${REQUESTS}/cap.json`,
+        `${REQUESTS}/cap.json`, // relative: against the session's folder
+        win(`C:@Dev@Other@${PS_REQUESTS}@cap.json`),
+        'C:/Work/App/.claude/session-roles/dashboard/x/../requests/cap.json',
+        'c:/work/app/.CLAUDE/SESSION-ROLES/DASHBOARD/REQUESTS/cap.json',
+        'C:/Work/App/.claude/session-roles/dashboard/requests',
+      ]) {
+        const said = (await fileCall($, tool, path)).deny ?? ''
+        expect(said).toContain('guard G11')
+      }
+    }
+    expect(seen).toEqual([])
+  })
+
+  test('other dashboard files and other requests folders reach the tool', async ($, on) => {
+    const seen = world(on)
+    await fileCall($, 'Write', 'C:/Work/App/.claude/session-roles/dashboard/index.html')
+    await fileCall($, 'Edit', 'C:/Work/App/src/requests/handler.ts')
+    await fileCall($, 'Write', `C:/Work/App/${REQUESTS}/../board.json`)
+    expect(seen).toEqual([
+      'Write C:/Work/App/.claude/session-roles/dashboard/index.html',
+      'Edit C:/Work/App/src/requests/handler.ts',
+      `Write C:/Work/App/${REQUESTS}/../board.json`,
+    ])
+  })
+})

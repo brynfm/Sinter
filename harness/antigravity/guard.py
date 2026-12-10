@@ -11,7 +11,8 @@ case) by assignment, export, unset, env -i/-u, $env:, set, Remove-Item/Set-Item 
 agent that drops its ANTIGRAVITY_ variables would pass the sessions.py caller check); G9 (D8) no agentapi, no agy
 beyond --version/--help, on every platform: agentapi is reachable from the agent's shell. G10 (j415) no command
 naming Claude's login file, history or account file (port of mods/guard/hooks/claudefiles.ts; its raw half needs
-no parse and no guard_windows.py, judged first in hook_output).
+no parse and no guard_windows.py, judged first in hook_output). G11 (j422) no write into a board's request folder, no
+`sessions.py pi models budget` (port of mods/guard/hooks/requests.ts; raw half as G10's).
 Allow on doubt: anything unparsed, unknown or unreadable (variables, scripts' own walks, heredoc bodies) passes."""
 import importlib.util
 import json
@@ -594,6 +595,161 @@ def claude_words_refusal(argv, cwd, home):
     return None
 
 
+# G11 (j422): only the user raises a paid cap. Port of mods/guard/hooks/requests.ts: same matching, same text. No write
+# into a board's request folder (.claude/session-roles/dashboard/requests/), no `sessions.py pi models budget`; reading
+# the folder stays allowed. Not allow-on-doubt: a mention of the folder no reader accounts for refuses, an unparsed line
+# included.
+CAP_TAIL = ("A paid spending cap is raised only by the user, from the board's Set cap control or their own terminal; "
+            "nothing to work around.")
+REQUEST_FOLDER_TEXT = ("writes into a board's request folder (.claude/session-roles/dashboard/requests/), where a Set cap "
+                       "request raises a paid spending cap.")
+BUDGET_TEXT = "runs `sessions.py pi models budget`, which sets a paid spending cap."
+_REQUEST_NAMES = (('session-roles', re.compile(r'^sessio~\d+\Z')), ('dashboard', re.compile(r'^dashbo~\d+\Z')),
+                  ('requests', re.compile(r'^reques~\d+\Z')))  # the folder's last names, each with its 8.3 name
+_PATH_STOPS = re.compile(r'[/\\=:]+')
+_STOPS_KEPT = re.compile(f'({_PIECE_STOPS.pattern})')
+_COMMAND_STOPS = re.compile(r'[;|&\r\n]+')
+_BUDGET_WORDS = ('pi', 'models', 'budget')
+_WORD_CHAR = re.compile(r'\w', re.ASCII)
+_SESSIONS_SHORT = re.compile(r'(?:^|[/\\])sessio~\d+\.py\Z')
+_READERS = frozenset({
+    'cat', 'head', 'tail', 'less', 'more', 'ls', 'dir', 'wc', 'stat', 'du', 'grep', 'egrep', 'fgrep', 'zgrep', 'ag',
+    'ack', 'jq', 'diff', 'cmp', 'md5sum', 'sha1sum', 'sha256sum', 'type', 'findstr', 'get-content', 'gc',
+    'get-childitem', 'gci', 'get-item', 'gi', 'test-path', 'select-string', 'sls', 'get-filehash', 'format-hex'})
+_FIND_ACTIONS = re.compile(r'^-(?:exec|execdir|ok|okdir|delete|fprint0?|fprintf|fls)\Z')
+_NAVIGATION = frozenset({'cd', 'chdir', 'pushd', 'popd', 'sl', 'set-location', 'push-location', 'pop-location'})
+_RUNNERS = frozenset({'bash', 'sh', 'zsh', 'dash', 'ksh', 'cmd', 'eval', 'powershell', 'pwsh', 'invoke-expression',
+                      'iex', 'start-process', 'saps', 'start', 'wsl', 'su', 'env'})  # their programs: own commands
+
+
+def requests_refusal(shown):
+    return f'guard G11: `{shown}` {REQUEST_FOLDER_TEXT} {CAP_TAIL}'
+
+
+def _request_named(segment, name, short):
+    lower = segment.lower()
+    return (lower == name or bool(short.match(lower))
+            or (bool(_WILDCARD.search(lower)) and lower[:1] == name[0] and _glob_matches(lower, name)))
+
+
+def _request_segments(text):
+    return [part for part in _PATH_STOPS.split(_folded(text)) if part]
+
+
+def _mention_ends(segments_):
+    """Where each run of the folder's three names ends in segments_."""
+    size = len(_REQUEST_NAMES)
+    return [at + size - 1 for at in range(len(segments_) - size + 1)
+            if all(_request_named(segments_[at + offset], *_REQUEST_NAMES[offset]) for offset in range(size))]
+
+
+def _in_request_folder(path):
+    return path is not None and bool(_mention_ends(_request_segments(path)))
+
+
+def _request_pieces(command):
+    """G10's pieces, each with whether the stop before it holds `>` (a redirect target)."""
+    parts = _STOPS_KEPT.split(_HIDDEN.sub('', _CONTINUATION.sub('', command)))
+    return [(parts[at], at > 0 and '>' in parts[at - 1]) for at in range(0, len(parts), 2) if parts[at]]
+
+
+def _trimmed(word):
+    start, end = 0, len(word)
+    while start < end and not _WORD_CHAR.match(word[start]):
+        start += 1
+    while end > start and not _WORD_CHAR.match(word[end - 1]):
+        end -= 1
+    return word[start:end].lower()
+
+
+def _sessions_script(word):
+    if not word.endswith('sessions.py'):
+        return bool(_SESSIONS_SHORT.search(word))
+    before = len(word) - len('sessions.py')
+    return before == 0 or word[before - 1] in '/\\'
+
+
+def _budget_run(visible):
+    """`pi models budget` after `sessions.py`, in one command (up to `;`, `|`, `&` or a line end); linear."""
+    for line in _COMMAND_STOPS.split(visible):
+        wanted = -1  # no sessions.py yet; then the index of the next budget word
+        for word in _PIECE_STOPS.split(line):
+            bare = _trimmed(word)
+            if wanted < 0:
+                wanted = 0 if _sessions_script(bare) else -1
+            elif bare == _BUDGET_WORDS[wanted]:
+                wanted += 1
+                if wanted == len(_BUDGET_WORDS):
+                    return f'guard G11: `{line.strip()}` {BUDGET_TEXT} {CAP_TAIL}'
+    return None
+
+
+def requests_text_refusal(command):
+    """G11's raw half: pi models budget; a redirect whose target names the folder. Needs no parse."""
+    budget = _budget_run(_HIDDEN.sub('', _CONTINUATION.sub('', command)))
+    if budget:
+        return budget
+    return next((requests_refusal(text) for text, redirected in _request_pieces(command)
+                 if redirected and _in_request_folder(text)), None)
+
+
+def _reads(program, words):
+    if program == 'find':
+        return not any(_FIND_ACTIONS.search(word) for word in words)
+    if program == 'rg':
+        return not any(word.startswith('--pre') for word in words)
+    return program in _READERS
+
+
+def _request_commands(parsed, cwd, home, windows, depth=0):
+    """[(argv, folder)]: each command with the folder it runs in (cd, Set-Location followed); a runner's program
+    parsed in its own dialect, twice deep at most, as session_refusal does."""
+    found = []
+    for argv, _ in parsed or []:
+        if not argv:
+            continue
+        found.append((argv, cwd))
+        if depth < 2 and not (windows and program_name(argv[0], True) in TEXT_COMMANDS):
+            for program, dialect in (windows_programs(argv) if windows else _shell_programs(argv)):
+                inner = _windows_parse(program, dialect == 'cmd') if dialect else segments(program)
+                found.extend(_request_commands(inner, cwd, home, bool(dialect), depth + 1))
+        cwd = windows_location(argv, cwd, home)
+    return found
+
+
+def requests_words_refusal(command, parsed, cwd, home, windows):
+    """G11's words half: each mention of the folder in the raw text (across pieces too) must be a word of a reader or
+    a cd; any other command naming it (resolved against its folder) or run inside it refuses; a redirect target is
+    resolved against each folder the line runs in. parsed None (unparsed): nothing accounted."""
+    pieces = _request_pieces(command)
+    owners, segments_ = [], []
+    for index, (text, _) in enumerate(pieces):
+        for segment in _request_segments(text):
+            segments_.append(segment)
+            owners.append(index)
+    mentioned = [pieces[owners[end]][0] for end in _mention_ends(segments_)]
+    folders = [cwd] if cwd else []
+    accounted = 0
+    for argv, folder in _request_commands(parsed, cwd, home, windows):
+        if folder and folder not in folders:
+            folders.append(folder)
+        program, words = _program(argv[0]), argv[1:]
+        if program in _NAVIGATION or _reads(program, words):
+            accounted += len(_mention_ends([segment for word in words for segment in _request_segments(word)]))
+            continue
+        if _in_request_folder(folder):
+            return requests_refusal(' '.join(argv))
+        if program in _RUNNERS:
+            continue
+        for word in words:
+            if _in_request_folder(word) or _in_request_folder(_resolved(word, folder, home)):
+                return requests_refusal(word)
+    for text, redirected in pieces:
+        if redirected and any(_in_request_folder(_resolved(text, folder, home)) for folder in folders):
+            return requests_refusal(text)
+    return requests_refusal(mentioned[0]) if len(mentioned) > accounted else None
+
+
 SHELL_RUNNERS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell', 'su'}
 SHELL_COMMAND_FLAG = re.compile(r'^(-[a-zA-Z]*c[a-zA-Z]*|--command|-Command)$')
 VERB_WORD = re.compile(r'^[a-z][a-z0-9-]*$')
@@ -772,18 +928,19 @@ def session_refusal(argv, depth=0, windows=False, scope=None, piped=False, place
 def judge(payload, home, platform='linux'):
     """Deny text for the payload's command, or None. home = posix string. platform 'win32' = PowerShell/cmd rules,
     cd/Set-Location followed across segments (G10 follows cd on POSIX too); anything else = POSIX shell rules. Both:
-    G1, G5, G7, G8, G9, G10."""
+    G1, G5, G7, G8, G9, G10, G11."""
     found = command_of(payload)
     if found is None:
         return None
     command, cwd = found
-    named = claude_text_refusal(command, home)  # G10: raw text, before any parse
+    named = claude_text_refusal(command, home) or requests_text_refusal(command)  # G10, G11: raw text, before any parse
     if named:
         return named
     windows = platform == 'win32'
     parsed = _windows_parse(command) if windows else segments(command)
+    origin = cwd  # G11 follows cd itself
     if parsed is None:
-        return None
+        return requests_words_refusal(command, None, origin, home, windows)
     previous = []
     scope = WindowsScope()
     here = cwd  # G10's folder on POSIX: cd followed (G5 keeps the payload's cwd there)
@@ -804,7 +961,7 @@ def judge(payload, home, platform='linux'):
         previous = argv
         if text:
             return text
-    return None
+    return requests_words_refusal(command, parsed, origin, home, windows)
 
 
 STATE_NAME = 'sinter'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
@@ -841,11 +998,11 @@ def main(stdin_text, home, platform=sys.platform):
 
 
 def _raw_claude_refusal(text, home):
-    """M4: G10's raw half alone (json, command_of, re), so a missing guard_windows.py (F1) or a parse crash cannot
-    hide the file; any error -> None."""
+    """M4: G10's and G11's raw halves alone (json, command_of, re), so a missing guard_windows.py (F1) or a parse
+    crash cannot hide the file, the request folder or pi models budget; any error -> None."""
     try:
         found = command_of(json.loads(text))
-        return claude_text_refusal(found[0], home.as_posix()) if found else None
+        return (claude_text_refusal(found[0], home.as_posix()) or requests_text_refusal(found[0])) if found else None
     except Exception:
         return None
 

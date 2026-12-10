@@ -14,7 +14,9 @@ handing each other work).
   (`--model opus`): run on Fable, it bills usage credits without asking. The model must be written out: a
   `--model $VAR` is refused as unreadable. In every project it refuses a shell command naming Claude's login file
   (`.credentials.json`), its conversation history or `~/.claude.json`: the machine's Read deny covers only the Read
-  tool. When a subagent reports, it stops any background command that agent
+  tool. In every project it refuses a model's write into a board's request folder
+  (`.claude/session-roles/dashboard/requests/`, by a file tool or the shell) and `sessions.py pi models budget`: only
+  you raise a paid spending cap, from the board's Set cap control or your own terminal. When a subagent reports, it stops any background command that agent
   left running. It also caps each subagent's context in every project: past 80% of the cap the agent is told its context, at the cap its tool calls are refused and it reports (option
   `agentContextCap`; a brief's `Context cap: Nk` line overrides it). After each Agent call of the main conversation
   it tells the controller when agent worktrees (`.claude/worktrees/agent-*`) have nothing unmerged, are removable,

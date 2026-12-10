@@ -47,9 +47,9 @@ const WHAT: Record<ClaudeFile, string> = {
 export const claudeFileRefusal = (shown: string, kind: ClaudeFile): string =>
   `guard G10: \`${shown}\` names ${WHAT[kind]}`
 
-const CONTINUATION = /(?:\\|`)\r?\n/g
-const HIDDEN = /['"`^]/g // quotes, backticks, cmd's caret escape (`.cred^entials`)
-const PIECE_STOPS = /[\s;|&<>(),]+/
+export const CONTINUATION = /(?:\\|`)\r?\n/g
+export const HIDDEN = /['"`^]/g // quotes, backticks, cmd's caret escape (`.cred^entials`)
+export const PIECE_STOPS = /[\s;|&<>(),]+/
 const SEP = String.raw`[/\\]+`
 const SEGMENT = String.raw`[^/\\]+`
 const END = String.raw`(?![^/\\])` // the name ends its segment
@@ -103,7 +103,7 @@ const HOME_WORD = new RegExp(
   String.raw`(?<![\w.\-~])~(?![\w.\-~])|\$\{?(?:env:)?(?:HOME|USERPROFILE|HOMEPATH)\}?|%(?:USERPROFILE|HOMEPATH)%|expanduser|Path\.home|homedir|GetFolderPath`,
   'i',
 )
-const WILDCARD = /[*?[]/
+export const WILDCARD = /[*?[]/
 const SEPARATOR = /[/\\]/
 const LEADING_SEPARATORS = /^[/\\]+/
 const BARE_WORD = /^[\w-]+$/ // no dot or slash: a verb or a filter (`git log -- history`), not read as a path (M6)
@@ -126,7 +126,7 @@ const homePatterns = (home = ''): HomePatterns => {
   return made
 }
 
-const folded = (path: string): string => {
+export const folded = (path: string): string => {
   let text = path.replace(DOT, '')
   for (let next = text.replace(PARENT, ''); next !== text; next = text.replace(PARENT, '')) text = next
   return text
@@ -184,7 +184,7 @@ const globToken = (part: string): GlobToken => {
     return hit !== negated
   }
 }
-const globMatches = (glob: string, name: string): boolean => {
+export const globMatches = (glob: string, name: string): boolean => {
   const tokens = globParts(glob.toLowerCase()).map(globToken)
   const text = name.toLowerCase()
   let token = 0
@@ -268,7 +268,7 @@ export const claudeText = (raw: string, home?: string): string | null => {
 }
 
 // `word` as an absolute path, a wildcard in its last segment kept (`*.json` in the folder it runs in); null: unknown.
-const resolved = (dir: string | null, word: string, home?: string): string | null => {
+export const resolved = (dir: string | null, word: string, home?: string): string | null => {
   const cut = Math.max(word.lastIndexOf('/'), word.lastIndexOf('\\'))
   const last = word.slice(cut + 1)
   if (!WILDCARD.test(last)) return resolvePath(dir, word, home)

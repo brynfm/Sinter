@@ -1,7 +1,7 @@
 {
   "name": "guard",
   "version": "0.1.0",
-  "description": "Refuses shell commands that break the shared-tree rules: python with no program, a search over a whole drive and claude without an explicit non-Fable --model (from a tool call every run is headless) and a shell command naming Claude's login file, history or account file anywhere; sweeping git add, pathless commits and tree-wide restores in projects set up for /sessions. Caps each subagent's context: tells it at 80% of its cap, refuses its tool calls at the cap. Tells the main session once at 90% of its autoCompactWindow to rewrite handoff.md. Stops the background commands a subagent left running when it reports. After an Agent call, names agent worktrees that have nothing unmerged, are removable, kept a day or too many.",
+  "description": "Refuses shell commands that break the shared-tree rules: python with no program, a search over a whole drive and claude without an explicit non-Fable --model (from a tool call every run is headless) and a shell command naming Claude's login file, history or account file anywhere, and a model's write into a board's request folder or pi models budget (only the user raises a paid cap); sweeping git add, pathless commits and tree-wide restores in projects set up for /sessions. Caps each subagent's context: tells it at 80% of its cap, refuses its tool calls at the cap. Tells the main session once at 90% of its autoCompactWindow to rewrite handoff.md. Stops the background commands a subagent left running when it reports. After an Agent call, names agent worktrees that have nothing unmerged, are removable, kept a day or too many.",
   "author": {
     "name": "Sinter"
   },
