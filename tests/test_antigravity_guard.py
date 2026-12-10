@@ -614,7 +614,8 @@ G10_LOGIN = [
     # T1: bash's `[^...]` negation; a leading `]` and `[:name:]` inside a class
     'cat ~/.claude/[^a]credentials.json', 'cd ~/.claude && cat [^a]*', 'cat ~/.claude/[].]credentials.json',
     'cat ~/.claude/[[:punct:]]credentials.json',
-    'cat ~/.claude./.credentials.json', 'cat ~/.claude/.credentials.json.',  # T4: Windows drops trailing dots, spaces
+    'cat ~/.claude/.credentials.json.',  # T4: Windows drops trailing dots, spaces
+    'cat ~/.claude./.credentials.json',  # regression guard: refused before T4 too
 ]
 G10_HISTORY = [
     'tail -n 5 ~/.claude/history.jsonl', 'Get-Content ~@.claude@history.jsonl -Tail 3', 'cat ~/.claude/history*',
@@ -629,6 +630,7 @@ G10_HISTORY = [
     'cat /mnt/c/Users/Robin/.claude/history.jsonl.bak',  # S2: WSL's drive mount
     'cat ~/.claude/hist*',  # S4: a glob directly in the home config folder
     'cat .claude/worktrees/agent-1/tests/fixtures/history.jsonl',  # S4: accepted false positive
+    'cat D:/profiles/.claude-work/history.jsonl.',  # T4, M2: history.jsonl's trailing dot in any config folder
 ]
 G10_ACCOUNT = [
     'cat ~/.claude.json', 'jq .oauthAccount $HOME/.claude.json', 'Get-Content $env:USERPROFILE@.claude.json',
@@ -646,9 +648,15 @@ G10_ACCOUNT = [
     # T2: a glob in backups matching a timestamped copy by its last digits
     'cat ~/.claude/backups/*[2-9]', 'cat ~/.claude/backups/*1', 'cat ~/.claude/backups/*7',
     'cat ~/.claude/backups/.claude.json.backup.????????????1',
+    # I1: a glob pinning an earlier digit of the stamp
+    'cat ~/.claude/backups/*2?', 'cat ~/.claude/backups/*[0-6]?', 'cat ~/.claude/backups/*.179*',
+    'cat ~/.claude/backups/*backup.18*',
     # T3: macOS volumes and /private/var, Docker Desktop's host mounts
     'cat /Volumes/Mac/Users/x/.claude.json', 'cat /private/var/root/.claude.json', 'cat /host_mnt/c/Users/x/.claude.json',
     'cat /run/desktop/mnt/host/c/Users/x/.claude.json',
+    # M1: macOS's data volume, Docker Desktop's letterless and /mnt/host mounts
+    'cat /System/Volumes/Data/Users/x/.claude.json', 'cat /host_mnt/Users/x/.claude.json',
+    'cat /mnt/host/c/Users/x/.claude.json',
     'cat ~/.claude.json.',  # T4
 ]
 G10_ALLOWED = [
@@ -666,6 +674,7 @@ G10_ALLOWED = [
     'cat /srv/home/proj/.claude/*.json', 'cat /work/root/.claude/*.json',  # R4: `home` inside a path is no home
     'grep -r x /srv/home/proj/.claude',
     'rm ~/.claude/backups/*.tmp',  # S3: a glob that cannot match a `.claude.json.*` copy
+    'cat ~/.claude/backups/*.json',  # I1: no copy ends `.json`
     'cat .claude/backups/*', 'cat project/.claude/backups/*',  # S3: globs only in the home config folder's backups
     'cat .claude/rules/hist*', 'cat ~/.claude/rules/histo*.md',  # S4: `hist*` only directly in the home config folder
 ]
@@ -729,6 +738,15 @@ def test_g10_m3_long_config_runs_are_linear(platform, home):
         started = time.perf_counter()
         g10(command, home, platform)
         assert time.perf_counter() - started < 1, command[:30]
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_i2_a_long_glob_in_backups_is_parsed_once(platform, home):
+    """I2: every copy shape tested on one parse: BASE 0.17 s, one parse per sample name 2.1 s (2026-12-10)."""
+    command = 'cat ~/.claude/backups/' + '[' * 160000 + ' ~/.claude/.credentials.json'
+    started = time.perf_counter()
+    said = g10(command, home, platform) or ''
+    assert time.perf_counter() - started < 1 and 'guard G10' in said
 
 
 def test_g10_m4_raw_half_denies_without_the_windows_dialect(home, monkeypatch):

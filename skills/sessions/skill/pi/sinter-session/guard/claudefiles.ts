@@ -10,7 +10,8 @@
 // or the variable itself (`$CLAUDE_CONFIG_DIR`, `${...}`, `$env:`, `%...%`). Home config folder: one directly in a
 // home, or the variable. Home: `~`, `$HOME`, `$USERPROFILE`, `$HOMEPATH`, `$env:`/`${env:}` forms, `%USERPROFILE%`,
 // `%HOMEPATH%`, `/Users/<name>`, `/home/<name>`, `/root` at a path's start (or after a drive, `=`, `/c`, `/mnt/c`,
-// `/cygdrive/c`, `/host_mnt/c`, `/run/desktop/mnt/host/c`, `/var`, `/private/var`, `/Volumes/<disk>`,
+// `/cygdrive/c`, `/host_mnt/c`, `/host_mnt`, `/mnt/host/c`, `/run/desktop/mnt/host/c`, `/var`, `/private/var`,
+// `/Volumes/<disk>`, `/System/Volumes/Data`,
 // `\\wsl$\<distro>`, `\\wsl.localhost\<distro>`), the session's own home. Either slash, any
 // case.
 // A glob counts when it starts spelling the name (`.cred*`, `hist*`; from `.claude.` on for the account file, so
@@ -34,7 +35,8 @@
 // recursive readers outside the grep family (`find ~/.claude -exec cat`, `| xargs cat`, `gci ~\.claude | gc`,
 // `tar cf - ~/.claude`, `git grep`, `grep -d recurse`), to home globs reading the account file (`Get-Content ~\*.json`,
 // `cat ~/.c*`), to Windows `::$DATA` names, to bash's brace form (`{.credentials.json,x}`), to a
-// config folder and the history name joined with no home named (`open('.claude' + '/history.jsonl')`).
+// config folder and the history name joined with no home named (`open('.claude' + '/history.jsonl')`). The raw half
+// cuts a quoted home path holding a space (`"/home/robin smith/.claude.json"`); the words half refuses it on POSIX hosts.
 
 import { cmdName, resolvePath, type Command, type Parsed } from './shell.ts'
 
@@ -60,10 +62,13 @@ const LAST = String.raw`(?![^/\\]*[/\\])` // no folder follows: a file
 const FOLDER = String.raw`(?:\.claude[\w.\-]*|claude~\d+)` // a config folder's name; its 8.3 short name
 const CONFIG_VARIABLE = String.raw`(?:\$\{?(?:env:)?CLAUDE_CONFIG_DIR\}?|%CLAUDE_CONFIG_DIR%)`
 // R4: `/srv/home/x` is no home. S2: a drive or share may come first (`/mnt/c`, `/cygdrive/c`, `/var`, `\\wsl$\x`).
-// T3: macOS `/Volumes/<disk>`, `/private/var`; Docker Desktop's `/host_mnt/c`, `/run/desktop/mnt/host/c`.
+// T3, M1: macOS `/Volumes/<disk>`, `/System/Volumes/Data`, `/private/var`; Docker Desktop's `/host_mnt/c`, `/host_mnt`,
+// `/mnt/host/c`, `/run/desktop/mnt/host/c`.
 const DRIVE_OR_SHARE = [
-  String.raw`[/\\](?:mnt[/\\]|cygdrive[/\\]|host_mnt[/\\]|run[/\\]desktop[/\\]mnt[/\\]host[/\\])?[a-z](?=[/\\])`,
+  String.raw`[/\\](?:(?:run[/\\]desktop[/\\])?mnt[/\\](?:host[/\\])?|cygdrive[/\\]|host_mnt[/\\])?[a-z](?=[/\\])`,
   String.raw`[/\\](?:private[/\\])?var(?=[/\\])`,
+  String.raw`[/\\]host_mnt(?=[/\\])`,
+  String.raw`[/\\]system[/\\]volumes[/\\]data(?=[/\\])`,
   String.raw`[/\\]volumes[/\\][^/\\]+`,
   String.raw`[/\\]{2}wsl(?:\$|\.localhost)[/\\][^/\\]+`,
 ].join('|')
@@ -97,11 +102,11 @@ const CONFIG_THEN_SEP = new RegExp(String.raw`(?:(?<![\w.\-])${FOLDER}|${CONFIG_
 const BACKUPS = new RegExp(String.raw`(?:(?<![\w.\-])${FOLDER}|${CONFIG_VARIABLE})[/\\]+backups[/\\]*$`, 'i')
 const ACCOUNT_COPY = /^\.claude\.json\./i
 // S3: the copies Claude Code writes in `backups`; a glob there counts when it matches one whole (`*`, not `*.tmp`).
-// T2: sample stamps holding every digit, one per last digit: `*1`, `*[2-9]`, `*5*` each match one.
-const ACCOUNT_COPIES = [
-  '.claude.json.backup',
-  ...['backup', 'corrupted'].flatMap(kind => [...'0123456789'].map(last => `.claude.json.${kind}.176543210987${last}`)),
-]
+// I1: their shapes, the stamp (Date.now(): 13 digits) as ANY_DIGIT positions: a glob position fits one when it accepts
+// a digit (`*2?`, `*.179*`).
+const ANY_DIGIT = String.fromCharCode(0) // no glob holds it
+const STAMP = ANY_DIGIT.repeat(13)
+const ACCOUNT_COPIES = ['.claude.json.backup', `.claude.json.backup.${STAMP}`, `.claude.json.corrupted.${STAMP}`]
 // Bare pieces (no separator) for the across-pieces read.
 const BARE_FOLDER = new RegExp(String.raw`^${FOLDER}[/\\]*$`, 'i')
 const BARE_LOGIN = new RegExp(`^${CREDENTIALS}`, 'i')
@@ -172,7 +177,8 @@ const underConfig = (name: RegExp, text: string): boolean => {
 
 // One whole-name wildcard test, case-blind: `*` any run, `?` one character, `[...]` a class (`[!...]`, `[^...]`
 // negated; a leading `]` a member; `[:name:]`, `[.x.]`, `[=x=]` members), the rest literal. Two pointers, no regex: a
-// crafted glob cannot backtrack.
+// crafted glob cannot backtrack. M4: a multi-character `[.name.]`/`[=name=]` and an unknown `[:name:]` match any
+// character: only false refusals.
 type GlobToken = '*' | ((char: string) => boolean)
 const MEMBER_MARKS = ':.=' // `[:name:]`, `[.x.]`, `[=x=]`
 // S1, T1: where a class whose members start at each index ends (-1: none), by one pass from the right: linear.
@@ -180,6 +186,7 @@ const classEnds = (glob: string): Int32Array => {
   const size = glob.length
   const marks = new Map<string, Int32Array>() // per mark: the nearest `X]` at or after each index
   for (const mark of MEMBER_MARKS) {
+    if (!glob.includes(`[${mark}`)) continue // I2: most globs hold no member mark
     const nearest = new Int32Array(size + 2).fill(-1)
     for (let at = size - 2; at >= 0; at--) {
       nearest[at] = glob[at] === mark && glob[at + 1] === ']' ? at : (nearest[at + 1] ?? -1)
@@ -280,8 +287,12 @@ const globToken = (part: string): GlobToken => {
     return hit !== negated
   }
 }
-export const globMatches = (glob: string, name: string): boolean => {
-  const tokens = globParts(glob.toLowerCase()).map(globToken)
+const DIGITS = [...'0123456789']
+// A glob position against a name's character; ANY_DIGIT fits a position accepting any digit (I1).
+const fits = (token: (char: string) => boolean, char: string): boolean =>
+  char === ANY_DIGIT ? DIGITS.some(digit => token(digit)) : token(char)
+const tokensOf = (glob: string): GlobToken[] => globParts(glob.toLowerCase()).map(globToken)
+const tokensMatch = (tokens: readonly GlobToken[], name: string): boolean => {
   const text = name.toLowerCase()
   let token = 0
   let at = 0
@@ -292,7 +303,7 @@ export const globMatches = (glob: string, name: string): boolean => {
     if (current === '*') {
       star = token++
       starAt = at
-    } else if (current !== undefined && current(text[at])) {
+    } else if (current !== undefined && fits(current, text.charAt(at))) {
       token++
       at++
     } else if (star >= 0) {
@@ -303,14 +314,21 @@ export const globMatches = (glob: string, name: string): boolean => {
   while (tokens[token] === '*') token++
   return token === tokens.length
 }
+export const globMatches = (glob: string, name: string): boolean => tokensMatch(tokensOf(glob), name)
+// I2: the glob parsed once for every name.
+const globMatchesAny = (glob: string, names: readonly string[]): boolean => {
+  const tokens = tokensOf(glob)
+  return names.some(name => tokensMatch(tokens, name))
+}
 
 // M2: a wildcard segment directly in the home config folder matching the login or history file whole.
 const globbed = (text: string, patterns: HomePatterns): ClaudeFile | null => {
   const cut = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\'))
   const segment = text.slice(cut + 1)
   if (cut < 0 || !WILDCARD.test(segment) || !patterns.root.test(text.slice(0, cut + 1))) return null
-  if (globMatches(segment, '.credentials.json')) return 'login'
-  return globMatches(segment, 'history.jsonl') ? 'history' : null
+  const tokens = tokensOf(segment)
+  if (tokensMatch(tokens, '.credentials.json')) return 'login'
+  return tokensMatch(tokens, 'history.jsonl') ? 'history' : null
 }
 
 // R5, S3: a `.claude.json.*` copy (`.backup*`, `.corrupted*`) in a config folder's `backups`; a glob matching one whole
@@ -321,7 +339,7 @@ const backedUp = (text: string, patterns: HomePatterns): boolean => {
   const folder = text.slice(0, cut + 1)
   if (cut < 0) return false
   if (WILDCARD.test(segment)) {
-    return patterns.backups.test(folder) && ACCOUNT_COPIES.some(name => globMatches(segment, name))
+    return patterns.backups.test(folder) && globMatchesAny(segment, ACCOUNT_COPIES)
   }
   return ACCOUNT_COPY.test(segment) && BACKUPS.test(folder)
 }

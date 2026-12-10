@@ -309,7 +309,8 @@ def _drive_search(argv, cwd, home, dialect=False, host_windows=None):
 # recursive readers outside the grep family (`find ~/.claude -exec cat`, `| xargs cat`, `gci ~\.claude | gc`,
 # `tar cf - ~/.claude`, `git grep`, `grep -d recurse`), home globs reading the account file (`Get-Content ~\*.json`,
 # `cat ~/.c*`), Windows `::$DATA` names, bash's brace form (`{.credentials.json,x}`), a config folder
-# and the history name joined with no home named (`open('.claude' + '/history.jsonl')`).
+# and the history name joined with no home named (`open('.claude' + '/history.jsonl')`). The raw half cuts a quoted
+# home path holding a space (`"/home/robin smith/.claude.json"`); the words half refuses it on POSIX hosts.
 CLAUDE_FILE_TEXTS = {
     'login': ("Claude's login file, which holds the account's sign-in token. The Read tool is denied this file on every "
               'Sinter machine and this guard refuses the shell the same way; nothing in Sinter needs it.'),
@@ -329,9 +330,11 @@ _LAST = r'(?![^/\\]*[/\\])'  # no folder follows: a file
 _FOLDER = r'(?:\.claude[\w.\-]*|claude~\d+)'  # a config folder's name; its 8.3 short name
 _CONFIG_VARIABLE = r'(?:\$\{?(?:env:)?CLAUDE_CONFIG_DIR\}?|%CLAUDE_CONFIG_DIR%)'
 # R4: `/srv/home/x` is no home. S2: a drive or share may come first (`/mnt/c`, `/cygdrive/c`, `/var`, `\\wsl$\x`).
-# T3: macOS `/Volumes/<disk>`, `/private/var`; Docker Desktop's `/host_mnt/c`, `/run/desktop/mnt/host/c`.
-_DRIVE_OR_SHARE = (r'[/\\](?:mnt[/\\]|cygdrive[/\\]|host_mnt[/\\]|run[/\\]desktop[/\\]mnt[/\\]host[/\\])?[a-z](?=[/\\])'
-                   r'|[/\\](?:private[/\\])?var(?=[/\\])|[/\\]volumes[/\\][^/\\]+'
+# T3, M1: macOS `/Volumes/<disk>`, `/System/Volumes/Data`, `/private/var`; Docker Desktop's `/host_mnt/c`, `/host_mnt`,
+# `/mnt/host/c`, `/run/desktop/mnt/host/c`.
+_DRIVE_OR_SHARE = (r'[/\\](?:(?:run[/\\]desktop[/\\])?mnt[/\\](?:host[/\\])?|cygdrive[/\\]|host_mnt[/\\])?[a-z](?=[/\\])'
+                   r'|[/\\](?:private[/\\])?var(?=[/\\])|[/\\]host_mnt(?=[/\\])'
+                   r'|[/\\]system[/\\]volumes[/\\]data(?=[/\\])|[/\\]volumes[/\\][^/\\]+'
                    r'|[/\\]{2}wsl(?:\$|\.localhost)[/\\][^/\\]+')
 _PATH_START = rf'(?:^|[=:])(?:{_DRIVE_OR_SHARE})?'
 _HOME = (r'(?:(?<![\w.\-~])~[\w.\-]*|\$\{?(?:env:)?(?:HOME|USERPROFILE|HOMEPATH)\}?|%(?:USERPROFILE|HOMEPATH)%'
@@ -359,9 +362,11 @@ _CONFIG_THEN_SEP = re.compile(rf'(?:(?<![\w.\-]){_FOLDER}|{_CONFIG_VARIABLE})[/\
 _BACKUPS = re.compile(rf'(?:(?<![\w.\-]){_FOLDER}|{_CONFIG_VARIABLE})[/\\]+backups[/\\]*\Z', re.I)
 _ACCOUNT_COPY = re.compile(r'^\.claude\.json\.', re.I)
 # S3: the copies Claude Code writes in `backups`; a glob there counts when it matches one whole (`*`, not `*.tmp`).
-# T2: sample stamps holding every digit, one per last digit: `*1`, `*[2-9]`, `*5*` each match one.
-_ACCOUNT_COPIES = ('.claude.json.backup', *(f'.claude.json.{kind}.176543210987{last}'
-                                            for kind in ('backup', 'corrupted') for last in '0123456789'))
+# I1: their shapes, the stamp (Date.now(): 13 digits) as _ANY_DIGIT positions: a glob position fits one when it accepts
+# a digit (`*2?`, `*.179*`).
+_ANY_DIGIT = chr(0)  # no glob holds it
+_STAMP = _ANY_DIGIT * 13
+_ACCOUNT_COPIES = ('.claude.json.backup', f'.claude.json.backup.{_STAMP}', f'.claude.json.corrupted.{_STAMP}')
 # Bare pieces (no separator) for the across-pieces read.
 _BARE_FOLDER = re.compile(rf'^{_FOLDER}[/\\]*\Z', re.I)
 _BARE_LOGIN = re.compile(rf'^{_CREDENTIALS}', re.I)
@@ -428,6 +433,8 @@ def _class_ends(glob):
     size = len(glob)
     marks = {}  # per mark: the nearest `X]` at or after each index
     for mark in _MEMBER_MARKS:
+        if '[' + mark not in glob:
+            continue  # I2: most globs hold no member mark
         nearest = [-1] * (size + 2)
         for at in range(size - 2, -1, -1):
             nearest[at] = at if glob[at] == mark and glob[at + 1] == ']' else nearest[at + 1]
@@ -527,11 +534,20 @@ def _glob_token(part):
     return test
 
 
-def _glob_matches(glob, name):
+def _fits(token, char):
+    """A glob position against a name's character; _ANY_DIGIT fits a position accepting any digit (I1)."""
+    return any(token(digit) for digit in '0123456789') if char == _ANY_DIGIT else token(char)
+
+
+def _tokens_of(glob):
+    return [_glob_token(part) for part in _glob_parts(glob.lower())]
+
+
+def _tokens_match(tokens, name):
     """One whole-name wildcard test, case-blind: `*` any run, `?` one character, `[...]` a class (`[!...]`, `[^...]`
     negated; a leading `]` a member; `[:name:]`, `[.x.]`, `[=x=]` members), the rest literal. Two pointers, no regex:
-    a crafted glob cannot backtrack."""
-    tokens = [_glob_token(part) for part in _glob_parts(glob.lower())]
+    a crafted glob cannot backtrack. M4: a multi-character `[.name.]`/`[=name=]` and an unknown `[:name:]` match any
+    character: only false refusals."""
     text = name.lower()
     token = at = 0
     star, star_at = -1, 0
@@ -539,7 +555,7 @@ def _glob_matches(glob, name):
         current = tokens[token] if token < len(tokens) else None
         if current == '*':
             star, token, star_at = token, token + 1, at
-        elif current is not None and current(text[at]):
+        elif current is not None and _fits(current, text[at]):
             token, at = token + 1, at + 1
         elif star >= 0:
             token = star + 1
@@ -552,15 +568,26 @@ def _glob_matches(glob, name):
     return token == len(tokens)
 
 
+def _glob_matches(glob, name):
+    return _tokens_match(_tokens_of(glob), name)
+
+
+def _glob_matches_any(glob, names):
+    """I2: the glob parsed once for every name."""
+    tokens = _tokens_of(glob)
+    return any(_tokens_match(tokens, name) for name in names)
+
+
 def _globbed(text, root):
     """M2: a wildcard segment directly in the home config folder matching the login or history file whole."""
     cut = max(text.rfind('/'), text.rfind('\\'))
     segment = text[cut + 1:]
     if cut < 0 or not _WILDCARD.search(segment) or not root.search(text[:cut + 1]):
         return None
-    if _glob_matches(segment, '.credentials.json'):
+    tokens = _tokens_of(segment)
+    if _tokens_match(tokens, '.credentials.json'):
         return 'login'
-    return 'history' if _glob_matches(segment, 'history.jsonl') else None
+    return 'history' if _tokens_match(tokens, 'history.jsonl') else None
 
 
 def _backed_up(text, backups):
@@ -571,7 +598,7 @@ def _backed_up(text, backups):
     if cut < 0:
         return False
     if _WILDCARD.search(segment):
-        return bool(backups.search(folder)) and any(_glob_matches(segment, name) for name in _ACCOUNT_COPIES)
+        return bool(backups.search(folder)) and _glob_matches_any(segment, _ACCOUNT_COPIES)
     return bool(_ACCOUNT_COPY.search(segment) and _BACKUPS.search(folder))
 
 

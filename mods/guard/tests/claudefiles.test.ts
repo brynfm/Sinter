@@ -92,7 +92,7 @@ const LOGIN: Case[] = [
   ['cat ~/.claude/[].]credentials.json'],
   ['cat ~/.claude/[[:punct:]]credentials.json'],
   // T4: Windows drops a segment's trailing dots and spaces
-  ['cat ~/.claude./.credentials.json'],
+  ['cat ~/.claude./.credentials.json'], // regression guard: refused before T4 too
   ['cat ~/.claude/.credentials.json.'],
 ]
 
@@ -116,6 +116,7 @@ const HISTORY: Case[] = [
   ['cat /mnt/c/Users/Robin/.claude/history.jsonl.bak'], // S2: WSL's drive mount
   ['cat ~/.claude/hist*'], // S4: a glob directly in the home config folder
   ['cat .claude/worktrees/agent-1/tests/fixtures/history.jsonl'], // S4: accepted false positive
+  ['cat D:/profiles/.claude-work/history.jsonl.'], // T4, M2: history.jsonl's trailing dot in any config folder
 ]
 
 const ACCOUNT: Case[] = [
@@ -150,11 +151,20 @@ const ACCOUNT: Case[] = [
   ['cat ~/.claude/backups/*1'],
   ['cat ~/.claude/backups/*7'],
   ['cat ~/.claude/backups/.claude.json.backup.????????????1'],
+  // I1: a glob pinning an earlier digit of the stamp
+  ['cat ~/.claude/backups/*2?'],
+  ['cat ~/.claude/backups/*[0-6]?'],
+  ['cat ~/.claude/backups/*.179*'],
+  ['cat ~/.claude/backups/*backup.18*'],
   // T3: macOS volumes and /private/var, Docker Desktop's host mounts
   ['cat /Volumes/Mac/Users/x/.claude.json'],
   ['cat /private/var/root/.claude.json'],
   ['cat /host_mnt/c/Users/x/.claude.json'],
   ['cat /run/desktop/mnt/host/c/Users/x/.claude.json'],
+  // M1: macOS's data volume, Docker Desktop's letterless and /mnt/host mounts
+  ['cat /System/Volumes/Data/Users/x/.claude.json'],
+  ['cat /host_mnt/Users/x/.claude.json'],
+  ['cat /mnt/host/c/Users/x/.claude.json'],
   ['cat ~/.claude.json.'], // T4
 ]
 
@@ -189,6 +199,7 @@ const ALLOWED: Case[] = [
   ['cat /work/root/.claude/*.json'],
   ['grep -r x /srv/home/proj/.claude'],
   ['rm ~/.claude/backups/*.tmp'], // S3: a glob that cannot match a `.claude.json.*` copy
+  ['cat ~/.claude/backups/*.json'], // I1: no copy ends `.json`
   ['cat .claude/backups/*'], // S3: globs count only in the home config folder's backups
   ['cat project/.claude/backups/*'],
   ['cat .claude/rules/hist*'], // S4: `hist*` counts only directly in the home config folder
@@ -227,6 +238,7 @@ test('G10 (M3): a long run of config-folder segments in one piece is judged in l
     'cat ' + '.claude/'.repeat(12800),
     'cat ~/.claude/' + '*?'.repeat(20000) + 'x',
     ...crafted.map(glob => 'cat ~/.claude/' + glob),
+    'cat ~/.claude/backups/' + '['.repeat(160000) + ' ~/.claude/.credentials.json', // I2: every copy shape, one parse
   ]) {
     const started = Date.now() // from the second: a crafted glob (M2, R1)
     await judged(command)
