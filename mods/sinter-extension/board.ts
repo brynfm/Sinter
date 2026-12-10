@@ -334,8 +334,12 @@ const CAP_TERMINAL = 'Sinter: set cap'
 const CAP_USD_MOST = 10000
 const CAP_PROVIDER = /^[a-z0-9][a-z0-9._-]*$/
 // What each quoting cannot hold: win32 double quotes (PowerShell, cmd, Git Bash all read them; `$` and backtick expand
-// in PowerShell and bash, `%` in cmd); elsewhere POSIX single quotes. Control characters anywhere.
-const CAP_UNQUOTABLE: Record<'win32' | 'posix', RegExp> = { win32: /["$`%\x00-\x1f\x7f]/, posix: /['\x00-\x1f\x7f]/ }
+// in PowerShell and bash, `%` and `!` in cmd, PowerShell reads U+2018-U+201F as quotes); elsewhere POSIX single quotes
+// (backslash escapes in fish; pwsh reads U+2018-U+201B as single quotes). Control characters anywhere.
+const CAP_UNQUOTABLE: Record<'win32' | 'posix', RegExp> = {
+  win32: /["$`%!\u2018-\u201f\x00-\x1f\x7f]/, posix: /['\\\u2018-\u201b\x00-\x1f\x7f]/ }
+// Set cap's same command again within this long types nothing (fix I1: a page posting in a loop types once).
+const CAP_REPEAT_MS = 10_000
 
 // The exact text Set cap types, or null: a provider name, 0 to CAP_USD_MOST USD in whole cents (float noise allowed),
 // printed with two decimals; python a bare word; the script path quoted for the platform's shells.
@@ -632,7 +636,7 @@ const api = {
   terminalAsk, droppedAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
   freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, dropReopenLock, claimedRefusal, capCommand, capWarning,
-  CAP_USD_MOST, CAP_TERMINAL,
+  CAP_USD_MOST, CAP_TERMINAL, CAP_REPEAT_MS,
 }
 module.exports = api
 export type BoardApi = typeof api

@@ -427,7 +427,7 @@ def _usd_or_none(text: str) -> float | None:
     cents = round(value, 2)
     if abs(value - cents) > 1e-9:
         raise refused
-    return cents
+    return 0.0 if cents == 0 else cents  # -0 parses to -0.0, which json would write as -0.0
 
 
 def _count_or_none(text: str) -> int | None:

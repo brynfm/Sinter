@@ -2790,6 +2790,34 @@ test('Set cap (j438): in the side bar on capped rows only; Save posts setCap wit
   })
 })
 
+// Fix M2: the page checks as capCommand does before it says typed; the extension's capRefused drops the hint.
+test('Set cap: a value capCommand refuses gets no typed hint; capRefused clears one', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  const save = value => {
+    const box = nodesIn(dom.byId['pi-spend'], n => n.tag === 'input')[0]
+    box.value = value
+    nodesIn(dom.byId['pi-spend'], n => n.tag === 'button')[0].listeners.click({ stopPropagation() {} })
+  }
+  withDom(dom, () => {
+    side.renderPiSpend({ ...board([]), pi: PI })
+    for (const value of ['1.005', '-1', String(side.PI_CAP_USD_MOST + 0.01)]) {
+      save(value)
+      assert.ok(!dom.byId['pi-spend'].textContent.includes(TYPED), value)
+    }
+    assert.equal(posted.length, 3) // posted all the same: the extension's warning names the value
+    save('25.5')
+    assert.ok(dom.byId['pi-spend'].textContent.includes(TYPED))
+    side.piCapRefused('anthropic')
+    assert.ok(!dom.byId['pi-spend'].textContent.includes(TYPED))
+  })
+})
+
+test("the page's CAP_USD_MOST copy is board.ts's (fix M2)", () => {
+  const { side } = sideBarPage()
+  assert.equal(side.PI_CAP_USD_MOST, require('../board.js').CAP_USD_MOST)
+})
+
 // j417 review M3, M4: a typed box keeps its text through Save and redraws (another provider's too) until the board
 // shows that cap; j438: only the saved provider's row says where the command went, until then.
 test('Set cap: only the saved row says typed; drafts stay until the board shows the cap', () => {

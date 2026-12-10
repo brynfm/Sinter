@@ -7,6 +7,7 @@ export type ExtensionMessage =
   | { type: 'pending'; count: number } // request files waiting for the coordinator mod
   | { type: 'openAll'; done: number; total: number } // open all's progress
   | { type: 'terminals'; ids: string[] } // sessions with a terminal open
+  | { type: 'capRefused'; provider: string } // j438 fix M2: Set cap typed nothing for this provider
 
 // A control's click (the day's limit and total, its mode, the budget's week, an account): the fields `requestBody`
 // takes.

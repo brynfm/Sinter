@@ -16,7 +16,7 @@ if (typeof module === 'object' && module.exports)
     stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, unseenMark, closeControl,
     jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
-    projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend,
+    projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, PI_CAP_USD_MOST,
     troubleLines, goneSummary, goneMark, goneRow, sessionRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
 
 // The page itself, drawn only with a DOM: a test load has none and stops at the exports above.
@@ -145,6 +145,7 @@ const start = (): void => {
         openAllProgress = { done: message.done, total: message.total }
         renderOpenAll()
       }
+      if (message && message.type === 'capRefused' && typeof message.provider === 'string') piCapRefused(message.provider)
       if (message && message.type === 'terminals' && Array.isArray(message.ids)) {
         terminalIds = new Set(message.ids)
         renderSessions(data && data.board, new Set())

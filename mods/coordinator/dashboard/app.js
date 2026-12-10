@@ -1088,6 +1088,10 @@ const piCapDrafts = new Map                ()
 const piCapTyped = new Set        ()
 const PI_CAP_TYPED = 'typed into the Sinter: set cap terminal: press Enter to apply'
 let piSpendBoard                           = null // the last drawn: Save redraws it
+// Copy of board.ts CAP_USD_MOST (a page test pins it): the row says typed only for what capCommand takes (fix M2).
+const PI_CAP_USD_MOST = 10000
+const piCapTakes = (usd        )          =>
+  usd >= 0 && usd <= PI_CAP_USD_MOST && Math.abs(usd * 100 - Math.round(usd * 100)) <= 1e-6
 const piCapCommand = (provider        )         => `sessions.py pi models budget ${provider} --monthly-usd N`
 const dollars = (usd        )         => `$${usd.toFixed(2)}`
 
@@ -1102,14 +1106,20 @@ const piCapControl = (provider        , cap        )                     => {
     const text = String(box.value ?? '').trim()
     const usd = Number(text)
     if (text === '' || !Number.isFinite(usd)) return
-    vscode?.postMessage({ type: 'setCap', provider, usd })
-    piCapTyped.add(provider)
+    vscode?.postMessage({ type: 'setCap', provider, usd }) // a refused value too: the extension's warning names it
+    if (piCapTakes(usd)) piCapTyped.add(provider)
+    else piCapTyped.delete(provider)
     renderPiSpend(piSpendBoard)
   }
   return controls(box, h('button.ctl', { type: 'button', onclick: save,
     title: `Set ${provider}'s monthly Pi cap in USD, shared by every workspace: the command is ${PI_CAP_TYPED}. ` +
       `Without the side bar: ${piCapCommand(provider)}` },
   'Set cap'))
+}
+
+// The extension's capRefused: nothing was typed for this provider, so its row drops the hint.
+const piCapRefused = (provider        )       => {
+  if (piCapTyped.delete(provider)) renderPiSpend(piSpendBoard)
 }
 
 const renderPiSpend = (board                          )       => {
@@ -2651,7 +2661,7 @@ if (typeof module === 'object' && module.exports)
     stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, unseenMark, closeControl,
     jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
-    projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend,
+    projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, PI_CAP_USD_MOST,
     troubleLines, goneSummary, goneMark, goneRow, sessionRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
 
 // The page itself, drawn only with a DOM: a test load has none and stops at the exports above.
@@ -2780,6 +2790,7 @@ const start = ()       => {
         openAllProgress = { done: message.done, total: message.total }
         renderOpenAll()
       }
+      if (message && message.type === 'capRefused' && typeof message.provider === 'string') piCapRefused(message.provider)
       if (message && message.type === 'terminals' && Array.isArray(message.ids)) {
         terminalIds = new Set(message.ids)
         renderSessions(data && data.board, new Set())

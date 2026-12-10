@@ -203,9 +203,9 @@ test('capCommand (j438): a python or script path the quoting cannot hold is null
   const good = 'C:\\Users\\Ann\\.claude\\skills\\sessions\\sessions.py'
   assert.equal(capCommand('anthropic', 5, 'py thon', good, 'win32'), null)
   assert.equal(capCommand('anthropic', 5, 'python;x', good, 'win32'), null)
-  for (const bad of ['C:\\a"b\\sessions.py', 'C:\\a$b\\sessions.py', 'C:\\a`b\\sessions.py', 'C:\\a%b%\\sessions.py', 'C:\\a\nb\\sessions.py', ''])
+  for (const bad of ['C:\\a\u201db\\sessions.py', 'C:\\a!b\\sessions.py', 'C:\\a\u2018b\\sessions.py', 'C:\\a"b\\sessions.py', 'C:\\a$b\\sessions.py', 'C:\\a`b\\sessions.py', 'C:\\a%b%\\sessions.py', 'C:\\a\nb\\sessions.py', ''])
     assert.equal(capCommand('anthropic', 5, 'python', bad, 'win32'), null, JSON.stringify(bad))
-  for (const bad of ["/home/a'b/sessions.py", '/home/a\nb/sessions.py'])
+  for (const bad of ['/home/a\\b/sessions.py', '/home/a\u2019b/sessions.py', "/home/a'b/sessions.py", '/home/a\nb/sessions.py'])
     assert.equal(capCommand('anthropic', 5, 'python3', bad, 'linux'), null, JSON.stringify(bad))
 })
 

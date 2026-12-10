@@ -106,7 +106,8 @@ require('node:child_process').execFile = (file, args, options, callback) => {
 }
 // A terminal: what was shown, and what was typed into it (text, whether Enter followed).
 const terminal = (name, pid = fake.pid) => ({ name, shown: 0, typed: [], disposed: 0, processId: Promise.resolve(pid),
-  show() { this.shown++ }, sendText(text, enter) { this.typed.push([text, enter]) }, dispose() { this.disposed++ } })
+  show(preserveFocus) { this.shown++; (this.showArgs ||= []).push(preserveFocus) },
+  sendText(text, enter) { this.typed.push([text, enter]) }, dispose() { this.disposed++ } })
 class TabInputWebview {
   constructor(viewType) { this.viewType = viewType }
 }
@@ -628,10 +629,12 @@ test('Set cap types pi models budget into the Sinter: set cap terminal, unrun, i
   assert.deepEqual(named('Sinter: set cap').typed, [[capTyped('anthropic', 25.5), false]])
   assert.match(named('Sinter: set cap').typed[0][0], /pi models budget anthropic --monthly-usd 25\.50$/)
   assert.equal(named('Sinter: set cap').shown, 1)
+  assert.deepEqual(named('Sinter: set cap').showArgs, [true]) // fix I1: the focus stays where the user types
   v.say({ type: 'setCap', provider: 'openai', usd: 10 })
   assert.equal(fake.created.length, 1)
   assert.deepEqual(named('Sinter: set cap').typed.map(([, enter]) => enter), [false, false])
   assert.equal(named('Sinter: set cap').shown, 2)
+  assert.deepEqual(named('Sinter: set cap').showArgs, [true, true])
   assert.deepEqual(fake.warnings, [])
   assert.equal(fs.existsSync(requests()), false) // no request file: nothing applies without the user
 })
@@ -643,6 +646,37 @@ test('Set cap with a value that could break out of the command warns and types n
   assert.deepEqual(fake.created, [])
   assert.equal(fake.warnings.length, 5)
   assert.ok(fake.warnings[0].includes('"a; rm -rf ~"'), fake.warnings[0])
+})
+
+// Fix I1: a page rewritten to post setCap in a loop types the line once; the same text again within 10 s is nothing.
+test('Set cap: the same command again within 10 s types nothing; after 10 s, or another value, it types', () => {
+  let now = 1_800_000_000_000
+  mock.method(Date, 'now', () => now)
+  try {
+    const v = ready(crew())
+    v.say({ type: 'setCap', provider: 'anthropic', usd: 25.5 })
+    now += 300
+    v.say({ type: 'setCap', provider: 'anthropic', usd: 25.5 })
+    now += 9_000
+    v.say({ type: 'setCap', provider: 'anthropic', usd: 25.5 })
+    assert.equal(named('Sinter: set cap').typed.length, 1)
+    assert.equal(named('Sinter: set cap').shown, 1)
+    now += 10_001
+    v.say({ type: 'setCap', provider: 'anthropic', usd: 25.5 })
+    assert.equal(named('Sinter: set cap').typed.length, 2)
+    v.say({ type: 'setCap', provider: 'anthropic', usd: 30 })
+    assert.deepEqual(named('Sinter: set cap').typed.map(([text]) => text.endsWith('30.00')), [false, false, true])
+  } finally {
+    mock.restoreAll()
+  }
+})
+
+test('Set cap refused tells the page, so its row drops the typed hint (fix M2)', () => {
+  const v = ready(crew())
+  v.say({ type: 'setCap', provider: 'anthropic', usd: 1.005 })
+  v.say({ type: 'setCap', provider: 7, usd: 5 })
+  assert.deepEqual(v.posted.filter(m => m.type === 'capRefused'),
+    [{ type: 'capRefused', provider: 'anthropic' }, { type: 'capRefused', provider: '' }])
 })
 
 test('Set cap with no board here types nothing', () => {

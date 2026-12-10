@@ -122,6 +122,16 @@ def test_budget_takes_zero_to_the_most_in_cents(usd, stored):
     assert (held.monthly_usd, held.max_run_usd, held.fix_rounds) == (stored, 2.0, 3)
 
 
+@pytest.mark.parametrize('usd', ['-0', '-0.00'])
+def test_budget_stores_a_negative_zero_as_zero(usd):
+    """Fix M3: -0 parses to -0.0, which json writes as -0.0."""
+    capped()
+    assert budget('anthropic', f'--monthly-usd={usd}') == 0
+    held = pi_state.load_models(pi_root()).budgets['anthropic'].monthly_usd
+    assert held == 0 and str(held) == '0.0'
+    assert '-0' not in models_file().read_text(encoding='utf-8')
+
+
 def test_budget_none_still_clears_the_cap():
     capped()
     assert budget('anthropic', '--monthly-usd', 'none') == 0
