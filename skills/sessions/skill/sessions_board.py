@@ -484,7 +484,8 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
                      f'use or close {"them" if empty > 1 else "it"}.')
     if coordinator is not None:  # j78: a place held idle while another waits for one; the release that frees it
         by_id = {row.session_id: row for row in [*directory.running, *outside_stand_ins(directory)]}  # B3a-M4, Pi D7
-        for session_id, idle in place_holders(coordinator, directory, holder, caller, now, env).items():
+        for session_id, idle in place_holders(coordinator, directory, holder, caller, now, env, files,
+                                                  works).items():
             name = by_id[session_id].name or by_id[session_id].short_id
             lines.append(f'{name} cleared and idle {idle} min, holding a place: grant {name} --count 0 frees it')
     for row in rows:  # j161: no work, idle long enough: its tab can go (one click in the views, Part 3)
@@ -1203,7 +1204,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         working = {row.session_id for row in _working(coordinator, directory, holder, now)}
         data['reopening'] = reopen_pending(directory, now)
         data['planNotRunning'] = plan_not_running(plan_items(coordinator.data), directory, files, works)
-        holds_place = place_holders(coordinator, directory, holder, caller, now, env)
+        holds_place = place_holders(coordinator, directory, holder, caller, now, env, files, works)
         releases = _releases(coordinator)
         release_holds = _hand_releases(coordinator, now)
         unoffered = not_offered(coordinator, directory, holder.pid if holder is not None else None, caller.root, now)

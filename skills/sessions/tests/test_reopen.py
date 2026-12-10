@@ -10,7 +10,7 @@ import pytest
 
 import sessions
 import sessions_store as store
-from helpers import NOW, SID_A, SID_C, SID_D, alive, jsonl, me, project, put_file, title, write_record, write_transcript
+from helpers import NOW, SID_A, SID_B, SID_C, SID_D, alive, jsonl, me, project, put_file, title, write_record, write_transcript
 from sessions_base import (Refusal, FILES_DIR, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE, REOPEN_FILE, REOPEN_REFUSED_FILE,
                            REOPEN_WAIT_MINUTES)
 from test_board_json import SID_E, board_json, closed_entry, bar, closed_session
@@ -309,3 +309,50 @@ def test_a_granted_closed_session_whose_reopen_failed_today_holds_no_place(tmp_p
     failed(tmp_path, sid=SID_A)
     assert send('ships', 'j3') in advance(tmp_path, capsys)
     assert states(tmp_path) == [('p1', 'granted'), ('p2', 'granted')]
+
+
+def test_a_later_item_planned_ahead_of_the_granted_closed_one_is_granted(tmp_path, capsys):
+    # review BM4: a waiting item holds a place only for the items after it in plan order
+    setting(tmp_path, at_once=1)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    advance(tmp_path, capsys)
+    (tmp_path / 'sessions' / '100.json').unlink()  # guns closes
+    plan(tmp_path, 'add', 'ships', 1, 'j3', before='p1')
+    assert send('ships', 'j3') in advance(tmp_path, capsys)
+    assert states(tmp_path) == [('p2', 'granted'), ('p1', 'granted')]
+
+
+def test_a_granted_closed_session_reopened_under_a_new_id_holds_no_second_place(tmp_path, capsys):
+    # review BM1: running under a new, unlinked id, same name: registered (as reopen_pending and the mod read it)
+    granted_then_closed(tmp_path, capsys, at_once=2)
+    write_record(tmp_path, 104, SID_E, status='busy')
+    write_transcript(tmp_path, SID_E, jsonl(title(SID_E, 'guns')))
+    put_file(tmp_path, SID_E, 'Weapons.')
+    assert send('ships', 'j3') in advance(tmp_path, capsys)
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'granted')]
+
+
+def test_an_unreadable_reopen_ask_stands_for_the_first_waiting_session(tmp_path, capsys):
+    # review BM2: the mod's ask read mid-write names no id; it is the first waiting item's, so no double count
+    granted_then_closed(tmp_path, capsys, at_once=2)
+    path = project(tmp_path) / FILES_DIR / 'dashboard' / REOPEN_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"id": "5061', encoding='utf-8')
+    os.utime(path, (NOW.timestamp(), NOW.timestamp()))
+    assert send('ships', 'j3') in advance(tmp_path, capsys)
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'granted')]
+
+
+def test_a_cleared_idle_session_holds_a_place_a_granted_closed_one_keeps(tmp_path, capsys):
+    # review BM3: guns's place counts, so idle cleared ships holds the last place UI's p3 waits for
+    setting(tmp_path, at_once=2, ui=True)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    advance(tmp_path, capsys)
+    (tmp_path / 'sessions' / '100.json').unlink()  # guns closes
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    advance(tmp_path, capsys)
+    plan(tmp_path, 'add', 'UI', 1, 'j4')
+    write_record(tmp_path, 101, SID_B, statusUpdatedAt=1791295200000)  # ships idle since 14:00: 360 min at NOW
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'granted'), ('p3', 'pending')]
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    assert next(row for row in data['sessions'] if row['name'] == 'ships').get('holdsPlace') is True

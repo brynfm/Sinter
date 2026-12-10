@@ -350,15 +350,19 @@ def plan_not_running(items: list[dict], directory: Directory, files: Mapping[str
 def _waiting(items: list[dict], directory: Directory, files: Mapping[str, SessionFile], works: Mapping[str, Work],
              failed: set[str], now: datetime) -> set[str]:
     """j433: granted plan items whose session closed (a restart) and that the mod would reopen: openMe, not the
-    coordinator, not failed today. Each holds a place in plan order. The session the current reopen ask names is
-    left out: its stand-in in `_working` counts it already."""
+    coordinator, not failed today, no running session carrying its name (reopened under a new, unlinked id: as
+    reopen_pending and decide.ts read it). Each holds a place in plan order. The session the current reopen ask names
+    is left out: its stand-in in `_working` counts it already; an ask read mid-write (id '') stands for the first."""
     asked = reopen_pending(directory, now)
     closed = {entry.session_id: entry for entry in (*directory.dormant, *directory.old)}
     granted = {entry['id'] for entry in items if entry['state'] == 'granted'}
-    return {found['item'] for found in plan_not_running(items, directory, files, works)
-            if found['item'] in granted and (entry := closed.get(found['id'])) is not None and not entry.coordinator
-            and open_me(works.get(entry.session_id, NO_WORK), entry.transcript_gone) and entry.session_id not in failed
-            and (asked is None or asked['id'] != entry.session_id)}
+    running = {row.name for row in directory.running if row.name}
+    waiting = [found['item'] for found in plan_not_running(items, directory, files, works)
+               if found['item'] in granted and (entry := closed.get(found['id'])) is not None and not entry.coordinator
+               and open_me(works.get(entry.session_id, NO_WORK), entry.transcript_gone)
+               and entry.session_id not in failed and directory.display.get(entry.session_id) not in running
+               and (asked is None or asked['id'] != entry.session_id)]
+    return set(waiting[1:] if asked is not None and asked['id'] == '' else waiting)
 
 
 def _blocker(entry: dict, row: Row | None, coordinator: Coordinator, directory: Directory,
@@ -458,19 +462,25 @@ def not_offered(coordinator: Coordinator, directory: Directory, holder_pid: int 
 
 
 def place_holders(coordinator: Coordinator, directory: Directory, holder, caller, now: datetime,
-                  env: Mapping[str, str] | None = None) -> dict[str, int]:
+                  env: Mapping[str, str] | None = None, files: Mapping[str, SessionFile] | None = None,
+                  works: Mapping[str, Work] | None = None) -> dict[str, int]:
     """Cleared sessions idle HOLD_IDLE_MINUTES+ with no wait, ask or stuck line, holding a place while another session
     waits for one (every place held, another `_ready`, as step 4 reads it): session id -> idle minutes. An open day,
     not paused, only. `holder`: the coordinator's record, which holds no place. An outside row (B3a-M4, Pi D7): idle
-    or quiet, its minutes since its hook last saw it."""
+    or quiet, its minutes since its hook last saw it. `files`, `works`: the board's, when it has them (j433: the
+    places granted closed sessions keep count as held, `_waiting`)."""
     day = coordinator.day
     if day is None or not day.open or day.paused_at(now):
         return {}
     holding = _working(coordinator, directory, holder, now)
     places = places_now(day, coordinator, caller.root, now, env)[0]
-    if len(holding) < places:
+    plan = plan_items(coordinator.data)
+    files = load_session_files(caller.root) if files is None else files
+    works = session_work(caller.root, directory, coordinator, now, files) if works is None else works
+    waiting = _waiting(plan, directory, files, works, reopen_failed(caller.root, now), now)
+    if len(holding) + len(waiting) < places:
         return {}
-    items = [entry for entry in plan_items(coordinator.data) if entry['state'] == 'pending']
+    items = [entry for entry in plan if entry['state'] == 'pending']
     jobs, held = _jobs(caller.root, [n for entry in items for n in _named(entry['tasks'])])
     per_job = read_mode(caller.root) == AUTONOMOUS
     hand = _hand_releases(coordinator, now)
@@ -478,17 +488,24 @@ def place_holders(coordinator: Coordinator, directory: Directory, holder, caller
     def closed(number: int) -> bool:
         return number not in jobs or jobs[number]['closed_at'] is not None
 
-    # step 2's sync marks an item with every named job closed (or none named) done: never granted, so no wait for it
-    pending = [entry for entry in items if not all(closed(n) for n in _named(entry['tasks']))]
+    # step 2's sync marks an item with every named job closed (or none named) done: never granted, so no wait for it.
+    # Each with the places its plan position leaves (step 3: a waiting item keeps one for the items after it).
+    pending: list[tuple[dict, int]] = []
+    ahead = 0
+    for entry in plan:
+        if entry['id'] in waiting:
+            ahead += 1
+        elif entry['state'] == 'pending' and not all(closed(n) for n in _named(entry['tasks'])):
+            pending.append((entry, places - ahead))
 
     own_pid = holder.pid if holder is not None else None  # review M4: the coordinator takes no work, the reader may
     ready = any(not_ready(row, coordinator, directory, held, set(), own_pid, now, per_job) is None
                 for row in directory.running)
     if not ready and not any(_blocker(entry, _item_row(entry, directory), coordinator, directory, closed, held, hand,
-                                      caller.root, per_job, now, lambda: holding, places) == 'no place free'
-                             for entry in pending):
+                                      caller.root, per_job, now, lambda: holding, left) == 'no place free'
+                             for entry, left in pending):
         return {}
-    files, spent_share = load_session_files(caller.root), past_share(caller.root, now)
+    spent_share = past_share(caller.root, now)
     out = {}
     chats = {chat.session_id: chat for chat in [*directory.antigravity, *directory.pi_sessions]}
     for row in holding:
