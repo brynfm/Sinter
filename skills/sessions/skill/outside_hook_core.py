@@ -1,14 +1,14 @@
-"""Outside sessions' hook core (Pi sessions spec D1, D5; plan R1, R2, R5): what sessions.py code and the Pi hook share
-about a bound outside row's state file. Part 1 (j362 T1b): row id, the {pi_state} and Pi agent folders, the state
-file's path and keys, its lock and atomic write, the notify keys it keeps. Part 2 (T7a): the database read (ag_hook's,
-copied), the path resolver (moved from pi/guard_pi.py, which imports it), the write fence (spec D6). The cost
-parser (spec D8, T7b) lives in outside_hook_cost.py beside this file (T9 split); its state keys stay here.
+"""Outside sessions' hook core (Pi sessions spec D1, D5; plan R1, R2, R5): what sessions.py code, the Pi hook and the
+Antigravity hook share about a bound outside row's state file. Part 1 (j362 T1b): row id, the {pi_state} and Pi agent
+folders, the state file's path and keys, its lock and atomic write, the notify keys it keeps. Part 2 (T7a): the
+database read (once ag_hook's), the path resolver (moved from pi/guard_pi.py, which imports it), the write fence (spec
+D6). The cost parser (spec D8, T7b) lives in outside_hook_cost.py beside this file (T9 split); its state keys stay here.
 
-Stdlib only, never imports a sessions module: the Pi hook loads this file from Pi's agent folder
-(`python -I`); not a sessions.py part (`sessions._PARTS`), sessions modules import it like any module beside them.
+Stdlib only, never imports a sessions module: the Pi hook loads this file from Pi's agent folder, the Antigravity hook
+(harness/antigravity/ag_hook.py, j361: no copy of its own left) from the plugin's scripts/ (`python -I`); not a
+sessions.py part (`sessions._PARTS`), sessions modules import it like any module beside them.
 Copied rules, each kept equal by a test: state_dir, env_value and their constants (sessions_state;
-tests/test_sinter_data_dir.py); pi_state_dir (sessions_pi_state.state_dir), row_id (sessions_ag.row_id), the lock,
-write and notify-key code and constants (harness/antigravity/ag_hook.py keeps its own copy until j361):
+tests/test_sinter_data_dir.py); pi_state_dir (sessions_pi_state.state_dir), row_id (sessions_ag.row_id):
 tests/test_outside_hook_core.py."""
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ SPEND_LEVEL_FILE = 'spend-level.json'  # in the pi state root: sessions_pi_spend
 WAKE_SUFFIX = '.wake'  # <pi state>/sessions/<row id>.wake, empty: the row's wake (spec D4; ruling T4c-a)
 SCRATCH_FOLDER = 'sinter-pi'  # under the OS temp folder: a bound Pi row's second write root (Pi spec D6)
 
-# -- lock and write: ag_hook's values (spec D5 proposals), copied; ag_hook keeps its own until j361 -------------------
+# -- lock and write: the values spec D5 proposed for ag_hook, which imports them (j361) -------------------------------
 LOCK_WAIT_S = 0.2
 LOCK_STALE_S = 10.0  # > either hook's timeout: a killed hook's lock clears soon
 REPLACE_TRIES = 3  # a reader holding the state file open fails a replace on Windows
@@ -380,7 +380,7 @@ def kept_keys(keys: list[str], pending_keys: set[str]) -> list[str]:
     return [key for key in keys if key not in dropped]
 
 
-# -- the database read: ag_hook's layer, copied (ruling R1: ag_hook keeps its own until j361; parity tested) ---------
+# -- the database read: once ag_hook's layer (ruling R1); ag_hook imports it since j361 ----------------------------
 SCHEMA_EXPECTED = 19  # sessions_store.SCHEMA_VERSION: another schema -> nothing read
 DB_TIMEOUT_S = 0.3  # a writer holding the database past this: nothing read (the hook never waits on it)
 DATABASE = Path('.claude') / 'session-roles' / 'sessions.db'  # sessions_base.DATABASE

@@ -19,6 +19,9 @@ HARNESS_SOURCE = 'harness/antigravity'
 GUARD, HOOKS, RULES, PLUGIN = 'scripts/guard.py', 'hooks.json', 'rules/AGENTS.md', 'plugin.json'
 GUARD_WINDOWS = 'scripts/guard_windows.py'  # guard.py imports it: written before guard.py (final review F1)
 BOARD_HOOK, PREFIX_FILE = 'scripts/ag_hook.py', 'scripts/ag-command.json'  # the hook reads only this copy, beside it
+BOARD_CORE = 'scripts/outside_hook_core.py'  # ag_hook imports it from beside itself (j361): written before the hook
+# Plugin path -> repo source of the board hook's files, in write order (the core before the hook that imports it)
+BOARD_FILES = ((BOARD_CORE, 'skills/sessions/skill/outside_hook_core.py'), (BOARD_HOOK, f'{HARNESS_SOURCE}/ag_hook.py'))
 INBOX_SKILL = 'skills/sinter-inbox/SKILL.md'  # same path under HARNESS_SOURCE and in the plugin
 SESSIONS_SCRIPT = 'skills/sessions/sessions.py'  # under the Claude config: every board command runs it
 SESSIONS_SKILL_FILE = 'skills/sessions/SKILL.md'  # Claude: the prefix copy lands before it (it goes live last)
@@ -139,7 +142,10 @@ def _rewritten(data: bytes, source: str) -> bytes:
 
 
 def _harness_file(ctx, name: str) -> tuple[bytes, str]:
-    source = f'{HARNESS_SOURCE}/{name}'
+    return _sinter_file(ctx, f'{HARNESS_SOURCE}/{name}')
+
+
+def _sinter_file(ctx, source: str) -> tuple[bytes, str]:
     try:
         return (ctx.sinter / source).read_bytes(), source
     except OSError:
@@ -323,9 +329,10 @@ def claude_copy_lines(ctx, items: list) -> list[str]:
 
 def plugin_hook_lines(ctx, items: list = ()) -> list[str]:
     """The Claude install's plan and apply output (final review I1): one line while an installed Antigravity plugin's
-    board hook is missing or differs from this Sinter's: the installed copy pins the sessions database schema, so after a
-    schema change it falls silent. j391: one line while this install brings the sessions skill and the plugin has no
-    inbox skill (it was installed before any Claude install). Read only; no Antigravity record -> none."""
+    board hook or its core is missing or differs from this Sinter's: the installed copy pins the sessions database
+    schema, so after a schema change it falls silent. j391: one line while this install brings the sessions skill and
+    the plugin has no inbox skill (it was installed before any Claude install). Read only; no Antigravity record ->
+    none."""
     data = Path(ctx.values['home']) / '.gemini'
     if not planning.record_path(data).exists():
         return []
@@ -333,16 +340,19 @@ def plugin_hook_lines(ctx, items: list = ()) -> list[str]:
     inbox = config.plugin_folder(ctx) / INBOX_SKILL
     if any(item.id == SESSIONS_SKILL_FILE and item.new is not None for item in items) and not inbox.is_file():
         lines.append(INBOX_DUE.format(path=posix(inbox), machine=_machine_flag(data)))
-    path = config.plugin_folder(ctx) / BOARD_HOOK
-    try:
-        repo = (ctx.sinter / HARNESS_SOURCE / 'ag_hook.py').read_bytes()
-    except OSError:  # a Sinter without the hook: nothing to compare
-        return lines
-    try:
-        live = path.read_bytes()
-    except OSError:
-        live = None
-    return lines if live == repo else lines + [PLUGIN_HOOK_DUE.format(path=posix(path), machine=_machine_flag(data))]
+    for rel, source in BOARD_FILES:  # j361: the core beside the hook counts as the hook (one line, first stale file)
+        path = config.plugin_folder(ctx) / rel
+        try:
+            repo = (ctx.sinter / source).read_bytes()
+        except OSError:  # a Sinter without the file: nothing to compare
+            continue
+        try:
+            live = path.read_bytes()
+        except OSError:
+            live = None
+        if live != repo:
+            return lines + [PLUGIN_HOOK_DUE.format(path=posix(path), machine=_machine_flag(data))]
+    return lines
 
 
 def approval_lines(ctx, items: list) -> list[str]:
@@ -409,9 +419,9 @@ def _plugin_json(ctx) -> bytes:
 
 def desired(ctx) -> dict:
     """Plugin path -> Want, in write order: skills (SKILL.md last per skill), the inbox skill, guard (guard_windows.py
-    first: guard.py imports it, F1; a removal goes by sorted path, guard.py first), board hook and its
-    prefix (before hooks.json names them), hooks.json, rules, plugin.json last (the plugin is complete before its
-    manifest changes). The Claude tree's ag-command.json is the Claude install's (claude_prefix_copy)."""
+    first: guard.py imports it, F1; a removal goes by sorted path, guard.py first), board hook (its core first: j361)
+    and its prefix (before hooks.json names them), hooks.json, rules, plugin.json last (the plugin is complete before
+    its manifest changes). The Claude tree's ag-command.json is the Claude install's (claude_prefix_copy)."""
     out = {}
     for rel, want in config.skills_wanted(ctx).items():
         if SINTER_SKILL_TEXT.fullmatch(want.source):
@@ -426,8 +436,9 @@ def desired(ctx) -> dict:
         out[INBOX_SKILL] = _inbox_skill(ctx, prefix)
     out[GUARD_WINDOWS] = Want(*_harness_file(ctx, 'guard_windows.py'))
     out[GUARD] = Want(*_harness_file(ctx, 'guard.py'))
-    board = Want(*_harness_file(ctx, 'ag_hook.py'))
-    out[BOARD_HOOK] = board
+    for rel, source in BOARD_FILES:
+        out[rel] = Want(*_sinter_file(ctx, source))
+    board = out[BOARD_HOOK]
     out[PREFIX_FILE] = Want(prefix_json(prefix), config.GENERATED)
     out[HOOKS] = _hooks(ctx, interpreter, _write_tools(board.data, board.source))
     out[RULES] = Want(_rules(ctx), 'rules')

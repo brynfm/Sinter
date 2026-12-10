@@ -662,6 +662,8 @@ def installed_antigravity(tmp_path, monkeypatch):
     world = World(tmp_path)
     for name in ('guard.py', 'guard_windows.py', 'ag_hook.py', 'hooks.json', 'skills/sinter-inbox/SKILL.md'):
         world.sinter_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
+    core = 'skills/sessions/skill/outside_hook_core.py'  # the board hook's core, shipped beside it (j361)
+    world.sinter_file(core, (ROOT / core).read_bytes())
     world.sinter_file('skills/s/skill/SKILL.md', 'S')
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one'], 'harness': 'antigravity'})
     code, out = world.run('install', '--machine', 'home', '--apply')

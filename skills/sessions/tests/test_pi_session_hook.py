@@ -48,20 +48,12 @@ COST_FILE = SKILL / 'outside_hook_cost.py'
 PROCESS_FILE = SKILL / 'outside_hook_process.py'
 GUARD_FILE = SKILL / 'pi' / 'guard_pi.py'
 HOOK_FILE = SKILL / 'pi' / 'pi_session_hook.py'
-AG_HOOK_FILE = Path(__file__).resolve().parents[3] / 'harness' / 'antigravity' / 'ag_hook.py'
 BACKSLASH = chr(92)  # built, never typed: the write layer can halve typed backslashes
 VERBATIM = BACKSLASH * 2 + '?' + BACKSLASH
 WINDOWS = os.name == 'nt'
 FLAGS = sessions_base.NO_WINDOW if WINDOWS else 0
 ROW = core.row_id('fence-session', core.PI_PREFIX)
 windows_only = pytest.mark.skipif(not WINDOWS, reason='Windows path form')
-
-
-def load_ag_hook():
-    spec = importlib.util.spec_from_file_location('ag_hook_for_core_db', AG_HOOK_FILE)
-    hook = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hook)
-    return hook
 
 
 def session_id(folder: Path, row: str) -> int:
@@ -121,29 +113,25 @@ def test_schema_mismatch_silent(harness, joined, capsys):
 
 
 @pytest.mark.parametrize('harness', [AG_CASE], ids=['antigravity'], indirect=True)
-def test_core_db_parity_with_ag_hook(harness, joined, tmp_path):
-    """Ruling R1: ag_hook keeps its own database read until j361; the core's equals it over the same database, state by
-    state: unbound, joined, messages and jobs, a grant, a paused day, a closed day, a spent grant, a damaged record."""
-    hook = load_ag_hook()
-    for name in ('SCHEMA_EXPECTED', 'DB_TIMEOUT_S', 'DATABASE', '_VISIBLE_JOB'):
-        assert getattr(core, name) == getattr(hook, name), name
+def test_core_db_read_over_each_board_state(harness, joined, tmp_path):
+    """The core's database read (ag_hook's own copy retired in j361), state by state: unbound, joined, messages and
+    jobs, a grant, a paused day, a closed day, a spent grant, a damaged record."""
     assert core.SCHEMA_EXPECTED == sessions_store.SCHEMA_VERSION and core.DATABASE == sessions_base.DATABASE
-    assert core.SESSION_ID.pattern == hook.SESSION_ID.pattern == sessions_base.SESSION_ID.pattern
-    assert core.GRANTED_JOB.pattern == hook.GRANTED_JOB.pattern == sessions_go.GRANTED_JOB.pattern
-    assert core.AG_HARNESS == hook.HARNESS == sessions_outside.AG.name_prefix
+    assert core.SESSION_ID.pattern == sessions_base.SESSION_ID.pattern
+    assert core.GRANTED_JOB.pattern == sessions_go.GRANTED_JOB.pattern
+    assert core._VISIBLE_JOB == sessions_store._VISIBLE_JOB.replace('jobs.', '')
+    assert core.AG_HARNESS == sessions_outside.AG.name_prefix
     assert core.PI_HARNESS == sessions_outside_rows.PI_HARNESS == sessions_outside.PI.name_prefix
     db, row = joined / core.DATABASE, harness.row(CHAT_A)
 
     def both(now=NOW):
-        mine, theirs = core.binding(db, row, core.AG_HARNESS), hook.binding(db, row, core.DB_TIMEOUT_S)
-        assert mine is not None and tuple(mine) == tuple(theirs)
+        mine = core.binding(db, row, core.AG_HARNESS)
+        assert mine is not None and mine.name == harness.name(ROLE)
         with core.snapshot(db) as conn:
-            keys = core.pending_in(conn, mine, row, now)
-            assert keys == hook._pending_in(conn, theirs, row, now)
-        return keys
+            return core.pending_in(conn, mine, row, now)
 
     stranger = harness.row('another-chat')
-    assert core.binding(db, stranger, core.AG_HARNESS) is None and hook.binding(db, stranger, 0.3) is None
+    assert core.binding(db, stranger, core.AG_HARNESS) is None
     assert both() == [(f'briefing:{harness.name(ROLE)}', 'briefing')]
     with sessions._writing(joined) as conn:
         message = store.post_outbox(conn, harness.name(ROLE), SID_A, 'guns', 'Use the blue palette.', STAMP)

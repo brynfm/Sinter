@@ -353,6 +353,8 @@ def test_an_antigravity_canary_moves_no_good_and_an_antigravity_install_is_gated
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one'], 'harness': 'antigravity'})
     for name in ('guard.py', 'guard_windows.py', 'ag_hook.py', 'hooks.json', 'skills/sinter-inbox/SKILL.md'):
         world.sinter_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
+    core = 'skills/sessions/skill/outside_hook_core.py'  # the board hook's core, shipped beside it (j361)
+    world.sinter_file(core, (ROOT / core).read_bytes())
     world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'canary': True}))
     git(world.sinter, 'init', '-q', '-b', 'main')
     git(world.sinter, 'add', '-A')
