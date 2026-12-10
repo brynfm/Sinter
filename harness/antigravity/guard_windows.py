@@ -329,34 +329,48 @@ HOME_OR_DRIVE_VARIABLE = re.compile(
     r'^(\$\{?(env:)?(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)\}?|%(USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)%)$', re.I)
 GIT_BASH_DRIVE = re.compile(r'^/(cygdrive/|mnt/)?[a-z]/*$', re.I)  # /c, /cygdrive/c, /mnt/c: a whole drive
 RECURSE = re.compile(r'^-r(e(c(u(r(s(e)?)?)?)?)?)?(:\$true)?$', re.I)  # -Recurse:$true too (j396 M2)
-DEPTH = re.compile(r'^-de(p(t(h)?)?)?$', re.I)
+DEPTH = re.compile(r'^-de(p(t(h)?)?)?(:.*)?$', re.I)  # `-Depth:N` too (j439 M1)
 POWERSHELL_PATH = re.compile(r'^-(path|pspath|literalpath|lp)$', re.I)
 POWERSHELL_VALUE = re.compile(r'^-(filter|include|exclude|attributes|depth|de|dep|dept|fi|in|ex|at)$', re.I)
 CMD_SWITCH = re.compile(r'^//?[a-z?](:.*)?$', re.I)  # `/?` = help, never a root (M4)
 GLUED_SWITCHES = re.compile(r'^(//?[a-z?](:[^/]*)?){2,}$', re.I)  # cmd's `/s/b` = `/s /b` (M2)
+# tree/where split glued text only into their own switches: Git Bash's `tree /c/d` is a path (j439 M3)
+KNOWN_SWITCHES = {'tree': 'fa?', 'where': 'rqft?'}
+HELP = re.compile(r'^//?\?$')
 
 
 def _depth(args):
-    """The number after `-Depth` (any prefix down to -de); None when absent or unreadable."""
+    """The number after `-Depth` or `-Depth:` (any prefix down to -de); None when absent or unreadable."""
     at = next((index for index, arg in enumerate(args) if DEPTH.match(arg)), None)
+    if at is None:
+        return None
+    _, colon, value = args[at].partition(':')
     try:
-        return None if at is None else int(args[at + 1])
+        return int(value) if colon else int(args[at + 1])
     except (IndexError, ValueError):
         return None
 
 
-def _cmd_switches(args):
-    return [part for arg in args
-            for part in (re.findall(r'//?[^/]+', arg) if GLUED_SWITCHES.match(arg) else [arg])]
+def _cmd_switches(args, known=None):
+    """Glued switches split; known: the letters a split may yield, else the text stays one word."""
+    out = []
+    for arg in args:
+        parts = re.findall(r'//?[^/]+', arg) if GLUED_SWITCHES.match(arg) else [arg]
+        if known is not None and not all(part.lstrip('/')[:1].lower() in known for part in parts):
+            parts = [arg]
+        out.extend(parts)
+    return out
 
 
 def windows_search_roots(name, args, powershell, max_depth):
     """The folders a Windows command walks recursively, as typed; None when it is no recursive search. `dir /s` in
     either dialect; PowerShell: Get-ChildItem and its aliases with -Recurse (any prefix) unless -Depth is bounded;
     `where /r ROOT`; `tree`; Windows `find` is a text search of named files: none. `-Depth N` past max_depth recurses
-    alone; glued cmd switches split; `/?` asks for help, never a root."""
+    alone; glued cmd switches split (tree/where: only into their own); `/?` anywhere = help only, no root (j439 M2)."""
     if name in ('dir', 'where', 'tree'):
-        args = _cmd_switches(args)
+        args = _cmd_switches(args, KNOWN_SWITCHES.get(name))
+        if any(HELP.match(arg) for arg in args):
+            return None
     if name == 'dir' and any(re.match(r'^//?s$', arg, re.I) for arg in args):
         return [arg for arg in args if not CMD_SWITCH.match(arg)] or ['.']
     if name == 'where':

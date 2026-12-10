@@ -3,10 +3,9 @@
 // call past its timeout moves to the background and keeps running, so nothing ever ends such a search. Acts in every
 // project: the cost is the machine's. Pure. What it cannot read (a variable, a script's own walk) it lets through.
 
-import { cmdName, resolvePath, type Command } from './shell.ts'
+import { cmdName, resolvePath, VARIABLE, type Command } from './shell.ts'
 
 const MAX_DEPTH = 3 // `find / -maxdepth 2`: a bounded look at the top of a drive stays allowed
-const VARIABLE = /^(\$\{?(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)\}?|\$env:(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)|%(USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)%)$/i
 
 // Whether `path` names a drive, the filesystem's root, a home folder or the folder holding the homes. shell
 // 'powershell' on Windows reads `/d` as the folder `\d` on the cwd's drive; else (Git Bash) as drive D: (j396 M3).
@@ -43,15 +42,29 @@ const bounded = (args: string[], flag: RegExp) => {
   const at = args.findIndex(a => flag.test(a))
   return at >= 0 && Number(args[at + 1]) <= MAX_DEPTH
 }
-// The number after a depth flag; NaN when absent or unreadable.
+// The number after a depth flag, or after its colon (`-Depth:9`, j439 M1); NaN when absent or unreadable.
 const depthOf = (args: string[], flag: RegExp) => {
   const at = args.findIndex(a => flag.test(a))
-  return at >= 0 ? Number(args[at + 1]) : NaN
+  if (at < 0) return NaN
+  const colon = args[at].indexOf(':')
+  if (colon < 0) return Number(args[at + 1])
+  const value = args[at].slice(colon + 1)
+  return value.trim() === '' ? NaN : Number(value)
 }
-// cmd takes switches glued (`/s/b` = `/s /b`); `/?` asks for help, never a root (j396 M2, M4).
+// cmd takes switches glued (`/s/b` = `/s /b`); `/?` anywhere asks for help: no root (j396 M2, M4; j439 M2).
 const GLUED = /^(\/\/?[a-z?](:[^/]*)?){2,}$/i
 const CMD_SWITCH = /^\/\/?[a-z?](:.*)?$/i
-const cmdSwitches = (args: string[]) => args.flatMap(a => (GLUED.test(a) ? (a.match(/\/\/?[^/]+/g) ?? [a]) : [a]))
+const HELP = /^\/\/?\?$/
+// tree/where split glued text only into their own switches: Git Bash's `tree /c/d` is a path (j439 M3).
+const KNOWN_SWITCHES: Record<string, string> = { tree: 'fa?', where: 'rqft?' }
+const cmdSwitches = (args: string[], known?: string) =>
+  args.flatMap(a => {
+    const parts = GLUED.test(a) ? (a.match(/\/\/?[^/]+/g) ?? [a]) : [a]
+    return known === undefined || parts.every(part => known.includes(part.replace(/^\/+/, '').charAt(0).toLowerCase()))
+      ? parts
+      : [a]
+  })
+const helpOnly = (args: string[]) => args.some(a => HELP.test(a))
 
 const findRoots = (args: string[]): string[] | null => {
   if (bounded(args, /^-maxdepth$/)) return null
@@ -65,10 +78,11 @@ const findRoots = (args: string[]): string[] | null => {
 const POWERSHELL_PATH = /^-(path|pspath|literalpath|lp)$/i
 const POWERSHELL_VALUE = /^-(filter|include|exclude|attributes|depth|de|dep|dept|fi|in|ex|at)$/i
 const RECURSE = /^-r(e(c(u(r(s(e)?)?)?)?)?)?(:\$true)?$/i // -Recurse:$true too
-const DEPTH = /^-de(p(t(h)?)?)?$/i
+const DEPTH = /^-de(p(t(h)?)?)?(:.*)?$/i // `-Depth:N` too (j439 M1)
 
 const listRoots = (name: string, typed: string[], shell: Command['shell']): string[] | null => {
   const args = name === 'dir' ? cmdSwitches(typed) : typed
+  if (name === 'dir' && helpOnly(args)) return null
   if (name === 'dir' && args.some(a => /^\/\/?s$/i.test(a))) return orHere(args.filter(a => !CMD_SWITCH.test(a)))
   if (shell === 'powershell') {
     const depth = depthOf(args, DEPTH) // -Depth past the bound recurses without -Recurse (j396 M2)
@@ -118,10 +132,13 @@ const searchRoots = (cmd: Command): string[] | null => {
       return pastPattern(args, /^(-e|-f|--regexp(=.*)?|--file(=.*)?|--files)$/)
     case 'du':
       return orHere(words(args))
-    case 'tree':
-      return orHere(words(cmdSwitches(args)).filter(a => !/^\/[fa?]$/i.test(a)))
+    case 'tree': {
+      const switched = cmdSwitches(args, KNOWN_SWITCHES.tree)
+      return helpOnly(switched) ? null : orHere(words(switched).filter(a => !/^\/[fa?]$/i.test(a)))
+    }
     case 'where': {
-      const switched = cmdSwitches(args)
+      const switched = cmdSwitches(args, KNOWN_SWITCHES.where)
+      if (helpOnly(switched)) return null
       const at = switched.findIndex(a => /^\/\/?r$/i.test(a))
       return at >= 0 && switched[at + 1] && !CMD_SWITCH.test(switched[at + 1]) ? [switched[at + 1]] : null
     }

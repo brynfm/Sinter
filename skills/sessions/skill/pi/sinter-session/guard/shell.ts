@@ -40,6 +40,9 @@ export const cmdName = (word: string): string =>
 
 // An absolute path, or null when it cannot be known here. Windows: forward slashes, upper-case drive, MSYS
 // `/c/...` read as a drive. POSIX (`posix`, else a base starting with `/`): `/` rooted, `\` an ordinary character.
+// A home or drive variable, typed whole: G5 reads it as that folder; a cd to a home one moves home.
+export const VARIABLE = /^(\$\{?(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)\}?|\$env:(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)|%(USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)%)$/i
+
 export const resolvePath = (
   base: string | null,
   path: string,
@@ -675,6 +678,12 @@ const changeDir = (
   if (args.length === 0) {
     if (shell === 'powershell') return dir
     if (name === 'pushd' || !home) return null
+    return resolvePath(null, home, undefined, home.startsWith('/'))
+  }
+  const variable = args[0].replace(/\\/g, '/').replace(/\/+$/, '')
+  if (VARIABLE.test(variable)) {
+    // $HOME, ${HOME}, %USERPROFILE%: home; a drive variable: unknown (j439 M5, as guard_windows.py)
+    if (home === undefined || !/HOME\}?$|USERPROFILE/i.test(variable)) return null
     return resolvePath(null, home, undefined, home.startsWith('/'))
   }
   if (/^\/+$/.test(args[0])) return '/' // Git Bash's root: resolvePath takes `/`-rooted paths as unknown on Windows

@@ -313,6 +313,9 @@ def _search_roots(name, args, dialect=False):
         return _past_pattern(args, r'^(-e|-f|--regexp(=.*)?|--file(=.*)?|--files)$')
     if name in ('du', 'tree'):
         return _or_here(_words(args))
+    if name == 'ls':  # -R, also combined (-lR), or --recursive (j439 M4)
+        recursive = any(re.match(r'^-[a-zA-Z]*R', arg) or arg == '--recursive' for arg in args)
+        return _or_here(_words(args)) if recursive else None
     return None
 
 

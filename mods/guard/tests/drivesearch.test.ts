@@ -241,3 +241,34 @@ describe('G5 j396: depth alone, -Recurse:$true, glued switches, /d by dialect, /
     expect(drivePath('/d', '/home/robin', '/home/robin', 'powershell')).toBe(false)
   })
 })
+
+// j439: review Minors 1-3, 5 of j396, shared with the Antigravity guard (tests/test_antigravity_guard_windows.py).
+describe('G5 j439: -Depth:N, /? at home, Git Bash tree paths, cd to a home variable', () => {
+  const atHome = (text: string, shell: Shell = 'powershell') =>
+    judge(parse(text, shell, { cwd: 'C:/Users/Robin', home: 'C:/Users/Robin' }), () => false)
+
+  for (const text of ['gci -Depth:50 C:\\', 'gci -depth:50 C:/', 'gci -De:9 C:/', 'gci -DEPT:4 C:/']) {
+    test(`PowerShell refuses: ${text}`, () => expect(verdict(text, 'powershell')).toContain('guard G5'))
+  }
+  for (const text of ['gci -Depth:2 C:\\', 'gci -dep:3 C:/', 'gci -Recurse -Depth:1 C:/']) {
+    test(`PowerShell allows: ${text}`, () => expect(verdict(text, 'powershell')).toBeNull())
+  }
+
+  for (const shell of ['powershell', 'bash'] as Shell[]) {
+    for (const text of ['tree /?', 'dir /s /?', 'dir /s/?', 'where /r /?', 'tree /f /?']) {
+      test(`${shell} at home allows help: ${text}`, () => expect(atHome(text, shell)).toBeNull())
+    }
+    for (const text of ['tree', 'dir /s']) {
+      test(`${shell} at home still refuses: ${text}`, () => expect(atHome(text, shell)).toContain('guard G5'))
+    }
+  }
+
+  for (const text of ['tree /c/d', 'tree /f/a /c/d']) test(`Git Bash allows: ${text}`, () => expect(verdict(text)).toBeNull())
+  test('PowerShell reads tree /c/d as a folder', () => expect(verdict('tree /c/d', 'powershell')).toBeNull())
+
+  for (const text of ['bash -c "cd ${HOME} && find . -name x"', 'bash -c "cd $HOME && find . -name x"',
+    'cmd /c "cd %USERPROFILE% && dir /s"', 'cd $env:USERPROFILE; gci -r']) {
+    test(`a cd to a home variable is home: ${text}`, () => expect(verdict(text, 'powershell')).toContain('guard G5'))
+  }
+  test('a cd to a drive variable is unknown', () => expect(verdict('cd $env:SystemDrive; gci -r', 'powershell')).toBeNull())
+})

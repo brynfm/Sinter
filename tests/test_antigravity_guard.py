@@ -60,11 +60,12 @@ G5_DENIED = [
     'grep -r foo /', 'grep -rn foo /', 'grep -R foo ~', 'grep --recursive foo ~', 'egrep -r foo /', 'zgrep -r foo /',
     'rg foo /', 'rg foo ~', 'rg --files /', 'rg -e foo /', 'fd x /', 'fdfind x /', 'du /', 'du -sh /', 'tree ~',
     'tree /', 'ls; find / -name x', 'find / 2>/dev/null', 'find / 2>&1 | head',
+    'ls -R /', 'ls -lR ~', 'ls --recursive /',  # j439 M4
 ]
 # drivesearch.test.ts:78-102
 G5_ALLOWED = [
     'find . -name x', 'find -name x', 'find ../other -name x', 'find / -maxdepth 2 -name x', 'find / -maxdepth 3 -name x',
-    'ls /', 'ls -R .', 'grep foo /etc/hosts', 'grep foo /', 'grep -r / src', 'rg / src', 'rg foo',
+    'ls /', 'ls -R .', 'ls -l /', 'ls -r /', 'grep foo /etc/hosts', 'grep foo /', 'grep -r / src', 'rg / src', 'rg foo',
     'rg -g "*.ts" foo src', 'fd / src', 'du -sh build', 'du -sh /tmp/x', 'cat /', 'git log --grep / -- .',
     'echo hi > /tmp/x', 'ls 2>/dev/null', 'find /etc -name x',
     'find / -maxdepth 2 > out.txt', 'find ~ -maxdepth 1 >/dev/null', 'find / -maxdepth 2 2>/dev/null',  # T3-M1

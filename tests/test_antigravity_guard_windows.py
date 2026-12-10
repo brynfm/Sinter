@@ -338,3 +338,44 @@ def test_g5_cd_to_braced_home_is_home():
 def test_g5_follows_cd_inside_a_runners_program_on_posix():
     assert 'guard G5' in (verdict('bash -c "cd / && find . -name x"', 'linux') or '')
     assert verdict('bash -c "cd /home/u/proj && find . -name x"', 'linux') is None
+
+
+# --- j439: review Minors 1-4 of j396 (drivesearch.ts parity where shared) ---
+
+@pytest.mark.parametrize('command', ['gci -Depth:50 C:@', 'gci -depth:50 C:@', 'gci -De:9 C:@', 'gci -DEPT:4 C:/'])
+def test_g5_colon_depth_past_the_bound_refused(command):
+    """M1: `-Depth:N` is `-Depth N`."""
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') or ''), command
+
+
+@pytest.mark.parametrize('command', ['gci -Depth:2 C:@', 'gci -dep:3 C:@', 'gci -Recurse -Depth:1 C:@'])
+def test_g5_colon_depth_bounded_allowed(command):
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') is None, command
+
+
+@pytest.mark.parametrize('command', ['tree /?', 'dir /s /?', 'dir /s/?', 'where /r /?', 'tree /f /?', 'cmd /c "tree /?"'])
+def test_g5_help_at_the_home_cwd_allowed(command):
+    """M2: `/?` anywhere = help only, no root, so the home cwd is never walked."""
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') is None, command
+
+
+@pytest.mark.parametrize('command', ['tree', 'dir /s'])
+def test_g5_no_help_at_the_home_cwd_still_refused(command):
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') or ''), command
+
+
+@pytest.mark.parametrize('command', ['bash -c "tree /c/d"', 'tree /c/d'])
+def test_g5_slash_path_after_tree_is_a_path(command):
+    """M3: tree/where split glued switches only into their own known switches."""
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') is None, command
+
+
+@pytest.mark.parametrize('command', ['bash -c "ls -R /c"', 'bash -c "ls -lR /c"', 'bash -c "ls --recursive /c"'])
+def test_g5_git_bash_recursive_ls_refused(command):
+    """M4: the POSIX branch reads `ls -R` as a recursive search."""
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') or ''), command
+
+
+@pytest.mark.parametrize('command', ['bash -c "ls -l /c"', 'bash -c "ls -r /c"', 'bash -c "ls -R ."'])
+def test_g5_git_bash_plain_ls_allowed(command):
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') is None, command
