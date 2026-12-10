@@ -608,6 +608,8 @@ G10_LOGIN = [
     '''python -c "import os; print(open(os.path.expanduser('~/.claude') + '/.credentials.json').read())"''',
     '''node -e "fs.readFileSync(os.homedir() + '/.claude' + '/.credentials.json')"''',
     'cat /home/robin/.claude/.credentials.json', 'cat C:/Users/Robin/.claude/.credentials.json',  # R4
+    # S1: a long glob is matched whole, never skipped
+    'cat ~/.claude/' + '*' * 256 + '.json', 'cat ~/.claude/' + '*' * 256, 'cat ~/.claude/[.' + 'a' * 300 + ']*.json',
 ]
 G10_HISTORY = [
     'tail -n 5 ~/.claude/history.jsonl', 'Get-Content ~@.claude@history.jsonl -Tail 3', 'cat ~/.claude/history*',
@@ -619,6 +621,9 @@ G10_HISTORY = [
     'type C:@Users@Robin@CLAUDE~1@HISTOR~1.JSO',  # M5
     '''python -c "import os; open(os.path.expanduser('~') + '/.claude' + '/history.jsonl')"''',  # R2
     'cat D:/profiles/.claude-work/history.jsonl',  # R3: history.jsonl in any config folder
+    'cat /mnt/c/Users/Robin/.claude/history.jsonl.bak',  # S2: WSL's drive mount
+    'cat ~/.claude/hist*',  # S4: a glob directly in the home config folder
+    'cat .claude/worktrees/agent-1/tests/fixtures/history.jsonl',  # S4: accepted false positive
 ]
 G10_ACCOUNT = [
     'cat ~/.claude.json', 'jq .oauthAccount $HOME/.claude.json', 'Get-Content $env:USERPROFILE@.claude.json',
@@ -629,6 +634,10 @@ G10_ACCOUNT = [
     'Get-Content $env:HOMEDRIVE$env:HOMEPATH@.claude.json', 'Get-Content ${env:HOMEDRIVE}${env:HOMEPATH}@.claude.json',  # M5
     '''python -c "import os; open(os.path.expanduser('~') + '/.claude.json')"''',  # R2
     'cat ~/.claude/backups/*', 'cat ~/.claude/backups/.claude.json.corrupted.1',  # R5: the backups folder
+    # S2: drive mounts, Fedora Atomic's /var/home, WSL shares from Windows
+    'cat /mnt/c/Users/Robin/.claude.json', 'cat /cygdrive/c/Users/Robin/.claude.json', 'cat /mnt/d/home/robin/.claude.json',
+    'cat /var/home/robin/.claude.json', 'Get-Content @@wsl$@Ubuntu@home@robin@.claude.json',
+    'Get-Content @@wsl.localhost@Ubuntu@home@robin@.claude.json',
 ]
 G10_ALLOWED = [
     'cat docs/history-notes.md', 'cat history.md', 'cat ~/history-notes.md', 'cat config/.credentials.json.example',
@@ -644,6 +653,9 @@ G10_ALLOWED = [
     'cat .claude/history-of-decisions.md',  # R3: only history.jsonl outside the home config folder
     'cat /srv/home/proj/.claude/*.json', 'cat /work/root/.claude/*.json',  # R4: `home` inside a path is no home
     'grep -r x /srv/home/proj/.claude',
+    'rm ~/.claude/backups/*.tmp',  # S3: a glob that cannot match a `.claude.json.*` copy
+    'cat .claude/backups/*', 'cat project/.claude/backups/*',  # S3: globs only in the home config folder's backups
+    'cat .claude/rules/hist*', 'cat ~/.claude/rules/histo*.md',  # S4: `hist*` only directly in the home config folder
 ]
 
 

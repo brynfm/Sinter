@@ -82,6 +82,10 @@ const LOGIN: Case[] = [
   // R4: a home at a path's start or after a drive
   ['cat /home/robin/.claude/.credentials.json'],
   ['cat C:/Users/Robin/.claude/.credentials.json'],
+  // S1: a long glob is matched whole, never skipped
+  ['cat ~/.claude/' + '*'.repeat(256) + '.json'],
+  ['cat ~/.claude/' + '*'.repeat(256)],
+  ['cat ~/.claude/[.' + 'a'.repeat(300) + ']*.json'],
 ]
 
 const HISTORY: Case[] = [
@@ -101,6 +105,9 @@ const HISTORY: Case[] = [
   [`python -c "import os; open(os.path.expanduser('~') + '/.claude' + '/history.jsonl')"`], // R2
   ['cat D:/profiles/.claude-work/history.jsonl'], // R3: history.jsonl in any config folder
   [`python -c "open('.claude/history.jsonl')"`, 'bash', HOME], // R3: relative, from the home
+  ['cat /mnt/c/Users/Robin/.claude/history.jsonl.bak'], // S2: WSL's drive mount
+  ['cat ~/.claude/hist*'], // S4: a glob directly in the home config folder
+  ['cat .claude/worktrees/agent-1/tests/fixtures/history.jsonl'], // S4: accepted false positive
 ]
 
 const ACCOUNT: Case[] = [
@@ -123,6 +130,13 @@ const ACCOUNT: Case[] = [
   [`python -c "import os; open(os.path.expanduser('~') + '/.claude.json')"`], // R2
   ['cat ~/.claude/backups/*'], // R5: a glob in the backups folder
   ['cat ~/.claude/backups/.claude.json.corrupted.1'], // R5: any copy there
+  // S2: drive mounts, Fedora Atomic's /var/home, WSL shares from Windows
+  ['cat /mnt/c/Users/Robin/.claude.json'],
+  ['cat /cygdrive/c/Users/Robin/.claude.json'],
+  ['cat /mnt/d/home/robin/.claude.json'],
+  ['cat /var/home/robin/.claude.json'],
+  ['Get-Content @@wsl$@Ubuntu@home@robin@.claude.json', 'powershell'],
+  ['Get-Content @@wsl.localhost@Ubuntu@home@robin@.claude.json', 'powershell'],
 ]
 
 const ALLOWED: Case[] = [
@@ -155,6 +169,11 @@ const ALLOWED: Case[] = [
   ['cat /srv/home/proj/.claude/*.json'], // R4: `home` inside a path is no home
   ['cat /work/root/.claude/*.json'],
   ['grep -r x /srv/home/proj/.claude'],
+  ['rm ~/.claude/backups/*.tmp'], // S3: a glob that cannot match a `.claude.json.*` copy
+  ['cat .claude/backups/*'], // S3: globs count only in the home config folder's backups
+  ['cat project/.claude/backups/*'],
+  ['cat .claude/rules/hist*'], // S4: `hist*` counts only directly in the home config folder
+  ['cat ~/.claude/rules/histo*.md'],
 ]
 
 const judgedCase = ([command, shell, cwd]: Case) => judged(command, shell, cwd)

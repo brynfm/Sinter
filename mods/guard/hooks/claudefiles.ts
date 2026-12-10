@@ -1,15 +1,17 @@
 // G10 (j411): a shell command naming Claude's login file (`.credentials.json` in a Claude config folder, any depth),
-// its history (a file starting `history` directly in the home config folder; `history.jsonl` in a config folder, any
-// depth) or the account file (`.claude.json` and its `.backup*` copies, in the home or in a config folder at any depth;
-// any `.claude.json.*` copy or glob in a config folder's `backups`). Machines deny the Read tool the first two
+// its history (a file starting `history` directly in the home config folder; `history.jsonl` and its 8.3 name in a
+// config folder, any depth) or the account file (`.claude.json` and its `.backup*` copies, in the home or in a config
+// folder at any depth; a `.claude.json.*` copy in a config folder's `backups`, or a glob in the home config folder's
+// `backups` that matches such a copy whole). Machines deny the Read tool the first two
 // (machines/*.json permissions.deny); a shell command (`cat`, `Get-Content`, `python -c open(...)`, `< file`) still
 // read them. Naming the file is enough, whatever the program: a program list misses one. Acts in every project. Pure.
 // harness/antigravity/guard.py ports it: same matching, same text.
 // Config folder: any folder named `.claude*` (CLAUDE_CONFIG_DIR may move it: `.claude-work`), its 8.3 name `claude~1`,
 // or the variable itself (`$CLAUDE_CONFIG_DIR`, `${...}`, `$env:`, `%...%`). Home config folder: one directly in a
 // home, or the variable. Home: `~`, `$HOME`, `$USERPROFILE`, `$HOMEPATH`, `$env:`/`${env:}` forms, `%USERPROFILE%`,
-// `%HOMEPATH%`, `/Users/<name>`, `/home/<name>`, `/root` at a path's start (or after a drive, `=`, MSYS `/c`), the
-// session's own home. Either slash, any case.
+// `%HOMEPATH%`, `/Users/<name>`, `/home/<name>`, `/root` at a path's start (or after a drive, `=`, `/c`, `/mnt/c`,
+// `/cygdrive/c`, `/var`, `\\wsl$\<distro>`, `\\wsl.localhost\<distro>`), the session's own home. Either slash, any
+// case.
 // A glob counts when it starts spelling the name (`.cred*`, `hist*`; from `.claude.` on for the account file, so
 // `~/.claude*` still lists the folders), and, directly in the home config folder, when it matches the login or history
 // file whole (`*.json`, `.*`: PowerShell's `*` matches a dotfile). A longer, different name is not the file
@@ -23,13 +25,14 @@
 // bare word (no dot or slash: `git log -- history`) is no path; a recursive search (grep -r, rg, ag, ack, findstr /s,
 // Select-String -Recurse) of the home config folder names the login file (claudeWords). `.` and `..` folded first.
 // Accepted false positives (as G6's R38): a commit message or search pattern holding such a path: reword it; a glob in
-// the home config folder matching the file (`ls ~/.claude/*.json`, `cd ~/.claude && ls *`): list the folder instead.
+// the home config folder matching the file (`ls ~/.claude/*.json`, `cd ~/.claude && ls *`): list the folder instead;
+// `history.jsonl` in any `.claude*` folder, a test fixture too (`.claude/worktrees/x/tests/fixtures/history.jsonl`).
 // Blind to a name built at run time (a variable, a script file), to a config folder not named `.claude*` typed as its
 // plain path, to a recursive search from inside the config folder naming no folder (`cd ~/.claude && rg x`), to
 // recursive readers outside the grep family (`find ~/.claude -exec cat`, `| xargs cat`, `gci ~\.claude | gc`,
 // `tar cf - ~/.claude`, `git grep`, `grep -d recurse`), to home globs reading the account file (`Get-Content ~\*.json`,
-// `cat ~/.c*`), to Windows trailing-dot and `::$DATA` names, to bash's brace form (`{.credentials.json,x}`). A glob
-// segment over 255 characters is not matched whole (R1: no file name is longer).
+// `cat ~/.c*`), to Windows trailing-dot and `::$DATA` names, to bash's brace form (`{.credentials.json,x}`), to a
+// config folder and the history name joined with no home named (`open('.claude' + '/history.jsonl')`).
 
 import { cmdName, resolvePath, type Command, type Parsed } from './shell.ts'
 
@@ -53,7 +56,13 @@ const END = String.raw`(?![^/\\])` // the name ends its segment
 const LAST = String.raw`(?![^/\\]*[/\\])` // no folder follows: a file
 const FOLDER = String.raw`(?:\.claude[\w.\-]*|claude~\d+)` // a config folder's name; its 8.3 short name
 const CONFIG_VARIABLE = String.raw`(?:\$\{?(?:env:)?CLAUDE_CONFIG_DIR\}?|%CLAUDE_CONFIG_DIR%)`
-const PATH_START = String.raw`(?:^|[=:])(?:[/\\][a-z](?=[/\\]))?` // R4: `/srv/home/x` is no home; MSYS `/c/Users`
+// R4: `/srv/home/x` is no home. S2: a drive or share may come first (`/mnt/c`, `/cygdrive/c`, `/var`, `\\wsl$\x`).
+const DRIVE_OR_SHARE = [
+  String.raw`[/\\](?:mnt[/\\]|cygdrive[/\\])?[a-z](?=[/\\])`,
+  String.raw`[/\\]var(?=[/\\])`,
+  String.raw`[/\\]{2}wsl(?:\$|\.localhost)[/\\][^/\\]+`,
+].join('|')
+const PATH_START = String.raw`(?:^|[=:])(?:${DRIVE_OR_SHARE})?`
 const HOME = [
   String.raw`(?<![\w.\-~])~[\w.\-]*`,
   String.raw`\$\{?(?:env:)?(?:HOME|USERPROFILE|HOMEPATH)\}?`,
@@ -75,7 +84,7 @@ const spelled = (name: string, shortest: number): string => {
 const CREDENTIALS = String.raw`(?:(?:\.credentials\.json|creden~\d+(?:\.jso\w?)?)${END}|${spelled('.credentials.json', 2)}${LAST})`
 const ACCOUNT = String.raw`(?:(?:\.claude\.json(?:\.backup[\w.\-]*)?|claude~\d+\.jso\w?)${END}|${spelled('.claude.json.backup', 8)}${LAST})`
 const HISTORY = String.raw`(?:history|histor~\d+|${spelled('history', 1)})${LAST}`
-const HISTORY_FILE = String.raw`(?:(?:history\.jsonl|histor~\d+(?:\.jso\w?)?)${END}|${spelled('history.jsonl', 4)}${LAST})`
+const HISTORY_FILE = String.raw`(?:history\.jsonl|histor~\d+(?:\.jso\w?)?)${END}` // S4: no glob outside the home one
 // M3: names found by one scan each, the folder looked for once in the text before the last: linear in the piece.
 const LOGIN_NAME = new RegExp(String.raw`[/\\]${CREDENTIALS}`, 'gi')
 const ACCOUNT_NAME = new RegExp(String.raw`[/\\]${ACCOUNT}`, 'gi')
@@ -83,6 +92,8 @@ const HISTORY_NAME = new RegExp(String.raw`[/\\]${HISTORY_FILE}`, 'gi') // R3: a
 const CONFIG_THEN_SEP = new RegExp(String.raw`(?:(?<![\w.\-])${FOLDER}|${CONFIG_VARIABLE})[/\\]`, 'i')
 const BACKUPS = new RegExp(String.raw`(?:(?<![\w.\-])${FOLDER}|${CONFIG_VARIABLE})[/\\]+backups[/\\]*$`, 'i')
 const ACCOUNT_COPY = /^\.claude\.json\./i
+// S3: the copies Claude Code writes in `backups`; a glob there counts when it matches one whole (`*`, not `*.tmp`).
+const ACCOUNT_COPIES = ['.claude.json.backup', '.claude.json.backup.1765432100000', '.claude.json.corrupted.1765432100000']
 // Bare pieces (no separator) for the across-pieces read.
 const BARE_FOLDER = new RegExp(String.raw`^${FOLDER}[/\\]*$`, 'i')
 const BARE_LOGIN = new RegExp(`^${CREDENTIALS}`, 'i')
@@ -95,10 +106,9 @@ const HOME_WORD = new RegExp(
 const WILDCARD = /[*?[]/
 const SEPARATOR = /[/\\]/
 const LEADING_SEPARATORS = /^[/\\]+/
-const LONGEST_NAME = 255 // R1: a file name's limit; a longer glob segment is not matched (a `[` run is quadratic)
 const BARE_WORD = /^[\w-]+$/ // no dot or slash: a verb or a filter (`git log -- history`), not read as a path (M6)
 
-type HomePatterns = { account: RegExp; history: RegExp; root: RegExp }
+type HomePatterns = { account: RegExp; backups: RegExp; history: RegExp; root: RegExp }
 const homes = new Map<string, HomePatterns>() // by home: a long command tests many pieces
 const homePatterns = (home = ''): HomePatterns => {
   const known = homes.get(home)
@@ -108,6 +118,7 @@ const homePatterns = (home = ''): HomePatterns => {
   const homeConfig = String.raw`(?:(?:${HOME}${own})${SEP}${FOLDER}|${CONFIG_VARIABLE})`
   const made = {
     account: new RegExp(String.raw`(?:${HOME}${own})${SEP}${ACCOUNT}`, 'i'),
+    backups: new RegExp(String.raw`${homeConfig}${SEP}backups[/\\]*$`, 'i'),
     history: new RegExp(String.raw`${homeConfig}${SEP}${HISTORY}`, 'i'),
     root: new RegExp(String.raw`${homeConfig}[/\\]*$`, 'i'),
   }
@@ -131,6 +142,27 @@ const underConfig = (name: RegExp, text: string): boolean => {
 // One whole-name wildcard test, case-blind: `*` any run, `?` one character, `[...]` a class (`[!...]` negated), the
 // rest literal. Two pointers, no regex: a crafted glob cannot backtrack.
 type GlobToken = '*' | ((char: string) => boolean)
+// S1: one pass: the next `]` found once and kept (none left: remembered), so a `[` run costs O(n); `*+` -> `*`.
+const globParts = (glob: string): string[] => {
+  const parts: string[] = []
+  let close = -1
+  let noneLeft = false
+  for (let at = 0; at < glob.length; ) {
+    const char = glob[at]
+    if (char === '[' && !noneLeft) {
+      if (close < at + 1) close = glob.indexOf(']', at + 1)
+      if (close < 0) noneLeft = true
+      else if (close > at + 1) {
+        parts.push(glob.slice(at, close + 1))
+        at = close + 1
+        continue
+      }
+    }
+    if (char !== '*' || parts[parts.length - 1] !== '*') parts.push(char)
+    at++
+  }
+  return parts
+}
 const globToken = (part: string): GlobToken => {
   if (part === '*') return '*'
   if (part === '?') return () => true
@@ -138,18 +170,22 @@ const globToken = (part: string): GlobToken => {
   const inner = part.slice(1, -1)
   const negated = inner.length > 1 && inner.startsWith('!')
   const set = negated ? inner.slice(1) : inner
+  const known = new Map<string, boolean>() // a long class is read once per character asked
   return char => {
+    const answer = known.get(char)
+    if (answer !== undefined) return answer
     let hit = false
     for (let index = 0; index < set.length && !hit; index++) {
       const ranged = set[index + 1] === '-' && index + 2 < set.length
       hit = ranged ? set[index] <= char && char <= set[index + 2] : set[index] === char
       if (ranged) index += 2
     }
+    known.set(char, hit !== negated)
     return hit !== negated
   }
 }
 const globMatches = (glob: string, name: string): boolean => {
-  const tokens = (glob.toLowerCase().match(/\[[^\]]+\]|[\s\S]/g) ?? []).map(globToken)
+  const tokens = globParts(glob.toLowerCase()).map(globToken)
   const text = name.toLowerCase()
   let token = 0
   let at = 0
@@ -176,18 +212,22 @@ const globMatches = (glob: string, name: string): boolean => {
 const globbed = (text: string, patterns: HomePatterns): ClaudeFile | null => {
   const cut = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\'))
   const segment = text.slice(cut + 1)
-  if (cut < 0 || segment.length > LONGEST_NAME || !WILDCARD.test(segment)) return null
-  if (!patterns.root.test(text.slice(0, cut + 1))) return null
+  if (cut < 0 || !WILDCARD.test(segment) || !patterns.root.test(text.slice(0, cut + 1))) return null
   if (globMatches(segment, '.credentials.json')) return 'login'
   return globMatches(segment, 'history.jsonl') ? 'history' : null
 }
 
-// R5: a glob or a `.claude.json.*` copy (`.backup*`, `.corrupted*`) in a config folder's `backups`.
-const backedUp = (text: string): boolean => {
+// R5, S3: a `.claude.json.*` copy (`.backup*`, `.corrupted*`) in a config folder's `backups`; a glob matching one whole
+// in the home config folder's `backups`.
+const backedUp = (text: string, patterns: HomePatterns): boolean => {
   const cut = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\'))
   const segment = text.slice(cut + 1)
-  if (cut < 0 || !(WILDCARD.test(segment) || ACCOUNT_COPY.test(segment))) return false
-  return BACKUPS.test(text.slice(0, cut + 1))
+  const folder = text.slice(0, cut + 1)
+  if (cut < 0) return false
+  if (WILDCARD.test(segment)) {
+    return patterns.backups.test(folder) && ACCOUNT_COPIES.some(name => globMatches(segment, name))
+  }
+  return ACCOUNT_COPY.test(segment) && BACKUPS.test(folder)
 }
 
 // Which Claude file `path` names, if any; `home`: the session's home folder (its account file).
@@ -196,7 +236,7 @@ export const claudeFile = (path: string, home?: string): ClaudeFile | null => {
   const patterns = homePatterns(home)
   if (underConfig(LOGIN_NAME, text)) return 'login'
   if (patterns.history.test(text) || underConfig(HISTORY_NAME, text)) return 'history'
-  if (patterns.account.test(text) || underConfig(ACCOUNT_NAME, text) || backedUp(text)) return 'account'
+  if (patterns.account.test(text) || underConfig(ACCOUNT_NAME, text) || backedUp(text, patterns)) return 'account'
   return globbed(text, patterns)
 }
 

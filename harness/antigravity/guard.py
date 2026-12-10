@@ -296,7 +296,8 @@ def search_refusal(argv, cwd, home, dialect=False, host_windows=None):
 # (its header holds the rule): same matching, same texts (a test holds the texts to the mod's). Blind, as the mod:
 # recursive readers outside the grep family (`find ~/.claude -exec cat`, `| xargs cat`, `gci ~\.claude | gc`,
 # `tar cf - ~/.claude`, `git grep`, `grep -d recurse`), home globs reading the account file (`Get-Content ~\*.json`,
-# `cat ~/.c*`), Windows trailing-dot and `::$DATA` names, bash's brace form (`{.credentials.json,x}`).
+# `cat ~/.c*`), Windows trailing-dot and `::$DATA` names, bash's brace form (`{.credentials.json,x}`), a config folder
+# and the history name joined with no home named (`open('.claude' + '/history.jsonl')`).
 CLAUDE_FILE_TEXTS = {
     'login': ("Claude's login file, which holds the account's sign-in token. The Read tool is denied this file on every "
               'Sinter machine and this guard refuses the shell the same way; nothing in Sinter needs it.'),
@@ -314,7 +315,10 @@ _END = r'(?![^/\\])'  # the name ends its segment
 _LAST = r'(?![^/\\]*[/\\])'  # no folder follows: a file
 _FOLDER = r'(?:\.claude[\w.\-]*|claude~\d+)'  # a config folder's name; its 8.3 short name
 _CONFIG_VARIABLE = r'(?:\$\{?(?:env:)?CLAUDE_CONFIG_DIR\}?|%CLAUDE_CONFIG_DIR%)'
-_PATH_START = r'(?:^|[=:])(?:[/\\][a-z](?=[/\\]))?'  # R4: `/srv/home/x` is no home; MSYS `/c/Users`
+# R4: `/srv/home/x` is no home. S2: a drive or share may come first (`/mnt/c`, `/cygdrive/c`, `/var`, `\\wsl$\x`).
+_DRIVE_OR_SHARE = (r'[/\\](?:mnt[/\\]|cygdrive[/\\])?[a-z](?=[/\\])|[/\\]var(?=[/\\])'
+                   r'|[/\\]{2}wsl(?:\$|\.localhost)[/\\][^/\\]+')
+_PATH_START = rf'(?:^|[=:])(?:{_DRIVE_OR_SHARE})?'
 _HOME = (r'(?:(?<![\w.\-~])~[\w.\-]*|\$\{?(?:env:)?(?:HOME|USERPROFILE|HOMEPATH)\}?|%(?:USERPROFILE|HOMEPATH)%'
          rf'|{_PATH_START}[/\\](?:users|home){_SEP}{_SEGMENT}|{_PATH_START}[/\\]root)')
 _DOT = re.compile(r'(?:^|(?<=[/\\]))\.(?:[/\\]+|$)')
@@ -332,8 +336,7 @@ _CREDENTIALS = (rf'(?:(?:\.credentials\.json|creden~\d+(?:\.jso\w?)?){_END}'
 _ACCOUNT = (rf'(?:(?:\.claude\.json(?:\.backup[\w.\-]*)?|claude~\d+\.jso\w?){_END}'
             rf'|{_spelled(".claude.json.backup", 8)}{_LAST})')
 _HISTORY = rf'(?:history|histor~\d+|{_spelled("history", 1)}){_LAST}'
-_HISTORY_FILE = (rf'(?:(?:history\.jsonl|histor~\d+(?:\.jso\w?)?){_END}'
-                 rf'|{_spelled("history.jsonl", 4)}{_LAST})')
+_HISTORY_FILE = rf'(?:history\.jsonl|histor~\d+(?:\.jso\w?)?){_END}'  # S4: no glob outside the home one
 # M3: names found by one scan each, the folder looked for once in the text before the last: linear in the piece.
 _LOGIN_NAME = re.compile(rf'[/\\]{_CREDENTIALS}', re.I)
 _ACCOUNT_NAME = re.compile(rf'[/\\]{_ACCOUNT}', re.I)
@@ -341,6 +344,8 @@ _HISTORY_NAME = re.compile(rf'[/\\]{_HISTORY_FILE}', re.I)  # R3: any config fol
 _CONFIG_THEN_SEP = re.compile(rf'(?:(?<![\w.\-]){_FOLDER}|{_CONFIG_VARIABLE})[/\\]', re.I)
 _BACKUPS = re.compile(rf'(?:(?<![\w.\-]){_FOLDER}|{_CONFIG_VARIABLE})[/\\]+backups[/\\]*\Z', re.I)
 _ACCOUNT_COPY = re.compile(r'^\.claude\.json\.', re.I)
+# S3: the copies Claude Code writes in `backups`; a glob there counts when it matches one whole (`*`, not `*.tmp`).
+_ACCOUNT_COPIES = ('.claude.json.backup', '.claude.json.backup.1765432100000', '.claude.json.corrupted.1765432100000')
 # Bare pieces (no separator) for the across-pieces read.
 _BARE_FOLDER = re.compile(rf'^{_FOLDER}[/\\]*\Z', re.I)
 _BARE_LOGIN = re.compile(rf'^{_CREDENTIALS}', re.I)
@@ -351,14 +356,13 @@ _HOME_WORD = re.compile(r'(?<![\w.\-~])~(?![\w.\-~])|\$\{?(?:env:)?(?:HOME|USERP
 _WILDCARD = re.compile(r'[*?\[]')
 _SEPARATOR = re.compile(r'[/\\]')
 _LEADING_SEPARATORS = re.compile(r'^[/\\]+')
-_LONGEST_NAME = 255  # R1: a file name's limit; a longer glob segment is not matched (a `[` run is quadratic)
 _BARE_WORD = re.compile(r'^[\w-]+\Z')  # no dot or slash: a verb or a filter (`git log -- history`), no path (M6)
-_HOMES = {}  # by home: (account, history, root); a long command tests many pieces
+_HOMES = {}  # by home: (account, history, root, backups); a long command tests many pieces
 
 
 def _home_patterns(home):
-    """(account, history, root) for a home, the session's own too: the account file directly in a home, history
-    directly in the home config folder, a piece that is that folder."""
+    """(account, history, root, backups) for a home, the session's own too: the account file directly in a home,
+    history directly in the home config folder, a piece that is that folder, its `backups` folder."""
     key = home or ''
     known = _HOMES.get(key)
     if known:
@@ -367,7 +371,7 @@ def _home_patterns(home):
     own = (r'|(?<![^/\\:])' + _SEP.join(re.escape(part) for part in parts)) if parts else ''
     home_config = rf'(?:(?:{_HOME}{own}){_SEP}{_FOLDER}|{_CONFIG_VARIABLE})'
     made = (re.compile(rf'(?:{_HOME}{own}){_SEP}{_ACCOUNT}', re.I), re.compile(rf'{home_config}{_SEP}{_HISTORY}', re.I),
-            re.compile(rf'{home_config}[/\\]*\Z', re.I))
+            re.compile(rf'{home_config}[/\\]*\Z', re.I), re.compile(rf'{home_config}{_SEP}backups[/\\]*\Z', re.I))
     _HOMES[key] = made
     return made
 
@@ -389,6 +393,27 @@ def _under_config(name, text):
     return last is not None and bool(_CONFIG_THEN_SEP.search(text[:last.start() + 1]))
 
 
+def _glob_parts(glob):
+    """S1: one pass: the next `]` found once and kept (none left: remembered), so a `[` run costs O(n); `*+` -> `*`."""
+    parts = []
+    close, none_left, at = -1, False, 0
+    while at < len(glob):
+        char = glob[at]
+        if char == '[' and not none_left:
+            if close < at + 1:
+                close = glob.find(']', at + 1)
+            if close < 0:
+                none_left = True
+            elif close > at + 1:
+                parts.append(glob[at:close + 1])
+                at = close + 1
+                continue
+        if char != '*' or not parts or parts[-1] != '*':
+            parts.append(char)
+        at += 1
+    return parts
+
+
 def _glob_token(part):
     if part == '*':
         return '*'
@@ -399,22 +424,26 @@ def _glob_token(part):
     inner = part[1:-1]
     negated = len(inner) > 1 and inner.startswith('!')
     chars = inner[1:] if negated else inner
+    known = {}  # a long class is read once per character asked
 
     def test(char):
+        if char in known:
+            return known[char]
         hit = False
         index = 0
         while index < len(chars) and not hit:
             ranged = index + 2 < len(chars) and chars[index + 1] == '-'
             hit = chars[index] <= char <= chars[index + 2] if ranged else chars[index] == char
             index += 3 if ranged else 1
-        return hit != negated
+        known[char] = hit != negated
+        return known[char]
     return test
 
 
 def _glob_matches(glob, name):
     """One whole-name wildcard test, case-blind: `*` any run, `?` one character, `[...]` a class (`[!...]` negated),
     the rest literal. Two pointers, no regex: a crafted glob cannot backtrack."""
-    tokens = [_glob_token(part) for part in re.findall(r'\[[^\]]+\]|[\s\S]', glob.lower())]
+    tokens = [_glob_token(part) for part in _glob_parts(glob.lower())]
     text = name.lower()
     token = at = 0
     star, star_at = -1, 0
@@ -439,33 +468,34 @@ def _globbed(text, root):
     """M2: a wildcard segment directly in the home config folder matching the login or history file whole."""
     cut = max(text.rfind('/'), text.rfind('\\'))
     segment = text[cut + 1:]
-    if cut < 0 or len(segment) > _LONGEST_NAME or not _WILDCARD.search(segment):
-        return None
-    if not root.search(text[:cut + 1]):
+    if cut < 0 or not _WILDCARD.search(segment) or not root.search(text[:cut + 1]):
         return None
     if _glob_matches(segment, '.credentials.json'):
         return 'login'
     return 'history' if _glob_matches(segment, 'history.jsonl') else None
 
 
-def _backed_up(text):
-    """R5: a glob or a `.claude.json.*` copy (`.backup*`, `.corrupted*`) in a config folder's `backups`."""
+def _backed_up(text, backups):
+    """R5, S3: a `.claude.json.*` copy (`.backup*`, `.corrupted*`) in a config folder's `backups`; a glob matching one
+    whole in the home config folder's `backups`."""
     cut = max(text.rfind('/'), text.rfind('\\'))
-    segment = text[cut + 1:]
-    if cut < 0 or not (_WILDCARD.search(segment) or _ACCOUNT_COPY.search(segment)):
+    segment, folder = text[cut + 1:], text[:cut + 1]
+    if cut < 0:
         return False
-    return bool(_BACKUPS.search(text[:cut + 1]))
+    if _WILDCARD.search(segment):
+        return bool(backups.search(folder)) and any(_glob_matches(segment, name) for name in _ACCOUNT_COPIES)
+    return bool(_ACCOUNT_COPY.search(segment) and _BACKUPS.search(folder))
 
 
 def claude_file(path, home=None):
     """Which Claude file path names ('login', 'history', 'account'), or None; home: the session's home folder."""
     text = _folded(path)
-    account, history, root = _home_patterns(home)
+    account, history, root, backups = _home_patterns(home)
     if _under_config(_LOGIN_NAME, text):
         return 'login'
     if history.search(text) or _under_config(_HISTORY_NAME, text):
         return 'history'
-    if account.search(text) or _under_config(_ACCOUNT_NAME, text) or _backed_up(text):
+    if account.search(text) or _under_config(_ACCOUNT_NAME, text) or _backed_up(text, backups):
         return 'account'
     return _globbed(text, root)
 
