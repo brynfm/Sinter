@@ -229,11 +229,13 @@ def _aliases(sessions: Mapping[str, tuple[Record, SessionFile | None]]) -> dict[
 
 
 def _warnings(sessions: Mapping[str, tuple[Record, SessionFile | None]], display: Mapping[str, str],
-              coordinated: Iterable[str] = (), aliases: Mapping[str, str] | None = None) -> list[str]:
+              coordinated: Iterable[str] = (), aliases: Mapping[str, str] | None = None,
+              outside: Iterable[str] = ()) -> list[str]:
     """What the listing warns about, each naming who should act. A session in a project with a coordinator holds
     its requests until it is cleared for them (`coordinated`): that is no cause for a warning. Waits and requests
-    name sessions through `aliases` (_aliases), so a /clear on either side changes nothing."""
-    paced = set(coordinated)
+    name sessions through `aliases` (_aliases), so a /clear on either side changes nothing. A wait on a bound outside
+    row (`outside`: Pi, Antigravity; j397) is no cause either: the row's done ends it."""
+    paced, bound = set(coordinated), set(outside)
     aliases = aliases if aliases is not None else {sid: sid for sid in sessions}
     waits = {sid: file.waiting for sid, (_, file) in sessions.items() if file is not None and file.waiting}
     out = []
@@ -244,6 +246,8 @@ def _warnings(sessions: Mapping[str, tuple[Record, SessionFile | None]], display
     for sid, wait in sorted(waits.items()):
         who = display[sid]
         on = aliases.get(wait.on_id)
+        if on is None and wait.on_id in bound:
+            continue
         if on is None:
             out.append(f'{who} waits on {wait.on_name}, which is not running: {who}, tell the user.')
             continue
@@ -420,8 +424,9 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
              if file is not None and file.waiting is not None and file.waiting.on_id in aliases}
     bound = ag_rows(caller.root, env, now, files=files_in(caller.root))
     pi_bound = outside_rows(caller.root, env, now, files_in(caller.root), PI)
+    outside = [row.session_id for row in [*bound, *pi_bound]]
     return Directory(root=caller.root, set_up=caller.set_up, running=rows, dormant=dormant,
-                     unreadable=caller.unreadable, warnings=_warnings(sessions, display, coordinated, aliases),
+                     unreadable=caller.unreadable, warnings=_warnings(sessions, display, coordinated, aliases, outside),
                      stale=stale, waits=waits, display=display,
                      files={sid: file for sid, (_, file) in sessions.items()}  # AG files: clearance, take-back
                      | {row.session_id: files_in(caller.root)[row.session_id] for row in [*bound, *pi_bound]},

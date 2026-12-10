@@ -229,7 +229,8 @@ def run_wait(root: Path, env: Mapping[str, str], now: datetime, on: str | None, 
         print(f'No longer waiting on {mine.waiting.on_name}.')
         return 0
     directory = build_directory(root, env, now, state_of, caller=caller)
-    who = resolve_session(directory, on or '', follow_merged=True)
+    # A bound outside row too (j397): its done ends the wait (end_waits_on).
+    who = resolve_session(directory, on or '', follow_merged=True, antigravity=True)
     if who.session_id == caller.session_id:
         raise Refusal('A session cannot wait on itself.')
     payload['waiting'] = {'on': who.name, 'onId': who.session_id, 'job': _line('--job', job),
@@ -245,6 +246,34 @@ def run_wait(root: Path, env: Mapping[str, str], now: datetime, on: str | None, 
     print(f'Waiting on {who.name}: {payload["waiting"]["job"]}. When the answer comes, run wait --done and carry '
           'on from your --then.')
     return 0
+
+
+WAITS_ENDED = 'Ended the wait on you of {names}: each has a notice in its backlog.'
+WAIT_NOTICE = '{name} closed j{id}, which ended your wait on it. Carry on from your --then: {then}'
+FOLLOW_UP = 'follow up: '  # a hand-back's backlog line (SKILL.md, Receiving)
+
+
+def end_waits_on(conn: store.Connection, row_id: str, row_name: str, number: int, stamp: str) -> list[int]:
+    """An outside row's done (j397), in its write transaction: every wait on `row_id` over, as wait --done ends it
+    (the stuck line too when it names the row), and each waiter a queued notice from the row (queue_work, as a hand-back
+    lands: `follow up: <its wait's job>`, its --then in the text; never the done note, which waits for the
+    coordinator's clear). Returns the waiters' rows, in row order."""
+    waiters = conn.execute('SELECT waits.session, waits.job, waits.then_text, sessions.conversation_id, sessions.name '
+                           'FROM waits JOIN sessions ON sessions.id = waits.session WHERE waits.on_id = ? '
+                           'ORDER BY waits.session', (row_id,)).fetchall()
+    sender = store.key_of(conn, row_id)
+    ended = []
+    for waiter in waiters:
+        conn.execute('DELETE FROM waits WHERE session = ?', (waiter['session'],))
+        conn.execute("UPDATE statuses SET stuck = '', stuck_on = NULL, stuck_job = NULL, at = ? "
+                     "WHERE session = ? AND stuck_on = ? AND stuck != ''", (stamp, waiter['session'], row_id))
+        job = waiter['job'] or f'j{number}'
+        room = LINE_MAX - len(FOLLOW_UP)
+        title = FOLLOW_UP + (job if len(job) <= room else job[:room - 1] + '…')
+        store.queue_work(conn, waiter['conversation_id'], waiter['name'] or waiter['conversation_id'][:8], sender, row_id, row_name, title,
+                         WAIT_NOTICE.format(name=row_name, id=number, then=waiter['then_text'] or job), stamp)
+        ended.append(waiter['session'])
+    return ended
 
 
 def _tied_job(root: Path, raw: str, caller: Caller | None = None, mine: SessionFile | None = None) -> int:

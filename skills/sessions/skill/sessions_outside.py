@@ -23,6 +23,7 @@ import outside_hook_core as core  # row_id read at call time: one rule with the 
 import sessions_bridge  # bridge_state read at call time: the seam tests replace
 import sessions_directory  # its _markers_above read at call time: the seam tests replace
 import sessions_go  # go_decision read at call time: one rule set with Claude go (spec D3)
+import sessions_handover  # end_waits_on: a Claude session's wait on this row ends at its done (j397)
 import sessions_outside_rows as outside_rows  # per-harness row constants: busy stale, state folder (Pi plan N6)
 import sessions_store as store
 import sessions_wake_file as wake_file
@@ -700,6 +701,10 @@ def run_done(caller: OutsideCaller, now: datetime, job: str, note_file: str | No
         if harness.own_tree:
             lines.append(_tip_line(conn, number, role, tip, target, stamp))
         store.close_job(conn, number, 'done', stamp, 'session')
+        ended = sessions_handover.end_waits_on(conn, caller.row_id, name, number, stamp)
+        if ended:
+            names = ', '.join(owner_name(conn, caller.project, waiter) for waiter in ended)
+            lines.append(sessions_handover.WAITS_ENDED.format(names=names))
         following = _next_cleared(conn, pacing, key, now) if key is not None else None
     if following is not None:
         lines.append(harness.texts.next_cleared.format(left=following[0], prefix=prefix, id=following[1]))
