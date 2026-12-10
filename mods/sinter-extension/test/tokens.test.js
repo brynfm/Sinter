@@ -420,6 +420,36 @@ test('the page block carries --font-mono and the 4px space steps, copied from pa
   }
 })
 
+// A top-level rule's body outside the generated block, by its exact selector text; comments are out already.
+const ruleOf = (file, selector) => {
+  const found = split(file).rest.split('}').find(chunk => chunk.split('{')[0].trim() === selector)
+  assert.ok(found, `${file}: no ${selector} rule`)
+  return found.split('{')[1]
+}
+
+test('text on a fill takes the ink, --on-fill, never the page ground: the open-terminal chip and both stale flags', () => {
+  for (const file of PAGES) assert.equal(split(file).rest.includes('color: var(--scrim)'), false, file)
+  for (const selector of ['.stale-flag', '.w-foot .stale', '.ctl.term.open, .ctl.term.open:hover']) {
+    assert.ok(ruleOf(PAGES[0], selector).includes('color: var(--on-fill)'), selector)
+  }
+})
+
+test('the accent stays off data series and done work: token-use segment hatched in --text, week marker --text, roadmap done and activity --text-dim', () => {
+  const segment = ruleOf(PAGES[0], '.meter.stack > i.c-new')
+  assert.ok(!segment.includes('--accent') && segment.includes('repeating-linear-gradient') && segment.includes('var(--text)'), segment)
+  assert.ok(ruleOf(PAGES[0], '.spark > i > b').includes('background: var(--text);'))
+  assert.ok(ruleOf(PAGES[1], '.track .done').includes('background: var(--text-dim);'))
+  assert.ok(ruleOf(PAGES[1], '.day.some').includes('background: var(--text-dim);'))
+  assert.ok(ruleOf(PAGES[1], '.track .now b').includes('background: var(--accent);'), 'now stays live')
+})
+
+test('glow, from --glow-tint (clear in light): the live cursor and every focus ring, on both pages; a stale board cursor none', () => {
+  const glow = 'box-shadow: 0 0 6px var(--glow-tint);'
+  assert.ok(ruleOf(PAGES[0], '.cursor').includes(glow))
+  assert.ok(ruleOf(PAGES[0], '.board.stale .cursor').includes('box-shadow: none;'))
+  for (const file of PAGES) assert.ok(ruleOf(file, ':focus-visible').includes(glow), file)
+})
+
 test('a build-file change with an unchanged design-system version is refused: exit 2, nothing written; a raised version writes', t => {
   const copy = copyOfMods(t)
   const palette = JSON.parse(copy.text('build/palette.json'))

@@ -118,7 +118,7 @@ h1 { font-size: 16px; line-height: 1.3; font-weight: var(--bold); min-width: 0; 
 .track { display: flex; align-items: center; gap: 2px; height: 6px; }
 .track.empty { background: var(--track); }
 .track i { flex-basis: 0; flex-shrink: 1; align-self: stretch; min-width: 2px; }
-.track .done { background: var(--accent); }
+.track .done { background: var(--text-dim); } /* done is quiet; .now (live) keeps the accent */
 /* Never narrower than its blocks: on a narrow track they ran over the queued part beside it. */
 .track .now { display: flex; gap: 2px; min-width: min-content; }
 .track .now b { flex: 1 1 0; min-width: 4px; background: var(--accent); }
@@ -148,6 +148,8 @@ h1 { font-size: 16px; line-height: 1.3; font-weight: var(--bold); min-width: 0; 
 
 summary { cursor: pointer; width: max-content; max-width: 100%; }
 summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+/* Every focus ring glows faintly in the dark themes (--glow-tint is clear in light). */
+:focus-visible { box-shadow: 0 0 6px var(--glow-tint); }
 .more { margin-top: 6px; }
 .more > summary { color: var(--text-muted); font-size: 12px; }
 .more > summary:hover, .column > summary:hover, .closed-project > summary:hover { color: var(--text); }
@@ -162,7 +164,7 @@ summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 .days { display: flex; align-items: flex-end; gap: 2px; height: 48px; max-width: 672px; }
 .days:empty { display: none; }
 .day { flex: 1 1 0; height: 1px; background: var(--track); }
-.day.some { min-height: 2px; background: var(--accent); }
+.day.some { min-height: 2px; background: var(--text-dim); }
 .scale { color: var(--text-muted); font-size: 12px; margin-top: 8px; font-variant-numeric: tabular-nums; }
 
 @media (min-width: 720px) {

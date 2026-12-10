@@ -222,7 +222,7 @@ button { font: inherit; color: inherit; }
   display: inline-block;
   padding: 1px 6px;
   background: var(--red);
-  color: var(--scrim);
+  color: var(--on-fill);
   font-size: 12px;
   font-weight: var(--bold);
 }
@@ -238,6 +238,8 @@ button { font: inherit; color: inherit; }
 }
 .roadmap-link:hover { color: var(--text-dim); }
 .roadmap-link:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+/* Every focus ring glows faintly in the dark themes (--glow-tint is clear in light). */
+:focus-visible { box-shadow: 0 0 6px var(--glow-tint); }
 
 .clock {
   font-variant-numeric: tabular-nums;
@@ -402,10 +404,11 @@ button { font: inherit; color: inherit; }
   margin-left: 5px;
   vertical-align: -2px;
   background: var(--accent);
+  box-shadow: 0 0 6px var(--glow-tint); /* the one live thing glows (dark themes; the tint is clear in light) */
   animation: blink 1.1s steps(1) infinite;
 }
 @keyframes blink { 50% { opacity: 0; } }
-.board.stale .cursor { background: var(--red); animation: none; }
+.board.stale .cursor { background: var(--red); box-shadow: none; animation: none; }
 .readout .what {
   position: absolute; /* over the row below while a column is pointed at: no room kept for it at rest */
   top: 100%;
@@ -487,10 +490,10 @@ input.cap { width: 7em; } /* j417 Set cap: room for 10000.00 in a narrow side ba
 .meter.split { display: inline-flex; }
 .meter.split > i { flex: none; }
 .meter.split > i.run { background: repeating-linear-gradient(135deg, var(--accent) 0 2px, transparent 2px 4px); }
-/* Tokens (j743): this week's cache use, a segment per kind; read plain, new in the accent, re-written amber. */
+/* Tokens (j743): this week's cache use, a segment per kind; read plain, new hatched (shape, not the accent), re-written amber. */
 .meter.stack { display: inline-flex; }
 .meter.stack > i { flex: none; }
-.meter.stack > i.c-new { background: var(--accent); }
+.meter.stack > i.c-new { background: repeating-linear-gradient(135deg, var(--text) 0 2px, transparent 2px 4px); }
 .meter.stack > i[class*="c-rewrite"] { background: var(--amber); }
 .meter.stack > i.c-uncached { background: var(--text-muted); }
 /* The weekly ratio, oldest left: a column per week against the tallest, a tick above a week with a marker. */
@@ -511,7 +514,7 @@ input.cap { width: 7em; } /* j417 Set cap: room for 10000.00 in a narrow side ba
   width: 2px;
   height: 3px;
   margin-left: -1px;
-  background: var(--accent);
+  background: var(--text);
 }
 .token-rows { margin: 0; padding: 0; list-style: none; }
 
@@ -648,7 +651,7 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px
 /* term after a session's state, or beside its name (Needs you, Jobs). While its terminal is open, an accent chip
    (user, 2026-10-14: white did not stand out; accent text alone sits too near the muted grey). */
 .ctl.term, .ctl.close { flex: none; }
-.ctl.term.open, .ctl.term.open:hover { color: var(--scrim); background: var(--accent); border-color: var(--accent); font-weight: var(--bold); }
+.ctl.term.open, .ctl.term.open:hover { color: var(--on-fill); background: var(--accent); border-color: var(--accent); font-weight: var(--bold); }
 .who { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; }
 .ctl.reopen { margin-right: 8px; }
 .row-top > .state { margin-left: auto; } /* with term beside it, the state still sits right */
@@ -877,7 +880,7 @@ summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
   margin-bottom: 4px;
   padding: 1px 6px;
   background: var(--red);
-  color: var(--scrim);
+  color: var(--on-fill);
   font-weight: var(--bold);
 }
 
