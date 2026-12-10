@@ -694,10 +694,14 @@ def test_chat_variant_writes_licence_from_the_packed_text():
     in_chat = chat[chat.index('## In chat'):chat.index('## In Claude Code')]
     for mark in ('only when it will be shared', "the stacks skill's licences piece", 'holder: the name the user gives',
                  'never inferred', 'none (all rights reserved)', 'else none (all rights reserved)',
-                 'employer or client'):
+                 'employer or client', 'ask the employer first', 'holder a placeholder', 'closed-source row',
+                 'licence already in a brought project: recorded, no question',
+                 'assets none on a public repo: recommend keeping the assets out of it'):
         assert mark in step1, mark
     for mark in ('`<skill folder>/licences/<SPDX id>.txt`', 'byte for byte', 'Required Notice:', '`LICENSES/<id>.txt`',
-                 '`<file>.license`', "never the skill's own LICENSE.txt", 'Open questions',
-                 'README licence section'):
+                 '`<file>.license`', 'the licence texts are under licences/ only', 'Open questions',
+                 'README licence section', 'shell copy (cp)', 'Copyright (c) <year> <copyright holders>',
+                 'by shell (sed), never retyped', 'appended by shell, unchanged', '-or-later',
+                 'Code and assets named (assets none included)'):
         assert mark in step3, mark
     assert '`LICENSE` (copied from the packed licence text) goes in the zip' in in_chat
