@@ -1,0 +1,411 @@
+"""Command guard G10 for Antigravity (j415), split from guard.py (j436): a command naming Claude's login file,
+history or account file. guard.py loads this file by path and re-exports its public names; guard_requests.py imports
+its glob and fold helpers. Imports nothing of guard.py's. The raw half (claude_text_refusal) needs re alone; the words
+half imports guard_windows.py's path helpers at call time, so a missing dialect file never stops the raw half (M4)."""
+import re
+
+
+# G10 (j415): a command naming Claude's login file, history or account file. Port of mods/guard/hooks/claudefiles.ts
+# (its header holds the rule): same matching, same texts (a test holds the texts to the mod's). Blind, as the mod:
+# recursive readers outside the grep family (`find ~/.claude -exec cat`, `| xargs cat`, `gci ~\.claude | gc`,
+# `tar cf - ~/.claude`, `git grep`, `grep -d recurse`), home globs reading the account file (`Get-Content ~\*.json`,
+# `cat ~/.c*`), Windows `::$DATA` names, bash's brace form (`{.credentials.json,x}`), a config folder
+# and the history name joined with no home named (`open('.claude' + '/history.jsonl')`). The raw half cuts a quoted
+# home path holding a space (`"/home/robin smith/.claude.json"`); the words half refuses it on POSIX hosts.
+CLAUDE_FILE_TEXTS = {
+    'login': ("Claude's login file, which holds the account's sign-in token. The Read tool is denied this file on every "
+              'Sinter machine and this guard refuses the shell the same way; nothing in Sinter needs it.'),
+    'history': ("Claude's conversation history. The Read tool is denied this file on every Sinter machine and this guard "
+                'refuses the shell the same way; nothing in Sinter needs it.'),
+    'account': ("Claude's account file, which holds the account and MCP server settings, keys among them. This guard "
+                'keeps it out of reach like the login file; nothing in Sinter needs it.'),
+}
+_CONTINUATION = re.compile(r'(?:\\|`)\r?\n')
+_HIDDEN = re.compile('[\'"`^\u2018-\u201f]')  # quotes (smart: PowerShell's), backticks, caret (`.cred^entials`)
+_PIECE_STOPS = re.compile(r'[\s;|&<>(),]+')
+_CARET_CLASS = re.compile(r'\[\^')
+_SEP = r'[/\\]+'
+_SEGMENT = r'[^/\\]+'
+_END = r'(?![^/\\])'  # the name ends its segment
+_LAST = r'(?![^/\\]*[/\\])'  # no folder follows: a file
+_FOLDER = r'(?:\.claude[\w.\-]*|claude~\d+)'  # a config folder's name; its 8.3 short name
+_CONFIG_VARIABLE = r'(?:\$\{?(?:env:)?CLAUDE_CONFIG_DIR\}?|%CLAUDE_CONFIG_DIR%)'
+# R4: `/srv/home/x` is no home. S2: a drive or share may come first (`/mnt/c`, `/cygdrive/c`, `/var`, `\\wsl$\x`).
+# T3, M1: macOS `/Volumes/<disk>`, `/System/Volumes/Data`, `/private/var`; Docker Desktop's `/host_mnt/c`, `/host_mnt`,
+# `/mnt/host/c`, `/run/desktop/mnt/host/c`.
+_DRIVE_OR_SHARE = (r'[/\\](?:(?:run[/\\]desktop[/\\])?mnt[/\\](?:host[/\\])?|cygdrive[/\\]|host_mnt[/\\])?[a-z](?=[/\\])'
+                   r'|[/\\](?:private[/\\])?var(?=[/\\])|[/\\]host_mnt(?=[/\\])'
+                   r'|[/\\]system[/\\]volumes[/\\]data(?=[/\\])|[/\\]volumes[/\\][^/\\]+'
+                   r'|[/\\]{2}wsl(?:\$|\.localhost)[/\\][^/\\]+')
+_PATH_START = rf'(?:^|[=:])(?:{_DRIVE_OR_SHARE})?'
+_HOME = (r'(?:(?<![\w.\-~])~[\w.\-]*|\$\{?(?:env:)?(?:HOME|USERPROFILE|HOMEPATH)\}?|%(?:USERPROFILE|HOMEPATH)%'
+         rf'|{_PATH_START}[/\\](?:users|home){_SEP}{_SEGMENT}|{_PATH_START}[/\\]root)')
+_FOLD_TOKEN = re.compile(r'([^/\\]+)[/\\]*')  # a segment and the separators after it
+
+
+def _spelled(name, shortest):
+    """name's prefixes from `shortest` characters on, each before a wildcard: a glob that starts spelling the name."""
+    prefixes = '|'.join(re.escape(name[:length]) for length in range(len(name), shortest - 1, -1))
+    return rf'(?:{prefixes})[*?\[]'
+
+
+_CREDENTIALS = (rf'(?:(?:\.credentials\.json|creden~\d+(?:\.jso\w?)?){_END}'
+                rf'|{_spelled(".credentials.json", 2)}{_LAST})')
+_ACCOUNT = (rf'(?:(?:\.claude\.json(?:\.backup[\w.\-]*)?|claude~\d+\.jso\w?){_END}'
+            rf'|{_spelled(".claude.json.backup", 8)}{_LAST})')
+_HISTORY = rf'(?:history|histor~\d+|{_spelled("history", 1)}){_LAST}'
+_HISTORY_FILE = rf'(?:history\.jsonl|histor~\d+(?:\.jso\w?)?){_END}'  # S4: no glob outside the home one
+# M3: names found by one scan each, the folder looked for once in the text before the last: linear in the piece.
+_LOGIN_NAME = re.compile(rf'[/\\]{_CREDENTIALS}', re.I)
+_ACCOUNT_NAME = re.compile(rf'[/\\]{_ACCOUNT}', re.I)
+_HISTORY_NAME = re.compile(rf'[/\\]{_HISTORY_FILE}', re.I)  # R3: any config folder, home or not
+_CONFIG_THEN_SEP = re.compile(rf'(?:(?<![\w.\-]){_FOLDER}|{_CONFIG_VARIABLE})[/\\]', re.I)
+_BACKUPS = re.compile(rf'(?:(?<![\w.\-]){_FOLDER}|{_CONFIG_VARIABLE})[/\\]+backups[/\\]*\Z', re.I)
+_ACCOUNT_COPY = re.compile(r'^\.claude\.json\.', re.I)
+# S3: the copies Claude Code writes in `backups`; a glob there counts when it matches one whole (`*`, not `*.tmp`).
+# I1: their shapes, the stamp (Date.now(): 13 digits) as _ANY_DIGIT positions: a glob position fits one when it accepts
+# a digit (`*2?`, `*.179*`).
+_ANY_DIGIT = chr(0)  # no glob holds it
+_STAMP = _ANY_DIGIT * 13
+_ACCOUNT_COPIES = ('.claude.json.backup', f'.claude.json.backup.{_STAMP}', f'.claude.json.corrupted.{_STAMP}')
+# Bare pieces (no separator) for the across-pieces read.
+_BARE_FOLDER = re.compile(rf'^{_FOLDER}[/\\]*\Z', re.I)
+_BARE_LOGIN = re.compile(rf'^{_CREDENTIALS}', re.I)
+_BARE_HISTORY = re.compile(rf'^(?:(?:history\.jsonl|histor~\d+(?:\.jso\w?)?){_END}|{_spelled("history", 4)})', re.I)
+_BARE_ACCOUNT = re.compile(rf'^\.claude\.json(?:\.backup[\w.\-]*)?{_END}', re.I)
+_HOME_WORD = re.compile(r'(?<![\w.\-~])~(?![\w.\-~])|\$\{?(?:env:)?(?:HOME|USERPROFILE|HOMEPATH)\}?'
+                        r'|%(?:USERPROFILE|HOMEPATH)%|expanduser|Path\.home|homedir|GetFolderPath', re.I)
+_WILDCARD = re.compile(r'[*?\[]')
+_SEPARATOR = re.compile(r'[/\\]')
+_LEADING_SEPARATORS = re.compile(r'^[/\\]+')
+_BARE_WORD = re.compile(r'^[\w-]+\Z')  # no dot or slash: a verb or a filter (`git log -- history`), no path (M6)
+_HOMES = {}  # by home: (account, history, root, backups); a long command tests many pieces
+
+
+def _home_patterns(home):
+    """(account, history, root, backups) for a home, the session's own too: the account file directly in a home,
+    history directly in the home config folder, a piece that is that folder, its `backups` folder."""
+    key = home or ''
+    known = _HOMES.get(key)
+    if known:
+        return known
+    parts = [part for part in re.split(r'[/\\]+', key) if part]
+    own = (r'|(?<![^/\\:])' + _SEP.join(re.escape(part) for part in parts)) if parts else ''
+    home_config = rf'(?:(?:{_HOME}{own}){_SEP}{_FOLDER}|{_CONFIG_VARIABLE})'
+    made = (re.compile(rf'(?:{_HOME}{own}){_SEP}{_ACCOUNT}', re.I), re.compile(rf'{home_config}{_SEP}{_HISTORY}', re.I),
+            re.compile(rf'{home_config}[/\\]*\Z', re.I), re.compile(rf'{home_config}{_SEP}backups[/\\]*\Z', re.I))
+    _HOMES[key] = made
+    return made
+
+
+def _folded(path):
+    """`.` and `..` segments folded by a stack in one pass, separators kept: linear (S8: a crafted `a/../` run). T4: a
+    segment holding more than dots and spaces loses its trailing ones, as Windows does (`.credentials.json.`)."""
+    lead = len(path) - len(path.lstrip('/\\'))
+    kept, names = [], []  # each kept item a segment with its trailing separators
+    for match in _FOLD_TOKEN.finditer(path, lead):
+        raw = match.group(1)
+        name = raw.rstrip('. ') or raw
+        token = name + match.group(0)[len(raw):]
+        if name == '.':
+            continue
+        if name == '..' and names and names[-1] != '..':
+            names.pop()
+            kept.pop()
+            continue
+        names.append(name)
+        kept.append(token)
+    return path[:lead] + ''.join(kept)
+
+
+def _under_config(name, text):
+    """name (starting at a separator) under a config folder at any depth."""
+    last = None
+    for last in name.finditer(text):
+        pass
+    return last is not None and bool(_CONFIG_THEN_SEP.search(text[:last.start() + 1]))
+
+
+_MEMBER_MARKS = ':.='  # `[:name:]`, `[.x.]`, `[=x=]`
+
+
+def _class_ends(glob):
+    """S1, T1: where a class whose members start at each index ends (-1: none), by one pass from the right: linear."""
+    size = len(glob)
+    marks = {}  # per mark: the nearest `X]` at or after each index
+    for mark in _MEMBER_MARKS:
+        if '[' + mark not in glob:
+            continue  # I2: most globs hold no member mark
+        nearest = [-1] * (size + 2)
+        for at in range(size - 2, -1, -1):
+            nearest[at] = at if glob[at] == mark and glob[at + 1] == ']' else nearest[at + 1]
+        marks[mark] = nearest
+    ends = [-1] * (size + 1)
+    for at in range(size - 1, -1, -1):
+        nearest = marks.get(glob[at + 1]) if glob[at] == '[' and at + 1 < size else None
+        shut = nearest[at + 2] if nearest else -1  # a `[:name:]` member's own `:]`
+        ends[at] = at if glob[at] == ']' else ends[shut + 2] if shut >= 0 else ends[at + 1]
+    return ends
+
+
+def _glob_parts(glob):
+    """`*+` -> `*`; a `[` with no class end is literal."""
+    parts = []
+    ends = None  # built at the first `[`: most globs hold none
+    at = 0
+    while at < len(glob):
+        char = glob[at]
+        if char == '[':
+            if ends is None:
+                ends = _class_ends(glob)
+            first = at + 1
+            if glob[first:first + 1] in ('!', '^'):
+                first += 1
+            if glob[first:first + 1] == ']':
+                first += 1
+            close = ends[first] if first < len(glob) else -1
+            if close >= 0:
+                parts.append(glob[at:close + 1])
+                at = close + 1
+                continue
+        if char != '*' or not parts or parts[-1] != '*':
+            parts.append(char)
+        at += 1
+    return parts
+
+
+# A named class asked of a lowercase name's character (the names held are ASCII); an unknown name matches any.
+_NAMED_CLASSES = {
+    'alpha': re.compile('[a-z]'), 'upper': re.compile('[a-z]'), 'lower': re.compile('[a-z]'),
+    'alnum': re.compile('[a-z0-9]'), 'word': re.compile('[a-z0-9_]'), 'digit': re.compile('[0-9]'),
+    'xdigit': re.compile('[0-9a-f]'), 'punct': re.compile(r'[!-/:-@\[-`{-~]'), 'graph': re.compile('[!-~]'),
+    'print': re.compile('[ -~]'), 'space': re.compile(r'\s'), 'blank': re.compile('[ \t]'),
+    'cntrl': re.compile('[\x00-\x1f\x7f]'),
+}
+
+
+def _class_members(chars):
+    """A class's members in one pass; each mark's `X]` found once and kept, so a `[:` run costs O(n)."""
+    members = []
+    found = {}  # per mark: the last `X]` found (-1: none left)
+    index = 0
+    while index < len(chars):
+        mark = chars[index + 1:index + 2]
+        if chars[index] == '[' and mark and mark in _MEMBER_MARKS:
+            shut = found.get(mark)
+            if shut is None or 0 <= shut < index + 2:
+                shut = chars.find(mark + ']', index + 2)
+            found[mark] = shut
+            if shut >= 0:
+                name = chars[index + 2:shut]
+                named = _NAMED_CLASSES.get(name)
+                if mark != ':':
+                    members.append(lambda char, name=name: len(name) != 1 or char == name)
+                else:
+                    members.append((lambda char, named=named: bool(named.search(char))) if named
+                                   else (lambda char: True))
+                index = shut + 2
+                continue
+        low = chars[index]
+        if chars[index + 1:index + 2] == '-' and index + 2 < len(chars):
+            members.append(lambda char, low=low, high=chars[index + 2]: low <= char <= high)
+            index += 3
+        else:
+            members.append(lambda char, low=low: char == low)
+            index += 1
+    return members
+
+
+def _glob_token(part):
+    if part == '*':
+        return '*'
+    if part == '?':
+        return lambda char: True
+    if len(part) == 1:
+        return lambda char: char == part
+    inner = part[1:-1]
+    negated = inner[:1] in ('!', '^')
+    members = _class_members(inner[1:] if negated else inner)
+    known = {}  # a long class is read once per character asked
+
+    def test(char):
+        if char not in known:
+            known[char] = any(member(char) for member in members) != negated
+        return known[char]
+    return test
+
+
+def _fits(token, char):
+    """A glob position against a name's character; _ANY_DIGIT fits a position accepting any digit (I1)."""
+    return any(token(digit) for digit in '0123456789') if char == _ANY_DIGIT else token(char)
+
+
+def _tokens_of(glob):
+    return [_glob_token(part) for part in _glob_parts(glob.lower())]
+
+
+def _tokens_match(tokens, name):
+    """One whole-name wildcard test, case-blind: `*` any run, `?` one character, `[...]` a class (`[!...]`, `[^...]`
+    negated; a leading `]` a member; `[:name:]`, `[.x.]`, `[=x=]` members), the rest literal. Two pointers, no regex:
+    a crafted glob cannot backtrack. M4: a multi-character `[.name.]`/`[=name=]` and an unknown `[:name:]` match any
+    character: only false refusals."""
+    text = name.lower()
+    token = at = 0
+    star, star_at = -1, 0
+    while at < len(text):
+        current = tokens[token] if token < len(tokens) else None
+        if current == '*':
+            star, token, star_at = token, token + 1, at
+        elif current is not None and _fits(current, text[at]):
+            token, at = token + 1, at + 1
+        elif star >= 0:
+            token = star + 1
+            star_at += 1
+            at = star_at
+        else:
+            return False
+    while token < len(tokens) and tokens[token] == '*':
+        token += 1
+    return token == len(tokens)
+
+
+def _glob_matches(glob, name):
+    return _tokens_match(_tokens_of(glob), name)
+
+
+def _glob_matches_any(glob, names):
+    """I2: the glob parsed once for every name."""
+    tokens = _tokens_of(glob)
+    return any(_tokens_match(tokens, name) for name in names)
+
+
+def _globbed(text, root):
+    """M2: a wildcard segment directly in the home config folder matching the login or history file whole."""
+    cut = max(text.rfind('/'), text.rfind('\\'))
+    segment = text[cut + 1:]
+    if cut < 0 or not _WILDCARD.search(segment) or not root.search(text[:cut + 1]):
+        return None
+    tokens = _tokens_of(segment)
+    if _tokens_match(tokens, '.credentials.json'):
+        return 'login'
+    return 'history' if _tokens_match(tokens, 'history.jsonl') else None
+
+
+def _backed_up(text, backups):
+    """R5, S3: a `.claude.json.*` copy (`.backup*`, `.corrupted*`) in a config folder's `backups`; a glob matching one
+    whole in the home config folder's `backups`."""
+    cut = max(text.rfind('/'), text.rfind('\\'))
+    segment, folder = text[cut + 1:], text[:cut + 1]
+    if cut < 0:
+        return False
+    if _WILDCARD.search(segment):
+        return bool(backups.search(folder)) and _glob_matches_any(segment, _ACCOUNT_COPIES)
+    return bool(_ACCOUNT_COPY.search(segment) and _BACKUPS.search(folder))
+
+
+def claude_file(path, home=None):
+    """Which Claude file path names ('login', 'history', 'account'), or None; home: the session's home folder."""
+    text = _folded(path)
+    account, history, root, backups = _home_patterns(home)
+    if _under_config(_LOGIN_NAME, text):
+        return 'login'
+    if history.search(text) or _under_config(_HISTORY_NAME, text):
+        return 'history'
+    if account.search(text) or _under_config(_ACCOUNT_NAME, text) or _backed_up(text, backups):
+        return 'account'
+    return _globbed(text, root)
+
+
+def claude_file_refusal(shown, kind):
+    return f'guard G10: `{shown}` names {CLAUDE_FILE_TEXTS[kind]}'
+
+
+def claude_text_refusal(command, home):
+    """G10's raw half: the text in pieces (continuations joined; quotes, backticks, cmd's `^` deleted; cut at blanks
+    and `;|&<>(),`), then across the pieces (I1: `Join-Path $HOME .claude .credentials.json`). Needs no parse and no
+    guard_windows.py: hook_output runs it first (M4)."""
+    visible = _HIDDEN.sub('', _CARET_CLASS.sub('[!', _CONTINUATION.sub('', command)))  # T1: `[^...]` kept as `[!...]`
+    pieces = [piece for piece in _PIECE_STOPS.split(visible) if piece]
+    for piece in pieces:
+        kind = claude_file(piece, home)
+        if kind:
+            return claude_file_refusal(piece, kind)
+    plain = [_folded(piece) for piece in pieces]
+    home_named = bool(_HOME_WORD.search(visible))
+    root = _home_patterns(home)[2]
+    names = [_LEADING_SEPARATORS.sub('', piece) for piece in plain]  # R2: `'~/.claude' + '/.credentials.json'`
+    config_named = any(root.search(piece) or (home_named and _BARE_FOLDER.search(name))
+                       for piece, name in zip(plain, names))
+    for piece, name in zip(plain, names):
+        if _SEPARATOR.search(name):
+            continue
+        if config_named and _BARE_LOGIN.search(name):
+            return claude_file_refusal(piece, 'login')
+        if config_named and _BARE_HISTORY.search(name):
+            return claude_file_refusal(piece, 'history')
+        if home_named and _BARE_ACCOUNT.search(name):
+            return claude_file_refusal(piece, 'account')
+    return None
+
+
+def _resolved(word, cwd, home):
+    """word as an absolute path (slashes), a wildcard in its last segment kept (`*.json` in the folder it runs in);
+    None when unknown (a variable, a wildcard folder)."""
+    from guard_windows import _rooted, _slashed  # words half only, after guard.py loaded it; never the raw half (M4)
+    if re.search(r'[$`%]', word):
+        return None
+    text = _slashed(word)
+    cut = text.rfind('/')
+    last = text[cut + 1:]
+    if not _WILDCARD.search(last):
+        return None if _WILDCARD.search(text) else _rooted(text, cwd, home)
+    head = text[:cut + 1]
+    if _WILDCARD.search(head):
+        return None
+    folder = _rooted(head or '.', cwd, home)
+    return None if folder is None else folder.rstrip('/') + '/' + last
+
+
+# M2: a recursive search reads every file under its folder. Value: the recursive flag; None = always recursive.
+_GREP_RECURSIVE = re.compile(r'^(?:-[a-zA-Z]*[rR][a-zA-Z]*|--(?:dereference-)?recursive|--directories=recurse)\Z')
+_RECURSE = re.compile(r'^-recurse\Z', re.I)
+_RECURSIVE_SEARCHES = {'grep': _GREP_RECURSIVE, 'egrep': _GREP_RECURSIVE, 'fgrep': _GREP_RECURSIVE,
+                       'zgrep': _GREP_RECURSIVE, 'rg': None, 'ag': None, 'ack': None, 'select-string': _RECURSE,
+                       'sls': _RECURSE, 'findstr': re.compile(r'^[/-]s\Z', re.I)}
+
+
+def _program(word):
+    """The command word as the mod's cmdName reads it: basename, lower case, `.exe` dropped."""
+    return re.sub(r'\.exe\Z', '', re.sub(r'^.*[\\/]', '', word).lower())
+
+
+def _searched_root(argv, cwd, home):
+    """M2: the word naming the home config folder in a recursive search (grep -r, rg, findstr /s...), or None."""
+    program = _program(argv[0])
+    if program not in _RECURSIVE_SEARCHES:
+        return None
+    flag = _RECURSIVE_SEARCHES[program]
+    if flag and not any(flag.search(word) for word in argv[1:]):
+        return None
+    root = _home_patterns(home)[2]
+    for word in argv[1:]:
+        full = _resolved(word, cwd, home)
+        if root.search(_folded(word)) or (full is not None and root.search(_folded(full))):
+            return word
+    return None
+
+
+def claude_words_refusal(argv, cwd, home):
+    """G10's words half: a command's words past its program, resolved against the folder it runs in (`cd ~/.claude;
+    cat x`); a bare word is no path (M6); a recursive search of the home config folder names the login file (M2)."""
+    searched = _searched_root(argv, cwd, home)
+    if searched is not None:
+        return claude_file_refusal(searched, 'login')
+    for word in argv[1:]:
+        if _BARE_WORD.search(word):
+            continue
+        full = _resolved(word, cwd, home)
+        kind = claude_file(full, home) if full else None
+        if kind:
+            return claude_file_refusal(word, kind)
+    return None

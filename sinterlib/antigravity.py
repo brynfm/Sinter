@@ -18,6 +18,8 @@ PLUGIN_DESCRIPTION = "Sinter's skills, rules and command guard for Antigravity."
 HARNESS_SOURCE = 'harness/antigravity'
 GUARD, HOOKS, RULES, PLUGIN = 'scripts/guard.py', 'hooks.json', 'rules/AGENTS.md', 'plugin.json'
 GUARD_WINDOWS = 'scripts/guard_windows.py'  # guard.py imports it: written before guard.py (final review F1)
+# G10, G11 (j436): guard.py loads both by path and denies every call without one: written before it, removed after
+GUARD_PARTS = ('guard_claudefiles.py', 'guard_requests.py')
 BOARD_HOOK, PREFIX_FILE = 'scripts/ag_hook.py', 'scripts/ag-command.json'  # the hook reads only this copy, beside it
 BOARD_CORE = 'scripts/outside_hook_core.py'  # ag_hook imports it from beside itself (j361): written before the hook
 # Plugin path -> repo source of the board hook's files, in write order (the core before the hook that imports it)
@@ -422,9 +424,10 @@ def _plugin_json(ctx) -> bytes:
 
 def desired(ctx) -> dict:
     """Plugin path -> Want, in write order: skills (SKILL.md last per skill), the inbox skill, guard (guard_windows.py
-    first: guard.py imports it, F1; a removal goes by sorted path, guard.py first), board hook (its core first: j361)
-    and its prefix (before hooks.json names them), hooks.json, rules, plugin.json last (the plugin is complete before
-    its manifest changes). The Claude tree's ag-command.json is the Claude install's (claude_prefix_copy)."""
+    and GUARD_PARTS first: guard.py imports them, F1, j436; a removal goes by sorted path, guard.py first), board hook
+    (its core first: j361) and its prefix (before hooks.json names them), hooks.json, rules, plugin.json last (the
+    plugin is complete before its manifest changes). The Claude tree's ag-command.json is the Claude install's
+    (claude_prefix_copy)."""
     out = {}
     for rel, want in config.skills_wanted(ctx).items():
         if SINTER_SKILL_TEXT.fullmatch(want.source):
@@ -438,6 +441,8 @@ def desired(ctx) -> dict:
     if claude_installed(ctx):  # j58 T9: whatever the list; not a rule. j391: its commands run the Claude sessions.py
         out[INBOX_SKILL] = _inbox_skill(ctx, prefix)
     out[GUARD_WINDOWS] = Want(*_harness_file(ctx, 'guard_windows.py'))
+    for part in GUARD_PARTS:
+        out[f'scripts/{part}'] = Want(*_harness_file(ctx, part))
     out[GUARD] = Want(*_harness_file(ctx, 'guard.py'))
     for rel, source in BOARD_FILES:
         out[rel] = Want(*_sinter_file(ctx, source))

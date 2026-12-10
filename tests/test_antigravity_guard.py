@@ -746,7 +746,8 @@ def test_g10_i2_a_long_glob_in_backups_is_parsed_once(platform, home, monkeypatc
     glob = '[' * 160000
     parsed = []
     tokens_of = guard._tokens_of
-    monkeypatch.setattr(guard, '_tokens_of', lambda text: parsed.append(text) or tokens_of(text))
+    g10_names = guard.claude_file.__globals__  # guard_claudefiles.py's (j436): where _glob_matches_any looks it up
+    monkeypatch.setitem(g10_names, '_tokens_of', lambda text: parsed.append(text) or tokens_of(text))
     started = time.perf_counter()
     said = g10('cat ~/.claude/backups/' + glob + ' ~/.claude/.credentials.json', home, platform) or ''
     assert time.perf_counter() - started < 1 and 'guard G10' in said

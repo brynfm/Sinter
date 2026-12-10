@@ -16,6 +16,7 @@ _spec = importlib.util.spec_from_file_location('guard', HARNESS / 'guard.py')
 guard = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(guard)
 BACKSLASH = chr(92)  # no backslash in this file's text (tool layers halve them)
+PARTS = ('guard_claudefiles.py', 'guard_requests.py')  # G10, G11 (j436): without one guard.py denies every call
 
 
 def payload(command):
@@ -40,14 +41,15 @@ def run_copy(tmp_path, names, stdin):
 
 
 def test_guard_without_its_windows_module_allows_and_exits_zero(tmp_path):
-    done = run_copy(tmp_path, ['guard.py'], json.dumps(payload('python')).encode())
+    done = run_copy(tmp_path, ['guard.py', *PARTS], json.dumps(payload('python')).encode())
     assert (done.returncode, done.stdout, done.stderr) == (0, b'', b'')
 
 
 def test_guard_with_a_broken_windows_module_allows_and_exits_zero(tmp_path):
     (tmp_path / 'scripts').mkdir()
     (tmp_path / 'scripts' / 'guard_windows.py').write_text('def broken(:\n', encoding='utf-8')
-    shutil.copyfile(HARNESS / 'guard.py', tmp_path / 'scripts' / 'guard.py')
+    for name in ('guard.py', *PARTS):
+        shutil.copyfile(HARNESS / name, tmp_path / 'scripts' / name)
     env = {**os.environ, 'HOME': str(tmp_path), 'USERPROFILE': str(tmp_path), 'PYTHONDONTWRITEBYTECODE': '1'}
     done = subprocess.run([sys.executable, str(tmp_path / 'scripts' / 'guard.py')],
                           input=json.dumps(payload('python')).encode(), capture_output=True, env=env, cwd=tmp_path,
@@ -56,15 +58,15 @@ def test_guard_with_a_broken_windows_module_allows_and_exits_zero(tmp_path):
 
 
 def test_guard_with_its_windows_module_denies(tmp_path):
-    done = run_copy(tmp_path, ['guard.py', 'guard_windows.py'], json.dumps(payload('python')).encode())
-    assert done.returncode == 0 and json.loads(done.stdout)['decision'] == 'deny', done
+    done = run_copy(tmp_path, ['guard.py', 'guard_windows.py', *PARTS], json.dumps(payload('python')).encode())
+    assert done.returncode == 0 and 'guard G1' in json.loads(done.stdout)['reason'], done
 
 
 def test_guard_loads_its_windows_module_by_path_not_the_cwd(tmp_path):
     """A workspace holding its own guard_windows.py never stands in for the plugin's."""
     (tmp_path / 'guard_windows.py').write_text('raise SystemExit(3)\n', encoding='utf-8')
-    done = run_copy(tmp_path, ['guard.py', 'guard_windows.py'], json.dumps(payload('python')).encode())
-    assert done.returncode == 0 and json.loads(done.stdout)['decision'] == 'deny', done
+    done = run_copy(tmp_path, ['guard.py', 'guard_windows.py', *PARTS], json.dumps(payload('python')).encode())
+    assert done.returncode == 0 and 'guard G1' in json.loads(done.stdout)['reason'], done
 
 
 def test_guard_under_isolated_python_loads_its_windows_module_and_no_planted_one(tmp_path):
@@ -73,7 +75,7 @@ def test_guard_under_isolated_python_loads_its_windows_module_and_no_planted_one
     PowerShell program; a json.py planted beside it, in the cwd and on PYTHONPATH never loads."""
     scripts = tmp_path / 'scripts'
     scripts.mkdir()
-    for name in ('guard.py', 'guard_windows.py'):
+    for name in ('guard.py', 'guard_windows.py', *PARTS):
         shutil.copyfile(HARNESS / name, scripts / name)
     marker = tmp_path / 'planted-ran.txt'
     planted = f"import pathlib\npathlib.Path({str(marker)!r}).write_text('ran')\nraise ImportError('planted json.py')\n"

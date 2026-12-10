@@ -23,6 +23,7 @@ REAL_FIND_INTERPRETER = antigravity.find_interpreter
 INBOX_SKILL = 'skills/sinter-inbox/SKILL.md'  # j58 T9: ships in every Antigravity install, from the harness folder
 CLAUDE_COPY = 'skills/sessions/ag-command.json'  # j215 T7: the Claude install writes and records it
 CORE_SOURCE = 'skills/sessions/skill/outside_hook_core.py'  # the board hook's core (j361)
+GUARD_PARTS = ('guard_claudefiles.py', 'guard_requests.py')  # G10, G11 (j436): guard.py loads both from beside it
 _hook_spec = importlib.util.spec_from_file_location('ag_hook', ROOT / 'harness' / 'antigravity' / 'ag_hook.py')
 ag_hook = importlib.util.module_from_spec(_hook_spec)
 _hook_spec.loader.exec_module(ag_hook)
@@ -39,7 +40,7 @@ def harness_files(world):
     """The repo's guard, board hook, its core and hooks template: a World has none, and an Antigravity install ships
     each."""
     plain_temp(world)
-    for name in ('guard.py', 'guard_windows.py', 'ag_hook.py', 'hooks.json', INBOX_SKILL):
+    for name in ('guard.py', 'guard_windows.py', *GUARD_PARTS, 'ag_hook.py', 'hooks.json', INBOX_SKILL):
         world.sinter_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
     world.sinter_file(CORE_SOURCE, (ROOT / CORE_SOURCE).read_bytes())
 
@@ -293,7 +294,8 @@ def test_antigravity_plan_exact_file_set(tmp_path):
     ag(world, third_party=['pk'])  # Antigravity only: no inbox skill (j391)
     wants = config.desired(ag_context(world))
     assert set(wants) == {'skills/s/SKILL.md', 'skills/s/a.py', 'skills/t/SKILL.md', 'skills/t/b.txt',
-                          'scripts/guard.py', 'scripts/guard_windows.py', 'scripts/ag_hook.py',
+                          'scripts/guard.py', 'scripts/guard_windows.py', 'scripts/guard_claudefiles.py',
+                          'scripts/guard_requests.py', 'scripts/ag_hook.py',
                           'scripts/outside_hook_core.py', 'scripts/ag-command.json', 'hooks.json', 'rules/AGENTS.md',
                           'plugin.json'}
     assert list(wants)[-1] == 'plugin.json'
@@ -1438,6 +1440,40 @@ def test_plugin_removes_guard_before_guard_windows(tmp_path, monkeypatch):
     guards = [name for name in removed if name.startswith('guard')]
     assert guards == ['guard.py', 'guard_windows.py'], removed
     assert not (plugin(world) / 'scripts' / 'guard_windows.py').exists()
+
+
+def test_plugin_ships_guard_parts_before_guard(tmp_path):
+    """j436: guard.py denies every call without its G10 and G11 parts: both are written before it, verbatim."""
+    world = World(tmp_path)
+    ag(world)
+    order = list(config.desired(ag_context(world)))
+    for name in GUARD_PARTS:
+        assert order.index(f'scripts/{name}') < order.index('scripts/guard.py'), order
+    assert plugin_install(world, '--apply')[0] == 0
+    for name in GUARD_PARTS:
+        assert installed(world, f'scripts/{name}') == (ROOT / 'harness' / 'antigravity' / name).read_bytes()
+
+
+def test_plugin_removes_guard_before_its_parts(tmp_path, monkeypatch):
+    """j436, reverse: a removal takes guard.py first, so no moment holds a guard.py without its parts."""
+    world = World(tmp_path)
+    ag(world)
+    assert plugin_install(world, '--apply')[0] == 0
+    real = antigravity.desired
+    monkeypatch.setattr(antigravity, 'desired', lambda ctx: {rel: want for rel, want in real(ctx).items()
+                                                             if not rel.startswith('scripts/guard')})
+    removed = []
+    real_unlink = type(plugin(world)).unlink
+
+    def unlink(path, missing_ok=False):
+        removed.append(path.name)
+        return real_unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(type(plugin(world)), 'unlink', unlink)
+    code, out = plugin_install(world, '--apply')
+    assert code == 0, out
+    guards = [name for name in removed if name.startswith('guard')]
+    assert guards == ['guard.py', *GUARD_PARTS, 'guard_windows.py'], removed
 
 
 def plugin_hook_due(out):
