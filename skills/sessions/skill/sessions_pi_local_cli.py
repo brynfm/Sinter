@@ -38,7 +38,8 @@ from sessions_pi_run_local import project_of
 from sessions_pi_server import (BUSY_NOW, NOT_LOCAL, MachineBusy, _lock_wait, acquire, reconcile_local, server_lock,
                                  status_lines, stop_server)
 from sessions_pi_server_stop import _pidfile, _read_file, server_json, server_names, woken_of
-from sessions_pi_state import Models, _write_atomic, end_run_forced, load_models, models_text, save_models, state_dir
+from sessions_pi_state import (Models, _write_atomic, end_run_forced, load_models, models_lock, models_text, save_models,
+                               state_dir)
 
 DEFAULT_HEALTH_SECONDS = 120
 DEFAULT_STOP_GRACE_SECONDS = 10
@@ -244,11 +245,16 @@ def _setup_files(env: Mapping[str, str], p: LocalProvider) -> _SetupFiles:
     return _SetupFiles(pi_path, pi_data, pi_mode, state, models)
 
 
-def _save_setup(files: _SetupFiles, p: LocalProvider, entry: dict[str, Any], key: Path, secret: str) -> None:
-    write_key(key, secret)
-    pi_data = {**files.pi_data, 'providers': {**files.pi_data.get('providers', {}), p.name: entry}}
-    _write_atomic(files.pi_path, json.dumps(pi_data, indent=2) + '\n', mode=files.pi_mode)
-    save_models(files.state, replace(files.models, local={**files.models.local, p.name: p}))
+def _save_setup(env: Mapping[str, str], now: datetime, p: LocalProvider, entry: dict[str, Any], key: Path,
+                secret: str) -> None:
+    """Both models files reread under models_lock (j423), setup's refusals checked again on them, then the key and
+    both files written: another writer's change meanwhile is kept, only `p` merged in."""
+    with models_lock(state_dir(env), now):
+        files = _setup_files(env, p)
+        write_key(key, secret)
+        pi_data = {**files.pi_data, 'providers': {**files.pi_data.get('providers', {}), p.name: entry}}
+        _write_atomic(files.pi_path, json.dumps(pi_data, indent=2) + '\n', mode=files.pi_mode)
+        save_models(files.state, replace(files.models, local={**files.models.local, p.name: p}))
     print(f'Local provider {p.name} set up: {p.mode}, {p.base_url}, serves {p.alias}. Key: {key} (Pi reads it as '
           f'${key_env_name(p.name)}). Pi provider written to {files.pi_path}.')
 
@@ -294,7 +300,7 @@ def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.
         p = replace(p, vram_gb=earlier.vram_gb, ram_gb=earlier.ram_gb, vram_measurable=earlier.vram_measurable)
     template_before = _write_template(template)
     try:
-        _save_setup(files, p, entry, key, secret)
+        _save_setup(env, now, p, entry, key, secret)
     except BaseException:  # review I1: the earlier provider's start may name this file
         _restore_template(template, template_before)
         raise
@@ -336,7 +342,7 @@ def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalPro
                              _model_file_gb(p.start), _end_run(state_dir(env), now),
                              lambda waiters: _wake(waiters, project))
             fitted = _fitted(p, argument, result)
-            _save_setup(_setup_files(env, fitted), fitted, _sized_entry(entry, result.context), key, secret)
+            _save_setup(env, now, fitted, _sized_entry(entry, result.context), key, secret)
             done = True
             _template_line(template)
             print(result.line(p.name))
@@ -467,9 +473,10 @@ def _measure(project: Path, env: Mapping[str, str], now: datetime, p: LocalProvi
         print(VRAM_FLOOR.format(name=p.name, measured=vram, size=floor))
         vram = floor
     state = state_dir(env)
-    models = load_models(state)
     measured = replace(p, vram_gb=vram, ram_gb=ram, vram_measurable=vram_before is not None)
-    save_models(state, replace(models, local={**models.local, p.name: measured}))
+    with models_lock(state, now):  # reloaded under it: only this provider's record changes (j423)
+        models = load_models(state)
+        save_models(state, replace(models, local={**models.local, p.name: measured}))
     print(f'Measured {p.name}: video memory {vram} GB, memory {ram} GB.' if vram is not None else
           f'Measured {p.name}: memory {ram} GB. No video memory reader here: the video memory check is skipped.')
     return 0

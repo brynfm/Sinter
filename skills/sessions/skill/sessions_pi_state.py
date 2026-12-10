@@ -43,12 +43,14 @@ RUN = re.compile(r'(j[1-9][0-9]*)-([1-9][0-9]*)')
 MODELS_FILE = 'models.json'
 LEDGER_FILE = 'ledger.jsonl'
 LOCK_FILE = 'start.lock'
+MODELS_LOCK_FILE = 'models.lock'
 RUNS_FOLDER = 'runs'
 ENDED_STATES = ('done', 'failed', 'stopped', 'over-budget')
 RUNNER_GONE = 'runner gone'
 RUNNER_NEVER_STARTED = 'the runner never started'
 RUNNER_START_SECONDS = 60  # a launched run whose runner wrote no pid by then failed to start (setup errors go nowhere)
 START_WAIT_SECONDS = 5.0  # another pi command starting a run: waited this long, then START_BUSY
+MODELS_WAIT_SECONDS = 3.0  # another models.json writer: waited this long, then MODELS_BUSY (holds never probe)
 LOCK_PAUSE_SECONDS = 0.05
 RELEASE_RETRIES = 40  # x LOCK_PAUSE_SECONDS = 2 s: a waiter's read holds the file open only for a moment
 FORCED_POLL_SECONDS = 0.1  # end_run_forced: how often its bounded wait reads the killed run's record
@@ -61,6 +63,7 @@ FALLBACK_COMMIT_EMAIL = 'pi-worker@localhost'
 MODELS_DAMAGED = '{path} cannot be read ({detail}): fix it, or move it aside to start an empty model list.'
 MODELS_NOT_SAVED = 'Not saved: {detail}. {path} is unchanged.'
 START_BUSY = 'Another pi command is starting a run ({holder}): run again when it ends. Its lock: {path}.'
+MODELS_BUSY = 'Another pi command is changing models.json ({holder}): run again when it ends. Its lock: {path}.'
 
 def commit_identity(record: Mapping[str, Any]) -> tuple[str, str]:
     """(name, email) a run's commits carry: its record's commitName / commitEmail, the fallback for a record without."""
@@ -511,6 +514,15 @@ def start_lock(state: Path, now: datetime) -> Iterator[None]:
     """{pi_state}/start.lock held for the body (spec D2 p-I2), a pi_file_lock: waited START_WAIT_SECONDS, then
     Refusal(START_BUSY)."""
     with pi_file_lock(state / LOCK_FILE, now, START_BUSY, START_WAIT_SECONDS):
+        yield
+
+
+@contextlib.contextmanager
+def models_lock(state: Path, now: datetime) -> Iterator[None]:
+    """{pi_state}/models.lock held for a models.json writer's reload + change + save (j423), so no writer saves over
+    another's change: waited MODELS_WAIT_SECONDS, then Refusal(MODELS_BUSY). Never held across a probe of Pi or a
+    server. Readers take none: the save is atomic."""
+    with pi_file_lock(state / MODELS_LOCK_FILE, now, MODELS_BUSY, MODELS_WAIT_SECONDS):
         yield
 
 

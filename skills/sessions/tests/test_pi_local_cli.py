@@ -723,3 +723,56 @@ def test_setup_that_fails_to_save_puts_the_template_back(tmp_path, capsys, monke
         pi_local(*template_setup(tmp_path, model_with_template(tmp_path)))
     assert path.read_text(encoding='utf-8') == 'the template an earlier setup wrote'
     assert 'Chat template:' not in capsys.readouterr().out
+
+
+# -- j423: setup and measure reload models.json under models.lock -----------------------------------------------------
+
+FLASH = {'entries': [{'name': 'flash', 'model': 'google/gemini-flash', 'thinking': 'low', 'tiers': [], 'atOnce': 1,
+                      'projects': ['C:/Dev/Acme'], 'notes': ''}], 'budgets': {}}
+
+
+def _add_flash():
+    state = state_dir(ENV)
+    models = load_models(state)
+    added = sessions_pi_state.models_from(FLASH).entries
+    save_models(state, replace(models, entries={**models.entries, **added}))
+
+
+def test_setup_keeps_an_entry_added_while_it_runs(tmp_path, monkeypatch):
+    real = local_cli._write_template
+
+    def meanwhile(template):
+        _add_flash()
+        return real(template)
+
+    monkeypatch.setattr(local_cli, '_write_template', meanwhile)
+    assert pi_local(*setup_args(tmp_path)) == 0
+    models = load_models(state_dir(ENV))
+    assert 'flash' in models.entries and 'sinter-local' in models.local
+
+
+def test_measure_keeps_an_entry_added_during_the_measure(tmp_path, machine, capsys, monkeypatch):
+    spawn = machine.spawn
+
+    def loading(argv, log, pidfile):
+        _add_flash()
+        return spawn(argv, log, pidfile)
+
+    seam(monkeypatch, 'SPAWN', loading)
+    monkeypatch.setattr(server, 'read_key', lambda p, env: KEY)
+    assert pi_local(*setup_args(tmp_path, 'sinter-local', '--measure')) == 0, capsys.readouterr().out
+    models = load_models(state_dir(ENV))
+    assert 'flash' in models.entries and models.local['sinter-local'].vram_measurable
+
+
+def test_setup_and_measure_save_under_the_models_lock(tmp_path, machine, capsys, monkeypatch):
+    real, held = local_cli.save_models, []
+
+    def saving(state, models):
+        held.append((state / 'models.lock').exists())
+        real(state, models)
+
+    monkeypatch.setattr(local_cli, 'save_models', saving)
+    monkeypatch.setattr(server, 'read_key', lambda p, env: KEY)
+    assert pi_local(*setup_args(tmp_path, 'sinter-local', '--measure')) == 0, capsys.readouterr().out
+    assert held == [True, True]

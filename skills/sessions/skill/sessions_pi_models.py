@@ -25,7 +25,7 @@ from sessions_base import NO_WINDOW, Refusal
 import outside_hook_cost as cost
 from sessions_pi_spend import Spend, level, month_spend, refresh_levels, sessions_by_provider
 from sessions_pi_state import (TIERS, Budget, ModelEntry, Models, budget_data, budget_from, entry_data,
-                               entry_from, load_models, models_from, read_ledger, runs, save_models)
+                               entry_from, load_models, models_from, models_lock, read_ledger, runs, save_models)
 from sessions_store import sanitize
 
 if TYPE_CHECKING:
@@ -58,6 +58,7 @@ THINKING_NEEDED = ("{model} needs --thinking LEVEL, Pi's thinking level for it: 
                    'to off.')
 MODEL_EXISTS = '{name} is on the list already: change it with pi models set {name}.'
 NO_SUCH_MODEL = '{name} is not on the list (pi models shows it).'
+CHANGED_WHILE_CHECKING = '{name} changed while checking (another pi models command): run again. Nothing saved.'
 FIX_ROUNDS_NEEDED = 'A new budget for {provider} needs --fix-rounds (how many test-fix rounds a run gets).'
 BUDGET_REFUSED = 'Budget refused: {detail}.'
 APPLY_DAMAGED = ('{path} cannot be applied ({detail}): it takes {{"entries": [...], "budgets": {{...}}}}, as '
@@ -212,27 +213,30 @@ def run_models(state: Path, env: Mapping[str, str], args: argparse.Namespace, no
     """`pi models [add|set|remove|budget|apply]`. The list reads only, from anywhere; every change from the user's
     terminal only (`_terminal_only`, first: a session is refused before anything is read or probed)."""
     verb = getattr(args, 'models_verb', None)
+    now = now or datetime.now(timezone.utc)
     if verb is None:
-        return _list(state, now or datetime.now(timezone.utc))
+        return _list(state, now)
     sessions_directory._terminal_only(env)
-    models = load_models(state)
+    models = load_models(state)  # for refusals and probes only: every save reloads under models_lock (j423)
     if verb == 'add':
-        return _add(state, env, models, args)
+        return _add(state, env, models, args, now)
     if verb == 'set':
-        return _set(state, env, models, args)
+        return _set(state, env, models, args, now)
     if verb == 'remove':
-        if args.name not in models.entries:
-            raise Refusal(NO_SUCH_MODEL.format(name=sanitize(args.name)))
-        save_models(state, replace(models, entries={name: entry for name, entry in models.entries.items()
-                                                    if name != args.name}))
+        with models_lock(state, now):
+            models = load_models(state)
+            if args.name not in models.entries:
+                raise Refusal(NO_SUCH_MODEL.format(name=sanitize(args.name)))
+            save_models(state, replace(models, entries={name: entry for name, entry in models.entries.items()
+                                                        if name != args.name}))
         print(f'Removed {args.name}.')
         return 0
     if verb == 'budget':
-        return _budget(state, models, args, now or datetime.now(timezone.utc))
-    return _apply(state, env, models, Path(args.file), now or datetime.now(timezone.utc))
+        return _budget(state, models, args, now)
+    return _apply(state, env, models, Path(args.file), now)
 
 
-def _add(state: Path, env: Mapping[str, str], models: Models, args: argparse.Namespace) -> int:
+def _add(state: Path, env: Mapping[str, str], models: Models, args: argparse.Namespace, now: datetime) -> int:
     thinking = args.thinking
     if thinking is None and str(args.model).split('/', 1)[0] in models.local:  # j374 D3: the local recipe runs it off
         thinking = 'off'
@@ -243,16 +247,40 @@ def _add(state: Path, env: Mapping[str, str], models: Models, args: argparse.Nam
                     'notes': args.notes or ''})
     if entry.name in models.entries:
         raise Refusal(MODEL_EXISTS.format(name=entry.name))
-    check_entry(entry, env, models.local.get(entry.provider))
-    save_models(state, replace(models, entries={**models.entries, entry.name: entry}))
+    check_entry(entry, env, models.local.get(entry.provider))  # slow: outside the lock
+    with models_lock(state, now):
+        models = load_models(state)
+        if entry.name in models.entries:  # another writer added it during the probe
+            raise Refusal(MODEL_EXISTS.format(name=entry.name))
+        save_models(state, replace(models, entries={**models.entries, entry.name: entry}))
     print(f'Added {entry.name}: {entry.model}, no tiers yet (pi models set {entry.name} --tiers TIER,...).')
     return 0
 
 
-def _set(state: Path, env: Mapping[str, str], models: Models, args: argparse.Namespace) -> int:
+def _set(state: Path, env: Mapping[str, str], models: Models, args: argparse.Namespace, now: datetime) -> int:
+    """The options given over the entry, probed outside the lock; then, under it, the same options over the reloaded
+    entry: what the probe checked (model, so provider; projects; the local provider) changed meanwhile -> refused."""
     current = models.entries.get(args.name)
     if current is None:
         raise Refusal(NO_SUCH_MODEL.format(name=sanitize(args.name)))
+    probed = _with_options(current, args)
+    local = models.local.get(probed.provider)
+    check_entry(probed, env, local)  # slow: outside the lock
+    with models_lock(state, now):
+        models = load_models(state)
+        reloaded = models.entries.get(args.name)
+        if reloaded is None:
+            raise Refusal(NO_SUCH_MODEL.format(name=sanitize(args.name)))
+        entry = _with_options(reloaded, args)
+        if (entry.model, entry.projects, models.local.get(entry.provider)) != (probed.model, probed.projects, local):
+            raise Refusal(CHANGED_WHILE_CHECKING.format(name=entry.name))
+        save_models(state, replace(models, entries={**models.entries, entry.name: entry}))
+    print(f'Set {entry.name}: {_entry_line(entry)}')
+    return 0
+
+
+def _with_options(current: ModelEntry, args: argparse.Namespace) -> ModelEntry:
+    """`pi models set`'s options over `current`: only the options given change."""
     data = entry_data(current)
     for option, key in (('model', 'model'), ('thinking', 'thinking'), ('at_once', 'atOnce'), ('notes', 'notes')):
         if getattr(args, option) is not None:
@@ -263,11 +291,7 @@ def _set(state: Path, env: Mapping[str, str], models: Models, args: argparse.Nam
         data['projects'] = [project_path(path) for path in args.project]
     if args.no_projects:
         data['projects'] = []
-    entry = _entry(data)
-    check_entry(entry, env, models.local.get(entry.provider))
-    save_models(state, replace(models, entries={**models.entries, entry.name: entry}))
-    print(f'Set {entry.name}: {_entry_line(entry)}')
-    return 0
+    return _entry(data)
 
 
 def _budget(state: Path, models: Models, args: argparse.Namespace, now: datetime) -> int:
@@ -275,29 +299,32 @@ def _budget(state: Path, models: Models, args: argparse.Namespace, now: datetime
                if hasattr(args, option)}  # SUPPRESS default: absent unless given; `none` clears
     if args.provider in models.local and any(changes.get(key) is not None for key in ('monthlyUsd', 'maxRunUsd')):
         raise Refusal(CAP_LOCAL.format(provider=sanitize(args.provider)))
-    budget = set_budget(state, models, args.provider, changes, now)
+    budget = set_budget(state, args.provider, changes, now)
     print(f'Budget {args.provider}: {_budget_text(budget)}')
     return 0
 
 
-def set_budget(state: Path, models: Models, provider: str, changes: Mapping[str, Any], now: datetime) -> Budget:
-    """The one budget writer (`pi models budget`): `changes` (models.json keys) over the
-    provider's current budget, checked, saved, the level file refreshed. Refusal on a bad budget."""
-    current = models.budgets.get(provider)
-    data = {**(budget_data(current) if current is not None else {}), **changes}
-    if data.get('fixRounds') is None:
-        raise Refusal(FIX_ROUNDS_NEEDED.format(provider=sanitize(str(provider))))
-    try:
-        budget = budget_from(provider, data, provider in models.local)
-    except ValueError as error:
-        raise Refusal(BUDGET_REFUSED.format(detail=error)) from None
-    save_models(state, replace(models, budgets={**models.budgets, provider: budget}))
+def set_budget(state: Path, provider: str, changes: Mapping[str, Any], now: datetime) -> Budget:
+    """The one budget writer (`pi models budget`): `changes` (models.json keys) over the provider's budget as
+    reloaded under models_lock, checked, saved, the level file refreshed. Refusal on a bad budget."""
+    with models_lock(state, now):
+        models = load_models(state)
+        current = models.budgets.get(provider)
+        data = {**(budget_data(current) if current is not None else {}), **changes}
+        if data.get('fixRounds') is None:
+            raise Refusal(FIX_ROUNDS_NEEDED.format(provider=sanitize(str(provider))))
+        try:
+            budget = budget_from(provider, data, provider in models.local)
+        except ValueError as error:
+            raise Refusal(BUDGET_REFUSED.format(detail=error)) from None
+        save_models(state, replace(models, budgets={**models.budgets, provider: budget}))
     refresh_levels(state, now)  # the Pi hook reads the cap from the level file (j402 D2)
     return budget
 
 
 def _apply(state: Path, env: Mapping[str, str], models: Models, path: Path, now: datetime) -> int:
-    """A file of entries + budgets, all checked as add checks them, then saved at once: one refusal changes nothing."""
+    """A file of entries + budgets, all checked as add checks them (outside the lock), then merged into models.json
+    as reloaded under models_lock and saved at once: one refusal changes nothing."""
     try:
         given = models_from(json.loads(path.read_text(encoding='utf-8')))
     except (OSError, ValueError) as error:
@@ -306,7 +333,10 @@ def _apply(state: Path, env: Mapping[str, str], models: Models, path: Path, now:
                for name, entry in given.entries.items()}
     for entry in entries.values():
         check_entry(entry, env, models.local.get(entry.provider))
-    save_models(state, replace(models, entries={**models.entries, **entries}, budgets={**models.budgets, **given.budgets}))
+    with models_lock(state, now):
+        models = load_models(state)
+        save_models(state, replace(models, entries={**models.entries, **entries},
+                                   budgets={**models.budgets, **given.budgets}))
     refresh_levels(state, now)
     print(f'Applied {len(entries)} model(s) and {len(given.budgets)} budget(s): '
           + (', '.join(sorted(entries) + sorted(given.budgets)) or 'nothing'))
