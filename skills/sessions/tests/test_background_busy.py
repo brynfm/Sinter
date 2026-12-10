@@ -133,20 +133,12 @@ def test_a_damaged_hook_input_saves_nothing_and_exits_zero(tmp_path, monkeypatch
 
 # -- the hook in every setup (CLAUDE.md: mod first, never mod only) -------------------------------------------------
 
-def shared_stop_hooks():
-    shared = json.loads((Path(__file__).resolve().parents[3] / 'settings' / 'shared.json').read_text(encoding='utf-8'))
-    return [hook for group in shared['hooks']['Stop'] for hook in group['hooks']]
-
-
-@pytest.mark.skip(reason='j300: the Stop entry ships on the owner\'s yes (a hook edit); unskip with it')
-def test_shared_settings_run_the_hook_on_every_stop():
-    stops = shared_stop_hooks()
-    assert any(hook['command'] == '{python} "{claude}/skills/sessions/sessions.py" background --hook' for hook in stops)
-
-
-def test_each_stop_hook_ends_inside_the_slack():
+def test_shared_settings_run_the_hook_on_every_stop_each_stop_hook_inside_the_slack():
     from sessions_base import STOP_SLACK_SECONDS
-    assert all(hook['timeout'] < STOP_SLACK_SECONDS for hook in shared_stop_hooks())  # a save lands in the slack
+    shared = json.loads((Path(__file__).resolve().parents[3] / 'settings' / 'shared.json').read_text(encoding='utf-8'))
+    stops = [hook for group in shared['hooks']['Stop'] for hook in group['hooks']]
+    assert any(hook['command'] == '{python} "{claude}/skills/sessions/sessions.py" background --hook' for hook in stops)
+    assert all(hook['timeout'] < STOP_SLACK_SECONDS for hook in stops)  # a save lands inside the tie's slack
 
 
 # -- review fixes: the project by the record, the file gone when none run, the guards ---------------------------------

@@ -40,7 +40,8 @@ REASONS = {
     'hooks.SessionEnd': 'on `/clear`, records the old conversation, so its handoff note and its session file carry '
                         'over to the next one',
     'hooks.Stop': 'after web research with nothing recorded, the turn end asks for a record (projects with a '
-                  'knowledge rule only)',
+                  'knowledge rule only); records whether the turn left background work running, so the board does '
+                  'not read the session as idle',
     'hooks.PreToolUse': 'while you are away with Remote Control, a question goes to the board instead of a dialog',
     'hooks.PreModelSwitch': "refuses a switch to Fable past the week's Fable share",
     'hooks.PermissionRequest': 'in a project switched to autonomous, refuses a step that would wait on a permission '
