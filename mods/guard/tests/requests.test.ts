@@ -419,3 +419,51 @@ test('G11 (S8): a path of many `..` is folded in linear time, in a shell line an
   await judgeCommand(nothing, path, HOME, `cat ${path}`, 'bash', () => {})
   expect(Date.now() - started).toBeLessThan(1000)
 })
+
+// Fix round 5 (j422 re-review U1-U6). Control characters and backslashes built by code.
+const CR = String.fromCharCode(13)
+const FS = String.fromCharCode(0x1c) // whitespace to Python's str.split, not to JS: both guards refuse (U5)
+const FIX5_REFUSED: string[] = [
+  `cat ${REQUESTS}/a.json ${B}${NEWLINE}cp x ${REQUESTS}/b.json`, // U1: no continuation joined in any shell
+  `cat ${REQUESTS}/a.json ${B}${CR}${NEWLINE}cp x ${REQUESTS}/b.json`,
+  `python -c "open('${DASHBOARD}/'+'requests'+'/a.json','w')"`, // U2: joins, globs, variables
+  `Set-Content ('${DASHBOARD}/'+'requests/a.json') x`,
+  "d=['session-roles','dashboard','requests']; open('.claude/'+'/'.join(d)+'/a','w')",
+  `cp x ${DASHBOARD}/%VAR%/a.json`,
+  `rm ${DASHBOARD}/*/a.json`,
+  `sed -i s/5/500/ ${DASHBOARD}/*/*.json`,
+  `cd ${DASHBOARD} && cp x [r]equests/a.json`,
+  `cd ${DASHBOARD} && cp x ?equests/a.json`,
+  'cp x .claude/session-ro$(echo l)es/dashboard/requests/a.json', // U3: dashboard then requests
+  'cp x .claude/sess${E}ion-roles/dashboard/requests/a.json',
+  'cp x .claude/*/dashboard/requests/a.json',
+  `ls${FS}${REQUESTS}`, // U5
+]
+const FIX5_ALLOWED: Case[] = [
+  [`cat ${REQUESTS}/a.json${CR}${NEWLINE}`], // U1: a trailing line end
+  [`ls ${REQUESTS}/*.json`], // U2: a plain read with a glob
+  ['cat src/dashboard/requests/a.json'], // U3: a plain read
+  [`Get-ChildItem ${PS_FOLDER} -Force`, 'powershell'], // U4: case-blind -o refused these
+  [`Get-Content ${PS_FOLDER}${B}a.json -Encoding utf8`, 'powershell'],
+  [`Get-ChildItem ${PS_FOLDER} | Sort-Object -Property Name`, 'powershell'],
+  [`Get-ChildItem ${PS_FOLDER} | Select-Object -ExpandProperty Name`, 'powershell'],
+]
+
+describe('G11 fix round 5 (U1-U6)', () => {
+  for (const command of FIX5_REFUSED) {
+    for (const shell of ['bash', 'powershell'] as const) {
+      test(`refuses ${JSON.stringify(command)} (${shell})`, async () => {
+        const said = (await judgedRaw(command, shell)) ?? ''
+        expect(said).toContain('guard G11')
+        expect(said).toContain('request folder')
+      })
+    }
+  }
+  for (const [command, shell = 'bash'] of FIX5_ALLOWED) {
+    test(`allows ${JSON.stringify(command)} (${shell})`, async () => expect(await judgedRaw(command, shell)).toBeNull())
+  }
+  test('U6: a session under session-roles: a non-read line holding `$` is refused', async () => {
+    const said = (await judged('cp x re$(echo q)uests/a.json', 'bash', IN_DASHBOARD)) ?? ''
+    expect(said).toContain('guard G11')
+  })
+})

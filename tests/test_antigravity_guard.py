@@ -1055,3 +1055,47 @@ def test_g11_fix_4_many_parents_fold_in_linear_time(platform, home):
     started = time.perf_counter()
     judged_raw(f'cat {path}', home, platform, path)
     assert time.perf_counter() - started < 1
+
+
+# Fix round 5 (j422 re-review U1-U6). Control characters and backslashes built by code.
+CR, FS = chr(13), chr(0x1C)  # FS: whitespace to str.split, not to JS: both guards refuse (U5)
+G11_FIX5_REFUSED = [
+    f'cat {REQUESTS}/a.json {B}{NEWLINE}cp x {REQUESTS}/b.json',  # U1: no continuation joined in any shell
+    f'cat {REQUESTS}/a.json {B}{CR}{NEWLINE}cp x {REQUESTS}/b.json',
+    f'''python -c "open('{DASHBOARD}/'+'requests'+'/a.json','w')"''',  # U2: joins, globs, variables
+    f"Set-Content ('{DASHBOARD}/'+'requests/a.json') x",
+    "d=['session-roles','dashboard','requests']; open('.claude/'+'/'.join(d)+'/a','w')",
+    f'cp x {DASHBOARD}/%VAR%/a.json', f'rm {DASHBOARD}/*/a.json', f'sed -i s/5/500/ {DASHBOARD}/*/*.json',
+    f'cd {DASHBOARD} && cp x [r]equests/a.json', f'cd {DASHBOARD} && cp x ?equests/a.json',
+    'cp x .claude/session-ro$(echo l)es/dashboard/requests/a.json',  # U3: dashboard then requests
+    'cp x .claude/sess${E}ion-roles/dashboard/requests/a.json', 'cp x .claude/*/dashboard/requests/a.json',
+    f'ls{FS}{REQUESTS}',  # U5
+]
+G11_FIX5_ALLOWED = [
+    f'cat {REQUESTS}/a.json{CR}{NEWLINE}',  # U1: a trailing line end
+    f'ls {REQUESTS}/*.json',  # U2: a plain read with a glob
+    'cat src/dashboard/requests/a.json',  # U3: a plain read
+    f'Get-ChildItem {PS_FOLDER} -Force', f'Get-Content {PS_FOLDER}{B}a.json -Encoding utf8',  # U4: case-blind -o
+    f'Get-ChildItem {PS_FOLDER} | Sort-Object -Property Name',
+    f'Get-ChildItem {PS_FOLDER} | Select-Object -ExpandProperty Name',
+]
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_FIX5_REFUSED)
+def test_g11_fix_5_refuses(command, platform, home):
+    said = judged_raw(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
+    assert 'guard G11' in said and 'request folder' in said, said
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_FIX5_ALLOWED)
+def test_g11_fix_5_allows(command, platform, home):
+    assert judged_raw(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g11_fix_5_session_under_roles_refuses_a_run_time_path(platform, home):
+    """U6: a session folder under session-roles counts as a session-roles part: `$` in a non-read line refuses."""
+    said = judged_raw('cp x re$(echo q)uests/a.json', home, platform, IN_DASHBOARD[platform]) or ''
+    assert 'guard G11' in said, said

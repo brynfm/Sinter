@@ -623,9 +623,13 @@ _SESSIONS_SHORT = re.compile(r'(?:^|[/\\])sessio~\d+\.py\Z')
 _SHOWN_MAX = 200
 _LINE_BREAK = re.compile(r'\r?\n')
 _MAX_LINE = 64 * 1024
-_PARTS = re.compile(r"""[\s'"`=:/\\(),;|&<>{}]+""")  # where a program's text or an option would end a path
-_RUN_TIME = re.compile(r'[$`{]')  # a path built at run time: a variable, a substitution, a brace
-_BACKSLASH_CONTINUATION = re.compile(r'\\\r?\n')
+# JavaScript's whitespace (its `\s`, `trim()`), a regex class body: G11 splits and trims as requests.ts does (U5).
+_JS_SPACE = r'\t\n\v\f\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
+_JS_BLANK = re.compile(rf'[{_JS_SPACE}]')
+_BLANKS = re.compile(rf'[{_JS_SPACE}\x85]+')
+_G11_PIECE_STOPS = re.compile(rf'[{_JS_SPACE}\x85;|&<>(),+\[\]]+')  # requests.ts PIECE_STOPS; G10's stays
+_PARTS = re.compile(rf'''[{_JS_SPACE}\x85'"`=:/\\(),;|&<>{{}}+\[\]]+''')  # where a program's text or an option ends a path
+_RUN_TIME = re.compile(r'[$`{+%*?[]')  # a path built at run time: a variable, a substitution, a brace, a join, a glob
 _READERS = frozenset({
     'cat', 'head', 'tail', 'less', 'more', 'ls', 'dir', 'wc', 'stat', 'du', 'grep', 'egrep', 'fgrep', 'zgrep', 'jq',
     'diff', 'cmp', 'md5sum', 'sha1sum', 'sha256sum', 'type', 'findstr', 'get-content', 'gc', 'get-childitem', 'gci',
@@ -637,7 +641,7 @@ _FILTERS = frozenset({
     'fw', 'measure-object', 'measure', 'convertfrom-json', 'out-string', 'where-object', 'where', '?', 'cut', 'tr', 'nl',
     'rev', 'fold', 'column', 'wc', 'head', 'tail', 'jq', 'grep', 'egrep', 'fgrep', 'findstr', 'select-string', 'sls'})
 _BREAKS = re.compile(r'[;&<>`(){}\r\n]')
-_OUTPUT_OPTION = re.compile(r'^(?:-[A-Za-z]*o|--(?:o|l|pa|pr))', re.I)  # -o in a cluster (`-ro`), --o=, --pag
+_OUTPUT_OPTION = re.compile(r'^(?:-[a-z]*o|-O|--(?:o|l|pa|pr))')  # -o in a cluster (`-ro`), -Out*, --o=; not -Force
 
 
 def requests_refusal(shown):
@@ -660,11 +664,11 @@ def _request_segments(text):
     return [part for part in (piece.rstrip('. ') for piece in _PATH_STOPS.split(_folded(text))) if part]
 
 
-def _mention_ends(segments_):
-    """Where each run of the folder's three names ends in segments_."""
-    size = len(_REQUEST_NAMES)
+def _mention_ends(segments_, names=_REQUEST_NAMES):
+    """Where each run of names (the folder's three by default) ends in segments_."""
+    size = len(names)
     return [at + size - 1 for at in range(len(segments_) - size + 1)
-            if all(_request_named(segments_[at + offset], *_REQUEST_NAMES[offset]) for offset in range(size))]
+            if all(_request_named(segments_[at + offset], *names[offset]) for offset in range(size))]
 
 
 def _in_request_folder(path):
@@ -691,7 +695,7 @@ def _budget_run(visible):
     """`sessions.py`, then `pi`, `models` and at once `budget` or `apply`, in one command; linear."""
     for line in _COMMAND_STOPS.split(visible):
         wanted = -1  # no sessions.py yet; 0: wants pi; 1: wants models; 2: the next word decides
-        for word in _PIECE_STOPS.split(line):
+        for word in _G11_PIECE_STOPS.split(line):
             bare = _trimmed(word)
             if not bare:
                 continue  # `--`, a lone mark: argparse reads on
@@ -720,10 +724,21 @@ def _push_segments(word, into):
 
 
 def _holds_run(visible):
+    """U3: `dashboard` then `requests` alone (`session-roles` may be built at run time)."""
     segments_ = []
-    for word in _PIECE_STOPS.split(visible):
+    for word in _G11_PIECE_STOPS.split(visible):
         _push_segments(word, segments_)
-    return bool(_mention_ends(segments_))
+    return bool(_mention_ends(segments_, _REQUEST_NAMES[1:]))
+
+
+def _js_trimmed(text):
+    """JavaScript's trim(), by hand: a regex end anchor is quadratic."""
+    start, end = 0, len(text)
+    while start < end and _JS_BLANK.match(text[start]):
+        start += 1
+    while end > start and _JS_BLANK.match(text[end - 1]):
+        end -= 1
+    return text[start:end]
 
 
 def _holds_part(text, name):
@@ -739,16 +754,16 @@ def _reads(program, words):
 
 
 def _plain_read(command, inside_folder):
-    """One reader piped only into filters. S1: only Bash's `\\`-newline joined, so any backtick refuses."""
-    joined = _BACKSLASH_CONTINUATION.sub('', command).strip()  # S6: a trailing line end is no second line
-    if _BREAKS.search(joined):
+    """One reader piped only into filters. U1: no continuation joined, whatever the shell: an inner line end refuses."""
+    line = _js_trimmed(command)  # S6: a trailing line end is no second line
+    if _BREAKS.search(line):
         return False
-    stages = _HIDDEN.sub('', joined).split('|')
+    stages = _HIDDEN.sub('', line).split('|')
     if inside_folder and len(stages) > 1:
         return False
     for at, stage in enumerate(stages):
-        words = stage.split()
-        program = _program(words[0]) if words else ''
+        words = _BLANKS.split(_js_trimmed(stage))  # U5: JavaScript's blanks and U+0085, as requests.ts
+        program = _program(words[0]) if words[0] else ''
         if not program or any(_OUTPUT_OPTION.match(word) for word in words[1:]):
             return False
         if at == 0 and not _reads(program, words[1:]):

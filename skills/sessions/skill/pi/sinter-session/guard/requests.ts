@@ -8,27 +8,29 @@
 // File tools (requestsFile): a path into any project's request folder, raw or against the session's folder.
 // Shell (requestsLine): the whole line (round 3: judging each command kept missing forms; G11 is a backstop, false
 // refusals of rare reads accepted). Whitespace includes U+0085 (PowerShell's). A line mentions the folder when:
-// - its text, heredoc and here-string bodies too, holds the three names in a row, in a word or across words
-//   (`os.path.join('.claude', 'session-roles', 'dashboard', 'requests')`); `\` a separator, then dropped (Bash's
-//   escape, `req\uests`); quotes (smart ones too, U+2018-U+201F) and backticks dropped;
+// - its text, heredoc and here-string bodies too, holds `dashboard` then `requests` in a row, in a word or across
+//   words (`os.path.join('.claude', 'session-roles', 'dashboard', 'requests')`; `session-ro$(echo l)es/dashboard/
+//   requests`); `\` a separator, then dropped (Bash's escape, `req\uests`); quotes (smart ones too,
+//   U+2018-U+201F) and backticks dropped;
 // - or it, or the session's folder, holds a `session-roles` part (PARTS), and the line a `requests` part or a glob
-//   spelling it (`cd dashboard && cp x req*/`, `os.chdir(...)`, `git -C`) or any `$`, backtick or `{` (a path built
-//   at run time: `$D/requests`, `re$(echo q)uests`);
+//   spelling it (`cd dashboard && cp x req*/`, `os.chdir(...)`, `git -C`) or any RUN_TIME character (`$`, backtick,
+//   `{`, `+`, `%`, `*`, `?`, `[`: a path built at run time, `$D/requests`, `'+'requests'`, `%VAR%`, `*/a.json`);
 // - or the session's folder lies inside the request folder;
 // - or the line is over MAX_LINE and holds a `requests` part (the cost cap: refused unread).
 // A mentioning line runs only as one plain read: one reader (READERS) whose words are paths and flags, piped only into
-// FILTERS; no BREAKS character, judged with only Bash's `\`-newline joined and the ends trimmed (a chain, redirect,
-// heredoc, substitution, script block, second line; any backtick); no OUTPUT_OPTION (`-o` in a flag cluster, `--o*`,
+// FILTERS; no BREAKS character once the ends are trimmed (a chain, redirect, heredoc, substitution, script block,
+// second line, any continuation, any backtick); no OUTPUT_OPTION (`-o` in a lower-case flag cluster, `-O*`, `--o*`,
 // `--l*`, `--pa*`, `--pr*`); no filter word naming `requests`; no pipe from a session inside the folder.
 // Budget: `sessions.py` (any path), then `pi`, `models` and at once `budget` or `apply` (sets budgets from a file), in
 // one command.
 // Accepted false refusals: any other command naming the folder (awk, sed, tee, xargs, ag, ack, `python -m json.tool`,
-// ForEach-Object, Out-File, a cd before the read), a `2>&1` or `2>/dev/null`, `grep -o`, `ls -o`, `grep --line-number`,
-// `-OutVariable`, a filter word holding `requests`, PowerShell's backtick continuation, any line but a plain read
-// naming `session-roles` with a `$`, backtick or `{`, a commit message or search naming the folder, a job text holding
-// `sessions.py pi models budget`. Blind to a path built at run time with no `session-roles` named (a variable holding
-// the whole path, a script file), a glob that does not start spelling a name (`*/requests`), a budget's words built
-// at run time.
+// ForEach-Object, Out-File, a cd before the read), any line but a plain read holding `dashboard` then `requests`
+// (`src/dashboard/requests/`, a commit message saying so), a `2>&1` or `2>/dev/null`, a continued line, `grep -o`,
+// `ls -o`, `grep --line-number`, `-OutVariable`, a filter word holding `requests`, any line but a plain read naming
+// `session-roles` with a RUN_TIME character, a job text holding `sessions.py pi models budget`.
+// Blind spot, ruled (U1-U6 re-review): paths built at run time beyond these forms (string joins naming no
+// `session-roles`, a variable holding the whole path, a script file), a budget's words built at run time. The real
+// fix is job j438: the board accepts a cap request only from its own extension.
 
 import { cmdName, resolvePath } from './shell.ts'
 import { CONTINUATION, HIDDEN, WILDCARD, folded, globMatches } from './claudefiles.ts'
@@ -70,11 +72,11 @@ const segmentsOf = (text: string): string[] =>
     .split(PATH_STOPS)
     .map(trimmedEnd)
     .filter(part => part !== '')
-// Where each run of the three names ends in `segments`.
-const mentionEnds = (segments: readonly string[]): number[] => {
+// Where each run of `names` (the three by default) ends in `segments`.
+const mentionEnds = (segments: readonly string[], names: readonly Name[] = NAMES): number[] => {
   const ends: number[] = []
-  for (let at = 0; at + NAMES.length <= segments.length; at++) {
-    if (NAMES.every((name, offset) => named(segments[at + offset], name))) ends.push(at + NAMES.length - 1)
+  for (let at = 0; at + names.length <= segments.length; at++) {
+    if (names.every((name, offset) => named(segments[at + offset], name))) ends.push(at + names.length - 1)
   }
   return ends
 }
@@ -119,8 +121,7 @@ const budgetRun = (visible: string): string | null => {
 
 const MAX_LINE = 64 * 1024
 const BACKSLASHES = /\\/g
-const RUN_TIME = /[$`{]/ // a path built at run time: a variable, a substitution, a brace
-const BACKSLASH_CONTINUATION = /\\\r?\n/g
+const RUN_TIME = /[$`{+%*?[]/ // a path built at run time: a variable, a substitution, a brace, a join, a glob
 
 // A word's segments onto `into`, `.` and `..` folded within the word by a stack.
 const pushSegments = (word: string, into: string[]): void => {
@@ -134,14 +135,16 @@ const pushSegments = (word: string, into: string[]): void => {
     if (part !== '') into.push(part)
   }
 }
-const PIECE_STOPS = /[\s\u0085;|&<>(),]+/ // claudefiles.ts PIECE_STOPS and U+0085 (S3)
+// claudefiles.ts PIECE_STOPS, U+0085 (S3), a join's `+` and a list's brackets (U2).
+const PIECE_STOPS = /[\s\u0085;|&<>(),+[\]]+/
+const DASHBOARD_REQUESTS = NAMES.slice(1) // U3: the last two names alone, `session-roles` maybe built at run time
 const holdsRun = (visible: string): boolean => {
   const segments: string[] = []
   for (const word of visible.split(PIECE_STOPS)) pushSegments(word, segments)
-  return mentionEnds(segments).length > 0
+  return mentionEnds(segments, DASHBOARD_REQUESTS).length > 0
 }
 // Where a program's text or an option would end a path: `of=requests/a`, `-Path:requests\a`, `open('requests/a')`.
-const PARTS = /[\s\u0085'"`=:/\\(),;|&<>{}]+/
+const PARTS = /[\s\u0085'"`=:/\\(),;|&<>{}+[\]]+/
 const holdsPart = (text: string, name: Name): boolean => text.split(PARTS).some(part => named(trimmedEnd(part), name))
 
 // Programs that only read or list what they are named; `find` without an action, `rg` without a preprocessor.
@@ -163,13 +166,13 @@ const FILTERS = new Set([
   'rev', 'fold', 'column', 'wc', 'head', 'tail', 'jq', 'grep', 'egrep', 'fgrep', 'findstr', 'select-string', 'sls',
 ])
 const BREAKS = /[;&<>`(){}\r\n]/
-const OUTPUT_OPTION = /^(?:-[A-Za-z]*o|--(?:o|l|pa|pr))/i // -o in a cluster (`-ro`), --o=, --pag
+const OUTPUT_OPTION = /^(?:-[a-z]*o|-O|--(?:o|l|pa|pr))/ // -o in a cluster (`-ro`), -Out*, --o=, --pag; not -Force
 const BLANKS = /[\s\u0085]+/
-// One reader piped only into filters. S1: only Bash's `\`-newline joined, so any backtick refuses.
+// One reader piped only into filters. U1: no continuation joined, whatever the shell: any inner line end refuses.
 const plainRead = (raw: string, insideFolder: boolean): boolean => {
-  const joined = raw.replace(BACKSLASH_CONTINUATION, '').trim() // S6: a trailing line end is no second line
-  if (BREAKS.test(joined)) return false
-  const stages = joined.replace(HIDDEN, '').split('|')
+  const trimmedLine = raw.trim() // S6: a trailing line end is no second line
+  if (BREAKS.test(trimmedLine)) return false
+  const stages = trimmedLine.replace(HIDDEN, '').split('|')
   if (insideFolder && stages.length > 1) return false
   return stages.every((stage, at) => {
     const [first, ...words] = stage.trim().split(BLANKS)
