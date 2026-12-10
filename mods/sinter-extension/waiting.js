@@ -176,7 +176,7 @@ body.vscode-light {
   --tint-shine: rgba(16, 20, 24, 0.3);
   --on-fill: #ffffff;
   --glow-tint: rgba(0, 83, 139, 0);
-  --font: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --bold: 600;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --space-1: 4px;
@@ -207,7 +207,7 @@ body[data-vscode-theme-name="Sinter Dark"] {
   --tint-shine: rgba(245, 247, 249, 0.3);
   --on-fill: #151a1f;
   --glow-tint: rgba(141, 197, 241, 0.5);
-  --font: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --bold: 600;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --space-1: 4px;

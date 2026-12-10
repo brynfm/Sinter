@@ -129,8 +129,11 @@ test("the board view's waiting page carries the board's tokens, a rule per theme
     assert.ok(from >= 0, `${theme}: no rule for ${selectors[theme]}`)
     const rule = block.slice(from, block.indexOf('}', from))
     assert.ok(Object.keys(page[theme]).length > 10, theme)
-    for (const [name, value] of Object.entries(page[theme])) assert.ok(rule.includes(`  ${name}: ${value};`), `${theme} ${name}`)
+    // The waiting page loads no font file: Inter (bundled, never installed) is left out so the stack says what renders.
+    for (const [name, value] of Object.entries(page[theme]))
+      assert.ok(rule.includes(`  ${name}: ${name === '--font' ? value.replace('"Inter", ', '') : value};`), `${theme} ${name}`)
   }
+  assert.equal(block.includes('Inter'), false, 'no Inter on the waiting page (j308 M-c)')
   assert.equal(block.includes('`') || block.includes('${'), false, 'the block sits inside a template text')
 })
 
@@ -530,7 +533,7 @@ test('the manifest names every guidance file and hashes the fonts the skill ship
   assert.deepEqual(manifest.guidance, guidance.map(name => `guidance/${name}`))
   assert.deepEqual(Object.keys(manifest.fonts.files),
     FONT_NAMES.map(name => `fonts/${name}`))
-  assert.equal(manifest.fonts.licence, 'fonts/OFL.txt')
+  assert.deepEqual(manifest.fonts.licence, ['fonts/OFL.txt', 'fonts/Inter-OFL.txt']) // JetBrains Mono's, Inter's
   assert.equal(manifest.shipped, true)
   assert.deepEqual(manifest.platforms, { web: 'build/tokens.css', python: 'build/design_tokens.py' })
 })
@@ -607,6 +610,16 @@ test('board and roadmap spacing sits on the 4px grid through --space-n (j308 P7)
   }
   assert.deepEqual(problems, [])
   for (const key of Object.keys(GRID_EXEMPT)) assert.ok(declared.has(key), `exempt entry names no declaration: ${key}`)
+})
+
+test('nested rows indent one --space-3 a level, written as one series (j308 M-a)', () => {
+  for (const depth of [1, 2, 3, 4])
+    assert.ok(ruleOf(PAGES[0], `.nested.depth-${depth}`).includes(`margin-left: calc(var(--space-3) * ${depth});`), depth)
+})
+
+test('roadmap counts take the mono stack with tabular figures, as the board does (j308 M-d)', () => {
+  for (const selector of ['.label .count', '.project-head .count, .project-head .due', '.whole-count', '.generated'])
+    assert.ok(ruleOf(PAGES[1], selector).includes('font-family: var(--font-mono);'), selector)
 })
 
 test('the grid keeps the binding worked examples (proposal P7)', () => {

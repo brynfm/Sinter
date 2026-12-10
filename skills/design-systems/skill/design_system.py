@@ -51,7 +51,8 @@ def run_show(options: argparse.Namespace, env: Mapping[str, str]) -> int:
              f'platforms: {platforms}', 'Read first:']
     lines += [str(folder / relative) for relative in manifest['guidance']]
     if 'fonts' in manifest:
-        lines.append(f'fonts: {folder / manifest["fonts"]["licence"]}')
+        licences = manifest['fonts']['licence']
+        lines += [f'fonts: {folder / licence}' for licence in (licences if isinstance(licences, list) else [licences])]
     print('\n'.join(lines))
     return 0
 

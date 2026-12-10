@@ -26,6 +26,9 @@
       "fonts/JetBrainsMono-Regular.ttf": "3ba987680a2aec4659f23d4a42c5398961bf5ec4af0ead4355f04b13ea6edfce",
       "fonts/OFL.txt": "30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad"
     },
-    "licence": "fonts/OFL.txt"
+    "licence": [
+      "fonts/OFL.txt",
+      "fonts/Inter-OFL.txt"
+    ]
   }
 }

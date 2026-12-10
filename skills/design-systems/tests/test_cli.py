@@ -34,7 +34,9 @@ def test_show_lists_guidance_paths_that_exist(env, shipped, shipped_version, cli
     assert len(paths) == 3
     for path in paths:
         assert path.is_absolute() and path.is_file() and path.resolve().parent == guidance, path
-    assert any(line.startswith('fonts: ') and line.endswith('OFL.txt') for line in lines)
+    fonts = [Path(line.removeprefix('fonts: ')) for line in lines if line.startswith('fonts: ')]
+    assert [path.name for path in fonts] == ['OFL.txt', 'Inter-OFL.txt']  # a line per licence: JetBrains Mono, Inter
+    assert all(path.is_absolute() and path.is_file() for path in fonts)
 
 
 def test_register_then_list_then_forget(env, shipped, shipped_version, sample, cli):

@@ -169,7 +169,8 @@ class BoardView extends Reopener                                   {
     }
     this.folder = folder
     const root = vscode.Uri.file(folder)
-    webview.options = { enableScripts: true, localResourceRoots: [root] }
+    // The bundled fonts sit beside the page (style.css: ../roadmap/fonts): outside the roots the webview refuses them.
+    webview.options = { enableScripts: true, localResourceRoots: [root, vscode.Uri.file(path.join(folder, '..', 'roadmap', 'fonts'))] }
     webview.html = pageHtml(fs.readFileSync(path.join(folder, 'index.html'), 'utf8'), {
       styleUri: webview.asWebviewUri(vscode.Uri.joinPath(root, 'style.css')).toString(),
       scriptUri: webview.asWebviewUri(vscode.Uri.joinPath(root, 'app.js')).toString(),

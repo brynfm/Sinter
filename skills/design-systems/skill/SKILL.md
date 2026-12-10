@@ -10,7 +10,7 @@ Exit 0 ok, 1 `check` found drift, 2 refused or usage: stderr names the file or n
 
 Commands:
 - `list`: every system here, `<name> <version> <shipped|registered> <platforms> <ok|missing: path|changed: problem>`.
-- `show NAME`: version, platforms, guidance files to read first, font licence.
+- `show NAME`: version, platforms, guidance files to read first, font licences.
 - `adopt NAME [--platform P ...] [--to DIR | --to P=DIR ...] [--take-over] [--project ROOT] [--apply]`: plan only;
   `--apply` writes. Never overwrites a project file silently: a present, changed one refuses; `--take-over` keeps it as
   `<file>.pre-adopt`. Re-adopt keeps the earlier platforms and folders. Project root: nearest `.git`.

@@ -37,6 +37,8 @@ PAGES = ('coordinator/dashboard/style.css', 'coordinator/roadmap/style.css')
 # The board view's waiting page (no board folder yet, so no style.css to load): the same tokens, inside its style text.
 # It runs no script: the theme is read off the body as VS Code marks it, the same pick as the page's themeForVsCode.
 WAITING = 'sinter-extension/waiting.ts'
+# The waiting page loads no font file: a family that only ships bundled (never installed) is left out of its stack.
+WAITING_LEAVES_OUT = ('Inter',)
 WAITING_SELECTORS = {'sinter': 'body', 'light': 'body.vscode-light', 'dark': 'body[data-vscode-theme-name="Sinter Dark"]'}
 BEGIN = '/* tokens:begin (generated: make_themes.py) */'
 END = '/* tokens:end */'
@@ -129,14 +131,16 @@ def type_tokens(palette: dict, theme: str) -> tuple[str, str]:
     return typed['stacks'][typed['body'][theme]], typed['bold'][theme]
 
 
-def token_block(palette: dict, selectors: dict | None = None) -> str:
+def token_block(palette: dict, selectors: dict | None = None, leave_out: tuple[str, ...] = ()) -> str:
     """A block, markers included: one rule per theme, the same tokens in each. `selectors`: theme -> selector, else
-    both pages' own."""
+    both pages' own. `leave_out`: font families dropped from --font (the page cannot load them)."""
     rules = []
     for theme, _file, _name, kind, selector in THEMES:
         lines = [f'  {token}: {token_value(spec, palette["roles"], theme, token)};'
                  for token, spec in palette['page'].items()]
         font, bold = type_tokens(palette, theme)
+        for family in leave_out:
+            font = font.replace(f'"{family}", ', '')
         lines += [f'  --font: {font};', f'  --bold: {bold};', f'  --font-mono: {palette["type"]["stacks"]["mono"]};']
         lines += [f'  {token}: {value};' for token, value in palette['general'].items() if token.startswith('--space-')]
         rules.append('\n'.join([f'{selectors[theme] if selectors else selector} {{', *lines, f'  color-scheme: {kind};', '}']))
@@ -213,7 +217,7 @@ def manifest_text(root: Path, palette: dict, files: dict[str, str], fonts: dict[
         'platforms': {'web': 'build/tokens.css', 'python': 'build/design_tokens.py'},
         'files': files, 'released': system['version'],
         'guidance': [f'guidance/{name}' for name in guidance],
-        'fonts': {'files': fonts, 'licence': 'fonts/OFL.txt'},
+        'fonts': {'files': fonts, 'licence': ['fonts/OFL.txt', 'fonts/Inter-OFL.txt']},  # JetBrains Mono's, Inter's
     }
     return json.dumps(manifest, indent=2) + '\n'
 
@@ -261,7 +265,7 @@ def outputs(root: Path) -> dict[str, str]:
             for theme, file, name, kind, _selector in THEMES}
     block = token_block(palette)
     made.update({page: with_block(css, block, page) for page, css in pages.items()})
-    made[WAITING] = with_block(waiting, token_block(palette, WAITING_SELECTORS), WAITING)
+    made[WAITING] = with_block(waiting, token_block(palette, WAITING_SELECTORS, WAITING_LEAVES_OUT), WAITING)
     # A role nothing reads is a colour nobody will keep in step with the rest: out, or in use.
     named = {**palette['page'], **{f'design-system {token}': spec for token, spec in palette['design-system']['tokens'].items()}}
     spare = sorted(set(palette['roles']) - roles_read(template, named))

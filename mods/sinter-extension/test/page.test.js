@@ -2008,6 +2008,10 @@ test('the layout: one column in DOM order; wide, needs and usage left, sessions 
 test('folds and long text: a closed task title takes two lines, an asleep row wraps its state, a summary takes focus', () => {
   const css = rulesOf(dashFile('style.css'))
   assert.match(css, /[.]job-title[[]aria-expanded="false". [{][^}]*-webkit-line-clamp: 2/)
+  // A folded session row shows three whole lines, margins and mixed font sizes included (j308 I-1): a line clamp,
+  // never a height that cuts a line through.
+  const folded = ruleOf(dashFile('style.css'), '.row.folded .row-body')
+  assert.ok(folded.includes('-webkit-line-clamp: 3;') && folded.includes('display: -webkit-box;') && !folded.includes('max-height'), folded)
   assert.match(css, /[.]row-top[.]wraps > [.]state [{][^}]*white-space: normal/)
   assert.match(css, /summary:focus-visible [{][^}]*outline: 1px solid var[(]--accent[)]/)
   // Inside the fold a test flag is bold text: amber is the owner's colour alone (D4).

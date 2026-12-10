@@ -355,6 +355,8 @@ test("a board: the project's page, its files from webview URIs, scripts on, no d
   const { html, options } = v.view.webview
   assert.equal(options.enableScripts, true)
   assert.equal(options.localResourceRoots[0].fsPath, dashboard())
+  // The bundled fonts beside it (style.css: ../roadmap/fonts), else the webview refuses them (j308 M-c).
+  assert.equal(options.localResourceRoots[1].fsPath, path.join(path.dirname(dashboard()), 'roadmap', 'fonts'))
   assert.match(html, /href="https:\/\/webview\/style\.css"/)
   assert.match(html, /<script nonce="[0-9a-f]{32}" src="https:\/\/webview\/app\.js"><\/script>/)
   assert.doesNotMatch(html, /board-data\.js/)
