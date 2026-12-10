@@ -11,6 +11,7 @@ import { gitDirs, hookSkippingPushes, judge, type KindOf } from './rules.ts'
 import { driveTool } from './drivesearch.ts'
 import { sessionsMode } from './sessionsmode.ts'
 import { envForgery } from './envforge.ts'
+import { claudeFiles } from './claudefiles.ts'
 
 export { gitDirs } from './rules.ts'
 export { parse, type Command, type Parsed, type Shell } from './shell.ts'
@@ -133,6 +134,8 @@ export const judgeCommand = async (
     }
   }
   const parsed = parse(command, shell, { cwd: folder(cwd) ?? null, home: folder(home) })
+  const named = claudeFiles(command, parsed) // G10: raw text and each command's resolved words, no disk
+  if (named) return named
   for (const dir of hookSkippingPushes(parsed)) if (await autonomousProject(fs, dir)) return AUTONOMOUS_PUSH
   const projects = new Map<string, boolean>()
   for (const dir of gitDirs(parsed)) {

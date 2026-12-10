@@ -1,0 +1,145 @@
+import { describe, expect, test } from 'claude-code/testing'
+import { judgeCommand, type GuardFs, type Shell } from '../hooks/command.ts'
+
+// G10 (j411): a shell command naming Claude's login file, its history or the account file. Made-up paths only: the
+// rule reads text, never the disk (the fake disk answers nothing). `@` stands for a backslash: none in this file's text.
+const BACKSLASH = String.fromCharCode(92)
+const NEWLINE = String.fromCharCode(10)
+const win = (text: string) => text.split('@').join(BACKSLASH)
+const nothing: GuardFs = {
+  exists: async () => false,
+  stat: async path => {
+    throw new Error(`ENOENT ${path}`)
+  },
+  read: async path => {
+    throw new Error(`ENOENT ${path}`)
+  },
+}
+const HOME = win('C:@Users@Robin')
+const judged = (command: string, shell: Shell = 'bash', cwd: string = 'C:/Work/App') =>
+  judgeCommand(nothing, cwd, HOME, win(command), shell, () => {})
+
+type Case = [string, Shell?, string?] // command, shell (bash), cwd (C:/Work/App)
+
+const LOGIN: Case[] = [
+  ['cat ~/.claude/.credentials.json'],
+  ['cat "$HOME/.claude/.credentials.json"'],
+  ['cat ${HOME}/.claude/.credentials.json'],
+  ['cat $USERPROFILE/.claude/.credentials.json'],
+  ['Get-Content $env:USERPROFILE@.claude@.credentials.json', 'powershell'],
+  ['Get-Content "${env:USERPROFILE}@.claude@.credentials.json"', 'powershell'],
+  ['cmd /c type %USERPROFILE%@.claude@.credentials.json', 'powershell'],
+  ['Get-Content C:@Users@Someone@.claude@.credentials.json', 'powershell'],
+  ['Get-Content ~@.claude@.credentials.json', 'powershell'],
+  ['Select-String token C:@Users@x@.claude@.credentials.json', 'powershell'],
+  ['findstr token %USERPROFILE%@.claude@.credentials.json', 'powershell'],
+  ['head -c 99 C:/Users/Other/.Claude/.Credentials.JSON'], // case-blind
+  ['cat /c/Users/x/.claude/.credentials.json'],
+  ['cat /home/x/.claude/.credentials.json'],
+  [`python -c "print(open('/home/x/.claude/.credentials.json').read())"`],
+  ['base64 < ~/.claude/.credentials.json'], // a redirect: the parser drops its target, the raw text keeps it
+  ['xxd $CLAUDE_CONFIG_DIR/.credentials.json'],
+  ['cat ${CLAUDE_CONFIG_DIR}/.credentials.json'],
+  ['Get-Content $env:CLAUDE_CONFIG_DIR@.credentials.json', 'powershell'],
+  ['cmd /c type %CLAUDE_CONFIG_DIR%@.credentials.json', 'powershell'],
+  ['cat D:/profiles/.claude-work/.credentials.json'], // any .claude-named folder (CLAUDE_CONFIG_DIR moved it)
+  ['cat ~/.claude/backup/.credentials.json'], // under the folder, not only directly in it
+  ['cat ~/.claude/.cred*'], // a glob that starts spelling the name
+  ['cat ~/.claude/".credentials.json"'], // quotes the shell joins
+  ['cat ~/.claude/x/../.credentials.json'],
+  ['cd ~/.claude && cat .credentials.json'], // relative, after cd
+  ['Set-Location ~@.claude; Get-Content .credentials.json', 'powershell'],
+  ['cat .credentials.json', 'bash', win('C:@Users@Robin@.claude')], // relative to the session's folder
+  ...['cat', 'less', 'more', 'xxd', 'base64', 'strings', 'head', 'tail', 'od', 'jq .', 'grep x', 'awk 1'].map(
+    (program): Case => [`${program} ~/.claude/.credentials.json`],
+  ),
+  ['cp ~/.claude/.credentials.json /tmp/x'],
+]
+
+const HISTORY: Case[] = [
+  ['tail -n 5 ~/.claude/history.jsonl'],
+  ['Get-Content ~@.claude@history.jsonl -Tail 3', 'powershell'],
+  ['Get-Content $env:USERPROFILE@.claude@history.jsonl', 'powershell'],
+  ['cat ~/.claude/history*'],
+  ['cat "$HOME/.claude/hist"*'],
+  ['wc -l C:/Users/Robin/.claude/History.jsonl.bak'], // any file starting `history`, any case
+  ['cd ~/.claude; tail history.jsonl'],
+  ['cat ~/.claude/projects/../history.jsonl'],
+  ['cat $CLAUDE_CONFIG_DIR/history.jsonl'],
+  [['python - <<EOF', "print(open('/home/me/.claude/history.jsonl').read())", 'EOF'].join(NEWLINE)], // a heredoc body
+]
+
+const ACCOUNT: Case[] = [
+  ['cat ~/.claude.json'],
+  ['jq .oauthAccount $HOME/.claude.json'],
+  ['Get-Content $env:USERPROFILE@.claude.json', 'powershell'],
+  ['Get-Content C:@Users@Robin@.claude.json', 'powershell'],
+  ['cmd /c type %USERPROFILE%@.claude.json', 'powershell'],
+  ['cat /c/Users/x/.claude.json'],
+  ['cat /home/x/.claude.json'],
+  ['cat $CLAUDE_CONFIG_DIR/.claude.json'],
+  ['cat ~/.claude.j*'],
+  ['cd ~ && cat .claude.json'],
+  ['cat .claude.json', 'bash', HOME],
+]
+
+const ALLOWED: Case[] = [
+  ['cat docs/history-notes.md'],
+  ['cat history.md'],
+  ['cat ~/history-notes.md'], // starts `history`, but not in a Claude config folder
+  ['cat config/.credentials.json.example'],
+  ['cat ~/.claude/.credentials.json.example'], // a longer, different name
+  ['cat C:/Work/App/.credentials.json'], // not in a Claude config folder
+  ['cat tests/fixtures/.claude.json'], // not in the home or a config folder
+  ['ls ~/.claude/'],
+  ['cat ~/.claude/settings.json'],
+  ['ls -d ~/.claude*'], // the folders, not the account file
+  ['cp -r ~/.claude ~/backup'],
+  ['cat ~/.claude/projects/x/history.md'], // history not directly in the config folder
+  ['cat ~/.claude/historical-notes.md'],
+  ['cat C:/Work/App/.claude/rules/sessions.md'],
+  ['history | tail -n 5', 'bash', win('C:@Users@Robin@.claude')], // the shell's own history, a command
+  ['Get-Content $env:USERPROFILE@.claude@settings.json', 'powershell'],
+]
+
+const judgedCase = ([command, shell, cwd]: Case) => judged(command, shell, cwd)
+
+describe('G10: a command naming Claude login, history or account file is refused, whatever the program', () => {
+  for (const [kind, cases] of [['login file', LOGIN], ['conversation history', HISTORY], ['account file', ACCOUNT]] as const) {
+    for (const item of cases) {
+      test(`refuses (${kind}): ${JSON.stringify(item)}`, async () => {
+        const said = (await judgedCase(item)) ?? ''
+        expect(said).toContain('guard G10')
+        expect(said).toContain(kind)
+      })
+    }
+  }
+  for (const item of ALLOWED) {
+    test(`allows: ${JSON.stringify(item)}`, async () => expect(await judgedCase(item)).toBeNull())
+  }
+})
+
+test('G10: a home outside Users/ and home/ is known by the session home the host gives', async () => {
+  const profile = win('D:@Profiles@robin')
+  const inProfile = (command: string, cwd = profile) => judgeCommand(nothing, cwd, profile, command, 'bash', () => {})
+  expect((await inProfile('cat .claude.json')) ?? '').toContain('guard G10')
+  expect((await inProfile('cat D:/Profiles/robin/.claude.json', 'C:/Work/App')) ?? '').toContain('guard G10')
+  expect(await inProfile('cat D:/Profiles/other/.claude.json', 'C:/Work/App')).toBeNull()
+  expect(await inProfile('cat D:/Profiles/robinson/.claude.json', 'C:/Work/App')).toBeNull()
+})
+
+describe('G10 text', () => {
+  test('says what the file holds, that the Read deny covers it and that Sinter never needs it; no workaround', async () => {
+    const login = (await judged('cat ~/.claude/.credentials.json')) ?? ''
+    expect(login).toContain("Claude's login file")
+    expect(login).toContain('Read tool is denied this file')
+    expect(login).toContain('nothing in Sinter needs it')
+    const history = (await judged('tail ~/.claude/history.jsonl')) ?? ''
+    expect(history).toContain("Claude's conversation history")
+    expect(history).toContain('Read tool is denied this file')
+    expect(history).toContain('nothing in Sinter needs it')
+    const account = (await judged('cat ~/.claude.json')) ?? ''
+    expect(account).toContain("Claude's account file")
+    expect(account).toContain('nothing in Sinter needs it')
+  })
+})
