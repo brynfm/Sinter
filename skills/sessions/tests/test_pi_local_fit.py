@@ -322,18 +322,40 @@ def test_setup_fit_on_a_24gb_card_keeps_the_asked_context_after_one_load(tmp_pat
     assert no_server() and exits(machine) == [('exit', FIRST_SERVER_PID)]
 
 
-def test_setup_fit_loads_with_the_fixed_template_and_keeps_its_flag(tmp_path, machine, card, capsys):
-    """j359: the template is written before the trial load, whose start names it; the fitted start keeps the flag."""
+def template_fit_setup(tmp_path):
     argv = [str(program()), '-c', '131072', '--jinja', '-m', str(model_with_template(tmp_path)), '--api-key-file',
             '{keyFile}', '--port', '9931']
     start = tmp_path / 'start.json'
     start.write_text(json.dumps(argv), encoding='utf-8')
-    assert pi_local('setup', NAME, '--mode', 'on-demand', '--alias', 'model-a', '--base-url', URL, '--start-file',
-                    str(start), '--fit') == 0, capsys.readouterr().out
+    return pi_local('setup', NAME, '--mode', 'on-demand', '--alias', 'model-a', '--base-url', URL, '--start-file',
+                    str(start), '--fit')
+
+
+def test_setup_fit_loads_with_the_fixed_template_and_keeps_its_flag(tmp_path, machine, card, capsys):
+    """j359: the template is written before the trial load, whose start names it; the fitted start keeps the flag."""
+    assert template_fit_setup(tmp_path) == 0, capsys.readouterr().out
     path = os.path.abspath(template_path(ENV, NAME))
     p = load_models(state_dir(ENV)).local[NAME]
     assert p.start[-2:] == ('--chat-template-file', path) and p.checksum == provider_checksum(p)
     assert machine.spawned[0][-2:] == ['--chat-template-file', path] and os.path.isfile(path)
+
+
+@pytest.mark.parametrize('earlier', [None, 'the template an earlier setup wrote'])
+@pytest.mark.parametrize('case, code', [('start failed', 2), ('machine busy', 75)])
+def test_setup_fit_non_success_puts_the_template_back(tmp_path, machine, card, capsys, earlier, case, code):
+    """j359 review I1: a --fit that does not succeed leaves the template file as it was (an earlier provider's start may
+    name it) and prints no Chat template line."""
+    path = template_path(ENV, NAME)
+    if earlier is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(earlier, encoding='utf-8')
+    if case == 'start failed':
+        card.fail_line = BAD_MODEL_LOG
+    else:
+        machine.busy = ['a game runs']
+    assert template_fit_setup(tmp_path) == code
+    assert (path.read_text(encoding='utf-8') if path.exists() else None) == earlier
+    assert 'Chat template:' not in capsys.readouterr().out
 
 
 def test_setup_fit_on_a_21gb_card_writes_the_largest_context_that_fits(tmp_path, machine, card, capsys):

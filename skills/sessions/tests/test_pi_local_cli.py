@@ -707,3 +707,19 @@ def test_setup_refused_when_the_template_cannot_be_written(tmp_path, capsys):
     assert pi_local(*template_setup(tmp_path, model_with_template(tmp_path))) == 2
     assert 'cannot be written' in capsys.readouterr().out
     assert nothing_written()
+
+
+def test_setup_that_fails_to_save_puts_the_template_back(tmp_path, capsys, monkeypatch):
+    """j359 review I1: a write after the template's failing (here the key) leaves the earlier template file as it was."""
+    path = template_path(ENV, 'sinter-local')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('the template an earlier setup wrote', encoding='utf-8')
+
+    def unwritable(key, secret):
+        raise OSError('the disk is full')
+
+    monkeypatch.setattr(local_cli, 'write_key', unwritable)
+    with pytest.raises(OSError):
+        pi_local(*template_setup(tmp_path, model_with_template(tmp_path)))
+    assert path.read_text(encoding='utf-8') == 'the template an earlier setup wrote'
+    assert 'Chat template:' not in capsys.readouterr().out

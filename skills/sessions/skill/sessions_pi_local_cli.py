@@ -73,6 +73,7 @@ MODEL_FLAGS = ('-m', '--model')  # llama.cpp: the model file argument
 TEMPLATE_FLAGS = ('--chat-template', '--chat-template-file')  # a start naming its own template keeps it (j359)
 TEMPLATE_WRITTEN = 'Chat template: {path} (the model\'s own, later system turns allowed: Claude Code sends them).'
 TEMPLATE_UNWRITTEN = 'Chat template {path} cannot be written ({detail}): setup stopped, nothing changed.'
+TEMPLATE_NOT_RESTORED = 'Chat template {path} could not be put back as it was ({detail}): run setup again.'
 GIB = 1024 ** 3  # free_vram_gb's unit
 
 
@@ -291,8 +292,13 @@ def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.
     measured = earlier is not None and (earlier.vram_gb is not None or earlier.ram_gb is not None)
     if measured and earlier is not None and earlier.checksum == p.checksum:  # final review M5: same server, same load
         p = replace(p, vram_gb=earlier.vram_gb, ram_gb=earlier.ram_gb, vram_measurable=earlier.vram_measurable)
-    _write_template(template)
-    _save_setup(files, p, entry, key, secret)
+    earlier = _write_template(template)
+    try:
+        _save_setup(files, p, entry, key, secret)
+    except BaseException:  # review I1: the earlier provider's start may name this file
+        _restore_template(template, earlier)
+        raise
+    _template_line(template)
     if args.measure or args.fit:
         return _measure(project, env, now, p)
     if measured and p.vram_gb is None and p.ram_gb is None:
@@ -312,7 +318,8 @@ def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalPro
         except Refusal as held:  # another start or stop outlasts the bounded wait: a wait (M6)
             print(held)
             return sessions_busy.MACHINE_BUSY
-        made = done = False
+        made = done = wrote = False
+        earlier: bytes | None = None
         try:
             if _read_file(server_json(env, p.name), locked=True) is not None or _pidfile(env, p.name).exists():
                 raise Refusal(SERVER_UP.format(name=p.name))  # started since the check above
@@ -320,7 +327,7 @@ def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalPro
             if reasons:
                 print(BUSY_NOW.format(reasons='; '.join(reasons)))
                 return sessions_busy.MACHINE_BUSY
-            _write_template(template)  # before the trial load: its start names the file
+            earlier, wrote = _write_template(template), True  # before the trial load: its start names the file
             if not key.exists():
                 write_key(key, secret)
                 made = True
@@ -330,8 +337,9 @@ def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalPro
                              lambda waiters: _wake(waiters, project))
             fitted = _fitted(p, argument, result)
             _save_setup(_setup_files(env, fitted), fitted, _sized_entry(entry, result.context), key, secret)
-            print(result.line(p.name))
             done = True
+            _template_line(template)
+            print(result.line(p.name))
             return 0
         except MachineBusy as busy:
             _wake(woken_of(busy), project)
@@ -343,6 +351,8 @@ def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalPro
         finally:
             if made and not done:
                 key.unlink(missing_ok=True)
+            if wrote and not done:  # review I1: as it was, as the key
+                _restore_template(template, earlier)
 
 
 def _fitted(p: LocalProvider, argument: ContextArgument, result: FitResult) -> LocalProvider:
@@ -385,16 +395,40 @@ def _chat_template(env: Mapping[str, str], name: str, start: Sequence[str]) -> t
     return None if fixed is None else (os.path.abspath(template_path(env, name)), fixed)
 
 
-def _write_template(template: tuple[str, str] | None) -> None:
-    """The template file by temp + replace, then its line; a failure refuses setup before anything else is written."""
+def _write_template(template: tuple[str, str] | None) -> bytes | None:
+    """The template file by temp + replace; returns its earlier bytes (None: absent) for _restore_template. A failure
+    refuses setup before anything else is written."""
     if template is None:
-        return
+        return None
     path, text = template
     try:
+        earlier = Path(path).read_bytes() if os.path.lexists(path) else None
         _write_atomic(Path(path), text)
     except OSError as error:
         raise Refusal(TEMPLATE_UNWRITTEN.format(path=path, detail=error.strerror or error)) from None
-    print(TEMPLATE_WRITTEN.format(path=path))
+    return earlier
+
+
+def _restore_template(template: tuple[str, str] | None, earlier: bytes | None) -> None:
+    """The template file back as it was before setup wrote it (absent -> removed); a failure is said, never raised."""
+    if template is None:
+        return
+    path = Path(template[0])
+    try:
+        if earlier is None:
+            path.unlink(missing_ok=True)
+        else:
+            temp = path.with_name(f'{path.name}.{os.getpid()}.back')
+            temp.write_bytes(earlier)
+            os.replace(temp, path)
+    except OSError as error:
+        print(TEMPLATE_NOT_RESTORED.format(path=path, detail=error.strerror or error))
+
+
+def _template_line(template: tuple[str, str] | None) -> None:
+    """The Chat template line, once setup saved the provider whose start names the file."""
+    if template is not None:
+        print(TEMPLATE_WRITTEN.format(path=template[0]))
 
 
 def _model_file(start: Sequence[str]) -> str | None:
