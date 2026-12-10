@@ -459,6 +459,15 @@ test('tokens.css follows the device: with no data-theme, a light device gets the
   assert.deepEqual(inBlock, designTokens(css).light)
 })
 
+test('the guidance says the theme review rules (j308): accent allowed list, ink on fills, glow, follow the device, motion', () => {
+  const principles = read(`${DS}/guidance/principles.md`)
+  const components = read(`${DS}/guidance/components.md`)
+  for (const words of ['Never headings,', '--glow-tint', 'prefers-color-scheme', '150ms', 'prefers-reduced-motion'])
+    assert.ok(principles.includes(words), `principles.md: ${words}`)
+  for (const words of ['--accent-ink', 'box-shadow: 0 0 6px var(--glow-tint)'])
+    assert.ok(components.includes(words), `components.md: ${words}`)
+})
+
 test('a build-file change with an unchanged design-system version is refused: exit 2, nothing written; a raised version writes', t => {
   const copy = copyOfMods(t)
   const palette = JSON.parse(copy.text('build/palette.json'))
