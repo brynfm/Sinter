@@ -445,9 +445,10 @@ const removeQuietly = (fs                            , file        )       => {
 const dropReopenLock = (fs                            , folder        , id        , at        , pid        )       =>
   removeQuietly(fs, path.join(folder, REOPEN_LOCKS, id, lockName(at, pid)))
 
-// j427: reopen.claimed.json's new text when the coordinator's asked reopen did not start: the claim kept, its reason
-// on one line and its moment added ({id, at, refused, refusedAt}; sessions_day.reopen_refused reads them). Null when
-// the claim is unreadable or another session's (a later ask's).
+// j427: reopen.refused.json's text when the coordinator's asked reopen did not start: the claim's id and at (that ask),
+// its reason on one line, its moment ({id, at, refused, refusedAt}; sessions_day.reopen_refused shows it while the
+// claim is that ask). Review m2: the claim itself is never rewritten. Null when the claim is unreadable or another
+// session's (a later ask's).
 const REFUSED_MAX = 300
 const claimedRefusal = (text        , id        , why        , now        )                => {
   let claim          = null
@@ -516,6 +517,25 @@ const terminalAsk = (text        , now        )                            => {
   const at = Date.parse(ask.at)
   return at > now - ASK_FRESH_MS && at < now + 5_000 ? ask.id : null
 }
+// j427 review m1: why terminalAsk dropped an ask (null for it): its id and the reason; null when it names no session.
+const droppedAsk = (text        , now        )                                     => {
+  let ask
+  try {
+    ask = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!ask || typeof ask !== 'object' || !('id' in ask) || typeof ask.id !== 'string' || !ask.id) return null
+  const at = 'at' in ask && typeof ask.at === 'string' ? Date.parse(ask.at) : NaN
+  if (Number.isNaN(at)) return { id: ask.id, why: 'The ask had no readable time: not opened.' }
+  const seconds = Math.abs(now - at) / 1000
+  const span = seconds < 120 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`
+  return {
+    id: ask.id,
+    why: at < now ? `The ask was ${span} old when this window saw it (fresh: under ${ASK_FRESH_MS / 1000} s): not opened.`
+      : `The ask was ${span} ahead of this window's clock: not opened.`,
+  }
+}
 
 // The board's named sessions, coordinator first, then running, then (`closed`) closed ones, each id once.
 const namedSessions = (board       , closed = true)          => {
@@ -574,7 +594,7 @@ const seenMerge = (text               , id        , now        )         => {
 const api = {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalName, terminalFor, sessionOf,
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, closeAllowed, tmuxName, terminalOptions,
-  terminalAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
+  terminalAsk, droppedAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
   freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, dropReopenLock, claimedRefusal,
 }

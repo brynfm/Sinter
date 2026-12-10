@@ -19,7 +19,7 @@ from sessions_base import (
     ACTIVE_MINUTES, _clock, DEFAULT_AT_ONCE, FILES_DIR, find_transcript, GRANT_MAX, _line, _named, notebook_line,
     _parse_moment,
     _parse_stamp, parse_filetime, process_state, Record, Refusal, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE,
-    REOPEN_FILE, REOPEN_WAIT_MINUTES, ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text, Who)
+    REOPEN_FILE, REOPEN_REFUSED_FILE, REOPEN_WAIT_MINUTES, ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text, Who)
 from sessions_pace import places_now
 from sessions_background import is_working
 from sessions_files import load_session_files, once_saved, project_limits, _reading, SessionFile
@@ -386,14 +386,18 @@ REOPEN_WHY_MAX = 300  # characters of the extension's reason kept (board.ts REFU
 
 
 def reopen_refused(root: Path, project: Path, now: datetime) -> dict[str, str]:
-    """j427: why the extension did not start the claimed reopen ask (REOPEN_CLAIMED_FILE `refused`, `refusedAt`), by
-    its session id, on one line: refused today (local, as reopen_failed), and its transcript not written since (else
-    the session ran after it: the reason is old)."""
-    claim = _dashboard_json(project, REOPEN_CLAIMED_FILE)
-    if not isinstance(claim, dict):
+    """j427: why the extension did not start the claimed reopen ask (REOPEN_REFUSED_FILE `refused`, `refusedAt`), by
+    its session id, on one line: for the ask the claim holds now (REOPEN_CLAIMED_FILE's id and at, review m2), refused
+    today (local, as reopen_failed), and its transcript not written since (else the session ran after it: the reason
+    is old)."""
+    claim = _reopen_ask(project / FILES_DIR / 'dashboard' / REOPEN_CLAIMED_FILE)
+    refusal = _dashboard_json(project, REOPEN_REFUSED_FILE)
+    if claim is None or not isinstance(refusal, dict):
         return {}
-    sid, why, at = claim.get('id'), claim.get('refused'), _parse_moment(claim.get('refusedAt'))
+    sid, why, at = refusal.get('id'), refusal.get('refused'), _parse_moment(refusal.get('refusedAt'))
     if not isinstance(sid, str) or not isinstance(why, str) or not why.strip() or at is None:
+        return {}
+    if (sid, _parse_moment(refusal.get('at'))) != claim:
         return {}
     if at.astimezone().date() != now.astimezone().date():
         return {}

@@ -668,7 +668,23 @@ test('focusAsk: id and folder while younger than FOCUS_ASK_SECONDS; expired past
 // ---- j365: one reopen at a time across windows; j427: an asked reopen that did not start says why --------------------
 const lockFs = require('node:fs')
 const LOCK_ID = '73239255-5541-4fe5-a139-c1bcc509206e'
-const { takeReopenLock, dropReopenLock, claimedRefusal, REOPEN_HOLD_MS } = require('../board.js')
+const { takeReopenLock, dropReopenLock, claimedRefusal, droppedAsk, REOPEN_HOLD_MS } = require('../board.js')
+
+test('droppedAsk (j427 review m1): why terminalAsk dropped an ask (old, ahead, no time); null when it names no session', () => {
+  const now = Date.parse('2026-10-16T09:00:00.000Z')
+  const ask = (at, id = 'a1b2') => JSON.stringify({ id, at })
+  assert.deepEqual(droppedAsk(ask('2026-10-16T08:59:15.000Z'), now),
+    { id: 'a1b2', why: 'The ask was 45 s old when this window saw it (fresh: under 30 s): not opened.' })
+  assert.equal(droppedAsk(ask('2026-10-16T07:00:00.000Z'), now).why,
+    'The ask was 120 min old when this window saw it (fresh: under 30 s): not opened.')
+  assert.equal(droppedAsk(ask('2026-10-16T09:00:06.000Z'), now).why, "The ask was 6 s ahead of this window's clock: not opened.")
+  assert.equal(droppedAsk(ask('not a time'), now).why, 'The ask had no readable time: not opened.')
+  assert.equal(droppedAsk(JSON.stringify({ id: 'a1b2' }), now).why, 'The ask had no readable time: not opened.')
+  assert.equal(droppedAsk(ask('2026-10-16T08:59:15.000Z', 7), now), null)
+  assert.equal(droppedAsk(ask('2026-10-16T08:59:15.000Z', ''), now), null)
+  assert.equal(droppedAsk('null', now), null)
+  assert.equal(droppedAsk('{"id": "', now), null)
+})
 // Review I1: each window's own lock, reopening/<id>/<at>-<pid>.lock; `lockAt(at, pid)` names one.
 const withLockFolder = run => {
   const folder = lockFs.mkdtempSync(path.join(require('node:os').tmpdir(), 'reopen-lock-'))

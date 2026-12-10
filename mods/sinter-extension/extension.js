@@ -22,7 +22,7 @@ const os                           = require('node:os')
 const childProcess                                      = require('node:child_process') // called through the module, so a test's stand-in is seen
 const {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalFor, sessionOf,
-  askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, closeAllowed, terminalOptions, terminalAsk,
+  askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, closeAllowed, terminalOptions, terminalAsk, droppedAsk,
   openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   contributesCommand, noOpenCommandAll, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
   freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, dropReopenLock, claimedRefusal,
@@ -43,6 +43,8 @@ const NOTIFIED = 'notified.json' // beside board-data.js: the last notice any wi
 const TERMINAL_ASK = 'open-terminal.json' // beside board-data.js: the session pane's Open terminal (coordinator/hooks/pane.ts)
 const REOPEN_ASK = 'reopen.json' // beside board-data.js: the coordinator asks a closed session reopened (pane.ts REOPEN_ASK)
 const REOPEN_CLAIMED = 'reopen.claimed.json' // the ask, renamed by the window that took it: Python still holds its place (R21)
+const REOPEN_REFUSED = 'reopen.refused.json' // j427 review m2: why the claimed ask did not start (board.ts claimedRefusal)
+const REFUSED_RETRY_MS = 200 // a write refused (Python reading the file, on Windows) is tried once more after this
 // j169: names from sessions_base (OPENED_FILE, CLOSE_FILE, CLOSE_CLAIMED_FILE), all beside board-data.js.
 const SEEN = 'seen.json' // {id: ISO} (j209): the Claude tab in front while focused and active; Python's finished-not-seen and closeByCoordinator rules read it
 const SEEN_STAMP_MS = 60_000 // re-stamped this often while focused and active: well inside sessions_base USER_QUIET_MINUTES
@@ -456,8 +458,12 @@ class BoardView                                   {
   // a click keeps the new tab in front (the user asked for it).
   reopen(id        , data                       = this.latest, folder                = this.folder, asked = false)       {
     if (!folder || typeof id !== 'string' || !SESSION_ID.test(id)) return
-    if ((this.reopening.get(id) || 0) > Date.now()) return
     const allowed = reopenAllowed(data, id, claudeTabs().map(tab => tab.label))
+    if ((this.reopening.get(id) || 0) > Date.now()) {
+      // j427 review m1: this window checks or just started it; an ask says why, a click's second press stays quiet
+      if (asked) this.notStarted(id, folder, true, allowed.ok ? `${allowed.name} is being opened in this window already.` : allowed.why)
+      return
+    }
     if (!allowed.ok) {
       this.notStarted(id, folder, asked, allowed.why)
       return
@@ -488,7 +494,7 @@ class BoardView                                   {
         } else if (this.route.ok()) this.openInTab(id, allowed.name, folder, asked, failed)
         else {
           this.reopening.set(id, Date.now() + REOPEN_HOLD_MS)
-          this.resumeInTerminal(id, allowed.name, folder, failed)
+          this.resumeInTerminal(id, allowed.name, folder, asked, failed)
         }
         return
       }
@@ -497,24 +503,25 @@ class BoardView                                   {
     })
   }
 
-  // j427: a reopen that did not start says why on the status bar; the coordinator's ask (`asked`) also in its claimed
-  // file, which Python's board shows (reopenWhy). A click's: the status bar only.
+  // j427: a reopen that did not start says why on the status bar; the coordinator's ask (`asked`) also in
+  // reopen.refused.json, which Python's board shows (reopenWhy). A click's: the status bar only.
   notStarted(id        , folder        , asked         , why        )       {
     vscode.window.setStatusBarMessage(why, 5000)
     if (asked) this.recordRefused(id, folder, why)
   }
 
-  // The claimed ask rewritten whole with why, while it still names this id (a later ask's is left alone).
+  // Why, by the claimed ask's id and at, while the claim still names this id (a later ask's is left alone). Review m2:
+  // its own file, never the claim. Accepted: two windows' refusals race; the later write wins, and Python shows it only
+  // while it matches the claim.
   recordRefused(id        , folder        , why        )       {
-    const file = path.join(folder, REOPEN_CLAIMED)
     let text
     try {
-      text = fs.readFileSync(file, 'utf8')
+      text = fs.readFileSync(path.join(folder, REOPEN_CLAIMED), 'utf8')
     } catch {
       return // gone: nothing holds the place to say why on
     }
     const refused = claimedRefusal(text, id, why, Date.now())
-    if (refused !== null) writeAtomic(file, refused)
+    if (refused !== null) writeAtomicRetried(path.join(folder, REOPEN_REFUSED), refused)
   }
 
   // reopen's open by Claude Code's command, after state said not running; `failed` frees its lock.
@@ -547,8 +554,8 @@ class BoardView                                   {
   // j347 D3: Claude Code has no open command: the conversation resumes in a terminal of its own, in the project folder,
   // after state said not running. No tab, so never in opened.json (the close path closes Claude tabs only; an older
   // entry goes) and no focus back. The guard test (test_no_headless_model_call RESUME_TERMINAL) allows this one line.
-  // `failed` frees its lock.
-  resumeInTerminal(id        , name               , folder        , failed            )       {
+  // `failed` frees its lock; `asked`: the coordinator's ask, whose failure says why (j427 review m1).
+  resumeInTerminal(id        , name               , folder        , asked         , failed            )       {
     this.forgetOpened(id, folder)
     const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
     const session = { id, name, shortId: id.slice(0, 8) }
@@ -556,10 +563,11 @@ class BoardView                                   {
       const terminal = vscode.window.createTerminal({ name: resumeTerminalName(session), cwd: projectFolder(folder, roots) })
       terminal.show()
       terminal.sendText('claude --resume ' + id)
-    } catch {
+    } catch (error) {
       failed()
       this.reopening.delete(id) // as a failed tab open: the next click tries again
       vscode.window.setStatusBarMessage(`Could not open ${name || session.shortId}.`, 5000)
+      if (asked) this.recordRefused(id, folder, `Could not open ${name || session.shortId} in a terminal: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
@@ -961,6 +969,9 @@ class Notices extends BoardFile {
 
 
 
+  // A claimed ask not acted on (stale, no board data): none of this kind says why.
+  dropped(_id        , _folder        , _why        )       {}
+
   check()       {
     const file = this.file
     if (!file) return // not started: nothing to read
@@ -970,22 +981,30 @@ class Notices extends BoardFile {
     } catch {
       return // none waiting
     }
-    const id = terminalAsk(text, Date.now())
+    const now = Date.now()
+    const id = terminalAsk(text, now)
     if (id === undefined) return
     if (!this.claim(file)) return
     if (id) this.open(id, path.dirname(file), true)
+    else {
+      const stale = droppedAsk(text, now)
+      if (stale) this.dropped(stale.id, path.dirname(file), stale.why)
+    }
   }
 
   // The data caught half-written is read again a second later, once.
   open(id        , folder        , retry         )       {
+    const none = 'No board data could be read in this window: not opened.'
     let data = null
     try {
       data = parseData(fs.readFileSync(path.join(folder, 'board-data.js'), 'utf8'))
     } catch {
-      return // no board data: no session to open
+      this.dropped(id, folder, none)
+      return
     }
     if (data) this.act(id, data, folder)
     else if (retry) setTimeout(() => this.open(id, folder, false), 1000)
+    else this.dropped(id, folder, none)
   }
 }
 
@@ -1030,6 +1049,11 @@ class ReopenAsks extends BoardAsk {
 
   act(id        , data               , folder        )       {
     this.board.reopen(id, data, folder, true)
+  }
+
+  // j427 review m1: a claimed ask that opens nothing says why, as a refused reopen does.
+  dropped(id        , folder        , why        )       {
+    this.board.recordRefused(id, folder, why)
   }
 }
 
@@ -1295,8 +1319,9 @@ class SeenStamp {
 
 // A lost race between two windows costs one notice raised twice; a half-written note is never read. The temporary
 // name ends `.tmp`, never `.json`: no reader of `requests/` takes it. False when it could not be written.
+const atomicTemp = (file        )         => `${file}.${process.pid}.tmp`
 const writeAtomic = (file        , text        )          => {
-  const temp = `${file}.${process.pid}.tmp`
+  const temp = atomicTemp(file)
   try {
     fs.writeFileSync(temp, text)
     fs.renameSync(temp, file)
@@ -1304,6 +1329,18 @@ const writeAtomic = (file        , text        )          => {
   } catch {
     return false // read-only or gone: a notice is still raised
   }
+}
+// j427 review m2: writeAtomic tried once more after REFUSED_RETRY_MS; both failed: its temporary file removed.
+const writeAtomicRetried = (file        , text        )       => {
+  if (writeAtomic(file, text)) return
+  setTimeout(() => {
+    if (writeAtomic(file, text)) return
+    try {
+      fs.rmSync(atomicTemp(file), { force: true })
+    } catch {
+      // Held open: left, as before this retry.
+    }
+  }, REFUSED_RETRY_MS)
 }
 
 // j347 D3: a Claude Code version not seen before: its command list is read, and sessions.py routes re-checks both open

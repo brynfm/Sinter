@@ -1005,8 +1005,9 @@ test('a reopen ask for an id that is no session: claimed, no state, nothing open
   assert.deepEqual(fake.execs, [])
   assert.deepEqual(fake.ran, [])
   assert.equal(fs.existsSync(reopenFile()), false)
-  // j427: the reason the window gave, added to the claim; Python's board shows it
-  assert.deepEqual(withoutMoment(claimOf()), { ...JSON.parse(text), refused: 'That session is not on the board as closed: look again.' })
+  // j427: the reason the window gave, in its own file by the claim's id and at; Python's board shows it
+  assert.deepEqual(withoutMoment(refusalOf()), { ...JSON.parse(text), refused: 'That session is not on the board as closed: look again.' })
+  assert.equal(fs.readFileSync(claimedFile(), 'utf8'), text) // review m2: the claim never rewritten
   const bad = writeReopen('not an id')
   fake.foldersChanged()
   assert.deepEqual(fake.execs, [])
@@ -1030,9 +1031,10 @@ const freeToOthers = id => {
   assert.equal(takeReopenLock(fs, dashboard(), id, Date.now(), process.pid + 1), 'taken')
   fs.rmSync(path.join(dashboard(), 'reopening'), { recursive: true, force: true })
 }
-const claimOf = () => JSON.parse(fs.readFileSync(claimedFile(), 'utf8'))
-const withoutMoment = claim => {
-  const { refusedAt, ...rest } = claim
+const refusedFile = () => path.join(dashboard(), 'reopen.refused.json')
+const refusalOf = () => JSON.parse(fs.readFileSync(refusedFile(), 'utf8')) // review m2: {id, at, refused, refusedAt}
+const withoutMoment = refusal => {
+  const { refusedAt, ...rest } = refusal
   assert.ok(Math.abs(Date.parse(refusedAt) - Date.now()) < 60_000, `refusedAt ${refusedAt} is now`)
   return rest
 }
@@ -1061,25 +1063,26 @@ test('j365: another window holds the lock: after state, nothing opens, said; the
   assert.equal(fake.execs.length, 1) // state first: the lock is taken right before the start
   assert.deepEqual(fake.ran, [])
   assert.deepEqual(fake.status, ['weapons is being opened in another window.'])
-  assert.equal(withoutMoment(claimOf()).refused, 'weapons is being opened in another window.')
-  assert.equal(claimOf().id, LOST)
+  assert.equal(withoutMoment(refusalOf()).refused, 'weapons is being opened in another window.')
+  assert.equal(refusalOf().id, LOST)
 })
 
-test('j427: an asked reopen refused before state (open here) or by state (running) writes why; the claim keeps id and at', () => {
+test('j427: an asked reopen refused before state (open here) or by state (running) writes why by the claim\'s id and at', () => {
   writeBoard(closedBoard())
   const at = new Date().toISOString()
   fake.tabs = [['weapons', CLAUDE_TAB]]
   fs.writeFileSync(reopenFile(), JSON.stringify({ id: LOST, at }))
   fake.foldersChanged()
   assert.deepEqual(fake.execs, [])
-  assert.deepEqual(withoutMoment(claimOf()), { id: LOST, at, refused: 'weapons is open in this window already.' })
+  assert.deepEqual(withoutMoment(refusalOf()), { id: LOST, at, refused: 'weapons is open in this window already.' })
+  assert.deepEqual(JSON.parse(fs.readFileSync(claimedFile(), 'utf8')), { id: LOST, at })
   fake.tabs = []
   fake.answer = { error: Object.assign(new Error('exit 1'), { code: 1 }), stdout: 'running\n' }
   fs.writeFileSync(reopenFile(), JSON.stringify({ id: LOST, at }))
   fake.foldersChanged()
   assert.equal(fake.execs.length, 1)
   assert.deepEqual(fake.ran, [])
-  assert.deepEqual(withoutMoment(claimOf()), { id: LOST, at, refused: 'weapons is running somewhere: not opened here.' })
+  assert.deepEqual(withoutMoment(refusalOf()), { id: LOST, at, refused: 'weapons is running somewhere: not opened here.' })
 })
 
 test('j427: an asked reopen whose open command rejects, or whose terminal reopen did not start, writes why', async () => {
@@ -1088,7 +1091,7 @@ test('j427: an asked reopen whose open command rejects, or whose terminal reopen
   askReopen()
   await tick()
   assert.deepEqual(fake.status, ['Could not open weapons.'])
-  assert.equal(withoutMoment(claimOf()).refused, 'Could not open weapons: no such session')
+  assert.equal(withoutMoment(refusalOf()).refused, 'Could not open weapons: no such session')
   const terminal = closedBoard()
   terminal.board.notRunning[0].terminalTab = true
   writeBoard(terminal)
@@ -1101,7 +1104,7 @@ test('j427: an asked reopen whose open command rejects, or whose terminal reopen
   askReopen()
   await tick()
   assert.deepEqual(asked, [[LOST, 'weapons', true]])
-  assert.equal(withoutMoment(claimOf()).refused, "Could not open weapons's terminal.")
+  assert.equal(withoutMoment(refusalOf()).refused, "Could not open weapons's terminal.")
 })
 
 test('j365 review m3: a start that failed (open rejected, terminal reopen false) frees its lock to another window at once', async () => {
@@ -1138,6 +1141,69 @@ test('j427: a click refused (lock held, open here, state) writes nothing into a 
   assert.deepEqual(fake.status, ['weapons is being opened in another window.', 'weapons is open in this window already.',
     'weapons is running somewhere: not opened here.'])
   assert.equal(fs.readFileSync(claimedFile(), 'utf8'), text)
+  assert.equal(fs.existsSync(refusedFile()), false)
+})
+
+test('j427 review m1: an ask while this window holds its own reopen of the session says why; a click then stays quiet', () => {
+  const v = ready(closedBoard())
+  boardView().reopening.set(LOST, Date.now() + 10_000)
+  v.say({ type: 'reopen', id: LOST })
+  assert.deepEqual(fake.status, [])
+  askReopen()
+  assert.deepEqual(fake.execs, [])
+  assert.deepEqual(fake.status, ['weapons is being opened in this window already.'])
+  assert.equal(withoutMoment(refusalOf()).refused, 'weapons is being opened in this window already.')
+  fake.tabs = [['weapons', CLAUDE_TAB]] // its tab here by now: that reason instead
+  askReopen()
+  assert.equal(withoutMoment(refusalOf()).refused, 'weapons is open in this window already.')
+})
+
+test('j427 review m1: a stale ask is claimed, opens nothing, and says how old it was; one from ahead says so', () => {
+  writeBoard(closedBoard())
+  const old = new Date(Date.now() - 60_000).toISOString()
+  fs.writeFileSync(reopenFile(), JSON.stringify({ id: LOST, at: old }))
+  fake.foldersChanged()
+  assert.deepEqual(fake.execs, [])
+  const refusal = withoutMoment(refusalOf())
+  assert.deepEqual([refusal.id, refusal.at], [LOST, old])
+  assert.match(refusal.refused, /^The ask was 6\d s old when this window saw it \(fresh: under 30 s\): not opened\.$/)
+  const ahead = new Date(Date.now() + 3_600_000).toISOString()
+  fs.writeFileSync(reopenFile(), JSON.stringify({ id: LOST, at: ahead }))
+  fake.foldersChanged()
+  assert.match(withoutMoment(refusalOf()).refused, /^The ask was 60 min ahead of this window's clock: not opened\.$/)
+  assert.deepEqual(fake.execs, [])
+})
+
+test('j427 review m1: an ask with no board data to read says why', () => {
+  writeBoard(null)
+  askReopen()
+  assert.deepEqual(fake.execs, [])
+  assert.equal(withoutMoment(refusalOf()).refused, 'No board data could be read in this window: not opened.')
+})
+
+test('j427 review m2: a refusal whose write is refused (Python reading it) is tried once more; failing again, its temp goes', async () => {
+  writeBoard(closedBoard())
+  fake.tabs = [['weapons', CLAUDE_TAB]]
+  const realRename = fs.renameSync
+  let refuse = 1
+  try {
+    fs.renameSync = (from, to) => {
+      if (path.basename(to) === 'reopen.refused.json' && refuse-- > 0) throw Object.assign(new Error('in use'), { code: 'EPERM' })
+      return realRename(from, to)
+    }
+    askReopen()
+    assert.equal(fs.existsSync(refusedFile()), false)
+    await new Promise(r => setTimeout(r, 400))
+    assert.equal(withoutMoment(refusalOf()).refused, 'weapons is open in this window already.')
+    fs.rmSync(refusedFile())
+    refuse = 2
+    askReopen()
+    await new Promise(r => setTimeout(r, 400))
+    assert.equal(fs.existsSync(refusedFile()), false)
+    assert.deepEqual(fs.readdirSync(dashboard()).filter(name => name.endsWith('.tmp')), [])
+  } finally {
+    fs.renameSync = realRename
+  }
 })
 
 // ---- open all (Robin, 2026-10-16): after a reload every session tab is back but not loaded until shown -----------
@@ -2128,6 +2194,14 @@ test('j365 review m3: no open command, the terminal cannot be made: its lock is 
   v.say({ type: 'reopen', id: LOST })
   assert.deepEqual(fake.status, ['Could not open weapons.'])
   freeToOthers(LOST)
+})
+
+test('j427 review m1: no open command, an asked reopen whose terminal cannot be made says why', async () => {
+  await withClaudeCode('2.9.0', false)
+  writeBoard(closedBoard())
+  fake.terminalThrows = true
+  askReopen()
+  assert.equal(withoutMoment(refusalOf()).refused, 'Could not open weapons in a terminal: no terminal')
 })
 
 test('no open command: open all opens nothing, runs nothing, and the status line says to open the tabs by hand', async () => {

@@ -81,7 +81,8 @@ TRIAGE_OVER = 10  # j161 4b: a session holding more open jobs than this is triag
 # REOPEN_ASK, REOPEN_FAILED). A fresh ask holds a place until its session registers or this many minutes pass.
 REOPEN_WAIT_MINUTES = 10
 REOPEN_FILE = 'reopen.json'  # {id, at}: the mod writes, the claude-board extension claims by renaming it to
-REOPEN_CLAIMED_FILE = 'reopen.claimed.json'  # R21: same content; holds the place until registered or the wait passes
+REOPEN_CLAIMED_FILE = 'reopen.claimed.json'  # R21: the ask as claimed; holds the place until registered or the wait passes
+REOPEN_REFUSED_FILE = 'reopen.refused.json'  # j427: {id, at, refused, refusedAt}: why the claimed ask (id, at) did not start
 REOPEN_FAILED_FILE = 'reopen-failed.json'  # {id: local date}: the mod's sessions whose 2nd reopen did not start
 # j169: the coordinator opens and closes tabs, the same at the PC and away. Same dashboard folder. The claude-board
 # extension writes what it opened and which tab was in use; Python owns every rule on them.

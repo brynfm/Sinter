@@ -11,7 +11,8 @@ import pytest
 import sessions
 import sessions_store as store
 from helpers import NOW, SID_C, SID_D, alive, jsonl, me, project, put_file, title, write_record, write_transcript
-from sessions_base import Refusal, FILES_DIR, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE, REOPEN_FILE, REOPEN_WAIT_MINUTES
+from sessions_base import (Refusal, FILES_DIR, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE, REOPEN_FILE, REOPEN_REFUSED_FILE,
+                           REOPEN_WAIT_MINUTES)
 from test_board_json import SID_E, board_json, closed_entry, bar, closed_session
 from test_plan_advance import advance, plan, send, setting, states, status
 
@@ -202,12 +203,13 @@ def test_plan_not_running_skips_an_item_whose_named_jobs_are_none_ready(tmp_path
 WHY = 'UI is open in this window already.'
 
 
-def refused(root, why=WHY, sid=SID_D, at=NOW, **extra):
-    """The extension's claimed ask rewritten with its reason (j427): {id, at, refused, refusedAt}; the closed
-    session's transcript last written an hour before (a refused reopen never writes it)."""
-    claimed(root, sid=sid, at=at)
+def refused(root, why=WHY, sid=SID_D, at=NOW, claim_at=None, **extra):
+    """The extension's claimed ask (claim_at: its own `at`, else `at`) and its reason beside it (j427 review m2:
+    REOPEN_REFUSED_FILE, {id, at, refused, refusedAt}); the closed session's transcript last written an hour before (a
+    refused reopen never writes it)."""
+    claimed(root, sid=sid, at=claim_at or at)
     stamp = at.strftime('%Y-%m-%dT%H:%M:%S.000Z')
-    (project(root) / FILES_DIR / 'dashboard' / REOPEN_CLAIMED_FILE).write_text(
+    (project(root) / FILES_DIR / 'dashboard' / REOPEN_REFUSED_FILE).write_text(
         json.dumps({'id': sid, 'at': stamp, 'refused': why, 'refusedAt': stamp, **extra}), encoding='utf-8')
     quiet = (at - timedelta(hours=1)).timestamp()
     os.utime(sessions.find_transcript(root, SID_D), (quiet, quiet))
@@ -241,14 +243,25 @@ def test_the_reason_beside_reopen_failed_on_both_entries(tmp_path, capsys):
     assert f'opened UI, it did not start: {WHY}' in board_text(tmp_path, capsys)
 
 
-@pytest.mark.parametrize('case', ['another day', 'ran since', 'another id', 'no reason', 'blank reason', 'no moment'])
+@pytest.mark.parametrize('case', ['another day', 'ran since', 'another id', 'no reason', 'blank reason', 'no moment',
+                                  'another ask', 'claim of another id', 'no claim'])
 def test_a_reason_not_for_this_closed_run_is_left_out(tmp_path, capsys, case):
     setting(tmp_path)
     closed_session(tmp_path, status=status('panel'))
+    folder = project(tmp_path) / FILES_DIR / 'dashboard'
     if case == 'another day':
         refused(tmp_path, at=NOW - timedelta(days=1))
     elif case == 'another id':
         refused(tmp_path, sid=SID_E)
+    elif case == 'another ask':  # review m2: the claim is a later ask of the same session: its reason not given yet
+        refused(tmp_path, claim_at=NOW + timedelta(seconds=40))
+    elif case == 'claim of another id':
+        refused(tmp_path)
+        ask(tmp_path, sid=SID_E)
+        (folder / REOPEN_FILE).replace(folder / REOPEN_CLAIMED_FILE)
+    elif case == 'no claim':
+        refused(tmp_path)
+        (folder / REOPEN_CLAIMED_FILE).unlink()
     else:
         refused(tmp_path, **{'no reason': {'refused': None}, 'blank reason': {'refused': '  '},
                              'no moment': {'refusedAt': 'soon'}, 'ran since': {}}[case])
