@@ -8,7 +8,7 @@ A role without a #rrggbb colour for a theme, or one nothing reads, is refused (e
 theme-template.json: the VS Code theme, each colour `{role}` or `{role}aa` (aa = alpha).
 Writes sinter-extension/themes/*.json and, in coordinator/dashboard/style.css, coordinator/roadmap/style.css and
 sinter-extension/waiting.ts (the board view's waiting page style), the text from the begin marker to the end marker.
-Also writes the design system under design-system/sinter/: build/tokens.css, build/design_tokens.py and the manifest
+Also writes the design system under design-system/sinter/: build/tokens.css (with a light-device block), build/design_tokens.py and the manifest
 design-system.json (hashes of both build files and the fonts, the guidance file names). Version rule: a changed build
 file with the same palette.json design-system.version is refused (exit 2): raise the version, then run.
 Run after changing the palette or the template, then build (waiting.js is built from waiting.ts); never edit an
@@ -44,6 +44,7 @@ DESIGN_SYSTEM = 'design-system/sinter'
 FONTS = 'sinter-extension/fonts'  # the design system's fonts: ship from here, never copied into design-system/
 # The design system's own selectors (D1): the default theme on :root, each further theme by data-theme.
 DS_SELECTORS = {'sinter': ':root', 'light': '[data-theme="light"]', 'dark': '[data-theme="dark"]'}
+DEVICE_LIGHT = ':root:not([data-theme])'  # under @media (prefers-color-scheme: light): no theme picked, a light device
 FONT_FACES = (('JetBrainsMono-Regular.ttf', '400'), ('JetBrainsMono-Bold.ttf', '700'))
 PLACEHOLDER = re.compile(r'\{([a-z]+)\}([0-9a-f]{2})?')
 HEX = re.compile(r'#[0-9a-f]{6}')
@@ -165,10 +166,15 @@ def header(palette: dict) -> str:
 def tokens_css(palette: dict) -> str:
     faces = [f'@font-face {{\n  font-family: "JetBrains Mono";\n  src: url("fonts/{file}") format("truetype");\n'
              f'  font-weight: {weight};\n  font-display: swap;\n}}' for file, weight in FONT_FACES]
-    rules = []
+    rules, kinds = [], {}
     for theme, _file, _name, kind, _selector in THEMES:
         lines = [f'  {token}: {value};' for token, value in design_tokens(palette, theme).items()]
         rules.append('\n'.join([f'{DS_SELECTORS[theme]} {{', *lines, f'  color-scheme: {kind};', '}']))
+        kinds[theme] = kind
+    # No data-theme set: a light device gets the light tokens, so an adopting page follows the device without script.
+    device = [f'    {token}: {value};' for token, value in design_tokens(palette, 'light').items()]
+    rules.append('\n'.join([f'@media (prefers-color-scheme: light) {{', f'  {DEVICE_LIGHT} {{', *device,
+                             f'    color-scheme: {kinds["light"]};', '  }', '}']))
     return '\n\n'.join([f'/* {header(palette)} */', *faces, *rules]) + '\n'
 
 

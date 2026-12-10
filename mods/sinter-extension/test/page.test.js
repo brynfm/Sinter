@@ -48,6 +48,26 @@ test('browserTheme: VS Code\'s choice; a pick stands until that choice changes; 
   assert.equal(page.browserTheme('odd', 'old-name'), 'sinter')
 })
 
+test('browserTheme with no VS Code choice and no pick follows the device: light on a light device, else Sinter', () => {
+  assert.equal(page.browserTheme(undefined, undefined, true), 'light')
+  assert.equal(page.browserTheme(undefined, undefined, false), 'sinter')
+  assert.equal(page.browserTheme('odd', 'old-name', true), 'light')
+  assert.equal(page.browserTheme('sinter', undefined, true), 'sinter') // VS Code's choice wins over the device
+  assert.equal(page.browserTheme(undefined, 'dark ', true), 'dark') // so does this browser's pick
+})
+
+test('stillChoice: the stored Motion choice stands; none stored, the device decides (reduced motion = still)', () => {
+  assert.equal(page.stillChoice(undefined, true), true)
+  assert.equal(page.stillChoice(undefined, false), false)
+  assert.equal(page.stillChoice(false, true), false)
+  assert.equal(page.stillChoice(true, false), true)
+})
+
+test('the board page says it can paint dark or light before its style loads', () => {
+  const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'coordinator', 'dashboard', 'index.html'), 'utf8')
+  assert.ok(html.includes('<meta name="color-scheme" content="dark light">'))
+})
+
 test("openAllText: open all's progress the short way", () => {
   assert.equal(page.openAllText(null), '')
   assert.equal(page.openAllText({ done: 0, total: 9 }), 'opening 1 of 9')

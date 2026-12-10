@@ -49,7 +49,8 @@ class FakeElement {
 
 // `wide`: what the page's width query answers; left out, the browser has no such query (an old one, this harness).
 // `silent`: its width query answers but cannot tell of a change (an old Safari: no addEventListener on it).
-const draw = (data, theme, wide, silent = false) => {
+// `light`: what the device's colour-scheme query answers (left out: dark, or no query at all).
+const draw = (data, theme, wide, silent = false, light) => {
   const ids = {}
   const media = silent ? { matches: wide } : { matches: wide, addEventListener(kind, listener) { media.changed = listener } }
   const document = {
@@ -59,7 +60,8 @@ const draw = (data, theme, wide, silent = false) => {
     title: '',
     documentElement: { dataset: {} },
   }
-  const window = { __ROADMAP__: data, __THEME__: theme, ...(wide === undefined ? {} : { matchMedia: () => media }) }
+  const matchMedia = query => query.includes('prefers-color-scheme') ? { matches: light === true } : media
+  const window = { __ROADMAP__: data, __THEME__: theme, ...(wide === undefined && light === undefined ? {} : { matchMedia }) }
   vm.runInNewContext(SOURCE, { window, document })
   Object.defineProperty(ids, 'root', { value: document.documentElement })
   Object.defineProperty(ids, 'media', { value: media })
@@ -317,6 +319,12 @@ test('the theme switch starts on Sinter; a choice sets the page theme and marks 
   assert.equal(ids.root.dataset.theme, 'light')
   assert.deepEqual([sinter, light, dark].map(button => button.getAttribute('aria-pressed')), ['false', 'true', 'false'])
   assert.equal(projects(ids)[0], before) // colour is the tokens': no element is made again
+})
+
+test('no VS Code choice and no pick: the page follows the device, light on a light one, else Sinter', () => {
+  assert.equal(draw(page(), undefined, undefined, false, true).root.dataset.theme, 'light')
+  assert.equal(draw(page(), undefined, true, false, false).root.dataset.theme, 'sinter')
+  assert.equal(draw(page(), 'dark', undefined, false, true).root.dataset.theme, 'dark') // VS Code's choice wins
 })
 
 test('the page opens in VS Code\'s theme, from theme.js', () => {

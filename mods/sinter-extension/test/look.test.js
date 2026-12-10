@@ -33,8 +33,13 @@ Module._resolveFilename = function (request, ...rest) {
 require.cache.vscode = { id: 'vscode', filename: 'vscode', loaded: true, exports: vscode }
 const look = require('../look.js')
 
-// An extension context's global state, as VS Code keeps it across windows and restarts.
-const context = (state = {}) => ({
+// An extension context's global state, as VS Code keeps it across windows and restarts. The device-follow pair counts
+// as written already unless `preferred` is false: the tests about it say so; the rest see only what they test.
+const context = (state = {}, preferred = true) => {
+  if (preferred && !(look.PREFERRED_DONE in state)) state[look.PREFERRED_DONE] = true
+  return contextOf(state)
+}
+const contextOf = state => ({
   state,
   subscriptions: [],
   globalState: { get: key => state[key], update: (key, value) => { state[key] = value; return Promise.resolve() } },
@@ -188,4 +193,52 @@ test('a label that maps to itself writes nothing', async () => {
   } finally {
     delete look.RENAMED.SameOne
   }
+})
+
+// j308 (theme review P5): VS Code's device-follow pair, Sinter for dark and Sinter Light for light, so the user's own
+// window.autoDetectColorScheme switch lands on Sinter. Once, under its own flag: never in LOOK, never APPLIED.
+const PAIR = [['workbench.preferredDarkColorTheme', 'Sinter'], ['workbench.preferredLightColorTheme', 'Sinter Light']]
+
+test('the device-follow pair is its own: not in LOOK, its flag is not APPLIED', () => {
+  assert.deepEqual(look.PREFERRED.map(setting => [setting.key, setting.value]), PAIR)
+  assert.equal(look.LOOK.some(setting => PAIR.some(([key]) => key === setting.key)), false)
+  assert.notEqual(look.PREFERRED_DONE, look.APPLIED)
+})
+
+test('preferredUpdates: each key the user holds no value for, none once done', () => {
+  assert.deepEqual(look.preferredUpdates(false, () => undefined), look.PREFERRED)
+  assert.deepEqual(look.preferredUpdates(false, key => ({ 'workbench.preferredDarkColorTheme': 'Monokai' })[key]),
+    [look.PREFERRED[1]])
+  assert.deepEqual(look.preferredUpdates(true, () => undefined), [])
+})
+
+test('a machine with the look applied before this gets the pair once; a later start writes nothing', async () => {
+  const state = { [look.APPLIED]: true }
+  await look.activate(context(state, false))
+  assert.deepEqual(fake.writes, PAIR.map(([key, value]) => [key, value, GLOBAL]))
+  assert.equal(state[look.PREFERRED_DONE], true)
+  assert.deepEqual(fake.info, [])
+  fake.writes = []
+  delete fake.settings['workbench.preferredLightColorTheme'] // the user cleared it since
+  await look.activate(context(state, false))
+  assert.deepEqual(fake.writes, [])
+})
+
+test("the user's own preferred theme stays: only the unset one is written", async () => {
+  fake.settings = { 'workbench.preferredDarkColorTheme': 'Monokai' }
+  const state = { [look.APPLIED]: true }
+  await look.activate(context(state, false))
+  assert.deepEqual(fake.writes, [['workbench.preferredLightColorTheme', 'Sinter Light', GLOBAL]])
+  assert.equal(fake.settings['workbench.preferredDarkColorTheme'], 'Monokai')
+})
+
+test('a pair write that fails is not remembered: the next start tries again', async () => {
+  const state = { [look.APPLIED]: true }
+  fake.failOn = 'workbench.preferredLightColorTheme'
+  await look.activate(context(state, false))
+  assert.equal(state[look.PREFERRED_DONE], undefined)
+  fake.failOn = null
+  await look.activate(context(state, false))
+  assert.equal(fake.settings['workbench.preferredLightColorTheme'], 'Sinter Light')
+  assert.equal(state[look.PREFERRED_DONE], true)
 })

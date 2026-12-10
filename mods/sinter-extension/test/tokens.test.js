@@ -450,6 +450,15 @@ test('glow, from --glow-tint (clear in light): the live cursor and every focus r
   for (const file of PAGES) assert.ok(ruleOf(file, ':focus-visible').includes(glow), file)
 })
 
+test('tokens.css follows the device: with no data-theme, a light device gets the light rule word for word', () => {
+  const css = read(`${DS}/build/tokens.css`)
+  const opener = '@media (prefers-color-scheme: light) {\n  :root:not([data-theme]) {\n'
+  assert.equal(css.split(opener).length, 2, 'one device block')
+  const body = css.slice(css.indexOf(opener) + opener.length, css.indexOf('\n  }\n}', css.indexOf(opener)))
+  const inBlock = Object.fromEntries([...body.matchAll(/([a-z0-9-]+): ([^;]+);/g)].map(([, name, value]) => [name, value]))
+  assert.deepEqual(inBlock, designTokens(css).light)
+})
+
 test('a build-file change with an unchanged design-system version is refused: exit 2, nothing written; a raised version writes', t => {
   const copy = copyOfMods(t)
   const palette = JSON.parse(copy.text('build/palette.json'))

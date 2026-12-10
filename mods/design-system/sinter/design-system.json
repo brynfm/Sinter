@@ -1,6 +1,6 @@
 {
   "name": "sinter",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Sinter's look: quiet surfaces, steel-blue accent for state, amber only for what waits on a person; three themes.",
   "shipped": true,
   "platforms": {
@@ -8,10 +8,10 @@
     "python": "build/design_tokens.py"
   },
   "files": {
-    "build/tokens.css": "7f0b8c227a3f16020b3afc9409a055d9f290e1c6f0d0296230dce58f09132360",
+    "build/tokens.css": "cacb6b31dba4fae761d569d149a90ce3bd83220311bcd116162c2b4e26506916",
     "build/design_tokens.py": "2e0ea5551ce4833b33e0a461ab7c2117183c5b9bb2bea58dd1b5ea0d7966c49b"
   },
-  "released": "1.1.0",
+  "released": "1.2.0",
   "guidance": [
     "guidance/components.md",
     "guidance/principles.md",

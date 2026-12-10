@@ -266,13 +266,17 @@ const themeForVsCode = (name                    , light         )         =>
   name === 'Sinter Light' ? 'light' : name === 'Sinter Dark' ? 'dark' : light ? 'light' : 'sinter'
 
 // j33: a browser tab's theme. VS Code's choice, unless this browser picked another while that choice stood (`saved`:
-// `<picked> <VS Code's theme then>`). No VS Code here: the pick stands.
-const browserTheme = (follow                    , saved                    )         => {
+// `<picked> <VS Code's theme then>`). No VS Code here: the pick stands. Neither: the device (j308 P5), light on a light
+// one (`deviceLight`), else Sinter.
+const browserTheme = (follow                    , saved                    , deviceLight = false)         => {
   const known = (name                    )          => THEMES.some(([key]) => key === name)
   const [picked, when = ''] = (saved ?? '').split(' ')
   if (known(picked) && when === (follow ?? '')) return picked
-  return known(follow) ? follow           : 'sinter'
+  return known(follow) ? follow           : deviceLight ? 'light' : 'sinter'
 }
+
+// j308 P8: the Motion switch. The user's stored choice stands; none stored, the device's reduced-motion ask decides.
+const stillChoice = (stored                     , deviceReduced         )          => stored ?? deviceReduced
 
 // The header's Roadmap link. `missing`: no page yet, the click says so. No board or older data: unknown, it just opens.
 const roadmapLink = (board                                 )                                      => {
@@ -2629,7 +2633,7 @@ const accept = (next         )       => {
 
 // Loaded by a test (sinter-extension/test/page.test.js): hand over the pure parts and draw nothing.
 if (typeof module === 'object' && module.exports)
-  module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, boardNeedsCount, askSummaryText, askNudgeText, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
+  module.exports = { themeForVsCode, browserTheme, stillChoice, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, boardNeedsCount, askSummaryText, askNudgeText, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
     doingOf,
     spaceGroups, boardView, foldKey,
     signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
@@ -2698,7 +2702,8 @@ const start = ()       => {
       box.append(button)
     }
     paintTheme = () => {
-      const now = browserTheme(window.__THEME__, kept.read())
+      const deviceLight = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches
+      const now = browserTheme(window.__THEME__, kept.read(), deviceLight)
       showTheme(now)
       for (const button of Array.from(box.children)                 ) button.setAttribute('aria-pressed', String(button.dataset.theme === now))
     }
@@ -2712,11 +2717,20 @@ const start = ()       => {
 
   // ---- Motion switch -------------------------------------------------------------------------------------------------
 
+  const storedStill = ()                      => {
+    if (vscode) {
+      const kept = (vscode.getState() || {}).still
+      return typeof kept === 'boolean' ? kept : undefined
+    }
+    const kept = localStorage.getItem(STILL_KEY)
+    return kept === null ? undefined : kept === '1'
+  }
   const readStill = ()          => {
+    const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     try {
-      return vscode ? Boolean((vscode.getState() || {}).still) : localStorage.getItem(STILL_KEY) === '1'
+      return stillChoice(storedStill(), reduced)
     } catch {
-      return false
+      return reduced // storage refused (a private window): the device decides
     }
   }
   const writeStill = (value         )       => {
