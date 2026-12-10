@@ -185,17 +185,16 @@ export const judgeWalk = (
 }
 
 // G11 for the file tools (Write, Edit, MultiEdit, NotebookEdit): a write into a board's request folder or to Pi's
-// budget file. piStates: the PI_STATE_ENV values, in its order, as the host's env holds them. Fails open on any error,
-// as judgeWalk.
+// budget file. piState: PI_STATE_ENV's value in the host's env. Fails open on any error, as judgeWalk.
 export const judgeWrite = (
   cwd: string | null,
   home: string | undefined,
   path: string,
-  piStates: readonly (string | null | undefined)[] = [],
+  piState?: string | null,
 ): string | null => {
   try {
     const at = folder(cwd) ?? null
-    return requestsFile(at, folder(home), path) ?? budgetFile(at, folder(home), path, piStates)
+    return requestsFile(at, folder(home), path) ?? budgetFile(at, folder(home), path, piState)
   } catch {
     return null
   }

@@ -143,15 +143,14 @@ describe("G11: Pi's budget file and the file tools", () => {
     expect(seen).toEqual([])
   })
 
-  test('SINTER_PI_STATE (or an old install CIDE_PI_STATE) set: the file in that folder is refused', async ($, on) => {
-    const seen = world(on, { SINTER_PI_STATE: 'D:/state/pi-test', CIDE_PI_STATE: 'E:/old' })
+  test('SINTER_PI_STATE set: the file in that folder is refused', async ($, on) => {
+    const seen = world(on, { SINTER_PI_STATE: 'D:/state/pi-test' })
     for (const path of [
       'D:/state/pi-test/models.json',
       win('d:@STATE@Pi-Test@Models.json'),
       'D:/state/pi-test/sub/../models.json',
       'D:/state/pi-test/models.json.',
       '/d/state/pi-test/models.json',
-      'E:/old/models.json',
     ]) {
       await refusing($)(path)
     }

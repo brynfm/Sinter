@@ -36,16 +36,18 @@
 // fix is job j438: the board accepts a cap request only from its own extension.
 // Pi's budget file (j437): `{pi_state}/models.json` holds each provider's paid monthly cap. {pi_state}: env
 // SINTER_PI_STATE, else %LOCALAPPDATA%/sinter/pi (Windows), else ~/.local/state/sinter/pi (outside_hook_core.py
-// pi_state_dir); an old install's CIDE_PI_STATE, `cide` folder count too. Pi's own models.json in its agent folder
+// pi_state_dir); an old install's `cide` folder counts too. Pi's own models.json in its agent folder
 // (PI_CODING_AGENT_DIR, `pi local setup`'s provider list) is another file: not guarded.
 // - File tools (budgetFile): a path, raw or against the session's folder, whose segments hold `sinter` or `cide`, `pi`,
 //   `models.json` in a row (any case, 8.3 name `models~1.jso`, trailing dots, `.` and `..` folded: as the request
-//   folder), or that is `models.json` directly in a folder an env value (PI_STATE_ENV, the caller's) names.
-// - Shell (budgetFileLine): a word (PIECE_STOPS) holding that row (either slash; `\` also dropped, Bash's escape), or
-//   `models.json` with SINTER_PI_STATE or CIDE_PI_STATE (`$X`, `${X}`, `%X%`, `$env:X`): only as one plain read.
+//   folder), or that is `models.json` directly in the folder PI_STATE_ENV names (the caller reads it).
+// - Shell (requestsLine, namesBudgetFile): a word (PIECE_STOPS) holding that row (either slash; `\` also dropped,
+//   Bash's escape), or `models.json` with SINTER_PI_STATE or the old CIDE_PI_STATE (`$X`, `${X}`, `%X%`, `$env:X`):
+//   only as one plain read.
 // Blind to: paths built at run time (`os.path.join(os.environ['SINTER_PI_STATE'], 'models.json')`, `$env:X + '/x'`,
 // `Join-Path`, a variable holding the path, a script file); a shell line naming a moved {pi_state} by its plain path
-// (the file tools know it); the bare name from a shell inside {pi_state} (`cd $X && cp y models.json`).
+// (the file tools know it); the bare name from a shell inside {pi_state} (`cd $X && cp y models.json`); a folder
+// only the old CIDE_PI_STATE names, to the file tools (no mod reads an old name: tests/test_sinter_data_dir.py).
 
 import { cmdName, resolvePath } from './shell.ts'
 import { CONTINUATION, HIDDEN, WILDCARD, folded, globMatches, trimmedEnd } from './claudefiles.ts'
@@ -208,8 +210,8 @@ const BUDGET_ROWS: readonly (readonly Name[])[] = [
   [['sinter', NO_SHORT], PI_NAME, MODELS_NAME],
   [['cide', NO_SHORT], PI_NAME, MODELS_NAME],
 ]
-// The env values naming {pi_state}; the caller reads them (register.ts: the engine's env; Pi: process.env).
-export const PI_STATE_ENV = ['SINTER_PI_STATE', 'CIDE_PI_STATE'] as const
+// The env value naming {pi_state}; the caller reads it (register.ts: the engine's env; Pi: process.env).
+export const PI_STATE_ENV = 'SINTER_PI_STATE'
 const PI_STATE_WORD = /(?:SINTER|CIDE)_PI_STATE/i
 const holdsBudgetRow = (segments: readonly string[]): boolean =>
   BUDGET_ROWS.some(row => mentionEnds(segments, row).length > 0)
@@ -226,20 +228,16 @@ const inStateFolder = (path: readonly string[], folder: readonly string[]): bool
 
 const given = (value: string | null | undefined): value is string => typeof value === 'string' && value !== ''
 
-// The file tools: `path` raw and resolved against the session's folder; `states`: the PI_STATE_ENV values (unset:
-// null, undefined or empty, as pi_state_dir).
+// The file tools: `path` raw and resolved against the session's folder; `state`: PI_STATE_ENV's value (unset: null,
+// undefined or empty, as pi_state_dir).
 export const budgetFile = (
   cwd: string | null,
   home: string | undefined,
   path: string,
-  states: readonly (string | null | undefined)[],
+  state: string | null | undefined,
 ): string | null => {
   const forms = [path, resolvePath(cwd, path, home)].filter(given).map(segmentsOf)
-  const folders = states
-    .filter(given)
-    .flatMap(state => [state, resolvePath(cwd, state, home)])
-    .filter(given)
-    .map(segmentsOf)
+  const folders = given(state) ? [state, resolvePath(cwd, state, home)].filter(given).map(segmentsOf) : []
   const hit = forms.some(form => holdsBudgetRow(form) || folders.some(folder => inStateFolder(form, folder)))
   return hit ? budgetFileRefusal(path) : null
 }

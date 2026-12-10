@@ -91,11 +91,8 @@ const writeVerdict = async ($: EngineInterface, path: string): Promise<string | 
   try {
     const cwd = await $.session.cwd().catch(() => null)
     // command.ts PI_STATE_ENV, spelled out: the kit takes only a literal name (it lists the variables a module reads).
-    const piStates = [
-      await $.env.get('SINTER_PI_STATE').catch(() => undefined),
-      await $.env.get('CIDE_PI_STATE').catch(() => undefined),
-    ]
-    return judgeWrite(cwd, await rawHome($).catch(() => undefined), path, piStates)
+    const piState = await $.env.get('SINTER_PI_STATE').catch(() => undefined)
+    return judgeWrite(cwd, await rawHome($).catch(() => undefined), path, piState)
   } catch {
     return null
   }

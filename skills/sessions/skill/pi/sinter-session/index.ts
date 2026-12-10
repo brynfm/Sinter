@@ -575,8 +575,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     const path = typeof input === "object" && input !== null ? (input as Record<string, unknown>).path : undefined;
     if (typeof path !== "string") return undefined; // the fence refuses a call without a path
     try {
-      const states = loaded.check.PI_STATE_ENV.map((name) => process.env[name]);
-      const deny = loaded.check.judgeWrite(cwdOf(ctx), homedir(), path, states);
+      const deny = loaded.check.judgeWrite(cwdOf(ctx), homedir(), path, process.env[loaded.check.PI_STATE_ENV]);
       return deny === null ? undefined : { block: true, reason: ruled(deny) };
     } catch {
       return undefined;
