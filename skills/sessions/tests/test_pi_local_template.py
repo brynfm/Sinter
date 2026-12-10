@@ -5,8 +5,9 @@ import struct
 import sessions_pi_local_template as template
 from sessions_pi_local_template import LATER_SYSTEM_RAISE, gguf_chat_template, later_system_fixed
 
-QWEN_LIKE = ("{%- for message in messages %}{%- if message.role == 'system' %}{%- if not loop.first %}"
-             + LATER_SYSTEM_RAISE + "{%- endif %}{%- endif %}{{- '<|im_start|>' + message.role }}{%- endfor %}")
+QWEN_LIKE = ("{%- for message in messages %}{%- set content = message.content %}{%- if message.role == 'system' %}"
+             "{%- if not loop.first %}" + LATER_SYSTEM_RAISE + "{%- endif %}{%- endif %}"
+             "{{- '<|im_start|>' + message.role }}{%- endfor %}")
 FIXED_TURN = r"{{- '<|im_start|>system\n' + content + '<|im_end|>\n' }}"
 
 
@@ -83,6 +84,55 @@ def test_reader_refuses_an_unknown_version(tmp_path):
                                                                version=1))) is None
 
 
+def u32_array_kv(key, values):
+    return key, struct.pack('<IIQ', 9, 4, len(values)) + struct.pack(f'<{len(values)}I', *values)
+
+
+def test_reader_skips_an_array_of_arrays(tmp_path):
+    inner = struct.pack('<IQ', 4, 2) + struct.pack('<2I', 1, 2)  # element: array of u32, packed as its type + data
+    kvs = [('general.nested', struct.pack('<IIQ', 9, 9, 2) + inner + inner), string_kv(template.TEMPLATE_KEY, 'tt')]
+    assert gguf_chat_template(write_model(tmp_path, gguf_bytes(kvs))) == 'tt'
+
+
+def test_reader_refuses_arrays_nested_past_the_depth_cap(tmp_path):
+    innermost = struct.pack('<IQ', 4, 1) + struct.pack('<I', 7)
+    middle = struct.pack('<IQ', 9, 1) + innermost
+    kvs = [('general.deep', struct.pack('<IIQ', 9, 9, 1) + middle), string_kv(template.TEMPLATE_KEY, 'tt')]
+    assert gguf_chat_template(write_model(tmp_path, gguf_bytes(kvs))) is None
+
+
+def test_reader_of_a_big_endian_header_is_none(tmp_path):
+    data = b'GGUF' + struct.pack('>IQQ', 3, 0, 1) + struct.pack('>Q', 23) + template.TEMPLATE_KEY.encode() \
+        + struct.pack('>IQ', 8, 2) + b'tt'
+    assert gguf_chat_template(write_model(tmp_path, data)) is None
+
+
+def test_reader_of_a_template_key_that_is_no_string_is_none(tmp_path):
+    """A u64 of 2 then more header: read as a string it would take two bytes; its type says it is none."""
+    kvs = [(template.TEMPLATE_KEY, struct.pack('<IQ', 10, 2)), string_kv('general.name', 'ab')]
+    assert gguf_chat_template(write_model(tmp_path, gguf_bytes(kvs))) is None
+
+
+def test_reader_refuses_an_array_past_the_count_cap(tmp_path, monkeypatch):
+    """M2: a crafted count past ARRAY_COUNT_CAP is refused even while the file has the bytes for it."""
+    path = write_model(tmp_path, gguf_bytes([string_array_kv('tokenizer.ggml.tokens', ['a', 'b', 'c']),
+                                             string_kv(template.TEMPLATE_KEY, 'tt')]))
+    monkeypatch.setattr(template, 'ARRAY_COUNT_CAP', 3)
+    assert gguf_chat_template(path) == 'tt'
+    monkeypatch.setattr(template, 'ARRAY_COUNT_CAP', 2)
+    assert gguf_chat_template(path) is None
+
+
+def test_reader_stops_past_the_header_bytes_cap(tmp_path, monkeypatch):
+    """M2: the header read before the template key is bounded: past HEADER_BYTES_CAP -> None."""
+    path = write_model(tmp_path, gguf_bytes([u32_array_kv('general.big', list(range(64))),
+                                             string_kv(template.TEMPLATE_KEY, 'tt')]))
+    monkeypatch.setattr(template, 'HEADER_BYTES_CAP', path.stat().st_size)
+    assert gguf_chat_template(path) == 'tt'
+    monkeypatch.setattr(template, 'HEADER_BYTES_CAP', 200)
+    assert gguf_chat_template(path) is None
+
+
 # -- fixer ------------------------------------------------------------------------------------------------------------
 
 
@@ -98,6 +148,13 @@ def test_fixer_without_the_raise_is_none():
 
 def test_fixer_with_two_raises_is_none():
     assert later_system_fixed(QWEN_LIKE + LATER_SYSTEM_RAISE) is None
+
+
+def test_fixer_needs_content_set_before_the_raise():
+    """M1: `content` is the turn's text only where the template sets it before the raise."""
+    raise_first = "{%- if x %}" + LATER_SYSTEM_RAISE + "{%- endif %}{%- set content = m %}{{- '<|im_start|>' }}"
+    assert later_system_fixed(raise_first) is None
+    assert later_system_fixed(QWEN_LIKE.replace('{%- set content = message.content %}', '')) is None
 
 
 def test_fixer_needs_the_im_start_family():
