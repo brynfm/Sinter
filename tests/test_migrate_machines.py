@@ -185,11 +185,19 @@ def _git(*args: str) -> str:
     return done.stdout.strip()
 
 
-def uncommitted_inputs(root: Path) -> list[str]:
-    """M6: files whose working copy differs from HEAD, or new and not ignored. The clone checks out HEAD, so these would
-    never reach it while the runner's record covers them. Not counted: tests (run from this tree), docs/ (never
+def target_inputs(root: Path) -> list[str]:
+    """j419: the migrate-machines target's inputs in the test map: what the runner's record covers."""
+    tests_map = json.loads((root / '.claude' / 'tests.json').read_text(encoding='utf-8'))
+    return next(target['inputs'] for target in tests_map['targets'] if target['name'] == 'migrate-machines')
+
+
+def uncommitted_inputs(root: Path, inputs: list[str]) -> list[str]:
+    """M6: input files whose working copy differs from HEAD, or new and not ignored. The clone checks out HEAD, so these
+    would never reach it while the runner's record covers them. Only the target's inputs count (j419: the root
+    CLAUDE.md, edited uncommitted by the user, is none). Not counted: tests (run from this tree), docs/ (never
     shipped; other sessions edit it), end-of-line-only changes."""
-    outside_tests = ['--', '.', ':(exclude)tests', ':(exclude)docs', ':(exclude,glob)**/tests/**']
+    globs = [f':(glob){pattern}' for pattern in inputs if not pattern.startswith('tests/')]
+    outside_tests = ['--', *globs, ':(exclude)tests', ':(exclude)docs', ':(exclude,glob)**/tests/**']
     changed = [line.split('\t', 2)[2] for line in _git('-C', str(root), 'diff', '--numstat', 'HEAD', *outside_tests)
                .splitlines() if line and not line.startswith('0\t0\t')]
     new = _git('-C', str(root), 'ls-files', '--others', '--exclude-standard', *outside_tests).splitlines()
@@ -357,7 +365,7 @@ def _removed(base: Path) -> None:
 
 @pytest.fixture(params=[commit for _, commit in COMMITS], ids=[label for label, _ in COMMITS])
 def old_machine(request, tmp_path, monkeypatch, font_registry) -> Machine:
-    dirty = uncommitted_inputs(ROOT)
+    dirty = uncommitted_inputs(ROOT, target_inputs(ROOT))
     if dirty:  # M6: the run would test HEAD while its record names this tree
         pytest.fail(f'uncommitted outside tests/ (the clone checks out HEAD, never these): {dirty[:10]}; commit first',
                     pytrace=False)
@@ -574,11 +582,13 @@ def test_clone_holds_no_object_copies(old_machine):
 
 
 def test_uncommitted_inputs_listed(tmp_path):
-    """M6: the clone holds committed files only: a changed or new file outside tests/ is listed (old_machine then
-    refuses); tests (run from this tree), docs/ and an end-of-line-only change are not."""
+    """M6: the clone holds committed files only: a changed or new file among the target's inputs is listed
+    (old_machine then refuses); tests (run from this tree), docs/, files no input names (the root CLAUDE.md: j419)
+    and an end-of-line-only change are not."""
     repo = tmp_path / 'repo'
+    inputs = ['skills/**', 'tests/helpers.py', '.claude/tests.json']
     for path, text in (('skills/a.py', 'a\n'), ('skills/eol.py', 'e\n'), ('tests/t.py', 't\n'), ('docs/d.md', 'd\n'),
-                       ('skills/s/tests/t.py', 's\n')):
+                       ('skills/s/tests/t.py', 's\n'), ('CLAUDE.md', 'c\n'), ('.claude/tests.json', '{}\n')):
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
         (repo / path).write_bytes(text.encode())
     identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'core.autocrlf=true']
@@ -586,14 +596,23 @@ def test_uncommitted_inputs_listed(tmp_path):
     _git('-C', str(repo), *identity, 'add', '-A')
     _git('-C', str(repo), *identity, 'commit', '-q', '-m', 'one')
     _git('-C', str(repo), 'config', 'core.autocrlf', 'true')  # this tmp repo only: a checkout's CRLF copies
-    assert uncommitted_inputs(repo) == []
+    assert uncommitted_inputs(repo, inputs) == []
     (repo / 'skills' / 'eol.py').write_bytes(b'e\r\n')
     (repo / 'skills' / 'a.py').write_text('changed\n', encoding='utf-8')
     (repo / 'skills' / 'new.py').write_text('new\n', encoding='utf-8')
     (repo / 'tests' / 't.py').write_text('changed\n', encoding='utf-8')
     (repo / 'docs' / 'd.md').write_text('changed\n', encoding='utf-8')
     (repo / 'skills' / 's' / 'tests' / 't.py').write_text('changed\n', encoding='utf-8')
-    assert uncommitted_inputs(repo) == ['skills/a.py', 'skills/new.py']
+    (repo / 'CLAUDE.md').write_text('changed\n', encoding='utf-8')
+    (repo / 'notes.txt').write_text('new\n', encoding='utf-8')
+    (repo / '.claude' / 'tests.json').write_text('{"targets": []}\n', encoding='utf-8')
+    assert uncommitted_inputs(repo, inputs) == ['.claude/tests.json', 'skills/a.py', 'skills/new.py']
+
+
+def test_migrate_inputs_come_from_the_test_map():
+    """j419: the dirty check reads the migrate-machines target's inputs, so it covers what the run's record covers."""
+    inputs = target_inputs(ROOT)
+    assert 'sinterlib/**' in inputs and 'skills/**' in inputs and 'CLAUDE.md' not in inputs
 
 
 # --- per commit: migrate on the real old home ---
