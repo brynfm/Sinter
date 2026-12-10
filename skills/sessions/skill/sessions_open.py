@@ -23,7 +23,7 @@ import shlex
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
@@ -218,8 +218,10 @@ def _refused(why: str) -> tuple[int, str]:
     return 1, f'open: refused: {why}'
 
 
-def _checked(name: str, brief_file: Path, model: str, running: Mapping[str, str | None]) -> tuple[str, str]:
-    """The brief's text, or why open refuses (then the text is '')."""
+def _checked(name: str, brief_file: Path, model: str, running: Mapping[str, str | None],
+             closed: Collection[str] = ()) -> tuple[str, str]:
+    """The brief's text, or why open refuses (then the text is ''). `closed`: the project's closed, not forgotten
+    sessions' names (j427: a second row of the name would show beside the closed one)."""
     if not name:
         return '', 'the session needs a name (--name).'
     try:
@@ -232,6 +234,8 @@ def _checked(name: str, brief_file: Path, model: str, running: Mapping[str, str 
         return '', f'model {model!r} is outside the model rule ({MODEL_RULE}).'
     if any((held or '').strip().casefold() == name.casefold() for held in running.values()):
         return '', f'a running session is called {name}: pick another name.'
+    if any(held.strip().casefold() == name.casefold() for held in closed):
+        return '', f'{name} is a closed session: reopen it from the board, or sessions.py forget {name} first.'
     return brief, ''
 
 
@@ -245,16 +249,17 @@ def _opened_text(name: str, uuid: str, route: str, copy: Path, caller_key: int |
 def open_session(project: Path, name: str, brief_file: Path, model: str, caller_key: int | None, runner: Runner,
                  dry_run: bool, *, env: Mapping[str, str] | None = None,
                  running: Mapping[str, str | None] | None = None, now: datetime | None = None,
-                 python: str = sys.executable, unsure: bool = False) -> tuple[int, str]:
+                 python: str = sys.executable, unsure: bool = False, closed: Collection[str] = ()) -> tuple[int, str]:
     """Opens session `name` in `project` with `brief_file` on `model`, its row's parent `caller_key`: (exit code, text
     to print). `running`: the project's running conversation ids -> their names; `unsure`: some session records
-    unread, so every running opened session's name stays held (review M3). Exit 0: started, or cannot start
+    unread, so every running opened session's name stays held (review M3); `closed`: closed sessions' names, refused
+    as running ones are, dry run too. Exit 0: started, or cannot start
     (text's first line `manual:`, the row kept for `launch`); 1: refused (nothing written), failed (row deleted,
     `manual:`), or route D's terminal did not start."""
     env = os.environ if env is None else env
     running = {} if running is None else running
     name, model = name.strip(), model.strip().lower()
-    brief, refusal = _checked(name, brief_file, model, running)
+    brief, refusal = _checked(name, brief_file, model, running, closed)
     if refusal:
         return _refused(refusal)
     uuid, stamp = str(uuid4()), _stamp(now or datetime.now(timezone.utc))
@@ -327,8 +332,8 @@ def _caller_key(caller: Caller) -> int | None:
 def run_open(root: Path, env: Mapping[str, str], now: datetime, name: str, brief_file: str, model: str, harness: str,
              dry_run: bool, state_of: Callable[[int, int | None], State] = process_state,
              runner: Runner | None = None) -> int:
-    """`open`: in the caller's project; a name any running session there shows is refused (the store refuses one an
-    opened session holds)."""
+    """`open`: in the caller's project; a name any running or closed, not forgotten session there shows is refused
+    (the store refuses one an opened session holds)."""
     if harness not in HARNESSES:
         raise Refusal(f'open: only these harnesses open sessions: {", ".join(HARNESSES)}.')
     caller = find_caller(root, env)
@@ -340,6 +345,7 @@ def run_open(root: Path, env: Mapping[str, str], now: datetime, name: str, brief
     running.update({alias: running.get(current) for alias, current in directory.aliases.items() if alias not in running})
     code, text = open_session(caller.root, name, Path(brief_file), model, _caller_key(caller),
                               SystemRunner(env=env) if runner is None else runner, dry_run, env=env, running=running,
-                              now=now, unsure=directory.unreadable > 0)
+                              now=now, unsure=directory.unreadable > 0,
+                              closed=[entry.name for entry in (*directory.dormant, *directory.old) if entry.name])
     print(text)
     return code

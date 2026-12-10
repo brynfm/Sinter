@@ -146,6 +146,7 @@ export type BoardGone = {
   triage?: boolean // as BoardSession
   passedOver?: number // as BoardSession
   reopenFailed?: boolean // j161 Part 2: the mod's 2nd reopen today did not start: `opened NAME, it did not start`
+  reopenWhy?: string // j427: the extension's reason the claimed reopen did not start (today's, one line): `...: WHY`
   parent?: string | null // j404: as BoardSession; opened 'did not start': an opened row with no record, top level
   opened?: string | null
   terminalTab?: boolean // as BoardSession
@@ -164,6 +165,7 @@ export type BoardClosedBar = {
   topTitle?: string
   triage?: boolean
   reopenFailed?: boolean // as BoardGone
+  reopenWhy?: string // as BoardGone, only beside reopenFailed
   transcriptGone?: boolean // as BoardGone: lost, drawn apart (j167)
   terminalTab?: boolean // as BoardSession
 }

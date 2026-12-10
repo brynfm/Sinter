@@ -17,7 +17,7 @@ import sessions
 import sessions_launch as launching
 import sessions_open
 import sessions_opened_store as opened
-from helpers import NOW, SID_A, SID_C, alive, cli, jsonl, live_record, me, project, put_file, title, write_record, \
+from helpers import NOW, SID_A, SID_C, SID_D, alive, cli, jsonl, live_record, me, project, put_file, title, write_record, \
     write_transcript
 from sessions_pi_job import BREAKAWAY, BREAKAWAY_FROM_JOB, FREE, TRAPPED
 
@@ -217,6 +217,38 @@ def test_a_running_sessions_name_is_refused(tmp_path, capsys):
                                   state_of=alive, runner=runner)
     assert code == 1 and runner.calls == [] and opened_rows(tmp_path) == []
     assert 'a running session is called scout' in capsys.readouterr().out
+
+
+def closed_scout(root):
+    """The caller running; Scout registered in its project and closed (its file and transcript, no record)."""
+    write_record(root, 100, SID_A)
+    write_transcript(root, SID_D, jsonl(title(SID_D, 'Scout')))
+    put_file(root, SID_D, 'Scout.')
+
+
+CLOSED_REFUSAL = 'open: refused: scout is a closed session: reopen it from the board, or sessions.py forget scout first.'
+
+
+@pytest.mark.parametrize('dry_run', [False, True])
+def test_a_closed_sessions_name_is_refused_dry_run_too(tmp_path, capsys, dry_run):
+    # j427 part 2: a second row of the same name would show beside the closed one
+    closed_scout(tmp_path)
+    runner = Runner()
+    code = sessions_open.run_open(tmp_path, me(tmp_path), NOW, 'scout', str(brief(tmp_path)), 'opus', 'claude', dry_run,
+                                  state_of=alive, runner=runner)
+    assert code == 1 and runner.calls == [] and opened_rows(tmp_path) == []
+    assert capsys.readouterr().out.strip() == CLOSED_REFUSAL
+    assert not (project(tmp_path) / sessions.FILES_DIR / opened.OPENED_DIR).exists()
+
+
+def test_a_forgotten_sessions_name_is_free(tmp_path, capsys):
+    closed_scout(tmp_path)
+    assert sessions.main(['forget', 'Scout'], me(tmp_path), NOW) == 0
+    runner = Runner()
+    code = sessions_open.run_open(tmp_path, me(tmp_path), NOW, 'scout', str(brief(tmp_path)), 'opus', 'claude', False,
+                                  state_of=alive, runner=runner)
+    assert code == 0 and [found['name'] for found in opened_rows(tmp_path)] == ['scout']
+    assert 'closed session' not in capsys.readouterr().out
 
 
 def test_empty_name_or_brief_is_refused(tmp_path):

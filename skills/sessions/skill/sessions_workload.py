@@ -122,9 +122,10 @@ def open_me_text(name: str, work: Work, coordinator: bool = False) -> str:
     return f'open me: {name}{" (coordinator)" if coordinator else ""}, {ready_text(work)}{top}'
 
 
-def reopen_failed_text(name: str) -> str:
-    """In place of the open-me line once the coordinator mod's second reopen today did not start (j161 Part 2)."""
-    return f'opened {name}, it did not start'
+def reopen_failed_text(name: str, why: str | None = None) -> str:
+    """In place of the open-me line once the coordinator mod's second reopen today did not start (j161 Part 2), or
+    the extension said why one did not (j427, sessions_day.reopen_refused)."""
+    return f'opened {name}, it did not start' + (f': {why}' if why else '')
 
 
 def top_data(work: Work) -> dict:

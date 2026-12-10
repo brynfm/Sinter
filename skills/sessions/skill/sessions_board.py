@@ -62,7 +62,7 @@ from sessions_pi_board import PiSnapshot, pi_snapshot
 from sessions_outside_rows import AG_HEADING, ag_cells, ag_item
 from sessions_board_outside import pi_block, pi_items
 from sessions_day import (outside_places, _clearance_of, _dashboard_json, _item_row, past_share, _place, _place_name, _releases, reopen_failed,
-                          reopen_pending, _spoken, _started_today, weighted_used, _working)
+                          reopen_pending, reopen_refused, _spoken, _started_today, weighted_used, _working)
 from sessions_advance import _hand_releases, not_offered, place_holders, _room
 from sessions_seen import read_seen
 from sessions_workload import (NO_WORK, _ids_of, open_me, open_me_text, ready_text, reopen_failed_text, session_work,
@@ -427,9 +427,10 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     empty = sum(1 for row in directory.running if row.empty)
     works = session_work(caller.root, directory, coordinator, now, files)
     failed = reopen_failed(caller.root, now)
+    refused = reopen_refused(root, caller.root, now)  # j427
     gone = [(entry, block) for entry in directory.dormant
             if (block := _board_gone_lines(entry, coordinator, files, works.get(entry.session_id, NO_WORK),
-                                           entry.session_id in failed))]
+                                           entry.session_id in failed, refused.get(entry.session_id)))]
     openings = read_openings(caller.root, now, directory.aliases)  # j404: a child's lines directly under its parent's
     folded = _old_gone_line(directory)  # one line however many: the coordinator reads this board each wake
     spaces = project_spaces(caller.root)
@@ -608,10 +609,11 @@ def _old_gone_line(directory: Directory) -> str | None:
 
 
 def _board_gone_lines(entry: Dormant, coordinator: Coordinator | None, files: Mapping[str, SessionFile],
-                      work: Work, did_not_start: bool = False) -> list[str]:
+                      work: Work, did_not_start: bool = False, why: str | None = None) -> list[str]:
     """A closed session on the board (j161 spec Part 1): its transcript gone -> its line as before (GitHub #43:
     `recover-prompt` brings it back); ready work -> `open me`; work, none ready -> a quiet `closed, N held`; no work
-    -> no line. Unanswered asks under it as `asks you` (they wait on the user: never open me)."""
+    -> no line. Unanswered asks under it as `asks you` (they wait on the user: never open me). `why`: the
+    extension's reason a reopen did not start (j427): its did-not-start line from the first refusal."""
     file = files.get(entry.session_id)
     if file is None:
         return []
@@ -627,7 +629,8 @@ def _board_gone_lines(entry: Dormant, coordinator: Coordinator | None, files: Ma
     asks = [f'  asks you: {item.why}' for item in asks_on_user(file.asks)]
     shown = f'{name} (coordinator)' if entry.coordinator else name
     if open_me(work, entry.transcript_gone):
-        return [reopen_failed_text(name) if did_not_start else open_me_text(name, work, entry.coordinator)] + asks
+        return [reopen_failed_text(name, why) if did_not_start or why
+                else open_me_text(name, work, entry.coordinator)] + asks
     if work.work:
         return [f'{shown}: closed, ' + ('parked' if work.parked else f'{work.work} held')] + asks
     return [f'{shown}: closed'] + asks if asks else []
@@ -1172,6 +1175,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     data['raised'] = raised_data(root, caller.root, [job for job in data['jobs'] if not job['closedAt']])
     works = session_work(caller.root, directory, coordinator, now, files)  # j161: work, ready, open me, can close
     failed = reopen_failed(caller.root, now)  # j161 Part 2: the mod's record of reopens that did not start today
+    refused = reopen_refused(root, caller.root, now)  # j427: the extension's reason; the bar's beside reopenFailed
     openings = read_openings(caller.root, now, directory.aliases)  # j404: each entry's parent and opened state
     data['staleJobs'] = len(stale_jobs(caller.root, directory, files, now, commits=False))  # j161 4c, mod: no copy
     if orphans := board_orphans(caller.root, directory):  # j219 M10: the key only when a merge left one
@@ -1282,6 +1286,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         if file is None or (not work.work and not entry.transcript_gone):  # j161 [I3]: no work, no entry
             continue
         data['notRunning'].append({**({'reopenFailed': True} if entry.session_id in failed else {}),
+                                   **({'reopenWhy': refused[entry.session_id]} if entry.session_id in refused else {}),
                                    'name': entry.name, 'id': entry.session_id, 'open': len(file.backlog),
                                    'queued': len(queued),
                                    'doing': file.status.doing if file.status is not None else None,
@@ -1304,7 +1309,9 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         if entry.session_id in directory.aliases:
             continue  # a running session's former id: counted under it (review M1)
         work = works.get(entry.session_id, NO_WORK)
-        data['closedBars'].append({**({'reopenFailed': True} if entry.session_id in failed else {}),
+        data['closedBars'].append({**({'reopenFailed': True, **({'reopenWhy': refused[entry.session_id]}
+                                                              if entry.session_id in refused else {})}
+                                      if entry.session_id in failed else {}),
                                    'id': entry.session_id, 'name': entry.name, 'space': space_of(spaces, entry.name),
                                    'work': work.work, 'ready': work.ready,
                                    'openMe': open_me(work, entry.transcript_gone), **top_data(work),

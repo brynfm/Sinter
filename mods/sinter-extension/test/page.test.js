@@ -2493,6 +2493,16 @@ test('openMeText: a reopen that did not start twice today reads as the text boar
   assert.equal(page.openMeText({ ...g, reopenFailed: undefined }), 'open me: ships, 2 ready (top: j12 the panel)')
 })
 
+test('openMeText: the reason a reopen did not start follows it, from the first refusal, cut at lineMax (j427)', () => {
+  const g = { id: 'ships-id', name: 'ships', ready: 2, top: 'j12', topTitle: 'the panel' }
+  const why = 'ships is open in this window already.'
+  assert.equal(page.openMeText({ ...g, reopenFailed: true, reopenWhy: why }), `opened ships, it did not start: ${why}`)
+  assert.equal(page.openMeText({ ...g, reopenWhy: why }), `opened ships, it did not start: ${why}`)
+  assert.equal(page.openMeText({ ...g, reopenWhy: why }, 30), 'opened ships, it did not st...')
+  assert.equal(page.openMeText({ ...g, reopenFailed: true }), 'opened ships, it did not start')
+  assert.equal(page.openMeText({ ...g, reopenWhy: '' }), 'open me: ships, 2 ready (top: j12 the panel)')
+})
+
 // Ledger 1b m4: the render paths around closed sessions. The page draws only with a document, and these parts are
 // not exported (`vscode` is fixed when the page loads), so they are pinned in the source as canCloseSpan's gate is.
 const between = (text, from, to) => {

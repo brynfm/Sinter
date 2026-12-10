@@ -195,3 +195,65 @@ def test_plan_not_running_skips_an_item_whose_named_jobs_are_none_ready(tmp_path
     assert data['planNotRunning'] == []
     plan(tmp_path, 'add', 'UI', 1, 'j5')
     assert board_json(tmp_path, sid=SID_C, pid=102)['planNotRunning'] == [{'item': 'p2', 'id': SID_D}]
+
+
+# -- j427: why the extension's claimed reopen did not start --------------------------------------------------------
+
+WHY = 'UI is open in this window already.'
+
+
+def refused(root, why=WHY, sid=SID_D, at=NOW, **extra):
+    """The extension's claimed ask rewritten with its reason (j427): {id, at, refused, refusedAt}; the closed
+    session's transcript last written an hour before (a refused reopen never writes it)."""
+    claimed(root, sid=sid, at=at)
+    stamp = at.strftime('%Y-%m-%dT%H:%M:%S.000Z')
+    (project(root) / FILES_DIR / 'dashboard' / REOPEN_CLAIMED_FILE).write_text(
+        json.dumps({'id': sid, 'at': stamp, 'refused': why, 'refusedAt': stamp, **extra}), encoding='utf-8')
+    quiet = (at - timedelta(hours=1)).timestamp()
+    os.utime(sessions.find_transcript(root, SID_D), (quiet, quiet))
+
+
+def board_text(root, capsys):
+    capsys.readouterr()
+    sessions.run_board(root, me(root, sid=SID_C, pid=102), NOW, state_of=alive)
+    return capsys.readouterr().out
+
+
+def test_a_first_refusal_carries_its_reason_on_the_not_running_entry_and_the_text_board(tmp_path, capsys):
+    setting(tmp_path)
+    closed_session(tmp_path, status=status('panel'))
+    refused(tmp_path, why='UI is open in\nthis window   already.')
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    entry = closed_entry(data, SID_D)
+    assert entry['reopenWhy'] == WHY and 'reopenFailed' not in entry
+    assert 'reopenWhy' not in bar(data, SID_D)  # the bar's beside reopenFailed only: the mod still tries again
+    assert f'opened UI, it did not start: {WHY}' in board_text(tmp_path, capsys)
+
+
+def test_the_reason_beside_reopen_failed_on_both_entries(tmp_path, capsys):
+    setting(tmp_path)
+    closed_session(tmp_path, status=status('panel'))
+    failed(tmp_path)
+    refused(tmp_path)
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    for entry in (closed_entry(data, SID_D), bar(data, SID_D)):
+        assert (entry['reopenFailed'], entry['reopenWhy']) == (True, WHY)
+    assert f'opened UI, it did not start: {WHY}' in board_text(tmp_path, capsys)
+
+
+@pytest.mark.parametrize('case', ['another day', 'ran since', 'another id', 'no reason', 'blank reason', 'no moment'])
+def test_a_reason_not_for_this_closed_run_is_left_out(tmp_path, capsys, case):
+    setting(tmp_path)
+    closed_session(tmp_path, status=status('panel'))
+    if case == 'another day':
+        refused(tmp_path, at=NOW - timedelta(days=1))
+    elif case == 'another id':
+        refused(tmp_path, sid=SID_E)
+    else:
+        refused(tmp_path, **{'no reason': {'refused': None}, 'blank reason': {'refused': '  '},
+                             'no moment': {'refusedAt': 'soon'}, 'ran since': {}}[case])
+    if case == 'ran since':  # written after the refusal: the session ran since (reopened by hand)
+        os.utime(sessions.find_transcript(tmp_path, SID_D), (NOW.timestamp() + 60, NOW.timestamp() + 60))
+    assert 'reopenWhy' not in closed_entry(board_json(tmp_path, sid=SID_C, pid=102), SID_D)
+    text = board_text(tmp_path, capsys)
+    assert 'it did not start' not in text and 'open me: UI' in text

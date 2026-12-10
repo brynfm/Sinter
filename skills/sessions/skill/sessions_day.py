@@ -16,7 +16,8 @@ import sessions_projects  # beside this script: holds between jobs (spec 2026-10
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_accounts import accounts_path, Account, active, anchors_match, load as load_accounts, Registry
 from sessions_base import (
-    ACTIVE_MINUTES, _clock, DEFAULT_AT_ONCE, FILES_DIR, GRANT_MAX, _line, _named, notebook_line, _parse_moment,
+    ACTIVE_MINUTES, _clock, DEFAULT_AT_ONCE, FILES_DIR, find_transcript, GRANT_MAX, _line, _named, notebook_line,
+    _parse_moment,
     _parse_stamp, parse_filetime, process_state, Record, Refusal, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE,
     REOPEN_FILE, REOPEN_WAIT_MINUTES, ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text, Who)
 from sessions_pace import places_now
@@ -379,6 +380,28 @@ def reopen_failed(project: Path, now: datetime) -> set[str]:
     failed = _dashboard_json(project, REOPEN_FAILED_FILE)
     today = now.astimezone().date().isoformat()
     return {sid for sid, day in failed.items() if day == today} if isinstance(failed, dict) else set()
+
+
+REOPEN_WHY_MAX = 300  # characters of the extension's reason kept (board.ts REFUSED_MAX)
+
+
+def reopen_refused(root: Path, project: Path, now: datetime) -> dict[str, str]:
+    """j427: why the extension did not start the claimed reopen ask (REOPEN_CLAIMED_FILE `refused`, `refusedAt`), by
+    its session id, on one line: refused today (local, as reopen_failed), and its transcript not written since (else
+    the session ran after it: the reason is old)."""
+    claim = _dashboard_json(project, REOPEN_CLAIMED_FILE)
+    if not isinstance(claim, dict):
+        return {}
+    sid, why, at = claim.get('id'), claim.get('refused'), _parse_moment(claim.get('refusedAt'))
+    if not isinstance(sid, str) or not isinstance(why, str) or not why.strip() or at is None:
+        return {}
+    if at.astimezone().date() != now.astimezone().date():
+        return {}
+    transcript = find_transcript(root, sid)
+    with contextlib.suppress(OSError):
+        if transcript is not None and transcript.stat().st_mtime > at.timestamp():
+            return {}
+    return {sid: ' '.join(why.split())[:REOPEN_WHY_MAX]}
 
 
 def _place_name(coordinator: Coordinator, row: Row, directory: Directory, now: datetime) -> str:
