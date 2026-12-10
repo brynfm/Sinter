@@ -664,3 +664,79 @@ test('focusAsk: id and folder while younger than FOCUS_ASK_SECONDS; expired past
   assert.equal(focusAsk('null', now), 'expired')
   assert.equal(focusAsk('{"id": "', now), undefined)
 })
+
+// ---- j365: one reopen at a time across windows; j427: an asked reopen that did not start says why --------------------
+const lockFs = require('node:fs')
+const LOCK_ID = '73239255-5541-4fe5-a139-c1bcc509206e'
+const { takeReopenLock, claimedRefusal, REOPEN_HOLD_MS } = require('../board.js')
+const withLockFolder = run => {
+  const folder = lockFs.mkdtempSync(path.join(require('node:os').tmpdir(), 'reopen-lock-'))
+  try {
+    run(folder, path.join(folder, 'reopening', `${LOCK_ID}.lock`))
+  } finally {
+    lockFs.rmSync(folder, { recursive: true, force: true })
+  }
+}
+const lockOf = file => JSON.parse(lockFs.readFileSync(file, 'utf8'))
+
+test('takeReopenLock: none yet -> taken, its folder made, the lock holds {pid, at}', () => withLockFolder((folder, file) => {
+  assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 11), 'taken')
+  assert.deepEqual(lockOf(file), { pid: 11, at: 1_000 })
+}))
+
+test('takeReopenLock: another window holds a fresh one -> held, left as it was; this window its own -> taken again', () =>
+  withLockFolder((folder, file) => {
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 11), 'taken')
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000 + REOPEN_HOLD_MS - 1, 22), 'held')
+    assert.deepEqual(lockOf(file), { pid: 11, at: 1_000 })
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 2_000, 11), 'taken')
+    assert.deepEqual(lockOf(file), { pid: 11, at: 2_000 })
+  }))
+
+test('takeReopenLock: a stale lock (as old as the hold, from the future, unreadable, empty) is removed and taken', () =>
+  withLockFolder((folder, file) => {
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 11), 'taken')
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000 + REOPEN_HOLD_MS, 22), 'taken')
+    assert.deepEqual(lockOf(file), { pid: 22, at: 1_000 + REOPEN_HOLD_MS })
+    lockFs.writeFileSync(file, JSON.stringify({ pid: 33, at: 5_000 + REOPEN_HOLD_MS }))
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 5_000, 44), 'taken')
+    for (const text of ['{"pid": 3', '', 'null', JSON.stringify({ pid: 33 })]) {
+      lockFs.writeFileSync(file, text)
+      assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 5_000, 44), 'taken', text)
+      assert.deepEqual(lockOf(file), { pid: 44, at: 5_000 })
+    }
+  }))
+
+test('takeReopenLock: two windows take at once -> exactly one taken', () => withLockFolder((folder, file) => {
+  const results = []
+  let raced = false
+  // The other window creates its lock between this one's look and its create.
+  const racing = {
+    ...['mkdirSync', 'writeSync', 'closeSync', 'readFileSync', 'unlinkSync'].reduce((all, name) => ({ ...all, [name]: lockFs[name] }), {}),
+    openSync: (target, flags) => {
+      if (!raced) {
+        raced = true
+        results.push(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 22))
+      }
+      return lockFs.openSync(target, flags)
+    },
+  }
+  results.push(takeReopenLock(racing, folder, LOCK_ID, 1_000, 11))
+  assert.equal(raced, true)
+  assert.deepEqual(results, ['taken', 'held'])
+  assert.deepEqual(lockOf(file), { pid: 22, at: 1_000 })
+}))
+
+test('claimedRefusal: the claim of that id kept, its reason and moment added on one line; another id or unreadable -> null', () => {
+  const at = '2026-12-10T02:05:00.000Z'
+  const claim = JSON.stringify({ id: LOCK_ID, at })
+  const now = Date.parse('2026-12-10T02:05:03.000Z')
+  assert.deepEqual(JSON.parse(claimedRefusal(claim, LOCK_ID, 'tests is open in this window already.', now)),
+    { id: LOCK_ID, at, refused: 'tests is open in this window already.', refusedAt: '2026-12-10T02:05:03.000Z' })
+  const many = JSON.parse(claimedRefusal(claim, LOCK_ID, '  Could not open tests:\n  no such   command  ', now))
+  assert.equal(many.refused, 'Could not open tests: no such command')
+  assert.ok(JSON.parse(claimedRefusal(claim, LOCK_ID, 'x'.repeat(1_000), now)).refused.length <= 300)
+  assert.equal(claimedRefusal(JSON.stringify({ id: 'other', at }), LOCK_ID, 'why', now), null)
+  assert.equal(claimedRefusal('{"id": "', LOCK_ID, 'why', now), null)
+  assert.equal(claimedRefusal('null', LOCK_ID, 'why', now), null)
+})

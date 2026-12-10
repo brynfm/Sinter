@@ -24,7 +24,7 @@ const {
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, closeAllowed, terminalOptions, terminalAsk,
   openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   contributesCommand, noOpenCommandAll, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
-  freshBoard, autoCloseMarked,
+  freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, claimedRefusal,
 }: BoardApi = require('./board.js')
 const { parseReady, setUpChildren, waitingHtml }: WaitingApi = require('./waiting.js')
 const { beforeOpen, putBackAfterOpen }: FocusBackApi = require('./focusback.js')
@@ -61,7 +61,6 @@ const READY_GAP_MAX_MS = 300_000
 // Close's fresh sessions.py board --json (final review M-d): 0.3 s, 84 kB measured 2026-11-24; can take seconds (git
 // lookups up to 5 s per idle review job), far past state's.
 const CLOSE_CHECK_TIMEOUT_MS = 60_000
-const REOPEN_HOLD_MS = 30_000 // after a reopen, its session's record may lag its tab: no second one meanwhile
 const BOARD_JSON_MAX = 64 * 1024 * 1024 // sessions.py board --json: 84 kB measured 2026-11-24; execFile's default is 1 MB
 const OPEN_ALL_GAP_MS = 1_000 // open all: between two tabs, so each shown loads before the next takes the front
 const OPEN_COMMAND = 'claude-vscode.editor.open' // Claude Code's undocumented open route (j347 route A)
@@ -459,7 +458,7 @@ class BoardView implements vs.WebviewViewProvider {
     if ((this.reopening.get(id) || 0) > Date.now()) return
     const allowed = reopenAllowed(data, id, claudeTabs().map(tab => tab.label))
     if (!allowed.ok) {
-      vscode.window.setStatusBarMessage(allowed.why, 5000)
+      this.notStarted(id, folder, asked, allowed.why)
       return
     }
     const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
@@ -469,9 +468,18 @@ class BoardView implements vs.WebviewViewProvider {
     childProcess.execFile(python, [script, 'state', id], options, (error, stdout) => {
       const said = String(stdout || '').trim()
       if (!error && said === 'not running') {
+        // j365: another window's click or ask may have passed state too: one start across windows (board.ts)
+        if (takeReopenLock(fs, folder, id, Date.now(), process.pid) === 'held') {
+          this.reopening.delete(id)
+          this.notStarted(id, folder, asked, `${allowed.name} is being opened in another window.`)
+          return
+        }
         if (allowed.terminal) {
           this.reopening.set(id, Date.now() + REOPEN_HOLD_MS)
-          void this.reopenTerminal?.(id, allowed.name, options.cwd, folder, asked)
+          void this.reopenTerminal?.(id, allowed.name, options.cwd, folder, asked).then(started => started, () => false)
+            .then(started => {
+              if (!started && asked) this.recordRefused(id, folder, `Could not open ${allowed.name}'s terminal.`)
+            })
         } else if (this.route.ok()) this.openInTab(id, allowed.name, folder, asked)
         else {
           this.reopening.set(id, Date.now() + REOPEN_HOLD_MS)
@@ -480,8 +488,28 @@ class BoardView implements vs.WebviewViewProvider {
         return
       }
       this.reopening.delete(id)
-      vscode.window.setStatusBarMessage(reopenRefused(allowed.name, allowed.terminal === true, said), 5000)
+      this.notStarted(id, folder, asked, reopenRefused(allowed.name, allowed.terminal === true, said))
     })
+  }
+
+  // j427: a reopen that did not start says why on the status bar; the coordinator's ask (`asked`) also in its claimed
+  // file, which Python's board shows (reopenWhy). A click's: the status bar only.
+  notStarted(id: string, folder: string, asked: boolean, why: string): void {
+    vscode.window.setStatusBarMessage(why, 5000)
+    if (asked) this.recordRefused(id, folder, why)
+  }
+
+  // The claimed ask rewritten whole with why, while it still names this id (a later ask's is left alone).
+  recordRefused(id: string, folder: string, why: string): void {
+    const file = path.join(folder, REOPEN_CLAIMED)
+    let text
+    try {
+      text = fs.readFileSync(file, 'utf8')
+    } catch {
+      return // gone: nothing holds the place to say why on
+    }
+    const refused = claimedRefusal(text, id, why, Date.now())
+    if (refused !== null) writeAtomic(file, refused)
   }
 
   // reopen's open by Claude Code's command, after state said not running.
@@ -503,9 +531,10 @@ class BoardView implements vs.WebviewViewProvider {
         putBackAfterOpen(before, tab => isClaudeTab(tab) && Boolean(name) && tabNames(tab.label, name),
           () => this.frontPending.delete(id), this.focusBacks)
       } else this.forgetOpened(id, folder) // reopened by hand: the user's, never auto-closed (review M2)
-    }, () => {
+    }, error => {
       this.frontPending.delete(id)
       vscode.window.setStatusBarMessage(`Could not open ${name}.`, 5000)
+      if (asked) this.recordRefused(id, folder, `Could not open ${name}: ${error instanceof Error ? error.message : String(error)}`)
     })
   }
 

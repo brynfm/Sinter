@@ -372,6 +372,75 @@ const reopenRefused = (name: string, terminal: boolean, said: string): string =>
   said !== 'running' ? `Could not tell whether ${name} is running: not opened.`
     : terminal ? `${name} runs in its terminal tab: open it there.` : `${name} is running somewhere: not opened here.`
 
+// j365: one reopen of a session at a time across windows (a click here, the coordinator's ask taken by another, both
+// past `state`). `<board folder>/reopening/<id>.lock` {pid, at ms}, made by exclusive create right before a start;
+// never removed after one: it lapses. Another process's lock under REOPEN_HOLD_MS old = held. Older, from the future,
+// unreadable, or this process's own (its `reopening` map guards this window): removed, the create tried once more.
+// No lock can be written (folder read-only or gone): taken, the reopen goes on as before the lock.
+const REOPEN_HOLD_MS = 30_000 // after a reopen, its session's record may lag its tab: no second one meanwhile
+const REOPEN_LOCKS = 'reopening'
+type LockFs = Pick<typeof import('node:fs'), 'mkdirSync' | 'openSync' | 'writeSync' | 'closeSync' | 'readFileSync' | 'unlinkSync'>
+const takeReopenLock = (fs: LockFs, folder: string, id: string, now: number, pid: number): 'taken' | 'held' => {
+  const locks = path.join(folder, REOPEN_LOCKS)
+  const file = path.join(locks, `${id}.lock`)
+  try {
+    fs.mkdirSync(locks, { recursive: true })
+  } catch {
+    // The create below says.
+  }
+  for (const last of [false, true]) {
+    if (lockCreated(fs, file, now, pid)) return 'taken'
+    if (last || lockHeld(fs, file, now, pid)) return 'held'
+    try {
+      fs.unlinkSync(file)
+    } catch {
+      // Gone meanwhile, or held open: the create says.
+    }
+  }
+  return 'held'
+}
+// False only when the lock exists already.
+const lockCreated = (fs: LockFs, file: string, now: number, pid: number): boolean => {
+  try {
+    const handle = fs.openSync(file, 'wx')
+    try {
+      fs.writeSync(handle, JSON.stringify({ pid, at: now }))
+    } finally {
+      fs.closeSync(handle)
+    }
+    return true
+  } catch (error) {
+    return !(error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST')
+  }
+}
+const lockHeld = (fs: LockFs, file: string, now: number, pid: number): boolean => {
+  let lock: unknown = null
+  try {
+    lock = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    return false
+  }
+  if (!lock || typeof lock !== 'object') return false
+  const { pid: holder, at } = lock as Record<string, unknown>
+  return holder !== pid && typeof at === 'number' && Math.abs(now - at) < REOPEN_HOLD_MS
+}
+
+// j427: reopen.claimed.json's new text when the coordinator's asked reopen did not start: the claim kept, its reason
+// on one line and its moment added ({id, at, refused, refusedAt}; sessions_day.reopen_refused reads them). Null when
+// the claim is unreadable or another session's (a later ask's).
+const REFUSED_MAX = 300
+const claimedRefusal = (text: string, id: string, why: string, now: number): string | null => {
+  let claim: unknown = null
+  try {
+    claim = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!claim || typeof claim !== 'object' || (claim as Record<string, unknown>).id !== id) return null
+  const refused = why.split(/\s+/).filter(Boolean).join(' ').slice(0, REFUSED_MAX)
+  return JSON.stringify({ id, at: (claim as Record<string, unknown>).at, refused, refusedAt: new Date(now).toISOString() })
+}
+
 // A close's fresh `sessions.py board --json` output (null: the run failed) as the board; null when unreadable.
 const freshBoard = (stdout: string | null): Board | null => {
   if (stdout === null) return null
@@ -487,7 +556,7 @@ const api = {
   askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, closeAllowed, tmuxName, terminalOptions,
   terminalAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
-  freshBoard, autoCloseMarked,
+  freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, claimedRefusal,
 }
 module.exports = api
 export type BoardApi = typeof api
