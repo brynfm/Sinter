@@ -237,7 +237,7 @@ MOD_POWERSHELL_REFUSED = [
     'cmd /c dir /s C:@*.py',
 ]
 MOD_POWERSHELL_ALLOWED = [
-    'Get-ChildItem C:@', 'gci -Recurse', 'gci -Recurse C:@Dev', 'gci -Recurse -Depth 2 C:@', 'gci -Recurse -Filter C:@ .',
+    'Get-ChildItem C:@', 'gci -Recurse', 'gci -Recurse C:@Dev', 'gci -Recurse -Depth 2 C:@',
     'dir /b C:@', 'find /c "text" notes.txt', 'where python', 'where.exe python', 'Get-ChildItem src@*.ts -Recurse',
     'gci -r *.ts',
 ]
@@ -442,3 +442,21 @@ def test_g5_re_review_allowed(command):
 @pytest.mark.parametrize('command', ['Set-Location -Path:C:@Dev; gci -r', 'Set-Location -pa: C:@Dev; gci -r'])
 def test_g5_set_location_colon_path_moves_the_cwd(command):
     assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') is None, command
+
+
+# --- j439 re-review 3: R2 (a flag's value that is a drive or home path), N2, N3 ---
+
+@pytest.mark.parametrize('command', [
+    'gci -r -Filter "-in" C:@', "gci -r -Include '-ex' C:@", 'gci -r -Filter: "-de" C:@',  # R2
+    'gci -Recurse -Filter C:@ .',  # R2: a drive typed as any flag's value counts (was allowed: j439 fails closed)
+    'gci -Include -x -r C:@', 'gci -Filter -r C:@', 'gci -lp -ex C:@ -r',  # N2
+    'Set-Location -StackName s C:@; gci -r', 'pushd -StackName s C:@; gci -r',  # N3
+])
+def test_g5_re_review_3_refused(command):
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') or ''), command
+
+
+@pytest.mark.parametrize('command', ['gci -r -Filter /x', 'gci -r -Exclude src'])
+def test_g5_a_flags_value_never_replaces_the_cwd_root(command):
+    """R2: a value read as a possible root joins the roots; the cwd (home here) stays one."""
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') or ''), command

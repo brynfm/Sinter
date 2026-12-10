@@ -112,7 +112,6 @@ describe('G5 a search over a whole drive or home folder', () => {
     'gci -Recurse',
     'gci -Recurse C:\\Dev',
     'gci -Recurse -Depth 2 C:\\',
-    'gci -Recurse -Filter C:\\ .',
     'dir /b C:\\',
     'find /c "text" notes.txt', // Windows find: a text search of one file, /c = count
     'where python',
@@ -315,5 +314,17 @@ describe('G5 j439 re-review: path prefixes with a colon, blank colon before a fl
   }
   for (const text of ['Set-Location -Path:C:\\Dev; gci -r', 'Set-Location -pa: C:\\Dev; gci -r']) {
     test(`Set-Location with a colon path moves the cwd: ${text}`, () => expect(atHome(text)).toBeNull())
+  }
+})
+
+// j439 re-review 3: R2, N2, N3 (test_antigravity_guard_windows.py, test_g5_re_review_3_*).
+describe('G5 j439 re-review 3: a value that is a drive, blank values before flags, PassThru prefixes', () => {
+  const refused = ['gci -Recurse -Filter C:\\ .', 'gci -r -Filter "-in" C:\\', "gci -r -Include '-ex' C:\\", 'gci -r -Filter: "-de" C:\\',
+    'gci -Include -x -r C:\\', 'gci -Filter -r C:\\', 'gci -lp -ex C:\\ -r', 'Set-Location -pass C:\\; gci -r',
+    'Set-Location -StackName s C:\\; gci -r']
+  for (const text of refused) test(`PowerShell refuses: ${text}`, () => expect(verdict(text, 'powershell')).toContain('guard G5'))
+  for (const text of ['gci -r -Filter /x', 'gci -r -Exclude src']) {
+    test(`a value never replaces the cwd root: ${text}`, () =>
+      expect(judge(parse(text, 'powershell', { cwd: 'C:/Users/Robin', home: 'C:/Users/Robin' }), () => false)).toContain('guard G5'))
   }
 })

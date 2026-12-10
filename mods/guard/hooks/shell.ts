@@ -684,7 +684,7 @@ const changeDir = (
   const args: string[] = []
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i]
-    if (shell === 'powershell' && /^-passthru$/i.test(a)) continue
+    if (shell === 'powershell' && /^-pas(s(t(h(r(u)?)?)?)?)?$/i.test(a)) continue // -PassThru, any prefix past -pa
     if (shell === 'powershell' && a.startsWith('-') && POWERSHELL_PATH.test(colonOf(a)[0])) {
       const [value, next] = flagValue(argv, i) // `-Path:X` too (j439 R1)
       if (value !== null) args.push(value)

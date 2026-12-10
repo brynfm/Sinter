@@ -81,6 +81,7 @@ const findRoots = (args: string[]): string[] | null => {
 
 const POWERSHELL_VALUE = /^-(filter|include|exclude|attributes|depth|de|dep|dept|fi|in|ex|at)$/i
 const RECURSE = /^-r(e(c(u(r(s(e)?)?)?)?)?)?(:\$true)?$/i // -Recurse:$true too
+const ABSOLUTE = /^([a-zA-Z]:|[\/\\~$%])/ // drive, root, home or a variable: its meaning needs no cwd
 const DEPTH = /^-de(p(t(h)?)?)?(:.*)?$/i // `-Depth:N` too (j439 M1)
 
 const listRoots = (name: string, typed: string[], shell: Command['shell']): string[] | null => {
@@ -94,18 +95,20 @@ const listRoots = (name: string, typed: string[], shell: Command['shell']): stri
   if (shell === 'powershell') {
     if (!recursive || depth <= MAX_DEPTH) return null
     const roots: string[] = []
+    const values: string[] = [] // a flag's value typed absolute, also a root (j439 R2: `-Filter "-in" C:/`)
     for (let i = 0; i < args.length; ) {
       const flag = args[i].startsWith('-') ? colonOf(args[i])[0] : ''
       if (POWERSHELL_PATH.test(flag) || POWERSHELL_VALUE.test(flag)) {
         const [value, next] = flagValue(args, i) // `-Path:X` too (review M1)
         if (POWERSHELL_PATH.test(flag) && value !== null) roots.push(value)
+        else if (value !== null && ABSOLUTE.test(value)) values.push(value)
         i = next
       } else {
         if (!args[i].startsWith('-')) roots.push(args[i])
         i++
       }
     }
-    return orHere(roots)
+    return [...orHere(roots), ...values]
   }
   return posixRecursive ? orHere(words(args)) : null
 }

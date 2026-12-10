@@ -361,6 +361,9 @@ def _flag_value(args, at):
     return None, at + 1
 
 
+ABSOLUTE = re.compile(r'^([A-Za-z]:|[/\\~$%])')  # drive, root, home or a variable: its meaning needs no cwd
+
+
 def _listed(text):
     """PowerShell's comma list `C:/,C:/Dev`: each item a root (j439 (b))."""
     return [part for part in text.split(',') if part]
@@ -419,7 +422,7 @@ def windows_search_roots(name, args, powershell, max_depth, posix=False):
         return None
     if depth is None and not any(RECURSE.match(arg) for arg in args):
         return None
-    roots = []
+    roots, values = [], []  # values: a flag's value typed absolute, also a root (j439 R2: `-Filter "-in" C:/`)
     at = 0
     while at < len(args):
         arg = args[at]
@@ -428,12 +431,14 @@ def windows_search_roots(name, args, powershell, max_depth, posix=False):
             value, at = _flag_value(args, at)
             roots.extend(_listed(value or ''))
         elif POWERSHELL_VALUE.match(flag):
-            at = _flag_value(args, at)[1]
+            value, at = _flag_value(args, at)
+            if value and ABSOLUTE.match(value):
+                values.extend(_listed(value))
         else:
             if not arg.startswith('-'):
                 roots.extend(_listed(arg))
             at += 1
-    return roots or ['.']
+    return (roots or ['.']) + values
 
 
 def posix_recursive(args):
@@ -505,6 +510,9 @@ def windows_location(argv, cwd, home, posix=False, git_bash=False):
     at = 0
     while at < len(args):
         arg = args[at]
+        if re.match(r'^-stackname$', arg, re.I):  # its value names a stack, never the target (as the mod)
+            at += 2
+            continue
         if arg.startswith('-') and POWERSHELL_PATH.match(_colon(arg)[0]):  # `-Path:X` too (j439 R1)
             target, at = _flag_value(args, at)
             if target is not None:
