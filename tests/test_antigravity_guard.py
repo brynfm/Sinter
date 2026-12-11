@@ -752,16 +752,23 @@ def test_g10_m3_long_config_runs_are_linear(shape, platform, home):
 
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
 def test_g10_i2_a_long_glob_in_backups_is_parsed_once(platform, home, monkeypatch):
-    """I2, N1: every copy shape tested on one parse of the glob (a parse per copy shape: three); still fast."""
-    glob = '[' * 160000
+    """I2, N1: every copy shape tested on one parse of the glob (a parse per copy shape: three); linear (growth.py)."""
+    prefix, suffix = 'cat ~/.claude/backups/', ' ~/.claude/.credentials.json'
     parsed = []
     tokens_of = guard._tokens_of
     g10_names = guard.claude_file.__globals__  # guard_claudefiles.py's (j436): where _glob_matches_any looks it up
     monkeypatch.setitem(g10_names, '_tokens_of', lambda text: parsed.append(text) or tokens_of(text))
-    started = time.perf_counter()
-    said = g10('cat ~/.claude/backups/' + glob + ' ~/.claude/.credentials.json', home, platform) or ''
-    assert time.perf_counter() - started < 1 and 'guard G10' in said
-    assert [text for text in parsed if text == glob] == [glob]
+    calls = []  # (glob, said, texts parsed) per judged command, checked after the timing
+
+    def judge(command):
+        parsed.clear()
+        said = g10(command, home, platform) or ''
+        calls.append((command[len(prefix):-len(suffix)], said, list(parsed)))
+
+    single, quadruple, ratio = growth(lambda size: prefix + times('[', 160000 * size) + suffix, judge)
+    assert ratio < GROWTH_BOUND, (single, quadruple)
+    for glob, said, texts in calls:
+        assert 'guard G10' in said and [text for text in texts if text == glob] == [glob], (len(glob), said)
 
 
 def test_g10_m4_raw_half_denies_without_the_windows_dialect(home, monkeypatch):
