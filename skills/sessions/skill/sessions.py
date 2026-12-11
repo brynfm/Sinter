@@ -1,17 +1,15 @@
 """The Claude Code sessions on this machine: who each one is, what it handles, and how to reach it today.
 
-The user runs one Claude session per part of a project (guns, UI, sound and so on), and the sessions hand
-each other work. A session's message address changes every time its editor restarts; its conversation and
-its name do not. This joins Claude Code's own record of each running session with its conversation's name
-and with the file the session keeps in its project: a note on what it handles, the requests it holds, and
-whom it waits on.
+The user runs one Claude session per part of a project (guns, UI, sound and so on), and the sessions hand each other
+work. A session's message address changes every time its editor restarts; its conversation and its name do not. This
+joins Claude Code's own record of each running session with its conversation's name and with the file the session
+keeps in its project: a note on what it handles, the requests it holds, and whom it waits on.
 
 It reads Claude Code's files. Of them it changes only two, on a command: setup and tidy set the conversation
 retention (cleanupPeriodDays) in ~/.claude/settings.json; tidy deletes old subagent transcripts. Else it writes only
-in a project that has been set up:
-<project>/.claude/rules/sessions.md, the agreement every session there loads, and
-<project>/.claude/session-roles/: sessions.db, every session's record and the coordinator's (sessions_store.py),
-and the coordinator's notes (.md).
+in a project that has been set up: <project>/.claude/rules/sessions.md, the agreement every session there loads, and
+<project>/.claude/session-roles/: sessions.db, every session's record and the coordinator's (sessions_store.py), and
+the coordinator's notes (.md).
 Design: docs/ in the source folder.
 
     sessions.py                                       this project's sessions
@@ -217,6 +215,8 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_pi_lease           pi session lease: a live Pi process's lease keeps its local model server up (j350)
     sessions_privacy            privacy on, off, check: privacy mode for a git repo; the check line, CLAUDE.md blocks (j277)
     sessions_privacy_report     privacy scan (the gate), history, share (j277)
+    sessions_privacy_mark       privacy mark, unmark: plans and applies a mark; the private: check line (j277)
+    sessions_privacy_paths      mark patterns, Read deny rules, the workspace, .gitignore and settings bytes (j277)
 """
 
 from __future__ import annotations

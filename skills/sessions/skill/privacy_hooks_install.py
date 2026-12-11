@@ -42,7 +42,7 @@ SHARED = 'hooks folder {hooks} is shared by other repos'
 SHELLS = frozenset({'sh', 'bash', 'dash', 'zsh', 'ksh', 'ash'})
 ASKED = frozenset({'chain', 'tracked-line'})
 DONE = {'write': 'wrote', 'chain': 'chained the privacy hook into', 'tracked-line': 'added the guarded line to',
-        'edit': 'took the privacy lines out of'}
+        'edit': 'took the privacy lines out of', 'file': 'wrote'}
 BAKED = re.compile(r"^(py|hooks)='((?:[^']|'\\'')*)'$", re.MULTILINE)
 _UNREADABLE = object()
 
@@ -61,9 +61,10 @@ class SharedHooks(HooksRefused):
 
 @dataclass(frozen=True)
 class Change:
-    """One planned file write; `before` = the bytes planned over (None = no file)."""
+    """One planned file write; `before` = the bytes planned over (None = no file). `file` = a plain file (privacy
+    mark: config, .gitignore, settings): never made executable."""
     path: Path
-    kind: Literal['write', 'chain', 'tracked-line', 'edit']
+    kind: Literal['write', 'chain', 'tracked-line', 'edit', 'file']
     before: bytes | None
     after: bytes
 
@@ -269,7 +270,8 @@ def apply_changes(changes: list[Change], yes: Callable[[Change], bool]) -> list[
         if _current(change.path) != change.before:
             said.append(f'{change.path}: {CHANGED}')
             continue
-        _replace(change.path, change.after, executable=change.before is None or change.kind == 'write')
+        _replace(change.path, change.after,
+                 executable=change.kind == 'write' or (change.before is None and change.kind != 'file'))
         said.append(f'{DONE[change.kind]} {change.path}')
     return said
 
@@ -277,11 +279,11 @@ def apply_changes(changes: list[Change], yes: Callable[[Change], bool]) -> list[
 def _replace(path: Path, data: bytes, executable: bool) -> None:
     """Temp file beside, then replace: never a half-written hook. A foreign hook keeps its mode bits."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    mode = 0o755 if executable else stat.S_IMODE(path.stat().st_mode)
+    mode = 0o755 if executable else stat.S_IMODE(path.stat().st_mode) if path.exists() else None  # new plain file: umask
     temp = path.with_name(f'.{path.name}.sinter-{os.getpid()}.tmp')
     try:
         temp.write_bytes(data)
-        if sys.platform != 'win32':
+        if sys.platform != 'win32' and mode is not None:
             temp.chmod(mode)
         os.replace(temp, path)
     except BaseException:

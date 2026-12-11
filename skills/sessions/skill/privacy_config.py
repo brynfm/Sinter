@@ -55,11 +55,16 @@ def new_config(identity_name: str) -> dict[str, Any]:
     }
 
 
+def config_bytes(data: dict[str, Any]) -> bytes:
+    """privacy.json's bytes as write_config writes them (UTF-8, LF): a planned change compares against these."""
+    return (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
+
+
 def write_config(root: Path, data: dict[str, Any]) -> bytes:
     """Write `<root>/.claude/privacy.json` whole: text computed first (UTF-8, LF), a temp file in the same folder,
     then os.replace, so a reader never sees half a file. Returns the bytes written."""
     path = Path(root) / CONFIG
-    content = (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
+    content = config_bytes(data)
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temp_name = tempfile.mkstemp(dir=path.parent, prefix='.privacy.', suffix='.tmp')
     try:

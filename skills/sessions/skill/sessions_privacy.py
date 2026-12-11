@@ -3,8 +3,9 @@ runs in (its top level). `on` / `off` show a plan; `--apply` does it. `on`: priv
 public identity), D10 gitignore lines, the local git identity, the hooks (privacy_hooks), the empty project list,
 the CLAUDE.md privacy and private-paths blocks. `off`: mode false, our hooks and the privacy block out; lists,
 private-paths block and identity kept; an autonomous project keeps its pre-push. `check`: the `privacy:` line
-`sessions.py check` shows. `scan`, `history`, `share`: sessions_privacy_report. No verb prints a listed name, identity
-value or run-time term (D20); list paths are shown where the user must edit them (D3).
+`sessions.py check` shows. `scan`, `history`, `share`: sessions_privacy_report; `mark`, `unmark`:
+sessions_privacy_mark. No verb prints a listed name, identity value or run-time term (D20); list paths are shown
+where the user must edit them (D3).
 Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from typing import Any
 
 import privacy_hooks
 import privacy_scan
+import sessions_privacy_mark as marks  # a cycle: it reads this module's attributes at call time
 import sessions_privacy_report as report
 import sessions_store as store
 from outside_hook_privacy import CONFIG, ConfigUnreadable, read_config
@@ -32,7 +34,7 @@ from sessions_files import _reading, _writing
 from sessions_mode import AUTONOMOUS, read_mode
 
 PRIVACY_HEADING = '## Privacy mode'
-PRIVATE_HEADING = '## Private paths'  # D24: written by `on` (and later `mark`); `off` keeps it
+PRIVATE_HEADING = '## Private paths'  # D24: `on`, `mark` write it; `off` keeps it; `unmark` of the last mark (mode off) drops it
 PRIVACY_KEY = 'sectionWritten:privacy'  # settings keys: each block's hash as written (sessions_claude_md N3)
 PRIVATE_KEY = 'sectionWritten:private'
 BLOCKS = 'blocks'  # privacy.json key: {privacy: hash, private: hash} when the repo has no sessions database (M2)
@@ -59,7 +61,8 @@ def private_block_text() -> str:
 
 def add_privacy_parser(commands: argparse._SubParsersAction) -> None:
     """`privacy` and its verbs, on sessions.py's command parser."""
-    privacy = commands.add_parser('privacy', help='privacy mode for this git repo: on, off, check, scan, history, share')
+    privacy = commands.add_parser('privacy', help='privacy mode for this git repo: on, off, check, scan, history, share, '
+                                                  'mark, unmark')
     verbs = privacy.add_subparsers(dest='privacy_verb', required=True)
     on = verbs.add_parser('on', help='plan privacy mode here; --apply turns it on')
     on.add_argument('--apply', action='store_true')
@@ -76,13 +79,16 @@ def add_privacy_parser(commands: argparse._SubParsersAction) -> None:
     share = verbs.add_parser('share', help='plan sharing through a new shared repo; --apply prepares it')
     share.add_argument('--apply', action='store_true')
     share.add_argument('--name', help='the public identity, when privacy.json does not exist yet')
+    marks.add_mark_parsers(verbs)
 
 
 def run_privacy(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
     """One verb on the repo the command runs in. `root` (the Claude config) and `now` are unused: lists come from
     `env` (privacy_scan.LISTS_DIR_OF)."""
-    top = repo_top(Path.cwd())
     verb = args.privacy_verb
+    if verb in ('mark', 'unmark'):  # unmark checks the terminal before anything else
+        return (marks.run_mark if verb == 'mark' else marks.run_unmark)(root, env, args)
+    top = repo_top(Path.cwd())
     if verb == 'on':
         return _on(top, env, args.apply, args.name)
     if verb == 'off':
@@ -156,13 +162,17 @@ def _identity_set(top: Path) -> bool:
 
 
 def check_lines(project: Path, env: Mapping[str, str] | None = None) -> list[tuple[bool, str]]:
-    """`privacy: hooks active, identity set, lists user N + project N`, or one fail line with each fix; none when the
-    repo has no privacy.json (and so no marks). Never an identity value, list path or run-time term (D20)."""
-    env = os.environ if env is None else env
+    """The `privacy:` line, then the `private:` lines (sessions_privacy_mark); none outside a git repo."""
     try:
         top = repo_top(project)
     except Refusal:
         return []
+    return _mode_lines(top, os.environ if env is None else env) + marks.mark_check_lines(top)
+
+
+def _mode_lines(top: Path, env: Mapping[str, str]) -> list[tuple[bool, str]]:
+    """`privacy: hooks active, identity set, lists user N + project N`, or one fail line with each fix; none when the
+    repo has no privacy.json. Never an identity value, list path or run-time term (D20)."""
     try:
         config = read_config(top)
         if config is None:
