@@ -8,9 +8,15 @@ import re
 import zipfile
 
 UNPACK_LIMIT = 256 * 1024 * 1024  # bytes unpacked from one archive; past it -> not fully checked, no unbounded read
+SCAN_LIMIT = 4 * 1024 * 1024  # one blob or member past it: UTF-8 and printable runs only, not fully checked (~12 s per
+#                               4 MB of random bytes with every reading, review M7)
 ZIP_MAGIC = (b'PK\x03\x04', b'PK\x05\x06')
 GZIP_MAGIC = b'\x1f\x8b'
 ARCHIVE_MAGIC = (*ZIP_MAGIC, GZIP_MAGIC)
+# never unpacked -> not fully checked: bz2, xz, 7z, zstd, rar, lz4 frame
+COMPRESSED_MAGIC = (b'BZh', b'\xfd7zXZ\x00', b'7z\xbc\xaf\x27\x1c', b'\x28\xb5\x2f\xfd', b'Rar!', b'\x04\x22\x4d\x18')
+PDF_MAGIC = b'%PDF-'
+PDF_HEADER_WINDOW = 1024  # readers accept junk before the PDF header within this many bytes
 UTF16_BOMS = (b'\xff\xfe', b'\xfe\xff')
 PRINTABLE_RUN = re.compile(rb'[\x20-\x7e]{4,}')  # printable ASCII runs of a binary, as `strings` shows them
 JSON_ESCAPE = re.compile(r'\\u([0-9a-fA-F]{4})')
@@ -21,17 +27,44 @@ Members = list[tuple[str, bytes | None]]  # (member name, bytes; None for a fold
 def readings(data: bytes) -> tuple[list[str], bool]:
     """Every text reading of `data`, and whether all of it was read. UTF-8 (undecodable bytes kept as surrogates);
     with a NUL or a UTF-16 BOM, UTF-16 LE and BE at both byte offsets; JSON `\\uXXXX` unescaped; a binary's printable
-    runs, one a line; zip and gzip members one level down (names and contents, Office `docProps/*` included).
-    False = a part went unread: corrupt, encrypted, unknown method, past UNPACK_LIMIT, an archive inside one."""
-    found = _flat(data)
-    complete = True
-    if data.startswith(ARCHIVE_MAGIC):
-        members, complete = _members(data)
+    runs, one a line; zip and gzip members one level down (names and contents, Office `docProps/*` included), a zip
+    behind a prefix (self-extracting) too. False = a part went unread: corrupt, encrypted, unknown method, past
+    UNPACK_LIMIT, past SCAN_LIMIT, an archive inside one, other compressed data (COMPRESSED_MAGIC, a PDF `/Filter`)."""
+    found, complete = _texts(data)
+    if data.startswith(ARCHIVE_MAGIC) or _prefixed_zip(data):
+        members, complete = _members(data)  # an archive's own bytes are packed: its members decide, whatever its size
         for name, content in members:
             found.append(name)
             if content is not None:
-                found += _flat(content)
+                texts, read_whole = _texts(content)
+                found += texts
+                complete = complete and read_whole
     return list(dict.fromkeys(text for text in found if text)), complete
+
+
+def _texts(data: bytes) -> tuple[list[str], bool]:
+    """One blob's flat readings; past SCAN_LIMIT only UTF-8 and printable runs (False); compressed data -> False."""
+    if len(data) > SCAN_LIMIT:
+        found = [data.decode('utf-8', 'surrogateescape')]
+        if b'\x00' in data or not _utf8(data):
+            found.append(_printable_runs(data))
+        return found, False
+    return _flat(data), not _opaque(data)
+
+
+def _opaque(data: bytes) -> bool:
+    """Compressed data never unpacked here: a COMPRESSED_MAGIC start, or a PDF holding a filtered stream."""
+    return data.startswith(COMPRESSED_MAGIC) or (PDF_MAGIC in data[:PDF_HEADER_WINDOW] and b'/Filter' in data)
+
+
+def _prefixed_zip(data: bytes) -> bool:
+    """A zip not at offset 0 (self-extracting, or data glued before it) that zipfile still finds."""
+    if data.startswith(ARCHIVE_MAGIC):
+        return False
+    try:
+        return zipfile.is_zipfile(io.BytesIO(data))
+    except Exception:  # never raises on content: an odd blob is just no zip
+        return False
 
 
 def _flat(data: bytes) -> list[str]:
@@ -44,8 +77,12 @@ def _flat(data: bytes) -> list[str]:
     if '\\u' in text:
         found.append(_json_unescaped(text))
     if b'\x00' in data or not _utf8(data):
-        found.append('\n'.join(run.decode('ascii') for run in PRINTABLE_RUN.findall(data)))
+        found.append(_printable_runs(data))
     return found
+
+
+def _printable_runs(data: bytes) -> str:
+    return '\n'.join(run.decode('ascii') for run in PRINTABLE_RUN.findall(data))
 
 
 def _utf8(data: bytes) -> bool:
@@ -85,7 +122,8 @@ def _members(data: bytes) -> tuple[Members, bool]:
                         break
     except Exception:  # any unpacking error (zlib.error, LZMAError, BadZipFile, ...): not fully checked
         return members, False
-    nested = any(content is not None and content.startswith(ARCHIVE_MAGIC) for _, content in members)
+    nested = any(content is not None and (content.startswith(ARCHIVE_MAGIC) or _prefixed_zip(content))
+                 for _, content in members)
     return members, budget >= 0 and not nested
 
 

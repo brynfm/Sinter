@@ -1,10 +1,13 @@
 """j277 T3: the one name and secret scanner (privacy_scan; spec D3, D4, D5, D11, D20; plan P15). Fake names only:
 Quillon (user list), Moraine (project list), Brask (compat list); keys built at run time."""
+import bz2
 import gzip
 import io
+import lzma
 import socket
 import subprocess
 import zipfile
+import zlib
 
 import pytest
 
@@ -135,6 +138,65 @@ def test_binary_and_invalid_utf8_scanned_without_crash():
     assert [f.kind for f in privacy_scan.scan_text('c.zip', b'PK\x03\x04' + b'\x00' * 40, matcher, [])] == [
         'not fully checked']
 
+
+
+@pytest.mark.parametrize('form', ['bz2', 'xz', '7z', 'zstd', 'rar', 'lz4'])
+def test_compressed_magic_not_fully_checked(form):  # review I1 (T3): D5 compressed parts -> not fully checked
+    data = {'bz2': bz2.compress(b'by quillon\n'), 'xz': lzma.compress(b'by quillon\n'),
+            '7z': b'7z\xbc\xaf\x27\x1c' + b'\x00' * 30, 'zstd': b'\x28\xb5\x2f\xfd' + b'\x00' * 30,
+            'rar': b'Rar!\x1a\x07\x01\x00' + b'\x00' * 30, 'lz4': b'\x04\x22\x4d\x18' + b'\x00' * 30}[form]
+    assert privacy_scan.readings(data)[1] is False
+    matcher = privacy_scan.matcher_of(['quillon'])
+    assert 'not fully checked' in [f.kind for f in privacy_scan.scan_text('a.tar.' + form, data, matcher, [])]
+
+
+def test_pdf_filter_stream_not_fully_checked():  # review I1
+    stream = zlib.compress(b'BT (Quillon) Tj ET')
+    data = (b'%PDF-1.4\n1 0 obj << /Length ' + str(len(stream)).encode() + b' /Filter /FlateDecode >>\nstream\n' + stream
+            + b'\nendstream\nendobj\n%%EOF\n')
+    assert privacy_scan.readings(data)[1] is False
+    plain = b'%PDF-1.4\n1 0 obj << /Length 18 >>\nstream\nBT (clean) Tj ET\nendstream\nendobj\n%%EOF\n'
+    assert privacy_scan.readings(plain)[1] is True
+
+
+def prefixed_zip(text):
+    archive_bytes = io.BytesIO()
+    with zipfile.ZipFile(archive_bytes, 'w', zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('note.txt', text)
+    return b'MZ' + b'\x90' * 100 + archive_bytes.getvalue()  # a 102-byte prefix, as a self-extracting archive has
+
+
+def test_prefixed_zip_members_read():  # review I1: a zip not at offset 0 is opened and its members read
+    matcher = privacy_scan.matcher_of(['quillon'])
+    texts, complete = privacy_scan.readings(prefixed_zip('by quillon ' * 20))
+    assert complete is True and any(matcher.hits(text) for text in texts)
+    broken = bytearray(prefixed_zip('by quillon ' * 20))
+    start = broken.index(b'note.txt') + len('note.txt')  # deflated data follows the local header's file name
+    broken[start:start + 8] = b'\xff' * 8
+    assert privacy_scan.readings(bytes(broken))[1] is False
+
+
+def test_past_scan_limit_utf8_and_runs_only(monkeypatch):  # review M7 (T3): no unbounded readings of a big blob
+    import privacy_readings
+    monkeypatch.setattr(privacy_readings, 'SCAN_LIMIT', 64)
+    matcher = privacy_scan.matcher_of(['quillon'])
+    texts, complete = privacy_scan.readings(b'x' * 80 + b' by quillon\n')
+    assert complete is False and any(matcher.hits(text) for text in texts)
+    wide = b'\x00' * 80 + 'by quillon'.encode('utf-16-le')  # only a UTF-16 reading would show it
+    texts, complete = privacy_scan.readings(wide)
+    assert complete is False and not any(matcher.hits(text) for text in texts)
+    texts, complete = privacy_scan.readings(b'\x00' * 80 + b' by quillon \x00')
+    assert complete is False and any(matcher.hits(text) for text in texts)  # printable runs still read
+    assert privacy_scan.readings(gzip.compress(b'by quillon\n'))[1] is True  # under the limit: as before
+    texts, complete = privacy_scan.readings(prefixed_zip('by quillon'))  # archive past it, members under it
+    assert complete is True and any(matcher.hits(text) for text in texts)
+
+
+def test_scp_remote_is_no_email():  # review M5 (T3): `git@host:owner/repo` is a clone URL, not an address
+    text = 'git@github.com:owner/repo.git\nclone git@gitlab.alicecorp.net:team/app\nbob@alicecorp.net\n'
+    assert [(f.line, f.kind) for f in privacy_scan.email_findings(text, [])] == [(3, 'email address')]
+    assert [f.line for f in privacy_scan.email_findings('ask bob@alicecorp.net: he knows\n', [])] == [1]
+    assert privacy_scan.email_findings('git@alicecorp.net\n', []) == []
 
 # -- findings (D20) ------------------------------------------------------------------------------------------------
 

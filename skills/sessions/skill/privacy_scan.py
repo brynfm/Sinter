@@ -53,6 +53,7 @@ SECRET_FILES = ('.env', '.env.*', '*.pem', '*.key', '*.p12', '*.pfx', 'id_rsa*',
                 '.git-credentials', '.npmrc', '.pypirc')
 SECRET_FILE_EXCEPTIONS = ('.env.example',)
 EMAIL = re.compile(r"[A-Za-z0-9._%+'-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
+SCP_REMOTE = re.compile(r':\S')  # after an EMAIL match: `user@host:path` is an scp-form clone URL (`addr: text` is not)
 SEPARATORS = r'[ \t_.\-]*'  # between the words of a spaced entry: any run of them, or none
 MASK = '***'
 VARIATION_SELECTORS = (*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0), 0x034F, 0x180B, 0x180C, 0x180D)
@@ -432,6 +433,8 @@ def email_findings(text: str, allow: list[str]) -> list[Finding]:
     for number, line in enumerate(text.splitlines(), 1):
         for match in EMAIL.finditer(line):
             address, domain = match.group(0).casefold(), match.group(1).casefold()
+            if SCP_REMOTE.match(line, match.end()) or address.partition('@')[0] == 'git':  # a clone URL, no address
+                continue
             if (domain in PUBLIC_MAIL_HOSTS or domain.endswith(RESERVED_SUFFIXES) or address in allowed
                     or f'@{domain}' in allowed):
                 continue

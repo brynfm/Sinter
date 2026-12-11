@@ -239,6 +239,17 @@ def test_prepush_names_scanned_when_no_shared_url(repo, monkeypatch, capsys):
     assert 'notes.md: private name at line 1' in capsys.readouterr().err
 
 
+def test_prepush_unreadable_names_list_refuses_naming_it(repo, monkeypatch, capsys):
+    """Review M6 (T3, P15): a compat list present but unreadable (a folder at the path) refuses a counted push (2)."""
+    _, folder = repo
+    base = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    commit(folder, 'notes.md', 'clean\n')
+    head = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    (folder / 'private-names.local.txt').mkdir()
+    assert run_main(monkeypatch, f'refs/heads/main {head} refs/heads/main {base}\n', url='https://x.test/any') == 2
+    assert str(folder / 'private-names.local.txt') in capsys.readouterr().err
+
+
 def test_prepush_names_scanned_when_shared_url_is_blank(repo, monkeypatch, capsys):
     """A blank or whitespace-only value is no URL: treated as unset, names count on every push (fail closed)."""
     _, folder = repo
