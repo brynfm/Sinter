@@ -53,7 +53,8 @@ def test_the_rows_keep_the_routing_cues_the_description_cut():
                        'archify': ['one-page explainer'],
                        'anatomy': ['printed sheet', 'hours of work'],
                        'diagram-design': ['brand', 'Excalidraw', 'PlantUML', 'slide', 'no Node'],
-                       'Hallmark': ['with Node']}.items():
+                       'Hallmark': ['with Node'],
+                       'OpenMontage': ['trailer', 'explainer', 'footage', 'own folder', "user's yes"]}.items():
         assert [cue for cue in cues if cue not in rows[tool]] == [], tool
 
 
@@ -74,6 +75,7 @@ def setup(path: Path) -> str:
     return path.read_text(encoding='utf-8').split('\n## Setup\n', 1)[1].split('\n## ', 1)[0]
 
 
+BESIDE_THE_PROJECT = re.compile(r'\.\./<project>-[a-z-]+')  # a workspace cloned next to the project (j459)
 USER_WIDE_SKILL = re.compile(r'~/\.claude/skills|skills add [^`\n]*(?:\s-g\b|--global)')
 
 
@@ -81,7 +83,8 @@ def test_setup_is_per_project_never_user_wide():
     for path in entries():
         text = setup(path)
         installs = re.findall(r'claude plugin (?:install|enable|marketplace add) [^`\n]*', text)
-        assert installs or '.claude/skills/' in text, path.name  # a plugin at local scope, or a skill in the project
+        # a plugin at local scope, a skill in the project, or a workspace of its own beside the project
+        assert installs or '.claude/skills/' in text or BESIDE_THE_PROJECT.search(text), path.name
         assert all('--scope local' in command for command in installs), (path.name, installs)
         assert not USER_WIDE_SKILL.search(text), path.name
 

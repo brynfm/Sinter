@@ -1,6 +1,6 @@
 ---
 name: toolbox
-description: "Outside tools per project: binary, APK, firmware, no source -> REA; drive a web page -> Playwright CLI; Claude Code automations -> claude-code-setup; code diagram -> archify; branded diagram -> diagram-design; isometric figure -> anatomy; non-AI-looking page -> Hallmark; Blender -> blender-skills."
+description: "Outside tools: binary, APK, firmware, no source -> REA; drive a web page -> Playwright CLI; Claude Code automations -> claude-code-setup; code diagram -> archify; branded diagram -> diagram-design; isometric figure -> anatomy; non-AI-looking page -> Hallmark; blender-skills; video -> OpenMontage."
 ---
 
 # toolbox: outside tools, proposed when the work needs one
@@ -18,6 +18,7 @@ Sinter lists it so a session that meets the need proposes it. Installing one is 
 | anatomy | an illustrated isometric figure (interactive SVG, or a printed sheet) that explains a technical idea as a physical object, when hours of work are wanted | [tools/anatomy.md](tools/anatomy.md) |
 | Hallmark | a web page built, redesigned or audited against AI-looking design, with Node | [tools/hallmark.md](tools/hallmark.md) |
 | blender-skills | a project makes or checks 3D assets in Blender with no pipeline of its own: headless scripts, mesh checks before delivery, exports to Unreal, Unity, Godot, Roblox or the web | [tools/blender-skills.md](tools/blender-skills.md) |
+| OpenMontage | a video made by agents (trailer, explainer, short, demo, animation) from scripts, stills, footage or code, run in its own folder beside the project; paid providers only on the user's yes per call | [tools/openmontage.md](tools/openmontage.md) |
 
 Steps:
 1. Match: the task fits a row's "Use when" and not the entry's "Not for". The project's own source and tools come
@@ -29,7 +30,7 @@ Steps:
    the user's machine: give the install command for their own terminal, never run it unasked.
 5. On yes: the entry's "Setup", from the project root, local scope only (`.claude/settings.local.json`: this project,
    this machine; nothing committed, no plugin or skill user-wide; a program an entry puts on the machine, such as a
-   CLI, only on that yes). Then the session restarts (VS Code: reload the window) to load it; run the entry's "Check"
+   CLI, or a workspace it clones beside the project, only on that yes). Then the session restarts (VS Code: reload the window) to load it; run the entry's "Check"
    in the new session before relying on it.
 6. Note it in the project the way its knowledge rules say (CLAUDE.md or its knowledge base): which tool is on, for
    what, and the entry's "Remove" line.
