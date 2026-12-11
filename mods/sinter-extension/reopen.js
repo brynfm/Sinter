@@ -214,18 +214,27 @@ class Reopener {
     this.reopening.set(id, Infinity)
     const before = asked ? beforeOpen() : null
     let over = false // said why already: a later bringing forward changes nothing
+    let pendingFreed = false // frontPending freed once: a later ask's own entry is never dropped by this one's late end
+    const freePending = ()       => {
+      if (pendingFreed) return
+      pendingFreed = true
+      this.frontPending.delete(id)
+    }
     const notRevived = (why        )       => {
       if (over) return
       over = true
       cancel()
       failed()
       this.reopening.delete(id)
-      this.frontPending.delete(id)
+      freePending()
       this.notStarted(id, folder, asked, why)
     }
     const cancel = this.checkStarted(id, name, folder, asked, askState, {
       notRunning: () => notRevived(restoredDidNotStart(name)),
-      started: () => { if (!over) this.reopening.delete(id) },
+      started: () => { // review M1: this end of the check frees frontPending too (a late front still puts the focus back)
+        if (!over) this.reopening.delete(id)
+        freePending()
+      },
       cannotTell: `Could not tell whether ${name}'s restored tab started.`,
     })
     if (asked) this.frontPending.add(id)
@@ -237,7 +246,7 @@ class Reopener {
         return notRevived(`${name}'s tab is in a group the keyboard commands cannot reach: bring it to the front by hand.`)
       if (brought === 'missed') return notRevived(`Could not bring ${name}'s tab to the front: bring it to the front by hand.`)
       this.forgetOpened(id, folder)
-      if (asked) putBackAfterOpen(before, revived, () => this.frontPending.delete(id), this.focusBacks)
+      if (asked) putBackAfterOpen(before, revived, freePending, this.focusBacks)
     }, error => notRevived(`Could not bring ${name}'s tab to the front: ${errorText(error)}`))
   }
 

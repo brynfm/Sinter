@@ -294,7 +294,7 @@ def test_a_lapsed_claim_with_no_reason_shows_the_fallback_on_both_entries_and_th
     assert 'opened UI, it did not start: no VS Code window said why' in board_text(tmp_path, capsys)
 
 
-@pytest.mark.parametrize('case', ['no failed mark', 'mark another day', 'claim of another id', 'ran since'])
+@pytest.mark.parametrize('case', ['no failed mark', 'mark another day', 'claim of another id', 'claim another day', 'ran since'])
 def test_no_fallback_unless_this_claim_lapsed_today(tmp_path, capsys, case):
     setting(tmp_path)
     closed_session(tmp_path, status=status('panel'))
@@ -307,6 +307,11 @@ def test_no_fallback_unless_this_claim_lapsed_today(tmp_path, capsys, case):
     elif case == 'claim of another id':
         ask(tmp_path, sid=SID_E)
         (folder / REOPEN_FILE).replace(folder / REOPEN_CLAIMED_FILE)
+    elif case == 'claim another day':
+        # review M2: yesterday's ask of D (its refusal now stale) plus today's failed mark: no window took today's asks
+        claimed(tmp_path, at=NOW - timedelta(days=1))
+        old = (NOW - timedelta(days=3)).timestamp()
+        os.utime(sessions.find_transcript(tmp_path, SID_D), (old, old))
     else:
         os.utime(sessions.find_transcript(tmp_path, SID_D), (NOW.timestamp() + 60, NOW.timestamp() + 60))
     assert sessions_reopen.NO_REASON not in json.dumps(board_json(tmp_path, sid=SID_C, pid=102))

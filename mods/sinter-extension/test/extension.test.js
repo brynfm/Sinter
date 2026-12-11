@@ -3495,3 +3495,20 @@ test('j445: an asked revive whose bringing forward never resolves, not running a
   assert.equal(boardView().frontPending.has(LOST), false)
   freeToOthers(LOST)
 })
+
+test('j445: an asked revive whose bringing forward never resolves, running after the hold or not told, frees frontPending', async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  for (const second of [{ error: null, stdout: 'running\n' }, NO_ANSWER]) {
+    writeBoard(closedBoard())
+    fake.tabs = [['weapons', CLAUDE_TAB]]
+    fake.focusHangs = true
+    fake.answers = [{ error: null, stdout: 'not running\n' }, second]
+    askReopen()
+    await tick()
+    assert.equal(boardView().frontPending.has(LOST), true)
+    mock.timers.tick(REOPEN_HOLD_MS)
+    assert.equal(boardView().frontPending.has(LOST), false)
+    assert.equal(boardView().reopening.has(LOST), false)
+  }
+})
