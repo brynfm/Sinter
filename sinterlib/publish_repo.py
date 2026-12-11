@@ -23,6 +23,9 @@ AUDIT_REFUSED = "Refused: --audit reads Sinter's shared repo only; it takes no -
 NEEDS_REPO = "Refused: --config-changed goes with --repo (the config gate is a shared project's)."
 GATED_KEYS = ('shared', 'allow', 'owner_only')  # spec D15: the keys that widen what leaves; others pass
 SOURCE_REF = re.compile(r'[A-Za-z0-9._/-]+')  # a branch name as privacy share writes it, or a full ref name
+# = sessions_privacy_report.BRANCH_REFUSED (a test pins them): share refuses what publish refuses, in these words
+BRANCH_REFUSED = ('the branch to share is not a name publish takes (letters, digits and . _ / - only; no leading -, '
+                  'no ..): rename it (git branch -m <new name>), then run privacy share again.')
 IDENTITY_NAME = re.compile(r'[^<>\x00-\x1f]+')
 IDENTITY_EMAIL = re.compile(r'[^<>\s@]+@[^<>\s@]+')
 PUBLISHED_FROM = re.compile(rf'^{re.escape(checks.PUBLISHED_FROM)}([0-9a-f]{{40}})$', re.MULTILINE)
@@ -115,7 +118,7 @@ def _source(root: Path, source_ref: object) -> str:
     option, a revision expression or a short name git could read two ways."""
     if (not isinstance(source_ref, str) or not SOURCE_REF.fullmatch(source_ref) or source_ref.startswith('-')
             or '..' in source_ref):
-        raise Refusal('Refused: privacy.json shared.source_ref is not a branch name: run privacy share again.')
+        raise Refusal(f'Refused: privacy.json shared.source_ref: {BRANCH_REFUSED}')
     ref = source_ref if source_ref.startswith('refs/') else f'refs/heads/{source_ref}'
     out = checks.run_git(root, 'rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}', ok=(0, 1))
     source = checks._decode(out).strip()

@@ -12,6 +12,7 @@ import privacy_scan
 import sessions
 import sessions_claude_md as section
 import sessions_privacy
+import sessions_privacy_report as sessions_report
 import sessions_store as store
 from outside_hook_privacy import CONFIG, read_config
 from privacy_commits import IDENTITY_KIND, MACHINE_ONLY
@@ -489,6 +490,61 @@ def test_off_keeps_a_block_edited_by_hand(repo, capsys):
     assert states(repo) == ('edited', 'missing')  # no mark: the private-paths block goes (final-b M3)
     kept = edited.split(sessions_privacy.PRIVATE_HEADING.encode('utf-8'))[0].rstrip()
     assert kept in (repo / 'CLAUDE.md').read_bytes()
+
+
+def test_share_prints_listed_names_masked(repo, tmp_path, capsys):
+    """final-b M4, X1 N2 (D20): branch, owner-only entries, .gitattributes lines and the repo path go through the
+    masker: a branch, folder or repo named after a listed name is printed as ***."""
+    user_list(tmp_path).write_bytes(b'Quillon\nAcme\n')  # Acme: the repo folder (conftest project)
+    git(repo, 'checkout', '-q', '-b', 'quillon-work')
+    commit(repo, 'Quillon-notes/a.md', 'a\n', 'notes')
+    config = new_config(PUBLIC)
+    config['owner_only'] = ['Quillon-notes/']
+    write_config(repo, config)
+    for words in (['share'], ['share', '--apply']):
+        code, said = privacy(capsys, *words)
+        assert code == 0, said
+        assert 'quillon' not in said.lower() and 'acme' not in said.lower() and '***' in said, said
+
+
+def test_failed_scan_prints_no_home_path(repo, tmp_path, capsys):
+    """final-b M4 (D20): the lists unreadable (no scope to mask with): the list path as ~, the fix, no home path."""
+    user_list(tmp_path).unlink()
+    user_list(tmp_path).mkdir()  # a folder at the list's path: unreadable in any mode
+    for verb in ('scan', 'history'):
+        code, said = privacy(capsys, verb)
+        assert code == 2 and home_form(user_list(tmp_path), tmp_path) in said, said
+        assert str(tmp_path).lower() not in said.lower() and tmp_path.as_posix().lower() not in said.lower()
+
+
+def publish_modules(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(sessions.__file__).resolve().parents[3]))
+    from sinterlib import publish_checks, publish_repo
+    return publish_checks, publish_repo
+
+
+@pytest.mark.parametrize('branch', ['fix#12', 'user@topic', 'caf\u00e9'])
+def test_share_refuses_a_branch_name_publish_refuses(repo, capsys, monkeypatch, branch):
+    """final-b M5 (a): share and publish take the same branch names and say the same: no share/publish loop."""
+    _, publish_repo = publish_modules(monkeypatch)
+    assert publish_repo.SOURCE_REF.pattern == sessions_report.BRANCH_NAME.pattern
+    assert publish_repo.BRANCH_REFUSED == sessions_report.BRANCH_REFUSED
+    git(repo, 'checkout', '-q', '-b', branch)
+    code, said = privacy(capsys, 'share', '--apply', '--name', PUBLIC)
+    assert code == 2 and sessions_report.BRANCH_REFUSED in said and read_config(repo) is None, said
+    with pytest.raises(Exception, match='rename it'):
+        publish_repo._source(repo, branch)
+
+
+def test_share_without_owner_only_writes_the_root_attributes_publish_needs(repo, capsys, monkeypatch):
+    """final-b M5 (b): nothing owner-only: share makes an empty root .gitattributes and says to commit it."""
+    publish_checks, _ = publish_modules(monkeypatch)
+    code, said = privacy(capsys, 'share', '--apply', '--name', PUBLIC)
+    assert code == 0 and (repo / '.gitattributes').read_bytes() == b'' and 'commit .gitattributes' in said, said
+    git(repo, 'add', '--', '.gitattributes')
+    git(repo, 'commit', '-q', '-m', 'attributes')
+    _, ignored = publish_checks.build_tree(repo, git(repo, 'rev-parse', 'HEAD'), owner_only=[])
+    assert not ignored
 
 
 def test_share_refuses_a_detached_head(repo, capsys):

@@ -36,6 +36,10 @@ NEED_NAME = ('privacy.json is created with a public identity: give --name NAME, 
 NAME_HINT = "needs --name NAME: the public name this repo's commits carry, never your own"  # plan lines (M5)
 NO_REMOTE = ('  no remote here: every commit on every branch is scanned (fail closed); old findings: sessions.py privacy '
              'history reports them, --since REF scans only after REF')
+# = sinterlib/publish_repo.py SOURCE_REF and BRANCH_REFUSED (a test pins them): share writes only what publish takes
+BRANCH_NAME = re.compile(r'[A-Za-z0-9._/-]+')
+BRANCH_REFUSED = ('the branch to share is not a name publish takes (letters, digits and . _ / - only; no leading -, '
+                  'no ..): rename it (git branch -m <new name>), then run privacy share again.')
 SHARE_RULE = ('Invite colleagues to that new shared repo only. Never make this repo public, invite people to it, or push '
               'it to a remote others read.')
 
@@ -188,8 +192,12 @@ def _print_findings(found: list[Finding]) -> int:
     return len(blocking)
 
 
-def _failed(verb: str, error: Exception, scope: Scope | None) -> int:
+def _failed(verb: str, error: Exception, scope: Scope | None, env: Mapping[str, str]) -> int:
+    """No scope to mask with (D20, final-b M4): a list problem as its path from home and its fix, else the type."""
     text = ' '.join(str(error).split()) or type(error).__name__
+    if scope is None:
+        listed = isinstance(error, ListsProblem)
+        text = f'{home_shown(error.path, env)}: {error.fix}' if listed else type(error).__name__
     print(f'privacy {verb}: the check could not run: {scope.mask(text) if scope else text}')
     return 2
 
@@ -208,7 +216,7 @@ def run_scan(top: Path, env: Mapping[str, str], since: str | None, full: bool) -
         refs, named = ref_findings(top, scope)
         found += named
     except Exception as error:  # fail closed: the gate fails when the scan cannot run
-        return _failed('scan', error, scope)
+        return _failed('scan', error, scope, env)
     span = 'whole history' if full else f'since {scope.mask(since)}' if since else \
         'not on any remote' if remote else 'no remote: every branch'
     print(f'privacy scan: {files} tracked files, {len(commits)} commits ({span}), {refs} ref names')
@@ -247,7 +255,7 @@ def history_report(top: Path, env: Mapping[str, str], out: str | None = None) ->
         refs, named = ref_findings(top, scope)
         found += named
     except Exception as error:
-        return _failed('history', error, scope)
+        return _failed('history', error, scope, env)
     print(f'privacy history: {len(commits)} commits, {refs} ref names read (read only: nothing changed)')
     if not names:
         print('  names not checked: your names list is missing or empty (sessions.py privacy on shows its path)')
@@ -283,16 +291,22 @@ def run_share(top: Path, env: Mapping[str, str], apply: bool, name: str | None) 
     branch = done.stdout.decode('utf-8', 'surrogateescape').strip()
     if done.returncode != 0 or not branch:
         raise Refusal('HEAD is not on a branch: check out the branch to share, then run again.')
+    if not BRANCH_NAME.fullmatch(branch) or branch.startswith('-') or '..' in branch:
+        raise Refusal(BRANCH_REFUSED)
     if apply:
         config = completed(config, name)  # refuses before anything is written
     history_report(top, env)
     owner_only = list((config or {}).get('owner_only') or ([DEFAULT_OWNER_ONLY] if (top / 'docs').is_dir() else []))
     attributes = missing_lines(top / '.gitattributes', [_publish_ignore(top, entry) for entry in owner_only])
+    make_empty = not (top / '.gitattributes').exists() and not attributes  # publish needs the root file (final-b M5)
     kept = (config or {}).get('shared')
     shared = kept if isinstance(kept, dict) and kept.get('source_ref') else {'source_ref': branch}
+    show = _share_masker(top, env, [branch, str(shared.get('source_ref', '')), *owner_only, *attributes])
     print(f'privacy share{"" if apply else ": plan (nothing written; run again with --apply to do it)"}:')
-    print(f'  {CONFIG}: shared from {shared.get("source_ref", branch)}; owner-only: {", ".join(owner_only) or "none"}')
-    print(f'  .gitattributes: {"add " + ", ".join(attributes) if attributes else "holds the publish-ignore lines"}')
+    print(show(f'  {CONFIG}: shared from {shared.get("source_ref", branch)}; owner-only: '
+               f'{", ".join(owner_only) or "none"}'))
+    held = 'create it empty (nothing owner-only)' if make_empty else 'holds the publish-ignore lines'
+    print(show(f'  .gitattributes: {"add " + ", ".join(attributes) if attributes else held}'))
     if not apply:
         if config is None and not name:
             print(f'  {NAME_HINT} (with --apply)')
@@ -304,10 +318,29 @@ def run_share(top: Path, env: Mapping[str, str], apply: bool, name: str | None) 
         config['owner_only'] = owner_only
         write_config(top, config)
         add_lines(top / '.gitattributes', attributes)
+        if make_empty:
+            create_empty(top / '.gitattributes')
         listed = project_list_path(env, config)
         made = create_empty(listed)
         print(f'  project list: {home_shown(listed, env)} ({"created empty: " if made else ""}you fill it: clients, code '
               f'names, colleagues; Claude never reads or writes it)')
-    print(f'{"Then" if apply else "After --apply"}, from the Sinter folder: python sinter.py publish --repo '
-          f'{home_shown(top, env)} (into a new shared repo). {SHARE_RULE}')
+    if attributes or make_empty:
+        print(show(f'  commit .gitattributes on {branch}: publish reads the source commit'))
+    print(show(f'{"Then" if apply else "After --apply"}, from the Sinter folder: python sinter.py publish --repo '
+               f'{home_shown(top, env)} (into a new shared repo). {SHARE_RULE}'))
     return 0
+
+
+def _share_masker(top: Path, env: Mapping[str, str], values: Sequence[str]) -> Any:
+    """D20 (final-b M4, X1 N2): names and run-time terms as ***; the lists unreadable -> `values` and the repo's own
+    folder name hidden instead."""
+    try:
+        scope = scope_of(top, env)
+        return scope.mask
+    except Exception:  # fail closed: say less
+        hidden = sorted({value for value in (*values, top.name) if value}, key=len, reverse=True)
+        def hide(text: str) -> str:
+            for value in hidden:
+                text = text.replace(value, '***')
+            return text
+        return hide
