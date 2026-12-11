@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'skill'))
 sys.path.insert(0, os.path.dirname(__file__))
 
 import board_contract  # noqa: E402
+import outside_hook_privacy  # noqa: E402
 import sessions  # noqa: E402
 import sessions_busy  # noqa: E402
 import sessions_directory  # noqa: E402
@@ -111,6 +112,28 @@ def no_real_gpu_or_server(request, tmp_path, monkeypatch):
         import sessions_pi_local_fetch
         for seam in ('URL_SIZE', 'URL_OPEN'):
             monkeypatch.setattr(sessions_pi_local_fetch, seam, _refuse(f'sessions_pi_local_fetch.{seam}'))
+
+
+@pytest.fixture(autouse=True)
+def privacy_roots(tmp_path, monkeypatch):
+    """j277: no test reads the machine's Claude config, app data or privacy store: env roots (reaching hook
+    subprocesses) and the store root point under the temp folder, the known-folder call raises, and a level walk
+    reads no privacy.json above the temp folder."""
+    monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / '.claude'))  # the default under the temp home
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'local'))
+    monkeypatch.setenv('APPDATA', str(tmp_path / 'appdata'))
+    monkeypatch.setattr(outside_hook_privacy, 'STORE_ROOT_OF', lambda platform: tmp_path / 'machine-store-absent')
+    monkeypatch.setattr(outside_hook_privacy, 'KNOWN_FOLDER', _refuse('outside_hook_privacy.KNOWN_FOLDER'))
+    monkeypatch.setattr(outside_hook_privacy, 'WALK_CEILING', tmp_path)
+
+
+@pytest.fixture
+def privacy_git(tmp_path, monkeypatch):
+    """j277: git reads no real global or system config (every test_privacy_* / test_pi_private* module uses it)."""
+    config = tmp_path / 'gitconfig-global'
+    config.write_bytes(b'')
+    monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(config))
+    monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
 
 
 @pytest.fixture(autouse=True)
