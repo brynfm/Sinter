@@ -111,10 +111,11 @@ def check_pattern(pattern: str) -> None:
 
 def matches(pattern: str, relative: str, windows: bool) -> bool:
     """P10: does the root-relative gitignore `pattern` cover `relative` (`/`-separated)? A match on a folder covers
-    everything below it, as gitignore does (review M2 ruling); `windows` = fold case (win32 and darwin volumes)."""
+    everything below it, as gitignore does (review M2 ruling); `windows` = fold case (win32 and darwin volumes).
+    Whole names only: `temp/` never covers `templates/` (j277 T5 review I1: fullmatch, the regex ends `(?:/.*)?`)."""
     if windows:
         pattern, relative = pattern.casefold(), relative.casefold()
-    return bool(relative) and _pattern_regex(pattern).match(relative.strip('/')) is not None
+    return bool(relative) and _pattern_regex(pattern).fullmatch(relative.strip('/')) is not None
 
 
 def _pattern_regex(pattern: str) -> re.Pattern[str]:

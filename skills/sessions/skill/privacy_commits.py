@@ -155,7 +155,8 @@ def changes(root: Path, *args: str) -> list[Change]:
         index += width
         if status in 'DUX':
             continue
-        old = None if status == 'A' or ZERO_SHA.fullmatch(parts[2]) else parts[2]
+        # a submodule replaced by a file (T): the old sha is a commit of another repo, never read here
+        old = None if status == 'A' or ZERO_SHA.fullmatch(parts[2]) or parts[0] == GITLINK_MODE else parts[2]
         found.append(Change(status, path, old, parts[3], parts[1] == GITLINK_MODE))
     return found
 
@@ -275,11 +276,36 @@ def identity_findings(label: str, header: bytes, scope: Scope, accepted: str | N
     return found
 
 
+def tag_findings(label: str, text: bytes, scope: Scope, accepted: str | None) -> list[Finding]:
+    """A tag object (a pushed tag, a merge commit's `mergetag`): its `tag <name>` line and message scanned at
+    `label (tag)`, the tagger an identity only (D6: an accepted real pair passes). Other header lines blanked, so
+    line numbers stay the object's."""
+    header, blank, message = text.partition(b'\n\n')
+    kept = b'\n'.join(line if line.startswith(b'tag ') else b'' for line in header.split(b'\n'))
+    found = [replace(finding, path=f'{label} (tag)')
+             for finding in scan_text('', kept + blank + message, scope.matcher, scope.terms)]
+    return found + identity_findings(label, header, scope, accepted)
+
+
+def _mergetags(header: bytes) -> list[bytes]:
+    """Each `mergetag` header's tag object (a merged signed tag); its continuation lines start with one space."""
+    tags: list[list[bytes]] = []
+    inside = False
+    for line in header.split(b'\n'):
+        if line.startswith(b'mergetag '):
+            tags.append([line[len(b'mergetag '):]])
+        elif inside and line.startswith(b' '):
+            tags[-1].append(line[1:])
+        inside = line.startswith(b'mergetag ') or (inside and line.startswith(b' '))
+    return [b'\n'.join(lines) for lines in tags]
+
+
 def scan_commits(root: Path, commits: list[str], accepted: str | None, *,
                  scope: Scope | None = None) -> list[Finding]:
     """Each commit on its own: author and committer (`accepted` = `privacy_config.real_identity(root)` passes on an
-    exact match), message, and what it adds against its first parent (a root commit against nothing). `root` = the
-    repo's top level. `scope` None -> scope_of(root, os.environ). Callers treat WARNING_KINDS as warnings."""
+    exact match), each `mergetag` (tag_findings), message, and what it adds against its first parent (a root commit
+    against nothing). `root` = the repo's top level. `scope` None -> scope_of(root, os.environ). Callers treat
+    WARNING_KINDS as warnings."""
     scope = scope if scope is not None else scope_of(root, os.environ)
     found: list[Finding] = []
     raw = objects(root, commits)
@@ -287,6 +313,8 @@ def scan_commits(root: Path, commits: list[str], accepted: str | None, *,
         label = commit[:12]
         header, _, message = raw[commit].partition(b'\n\n')
         found += identity_findings(label, header, scope, accepted)
+        for tag in _mergetags(header):
+            found += tag_findings(f'{label} mergetag', tag, scope, accepted)
         found += [replace(finding, path=f'{label} (commit message)')
                   for finding in scan_text('', message, scope.matcher, scope.terms)]
         parents = [line.split()[1].decode('ascii') for line in header.split(b'\n') if line.startswith(b'parent ')]

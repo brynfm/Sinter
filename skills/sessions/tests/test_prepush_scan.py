@@ -570,8 +570,9 @@ def test_a_private_name_only_in_a_file_name_is_refused(repo, monkeypatch, capsys
     assert git(folder, *COMMIT, 'move a file').returncode == 0
     head = git(folder, 'rev-parse', 'HEAD').stdout.strip()
     assert run_main(monkeypatch, f'refs/heads/main {head} refs/heads/main {base}\n') == 1
-    path = 'quillon-notes.txt' if how == 'rename' else 'clients/Quillon/x.txt'
-    assert f'{path} (file name): private name at line 1' in capsys.readouterr().err
+    path = '***-notes.txt' if how == 'rename' else 'clients/***/x.txt'  # j277 T5 review M4: the label is masked
+    said = capsys.readouterr().err
+    assert f'{path} (file name): private name at line 1' in said and 'quillon' not in said.lower()
 
 
 def test_an_edited_file_name_is_not_scanned(repo, monkeypatch):

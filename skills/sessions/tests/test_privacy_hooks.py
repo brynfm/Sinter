@@ -180,6 +180,35 @@ def test_pre_commit_passes_allowed_fixture(repo, capsys):
     assert told(capsys) == ''
 
 
+@pytest.mark.parametrize('path', ['templates/index.html', 'src/temporal/a.py', '.envrc', 'app/.environment.md'])
+def test_pre_commit_passes_a_name_that_only_starts_like_machine_only(repo, capsys, path):
+    """Review I1: `temp/` and `.env` name those names, not every longer name starting with them."""
+    stage(repo, path, 'clean\n', force=True)
+    assert privacy_hooks.pre_commit(repo) == 0
+    assert told(capsys) == ''
+
+
+def test_pre_commit_allow_path_clears_only_what_it_names(repo, capsys):
+    """Review I1: allow `/config/.env` and `tests/fixtures` never clear `.env.production` or `fixtures2/`."""
+    change_config(repo, allow={'emails': [], 'binaries': [], 'paths': ['/config/.env', 'tests/fixtures']})
+    stage(repo, 'config/.env.production', 'clean\n', force=True)
+    stage(repo, 'tests/fixtures2/id_rsa', 'clean\n')
+    assert privacy_hooks.pre_commit(repo) == 1
+    err = told(capsys)
+    assert 'config/.env.production: machine-only path' in err and 'config/.env.production: secret file' in err
+    assert 'tests/fixtures2/id_rsa: secret file' in err
+
+
+def test_pre_commit_reads_a_submodule_replaced_by_a_file(repo, capsys):
+    """Review M2: a gitlink -> file change (status T) reads the new blob whole; the submodule commit is not here."""
+    git(repo, 'update-index', '--add', '--cacheinfo', f'160000,{"1" * 40},sub')
+    git(repo, 'commit', '-q', '-m', 'add a submodule entry')
+    git(repo, 'rm', '-q', '--cached', 'sub')
+    stage(repo, 'sub', 'Quillon now.\n')
+    assert privacy_hooks.pre_commit(repo) == 1
+    assert 'sub:1: private name U1' in told(capsys)
+
+
 def test_pre_commit_passes_local_real_identity_pair(repo, capsys):
     git(repo, 'config', '--local', 'user.name', REAL['name'])
     git(repo, 'config', '--local', 'user.email', REAL['email'])
@@ -223,9 +252,21 @@ def test_commit_msg_refuses_name(repo, tmp_path, capsys):
 
 
 def test_commit_msg_passes_clean(repo, tmp_path, capsys):
-    text = 'Tidy the parser\n# ------------------------ >8 ------------------------\n+Moraine in a diff below\n'
-    assert privacy_hooks.commit_msg(repo, message_file(tmp_path, text)) == 0  # below the scissors: not the message
+    text = ('Tidy the parser\n# ------------------------ >8 ------------------------\n'
+            '# Do not modify or remove the line above.\n# Everything below it will be ignored.\n'
+            'diff --git a/x.md b/x.md\n+Moraine in a diff below\n')
+    assert privacy_hooks.commit_msg(repo, message_file(tmp_path, text)) == 0  # commit -v: below the scissors, a diff
     assert told(capsys) == ''
+
+
+def test_commit_msg_scans_past_a_scissors_line_with_no_diff_below(repo, capsys):
+    """Review M1: `commit -m` keeps a scissors-shaped line (cleanup whitespace): no diff below, so all is message."""
+    install_bodies(repo)
+    stage(repo, 'clean.md', 'fine\n')
+    message = 'Tidy\n# ------------------------ >8 ------------------------\nAsk Quillon\n'
+    done = subprocess.run(['git', 'commit', '-m', message], cwd=repo, capture_output=True)
+    assert done.returncode != 0 and b'commit message:3: private name U1' in done.stderr
+    assert b'quillon' not in done.stderr.lower()
 
 
 def test_commit_msg_refuses_identity_differs(repo, tmp_path, capsys, monkeypatch):
@@ -340,6 +381,50 @@ def test_pre_push_scans_an_annotated_tag(repo, capsys):
     assert 'refs/tags/v1 (tag):6: private name U1' in told(capsys)  # object, type, tag, tagger, blank, message
 
 
+def test_pre_push_passes_tag_by_real_identity_pair_with_flag(repo, capsys):
+    """Review I2: the tagger line is an identity (D6, accepted pair passes), never scanned as content."""
+    real_pair(repo)
+    git(repo, 'tag', '-a', 'v1', '-m', 'Release one')
+    line = f'refs/tags/v1 {git(repo, "rev-parse", "v1")} refs/tags/v1 {ZERO}'
+    assert privacy_hooks.pre_push(repo, 'origin', url(repo), [line]) == 0
+    assert told(capsys) == ''
+
+
+def test_pre_push_scans_a_merge_commits_mergetag(repo, capsys):
+    """Review M3: a merged signed tag rides in the merge commit's `mergetag` header: message and tagger checked."""
+    base = head(repo)
+    git(repo, 'checkout', '-q', '-b', 'side')
+    side = commit(repo, 'side.md', 'fine\n')
+    git(repo, 'checkout', '-q', 'main')
+    ident = git(repo, 'var', 'GIT_AUTHOR_IDENT')
+    tag = [f'object {side}', 'type commit', 'tag v1', 'tagger Quillon Smith <q@elsewhere.example> 1700000000 +0000',
+           '', 'Release for Moraine', '-----BEGIN PGP SIGNATURE-----', '', 'not a real signature',
+           '-----END PGP SIGNATURE-----']
+    text = '\n'.join([f'tree {git(repo, "rev-parse", "side^{tree}")}', f'parent {base}', f'parent {side}',
+                      f'author {ident}', f'committer {ident}', 'mergetag ' + '\n '.join(tag), '', "Merge tag 'v1'", ''])
+    made = subprocess.run(['git', 'hash-object', '-t', 'commit', '-w', '--stdin'], cwd=repo,
+                          input=text.encode('utf-8'), capture_output=True)
+    assert made.returncode == 0, made.stderr.decode(errors='replace')
+    git(repo, 'update-ref', 'refs/heads/main', made.stdout.decode('ascii').strip())
+    assert push(repo, remote_sha=base) == 1
+    err = told(capsys)
+    assert 'mergetag (tag):6: private name P1' in err and 'mergetag (tagger): identity holds' in err
+
+
+def test_pre_push_scans_a_tree_refs_entry_paths(repo, capsys):
+    """Review M6: a ref at a tree: each entry's path name and the D10/D11 path rules, beside its contents."""
+    def stored(command, data):
+        done = subprocess.run(['git', *command], cwd=repo, input=data, capture_output=True)
+        assert done.returncode == 0, done.stderr.decode(errors='replace')
+        return done.stdout.decode('ascii').strip()
+    blob = stored(['hash-object', '-w', '--stdin'], b'clean\n')
+    tree = stored(['mktree'], f'100644 blob {blob}\tnotes-quillon.md\n100644 blob {blob}\t.env\n'.encode('utf-8'))
+    line = f'refs/tags/t1 {tree} refs/tags/t1 {ZERO}'
+    assert privacy_hooks.pre_push(repo, 'origin', url(repo), [line]) == 1
+    err = told(capsys)
+    assert 'refs/tags/t1:notes-***.md: private name U1' in err and 'refs/tags/t1:.env: machine-only path' in err
+
+
 def test_prepush_entry_runs_the_privacy_body_when_on(repo, capsys, monkeypatch):
     base = head(repo)
     commit(repo, 'notes.md', 'Moraine again.\n')
@@ -415,6 +500,15 @@ def test_mode_off_pre_push_reads_lists_when_present(repo, capsys):
     commit(repo, 'notes.md', 'Moraine said so.\n')
     assert push(repo, remote_sha=base) == 1
     assert 'notes.md: private name at line 1' in told(capsys)
+
+
+def test_mode_off_pre_push_ref_name_with_name(repo, capsys):
+    """Review M5: mode off scans ref names too, masked (P15 lists)."""
+    change_config(repo, mode=False)
+    git(repo, 'checkout', '-q', '-b', 'feature-quillon')
+    commit(repo, 'clean.md', 'fine\n')
+    assert push(repo, 'feature-quillon') == 1
+    assert 'refs/heads/feature-*** (ref name): private name' in told(capsys)
 
 
 def test_mode_off_commit_hooks_pass(repo, tmp_path, capsys):

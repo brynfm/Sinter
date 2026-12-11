@@ -16,13 +16,15 @@ from pathlib import Path
 
 import prepush_scan
 from outside_hook_privacy import read_config
-from privacy_commits import (EMAIL_KIND, WARNING_KINDS, ZERO_SHA, GitFailed, Scope, git, identity_findings, mode_of,
-                             objects, run_git, scan_commits, scope_of, staged)
+from privacy_commits import (EMAIL_KIND, WARNING_KINDS, ZERO_SHA, GitFailed, Scope, git, mode_of, objects,
+                             path_kinds, run_git, scan_commits, scope_of, staged, tag_findings)
 from privacy_config import identity_ok, real_identity
 from privacy_scan import Finding, scan_text, shown
 
 HOOKS = ('pre-commit', 'commit-msg', 'pre-push')
 SCISSORS = re.compile(rb'^\S{1,2} -{24} >8 -{24}\r?$', re.MULTILINE)  # git's cut line (commit -v): no message below
+# commit -v writes its diff below the cut line; `commit -m` keeps a cut-shaped line as message (cleanup whitespace)
+VERBOSE_DIFF = re.compile(rb'^diff --git ', re.MULTILINE)
 REMOTE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]*')  # glob-free: `--remotes=<name>` reads that remote's refs only
 NOT_PROJECT_IDENTITY = 'identity is neither the privacy.json identity nor the accepted real pair'
 LEGEND = 'no name is shown; U<n>/P<n> = line n of your names list / the project list'
@@ -51,6 +53,8 @@ def commit_msg(root: Path, message_file: Path) -> int:
         scope = scope_of(root, os.environ)
         data = Path(message_file).read_bytes()
         cut = SCISSORS.search(data)
+        if cut is not None and VERBOSE_DIFF.search(data, cut.end()) is None:  # no diff below: git keeps it all
+            cut = None
         found = [replace(finding, path='commit message')
                  for finding in scan_text('', data[:cut.start()] if cut else data, scope.matcher, scope.terms)]
         found += _identity(root)
@@ -91,10 +95,9 @@ def push_findings(root: Path, remote: str, lines: list[str], scope: Scope, accep
                       for finding in scan_text(ref, b'', scope.matcher, scope.terms)]
         label, sha = scope.mask(local_ref), local_sha
         kind = _type(root, sha)
-        while kind == 'tag':  # each tag of a chain: its whole text (name, tagger, message)
+        while kind == 'tag':  # each tag of a chain: name line and message scanned, tagger an identity (D6)
             text = objects(root, [sha])[sha]
-            found += _whole(f'{label} (tag)', text, scope)
-            found += identity_findings(label, text.partition(b'\n\n')[0], scope, accepted)
+            found += tag_findings(label, text, scope, accepted)
             target = re.match(rb'object ([0-9a-f]+)', text)
             if target is None:
                 raise GitFailed(f'{label}: the tag names no object')
@@ -104,12 +107,16 @@ def push_findings(root: Path, remote: str, lines: list[str], scope: Scope, accep
             commits += _missing(root, sha, remote, remote_sha)
         elif kind == 'blob':
             found += _whole(f'{label} (blob)', objects(root, [sha])[sha], scope)
-        elif kind == 'tree':
+        elif kind == 'tree':  # each entry: path name, D10/D11 path rules, a blob's contents
             for entry_line in git(root, 'ls-tree', '-r', '-z', sha).decode('utf-8', 'surrogateescape').split('\0'):
                 info, _, path = entry_line.partition('\t')
                 parts = info.split(' ')
-                if len(parts) == 3 and parts[1] == 'blob':
-                    found += _whole(f'{label}:{scope.mask(path)}', objects(root, [parts[2]])[parts[2]], scope)
+                if len(parts) != 3 or not path:
+                    continue
+                where = f'{label}:{scope.mask(path)}'
+                data = objects(root, [parts[2]])[parts[2]] if parts[1] == 'blob' else b''
+                found += [Finding(where, 0, kind_found, None) for kind_found in path_kinds(path, scope)]
+                found += [replace(finding, path=where) for finding in scan_text(path, data, scope.matcher, scope.terms)]
         else:
             raise GitFailed(f'{label} points at a {kind or "missing object"}: not scanned')
     return found + scan_commits(root, list(dict.fromkeys(commits)), accepted, scope=scope)

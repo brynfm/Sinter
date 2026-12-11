@@ -236,7 +236,7 @@ def scan_push(root: Path, remote: str, url: str, lines: list[str]) -> list[str]:
             continue
         findings += [f'{_ref_shown(ref, pattern)} (ref name): {kind}'
                      for ref in dict.fromkeys((local_ref, remote_ref)) for kind in _kinds(ref, pattern)]
-        findings += [f'{_shown(path)}: {kind} at line {number}'
+        findings += [f'{_ref_shown(path, pattern)}: {kind} at line {number}'  # a label holds paths, ref names: masked
                      for path, number, text in _pushed_lines(remote, local_ref, local_sha, remote_sha, root)
                      for kind in _kinds(text, pattern)]
     return findings

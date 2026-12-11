@@ -167,6 +167,9 @@ def test_glob_rules():
     assert matches('[ab].txt', 'x/a.txt', False) and not matches('[!ab].txt', 'a.txt', False)
     assert not matches('*.XLSX', 'c.xlsx', False) and matches('*.XLSX', 'C.xlsx', True)
     assert matches('**', 'anything/at/all', False)
+    # a pattern covers the whole name it names, never a longer name that starts like it (j277 T5 review I1)
+    assert not matches('/reports/', 'reports-old/x', False) and not matches('temp/', 'templates/x', False)
+    assert not matches('.env', '.envrc', False) and not matches('tests/fixtures', 'tests/fixtures2/id_rsa', False)
 
 
 def test_store_root_ignores_env_redirect(tmp_path, monkeypatch):
