@@ -624,3 +624,25 @@ def test_untyped_pdf_stream_with_mime_subtype_read_as_attachment():
 
 def test_pdf_stream_of_unknown_subtype_not_fully_checked():
     assert unchecked(refusals(pdf(b'<< >>', pdf_stream(5, b'/Subtype /Unheard /Filter /FlateDecode', ATTACHED))))
+
+
+# -- fix round 3 (t11-rereview-p1 N5, P1) ----------------------------------------------------------------------------
+
+def test_gps_entries_sharing_one_large_value_take_linear_time():
+    count, value = 20000, bytes(4 * 1024 * 1024)  # one 4 MB zero value: was copied per entry, 8 s (N5)
+    gps_at = pool_at(1)
+    gps_ifd = ifd([(2, 5, len(value) // 8, struct.pack('<I', gps_at + 2 + 12 * count + 4))] * count)
+    data = tiff_with([(0x8825, 4, 1, struct.pack('<I', gps_at))], gps_ifd + value)
+    seconds, lines = took(png((b'eXIf', data)))
+    assert seconds < 3 and lines == [], (seconds, lines)
+
+
+def test_xmp_tag_with_unbalanced_quote_still_read_for_location():
+    xmp = XMP_NAMESPACE + b'<x:xmpmeta><rdf:Description exif:GPSLatitude="51,30N" foo=\'bar/></x:xmpmeta>'  # P1
+    lines = refusals(jpeg((0xE1, xmp)))
+    assert any('location' in line for line in lines), lines
+
+
+def test_xmp_location_attribute_with_unbalanced_quote_not_fully_checked():
+    xmp = XMP_NAMESPACE + b'<x:xmpmeta><rdf:Description exif:GPSLatitude="51,30N/></x:xmpmeta>'  # P1: unread value
+    assert unchecked(refusals(jpeg((0xE1, xmp))))

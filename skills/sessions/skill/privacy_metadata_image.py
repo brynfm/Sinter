@@ -122,21 +122,22 @@ def tiff(data: bytes, found: Found) -> None:
                 raise Unread('EXIF not readable')
             size = TIFF_SIZES[value_type] * number
             start = at + 8 if size <= 4 else struct.unpack(order + 'I', data[at + 8:at + 12])[0]
-            value = data[start:start + size]
-            if len(value) != size:
+            if start + size > len(data):
                 raise Unread('EXIF not readable')
+            # Seen values skipped before any copy; a first read charged before its copy (N5)
             if tag in SUB_IFDS and kind != 'gps':
-                queue.append((struct.unpack(order + 'I', value[:4])[0], SUB_IFDS[tag]))
-            elif kind == 'gps':  # a value read once per type, its check charged (N5)
+                queue.append((struct.unpack(order + 'I', data[start:start + min(size, 4)])[0], SUB_IFDS[tag]))
+            elif kind == 'gps':  # a value read once per type
                 if tag in FIELDS.gps_no_location or (start, size, value_type) in read:
                     continue
                 read.add((start, size, value_type))
                 found.budget.match(size)
-                if _has_value(value, value_type):
+                if _has_value(data[start:start + size], value_type):
                     found.location('EXIF GPS')
-            elif (start, size, -1) not in read:  # -1: read as text, any type
-                read.add((start, size, -1))
-                _exif_value(tag, value_type, value, found)
+            elif (start, size, -1) not in read and (tag in (XMP_TAG, IPTC_TAG) or value_type in TEXT_TYPES):
+                read.add((start, size, -1))  # -1: read as text, any type
+                found.budget.match(size)
+                _exif_value(tag, value_type, data[start:start + size], found)
         if kind == 'ifd':
             next_at = offset + 2 + 12 * count
             queue.append((struct.unpack(order + 'I', data[next_at:next_at + 4])[0], 'ifd'))

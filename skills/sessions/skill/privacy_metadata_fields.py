@@ -59,8 +59,9 @@ FIELDS = FieldTable(
 # whole (N6). Neither can pass the next `<`: each try ends there, so a scan is linear on hostile input.
 XMP_NAME = re.compile(r'(/?)([\w.:-]+)')
 XMP_TAG_REST = re.compile(r'(?:[^<>"\']|"[^"<]*"|\'[^\'<]*\')*>')
-XMP_ATTRIBUTE = re.compile(rf'(?<=\s)(?:[\w.-]+:)?(?:{"|".join(sorted(FIELDS.xmp_location))})\s*=\s*'
-                           r'(?:"([^"]*)"|\'([^\']*)\')')
+XMP_ATTRIBUTE_NAME = rf'(?<=\s)(?:[\w.-]+:)?(?:{"|".join(sorted(FIELDS.xmp_location))})\s*='
+XMP_ATTRIBUTE = re.compile(XMP_ATTRIBUTE_NAME + r'\s*(?:"([^"]*)"|\'([^\']*)\')')
+XMP_LOCATION_NAMED = re.compile(XMP_ATTRIBUTE_NAME)
 
 
 class Unread(Exception):
@@ -221,12 +222,15 @@ def xmp_location(text: str, found: Found) -> None:
     found.budget.match(len(text))
     opened: dict[str, list[int]] = {}  # local name -> text-run count at each open tag
     runs, end = 0, 0
-    for start, tag_end, closing, local, rest in _tags(text):
+    for start, tag_end, closing, local, rest, attributes, strict in _tags(text):
         if not text[end:start].isspace() and start > end:
             runs += 1
         end = tag_end
-        if not closing and any((double or single).strip() for double, single in XMP_ATTRIBUTE.findall(' ' + rest)):
+        if not closing and any((double or single).strip()
+                               for double, single in XMP_ATTRIBUTE.findall(' ' + attributes)):
             found.location('XMP')
+        elif not closing and not strict and XMP_LOCATION_NAMED.search(' ' + attributes):
+            found.unchecked('XMP tag not readable')  # a location attribute whose value no scan reads (P1)
         if local not in FIELDS.xmp_location:
             continue
         if closing:
@@ -237,14 +241,29 @@ def xmp_location(text: str, found: Found) -> None:
             opened.setdefault(local, []).append(runs)
 
 
-def _tags(text: str) -> Iterator[tuple[int, int, str, str, str]]:
-    """(start, end, close mark, local name, attribute text) per tag; `<` not opening a tag is skipped."""
+def _tags(text: str) -> Iterator[tuple[int, int, str, str, str, str, bool]]:
+    """(start, end, close mark, local name, attribute text, text read for location attributes, strict) per tag; `<`
+    not opening a tag is skipped. A tag the strict scan fails (unbalanced quote, `<` in a value: P1) ends at its first
+    `>`, as a lenient reader takes it; its location attributes are read from all its text up to the next `<`. Each
+    lenient tag stops at the next `<`: the scan stays linear."""
     at = 0
     while (start := text.find('<', at)) >= 0:
         at = start + 1
         name = XMP_NAME.match(text, at)
-        rest = XMP_TAG_REST.match(text, name.end()) if name is not None else None
-        if name is None or rest is None:
+        if name is None:
             continue
-        at = rest.end()
-        yield start, at, name[1], name[2].rpartition(':')[2], text[name.end():at - 1]
+        local = name[2].rpartition(':')[2]
+        rest = XMP_TAG_REST.match(text, name.end())
+        if rest is not None:
+            at = rest.end()
+            attributes = text[name.end():at - 1]
+            yield start, at, name[1], local, attributes, attributes, True
+            continue
+        span_end = text.find('<', name.end())
+        span_end = len(text) if span_end < 0 else span_end
+        close = text.find('>', name.end(), span_end)
+        at = span_end
+        if close < 0:  # no `>`: not a tag (its text stays a text run), only its location attributes read
+            yield start, start, '', '', '', text[name.end():span_end], False
+            continue
+        yield start, close + 1, name[1], local, text[name.end():close], text[name.end():span_end], False
