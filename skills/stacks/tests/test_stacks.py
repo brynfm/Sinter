@@ -1,30 +1,18 @@
 """The stacks skill: its mode files, entries in the agreed shape, an index that matches them, no machine path, and a
-contribute pass that keeps a work project's details out of an issue (spec docs/2026-10-21-stacks-design.md)."""
+contribute pass that keeps a work project's details out of an issue (spec docs/2026-10-21-stacks-design.md).
+The entry rules live in skill/stacks_rules.py, shared with stacks.py check (j460)."""
 import re
+import sys
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent.parent / 'skill'
-FOLDERS = {'stack': 'stacks', 'piece': 'pieces'}
-REALMS = {'web', 'desktop', 'game', 'tools', 'media', 'office', 'any'}
-STATUSES = {'proven', 'tried', 'suggested', 'gap'}
-KEYS = {'name', 'kind', 'realm', 'status', 'proven_by', 'description'}
-SECTIONS = {
-    'piece': ['## Pick it when', '## Pros', '## Cons', '## Lessons', '## Proven by', '## Instead'],
-    'stack': ['## Pick it when', '## Not for', '## Pieces', '## Sessions', '## Tools', '## Proven by', '## Gaps'],
-}
-MACHINE_PATH = re.compile(r'(?<![A-Za-z])[A-Za-z]:[\\/]|/home/|Users/')  # a drive letter, not a URL's scheme
-ROLE = re.compile(r'^- [^(\n]+ \((proven|tried|suggested)\): ', re.MULTILINE)
-TOOL = re.compile(r'^- [^(\n]+ \((proven|tried|suggested|declined)(, \d{4}-\d{2})?\): ', re.MULTILINE)
-PIECE_LINK = re.compile(r'\]\(\.\./pieces/([a-z0-9-]+)\.md\)')
+sys.path.insert(0, str(SKILL))
+from stacks_rules import (KINDS, PIECE_LINK, ROLE, TOOL, linked_names, privacy_problems, section,  # noqa: E402
+                          split_front, structural_problems)
 
 
-def split_front(path: Path) -> tuple[dict[str, str], str]:
-    _, head, body = path.read_text(encoding='utf-8').split('---\n', 2)
-    fields = {}
-    for line in head.strip().splitlines():
-        key, _, value = line.partition(':')
-        fields[key.strip()] = value.strip()
-    return fields, body
+def read_front(path: Path) -> tuple[dict[str, str], str]:
+    return split_front(path.read_text(encoding='utf-8'))
 
 
 def entries() -> list[Path]:
@@ -36,7 +24,7 @@ def section(body: str, heading: str) -> str:
 
 
 def test_skill_frontmatter():
-    fields, _ = split_front(SKILL / 'SKILL.md')
+    fields, _ = read_front(SKILL / 'SKILL.md')
     assert fields['name'] == 'stacks' and 0 < len(fields['description']) <= 300
 
 
@@ -47,41 +35,29 @@ def test_skill_points_at_each_mode_file():
 
 
 def test_both_kinds_of_entry_exist():
-    for folder in FOLDERS.values():
+    for folder in KINDS.values():
         assert list((SKILL / folder).glob('*.md')), folder
 
 
-def test_entry_frontmatter():
+def test_entry_frontmatter_and_sections():
     for path in entries():
-        fields, _ = split_front(path)
-        assert set(fields) == KEYS, path.name
-        assert fields['name'] == path.stem, path.name
-        assert FOLDERS[fields['kind']] == path.parent.name, path.name
-        assert fields['realm'] in REALMS and fields['status'] in STATUSES, path.name
-        assert fields['status'] != 'gap' or fields['kind'] == 'stack', path.name  # a gap is a need, not a piece
-        assert bool(fields['proven_by']) == (fields['status'] in ('proven', 'tried')), path.name
-        assert fields['description'], path.name
-
-
-def test_entry_sections_in_order():
-    for path in entries():
-        fields, body = split_front(path)
-        assert re.findall(r'^## .*$', body, re.MULTILINE) == SECTIONS[fields['kind']], path.name
+        fields, body = read_front(path)
+        assert structural_problems(fields, body, path.stem, path.parent.name) == [], path.name
 
 
 def test_stack_pieces_resolve():
     for path in sorted((SKILL / 'stacks').glob('*.md')):
-        _, body = split_front(path)
-        named = PIECE_LINK.findall(section(body, '## Pieces'))
+        _, body = read_front(path)
+        named = linked_names(section(body, '## Pieces'))
         assert named, path.name
-        for name in named:
-            assert (SKILL / 'pieces' / f'{name}.md').is_file(), f'{path.name}: {name}'
+        for folder, name in named:
+            assert (SKILL / folder / f'{name}.md').is_file(), f'{path.name}: {name}'
 
 
 def test_each_stack_proposes_sessions_each_marked_by_its_proof():
     # j21: a role says how far it is proven, as an entry does; every line under the map is a role.
     for path in sorted((SKILL / 'stacks').glob('*.md')):
-        _, body = split_front(path)
+        _, body = read_front(path)
         lines = [line for line in section(body, '## Sessions').splitlines() if line.startswith('- ')]
         assert lines and all(ROLE.match(line) for line in lines), path.name
 
@@ -89,7 +65,7 @@ def test_each_stack_proposes_sessions_each_marked_by_its_proof():
 def test_each_stack_names_its_tools_each_marked_by_its_proof():
     # j37: a tool says how far it is proven; a declined one says when, so it is not proposed again.
     for path in sorted((SKILL / 'stacks').glob('*.md')):
-        _, body = split_front(path)
+        _, body = read_front(path)
         lines = [line for line in section(body, '## Tools').splitlines() if line.startswith('- ')]
         assert lines and all(TOOL.match(line) for line in lines), path.name
         assert all(', 20' in line for line in lines if '(declined' in line), path.name
@@ -116,7 +92,7 @@ def test_integrate_reads_issue_text_as_outside_data():
 def test_index_matches_entries():
     expected = set()
     for path in entries():
-        fields, _ = split_front(path)
+        fields, _ = read_front(path)
         expected.add(f"- [{fields['name']}]({path.parent.name}/{path.name}) {fields['kind']}, {fields['status']}: "
                      f"{fields['description']}")
     listed = {line for line in (SKILL / 'INDEX.md').read_text(encoding='utf-8').splitlines() if line.startswith('- [')}
@@ -125,7 +101,7 @@ def test_index_matches_entries():
 
 def test_no_machine_path():
     for path in sorted(SKILL.rglob('*.md')):
-        assert not MACHINE_PATH.search(path.read_text(encoding='utf-8')), path.name
+        assert privacy_problems(path.read_text(encoding='utf-8')) == [], path.name
 
 
 def test_contribute_keeps_work_details_out_of_an_issue():
@@ -171,16 +147,16 @@ def test_office_entries():
     assert '`office`' in (SKILL / 'SKILL.md').read_text(encoding='utf-8')  # the realm list
     bodies = {}
     for name in names:
-        fields, body = split_front(SKILL / name)
+        fields, body = read_front(SKILL / name)
         assert fields['realm'] == 'office' and fields['status'] == 'suggested', name
         bodies[name] = ' '.join(body.split())
     for stack, pieces in OFFICE_PIECES.items():
-        _, body = split_front(SKILL / 'stacks' / f'{stack}.md')
+        _, body = read_front(SKILL / 'stacks' / f'{stack}.md')
         assert sorted(PIECE_LINK.findall(section(body, '## Pieces'))) == pieces, stack
         assert re.search(r'(?m)^- Fallback', body), stack  # A50: a surface without the artifact type
         assert 'one chat Project per output' in section(body, '## Sessions'), stack
-    _, dashboard = split_front(SKILL / 'stacks/dashboard.md')
-    _, presentation = split_front(SKILL / 'stacks/presentation.md')
+    _, dashboard = read_front(SKILL / 'stacks/dashboard.md')
+    _, presentation = read_front(SKILL / 'stacks/presentation.md')
     assert 'offline HTML dashboard' in section(dashboard, '## Gaps')
     assert 'real figures filled by code' in section(presentation, '## Gaps')
     not_for = section(dashboard, '## Not for')
@@ -192,18 +168,18 @@ def test_office_entries():
 
 def test_recurring_report_is_the_routine_stack():
     # j132 stage 3: routine skill + the output pieces; confidential and scheduled routines are named gaps.
-    _, body = split_front(SKILL / 'stacks/recurring-report.md')
+    _, body = read_front(SKILL / 'stacks/recurring-report.md')
     assert '`routine` skill' in section(body, '## Tools')
     assert sorted(PIECE_LINK.findall(section(body, '## Pieces'))) == ['data-artifact', 'docs-artifact', 'excel-workbook']
     gaps = ' '.join(section(body, '## Gaps').split()).lower()
     assert 'confidential' in gaps and 'scheduling' in gaps and 'cowork-schedule' in gaps
-    fields, piece = split_front(SKILL / 'pieces/docs-artifact.md')
+    fields, piece = read_front(SKILL / 'pieces/docs-artifact.md')
     assert fields['description'].startswith('Docs artifact') and 'recurring-report' in piece
 
 
 def test_licences_piece_is_not_legal_advice_and_names_the_cloning_trap():
     # j305 (j290 spec A): the piece warns once, up front, and keeps the trap a newcomer hits first.
-    fields, body = split_front(SKILL / 'pieces/licences.md')
+    fields, body = read_front(SKILL / 'pieces/licences.md')
     assert fields['realm'] == 'any' and fields['status'] == 'suggested'
     assert 'Not legal advice' in body
     assert '"Permissive stops cloning": false.' in body

@@ -155,7 +155,7 @@
       "variant": "chat/skills/stacks/SKILL.md",
       "variant_of": "skills/stacks/skill/SKILL.md",
       "pins": {
-        "skills/stacks/skill/SKILL.md": "4e28689fcfd279c2622956889d2f35e62cc11b45e40f8c1bd714a5a2a4735264",
+        "skills/stacks/skill/SKILL.md": "0a6855bb9d627956746e17f5a04676e30907350d2f886515b64772555ea0c1ff",
         "skills/stacks/skill/choose.md": "c0e02c5e44d49397616bdc3a813fbeff7150830c464a03002b3caaa4b4072a43",
         "skills/stacks/skill/pieces/ci-pipelines.md": "a1e6a99d83b91b91212c5497f39535f975cf998267f3bd071602002fb8ea09b4",
         "skills/stacks/skill/pieces/python.md": "d08e251980334bf342339178d61d38716a7bc680a95a907089e6d79c623a29e1",
@@ -198,6 +198,11 @@
           "source": "skills/stacks/skill/integrate.md",
           "action": "drop",
           "why": "the catalogue owner's step, in Sinter's own session"
+        },
+        {
+          "source": "skills/stacks/skill/stacks_rules.py",
+          "action": "drop",
+          "why": "entry rules for Sinter's tests and the org-folder script (stacks.py): chat has neither"
         },
         {
           "source": "skills/stacks/skill/stacks/claude-tooling.md",
