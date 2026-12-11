@@ -1,6 +1,6 @@
 ---
 name: toolbox
-description: "Outside tools per project: binary, APK or firmware without source -> REA; drive a web page -> Playwright CLI; Claude Code automations -> claude-code-setup; HTML diagram -> archify; isometric figure -> anatomy; page that must not look AI-made -> Hallmark; Blender checks, exports -> blender-skills."
+description: "Outside tools per project: binary, APK, firmware, no source -> REA; drive a web page -> Playwright CLI; Claude Code automations -> claude-code-setup; code diagram -> archify; branded diagram -> diagram-design; isometric figure -> anatomy; non-AI-looking page -> Hallmark; Blender -> blender-skills."
 ---
 
 # toolbox: outside tools, proposed when the work needs one
@@ -14,6 +14,7 @@ Sinter lists it so a session that meets the need proposes it. Installing one is 
 | Playwright CLI | the session must see or work a web page itself (click, screenshot, console, network, record a test) | [tools/playwright-cli.md](tools/playwright-cli.md) |
 | claude-code-setup | which Claude Code automations suit a codebase Sinter did not start | [tools/claude-code-setup.md](tools/claude-code-setup.md) |
 | archify | a diagram or one-page explainer the user will open, keep or send | [tools/archify.md](tools/archify.md) |
+| diagram-design | a polished diagram or editorial chart in a brand's look (Gantt, Wardley map, journey, org chart and dozens more) as one HTML/SVG file for a document, slide or print, or a draw.io, Mermaid, Excalidraw or PlantUML file redrawn; Python, no Node | [tools/diagram-design.md](tools/diagram-design.md) |
 | anatomy | an illustrated isometric figure (interactive SVG, or a printed sheet) that explains a technical idea as a physical object, when hours of work are wanted | [tools/anatomy.md](tools/anatomy.md) |
 | Hallmark | a web page built, redesigned or audited against AI-looking design, with Node | [tools/hallmark.md](tools/hallmark.md) |
 | blender-skills | a project makes or checks 3D assets in Blender with no pipeline of its own: headless scripts, mesh checks before delivery, exports to Unreal, Unity, Godot, Roblox or the web | [tools/blender-skills.md](tools/blender-skills.md) |

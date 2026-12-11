@@ -16,8 +16,9 @@ diagram must match the code (it reads the repo and its checks fail on what it ca
 
 ## Not for
 
-A dashboard (archify's own rule). A page to publish on claude.ai: the Artifact tool. A diagram inside a markdown
-document that must diff in git: Mermaid text in the document. A quick answer in chat. A page nobody asked for: from
+A dashboard (archify's own rule). A diagram in a brand's look, a type it lacks (Gantt, Wardley map, journey, org
+chart) or a redrawn draw.io, Excalidraw or PlantUML file, not tied to the code: diagram-design. A page to publish on
+claude.ai: the Artifact tool. A diagram inside a markdown document that must diff in git: Mermaid text in the document. A quick answer in chat. A page nobody asked for: from
 3.3 its default explainer mode, `proactive`, makes one unasked for a complex flow, diagnosis, comparison, report or
 plan; Setup's rules line sets `on-demand` (pages only on request). Never `always-on`.
 

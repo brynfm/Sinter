@@ -16,7 +16,7 @@ Start this routine by hand each time. Never set it to run on a schedule.
 ## Steps
 
 1. In the Sinter folder, run `python sinter.py packs`: it lists each vetted copy under third-party/ as current or behind.
-2. For each toolbox tool (skills/toolbox/skill/tools/: anatomy, archify, hallmark, playwright-cli, rea), read the version or commit its page names and the newest release or commit upstream (`gh api repos/<owner>/<repo>/releases/latest`; Hallmark and anatomy: `commits/HEAD` against the pinned commit).
+2. For each toolbox tool (skills/toolbox/skill/tools/: anatomy, archify, diagram-design, hallmark, playwright-cli, rea), read the version or commit its page names and the newest release or commit upstream (`gh api repos/<owner>/<repo>/releases/latest`; Hallmark, anatomy and diagram-design: `commits/HEAD` against the pinned commit).
 3. Each source that moved: fetch the new version into its own new empty folder outside Sinter, never run anything from it, and read the change between the old and new version.
 4. Safety read of every changed line: new network calls, child processes, writes outside the project, install or lifecycle scripts, telemetry, hidden text, instructions steering the agent to settings, hooks, credentials or sending data out. Verdict pass (with any limits) or fail with the lines. Fail: Sinter stays on the old version.
 5. Impact: search Sinter for every command, flag, file and sentence the change renamed, removed or changed in meaning; adapt Sinter's copy, its notes or its callers. Record a Sinter change kept on top of an outside copy under that copy's SOURCE.md "Local changes".
