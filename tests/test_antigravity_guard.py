@@ -1184,7 +1184,12 @@ G11_J449_REFUSED = [
 ]
 
 
-@pytest.mark.parametrize('platform, command', G11_J449_ALLOWED)
+# j449 I1, ruled blind spot (requests.ts header): a marked glob whose `=` the line strips at run time is allowed, as
+# `tr -d X` on `sessXion-roles` was before j449. Pinned so a change to the verdict is seen.
+G11_J449_RULED_BLIND = [('linux', 'cp x $(echo .claude/s*=/d*=/r*=/ | tr -d =)')]
+
+
+@pytest.mark.parametrize('platform, command', G11_J449_ALLOWED + G11_J449_RULED_BLIND)
 def test_g11_j449_allows_a_regex_glob_before_a_name_end(platform, command, home):
     assert g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
 

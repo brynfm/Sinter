@@ -520,7 +520,14 @@ const J449_REFUSED: Case[] = [
   [`python -c "m = {'.claude/s*': 'dashboard'}; w(m)"`], // a string ends before `:`: its glob still counts
 ]
 
+// j449 I1, ruled blind spot (header): a marked glob whose `=` the line strips at run time is allowed, as `tr -d X` on
+// `sessXion-roles` was before j449. Pinned so a change to the verdict is seen.
+const J449_RULED_BLIND: Case[] = [['cp x $(echo .claude/s*=/d*=/r*=/ | tr -d =)']]
+
 describe('G11 (j449): a regex glob before `=` or `:` is no folder name', () => {
+  for (const item of J449_RULED_BLIND) {
+    test(`allows (ruled blind spot) ${JSON.stringify(item)}`, async () => expect(await judgedCase(item)).toBeNull())
+  }
   for (const item of J449_ALLOWED) {
     test(`allows ${JSON.stringify(item)}`, async () => expect(await judgedCase(item)).toBeNull())
   }

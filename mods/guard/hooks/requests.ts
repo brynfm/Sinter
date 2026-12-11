@@ -36,8 +36,10 @@
 // name's letter before a separator, quote or blank (`\s*)`, `'\s*'`, `\d*\r*`) in any line but a plain read: a
 // program may expand a quoted glob (`find -path '*/s*/dashboard/*'`, Python's glob, PowerShell's -Path).
 // Blind spot, ruled (U1-U6 re-review): paths built at run time beyond these forms (string joins naming no
-// `session-roles`, a variable holding the whole path, a script file), a budget's words built at run time. Since
-// j438 no request file sets a cap: the folder clauses guard no money path (narrowing them: follow-up job).
+// `session-roles`, a variable holding the whole path, a script file), a budget's words built at run time, a glob
+// right before `=` or `:` that the line strips at run time (j449 I1: `cp x $(echo .claude/s*=/d*=/r*=/ | tr -d =)`,
+// `${q%=}`; as `tr -d X` on `sessXion-roles` before j449). Since j438 no request file sets a cap: the folder clauses
+// guard no money path (narrowing them: follow-up job).
 // Pi's budget file (j437): `{pi_state}/models.json` holds each provider's paid monthly cap. {pi_state}: env
 // SINTER_PI_STATE, else %LOCALAPPDATA%/sinter/pi (Windows), else ~/.local/state/sinter/pi (outside_hook_core.py
 // pi_state_dir); an old install's `cide` folder counts too. Pi's own models.json in its agent folder
