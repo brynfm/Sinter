@@ -394,6 +394,11 @@ def test_install_and_status_refuse_a_relative_config_dir_reading_paths_does_not(
     assert code == 1 and "CLAUDE_CONFIG_DIR is '~/.claude'" in out and 'Nothing was written' in out
     code, out = world.run('status')
     assert code == 1 and 'CLAUDE_CONFIG_DIR' in out
+    ag_record = world.home / '.gemini' / 'sinter' / 'installed.json'  # Claude's record unseen: never fall to Antigravity
+    ag_record.parent.mkdir(parents=True)
+    ag_record.write_text('{"machine": "home", "files": {}}', encoding='utf-8')
+    code, out = world.run('status')
+    assert code == 1 and 'CLAUDE_CONFIG_DIR' in out
     assert config.harness_dirs(world.env, config.CLAUDE)[0] == Path('~/.claude')  # reading paths never refuses
     assert not (tmp_path / '~').exists()
 

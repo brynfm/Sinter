@@ -291,8 +291,9 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
     old_line = False  # status, uninstall's plan on an old install: its lines first (OLD_INSTALL_LINE, half runs)
     try:
         choice = config.select_harness(getattr(args, 'harness', None), env)
-        if choice.name == config.CLAUDE and args.command in CONFIG_COMMANDS:
-            config.require_absolute_config(env)  # j462: Claude Code uses it as written; never guess another folder
+        if args.command in CONFIG_COMMANDS and getattr(args, 'harness', None) != config.ANTIGRAVITY:
+            # j462: Claude Code uses it as written; a relative one also hides Claude's record from select_harness
+            config.require_absolute_config(env)
         old = old_install.find(env, choice.name)  # I-6, rev 4.2 I-1: not migrated, or a migrate stopped half way
         if old is not None and old_install.refuses(args.command, getattr(args, 'apply', False)):
             raise config.Refusal(old.refusal(args.command))
