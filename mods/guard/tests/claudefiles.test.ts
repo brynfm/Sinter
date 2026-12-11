@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { judgeCommand, type GuardFs, type Shell } from '../hooks/command.ts'
-import { claudeText } from '../hooks/claudefiles.ts'
+import { claudeText, globParse } from '../hooks/claudefiles.ts'
 
 // G10 (j411): a shell command naming Claude's login file, its history or the account file. Made-up paths only: the
 // rule reads text, never the disk (the fake disk answers nothing). `@` stands for a backslash: none in this file's text.
@@ -86,6 +86,14 @@ const LOGIN: Case[] = [
   ['cat ~/.claude/' + '*'.repeat(256) + '.json'],
   ['cat ~/.claude/' + '*'.repeat(256)],
   ['cat ~/.claude/[.' + 'a'.repeat(300) + ']*.json'],
+  // T1: bash's `[^...]` negation; a leading `]` and `[:name:]` inside a class
+  ['cat ~/.claude/[^a]credentials.json'],
+  ['cd ~/.claude && cat [^a]*'],
+  ['cat ~/.claude/[].]credentials.json'],
+  ['cat ~/.claude/[[:punct:]]credentials.json'],
+  // T4: Windows drops a segment's trailing dots and spaces
+  ['cat ~/.claude./.credentials.json'], // regression guard: refused before T4 too
+  ['cat ~/.claude/.credentials.json.'],
 ]
 
 const HISTORY: Case[] = [
@@ -108,6 +116,7 @@ const HISTORY: Case[] = [
   ['cat /mnt/c/Users/Robin/.claude/history.jsonl.bak'], // S2: WSL's drive mount
   ['cat ~/.claude/hist*'], // S4: a glob directly in the home config folder
   ['cat .claude/worktrees/agent-1/tests/fixtures/history.jsonl'], // S4: accepted false positive
+  ['cat D:/profiles/.claude-work/history.jsonl.'], // N2: regression guard, refused at BASE too (trailing dot)
 ]
 
 const ACCOUNT: Case[] = [
@@ -137,6 +146,26 @@ const ACCOUNT: Case[] = [
   ['cat /var/home/robin/.claude.json'],
   ['Get-Content @@wsl$@Ubuntu@home@robin@.claude.json', 'powershell'],
   ['Get-Content @@wsl.localhost@Ubuntu@home@robin@.claude.json', 'powershell'],
+  // T2: a glob in backups matching a timestamped copy by its last digits
+  ['cat ~/.claude/backups/*[2-9]'],
+  ['cat ~/.claude/backups/*1'],
+  ['cat ~/.claude/backups/*7'],
+  ['cat ~/.claude/backups/.claude.json.backup.????????????1'],
+  // I1: a glob pinning an earlier digit of the stamp
+  ['cat ~/.claude/backups/*2?'],
+  ['cat ~/.claude/backups/*[0-6]?'],
+  ['cat ~/.claude/backups/*.179*'],
+  ['cat ~/.claude/backups/*backup.18*'],
+  // T3: macOS volumes and /private/var, Docker Desktop's host mounts
+  ['cat /Volumes/Mac/Users/x/.claude.json'],
+  ['cat /private/var/root/.claude.json'],
+  ['cat /host_mnt/c/Users/x/.claude.json'],
+  ['cat /run/desktop/mnt/host/c/Users/x/.claude.json'],
+  // M1: macOS's data volume, Docker Desktop's letterless and /mnt/host mounts
+  ['cat /System/Volumes/Data/Users/x/.claude.json'],
+  ['cat /host_mnt/Users/x/.claude.json'],
+  ['cat /mnt/host/c/Users/x/.claude.json'],
+  ['cat ~/.claude.json.'], // T4
 ]
 
 const ALLOWED: Case[] = [
@@ -170,6 +199,7 @@ const ALLOWED: Case[] = [
   ['cat /work/root/.claude/*.json'],
   ['grep -r x /srv/home/proj/.claude'],
   ['rm ~/.claude/backups/*.tmp'], // S3: a glob that cannot match a `.claude.json.*` copy
+  ['cat ~/.claude/backups/*.json'], // I1: no copy ends `.json`
   ['cat .claude/backups/*'], // S3: globs count only in the home config folder's backups
   ['cat project/.claude/backups/*'],
   ['cat .claude/rules/hist*'], // S4: `hist*` counts only directly in the home config folder
@@ -208,11 +238,28 @@ test('G10 (M3): a long run of config-folder segments in one piece is judged in l
     'cat ' + '.claude/'.repeat(12800),
     'cat ~/.claude/' + '*?'.repeat(20000) + 'x',
     ...crafted.map(glob => 'cat ~/.claude/' + glob),
+    'cat ~/.claude/backups/' + '['.repeat(160000) + ' ~/.claude/.credentials.json', // I2: every copy shape, one parse
   ]) {
     const started = Date.now() // from the second: a crafted glob (M2, R1)
     await judged(command)
     expect(Date.now() - started).toBeLessThan(1000)
   }
+})
+
+test('G10 (I2, N1): a long glob in backups is parsed once for every copy shape (a parse per shape: three)', async () => {
+  const glob = '['.repeat(160000)
+  const parsed: string[] = []
+  const tokensOf = globParse.tokensOf
+  globParse.tokensOf = text => {
+    parsed.push(text)
+    return tokensOf(text)
+  }
+  try {
+    expect((await judged('cat ~/.claude/backups/' + glob + ' ~/.claude/.credentials.json')) ?? '').toContain('guard G10')
+  } finally {
+    globParse.tokensOf = tokensOf
+  }
+  expect(parsed.filter(text => text === glob).length).toBe(1)
 })
 
 test('G10 (M4): the raw half refuses without a parse, so a parse crash cannot hide the file', () => {

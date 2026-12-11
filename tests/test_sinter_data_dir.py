@@ -25,6 +25,7 @@ STATE_COPIES = (SCRIPTS[0], SCRIPTS[1], SCRIPTS[2], SESSIONS_STATE,
                 ROOT / 'hooks' / 'compact-handoff.py', ROOT / 'hooks' / 'knowledge-nudge.py',
                 ROOT / 'skills' / 'token-audit' / 'skill' / 'audit.py',
                 ROOT / 'skills' / 'design-systems' / 'skill' / 'design_system_core.py',
+                ROOT / 'skills' / 'stacks' / 'skill' / 'stacks.py',
                 ROOT / 'harness' / 'antigravity' / 'guard.py', OUTSIDE_HOOK_CORE)  # ag_hook imports the core's (j361)
 ENV_COPIES = (ROOT / 'skills' / 'testing' / 'skill' / 'testing_argv.py', SCRIPTS[1], SCRIPTS[2], SESSIONS_STATE,
               OUTSIDE_HOOK_CORE)

@@ -427,7 +427,8 @@ resource "coder_agent" "main" {
   env = {
     SINTER_URL = "<this repository's git URL>"
     SINTER_REF = "<the full 40-character commit id>"
-    # CLAUDE_CONFIG_DIR = "<folder>"  only if the workspaces use one
+    # SINTER_ORG_STACKS = "~/<org-stacks folder>"  only for your organisation's own stacks (below)
+    # CLAUDE_CONFIG_DIR = "<absolute folder>"  only if the workspaces use one; no ~ (not expanded)
   }
 }
 ```
@@ -457,6 +458,11 @@ output names the file and both ways to resolve it), when the clone holds uncommi
 check after writing fails. If the fetch fails, a pinned workspace installs only the pinned commit, and only when the
 clone already has it. A workspace following main installs the copy it already has. On the first start the editor may
 not be installed yet, and the extensions then arrive on the next start.
+
+To give the workspaces your organisation's own stacks, clone the repository that holds them with a second `coder_script`
+(set `start_blocks_login = true`, since a session that starts before the clone finishes sees only Sinter's stacks), and set `SINTER_ORG_STACKS` on the agent to the clone, written as `~/<folder>` so one
+value works everywhere. A private repository clones through Coder's external auth, and the URL follows the same rules as
+`SINTER_URL`. The admin kit's README.md ("Organisation stacks") has the folder layout and a starter folder.
 
 Claude Code itself comes from the template's claude-code module. Give it a dedicated, empty projects folder as
 `workdir`, never the home folder or the Sinter clone. The module marks that folder as trusted, and any repository cloned

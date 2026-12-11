@@ -1,5 +1,5 @@
 // The guard (design §4): refuses shell commands (SHELL_TOOLS: Bash, PowerShell, Monitor) that break the shared-tree
-// rules, and a file tool's write into a board's request folder (G11, requests.ts). The judgement is command.ts (pure, given a disk; the Pi extension runs copies of it); this file wires it to
+// rules, and a file tool's write into a board's request folder or to Pi's budget file (G11, requests.ts). The judgement is command.ts (pure, given a disk; the Pi extension runs copies of it); this file wires it to
 // the engine: the session's folder, home, the disk, the error log. A disk it cannot read lets the command through; a
 // crash in its own check refuses the command (crash.ts, j112). Either leaves a line in the error log.
 
@@ -90,7 +90,9 @@ const FILE_TOOLS = [
 const writeVerdict = async ($: EngineInterface, path: string): Promise<string | null> => {
   try {
     const cwd = await $.session.cwd().catch(() => null)
-    return judgeWrite(cwd, await rawHome($).catch(() => undefined), path)
+    // command.ts PI_STATE_ENV, spelled out: the kit takes only a literal name (it lists the variables a module reads).
+    const piState = await $.env.get('SINTER_PI_STATE').catch(() => undefined)
+    return judgeWrite(cwd, await rawHome($).catch(() => undefined), path, piState)
   } catch {
     return null
   }

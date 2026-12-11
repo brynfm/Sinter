@@ -60,11 +60,12 @@ G5_DENIED = [
     'grep -r foo /', 'grep -rn foo /', 'grep -R foo ~', 'grep --recursive foo ~', 'egrep -r foo /', 'zgrep -r foo /',
     'rg foo /', 'rg foo ~', 'rg --files /', 'rg -e foo /', 'fd x /', 'fdfind x /', 'du /', 'du -sh /', 'tree ~',
     'tree /', 'ls; find / -name x', 'find / 2>/dev/null', 'find / 2>&1 | head',
+    'ls -R /', 'ls -lR ~', 'ls --recursive /',  # j439 M4
 ]
 # drivesearch.test.ts:78-102
 G5_ALLOWED = [
     'find . -name x', 'find -name x', 'find ../other -name x', 'find / -maxdepth 2 -name x', 'find / -maxdepth 3 -name x',
-    'ls /', 'ls -R .', 'grep foo /etc/hosts', 'grep foo /', 'grep -r / src', 'rg / src', 'rg foo',
+    'ls /', 'ls -R .', 'ls -l /', 'ls -r /', 'grep foo /etc/hosts', 'grep foo /', 'grep -r / src', 'rg / src', 'rg foo',
     'rg -g "*.ts" foo src', 'fd / src', 'du -sh build', 'du -sh /tmp/x', 'cat /', 'git log --grep / -- .',
     'echo hi > /tmp/x', 'ls 2>/dev/null', 'find /etc -name x',
     'find / -maxdepth 2 > out.txt', 'find ~ -maxdepth 1 >/dev/null', 'find / -maxdepth 2 2>/dev/null',  # T3-M1
@@ -611,6 +612,11 @@ G10_LOGIN = [
     'cat /home/robin/.claude/.credentials.json', 'cat C:/Users/Robin/.claude/.credentials.json',  # R4
     # S1: a long glob is matched whole, never skipped
     'cat ~/.claude/' + '*' * 256 + '.json', 'cat ~/.claude/' + '*' * 256, 'cat ~/.claude/[.' + 'a' * 300 + ']*.json',
+    # T1: bash's `[^...]` negation; a leading `]` and `[:name:]` inside a class
+    'cat ~/.claude/[^a]credentials.json', 'cd ~/.claude && cat [^a]*', 'cat ~/.claude/[].]credentials.json',
+    'cat ~/.claude/[[:punct:]]credentials.json',
+    'cat ~/.claude/.credentials.json.',  # T4: Windows drops trailing dots, spaces
+    'cat ~/.claude./.credentials.json',  # regression guard: refused before T4 too
 ]
 G10_HISTORY = [
     'tail -n 5 ~/.claude/history.jsonl', 'Get-Content ~@.claude@history.jsonl -Tail 3', 'cat ~/.claude/history*',
@@ -625,6 +631,7 @@ G10_HISTORY = [
     'cat /mnt/c/Users/Robin/.claude/history.jsonl.bak',  # S2: WSL's drive mount
     'cat ~/.claude/hist*',  # S4: a glob directly in the home config folder
     'cat .claude/worktrees/agent-1/tests/fixtures/history.jsonl',  # S4: accepted false positive
+    'cat D:/profiles/.claude-work/history.jsonl.',  # N2: regression guard, refused at BASE too (trailing dot)
 ]
 G10_ACCOUNT = [
     'cat ~/.claude.json', 'jq .oauthAccount $HOME/.claude.json', 'Get-Content $env:USERPROFILE@.claude.json',
@@ -639,6 +646,19 @@ G10_ACCOUNT = [
     'cat /mnt/c/Users/Robin/.claude.json', 'cat /cygdrive/c/Users/Robin/.claude.json', 'cat /mnt/d/home/robin/.claude.json',
     'cat /var/home/robin/.claude.json', 'Get-Content @@wsl$@Ubuntu@home@robin@.claude.json',
     'Get-Content @@wsl.localhost@Ubuntu@home@robin@.claude.json',
+    # T2: a glob in backups matching a timestamped copy by its last digits
+    'cat ~/.claude/backups/*[2-9]', 'cat ~/.claude/backups/*1', 'cat ~/.claude/backups/*7',
+    'cat ~/.claude/backups/.claude.json.backup.????????????1',
+    # I1: a glob pinning an earlier digit of the stamp
+    'cat ~/.claude/backups/*2?', 'cat ~/.claude/backups/*[0-6]?', 'cat ~/.claude/backups/*.179*',
+    'cat ~/.claude/backups/*backup.18*',
+    # T3: macOS volumes and /private/var, Docker Desktop's host mounts
+    'cat /Volumes/Mac/Users/x/.claude.json', 'cat /private/var/root/.claude.json', 'cat /host_mnt/c/Users/x/.claude.json',
+    'cat /run/desktop/mnt/host/c/Users/x/.claude.json',
+    # M1: macOS's data volume, Docker Desktop's letterless and /mnt/host mounts
+    'cat /System/Volumes/Data/Users/x/.claude.json', 'cat /host_mnt/Users/x/.claude.json',
+    'cat /mnt/host/c/Users/x/.claude.json',
+    'cat ~/.claude.json.',  # T4
 ]
 G10_ALLOWED = [
     'cat docs/history-notes.md', 'cat history.md', 'cat ~/history-notes.md', 'cat config/.credentials.json.example',
@@ -655,6 +675,7 @@ G10_ALLOWED = [
     'cat /srv/home/proj/.claude/*.json', 'cat /work/root/.claude/*.json',  # R4: `home` inside a path is no home
     'grep -r x /srv/home/proj/.claude',
     'rm ~/.claude/backups/*.tmp',  # S3: a glob that cannot match a `.claude.json.*` copy
+    'cat ~/.claude/backups/*.json',  # I1: no copy ends `.json`
     'cat .claude/backups/*', 'cat project/.claude/backups/*',  # S3: globs only in the home config folder's backups
     'cat .claude/rules/hist*', 'cat ~/.claude/rules/histo*.md',  # S4: `hist*` only directly in the home config folder
 ]
@@ -718,6 +739,20 @@ def test_g10_m3_long_config_runs_are_linear(platform, home):
         started = time.perf_counter()
         g10(command, home, platform)
         assert time.perf_counter() - started < 1, command[:30]
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_i2_a_long_glob_in_backups_is_parsed_once(platform, home, monkeypatch):
+    """I2, N1: every copy shape tested on one parse of the glob (a parse per copy shape: three); still fast."""
+    glob = '[' * 160000
+    parsed = []
+    tokens_of = guard._tokens_of
+    g10_names = guard.claude_file.__globals__  # guard_claudefiles.py's (j436): where _glob_matches_any looks it up
+    monkeypatch.setitem(g10_names, '_tokens_of', lambda text: parsed.append(text) or tokens_of(text))
+    started = time.perf_counter()
+    said = g10('cat ~/.claude/backups/' + glob + ' ~/.claude/.credentials.json', home, platform) or ''
+    assert time.perf_counter() - started < 1 and 'guard G10' in said
+    assert [text for text in parsed if text == glob] == [glob]
 
 
 def test_g10_m4_raw_half_denies_without_the_windows_dialect(home, monkeypatch):
@@ -1128,6 +1163,41 @@ def test_g11_fix_6_refuses(command, platform, home):
 def test_g11_fix_6_allows(command, platform, home):
     assert judged_raw(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
 
+
+
+# j449 (requests.ts globsBeforeStopsMarked): a glob right before `=` or `:` names no folder (a regex's `@s*=`); one
+# ending at a quote, a separator or a blank still counts (find -path, Python's glob, PowerShell's -Path expand it).
+G11_J449_ALLOWED = [
+    ('linux', 'cat > "$TEMP/scratch/cmp.py" <<\'EOF\'\n'
+              "import re\nprint(re.findall(r'INSET_CM@s*=', open('x').read()))\nEOF"),
+    ('win32', 'python "C:@Users@Robin@AppData@Local@Temp@scratch@cmp.py"; '
+              "Select-String -Path Scripts@py@kit_plans.py -Pattern 'INSET_CM@s*='"),
+    ('linux', 'grep -n "KIT_A@s*=" -A16 Scripts/py/layout.py; grep -n "def _store@|def _block" Scripts/py/layout.py'),
+    ('linux', 'sed -E "s/^@s*name@s*:/name:/" a.yml > b.yml'),
+]
+G11_J449_REFUSED = [
+    ('linux', "find . -path '*/s*/dashboard/*' -exec cp x {} +"),  # a quoted glob find expands
+    ('linux', 'cp x .claude/s*/dashboard/*/a.json'),  # an unquoted glob reaching the folder
+    ('win32', 'Copy-Item x .claude@s*@dashboard@$name'),  # a backslash path, a variable for the last name
+    ('win32', 'Set-Content -Path:.claude@s*@dashboard@*@a.json 1'),  # a glob after `:` starts a path
+    ('linux', '''python -c "m = {'.claude/s*': 'dashboard'}; w(m)"'''),  # a string ends before `:`: its glob counts
+]
+
+
+# j449 I1, ruled blind spot (requests.ts header): a marked glob whose `=` the line strips at run time is allowed, as
+# `tr -d X` on `sessXion-roles` was before j449. Pinned so a change to the verdict is seen.
+G11_J449_RULED_BLIND = [('linux', 'cp x $(echo .claude/s*=/d*=/r*=/ | tr -d =)')]
+
+
+@pytest.mark.parametrize('platform, command', G11_J449_ALLOWED + G11_J449_RULED_BLIND)
+def test_g11_j449_allows_a_regex_glob_before_a_name_end(platform, command, home):
+    assert g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
+
+
+@pytest.mark.parametrize('platform, command', G11_J449_REFUSED)
+def test_g11_j449_still_refuses_a_glob_that_can_be_the_folder(platform, command, home):
+    said = g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
+    assert 'guard G11' in said and 'request folder' in said, said
 
 # --- j396 M6: an exception in G5 never skips the other rules ---
 

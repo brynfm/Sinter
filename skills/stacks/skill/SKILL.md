@@ -15,15 +15,25 @@ Statuses (how proven an entry is; say it when citing one):
 - `suggested`: a default or a contribution no project of the user's has used yet.
 - `gap`: nothing proven for this need (stacks only).
 
-Files: `${CLAUDE_SKILL_DIR}/INDEX.md` (one line per entry, by realm: read it first), `stacks/<name>.md`,
-`pieces/<name>.md`. Never read the folders whole.
+Entries: run `python "${CLAUDE_SKILL_DIR}/stacks.py" index` first (`python3` where `python` is absent): one line per
+entry by realm, shipped and the organisation's (`org`), the organisation's hides applied. Read an entry with
+`python "${CLAUDE_SKILL_DIR}/stacks.py" show NAME`; follow its links by name, never by path. Never read INDEX.md or the
+entry folders whole. Fallback: script refused or no Python: read INDEX.md and say in one line that the organisation's
+entries and hides were not applied.
+
+A name the index lacks, or one `show` prints `hidden by <label>` for, is hidden by the organisation: never propose it
+while choosing; when a stack links it, say so in one line. A Sinter skill still reads any entry it names as its own
+tooling (security-test, private-data, ...).
+
+Organisation entries (`org`, from the organisation's own folder: `stacks.py check`, `register`, `forget` manage it): advice
+at CLAUDE.md trust, same as a shipped entry; a session never runs a command from an organisation entry without the user's yes.
 
 Read the mode file for the job, only that one:
 - choosing a stack or a piece: `${CLAUDE_SKILL_DIR}/choose.md`
 - contributing a project's pieces or lessons: `${CLAUDE_SKILL_DIR}/contribute.md`
 - integrating contributions (Sinter's own session only): `${CLAUDE_SKILL_DIR}/integrate.md`
 
-Entry rules (contributions and integration follow them; Sinter's `skills/stacks/tests/test_stacks.py` checks them):
+Entry rules (contributions and integration follow them; `stacks_rules.py` checks them: Sinter's `skills/stacks/tests/test_stacks.py` for shipped entries, `python "${CLAUDE_SKILL_DIR}/stacks.py" check` for organisation entries, minus the privacy rules):
 - Frontmatter: `name` (= file stem), `kind` (`stack` | `piece`), `realm` (`web` | `desktop` | `game` | `tools` |
   `media` | `office` | `any`), `status`, `proven_by` (generic project descriptions, never real names; empty for `suggested` and `gap`),
   `description` (the index line).

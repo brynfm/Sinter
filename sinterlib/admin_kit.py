@@ -17,6 +17,7 @@ from sinterlib import doctor, pack, placeholders, process
 from sinterlib.config import Refusal, home_dir, posix
 
 TEXT = Path(__file__).parent / 'admin_kit_text'
+TEMPLATE = 'org-stacks-template'  # folder under admin_kit_text/, copied into the zip whole (j460)
 TEXT_FILES = ('README.md', 'REQUESTER.md', 'MODS.md', 'POLICY-EFFECTS.md')
 MARKETPLACE_FILE = 'mods/.claude-plugin/marketplace.json'
 DENY_SOURCE = 'machines/linux-sandbox.json'  # the machine list that holds Sinter's deny rules
@@ -79,7 +80,8 @@ def _permissions(sinter: Path, system: str) -> dict:
     deny = _kit_deny(deny, system)
     python = 'python' if system == 'windows' else 'python3'
     return {'permissions': {'allow': ['mcp__coordinator__sessions',
-                                      f'Bash({python} ~/.claude/skills/testing/testing.py *)'], 'deny': deny}}
+                                      f'Bash({python} ~/.claude/skills/testing/testing.py *)',
+                                      f'Bash({python} ~/.claude/skills/stacks/stacks.py *)'], 'deny': deny}}
 
 
 def _settings(market: dict, folder: str) -> tuple[dict, dict]:
@@ -161,12 +163,24 @@ def _sums(files: dict[str, bytes]) -> str:
     return ''.join(f'{hashlib.sha256(files[name]).hexdigest()}  {name}\n' for name in sorted(files))
 
 
+def _template_names() -> list[str]:
+    """TEMPLATE's files git tracks, relative to TEXT: an ignored or untracked file there (Thumbs.db, an editor's
+    swap file) passes build's change check, so listing the folder from disk would zip it."""
+    done = pack._git(TEXT, 'ls-files', '-z', '--', TEMPLATE)
+    names = sorted(name for name in done.stdout.split('\0') if name)
+    if done.returncode != 0 or not names:
+        raise Refusal(f'git lists no tracked files in {posix(TEXT / TEMPLATE)}: {done.stderr.strip()}')
+    return names
+
+
 def _contents(sinter: Path, stamp: str, claude: str | None) -> dict[str, bytes]:
     market = _marketplace(sinter)
     mods = _archive(sinter, market)
     files = {f'marketplace/{name}': data for name, data in mods.items()}
     for name in TEXT_FILES:
         files[name] = (TEXT / name).read_text(encoding='utf-8').replace('{{release}}', stamp).encode('utf-8')
+    for name in _template_names():  # the organisation's starter folder, as written, no {{release}}
+        files[name] = (TEXT / name).read_bytes()
     for system, folder in FOLDERS.items():
         main, allowlist = _settings(market, folder)
         files[f'settings/{system}/10-sinter-mods.json'] = (json.dumps(main, indent=2) + '\n').encode('utf-8')

@@ -12,9 +12,10 @@ import { driveTool } from './drivesearch.ts'
 import { sessionsMode } from './sessionsmode.ts'
 import { envForgery } from './envforge.ts'
 import { claudeText, claudeWords } from './claudefiles.ts'
-import { requestsFile, requestsLine } from './requests.ts'
+import { budgetFile, requestsFile, requestsLine } from './requests.ts'
 
 export { gitDirs } from './rules.ts'
+export { PI_STATE_ENV } from './requests.ts'
 export { parse, type Command, type Parsed, type Shell } from './shell.ts'
 
 export type FileKind = NonNullable<ReturnType<KindOf>>
@@ -183,11 +184,17 @@ export const judgeWalk = (
   }
 }
 
-// G11 for the file tools (Write, Edit, MultiEdit, NotebookEdit): a write into a board's request folder. Fails open on
-// any error, as judgeWalk.
-export const judgeWrite = (cwd: string | null, home: string | undefined, path: string): string | null => {
+// G11 for the file tools (Write, Edit, MultiEdit, NotebookEdit): a write into a board's request folder or to Pi's
+// budget file. piState: PI_STATE_ENV's value in the host's env. Fails open on any error, as judgeWalk.
+export const judgeWrite = (
+  cwd: string | null,
+  home: string | undefined,
+  path: string,
+  piState?: string | null,
+): string | null => {
   try {
-    return requestsFile(folder(cwd) ?? null, folder(home), path)
+    const at = folder(cwd) ?? null
+    return requestsFile(at, folder(home), path) ?? budgetFile(at, folder(home), path, piState)
   } catch {
     return null
   }

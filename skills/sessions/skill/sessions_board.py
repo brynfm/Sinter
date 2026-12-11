@@ -63,7 +63,7 @@ from sessions_outside_rows import AG_HEADING, ag_cells, ag_item
 from sessions_board_outside import pi_block, pi_items
 from sessions_day import (outside_places, _clearance_of, past_share, _place, _place_name, _releases, _spoken,
                           _started_today, weighted_used, _working)
-from sessions_reopen import _dashboard_json, reopen_failed, reopen_pending, reopen_refused
+from sessions_reopen import _dashboard_json, reopen_failed, reopen_pending, reopen_reasons
 from sessions_advance import _hand_releases, not_offered, place_holders, plan_not_running, _room
 from sessions_seen import read_seen
 from sessions_workload import (NO_WORK, _ids_of, open_me, open_me_text, ready_text, reopen_failed_text, session_work,
@@ -428,7 +428,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     empty = sum(1 for row in directory.running if row.empty)
     works = session_work(caller.root, directory, coordinator, now, files)
     failed = reopen_failed(caller.root, now)
-    refused = reopen_refused(root, caller.root, now)  # j427
+    refused = reopen_reasons(root, caller.root, now)  # j427; j445: a lapsed claim with none says so
     gone = [(entry, block) for entry in directory.dormant
             if (block := _board_gone_lines(entry, coordinator, files, works.get(entry.session_id, NO_WORK),
                                            entry.session_id in failed, refused.get(entry.session_id)))]
@@ -1177,7 +1177,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     data['raised'] = raised_data(root, caller.root, [job for job in data['jobs'] if not job['closedAt']])
     works = session_work(caller.root, directory, coordinator, now, files)  # j161: work, ready, open me, can close
     failed = reopen_failed(caller.root, now)  # j161 Part 2: the mod's record of reopens that did not start today
-    refused = reopen_refused(root, caller.root, now)  # j427: the extension's reason; the bar's beside reopenFailed
+    refused = reopen_reasons(root, caller.root, now)  # j427: the extension's reason (j445: or none given); bar's beside reopenFailed
     openings = read_openings(caller.root, now, directory.aliases)  # j404: each entry's parent and opened state
     data['staleJobs'] = len(stale_jobs(caller.root, directory, files, now, commits=False))  # j161 4c, mod: no copy
     if orphans := board_orphans(caller.root, directory):  # j219 M10: the key only when a merge left one

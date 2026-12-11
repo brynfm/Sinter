@@ -16,6 +16,7 @@ _spec = importlib.util.spec_from_file_location('guard', HARNESS / 'guard.py')
 guard = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(guard)
 BACKSLASH = chr(92)  # no backslash in this file's text (tool layers halve them)
+PARTS = ('guard_claudefiles.py', 'guard_requests.py')  # G10, G11 (j436): without one guard.py denies every call
 
 
 def payload(command):
@@ -40,14 +41,15 @@ def run_copy(tmp_path, names, stdin):
 
 
 def test_guard_without_its_windows_module_allows_and_exits_zero(tmp_path):
-    done = run_copy(tmp_path, ['guard.py'], json.dumps(payload('python')).encode())
+    done = run_copy(tmp_path, ['guard.py', *PARTS], json.dumps(payload('python')).encode())
     assert (done.returncode, done.stdout, done.stderr) == (0, b'', b'')
 
 
 def test_guard_with_a_broken_windows_module_allows_and_exits_zero(tmp_path):
     (tmp_path / 'scripts').mkdir()
     (tmp_path / 'scripts' / 'guard_windows.py').write_text('def broken(:\n', encoding='utf-8')
-    shutil.copyfile(HARNESS / 'guard.py', tmp_path / 'scripts' / 'guard.py')
+    for name in ('guard.py', *PARTS):
+        shutil.copyfile(HARNESS / name, tmp_path / 'scripts' / name)
     env = {**os.environ, 'HOME': str(tmp_path), 'USERPROFILE': str(tmp_path), 'PYTHONDONTWRITEBYTECODE': '1'}
     done = subprocess.run([sys.executable, str(tmp_path / 'scripts' / 'guard.py')],
                           input=json.dumps(payload('python')).encode(), capture_output=True, env=env, cwd=tmp_path,
@@ -56,15 +58,15 @@ def test_guard_with_a_broken_windows_module_allows_and_exits_zero(tmp_path):
 
 
 def test_guard_with_its_windows_module_denies(tmp_path):
-    done = run_copy(tmp_path, ['guard.py', 'guard_windows.py'], json.dumps(payload('python')).encode())
-    assert done.returncode == 0 and json.loads(done.stdout)['decision'] == 'deny', done
+    done = run_copy(tmp_path, ['guard.py', 'guard_windows.py', *PARTS], json.dumps(payload('python')).encode())
+    assert done.returncode == 0 and 'guard G1' in json.loads(done.stdout)['reason'], done
 
 
 def test_guard_loads_its_windows_module_by_path_not_the_cwd(tmp_path):
     """A workspace holding its own guard_windows.py never stands in for the plugin's."""
     (tmp_path / 'guard_windows.py').write_text('raise SystemExit(3)\n', encoding='utf-8')
-    done = run_copy(tmp_path, ['guard.py', 'guard_windows.py'], json.dumps(payload('python')).encode())
-    assert done.returncode == 0 and json.loads(done.stdout)['decision'] == 'deny', done
+    done = run_copy(tmp_path, ['guard.py', 'guard_windows.py', *PARTS], json.dumps(payload('python')).encode())
+    assert done.returncode == 0 and 'guard G1' in json.loads(done.stdout)['reason'], done
 
 
 def test_guard_under_isolated_python_loads_its_windows_module_and_no_planted_one(tmp_path):
@@ -73,7 +75,7 @@ def test_guard_under_isolated_python_loads_its_windows_module_and_no_planted_one
     PowerShell program; a json.py planted beside it, in the cwd and on PYTHONPATH never loads."""
     scripts = tmp_path / 'scripts'
     scripts.mkdir()
-    for name in ('guard.py', 'guard_windows.py'):
+    for name in ('guard.py', 'guard_windows.py', *PARTS):
         shutil.copyfile(HARNESS / name, scripts / name)
     marker = tmp_path / 'planted-ran.txt'
     planted = f"import pathlib\npathlib.Path({str(marker)!r}).write_text('ran')\nraise ImportError('planted json.py')\n"
@@ -235,7 +237,7 @@ MOD_POWERSHELL_REFUSED = [
     'cmd /c dir /s C:@*.py',
 ]
 MOD_POWERSHELL_ALLOWED = [
-    'Get-ChildItem C:@', 'gci -Recurse', 'gci -Recurse C:@Dev', 'gci -Recurse -Depth 2 C:@', 'gci -Recurse -Filter C:@ .',
+    'Get-ChildItem C:@', 'gci -Recurse', 'gci -Recurse C:@Dev', 'gci -Recurse -Depth 2 C:@',
     'dir /b C:@', 'find /c "text" notes.txt', 'where python', 'where.exe python', 'Get-ChildItem src@*.ts -Recurse',
     'gci -r *.ts',
 ]
@@ -336,3 +338,125 @@ def test_g5_cd_to_braced_home_is_home():
 def test_g5_follows_cd_inside_a_runners_program_on_posix():
     assert 'guard G5' in (verdict('bash -c "cd / && find . -name x"', 'linux') or '')
     assert verdict('bash -c "cd /home/u/proj && find . -name x"', 'linux') is None
+
+
+# --- j439: review Minors 1-4 of j396 (drivesearch.ts parity where shared) ---
+
+@pytest.mark.parametrize('command', ['gci -Depth:50 C:@', 'gci -depth:50 C:@', 'gci -De:9 C:@', 'gci -DEPT:4 C:/'])
+def test_g5_colon_depth_past_the_bound_refused(command):
+    """M1: `-Depth:N` is `-Depth N`."""
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') or ''), command
+
+
+@pytest.mark.parametrize('command', ['gci -Depth:2 C:@', 'gci -dep:3 C:@', 'gci -Recurse -Depth:1 C:@'])
+def test_g5_colon_depth_bounded_allowed(command):
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') is None, command
+
+
+@pytest.mark.parametrize('command', ['tree /?', 'dir /s /?', 'dir /s/?', 'where /r /?', 'tree /f /?', 'cmd /c "tree /?"'])
+def test_g5_help_at_the_home_cwd_allowed(command):
+    """M2: `/?` anywhere = help only, no root, so the home cwd is never walked."""
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') is None, command
+
+
+@pytest.mark.parametrize('command', ['tree', 'dir /s'])
+def test_g5_no_help_at_the_home_cwd_still_refused(command):
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') or ''), command
+
+
+@pytest.mark.parametrize('command', ['bash -c "tree /c/d"', 'tree /c/d'])
+def test_g5_slash_path_after_tree_is_a_path(command):
+    """M3: tree/where split glued switches only into their own known switches."""
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') is None, command
+
+
+@pytest.mark.parametrize('command', ['bash -c "ls -R /c"', 'bash -c "ls -lR /c"', 'bash -c "ls --recursive /c"'])
+def test_g5_git_bash_recursive_ls_refused(command):
+    """M4: the POSIX branch reads `ls -R` as a recursive search."""
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') or ''), command
+
+
+@pytest.mark.parametrize('command', ['bash -c "ls -l /c"', 'bash -c "ls -r /c"', 'bash -c "ls -R ."'])
+def test_g5_git_bash_plain_ls_allowed(command):
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') is None, command
+
+
+# --- j439 review round: I1-I2, M1-M4, POSIX dir parity ---
+
+@pytest.mark.parametrize('command', [
+    'dir -Recurse C:@ /?', 'dir -r C:@ -Include /?',  # I1: `/?` is a value in PowerShell, not help
+    'bash -c "dir -R /c /?"',  # I1: in Git Bash `/?` is a path
+    'gci -Depth: 50 C:@',  # I2: a blank colon value takes the next word
+    'gci -Recurse -Path:C:@', 'gci -Recurse -LiteralPath:C:@', 'gci -Depth:50 -Path:C:@', 'gci -Recurse -Path: C:@',
+    'gci -r -lp:C:@',  # M1: colon-form path parameters are roots
+    'bash -c "ls -1R /c"', 'bash -c "ls --recur /c"', 'bash -c "ls --rec /c"',  # M3
+    'where /q/r C:@ x',  # M4: known letters split
+    'bash -c "dir -R /c"', 'bash -c "dir --recursive /c"',  # POSIX dir = the mod's dir rule
+])
+def test_g5_review_round_refused(command):
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') or ''), command
+
+
+@pytest.mark.parametrize('command', [
+    'gci -Depth: 2 C:@', 'gci -Recurse -Path:C:@Dev', 'gci -Recurse -Path: C:@Dev', 'bash -c "ls -1 /c"',
+    'bash -c "dir /c"', 'bash -c "dir -l /c"'])
+def test_g5_review_round_allowed(command):
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') is None, command
+
+
+@pytest.mark.parametrize('command', ['tree /f/a', 'cmd /c "tree /f/a"'])
+def test_g5_glued_known_tree_switches_at_home_refused(command):
+    """M4: `/f/a` splits into tree's own switches, so tree walks the home cwd."""
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') or ''), command
+
+
+@pytest.mark.parametrize('command', ['dir /s /?', 'dir /s/?'])
+def test_g5_cmd_help_at_home_still_allowed(command):
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') is None, command
+
+
+# --- j439 re-review: R1, N1, unreadable Depth, comma lists, where's root ---
+
+@pytest.mark.parametrize('command', [
+    'gci -pa:C:@ -r', 'gci -pat:C:@ -Recurse', 'gci -li:C:@ -r', 'gci -ps:C:@ -r', 'gci -literalp:C:@ -r',  # R1
+    'gci -PsPa:C:@ -r', 'Set-Location -Path:C:@; gci -r', 'Set-Location -li:C:@; gci -r', 'cd -pa: C:@; gci -r',
+    'gci -Depth 0x32 C:@', 'gci -Depth:5kb C:@', 'gci -Recurse -Depth x C:@',  # (a) unreadable Depth fails closed
+    'gci -r C:@,C:@Dev', 'gci -r -Path:C:@,C:@Dev', 'gci -r C:@Dev,C:@', 'gci -r -Path C:@Dev,C:@',  # (b) comma lists
+    'where /r/q C:@ x', 'where /r /q C:@ x',  # (c) where's root skips switches
+])
+def test_g5_re_review_refused(command):
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') or ''), command
+
+
+@pytest.mark.parametrize('command', ['gci -Path: -r', 'gci -r -Path:', 'gci -r -Filter: -Depth:9'])
+def test_g5_blank_colon_before_a_flag_takes_no_value(command):
+    """N1: `-Path:` before a flag (or at the end) has no value: the cwd (home) is the root."""
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') or ''), command
+
+
+@pytest.mark.parametrize('command', ['where /q x', 'gci -pa:C:@Dev -r', 'gci -Depth:2 C:@', 'gci -r C:@Dev,C:@Dev@src'])
+def test_g5_re_review_allowed(command):
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') is None, command
+
+
+@pytest.mark.parametrize('command', ['Set-Location -Path:C:@Dev; gci -r', 'Set-Location -pa: C:@Dev; gci -r'])
+def test_g5_set_location_colon_path_moves_the_cwd(command):
+    assert win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') is None, command
+
+
+# --- j439 re-review 3: R2 (a flag's value that is a drive or home path), N2, N3 ---
+
+@pytest.mark.parametrize('command', [
+    'gci -r -Filter "-in" C:@', "gci -r -Include '-ex' C:@", 'gci -r -Filter: "-de" C:@',  # R2
+    'gci -Recurse -Filter C:@ .',  # R2: a drive typed as any flag's value counts (was allowed: j439 fails closed)
+    'gci -Include -x -r C:@', 'gci -Filter -r C:@', 'gci -lp -ex C:@ -r',  # N2
+    'Set-Location -StackName s C:@; gci -r', 'pushd -StackName s C:@; gci -r',  # N3
+])
+def test_g5_re_review_3_refused(command):
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Dev/Sinter') or ''), command
+
+
+@pytest.mark.parametrize('command', ['gci -r -Filter /x', 'gci -r -Exclude src'])
+def test_g5_a_flags_value_never_replaces_the_cwd_root(command):
+    """R2: a value read as a possible root joins the roots; the cwd (home here) stays one."""
+    assert 'guard G5' in (win_verdict(command, 'C:/Users/Robin', cwd='C:/Users/Robin') or ''), command

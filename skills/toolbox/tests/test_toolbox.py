@@ -52,7 +52,9 @@ def test_the_rows_keep_the_routing_cues_the_description_cut():
                        'Playwright CLI': ['network', 'record a test'],
                        'archify': ['one-page explainer'],
                        'anatomy': ['printed sheet', 'hours of work'],
-                       'Hallmark': ['with Node']}.items():
+                       'diagram-design': ['brand', 'Excalidraw', 'PlantUML', 'slide', 'no Node'],
+                       'Hallmark': ['with Node'],
+                       'OpenMontage': ['trailer', 'explainer', 'footage', 'own folder', "user's yes"]}.items():
         assert [cue for cue in cues if cue not in rows[tool]] == [], tool
 
 
@@ -73,6 +75,7 @@ def setup(path: Path) -> str:
     return path.read_text(encoding='utf-8').split('\n## Setup\n', 1)[1].split('\n## ', 1)[0]
 
 
+BESIDE_THE_PROJECT = re.compile(r'\.\./<project>-[a-z-]+')  # a workspace cloned next to the project (j459)
 USER_WIDE_SKILL = re.compile(r'~/\.claude/skills|skills add [^`\n]*(?:\s-g\b|--global)')
 
 
@@ -80,7 +83,8 @@ def test_setup_is_per_project_never_user_wide():
     for path in entries():
         text = setup(path)
         installs = re.findall(r'claude plugin (?:install|enable|marketplace add) [^`\n]*', text)
-        assert installs or '.claude/skills/' in text, path.name  # a plugin at local scope, or a skill in the project
+        # a plugin at local scope, a skill in the project, or a workspace of its own beside the project
+        assert installs or '.claude/skills/' in text or BESIDE_THE_PROJECT.search(text), path.name
         assert all('--scope local' in command for command in installs), (path.name, installs)
         assert not USER_WIDE_SKILL.search(text), path.name
 
@@ -111,3 +115,14 @@ def test_blender_skills_copies_sinters_checked_folders_and_never_runs_upstreams_
         assert skill in text, skill
     trust = (SKILL / 'tools' / 'blender-skills.md').read_text(encoding='utf-8').split('\n## Cost and trust\n')[1]
     assert 'run_in_blender.py' in trust and 'allow' in trust
+
+
+def test_openmontage_setup_keeps_its_must_says():
+    # j459 security read section 5: AGPL workspace beside the project, pinned, never a skill copy in the project
+    text = setup(SKILL / 'tools' / 'openmontage.md')
+    musts = ['d56b9ab8d55af571f53b13f74257dd8e2929bc74', 'npm ci', '.git/info/exclude', 'allow_unsafe_code',
+             '.claude/rules/sinter-openmontage.md', 'API key', '../<project>-openmontage', 'Never `make hyperframes-warm`',
+             '.venv\\Scripts\\python.exe']
+    assert [must for must in musts if must not in text] == []
+    assert BESIDE_THE_PROJECT.search(text) and '.claude/skills/' not in text  # the workspace branch, not a skill copy
+    assert not re.search(r'Scripts.Activate', text)  # default policy refuses it; pip then hits global Python

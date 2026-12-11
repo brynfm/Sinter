@@ -451,6 +451,38 @@ def test_a_write_into_a_request_folder_is_refused_bound_or_not(tmp_path, tool):
 
 
 @needs_node
+@pytest.mark.parametrize('tool', ['write', 'edit'])
+def test_a_write_to_the_pi_budget_file_is_refused(tmp_path, tool):
+    """j437: the write and edit tools meet guard G11's Pi budget file rule: {pi_state}/models.json in the folder
+    SINTER_PI_STATE names (the extension passes Pi's env), or under a `sinter/pi` state folder; other files and Pi's
+    agent folder go on. Text only: the folder named is never created or read."""
+    pi = FakePi(tmp_path)
+    state = (tmp_path / 'pi-state').as_posix()
+    steps = [tool_call(tool, f'{state}/models.json'), tool_call(tool, 'C:/Users/x/AppData/Local/sinter/pi/models.json'),
+             tool_call(tool, f'{state}/ledger.json'), tool_call(tool, (tmp_path / '.pi' / 'agent').as_posix() + '/models.json')]
+    results = pi.run(steps, {'path': PATH_UNBOUND}, env={**os.environ, 'SINTER_PI_STATE': state})['results']
+    for refused in results[:2]:
+        assert refused['result']['block'] is True and 'Pi budget file' in refused['result']['reason'], refused
+    assert [step['result'] for step in results[2:]] == [None, None]
+
+
+@needs_node
+@pytest.mark.parametrize('tool', ['write', 'edit'])
+def test_a_prefixed_or_streamed_form_of_the_pi_budget_file_is_refused(tmp_path, tool):
+    """j437 review I1 (pibudget.test.ts twin): the forms Windows opens as the same file, against SINTER_PI_STATE:
+    `\\\\?\\`, `//?/`, an admin share on this machine, an NTFS stream. Text only."""
+    pi = FakePi(tmp_path)
+    paths = [r'\\?\D:\state\pi-test\models.json', '//?/D:/state/pi-test/models.json',
+             r'\\localhost\D$\state\pi-test\models.json', 'D:/state/pi-test/models.json::$DATA']
+    steps = [tool_call(tool, path) for path in paths] + [tool_call(tool, 'D:/state/pi-test/ledger.json')]
+    results = pi.run(steps, {'path': PATH_UNBOUND}, env={**os.environ, 'SINTER_PI_STATE': 'D:/state/pi-test'})['results']
+    for refused in results[:-1]:
+        said = refused['result'] or {}
+        assert said.get('block') is True and 'Pi budget file' in said.get('reason', ''), refused
+    assert results[-1]['result'] is None
+
+
+@needs_node
 def test_hook_gone_after_load_says_restart(tmp_path):
     """N-M2: the hook file removed under a running Pi (uninstall): Python exits 2, nothing on stdout -> the block says
     restart Pi, then install; exit 2 with text stays the hook's own refusal (test_tool_call_blocks_on_exit_2)."""

@@ -10,6 +10,9 @@ runs only the tests a change can affect, handovers that carry across a compacted
 team of Claude sessions with a coordinator and a board. It installs from a plan you approve, backs up what it
 replaces, and uninstalls with `sinter.py uninstall`.
 
+A guided tour of Sinter, readable before you install, is in `guide/index.html`: open it in a browser, or run
+`python sinter.py guide`. It also has a slide mode for walking someone through it.
+
 ## Is it worth installing?
 
 For a person, or an agent asked to judge this repository. The checks in the table name the file that does each one,
@@ -25,7 +28,7 @@ These act whatever the model decides. The first three exist because of a recorde
 | Search over a whole drive or home folder | Refused | Three such searches ran 3 to 4 hours after their agents had ended and made every test on the machine about six times slower (2026-10-30) | `mods/guard/hooks/drivesearch.ts` |
 | Helper agent past its context cap | Warned near the cap, then its tool calls are refused | Agents ran to 313k to 335k tokens against a 250k limit that was only written in their instructions | `mods/guard/hooks/cap.ts` |
 | Shell command naming Claude's login file, history or `~/.claude.json` | Refused | Each machine denies the Read tool these files; a shell command such as `cat` would still read them | `mods/guard/hooks/claudefiles.ts` |
-| Model raising a paid spending cap (a shell line or file write touching the board's request folder other than a plain read, `sessions.py pi models budget` or `apply`) | Refused | Only the user raises a cap that moves money: the board's Set cap types the command into a terminal for the user's Enter, or they run it in their own terminal | `mods/guard/hooks/requests.ts` |
+| Model raising a paid spending cap (a shell line or file write touching the board's request folder or Sinter's Pi budget file other than a plain read, `sessions.py pi models budget` or `apply`) | Refused | Only the user raises a cap that moves money: the board's Set cap types the command into a terminal for the user's Enter, or they run it in their own terminal | `mods/guard/hooks/requests.ts` |
 | Conversation compacted | The handover note the model wrote beforehand is fed back in, to that conversation only | Compaction drops detail the next step needs | `hooks/compact-handoff.py` |
 | Install | Shows a plan and changes nothing until `--apply`; backs up what it replaces; ends with `Check: pass` or `Check: FAIL`; `uninstall` puts your own files back | | `sinter.py` |
 | Releases | This repository receives only versions that one test machine installed with `Check: pass` first | | `sinterlib/proven.py` |
@@ -208,7 +211,7 @@ up, makes one session the coordinator and names the sessions to open. Name each 
 `sessions.py ready` says whether the set is complete and what to run for a missing piece.
 
 The VS Code side bar holds the session board, which shows each session, what it is doing and what needs you. Buttons in
-its toolbar open the board in a browser and open the roadmap page. That page shows what finished and when, what is
+its toolbar open the board in a browser, open the Sinter guide and open the roadmap page. That page shows what finished and when, what is
 active and what comes next, by project. `sessions.py roadmap` writes it, and a project manager session groups the tasks
 and sets their order. Without VS Code, open `<project>/.claude/session-roles/dashboard/index.html` in a browser.
 Claude Code on the web has no board.

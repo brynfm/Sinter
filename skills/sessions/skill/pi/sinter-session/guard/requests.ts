@@ -1,10 +1,12 @@
-// G11 (j422): only the user raises a paid spending cap. The board's Set cap control writes a request file into
-// `<project>/.claude/session-roles/dashboard/requests/` (the sinter extension; `sessions.py requests` applies it, a
-// `pi-cap` one raising a Pi provider's paid cap); `sessions.py pi models budget` sets that cap from a terminal (it
-// refuses a session itself: `_terminal_only`; this is the second lock). Acts in every project. Pure: text in, no parse,
-// no disk. harness/antigravity/guard.py ports the shell half: same lists, same texts.
+// G11 (j422): only the user raises a paid spending cap. The board writes its other requests (day limits, accounts)
+// into `<project>/.claude/session-roles/dashboard/requests/` (`sessions.py requests` applies them); since j438 a
+// `pi-cap` request is refused there and Set cap types `sessions.py pi models budget` unrun into a terminal, which
+// refuses a session itself (`_terminal_only`): the user's Enter applies it. This rule is the backstop. Acts in every
+// project. Pure: text in, no parse,
+// no disk. harness/antigravity/guard_requests.py ports the shell half: same lists, same texts.
 // The folder: the names `session-roles`, `dashboard`, `requests` in a row (any case; an 8.3 short name; a glob that
-// starts spelling the name, `req*`; trailing dots and spaces dropped, as Windows does; `.` and `..` folded).
+// starts spelling the name, `req*`, unless right before `=` or `:`, j449: a regex's `\s*=`; trailing dots and spaces
+// dropped, as Windows does; `.` and `..` folded).
 // File tools (requestsFile): a path into any project's request folder, raw or against the session's folder.
 // Shell (requestsLine): the whole line (round 3: judging each command kept missing forms; G11 is a backstop, false
 // refusals of rare reads accepted). Whitespace includes U+0085 (PowerShell's). A line mentions the folder when:
@@ -30,28 +32,66 @@
 // (`src/dashboard/requests/`, a commit message saying so), a `2>&1` or `2>/dev/null`, a continued line, `grep -o`,
 // `ls -o`, `grep --line-number`, `-OutVariable`, lower-case PowerShell options (`-force`, `-encoding`), a filter
 // with a path (`| grep -f pats/x.txt`) or a word holding `requests`, any line but a plain read naming
-// `session-roles` with a RUN_TIME form, a job text holding `sessions.py pi models budget`.
+// `session-roles` with a RUN_TIME form, a job text holding `sessions.py pi models budget`, a regex glob starting a
+// name's letter before a separator, quote or blank (`\s*)`, `'\s*'`, `\d*\r*`) in any line but a plain read: a
+// program may expand a quoted glob (`find -path '*/s*/dashboard/*'`, Python's glob, PowerShell's -Path).
 // Blind spot, ruled (U1-U6 re-review): paths built at run time beyond these forms (string joins naming no
-// `session-roles`, a variable holding the whole path, a script file), a budget's words built at run time. The real
-// fix is job j438: the board accepts a cap request only from its own extension.
+// `session-roles`, a variable holding the whole path, a script file), a budget's words built at run time, a glob
+// right before `=` or `:` that the line strips at run time (j449 I1: `cp x $(echo .claude/s*=/d*=/r*=/ | tr -d =)`,
+// `${q%=}`; as `tr -d X` on `sessXion-roles` before j449). Since j438 no request file sets a cap: the folder clauses
+// guard no money path (narrowing them: follow-up job).
+// Pi's budget file (j437): `{pi_state}/models.json` holds each provider's paid monthly cap. {pi_state}: env
+// SINTER_PI_STATE, else %LOCALAPPDATA%/sinter/pi (Windows), else ~/.local/state/sinter/pi (outside_hook_core.py
+// pi_state_dir); an old install's `cide` folder counts too. Pi's own models.json in its agent folder
+// (PI_CODING_AGENT_DIR, `pi local setup`'s provider list) is another file: not guarded.
+// - File tools (budgetFile): a path, raw or against the session's folder, whose segments hold `sinter` or `cide`, `pi`,
+//   `models.json` in a row (any case, 8.3 name `models~1.jso`, trailing dots, `.` and `..` folded: as the request
+//   folder), or that is `models.json` directly in the folder PI_STATE_ENV names (the caller reads it). Path and folder
+//   first as plain paths (plainPath): `\\?\`, `\\?\UNC\`, `//?/`, `\\.\` dropped; `\\localhost\D$\`, `\\127.0.0.1\D$\`
+//   as `D:\`; a stream after the last name (`:x`, `::$DATA`) dropped.
+// - Shell (requestsLine, namesBudgetFile): the whole line, as the request folder: a line but a plain read is refused
+//   when it holds a unit that can be `models.json` and names the state folder, anywhere. Units: its own word split
+//   (`[ ] { } ,` kept), a class holding a POSIX member (`[[:alpha:]]`, `[[=e=]]`) as `?` (posixClassesAsAny),
+//   segments as pushSegments, taken two ways: whole with Bash's brace groups (`{a,b}`, `{a..b}`) as
+//   `*`, and cut at `[ ] { } ,` (a list, a join's commas). A unit can be a name: the name, its 8.3 name, any glob
+//   matching it (claudefiles.ts globMatcher: `*`, `?`, classes). The folder: `sinter` or `cide` then `pi` (one word;
+//   across words both plain names, a join's string parts); SINTER_PI_STATE or CIDE_PI_STATE anywhere
+//   (`$X`, `${X}`, `%X%`, `$env:X`, `os.environ['X']`); a session's folder inside a `sinter/pi` or `cide/pi` folder.
+//   Checked with `\` kept and dropped (Bash's escape).
+// Accepted false refusals: any line but a plain read naming a `sinter/pi` folder (or `*/pi`, `{a,b}/pi`) and
+// `models.json` or a unit that can be it (`*`, a brace group with a comma): a project's own path (`code
+// src/sinter/pi/models.json`), a commit message saying so, a write of another file there with `*.json`; the same from
+// a session inside such a folder.
+// Blind to: paths built at run time (a variable holding the path, a script file, names a pipe hands on: `gci $X |
+// Remove-Item`); a shell line naming a moved {pi_state} by its plain path (the file tools know it); a `**` standing for
+// the folders (`~/.local/**/models.json`); the 8.3 name of a long-named SINTER_PI_STATE folder (`D:/state/PI-TES~1`);
+// an admin share by the machine's own name; a folder only the old CIDE_PI_STATE names, to the file tools (no mod reads
+// an old name: tests/test_sinter_data_dir.py); deleting or moving the whole state folder (`rm -rf <state>`,
+// `Remove-Item -Recurse`, `mv <state> x`, `ls | xargs rm` from inside it).
 
 import { cmdName, resolvePath } from './shell.ts'
-import { CONTINUATION, HIDDEN, WILDCARD, folded, globMatches } from './claudefiles.ts'
+import { CONTINUATION, HIDDEN, WILDCARD, folded, globMatcher, globMatches, trimmedEnd } from './claudefiles.ts'
 
 const CAP_TAIL = "A paid spending cap is raised only by the user, from the board's Set cap control or their own terminal; nothing to work around."
 const REQUEST_FOLDER_TEXT = "writes into a board's request folder (.claude/session-roles/dashboard/requests/), where a Set cap request raises a paid spending cap."
 const REQUEST_LINE_TEXT = "names a board's request folder (.claude/session-roles/dashboard/requests/) other than in one plain read (one reader such as cat, ls or Get-Content, piped only into filters, no redirect or chain); a Set cap request there raises a paid spending cap."
 const BUDGET_TEXT = "runs `sessions.py pi models budget` or `pi models apply`, which set a paid spending cap."
+const BUDGET_FILE_TEXT = "writes Sinter's Pi budget file ({pi_state}/models.json), which holds each provider's paid monthly cap."
+const BUDGET_FILE_LINE_TEXT = "names Sinter's Pi budget file ({pi_state}/models.json, each provider's paid monthly cap) other than in one plain read (one reader such as cat, ls or Get-Content, piped only into filters, no redirect or chain)."
+const PI_CAP_TAIL = "A Pi cap is set from a terminal with `sessions.py pi models budget`, which the user runs; nothing to work around."
 
 export const requestsRefusal = (shown: string): string => `guard G11: \`${shown}\` ${REQUEST_FOLDER_TEXT} ${CAP_TAIL}`
 const budgetRefusal = (shown: string): string => `guard G11: \`${shown}\` ${BUDGET_TEXT} ${CAP_TAIL}`
 const SHOWN_MAX = 200
 const LINE_BREAK = /\r?\n/
-const lineRefusal = (raw: string): string => {
+const firstLine = (raw: string): string => {
   const first = raw.trim().split(LINE_BREAK)[0]
-  const shown = first.length > SHOWN_MAX ? `${first.slice(0, SHOWN_MAX)}...` : first
-  return `guard G11: \`${shown}\` ${REQUEST_LINE_TEXT} ${CAP_TAIL}`
+  return first.length > SHOWN_MAX ? `${first.slice(0, SHOWN_MAX)}...` : first
 }
+const lineRefusal = (raw: string): string => `guard G11: \`${firstLine(raw)}\` ${REQUEST_LINE_TEXT} ${CAP_TAIL}`
+const budgetFileRefusal = (shown: string): string => `guard G11: \`${shown}\` ${BUDGET_FILE_TEXT} ${PI_CAP_TAIL}`
+const budgetFileLineRefusal = (raw: string): string =>
+  `guard G11: \`${firstLine(raw)}\` ${BUDGET_FILE_LINE_TEXT} ${PI_CAP_TAIL}`
 
 // The folder's last three names, each with its 8.3 short name.
 type Name = readonly [string, RegExp]
@@ -63,12 +103,6 @@ const named = (segment: string, [name, short]: Name): boolean => {
   const lower = segment.toLowerCase()
   if (lower === name || short.test(lower)) return true
   return WILDCARD.test(lower) && lower[0] === name[0] && globMatches(lower, name)
-}
-// Windows drops a name's trailing dots and spaces (`requests./a.json`). By hand: a regex end anchor is quadratic.
-const trimmedEnd = (part: string): string => {
-  let end = part.length
-  while (end > 0 && (part[end - 1] === '.' || part[end - 1] === ' ')) end--
-  return part.slice(0, end)
 }
 const segmentsOf = (text: string): string[] =>
   folded(text)
@@ -150,6 +184,22 @@ const holdsRun = (visible: string): boolean => {
 // Where a program's text or an option would end a path: `of=requests/a`, `-Path:requests\a`, `open('requests/a')`.
 const PARTS = /[\s\u0085'"`=:/\\(),;|&<>{}+[\]]+/
 const holdsPart = (text: string, name: Name): boolean => text.split(PARTS).some(part => named(trimmedEnd(part), name))
+// j449: a glob right before `=` or `:` names no folder: the name would hold that character (a regex's `\s*=`, `\s*:`).
+// Marked on the text with quotes kept, so a string ending there (`{'.claude/s*': x}`) still counts. The mark leads, so
+// `named` turns the part down on its first character, unparsed. Linear: one split, skipped without both kinds.
+const NAME_ENDS = /([\s\u0085'"`=:/\\(),;|&<>{}+[\]^\u2018-\u201f]+)/ // PARTS, the caret, smart quotes; captured
+const GLOB_CHAR = /[*?]/ // `[` is a stop: a piece holds no class
+const NAME_END_CHAR = /[=:]/
+const NOT_A_NAME = '\u0000'
+const globsBeforeStopsMarked = (joined: string): string => {
+  if (!GLOB_CHAR.test(joined) || !NAME_END_CHAR.test(joined)) return joined
+  const pieces = joined.split(NAME_ENDS)
+  for (let at = 0; at + 1 < pieces.length; at += 2) {
+    const stop = pieces[at + 1]?.charAt(0)
+    if ((stop === '=' || stop === ':') && GLOB_CHAR.test(pieces[at] ?? '')) pieces[at] = NOT_A_NAME + pieces[at]
+  }
+  return pieces.join('')
+}
 
 // Programs that only read or list what they are named; `find` without an action, `rg` without a preprocessor.
 const READERS = new Set([
@@ -188,6 +238,193 @@ const plainRead = (raw: string, insideFolder: boolean): boolean => {
   })
 }
 
+// Pi's budget file (header). `pi` and the state folders have no 8.3 name: NO_SHORT never matches.
+const NO_SHORT = /(?!)/
+const MODELS_NAME: Name = ['models.json', /^models~\d+\.jso$/]
+const PI_NAME: Name = ['pi', NO_SHORT]
+const STATE_NAMES: readonly Name[] = [['sinter', NO_SHORT], ['cide', NO_SHORT]]
+const BUDGET_ROWS: readonly (readonly Name[])[] = STATE_NAMES.map(state => [state, PI_NAME, MODELS_NAME])
+const STATE_ROWS: readonly (readonly Name[])[] = STATE_NAMES.map(state => [state, PI_NAME])
+// The env value naming {pi_state}; the caller reads it (register.ts: the engine's env; Pi: process.env).
+export const PI_STATE_ENV = 'SINTER_PI_STATE'
+const PI_STATE_WORD = /(?:SINTER|CIDE)_PI_STATE/i
+const holdsBudgetRow = (segments: readonly string[]): boolean =>
+  BUDGET_ROWS.some(row => mentionEnds(segments, row).length > 0)
+// `models.json` directly in `folder`, compared by segments (either slash, any case, `/c/x` as `C:/x`).
+const inStateFolder = (path: readonly string[], folder: readonly string[]): boolean => {
+  const name = path[folder.length]
+  return (
+    path.length === folder.length + 1 &&
+    name !== undefined &&
+    named(name, MODELS_NAME) &&
+    folder.every((part, at) => path[at]?.toLowerCase() === part.toLowerCase())
+  )
+}
+
+const given = (value: string | null | undefined): value is string => typeof value === 'string' && value !== ''
+// I1: a path as the plain one Windows opens: a `\\?\`, `\\?\UNC\`, `//?/` or `\\.\` prefix dropped; this machine's
+// admin share (`\\localhost\D$\`, `\\127.0.0.1\D$\`) as `D:\`; an NTFS stream after the last name (`:x`, `::$DATA`)
+// dropped.
+const DEVICE_PREFIX = /^[/\\]{2}[?.][/\\]/
+const UNC_PREFIX = /^unc[/\\]/i
+const LOCAL_SHARE = /^[/\\]{2}(?:localhost|127\.0\.0\.1)[/\\]([a-z])\$(?=[/\\]|$)/i
+const DRIVE = /^[a-z]:/i
+const plainPath = (path: string): string => {
+  let text = path
+  const device = DEVICE_PREFIX.exec(text)
+  if (device) {
+    text = text.slice(device[0].length)
+    const unc = UNC_PREFIX.exec(text)
+    if (unc) text = `//${text.slice(unc[0].length)}`
+  }
+  text = text.replace(LOCAL_SHARE, '$1:')
+  const nameAt = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\')) + 1
+  const stream = text.indexOf(':', nameAt === 0 && DRIVE.test(text) ? 2 : nameAt)
+  return stream >= 0 ? text.slice(0, stream) : text
+}
+
+// The file tools: `path` raw and resolved against the session's folder; `state`: PI_STATE_ENV's value (unset: null,
+// undefined or empty, as pi_state_dir).
+export const budgetFile = (
+  cwd: string | null,
+  home: string | undefined,
+  path: string,
+  state: string | null | undefined,
+): string | null => {
+  const plainForms = (raw: string): string[] =>
+    [raw, resolvePath(cwd, raw, home)].filter(given).map(form => plainPath(form))
+  const forms = plainForms(plainPath(path)).map(segmentsOf)
+  const folders = given(state) ? plainForms(plainPath(state)).map(segmentsOf) : []
+  const hit = forms.some(form => holdsBudgetRow(form) || folders.some(folder => inStateFolder(form, folder)))
+  return hit ? budgetFileRefusal(path) : null
+}
+// The shell half (header). Its own word split: `[ ] { } ,` kept, so classes and braces survive.
+const BUDGET_WORD_STOPS = /[\s\u0085;|&<>()+]+/
+const MAYBE_MODELS = /models|[*?[{]/i // no unit can be `models.json` without one: most lines skip the units
+const LIST_STOPS = /[[\]{},]+/
+// N1: each bracket class holding a POSIX member (`[:name:]`, `[=x=]`, `[.x.]`), negated or not, as `?`, before
+// `:`/`=` cut the word (a class matches one character: may only add refusals). An unclosed class stays as is.
+// Linear: a member's end from one backward table per kind; a failed scan marks its plain positions, so a later scan
+// reaching one fails at once (from a plain position every scan goes on alike).
+const MEMBER_KINDS = ':=.'
+const posixClassesAsAny = (word: string): string => {
+  if (!word.includes('[')) return word
+  const length = word.length
+  const memberEnds = [...MEMBER_KINDS].map(kind => {
+    const next = new Int32Array(length + 1).fill(-1) // first `kind]` at or after each index
+    for (let at = length - 2; at >= 0; at--)
+      next[at] = word.charAt(at) === kind && word.charAt(at + 1) === ']' ? at : (next[at + 1] ?? -1)
+    return next
+  })
+  const failed = new Uint8Array(length)
+  // End (after `]`) of the class opening at `start` and whether it holds a member; -1 when unclosed.
+  const classEnd = (start: number): [number, boolean] => {
+    let at = start + 1
+    if (word.charAt(at) === '!' || word.charAt(at) === '^') at++
+    if (word.charAt(at) === ']') at++
+    let member = false
+    const visited: number[] = []
+    while (at < length && failed[at] === 0) {
+      visited.push(at)
+      const char = word.charAt(at)
+      if (char === ']') return [at + 1, member]
+      const kind = char === '[' && at + 1 < length ? MEMBER_KINDS.indexOf(word.charAt(at + 1)) : -1
+      const close = kind >= 0 ? (memberEnds[kind]?.[at + 2] ?? -1) : -1
+      if (close >= 0) {
+        member = true
+        at = close + 2
+      } else at++
+    }
+    for (const position of visited) failed[position] = 1
+    return [-1, false]
+  }
+  const kept: string[] = []
+  let at = 0
+  while (at < length) {
+    const [end, member] = word.charAt(at) === '[' ? classEnd(at) : [-1, false]
+    if (end < 0) kept.push(word.charAt(at++))
+    else {
+      kept.push(member ? '?' : word.slice(at, end))
+      at = end
+    }
+  }
+  return kept.join('')
+}
+// Bash's brace expansion: each outermost `{...}` holding `,` or `..` as `*`, a glob matching every name it makes.
+// Linear: the pairs by one stack, the marks by a running count.
+const bracesAsStar = (segment: string): string => {
+  if (!segment.includes('{')) return segment
+  const closeAt = new Int32Array(segment.length).fill(-1)
+  const marks = new Int32Array(segment.length + 1) // `,` or `..` starting before each index
+  const opened: number[] = []
+  for (let at = 0; at < segment.length; at++) {
+    const char = segment.charAt(at)
+    const open = char === '}' ? opened.pop() : undefined
+    if (char === '{') opened.push(at)
+    else if (open !== undefined) closeAt[open] = at
+    const mark = char === ',' || (char === '.' && segment.charAt(at + 1) === '.')
+    marks[at + 1] = (marks[at] ?? 0) + (mark ? 1 : 0)
+  }
+  const kept: string[] = []
+  for (let at = 0; at < segment.length; at++) {
+    const close = closeAt[at] ?? -1
+    if (close >= 0 && (marks[close] ?? 0) > (marks[at + 1] ?? 0)) {
+      kept.push('*')
+      at = close
+    } else kept.push(segment.charAt(at))
+  }
+  return kept.join('')
+}
+// A unit and the names it can be: the name, its 8.3 name, or a glob that can match it (one parse: globMatcher).
+type Unit = {
+  readonly word: number
+  readonly wild: boolean
+  readonly state: boolean
+  readonly pi: boolean
+  readonly models: boolean
+}
+const unitOf = (text: string, word: number): Unit => {
+  const lower = text.toLowerCase()
+  const wild = WILDCARD.test(lower)
+  const matches = wild ? globMatcher(lower) : null
+  const can = ([name, short]: Name): boolean => lower === name || short.test(lower) || (matches?.(name) ?? false)
+  return { word, wild, state: STATE_NAMES.some(can), pi: can(PI_NAME), models: can(MODELS_NAME) }
+}
+// A line's units two ways, `.` and `..` folded within each word: each segment whole, braces as `*` (`model[s].json`,
+// `models.{json,x}`), and each segment cut at `[ ] { } ,` (`{models.json,x}`, `os.environ[X],models.json`).
+const unitsOf = (visible: string): Unit[][] => {
+  const whole: Unit[] = []
+  const pieces: Unit[] = []
+  visible.split(BUDGET_WORD_STOPS).forEach((text, word) => {
+    const segments: string[] = []
+    pushSegments(posixClassesAsAny(text), segments)
+    for (const segment of segments) {
+      whole.push(unitOf(bracesAsStar(segment), word))
+      for (const piece of segment.split(LIST_STOPS)) {
+        const part = trimmedEnd(piece)
+        if (part !== '') pieces.push(unitOf(part, word))
+      }
+    }
+  })
+  return [whole, pieces]
+}
+// `sinter` or `cide` then `pi`: in one word, or across words when both are plain names (`'sinter', 'pi'`).
+const namesStateRun = (units: readonly Unit[]): boolean =>
+  units.some((unit, at) => {
+    const next = units[at + 1]
+    return next !== undefined && unit.state && next.pi && (next.word === unit.word || !(unit.wild || next.wild))
+  })
+// A line naming the budget file: a unit that can be `models.json` and the state folder (a run, a PI_STATE_ENV name,
+// or the session's folder inside a state folder), anywhere in the line, `\` kept or dropped. Linear.
+const namesBudgetFile = (visible: string, unslashed: string, cwd: string | null): boolean => {
+  if (!MAYBE_MODELS.test(visible) && !MAYBE_MODELS.test(unslashed)) return false
+  const lists = unitsOf(visible)
+  if (unslashed !== visible) lists.push(...unitsOf(unslashed))
+  if (!lists.some(units => units.some(unit => unit.models))) return false
+  if (PI_STATE_WORD.test(visible) || lists.some(namesStateRun)) return true
+  return cwd !== null && STATE_ROWS.some(row => mentionEnds(segmentsOf(cwd), row).length > 0)
+}
+
 // G11 for a shell line (header): needs no parse, so judgeCommand runs it before one. cwd: the session's folder
 // (command.ts folder), null when unknown.
 export const requestsLine = (raw: string, cwd: string | null): string | null => {
@@ -196,14 +433,18 @@ export const requestsLine = (raw: string, cwd: string | null): string | null => 
   const budget = budgetRun(visible)
   if (budget) return budget
   const unslashed = visible.replace(BACKSLASHES, '')
-  const requestsPart = holdsPart(visible, REQUESTS_NAME) || holdsPart(unslashed, REQUESTS_NAME)
+  if (namesBudgetFile(visible, unslashed, cwd) && !plainRead(raw, false)) return budgetFileLineRefusal(raw)
+  const marked = globsBeforeStopsMarked(joined) // the folder's clauses (j449)
+  const names = marked === joined ? visible : marked.replace(HIDDEN, '')
+  const namesUnslashed = marked === joined ? unslashed : names.replace(BACKSLASHES, '')
+  const requestsPart = holdsPart(names, REQUESTS_NAME) || holdsPart(namesUnslashed, REQUESTS_NAME)
   if (requestsPart && raw.length > MAX_LINE) return lineRefusal(raw)
   const insideFolder = inFolder(cwd)
   const roles =
-    holdsPart(visible, ROLES_NAME) ||
-    holdsPart(unslashed, ROLES_NAME) ||
+    holdsPart(names, ROLES_NAME) ||
+    holdsPart(namesUnslashed, ROLES_NAME) ||
     (cwd !== null && segmentsOf(cwd).some(segment => named(segment, ROLES_NAME)))
   const mentioned =
-    insideFolder || holdsRun(visible) || holdsRun(unslashed) || (roles && (requestsPart || RUN_TIME.test(raw)))
+    insideFolder || holdsRun(names) || holdsRun(namesUnslashed) || (roles && (requestsPart || RUN_TIME.test(raw)))
   return mentioned && !plainRead(raw, insideFolder) ? lineRefusal(raw) : null
 }

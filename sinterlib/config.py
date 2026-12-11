@@ -141,6 +141,19 @@ def config_dir(env) -> Path:
     return Path(value) if value else home_dir(env) / '.claude'
 
 
+ABSOLUTE = re.compile(r'[/\\]|[A-Za-z]:[/\\]')  # POSIX root, UNC or drive root: absolute on any system
+
+
+def require_absolute_config(env) -> None:
+    """Claude Code uses CLAUDE_CONFIG_DIR as written: no `~` expansion, a relative value is relative to the folder
+    it starts in (probed 2.1.345, j462). Sinter never expands it, so both agree; a relative value refuses."""
+    value = env.get('CLAUDE_CONFIG_DIR')
+    if value and not ABSOLUTE.match(value):  # callers: sinter.py CONFIG_COMMANDS, migrate plan/apply, doctor
+        raise Refusal(f'CLAUDE_CONFIG_DIR is {value!r}, not an absolute path. Claude Code uses it as written and '
+                      'does not expand ~, so each folder you start Claude in gets its own config. Set it to an '
+                      f'absolute folder, for example {posix(home_dir(env) / ".claude")}. Nothing was written.')
+
+
 def harness_dirs(env, harness: str) -> tuple[Path, Path]:
     """(write root, data parent): the planner writes under the first; the second holds sinter/ (record, local list,
     backups), so record_path, load_record and local_list take it unchanged."""

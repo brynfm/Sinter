@@ -286,6 +286,16 @@ def test_an_empty_config_dir_gives_nulls_and_zeros(tmp_path, monkeypatch):
                      'plugins': None, 'unrecorded': {'skills': 0, 'agents': 0, 'hooks': 0}}
 
 
+
+def test_a_relative_config_dir_is_reported_not_raised(tmp_path, monkeypatch):
+    # j462: doctor reads any machine; a relative CLAUDE_CONFIG_DIR is a finding the setup skill reads
+    made, _ = probes(tmp_path, monkeypatch, env={'CLAUDE_CONFIG_DIR': '~/.claude'})
+    found = doctor.survey(a_zip(tmp_path), made)
+    assert 'not an absolute path' in found['claude_config_problem']
+    made, _ = probes(tmp_path, monkeypatch)
+    assert 'claude_config_problem' not in doctor.survey(a_zip(tmp_path), made)
+
+
 # folders
 
 def entry(found, path: Path):
@@ -660,7 +670,8 @@ def installed_antigravity(tmp_path, monkeypatch):
     monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: '/usr/bin/python3')
     monkeypatch.setattr(antigravity, 'validate', lambda root: [])
     world = World(tmp_path)
-    for name in ('guard.py', 'guard_windows.py', 'ag_hook.py', 'hooks.json', 'skills/sinter-inbox/SKILL.md'):
+    for name in ('guard.py', 'guard_windows.py', 'guard_claudefiles.py', 'guard_requests.py', 'ag_hook.py',
+                 'hooks.json', 'skills/sinter-inbox/SKILL.md'):
         world.sinter_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
     core = 'skills/sessions/skill/outside_hook_core.py'  # the board hook's core, shipped beside it (j361)
     world.sinter_file(core, (ROOT / core).read_bytes())

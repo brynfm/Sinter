@@ -567,15 +567,15 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     }
   }
 
-  // G11 for write and edit (command.ts judgeWrite): no write into a board's request folder, in any session, bound or
-  // not. Fails open, as judgeWrite: the fence after it still runs.
+  // G11 for write and edit (command.ts judgeWrite): no write into a board's request folder or to Pi's budget file
+  // (its folder from Pi's env), in any session, bound or not. Fails open, as judgeWrite: the fence after it still runs.
   async function checkWrite(input: unknown, ctx: unknown): Promise<Block | undefined> {
     const loaded = await loadGuard();
     if (typeof loaded === "string") return undefined;
     const path = typeof input === "object" && input !== null ? (input as Record<string, unknown>).path : undefined;
     if (typeof path !== "string") return undefined; // the fence refuses a call without a path
     try {
-      const deny = loaded.check.judgeWrite(cwdOf(ctx), homedir(), path);
+      const deny = loaded.check.judgeWrite(cwdOf(ctx), homedir(), path, process.env[loaded.check.PI_STATE_ENV]);
       return deny === null ? undefined : { block: true, reason: ruled(deny) };
     } catch {
       return undefined;
