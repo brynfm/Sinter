@@ -366,3 +366,48 @@ def test_an_id_run_at_a_ledger_lines_head_claims_each(closed):
     repo, sha = closed
     result = run(repo, 'M1. nit\nM2. nit\n', f'- M1, M2: FIXED {sha[:8]}\n')
     assert result.code == 0 and '2 of 2 closed' in result.out, result.out
+
+
+@pytest.mark.parametrize('tail', [', I2 open', '; I2 remains', '; I2 in round 2'])
+def test_a_fate_word_before_never_closes_ids_in_later_prose(closed, tail):
+    """Re-review R1: a line not opening with ids closed I2 through `Fix round 1` before it."""
+    repo, sha = closed
+    result = run(repo, 'I1. bug\nI2. bug\n', f'- Fix round 1: {sha[:8]}; I1 fixed{tail}\n')
+    assert result.code == 1 and 'I2  OPEN' in result.out and 'I1  fixed' in result.out, result.out
+
+
+def test_a_numbered_ledger_line_closes_only_its_own_fixed_id(closed):
+    repo, sha = closed
+    result = run(repo, 'I1. bug\nI2. bug\n', f'1. I1 fixed {sha[:8]}; I2 in round 2\n')
+    assert result.code == 1 and 'I2  OPEN' in result.out, result.out
+
+
+def test_a_ruling_whose_prose_names_ids_closes_none(closed):
+    repo, sha = closed
+    ledger = (f'- Ruling (dev lead, round 5): blind spot beyond U2/U3 forms; re-review scoped to the U1-U4 change. '
+              f'Spec {sha[:8]}\n')
+    result = run(repo, 'U1. a\nU2. b\nU3. c\nU4. d\n', ledger)
+    assert result.code == 1 and '0 of 4 closed' in result.out, result.out
+
+
+@pytest.mark.parametrize('line, ids', [
+    ('*I1* bug', ['I1']),
+    ('`I1` bug', ['I1']),
+    ('> I1. bug', ['I1']),
+    ('_I1_ bug', ['I1']),
+    ('- I1/I2: x', ['I1', 'I2']),
+    ('- I1,I2: x', ['I1', 'I2']),
+])
+def test_emphasis_code_quote_and_combined_openers_are_read(line, ids):
+    assert testing_findings.review_ids(line + '\n').ids == ids
+
+
+@pytest.mark.parametrize('line', ['- **Important** I1 bug', '- Finding I1: bug'])
+def test_an_item_naming_an_id_near_its_start_but_reading_none_is_unread(line):
+    found = testing_findings.review_ids(line + '\n')
+    assert found.ids == [] and [number for number, _ in found.unread] == [1], found
+
+
+@pytest.mark.parametrize('line', ['PI_NO_EXTENSION is set by the launcher', 'A.create runs once'])
+def test_underscore_and_dot_names_are_not_id_shaped(line):
+    assert testing_findings.review_ids(line + '\n').unread == []

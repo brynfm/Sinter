@@ -2,16 +2,19 @@
 an existing commit or path). Line-based heuristic over markdown; never a false close: what it cannot read fails.
 - Ids: one to three capitals, optional `-`, digits (`I1`, `I-1` = `I1`, `F9`), a lowercase `m` (`RR-m1`), a capital
   and lowercase letter (`M-a`, literal); ranges `M2-M6`, `T9-M1..M6`; a task prefix `T2-M1`.
-- Review files give ids: a line or heading opening with an id (`I1.`, `- M1 (Minor)`, `### I1`, `| T2-M1 |`, `1. I1`),
-  or a numbered item (`1.`) under a Critical/Important/Minor heading. Unread (not closed): a finding line with no id
-  (`- Minor: ...`, `### Important: ...`) or opening with an id-shaped token no id rule reads (`I-1a`).
+- Review files give ids: a line or heading opening with an id run (`I1.`, `- M1 (Minor)`, `### I1`, `| T2-M1 |`, `1. I1`,
+  `- I1/I2:`; after quote, emphasis, code or bracket: `*I1*`, `> I1.`), or a numbered item (`1.`) under a
+  Critical/Important/Minor heading. Unread (not closed): a finding line with no id (`- Minor: ...`, `### Important:
+  ...`), opening with an id-shaped token no id rule reads (`I-1a`), or an item line (bullet, table, numbered, bold)
+  with an id in its first NEAR_START chars yet none read (`- Finding I1: bug`).
   `## Important: findings below` reads as unread too: fails safe, reword the heading.
 - A review's tag = last `T2`-shaped token of its file name (`review-t2.md`). A ledger's `T2 M1` (any non-C/I/M/N id,
   spaces, a C/I/M/N id; `T3 M1, M2` keeps it) or `T2-M1` closes M1 only of the review tagged T2; an id two reviews
   share closes only so (an unprefixed claim, or two reviews with one tag = AMBIGUOUS).
 - Ledger files give fates: per run of ids (`I1, I2, M2-M6`, `T2-M1/M2` expand) the word right after it (fixed /
-  ruling, accepted, rejected, deferred, no action), else the last such word before it (`Fixes A: <sha> (I1)`,
-  `Ruling: ...`); `not fixed`, `to fix`, `unfixed` never fix. A line opening with ids (`- M1, M2: FIXED`): only
+  ruling, accepted, rejected, deferred, no action); the line's first run only, else the last such word before it with
+  only labels, shas, paths or punctuation between, never a `;` (`Fixes A: <sha> (I1)`); `not fixed`, `to fix`,
+  `unfixed` never fix. A line opening with ids (`- M1, M2: FIXED`): only
   those claim; ids in its prose (`M1 scope = writers`) never do. Commits = 7-40 hex chars that resolve; one that does
   not and looks like a sha (7-12 or 40, digit and letter) -> MISSING, else a word. Paths = names with a known
   extension, a trailing `/` or a drive; resolved from the ledger's folder, its repo root, the working repo, else as a
@@ -41,12 +44,15 @@ ID = re.compile(
     r'|(?P<lettered>[A-Z]{1,3}-[a-z])'
     r')(?![\w-])')
 # Opens a line yet no ID reads it (`I-1a`, `I_1`, `M-ab`, `M-A`, `Minor-1`, `#I2`): unread
-ID_SHAPED = re.compile(r'#?[A-Z]{1,3}(?:[-_.]?\d|[-_.][A-Za-z\d])|(?i:critical|important|minor)-\d')
+ID_SHAPED = re.compile(r'#?[A-Z]{1,3}(?:[-_.]?\d|-[A-Za-z\d])|(?i:critical|important|minor)-\d')
 RANGE_MAX = 50  # a wider range is a typo: its first id only
 SEVERITY = {'critical': 'C', 'important': 'I', 'minor': 'M'}
 SEVERITY_LETTERS = frozenset('CIMN')
 HEADING = re.compile(r'^\s{0,3}#{1,6}\s+(.*)$')
-LEAD = re.compile(r'^\s*(?:[-*+]\s+|\|\s*)?(?:\*\*)?[\[(]?')  # bullet or table cell, then bold, bracket
+LEAD = re.compile(r'^\s*(?:>\s*)*(?:[-*+]\s+|\|\s*)?[*_`\[(]*')  # quote, bullet or table cell, then emphasis, code, bracket
+NEAR_START = 30  # an item line holding an id this early yet reading none is unread (`- Finding I1: bug`)
+ITEM = re.compile(r'^\s*(?:>\s*)*(?:[-*+]\s|\||\d+[.)]\s|\*\*)')  # bullet, table, numbered, bold: never wrapped prose
+LABEL = re.compile(r"[A-Z0-9][A-Za-z0-9]{0,2}")  # `Fixes A: <sha> (I1)`: a word allowed between fate word and ids
 NUMBERED = re.compile(r'^\s{0,3}(\d+)[.)]\s+')
 UNNAMED = re.compile(r'^\s*(?:[-*+]\s+)?(?:\*\*)?(?:critical|important|minor)\b(?:\*\*)?\s*[:(]', re.IGNORECASE)
 UNNAMED_HEADING = re.compile(r'^(?:\*\*)?(?:critical|important|minor)\b(?:\*\*)?\s*[:' + EN_DASH + chr(0x2014) +
@@ -161,10 +167,13 @@ def ids_in(text: str) -> list[str]:
 
 
 def _opening(line: str) -> tuple[list[str], str]:
-    """(ids a line opens with after a bullet, table bar, bold or bracket, else none; the rest after that lead)."""
+    """(every id of the run a line opens with after its lead (`- I1/I2:`, `*I1*`), else none; the rest after the lead)."""
     rest = line[LEAD.match(line).end():]  # type: ignore[union-attr]  # LEAD matches every string
-    match = ID.match(rest)
-    return ([ref.full for ref in _expand(match)] if match else []), rest
+    plain = rest.replace('_', ' ')  # `_I1_` emphasis: an underscore is never part of an id
+    groups = _id_groups(plain)
+    if not groups or groups[0][0] != 0:
+        return [], rest
+    return [ref.full for ref in refs_in(plain[:groups[0][1]])], rest
 
 
 def review_ids(text: str) -> ReviewIds:
@@ -192,7 +201,7 @@ def review_ids(text: str) -> ReviewIds:
         if named:
             ids.extend(item for item in named if item not in ids)
         elif ((UNNAMED.match(line) and not re.search(r':\s*none\b', line, re.IGNORECASE))
-              or ID_SHAPED.match(rest)):
+              or ID_SHAPED.match(rest) or (ITEM.match(line) and ID.search(line[:NEAR_START]))):
             unread.append((number, line.strip()))
     return ReviewIds(ids, unread)
 
@@ -259,10 +268,12 @@ def ledger_fates(text: str, where: str, resolver: Resolver) -> tuple[list[tuple[
             first = refs_in(line[groups[0][0]:groups[0][1]])[:1]
             opening.extend(ref for ref in first if ref not in opening)
         claims = []
-        for start, end in groups[:1] if headed else groups:  # a line opening with ids: only they claim, never prose
+        # A line opening with ids: only they claim. Else a run claims by the word right after it; only the first run
+        # by a fate word before it, and only across labels, shas, paths and punctuation (`Fixes A: <sha> (I1)`).
+        for index, (start, end) in enumerate(groups[:1] if headed else groups):
             after = AFTER.match(line, end)
             kind = _fate_after(*after.groups()) if after else None
-            kind = _fate_before(line[:start]) if kind is None else kind
+            kind = _fate_before(line[:start]) if kind is None and index == 0 else kind
             if kind in ('fixed', 'ruled'):
                 claims.append((refs_in(line[start:end]), kind))
         if not claims:
@@ -303,12 +314,21 @@ def _fate_after(first: str, second: str | None) -> str | None:
 
 
 def _fate_before(head: str) -> str | None:
-    """The last fate word before the ids (`Fixes A: <sha> (I1)`, `Ruling: T2-M4 ...`), unless negated."""
-    kind = None
-    for match in FATE_WORD.finditer(head):
-        negated = NEGATED.search(head, 0, match.start())
-        kind = None if negated else 'fixed' if FIXED.fullmatch(match.group(0)) else 'ruled'
-    return kind
+    """The last fate word before the ids (`Fixes A: <sha> (I1)`, `Ruling: T2-M4 ...`), unless negated or prose
+    (a `;` or any word but a label, sha or path) stands between them."""
+    last = None
+    for last in FATE_WORD.finditer(head):
+        pass
+    if last is None or NEGATED.search(head, 0, last.start()):
+        return None
+    between = head[last.end():]
+    if ';' in between:
+        return None
+    for token in (*paths_in(between), *commits_in(between)):
+        between = between.replace(token, ' ')
+    if any(not LABEL.fullmatch(word) for word in re.findall(r"[A-Za-z0-9']+", between)):
+        return None
+    return 'fixed' if FIXED.fullmatch(last.group(0)) else 'ruled'
 
 
 def verdict(finding: str, fates: list[Fate]) -> Verdict:
