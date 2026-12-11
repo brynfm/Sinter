@@ -202,7 +202,8 @@ def test_the_policy_in_server_managed_settings_counts(tmp_path, monkeypatch, den
 
 def test_server_managed_source_wins_alone_over_the_file_tier(tmp_path, monkeypatch, deny_settings):
     """E1 N3 (Claude Code docs, managed-settings: first-wins by default): the server-managed cache holds the policy and
-    delivers a key, so the file tier is ignored: its deny does not count; `managedSourcesBehavior: merge` unites them."""
+    delivers a key, so the file tier is ignored: its deny does not count; `managedSourcesBehavior: merge` unites
+    them."""
     local_setup()
     deny = {'permissions': {'deny': [private.deny_line(state())]}}
     folder = managed_policy(tmp_path, monkeypatch, {'managed-settings.json': POLICY,
@@ -211,8 +212,8 @@ def test_server_managed_source_wins_alone_over_the_file_tier(tmp_path, monkeypat
     remote.write_text(json.dumps(POLICY), encoding='utf-8')
     text = refused('refused-no-deny', gate_on, outside_file(tmp_path), 'qwen', ABSENT, deny_settings)
     assert str(remote) in text and str(folder / 'managed-settings.json') not in text
-    (folder / 'managed-settings.d' / '20-sinter.json').write_text(json.dumps({**deny, 'managedSourcesBehavior': 'merge'}),
-                                                                  encoding='utf-8')
+    merged = {**deny, 'managedSourcesBehavior': 'merge'}
+    (folder / 'managed-settings.d' / '20-sinter.json').write_text(json.dumps(merged), encoding='utf-8')
     assert gate_on(outside_file(tmp_path), 'qwen', ABSENT, deny_settings).trust == 'machine'
 
 
