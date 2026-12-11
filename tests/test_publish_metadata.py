@@ -646,3 +646,18 @@ def test_xmp_tag_with_unbalanced_quote_still_read_for_location():
 def test_xmp_location_attribute_with_unbalanced_quote_not_fully_checked():
     xmp = XMP_NAMESPACE + b'<x:xmpmeta><rdf:Description exif:GPSLatitude="51,30N/></x:xmpmeta>'  # P1: unread value
     assert unchecked(refusals(jpeg((0xE1, xmp))))
+
+
+@pytest.mark.parametrize('cut', [b'b="<"', b"b='<'", b'b="x<y z"'])
+def test_xmp_quoted_value_holding_open_bracket_never_passes_silently(cut):
+    """P1 P1 / O1 P1: a quoted value holding `<` cuts the strict tag there; what follows (a location) is not read."""
+    xmp = XMP_NAMESPACE + b'<x:xmpmeta><rdf:Description ' + cut + b' exif:GPSLatitude="51,30N"/></x:xmpmeta>'
+    lines = refusals(jpeg((0xE1, xmp)))
+    assert unchecked(lines) or any('location' in line for line in lines), lines
+
+
+def test_xmp_text_with_apostrophe_and_brackets_passes():
+    xmp = XMP_NAMESPACE + (b"<x:xmpmeta><rdf:Description><dc:title>it's a <b>test</b></dc:title></rdf:Description>"
+                           b'</x:xmpmeta>')
+    assert refusals(jpeg((0xE1, xmp))) == []
+

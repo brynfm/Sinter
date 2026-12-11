@@ -62,6 +62,7 @@ XMP_TAG_REST = re.compile(r'(?:[^<>"\']|"[^"<]*"|\'[^\'<]*\')*>')
 XMP_ATTRIBUTE_NAME = rf'(?<=\s)(?:[\w.-]+:)?(?:{"|".join(sorted(FIELDS.xmp_location))})\s*='
 XMP_ATTRIBUTE = re.compile(XMP_ATTRIBUTE_NAME + r'\s*(?:"([^"]*)"|\'([^\']*)\')')
 XMP_LOCATION_NAMED = re.compile(XMP_ATTRIBUTE_NAME)
+XMP_QUOTED = re.compile(r'"[^"]*"|\'[^\']*\'')
 
 
 class Unread(Exception):
@@ -222,11 +223,13 @@ def xmp_location(text: str, found: Found) -> None:
     found.budget.match(len(text))
     opened: dict[str, list[int]] = {}  # local name -> text-run count at each open tag
     runs, end = 0, 0
-    for start, tag_end, closing, local, rest, attributes, strict in _tags(text):
+    for start, tag_end, closing, local, rest, attributes, strict, cut in _tags(text):
         if not text[end:start].isspace() and start > end:
             runs += 1
         end = tag_end
-        if not closing and any((double or single).strip()
+        if cut:
+            found.unchecked('XMP tag not readable')  # a quoted value cut at `<`: the attributes after it unread (P1)
+        elif not closing and any((double or single).strip()
                                for double, single in XMP_ATTRIBUTE.findall(' ' + attributes)):
             found.location('XMP')
         elif not closing and not strict and XMP_LOCATION_NAMED.search(' ' + attributes):
@@ -241,11 +244,12 @@ def xmp_location(text: str, found: Found) -> None:
             opened.setdefault(local, []).append(runs)
 
 
-def _tags(text: str) -> Iterator[tuple[int, int, str, str, str, str, bool]]:
-    """(start, end, close mark, local name, attribute text, text read for location attributes, strict) per tag; `<`
-    not opening a tag is skipped. A tag the strict scan fails (unbalanced quote, `<` in a value: P1) ends at its first
-    `>`, as a lenient reader takes it; its location attributes are read from all its text up to the next `<`. Each
-    lenient tag stops at the next `<`: the scan stays linear."""
+def _tags(text: str) -> Iterator[tuple[int, int, str, str, str, str, bool, bool]]:
+    """(start, end, close mark, local name, attribute text, text read for location attributes, strict, cut) per tag;
+    `<` not opening a tag is skipped. A tag the strict scan fails (unbalanced quote, `<` in a value: P1) ends at its
+    first `>`, as a lenient reader takes it; its location attributes are read from all its text up to the next `<`.
+    Each lenient tag stops at the next `<`: the scan stays linear. `cut` = no `>` before that `<` and a quote still
+    open there: a value holding `<` (never valid XML) whose tag a lenient reader reads on, unread here."""
     at = 0
     while (start := text.find('<', at)) >= 0:
         at = start + 1
@@ -257,13 +261,15 @@ def _tags(text: str) -> Iterator[tuple[int, int, str, str, str, str, bool]]:
         if rest is not None:
             at = rest.end()
             attributes = text[name.end():at - 1]
-            yield start, at, name[1], local, attributes, attributes, True
+            yield start, at, name[1], local, attributes, attributes, True, False
             continue
         span_end = text.find('<', name.end())
         span_end = len(text) if span_end < 0 else span_end
         close = text.find('>', name.end(), span_end)
         at = span_end
         if close < 0:  # no `>`: not a tag (its text stays a text run), only its location attributes read
-            yield start, start, '', '', '', text[name.end():span_end], False
+            span = text[name.end():span_end]
+            cut = span_end < len(text) and any(quote in XMP_QUOTED.sub('', span) for quote in '"\'')
+            yield start, start, '', '', '', span, False, cut
             continue
-        yield start, close + 1, name[1], local, text[name.end():close], text[name.end():span_end], False
+        yield start, close + 1, name[1], local, text[name.end():close], text[name.end():span_end], False, False
