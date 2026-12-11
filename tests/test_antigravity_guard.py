@@ -1164,6 +1164,36 @@ def test_g11_fix_6_allows(command, platform, home):
     assert judged_raw(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
 
 
+
+# j449 (requests.ts globsBeforeStopsMarked): a glob right before `=` or `:` names no folder (a regex's `@s*=`); one
+# ending at a quote, a separator or a blank still counts (find -path, Python's glob, PowerShell's -Path expand it).
+G11_J449_ALLOWED = [
+    ('linux', 'cat > "$TEMP/scratch/cmp.py" <<\'EOF\'\n'
+              "import re\nprint(re.findall(r'INSET_CM@s*=', open('x').read()))\nEOF"),
+    ('win32', 'python "C:@Users@Robin@AppData@Local@Temp@scratch@cmp.py"; '
+              "Select-String -Path Scripts@py@kit_plans.py -Pattern 'INSET_CM@s*='"),
+    ('linux', 'grep -n "KIT_A@s*=" -A16 Scripts/py/layout.py; grep -n "def _store@|def _block" Scripts/py/layout.py'),
+    ('linux', 'sed -E "s/^@s*name@s*:/name:/" a.yml > b.yml'),
+]
+G11_J449_REFUSED = [
+    ('linux', "find . -path '*/s*/dashboard/*' -exec cp x {} +"),  # a quoted glob find expands
+    ('linux', 'cp x .claude/s*/dashboard/*/a.json'),  # an unquoted glob reaching the folder
+    ('win32', 'Copy-Item x .claude@s*@dashboard@$name'),  # a backslash path, a variable for the last name
+    ('win32', 'Set-Content -Path:.claude@s*@dashboard@*@a.json 1'),  # a glob after `:` starts a path
+    ('linux', '''python -c "m = {'.claude/s*': 'dashboard'}; w(m)"'''),  # a string ends before `:`: its glob counts
+]
+
+
+@pytest.mark.parametrize('platform, command', G11_J449_ALLOWED)
+def test_g11_j449_allows_a_regex_glob_before_a_name_end(platform, command, home):
+    assert g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
+
+
+@pytest.mark.parametrize('platform, command', G11_J449_REFUSED)
+def test_g11_j449_still_refuses_a_glob_that_can_be_the_folder(platform, command, home):
+    said = g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
+    assert 'guard G11' in said and 'request folder' in said, said
+
 # --- j396 M6: an exception in G5 never skips the other rules ---
 
 def test_a_raising_g5_skips_only_g5(home, monkeypatch):

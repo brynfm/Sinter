@@ -171,6 +171,24 @@ def _holds_part(text, name):
     return any(_request_named(part.rstrip('. '), *name) for part in _PARTS.split(text))
 
 
+# requests.ts globsBeforeStopsMarked (j449): a glob right before `=` or `:` names no folder (a regex's `\s*=`); marked
+# with quotes kept, the mark first so _request_named turns it down unparsed. Linear: one split, skipped without both.
+_NAME_ENDS = re.compile(rf'''([{_JS_SPACE}\x85'"`=:/\\(),;|&<>{{}}+\[\]^\u2018-\u201f]+)''')  # _PARTS, ^, smart quotes
+_GLOB_CHAR = re.compile(r'[*?]')  # `[` is a stop: a piece holds no class
+_NAME_END_CHAR = re.compile(r'[=:]')
+_NOT_A_NAME = '\x00'
+
+
+def _globs_before_stops_marked(joined):
+    if not _GLOB_CHAR.search(joined) or not _NAME_END_CHAR.search(joined):
+        return joined
+    pieces = _NAME_ENDS.split(joined)
+    for at in range(0, len(pieces) - 1, 2):
+        if pieces[at + 1][:1] in ('=', ':') and _GLOB_CHAR.search(pieces[at]):
+            pieces[at] = _NOT_A_NAME + pieces[at]
+    return ''.join(pieces)
+
+
 def _reads(program, words):
     if program == 'find':
         return not any(_FIND_ACTIONS.search(word) for word in words)
@@ -341,12 +359,15 @@ def requests_line_refusal(command, cwd):
     unslashed = visible.replace('\\', '')
     if _names_budget_file(visible, unslashed, cwd) and not _plain_read(command, False):
         return f'guard G11: `{_shown_line(command)}` {BUDGET_FILE_LINE_TEXT} {PI_CAP_TAIL}'
-    requests_part = _holds_part(visible, _REQUESTS_NAME) or _holds_part(unslashed, _REQUESTS_NAME)
+    marked = _globs_before_stops_marked(joined)  # the folder's clauses (j449)
+    names = visible if marked is joined else _HIDDEN.sub('', marked)
+    names_unslashed = unslashed if marked is joined else names.replace('\\', '')
+    requests_part = _holds_part(names, _REQUESTS_NAME) or _holds_part(names_unslashed, _REQUESTS_NAME)
     if requests_part and len(command) > _MAX_LINE:
         return _line_refusal(command)
     inside = _in_request_folder(cwd)
-    roles = (_holds_part(visible, _ROLES_NAME) or _holds_part(unslashed, _ROLES_NAME)
+    roles = (_holds_part(names, _ROLES_NAME) or _holds_part(names_unslashed, _ROLES_NAME)
              or (bool(cwd) and any(_request_named(part, *_ROLES_NAME) for part in _request_segments(cwd))))
-    mentioned = (inside or _holds_run(visible) or _holds_run(unslashed)
+    mentioned = (inside or _holds_run(names) or _holds_run(names_unslashed)
                  or (roles and (requests_part or bool(_RUN_TIME.search(command)))))
     return _line_refusal(command) if mentioned and not _plain_read(command, inside) else None

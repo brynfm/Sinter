@@ -5,7 +5,8 @@
 // project. Pure: text in, no parse,
 // no disk. harness/antigravity/guard_requests.py ports the shell half: same lists, same texts.
 // The folder: the names `session-roles`, `dashboard`, `requests` in a row (any case; an 8.3 short name; a glob that
-// starts spelling the name, `req*`; trailing dots and spaces dropped, as Windows does; `.` and `..` folded).
+// starts spelling the name, `req*`, unless right before `=` or `:`, j449: a regex's `\s*=`; trailing dots and spaces
+// dropped, as Windows does; `.` and `..` folded).
 // File tools (requestsFile): a path into any project's request folder, raw or against the session's folder.
 // Shell (requestsLine): the whole line (round 3: judging each command kept missing forms; G11 is a backstop, false
 // refusals of rare reads accepted). Whitespace includes U+0085 (PowerShell's). A line mentions the folder when:
@@ -31,7 +32,9 @@
 // (`src/dashboard/requests/`, a commit message saying so), a `2>&1` or `2>/dev/null`, a continued line, `grep -o`,
 // `ls -o`, `grep --line-number`, `-OutVariable`, lower-case PowerShell options (`-force`, `-encoding`), a filter
 // with a path (`| grep -f pats/x.txt`) or a word holding `requests`, any line but a plain read naming
-// `session-roles` with a RUN_TIME form, a job text holding `sessions.py pi models budget`.
+// `session-roles` with a RUN_TIME form, a job text holding `sessions.py pi models budget`, a regex glob starting a
+// name's letter before a separator, quote or blank (`\s*)`, `'\s*'`, `\d*\r*`) in any line but a plain read: a
+// program may expand a quoted glob (`find -path '*/s*/dashboard/*'`, Python's glob, PowerShell's -Path).
 // Blind spot, ruled (U1-U6 re-review): paths built at run time beyond these forms (string joins naming no
 // `session-roles`, a variable holding the whole path, a script file), a budget's words built at run time. Since
 // j438 no request file sets a cap: the folder clauses guard no money path (narrowing them: follow-up job).
@@ -179,6 +182,22 @@ const holdsRun = (visible: string): boolean => {
 // Where a program's text or an option would end a path: `of=requests/a`, `-Path:requests\a`, `open('requests/a')`.
 const PARTS = /[\s\u0085'"`=:/\\(),;|&<>{}+[\]]+/
 const holdsPart = (text: string, name: Name): boolean => text.split(PARTS).some(part => named(trimmedEnd(part), name))
+// j449: a glob right before `=` or `:` names no folder: the name would hold that character (a regex's `\s*=`, `\s*:`).
+// Marked on the text with quotes kept, so a string ending there (`{'.claude/s*': x}`) still counts. The mark leads, so
+// `named` turns the part down on its first character, unparsed. Linear: one split, skipped without both kinds.
+const NAME_ENDS = /([\s\u0085'"`=:/\\(),;|&<>{}+[\]^\u2018-\u201f]+)/ // PARTS, the caret, smart quotes; captured
+const GLOB_CHAR = /[*?]/ // `[` is a stop: a piece holds no class
+const NAME_END_CHAR = /[=:]/
+const NOT_A_NAME = '\u0000'
+const globsBeforeStopsMarked = (joined: string): string => {
+  if (!GLOB_CHAR.test(joined) || !NAME_END_CHAR.test(joined)) return joined
+  const pieces = joined.split(NAME_ENDS)
+  for (let at = 0; at + 1 < pieces.length; at += 2) {
+    const stop = pieces[at + 1]?.charAt(0)
+    if ((stop === '=' || stop === ':') && GLOB_CHAR.test(pieces[at] ?? '')) pieces[at] = NOT_A_NAME + pieces[at]
+  }
+  return pieces.join('')
+}
 
 // Programs that only read or list what they are named; `find` without an action, `rg` without a preprocessor.
 const READERS = new Set([
@@ -413,14 +432,17 @@ export const requestsLine = (raw: string, cwd: string | null): string | null => 
   if (budget) return budget
   const unslashed = visible.replace(BACKSLASHES, '')
   if (namesBudgetFile(visible, unslashed, cwd) && !plainRead(raw, false)) return budgetFileLineRefusal(raw)
-  const requestsPart = holdsPart(visible, REQUESTS_NAME) || holdsPart(unslashed, REQUESTS_NAME)
+  const marked = globsBeforeStopsMarked(joined) // the folder's clauses (j449)
+  const names = marked === joined ? visible : marked.replace(HIDDEN, '')
+  const namesUnslashed = marked === joined ? unslashed : names.replace(BACKSLASHES, '')
+  const requestsPart = holdsPart(names, REQUESTS_NAME) || holdsPart(namesUnslashed, REQUESTS_NAME)
   if (requestsPart && raw.length > MAX_LINE) return lineRefusal(raw)
   const insideFolder = inFolder(cwd)
   const roles =
-    holdsPart(visible, ROLES_NAME) ||
-    holdsPart(unslashed, ROLES_NAME) ||
+    holdsPart(names, ROLES_NAME) ||
+    holdsPart(namesUnslashed, ROLES_NAME) ||
     (cwd !== null && segmentsOf(cwd).some(segment => named(segment, ROLES_NAME)))
   const mentioned =
-    insideFolder || holdsRun(visible) || holdsRun(unslashed) || (roles && (requestsPart || RUN_TIME.test(raw)))
+    insideFolder || holdsRun(names) || holdsRun(namesUnslashed) || (roles && (requestsPart || RUN_TIME.test(raw)))
   return mentioned && !plainRead(raw, insideFolder) ? lineRefusal(raw) : null
 }
