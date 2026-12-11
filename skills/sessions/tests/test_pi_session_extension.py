@@ -495,7 +495,8 @@ def file_call(tool: str, path: str, text: str) -> dict:
 @needs_node
 @pytest.mark.parametrize('tool', ['write', 'edit'])
 def test_a_sessions_database_write_in_a_file_is_refused_outside_sinter_source(tmp_path, tool):
-    """j260 merge review I1: write and edit meet guard G9's file form (command.ts judgeFileText) after G11, bound or not,
+    """j260 merge review I1: write and edit meet guard G9's file form (command.ts judgeFileText) after G11 (run before the
+    binding check, so bound and unbound alike; this test drives an unbound session),
     as Claude Code's Write and Edit do: a text writing the sessions database is refused outside a Sinter checkout's
     source folders (the checkout root, temp/), allowed in skills/; plain text goes on; a request folder stays G11's."""
     pi = FakePi(tmp_path)
