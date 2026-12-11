@@ -452,6 +452,55 @@ test('the roadmap button with no page yet opens nothing and names the command', 
   assert.match(fake.told[0], /sessions\.py roadmap/)
 })
 
+// The guide page: found through <config>/sinter/installed.json (key sinter = the clone). A temp config folder stands in.
+function withConfig(body) {
+  const config = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-board-guide-'))
+  const before = process.env.CLAUDE_CONFIG_DIR
+  process.env.CLAUDE_CONFIG_DIR = config
+  try {
+    body(config)
+  } finally {
+    if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR
+    else process.env.CLAUDE_CONFIG_DIR = before
+    fs.rmSync(config, { recursive: true, force: true })
+  }
+}
+
+test('the guide button opens the page named by installed.json', () => {
+  withConfig(config => {
+    const clone = path.join(config, 'clone')
+    const page = path.join(clone, 'guide', 'index.html')
+    fs.mkdirSync(path.dirname(page), { recursive: true })
+    fs.writeFileSync(page, '')
+    fs.mkdirSync(path.join(config, 'sinter'))
+    fs.writeFileSync(path.join(config, 'sinter', 'installed.json'), JSON.stringify({ sinter: clone }))
+    open()
+    fake.commands.get('claudeBoard.openGuide')()
+    assert.deepEqual(fake.opened, [page])
+    assert.deepEqual(fake.told, [])
+  })
+})
+
+test('the guide button with no install record names sinter.py install', () => {
+  withConfig(() => {
+    open()
+    fake.commands.get('claudeBoard.openGuide')()
+    assert.deepEqual(fake.opened, [])
+    assert.deepEqual(fake.told, ['No Sinter guide found: run sinter.py install.'])
+  })
+})
+
+test('the guide button with a record but no page opens nothing', () => {
+  withConfig(config => {
+    fs.mkdirSync(path.join(config, 'sinter'))
+    fs.writeFileSync(path.join(config, 'sinter', 'installed.json'), JSON.stringify({ sinter: path.join(config, 'clone') }))
+    open()
+    fake.commands.get('claudeBoard.openGuide')()
+    assert.deepEqual(fake.opened, [])
+    assert.deepEqual(fake.told, ['No Sinter guide found: run sinter.py install.'])
+  })
+})
+
 test('the setting names the folder instead', () => {
   const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-board-set-'))
   try {

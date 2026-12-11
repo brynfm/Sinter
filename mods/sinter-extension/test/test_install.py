@@ -373,7 +373,12 @@ def test_the_package_is_sinter_sinter_with_the_board_and_the_themes():
         'type': 'webview', 'id': 'claudeBoard.view', 'name': 'Board', 'when': '!sinter.boardElsewhere'}
     assert contributes['menus']['commandPalette'] == [
         {'command': 'claudeBoard.openInBrowser', 'when': '!sinter.boardElsewhere'},
-        {'command': 'claudeBoard.openRoadmap', 'when': '!sinter.boardElsewhere'}]
+        {'command': 'claudeBoard.openRoadmap', 'when': '!sinter.boardElsewhere'},
+        {'command': 'claudeBoard.openGuide'}]
+    assert {'command': 'claudeBoard.openGuide', 'when': 'view == claudeBoard.view', 'group': 'navigation'} in (
+        contributes['menus']['view/title'])
+    assert {'command': 'claudeBoard.openGuide', 'title': 'Open the Sinter guide in the browser',
+            'category': 'Session board', 'icon': '$(book)'} in contributes['commands']
     assert list(contributes['configuration']['properties']) == ['claudeBoard.dashboardFolder', 'claudeBoard.notify']
     assert package['categories'] == ['Themes', 'Other']
 

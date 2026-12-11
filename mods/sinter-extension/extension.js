@@ -621,6 +621,23 @@ class BoardView extends Reopener                                   {
     }
     void vscode.env.openExternal(vscode.Uri.file(page))
   }
+
+  // guide/index.html in the clone that `sinter.py install` recorded (<config>/sinter/installed.json, key sinter).
+  openGuide()       {
+    let page                = null
+    try {
+      const config = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') // as sessionsScript
+      const record = JSON.parse(fs.readFileSync(path.join(config, 'sinter', 'installed.json'), 'utf8'))
+      if (record && typeof record.sinter === 'string' && record.sinter) page = path.join(record.sinter, 'guide', 'index.html')
+    } catch {
+      // No record or unreadable: told below.
+    }
+    if (!page || !fs.existsSync(page)) {
+      void vscode.window.showInformationMessage('No Sinter guide found: run sinter.py install.')
+      return
+    }
+    void vscode.env.openExternal(vscode.Uri.file(page))
+  }
 }
 
 // j347 D3: a Claude Code version not seen before: its command list is read, and sessions.py routes re-checks both open
@@ -669,6 +686,7 @@ function activate(context                     , stopAbove         = os.homedir()
     vscode.window.registerWebviewViewProvider('claudeBoard.view', board),
     vscode.commands.registerCommand('claudeBoard.openInBrowser', () => board.openInBrowser()),
     vscode.commands.registerCommand('claudeBoard.openRoadmap', () => board.openRoadmap()),
+    vscode.commands.registerCommand('claudeBoard.openGuide', () => board.openGuide()),
     vscode.workspace.onDidChangeConfiguration(e => {
       if (e.affectsConfiguration('workbench.colorTheme')) board.writeTheme()
       if (!e.affectsConfiguration('claudeBoard')) return
