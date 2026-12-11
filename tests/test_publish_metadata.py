@@ -142,6 +142,36 @@ def test_jpeg_with_gps_refused_at_publish_repo(tmp_path):
     assert heads(project) == {}
 
 
+def test_location_cleared_by_config_allow_only():
+    """Lead ruling on D19 'Fix: ... or allow': config allow.binaries clears a location; the --allow-binary flag clears
+    only `not fully checked`; a listed name is never cleared (D11)."""
+    gps = jpeg((0xE1, b'Exif' + bytes(2) + tiff()))
+    named = jpeg((0xE1, b'Exif' + bytes(2) + tiff(gps=False, artist=USER_NAME.encode())))
+    assert metadata().refusals('p.jpg', gps, matcher(), allowed=True, location_allowed=True) == []
+    assert any('location' in line for line in metadata().refusals('p.jpg', gps, matcher(), allowed=True))
+    lines = metadata().refusals('p.jpg', named, matcher(), allowed=True, location_allowed=True)
+    assert any('private name' in line for line in lines), lines
+
+
+def test_config_allow_binaries_clears_location_at_publish_repo(tmp_path):
+    data = privacy_config(allow={'emails': [], 'binaries': ['photos/'], 'paths': []})
+    project = make_project(tmp_path / 'one', data)
+    (project.root / 'photos').mkdir()
+    (project.root / 'photos' / 'trip.jpg').write_bytes(jpeg((0xE1, b'Exif' + bytes(2) + tiff())))
+    commit(project.root)
+    code, lines = first_publish(project, apply=True)
+    assert code == 0, lines
+    named = make_project(tmp_path / 'two', data)
+    (named.root / 'photos').mkdir()
+    (named.root / 'photos' / 'me.jpg').write_bytes(
+        jpeg((0xE1, b'Exif' + bytes(2) + tiff(artist=USER_NAME.encode()))))
+    commit(named.root)
+    code, lines = first_publish(named, apply=True)
+    assert code == 1 and any('photos/me.jpg' in line and 'private name' in line for line in lines), lines
+    assert not any('photos/me.jpg' in line and 'location' in line for line in lines), lines
+    assert heads(named) == {}
+
+
 def test_pdf_producer_and_dates_pass():
     info = (b"<< /Producer (Fixture PDF Writer 2.1) /Creator (Writer) /CreationDate (D:20261201093000+00'00') "
             b'/ModDate <443A3230323631323032> >>')

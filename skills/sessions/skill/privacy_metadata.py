@@ -3,9 +3,10 @@ XMP and IPTC location, FIELDS) with a value; any metadata value holding a listed
 Read: JPEG (EXIF, XMP, IPTC, comment), PNG (tEXt, zTXt, iTXt, eXIf), PDF (key strings outside streams, object
 streams, XMP streams, embedded JPEGs), Office zips (docProps/*, embedded media). Tool names and dates pass unless
 named. Unknown binary, other archives, gzip, any part left unread (parse error, unknown filter, encryption, nesting)
--> not fully checked: refused unless allowed (`--allow-binary`, privacy.json `allow.binaries`); allow never clears a
-location or a name. Fail closed: a parse error inside a known format is never a pass. Stdlib only. A reason holds
-fixed labels and the masked path: never a field's value, a file-supplied key or a list entry."""
+-> not fully checked: refused unless allowed (`--allow-binary`, privacy.json `allow.binaries`). A location is cleared
+only by `allow.binaries` (D19 "or allow": the config, behind --config-changed); a listed name never (D11).
+Fail closed: a parse error inside a known format is never a pass. Stdlib only. A reason holds fixed labels and the
+masked path: never a field's value, a file-supplied key or a list entry."""
 from __future__ import annotations
 
 import dataclasses
@@ -102,12 +103,15 @@ class _Found:
         return dataclasses.replace(self, prefix=f'{self.prefix}{member} ')  # same reasons and unread objects
 
 
-def refusals(path: str, data: bytes, matcher: Matcher, *, allowed: bool = False) -> list[str]:
-    """`<path>: metadata <label>: location|private name` per finding, then `<path>: metadata not fully checked
-    (<why>)` unless `allowed` (--allow-binary, allow.binaries, or already on the shared tip). Masked (D20)."""
+def refusals(path: str, data: bytes, matcher: Matcher, *, allowed: bool = False,
+             location_allowed: bool = False) -> list[str]:
+    """`<path>: metadata <label>: location|private name` per finding (location left out when `location_allowed`:
+    allow.binaries), then `<path>: metadata not fully checked (<why>)` unless `allowed` (--allow-binary,
+    allow.binaries, or already on the shared tip). Masked (D20)."""
     found = _Found(matcher)
     _check(data, found, 0)
-    lines = [f'{path}: metadata {label}: {kind}' for label, kind in found.reasons]
+    lines = [f'{path}: metadata {label}: {kind}' for label, kind in found.reasons
+             if not (kind == LOCATION and location_allowed)]
     if found.unread and not allowed:
         lines.append(f'{path}: metadata not fully checked ({found.unread[0]}); allow with --allow-binary {path} or '
                      'privacy.json allow.binaries')
