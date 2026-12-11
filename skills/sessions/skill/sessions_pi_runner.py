@@ -177,13 +177,18 @@ def _inside(path: Path, folder: Path) -> bool:
     return os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(os.path.abspath(folder)) + os.sep)
 
 
-def write_guard_config(state: Path, run: str, python: str, clone: Path, brief: Path) -> Path:
-    """runs/<run>.guard.json for pi/sinter-guard.ts (spec D5): {python, guard, clone, brief}, absolute, none inside the
-    clone (Pi's tools reach only the clone). Rewritten before every Pi round [m6]."""
+def write_guard_config(state: Path, run: str, python: str, clone: Path, brief: Path,
+                       private: Path | None = None) -> Path:
+    """runs/<run>.guard.json for pi/sinter-guard.ts (spec D5): {python, guard, clone, brief} (+ `private`, a private
+    run's runs/<run>.private.json: j277 S6), absolute, none inside the clone (the worker writes there). Rewritten before
+    every Pi round [m6]."""
     path = state / RUNS_FOLDER / f'{run}.guard.json'
     data = {'python': os.path.abspath(python), 'guard': str(GUARD_PY), 'clone': os.path.abspath(clone),
             'brief': os.path.abspath(brief)}
-    for named in (path, Path(data['brief']), GUARD_PY, Path(data['python'])):
+    if private is not None:
+        data['private'] = os.path.abspath(private)
+    for named in (path, *(Path(data[key]) for key in ('brief', 'private') if key in data), GUARD_PY,
+                  Path(data['python'])):
         if _inside(named, clone):
             raise ValueError(f'{named} is inside the clone {clone}')
     _write_atomic(path, json.dumps(data, indent=2) + '\n')
@@ -499,6 +504,10 @@ class _Runner:
     def guard_private(self) -> None:
         """A check before each Pi start; raises _Ended, nothing started. A clone run has none."""
 
+    def guard_private_file(self) -> Path | None:
+        """The guard's --private config (j277 S6); a clone run has none."""
+        return None
+
     def pi_files(self) -> tuple[Path, ...]:
         return (WORKER_MD, GUARD_TS, GUARD_PY)
 
@@ -515,7 +524,8 @@ class _Runner:
         if missing:
             raise _Ended('failed', PI_FILES_MISSING.format(paths=', '.join(missing)))
         cwd = self.pi_cwd()
-        write_guard_config(self.state, self.run, sys.executable, cwd, Path(self.record['brief']))
+        write_guard_config(self.state, self.run, sys.executable, cwd, Path(self.record['brief']),
+                           self.guard_private_file())
         self.record['rounds'] = int(self.record.get('rounds') or 0) + 1
         self.write_live()
         tally = self.tally

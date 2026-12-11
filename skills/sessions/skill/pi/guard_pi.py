@@ -1,9 +1,12 @@
 """Sinter guard for Pi workers (spec D5): judge one Pi file-tool call; deny, or allow with the exact path Pi must open.
 
-Called by sinter-guard.ts on every tool call: `python -I guard_pi.py --clone C --brief B`, `{toolName, input}` JSON on
-stdin; prints `{"block": true, "reason": R}` or `{"block": false, "path": P}`. Standalone stdlib: runs under the run's
-python from the guard config, imports nothing of sessions_*; the path resolver is outside_hook_core's (Pi plan T7),
-found beside this folder or one above it (`python -I` puts neither on sys.path).
+Called by sinter-guard.ts on every tool call: `python -I guard_pi.py --clone C --brief B [--private F]`,
+`{toolName, input}` JSON on stdin; prints `{"block": true, "reason": R}` or `{"block": false, "path": P}`. Standalone
+stdlib: runs under the run's python from the guard config, imports nothing of sessions_*; the path resolver is
+outside_hook_core's (Pi plan T7), found beside this folder or one above it (`python -I` puts neither on sys.path).
+Private run (j277 spec S6, `--private` = runs/<run>.private.json): roots = the run folder (read, write) + the real
+private path (read-only, each call judged by outside_hook_privacy.level_of against the run's trust); the rest of the
+private folder (sibling runs, the agent dir: P11) refused. Pi's own writes (agent dir) are no tool calls: never seen here.
 Why rewrite, not only check (plan review C1): Pi's normalizePath (dist/utils/paths.js) strips `@`, expands `~`, maps
 `file://` and `/c/x`, turns unicode spaces into spaces; read tries look-alike names when a path is missing
 (dist/core/tools/path-utils.js). Those raw forms are refused; an allowed path comes back resolved (real path, Windows
@@ -17,7 +20,12 @@ import json
 import os
 import re
 import sys
-from typing import Any
+from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+if TYPE_CHECKING:
+    from outside_hook_privacy import StoreView, Trust
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _folder in (_HERE, os.path.dirname(_HERE)):  # Pi install: the core beside; repo and Claude install: one above pi/
@@ -47,6 +55,16 @@ HIDDEN_SHORT_STEMS = ('git~', 'pi~')  # 8.3 aliases: GIT~1, PI~1
 DRIVE = re.compile('[A-Za-z]:')
 BACKSLASH = chr(92)  # built, never typed in source
 REASON_MAX = 300
+JUDGED_STORES = ('absent', 'untrusted')  # no trusted store the gate ran under (S4); `unjudged` refused, as the gate
+CLONE_HINT = 'use a path relative to the clone'
+PRIVATE_HINT = 'use a full path or one relative to the run folder'
+
+
+class PrivateRun(NamedTuple):
+    """A private run's roots (spec S6): its run folder (read, write) and the private path (read-only, judged)."""
+    run_folder: str
+    source: str
+    trust: Trust  # anything outside outside_hook_privacy.TRUSTS refused
 
 
 Denied = core.Denied  # a judged refusal; its text goes back to the worker
@@ -57,10 +75,14 @@ _strip_verbatim = core.strip_verbatim
 _fold = core.fold
 
 
-def judge(payload: dict, clone: str, brief: str, platform: str = sys.platform) -> tuple[str | None, str | None]:
-    """(reason, None) to deny or (None, resolved_path) to allow one tool call inside `clone`."""
+def judge(payload: dict, clone: str, brief: str, platform: str = sys.platform, private: PrivateRun | None = None,
+          store: StoreView | None = None) -> tuple[str | None, str | None]:
+    """(reason, None) to deny or (None, resolved_path) to allow one tool call inside `clone`; a private run (S6):
+    inside its run folder or private path. `store` None -> the machine store, opened here (never from config)."""
     windows = platform == 'win32'
     try:
+        if private is not None:
+            return None, _private_path(payload, clone, brief, platform, private, store)
         return None, _allowed_path(payload, clone, brief, windows)
     except Denied as refusal:
         return f'{DENIED}: {refusal}'[:REASON_MAX], None
@@ -68,30 +90,108 @@ def judge(payload: dict, clone: str, brief: str, platform: str = sys.platform) -
 
 def _allowed_path(payload: Any, clone: str, brief: str, windows: bool) -> str:
     tool, tool_input = _shape(payload)
+    _check_patterns(tool, tool_input)
+    root = _settle(clone, windows)
+    resolved = _resolved(tool, tool_input, root, (root,), windows, CLONE_HINT, absolute=False)
+    if resolved is None:
+        return _checked_text(root)
+    names = _names_inside(resolved, root, windows)
+    return _own_path(tool, resolved, names, brief, windows, 'the clone root is a folder, not a file')
+
+
+def _private_path(payload: Any, clone: str, brief: str, platform: str, private: PrivateRun,
+                  store: StoreView | None) -> str:
+    """S6: the run folder (read, write; not `restricted` to its own worker); else the real private path, read-only,
+    judged against the run's trust; the rest of the private folder (sibling runs, the agent dir: P11) refused."""
+    windows = platform == 'win32'
+    tool, tool_input = _shape(payload)
+    _check_patterns(tool, tool_input)
+    privacy = _privacy()
+    if private.trust not in privacy.TRUSTS:
+        raise Denied("the run's trust is unknown")
+    folder = _settle(private.run_folder, windows)
+    if _fold(_settle(clone, windows), windows) != _fold(folder, windows):
+        raise Denied('the working folder is not the run folder')
+    source = _settle(private.source, windows)
+    resolved = _resolved(tool, tool_input, folder, (folder, source), windows, PRIVATE_HINT, absolute=not windows)
+    if resolved is None:
+        return _checked_text(folder)
+    names = core.names_below(resolved, folder, windows)
+    if names is not None:
+        return _own_path(tool, resolved, names, brief, windows, 'the run folder is a folder, not a file')
+    private_folder = os.path.dirname(folder)  # <pi state>/private/: every run's folder and agent dir
+    if core.names_below(resolved, private_folder, windows) is not None:
+        raise Denied("another private run's files are off limits")
+    names = core.names_below(resolved, source, windows)
+    if names is None:
+        raise Denied('path is outside the run folder and the private path')
+    if tool in WRITE_TOOLS:
+        raise Denied('the private path is read-only')
+    if tool in SEARCH_TOOLS and core.names_below(private_folder, resolved, windows) is not None:
+        raise Denied('a search here would reach other private runs; name a folder inside the private path')
+    for name in names:
+        _check_name(name, windows)
+    _check_level(privacy, resolved, private.trust, store, platform)
+    if tool in FILE_TOOLS and os.path.isdir(resolved):
+        raise Denied('that is a folder, not a file')
+    return _existing(tool, resolved)
+
+
+def _privacy() -> ModuleType:
+    """outside_hook_privacy, found as the core is; loaded for a private run only (a clone run never needs it)."""
+    import outside_hook_privacy
+    return outside_hook_privacy
+
+
+def _check_level(privacy: ModuleType, resolved: str, trust: str, store: StoreView | None, platform: str) -> None:
+    """S6: the D22 level of the real path (under no mark: `restricted`, S3) needs a rule at or below the run's trust.
+    The refusal names no level or trust (block text holds no trust value)."""
+    view = privacy.current_store(platform) if store is None else store
+    if not view.trusted and view.reason not in JUDGED_STORES:
+        raise Denied('the machine privacy store cannot be judged: no private read')
+    level = privacy.level_of(Path(resolved), view, platform) or 'restricted'
+    ranks = {value: rank for rank, value in enumerate(privacy.TRUSTS)}
+    if ranks[trust] < ranks.get(view.rule_for(level), len(ranks)):
+        raise Denied("a mark above this run's trust covers this path")
+
+
+def _check_patterns(tool: str, tool_input: dict) -> None:
     for key in PATH_PATTERN_KEYS.get(tool, ()):
         if key in tool_input:
             _check_pattern(key, tool_input[key])
-    root = _settle(clone, windows)
+
+
+def _resolved(tool: str, tool_input: dict, base: str, roots: tuple[str, ...], windows: bool, hint: str,
+              absolute: bool) -> str | None:
+    """The settled real path a call names, a relative one joined to `base` (Pi's cwd); None = a search without a
+    path (Pi searches its cwd). `absolute`: a POSIX full path is allowed (private runs read outside their cwd)."""
     raw = tool_input.get('path')
     if raw is None or raw == '':
         if tool in FILE_TOOLS:
             raise Denied(f'{tool} needs a path')
-        return _checked_text(root)
+        return None
     if not isinstance(raw, str):
         raise Denied('path must be text')
-    _check_raw(raw)
-    joined = os.path.join(root, raw)
-    _check_drive(joined, root, windows)
+    _check_raw(raw, hint, absolute)
+    joined = os.path.join(base, raw)
+    _check_drive(joined, roots, windows)
     if windows:
         _check_drive_names(raw)
-    resolved = _settle(joined, windows)
-    names = _names_inside(resolved, root, windows)
+    return _settle(joined, windows)
+
+
+def _own_path(tool: str, resolved: str, names: list[str], brief: str, windows: bool, root_refusal: str) -> str:
+    """A path in the folder the worker writes (the clone, a private run's folder)."""
     for name in names:
         _check_name(name, windows)
     if tool in FILE_TOOLS and not names:
-        raise Denied('the clone root is a folder, not a file')
+        raise Denied(root_refusal)
     if tool in WRITE_TOOLS and _fold(resolved, windows) == _fold(_settle(brief, windows), windows):
         raise Denied('the brief is read-only')
+    return _existing(tool, resolved)
+
+
+def _existing(tool: str, resolved: str) -> str:
     if tool == 'read' and not os.path.exists(resolved):
         raise Denied('no such file')  # else Pi's read would try look-alike names
     return _checked_text(resolved)
@@ -151,14 +251,14 @@ def _brace_forms(glob: str) -> list[str]:
     return forms
 
 
-def _check_raw(raw: str) -> None:
-    """Refuse the forms Pi's normalizePath would rewrite into another path."""
+def _check_raw(raw: str, hint: str = CLONE_HINT, absolute: bool = False) -> None:
+    """Refuse the forms Pi's normalizePath would rewrite into another path; `absolute`: a single leading / allowed."""
     if raw[0] in ('@', '~'):
-        raise Denied(f'path may not start with {raw[0]!r}; use a path relative to the clone')
+        raise Denied(f'path may not start with {raw[0]!r}; {hint}')
     if raw[:5].casefold() == 'file:':
-        raise Denied('path may not be a file: URL; use a path relative to the clone')
-    if raw[0] == '/' and raw[1:2] != '/':
-        raise Denied('path may not start with a single /; use a path relative to the clone')
+        raise Denied(f'path may not be a file: URL; {hint}')
+    if raw[0] == '/' and raw[1:2] != '/' and not absolute:
+        raise Denied(f'path may not start with a single /; {hint}')
     if _bad_character(raw):
         raise Denied('path holds a control, format or non-ASCII space character')
 
@@ -170,12 +270,12 @@ def _checked_text(path: str) -> str:
     return path
 
 
-def _check_drive(joined: str, root: str, windows: bool) -> None:
-    """Another drive or a share is outside by definition; refuse before realpath touches the network."""
+def _check_drive(joined: str, roots: tuple[str, ...], windows: bool) -> None:
+    """A drive or share no root is on is outside by definition; refuse before realpath touches the network."""
     if not windows:
         return
-    drive = os.path.splitdrive(_strip_verbatim(joined))[0]
-    if _fold(drive, True) != _fold(os.path.splitdrive(root)[0], True):
+    drive = _fold(os.path.splitdrive(_strip_verbatim(joined))[0], True)
+    if all(drive != _fold(os.path.splitdrive(root)[0], True) for root in roots):
         raise Denied('path is on another drive or share')
 
 
@@ -195,17 +295,36 @@ def _check_name(name: str, windows: bool) -> None:
         raise Denied(f'{name!r} is a Windows device name')
 
 
-def _arguments(argv: list[str]) -> tuple[str, str]:
+def _arguments(argv: list[str]) -> tuple[str, str, str | None]:
+    private = None
+    if len(argv) == 6 and argv[4] == '--private' and argv[5]:
+        argv, private = argv[:4], argv[5]
     if len(argv) != 4 or argv[0] != '--clone' or argv[2] != '--brief' or not argv[1] or not argv[3]:
-        raise ValueError('usage: guard_pi.py --clone CLONE --brief BRIEF')
-    return argv[1], argv[3]
+        raise ValueError('usage: guard_pi.py --clone CLONE --brief BRIEF [--private FILE]')
+    return argv[1], argv[3], private
+
+
+def load_private(file: str) -> PrivateRun:
+    """runs/<run>.private.json (j277 T12) -> the run's roots and trust; unreadable, malformed, a relative path or an
+    unknown trust raises (main blocks: fail closed)."""
+    with open(file, 'rb') as stream:
+        data = json.loads(stream.read().decode('utf-8'))
+    if not isinstance(data, dict):
+        raise ValueError('the private config is not an object')
+    folder, source, trust = data.get('runFolder'), data.get('source'), data.get('trust')
+    if not (isinstance(folder, str) and isinstance(source, str) and os.path.isabs(folder) and os.path.isabs(source)):
+        raise ValueError('the private config needs full runFolder and source paths')
+    if trust not in _privacy().TRUSTS:
+        raise ValueError("the private config's trust is unknown")
+    return PrivateRun(folder, source, trust)
 
 
 def main(stdin_text: str, argv: list[str]) -> int:
     """Print one decision line; any failure -> block with UNAVAILABLE (fail closed). Exit 0 whenever a line printed."""
     try:
-        clone, brief = _arguments(argv)
-        reason, path = judge(json.loads(stdin_text), clone, brief)
+        clone, brief, private_file = _arguments(argv)
+        private = load_private(private_file) if private_file is not None else None
+        reason, path = judge(json.loads(stdin_text), clone, brief, private=private)
         if reason is None and isinstance(path, str) and path:
             answer: dict[str, object] = {'block': False, 'path': path}
         else:

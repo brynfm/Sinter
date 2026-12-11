@@ -114,6 +114,10 @@ class PrivateRunner(_Runner):
         if digest is None or digest != self.config.get('modelSha256'):
             raise _Ended('failed', 'model-changed')
 
+    def guard_private_file(self) -> Path:
+        """S6: the guard roots the worker at the run folder and the private path from this run's private config."""
+        return config_path(self.state, self.run)
+
     def pi_files(self) -> tuple[Path, ...]:
         return (PRIVATE_WORKER_MD, GUARD_TS, GUARD_PY)
 
