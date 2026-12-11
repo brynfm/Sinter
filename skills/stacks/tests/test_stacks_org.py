@@ -500,3 +500,216 @@ def test_antigravity_layout(tmp_path):
     done = run(script, 'index', env=env)
     assert done.returncode == 0, done.stderr
     assert '- [ag-piece](org:pieces/ag-piece.md) piece, org, suggested: An example piece.' in done.stdout
+
+
+def fake_checkout(root: Path) -> Path:
+    (root / 'sinterlib').mkdir(parents=True)
+    (root / 'sinter.py').write_text('', encoding='utf-8')
+    return root
+
+
+def problem_lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.strip()]
+
+
+def test_check_reports_each_problem(tmp_path, capsys):
+    folder = org(tmp_path / 'org', hide=['no-such-entry', 'python-stdlib-cli'])
+    put(folder, 'pieces', 'bad-fields', piece('bad-fields', realm='nowhere', status='maybe'))
+    put(folder, 'pieces', 'python')  # clashes with a shipped name
+    put(folder, 'pieces', 'example-piece')
+    put(folder, 'stacks', 'ghost-linker', stack('ghost-linker').replace('../pieces/python.md', '../pieces/ghost.md'))
+    put(folder, 'pieces', 'broken-front', '---\nname: broken-front\nno key here\n---\nbody\n')
+    put(folder, 'pieces', 'twice')
+    put(folder, 'stacks', 'twice')
+    put(folder, 'pieces', 'fine-one')
+    assert stacks.main(['check', str(folder)]) == 1
+    found = problem_lines(capsys.readouterr().err)
+    def with_all(*words):
+        return [line for line in found if all(word in line for word in words)]
+    assert len(with_all('pieces/bad-fields.md', 'realm')) == 1  # every problem, one line each
+    assert len(with_all('pieces/bad-fields.md', 'status')) == 1
+    assert len(with_all('no-such-entry')) == 1
+    assert len(with_all('pieces/python.md', 'shipped')) == 1
+    assert len(with_all('pieces/example-piece.md', 'example-')) == 1
+    assert len(with_all('stacks/ghost-linker.md', 'ghost')) == 1
+    assert len(with_all('pieces/broken-front.md', 'frontmatter')) == 1
+    assert len(with_all('twice')) == 1
+    assert with_all('fine-one') == []
+    visible = [line for line in found if 'claude-tooling' in line and 'python-stdlib-cli' in line]
+    assert len(visible) == 1 and 'org.json' in visible[0]
+    broken = org(tmp_path / 'broken', raw='{not json')
+    assert stacks.main(['check', str(broken)]) == 1
+    assert 'org.json' in capsys.readouterr().err
+
+
+def test_check_clean_folder_exit_0(tmp_path, capsys):
+    folder = org(tmp_path / 'org')
+    put(folder, 'pieces', 'clean-piece')
+    put(folder, 'stacks', 'clean-stack')
+    assert stacks.check(folder, os.environ) == []
+    assert stacks.main(['check', str(folder)]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == '' and 'no problems' in captured.out
+    assert stacks.main(['check', str(tmp_path / 'nowhere')]) == 2
+
+
+def test_check_without_folder_uses_active_source(tmp_path, monkeypatch, config, capsys):
+    assert stacks.main(['check']) == 2 and 'SINTER_ORG_STACKS' in capsys.readouterr().err
+    folder = org(tmp_path / 'org')
+    put(folder, 'pieces', 'bad-one', piece('bad-one', realm='nowhere'))
+    monkeypatch.setenv(ENV, str(folder))
+    assert stacks.main(['check']) == 1 and 'bad-one' in capsys.readouterr().err
+    refused_folder = org(config / 'inside')
+    monkeypatch.setenv(ENV, str(refused_folder))
+    assert stacks.main(['check']) == 2  # the active source is refused: no check
+    assert 'inside the Claude config folder' in capsys.readouterr().err
+
+
+def test_check_explicit_folder_inside_checkout_not_refused(tmp_path, capsys):
+    folder = org(fake_checkout(tmp_path / 'checkout') / 'template')
+    put(folder, 'pieces', 'tpl-piece')
+    assert stacks.refused(folder, os.environ)
+    assert stacks.main(['check', str(folder)]) == 0
+    capsys.readouterr()
+    code, message = stacks.register(str(folder), os.environ)
+    assert code == 2 and 'Sinter checkout' in message
+
+
+def test_check_writes_nothing(tmp_path, config):
+    folder = org(tmp_path / 'org', hide=['vercel', 'nope'])
+    put(folder, 'pieces', 'quiet-one')
+    machine_list(config, str(folder))
+    stacks.check(folder, os.environ)  # first call may import
+    before = listing(config, folder, SKILL)
+    stacks.check(folder, os.environ)
+    stacks.check(None, os.environ)
+    stacks.main(['check', str(folder)])
+    assert listing(config, folder, SKILL) == before
+
+
+def test_register_writes_machine_list_only(tmp_path, config, monkeypatch):
+    folder = org(tmp_path / 'org')
+    put(folder, 'pieces', 'reg-one')
+    before = listing(config, folder)
+    code, message = stacks.register(str(folder), os.environ)
+    assert code == 0 and str(folder) in message
+    path = config / 'sinter' / 'stacks.json'
+    assert json.loads(path.read_text(encoding='utf-8')) == {'org': str(folder)}
+    after = listing(config, folder)
+    assert after[folder] == before[folder]
+    assert sorted(set(after[config]) - set(before[config])) == [str(config / 'sinter'), str(path)]
+    assert 'org:pieces/reg-one.md' in index()
+    org(tmp_path / 'home' / 'org2')
+    code, message = stacks.register('~/' + 'org2', os.environ)  # the text is kept as given
+    assert code == 0 and json.loads(path.read_text(encoding='utf-8')) == {'org': '~/org2'}
+    monkeypatch.setenv(ENV, str(folder))
+    assert 'wins' in stacks.register(str(folder), os.environ)[1]
+
+
+def test_register_refuses_relative_inside_config_inside_sinter(tmp_path, config):
+    inside_config = org(config / 'skills' / 'x')
+    inside_checkout = org(fake_checkout(tmp_path / 'checkout') / 'org')
+    plain = org(tmp_path / 'plain')
+    for value in ('relative/org', '', str(tmp_path / 'missing'), str(inside_config), str(inside_checkout)):
+        code, message = stacks.register(value, os.environ)
+        assert code == 2 and message, value
+    assert not (config / 'sinter' / 'stacks.json').exists()
+    assert stacks.main(['register']) == 2 and stacks.main(['register', str(plain), 'extra']) == 2
+
+
+def test_register_sandbox_write_refusal_says_plain_terminal(tmp_path, config, monkeypatch):
+    folder = org(tmp_path / 'org')
+    for error in (PermissionError(errno.EACCES, 'denied'), OSError(errno.EROFS, 'read-only file system')):
+        def refusing(path, text, _error=error):
+            raise _error
+        monkeypatch.setattr(stacks, 'write_atomic', refusing)
+        code, message = stacks.register(str(folder), os.environ)
+        assert code == 2 and 'plain terminal' in message, error
+        code, message = stacks.forget(os.environ)
+        assert code == 0  # nothing registered: no write attempted
+    machine_list(config, str(folder))
+    code, message = stacks.forget(os.environ)
+    assert code == 0
+    original = Path.unlink
+
+    def locked(self, *args, **kwargs):
+        if self.name == 'stacks.json':
+            raise OSError(errno.EROFS, 'read-only file system')
+        return original(self, *args, **kwargs)
+    monkeypatch.setattr(Path, 'unlink', locked)
+    machine_list(config, str(folder))
+    code, message = stacks.forget(os.environ)
+    assert code == 2 and 'plain terminal' in message
+    monkeypatch.setattr(Path, 'unlink', original)
+    other = OSError(errno.ENOSPC, 'no space')
+    monkeypatch.setattr(stacks, 'write_atomic', lambda path, text: (_ for _ in ()).throw(other))
+    code, message = stacks.register(str(folder), os.environ)
+    assert code == 2 and 'ENOSPC' in message and 'plain terminal' not in message
+
+
+def test_forget_removes_entry(tmp_path, config, capsys):
+    folder = org(tmp_path / 'org')
+    put(folder, 'pieces', 'forget-one')
+    assert stacks.forget(os.environ)[0] == 0
+    assert 'nothing registered' in stacks.forget(os.environ)[1]
+    assert stacks.main(['register', str(folder)]) == 0
+    assert 'org:pieces/forget-one.md' in index()
+    before = listing(folder)
+    assert stacks.main(['forget']) == 0
+    assert not (config / 'sinter' / 'stacks.json').exists()
+    assert entry_lines(index()) == SHIPPED_LINES and listing(folder) == before
+    capsys.readouterr()
+
+
+def test_register_atomic_leaves_no_temp_file(tmp_path, config):
+    folder = org(tmp_path / 'org')
+    stacks.register(str(folder), os.environ)
+    assert [path.name for path in (config / 'sinter').iterdir()] == ['stacks.json']
+
+
+def test_index_warns_hide_naming_no_entry(tmp_path, monkeypatch):
+    folder = org(tmp_path / 'org', hide=['ghost-entry'])
+    monkeypatch.setenv(ENV, str(folder))
+    found = warnings(index())
+    assert len(found) == 1 and 'ghost-entry' in found[0]
+
+
+def test_symlink_loop_in_org_folder_is_one_warning(tmp_path, monkeypatch, capsys):
+    folder = org(tmp_path / 'org')
+    monkeypatch.setenv(ENV, str(folder))
+    original = Path.resolve
+
+    def looping(self, *args, **kwargs):  # Python 3.10: resolve() raises RuntimeError on a symlink loop
+        if self == folder:
+            raise RuntimeError(f'Symlink loop from {self}')
+        return original(self, *args, **kwargs)
+    monkeypatch.setattr(Path, 'resolve', looping)
+    assert stacks.main(['index']) == 0
+    text = capsys.readouterr().out
+    assert entry_lines(text) == SHIPPED_LINES
+    assert len(warnings(text)) == 1 and folder.as_posix() in warnings(text)[0]
+
+
+def test_error_while_scanning_entries_is_one_warning(tmp_path, monkeypatch, capsys):
+    folder = org(tmp_path / 'org')
+    put(folder, 'pieces', 'scan-one')
+    monkeypatch.setenv(ENV, str(folder))
+
+    def failing(*args, **kwargs):
+        raise OSError(errno.EIO, 'Input/output error')
+    monkeypatch.setattr(stacks, 'org_entries', failing)  # after unusable() passed
+    assert stacks.main(['index']) == 0
+    text = capsys.readouterr().out
+    assert entry_lines(text) == SHIPPED_LINES and text.splitlines()[0] == 'Stacks index: shipped'
+    assert len(warnings(text)) == 1 and 'EIO' in warnings(text)[0] and folder.as_posix() in warnings(text)[0]
+
+
+def test_description_cleaned_to_nothing_is_skipped(tmp_path, monkeypatch):
+    folder = org(tmp_path / 'org')
+    put(folder, 'pieces', 'empty-one', piece('empty-one', description='\x1b\x07\x7f'))
+    put(folder, 'pieces', 'spaced-one', piece('spaced-one', description='Red \x07 text    here.'))
+    monkeypatch.setenv(ENV, str(folder))
+    text = index()
+    assert 'empty-one' not in '\n'.join(entry_lines(text))
+    assert len(warnings(text)) == 1 and 'empty-one.md' in warnings(text)[0] and 'description' in warnings(text)[0]
+    assert '- [spaced-one](org:pieces/spaced-one.md) piece, org, suggested: Red text here.' in text.splitlines()

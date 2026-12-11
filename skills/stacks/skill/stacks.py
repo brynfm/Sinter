@@ -2,8 +2,9 @@
 docs/2026-12-11-j460-org-stacks-design.md).
 
 Commands: `index` (merged index, exit 0 whatever the organisation folder holds), `show NAME` (one entry; exit 2 for an
-unknown or bad name). Stdlib only, Python 3.10; runs alone from the installed skill folder. Reads only: nothing from
-the organisation folder is imported or run; the one file it may ever write is <config>/sinter/stacks.json.
+unknown or bad name), `check [FOLDER]` (every problem in an organisation folder, exit 1 when any), `register FOLDER` and
+`forget` (the machine list). Stdlib only, Python 3.10; runs alone from the installed skill folder. Nothing from the
+organisation folder is imported or run; the one file it may ever write is <config>/sinter/stacks.json.
 """
 import errno
 import json
@@ -29,6 +30,7 @@ NAME = re.compile(r'[a-z0-9-]+')
 CONTROL = re.compile(r'[\x00-\x1f\x7f]')  # stripped from organisation text a terminal shows
 INDEX_LINE = re.compile(r'- \[([a-z0-9-]+)\]\((stacks|pieces)/([a-z0-9-]+)\.md\) (stack|piece), ([a-z]+): (.*)')
 MISSING_NOTE = 'organisation folder not on this machine'
+EXAMPLE_PREFIX = 'example-'  # the admin template's entries: check flags one left in a real folder
 COLLAPSED = '{count} organisation entries fail check: run stacks.py check'
 
 STATE_NAME = 'sinter'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
@@ -112,8 +114,9 @@ def _listed_folder(env: Mapping[str, str]) -> tuple[Path | None, str | None, lis
     return folder, value, []
 
 
-def _error_name(error: OSError) -> str:
-    return errno.errorcode.get(error.errno, type(error).__name__) if error.errno else type(error).__name__
+def _error_name(error: Exception) -> str:
+    code = getattr(error, 'errno', None)
+    return errno.errorcode.get(code, type(error).__name__) if code else type(error).__name__
 
 
 def unusable(folder: Path, env: Mapping[str, str]) -> str | None:
@@ -122,7 +125,7 @@ def unusable(folder: Path, env: Mapping[str, str]) -> str | None:
     try:
         reason = refused(folder, env)
         folder.is_dir()  # reachability probe: EIO, ESTALE, EACCES raise here on 3.10-3.13
-    except OSError as error:
+    except (OSError, RuntimeError) as error:  # Python 3.10 resolve() raises RuntimeError on a symlink loop
         return f'unreachable ({_error_name(error)})'
     return reason
 
@@ -155,6 +158,8 @@ def find_source(env: Mapping[str, str], check: bool = False) -> tuple[Source | N
 
 
 def org_source(env: Mapping[str, str]) -> Source | None:
+    """The configured organisation source, UNCHECKED: a refused or unreachable folder is still returned. Callers
+    choose: `find_source(env, check=True)` (index, show, check without a folder) applies the refusal and fallback."""
     return find_source(env)[0]
 
 
@@ -195,7 +200,7 @@ def shipped_entries() -> tuple[list[Entry], list[str]]:
 
 def clean(text: str, cap: int) -> str:
     """One line, no control characters, at most `cap` characters."""
-    return CONTROL.sub('', ' '.join(text.split()))[:cap].rstrip()
+    return ' '.join(CONTROL.sub('', ' '.join(text.split())).split())[:cap].rstrip()
 
 
 def read_org_file(folder: Path, cap: int) -> tuple[str, list[str], list[str]]:
@@ -223,6 +228,18 @@ def read_org_file(folder: Path, cap: int) -> tuple[str, list[str], list[str]]:
     return label, hide, warnings
 
 
+def read_entry(path: Path, root: Path) -> tuple[str | None, str | None]:
+    """(text, None) or (None, why it cannot be read): resolves outside the folder, too large, unreadable."""
+    try:
+        if not path.resolve().is_relative_to(root):
+            return None, 'resolves outside the organisation folder'
+        return read_text(path), None
+    except TooLarge:
+        return None, f'is over {MAX_ENTRY_BYTES // 1024} KB'
+    except (OSError, UnicodeDecodeError, RuntimeError) as error:
+        return None, f'unreadable ({_error_name(error)})'
+
+
 def org_entries(folder: Path, taken: set[str], cap: int) -> tuple[list[Entry], list[str]]:
     """Listable organisation entries (stacks then pieces, by name) and warnings. A name in `taken` (shipped) clashes;
     entries resolving outside the folder are skipped; failures of the full rules collapse into one warning."""
@@ -236,16 +253,9 @@ def org_entries(folder: Path, taken: set[str], cap: int) -> tuple[list[Entry], l
             continue
         for path in paths:
             shown = f'{kind_folder}/{path.name}'
-            try:
-                if not path.resolve().is_relative_to(root):
-                    warnings.append(f'{shown} resolves outside the organisation folder: skipped')
-                    continue
-                text = read_text(path)
-            except TooLarge:
-                warnings.append(f'{shown} is over {MAX_ENTRY_BYTES // 1024} KB: skipped')
-                continue
-            except (OSError, UnicodeDecodeError) as error:
-                warnings.append(f'{shown} unreadable ({type(error).__name__}): skipped')
+            text, why = read_entry(path, root)
+            if text is None:
+                warnings.append(f'{shown} {why}: skipped')
                 continue
             try:
                 fields, body = stacks_rules.split_front(text)
@@ -253,13 +263,14 @@ def org_entries(folder: Path, taken: set[str], cap: int) -> tuple[list[Entry], l
                 warnings.append(f'{shown} frontmatter does not parse ({error}): skipped')
                 continue
             stem, name = path.stem, fields.get('name', '')
+            description = clean(fields.get('description', ''), cap)
             if not NAME.fullmatch(name) or name != stem:
                 warnings.append(f'{shown} name {name!r} is not the file name: skipped')
             elif fields.get('kind') != kind:
                 warnings.append(f'{shown} kind {fields.get("kind")!r} does not match its folder: skipped')
             elif fields.get('realm') not in stacks_rules.REALMS:
                 warnings.append(f'{shown} realm {fields.get("realm")!r} is not a known realm: skipped')
-            elif not fields.get('description'):
+            elif not description:
                 warnings.append(f'{shown} has no description: skipped')
             elif name in taken:
                 warnings.append(f'{shown} name {name!r} is a shipped entry: skipped (hide the shipped one, '
@@ -271,8 +282,7 @@ def org_entries(folder: Path, taken: set[str], cap: int) -> tuple[list[Entry], l
                 if stacks_rules.structural_problems(fields, body, stem, kind_folder):
                     failing += 1
                 status = clean(fields.get('status', ''), cap) or 'no status'
-                entries.append(Entry(name, kind, fields['realm'], status, clean(fields['description'], cap), path,
-                                     True))
+                entries.append(Entry(name, kind, fields['realm'], status, description, path, True))
     if failing:
         warnings.append(COLLAPSED.format(count=failing))
     return entries, warnings
@@ -313,7 +323,7 @@ def org_state(env: Mapping[str, str]) -> OrgState:
         hide_warnings = [f'{ORG_FILE} hides {name!r}: no shipped entry has that name'
                          for name in hide if name not in names]
         entries, entry_warnings = org_entries(source.folder, names, cap)
-    except OSError as error:
+    except (OSError, RuntimeError) as error:
         warnings.append(f'organisation folder {source.folder.as_posix()} ({source.kind}) ignored: '
                         f'unreachable ({_error_name(error)})')
         return state
@@ -377,7 +387,164 @@ def show(name: str, env: Mapping[str, str]) -> tuple[int, str, str]:
     return 0, text, note
 
 
-USAGE = 'usage: stacks.py index | show NAME\n'
+class CheckRefused(Exception):
+    """`check` has no folder to look at: none set, refused, or not a folder here."""
+
+
+def _checked_folder(folder: Path | None, env: Mapping[str, str]) -> tuple[Path, list[str]]:
+    """The folder to check and problems found choosing it. An explicit folder skips the refused-folder rule (an admin
+    checks a template anywhere); none = the active source, refusal applies."""
+    found: list[str] = []
+    if folder is None:
+        source, found = find_source(env, check=True)
+        if source is None:
+            raise CheckRefused('; '.join(found) or f'no organisation folder is set ({ORG_ENV}, or stacks.py register)')
+        folder = source.folder
+    try:
+        usable = folder.is_dir()
+    except (OSError, RuntimeError) as error:
+        raise CheckRefused(f'{folder.as_posix()} unreachable ({_error_name(error)})') from error
+    if not usable:
+        raise CheckRefused(f'{folder.as_posix()} is not a folder on this machine')
+    return folder, found
+
+
+def _entry_problems(folder: Path, shipped: dict[tuple[str, str], Entry]) -> tuple[list[str], list[tuple[str, str, str]]]:
+    """Problems of every organisation entry file, and (shown, kind folder, body) of those that parsed."""
+    problems, parsed, names, root = [], [], {}, folder.resolve()
+    for kind_folder in stacks_rules.KINDS.values():
+        try:
+            paths = sorted((folder / kind_folder).glob('*.md'))
+        except OSError as error:
+            problems.append(f'{kind_folder}/: unreadable ({_error_name(error)})')
+            continue
+        for path in paths:
+            shown, stem = f'{kind_folder}/{path.name}', path.stem
+            text, why = read_entry(path, root)
+            if text is None:
+                problems.append(f'{shown}: {why}')
+                continue
+            try:
+                fields, body = stacks_rules.split_front(text)
+            except ValueError as error:
+                problems.append(f'{shown}: frontmatter does not parse ({error})')
+                continue
+            parsed.append((shown, kind_folder, body))
+            found = [] if NAME.fullmatch(stem) else ['file name is not a-z, 0-9, -']
+            found += stacks_rules.structural_problems(fields, body, stem, kind_folder)
+            if stem.startswith(EXAMPLE_PREFIX):
+                found.append(f'name starts with {EXAMPLE_PREFIX}: an entry left over from the template')
+            if any(stem == name for _, name in shipped):
+                found.append(f'name {stem!r} is a shipped entry (hide the shipped one, rename this one)')
+            if stem in names:
+                found.append(f'name {stem!r} is already {names[stem]}')
+            names.setdefault(stem, shown)
+            problems.extend(f'{shown}: {problem}' for problem in found)
+    return problems, parsed
+
+
+def _link_problems(parsed: list[tuple[str, str, str]], org_names: set[tuple[str, str]],
+                   shipped: dict[tuple[str, str], Entry], hidden: set[str]) -> list[str]:
+    problems = []
+    for shown, _, body in parsed:
+        for target in sorted(set(stacks_rules.linked_names(body))):
+            if target not in org_names and target not in shipped:
+                problems.append(f'{shown}: links ../{target[0]}/{target[1]}.md: no such entry (organisation or shipped)')
+            elif target in shipped and target[1] in hidden:
+                problems.append(f'{shown}: links {target[1]!r}, which {ORG_FILE} hides')
+    return problems
+
+
+def _shipped_link_problems(shipped: dict[tuple[str, str], Entry], hidden: set[str]) -> list[str]:
+    """A visible shipped stack that links an entry the organisation hid: the admin hides the stack too, or accepts it."""
+    problems = []
+    for entry in shipped.values():
+        if entry.kind != 'stack' or entry.name in hidden:
+            continue
+        try:
+            body = stacks_rules.split_front(read_text(entry.path))[1]
+        except (OSError, UnicodeDecodeError, TooLarge, ValueError):
+            continue  # shipped files are Sinter's own; the repo's tests cover them
+        problems.extend(f'shipped stack {entry.name!r} links {name!r}, which {ORG_FILE} hides: hide the stack too, '
+                        'or accept it' for _, name in sorted(set(stacks_rules.linked_names(body))) if name in hidden)
+    return problems
+
+
+def check(folder: Path | None, env: Mapping[str, str]) -> list[str]:
+    """Every problem in an organisation folder, one line each naming the file or entry; [] = sound. Reads only.
+    folder None = the active source; CheckRefused when there is nothing to check."""
+    folder, problems = _checked_folder(folder, env)
+    shipped_list, _ = shipped_entries()
+    shipped = {(stacks_rules.KINDS[entry.kind], entry.name): entry for entry in shipped_list}
+    cap = max((len(entry.description) for entry in shipped_list), default=0)
+    _, hide, org_problems = read_org_file(folder, cap)
+    shipped_names = {name for _, name in shipped}
+    hidden = set(hide) & shipped_names
+    problems += org_problems
+    problems += [f'{ORG_FILE}: hides {name!r}, no shipped entry has that name' for name in hide
+                 if name not in shipped_names]
+    entry_problems, parsed = _entry_problems(folder, shipped)
+    org_names = {(kind_folder, Path(shown).stem) for shown, kind_folder, _ in parsed}
+    return problems + entry_problems + _link_problems(parsed, org_names, shipped, hidden) \
+        + _shipped_link_problems(shipped, hidden)
+
+
+PLAIN_TERMINAL = ('{path} cannot be written from here (read-only or not permitted, as in a sandboxed shell): run '
+                  'this command in a plain terminal')
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Whole file text, temp file beside it + os.replace; the folder is created. OSError raises."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f'{path.name}.tmp{os.getpid()}')
+    try:
+        temp.write_text(text, encoding='utf-8')
+        os.replace(temp, path)
+    finally:
+        try:
+            temp.unlink()
+        except OSError:
+            pass
+
+
+def _write_failure(error: OSError, path: Path) -> tuple[int, str]:
+    if isinstance(error, PermissionError) or error.errno in (errno.EROFS, errno.EACCES, errno.EPERM):
+        return 2, PLAIN_TERMINAL.format(path=path.as_posix())
+    return 2, f'{path.as_posix()} could not be written ({_error_name(error)}); nothing changed'
+
+
+def register(folder: str, env: Mapping[str, str]) -> tuple[int, str]:
+    """(exit, message). Validates the folder (absolute or ~/, exists, not refused), then writes the machine list."""
+    path = expand(folder)
+    if path is None:
+        return 2, f'{folder!r} is not an absolute or ~/ path'
+    reason = unusable(path, env)
+    if reason:
+        return 2, f'{path.as_posix()} refused: {reason}'
+    if not path.is_dir():
+        return 2, f'{path.as_posix()} is not a folder on this machine'
+    target = machine_list_path(env)
+    try:
+        write_atomic(target, json.dumps({'org': folder}, indent=2) + '\n')
+    except OSError as error:
+        return _write_failure(error, target)
+    note = f'; note: {ORG_ENV} is set and wins over the machine list' if env.get(ORG_ENV, '').strip() else ''
+    return 0, f'registered {folder} in {target.as_posix()}{note}'
+
+
+def forget(env: Mapping[str, str]) -> tuple[int, str]:
+    """(exit, message). Removes the machine list; none there = exit 0, nothing registered."""
+    target = machine_list_path(env)
+    try:
+        if not target.is_file():
+            return 0, 'nothing registered'
+        target.unlink()
+    except OSError as error:
+        return _write_failure(error, target)
+    return 0, f'forgot the organisation folder in {target.as_posix()}'
+
+
+USAGE = 'usage: stacks.py index | show NAME | check [FOLDER] | register FOLDER | forget\n'
 
 
 def main(argv: list[str]) -> int:
@@ -391,6 +558,21 @@ def main(argv: list[str]) -> int:
         code, out, err = show(argv[1], os.environ)
         sys.stdout.write(out)
         sys.stderr.write(err)
+        return code
+    if argv[:1] == ['check'] and len(argv) <= 2:
+        try:
+            problems = check((expand(argv[1]) or Path(argv[1])) if len(argv) == 2 else None, os.environ)
+        except CheckRefused as error:
+            sys.stderr.write(f'stacks.py: {error}\n')
+            return 2
+        if problems:
+            sys.stderr.write(''.join(f'{problem}\n' for problem in problems))
+            return 1
+        sys.stdout.write('check: no problems\n')
+        return 0
+    if (len(argv) == 2 and argv[0] == 'register') or argv == ['forget']:
+        code, message = register(argv[1], os.environ) if argv[0] == 'register' else forget(os.environ)
+        (sys.stdout if code == 0 else sys.stderr).write(f'{message}\n')
         return code
     sys.stderr.write(USAGE)
     return 2
