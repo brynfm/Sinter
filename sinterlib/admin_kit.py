@@ -13,7 +13,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from sinterlib import doctor, pack, process
+from sinterlib import doctor, pack, placeholders, process
 from sinterlib.config import Refusal, home_dir, posix
 
 TEXT = Path(__file__).parent / 'admin_kit_text'
@@ -28,6 +28,11 @@ FOLDERS = {
     'macos': '/Library/Application Support/ClaudeCode/sinter-mods',
     'linux': '/etc/claude-code/sinter-mods',
 }
+# {pi_state_rule} at each system's default Pi state (migrate_plan.pi_state, no SINTER_PI_STATE; a test pins this
+# system's one): managed rules have one value for every user, so a moved Pi state is not covered (POLICY-EFFECTS.md).
+PI_STATE_DEFAULTS = {'windows': '~/AppData/Local/sinter/pi', 'macos': '~/.local/state/sinter/pi',
+                     'linux': '~/.local/state/sinter/pi'}
+PLACEHOLDER = re.compile(r'\{([A-Za-z_][A-Za-z0-9_]*)\}')  # {name}; a brace glob ({pem,key}) has a comma
 
 
 def _marketplace(sinter: Path) -> dict:
@@ -43,6 +48,23 @@ def _marketplace(sinter: Path) -> dict:
     return market
 
 
+def _kit_deny(deny: list, system: str) -> list:
+    """The machine list's deny rules for managed settings: {pi_state_rule} -> this system's default, a rule with a
+    path placeholder dropped (one value per machine), any other {name} refused (no silent drop)."""
+    out = []
+    for rule in deny:
+        names = set(PLACEHOLDER.findall(rule)) if isinstance(rule, str) else set()
+        unknown = names - {placeholders.PI_STATE_RULE, *placeholders.PATH_PLACEHOLDERS}
+        if unknown:
+            named = ', '.join(f'{{{name}}}' for name in sorted(unknown))
+            raise Refusal(f'{DENY_SOURCE} deny rule {rule} holds {named}: the admin kit knows no value for it. Expand '
+                          'it or teach admin_kit.')
+        if names & set(placeholders.PATH_PLACEHOLDERS):
+            continue
+        out.append(placeholders.expand(rule, {placeholders.PI_STATE_RULE: PI_STATE_DEFAULTS[system]}))
+    return out
+
+
 def _permissions(sinter: Path, system: str) -> dict:
     """The smallest rules for a managed-rules-only policy; POLICY-EFFECTS.md gives each one's reason."""
     done = pack._git(sinter, 'show', f'HEAD:{DENY_SOURCE}')
@@ -54,8 +76,7 @@ def _permissions(sinter: Path, system: str) -> dict:
             raise TypeError(f'deny is {type(deny).__name__}')
     except (ValueError, KeyError, TypeError) as error:
         raise Refusal(f'HEAD:{DENY_SOURCE} holds no settings.permissions.deny list ({error!r}).') from error
-    deny = [rule for rule in deny if not (isinstance(rule, str) and '{' in rule)]  # {placeholder}: one value per
-    # machine, none for an organization ({pi_state_rule}, j277 T18); the machine's own install writes those
+    deny = _kit_deny(deny, system)
     python = 'python' if system == 'windows' else 'python3'
     return {'permissions': {'allow': ['mcp__coordinator__sessions',
                                       f'Bash({python} ~/.claude/skills/testing/testing.py *)'], 'deny': deny}}

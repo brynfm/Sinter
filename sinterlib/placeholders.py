@@ -8,6 +8,7 @@ PATH_PLACEHOLDERS = ('claude', 'home', 'root', 'sinter')  # {sinter}: the Sinter
 # {pi_state_rule} (j277 T18, PF15): Pi's state folder in Claude Code's permission-rule form. Expand-only, never in
 # PATH_PLACEHOLDERS: a rule form is no path (`~` alone when pi state is the home folder) and adopt must not write it.
 PI_STATE_RULE = 'pi_state_rule'
+RUN_FOLDER_DENY = 'Read({pi_state_rule}/private/**)'  # machines/*.json line; == sessions_pi_private's (a test pins)
 
 
 def expand(value, values: dict):
@@ -24,8 +25,11 @@ def expand(value, values: dict):
 
 
 def unexpand(value, values: dict):
-    """expand's inverse for adopt, path placeholders only, longest text first ({claude} before {home})."""
+    """expand's inverse for adopt, path placeholders only, longest text first ({claude} before {home}). One whole
+    string, never a substring, maps back to {pi_state_rule}: the expanded RUN_FOLDER_DENY (review M2)."""
     if isinstance(value, str):
+        if values.get(PI_STATE_RULE) and value == expand(RUN_FOLDER_DENY, {PI_STATE_RULE: values[PI_STATE_RULE]}):
+            return RUN_FOLDER_DENY
         for name in sorted(PATH_PLACEHOLDERS, key=lambda key: -len(values.get(key, ''))):
             if values.get(name):
                 value = value.replace(values[name], '{' + name + '}')

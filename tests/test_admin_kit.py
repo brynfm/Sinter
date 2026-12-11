@@ -2,9 +2,11 @@
 so the validate step's own run is a key-gate check by hand. The text's claims about the mods are held to the source."""
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 from datetime import datetime
@@ -13,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from helpers import ROOT, World, installer
-from sinterlib import admin_kit, process
+from sinterlib import admin_kit, placeholders, process
 from sinterlib.config import Refusal
 
 sinter = installer()
@@ -88,8 +90,9 @@ def test_settings_give_the_organization_route_for_every_system(tmp_path):
         assert entry == {'strictKnownMarketplaces': [{'source': 'directory', 'path': folder}]}
         rules = json.loads(files[f'settings/{system}/permissions.json'])['permissions']
         assert 'Read(~/.claude/.credentials.json)' in rules['deny'] and 'mcp__coordinator__sessions' in rules['allow']
-        # j277 T18: a {placeholder} rule has one value per machine, none for an organization's managed settings
-        assert not [rule for rule in rules['deny'] if '{' in rule]
+        # j277 T18 (review I1): Pi's private run folder at this system's default place, expanded for the kit
+        assert f'Read({admin_kit.PI_STATE_DEFAULTS[system]}/private/**)' in rules['deny'], system
+        assert not [rule for rule in rules['deny'] if '{pi_state_rule}' in rule]
         python = 'python' if system == 'windows' else 'python3'
         assert f'Bash({python} ~/.claude/skills/testing/testing.py *)' in rules['allow']
 
@@ -295,4 +298,37 @@ def test_a_deny_that_is_not_a_list_refuses_the_kit(tmp_path):
     git(folder, 'add', '-A')
     git(folder, 'commit', '-q', '-m', 'two')
     with pytest.raises(Refusal, match='deny list'):
+        admin_kit._permissions(folder, 'windows')
+
+
+def test_the_kit_pi_state_default_is_where_pi_state_lands_here(tmp_path):
+    # admin_kit.PI_STATE_DEFAULTS are constants: this system's one must equal migrate_plan.pi_state's default
+    home = tmp_path / 'home'
+    env = {'USERPROFILE': str(home), 'HOME': str(home)}
+    if os.name == 'nt':
+        env['LOCALAPPDATA'] = str(home / 'AppData' / 'Local')  # Windows' default place for it
+    system = 'windows' if os.name == 'nt' else 'macos' if sys.platform == 'darwin' else 'linux'
+    assert placeholders.pi_state_rule_value(env) == admin_kit.PI_STATE_DEFAULTS[system]
+    assert set(admin_kit.PI_STATE_DEFAULTS) == set(admin_kit.FOLDERS)
+
+
+def deny_repo(tmp_path, deny):
+    folder = repo(tmp_path)
+    (folder / admin_kit.DENY_SOURCE).write_text(json.dumps({'settings': {'permissions': {'deny': deny}}}),
+                                                encoding='utf-8')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'deny')
+    return folder
+
+
+def test_a_brace_glob_deny_passes_into_the_kit_untouched(tmp_path):
+    rule = 'Read(**/*.{pem,key})'
+    folder = deny_repo(tmp_path, [rule, 'Read({pi_state_rule}/private/**)'])
+    deny = admin_kit._permissions(folder, 'linux')['permissions']['deny']
+    assert deny == [rule, f'Read({admin_kit.PI_STATE_DEFAULTS["linux"]}/private/**)']
+
+
+def test_an_unknown_placeholder_in_a_deny_refuses_the_kit(tmp_path):
+    folder = deny_repo(tmp_path, ['Read({nowhere}/x)'])
+    with pytest.raises(Refusal, match=r'\{nowhere\}'):
         admin_kit._permissions(folder, 'windows')

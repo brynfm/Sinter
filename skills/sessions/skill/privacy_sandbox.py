@@ -19,18 +19,24 @@ SANDBOXED = ('private runs are not available from a sandboxed session yet: Sinte
 DROP_INS = 'managed-settings.d'  # sessions_setup.managed_files' drop-in folder
 
 
-def _scope_files(env: Mapping[str, str], project: Path) -> list[Path]:
-    """Every settings file that can set `sandbox.enabled`: managed (each folder's file and drop-ins), the user's,
-    the server-managed cache beside it, the project's shared and local files."""
+def managed_scope_files(root: Path) -> list[Path]:
+    """Every managed settings file: each managed folder's file and drop-ins, then the server-managed cache in the
+    config root `root`. A drop-in folder present but not listable raises OSError (Path.glob would swallow it)."""
     files: list[Path] = []
     for folder in sessions_setup.managed_folders():
-        if os.path.lexists(folder / DROP_INS):  # Path.glob swallows a listing error: list it once here, raising
+        if os.path.lexists(folder / DROP_INS):
             with os.scandir(folder / DROP_INS):
                 pass
         files += sessions_setup.managed_files(folder)
+    return [*files, root / sessions_setup.REMOTE_SETTINGS]
+
+
+def _scope_files(env: Mapping[str, str], project: Path) -> list[Path]:
+    """Every settings file that can set `sandbox.enabled`: the managed ones, the user's, the project's shared and
+    local files."""
     root = config_root(env)
-    return [*files, root / 'settings.json', root / sessions_setup.REMOTE_SETTINGS,
-            project / '.claude' / 'settings.json', project / '.claude' / 'settings.local.json']
+    return [*managed_scope_files(root), root / 'settings.json', project / '.claude' / 'settings.json',
+            project / '.claude' / 'settings.local.json']
 
 
 def _enabled_in(path: Path) -> bool:

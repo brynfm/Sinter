@@ -136,7 +136,7 @@ A files-only list (`cloud`) writes `CLAUDE.md`, skills, agents and `sinter/insta
 
 ### Settings
 
-`{claude}` is the Claude config folder and `{sinter}` the Sinter folder; install fills them in.
+`{claude}` is the Claude config folder, `{sinter}` the Sinter folder and `{pi_state_rule}` Pi's state folder in Claude Code's rule form (`~/...` under the home folder, else `//...`); install fills them in.
 
 | Key | Value | Lists | Why |
 |---|---|---|---|

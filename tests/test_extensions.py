@@ -328,6 +328,22 @@ def test_unexpand_never_writes_the_rule_placeholder():
     assert config.unexpand('Read(~/.claude/x)', values) == 'Read(~/.claude/x)'
 
 
+def test_unexpand_maps_the_expanded_run_folder_line_back_whole_items_only():
+    # T18 review M2: adopt of permissions.deny writes the machine line, never this machine's expanded folder
+    values = {'home': 'C:/Users/x', 'pi_state_rule': '~/AppData/Local/sinter/pi'}
+    line = config.expand(placeholders.RUN_FOLDER_DENY, values)
+    deny = ['Read(~/.claude/.credentials.json)', line, line + ' ', 'X' + line]
+    assert config.unexpand(deny, values) == ['Read(~/.claude/.credentials.json)', placeholders.RUN_FOLDER_DENY,
+                                             line + ' ', 'X' + line]
+    assert placeholders.RUN_FOLDER_DENY == private_runs().RUN_FOLDER_DENY
+
+
+def test_the_settings_legend_explains_the_rule_placeholder():
+    # T18 review M3
+    text = (ROOT / 'INSTALL.md').read_text(encoding='utf-8')
+    assert '`{pi_state_rule}`' in text.split('| Key | Value | Lists | Why |')[0].rsplit('### Settings', 1)[1]
+
+
 def test_linux_machine_list_is_the_sandbox_list_without_the_sandbox():
     # j48 spec 1: a headless Linux host (Coder, Remote-SSH, WSL) with the sandbox opt-in (install --sandbox).
     linux = json.loads((ROOT / 'machines' / 'linux.json').read_text(encoding='utf-8'))

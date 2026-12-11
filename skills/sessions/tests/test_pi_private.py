@@ -18,6 +18,7 @@ import sessions_pi_local
 import sessions_pi_private as private
 import sessions_pi_runner as runner
 import sessions_pi_state as pi_state
+import sessions_setup
 from helpers import cli
 from outside_hook_privacy import Floor, NoTrustedStore
 from sessions_base import Refusal
@@ -152,6 +153,57 @@ def test_run_folder_deny_present_allowed(tmp_path, deny_settings):
 
 
 # -- the gate: no trusted store (S4, P12) ---------------------------------------------------------------------------
+
+
+# -- the deny under allowManagedPermissionRulesOnly (T18 review I1): Claude Code then ignores the user's deny rules
+
+
+def managed_policy(tmp_path, monkeypatch, files):
+    """One managed folder under tmp_path holding `files` ({relative name: JSON data, or text for a broken file})."""
+    folder = tmp_path / 'managed'
+    for name, data in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data if isinstance(data, str) else json.dumps(data), encoding='utf-8')
+    monkeypatch.setattr(sessions_setup, 'managed_folders', lambda: [folder])
+    return folder
+
+
+POLICY = {private.MANAGED_ONLY: True}
+
+
+def test_managed_only_policy_refuses_a_deny_in_user_settings_alone(tmp_path, monkeypatch, deny_settings):
+    local_setup()
+    folder = managed_policy(tmp_path, monkeypatch, {'managed-settings.json': POLICY})
+    text = refused('refused-no-deny', gate_on, outside_file(tmp_path), 'qwen', ABSENT, deny_settings)
+    assert private.deny_line(state()) in text and str(folder / 'managed-settings.json') in text
+    assert private.MANAGED_ONLY in text
+
+
+def test_managed_only_policy_passes_with_the_deny_in_a_managed_file(tmp_path, monkeypatch, deny_settings):
+    local_setup()
+    managed_policy(tmp_path, monkeypatch, {'managed-settings.json': POLICY, 'managed-settings.d/20-sinter.json': {
+        'permissions': {'deny': [private.deny_line(state())]}}})
+    assert gate_on(outside_file(tmp_path), 'qwen', ABSENT, deny_settings).trust == 'machine'
+
+
+@pytest.mark.parametrize('broken', ['{not json', '[1]'], ids=['not-json', 'not-an-object'])
+def test_an_unreadable_managed_file_counts_as_the_policy(tmp_path, monkeypatch, deny_settings, broken):
+    local_setup()
+    managed_policy(tmp_path, monkeypatch, {'managed-settings.d/10-team.json': broken})
+    refused('refused-no-deny', gate_on, outside_file(tmp_path), 'qwen', ABSENT, deny_settings)
+
+
+def test_the_policy_in_server_managed_settings_counts(tmp_path, monkeypatch, deny_settings):
+    local_setup()
+    (deny_settings.parent / sessions_setup.REMOTE_SETTINGS).write_text(json.dumps(POLICY), encoding='utf-8')
+    refused('refused-no-deny', gate_on, outside_file(tmp_path), 'qwen', ABSENT, deny_settings)
+
+
+def test_managed_settings_without_the_policy_leave_the_user_deny_deciding(tmp_path, monkeypatch, deny_settings):
+    local_setup()
+    managed_policy(tmp_path, monkeypatch, {'managed-settings.json': {private.MANAGED_ONLY: False}})
+    assert gate_on(outside_file(tmp_path), 'qwen', ABSENT, deny_settings).trust == 'machine'
 
 
 def test_no_store_cloud_entry_refused(tmp_path, deny_settings):

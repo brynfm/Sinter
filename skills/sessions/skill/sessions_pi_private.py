@@ -17,6 +17,7 @@ from typing import Any, Literal, NamedTuple
 import outside_hook_privacy as privacy
 import privacy_sandbox
 import sessions_pi_local
+import sessions_setup
 from outside_hook_privacy import TRUSTS, DestinationFields, Level, Mark, StoreView, Trust
 from sessions_base import Refusal, config_root
 from sessions_files import project_root
@@ -42,6 +43,10 @@ GLOB_CHARS = '*?['
 
 NO_DENY = ("private runs wait for the run-folder deny {line} in {settings}: install this machine's Sinter settings "
            'first')
+MANAGED_ONLY = 'allowManagedPermissionRulesOnly'  # Claude Code then ignores user and project permission rules
+NO_MANAGED_DENY = ('private runs wait for the run-folder deny {line} in the managed settings ({settings}): one sets '
+                   f'{MANAGED_ONLY} or cannot be read, so the deny in your own settings does not count; your '
+                   "administrator's managed settings must hold it (Sinter's admin kit lists it)")
 STORE_UNJUDGED = ('A machine privacy store is present, and this version cannot judge it yet: no private run goes ahead '
                   'until one can (plan P1).')
 LOCAL_ONLY = 'private data goes only to a local model: {why}.'
@@ -192,11 +197,45 @@ def _local_only(name: str, provider: str, model_id: str,
     return fields, provider_object
 
 
+def _managed_only(path: Path) -> bool:
+    """MANAGED_ONLY true in a managed file; present but unreadable, not JSON or not an object counts (fail closed)."""
+    if not os.path.lexists(path):
+        return False
+    try:
+        data = json.loads(path.read_bytes().decode('utf-8'))
+    except (OSError, ValueError):
+        return True
+    return not isinstance(data, dict) or data.get(MANAGED_ONLY) is True
+
+
+def managed_deny_files(settings: Path) -> list[Path] | None:
+    """T18 review I1: None when the user's `settings` deny counts; else the managed files whose deny counts (policy
+    on in any managed scope). A drop-in folder that cannot be listed counts as policy on: its folder is returned, and
+    run_folder_denied finds no deny there."""
+    try:
+        managed = privacy_sandbox.managed_scope_files(settings.parent)
+    except OSError:
+        return [folder / privacy_sandbox.DROP_INS for folder in sessions_setup.managed_folders()]
+    if not any(_managed_only(path) for path in managed):
+        return None
+    return [path for path in managed if os.path.lexists(path)]
+
+
+def check_run_folder_denied(settings: Path, state: Path) -> None:
+    """The gate's first check: the deny in the settings Claude Code applies (managed only under MANAGED_ONLY)."""
+    managed = managed_deny_files(settings)
+    if managed is None:
+        if not run_folder_denied(settings, state):
+            raise PrivateRefused('refused-no-deny', NO_DENY.format(line=deny_line(state), settings=settings))
+    elif not any(run_folder_denied(path, state) for path in managed):
+        raise PrivateRefused('refused-no-deny', NO_MANAGED_DENY.format(
+            line=deny_line(state), settings=', '.join(str(path) for path in managed)))
+
+
 def gate(path: Path, model: str, state: Path, store: StoreView, settings: Path) -> Gate:
     """D23: the run-folder deny first; a store present but unjudged refuses (P1); no trusted store -> S4 (P12, trust
     `machine`); trusted -> the store's trust for the resolved fields, refused below its rule for the path's level."""
-    if not run_folder_denied(settings, state):
-        raise PrivateRefused('refused-no-deny', NO_DENY.format(line=deny_line(state), settings=settings))
+    check_run_folder_denied(settings, state)
     if not store.trusted and store.reason not in ('absent', 'untrusted'):
         raise PrivateRefused('refused-store', STORE_UNJUDGED)
     level: Level = privacy.level_of(path, store) or 'restricted'  # S3: under no mark
