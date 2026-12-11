@@ -167,7 +167,7 @@ def test_name_within_digit_cap_kept(name):
 @pytest.mark.parametrize('name', [
     '\u0917\u094d\u0930\u093e\u0939\u0915 \u0928\u093e\u092e',  # Hindi: virama (Mn), vowel signs (Mc)
     '\u0e0a\u0e37\u0e48\u0e2d\u0e25\u0e39\u0e01\u0e04\u0e49\u0e32',  # Thai: stacked vowel and tone marks (Mn)
-    '\u05e9\u05c1\u05b5\u05dd \u05dc\u05b8\u05e7\u05d5\u05b9\u05d7\u05b7',  # pointed Hebrew: shin dot and vowel points (Mn)
+    '\u05e9\u05c1\u05b5\u05dd \u05dc\u05b8\u05e7\u05d5\u05b9\u05d7\u05b7',  # pointed Hebrew: shin dot, vowel points (Mn)
 ])
 def test_name_with_combining_marks_after_letters_kept(name):
     for where in ('column', 'sheet'):
