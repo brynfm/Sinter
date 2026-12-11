@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -32,7 +32,14 @@ ATTRIBUTE = 'publish-ignore'
 SCANNER = Path(__file__).resolve().parent.parent / 'skills' / 'sessions' / 'skill' / 'privacy_scan.py'
 UNPACK_LIMIT = 256 * 1024 * 1024  # bytes unpacked from one archive; past it -> other binary, no unbounded read
 FULL_HASH = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
-PUBLISH_PERSON = re.compile(rb'Sinter <sinter@example\.invalid> [0-9]+ \+0000')
+
+
+def person_pattern(identity: str) -> re.Pattern[bytes]:
+    """A publish commit's author or committer line value: `identity` at a whole-second time, +0000."""
+    return re.compile(re.escape(identity.encode('utf-8')) + rb' [0-9]+ \+0000')
+
+
+PUBLISH_PERSON = person_pattern(IDENTITY)
 PUBLISHED_LINE = re.compile(rb'Published-from: [0-9a-f]{40}')
 # Last commit before the rename (set at rebase). Publish commits made under the old identity are genuine only when
 # their Published-from source is this commit or an ancestor; None -> the old identity is refused (fails closed).
@@ -53,7 +60,8 @@ OWNER_DOCS = re.compile(r'(?:docs|skills/[^/]+/docs|mods/docs)(?:/|$)')
 
 @dataclass(frozen=True)
 class Outgoing:
-    """One publish's inputs. new, good, shared_tip: full commit hashes (shared_tip None on the first publish)."""
+    """One publish's inputs. new, good, shared_tip: full commit hashes (shared_tip None on the first publish); good =
+    the source (`--repo`: its source_ref's commit). identity: author and committer (`--repo`: privacy.json's)."""
     repo: Path
     new: str
     good: str
@@ -61,6 +69,7 @@ class Outgoing:
     ignored: frozenset[str]
     message: str
     now: datetime
+    identity: str = IDENTITY
 
 
 @dataclass(frozen=True)
@@ -155,8 +164,10 @@ def _attributes_guard(repo: Path, staged: dict[str, tuple[str, str]]) -> None:
             raise Refusal(f'{path} names {ATTRIBUTE}: only the root .gitattributes decides what publishes')
 
 
-def build_tree(repo: Path, good: str) -> tuple[str, frozenset[str]]:
-    """Tree of `good` minus every path good's own .gitattributes marks publish-ignore, and those paths."""
+def build_tree(repo: Path, good: str, *, owner_only: Sequence[str] | None = None) -> tuple[str, frozenset[str]]:
+    """Tree of `good` minus every path good's own .gitattributes marks publish-ignore, and those paths. Guard: an
+    owner-only path left unmarked -> Refusal; `owner_only` None = Sinter's owner-docs areas, else a project's
+    privacy.json `owner_only` entries (`--repo`)."""
     revision = _revision(good)
     _local_attributes_guard(repo)
     with tempfile.TemporaryDirectory(prefix='sinter-publish-') as folder:
@@ -182,8 +193,10 @@ def build_tree(repo: Path, good: str) -> tuple[str, frozenset[str]]:
             elif value not in ('unset', 'unspecified'):
                 raise Refusal(f'{path}: {ATTRIBUTE} has a value; only set or unset is understood')
         marked = set(ignored)
-        unmarked = [path for path in paths
-                    if OWNER_DOCS.match(path) and path not in COLLEAGUE_DOCS and path not in marked]
+        if owner_only is not None:
+            _owner_only_guard([path for path in paths if path not in marked], owner_only)
+        unmarked = [] if owner_only is not None else [
+            path for path in paths if OWNER_DOCS.match(path) and path not in COLLEAGUE_DOCS and path not in marked]
         if unmarked:
             raise Refusal(f'{len(unmarked)} paths under docs/, skills/*/docs/ or mods/docs/ (besides the colleague '
                           f'docs) are not marked {ATTRIBUTE}, first {unmarked[0]}: root .gitattributes lost '
@@ -195,6 +208,19 @@ def build_tree(repo: Path, good: str) -> tuple[str, frozenset[str]]:
     if not FULL_HASH.fullmatch(tree):
         raise Refusal(f'git write-tree gave no tree id: {tree[:80]!r}')
     return tree, frozenset(ignored)
+
+
+def _owner_only_guard(kept: list[str], owner_only: Sequence[str]) -> None:
+    """A path at or under a privacy.json `owner_only` entry that would publish -> Refusal (fail closed)."""
+    entries = [entry.strip().strip('/').casefold() for entry in owner_only
+               if isinstance(entry, str) and entry.strip().strip('/')]
+    if len(entries) != len(owner_only):
+        raise Refusal('privacy.json owner_only holds an entry that is no path: fix it (privacy share)')
+    unmarked = [path for path in kept  # case folded: stricter than any core.ignorecase
+                if any(path.casefold() == entry or path.casefold().startswith(entry + '/') for entry in entries)]
+    if unmarked:
+        raise Refusal(f'{len(unmarked)} paths under privacy.json owner_only are not marked {ATTRIBUTE}, first '
+                      f'{unmarked[0]}: run privacy share again (it adds the .gitattributes lines)')
 
 
 def _entries(repo: Path, treeish: str, *, recursive: bool = True) -> list[Entry]:
@@ -250,9 +276,10 @@ def _source_before_boundary(repo: Path, sources: list[bytes]) -> bool:
     return True
 
 
-def publish_identity_ok(repo: Path, raw: bytes) -> bool:
-    """A publish commit's raw bytes: author and committer both the current publish identity at +0000 (always), or
-    both the old one when every Published-from source is at or before PRE_SINTER_COMMIT; and a Published-from line."""
+def publish_identity_ok(repo: Path, raw: bytes, identity: str = IDENTITY) -> bool:
+    """A publish commit's raw bytes: author and committer both `identity` at +0000 (always), or, for Sinter's own
+    identity only, both the old one when every Published-from source is at or before PRE_SINTER_COMMIT; and a
+    Published-from line."""
     head, separator, message = raw.partition(b'\n\n')
     headers = head.split(b'\n')
     authors = [line[7:] for line in headers if line.startswith(b'author ')]
@@ -260,16 +287,18 @@ def publish_identity_ok(repo: Path, raw: bytes) -> bool:
     lines = [line for line in message.split(b'\n') if PUBLISHED_LINE.fullmatch(line)]
     if not (separator and len(authors) == 1 and len(committers) == 1 and lines):
         return False
-    if PUBLISH_PERSON.fullmatch(authors[0]) and PUBLISH_PERSON.fullmatch(committers[0]):
+    person = PUBLISH_PERSON if identity == IDENTITY else person_pattern(identity)
+    if person.fullmatch(authors[0]) and person.fullmatch(committers[0]):
         return True
-    if OLD_PUBLISH_PERSON.fullmatch(authors[0]) and OLD_PUBLISH_PERSON.fullmatch(committers[0]):
+    if (identity == IDENTITY and OLD_PUBLISH_PERSON.fullmatch(authors[0])
+            and OLD_PUBLISH_PERSON.fullmatch(committers[0])):
         return _source_before_boundary(repo, [line[len(PUBLISHED_FROM):] for line in lines])
     return False
 
 
-def is_publish_commit(repo: Path, commit: str) -> bool:
-    """Publish identity at +0000 as author and committer, and a `Published-from: <40 hex>` line."""
-    return publish_identity_ok(repo, _raw_commit(repo, commit))
+def is_publish_commit(repo: Path, commit: str, identity: str = IDENTITY) -> bool:
+    """`identity` at +0000 as author and committer, and a `Published-from: <40 hex>` line."""
+    return publish_identity_ok(repo, _raw_commit(repo, commit), identity)
 
 
 def tree_matches(o: Outgoing, *, names: Sequence[str] = (), terms: Sequence[tuple[str, str]] = ()) -> list[str]:
@@ -341,6 +370,19 @@ def _metadata() -> ModuleType:
     return _skill_module('privacy_metadata')
 
 
+def _terminal_gate() -> Callable[[Mapping[str, str]], None]:
+    """Plan P5: sessions_directory._terminal_only (a session's variable, or a Claude Code or Pi process above, ->
+    refused), its refusal raised as ours; loaded only when called (`--config-changed`)."""
+    directory = _skill_module('sessions_directory')
+
+    def gate(env: Mapping[str, str]) -> None:
+        try:
+            directory._terminal_only(env)
+        except directory.Refusal as refusal:
+            raise Refusal(f'Refused: --config-changed runs only from your own terminal. {refusal}') from refusal
+    return gate
+
+
 def _kind(data: bytes) -> str:
     if data.startswith((b'PK\x03\x04', b'PK\x05\x06')):
         return ZIP
@@ -407,12 +449,15 @@ class _Lists:
     every: list[str]
     keys: frozenset[str]
     matcher: object  # privacy_scan.Matcher over every (P16): built once per call
+    emails: tuple[str, ...] | None = None  # D11 email check's allow list (`--repo`); None = not run (Sinter, P4)
 
 
-def _lists(names: list[str], terms: list[tuple[str, str]], scanner: ModuleType) -> _Lists:
+def _lists(names: list[str], terms: list[tuple[str, str]], scanner: ModuleType,
+           emails: Sequence[str] | None = None) -> _Lists:
     by_kind = scanner.term_forms(terms)
     every = list(dict.fromkeys([*names, *(name for values in by_kind.values() for name in values)]))
-    return _Lists(list(names), by_kind, every, frozenset(kind for kind, _ in scanner.KEYS), scanner.matcher_of(every))
+    return _Lists(list(names), by_kind, every, frozenset(kind for kind, _ in scanner.KEYS), scanner.matcher_of(every),
+                  None if emails is None else tuple(emails))
 
 
 def _has_name(hit: set[str], names: list[str]) -> bool:
@@ -422,11 +467,14 @@ def _has_name(hit: set[str], names: list[str]) -> bool:
 
 def _findings(scanner: ModuleType, text: str, lists: _Lists) -> list[tuple[int, str]]:
     """(line, kind) per finding: a key kind, `private name` or `run-time term (<kind>)`, from each line and its
-    UTF-16 readings (a line holding NULs); the entry the matcher hit tells which list it came from."""
+    UTF-16 readings (a line holding NULs); the entry the matcher hit tells which list it came from. With an email
+    allow list: `email address` per address not allowed (D11)."""
     matcher: Any = lists.matcher
+    emails = [] if lists.emails is None else [(finding.line, finding.kind)
+                                              for finding in scanner.email_findings(text, list(lists.emails))]
     if '\x00' not in text and not matcher.may_hit(text) and not any(key.search(text) for _, key in scanner.KEYS):
-        return []
-    found: list[tuple[int, str]] = []
+        return emails
+    found: list[tuple[int, str]] = emails
     for number, line in enumerate(text.splitlines(), 1):
         readings = scanner.line_readings(line)
         keys = [kind for kind, key in scanner.KEYS if any(key.search(reading) for reading in readings)]
@@ -482,14 +530,15 @@ def _scan_blob(scanner: ModuleType, data: bytes, lists: _Lists) -> BlobScan:
 
 
 def content_clean(o: Outgoing, names: list[str], terms: list[tuple[str, str]], allow_binary: list[str], *,
-                  binary_rule: bool = True, blob_findings: dict[str, BlobScan] | None = None
-                  ) -> tuple[list[str], list[str]]:
-    """C2 (names, run-time terms, binaries) and C3 (keys) over every blob, path and archive member of the outgoing
-    tree and the message. `blob_findings`: a caller's dict, blob id -> that blob's scan (kept across calls for one
-    fixed names/terms set): a blob already in it is neither read nor scanned again. Paths, message and the binary
-    rule are always per call."""
+                  binary_rule: bool = True, blob_findings: dict[str, BlobScan] | None = None,
+                  emails: Sequence[str] | None = None, metadata: bool = False) -> tuple[list[str], list[str]]:
+    """C2 (names, run-time terms, binaries; with `emails`, an allow list, D11 addresses too) and C3 (keys) over every
+    blob, path and archive member of the outgoing tree and the message. `blob_findings`: a caller's dict, blob id ->
+    that blob's scan (kept across calls for one fixed names/terms/emails set): a blob already in it is neither read
+    nor scanned again. Paths, message and the binary rule are always per call. `metadata`: D19 fields, `--repo` only
+    (plan PF9); j277 Task 11 wires it to `_metadata()`: no field read yet."""
     scanner = _scanner()
-    lists = _lists(names, terms, scanner)
+    lists = _lists(names, terms, scanner, emails)
     c2: list[str] = [] if names else ['C2 no private-names list']
     c3: list[str] = []
     cache: dict[str, BlobScan] = {} if blob_findings is None else blob_findings
@@ -552,7 +601,7 @@ def _identity_reasons(o: Outgoing) -> list[str]:
     head, _, body = raw.partition(b'\n\n')
     actual = _headers(head)
     tree = actual[0][1][5:].decode('ascii', 'replace') if actual and actual[0][0] == 'tree' else ''
-    person = f'{IDENTITY} {int(o.now.timestamp())} +0000'
+    person = f'{o.identity} {int(o.now.timestamp())} +0000'
     lines = [f'tree {tree}', *([f'parent {o.shared_tip}'] if o.shared_tip else []), f'author {person}',
              f'committer {person}']
     expected = ('\n'.join(lines) + '\n\n' + message).encode('utf-8')
@@ -594,14 +643,15 @@ def _reach_reasons(o: Outgoing) -> list[str]:
     reasons += [f"C6 commit {commit}: in the shared tip's history, not reachable from new"
                 for commit in before if commit not in set(reached)]
     raws = _objects(o.repo, reached, 'commit')
-    reasons += [f'C6 commit {commit}: not a publish commit' for commit in reached if not publish_identity_ok(o.repo, raws[commit])]
+    reasons += [f'C6 commit {commit}: not a publish commit' for commit in reached
+                if not publish_identity_ok(o.repo, raws[commit], o.identity)]
     return reasons
 
 
 def tip_is_publish(repo: Path, tip: str | None, *, names: Sequence[str] = (),
-                   terms: Sequence[tuple[str, str]] = ()) -> list[str]:
-    """C7: the shared tip, when there is one, is a publish commit. Reasons masked."""
-    if tip is None or is_publish_commit(repo, tip):
+                   terms: Sequence[tuple[str, str]] = (), identity: str = IDENTITY) -> list[str]:
+    """C7: the shared tip, when there is one, is a publish commit (made by `identity`). Reasons masked."""
+    if tip is None or is_publish_commit(repo, tip, identity):
         return []
     return mask_reasons([f'C7 shared tip {tip}: not a publish commit'], names, terms)
 

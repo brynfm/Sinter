@@ -25,7 +25,7 @@
                  "mods/coordinator/**", "mods/guard/**", "mods/screen-share/**", "mods/tools/**", "mods/sinter-extension/**"],
       "command": ["{python}", "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--ignore=tests/test_chat_pack.py", "--ignore=tests/test_coder_start.py", "--ignore=tests/test_chat_pins.py",
-                  "--ignore=tests/test_publish.py", "--ignore=tests/test_publish_checks.py", "--ignore=tests/test_join_lines.py",
+                  "--ignore=tests/test_publish.py", "--ignore=tests/test_publish_checks.py", "--ignore=tests/test_publish_repo.py", "--ignore=tests/test_join_lines.py",
                   "--ignore=tests/test_sinter_window.py", "--ignore=tests/test_migrate_machines.py", "-n", "4",
                   "--junitxml={junit}"],
       "junit": true,
@@ -58,7 +58,7 @@
     {
       "name": "publish",
       "budget_seconds": 70,
-      "paths": ["sinterlib/publish.py", "sinterlib/publish_checks.py", "sinterlib/join_lines.py", "tests/test_publish*.py",
+      "paths": ["sinterlib/publish.py", "sinterlib/publish_checks.py", "sinterlib/publish_repo.py", "sinterlib/join_lines.py", "tests/test_publish*.py",
                 "tests/test_join_lines.py", ".gitattributes", "skills/sessions/skill/prepush_scan.py",
                 "skills/sessions/skill/privacy_scan.py", "skills/sessions/skill/privacy_readings.py", "skills/sessions/skill/privacy_terms.py",
                 "skills/sessions/skill/privacy_text.py", "skills/sessions/skill/outside_hook_privacy.py",
@@ -67,7 +67,7 @@
                 "skills/sessions/skill/privacy_config.py"],
       "inputs": ["sinterlib/**", "sinter.py", "tests/helpers.py", "tests/conftest.py"],
       "command": ["{python}", "-m", "pytest", "tests/test_publish.py", "tests/test_publish_checks.py", "tests/test_publish_scanner.py",
-                  "tests/test_join_lines.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}", "-n", "4",
+                  "tests/test_publish_repo.py", "tests/test_join_lines.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}", "-n", "4",
                   "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]

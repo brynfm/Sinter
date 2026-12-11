@@ -26,6 +26,7 @@
     python sinter.py install-doc [--check]      rewrite INSTALL.md's generated block (--check: report drift only)
     python sinter.py publish [--apply] [--audit] [--allow-binary PATH]... [--new-top NAME]...   the shared repo: a
                                               snapshot of good minus private notes; plan first
+    python sinter.py publish --repo PROJECT [--apply] [--config-changed]   a shared project's own shared repo
 """
 import sys
 
@@ -73,6 +74,7 @@ from sinterlib import plan as planning  # noqa: E402
 from sinterlib import plugin_copies  # noqa: E402
 from sinterlib import proven  # noqa: E402
 from sinterlib import publish as publishing  # noqa: E402
+from sinterlib import publish_repo  # noqa: E402
 from sinterlib import rollback as rolling  # noqa: E402
 from sinterlib import status as statusing  # noqa: E402
 from sinterlib import uninstall as uninstalling  # noqa: E402
@@ -199,6 +201,11 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
                          help='a binary file new or changed since the shared tip that may publish')
     publish.add_argument('--new-top', action='append', default=[], metavar='NAME',
                          help='a top-level entry the shared tip lacks that may publish')
+    publish.add_argument('--repo', metavar='PROJECT',
+                         help="a shared project (privacy share): its source branch to its own shared repo")
+    publish.add_argument('--config-changed', action='store_true',
+                         help="with --repo, from your own terminal: publish after the project's privacy config "
+                              'changed since the last publish')
     migrate = sub.add_parser('migrate', help="an old install's state and settings to the new names; plan first")
     migrate.add_argument('--apply', action='store_true', help='do it: saved copies first, then each step in order')
     migrate.add_argument('--stamp', metavar='ID', help='the migration folder name (default: the time now)')
@@ -431,7 +438,9 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
         elif args.command == 'publish':  # its own aware UTC time, never the naive `now` above
             code, lines = publishing.run(sinter_dir, env, apply=args.apply, audit=args.audit,
                                          canary=_canary(sinter_dir, env, choice), allow_binary=args.allow_binary,
-                                         new_top=args.new_top, now=datetime.now(timezone.utc))
+                                         new_top=args.new_top, now=datetime.now(timezone.utc),
+                                         repo=publish_repo.repo_path(args.repo, env) if args.repo else None,
+                                         config_changed=args.config_changed)
             failed = code != 0
         elif args.command == 'adopt':
             context = _context(sinter_dir, env, record, None, harness=choice)
