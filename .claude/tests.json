@@ -178,7 +178,7 @@
       "budget_seconds": 10,
       "paths": ["skills/new-project/**"],
       "inputs": ["skills/stacks/skill/pieces/licences.md", "chat/manifest.json", ".gitattributes",
-                 "chat/skills/new-project/**", "skills/stacks/skill/**"],
+                 "chat/skills/new-project/**", "skills/stacks/skill/**", "skills/sessions/skill/privacy-block.md"],
       "command": ["{python}", "-m", "pytest", "skills/new-project/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,

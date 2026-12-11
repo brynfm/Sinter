@@ -65,6 +65,7 @@ Then the branch the survey found:
   `design-phase.md`). Names: the code name is the name the code uses now, the product name what users see now;
   nothing renamed.
   A repo not made with Sinter (no `.claude/rules/sessions.md`): `${CLAUDE_SKILL_DIR}/adopt.md` has the detect, existing-session and apply steps.
+  Step 1's privacy mode question, once; yes -> adopt.md's Privacy mode section (a history report first).
 - **A folder of repos**, not itself a repo: list the repos and ask which style, one message, no default and no
   recommendation. One plain line each: Per project, for development that needs its own context and parallel
   builders. Workspace, for many small or configuration repos run by one person. Both get the coordinator and the
@@ -93,6 +94,13 @@ design document.
    engine's; combine when the project mixes them; kind unknown at step 1 -> step 3 completes it); `README.md` and
    `CLAUDE.md` from their templates, placeholders left for step 2 (README title = the product name, CLAUDE.md title =
    the code name). An existing README or CLAUDE.md is never overwritten: show which template sections it lacks, ask.
+   Privacy, one question after `git init`, default no (`.claude/privacy.json` present: not asked): "Will this project
+   hold private data or names that must never leave it (privacy mode)?" No -> today's setup: no hooks, names lists,
+   identity change, deny lines or rule text. Yes -> `sessions.py privacy on` (plan), then `--apply --name <public name>` on yes
+   (the public name its commits carry: asked): config, `.gitignore` lines, repo identity, git hooks, CLAUDE.md's
+   privacy block. User names list missing -> the user fills it (`on` shows its path); project list starts empty;
+   Claude writes neither. Mode on: the design document's commit below runs the hooks; a hit -> the confidential route
+   or a redacted copy, never `--no-verify`. A private file later -> the private-data skill.
    A design document the user gave: copied after
    `git init` to `docs/design/source/brief.<ext>` and committed (a neutral name, its own extension, `brief-2.<ext>`
    and on for more: the user's file name may hold the product name; the Source map keeps its original title), with
@@ -166,6 +174,8 @@ design document.
    the project manager's starter prompt names the design document
    (`docs/design/design.md`, and the companion `docs/design/companion.md` when the document is theirs). Each starter prompt also goes in
    `docs/sessions/<name>.md`: the user pastes it from the file.
+   Privacy mode on: the security session's starter prompt (its audit plan) adds what the app stores, logs and sends
+   about its users; security declined -> step 10 says it in one line instead.
    Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the
    coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build another.
    Without the coordinator mod (Desktop's Code tab, sandbox, a CLI without mods): `sessions.py board --publish
@@ -180,22 +190,27 @@ design document.
    gate keeps every test off the project's real data: a temp folder as each test's working directory and a
    suite-wide guard (pytest: a conftest fixture) failing any test that deletes or overwrites under the project's
    folders (a red run executes the bug). The temp folder is the run's own and a passing run fails on anything
-   left in it (testing skill, adopt step 6). CLAUDE.md "How work is checked" names each gate's one command. Then
+   left in it (testing skill, adopt step 6). CLAUDE.md "How work is checked" names each gate's one command; privacy
+   mode on: a row for the privacy gate, `sessions.py privacy scan`. Then
    the smallest feature the user can try; the product name moves into one code source (the stack's display-name
    setting, else one constant or string resource); CLAUDE.md `## Names` then points there.
    The skeleton's manifest carries the Licence line's SPDX id and licensed files their SPDX lines
    (design-phase.md, Setup reads the document: Step 8's licence).
 9. **Test map:** once the first plan's test gate passes, the testing skill's adopt mode: it writes
    `.claude/tests.json` (targets with their paths, the full command, a budget) and records the first full run. From
-   then on: targeted tests while working, the full suite at key gates (Sinter rule `testing`).
+   then on: targeted tests while working, the full suite at key gates (Sinter rule `testing`). Privacy mode on: a
+   target running `sessions.py privacy scan`, paths `**`.
 10. Commit by pathspec. Then list what was set up, one line each (a brought document: its original stays where it
     was, untracked: the copy in `docs/design/source/` is the one kept); run `sessions.py roadmap` (the project's roadmap
     page; give the user a markdown link to the path it prints) and `sessions.py ready`. Ready only when `ready`
     passes: coordinator registered and running, each core role registered or declined, the board page present where
     the surface has a board. A failed item: its fix, then `ready` again. A role's fix runs in that role's own session,
     never this one (or `sessions.py decline <role>` on the user's word); the coordinator's (`register --coordinator`)
-    in this Claude session, never a bare terminal. From here this
-    session works as the coordinator: coordinator.md's "Never read code" and "Staying cheap" apply, and its `/loop`
+    in this Claude session, never a bare terminal. Privacy mode on: `sessions.py check` shows
+    `privacy: hooks active, identity set, lists user N + project N`, else its fail line's fix first; no security
+    session -> one list line: check what the app stores, logs and sends about its users. The list's last line, every
+    project: "To share this repo with others later: `sessions.py privacy share`; never make this repo public or invite
+    people to it." From here this session works as the coordinator: coordinator.md's "Never read code" and "Staying cheap" apply, and its `/loop`
     heartbeat starts.
 
 Kind of project (mix where it spans two):

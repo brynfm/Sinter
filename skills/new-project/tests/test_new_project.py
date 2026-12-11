@@ -1,6 +1,8 @@
 """The new-project skill: its steps, a paragraph per project type, and templates that hold no person or machine."""
 import json
+import os
 import re
+import subprocess
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent.parent / 'skill'
@@ -757,4 +759,93 @@ def test_the_test_map_reruns_these_tests_when_chat_or_stacks_text_changes():
     # final review F7: these tests read the chat variant and the stacks skill
     test_map = json.loads((SKILL.parent.parent.parent / '.claude' / 'tests.json').read_text(encoding='utf-8'))
     target = next(entry for entry in test_map['targets'] if entry['name'] == 'new-project')
-    assert {'chat/skills/new-project/**', 'skills/stacks/skill/**'} <= set(target['inputs'])
+    assert {'chat/skills/new-project/**', 'skills/stacks/skill/**',
+            'skills/sessions/skill/privacy-block.md'} <= set(target['inputs'])  # j277 T17: the mode-off test reads it
+
+
+# j277 T17: privacy mode in the new-project flow (spec: New project flow, Adopt flow, D14, D18)
+PRIVACY_QUESTION = '"Will this project hold private data or names that must never leave it (privacy mode)?"'
+WRAP_UP = ('To share this repo with others later: `sessions.py privacy share`; never make this repo public or invite '
+           'people to it.')
+PRIVACY_BLOCK = SKILL.parent.parent / 'sessions' / 'skill' / 'privacy-block.md'
+
+
+def steps(text: str) -> dict[int, str]:
+    """Step number -> its text, from the numbered list (0 = Survey)."""
+    parts = re.split(r'^(\d+)\. ', text, flags=re.M)
+    return {int(number): body for number, body in zip(parts[1::2], parts[2::2])}
+
+
+def test_question_default_no():
+    text = flat(skill_text())
+    scaffold = flat(steps(skill_text())[1])
+    assert PRIVACY_QUESTION in scaffold
+    asked = scaffold.index(PRIVACY_QUESTION)
+    assert scaffold.index('`git init`') < asked < scaffold.index('copied after')  # the brought document's commit runs the hooks
+    after = scaffold[asked:]
+    assert 'default no' in scaffold[asked - 120:asked + 200]
+    assert 'No -> today\'s setup' in after
+    for mark in ('`sessions.py privacy on` (plan)', '`--apply --name <public name>` on yes',
+                 'the user fills it', 'Claude writes neither', 'never `--no-verify`'):
+        assert mark in after, mark
+    # mode on, the later steps each add their line
+    every = steps(skill_text())
+    assert 'what the app stores, logs and sends about its users' in flat(every[6])
+    assert '`sessions.py privacy scan`' in flat(every[8])
+    assert '`sessions.py privacy scan`' in flat(every[9]) and '`**`' in flat(every[9])
+    assert '`privacy: hooks active, identity set, lists user' in flat(every[10])
+    assert 'privacy mode' in text.split('**An existing repo**', 1)[1].split('**A folder of repos**', 1)[0]
+
+
+def test_wrap_up_line_every_project():
+    ten = flat(steps(skill_text())[10])
+    assert WRAP_UP in ten
+    before = ten[:ten.index(WRAP_UP)]
+    assert 'every project' in before[-80:]  # never only for mode on
+    assert 'no security session' in ten.lower()  # D14: the user-data line as a wrap-up line instead
+    adopt = flat((SKILL / 'adopt.md').read_text(encoding='utf-8'))
+    assert 'Then step 10' in adopt  # adopt ends with the same list, the wrap-up line included
+
+
+def test_adopt_privacy_history_before_on_and_hits_stay():
+    text = (SKILL / 'adopt.md').read_text(encoding='utf-8')
+    section = flat(text[text.index('## Privacy mode\n'):text.index('## Design phase\n')])
+    assert text.index('## Detect\n') < text.index('## Privacy mode\n')
+    for mark in ('`core.hooksPath`', 'husky', '`sessions.py privacy history`', 'rotate', '`sessions.py privacy on`',
+                 'never offered', 'a new remote', '`sessions.py privacy share`', 'per repo'):
+        assert mark in section, mark
+    assert section.index('`sessions.py privacy history`') < section.index('`sessions.py privacy on`')
+
+
+def test_mode_off_new_project_writes_no_hooks_settings_rules(tmp_path):
+    """The "no" answer = today's scaffold in a temp repo, git confined to it: no hooks, no settings deny, no privacy
+    block or config, and a commit works."""
+    assert "No -> today's setup" in flat(steps(skill_text())[1])
+    home = tmp_path / 'home'
+    home.mkdir()
+    env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+    env.update(HOME=str(home), USERPROFILE=str(home), GIT_CONFIG_GLOBAL=str(home / '.gitconfig'),
+               GIT_CONFIG_NOSYSTEM='1', GIT_AUTHOR_NAME='Test', GIT_AUTHOR_EMAIL='test@example.com',
+               GIT_COMMITTER_NAME='Test', GIT_COMMITTER_EMAIL='test@example.com')
+    project = tmp_path / 'project'
+    project.mkdir()
+
+    def git(*args):
+        done = subprocess.run(['git', *args], cwd=project, env=env, capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+        return done.stdout.strip()
+
+    git('init', '-q')
+    (project / '.gitignore').write_bytes((TEMPLATES / 'gitignore-python.txt').read_bytes())
+    (project / 'CLAUDE.md').write_bytes((TEMPLATES / 'CLAUDE.md').read_bytes())
+    git('add', '--', '.gitignore', 'CLAUDE.md')
+    git('commit', '-q', '-m', 'scaffold')
+    assert git('rev-list', '--count', 'HEAD') == '1'
+    hooks = project / '.git' / 'hooks'
+    assert [path.name for path in hooks.iterdir() if not path.name.endswith('.sample')] == []
+    assert subprocess.run(['git', 'config', 'core.hooksPath'], cwd=project, env=env).returncode != 0
+    assert not (project / '.claude' / 'privacy.json').exists()
+    settings = project / '.claude' / 'settings.json'
+    assert not settings.exists() or 'deny' not in settings.read_text(encoding='utf-8')
+    heading = PRIVACY_BLOCK.read_text(encoding='utf-8').splitlines()[0]
+    assert heading.startswith('## ') and heading not in (project / 'CLAUDE.md').read_text(encoding='utf-8')
