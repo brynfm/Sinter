@@ -1,7 +1,8 @@
-// G11 (j422): only the user raises a paid spending cap. The board's Set cap control writes a request file into
-// `<project>/.claude/session-roles/dashboard/requests/` (the sinter extension; `sessions.py requests` applies it, a
-// `pi-cap` one raising a Pi provider's paid cap); `sessions.py pi models budget` sets that cap from a terminal (it
-// refuses a session itself: `_terminal_only`; this is the second lock). Acts in every project. Pure: text in, no parse,
+// G11 (j422): only the user raises a paid spending cap. The board writes its other requests (day limits, accounts)
+// into `<project>/.claude/session-roles/dashboard/requests/` (`sessions.py requests` applies them); since j438 a
+// `pi-cap` request is refused there and Set cap types `sessions.py pi models budget` unrun into a terminal, which
+// refuses a session itself (`_terminal_only`): the user's Enter applies it. This rule is the backstop. Acts in every
+// project. Pure: text in, no parse,
 // no disk. harness/antigravity/guard_requests.py ports the shell half: same lists, same texts.
 // The folder: the names `session-roles`, `dashboard`, `requests` in a row (any case; an 8.3 short name; a glob that
 // starts spelling the name, `req*`; trailing dots and spaces dropped, as Windows does; `.` and `..` folded).
@@ -32,8 +33,8 @@
 // with a path (`| grep -f pats/x.txt`) or a word holding `requests`, any line but a plain read naming
 // `session-roles` with a RUN_TIME form, a job text holding `sessions.py pi models budget`.
 // Blind spot, ruled (U1-U6 re-review): paths built at run time beyond these forms (string joins naming no
-// `session-roles`, a variable holding the whole path, a script file), a budget's words built at run time. The real
-// fix is job j438: the board accepts a cap request only from its own extension.
+// `session-roles`, a variable holding the whole path, a script file), a budget's words built at run time. Since
+// j438 no request file sets a cap: the folder clauses guard no money path (narrowing them: follow-up job).
 // Pi's budget file (j437): `{pi_state}/models.json` holds each provider's paid monthly cap. {pi_state}: env
 // SINTER_PI_STATE, else %LOCALAPPDATA%/sinter/pi (Windows), else ~/.local/state/sinter/pi (outside_hook_core.py
 // pi_state_dir); an old install's `cide` folder counts too. Pi's own models.json in its agent folder
