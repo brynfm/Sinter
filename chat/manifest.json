@@ -205,6 +205,11 @@
           "why": "entry rules for Sinter's tests and the org-folder script (stacks.py): chat has neither"
         },
         {
+          "source": "skills/stacks/skill/stacks.py",
+          "action": "drop",
+          "why": "merges an organisation folder from env or the machine list: a chat Project has no shell, env or config folder"
+        },
+        {
           "source": "skills/stacks/skill/stacks/claude-tooling.md",
           "action": "drop",
           "why": "tools for Claude Code sessions: the catalogue owner's own tooling, not a stack for the reader's project"
