@@ -6,12 +6,12 @@ Refusal with git's first stderr line. Index work uses a temp GIT_INDEX_FILE only
 from __future__ import annotations
 
 import gzip
-import importlib.util
+import importlib
 import io
 import os
 import re
-import socket
 import subprocess
+import sys
 import tempfile
 import zipfile
 from collections.abc import Mapping, Sequence
@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 from sinterlib.config import Refusal
 from sinterlib.old_names import OLD_PUBLIC_TERMS, OLD_PUBLISH_PERSON
@@ -27,7 +28,8 @@ from sinterlib.old_names import OLD_PUBLIC_TERMS, OLD_PUBLISH_PERSON
 IDENTITY = 'Sinter <sinter@example.invalid>'
 PUBLISHED_FROM = 'Published-from: '
 ATTRIBUTE = 'publish-ignore'
-SCANNER = Path(__file__).resolve().parent.parent / 'skills' / 'sessions' / 'skill' / 'prepush_scan.py'
+# The one scanner (j277 privacy_scan) and its siblings: imported from the sessions skill folder, never a copy.
+SCANNER = Path(__file__).resolve().parent.parent / 'skills' / 'sessions' / 'skill' / 'privacy_scan.py'
 UNPACK_LIMIT = 256 * 1024 * 1024  # bytes unpacked from one archive; past it -> other binary, no unbounded read
 FULL_HASH = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 PUBLISH_PERSON = re.compile(rb'Sinter <sinter@example\.invalid> [0-9]+ \+0000')
@@ -47,13 +49,6 @@ COLLEAGUE_DOCS = frozenset({'docs/linux-team-sandbox.md'})  # the -publish-ignor
 # Owner-docs areas (root .gitattributes marks them): a path here, outside COLLEAGUE_DOCS, not ignored -> refuse.
 # A guard only: the exclusion list stays .gitattributes alone.
 OWNER_DOCS = re.compile(r'(?:docs|skills/[^/]+/docs|mods/docs)(?:/|$)')
-# Mail hosts anyone uses, and reserved names (RFC 2606): their domain says nothing about the owner.
-PUBLIC_MAIL_HOSTS = frozenset({'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com',
-                               'yahoo.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me',
-                               'protonmail.com', 'pm.me', 'gmx.com', 'gmx.net', 'gmx.de', 'web.de', 'mail.com',
-                               'yandex.com', 'yandex.ru', 'zoho.com', 'fastmail.com', 'hey.com',
-                               'users.noreply.github.com', 'example.com', 'example.net', 'example.org'})
-RESERVED_SUFFIXES = ('.invalid', '.example', '.test', '.localhost')
 
 
 @dataclass(frozen=True)
@@ -315,14 +310,35 @@ def top_level_known(o: Outgoing, new_top: list[str], *, names: Sequence[str] = (
 
 
 @lru_cache(maxsize=1)
+def _skill_modules() -> None:
+    """Once: the sessions skill folder last on sys.path (nothing already importable is shadowed), so the scanner and
+    its siblings import each other by name."""
+    folder = str(SCANNER.parent)
+    if folder not in sys.path:
+        sys.path.append(folder)
+
+
+def _skill_module(name: str) -> ModuleType:
+    _skill_modules()
+    try:
+        return importlib.import_module(name)
+    except ImportError as error:
+        raise Refusal(f'cannot load {name} from {SCANNER.parent}: {error}') from error
+
+
 def _scanner() -> ModuleType:
-    """prepush_scan by file path (shipped stdlib-only, so not on sinterlib's import path): its readings, never a copy."""
-    spec = importlib.util.spec_from_file_location('sinter_publish_prepush_scan', SCANNER)
-    if spec is None or spec.loader is None:
-        raise Refusal(f'cannot load {SCANNER}')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    """privacy_scan: matcher, keys, terms, masks (shipped stdlib-only, beside the hooks that run it)."""
+    return _skill_module('privacy_scan')
+
+
+def _prepush() -> ModuleType:
+    """prepush_scan: SHARED_URL_KEY (defined there) and normalise_url."""
+    return _skill_module('prepush_scan')
+
+
+def _metadata() -> ModuleType:
+    """privacy_metadata (j277 Task 11: D19 fields); loaded only when called."""
+    return _skill_module('privacy_metadata')
 
 
 def _kind(data: bytes) -> str:
@@ -387,41 +403,37 @@ def _members(data: bytes, kind: str) -> tuple[list[tuple[str, bytes | None]], st
 @dataclass(frozen=True)
 class _Lists:
     names: list[str]
-    terms: dict[str, list[str]]  # kind -> scan names
+    terms: dict[str, list[str]]  # kind -> entry texts (scanner.term_forms)
     every: list[str]
     keys: frozenset[str]
+    matcher: object  # privacy_scan.Matcher over every (P16): built once per call
 
 
 def _lists(names: list[str], terms: list[tuple[str, str]], scanner: ModuleType) -> _Lists:
-    by_kind: dict[str, list[str]] = {}
-    for kind, value in terms:
-        if value:  # 6+ chars: inside longer words too; shorter: whole word (a leading `!`/`~` -> substring, stricter)
-            by_kind.setdefault(kind, []).append(f'~{value}' if len(value) >= 6 or value[0] in '!~' else value)
+    by_kind = scanner.term_forms(terms)
     every = list(dict.fromkeys([*names, *(name for values in by_kind.values() for name in values)]))
-    return _Lists(list(names), by_kind, every, frozenset(kind for kind, _ in scanner.KEYS))
+    return _Lists(list(names), by_kind, every, frozenset(kind for kind, _ in scanner.KEYS), scanner.matcher_of(every))
 
 
-def _has_name(scanner: ModuleType, line: str, names: list[str]) -> bool:
-    return bool(names) and any(finding.startswith('private name ') for finding in scanner.scan(line, names))
+def _has_name(hit: set[str], names: list[str]) -> bool:
+    """Did the matcher hit an entry of `names` (entry texts as `every` holds them)?"""
+    return not hit.isdisjoint(names)
 
 
 def _findings(scanner: ModuleType, text: str, lists: _Lists) -> list[tuple[int, str]]:
-    """(line, kind) per finding: a key kind, `private name` or `run-time term (<kind>)`; a name hit is told apart by
-    re-scanning only its line."""
+    """(line, kind) per finding: a key kind, `private name` or `run-time term (<kind>)`, from each line and its
+    UTF-16 readings (a line holding NULs); the entry the matcher hit tells which list it came from."""
+    matcher: Any = lists.matcher
+    if '\x00' not in text and not matcher.may_hit(text) and not any(key.search(text) for _, key in scanner.KEYS):
+        return []
     found: list[tuple[int, str]] = []
-    lines: list[str] | None = None
-    for finding in scanner.scan(text, lists.every):
-        kind, _, number_text = finding.rpartition(' at line ')
-        number = int(number_text)
-        if kind != 'private name':
-            found.append((number, kind))
-            continue
-        lines = text.splitlines() if lines is None else lines
-        line = lines[number - 1]
-        kinds = (['private name'] if _has_name(scanner, line, lists.names) else []) + [
-            f'run-time term ({term_kind})' for term_kind, values in lists.terms.items()
-            if _has_name(scanner, line, values)]
-        found += [(number, kind) for kind in kinds or ['private name']]
+    for number, line in enumerate(text.splitlines(), 1):
+        readings = scanner.line_readings(line)
+        keys = [kind for kind, key in scanner.KEYS if any(key.search(reading) for reading in readings)]
+        hit = {entry.text for reading in readings for entry in matcher.hits(reading)}
+        kinds = (['private name'] if _has_name(hit, lists.names) else []) + [
+            f'run-time term ({term_kind})' for term_kind, values in lists.terms.items() if _has_name(hit, values)]
+        found += [(number, kind) for kind in keys + kinds]
     return found
 
 
@@ -435,11 +447,7 @@ def _text_findings(scanner: ModuleType, data: bytes, lists: _Lists) -> list[tupl
 
 def _shown(text: str, scanner: ModuleType, lists: _Lists) -> str:
     """A reason fit to print or relay: names, terms and keys masked (`***`); undecodable bytes replaced."""
-    pattern = scanner.private_pattern(lists.every)
-    shown = pattern.sub('***', text) if pattern is not None else text
-    for _, key in scanner.KEYS:
-        shown = key.sub('***', shown)
-    return _encode(shown).decode('utf-8', 'replace')
+    return str(scanner.mask_path(text, lists.matcher))
 
 
 def mask_reasons(reasons: Sequence[str], names: Sequence[str] = (),
@@ -598,51 +606,14 @@ def tip_is_publish(repo: Path, tip: str | None, *, names: Sequence[str] = (),
     return mask_reasons([f'C7 shared tip {tip}: not a publish commit'], names, terms)
 
 
-def _global_config(repo: Path, key: str) -> list[str]:
-    out = run_git(repo, 'config', '--global', '--includes', '--get-all', key, ok=(0, 1))
-    return [line.strip() for line in _decode(out).splitlines()]
-
-
-def _url_owner(normalised: str) -> str:
-    """The owner login of a host URL (`github.com/<owner>/<repo>`); none for a local path."""
-    parts = normalised.split('/')
-    host_like = re.fullmatch(r'[a-z0-9.-]+\.[a-z0-9-]+(:[0-9]+)?', parts[0]) is not None
-    return parts[1] if host_like and len(parts) >= 3 else ''
-
-
 def run_time_terms(env: Mapping[str, str], repo: Path, urls: list[str]) -> list[tuple[str, str]]:
-    """C2's run-time terms as (kind, text): this machine's user, host, home (both slash forms), global git name,
-    email and the email's domain (not a public mail host), each URL and its owner. Empty values and the publish
-    identity dropped."""
+    """C2's run-time terms as (kind, text): the scanner's, URL owners included (publish only), minus the publish
+    identity, current and former (a value dropped there never hid another: the scanner dedupes by kind and value).
+    A git failure -> Refusal."""
     scanner = _scanner()
-    found: list[tuple[str, str]] = []
-    backslash = chr(92)
-
-    def add(kind: str, value: str) -> None:
-        value = value.strip()
-        if value and value.lower() not in PUBLIC_TERMS | FORMER_PUBLIC_TERMS and (kind, value.lower()) not in {
-                (known, text.lower()) for known, text in found}:
-            found.append((kind, value))
-
-    for key in ('USERNAME', 'USER'):
-        add('user name', env.get(key, ''))
-    for key in ('COMPUTERNAME', 'HOSTNAME'):
-        add('host name', env.get(key, ''))
-    add('host name', socket.gethostname())  # HOSTNAME is seldom exported on Linux
-    for key in ('USERPROFILE', 'HOME'):
-        home = env.get(key, '').rstrip('/' + backslash)
-        if home and not re.fullmatch(r'[A-Za-z]:', home):  # a bare root or drive is no one's home
-            add('home path', home.replace(backslash, '/'))
-            add('home path', home.replace('/', backslash))
-    for value in _global_config(repo, 'user.name'):
-        add('git name', value)
-    for value in _global_config(repo, 'user.email'):
-        add('git email', value)
-        domain = value.strip().rpartition('@')[2].lower()
-        if '@' in value and domain not in PUBLIC_MAIL_HOSTS and not domain.endswith(RESERVED_SUFFIXES):
-            add('git email domain', domain)  # the domain alone (a work domain) is the owner's too
-    for url in urls:
-        normalised = scanner.normalise_url(url)
-        add('url', normalised)
-        add('url owner', _url_owner(normalised))
-    return found
+    public = PUBLIC_TERMS | FORMER_PUBLIC_TERMS
+    try:
+        terms = scanner.run_time_terms(env, repo, urls, owner_terms=True)
+    except scanner.ScanFailed as error:
+        raise Refusal(str(error)) from error
+    return [(kind, value) for kind, value in terms if value.lower() not in public]

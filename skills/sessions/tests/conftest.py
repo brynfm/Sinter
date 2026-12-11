@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 import board_contract  # noqa: E402
 import outside_hook_privacy  # noqa: E402
+import privacy_scan  # noqa: E402
 import sessions  # noqa: E402
 import sessions_busy  # noqa: E402
 import sessions_directory  # noqa: E402
@@ -125,6 +126,7 @@ def privacy_roots(tmp_path, monkeypatch):
     monkeypatch.setattr(outside_hook_privacy, 'STORE_ROOT_OF', lambda platform: tmp_path / 'machine-store-absent')
     monkeypatch.setattr(outside_hook_privacy, 'KNOWN_FOLDER', _refuse('outside_hook_privacy.KNOWN_FOLDER'))
     monkeypatch.setattr(outside_hook_privacy, 'WALK_CEILING', tmp_path)
+    monkeypatch.setattr(privacy_scan, 'LISTS_DIR_OF', lambda env: tmp_path / '.claude' / 'sinter')  # j277 T3
 
 
 @pytest.fixture

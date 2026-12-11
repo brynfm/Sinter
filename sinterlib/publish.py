@@ -19,7 +19,6 @@ from sinterlib.proven import PROVEN_REFLOG, is_proven_line
 SHARED_REF = 'refs/sinter/shared/main'  # the home repo's copy of shared main; moved only by fetch or a done push
 MAIN_REF = 'refs/heads/main'
 GOOD_REF = 'refs/heads/good'
-GENERIC_TERMS = frozenset({'root', 'user', 'admin', 'administrator', 'localhost', 'runner'})  # leak nothing
 LS_REMOTE_SECONDS = 60
 FETCH_SECONDS = 300
 PUSH_SECONDS = 600
@@ -35,7 +34,9 @@ def _recreated(ref: str) -> str:
 RECREATED = _recreated(SHARED_REF)
 # The code that decides the push (N2): must equal good's copy, never a half-edited work tree's.
 CHECK_FILES = ('sinterlib/publish.py', 'sinterlib/publish_checks.py', 'sinterlib/pack.py',
-               'skills/sessions/skill/prepush_scan.py')
+               'skills/sessions/skill/prepush_scan.py', 'skills/sessions/skill/privacy_scan.py',
+               'skills/sessions/skill/privacy_readings.py', 'skills/sessions/skill/outside_hook_privacy.py',
+               'skills/sessions/skill/outside_hook_core.py')
 CAUSE_PREFIXES = ('!', 'error:', 'fatal:', 'remote:')
 PLAIN_ARGUMENT = re.compile(r'[A-Za-z0-9_./:@%+=,-]+')
 
@@ -71,8 +72,9 @@ def publish(sinter: Path, env: Mapping[str, str], *, apply: bool, canary: bool, 
 
 def _terms(sinter: Path, env: Mapping[str, str], url: str, remotes: Sequence[tuple[str, str]]
            ) -> list[tuple[str, str]]:
+    generic = checks._scanner().GENERIC_TERMS  # leak nothing
     return [term for term in checks.run_time_terms(env, sinter, [url, *(value for _, value in remotes)])
-            if term[1].lower() not in GENERIC_TERMS]
+            if term[1].lower() not in generic]
 
 
 def audit_shared(sinter: Path, env: Mapping[str, str]) -> tuple[int, list[str]]:
@@ -245,7 +247,7 @@ def shared_url(sinter: Path) -> str | None:
     """The shared repo's URL: the scanner's key (git config --local), else, only while that key is unset, an earlier
     product name's OLD_SHARED_URL_KEY. None when the key read holds no value (blank = none, as before); Refusal for a
     value git would misread."""
-    for key in dict.fromkeys((checks._scanner().SHARED_URL_KEY, OLD_SHARED_URL_KEY)):
+    for key in dict.fromkeys((checks._prepush().SHARED_URL_KEY, OLD_SHARED_URL_KEY)):
         lines = checks.run_git(sinter, 'config', '--local', '--get-all', key, ok=(0, 1)).decode('utf-8').splitlines()
         if not lines:  # unset (a blank value still prints its line)
             continue
@@ -280,9 +282,10 @@ def _remote_urls(sinter: Path) -> list[tuple[str, str]]:
 
 
 def _refuse_remote_match(url: str, remotes: Sequence[tuple[str, str]]) -> None:
-    target = checks._scanner().normalise_url(url)
+    normalise_url = checks._prepush().normalise_url
+    target = normalise_url(url)
     for name, value in remotes:
-        if checks._scanner().normalise_url(value) == target:
+        if normalise_url(value) == target:
             raise Refusal(f'Refused: remote {name} has the shared URL: publish pushes by URL alone (spec D2); remove '
                           'that URL from the remote first.')
 

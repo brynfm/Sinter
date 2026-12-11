@@ -467,6 +467,8 @@ def test_a_scanner_path_with_shell_characters_runs(repo, tmp_path):
     odd.mkdir()
     scanner = odd / 'prepush_scan.py'
     scanner.write_bytes(auto.SCANNER_PATH.read_bytes())
+    for sibling in ('privacy_scan.py', 'privacy_readings.py', 'outside_hook_privacy.py', 'outside_hook_core.py'):
+        (odd / sibling).write_bytes(auto.SCANNER_PATH.with_name(sibling).read_bytes())  # j277: its imports
     auto.install_hook(folder, scanner=scanner)
     commit(folder, 'keys.txt', f'aws = {AWS}\n')
     push_fails_with(folder, 'main', 'keys.txt: AWS access key at line 1')

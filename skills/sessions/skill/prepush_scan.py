@@ -8,7 +8,9 @@ messages and a ref that points at a blob or tree. A pattern scan catches common 
 Exit 1 = findings (push refused), 0 = clean, 2 = anything failed (push refused: never 0 on error). The hook runs this
 file by absolute path: the skill moved -> file not found -> push refused until `mode autonomous` is run again.
 Three `git show` calls per pushed commit (diff, message, names), no timeout: a push of many commits takes its time; a git that hangs hangs
-the push (Ctrl+C stops it, refused). Stdlib only: runs outside the skill's imports, from the pushing repo's root."""
+the push (Ctrl+C stops it, refused). Stdlib plus its sibling privacy_scan (keys, line readings, URL form, the
+P15 list-read rule: one source; and what that imports): runs outside the skill's imports, from the pushing repo's
+root, its own folder first on the path. A list present but unreadable refuses the push (exit 2, the path named)."""
 from __future__ import annotations
 
 import os
@@ -17,46 +19,20 @@ import subprocess
 import sys
 from pathlib import Path
 
+from privacy_scan import KEYS, ListsUnreadable, line_readings, normalise_url, read_list
+
+__all__ = ['KEYS', 'ListsUnreadable', 'normalise_url']  # re-exported: callers and tests read them here too
+
 # Windows: an exe in the repo root (the hook's working folder) must not run in place of git.
 os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 
 PRIVATE_NAMES = 'private-names.local.txt'
 ZEROS = re.compile(r'0+')
-KEYS = [
-    ('AWS access key', re.compile(r'AKIA[0-9A-Z]{16}')),
-    ('GitHub token', re.compile(r'ghp_[A-Za-z0-9]{36}')),
-    ('GitHub fine-grained token', re.compile(r'github_pat_[A-Za-z0-9_]{22,}')),
-    ('Anthropic key', re.compile(r'sk-ant-[A-Za-z0-9_-]{20,}')),
-    ('Slack token', re.compile(r'xox[bpas]-[A-Za-z0-9-]{10,}')),
-    ('private key', re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----')),  # RSA, EC, DSA, ENCRYPTED, PGP
-    ('GitLab token', re.compile(r'glpat-[A-Za-z0-9_-]{20,}')),
-    ('GitHub OAuth or app token', re.compile(r'gh[ousr]_[A-Za-z0-9]{36,}')),  # OAuth, user, server, refresh
-    ('Google API key', re.compile(r'AIza[0-9A-Za-z_-]{35}')),
-    ('Stripe live key', re.compile(r'[sr]k_live_[0-9A-Za-z]{24,}')),  # sk_test_ is a test key: not a secret
-    ('OpenAI key', re.compile(r'sk-proj-[A-Za-z0-9_-]{20,}')),
-    ('npm token', re.compile(r'npm_[A-Za-z0-9]{36}')),
-    ('PyPI token', re.compile(r'pypi-AgE[A-Za-z0-9_-]{50,}')),  # a macaroon: base64 always starts AgE
-]
 
 
 SHARED_URL_KEY = 'sinter.sharedUrl'  # j205: git config key holding the shared repo's URL
 OLD_SHARED_URL_KEY = 'cide.sharedUrl'  # reader: an earlier product name's key, read while SHARED_URL_KEY has no value
-_SCHEME = re.compile(r'[a-z][a-z0-9+.-]*://')
-_SCP = re.compile(r'(?:[^/@:]+@)?([^/:]{2,}):')  # git@host:path; one letter before `:` is a Windows drive
 
-
-def normalise_url(url: str) -> str:
-    """One form per remote (j205), so two spellings of one repo compare equal: lowercase; no scheme, no user info
-    (`git@`, `user:token@`); scp form `git@host:path` -> `host/path`; no trailing `/` or `.git`."""
-    text = url.strip().lower()
-    scheme = _SCHEME.match(text)
-    if scheme:
-        text = re.sub(r'^[^/]*@', '', text[scheme.end():])
-    else:
-        scp = _SCP.match(text)
-        if scp:
-            text = f'{scp.group(1)}/{text[scp.end():]}'
-    return text.rstrip('/').removesuffix('.git').rstrip('/')
 
 class GitFailed(Exception):
     pass
@@ -64,11 +40,9 @@ class GitFailed(Exception):
 
 def read_names(root: Path) -> list[str]:
     """Format as sinterlib/pack.py `_names` (the source; not importable here): one a line, `name` or
-    `name = what text says instead`; `#` a comment. Missing or unreadable file = no names."""
-    try:
-        lines = (root / PRIVATE_NAMES).read_text(encoding='utf-8').splitlines()
-    except OSError:
-        return []
+    `name = what text says instead`; `#` a comment. Missing file = no names; present but unreadable (a folder, an
+    OSError, not UTF-8) -> ListsUnreadable naming it (plan P15: fail closed, as landing does)."""
+    lines = (read_list(root / PRIVATE_NAMES) or '').splitlines()
     names = (line.split('#', 1)[0].split('=', 1)[0].strip() for line in lines)
     return [name for name in names if name]
 
@@ -85,20 +59,8 @@ def private_pattern(names: list[str]) -> re.Pattern | None:
     return re.compile('|'.join(part(name) for name in names)) if names else None
 
 
-def _readings(line: str) -> list[str]:
-    """The line as text, plus, when it holds NUL bytes, its UTF-16 LE and BE readings: git splits a UTF-16 file at
-    the `\n` byte, so a LE line after the first starts with the newline's `\0`, a BE line ends with the next one's."""
-    raw = line.encode('utf-8', 'surrogateescape')
-    if b'\x00' not in raw:
-        return [line]
-    odd = len(raw) % 2 == 1
-    little = raw[1:] if odd and raw.startswith(b'\x00') else raw
-    big = raw[:-1] if odd and raw.endswith(b'\x00') else raw
-    return [line, little.decode('utf-16-le', 'replace'), big.decode('utf-16-be', 'replace')]
-
-
 def _kinds(line: str, names_pattern: re.Pattern | None) -> list[str]:
-    readings = _readings(line)
+    readings = line_readings(line)
     kinds = [kind for kind, pattern in KEYS if any(pattern.search(text) for text in readings)]
     if names_pattern is not None and any(names_pattern.search(text) for text in readings):
         kinds.append('private name')
@@ -113,7 +75,7 @@ def scan(text: str, names: list[str]) -> list[str]:
 
 
 def _git(*args: str) -> str:
-    """git's output; bytes that are not UTF-8 kept as surrogates (`_readings` recovers them). GIT_EXTERNAL_DIFF
+    """git's output; bytes that are not UTF-8 kept as surrogates (`line_readings` recovers them). GIT_EXTERNAL_DIFF
     dropped: an external diff would replace the text scanned. Replace refs off: `git replace` would show a stand-in
     commit in place of the one pushed."""
     env = {key: value for key, value in os.environ.items() if key.upper() != 'GIT_EXTERNAL_DIFF'}
