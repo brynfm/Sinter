@@ -379,8 +379,9 @@ def _program(word):
     return re.sub(r'\.exe\Z', '', re.sub(r'^.*[\\/]', '', word).lower())
 
 
-def _searched_root(argv, cwd, home):
-    """M2: the word naming the home config folder in a recursive search (grep -r, rg, findstr /s...), or None."""
+def _searched_root(argv, cwd, home, may_name):
+    """M2: the word naming the home config folder in a recursive search (grep -r, rg, findstr /s...), or None.
+    may_name(word): False = word, its folder and home cannot form `root` (claude_words_refusal)."""
     program = _program(argv[0])
     if program not in _RECURSIVE_SEARCHES:
         return None
@@ -389,20 +390,56 @@ def _searched_root(argv, cwd, home):
         return None
     root = _home_patterns(home)[2]
     for word in argv[1:]:
+        if not may_name(word):
+            continue
         full = _resolved(word, cwd, home)
         if root.search(_folded(word)) or (full is not None and root.search(_folded(full))):
             return word
     return None
 
 
-def claude_words_refusal(argv, cwd, home):
+_CLAUDE_NAMED = re.compile('claude', re.I)
+
+
+def names_claude(text):
+    """j441: every claude_file and root (_home_patterns) match needs _FOLDER, _CONFIG_VARIABLE or `.claude` in the
+    text, so this match (same re.I folding). _rooted joins folder, word and home with a separator between; _folded
+    only drops segments and trailing dots and spaces: none of the three naming 'claude' = no G10 refusal."""
+    return bool(text) and bool(_CLAUDE_NAMED.search(text))
+
+
+def folder_named_after(argv, before, after, named, home):
+    """j441: whether `after` (windows_location's folder for argv, from `before`) holds 'claude', in O(argv + home):
+    the same folder keeps `named`; a short one (home, the target, a drive and the target) is scanned; a longer one is
+    `before`, `/` and the target (_rooted never folds): `named` or an argv word. May say True extra, never False
+    wrongly (`named` likewise)."""
+    if after is before:
+        return named
+    if not after:
+        return False
+    if len(after) <= len(home or '') + sum(len(word) for word in argv) + 2:
+        return names_claude(after)
+    return named or any(names_claude(word) for word in argv)
+
+
+def claude_words_refusal(argv, cwd, home, folder_named=None):
     """G10's words half: a command's words past its program, resolved against the folder it runs in (`cd ~/.claude;
-    cat x`); a bare word is no path (M6); a recursive search of the home config folder names the login file (M2)."""
-    searched = _searched_root(argv, cwd, home)
+    cat x`); a bare word is no path (M6); a recursive search of the home config folder names the login file (M2).
+    folder_named: whether cwd holds 'claude' (judge carries it across cds, j441); None = scan cwd. A word whose
+    folder, text and (`~` only) home hold no 'claude' is skipped (names_claude): linear in a long cd walk, unless the
+    folder name holds 'claude', or on alternating `cd ..` chains (job j477)."""
+    if folder_named is None:
+        folder_named = names_claude(cwd)
+    home_named = names_claude(home)
+
+    def may_name(word):
+        return folder_named or names_claude(word) or (home_named and word.startswith('~'))
+
+    searched = _searched_root(argv, cwd, home, may_name)
     if searched is not None:
         return claude_file_refusal(searched, 'login')
     for word in argv[1:]:
-        if _BARE_WORD.search(word):
+        if _BARE_WORD.search(word) or not may_name(word):
             continue
         full = _resolved(word, cwd, home)
         kind = claude_file(full, home) if full else None

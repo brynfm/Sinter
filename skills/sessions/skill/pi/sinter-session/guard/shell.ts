@@ -4,10 +4,23 @@
 // `uncertain`; the guard still judges the commands read (D-F8: Bash runs the lines before a parse error, and a
 // command whose heredoc never closes). Text a quote or heredoc swallowed is never read as commands.
 
+import { CD, changeDir, folderAt, stepPath, UNKNOWN, type Folder } from './folders.ts'
+// Importers read these from shell.ts; they live in folders.ts.
+export { colonOf, flagValue, POWERSHELL_PATH, resolvePath, VARIABLE } from './folders.ts'
+
 export type Shell = 'bash' | 'powershell'
 // env: the `NAME=value` assignments the command's own prefix sets (`X=1 cmd`, `env X=1 cmd`, PowerShell `$env:X = 1`);
 // present only when there are any.
-export type Command = { argv: string[]; stdin: boolean; dir: string | null; shell: Shell; env?: string[] }
+// dirHoldsClaude (j441): false = `dir` holds no `claude` in any case, so G10 resolves no word naming none
+// (claudefiles.ts claudeWords); absent = unknown, read as true.
+export type Command = {
+  argv: string[]
+  stdin: boolean
+  dir: string | null
+  shell: Shell
+  env?: string[]
+  dirHoldsClaude?: boolean
+}
 // fallbackDir: the session's folder, where a command whose folder cannot be read is judged (D-F1).
 export type Parsed = { commands: Command[]; uncertain: boolean; home?: string; fallbackDir: string | null }
 
@@ -30,7 +43,7 @@ const HEREDOC_MARK = '<< \u0001'
 
 export const parse = (text: string, shell: Shell, where: Where): Parsed => {
   const st: State = { uncertain: false, depth: 0 }
-  const commands = run(text, shell, where.cwd, where.home, false, st)
+  const commands = run(text, shell, folderAt(where.cwd), where.home, false, st)
   return { commands, uncertain: st.uncertain, home: where.home, fallbackDir: where.cwd }
 }
 
@@ -38,80 +51,10 @@ export const parse = (text: string, shell: Shell, where: Where): Parsed => {
 export const cmdName = (word: string): string =>
   word.replace(/^.*[\\/]/, '').toLowerCase().replace(/\.exe$/, '')
 
-// An absolute path, or null when it cannot be known here. Windows: forward slashes, upper-case drive, MSYS
-// `/c/...` read as a drive. POSIX (`posix`, else a base starting with `/`): `/` rooted, `\` an ordinary character.
-// A home or drive variable, typed whole: G5 reads it as that folder; a cd to a home one moves home.
-// $X, ${X}, $env:X, ${env:X}, %X%: guard_windows.py HOME_OR_DRIVE_VARIABLE
-export const VARIABLE = /^(\$\{?(env:)?(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)\}?|%(USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)%)$/i
-
-// Every prefix of -Path, -PSPath, -LiteralPath; ambiguous -p, -l count too: over-refusing is safe (j439 R1).
-export const POWERSHELL_PATH = /^-(p(a(t(h)?)?)?|ps(p(a(t(h)?)?)?)?|l(i(t(e(r(a(l(p(a(t(h)?)?)?)?)?)?)?)?)?)?|lp)$/i
-// `-Name:value` -> [`-Name`, value]; no colon -> [arg, ''].
-export const colonOf = (arg: string): [string, string] => {
-  const at = arg.indexOf(':')
-  return at < 0 ? [arg, ''] : [arg.slice(0, at), arg.slice(at + 1).trim()]
-}
-// [value, index past it] of the flag at args[at]: after its colon, else the next word unless that word is a flag
-// (then none: j439 N1).
-export const flagValue = (args: string[], at: number): [string | null, number] => {
-  const value = colonOf(args[at])[1]
-  if (value !== '') return [value, at + 1]
-  const next = args[at + 1]
-  return next !== undefined && !next.startsWith('-') ? [next, at + 2] : [null, at + 1]
-}
-
-export const resolvePath = (
-  base: string | null,
-  path: string,
-  home?: string,
-  posix = base?.startsWith('/') ?? false,
-): string | null => {
-  if (/[$`*?]/.test(path)) return null
-  if (posix) {
-    let p = path
-    if (p === '~' || p.startsWith('~/')) {
-      if (!home) return null
-      p = home + p.slice(1)
-    }
-    if (!p.startsWith('/')) {
-      if (base === null) return null
-      p = `${base}/${p}`
-    }
-    const out: string[] = []
-    for (const part of p.split('/')) {
-      if (part === '' || part === '.') continue
-      if (part === '..') out.pop()
-      else out.push(part)
-    }
-    return '/' + out.join('/')
-  }
-  let p = path.replace(/\\/g, '/')
-  if (p === '~' || p.startsWith('~/')) {
-    if (!home) return null
-    p = home.replace(/\\/g, '/') + p.slice(1)
-  }
-  p = p.replace(/^\/cygdrive\/([a-zA-Z])(?=\/|$)/, '$1:').replace(/^\/([a-zA-Z])(?=\/|$)/, '$1:')
-  let parts: string[]
-  if (/^[a-zA-Z]:/.test(p)) parts = [p[0].toUpperCase() + ':', ...p.slice(2).split('/')]
-  else if (p.startsWith('/')) return null
-  else if (base === null) return null
-  else parts = [...base.split('/'), ...p.split('/')]
-  const out: string[] = []
-  for (const part of parts) {
-    if (part === '' || part === '.') continue
-    if (part === '..') {
-      if (out.length > 1) out.pop()
-      continue
-    }
-    out.push(part)
-  }
-  return out.length === 1 ? out[0] + '/' : out.join('/')
-}
-
 const run = (
   text: string,
   shell: Shell,
-  cwd: string | null,
+  cwd: Folder,
   home: string | undefined,
   stdin: boolean,
   st: State,
@@ -609,15 +552,15 @@ const REDIRECTS = new Set(['<', '<<', '<<<', '>', '<&', '>&'])
 const build = (
   toks: Tok[],
   shell: Shell,
-  cwd: string | null,
+  cwd: Folder,
   home: string | undefined,
   stdinIn: boolean,
   st: State,
 ): Command[] => {
   const out: Command[] = []
   let dir = cwd
-  const scopes: (string | null)[] = []
-  const pushed: (string | null)[] = []
+  const scopes: Folder[] = []
+  const pushed: Folder[] = []
   let words: Word[] = []
   let pipedIn = stdinIn
   let redirectedIn = false
@@ -637,7 +580,8 @@ const build = (
       env,
     )
     if (argv.length === 0) return
-    out.push(env.length > 0 ? { argv, stdin, dir, shell, env } : { argv, stdin, dir, shell })
+    const at = { dir: dir.path, dirHoldsClaude: dir.claude }
+    out.push(env.length > 0 ? { argv, stdin, ...at, shell, env } : { argv, stdin, ...at, shell })
     const name = cmdName(argv[0])
     if (CD[shell].has(name)) dir = changeDir(name, argv, shell, dir, home, pushed)
     // A prefix's assignments reach what the command starts (`X=1 bash -c "..."`).
@@ -661,57 +605,12 @@ const build = (
     finish()
     pipedIn = tok.v === '|'
     if (tok.v === '(' && shell === 'bash') scopes.push(dir)
-    else if (tok.v === ')' && shell === 'bash' && scopes.length > 0) dir = scopes.pop() ?? null
+    else if (tok.v === ')' && shell === 'bash' && scopes.length > 0) dir = scopes.pop() ?? UNKNOWN
   }
   finish()
   return out
 }
 
-const CD: Record<Shell, Set<string>> = {
-  bash: new Set(['cd', 'pushd', 'popd']),
-  powershell: new Set(['cd', 'chdir', 'sl', 'set-location', 'pushd', 'push-location', 'popd', 'pop-location']),
-}
-
-const changeDir = (
-  name: string,
-  argv: string[],
-  shell: Shell,
-  dir: string | null,
-  home: string | undefined,
-  pushed: (string | null)[],
-): string | null => {
-  if (name === 'popd' || name === 'pop-location') return pushed.length > 0 ? (pushed.pop() ?? null) : null
-  const args: string[] = []
-  for (let i = 1; i < argv.length; i++) {
-    const a = argv[i]
-    if (shell === 'powershell' && /^-pas(s(t(h(r(u)?)?)?)?)?$/i.test(a)) continue // -PassThru, any prefix past -pa
-    if (shell === 'powershell' && a.startsWith('-') && POWERSHELL_PATH.test(colonOf(a)[0])) {
-      const [value, next] = flagValue(argv, i) // `-Path:X` too (j439 R1)
-      if (value !== null) args.push(value)
-      i = next - 1
-      continue
-    }
-    if (shell === 'powershell' && /^-stackname$/i.test(a)) i++
-    else if (shell === 'bash' && /^(-[LPe@]+|--)$/.test(a)) continue
-    // cmd's `cd /d X` (a cmd /c program is read as Bash): /d switches drive too, never the target (j396 M5)
-    else if (shell === 'bash' && /^\/d$/i.test(a) && i + 1 < argv.length) continue
-    else args.push(a)
-  }
-  if (name === 'pushd' || name === 'push-location') pushed.push(dir)
-  if (args.length === 0) {
-    if (shell === 'powershell') return dir
-    if (name === 'pushd' || !home) return null
-    return resolvePath(null, home, undefined, home.startsWith('/'))
-  }
-  const variable = args[0].replace(/\\/g, '/').replace(/\/+$/, '')
-  if (VARIABLE.test(variable)) {
-    // $HOME, ${HOME}, %USERPROFILE%: home; a drive variable: unknown (j439 M5, as guard_windows.py)
-    if (home === undefined || !/HOME\}?$|USERPROFILE/i.test(variable)) return null
-    return resolvePath(null, home, undefined, home.startsWith('/'))
-  }
-  if (/^\/+$/.test(args[0])) return '/' // Git Bash's root: resolvePath takes `/`-rooted paths as unknown on Windows
-  return args[0] === '-' ? null : resolvePath(dir, args[0], home)
-}
 
 // ---- Words before the command word that are not the command: keywords, assignments, launch prefixes.
 
@@ -822,7 +721,7 @@ const nested = (
   name: string,
   argv: string[],
   shell: Shell,
-  dir: string | null,
+  dir: Folder,
   home: string | undefined,
   stdin: boolean,
   st: State,
@@ -870,12 +769,13 @@ const nested = (
       } else if (START_VALUES.has(lower)) {
         const value = argv[++i] ?? ''
         if (lower === '-filepath') file = value
-        if (lower === '-workingdirectory') workDir = resolvePath(dir, value, home)
+        if (lower === '-workingdirectory') workDir = stepPath(dir, value, home)
         if (lower === '-redirectstandardinput') redirected = true
       } else if (file === null) file = a
       else args.push(...a.split(/\s+/).filter(Boolean))
     }
-    return file === null ? [] : [{ argv: [file, ...args], stdin: redirected, dir: workDir, shell }]
+    const at = { dir: workDir.path, dirHoldsClaude: workDir.claude }
+    return file === null ? [] : [{ argv: [file, ...args], stdin: redirected, ...at, shell }]
   }
   return []
 }

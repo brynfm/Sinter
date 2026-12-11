@@ -10,6 +10,7 @@ import time
 
 import pytest
 
+from growth import GROWTH_BOUND, growth, growth_bound, times
 from helpers import ROOT
 
 GUARD_PATH = ROOT / 'harness' / 'antigravity' / 'guard.py'
@@ -732,27 +733,42 @@ def test_g10_r3_history_relative_from_the_home(platform, home):
     assert 'conversation history' in said, said
 
 
+# From the second: crafted globs (M2, R1). Growth ratio: tests/growth.py.
+G10_CONFIG_RUNS = [
+    pytest.param(lambda size: 'cat ' + times('.claude/', 12800 * size), id='dot-claude-run'),
+    pytest.param(lambda size: 'cat ~/.claude/' + times('*?', 20000 * size) + 'x', id='star-question-run'),
+    pytest.param(lambda size: 'cat ~/.claude/' + times('[', 100000 * size), id='bracket-run'),
+    pytest.param(lambda size: 'cat ~/.claude/' + times('[a', 50000 * size), id='bracket-a-run'),
+    pytest.param(lambda size: 'cat ~/.claude/' + times('[!a', 33000 * size), id='bracket-not-a-run'),
+]
+
+
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
-def test_g10_m3_long_config_runs_are_linear(platform, home):
-    crafted = ('*?' * 20000 + 'x', '[' * 100000, '[a' * 50000, '[!a' * 33000)  # crafted globs (M2, R1)
-    for command in ('cat ' + '.claude/' * 12800, *('cat ~/.claude/' + glob for glob in crafted)):
-        started = time.perf_counter()
-        g10(command, home, platform)
-        assert time.perf_counter() - started < 1, command[:30]
+@pytest.mark.parametrize('shape', G10_CONFIG_RUNS)
+def test_g10_m3_long_config_runs_are_linear(shape, platform, home):
+    single, quadruple, ratio = growth(shape, lambda command: g10(command, home, platform))
+    assert ratio < GROWTH_BOUND, (single, quadruple)
 
 
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
 def test_g10_i2_a_long_glob_in_backups_is_parsed_once(platform, home, monkeypatch):
-    """I2, N1: every copy shape tested on one parse of the glob (a parse per copy shape: three); still fast."""
-    glob = '[' * 160000
+    """I2, N1: every copy shape tested on one parse of the glob (a parse per copy shape: three); linear (growth.py)."""
+    prefix, suffix = 'cat ~/.claude/backups/', ' ~/.claude/.credentials.json'
     parsed = []
     tokens_of = guard._tokens_of
     g10_names = guard.claude_file.__globals__  # guard_claudefiles.py's (j436): where _glob_matches_any looks it up
     monkeypatch.setitem(g10_names, '_tokens_of', lambda text: parsed.append(text) or tokens_of(text))
-    started = time.perf_counter()
-    said = g10('cat ~/.claude/backups/' + glob + ' ~/.claude/.credentials.json', home, platform) or ''
-    assert time.perf_counter() - started < 1 and 'guard G10' in said
-    assert [text for text in parsed if text == glob] == [glob]
+    calls = []  # (glob, said, texts parsed) per judged command, checked after the timing
+
+    def judge(command):
+        parsed.clear()
+        said = g10(command, home, platform) or ''
+        calls.append((command[len(prefix):-len(suffix)], said, list(parsed)))
+
+    single, quadruple, ratio = growth(lambda size: prefix + times('[', 160000 * size) + suffix, judge)
+    assert ratio < GROWTH_BOUND, (single, quadruple)
+    for glob, said, texts in calls:
+        assert 'guard G10' in said and [text for text in texts if text == glob] == [glob], (len(glob), said)
 
 
 def test_g10_m4_raw_half_denies_without_the_windows_dialect(home, monkeypatch):
@@ -877,18 +893,109 @@ def test_g11_raw_half_denies_without_the_windows_dialect(home, monkeypatch):
         assert said['decision'] == 'deny' and 'guard G11' in said['reason']
 
 
+# Growth ratio: tests/growth.py. The cd walk with `>r` is the j441 test below.
+G11_CRAFTED = [
+    pytest.param(lambda size: 'echo x > ' + times('session-roles/dashboard/', 4000 * size), id='dashboard-run'),
+    pytest.param(lambda size: 'python sessions.py ' + times('pi models ', 10000 * size), id='pi-models-run'),
+    pytest.param(lambda size: 'cat ' + times('session-roles/', 7000 * size), id='session-roles-run'),
+    pytest.param(lambda size: 'cp x ' + times('.claude/session-roles/dashboard/r*', 3000 * size), id='r-star-run'),
+    # I5: each redirect resolved in its own command's folder; R5: the same, four times as many (before j452)
+    pytest.param(lambda size: times('cd a; ', 400 * size) + times('echo >x ', 400 * size), id='cd-then-redirects'),
+    pytest.param(lambda size: times('cd a; ', 1600 * size) + times('echo >x ', 1600 * size), id='more-cd-then-redirects'),
+    pytest.param(lambda size: 'cd .claude/session-roles/' + times('a/../', 6000 * size) + ' && cat requests',
+                 id='parents-in-a-cd'),
+]
+
+
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
-def test_g11_long_crafted_commands_are_linear(platform, home):
-    for command in ('echo x > ' + 'session-roles/dashboard/' * 4000, 'python sessions.py ' + 'pi models ' * 10000,
-                    'cat ' + 'session-roles/' * 7000, 'cp x ' + '.claude/session-roles/dashboard/r*' * 3000,
-                    'cd a; ' * 400 + 'echo >x ' * 400,  # I5: each redirect resolved in its own command's folder
-                    'cd a; ' * 1600 + 'echo >x ' * 1600,  # R5
-                    ('cd ' + 'a/' * 200 + '; ') * 100 + 'echo >r; ' * 500,
-                    ('cd ' + 'a/' * 200 + '; ') * 100 + 'echo >requests; ' * 500,  # cd targets walked once each
-                    'cd .claude/session-roles/' + 'a/../' * 6000 + ' && cat requests'):
+@pytest.mark.parametrize('shape', G11_CRAFTED)
+def test_g11_long_crafted_commands_are_linear(shape, platform, home):
+    single, quadruple, ratio = growth(shape, lambda command: g10(command, home, platform))
+    assert ratio < GROWTH_BOUND, (single, quadruple)
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g11_cd_walk_then_requests_is_linear(platform, home):
+    """cd targets walked once each. Full 8008 characters: at factor 8 the longest text stays under _MAX_LINE (64 KB),
+    over which a line holding `requests` is refused unread, nothing walked. Factor 8: quadratic code (cee71968) shows
+    x6.5 at 4, x19.5-19.8 at 8."""
+    def shape(size):
+        return times('cd ' + 'a/' * 250 + '; ', 8 * size) + times('echo >requests; ', 248 * size)
+    single, scaled, ratio = growth(shape, lambda command: g10(command, home, platform), 8)
+    assert ratio < growth_bound(8), (single, scaled)
+
+
+def _best_seconds(command, home, platform, runs):
+    """Fastest of runs judge calls on command: noise only ever adds time."""
+    best = float('inf')
+    for _ in range(runs):
         started = time.perf_counter()
         g10(command, home, platform)
-        assert time.perf_counter() - started < 1, command[:30]
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_j441_cd_walk_then_many_commands_scale_linearly(platform, home):
+    """j441: each word resolved against the cd-walked folder, folded and scanned whole: quadratic (scale 4 took about
+    20x scale 1). Linear = 4x; above 6x fails."""
+    def crafted(scale):
+        return ('cd ' + 'a/' * 200 + '; ') * (100 * scale) + 'echo >r; ' * (500 * scale)
+    single = _best_seconds(crafted(1), home, platform, 3)
+    quadruple = _best_seconds(crafted(4), home, platform, 2)
+    assert quadruple / single <= 6, (single, quadruple)
+
+
+# j441: G10's words half skips a word whose folder, text and (for `~`) home hold no 'claude'. Each refusal as before the
+# skip. (command, cwd, home, win32 kind, linux kind); `@` = backslash.
+PLAIN_HOME, CONFIG_HOME = '/home/x', '/home/x/.claude'
+G10_SKIP_PINS = [
+    ('cat .credentials.json', 'C:/Users/x/.ClAuDe', PLAIN_HOME, 'login', 'login'),  # folder from the payload, odd case
+    ('cd .cLaUdE && cat .credentials.json', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+    ('cd CLAUDE~1; cat history.jsonl', 'C:/Users/x', PLAIN_HOME, 'history', 'history'),  # 8.3 short names
+    ('cd CLAUDE~1; type CREDEN~1.JSO', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+    ('cd .claude@sub; cat ..@.credentials.json', 'C:/Users/x', PLAIN_HOME, 'login', None),
+    ('cd b; cd ../..; cat .credentials.json', 'C:/Users/x/.claude/a', PLAIN_HOME, 'login', 'login'),  # .. back in
+    ('cd x/../.claude; cat .credentials.json', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+    ('cd .claude/a/..; cd ..; cat .credentials.json', 'C:/Users/x', PLAIN_HOME, None, None),  # .. out again
+    ('cd .claude; ' + 'cd a; ' * 30 + 'cat ' + '../' * 30 + 'history.jsonl', 'C:/Users/x', PLAIN_HOME, 'history',
+     'history'),
+    ('cat ~/history.jsonl', 'C:/w', CONFIG_HOME, 'history', 'history'),  # 'claude' only in the home
+    ('type ~@history.jsonl', 'C:/w', CONFIG_HOME, 'history', None),
+    ('cat ~/history.jsonl', 'C:/w', PLAIN_HOME, None, None),
+    ('cd ~; cat .credentials.json', 'C:/w', CONFIG_HOME, 'login', 'login'),
+    ('cd ~; cat .credentials.json', 'C:/w', PLAIN_HOME, None, None),
+    ('cd ~/sub; cat ../.credentials.json', 'C:/w', CONFIG_HOME, 'login', 'login'),
+    ('grep -r token ~/../..', 'C:/w', CONFIG_HOME + '/a/b', 'login', 'login'),  # M2's search root through the home
+    ('cd $HOME; cat .credentials.json', 'C:/w', CONFIG_HOME, 'login', 'login'),  # variables
+    ('cd ${HOME}; cat .credentials.json', 'C:/w', CONFIG_HOME, 'login', 'login'),
+    ('Set-Location $env:USERPROFILE; Get-Content .credentials.json', 'C:/w', CONFIG_HOME, 'login', 'login'),
+    ('cd %USERPROFILE%; type .credentials.json', 'C:/w', CONFIG_HOME, 'login', 'login'),
+    ('cd $CLAUDE_CONFIG_DIR; cat .credentials.json', 'C:/w', PLAIN_HOME, 'login', 'login'),
+    ('cd $X/.claude; cat .credentials.json', 'C:/w', PLAIN_HOME, None, None),
+    ('cd $X; cat .credentials.json', 'C:/w', CONFIG_HOME, None, None),
+    ('pushd .claude; cat .credentials.json', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+    ('pushd .claude; popd; cat .credentials.json', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+    ('Push-Location -Path .claude; Get-Content .credentials.json', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+    ('(cd .claude); cat .credentials.json', 'C:/Users/x', PLAIN_HOME, None, None),  # subshells
+    ('(cd .claude; cat .credentials.json)', 'C:/Users/x', PLAIN_HOME, None, 'login'),
+    ('cd .claude; (cat .credentials.json)', 'C:/Users/x', PLAIN_HOME, None, 'login'),
+    ('cd .claude; cd /tmp; cat .credentials.json', 'C:/Users/x', PLAIN_HOME, None, None),  # absolute cd out
+    ('cd C:/Users/x/.CLAUDE; cat .credentials.json', 'C:/w', PLAIN_HOME, 'login', 'login'),  # absolute cd in
+    ('cd /Users/x/.claude; cat .credentials.json', 'C:/w', PLAIN_HOME, 'login', 'login'),
+    ('cd ' + 'a/' * 50 + '; cd .claude; cat .credentials.json', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+    ('cd .claude; cat .cred*', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+    ('cd .CLAUDE; grep -r token .', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+]
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command, cwd, home_text, win32_kind, linux_kind', G10_SKIP_PINS)
+def test_g10_j441_skip_keeps_every_refusal(platform, command, cwd, home_text, win32_kind, linux_kind):
+    args = {'command': at_backslash(command), 'Cwd': cwd}
+    said = guard.judge({'toolCall': {'name': 'run_command', 'args': args}}, home_text, platform)
+    kinds = [kind for kind, text in guard.CLAUDE_FILE_TEXTS.items() if said and said.endswith(text)]
+    assert (kinds[0] if kinds else said) == (win32_kind if platform == 'win32' else linux_kind), said
 
 
 # Review findings I1-I4 (j422 fix round): Windows drops a name's trailing dots and spaces; a relative path inside a
@@ -1085,11 +1192,11 @@ def test_g10_fix_4_smart_quotes_dropped(platform, home):
 
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
 def test_g11_fix_4_many_parents_fold_in_linear_time(platform, home):
-    """S8: `.` and `..` folded in one pass: a session folder and a command word of 20000 `..`."""
-    path = 'a/' * 20000 + '../' * 20000 + 'x'
-    started = time.perf_counter()
-    judged_raw(f'cat {path}', home, platform, path)
-    assert time.perf_counter() - started < 1
+    """S8: `.` and `..` folded in one pass: a session folder and a command word of 20000 `..` (growth ratio)."""
+    def parents(size):
+        return times('a/', 20000 * size) + times('../', 20000 * size) + 'x'
+    single, quadruple, ratio = growth(parents, lambda path: judged_raw(f'cat {path}', home, platform, path))
+    assert ratio < GROWTH_BOUND, (single, quadruple)
 
 
 # Fix round 5 (j422 re-review U1-U6). Control characters and backslashes built by code.
@@ -1198,6 +1305,90 @@ def test_g11_j449_allows_a_regex_glob_before_a_name_end(platform, command, home)
 def test_g11_j449_still_refuses_a_glob_that_can_be_the_folder(platform, command, home):
     said = g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
     assert 'guard G11' in said and 'request folder' in said, said
+
+
+# j452 (requests.ts spells): a name spelled with bracket classes or brace alternation counts as `req*` does; its first
+# letter pinned (a literal or a class holding no other letter); a glob before `=` or `:` still names no folder (j449).
+G11_J452_REFUSED = [
+    ('linux', 'cp x .claude/s[e]ssion-roles/d[a]shboard/r[e]quests/a.json'),  # the finding's line
+    ('linux', 'cp x .claude/[s]ession-roles/d[a]shboard/r[e]quests/a.json'),
+    ('linux', 'cp x .claude/[s]ession-roles/dashboard/requests/a.json'),
+    ('linux', 'cp x .claude/session-roles/d[a]shboard/r[e]quests/a.json'),
+    ('linux', 'cp x .claude/s[e]ssion-roles/d[a-z]shboard/[rR]equests/a.json'),
+    ('linux', 'cp x .claude/S[E]SSION-roles/D[A]SHBOARD/R[E]QUESTS/a.json'),  # any case
+    ('linux', 'cp x .claude/{session,x}-roles/d{a,x}shboard/r{e,x}quests/a.json'),  # brace alternation
+    ('linux', 'cp x .claude/{s,x}ession-roles/{dash,x}board/{r,x}equests/a.json'),
+    ('linux', 'cp x .claude/s{e{s,x},y}sion-roles/d{a..a}shboard/r{,e}{e,q}quests/a.json'),  # nested, range, empty
+    ('linux', 'cp x s[e]ssion-roles/d[a]shboard/r[e]quests/'),
+    ('linux', 'cp x .claude/s[^x]ssion-roles/d[^x]shboard/r[^x]quests/a.json'),  # a caret negates: not cmd's escape
+    ('linux', '''python -c "open('/'.join(['.claude', 's[e]ssion-roles', 'd[a]shboard', 'r[e]quests', 'a.json']), 'w')"'''),
+    ('linux', 'cd .claude/s[e]ssion-roles/d[a]shboard && cp x r[e]quests/'),
+    ('linux', 'find . -path "*/s[e]ssion-roles/*/r[e]quests" -exec cp x {} +'),
+    ('linux', 'cp x C:@p@.claude@s[e]ssion-roles@d[a]shboard@r[e]quests@a.json'),  # backslash separators
+    ('win32', 'Copy-Item x -Destination .claude@s[e]ssion-roles@d[a]shboard@r[e]quests'),
+    ('win32', 'Copy-Item x -Destination .claude@{session,x}-roles@d[a]shboard@r{e,x}quests@a.json'),
+    ('win32', 'Copy-Item x -Destination:C:@p@.claude@[s]ession-roles@[d]ashboard@[r]equests'),
+    ('linux', '''python -c "re.sub(r'@s[a-z-]*', '', t)"'''),  # accepted false refusal (requests.ts header)
+    # review I1: a class holding a POSIX member (its `:` or `=` once cut the part), a comma inside a class
+    ('linux', 'cp x .claude/s[[:alpha:]]ssion-roles/d[[:alpha:]]shboard/r[[:alpha:]]quests/a.json'),
+    ('linux', 'cp x $R/s[[:alpha:]]ssion-roles/d[[:alpha:]]shboard/r[[:alpha:]]quests/a.json'),
+    ('linux', 'cp x .claude/s[[=e=]]ssion-roles/d[[=a=]]shboard/r[[=e=]]quests/a.json'),
+    ('linux', 'cp x .claude/[s,]ession-roles/[d,]ashboard/[r,]equests/a.json'),
+    ('linux', 'cd .claude/[s,]ession-roles/dashboard && cp x requests/'),
+    # review M1: a brace range at the first letter (Bash expands it to words, one of them the name)
+    ('linux', 'cp x .claude/{r..s}ession-roles/{c..d}ashboard/{q..r}equests/a.json'),
+    # review M2: list items, `session-roles` built at run time; a closing bracket left on the last item
+    ('linux', '''python -c "glob.glob('/'.join([R, 'd[a]shboard', 'r[e]quests']))"'''),
+    ('linux', '''python -c "import glob, os; glob.glob(os.path.join(R,'d[a]shboard','r[e]quests'))"'''),
+    ('win32', "Copy-Item x -Destination (Join-Path R 'd[a]shboard','r[e]quests')"),
+    ('linux', '''python -c "shutil.copy('x', '/'.join(['.claude', 's[e]ssion-roles']) + D)"'''),
+]
+G11_J452_ALLOWED = [
+    ('linux', 'cat docs/[abc]/notes.md'),  # a plain read of an unrelated class
+    ('linux', "grep '[0-9]' file.txt"),
+    ('linux', 'cat .claude/s[e]ssion-roles/d[a]shboard/r[e]quests/a.json'),  # reading the folder stays allowed
+    ('linux', 'sed -E "s/[a-z]*//" a.txt > b.txt'),  # a wide class at the first letter spells no name
+    ('linux', 'sed -E "s/^s[a-z]*=//" a.ini > b.ini'),  # j449: a glob right before `=` names no folder
+    ('linux', 'sed -E "s/^s[e]ssion-roles://" a.yml > b.yml'),
+    ('linux', 'cp x src/{a,b}/r.json'),
+    ('linux', 'echo {session,x} > out.txt'),  # no `-roles`: no name
+    ('linux', 'git log --oneline -- "src/[s]*.py" > log.txt'),
+    ('linux', 'sed "s/s[^x]ssion-roles=//" a > b'),  # review M3: as `s[e]ssion-roles=` (j449), a caret opening a class
+]
+
+
+@pytest.mark.parametrize('platform, command', G11_J452_REFUSED)
+def test_g11_j452_refuses_a_name_spelled_with_classes_or_braces(platform, command, home):
+    said = g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
+    assert 'guard G11' in said and 'request folder' in said, said
+
+
+@pytest.mark.parametrize('platform, command', G11_J452_ALLOWED)
+def test_g11_j452_allows_a_class_or_brace_spelling_no_name(platform, command, home):
+    assert g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
+
+
+G11_J452_CRAFTED = [
+    pytest.param(lambda size: 'cp x ' + times('.claude/s[e]ssion-roles/d[a]shboard/r{e,x}', 1500 * size),
+                 id='spelled-folder-run'),
+    pytest.param(lambda size: 'cp x .claude/s' + times('[e', 20000 * size), id='bracket-e-run'),
+    pytest.param(lambda size: 'cp x .claude/s' + times('{e,', 20000 * size), id='brace-e-comma-run'),
+    pytest.param(lambda size: 'cp x .claude/s' + times('{e,x}', 15000 * size) + 'ssion-roles', id='brace-pair-run'),
+    pytest.param(lambda size: 'cp x .claude/s' + times('{', 15000 * size) + 'e,x' + times('}', 15000 * size)
+                 + 'ssion-roles', id='brace-nest'),
+    pytest.param(lambda size: 'cp x .claude/s' + times('{e..x}', 15000 * size), id='brace-range-run'),
+    pytest.param(lambda size: 'cp x .claude/s' + times(',s', 20000 * size), id='list-items'),
+    pytest.param(lambda size: 'cp x .claude/s' + times('{s,', 10000 * size) + times('}', 10000 * size),
+                 id='nested-alternation'),
+]
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('shape', G11_J452_CRAFTED)
+def test_g11_j452_crafted_classes_and_braces_are_linear(shape, platform, home):
+    """Growth ratio: tests/growth.py."""
+    single, quadruple, ratio = growth(shape, lambda command: g10(command, home, platform))
+    assert ratio < GROWTH_BOUND, (single, quadruple)
 
 # --- j396 M6: an exception in G5 never skips the other rules ---
 

@@ -214,3 +214,25 @@ describe('resolvePath', () => {
     expect(resolvePath('/home/robin/proj', 'a\\b')).toBe('/home/robin/proj/a\\b')
   })
 })
+
+// j441: a cd from a folder already resolved extends it (shell.ts stepPath); each command's folder must stay what
+// resolvePath gives for the whole walk, and dirHoldsClaude true wherever the folder holds `claude` (any case).
+test('cd walk (j441): each folder as resolvePath gives it; the claude fact never misses', () => {
+  const words = ['a', 'a/b', '..', '../..', 'a/../b', '.', './x', 'x//y', 'C:/z', '/c/q', '/abs', '~', '~/k', '~x', 'x.', '...', '.Claude', 'claude~1/..', 'D:']
+  let seed = 7
+  const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648)
+  for (const cwd of ['C:/Work/App', 'C:/', '/home/r', '/', 'C:/Users/r/.claude']) {
+    for (const shell of ['bash', 'powershell'] as const) {
+      for (let round = 0; round < 40; round++) {
+        const steps = Array.from({ length: 6 }, () => words[next() % words.length])
+        const parsed = parse(steps.map(word => `cd ${word}; ls`).join('; '), shell, { cwd, home: HOME })
+        let expected: string | null = cwd
+        for (const cmd of parsed.commands) {
+          expect(cmd.dir).toBe(expected)
+          if (/claude/i.test(cmd.dir ?? '')) expect(cmd.dirHoldsClaude).toBe(true)
+          if (cmd.argv[0] === 'cd') expected = resolvePath(expected, cmd.argv[1] ?? '', HOME)
+        }
+      }
+    }
+  }
+})

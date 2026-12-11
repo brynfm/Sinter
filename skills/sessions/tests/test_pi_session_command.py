@@ -572,10 +572,10 @@ def cd_sets(text: str, opener: str) -> dict[str, list[str]]:
 
 
 def test_cd_commands_match_the_guard_parser():
-    """Review M2: index.ts exempts exactly the words the guard's parser moves the folder for (shell.ts CD)."""
+    """Review M2: index.ts exempts exactly the words the guard's parser moves the folder for (folders.ts CD)."""
     ours = cd_sets(SOURCE.read_text(encoding='utf-8'), 'const CD_COMMANDS: Record<Shell, Set<string>> = {')
-    shell_ts = (SOURCE.parent / 'guard' / 'shell.ts').read_text(encoding='utf-8')
-    theirs = cd_sets(shell_ts, 'const CD: Record<Shell, Set<string>> = {')
+    folders_ts = (SOURCE.parent / 'guard' / 'folders.ts').read_text(encoding='utf-8')
+    theirs = cd_sets(folders_ts, 'export const CD: Record<Shell, Set<string>> = {')
     assert ours == theirs and sorted(ours) == ['bash', 'powershell'], (ours, theirs)
 
 

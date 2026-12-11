@@ -5,8 +5,11 @@
 // project. Pure: text in, no parse,
 // no disk. harness/antigravity/guard_requests.py ports the shell half: same lists, same texts.
 // The folder: the names `session-roles`, `dashboard`, `requests` in a row (any case; an 8.3 short name; a glob that
-// starts spelling the name, `req*`, unless right before `=` or `:`, j449: a regex's `\s*=`; trailing dots and spaces
-// dropped, as Windows does; `.` and `..` folded).
+// starts spelling the name, `req*`; in a shell line, j452, a name spelled with classes or braces, `s[e]ssion-roles`,
+// `[rR]equests`, `r{e,x}quests`, `[s,]ession`, `s[[:alpha:]]ssion` (a POSIX member class as `?`), list items, its first
+// letter a literal, a class holding no other letter or a brace range holding it, `{r..s}ession` (spells); either unless
+// right before `=` or `:`, j449: a regex's `\s*=`; trailing dots and spaces dropped, as Windows does; `.` and `..`
+// folded).
 // File tools (requestsFile): a path into any project's request folder, raw or against the session's folder.
 // Shell (requestsLine): the whole line (round 3: judging each command kept missing forms; G11 is a backstop, false
 // refusals of rare reads accepted). Whitespace includes U+0085 (PowerShell's). A line mentions the folder when:
@@ -34,12 +37,16 @@
 // with a path (`| grep -f pats/x.txt`) or a word holding `requests`, any line but a plain read naming
 // `session-roles` with a RUN_TIME form, a job text holding `sessions.py pi models budget`, a regex glob starting a
 // name's letter before a separator, quote or blank (`\s*)`, `'\s*'`, `\d*\r*`) in any line but a plain read: a
-// program may expand a quoted glob (`find -path '*/s*/dashboard/*'`, Python's glob, PowerShell's -Path).
+// program may expand a quoted glob (`find -path '*/s*/dashboard/*'`, Python's glob, PowerShell's -Path); j452: the
+// same with a class or brace after the letter (`\s[a-z-]*'`, `s{e,x}*`), a caret opening a class read as negation.
 // Blind spot, ruled (U1-U6 re-review): paths built at run time beyond these forms (string joins naming no
 // `session-roles`, a variable holding the whole path, a script file), a budget's words built at run time, a glob
 // right before `=` or `:` that the line strips at run time (j449 I1: `cp x $(echo .claude/s*=/d*=/r*=/ | tr -d =)`,
-// `${q%=}`; as `tr -d X` on `sessXion-roles` before j449). Since j438 no request file sets a cap: the folder clauses
-// guard no money path (narrowing them: follow-up job).
+// `${q%=}`; as `tr -d X` on `sessXion-roles` before j449); j452: a name's first letter as `?` or a class holding other
+// letters (`?equests`, `[a-z]equests`) or a POSIX member class (`[[=s=]]ession-roles`); a list's first item with its
+// opening bracket left on (`['s[e]ssion-roles'`); job j472: a brace alternative spanning a separator
+// (`cp x $R/{x,dashboard/requests}/a.json`), extglob (`@(session|x)-roles/@(dashboard|x)/@(requests|x)`).
+// Since j438 no request file sets a cap: the folder clauses guard no money path (narrowing them: follow-up job).
 // Pi's budget file (j437): `{pi_state}/models.json` holds each provider's paid monthly cap. {pi_state}: env
 // SINTER_PI_STATE, else %LOCALAPPDATA%/sinter/pi (Windows), else ~/.local/state/sinter/pi (outside_hook_core.py
 // pi_state_dir); an old install's `cide` folder counts too. Pi's own models.json in its agent folder
@@ -70,7 +77,17 @@
 // `Remove-Item -Recurse`, `mv <state> x`, `ls | xargs rm` from inside it).
 
 import { cmdName, resolvePath } from './shell.ts'
-import { CONTINUATION, HIDDEN, WILDCARD, folded, globMatcher, globMatches, trimmedEnd } from './claudefiles.ts'
+import {
+  CONTINUATION,
+  HIDDEN,
+  WILDCARD,
+  classEnds,
+  folded,
+  globMatcher,
+  globMatches,
+  globParse,
+  trimmedEnd,
+} from './claudefiles.ts'
 
 const CAP_TAIL = "A paid spending cap is raised only by the user, from the board's Set cap control or their own terminal; nothing to work around."
 const REQUEST_FOLDER_TEXT = "writes into a board's request folder (.claude/session-roles/dashboard/requests/), where a Set cap request raises a paid spending cap."
@@ -99,9 +116,145 @@ const ROLES_NAME: Name = ['session-roles', /^sessio~\d+$/]
 const REQUESTS_NAME: Name = ['requests', /^reques~\d+$/]
 const NAMES: readonly Name[] = [ROLES_NAME, ['dashboard', /^dashbo~\d+$/], REQUESTS_NAME]
 const PATH_STOPS = /[/\\=:]+/
-const named = (segment: string, [name, short]: Name): boolean => {
+
+// j452: a name spelled with classes or braces (`s[e]ssion-roles`, `[rR]equests`, `r{e,x}quests`; header). Matched on the
+// set of the name's positions reached (bits), each brace alternative from its group's start set: never expanded, linear.
+// The first letter pinned: a literal or a class holding no other letter (`[a-z]equests` is no name, as `?equests`); a
+// `*` there matches only empty. Called on a lowercase part.
+type GlobToken = ReturnType<typeof globParse.tokensOf>[number]
+const SPELLING = /[[{]/
+const LETTERS = [...'abcdefghijklmnopqrstuvwxyz']
+const pins = (token: (char: string) => boolean, letter: string): boolean =>
+  LETTERS.every(other => token(other) === (other === letter))
+// pinned false: a brace range at the first letter (review M1: Bash expands it to words, `{r..s}ession-roles`).
+const advanced = (states: number, token: GlobToken, name: string, pinned = true): number => {
+  if (token === '*') {
+    const later = states & ~1
+    return later === 0 ? states : (states & 1) | ((1 << (name.length + 1)) - (later & -later))
+  }
+  let next = 0
+  for (let at = 0; at < name.length; at++) {
+    if ((states & (1 << at)) === 0 || !token(name.charAt(at))) continue
+    if (at > 0 || !pinned || pins(token, name.charAt(0))) next |= 1 << (at + 1)
+  }
+  return next
+}
+// Bash's braces: each `{` paired by one stack; a pair with a comma of its own alternates (OPEN, COMMA, CLOSE), one
+// holding `..` is a range (`{a..e}`: a class) or else `*` (ANY: matches more, never less); any other brace is literal.
+// A comma outside every pair ends a list item (SPLIT: `'a', 's[e]ssion-roles'` once quotes are dropped).
+const LITERAL = 0
+const OPEN = 1
+const COMMA = 2
+const CLOSE = 3
+const RANGE = 4
+const ANY = 5
+const SPLIT = 6
+// classes (review I1): `{ } ,` inside a closed class (as globParse reads it) are members, literal (`[s,]ession-roles`).
+const inClasses = (part: string): Uint8Array => {
+  const inside = new Uint8Array(part.length)
+  const ends = classEnds(part)
+  for (let at = part.indexOf('['); at >= 0; at = part.indexOf('[', at)) {
+    let first = at + 1
+    if (part[first] === '!' || part[first] === '^') first++
+    if (part[first] === ']') first++
+    const close = first < part.length ? (ends[first] ?? -1) : -1
+    if (close < 0) at++
+    else {
+      inside.fill(1, at, close + 1)
+      at = close + 1
+    }
+  }
+  return inside
+}
+const braceRoles = (part: string, classes = false): [Uint8Array, Int32Array] => {
+  const inside = classes ? inClasses(part) : null
+  const roles = new Uint8Array(part.length)
+  const closeAt = new Int32Array(part.length).fill(-1)
+  const owner = new Int32Array(part.length).fill(-1) // a comma's group
+  const commas = new Int32Array(part.length) // a group's own commas
+  const dots = new Int32Array(part.length + 1) // `..` starting before each index
+  const opened: number[] = []
+  for (let at = 0; at < part.length; at++) {
+    const char = part.charAt(at)
+    const open = opened.length > 0 ? (opened[opened.length - 1] ?? -1) : -1
+    if (inside !== null && inside[at] === 1) {
+      // a class member: no brace role
+    } else if (char === '{') opened.push(at)
+    else if (char === '}' && open >= 0) closeAt[opened.pop() ?? 0] = at
+    else if (char === ',' && open >= 0) {
+      owner[at] = open
+      commas[open] = (commas[open] ?? 0) + 1
+    }
+    dots[at + 1] = (dots[at] ?? 0) + (char === '.' && part.charAt(at + 1) === '.' ? 1 : 0)
+  }
+  for (let at = 0; at < part.length; at++) {
+    const close = closeAt[at] ?? -1
+    const group = owner[at] ?? -1
+    if (group >= 0 && (closeAt[group] ?? -1) >= 0) roles[at] = COMMA
+    else if (part.charAt(at) === ',' && (inside === null || inside[at] === 0)) roles[at] = SPLIT // no pair encloses it (a pair never holds an unpaired `{`)
+    if (close < 0) continue
+    if ((commas[at] ?? 0) > 0) {
+      roles[at] = OPEN
+      roles[close] = CLOSE
+    } else if ((dots[close - 1] ?? 0) > (dots[at + 1] ?? 0)) {
+      roles[at] = close === at + 5 && part.charAt(at + 2) === '.' && part.charAt(at + 3) === '.' ? RANGE : ANY
+    }
+  }
+  return [roles, closeAt]
+}
+const rangeToken = (from: string, to: string): GlobToken => {
+  const [low, high] = from <= to ? [from, to] : [to, from]
+  return char => low <= char && char <= high
+}
+const BRACE_MARKS = /[{},]/
+const spells = (part: string, name: string): boolean => {
+  if (!part.includes(name.charAt(0)) && !part.includes('..')) return false // a pinned first letter is written out or a range
+  if (spellsBy(part, name, braceRoles(part))) return true
+  return part.includes('[') && BRACE_MARKS.test(part) && spellsBy(part, name, braceRoles(part, true)) // I1: and as members
+}
+const spellsBy = (part: string, name: string, [roles, closeAt]: [Uint8Array, Int32Array]): boolean => {
+  const frames: number[] = [] // per open group: its start set, then the set its finished alternatives reach
+  const whole = 1 << name.length
+  let states = 1
+  let runStart = 0
+  const run = (end: number): void => {
+    if (end <= runStart || states === 0) return
+    for (const token of globParse.tokensOf(part.slice(runStart, end))) {
+      states = advanced(states, token, name)
+      if (states === 0) return
+    }
+  }
+  for (let at = 0; at < part.length; at++) {
+    const role = roles[at] ?? LITERAL
+    if (role === LITERAL) continue
+    run(at)
+    if (role === SPLIT) {
+      if ((states & whole) !== 0) return true
+      states = 1 // frames are empty here
+    } else if (role === OPEN) frames.push(states, 0)
+    else if (role === COMMA) {
+      frames[frames.length - 1] = (frames[frames.length - 1] ?? 0) | states
+      states = frames[frames.length - 2] ?? 0
+    } else if (role === CLOSE) {
+      states |= frames.pop() ?? 0
+      frames.pop()
+    } else {
+      const close = closeAt[at] ?? at
+      const range = role === RANGE
+      states = advanced(states, range ? rangeToken(part.charAt(at + 1), part.charAt(at + 4)) : '*', name, !range)
+      at = close
+    }
+    runStart = at + 1
+  }
+  run(part.length)
+  return (states & whole) !== 0
+}
+
+// `spelled` (j452): a segment holding a class or brace may spell the name.
+const named = (segment: string, [name, short]: Name, spelled = false): boolean => {
   const lower = segment.toLowerCase()
   if (lower === name || short.test(lower)) return true
+  if (spelled && SPELLING.test(lower) && spells(lower, name)) return true
   return WILDCARD.test(lower) && lower[0] === name[0] && globMatches(lower, name)
 }
 const segmentsOf = (text: string): string[] =>
@@ -110,10 +263,10 @@ const segmentsOf = (text: string): string[] =>
     .map(trimmedEnd)
     .filter(part => part !== '')
 // Where each run of `names` (the three by default) ends in `segments`.
-const mentionEnds = (segments: readonly string[], names: readonly Name[] = NAMES): number[] => {
+const mentionEnds = (segments: readonly string[], names: readonly Name[] = NAMES, spelled = false): number[] => {
   const ends: number[] = []
   for (let at = 0; at + names.length <= segments.length; at++) {
-    if (names.every((name, offset) => named(segments[at + offset], name))) ends.push(at + names.length - 1)
+    if (names.every((name, offset) => named(segments[at + offset], name, spelled))) ends.push(at + names.length - 1)
   }
   return ends
 }
@@ -176,27 +329,62 @@ const pushSegments = (word: string, into: string[]): void => {
 // claudefiles.ts PIECE_STOPS, U+0085 (S3), a join's `+` and a list's brackets (U2).
 const PIECE_STOPS = /[\s\u0085;|&<>(),+[\]]+/
 const DASHBOARD_REQUESTS = NAMES.slice(1) // U3: the last two names alone, `session-roles` maybe built at run time
-const holdsRun = (visible: string): boolean => {
+const SPELLED_PIECE_STOPS = /[\s\u0085;|&<>()+]+/ // j452: PIECE_STOPS but `,` and brackets: a class, braces kept whole
+// Review M2: a word's list items, cut at commas outside brace pairs (SPLIT), a trailing unpaired `]` dropped: the
+// last item of `[R,'d[a]shboard','r[e]quests']` once quotes are dropped.
+const ITEM_MARKS = /[,\]]/
+const countOf = (text: string, char: string): number => text.split(char).length - 1
+const listItems = (word: string): string[] => {
+  const items: string[] = []
+  const roles = word.includes(',') ? braceRoles(word)[0] : null
+  let start = 0
+  const push = (end: number): void => {
+    const item = word.slice(start, end)
+    items.push(item.endsWith(']') && countOf(item, ']') > countOf(item, '[') ? item.slice(0, -1) : item)
+    start = end + 1
+  }
+  for (let at = 0; roles !== null && at < word.length; at++) if (roles[at] === SPLIT) push(at)
+  push(word.length)
+  return items
+}
+const holdsRun = (visible: string, spelled = false): boolean => {
   const segments: string[] = []
-  for (const word of visible.split(PIECE_STOPS)) pushSegments(word, segments)
-  return mentionEnds(segments, DASHBOARD_REQUESTS).length > 0
+  for (const word of visible.split(spelled ? SPELLED_PIECE_STOPS : PIECE_STOPS)) pushSegments(word, segments)
+  if (mentionEnds(segments, DASHBOARD_REQUESTS, spelled).length > 0) return true
+  if (!spelled || !ITEM_MARKS.test(visible)) return false
+  const items: string[] = [] // M2: again as list items (`os.path.join(R,'d[a]shboard','r[e]quests')`)
+  for (const word of visible.split(SPELLED_PIECE_STOPS)) for (const item of listItems(word)) pushSegments(item, items)
+  return mentionEnds(items, DASHBOARD_REQUESTS, true).length > 0
 }
 // Where a program's text or an option would end a path: `of=requests/a`, `-Path:requests\a`, `open('requests/a')`.
 const PARTS = /[\s\u0085'"`=:/\\(),;|&<>{}+[\]]+/
 const holdsPart = (text: string, name: Name): boolean => text.split(PARTS).some(part => named(trimmedEnd(part), name))
+// j452: parts keeping `[ ] { } ,` whole; one holding a glob, class or brace may name it (named: classes, braces, a `?`
+// from posixClassesAsAny), whole or as list items (M2: a closing bracket left on the last).
+const SPELLED_PARTS = /[\s\u0085'"`=:/\\();|&<>+]+/
+const spelledPartNames = (part: string, name: Name): boolean =>
+  named(trimmedEnd(part), name, true) ||
+  (ITEM_MARKS.test(part) && listItems(part).some(item => item !== part && named(trimmedEnd(item), name, true)))
+const holdsSpelledPart = (text: string, name: Name): boolean =>
+  SPELLED_GLOB_CHAR.test(text) &&
+  text.split(SPELLED_PARTS).some(part => SPELLED_GLOB_CHAR.test(part) && spelledPartNames(part, name))
 // j449: a glob right before `=` or `:` names no folder: the name would hold that character (a regex's `\s*=`, `\s*:`).
 // Marked on the text with quotes kept, so a string ending there (`{'.claude/s*': x}`) still counts. The mark leads, so
 // `named` turns the part down on its first character, unparsed. Linear: one split, skipped without both kinds.
 const NAME_ENDS = /([\s\u0085'"`=:/\\(),;|&<>{}+[\]^\u2018-\u201f]+)/ // PARTS, the caret, smart quotes; captured
 const GLOB_CHAR = /[*?]/ // `[` is a stop: a piece holds no class
+// j452: the same on parts keeping `[ ] { } ,` whole, for a glob, class or brace (`s[e]ssion-roles=`).
+const SPELLED_NAME_ENDS = /((?:[\s\u0085'"`=:/\\();|&<>+\u2018-\u201f]|(?<!\[)\^)+)/ // M3: a caret opening a class kept
+const SPELLED_GLOB_CHAR = /[*?[{]/
+const SPELLED_HIDDEN = /['"`\u2018-\u201f]|(?<!\[)\^/g // HIDDEN but a caret opening a class: Bash's negation (`[^x]`)
 const NAME_END_CHAR = /[=:]/
 const NOT_A_NAME = '\u0000'
-const globsBeforeStopsMarked = (joined: string): string => {
-  if (!GLOB_CHAR.test(joined) || !NAME_END_CHAR.test(joined)) return joined
-  const pieces = joined.split(NAME_ENDS)
+const globsBeforeStopsMarked = (joined: string, ends = NAME_ENDS, glob = GLOB_CHAR): string => {
+  if (!glob.test(joined) || !NAME_END_CHAR.test(joined)) return joined
+  const pieces = joined.split(ends)
   for (let at = 0; at + 1 < pieces.length; at += 2) {
     const stop = pieces[at + 1]?.charAt(0)
-    if ((stop === '=' || stop === ':') && GLOB_CHAR.test(pieces[at] ?? '')) pieces[at] = NOT_A_NAME + pieces[at]
+    if ((stop === '=' || stop === ':') && glob.test(pieces[at] ?? '')) pieces[at] = NOT_A_NAME + pieces[at]
   }
   return pieces.join('')
 }
@@ -234,7 +422,12 @@ const plainRead = (raw: string, insideFolder: boolean): boolean => {
     const program = cmdName(first)
     if (program === '' || words.some(word => OUTPUT_OPTION.test(word))) return false
     if (at === 0) return reads(program, words)
-    return FILTERS.has(program) && !words.some(word => PATH_WORD.test(word) || holdsPart(word, REQUESTS_NAME))
+    return (
+      FILTERS.has(program) &&
+      !words.some(
+        word => PATH_WORD.test(word) || holdsPart(word, REQUESTS_NAME) || holdsSpelledPart(word, REQUESTS_NAME),
+      )
+    )
   })
 }
 
@@ -425,6 +618,19 @@ const namesBudgetFile = (visible: string, unslashed: string, cwd: string | null)
   return cwd !== null && STATE_ROWS.some(row => mentionEnds(segmentsOf(cwd), row).length > 0)
 }
 
+// j452: names spelled with classes or braces, on parts keeping them whole, marked as j449's; review I1: again with each
+// class holding a POSIX member as `?` (posixClassesAsAny), whose `:` or `=` would cut the part (`s[[:alpha:]]ssion`).
+const spelledReadings = (joined: string): string[] => {
+  const texts: string[] = []
+  const posix = posixClassesAsAny(joined)
+  for (const source of posix === joined ? [joined] : [joined, posix]) {
+    const text = globsBeforeStopsMarked(source, SPELLED_NAME_ENDS, SPELLED_GLOB_CHAR).replace(SPELLED_HIDDEN, '')
+    const unslashed = text.replace(BACKSLASHES, '')
+    texts.push(text, ...(unslashed === text ? [] : [unslashed]))
+  }
+  return texts
+}
+
 // G11 for a shell line (header): needs no parse, so judgeCommand runs it before one. cwd: the session's folder
 // (command.ts folder), null when unknown.
 export const requestsLine = (raw: string, cwd: string | null): string | null => {
@@ -437,14 +643,22 @@ export const requestsLine = (raw: string, cwd: string | null): string | null => 
   const marked = globsBeforeStopsMarked(joined) // the folder's clauses (j449)
   const names = marked === joined ? visible : marked.replace(HIDDEN, '')
   const namesUnslashed = marked === joined ? unslashed : names.replace(BACKSLASHES, '')
-  const requestsPart = holdsPart(names, REQUESTS_NAME) || holdsPart(namesUnslashed, REQUESTS_NAME)
+  const spelledTexts = SPELLING.test(visible) ? spelledReadings(joined) : []
+  const spelledPart = (name: Name): boolean => spelledTexts.some(text => holdsSpelledPart(text, name))
+  const requestsPart =
+    holdsPart(names, REQUESTS_NAME) || holdsPart(namesUnslashed, REQUESTS_NAME) || spelledPart(REQUESTS_NAME)
   if (requestsPart && raw.length > MAX_LINE) return lineRefusal(raw)
   const insideFolder = inFolder(cwd)
   const roles =
     holdsPart(names, ROLES_NAME) ||
     holdsPart(namesUnslashed, ROLES_NAME) ||
+    spelledPart(ROLES_NAME) ||
     (cwd !== null && segmentsOf(cwd).some(segment => named(segment, ROLES_NAME)))
   const mentioned =
-    insideFolder || holdsRun(names) || holdsRun(namesUnslashed) || (roles && (requestsPart || RUN_TIME.test(raw)))
+    insideFolder ||
+    holdsRun(names) ||
+    holdsRun(namesUnslashed) ||
+    spelledTexts.some(text => holdsRun(text, true)) ||
+    (roles && (requestsPart || RUN_TIME.test(raw)))
   return mentioned && !plainRead(raw, insideFolder) ? lineRefusal(raw) : null
 }
