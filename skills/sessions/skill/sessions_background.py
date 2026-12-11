@@ -170,12 +170,14 @@ def _started(lines: list[str], task_id: str, now: datetime) -> str:
 
 
 def _outcome(lines: list[str], task_id: str) -> str:
-    """How it ended, from its task-notification (the newest): done, failed or stopped; 'ended' when none is found."""
+    """How it ended, from its task-notification (the newest): done, failed or stopped; 'ended' when none is found. A
+    line quoting the id with no status after it (a tool's output, a message) is passed over."""
     marker = f'<task-id>{task_id}</task-id>'
     for line in reversed(lines):
         if marker in line:
             status = re.search(r'<status>(\w+)</status>', line[line.index(marker):])
-            return OUTCOMES.get(status.group(1), 'ended') if status else 'ended'
+            if status:
+                return OUTCOMES.get(status.group(1), 'ended')
     return 'ended'
 
 

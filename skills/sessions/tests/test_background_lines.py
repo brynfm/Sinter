@@ -196,3 +196,13 @@ def test_a_closed_sessions_leftover_file_goes_at_another_sessions_stop_once_past
     stop(tmp_path, monkeypatch, [SHELL], at(40))
     names = sorted(path.name for path in folder.iterdir())
     assert names == sorted([recent.name, 'notes.txt', f'{SID_B}.json']), names
+
+
+def test_a_later_line_quoting_the_task_id_does_not_hide_its_notification(tmp_path, monkeypatch):
+    # real run 2026-12-11: the session's own grep output quoted `<task-id>ID</task-id>` after the notification
+    scene(tmp_path, minutes=5)
+    stop(tmp_path, monkeypatch, [SHELL], at(25))
+    path = transcript(tmp_path, (9, notified(SHELL['id'], 'failed')),
+                      (7, f'grep found <task-id>{SHELL["id"]}</task-id> completed'))
+    stop(tmp_path, monkeypatch, [], at(5), path)
+    assert ships(tmp_path)['background'][0]['state'] == 'failed'
