@@ -7,7 +7,7 @@ import time
 
 GROWTH_BOUND = 6
 BASE = 1 / 8
-FLOOR_SECONDS = 0.005  # a scale-1 time under this is mostly noise: the size doubles until over it, up to full
+FLOOR_SECONDS = 0.02  # as growth.ts (20 ms); a scale-1 time under this is mostly noise: the size doubles until over it, up to full
 
 
 def times(text, count):
