@@ -44,8 +44,9 @@
 // right before `=` or `:` that the line strips at run time (j449 I1: `cp x $(echo .claude/s*=/d*=/r*=/ | tr -d =)`,
 // `${q%=}`; as `tr -d X` on `sessXion-roles` before j449); j452: a name's first letter as `?` or a class holding other
 // letters (`?equests`, `[a-z]equests`) or a POSIX member class (`[[=s=]]ession-roles`); a list's first item with its
-// opening bracket left on (`['s[e]ssion-roles'`). Since j438 no request file sets a cap: the folder clauses
-// guard no money path (narrowing them: follow-up job).
+// opening bracket left on (`['s[e]ssion-roles'`); job j472: a brace alternative spanning a separator
+// (`cp x $R/{x,dashboard/requests}/a.json`), extglob (`@(session|x)-roles/@(dashboard|x)/@(requests|x)`).
+// Since j438 no request file sets a cap: the folder clauses guard no money path (narrowing them: follow-up job).
 // Pi's budget file (j437): `{pi_state}/models.json` holds each provider's paid monthly cap. {pi_state}: env
 // SINTER_PI_STATE, else %LOCALAPPDATA%/sinter/pi (Windows), else ~/.local/state/sinter/pi (outside_hook_core.py
 // pi_state_dir); an old install's `cide` folder counts too. Pi's own models.json in its agent folder

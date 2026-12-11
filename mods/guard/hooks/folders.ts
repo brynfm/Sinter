@@ -1,6 +1,5 @@
 // The folder each command runs in (design §4.1): path resolution, PowerShell path flags, the cd/pushd/popd walk with
-// its carried facts (j441). Apart from shell.ts (the parser) to keep each under the size limit; shell.ts re-exports
-// the names its importers read.
+// its carried facts (j441). shell.ts re-exports the names its importers read.
 
 import type { Shell } from './shell.ts'
 
@@ -75,7 +74,8 @@ export const resolvePath = (
 }
 
 // j441: the folder a command runs in, with facts carried beside it so a long walk of cds stays linear: no step reads
-// the whole folder again (a long one is built by joins, which an engine may keep unflattened until read).
+// the whole folder again (a long one is built by joins, which an engine may keep unflattened until read). Linear
+// unless the folder name holds `claude`, or on alternating `cd ..` chains (job j477).
 // claude: the path may hold `claude` (any case; false = it does not), set from each cd's word (G10, claudefiles.ts).
 // segments: the path is resolvePath's own output (`resolvePath(x, '.') === x`) with this many segments (posix `/`: 0;
 // Windows `X/`: 1), so a relative cd extends it; -1: not known so, the next cd resolves whole. posix: starts with `/`.

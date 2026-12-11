@@ -111,7 +111,8 @@ FD_BEFORE_REDIRECT = re.compile(r'(?<![^\s;&|()])\d+(?=[<>])')
 class LinearShellLexer(shlex.shlex):
     """shlex.shlex in linear time (j452): stdlib read_token grows `self.token +=`, an attribute, which CPython copies
     whole each time (in-place append is for locals only): O(n^2) on a long word. Same tokens, errors and end state as
-    stdlib on every input (tests/test_antigravity_guard_lexer.py); read_token's text is the same in 3.10-3.14."""
+    stdlib on every input (tests/test_antigravity_guard_lexer.py); read_token's text checked identical on 3.8, 3.13
+    and 3.14 only (2026-12, not 3.10-3.12)."""
 
     def read_token(self):
         # Copy of CPython 3.13.5 Lib/shlex.py shlex.read_token (PSF License); self.token gathered in `parts`.

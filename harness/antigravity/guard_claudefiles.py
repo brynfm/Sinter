@@ -426,7 +426,8 @@ def claude_words_refusal(argv, cwd, home, folder_named=None):
     """G10's words half: a command's words past its program, resolved against the folder it runs in (`cd ~/.claude;
     cat x`); a bare word is no path (M6); a recursive search of the home config folder names the login file (M2).
     folder_named: whether cwd holds 'claude' (judge carries it across cds, j441); None = scan cwd. A word whose
-    folder, text and (`~` only) home hold no 'claude' is skipped (names_claude): linear in a long cd walk."""
+    folder, text and (`~` only) home hold no 'claude' is skipped (names_claude): linear in a long cd walk, unless the
+    folder name holds 'claude', or on alternating `cd ..` chains (job j477)."""
     if folder_named is None:
         folder_named = names_claude(cwd)
     home_named = names_claude(home)

@@ -415,7 +415,8 @@ const RECURSIVE_SEARCHES = new Map<string, RegExp | null>([
 // `.claude.` on, ACCOUNT_COPY), and folded and resolvePath keep a separator between the segments they join, so
 // `claude` in their output stands whole in one input. A word resolved against its command's folder joins the folder,
 // the word and, for a `~` word, home: when none holds `claude`, it names no Claude file and is not resolved (a long
-// cd walk is not resolved again per word). Pinned by claudefiles.test.ts (j441).
+// cd walk is not resolved again per word). Linear unless the folder name holds `claude`, or on alternating `cd ..`
+// chains (job j477). Pinned by claudefiles.test.ts (j441).
 const CLAUDE = /claude/i
 const mayName = (cmd: Command, word: string, home?: string): boolean =>
   cmd.dirHoldsClaude !== false || CLAUDE.test(word) || (word.startsWith('~') && home !== undefined && CLAUDE.test(home))
