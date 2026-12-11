@@ -57,6 +57,11 @@ SOURCE_MISSING = '{path} is not there: --private takes an existing file or folde
 OUT_PRIVATE = '--out {out} lies under a private mark: nothing handed over may land there. Pick a folder outside every mark.'
 RESULT_NEEDS_FOLDER = ('{path} is marked by file or pattern only: mark its folder first, so the result has a private '
                        'place beside it.')
+RESULT_UNMARKED = ('{path} lies in a project under no mark: mark its folder first, so the result has a private place '
+                   'beside it.')
+MODEL_SWAPPED = ('{name} changed on the Pi model list after the private-run gate judged it: start the run again '
+                 '(pi models shows it).')
+PROJECT_MARKERS = ('.git', privacy.CONFIG)  # a folder holding either is a project (M1: unmarked there -> refused)
 CONFIG_UNREADABLE = '{config} cannot be read: fix it first (a private run fails closed on it).'
 PRIVATE_VERB = ('pi {verb} refuses {run}: a private run hands back code-made output only (pi status {run} shows it, '
                 'pi clean {run} removes its folders).')
@@ -76,6 +81,7 @@ class Gate(NamedTuple):
     trust: Trust
     fields: DestinationFields
     provider_object: dict[str, Any]  # what write_model_file writes: the gated provider holding the gated model only
+    pi_model: str  # the judged entry's `provider/model`: the claim re-reads the entry against it (review I1)
 
 
 # -- the run-folder deny (PF15) -------------------------------------------------------------------------------------
@@ -206,7 +212,7 @@ def gate(path: Path, model: str, state: Path, store: StoreView, settings: Path) 
     rule = store.rule_for(level)
     if _RANK.get(trust, -1) < _RANK.get(rule, len(TRUSTS)):
         raise PrivateRefused('refused-level', BELOW_RULE.format(level=level, rule=rule, model=model, trust=trust))
-    return Gate(level, trust, fields, provider_object)
+    return Gate(level, trust, fields, provider_object, entry.model)
 
 
 # -- marks above a path: --out, the result folder (D22, P6) ---------------------------------------------------------
@@ -268,17 +274,34 @@ def _nearest_folder(path: str) -> tuple[Path | None, bool]:
     return best, bool(covering)
 
 
+def _in_project(path: str) -> bool:
+    """A folder above `path` holds a PROJECT_MARKERS entry; the walk stops at privacy.WALK_CEILING (tests) and below
+    the home folder (a home kept in git is no project, as sessions_files.project_root)."""
+    ceiling, home = privacy.WALK_CEILING, os.path.normcase(os.path.abspath(Path.home()))
+    for folder in Path(path).parents:
+        if ceiling is not None and not _at_or_below(folder, ceiling):
+            return False
+        if os.path.normcase(str(folder)) == home:
+            return False
+        if any(os.path.lexists(folder / marker) for marker in PROJECT_MARKERS):
+            return True
+    return False
+
+
 def result_dir(path: Path, run: str) -> Path:
     """P6: `<F>/pi-out/<run>/`, F = the nearest marked folder covering `path` (the folder a file or glob mark covers
-    is not one: refused); under no mark (outside every project) F = its folder."""
-    covered = False
+    is not one: refused); under no mark: inside a project (lexical or real path) refused (review M1: fail closed),
+    outside every project (private-data rule 5) F = its folder."""
+    covered = inside = False
     for candidate in dict.fromkeys((os.path.abspath(path), os.path.realpath(path))):
         folder, marked = _nearest_folder(candidate)
         if folder is not None:
             return folder / RESULT_FOLDER / run
-        covered = covered or marked
+        covered, inside = covered or marked, inside or _in_project(candidate)
     if covered:
         raise PrivateRefused('refused-out', RESULT_NEEDS_FOLDER.format(path=path))
+    if inside:
+        raise PrivateRefused('refused-out', RESULT_UNMARKED.format(path=path))
     return Path(os.path.abspath(path)).parent / RESULT_FOLDER / run
 
 
@@ -311,9 +334,13 @@ class PrivateRunPrep:
         return project  # no repository: the job's project stands for it in the model's project check
 
     def check(self, state: Path, resumed: dict[str, Any] | None) -> None:
-        """Under start.lock: no resume; no Pi context file above the run folders (Pi loads them from cwd up)."""
+        """Under start.lock: no resume; the model entry still the one the gate judged (review I1); no Pi context file
+        above the run folders (Pi loads them from cwd up)."""
         if resumed is not None:
             raise Refusal(PRIVATE_RESUME)
+        entry = load_models(state).entries.get(self.args.model)
+        if entry is None or (entry.provider, entry.model) != (self.gate.fields.provider, self.gate.pi_model):
+            raise PrivateRefused('model-changed', MODEL_SWAPPED.format(name=self.args.model))
         folder = Path(os.path.abspath(state)) / PRIVATE_FOLDER
         for above in (folder, *folder.parents):
             for name in CONTEXT_FILES:
@@ -323,9 +350,10 @@ class PrivateRunPrep:
             raise Refusal(SOURCE_MISSING.format(path=self.source))
 
     def fields(self) -> dict[str, Any]:
-        """Record fields: code-made and enums only, never the path (spec D23)."""
+        """Record fields: code-made and enums only, never the path (spec D23); provider and piModel the gate's, over
+        _refusals' re-read (review I1: the runner launches the model the gate judged)."""
         return {'private': True, 'want': self.args.want, 'level': self.gate.level, 'trust': self.gate.trust,
-                'test': self.args.test}
+                'test': self.args.test, 'provider': self.gate.fields.provider, 'piModel': self.gate.pi_model}
 
     def prepare(self, state: Path, run: str) -> dict[str, Any]:
         base = Path(os.path.abspath(state)) / PRIVATE_FOLDER

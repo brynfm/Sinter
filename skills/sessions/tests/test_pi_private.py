@@ -6,12 +6,14 @@ import dataclasses
 import hashlib
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 import outside_hook_privacy as privacy
+import sessions_pi
 import sessions_pi_local
 import sessions_pi_private as private
 import sessions_pi_runner as runner
@@ -380,3 +382,86 @@ def test_resume_with_private_refused(rig, capsys):
     assert private_run(rig, '--resume', 'j7-1') != 0
     assert '--private runs never resume' in capsys.readouterr().out
     assert pi_state.read_run(rig.state, 'j7-1') is None
+
+
+def test_model_swapped_between_gate_and_claim_refused(rig, monkeypatch, capsys):
+    """Review I1: the run binds to the model the gate judged: a list swapped after the gate -> model-changed under
+    start.lock, nothing claimed, launched or made; the record's provider and piModel come from the gate."""
+    original, preps = sessions_pi.prepare_private, []
+
+    def gate_then_swap(*args):
+        preps.append(original(*args))
+        models = pi_state.load_models(rig.state)
+        swapped = ModelEntry('qwen', 'anthropic/claude-haiku-5-5', 'off', ('mechanical',), 1, (), '')
+        pi_state.save_models(rig.state, dataclasses.replace(models, entries={**models.entries, 'qwen': swapped}))
+        return preps[-1]
+
+    monkeypatch.setattr(sessions_pi, 'prepare_private', gate_then_swap)
+    monkeypatch.setattr(runner, 'launch', lambda state, run: pytest.fail('launched'))
+    assert private_run(rig) != 0
+    assert 'changed on the Pi model list' in capsys.readouterr().out
+    assert pi_state.read_run(rig.state, 'j7-1') is None and not (rig.state / 'private').exists()
+    assert not (rig.state / 'work').exists() and git(rig.project, 'branch', '--list', 'pi/*') == ''
+    refused('model-changed', preps[0].check, rig.state, None)
+    fields = preps[0].fields()
+    assert (fields['provider'], fields['piModel']) == (LOCAL, f'{LOCAL}/{MODEL_ID}')
+
+
+def test_result_refused_inside_project_under_no_mark(tmp_path):
+    """Review M1: inside a project (privacy.json or .git above), a path under no mark is refused (mark a folder
+    first); outside every project its own folder holds the result (plan P6 rule 5)."""
+    root = marked(tmp_path, ('/data/sub/', 'own'))
+    assert 'mark its folder first' in refused('refused-out', private.result_dir, root / 'data' / 'people.csv', 'j7-1')
+    repo = tmp_path / 'repo'
+    (repo / '.git').mkdir(parents=True)
+    (repo / 'x.csv').write_text('a\n1\n', encoding='utf-8')
+    refused('refused-out', private.result_dir, repo / 'x.csv', 'j7-1')
+    source = outside_file(tmp_path)
+    assert private.result_dir(source, 'j7-2') == source.parent / 'pi-out' / 'j7-2'
+
+
+def link_folder(link, target):
+    """A folder link at `link` to `target` (inside tmp_path): a symlink where allowed, else (win32) a junction."""
+    try:
+        os.symlink(target, link, target_is_directory=True)
+        return
+    except (OSError, NotImplementedError):
+        pass
+    if sys.platform == 'win32':
+        made = subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(target)], capture_output=True, check=False)
+        if made.returncode == 0:
+            return
+    pytest.skip('this machine makes no folder links (symlink and junction both refused)')
+
+
+def test_out_through_link_into_mark_refused(tmp_path):
+    """Review M3: --out through a link from an unmarked folder into a marked one is judged by its real path."""
+    root = marked(tmp_path, ('/data/', 'restricted'))
+    loose = tmp_path / 'loose'
+    loose.mkdir()
+    link_folder(loose / 'into', root / 'data')
+    refused('refused-out', private.check_out, loose / 'into', ABSENT)  # the link itself
+    refused('refused-out', private.check_out, loose / 'into' / 'handed', ABSENT)  # a folder to make under it
+    (tmp_path / 'away').mkdir()
+    link_folder(root / 'data' / 'away', tmp_path / 'away')  # the reverse: a marked path, real path unmarked
+    refused('refused-out', private.check_out, root / 'data' / 'away', ABSENT)
+    private.check_out(loose, ABSENT)
+
+
+def test_result_through_link_judged_by_real_path(tmp_path):
+    """Review M3: a source reached through a link lands its result beside its real marked folder; through a link into
+    a project's unmarked folder it is refused (M1 on the real path)."""
+    root = marked(tmp_path, ('/data/', 'own'))
+    loose = tmp_path / 'loose'
+    loose.mkdir()
+    link_folder(loose / 'into', root / 'data')
+    real = Path(os.path.realpath(root / 'data'))
+    assert private.result_dir(loose / 'into' / 'people.csv', 'j7-1') == real / 'pi-out' / 'j7-1'
+    (root / 'notes').mkdir()
+    (root / 'notes' / 'a.csv').write_text('a\n1\n', encoding='utf-8')
+    link_folder(loose / 'notes', root / 'notes')
+    refused('refused-out', private.result_dir, loose / 'notes' / 'a.csv', 'j7-2')
+    (tmp_path / 'away').mkdir()
+    (tmp_path / 'away' / 'b.csv').write_text('a\n1\n', encoding='utf-8')
+    link_folder(root / 'data' / 'away', tmp_path / 'away')  # the reverse: lexically marked wins
+    assert private.result_dir(root / 'data' / 'away' / 'b.csv', 'j7-3') == root / 'data' / 'pi-out' / 'j7-3'
