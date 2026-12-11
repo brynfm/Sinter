@@ -74,7 +74,8 @@ PART_MISSING = _part_missing()
 if PART_MISSING is None:
     try:
         from guard_claudefiles import (  # noqa: F401
-            CLAUDE_FILE_TEXTS, _tokens_of, claude_file, claude_file_refusal, claude_text_refusal, claude_words_refusal)
+            CLAUDE_FILE_TEXTS, _tokens_of, claude_file, claude_file_refusal, claude_text_refusal, claude_words_refusal,
+            folder_named_after, names_claude)
     except ImportError:
         PART_MISSING = _part_text('guard_claudefiles')
 if PART_MISSING is None:
@@ -550,20 +551,23 @@ def judge(payload, home, platform='linux'):
     previous = []
     scope = WindowsScope()
     here = cwd  # G10's folder on POSIX: cd followed (G5 keeps the payload's cwd there)
+    named = names_claude(cwd)  # j441: G10's folder holds 'claude'; carried per cd, never rescanned whole
     for argv, stdin in parsed:
         if not argv:
             continue
         if windows:
             text = (python_refusal(argv, stdin, True) or _drive_search(argv, cwd, home, True)
                     or session_refusal(argv, 0, True, scope, stdin, (cwd, home, True))
-                    or claude_words_refusal(argv, cwd, home))
-            cwd = windows_location(argv, cwd, home)
+                    or claude_words_refusal(argv, cwd, home, named))
+            before, cwd = cwd, windows_location(argv, cwd, home)
+            named = folder_named_after(argv, before, cwd, named, home)
         else:
             text = (python_refusal(argv, stdin) or _drive_search(argv, cwd, home)
                     or session_refusal(argv, place=(cwd, home, False))
                     or (stdin and piped_shell_refusal(previous, argv))
-                    or claude_words_refusal(argv, here, home))
-            here = windows_location(argv, here, home)
+                    or claude_words_refusal(argv, here, home, named))
+            before, here = here, windows_location(argv, here, home)
+            named = folder_named_after(argv, before, here, named, home)
         previous = argv
         if text:
             return text

@@ -891,6 +891,79 @@ def test_g11_long_crafted_commands_are_linear(platform, home):
         assert time.perf_counter() - started < 1, command[:30]
 
 
+def _best_seconds(command, home, platform, runs):
+    """Fastest of runs judge calls on command: noise only ever adds time."""
+    best = float('inf')
+    for _ in range(runs):
+        started = time.perf_counter()
+        g10(command, home, platform)
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_j441_cd_walk_then_many_commands_scale_linearly(platform, home):
+    """j441: each word resolved against the cd-walked folder, folded and scanned whole: quadratic (scale 4 took about
+    20x scale 1). Linear = 4x; above 6x fails."""
+    def crafted(scale):
+        return ('cd ' + 'a/' * 200 + '; ') * (100 * scale) + 'echo >r; ' * (500 * scale)
+    single = _best_seconds(crafted(1), home, platform, 3)
+    quadruple = _best_seconds(crafted(4), home, platform, 2)
+    assert quadruple / single <= 6, (single, quadruple)
+
+
+# j441: G10's words half skips a word whose folder, text and (for `~`) home hold no 'claude'. Each refusal as before the
+# skip. (command, cwd, home, win32 kind, linux kind); `@` = backslash.
+PLAIN_HOME, CONFIG_HOME = '/home/x', '/home/x/.claude'
+G10_SKIP_PINS = [
+    ('cat .credentials.json', 'C:/Users/x/.ClAuDe', PLAIN_HOME, 'login', 'login'),  # folder from the payload, odd case
+    ('cd .cLaUdE && cat .credentials.json', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+    ('cd CLAUDE~1; cat history.jsonl', 'C:/Users/x', PLAIN_HOME, 'history', 'history'),  # 8.3 short names
+    ('cd CLAUDE~1; type CREDEN~1.JSO', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+    ('cd .claude@sub; cat ..@.credentials.json', 'C:/Users/x', PLAIN_HOME, 'login', None),
+    ('cd b; cd ../..; cat .credentials.json', 'C:/Users/x/.claude/a', PLAIN_HOME, 'login', 'login'),  # .. back in
+    ('cd x/../.claude; cat .credentials.json', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+    ('cd .claude/a/..; cd ..; cat .credentials.json', 'C:/Users/x', PLAIN_HOME, None, None),  # .. out again
+    ('cd .claude; ' + 'cd a; ' * 30 + 'cat ' + '../' * 30 + 'history.jsonl', 'C:/Users/x', PLAIN_HOME, 'history',
+     'history'),
+    ('cat ~/history.jsonl', 'C:/w', CONFIG_HOME, 'history', 'history'),  # 'claude' only in the home
+    ('type ~@history.jsonl', 'C:/w', CONFIG_HOME, 'history', None),
+    ('cat ~/history.jsonl', 'C:/w', PLAIN_HOME, None, None),
+    ('cd ~; cat .credentials.json', 'C:/w', CONFIG_HOME, 'login', 'login'),
+    ('cd ~; cat .credentials.json', 'C:/w', PLAIN_HOME, None, None),
+    ('cd ~/sub; cat ../.credentials.json', 'C:/w', CONFIG_HOME, 'login', 'login'),
+    ('grep -r token ~/../..', 'C:/w', CONFIG_HOME + '/a/b', 'login', 'login'),  # M2's search root through the home
+    ('cd $HOME; cat .credentials.json', 'C:/w', CONFIG_HOME, 'login', 'login'),  # variables
+    ('cd ${HOME}; cat .credentials.json', 'C:/w', CONFIG_HOME, 'login', 'login'),
+    ('Set-Location $env:USERPROFILE; Get-Content .credentials.json', 'C:/w', CONFIG_HOME, 'login', 'login'),
+    ('cd %USERPROFILE%; type .credentials.json', 'C:/w', CONFIG_HOME, 'login', 'login'),
+    ('cd $CLAUDE_CONFIG_DIR; cat .credentials.json', 'C:/w', PLAIN_HOME, 'login', 'login'),
+    ('cd $X/.claude; cat .credentials.json', 'C:/w', PLAIN_HOME, None, None),
+    ('cd $X; cat .credentials.json', 'C:/w', CONFIG_HOME, None, None),
+    ('pushd .claude; cat .credentials.json', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+    ('pushd .claude; popd; cat .credentials.json', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+    ('Push-Location -Path .claude; Get-Content .credentials.json', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+    ('(cd .claude); cat .credentials.json', 'C:/Users/x', PLAIN_HOME, None, None),  # subshells
+    ('(cd .claude; cat .credentials.json)', 'C:/Users/x', PLAIN_HOME, None, 'login'),
+    ('cd .claude; (cat .credentials.json)', 'C:/Users/x', PLAIN_HOME, None, 'login'),
+    ('cd .claude; cd /tmp; cat .credentials.json', 'C:/Users/x', PLAIN_HOME, None, None),  # absolute cd out
+    ('cd C:/Users/x/.CLAUDE; cat .credentials.json', 'C:/w', PLAIN_HOME, 'login', 'login'),  # absolute cd in
+    ('cd /Users/x/.claude; cat .credentials.json', 'C:/w', PLAIN_HOME, 'login', 'login'),
+    ('cd ' + 'a/' * 50 + '; cd .claude; cat .credentials.json', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+    ('cd .claude; cat .cred*', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+    ('cd .CLAUDE; grep -r token .', 'C:/Users/x', PLAIN_HOME, 'login', 'login'),
+]
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command, cwd, home_text, win32_kind, linux_kind', G10_SKIP_PINS)
+def test_g10_j441_skip_keeps_every_refusal(platform, command, cwd, home_text, win32_kind, linux_kind):
+    args = {'command': at_backslash(command), 'Cwd': cwd}
+    said = guard.judge({'toolCall': {'name': 'run_command', 'args': args}}, home_text, platform)
+    kinds = [kind for kind, text in guard.CLAUDE_FILE_TEXTS.items() if said and said.endswith(text)]
+    assert (kinds[0] if kinds else said) == (win32_kind if platform == 'win32' else linux_kind), said
+
+
 # Review findings I1-I4 (j422 fix round): Windows drops a name's trailing dots and spaces; a relative path inside a
 # program after a cd; a mention hidden by Bash's backslash removal; a reader's output piped into a writer.
 G11_ROUND_BOTH = [
