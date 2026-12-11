@@ -344,7 +344,23 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     if (binding === "unbound") binding = "unknown";
   }
 
-  registerBoard(pi, config, { ask, forget, customType: CUSTOM_TYPE, lastRow: () => lastRow });
+  // j469 F2: `heartbeat` keeps the board's busy flag as it is (the join may come mid-run); its lines as a session start's
+  function joined(ctx: unknown): void {
+    try {
+      remember(ctx);
+      located = false; // the join may have moved the place
+      const reply = ask("heartbeat", ctx);
+      arm(reply);
+      if (reply !== undefined && reply.lines.length > 0) {
+        pi.sendMessage({ customType: CUSTOM_TYPE, content: reply.lines.join("\n"), display: true }, { deliverAs: "nextTurn" });
+      }
+      if (reply?.bound && take(reply.wakePath) && reply.pending) wake();
+    } catch {
+      // the next reply arms it
+    }
+  }
+
+  registerBoard(pi, config, { ask, forget, joined, customType: CUSTOM_TYPE, lastRow: () => lastRow });
 
   function commandBound(bound: boolean): void {
     commandBinding = bound ? "bound" : "unbound";

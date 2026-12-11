@@ -178,6 +178,7 @@ export type LastRow = { sessionId: string; rowId: string; wakePath: string };
 export type BoardLink = {
   ask(event: string, ctx: unknown, value?: string): { lines: string[] } | undefined;
   forget(): void;
+  joined(ctx: unknown): void; // after a join: ask the hook, arm the wake watch, take a waiting wake (j469 F2)
   customType: string;
   lastRow(): LastRow | undefined; // the last hook reply's row and wake file (j403 review I6)
 };
@@ -291,6 +292,7 @@ function registerJoin(pi: ExtensionAPI, config: Config | undefined, link: BoardL
             pi.sendMessage({ customType: link.customType, content: result.stdout, display: true }, { deliverAs: "nextTurn" });
           }
           notify(ctx, `Joined pi:${role}`);
+          link.joined(ctx); // a command: no run settles after it to arm the watch
         } else {
           notify(ctx, failureNotice(result, "join"), "error");
         }

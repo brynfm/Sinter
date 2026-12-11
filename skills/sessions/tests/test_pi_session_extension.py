@@ -995,6 +995,45 @@ def test_no_model_route(tmp_path):
     assert out['notices'] == []
 
 
+BRIEFING = {'instance': 0, 'message': {'customType': 'sinter', 'content': 'B', 'display': True},
+            'options': {'deliverAs': 'nextTurn'}}
+
+
+@needs_node
+def test_join_arms_the_wake_watch(tmp_path):
+    """j469 F2 (live N6): a join is a command, no run settles after it: the join asks the hook (`heartbeat`, which
+    keeps the board's busy flag) and arms the watch at once, so a grant's wake reaches the idle session."""
+    pi = JoinPi(tmp_path, {'stdout': 'B', 'exit': 0})
+    steps = [start(), command('r'), pi.plant(), wait_for(2), pi.exists()]
+    out = pi.run(steps, {'start': pi.reply(), 'heartbeat': pi.reply(bound=True)})
+    assert out['sent'] == [BRIEFING, wake_message()]
+    assert out['results'][-1] == {'exists': False}
+    assert out['watches'] == [{'path': str(pi.wake_folder), 'closed': False}]
+    assert [call[0] for call in pi.calls()] == ['start', 'heartbeat']
+
+
+@needs_node
+def test_join_takes_a_waiting_wake(tmp_path):
+    """j469 F2: a wake left before the join (a grant while unbound): taken at the join, a turn only when work waits."""
+    pi = JoinPi(tmp_path / 'pending', {'stdout': 'B', 'exit': 0})
+    pi.wake.write_text('x', encoding='utf-8')
+    out = pi.run([start(), command('r'), pi.exists()],
+                 {'start': pi.reply(), 'heartbeat': pi.reply(bound=True, pending=True)})
+    assert out['sent'] == [BRIEFING, wake_message()] and out['results'][-1] == {'exists': False}
+    idle = JoinPi(tmp_path / 'idle', {'stdout': 'B', 'exit': 0})
+    idle.wake.write_text('x', encoding='utf-8')
+    out = idle.run([start(), command('r'), idle.exists()], {'start': idle.reply(), 'heartbeat': idle.reply(bound=True)})
+    assert out['sent'] == [BRIEFING] and out['results'][-1] == {'exists': False}
+
+
+@needs_node
+def test_refused_join_asks_no_hook(tmp_path):
+    """j469 F2: a refused join binds nothing: no hook call, no watch."""
+    pi = JoinPi(tmp_path, {'stderr': 'no', 'exit': 1})
+    out = pi.run([start(), command('r')], {'start': pi.reply(), 'heartbeat': pi.reply(bound=True)})
+    assert [call[0] for call in pi.calls()] == ['start'] and out['watches'] == []
+
+
 def test_join_timeout_pinned():
     """F8: board.ts JOIN_TIMEOUT_MS = (sessions_pi_session.TREE_GIT_SECONDS + 30 s) in ms."""
     import re

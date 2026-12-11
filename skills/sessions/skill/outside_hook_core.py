@@ -389,8 +389,8 @@ PI_HARNESS = 'pi:'  # sessions_outside_rows.PI_HARNESS
 ROLE_PATTERN = re.compile(r'[a-z0-9-]{1,32}')  # sessions_pi_state.NAME (parity tested): a role's shape
 PI_BRANCH = 'pi/{role}'  # sessions_outside.PI_BRANCH (parity tested)
 PI_VERSION_ENV = 'SINTER_PI_VERSION'  # sinter-session index.ts sets it at load: Pi's own version
-PI_TESTED_FROM = (1, 7, 0)  # Pi versions proven with the board lines, wake and the write fence: [FROM, BELOW)
-PI_TESTED_BELOW = (1, 8, 0)
+PI_TESTED_FROM = (1, 9, 1)  # Pi versions proven with the board lines, wake and the write fence: [FROM, BELOW)
+PI_TESTED_BELOW = (1, 10, 0)
 SESSION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # sessions_base.SESSION_ID: the coordinator's holder
 GRANTED_JOB = re.compile(r'\bj([1-9][0-9]{0,8})\b')  # sessions_go.GRANTED_JOB: the jobs a grant names
 _VISIBLE_JOB = "(origin != 'external' OR cleared_at IS NOT NULL)"  # sessions_store._VISIBLE_JOB
