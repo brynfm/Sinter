@@ -1,0 +1,74 @@
+"""The sandbox default for private Pi runs (j277 T19; decisions d178, d181; spec D22/D23): shipped before the Linux
+sandbox probe (job j447). Untested under the sandbox -> `pi run --private` refused whenever the sandbox may be on. No
+terminal route: pi run needs a session caller."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+
+import sessions_setup
+from sessions_base import Refusal, config_root
+
+PLATFORM = sys.platform  # the seam tests replace (refuse_sandboxed reads it per call)
+SANDBOX_MARKER = 'SANDBOX_RUNTIME'  # set in Claude Code's sandboxed Bash (T1 spike (d); sessions_check reads it too)
+SANDBOXED = ('private runs are not available from a sandboxed session yet: Sinter has not tested them under the sandbox '
+             '(probe j447)')
+DROP_INS = 'managed-settings.d'  # sessions_setup.managed_files' drop-in folder
+
+
+def managed_scope_files(root: Path) -> list[Path]:
+    """Every managed settings file: each managed folder's file and drop-ins, then the server-managed cache in the
+    config root `root`. A drop-in folder present but not listable raises OSError (Path.glob would swallow it)."""
+    files: list[Path] = []
+    for folder in sessions_setup.managed_folders():
+        if os.path.lexists(folder / DROP_INS):
+            with os.scandir(folder / DROP_INS):
+                pass
+        files += sessions_setup.managed_files(folder)
+    return [*files, root / sessions_setup.REMOTE_SETTINGS]
+
+
+def _scope_files(env: Mapping[str, str], project: Path) -> list[Path]:
+    """Every settings file that can set `sandbox.enabled`: the managed ones, the user's, the project's shared and
+    local files."""
+    root = config_root(env)
+    return [*managed_scope_files(root), root / 'settings.json', project / '.claude' / 'settings.json',
+            project / '.claude' / 'settings.local.json']
+
+
+def _enabled_in(path: Path) -> bool:
+    """`sandbox.enabled` true in `path`; a file present but unreadable, not UTF-8 JSON or not an object counts as on
+    (fail closed: the session may be sandboxed). Missing -> False."""
+    if not os.path.lexists(path):
+        return False
+    try:
+        data = json.loads(path.read_bytes().decode('utf-8'))
+    except (OSError, ValueError):
+        return True
+    if not isinstance(data, dict):
+        return True
+    sandbox = data.get('sandbox')
+    return isinstance(sandbox, dict) and sandbox.get('enabled') is True
+
+
+def sandbox_on(env: Mapping[str, str], project: Path, platform: str = sys.platform) -> bool:
+    """Whether a session here may run its Bash sandboxed. Windows: never (no sandbox there). Else T1's marker set,
+    or `sandbox.enabled` true (or a scope file unreadable) in any scope."""
+    if platform == 'win32':
+        return False
+    if env.get(SANDBOX_MARKER, '') not in ('', '0'):
+        return True
+    try:
+        files = _scope_files(env, project)
+    except OSError:  # a managed drop-in folder present but not listable (or a file in its place)
+        return True
+    return any(_enabled_in(path) for path in files)
+
+
+def refuse_sandboxed(env: Mapping[str, str], project: Path) -> None:
+    """`pi run --private`: sandbox on -> refused with SANDBOXED, whoever calls (d181)."""
+    if sandbox_on(env, project, PLATFORM):
+        raise Refusal(SANDBOXED)

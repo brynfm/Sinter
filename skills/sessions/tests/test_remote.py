@@ -1,5 +1,6 @@
 """Tests for `remote` (j631 T2, spec 2026-10-24 D1, D2, D7): the switch, the check, the no-mod hook and the typed-only
 auto-off. While the user is away with Remote Control on the coordinator, no session freezes on a question dialog."""
+import io
 import json
 import sqlite3
 from datetime import timedelta
@@ -10,7 +11,7 @@ import sessions
 import sessions_remote
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file, crew, me, project,
                      put_file, read_file, write_record)
-from sessions_base import _clock, DATABASE, Refusal, State
+from sessions_base import ACTIVE_MINUTES, _clock, DATABASE, Refusal, _stamp, State
 
 NOT_REMOTE = 'Not remote: ask in your window.\n'
 
@@ -140,7 +141,130 @@ def test_hook_without_claude_pid_never_denies_a_conversation_with_no_record(crew
 
 
 def test_the_deny_says_an_at_pc_question_waits_for_the_users_return():
-    assert "an --at-pc one waits for the user's return" in sessions_remote.DENY_SESSION
+    assert '(an --at-pc one waits for the user at the PC)' in sessions_remote.DENY_SESSION
+
+
+def test_the_deny_names_owner_only_items_and_drops_the_copied_list():
+    """j377 N3: the owner-only list lives in the global rule; the deny names it, never copies it."""
+    assert '(an owner-only item, or one needing the PC: add --at-pc)' in sessions_remote.DENY_SESSION
+    assert 'a push, history, settings' not in sessions_remote.DENY_SESSION
+
+
+def typed(minutes):
+    """The mod's typed stamp `minutes` before NOW (negative = after NOW: mod and Python clocks differ)."""
+    return _stamp(NOW - timedelta(minutes=minutes))
+
+
+def hold(root, sid=SID_A, pid=100, **options):
+    return remote(root, sid=sid, pid=pid, check=True, hold=True, **options)
+
+
+HOLD_OPEN = 'The user typed here lately: ask in your window.\n'
+
+
+def test_hold_opens_when_typed_lately_and_ignores_remote(crewed, capsys):
+    """j377 R1 mod path: the dialog opens on a recent typed prompt even with remote on, and is held with it off."""
+    remote(crewed, 'on')
+    capsys.readouterr()
+    assert hold(crewed, typed_at=typed(5)) == 1
+    assert capsys.readouterr().out == HOLD_OPEN
+    remote(crewed, 'off')
+    capsys.readouterr()
+    assert hold(crewed) == 0
+    assert capsys.readouterr().out == sessions_remote.DENY_SESSION + '\n'
+
+
+def test_hold_denies_an_old_or_absent_stamp(crewed, capsys):
+    assert hold(crewed, typed_at=typed(15)) == 0
+    assert capsys.readouterr().out == sessions_remote.DENY_SESSION + '\n'
+    assert hold(crewed) == 0
+    assert capsys.readouterr().out == sessions_remote.DENY_SESSION + '\n'
+
+
+def test_hold_boundary_and_future_and_unreadable_stamps(crewed, capsys):
+    assert hold(crewed, typed_at=typed(ACTIVE_MINUTES)) == 1  # exactly the window: still lately
+    assert capsys.readouterr().out == HOLD_OPEN
+    assert hold(crewed, typed_at=typed(-2)) == 1  # after NOW: the mod's clock ahead of Python's
+    assert capsys.readouterr().out == HOLD_OPEN
+    assert hold(crewed, typed_at='junk') == 0  # unreadable = absent
+    assert capsys.readouterr().out == sessions_remote.DENY_SESSION + '\n'
+    mod_form = (NOW - timedelta(minutes=5)).strftime('%Y-%m-%dT%H:%M:%S.000Z')  # toISOString(), as the mod sends it
+    assert mod_form.endswith(':00.000Z')
+    assert hold(crewed, typed_at=mod_form) == 1
+    assert capsys.readouterr().out == HOLD_OPEN
+
+
+def test_hold_never_holds_the_coordinator_holder(crewed, capsys):
+    assert hold(crewed, sid=SID_C, pid=102) == 1
+    assert capsys.readouterr().out == HOLD_OPEN
+
+
+def test_hold_agent_prints_the_agent_text(crewed, capsys):
+    assert hold(crewed, typed_at=typed(15), agent=True) == 0
+    assert capsys.readouterr().out == sessions_remote.DENY_AGENT + '\n'
+
+
+def test_hold_opens_with_no_coordinator_registered(tmp_path, capsys):
+    """T6-m2: set up and coordinated, but no role file: nobody to hold for, the dialog opens."""
+    crew(tmp_path)
+    coordinated(tmp_path)
+    assert hold(tmp_path, typed_at=typed(15)) == 1
+    assert capsys.readouterr().out == HOLD_OPEN
+
+
+def test_hold_opens_in_a_project_not_set_up_without_reading_the_coordinator(crewed, capsys, monkeypatch):
+    """T6-m2: no agreement = not set up: opens before any coordinator lookup."""
+    (project(crewed) / '.claude' / 'rules' / 'sessions.md').unlink()
+    looked = []
+    monkeypatch.setattr(sessions_remote, 'project_coordinator', lambda folder: looked.append(folder))
+    assert hold(crewed, typed_at=typed(15)) == 1
+    assert capsys.readouterr().out == HOLD_OPEN
+    assert looked == []
+
+
+def test_hold_opens_when_the_check_itself_fails(crewed, capsys):
+    """T6-m2: a check never blocks: an error inside the hold gate (here the process probe) opens the dialog."""
+    def broken(pid, start):
+        raise OSError('process table unreadable')
+    assert hold(crewed, typed_at=typed(15), state_of=broken) == 1
+    assert capsys.readouterr().out == HOLD_OPEN
+
+
+def test_hold_flags_go_with_check(crewed):
+    with pytest.raises(Refusal):
+        remote(crewed, check=False, hold=True)
+    with pytest.raises(Refusal):
+        remote(crewed, check=True, typed_at=typed(1))
+    with pytest.raises(Refusal):
+        remote(crewed, check=False, typed_at=typed(1))
+
+
+@pytest.mark.parametrize('extra', [['--hold'], ['--typed-at', '2026-10-06T19:55:00.000Z']])
+def test_hook_with_hold_flags_is_refused_before_the_hook_runs(crewed, capsys, monkeypatch, extra):
+    """T6-m1: --hook ignored --hold and --typed-at silently; refused at dispatch, never inside the hook branch. As a
+    hook (main) the refusal is silent and exits 0: a hook never blocks by its own error."""
+    stdin = json.dumps({'session_id': SID_A, 'hook_event_name': 'PreToolUse', 'tool_name': 'AskUserQuestion'})
+    remote(crewed, 'on')
+    capsys.readouterr()
+    monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(stdin.encode())))
+    assert sessions._main(['remote', '--hook', *extra], me(crewed), NOW) == 2
+    assert capsys.readouterr().out == '--hook takes no --hold or --typed-at.\n'
+    monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(stdin.encode())))
+    assert sessions.main(['remote', '--hook', *extra], me(crewed), NOW) == 0
+    assert capsys.readouterr().out == ''
+
+
+def test_no_mod_hook_denies_through_the_real_switch(crewed, capsys):
+    """j377 N1 (guard): without the mod the settings hook keeps today's rule, through the real switch."""
+    stdin = json.dumps({'session_id': SID_A, 'hook_event_name': 'PreToolUse', 'tool_name': 'AskUserQuestion'})
+    remote(crewed, 'on')
+    capsys.readouterr()
+    assert hook(crewed, stdin) == 0
+    assert capsys.readouterr().out == denial(sessions_remote.DENY_SESSION)
+    remote(crewed, 'off')
+    capsys.readouterr()
+    assert hook(crewed, stdin) == 0
+    assert capsys.readouterr().out == ''
 
 
 def test_on_or_off_with_hook_is_refused(crewed):

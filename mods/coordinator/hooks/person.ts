@@ -1,9 +1,9 @@
 // The person at this session: a question put to them (sessions.py asked), their prompt (spoke), a question dialog
-// refused while remote is in force, and remote switched on when a phone attaches.
+// held unless the user typed here lately, and remote switched on when a phone attaches.
 
 import type { EngineInterface } from 'claude-code'
 import type { Toast } from './decide.ts'
-import { live, note } from './live.ts'
+import { iso, live, note } from './live.ts'
 import { isRemoteSurface, typedByPerson, type SubmittedPrompt } from './question.ts'
 import { projectRoot, readPid, runSessions, STATUS_LINE_TIMEOUT_MS } from './run.ts'
 import { refreshStatusLine } from './sessionview.ts'
@@ -50,14 +50,17 @@ export function questionAnswered($: EngineInterface, question: string | null = l
   runAsked($, ['--answered', question])
 }
 
-// j631 D2: while remote is in force (`sessions.py remote --check` exits 0, its words the refusal) a question dialog
-// would hold the session until the user is back: refused, the question goes to the board. Any other answer (not in
-// force, a failure, a timeout): null, the dialog opens as before.
-export async function remoteRefusal($: EngineInterface, isAgent: boolean): Promise<string | null> {
+// j631 D2, j377 R1: a question dialog holds the session until answered at the PC: it opens only when the user typed
+// here lately. `sessions.py remote --check --hold` judges the stamp's age (no TS copy of the window): exit 0 = held,
+// its words the refusal, the question filed as an ask. Any other answer (1 = open, a failure, a timeout): null, the
+// dialog opens. A subagent's dialog uses the session's stamp. Stamp = ISO 8601 with offset: Python reads none as held.
+export async function dialogRefusal($: EngineInterface, isAgent: boolean): Promise<string | null> {
   try {
     if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return null
     await readPid($)
-    const ran = await runSessions($, ['remote', '--check', ...(isAgent ? ['--agent'] : [])], STATUS_LINE_TIMEOUT_MS)
+    const typedAt = live.typedAt !== null ? ['--typed-at', iso(live.typedAt)] : []
+    const args = ['remote', '--check', '--hold', ...typedAt, ...(isAgent ? ['--agent'] : [])]
+    const ran = await runSessions($, args, STATUS_LINE_TIMEOUT_MS)
     if (ran.exitCode === 0) return ran.stdout.trim() || null
     const said = (ran.stderr || ran.stdout).trim().slice(0, 160)
     if (ran.exitCode !== 1) await note($, `remote --check failed (${ran.exitCode}): ${said}`)
@@ -65,6 +68,25 @@ export async function remoteRefusal($: EngineInterface, isAgent: boolean): Promi
   } catch (error) {
     await note($, `remote --check failed: ${String(error).slice(0, 160)}`).catch(() => {})
     return null
+  }
+}
+
+// j377 R1: the user's typed prompt here (typedByPerson: composer, or sdk with no phone attached) stamps live.typedAt
+// for dialogRefusal. On the hook's path (runSpoke stays off it): the stamp must exist before a dialog asks for it.
+// Never from the session file's spokenAt: that is written for every prompt kind fromThePerson takes. Never throws.
+// An unreadable roster = no stamp, quietly: runSpoke may note the failure, only when it reads the roster too (not
+// while a spoke runs, nor in a project not set up).
+export async function noteTyped($: EngineInterface, prompt: SubmittedPrompt): Promise<void> {
+  let surfaces: readonly unknown[]
+  try {
+    surfaces = await $.session.surfaces()
+  } catch {
+    return
+  }
+  try {
+    if (typedByPerson(prompt, surfaces)) live.typedAt = await $.clock.now()
+  } catch (error) {
+    await note($, `typed stamp failed: ${String(error).slice(0, 160)}`).catch(() => {})
   }
 }
 

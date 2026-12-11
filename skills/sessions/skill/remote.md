@@ -12,12 +12,13 @@ messages, one question at a time.
 - **Progress asked by phone:** `sessions.py remote`; reply phone-sized from it: no tables, no paths, no ids
   beyond `a<id>`.
 - **Relay a question:** show the user the question and its detail. Their reply goes word for word:
-  `sessions.py ask --for S --answer <id> --text "<exact words>"`, then send S the line it prints. Never answer for the
-  user; never paraphrase; never from an agent (the mod's guard catches only a slip).
-- **At the PC:** an ask marked at-PC and a permission prompt wait for the user's return. A question that needs the PC
-  but was not marked: `sessions.py ask --for S --at-pc <id>`. Push, history, settings, CLAUDE.md, memory: done in
-  your own window or wait; never by relay.
-- **Ideas, pause, mode, pace by phone:** same commands as at the PC (§4, §8).
+  `sessions.py ask --for S --answer <id> --text "<exact words>"`, then send S the line it prints; never
+  paraphrase; never from an agent (the mod's guard catches only a slip).
+- **At the PC:** owner-only items (rule: Working with the user) and permission prompts wait for the user in that
+  session's own window: `sessions.py ask --for S --at-pc <id>` when not marked; never by relay. A push to a private
+  repository is not one.
+- **Ideas, pause, stop, mode, pace by phone:** same commands as at the PC (§4, §6, §8); the user's stop or pause: at
+  once (coordinator.md §6).
 - **Open and close:** the same as at the PC (coordinator.md §7); relay the board's `open me` and `auto close` lines
   to the phone.
 - **`not seen`** (board): idle since the user last looked; relayed -> `sessions.py seen NAME` (or `all`).

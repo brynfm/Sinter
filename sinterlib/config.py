@@ -10,6 +10,7 @@ from typing import Iterable
 
 from sinterlib.machine_tokens import map_old_tokens
 from sinterlib.old_install import reading, recorded
+from sinterlib.placeholders import PATH_PLACEHOLDERS, PI_STATE_RULE, expand, pi_state_rule_value, unexpand  # noqa: F401
 
 UNMANAGED_SKILLS = ('synced', '.trash')  # claude.ai's sync and Claude Code's bin: never listed, never touched
 IGNORED_DIRS = ('__pycache__', '.mypy_cache', '.pytest_cache')  # tool caches beside the code: never shipped
@@ -17,7 +18,6 @@ IGNORED_SUFFIXES = ('.pyc', '.tmp')
 HOOK_SCRIPT_SUFFIXES = ('.py', '.ps1', '.sh', '.cmd', '.js', '.ts')
 HEADING_LINE = re.compile(r'#{1,2} ')
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*')
-PATH_PLACEHOLDERS = ('claude', 'home', 'root', 'sinter')  # {sinter}: the Sinter folder, wherever it is (j786)
 RETIRE_KEY = 'sinter:retire'
 CLAUDE_MD = 'CLAUDE.md'
 OWN_RULES_FILE = 'own.md'  # <claude>/sinter/own.md: the machine's own part of CLAUDE.md (E-F2)
@@ -141,6 +141,19 @@ def config_dir(env) -> Path:
     return Path(value) if value else home_dir(env) / '.claude'
 
 
+ABSOLUTE = re.compile(r'[/\\]|[A-Za-z]:[/\\]')  # POSIX root, UNC or drive root: absolute on any system
+
+
+def require_absolute_config(env) -> None:
+    """Claude Code uses CLAUDE_CONFIG_DIR as written: no `~` expansion, a relative value is relative to the folder
+    it starts in (probed 2.1.345, j462). Sinter never expands it, so both agree; a relative value refuses."""
+    value = env.get('CLAUDE_CONFIG_DIR')
+    if value and not ABSOLUTE.match(value):  # callers: sinter.py CONFIG_COMMANDS, migrate plan/apply, doctor
+        raise Refusal(f'CLAUDE_CONFIG_DIR is {value!r}, not an absolute path. Claude Code uses it as written and '
+                      'does not expand ~, so each folder you start Claude in gets its own config. Set it to an '
+                      f'absolute folder, for example {posix(home_dir(env) / ".claude")}. Nothing was written.')
+
+
 def harness_dirs(env, harness: str) -> tuple[Path, Path]:
     """(write root, data parent): the planner writes under the first; the second holds sinter/ (record, local list,
     backups), so record_path, load_record and local_list take it unchanged."""
@@ -231,33 +244,6 @@ def read_json(path: Path, what: str):
         raise Refusal(f'{what} is missing: {posix(path)}.') from None
     except (OSError, ValueError) as error:
         raise Refusal(f'{what} cannot be read: {posix(path)} ({error}).') from None
-
-
-def expand(value, values: dict):
-    """Each {name} placeholder in every string, through lists and objects."""
-    if isinstance(value, str):
-        for name, text in values.items():
-            value = value.replace('{' + name + '}', text)
-        return value
-    if isinstance(value, list):
-        return [expand(item, values) for item in value]
-    if isinstance(value, dict):
-        return {key: expand(item, values) for key, item in value.items()}
-    return value
-
-
-def unexpand(value, values: dict):
-    """expand's inverse for adopt, path placeholders only, longest text first ({claude} before {home})."""
-    if isinstance(value, str):
-        for name in sorted(PATH_PLACEHOLDERS, key=lambda key: -len(values.get(key, ''))):
-            if values.get(name):
-                value = value.replace(values[name], '{' + name + '}')
-        return value
-    if isinstance(value, list):
-        return [unexpand(item, values) for item in value]
-    if isinstance(value, dict):
-        return {key: unexpand(item, values) for key, item in value.items()}
-    return value
 
 
 def deep_merge(base: dict, over: dict) -> dict:
@@ -640,7 +626,7 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
     if not isinstance(listed, list) or not all(isinstance(each, str) for each in listed):
         raise Refusal(f'"{RETIRE_KEY}" "settings" in settings/shared.json must be a list of dotted key strings.')
     values = {'claude': posix(claude), 'home': posix(home_dir(env)), 'python': machine.get('python', 'python'),
-              'sinter': posix(sinter)}
+              'sinter': posix(sinter), PI_STATE_RULE: pi_state_rule_value(env)}
     if selected == ANTIGRAVITY:  # {claude} is the plugin there; the board commands run the Claude tree's sessions.py
         values['claude_config'] = posix(config_dir(env))
     values['root'], root_source = _root(machine, values, record, root, root_label)

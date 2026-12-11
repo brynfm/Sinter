@@ -2,9 +2,11 @@
 so the validate step's own run is a key-gate check by hand. The text's claims about the mods are held to the source."""
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 from datetime import datetime
@@ -13,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from helpers import ROOT, World, installer
-from sinterlib import admin_kit, process
+from sinterlib import admin_kit, placeholders, process
 from sinterlib.config import Refusal
 
 sinter = installer()
@@ -88,6 +90,9 @@ def test_settings_give_the_organization_route_for_every_system(tmp_path):
         assert entry == {'strictKnownMarketplaces': [{'source': 'directory', 'path': folder}]}
         rules = json.loads(files[f'settings/{system}/permissions.json'])['permissions']
         assert 'Read(~/.claude/.credentials.json)' in rules['deny'] and 'mcp__coordinator__sessions' in rules['allow']
+        # j277 T18 (review I1): Pi's private run folder at this system's default place, expanded for the kit
+        assert f'Read({admin_kit.PI_STATE_DEFAULTS[system]}/private/**)' in rules['deny'], system
+        assert not [rule for rule in rules['deny'] if '{pi_state_rule}' in rule]
         python = 'python' if system == 'windows' else 'python3'
         assert f'Bash({python} ~/.claude/skills/testing/testing.py *)' in rules['allow']
 
@@ -294,3 +299,136 @@ def test_a_deny_that_is_not_a_list_refuses_the_kit(tmp_path):
     git(folder, 'commit', '-q', '-m', 'two')
     with pytest.raises(Refusal, match='deny list'):
         admin_kit._permissions(folder, 'windows')
+
+
+def test_the_kit_pi_state_default_is_where_pi_state_lands_here(tmp_path):
+    # admin_kit.PI_STATE_DEFAULTS are constants: this system's one must equal migrate_plan.pi_state's default
+    home = tmp_path / 'home'
+    env = {'USERPROFILE': str(home), 'HOME': str(home)}
+    if os.name == 'nt':
+        env['LOCALAPPDATA'] = str(home / 'AppData' / 'Local')  # Windows' default place for it
+    system = 'windows' if os.name == 'nt' else 'macos' if sys.platform == 'darwin' else 'linux'
+    assert placeholders.pi_state_rule_value(env) == admin_kit.PI_STATE_DEFAULTS[system]
+    assert set(admin_kit.PI_STATE_DEFAULTS) == set(admin_kit.FOLDERS)
+
+
+def deny_repo(tmp_path, deny):
+    folder = repo(tmp_path)
+    (folder / admin_kit.DENY_SOURCE).write_text(json.dumps({'settings': {'permissions': {'deny': deny}}}),
+                                                encoding='utf-8')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'deny')
+    return folder
+
+
+def test_a_brace_glob_deny_passes_into_the_kit_untouched(tmp_path):
+    rule = 'Read(**/*.{pem,key})'
+    folder = deny_repo(tmp_path, [rule, 'Read({pi_state_rule}/private/**)'])
+    deny = admin_kit._permissions(folder, 'linux')['permissions']['deny']
+    assert deny == [rule, f'Read({admin_kit.PI_STATE_DEFAULTS["linux"]}/private/**)']
+
+
+def test_an_unknown_placeholder_in_a_deny_refuses_the_kit(tmp_path):
+    folder = deny_repo(tmp_path, ['Read({nowhere}/x)'])
+    with pytest.raises(Refusal, match=r'\{nowhere\}'):
+        admin_kit._permissions(folder, 'windows')
+
+
+# j460: the kit carries how an organisation adds its own stacks.
+TEMPLATE_FILES = ('org.json', 'README.md', 'stacks/example-platform-app.md', 'pieces/example-cluster-deploy.md')
+
+
+def _stacks_script():
+    import importlib.util
+    path = ROOT / 'skills' / 'stacks' / 'skill' / 'stacks.py'
+    sys.path.insert(0, str(path.parent))
+    try:
+        spec = importlib.util.spec_from_file_location('stacks_under_test', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(path.parent))
+    return module
+
+
+def test_kit_carries_org_stacks_template(tmp_path):
+    files, _ = built(tmp_path)
+    for name in TEMPLATE_FILES:
+        assert f'org-stacks-template/{name}' in files, name
+    assert json.loads(files['org-stacks-template/org.json'])['hide'] == []
+    assert any(name == 'SHA256SUMS' for name in files) and 'org-stacks-template/org.json' in files['SHA256SUMS'].decode()
+
+
+def test_kit_template_is_tracked_files_only(tmp_path, monkeypatch):
+    # final review M6: an ignored or untracked file in the template folder (Thumbs.db, editor swap) stays out
+    text = tmp_path / 'text-clone' / 'admin_kit_text'
+    shutil.copytree(admin_kit.TEXT, text)
+    git(text, 'init', '-q')
+    (text / '.gitignore').write_text('Thumbs.db\n', encoding='utf-8')
+    git(text, 'add', '-A')
+    git(text, 'commit', '-q', '-m', 'text')
+    (text / admin_kit.TEMPLATE / 'Thumbs.db').write_bytes(b'ignored')
+    (text / admin_kit.TEMPLATE / 'pieces' / 'draft.md.swp').write_bytes(b'untracked')
+    monkeypatch.setattr(admin_kit, 'TEXT', text)
+    files, _ = built(tmp_path)
+    template = sorted(name for name in files if name.startswith('org-stacks-template/'))
+    assert template == sorted(f'org-stacks-template/{name}' for name in TEMPLATE_FILES)
+
+
+def test_template_passes_check_but_examples(tmp_path, monkeypatch):
+    monkeypatch.delenv('SINTER_ORG_STACKS', raising=False)
+    copy = tmp_path / 'template'
+    shutil.copytree(admin_kit.TEXT / 'org-stacks-template', copy)
+    problems, warnings = _stacks_script().check(copy, {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config')})
+    assert warnings == [], warnings
+    assert len(problems) == 2, problems
+    assert all('example-' in problem for problem in problems), problems
+
+
+def test_permissions_allow_stacks_script(tmp_path):
+    for system in admin_kit.FOLDERS:
+        rules = admin_kit._permissions(repo(tmp_path / system), system)['permissions']['allow']
+        python = 'python' if system == 'windows' else 'python3'
+        assert f'Bash({python} ~/.claude/skills/stacks/stacks.py *)' in rules
+        assert f'Bash({python} ~/.claude/skills/testing/testing.py *)' in rules
+
+
+def test_policy_effects_names_stacks_rule():
+    text = (admin_kit.TEXT / 'POLICY-EFFECTS.md').read_text(encoding='utf-8')
+    assert 'skills/stacks/stacks.py' in text and 'unverified' in text
+    row = next(line for line in text.splitlines() if 'skills/stacks/stacks.py' in line)
+    # review I1: sessions type other forms than the rule's, so the rule may match none of them
+    assert '"$HOME/.claude/skills/stacks/stacks.py"' in row and '${CLAUDE_SKILL_DIR}' in row
+    assert 'may match neither' in row and "test runner's rule" in row
+    assert 'Sinter ships no allow rules' not in text
+
+
+def test_kit_text_org_stacks_section():
+    readme = (admin_kit.TEXT / 'README.md').read_text(encoding='utf-8')
+    requester = (admin_kit.TEXT / 'REQUESTER.md').read_text(encoding='utf-8')
+    assert '## Organisation stacks' in readme and 'org-stacks-template' in readme
+    for text in (readme, requester):
+        assert 'SINTER_ORG_STACKS' in text
+    section = readme.split('## Organisation stacks', 1)[1].split('\n## ', 1)[0]
+    step = requester.split('## 8. Organisation stacks', 1)[1]
+    for term in ('`env`', '~/', 'additionalDirectories', 'network share', 'plain terminal', 'stacks.py check',
+                 'Sinter clone', 'second repository'):
+        assert term in section, term
+    assert 'additionalDirectories' in section and 'writable' in section and 'does not stop them' not in section
+    assert 'deny list' in section and 'until you add its name' in section  # new shipped entries show until hidden
+    for term in ('`!`', 'coder_script', 'external auth', 'SINTER_URL', 'stacks.py check', 'Sinter clone',
+                 'deny list', 'second repository', '`python` on Windows'):
+        assert term in step, term
+    template = (admin_kit.TEXT / 'org-stacks-template' / 'README.md').read_text(encoding='utf-8')
+    for text in (section, step, template):  # final review I1: warnings never fail a CI run
+        assert '`warning:`' in ' '.join(text.split()) and 'do not fail' in ' '.join(text.split())
+    for text in (section, step):
+        assert 'not yet tried' in text  # the web second repository and `!` mode
+    assert 'before the Sinter one' not in step and 'only Sinter' in step
+
+
+def test_install_coder_names_org_stacks():
+    text = (ROOT / 'INSTALL.md').read_text(encoding='utf-8')
+    coder = text.split('## Coder workspaces', 1)[1].split('\n## ', 1)[0]
+    assert 'SINTER_ORG_STACKS' in coder and coder.count('SINTER_ORG_STACKS') >= 2
+    assert 'before the Sinter one' not in coder and "only Sinter's" in coder

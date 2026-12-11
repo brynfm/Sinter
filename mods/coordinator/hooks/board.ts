@@ -254,6 +254,11 @@ export type BoardProjectChange = { at: string; by: string; change: string }
 // Sinter work raised from anywhere (sessions.py raised): `where` a file's name or `#24`; `at` a stamp, '' when unknown.
 export type BoardRaised = { where: string; title: string; at: string }
 
+// j377 G10: an answer the coordinator relayed to a session's ask, kept until the user has seen it (sessions.py
+// board --json `relayedAnswers`). `words` raw, set by another session; `recorder` the relaying session's name, null
+// when unknown; `at` the relay stamp.
+export type BoardRelayed = { session: string; sessionId: string; ask: number; question: string; words: string; recorder: string | null; at: string }
+
 // Work nobody picked up past its age (sessions.py, j42 T3): a grant unstarted, a handover unmoved, a wait unanswered.
 // `since` its last move; `needsYou` past twice its age: a Needs you item. The same item each refresh until it moves.
 // `answered`: a wait whose hand-back came, owing `wait --done`; never a Needs you item. A handover a session waits on
@@ -323,6 +328,7 @@ export type Board = {
   // nudge (j385): the text board's line under Questions, null below its threshold; absent in older data.
   askSummary?: { open: number; newToday: number; oldest: { name: string; id: number; at: string } | null
     nudge?: string | null }
+  relayedAnswers?: BoardRelayed[] // j377 G10: oldest first; absent when none, and in older data
   // j58: outside work (filed by a harness outside Claude Code) waiting for the coordinator's clear, oldest first, the
   // first few (sessions.py BOARD_SHOWN), then how many more; only on the coordinator's and the user's board, else
   // [] and 0. `title` cleaned, unescaped: outside text, unverified. Absent in older data.

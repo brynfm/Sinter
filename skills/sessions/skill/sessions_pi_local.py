@@ -195,13 +195,18 @@ def provider_checksum(provider: LocalProvider) -> str:
 def check_unchanged(provider: LocalProvider, pi_models_json: Path) -> None:
     """Refusal(PROVIDER_CHANGED) when the record's checksum no longer matches its start + base URL, or Pi's own
     models.json holds another baseUrl (or no entry) for the provider: something edited them outside setup."""
+    try:
+        data: object = json.loads(pi_models_json.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        data = None  # unreadable: no entry, so changed (after the checksum check, as before)
+    check_unchanged_data(provider, data)
+
+
+def check_unchanged_data(provider: LocalProvider, data: object) -> None:
+    """check_unchanged's checks on Pi's models.json already parsed (the private-run gate reads it once, j277 T12)."""
     changed = Refusal(PROVIDER_CHANGED.format(name=provider.name))
     if provider_checksum(provider) != provider.checksum:
         raise changed
-    try:
-        data = json.loads(pi_models_json.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        raise changed from None
     providers = data.get('providers') if isinstance(data, dict) else None
     entry = providers.get(provider.name) if isinstance(providers, dict) else None
     if not isinstance(entry, dict) or entry.get('baseUrl') != provider.base_url:

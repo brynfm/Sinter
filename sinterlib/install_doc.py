@@ -27,7 +27,8 @@ REASONS = {
     'permissions.allow': 'sessions write their handoff notes without a prompt',
     'permissions.additionalDirectories': 'sessions may edit the Claude config folder, where handoff notes and '
                                          "Sinter's state live",
-    'permissions.deny': "sessions never read Claude Code's stored credentials or prompt history",
+    'permissions.deny': "sessions never read Claude Code's stored credentials or prompt history, nor a private "
+                        "Pi run's folder",
     'modelSettings': 'the conversation size at which a session compacts, per model',
     'outputStyle': 'shorter answers, so fewer output tokens',
     'skillOverrides': 'off: a skill another installed skill duplicates; name-only: a skill used now and then, listed '
@@ -151,7 +152,9 @@ def _files(sinter: Path, lists: dict) -> list[str]:
 
 def _settings(shared: dict, lists: dict) -> list[str]:
     out = ['', '### Settings', '',
-           '`{claude}` is the Claude config folder and `{sinter}` the Sinter folder; install fills them in.', '',
+           '`{claude}` is the Claude config folder, `{sinter}` the Sinter folder and `{pi_state_rule}` Pi\'s state '
+           "folder in Claude Code's rule form (`~/...` under the home folder, else `//...`); install fills them in.",
+           '',
            '| Key | Value | Lists | Why |', '|---|---|---|---|']
     seen: dict = {}
     for source in [shared] + [data_settings(data) for data in lists.values()]:

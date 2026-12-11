@@ -22,7 +22,8 @@ Defaults for any project. The user's own instructions, or the project's, win whe
 - A project convention fighting a tool's default -> change the convention at its source, no compensating exception.
 - Cheapest good method: pick the method that does the job well at the lowest cost, never a costlier one because
   usage looks plentiful. It picks the method, never whether work runs: usage and pace never hold or pause work,
-  nor cheapen the model or effort. Asked to halt for usage: say so, no pause; a hard limit stops by itself.
+  nor cheapen the model or effort. The user's own stop or pause, any reason, usage too: at once; never stop on your
+  own for usage.
   The session set is not a method choice: never trimmed for cost.
 
 ## Values live in one place

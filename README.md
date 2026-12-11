@@ -10,6 +10,9 @@ runs only the tests a change can affect, handovers that carry across a compacted
 team of Claude sessions with a coordinator and a board. It installs from a plan you approve, backs up what it
 replaces, and uninstalls with `sinter.py uninstall`.
 
+A guided tour of Sinter, readable before you install, is in `guide/index.html`: open it in a browser, or run
+`python sinter.py guide`. It also has a slide mode for walking someone through it.
+
 ## Is it worth installing?
 
 For a person, or an agent asked to judge this repository. The checks in the table name the file that does each one,
@@ -208,7 +211,7 @@ up, makes one session the coordinator and names the sessions to open. Name each 
 `sessions.py ready` says whether the set is complete and what to run for a missing piece.
 
 The VS Code side bar holds the session board, which shows each session, what it is doing and what needs you. Buttons in
-its toolbar open the board in a browser and open the roadmap page. That page shows what finished and when, what is
+its toolbar open the board in a browser, open the Sinter guide and open the roadmap page. That page shows what finished and when, what is
 active and what comes next, by project. `sessions.py roadmap` writes it, and a project manager session groups the tasks
 and sets their order. Without VS Code, open `<project>/.claude/session-roles/dashboard/index.html` in a browser.
 Claude Code on the web has no board.
@@ -266,6 +269,36 @@ and `--apply` refuses. Once that machine has installed the same commit and publi
 plain `git pull`) lets the install go ahead. `--apply --unproven` installs it anyway, only when you mean to. A clone
 that has never fetched a `good` branch installs as before.
 
+## Keeping a project private
+
+Privacy mode checks a git repo's commits and pushes so that private names and secrets stay out of them. It is off
+unless you turn it on: with it off, Sinter installs no hooks, lists or rules for it, and commits work as they always
+have. The new-project skill asks once, right after `git init`, whether a project needs it. In a repo that already
+has history, `sessions.py privacy history` first reports what earlier commits hold, changing nothing.
+
+- `sessions.py privacy on` shows a plan, and `--apply` turns it on. It installs git hooks that check every commit and
+  push for the names on your lists, your home path, user and machine name, your global git name and email, keys and
+  secret files such as `.env`. It also sets a public name for the repo's commits, adds `temp/`, `.env` and similar
+  machine-only paths to `.gitignore`, and adds a privacy block to the project's CLAUDE.md.
+- The names lists live in your Claude folder, outside the repo: one for you (your own names, family, employer,
+  accounts, machine names) and one per project (clients, code names, colleagues). You fill them; Claude never
+  writes them. The plan shows where each one is.
+- `sessions.py check` prints a `privacy:` line saying whether the hooks are active and the lists are loaded.
+  `sessions.py privacy scan` is the project's gate: it checks the tracked files, the new commits and the hooks.
+- `sessions.py privacy off` removes the hooks and the block and keeps your lists.
+- `sessions.py privacy mark <path>` (a plan first, then `--apply`) marks a file or folder private. It is gitignored,
+  Claude's file tools are refused it, and a rule in CLAUDE.md tells Claude never to open it. Without a sandbox, which
+  is the default and the only choice on native Windows, a shell command Claude runs can still read it. On Linux and
+  macOS, Claude Code's sandbox applies the same refusal to shell commands, but Sinter has not tested that for
+  marked files yet, so do not count on it. The private-data skill covers working with such a file.
+
+To share the project, keep this repo private and publish a copy. `sessions.py privacy share` prepares it, then
+`python sinter.py publish --repo <project>`, run from the Sinter folder, puts a checked snapshot into a new shared
+repo. Invite colleagues to the shared repo. Never make the private repo public or invite anyone to it.
+
+The checks find the names on your lists and common key formats. They cannot recognise every secret, and they run
+only where these hooks are installed: a colleague's clone without them commits as before.
+
 ## Removing Sinter
 
 `sinter.py uninstall` shows what would come out and changes nothing. `sinter.py uninstall --apply` removes the files
@@ -277,6 +310,8 @@ Otherwise it restores nothing, only removes, and names the oldest backup so you 
 you changed since the install stays, and the list names it with the path of your copy from before Sinter. Your backups and
 `<claude>/sinter/own.md` stay in `<claude>/sinter/`. The plan also lists what you remove yourself: plugins, marketplaces,
 VS Code extensions and, on Windows, the logon task that restores sessions, with the `schtasks` command that deletes it.
+In a repo with privacy hooks, run `sessions.py privacy off` before you uninstall: afterwards those hooks refuse
+every commit and push, and their message names the hook file to delete.
 
 ## Problems
 

@@ -4,11 +4,14 @@ A contribution is an issue on the Sinter repo (private). Work machines contribut
 issue keeps its edit history: nothing confidential may reach one. Unsure whether a detail is confidential: leave it
 out.
 
+An organisation entry, or a lesson about one, is the organisation's: never an issue on Sinter (`org` in the index marks
+them). Offer to note it in the organisation's own repo; the user's call.
+
 When: the user asks ("contribute this project's pieces to stacks", its sessions too); or a piece the catalog lacks has worked in this
 project for weeks, or a lesson about an existing entry was learned: offer once, in one line.
 
 1. Read the project's own records: README, CLAUDE.md, dependency files, decision records (grep first; at most 150
-   lines a read). Read `INDEX.md` and the entries the project overlaps.
+   lines a read). Run `python "${CLAUDE_SKILL_DIR}/stacks.py" index` and `show` the entries the project overlaps.
 2. List the candidates to the user in one message, one line each: new piece, new lesson (for which entry),
    correction, new stack, tools for a stack (a skill, plugin or mod that helped or failed: what for, how long),
    sessions for a stack (from `sessions.py` notes: roles that kept their context and earned

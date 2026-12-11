@@ -23,7 +23,7 @@ from typing import Any, Protocol
 import sessions_next as next_lines
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
@@ -364,12 +364,21 @@ def _opened_columns(conn: Connection) -> None:
     _opened().add_columns(conn, _OPENED)
 
 
+# Schema 20 (j377 G10): each answer the coordinator relayed, kept for the board after the ask's answer is read; merge
+# moves its rows, forget keeps them (audit). `session`, `recorder`: sessions keys.
+_RELAYED_ANSWERS = ('CREATE TABLE IF NOT EXISTS relayed_answers (id INTEGER PRIMARY KEY, at TEXT NOT NULL, session '
+                    'INTEGER NOT NULL, ask_id INTEGER NOT NULL, question TEXT NOT NULL, words TEXT NOT NULL, recorder '
+                    'INTEGER, typed_after TEXT, shown_at TEXT)',)
+
+
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
     5: _PROJECT_DOCS, 6: _ASK_FIELDS, 7: _AGENTS, 8: _ASK_REMOTE, 9: _PROJECT_RANK, 10: _JOB_AGENT_LEVEL,
     11: _JOB_FACTS, 12: (_per_job_blocks,), 13: (_decisions,), 14: (_key_flag,), 15: (_ask_log,),
-    16: (_rebuild_jobs_v17, *_INBOX), 17: _MERGES, 18: (_opened_columns,)}
+    16: (_rebuild_jobs_v17, *_INBOX), 17: _MERGES, 18: (_opened_columns,),
+    # 19 -> 20 adds the opened columns again where missing: a database the j377 branch made at its own 19 lacks them
+    19: (_opened_columns, *_RELAYED_ANSWERS)}
 
 
 class StoreError(Exception):
@@ -528,7 +537,7 @@ def create(conn: Connection) -> None:
         _key_flag(conn)
         _ask_log(conn)
         _rebuild_jobs_v17(conn)  # the upgrade's own step: a fresh table and an upgraded one alike
-        for statement in (*_INBOX, *_MERGES):
+        for statement in (*_INBOX, *_MERGES, *_RELAYED_ANSWERS):
             conn.execute(statement)
         _opened_columns(conn)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
@@ -717,7 +726,11 @@ def _parsed(row: sqlite3.Row) -> tuple[dict, list[dict]] | None:
 
 def _has_merges(conn: Connection) -> bool:
     """Schema 18's tables there: an upgrade's earlier steps (and their tests) run on a database without them."""
-    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'merges'").fetchone() is not None
+    return _has_table(conn, 'merges')
+
+
+def _has_table(conn: Connection, name: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone() is not None
 
 
 def merged_conversation(conn: Connection, conversation_id: str) -> int | None:
@@ -789,6 +802,14 @@ def _merge(conn: Connection, gone: int, into: int, stamp: str, carried_asks: Map
     conn.execute('UPDATE OR REPLACE former_ids SET session = ? WHERE session = ?', (into, gone))
     conn.execute('DELETE FROM usage WHERE session = ? AND at < (SELECT at FROM usage WHERE session = ?)', (into, gone))
     conn.execute('UPDATE OR IGNORE usage SET session = ? WHERE session = ?', (into, gone))  # the newer reading stays
+    # G10: an audit line moves, never goes; a carried ask's takes its new id. Every caller writes an upgraded
+    # database: the table is there (T5a-m2: no guard; a missing one fails loud).
+    carried = carried_asks or {}  # by row, all read first: a chain (1->2, 2->5) never applies twice
+    conn.executemany('UPDATE relayed_answers SET ask_id = ? WHERE id = ?', [
+        (carried[ask], row) for row, ask in conn.execute(
+            'SELECT id, ask_id FROM relayed_answers WHERE session = ?', (gone,)).fetchall() if ask in carried])
+    for column in ('session', 'recorder'):
+        conn.execute(f'UPDATE relayed_answers SET {column} = ? WHERE {column} = ?', (into, gone))
     for table in ('statuses', 'waits', 'starts', 'asks', 'ask_answers', 'usage', 'agents'):
         conn.execute(f'DELETE FROM {table} WHERE session = ?', (gone,))
     _opened().repoint_parents(conn, gone, into)  # j404: its children follow; its parent and state carry over

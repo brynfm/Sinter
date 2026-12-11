@@ -66,7 +66,7 @@ def test_upgrade_18_to_19_adds_opened_columns(tmp_path):
                 conn.execute(f'ALTER TABLE sessions DROP COLUMN {column}')
         conn.execute('PRAGMA user_version = 18')
     with writing(tmp_path) as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == 19 == store.SCHEMA_VERSION
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         upgraded = column_names(conn)
     assert upgraded[-5:] == COLUMNS
     assert opened_part(row(tmp_path, SID_A)) == (None,) * 5

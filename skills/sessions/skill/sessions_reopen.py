@@ -92,3 +92,26 @@ def reopen_refused(root: Path, project: Path, now: datetime) -> dict[str, str]:
         if transcript is not None and transcript.stat().st_mtime > at.timestamp():
             return {}
     return {sid: ' '.join(why.split())[:REOPEN_WHY_MAX]}
+
+
+# j445: a window that claims but never says why runs an extension build older than j427 (its host loaded before install).
+NO_REASON = 'no VS Code window said why; one may run an older Sinter extension: Reload Window, then reopen.'
+
+
+def reopen_reasons(root: Path, project: Path, now: datetime) -> dict[str, str]:
+    """reopen_refused's reasons, and (j445) NO_REASON for the claimed ask's session when its reopen failed today
+    (reopen_failed, a mark of today) with none: a real refusal wins. None when the claim names no session, was made
+    on another local day than the mark's (review M2: an older ask, not the one that lapsed) or its transcript was
+    written after the claim (it ran since)."""
+    reasons = reopen_refused(root, project, now)
+    claim = _reopen_ask(project / FILES_DIR / 'dashboard' / REOPEN_CLAIMED_FILE)
+    if claim is None or not claim[0] or claim[0] in reasons or claim[0] not in reopen_failed(project, now):
+        return reasons
+    sid, at = claim
+    if at.astimezone().date() != now.astimezone().date():
+        return reasons
+    transcript = find_transcript(root, sid)
+    with contextlib.suppress(OSError):
+        if transcript is not None and transcript.stat().st_mtime > at.timestamp():
+            return reasons
+    return {**reasons, sid: NO_REASON}

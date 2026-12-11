@@ -15,6 +15,7 @@ from pathlib import Path
 
 import sessions_gh_closed  # beside this script: asks for closed GitHub issues clear (j189)
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
+import sessions_relayed  # beside this script: the coordinator's relayed answers, kept until seen (j377 G10)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     ACTIVE_MINUTES, _age, ASK_NOW_SLACK, ASKS_NUDGE, ASKS_WALK, BOARD_CLOSED_MAX, BOARD_LINE_MAX, BOARD_NEXT_MAX, CHEAP_CONTEXT, CLEARED_STUCK_HOURS, _clock,
@@ -63,7 +64,7 @@ from sessions_outside_rows import AG_HEADING, ag_cells, ag_item
 from sessions_board_outside import pi_block, pi_items
 from sessions_day import (outside_places, _clearance_of, past_share, _place, _place_name, _releases, _spoken,
                           _started_today, weighted_used, _working)
-from sessions_reopen import _dashboard_json, reopen_failed, reopen_pending, reopen_refused
+from sessions_reopen import _dashboard_json, reopen_failed, reopen_pending, reopen_reasons
 from sessions_advance import _hand_releases, not_offered, place_holders, plan_not_running, _room
 from sessions_seen import read_seen
 from sessions_workload import (NO_WORK, _ids_of, open_me, open_me_text, ready_text, reopen_failed_text, session_work,
@@ -379,7 +380,8 @@ def _stuck_lines(stuck: Sequence[StuckWork], owner: str) -> list[str]:
 
 def format_board(root: Path, caller: Caller, directory: Directory, files: Mapping[str, SessionFile],
                  now: datetime, state_of: Callable[[int, int | None], State] = process_state,
-                 brief: bool = False, env: Mapping[str, str] | None = None) -> str:
+                 brief: bool = False, env: Mapping[str, str] | None = None,
+                 relayed: list[sessions_relayed.RelayedAnswer] | None = None) -> str:
     """One compact page about the caller's project for its coordinator: each session's state, status line, open
     requests (their job lines, never their text) and wait. The coordinator's own row is the header, with its own
     stuck line, requests and wait under it. Every line is cut at BOARD_LINE_MAX characters but the header's
@@ -428,7 +430,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     empty = sum(1 for row in directory.running if row.empty)
     works = session_work(caller.root, directory, coordinator, now, files)
     failed = reopen_failed(caller.root, now)
-    refused = reopen_refused(root, caller.root, now)  # j427
+    refused = reopen_reasons(root, caller.root, now)  # j427; j445: a lapsed claim with none says so
     gone = [(entry, block) for entry in directory.dormant
             if (block := _board_gone_lines(entry, coordinator, files, works.get(entry.session_id, NO_WORK),
                                            entry.session_id in failed, refused.get(entry.session_id)))]
@@ -501,6 +503,12 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         lines.append(f'{_plural(stale, "job")} look{"s" if stale == 1 else ""} finished: jobs --stale')
     orphans = board_orphans(caller.root, directory)  # j219 M10: only when a merge left one
     lines += [BOARD_ORPHANS.format(count=orphans)] if orphans else []
+    if relayed is None:  # j377 G10: brief too, for the user to spot a stray; run_board passes the rows it stamps
+        relayed = sessions_relayed.relayed_of(caller.root, now, _names_of(directory))
+    newest = sessions_relayed.newest(relayed)  # own name: `shown` above holds another type
+    more = [f'  +{len(relayed) - len(newest)} more (board --json)'] if len(newest) < len(relayed) else []
+    lines += ['Relayed answers:', *(f'  {sessions_relayed.relay_line(item, BOARD_LINE_MAX - 2)}'
+                                    for item in newest), *more] if relayed else []
     if brief:
         at_risk = _projects_at_risk(caller.root, now)
         lines += ([f'Stuck work: {len(stuck)} (board)'] if stuck else []) + (
@@ -1114,9 +1122,15 @@ def _roadmap_at(project: Path) -> str | None:
         return None
 
 
+def _names_of(directory: Directory) -> dict[str, str]:
+    """Conversation id -> the name the board shows, for the relayed-answers lines (j377 G10)."""
+    return {row.session_id: row.name for row in (*directory.running, *directory.dormant, *directory.old) if row.name}
+
+
 def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[str, SessionFile], now: datetime,
                state_of: Callable[[int, int | None], State] = process_state,
-               env: Mapping[str, str] | None = None) -> dict:
+               env: Mapping[str, str] | None = None,
+               relayed: list[sessions_relayed.RelayedAnswer] | None = None) -> dict:
     """The board as data, for the coordinator mod (`board --json`): format_board's facts, raw (stamps, minutes,
     flags), never a request's text in `sessions` (open jobs and today's carry theirs: the page shows it on a click,
     spec stage 3, R42). The coordinator is described apart and left out of `sessions`."""
@@ -1177,11 +1191,15 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     data['raised'] = raised_data(root, caller.root, [job for job in data['jobs'] if not job['closedAt']])
     works = session_work(caller.root, directory, coordinator, now, files)  # j161: work, ready, open me, can close
     failed = reopen_failed(caller.root, now)  # j161 Part 2: the mod's record of reopens that did not start today
-    refused = reopen_refused(root, caller.root, now)  # j427: the extension's reason; the bar's beside reopenFailed
+    refused = reopen_reasons(root, caller.root, now)  # j427: the extension's reason (j445: or none given); bar's beside reopenFailed
     openings = read_openings(caller.root, now, directory.aliases)  # j404: each entry's parent and opened state
     data['staleJobs'] = len(stale_jobs(caller.root, directory, files, now, commits=False))  # j161 4c, mod: no copy
     if orphans := board_orphans(caller.root, directory):  # j219 M10: the key only when a merge left one
         data['mergeOrphans'] = orphans
+    if relayed is None:  # j377 G10: run_board passes the rows it stamps
+        relayed = sessions_relayed.relayed_of(caller.root, now, _names_of(directory))
+    if relayed:  # the key only when any
+        data['relayedAnswers'] = [sessions_relayed.relay_data(item) for item in relayed]
     working: set[str] = set()
     holds_place: dict[str, int] = {}
     releases: dict[str, datetime] = {}
@@ -1506,10 +1524,13 @@ def run_board(root: Path, env: Mapping[str, str], now: datetime,
     files = load_session_files(caller.root)
     if sessions_gh_closed.clear_closed_quietly(root, env, now, caller, files):  # j189: asks for closed issues clear
         directory, files = build_directory(root, env, now, state_of, caller=caller), load_session_files(caller.root)
-    if as_json:
-        print(json.dumps(board_data(root, caller, directory, files, now, state_of, env)))
+    relayed = sessions_relayed.relayed_of(caller.root, now, _names_of(directory))  # j377 G10: read once, so
+    if as_json:  # the stamp marks only the rows printed (M2)
+        print(json.dumps(board_data(root, caller, directory, files, now, state_of, env, relayed=relayed)))
     else:
-        print(format_board(root, caller, directory, files, now, state_of, brief=brief, env=env))
+        print(format_board(root, caller, directory, files, now, state_of, brief=brief, env=env, relayed=relayed))
+    printed = relayed if as_json else sessions_relayed.newest(relayed)  # text: the newest only (M3)
+    sessions_relayed.mark_shown_quietly(caller.root, _stamp(now), printed)  # after printing; never fails it
     return 0
 
 

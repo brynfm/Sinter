@@ -247,6 +247,27 @@ const needGroupRow = (board: Board | null, group: NeedGroup, arrived: Set<string
     items)
 }
 
+// j377 G10: one relayed answer as the text board writes it (sessions_relayed.relay_line, uncut): words on one line,
+// the relay's local day and time.
+const relayedText = (item: BoardRelayed): string => {
+  const moment = new Date(ms(item.at))
+  const when = Number.isFinite(moment.getTime())
+    ? `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][moment.getDay()]} ${pad(moment.getHours())}:${pad(moment.getMinutes())}`
+    : item.at
+  const words = item.words.split(/\s+/).filter(Boolean).join(' ')
+  return `${item.session} a${item.ask}: "${words}" (${item.recorder ?? 'recorder unknown'}, ${when})`
+}
+
+// The relayed answers under Needs you, for the user to spot one never given; hidden when none. Text nodes only (h):
+// words and names come from other sessions.
+const renderRelayed = (board: Board | null): void => {
+  const list = byId('needs-relayed') as HTMLElement | null // absent in a page from before j377
+  if (!list) return
+  const items = board?.relayedAnswers ?? []
+  fill(list, items.length ? [h('li.relayed-head', {}, 'Relayed answers'), ...items.map(item => h('li', {}, relayedText(item)))] : [])
+  list.hidden = items.length === 0
+}
+
 const renderNeeds = (board: Board | null, needs: Need[], arrived: Set<string>): void => {
   const box = byId('needs')
   box.classList.toggle('has-items', needs.length > 0)
@@ -259,6 +280,7 @@ const renderNeeds = (board: Board | null, needs: Need[], arrived: Set<string>): 
     fill(summary, line ?? '', nudge ? h('br') : null, nudge)
     summary.hidden = line === null
   }
+  renderRelayed(board)
   const groups = needGroups(needs)
   const read = readNeedsOpen()
   const chosen = needChoicesKept(read, groups, board)

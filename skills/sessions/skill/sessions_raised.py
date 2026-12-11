@@ -277,7 +277,10 @@ def post(claude: Path, path: Path, run: Run = subprocess.run, gh: str | None = N
     if LEGACY.search(text):  # before j97: the host and project folder (I1)
         raise Refusal(f'Not posted, the file stays: old report format in {path}. Replace its `Raised from:` line '
                       'with `Raised on <machine label>, <date>`.')
-    names = prepush_scan.read_names(sinter)  # names file: as pack reads it; only on the machine that builds Sinter
+    try:  # names file: as pack reads it; only on the machine that builds Sinter
+        names = prepush_scan.read_names(sinter)
+    except prepush_scan.ListsUnreadable as error:  # present but unreadable: a Refusal naming it, no traceback
+        raise Refusal(f'Not posted, the file stays: {error}') from error
     host = [platform.node()] if platform.node() else []  # the host: always this machine's to hide (I1)
     found = prepush_scan.scan(text, names + host)
     if found:

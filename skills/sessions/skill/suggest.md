@@ -10,7 +10,9 @@ the script in this folder, as in SKILL.md.
    says this folder's style: workspace = one board for every repository under it.
 2. **Spaces first.** Propose spaces from GitLab groups or group folders, from what changes together, and from
    systems that span repositories (Keycloak on VMs and on Kubernetes: one space). A space is grouping only.
-3. **The stack's map first.** A project on a catalog stack (its spec or CLAUDE.md names it; stacks skill, `stacks/<name>.md`,
+3. **The stack's map first.** A project on a catalog stack (its spec or CLAUDE.md names it; the stack's text via
+   `python "$HOME/.claude/skills/stacks/stacks.py" show NAME` (`$CLAUDE_CONFIG_DIR/skills/...` when set; `python3`
+   where `python` is absent);
    `## Sessions`): show the whole map with each role's status, and which have work now. Propose opening those; the
    rest open when their first real work arrives (their line says when; the coordinator watches, coordinator.md §8).
    Stack and domain roles only: a role = a session when its context builds up over many tasks; a job done now and

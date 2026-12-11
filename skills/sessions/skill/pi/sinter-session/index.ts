@@ -310,6 +310,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   let woken = false; // this run was started or joined by a Sinter wake
   let wakeQueued = false; // a wake sent as nextTurn waits for the next run: a settle before it keeps `woken`
   let steered = false; // a heartbeat's lines steered into this run (once a run: final review I1)
+  let running = false; // a run is in progress (before_agent_start to agent_settled): a join's line steers it
   let guard: Promise<Guard | string> | undefined; // the copies, kept once loaded; a string = why this try failed
   const opened = new Set<string>(); // tools whose crash breaker is open and was told
   void loadGuard(); // at load, so the copies come from the install index.ts came from; a failure is tried at each use
@@ -344,7 +345,26 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     if (binding === "unbound") binding = "unknown";
   }
 
-  registerBoard(pi, config, { ask, forget, customType: CUSTOM_TYPE, lastRow: () => lastRow });
+  // j469 F2: `heartbeat` keeps the board's busy flag as it is (the join may come mid-run); its one line (wind-down,
+  // once a run) steers a running run, as turn_end does, else waits for the next turn
+  function joined(ctx: unknown): void {
+    try {
+      remember(ctx);
+      located = false; // the join may have moved the place
+      const reply = ask("heartbeat", ctx);
+      arm(reply);
+      if (reply !== undefined && reply.lines.length > 0) {
+        if (running) steered = true;
+        const content = reply.lines.join("\n");
+        pi.sendMessage({ customType: CUSTOM_TYPE, content, display: true }, { deliverAs: running ? "steer" : "nextTurn" });
+      }
+      if (reply?.bound && take(reply.wakePath) && reply.pending) wake();
+    } catch {
+      // the next reply arms it
+    }
+  }
+
+  registerBoard(pi, config, { ask, forget, joined, customType: CUSTOM_TYPE, lastRow: () => lastRow });
 
   function commandBound(bound: boolean): void {
     commandBinding = bound ? "bound" : "unbound";
@@ -699,6 +719,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
       // D4: a run a Sinter wake started is woken, set before any hook call so a failing hook cannot skip it
       const started = event as { messageType?: unknown; message?: { customType?: unknown } } | undefined;
       if (started?.messageType === "custom" && started.message?.customType === CUSTOM_TYPE) woken = true;
+      running = true;
       wakeQueued = false; // a queued wake rides this run
       located = false;
       steered = false;
@@ -729,6 +750,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   });
 
   pi.on("agent_settled", (event, ctx) => {
+    running = false;
     if (!wakeQueued) woken = false; // D4: the run is over; a wake queued for the next run keeps it
     try {
       remember(ctx);

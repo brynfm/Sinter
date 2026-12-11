@@ -19,6 +19,13 @@ Read only. Report in plain lines:
 - Licence: a `LICEN[CS]E*` or `COPYING*` file at the root, a `LICENSES/` folder, or a manifest licence field (package.json, pyproject.toml, Cargo.toml). Found: reported, nothing asked.
 - Authors: `git shortlog -sne HEAD` (read only; the explicit `HEAD` is required: without a revision the command reads stdin and prints nothing from a tool call). Other authors = authors other than the user's own identities (one person may use several names or addresses: ask when unclear); no commits yet: no authors (the command fails with no `HEAD`).
 
+## Privacy mode
+SKILL.md step 1's question, after Detect, default no. No -> nothing here. Yes:
+1. Detect (read only): `core.hooksPath`, hooks already there (husky, pre-commit, lfs), a tracked hooks folder, identity in use, `.gitignore`, `.claude/settings.json`, remotes and whether one is shared (the user says).
+2. `sessions.py privacy history` (read only): every commit on all refs, counts by kind on stdout. The findings list goes only under the repo's `temp/`, which `privacy on` gitignores: first `git check-ignore -q temp/x`; ignored -> `--out temp/<file>`; not ignored -> counts only now, the list after `on --apply`. A shared remote with hits -> tell the user that data is already out; a key -> rotate it now.
+3. `sessions.py privacy on` (plan) joins Apply's one list, each item on yes; `--apply --name <public name>` on yes. A hook already there is chained, never overwritten; a global `core.hooksPath` is refused (the plan says so).
+4. Old hits stay: a history rewrite is never offered (the owner's call). The pre-push hook scans only commits a remote lacks: old hits block only a push to a new remote. Sharing later: `sessions.py privacy share`. Folder of repos: per repo, the workspace repo too.
+
 ## Design phase
 - Offered after Detect, before Apply: one line, skippable.
 - Knowledge core first, on that yes (`knowledge.py setup`); Apply's knowledge item then does the project part only.

@@ -24,8 +24,11 @@
     python sinter.py admin-kit [--out DIR]      a zip an organization's admin reads to approve Sinter's mods
     python sinter.py account-window --name NAME the shortcut line for a second Claude account (INSTALL.md)
     python sinter.py install-doc [--check]      rewrite INSTALL.md's generated block (--check: report drift only)
+    python sinter.py guide [--write | --check]  open guide/index.html in a browser (--write: regenerate it;
+                                              --check: report drift only)
     python sinter.py publish [--apply] [--audit] [--allow-binary PATH]... [--new-top NAME]...   the shared repo: a
                                               snapshot of good minus private notes; plan first
+    python sinter.py publish --repo PROJECT [--apply] [--config-changed]   a shared project's own shared repo
 """
 import sys
 
@@ -48,6 +51,9 @@ from pathlib import Path  # noqa: E402
 os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 
 HERE = Path(__file__).resolve().parent
+# j462: commands that read or write the Claude config folder refuse a relative CLAUDE_CONFIG_DIR; packaging ones never
+CONFIG_COMMANDS = ('install', 'status', 'adopt', 'clear-allow', 'keep-local', 'uninstall', 'rollback', 'copy-plugins',
+                   'packs')
 sys.path.insert(0, str(HERE))
 
 from sinterlib import account_window  # noqa: E402
@@ -60,6 +66,7 @@ from sinterlib import config  # noqa: E402
 from sinterlib import core_pieces  # noqa: E402
 from sinterlib import doctor  # noqa: E402
 from sinterlib import extensions  # noqa: E402
+from sinterlib import guide  # noqa: E402
 from sinterlib import install_doc  # noqa: E402
 from sinterlib import machine_tokens  # noqa: E402
 from sinterlib import migrate_install  # noqa: E402
@@ -73,6 +80,7 @@ from sinterlib import plan as planning  # noqa: E402
 from sinterlib import plugin_copies  # noqa: E402
 from sinterlib import proven  # noqa: E402
 from sinterlib import publish as publishing  # noqa: E402
+from sinterlib import publish_repo  # noqa: E402
 from sinterlib import rollback as rolling  # noqa: E402
 from sinterlib import status as statusing  # noqa: E402
 from sinterlib import uninstall as uninstalling  # noqa: E402
@@ -192,6 +200,10 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
     window.add_argument('--print', action='store_true', required=True, help='print the line (the only action)')
     sub.add_parser('install-doc', help="rewrite INSTALL.md's generated block from the settings and machine lists"
                    ).add_argument('--check', action='store_true', help='report drift and change nothing')
+    guide_mode = sub.add_parser('guide', help='open the guide page in a browser; --write regenerates it'
+                                ).add_mutually_exclusive_group()
+    guide_mode.add_argument('--write', action='store_true', help='regenerate guide/index.html from its sources')
+    guide_mode.add_argument('--check', action='store_true', help='report drift and change nothing')
     publish = sub.add_parser('publish', help='the shared repo: a snapshot of good minus private notes; plan first')
     publish.add_argument('--apply', action='store_true', help='push it, only when every check passed')
     publish.add_argument('--audit', action='store_true', help='check what the shared repo holds; pushes nothing')
@@ -199,6 +211,11 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
                          help='a binary file new or changed since the shared tip that may publish')
     publish.add_argument('--new-top', action='append', default=[], metavar='NAME',
                          help='a top-level entry the shared tip lacks that may publish')
+    publish.add_argument('--repo', metavar='PROJECT',
+                         help="a shared project (privacy share): its source branch to its own shared repo")
+    publish.add_argument('--config-changed', action='store_true',
+                         help="with --repo, from your own terminal: publish after the project's privacy config "
+                              'changed since the last publish')
     migrate = sub.add_parser('migrate', help="an old install's state and settings to the new names; plan first")
     migrate.add_argument('--apply', action='store_true', help='do it: saved copies first, then each step in order')
     migrate.add_argument('--stamp', metavar='ID', help='the migration folder name (default: the time now)')
@@ -213,7 +230,7 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
+def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=None) -> int:
     env = os.environ if env is None else env
     sinter_dir = HERE if sinter_dir is None else sinter_dir
     python_ok = run_python if python_ok is None else python_ok
@@ -232,6 +249,12 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
         return 0
 
     if args.command == 'migrate':  # before _context: an old install's record makes install's context refuse
+        if not (args.rollback is not None or args.end or args.clean or args.verify):  # undo stays open (j462)
+            try:
+                config.require_absolute_config(env)
+            except config.Refusal as error:
+                print(error)
+                return 1
         return migrate_plan.run_cli(args, env, Path(sinter_dir), now)
 
     if args.command == 'account-window':  # prints only: no install context needed
@@ -251,6 +274,19 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
         print(message)
         return code
 
+    if args.command == 'guide':  # a page of the repo: no install context needed; opening writes nothing
+        try:
+            if args.write or args.check:
+                code, message = guide.run(Path(sinter_dir), 'write' if args.write else 'check')
+            else:
+                code, message = guide.open_guide(Path(sinter_dir), env, sys.platform, opener, say=print)
+        except config.Refusal as error:
+            print(error)
+            return 1
+        if message:
+            print(message)
+        return code
+
     if args.command == 'status' and args.brief:
         line = notice.brief_line(sinter_dir, env)
         if line:
@@ -262,6 +298,9 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
     old_line = False  # status, uninstall's plan on an old install: its lines first (OLD_INSTALL_LINE, half runs)
     try:
         choice = config.select_harness(getattr(args, 'harness', None), env)
+        if args.command in CONFIG_COMMANDS and getattr(args, 'harness', None) != config.ANTIGRAVITY:
+            # j462: Claude Code uses it as written; a relative one also hides Claude's record from select_harness
+            config.require_absolute_config(env)
         old = old_install.find(env, choice.name)  # I-6, rev 4.2 I-1: not migrated, or a migrate stopped half way
         if old is not None and old_install.refuses(args.command, getattr(args, 'apply', False)):
             raise config.Refusal(old.refusal(args.command))
@@ -431,7 +470,9 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
         elif args.command == 'publish':  # its own aware UTC time, never the naive `now` above
             code, lines = publishing.run(sinter_dir, env, apply=args.apply, audit=args.audit,
                                          canary=_canary(sinter_dir, env, choice), allow_binary=args.allow_binary,
-                                         new_top=args.new_top, now=datetime.now(timezone.utc))
+                                         new_top=args.new_top, now=datetime.now(timezone.utc),
+                                         repo=publish_repo.repo_path(args.repo, env) if args.repo else None,
+                                         config_changed=args.config_changed)
             failed = code != 0
         elif args.command == 'adopt':
             context = _context(sinter_dir, env, record, None, harness=choice)

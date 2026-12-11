@@ -27,6 +27,7 @@ from sessions_files import load_session_files
 from sessions_land_state import LandError, common_dir, land_lock, run_git
 from sessions_pi_state import (ENDED_STATES, RUN, RUNS_FOLDER, RunView, append_ledger, commit_identity, read_ledger,
                                read_run, reconcile, runs, start_lock, write_record)
+from sessions_pi_private import clean_private
 from sessions_store import sanitize
 
 VERDICTS = ('accepted', 'rejected')
@@ -81,8 +82,8 @@ UNCHECKED_MERGE = ('UNCHECKED_MERGE {target} now holds merge commit {after}, who
                    'landed).')
 LEFT_CHANGED = 'Main tree {repo} left changed by a failed merge of {branch}: stop for the user. git status:'
 LANDED = 'LANDED {run}: {branch} merged into {target} ({how}) at {commit}.'
-HOOK_REFUSED = ("HOOK_REFUSED {branch}: the project's commit-msg hook refused commit {commit} ({detail}); {target} "
-                'unchanged. Its message comes from the job title: fix the title, then run the work again.')
+HOOK_REFUSED = ("HOOK_REFUSED {branch}: the project's commit-msg hook or privacy scan refused commit {commit} "
+                '({detail}); {target} unchanged. Its message comes from the job title: fix it or the work, run again.')
 UNLANDED = ('UNLANDED {runs}: accepted and not landed. pi land first; only the user\'s terminal drops accepted work '
             '(pi clean {run} --force).')
 UNJUDGED = ('UNJUDGED {runs}: ended, no verdict yet. Its dispatcher reviews it (pi verdict) or cleans it; only the '
@@ -546,6 +547,9 @@ def _land(state: Path, run: str, record: Mapping[str, Any], main: Path, where: t
         print(IDENTITY.format(run=run, sha=stranger[0], who=stranger[1], expected=_who(*commit_identity(record))))
         return REFUSED
     refused = _hook_refusal(main, before, tip)
+    if refused is None:  # D8(3): privacy mode scans each incoming commit; lazy: mode-off never loads privacy modules
+        from privacy_landing import incoming_refusal
+        refused = incoming_refusal(main, before, tip)
     if refused is not None:
         print(HOOK_REFUSED.format(branch=branch, commit=refused[0], detail=refused[1], target=target))
         return REFUSED
@@ -775,6 +779,7 @@ def _clean(state: Path, run: str, force: bool, caller: Collection[str], now: dat
     for path in _transcripts(state, view.record, run):
         path.unlink()
         removed.append(f'transcript {path.name}')
+    removed += clean_private(state, run)  # D23: a private run's run folder, agent dir and private config
     for other in group:
         tests = state / RUNS_FOLDER / f'{other.run}.tests'
         if os.path.lexists(tests):

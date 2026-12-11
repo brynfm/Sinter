@@ -12,7 +12,8 @@ name), `piModel` (Pi's provider/id), `provider`, `thinking`, `tier`, `clone`, `b
 STATE/sessions), `resume` (first round resumes that session). It adds: `runnerPid`, `runnerStart`, `view`, `state`,
 `started`, `ended`, `reason`, `rounds`, `turns`, `tokens`, `costUsd` (every message_end), `costCheck`, `testExit`,
 `testOutput`, `piExit`, `commit`, `report`. Files beside the record: `<run>.guard.json`, `.stop` (pi stop), `.pi.txt`
-(Pi's stderr), `.test.txt`, `.fix-<n>.md`, `.report.md`.
+(Pi's stderr), `.test.txt`, `.fix-<n>.md`, `.report.md`. A private run (record `private`, j277 D23): its own class,
+sessions_pi_private_runner, through the seams of `_Runner.pi_round` (PF11).
 Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
@@ -53,6 +54,8 @@ PI_DIR = Path(__file__).resolve().parent / 'pi'
 GUARD_TS = PI_DIR / 'sinter-guard.ts'
 GUARD_PY = PI_DIR / 'guard_pi.py'
 WORKER_MD = PI_DIR / 'worker.md'
+PRIVATE_WORKER_MD = PI_DIR / 'private-worker.md'  # j277 D23: a private run's system prompt
+PRIVATE_FAILED = 'worker-failed'  # = sessions_pi_private REASONS value: a private record's reason is an enum only
 PI_PACKAGE_NAME = '@earendil-works/pi-coding-agent'
 PI_LEAST = (1, 7, 0)  # spec: Pi >= 1.7.0, major 1
 WORKER_TOOLS = 'read,grep,find,ls,edit,write'
@@ -157,6 +160,11 @@ def _pi_entry() -> list[str]:
 def pi_argv(record: dict[str, Any], resume: bool, prompt_file: Path) -> list[str]:
     """Pi's flags (spec D3), all explicit: only the Sinter guard extension (-ne -e), no skills, prompts, themes, MCP or
     approvals; the six file tools (read-only: four); the prompt as an @file."""
+    if record.get('private'):  # j277 T1 (a): the gated model file's agent dir, no session file; PF17: no context files
+        return ['--mode', 'json', '-p', '--model', record['piModel'], '--thinking', record['thinking'],
+                '--agent-dir', str(record['agentDir']), '--no-session', '-nc', '-ne', '-e', str(GUARD_TS), '-ns', '-np',
+                '--no-themes', '--no-mcp', '-na', '--append-system-prompt', str(PRIVATE_WORKER_MD), '--tools',
+                WORKER_TOOLS, f'@{prompt_file}']
     session = record.get('session') or f'sinter-{record["run"]}'
     tools = READ_ONLY_TOOLS if record.get('readOnly') else WORKER_TOOLS
     return ['--mode', 'json', '-p', '--model', record['piModel'], '--thinking', record['thinking'],
@@ -169,13 +177,18 @@ def _inside(path: Path, folder: Path) -> bool:
     return os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(os.path.abspath(folder)) + os.sep)
 
 
-def write_guard_config(state: Path, run: str, python: str, clone: Path, brief: Path) -> Path:
-    """runs/<run>.guard.json for pi/sinter-guard.ts (spec D5): {python, guard, clone, brief}, absolute, none inside the
-    clone (Pi's tools reach only the clone). Rewritten before every Pi round [m6]."""
+def write_guard_config(state: Path, run: str, python: str, clone: Path, brief: Path,
+                       private: Path | None = None) -> Path:
+    """runs/<run>.guard.json for pi/sinter-guard.ts (spec D5): {python, guard, clone, brief} (+ `private`, a private
+    run's runs/<run>.private.json: j277 S6), absolute, none inside the clone (the worker writes there). Rewritten before
+    every Pi round [m6]."""
     path = state / RUNS_FOLDER / f'{run}.guard.json'
     data = {'python': os.path.abspath(python), 'guard': str(GUARD_PY), 'clone': os.path.abspath(clone),
             'brief': os.path.abspath(brief)}
-    for named in (path, Path(data['brief']), GUARD_PY, Path(data['python'])):
+    if private is not None:
+        data['private'] = os.path.abspath(private)
+    for named in (path, *(Path(data[key]) for key in ('brief', 'private') if key in data), GUARD_PY,
+                  Path(data['python'])):
         if _inside(named, clone):
             raise ValueError(f'{named} is inside the clone {clone}')
     _write_atomic(path, json.dumps(data, indent=2) + '\n')
@@ -405,15 +418,19 @@ class _Runner:
         self.record.update({'state': 'running', 'runnerPid': os.getpid(), 'runnerStart': process_creation_time(os.getpid()),
                             'view': pid_view(), 'started': _stamp(), 'rounds': 0, 'turns': 0,
                             'tokens': dict(self.tally.tokens), 'costUsd': 0.0})
-        self.record.setdefault('session', f'sinter-{self.run}')
-        self.record.setdefault('sessionDir', str(self.state / 'sessions'))
+        for key, value in self.session_defaults().items():
+            self.record.setdefault(key, value)
         write_record(self.state, self.run, self.record)
         append_ledger(self.state, {'kind': 'start', 'run': self.run, **self.ledger_fields()})
+
+    def session_defaults(self) -> dict[str, str]:
+        return {'session': f'sinter-{self.run}', 'sessionDir': str(self.state / 'sessions')}
 
     def ledger_fields(self) -> dict[str, Any]:
         return {key: self.record.get(key) for key in ('job', 'project', 'model', 'provider', 'tier')}
 
-    def loop(self) -> tuple[str, str]:
+    def budget_start(self) -> tuple[str, str] | None:
+        """Before the first round: the provider's budget (none -> its failure), the clock, spend and caps."""
         provider, models = str(self.record.get('provider')), load_models(self.state)
         self.budget, self.billed = models.budgets.get(provider), api_billed(provider, models)
         if self.budget is None:
@@ -422,6 +439,13 @@ class _Runner:
         self.session_base = self.session_cost()
         self.refresh_spend()
         self.check(time.monotonic(), idle=False)
+        return None
+
+    def loop(self) -> tuple[str, str]:
+        refused = self.budget_start()
+        if refused is not None:
+            return refused
+        assert self.budget is not None
         resume, prompt, fixes = bool(self.record.get('resume')), Path(self.record['brief']), 0
         while True:
             self.pi_round(resume, prompt)
@@ -476,20 +500,40 @@ class _Runner:
         with contextlib.suppress(PermissionError):
             write_record(self.state, self.run, self.record)
 
+    # seams of pi_round (PF11): a private run overrides them
+    def guard_private(self) -> None:
+        """A check before each Pi start; raises _Ended, nothing started. A clone run has none."""
+
+    def guard_private_file(self) -> Path | None:
+        """The guard's --private config (j277 S6); a clone run has none."""
+        return None
+
+    def pi_files(self) -> tuple[Path, ...]:
+        return (WORKER_MD, GUARD_TS, GUARD_PY)
+
+    def pi_cwd(self) -> Path:
+        return Path(self.record['clone'])
+
+    def error_sink(self) -> contextlib.AbstractContextManager[Any]:
+        """Pi's stderr: appended to `<run>.pi.txt`."""
+        return open(self.file('pi.txt'), 'ab')
+
     def pi_round(self, resume: bool, prompt: Path) -> None:
-        missing = [str(path) for path in (WORKER_MD, GUARD_TS, GUARD_PY) if not path.is_file()]
+        self.guard_private()
+        missing = [str(path) for path in self.pi_files() if not path.is_file()]
         if missing:
             raise _Ended('failed', PI_FILES_MISSING.format(paths=', '.join(missing)))
-        clone = Path(self.record['clone'])
-        write_guard_config(self.state, self.run, sys.executable, clone, Path(self.record['brief']))
+        cwd = self.pi_cwd()
+        write_guard_config(self.state, self.run, sys.executable, cwd, Path(self.record['brief']),
+                           self.guard_private_file())
         self.record['rounds'] = int(self.record.get('rounds') or 0) + 1
         self.write_live()
         tally = self.tally
         tally.settled, tally.aborted, tally.stop_reason, tally.guard_failures_in_row = False, False, None, 0
         tally.last_event_at = time.monotonic()
         argv = [*_pi_entry(), *pi_argv(self.record, resume, prompt)]
-        with open(self.file('pi.txt'), 'ab') as errors:
-            process = subprocess.Popen(argv, cwd=clone, env=self.pi_env(), stdin=subprocess.DEVNULL,
+        with self.error_sink() as errors:
+            process = subprocess.Popen(argv, cwd=cwd, env=self.pi_env(), stdin=subprocess.DEVNULL,
                                        stdout=subprocess.PIPE, stderr=errors, creationflags=_NO_WINDOW, preexec_fn=self.preexec)
         try:
             self.read_events(process)
@@ -631,7 +675,12 @@ def run(state: Path, run: str) -> NoReturn:
     try:
         marks.append(hold_runner_mark())
         job = assign_self_to_new_job()
-        code = _Runner(state, run).go()
+        view = read_run(state, run)
+        runner_type: type[_Runner] = _Runner
+        if view is not None and view.record.get('private'):
+            import sessions_pi_private_runner  # lazy: it imports this module
+            runner_type = sessions_pi_private_runner.PrivateRunner
+        code = runner_type(state, run).go()  # go() reads the record again
     except Exception as error:  # noqa: BLE001 - setup failed before the loop: the record says so
         with contextlib.suppress(Exception):
             _setup_failed(state, run, RUNNER_ERROR.format(detail=_cut(f'{type(error).__name__}: {error}')))
@@ -646,6 +695,7 @@ def _setup_failed(state: Path, run: str, reason: str) -> None:
     if view is None or view.record.get('state') != 'starting' or 'runnerPid' in view.record:
         return
     if claim_start(state, run):
+        reason = PRIVATE_FAILED if view.record.get('private') else reason
         write_record(state, run, {**view.record, 'state': 'failed', 'reason': reason, 'ended': _stamp()})
 
 

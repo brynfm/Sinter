@@ -79,6 +79,7 @@ export const live = {
   statusLineRunning: false,
   statusLineAgain: false, // asked for while a run was under way: one more run after it
   asked: null as string | null, // the question this mod last made the stuck line, for `asked --answered`
+  typedAt: null as number | null, // j377 R1: the user's last typed prompt here (typedByPerson), the dialog check's --typed-at
   askQueue: [] as string[][], // `asked` runs waiting, in order: a clear never overtakes its set
   asking: false,
   // F14: `usage` runs off the measure hook's path, one at a time; a reading measured meanwhile waits, the newest kept.

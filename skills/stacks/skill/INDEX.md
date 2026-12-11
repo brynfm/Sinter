@@ -1,5 +1,7 @@
 # Stacks index
 
+Sessions run `stacks.py index` (organisation entries and hides included); this file lists the shipped entries only.
+
 ## web
 
 - [local-data-web-app](stacks/local-data-web-app.md) stack, proven: Python + Dash app served on localhost: data, charts, tables, one user on own machine.

@@ -8,6 +8,7 @@ Every other module runs as before. This file holds no product name token: the re
 from __future__ import annotations
 
 import contextlib
+import importlib
 import os
 import re
 import shlex
@@ -20,7 +21,9 @@ from pathlib import Path
 import pytest
 
 CONFINED_PREFIXES = ('test_migrate', 'test_rename_map', 'test_old_names', 'test_stub', 'test_window_',
-                     'test_rehearsal_seam')
+                     'test_rehearsal_seam', 'test_publish_scanner', 'test_publish_repo', 'test_publish_metadata')
+NO_PROCESS_LIST_PREFIXES = ('test_publish_repo', 'test_publish_metadata')  # --config-changed's terminal gate (P5)
+SESSIONS_SKILL = Path(__file__).resolve().parent.parent / 'skills' / 'sessions' / 'skill'
 ROOT_VARIABLES = ('CLAUDE_CONFIG_DIR', 'USERPROFILE', 'HOME', 'LOCALAPPDATA', 'APPDATA')
 REFUSED_PROGRAMS = frozenset({'claude', 'code', 'code-insiders', 'agy', 'antigravity', 'schtasks'})
 SHELLS = frozenset({'cmd', 'powershell', 'pwsh', 'sh', 'bash', 'zsh', 'dash'})  # their arguments are command text
@@ -234,6 +237,18 @@ def confine_roots(request, monkeypatch, tmp_path_factory, font_registry):
     from helpers import env_prefixes  # here: only confined modules read the product's prefixes
     with confined(monkeypatch, tmp_path_factory.mktemp('confined'), font_registry, env_prefixes()) as roots:
         yield roots
+
+
+@pytest.fixture(autouse=True)
+def no_process_list(request, monkeypatch):
+    """NO_PROCESS_LIST_PREFIXES modules: `sessions_directory._process_rows` reads none (unreadable -> the env test
+    alone), never the machine's process list; a test sets its own rows."""
+    if not request.path.name.startswith(NO_PROCESS_LIST_PREFIXES):
+        return
+    folder = str(SESSIONS_SKILL)  # last on sys.path, as the publish loader puts it: the one module object
+    if folder not in sys.path:
+        sys.path.append(folder)
+    monkeypatch.setattr(importlib.import_module('sessions_directory'), '_process_rows', lambda: None)
 
 
 @pytest.fixture

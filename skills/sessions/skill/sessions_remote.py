@@ -7,11 +7,11 @@ from __future__ import annotations
 import dataclasses
 import json
 from collections.abc import Callable, Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import _cut, NOT_SET_UP, process_state, Refusal, State, _stamp
+from sessions_base import ACTIVE_MINUTES, _cut, NOT_SET_UP, _parse_moment, process_state, Refusal, State, _stamp
 from sessions_files import (Ask, asks_on_user, DIALOG_MARK, group_asks, load_session_files, SessionFile, _reading,
                             _writing)
 from sessions_coordination import (Coordinator, _holds_role, holder_record, holder_running, _pause_text,
@@ -20,15 +20,16 @@ from sessions_background import is_working
 from sessions_directory import build_directory, Caller, Directory, find_caller, _mine, Row
 from sessions_day import _as_coordinator, _day_text, _started_today
 
+# j377 N3: one text each for both causes (not typed lately, remote in force); the owner-only list lives in the rule.
 DENY_SESSION = (
-    'The user is away (remote mode): no question dialogs. Post it instead: sessions.py ask --why "<the question, one '
-    'line>" --detail "<the options, one per line>" (add --at-pc if it needs the PC: an image, a mockup, a hands-on test, '
-    'or a push, history, settings, CLAUDE.md or memory). Then carry on with other work or end your turn; the answer '
-    "comes as a message telling you to run sessions.py ask --answer <id> (an --at-pc one waits for the user's "
-    'return).')
-DENY_AGENT = ('The user is away (remote mode): no question dialogs. Put the question and its options in your report '
-              'to your caller, and finish what you can without it.')
+    'No question dialog now (the user has not typed in this window lately, or is away): file it: sessions.py ask --why '
+    '"<the question, one line>" --detail "<the options, one per line>" (an owner-only item, or one needing the PC: add '
+    '--at-pc), then end your turn. The answer comes in this window, or as a message telling you to run sessions.py ask '
+    '--answer <id> (an --at-pc one waits for the user at the PC).')
+DENY_AGENT = ('No question dialog now (the user has not typed in this window lately, or is away). Put the question and '
+              'its options in your report to your caller, and finish what you can without it.')
 NOT_REMOTE = 'Not remote: ask in your window.'
+HOLD_OPEN = 'The user typed here lately: ask in your window.'
 # A change of state starts its line so; the coordinator mod toasts on ON_PREFIX (j152; tests/test_remote_prefix.py
 # holds its copy equal). Keep them exact.
 ON_PREFIX = 'Remote on:'
@@ -101,14 +102,31 @@ def is_holder(caller: Caller, coordinator: Coordinator,
     return _holds_role(caller.session_id, mine, coordinator)
 
 
+def _exempt(caller: Caller, state_of: Callable[[int, int | None], State]) -> bool:
+    """Never denied by either gate: project not set up, no coordinator, or the caller is (or may be) it."""
+    if not caller.set_up:
+        return True
+    coordinator = project_coordinator(caller.root)
+    return coordinator is None or is_holder(caller, coordinator, state_of) is not False
+
+
 def _denial(root: Path, env: Mapping[str, str], agent: bool,
             state_of: Callable[[int, int | None], State]) -> str | None:
     """The deny text when remote is in force and the caller is surely not the coordinator, else None."""
     caller = find_caller(root, env)
-    if not caller.set_up or not in_force(caller, state_of):
+    # set_up before in_force: in_force reads the project's stores
+    if not caller.set_up or not in_force(caller, state_of) or _exempt(caller, state_of):
         return None
-    coordinator = project_coordinator(caller.root)
-    if coordinator is None or is_holder(caller, coordinator, state_of) is not False:
+    return DENY_AGENT if agent else DENY_SESSION
+
+
+def _hold_denial(root: Path, env: Mapping[str, str], agent: bool, typed_at: datetime | None, now: datetime,
+                 state_of: Callable[[int, int | None], State]) -> str | None:
+    """The mod's dialog gate (j377 R1): the deny text unless the user typed in this window within ACTIVE_MINUTES (a
+    stamp after now opens: two clocks). Remote never read; same exemptions as `_denial`."""
+    if _exempt(find_caller(root, env), state_of):
+        return None
+    if typed_at is not None and now - typed_at <= timedelta(minutes=ACTIVE_MINUTES):
         return None
     return DENY_AGENT if agent else DENY_SESSION
 
@@ -320,11 +338,12 @@ def _buzz(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[
 
 
 def run_remote(root: Path, env: Mapping[str, str], now: datetime, action: str | None, check: bool = False,
-               agent: bool = False, hook: str | None = None, buzz: bool = False,
-               state_of: Callable[[int, int | None], State] = process_state) -> int:
+               agent: bool = False, hook: str | None = None, buzz: bool = False, hold: bool = False,
+               typed_at: str | None = None, state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`remote`: on|off (the coordinator; the coordinator mod runs `on` as the phone attaches); --check (a
-    session before a dialog: exit 0 and the text to follow while in force, else exit 1); --hook (PreToolUse input as
-    `hook`; always exit 0); --buzz (the coordinator: what is new for the phone); no action: the phone list."""
+    session before a dialog: exit 0 and the text to follow while in force, else exit 1); --check --hold (the mod:
+    the same, held unless typed lately, `typed_at`); --hook (PreToolUse input as `hook`; always exit 0); --buzz (the
+    coordinator: what is new for the phone); no action: the phone list."""
     if action is not None and (check or buzz or hook is not None):
         raise Refusal('remote on|off takes no --check, --hook or --buzz.')
     if hook is not None:
@@ -335,6 +354,17 @@ def run_remote(root: Path, env: Mapping[str, str], now: datetime, action: str | 
         return 0
     if agent and not check:
         raise Refusal('--agent goes with --check.')
+    if hold and not check:
+        raise Refusal('--hold goes with --check.')
+    if typed_at is not None and not hold:
+        raise Refusal('--typed-at goes with --hold.')
+    if hold:
+        try:
+            reason = _hold_denial(root, env, agent, _parse_moment(typed_at), now, state_of)
+        except Exception:  # noqa: BLE001 - a check never blocks: any error opens the dialog
+            reason = None
+        print(reason or HOLD_OPEN)
+        return 0 if reason else 1
     if check:
         try:
             reason = _denial(root, env, agent, state_of)

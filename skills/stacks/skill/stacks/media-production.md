@@ -42,6 +42,7 @@ description: Trailers, stills and carousels for a project's audience: shots as d
 - website skill (suggested): honest captions and any page work.
 - humanizer skill (suggested): captions, titles, descriptions.
 - toolbox skill (suggested): ffmpeg install on the user's yes.
+- OpenMontage via the toolbox skill (suggested): a video made by agents (trailer, explainer, short) in its own folder beside the project; paid providers only on the user's yes.
 
 ## Proven by
 

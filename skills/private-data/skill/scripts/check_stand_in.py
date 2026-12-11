@@ -1,8 +1,9 @@
-"""Accept a workbook only when it is a stand-in made by the stand-in maker.
+"""Accept a workbook only when it is a stand-in made by the stand-in maker or the Pi generator (a private run, D24).
 
 Usage: python check_stand_in.py <file>
-Exit 0: `Stand-in from maker <version>.` Exit 1: one fixed line. Nothing from the file is ever printed.
-Marker: first sheet is `_about`, A1 = MARKER, A2 = `Maker version: <n>.<n>.<n>`.
+Exit 0: `Stand-in from maker <version>.` or `Stand-in from Pi generator <version>.` Exit 1: one fixed line. Nothing
+from the file is ever printed.
+Marker: first sheet is `_about`, A1 = MARKER, A2 = `Maker version: <n>.<n>.<n>` or `Pi generator version: <n>.<n>.<n>`.
 """
 
 import posixpath
@@ -18,7 +19,8 @@ MAX_PART_BYTES = 50 * 1024 * 1024  # by ZipInfo.file_size, before any read; the 
 MAX_PARTS = 2000
 MAX_TOTAL_BYTES = 200 * 1024 * 1024  # declared sizes of all parts together
 MAX_TEXT_CHARS = 200  # a cell read here: longer is never a marker
-VERSION_LINE = re.compile(r'Maker version: ([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})')  # bounded: the number is printed
+VERSION_LINE = re.compile(r'(Maker|Pi generator) version: ([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})')  # printed: bounded
+MAKERS = {'Maker': 'maker', 'Pi generator': 'Pi generator'}  # A2's maker id -> its name in the accept line
 SHARED_INDEX = re.compile(r'[0-9]{1,9}')  # plain digits: no sign, no space, so no index from the end
 MAIN = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
 RELATIONSHIPS = '{http://schemas.openxmlformats.org/package/2006/relationships}'
@@ -142,7 +144,7 @@ def check(path: Path) -> tuple[int, str]:
         found = VERSION_LINE.fullmatch(version_text)
         if found is None:
             raise Refused
-        return 0, f'Stand-in from maker {found.group(1)}.'
+        return 0, f'Stand-in from {MAKERS[found.group(1)]} {found.group(2)}.'
     except Exception:  # every failure, hostile or plain, is the same refusal
         return 1, REFUSED
 

@@ -4,7 +4,7 @@
     "pins": {
       "rules/testing.md": "8c7a387c9833db07cd1a7640acd0072b5b8f450c878c22a85d4f1f61763b00ce",
       "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-      "rules/working-with-the-user.md": "3fcfb34ec17a3be02e90ba9adde2a0d35dc41c3682481351be48fa896e4f7cfc",
+      "rules/working-with-the-user.md": "8d15d2f88e203101881e90f5caf30d618afcebca0ffb93b96cce30834fc13221",
       "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77"
     }
   },
@@ -155,8 +155,8 @@
       "variant": "chat/skills/stacks/SKILL.md",
       "variant_of": "skills/stacks/skill/SKILL.md",
       "pins": {
-        "skills/stacks/skill/SKILL.md": "4e28689fcfd279c2622956889d2f35e62cc11b45e40f8c1bd714a5a2a4735264",
-        "skills/stacks/skill/choose.md": "c0e02c5e44d49397616bdc3a813fbeff7150830c464a03002b3caaa4b4072a43",
+        "skills/stacks/skill/SKILL.md": "199acaef521742a9bb1e60139a72e965a6e30e8dfa012d379d2d1de26a0a9d2e",
+        "skills/stacks/skill/choose.md": "0df86e6644e25d368a5df97035f79ac99b346a7bb426ea497f360a05c26fccd4",
         "skills/stacks/skill/pieces/ci-pipelines.md": "a1e6a99d83b91b91212c5497f39535f975cf998267f3bd071602002fb8ea09b4",
         "skills/stacks/skill/pieces/python.md": "d08e251980334bf342339178d61d38716a7bc680a95a907089e6d79c623a29e1",
         "skills/stacks/skill/stacks/public-web-site.md": "93815d0d868f0465e43b1856533734034766cbad5d2d969b2304353cec0ae9ef",
@@ -170,7 +170,7 @@
         "skills/stacks/skill/pieces/pwa.md": "90a5643e967c55da4f140ec5db52ca2a191356dee1a230d23fc5c27afa4a75f0",
         "skills/stacks/skill/pieces/electron.md": "8c6befb62eb009840525253cb74fbdf69b5a1577c11d4d03bee80245aff7feba",
         "skills/stacks/skill/pieces/nextjs.md": "ec62e58fb9bdfae6f8c8d317dc0ac6607ae1867e3e8db4d5fbdf23b894f4acb4",
-        "skills/stacks/skill/stacks/media-production.md": "49a742cea31f39e790cee1be7aca6f421bf58f8bc4a233729de7eac7146f49bd"
+        "skills/stacks/skill/stacks/media-production.md": "97d70116bfe2a9e706cee55b22330210aa4a75ab45a34ee81dc68c7231953df7"
       },
       "files": [
         {
@@ -200,6 +200,16 @@
           "why": "the catalogue owner's step, in Sinter's own session"
         },
         {
+          "source": "skills/stacks/skill/stacks_rules.py",
+          "action": "drop",
+          "why": "entry rules for Sinter's tests and the org-folder script (stacks.py): chat has neither"
+        },
+        {
+          "source": "skills/stacks/skill/stacks.py",
+          "action": "drop",
+          "why": "merges an organisation folder from env or the machine list: a chat Project has no shell, env or config folder"
+        },
+        {
           "source": "skills/stacks/skill/stacks/claude-tooling.md",
           "action": "drop",
           "why": "tools for Claude Code sessions: the catalogue owner's own tooling, not a stack for the reader's project"
@@ -220,7 +230,7 @@
           "path": "stacks/media-production.md",
           "source": "skills/stacks/skill/stacks/media-production.md",
           "action": "chat",
-          "why": "Sessions section and the Tools line naming the toolbox cut",
+          "why": "Sessions section and the Tools lines naming the toolbox cut",
           "surface": "both"
         },
         {
@@ -794,7 +804,7 @@
       "variant": "chat/skills/new-project/SKILL.md",
       "variant_of": "skills/new-project/skill/SKILL.md",
       "pins": {
-        "skills/new-project/skill/SKILL.md": "a7f60b79d820dd8ad58810bb76f44b16b6f3f0e0c277166d8843455316c51f70",
+        "skills/new-project/skill/SKILL.md": "0911e0850dec48dc2b72fcf199da11e4fa19dc08da9c0fdfe3f60bdcb4f9fff2",
         "skills/new-project/skill/templates/CLAUDE.md": "7495312739b811b12b08fe2770abf9aae8643581bb2c85e3086858eb33f64049",
         "rules/compact-instructions.md": "c716bfb1d4b4978b4487e49843bf3d73d79cfed9d553526e7875d530f27993d1"
       },
@@ -1006,10 +1016,10 @@
       "variant_of": "rules/working-with-the-user.md",
       "pins": {
         "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-        "rules/working-with-the-user.md": "3fcfb34ec17a3be02e90ba9adde2a0d35dc41c3682481351be48fa896e4f7cfc",
+        "rules/working-with-the-user.md": "8d15d2f88e203101881e90f5caf30d618afcebca0ffb93b96cce30834fc13221",
         "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77",
         "rules/testing.md": "8c7a387c9833db07cd1a7640acd0072b5b8f450c878c22a85d4f1f61763b00ce",
-        "rules/budget.md": "5e99bbeadfe9f4c619e190471679cdba946c6aa6f7b4541ddfde20953b6ba146",
+        "rules/budget.md": "3e9096a15930dd5462dfcce2a1f9acf3901fc414ed587c2bbdbea7892deeab87",
         "rules/attribution.md": "f0aa7dd1647743e34546a41e227b27806f3d5ca438bd255dd5ed82ea05a5345d"
       }
     },
@@ -2022,7 +2032,7 @@
       "variant": "chat/skills/private-data/SKILL.md",
       "variant_of": "skills/private-data/skill/SKILL.md",
       "pins": {
-        "skills/private-data/skill/SKILL.md": "7388b74e60687c3ed9b710da84682b5e4960698332dbeabc0aa3022b59f92881"
+        "skills/private-data/skill/SKILL.md": "4fab31ad71ce8710bf486c405b842d67d577561f3c43f4de232a38cbe6ac62eb"
       },
       "needs": [
         "stacks"
@@ -2057,6 +2067,11 @@
           "path": "LICENSE-sheetjs.txt",
           "source": "third-party/sheetjs/LICENSE",
           "action": "copy"
+        },
+        {
+          "source": "skills/private-data/skill/pi-route.md",
+          "action": "drop",
+          "why": "rule 2's exception for a local Pi model (sessions.py pi run --private): no Pi in chat, so rule 2 stays whole there"
         }
       ]
     },
