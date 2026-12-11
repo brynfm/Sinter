@@ -23,7 +23,7 @@ PREFIX = 'PFX'
 WAKE_TEXT = f'Sinter: new work or a message for you: run `{PREFIX} pi session inbox`'
 UNAVAILABLE = 'Sinter session hook unavailable'
 HOOK_GONE = 'Sinter session hook missing: restart Pi; if it stays, run `python sinter.py install --apply`.'
-PI_VERSION = '1.7.3'  # the fake Pi package's VERSION
+PI_VERSION = '1.9.2'  # the fake Pi package's VERSION
 needs_node = pytest.mark.skipif(NODE is None, reason='no node on PATH')
 
 FAKE_HOOK = '''import json
@@ -993,6 +993,60 @@ def test_no_model_route(tmp_path):
     assert out['tools'] == [] and out['commands'] == [['sinter-join']]
     assert pi.spawned() == []
     assert out['notices'] == []
+
+
+BRIEFING = {'instance': 0, 'message': {'customType': 'sinter', 'content': 'B', 'display': True},
+            'options': {'deliverAs': 'nextTurn'}}
+
+
+@needs_node
+def test_join_arms_the_wake_watch(tmp_path):
+    """j469 F2 (live N6): a join is a command, no run settles after it: the join asks the hook (`heartbeat`, which
+    keeps the board's busy flag) and arms the watch at once, so a grant's wake reaches the idle session."""
+    pi = JoinPi(tmp_path, {'stdout': 'B', 'exit': 0})
+    steps = [start(), command('r'), pi.plant(), wait_for(2), pi.exists()]
+    out = pi.run(steps, {'start': pi.reply(), 'heartbeat': pi.reply(bound=True)})
+    assert out['sent'] == [BRIEFING, wake_message()]
+    assert out['results'][-1] == {'exists': False}
+    assert out['watches'] == [{'path': str(pi.wake_folder), 'closed': False}]
+    assert [call[0] for call in pi.calls()] == ['start', 'heartbeat']
+
+
+@needs_node
+def test_join_takes_a_waiting_wake(tmp_path):
+    """j469 F2: a wake left before the join (a grant while unbound): taken at the join, a turn only when work waits."""
+    pi = JoinPi(tmp_path / 'pending', {'stdout': 'B', 'exit': 0})
+    pi.wake.write_text('x', encoding='utf-8')
+    out = pi.run([start(), command('r'), pi.exists()],
+                 {'start': pi.reply(), 'heartbeat': pi.reply(bound=True, pending=True)})
+    assert out['sent'] == [BRIEFING, wake_message()] and out['results'][-1] == {'exists': False}
+    idle = JoinPi(tmp_path / 'idle', {'stdout': 'B', 'exit': 0})
+    idle.wake.write_text('x', encoding='utf-8')
+    out = idle.run([start(), command('r'), idle.exists()], {'start': idle.reply(), 'heartbeat': idle.reply(bound=True)})
+    assert out['sent'] == [BRIEFING] and out['results'][-1] == {'exists': False}
+
+
+@needs_node
+def test_join_line_steers_a_running_run(tmp_path):
+    """j469 review M2: the join's heartbeat line (wind-down, once a run: the hook marks it told) steers a running run,
+    as turn_end's does; idle, it waits for the next turn."""
+    idle = JoinPi(tmp_path / 'idle', {'stdout': 'B', 'exit': 0})
+    scripted = {'start': idle.reply(), 'heartbeat': idle.reply(bound=True, lines=('W',))}
+    out = idle.run([start(), command('r')], scripted)
+    line = {'instance': 0, 'message': {'customType': 'sinter', 'content': 'W', 'display': True}}
+    assert out['sent'] == [BRIEFING, {**line, 'options': {'deliverAs': 'nextTurn'}}]
+    busy = JoinPi(tmp_path / 'busy', {'stdout': 'B', 'exit': 0})
+    scripted = {'start': busy.reply(), 'turn': busy.reply(), 'heartbeat': busy.reply(bound=True, lines=('W',))}
+    out = busy.run([start(), turn(), command('r')], scripted)
+    assert out['sent'] == [BRIEFING, {**line, 'options': {'deliverAs': 'steer'}}]
+
+
+@needs_node
+def test_refused_join_asks_no_hook(tmp_path):
+    """j469 F2: a refused join binds nothing: no hook call, no watch."""
+    pi = JoinPi(tmp_path, {'stderr': 'no', 'exit': 1})
+    out = pi.run([start(), command('r')], {'start': pi.reply(), 'heartbeat': pi.reply(bound=True)})
+    assert [call[0] for call in pi.calls()] == ['start'] and out['watches'] == []
 
 
 def test_join_timeout_pinned():
