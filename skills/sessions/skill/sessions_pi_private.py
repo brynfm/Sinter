@@ -369,7 +369,7 @@ class PrivateRunPrep:
         path = config_path(state, run)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
-        return {}
+        return {'agentDir': str(agent_dir)}  # the record's `where`: pi_argv's --agent-dir (PF11)
 
     def started_line(self, run: str, model: str, tier: str, where: dict[str, Any]) -> str:
         return f'{run}: Pi private run started ({model}, {tier}, --want {self.args.want}).'

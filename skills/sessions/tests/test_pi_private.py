@@ -249,8 +249,8 @@ def test_model_file_outside_run_folder_and_hashed(tmp_path, deny_settings):
     assert json.loads(path.read_text(encoding='utf-8')) == gated.provider_object
     prep = private.PrivateRunPrep(gated, private_args(source, out=str(tmp_path / 'out')))
     prep.check(state(), None)
-    assert prep.prepare(state(), 'j7-1') == {}
     run_folder, agent = state() / 'private' / 'j7-1', state() / 'private' / 'j7-1.agent'
+    assert prep.prepare(state(), 'j7-1') == {'agentDir': str(agent)}  # PF11: pi_argv reads it from the record
     assert run_folder.is_dir() and list(run_folder.iterdir()) == []
     assert run_folder not in (agent / 'models.json').parents and (agent / 'models.json').is_file()
     config = json.loads((state() / 'runs' / 'j7-1.private.json').read_text(encoding='utf-8'))

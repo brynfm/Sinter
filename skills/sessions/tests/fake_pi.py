@@ -3,7 +3,7 @@
 argv: `fake_pi.py SCRIPT <Pi's own args>`. SCRIPT (JSON; FAKE_PI_SCRIPT in the plan: a file path, since the runner
 hands Pi only its env allowlist) = {"rounds": [[step, ...], ...]}: each start takes the next round (`SCRIPT.index`
 counts them), so a resumed run (`--session`) gets its own steps. Each start appends one line to `SCRIPT.calls.jsonl`:
-argv, cwd, the env keys it got. Steps, in order:
+argv, cwd, the env keys it got, the text of `<--agent-dir>/models.json` (None without one). Steps, in order:
   {"events": [...]}            print each as one JSON line (shapes from data/pi_events_sample.jsonl)
   {"sample": true}             print every line of data/pi_events_sample.jsonl
   {"sleep": seconds}
@@ -13,6 +13,7 @@ argv, cwd, the env keys it got. Steps, in order:
   {"pidfile": path}            this process's pid in path
   {"session": [entries]}       append entries to <--session-dir>/<stamp>_<session id>.jsonl
   {"crash": code}              exit at once with code (stream cut)
+  {"stderr": text}             write text to stderr
   {"exit": code}               exit with code (end of steps: 0)
 Never imports the skill: a separate process, as Pi is."""
 import json
@@ -48,8 +49,11 @@ def main() -> int:
     index_file.write_text(str(index + 1))
     rounds = data['rounds']
     steps = rounds[min(index, len(rounds) - 1)]
+    agent = flag(argv, '--agent-dir')
+    models = Path(agent) / 'models.json' if agent else None
     call = {'round': index, 'argv': argv, 'cwd': os.getcwd(), 'env': sorted(os.environ),
-            'run': os.environ.get('SINTER_PI_RUN'), 'guard': os.environ.get('SINTER_PI_GUARD_CONFIG')}
+            'run': os.environ.get('SINTER_PI_RUN'), 'guard': os.environ.get('SINTER_PI_GUARD_CONFIG'),
+            'agentModels': models.read_text(encoding='utf-8') if models is not None and models.is_file() else None}
     with open(script.with_name(script.name + '.calls.jsonl'), 'a', encoding='utf-8') as calls:
         calls.write(json.dumps(call) + '\n')
     session = flag(argv, '--session-id') or flag(argv, '--session')
@@ -81,6 +85,9 @@ def main() -> int:
             with open(folder / f'2026-12-02T00-00-00-000Z_{session}.jsonl', 'a', encoding='utf-8') as log:
                 for entry in step['session']:
                     log.write(json.dumps(entry) + '\n')
+        elif 'stderr' in step:
+            sys.stderr.write(step['stderr'] + '\n')
+            sys.stderr.flush()
         elif 'crash' in step:
             sys.stdout.flush()
             os._exit(step['crash'])
