@@ -434,9 +434,13 @@ def _argument_refusals(args: argparse.Namespace) -> None:
 
 def prepare_private(root: Path, env: Mapping[str, str], args: argparse.Namespace, state: Path) -> PrivateRunPrep:
     """`pi run --private`: argument refusals, the gate on this machine's store and installed settings, --out and the
-    result folder checked; before any job check. `root` (the caller's folder) is not read: paths are cwd-relative."""
+    result folder checked; before any job check. `root` (the config root) finds the session's project; paths are
+    cwd-relative."""
+    from sessions_directory import find_caller  # lazy: it imports the pi parts after this one
     _argument_refusals(args)
-    privacy_sandbox.refuse_sandboxed(env, project_root(Path.cwd()))  # T19: before 'not there' (a sandbox may hide it)
+    session_project = find_caller(root, env, need_records=False).root  # its record's cwd: the shell's may have moved
+    for project in dict.fromkeys((session_project, project_root(Path.cwd()))):  # final M1: either one on -> refused
+        privacy_sandbox.refuse_sandboxed(env, project)  # T19: before 'not there' (a sandbox may hide it)
     source = Path(os.path.abspath(args.private))
     if not os.path.lexists(source):
         raise Refusal(SOURCE_MISSING.format(path=source))

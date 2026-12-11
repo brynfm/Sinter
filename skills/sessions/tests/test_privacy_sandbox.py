@@ -119,6 +119,20 @@ def test_private_run_from_sandboxed_session_refused(rig, tmp_path, monkeypatch, 
     assert pi_state.read_run(rig.state, 'j7-1') is None and not (rig.state / 'private' / 'j7-1').exists()
 
 
+def test_sandbox_judged_in_the_sessions_project_not_only_the_shells(rig, tmp_path, monkeypatch, capsys):
+    """final M1: the shell has moved to another folder and no env marker is set: the session's own project setting
+    still refuses."""
+    monkeypatch.setattr(privacy_sandbox, 'PLATFORM', 'linux')
+    settings = rig.project / '.claude' / 'settings.json'
+    write_json(settings, {**(json.loads(settings.read_text(encoding='utf-8')) if settings.is_file() else {}),
+                          **SANDBOX_ON})
+    elsewhere = tmp_path / 'elsewhere'
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert private_run(rig, '--read-only') != 0
+    assert REFUSED in ' '.join(capsys.readouterr().out.split())
+
+
 def test_missing_source_from_sandboxed_session_refused_as_sandboxed(rig, tmp_path, monkeypatch, capsys):
     """A sandbox may hide a Read-denied file (probe item 1 open): the sandbox refusal comes before 'not there'."""
     sandbox_settings(tmp_path, monkeypatch)
