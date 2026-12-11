@@ -142,6 +142,20 @@ def test_utf16_odd_offset_hits():
         assert [(finding.line, finding.kind, finding.entry) for finding in found] == [(1, 'private name', 'C1')]
 
 
+@pytest.mark.parametrize('codec', ['utf-32', 'utf-32-le', 'utf-32-be'])
+def test_utf32_text_hits(codec):  # final-b M2: UTF-32 read as such, with its BOM or without
+    matcher = privacy_scan.matcher_of(['quillon'])
+    data = 'one\nnote: quillon \u4e2d\n'.encode(codec)
+    texts, complete = privacy_scan.readings(data)
+    assert complete and any(matcher.hits(text) for text in texts)
+    found = privacy_scan.scan_text('a.txt', data, matcher, [])
+    assert [(finding.line, finding.kind, finding.entry) for finding in found] == [(2, 'private name', 'C1')]
+    for stray in (b'', b'\x01'):  # a stray byte before the text shifts every code unit
+        assert any(matcher.hits(text) for text in privacy_scan.readings(stray + data)[0]), stray
+    lines = [line.decode('utf-8', 'surrogateescape') for line in data.split(b'\n')]  # git splits at the byte
+    assert any(matcher.hits(text) for text in privacy_scan.line_readings(lines[1]))
+
+
 def test_json_escaped_name_hits():
     matcher = privacy_scan.matcher_of(['quillon'])
     found = privacy_scan.scan_text('a.json', b'{"who": "\\u0051uillon"}\n', matcher, [])

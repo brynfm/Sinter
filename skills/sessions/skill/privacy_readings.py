@@ -18,6 +18,7 @@ COMPRESSED_MAGIC = (b'BZh', b'\xfd7zXZ\x00', b'7z\xbc\xaf\x27\x1c', b'\x28\xb5\x
 PDF_MAGIC = b'%PDF-'
 PDF_HEADER_WINDOW = 1024  # readers accept junk before the PDF header within this many bytes
 UTF16_BOMS = (b'\xff\xfe', b'\xfe\xff')
+UNICODE_SECOND_BYTE = bytes(range(0x11))  # a UTF-32 code unit's second-highest byte: 0..0x10
 PRINTABLE_RUN = re.compile(rb'[\x20-\x7e]{4,}')  # printable ASCII runs of a binary, as `strings` shows them
 JSON_ESCAPE = re.compile(r'\\u([0-9a-fA-F]{4})')
 
@@ -26,10 +27,11 @@ Members = list[tuple[str, bytes | None]]  # (member name, bytes; None for a fold
 
 def readings(data: bytes) -> tuple[list[str], bool]:
     """Every text reading of `data`, and whether all of it was read. UTF-8 (undecodable bytes kept as surrogates);
-    with a NUL or a UTF-16 BOM, UTF-16 LE and BE at both byte offsets; JSON `\\uXXXX` unescaped; a binary's printable
-    runs, one a line; zip and gzip members one level down (names and contents, Office `docProps/*` included), a zip
-    behind a prefix (self-extracting) too. False = a part went unread: corrupt, encrypted, unknown method, past
-    UNPACK_LIMIT, past SCAN_LIMIT, an archive inside one, other compressed data (COMPRESSED_MAGIC, a PDF `/Filter`)."""
+    with a NUL or a UTF-16 BOM, UTF-16 LE and BE at both byte offsets (UTF-32 where it has the shape); JSON
+    `\\uXXXX` unescaped; a binary's printable runs, one a line; zip and gzip members one level down (names and
+    contents, Office `docProps/*` included), a zip behind a prefix (self-extracting) too. False = a part went
+    unread: corrupt, encrypted, unknown method, past UNPACK_LIMIT, past SCAN_LIMIT, an archive inside one, other
+    compressed data (COMPRESSED_MAGIC, a PDF `/Filter`)."""
     found, complete = _texts(data)
     if data.startswith(ARCHIVE_MAGIC) or _prefixed_zip(data):
         members, complete = _members(data)  # an archive's own bytes are packed: its members decide, whatever its size
@@ -74,10 +76,26 @@ def _flat(data: bytes) -> list[str]:
         for offset in (0, 1):  # a stray byte before the text shifts every code unit by one
             part = data[offset:len(data) - (len(data) - offset) % 2]
             found += [part.decode('utf-16-le', 'replace'), part.decode('utf-16-be', 'replace')]
+        found += _utf32_readings(data)
     if '\\u' in text:
         found.append(_json_unescaped(text))
     if b'\x00' in data or not _utf8(data):
         found.append(_printable_runs(data))
+    return found
+
+
+def _utf32_readings(data: bytes) -> list[str]:
+    """final-b M2: UTF-32 LE and BE at each byte offset where the bytes have its shape: every code unit's top byte NUL,
+    the next at most 0x10 (Unicode ends at U+10FFFF). A BOM fits it; ASCII text so = NULs fill 3 of every 4 bytes."""
+    found = []
+    for offset in range(4):  # git splits at the newline byte: a line starts or ends inside a code unit
+        part = data[offset:len(data) - (len(data) - offset) % 4]
+        if len(part) < 4:
+            continue
+        if not part[3::4].strip(b'\x00') and not part[2::4].translate(None, UNICODE_SECOND_BYTE):
+            found.append(part.decode('utf-32-le', 'replace'))
+        if not part[0::4].strip(b'\x00') and not part[1::4].translate(None, UNICODE_SECOND_BYTE):
+            found.append(part.decode('utf-32-be', 'replace'))
     return found
 
 
@@ -128,12 +146,13 @@ def _members(data: bytes) -> tuple[Members, bool]:
 
 
 def line_readings(line: str) -> list[str]:
-    """One line as text, plus, when it holds NUL bytes, its UTF-16 LE and BE readings: git splits a UTF-16 file at
-    the `\\n` byte, so a LE line after the first starts with the newline's `\\0`, a BE line ends with the next one's."""
+    """One line as text, plus, when it holds NUL bytes, its UTF-16 LE and BE readings (and UTF-32 where it has the
+    shape): git splits a UTF-16 file at the `\\n` byte, so a LE line after the first starts with the newline's `\\0`, a BE
+    line ends with the next one's."""
     raw = line.encode('utf-8', 'surrogateescape')
     if b'\x00' not in raw:
         return [line]
     odd = len(raw) % 2 == 1
     little = raw[1:] if odd and raw.startswith(b'\x00') else raw
     big = raw[:-1] if odd and raw.endswith(b'\x00') else raw
-    return [line, little.decode('utf-16-le', 'replace'), big.decode('utf-16-be', 'replace')]
+    return [line, little.decode('utf-16-le', 'replace'), big.decode('utf-16-be', 'replace'), *_utf32_readings(raw)]

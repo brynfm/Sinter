@@ -458,7 +458,8 @@ def test_a_tag_on_a_blob_or_tree_is_scanned(repo, kind):
     assert git(folder, 'ls-remote', 'origin', 'refs/tags/loose').stdout == ''
 
 
-@pytest.mark.parametrize('bom, encoding', [(b'\xff\xfe', 'utf-16-le'), (b'\xfe\xff', 'utf-16-be')])
+@pytest.mark.parametrize('bom, encoding', [(b'\xff\xfe', 'utf-16-le'), (b'\xfe\xff', 'utf-16-be'),
+                                           (b'\xff\xfe\x00\x00', 'utf-32-le'), (b'', 'utf-32-be')])  # final-b M2
 def test_utf16_text_is_decoded(repo, bom, encoding):
     _, folder = repo
     auto.install_hook(folder)
