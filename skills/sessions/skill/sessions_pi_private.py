@@ -20,11 +20,13 @@ import sessions_pi_local
 import sessions_setup
 from outside_hook_privacy import TRUSTS, DestinationFields, Level, Mark, StoreView, Trust
 from privacy_schema import ERROR_CLASSES, HEADERS_FILE, STAND_IN_FILE, _shown_name
-from sessions_base import Refusal, config_root
+from sessions_base import AGREEMENT, Refusal, config_root
+from sessions_claude_md import CLAUDE_MD
 from sessions_files import project_root
 from sessions_pi_clone import CONTEXT_ABOVE, CONTEXT_FILES
 from sessions_pi_local import PI_MODELS_FILE, PROVIDER_CHANGED, _is_private, check_unchanged_data, is_loopback
 from sessions_pi_state import RUN, RUNS_FOLDER, load_models, read_run
+from sessions_privacy_paths import SETTINGS
 
 Reason = Literal['done', 'refused-level', 'refused-local-only', 'refused-store', 'refused-out', 'schema-refused',
                  'model-changed', 'worker-failed', 'test-failed', 'stopped', 'refused-no-deny']
@@ -70,7 +72,8 @@ RESULT_UNMARKED = ('{path} lies in a project under no mark: mark its folder firs
                    'beside it.')
 MODEL_SWAPPED = ('{name} changed on the Pi model list after the private-run gate judged it: start the run again '
                  '(pi models shows it).')
-PROJECT_MARKERS = ('.git', privacy.CONFIG)  # a folder holding either is a project (M1: unmarked there -> refused)
+PROJECT_MARKERS = ('.git', privacy.CONFIG, CLAUDE_MD, SETTINGS, AGREEMENT)  # P9's list + privacy.json: a folder
+# holding any is a project (M1, K1 N1: unmarked there -> refused)
 CONFIG_UNREADABLE = '{config} cannot be read: fix it first (a private run fails closed on it).'
 PRIVATE_VERB = ('pi {verb} refuses {run}: a private run hands back code-made output only (pi status {run} shows it, '
                 'pi clean {run} removes its folders).')

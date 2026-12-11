@@ -473,6 +473,18 @@ def test_result_refused_inside_project_under_no_mark(tmp_path):
     assert private.result_dir(source, 'j7-2') == source.parent / 'pi-out' / 'j7-2'
 
 
+@pytest.mark.parametrize('marker', ['CLAUDE.md', '.claude/settings.json', '.claude/rules/sessions.md'])
+def test_result_refused_in_a_claude_project_without_git(tmp_path, marker):
+    """K1 N1: plan P9's markers make a project too: no .git, no privacy.json, under no mark -> refused (an unmarked
+    pi-out/ there would be readable)."""
+    folder = tmp_path / 'notes'
+    (folder / marker).parent.mkdir(parents=True, exist_ok=True)
+    (folder / marker).write_text('x\n', encoding='utf-8')
+    (folder / 'data').mkdir()
+    (folder / 'data' / 'x.csv').write_text('a\n1\n', encoding='utf-8')
+    assert 'mark its folder first' in refused('refused-out', private.result_dir, folder / 'data' / 'x.csv', 'j7-1')
+
+
 def link_folder(link, target):
     """A folder link at `link` to `target` (inside tmp_path): a symlink where allowed, else (win32) a junction."""
     try:
