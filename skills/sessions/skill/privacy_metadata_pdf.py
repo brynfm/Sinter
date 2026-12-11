@@ -15,7 +15,10 @@ STREAM = re.compile(rb'\bstream\r?\n')
 TOKEN = re.compile(rb'%[^\r\n]*|/([^\s/<>\[\]()%{}]*)|<<|<|\(')
 LITERAL_SPECIAL = re.compile(rb'[()\\]')
 OCTAL = re.compile(rb'[0-7]{1,3}')
-FILTERS = re.compile(rb'/Filter\s*(\[[^\]]*\]|/\w+)')
+FILTERS = re.compile(rb'/Filter\s*(\[[^\]\[<>]*\]|/\w+)')  # an array never read past `[`, `<`, `>` (N2: linear)
+OBJECT = re.compile(rb'(?<!\d)\d+\s+\d+\s+obj\b')  # `<number> <generation> obj` (N3: never the word `object`)
+SUBTYPE = re.compile(rb'/Subtype\s*/([^\s/<>\[\]()%{}]+)')
+NOT_METADATA = frozenset({b'Image', b'Form', b'PS', b'Type1C', b'CIDFontType0C', b'OpenType'})  # pixels, page, fonts
 NAME = re.compile(rb'/(\w+)')
 ESCAPES = {ord('n'): 10, ord('r'): 13, ord('t'): 9, ord('b'): 8, ord('f'): 12}
 DCT, JPX = (b'DCTDecode', b'DCT'), b'JPXDecode'
@@ -36,8 +39,10 @@ def pdf(data: bytes, found: Found, depth: int) -> None:
     for match in STREAM.finditer(data):
         if match.start() < at:
             continue
-        head_start = data.rfind(b'obj', at, match.start())
-        head = data[head_start if head_start >= 0 else at:match.start()]
+        head_start = at
+        for found_object in OBJECT.finditer(data, at, match.start()):
+            head_start = found_object.start()
+        head = data[head_start:match.start()]
         strings(data[at:match.start()], found)
         start = match.end()
         end, at = _stream_end(data, head, start)
@@ -68,7 +73,7 @@ def _stream(head: bytes, content: bytes, found: Found, depth: int) -> None:
     if JPX in filters:
         found.unchecked('PDF image in JPEG 2000')
         return
-    kind = re.search(rb'/Type\s*/(ObjStm|Metadata|EmbeddedFile)\b', head)
+    kind = _kind(head, found)
     if kind is None:
         return
     predictor = re.search(rb'/Predictor\s+(\d+)', head)
@@ -76,14 +81,31 @@ def _stream(head: bytes, content: bytes, found: Found, depth: int) -> None:
         found.unchecked('PDF stream predictor')
         return
     body = _decode(content, filters, found)
-    if kind[1] == b'ObjStm':
+    if kind == b'ObjStm':
         strings(body, found)
-    elif kind[1] == b'Metadata':
+    elif kind == b'Metadata':
         xmp(body, found)
     else:  # an attachment: read as a file; its text matched too (inside the stream C2 cannot see it)
         if is_text(body):
             found.value('PDF attachment', decode_text(body))
         found.check(body, 'attachment', depth + 1)
+
+
+def _kind(head: bytes, found: Found) -> bytes | None:
+    """`ObjStm`, `Metadata` or `EmbeddedFile` (untyped too, N4: `/Subtype /XML` = XMP, a MIME `/Subtype` = attachment);
+    None = page content, fonts, images, xref (no metadata, not read); any other `/Subtype` -> not fully checked."""
+    typed = re.search(rb'/Type\s*/(ObjStm|Metadata|EmbeddedFile|XRef)\b', head)
+    if typed is not None:
+        return None if typed[1] == b'XRef' else typed[1]
+    subtype = SUBTYPE.search(head)
+    if subtype is None or subtype[1] in NOT_METADATA:
+        return None
+    if subtype[1] == b'XML':
+        return b'Metadata'
+    if b'#2F' in subtype[1].upper():  # `application#2Fpdf`: a MIME type, as embedded files carry
+        return b'EmbeddedFile'
+    found.unchecked('PDF stream of unknown kind')
+    return None
 
 
 def _decode(content: bytes, filters: list[bytes], found: Found) -> bytes:

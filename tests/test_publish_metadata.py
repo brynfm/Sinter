@@ -572,3 +572,55 @@ def test_encrypted_zip_member_not_fully_checked():
             data[at + flag_at] |= 1
             at = data.find(head, at + 4)
     assert unchecked(refusals(bytes(data)))
+
+
+# -- fix round 2 (t11-rereview-q1 N1-N6) -----------------------------------------------------------------------------
+
+def took(data):
+    start = time.monotonic()
+    lines = refusals(data)
+    return time.monotonic() - start, lines
+
+
+def test_unclosed_xmp_tag_takes_linear_time():
+    seconds, _ = took(jpeg((0xE1, XMP_NAMESPACE + b'<' + b'a' * 50000)))  # `<` + word run, no `>` (N1)
+    assert seconds < 3, seconds
+
+
+def test_repeated_unclosed_filter_arrays_take_linear_time():
+    stream = b'5 0 obj\n<< ' + b'/Filter [' * 45000 + b' /Length 1 >>\nstream\nx\nendstream\nendobj\n'  # N2
+    seconds, _ = took(pdf(b'<< >>', stream))
+    assert seconds < 3, seconds
+
+
+def test_gps_entries_sharing_one_value_take_linear_time():
+    count, value = 1500, bytes(28000)  # zero rationals: no location, read once (N5)
+    gps_at = pool_at(1)
+    gps_ifd = ifd([(2, 5, len(value) // 8, struct.pack('<I', gps_at + 2 + 12 * count + 4))] * count)
+    data = tiff_with([(0x8825, 4, 1, struct.pack('<I', gps_at))], gps_ifd + value)
+    seconds, lines = took(jpeg(*[(0xE1, EXIF + data)] * 8))
+    assert seconds < 3 and lines == [], (seconds, lines)
+
+
+def test_xmp_attribute_value_holding_close_bracket():
+    xmp = XMP_NAMESPACE + b'<x:xmpmeta><rdf:Description a="x>y" exif:GPSLatitude="51,30N"/></x:xmpmeta>'  # N6
+    lines = refusals(jpeg((0xE1, xmp)))
+    assert any('location' in line for line in lines), lines
+
+
+ATTACHED = zlib.compress(b'<meta><dc:creator>' + LISTED + b'</dc:creator></meta>')
+
+
+def test_pdf_stream_dictionary_holding_the_word_object():
+    stream = pdf_stream(5, b'/Type /EmbeddedFile /Filter /FlateDecode /Desc (an object)', ATTACHED)  # N3
+    lines = refusals(pdf(b'<< >>', stream))
+    assert any('private name' in line for line in lines), lines
+
+
+def test_untyped_pdf_stream_with_mime_subtype_read_as_attachment():
+    lines = refusals(pdf(b'<< >>', pdf_stream(5, b'/Subtype /application#2Fxml /Filter /FlateDecode', ATTACHED)))
+    assert any('private name' in line for line in lines), lines  # N4
+
+
+def test_pdf_stream_of_unknown_subtype_not_fully_checked():
+    assert unchecked(refusals(pdf(b'<< >>', pdf_stream(5, b'/Subtype /Unheard /Filter /FlateDecode', ATTACHED))))

@@ -8,7 +8,7 @@ import dataclasses
 import html
 import re
 import zlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 
 from privacy_scan import Matcher
@@ -55,8 +55,10 @@ FIELDS = FieldTable(
                    'Warning', 'Source', 'Comment'}),
     docprops=frozenset({'docProps/core.xml', 'docProps/app.xml', 'docProps/custom.xml'}),
 )
-# One tag per match, `[^<>]` so a run of `<` never rescans (M2: linear); attributes read inside a tag's own text.
-XMP_TAG = re.compile(r'<(/?)(?:[\w.-]+:)?([\w.-]+)([^<>]*)>')
+# A tag: name right after `<` (one run, prefix split after: N1), then attribute text to `>`, quoted values skipped
+# whole (N6). Neither can pass the next `<`: each try ends there, so a scan is linear on hostile input.
+XMP_NAME = re.compile(r'(/?)([\w.:-]+)')
+XMP_TAG_REST = re.compile(r'(?:[^<>"\']|"[^"<]*"|\'[^\'<]*\')*>')
 XMP_ATTRIBUTE = re.compile(rf'(?<=\s)(?:[\w.-]+:)?(?:{"|".join(sorted(FIELDS.xmp_location))})\s*=\s*'
                            r'(?:"([^"]*)"|\'([^\']*)\')')
 
@@ -219,11 +221,10 @@ def xmp_location(text: str, found: Found) -> None:
     found.budget.match(len(text))
     opened: dict[str, list[int]] = {}  # local name -> text-run count at each open tag
     runs, end = 0, 0
-    for tag in XMP_TAG.finditer(text):
-        if not text[end:tag.start()].isspace() and tag.start() > end:
+    for start, tag_end, closing, local, rest in _tags(text):
+        if not text[end:start].isspace() and start > end:
             runs += 1
-        end = tag.end()
-        closing, local, rest = tag[1], tag[2], tag[3]
+        end = tag_end
         if not closing and any((double or single).strip() for double, single in XMP_ATTRIBUTE.findall(' ' + rest)):
             found.location('XMP')
         if local not in FIELDS.xmp_location:
@@ -234,3 +235,16 @@ def xmp_location(text: str, found: Found) -> None:
                 found.location('XMP')
         elif not rest.rstrip().endswith('/'):
             opened.setdefault(local, []).append(runs)
+
+
+def _tags(text: str) -> Iterator[tuple[int, int, str, str, str]]:
+    """(start, end, close mark, local name, attribute text) per tag; `<` not opening a tag is skipped."""
+    at = 0
+    while (start := text.find('<', at)) >= 0:
+        at = start + 1
+        name = XMP_NAME.match(text, at)
+        rest = XMP_TAG_REST.match(text, name.end()) if name is not None else None
+        if name is None or rest is None:
+            continue
+        at = rest.end()
+        yield start, at, name[1], name[2].rpartition(':')[2], text[name.end():at - 1]

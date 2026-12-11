@@ -105,7 +105,7 @@ def tiff(data: bytes, found: Found) -> None:
         raise Unread('EXIF not readable')
     queue = [(first, 'ifd')]
     seen: set[tuple[int, str]] = set()  # (offset, kind)
-    read: set[tuple[int, int]] = set()  # (start, size) of values already read
+    read: set[tuple[int, int, int]] = set()  # (start, size, GPS value type or -1 for text) already read
     while queue:
         offset, kind = queue.pop()
         if offset == 0 or (offset, kind) in seen:
@@ -127,11 +127,15 @@ def tiff(data: bytes, found: Found) -> None:
                 raise Unread('EXIF not readable')
             if tag in SUB_IFDS and kind != 'gps':
                 queue.append((struct.unpack(order + 'I', value[:4])[0], SUB_IFDS[tag]))
-            elif kind == 'gps':
-                if tag not in FIELDS.gps_no_location and _has_value(value, value_type, order):
+            elif kind == 'gps':  # a value read once per type, its check charged (N5)
+                if tag in FIELDS.gps_no_location or (start, size, value_type) in read:
+                    continue
+                read.add((start, size, value_type))
+                found.budget.match(size)
+                if _has_value(value, value_type):
                     found.location('EXIF GPS')
-            elif (start, size) not in read:
-                read.add((start, size))
+            elif (start, size, -1) not in read:  # -1: read as text, any type
+                read.add((start, size, -1))
                 _exif_value(tag, value_type, value, found)
         if kind == 'ifd':
             next_at = offset + 2 + 12 * count
@@ -149,12 +153,12 @@ def _exif_value(tag: int, value_type: int, value: bytes, found: Found) -> None:
             found.value(label, text)
 
 
-def _has_value(value: bytes, value_type: int, order: str) -> bool:
+def _has_value(value: bytes, value_type: int) -> bool:
     if value_type == 2:
         return bool(value.strip(b'\x00 '))
-    if value_type in RATIONAL_TYPES:
-        return any(struct.unpack(order + 'I', value[at:at + 4])[0] for at in range(0, len(value), 8))
-    return any(value)
+    if value_type in RATIONAL_TYPES:  # any numerator byte (bytes 0-3 of each 8) non-zero; sliced, no Python loop
+        return any(value[index::8].strip(b'\x00') for index in range(4))
+    return bool(value.strip(b'\x00'))
 
 
 def photoshop(data: bytes, found: Found) -> None:
