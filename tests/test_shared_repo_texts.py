@@ -18,7 +18,7 @@ def test_readme_clone_step_is_public():
 
 
 def test_readme_home_machine_section_publishes_and_never_pushes_good():
-    section = one_line(text_of('README.md').split('## Home machine first')[1].split('\n## ')[0])
+    section = one_line(text_of('README.md').split('\n## Updates are proven on one machine first\n')[1].split('\n## ')[0])
     assert 'python sinter.py publish' in section and 'shared repository' in section
     assert 'git push origin good' not in section and 'shared `good`' not in section
 

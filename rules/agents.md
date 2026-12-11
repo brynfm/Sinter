@@ -7,9 +7,9 @@ An agent's model follows what its work steers: documents that drive work (spec, 
 | Agent | Model | Effort to pass |
 |---|---|---|
 | Review of a spec or plan (brainstorming, writing-plans); final whole-branch review | `opus` | `xhigh` |
-| The same, for the most demanding work: irreversible or hard to see (history, data, deployments, security, concurrency and timing) | `fable`; `opus` when Fable refuses or is unavailable (say it fell back) | `xhigh` |
+| Final whole-branch review of the most demanding work: irreversible or hard to see (history, data, deployments, security, concurrency and timing); no other agent runs Fable | `fable`; `opus` when Fable refuses or is unavailable (say it fell back) | `xhigh` |
 | Review of one task's implementation | `sonnet` for a small or bounded task; `opus` for a large or risky one | by task, below |
-| Review of screenshots, mockups or charts (websites, dashboards) | `fable`; `opus` near the Fable limit (`sessions.py fable` says) or when Fable refuses; image-heavy projects (a game's many images) stay `opus` | `high` |
+| Review of screenshots, mockups or charts (websites, dashboards) | `opus` | `high` |
 | Re-review of a fix: only when it changed a design or interface, is in a risky area, or its report says partly | `sonnet` | `high` |
 | Build | small or simple -> Opus, in the session (or an `opus` agent when the session's context is long); bounded and fully specified -> `sonnet` or `opus`; complex, cross-cutting or underspecified -> `opus` | by task, below |
 | Other work | `sonnet` or `opus`, by task as above | by task, below |
@@ -18,7 +18,7 @@ Before a Fable agent: `sessions.py fable` (`--unattended` when no person is ther
 Its share, `SINTER_FABLE_SHARE`, is read at session start: a change needs new sessions. At 100 an attended session keeps
 Fable past the meter (Claude Code asks before credits); headless never runs Fable.
 
-Autonomous project: spec/plan review and final review run `fable` `xhigh`; a stand-in answering for the user runs `fable` `high` (`xhigh` when irreversible or hard to see); `opus` when Fable refuses or is unavailable (say it fell back): the same brief once, same effort, never reworded for Fable; `opus` refuses too -> `sessions.py ask --job jN`; builders, task reviews, re-reviews unchanged.
+Autonomous project: spec/plan review runs `opus` `xhigh`; final review by the table (`fable` only for the most demanding work); a stand-in answering for the user runs `opus` `high` (`xhigh` when irreversible or hard to see); a Fable refusal -> `opus` with the same brief once, same effort, never reworded for Fable (say it fell back); `opus` refuses -> `sessions.py ask --job jN`; builders, task reviews, re-reviews unchanged.
 
 `standard` tier (Pro, Max 5x, Team standard): Sessions run the newest Opus (`opus`) at medium effort.
 
@@ -54,6 +54,10 @@ Review rounds:
 - A fix proves itself: its test fails first, then passes, and the targeted tests for its change are green; the controller
   reads the report and run record, runs tests only when the code changed since. Re-review only as the table says.
 - The final review reads the ledger; ONE fix pass closes its findings and every ledger Minor, and ends with the full tier (a key gate). No re-review, no second wave. Ledger empty at the end.
+- A job closes only when `testing.py findings --review <review files> --ledger <ledger>` exits 0: every finding fixed or ruled.
+- A fix to work landed on the main branch (its job or task closed): trailer `Escape: <stage>` as the commit message's
+  last paragraph (spec-review, build, task-review, final-review, full-tier, install, use): the earliest stage that
+  should have caught it. Monthly count: `testing.py escapes` (testing check mode).
 
 Agent type: builder, task review, re-review -> `lean-worker` (file, search and shell tools only). `general-purpose` when the job needs a skill, MCP, the web or nested agents, or the session started before
 the type was installed.

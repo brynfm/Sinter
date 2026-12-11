@@ -13,10 +13,12 @@ from pathlib import Path
 
 import pytest
 
+import outside_hook_core as core
 import sessions_pi_identity
 import sessions_pi_job
 import sessions_pi_models
 import sessions_pi_runner as runner
+import sessions_pi_spend as spend
 import sessions_pi_state as pi_state
 from sessions_base import DETACHED_PROCESS, NO_WINDOW, TEXT_MAX, Refusal, State, process_creation_time, process_state
 from sessions_pi_state import Budget, ModelEntry, Models
@@ -666,7 +668,7 @@ def test_spend_read_failure_keeps_the_last_value(tmp_path, monkeypatch):
 
     def locked(*args, **kwargs):
         raise PermissionError('locked')
-    monkeypatch.setattr(runner, 'provider_spend', locked)
+    monkeypatch.setattr(spend, 'month_spend', locked)
     monkeypatch.setattr(runner, 'runs', locked, raising=False)
     worker.refresh_spend()
     assert worker.provider_other == 1.25
@@ -745,6 +747,42 @@ def test_loop_monthly_cap_before_the_first_round(tmp_path):
     pi_state.append_ledger(rig.state, {'kind': 'end', 'run': 'j1-1', 'provider': 'anthropic', 'costUsd': 10.0})
     record = rig.run()
     assert (record['state'], record['reason']) == ('over-budget', 'monthly-usd') and rig.calls() == []
+
+
+def _session_spend(state, usd):
+    """A Pi session's state file holding `usd` on anthropic in the real current month (the runner reads the clock)."""
+    path = core.state_file(state, 'pi-' + 'a' * 8)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    month = spend.month_key(datetime.now(timezone.utc))
+    path.write_text(json.dumps({core.KEY_COST: {core.COST_BY_MONTH_PROVIDER: {month: {'anthropic': usd}}}}),
+                    encoding='utf-8')
+
+
+def test_runner_monthly_stop_counts_sessions(tmp_path):
+    """j402 D3: Pi session spend counts toward the run's monthly stop (190 by sessions + 10 by this run = the cap)."""
+    rig = Rig(tmp_path, [[edit('good'), {'events': [assistant(cost=10.0)]}, {'sleep': 30}, {'sample': True}]],
+              monthly_usd=200.0, max_run_usd=None)
+    _session_spend(rig.state, 190.0)
+    record = rig.run()
+    assert (record['state'], record['reason']) == ('over-budget', 'monthly-usd')
+
+
+def test_runner_survives_level_write_failure(tmp_path, monkeypatch):
+    """The level file is advisory: a failed write leaves the run's spend refresh whole."""
+    state = tmp_path
+    pi_state.save_models(state, Models({}, {'anthropic': Budget(200.0, None, None, None, None, 1)}))
+    _session_spend(state, 5.0)
+    pi_state.write_record(state, 'j8-1', {'run': 'j8-1', 'provider': 'anthropic', 'state': 'running', 'costUsd': 1.0})
+    writes = []
+
+    def refused(*args):
+        writes.append(args)
+        raise OSError('locked')
+    monkeypatch.setattr(spend, '_write_atomic', refused)
+    worker = runner._Runner(state, RUN)
+    worker.record = {'provider': 'anthropic'}
+    worker.refresh_spend()
+    assert writes and worker.provider_other == pytest.approx(6.0)
 
 
 def test_not_starting_record_left_alone(tmp_path):

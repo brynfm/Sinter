@@ -40,6 +40,26 @@ export const cmdName = (word: string): string =>
 
 // An absolute path, or null when it cannot be known here. Windows: forward slashes, upper-case drive, MSYS
 // `/c/...` read as a drive. POSIX (`posix`, else a base starting with `/`): `/` rooted, `\` an ordinary character.
+// A home or drive variable, typed whole: G5 reads it as that folder; a cd to a home one moves home.
+// $X, ${X}, $env:X, ${env:X}, %X%: guard_windows.py HOME_OR_DRIVE_VARIABLE
+export const VARIABLE = /^(\$\{?(env:)?(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)\}?|%(USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)%)$/i
+
+// Every prefix of -Path, -PSPath, -LiteralPath; ambiguous -p, -l count too: over-refusing is safe (j439 R1).
+export const POWERSHELL_PATH = /^-(p(a(t(h)?)?)?|ps(p(a(t(h)?)?)?)?|l(i(t(e(r(a(l(p(a(t(h)?)?)?)?)?)?)?)?)?)?|lp)$/i
+// `-Name:value` -> [`-Name`, value]; no colon -> [arg, ''].
+export const colonOf = (arg: string): [string, string] => {
+  const at = arg.indexOf(':')
+  return at < 0 ? [arg, ''] : [arg.slice(0, at), arg.slice(at + 1).trim()]
+}
+// [value, index past it] of the flag at args[at]: after its colon, else the next word unless that word is a flag
+// (then none: j439 N1).
+export const flagValue = (args: string[], at: number): [string | null, number] => {
+  const value = colonOf(args[at])[1]
+  if (value !== '') return [value, at + 1]
+  const next = args[at + 1]
+  return next !== undefined && !next.startsWith('-') ? [next, at + 2] : [null, at + 1]
+}
+
 export const resolvePath = (
   base: string | null,
   path: string,
@@ -664,15 +684,29 @@ const changeDir = (
   const args: string[] = []
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i]
-    if (shell === 'powershell' && /^-(path|literalpath|passthru)$/i.test(a)) continue
+    if (shell === 'powershell' && /^-pas(s(t(h(r(u)?)?)?)?)?$/i.test(a)) continue // -PassThru, any prefix past -pa
+    if (shell === 'powershell' && a.startsWith('-') && POWERSHELL_PATH.test(colonOf(a)[0])) {
+      const [value, next] = flagValue(argv, i) // `-Path:X` too (j439 R1)
+      if (value !== null) args.push(value)
+      i = next - 1
+      continue
+    }
     if (shell === 'powershell' && /^-stackname$/i.test(a)) i++
     else if (shell === 'bash' && /^(-[LPe@]+|--)$/.test(a)) continue
+    // cmd's `cd /d X` (a cmd /c program is read as Bash): /d switches drive too, never the target (j396 M5)
+    else if (shell === 'bash' && /^\/d$/i.test(a) && i + 1 < argv.length) continue
     else args.push(a)
   }
   if (name === 'pushd' || name === 'push-location') pushed.push(dir)
   if (args.length === 0) {
     if (shell === 'powershell') return dir
     if (name === 'pushd' || !home) return null
+    return resolvePath(null, home, undefined, home.startsWith('/'))
+  }
+  const variable = args[0].replace(/\\/g, '/').replace(/\/+$/, '')
+  if (VARIABLE.test(variable)) {
+    // $HOME, ${HOME}, %USERPROFILE%: home; a drive variable: unknown (j439 M5, as guard_windows.py)
+    if (home === undefined || !/HOME\}?$|USERPROFILE/i.test(variable)) return null
     return resolvePath(null, home, undefined, home.startsWith('/'))
   }
   if (/^\/+$/.test(args[0])) return '/' // Git Bash's root: resolvePath takes `/`-rooted paths as unknown on Windows

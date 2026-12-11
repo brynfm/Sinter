@@ -65,7 +65,8 @@ class Machine:
             self.logs.append(log)
             self.argv_of[pid] = list(argv)
             self.running.add((pid, pid * 10))
-            self.up, self.port = not self.never_ready, argv[-1]
+            port = argv[argv.index('--port') + 1] if '--port' in argv[:-1] else argv[-1]  # j359: flags may follow
+            self.up, self.port = not self.never_ready, port
         with open(log, 'a', encoding='utf-8') as handle:
             handle.write(self.log_text)
         pidfile.parent.mkdir(parents=True, exist_ok=True)
@@ -391,6 +392,18 @@ def test_last_release_stops_and_returns_waiters(tmp_path, machine):
     woken = server.drop_lease(ENV, p.name, key_of(tmp_path), NOW, opened)
     assert woken == [gpu.Waiter(gpu.root_key(project(tmp_path)), SID_B, 'j9', 'engine')]
     assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p) and holders() == []
+
+
+def test_a_start_ending_with_its_chat_template_is_ours(tmp_path, machine):
+    """j359: setup appends --chat-template-file to the start; the server spawned from that start is OURS, so its last
+    release stops it."""
+    program = str(local_root(ENV) / 'b1' / 'llama-server.exe')
+    template = str(local_root(ENV) / 'templates' / 'sinter-local.jinja')
+    p = set_up(provider(start=(program, '--jinja', '--port', '9931', '--chat-template-file', template)))
+    start(p, lease(tmp_path))
+    assert machine.spawned == [list(p.start)] and is_up(p)
+    server.drop_lease(ENV, p.name, key_of(tmp_path), NOW, opened)
+    assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
 
 
 def test_wake_after_exit_only(tmp_path, machine, monkeypatch):

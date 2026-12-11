@@ -18,12 +18,13 @@ Defaults for any project. The user's own instructions, or the project's, win whe
 - A question about look or feel is answered by using it: build, show, iterate.
 - Riskier than it looks (data loss, production, security, money, history): say so first; the user decides.
   Weight the process by risk: spec, review and plan for irreversible or hard-to-see work; else build, show, iterate.
-  Lighter = fewer review rounds, never unverified claims.
+  Lighter = fewer review rounds, never a smaller session set, never unverified claims.
 - A project convention fighting a tool's default -> change the convention at its source, no compensating exception.
 - Cheapest good method: pick the method that does the job well at the lowest cost, never a costlier one because
   usage looks plentiful. It picks the method, never whether work runs: usage and pace never hold or pause work,
   nor cheapen the model or effort. The user's own stop or pause, any reason, usage too: at once; never stop on your
   own for usage.
+  The session set is not a method choice: never trimmed for cost.
 
 ## Values live in one place
 

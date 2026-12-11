@@ -1,29 +1,36 @@
 """Sinter's Pi session hook (Pi sessions spec D3, D5, D6, D8): called by the sinter-session Pi extension, stdlib
-only, never imports sessions.py; its shared rules live in outside_hook_core.py and outside_hook_cost.py, found beside
-this file (Pi's install: <Pi agent dir>/extensions/sinter-session/) or one folder above (the repo and the Claude
-install keep them above pi/).
-`python -I` puts neither on sys.path: this file does, after the standard library.
+only, never imports sessions.py; its shared rules live in outside_hook_core.py, outside_hook_cost.py and
+outside_hook_process.py, found beside this file (Pi's install: <Pi agent dir>/extensions/sinter-session/) or one
+folder above (the repo and the Claude install keep them above pi/).
+`python -I` puts none of them on sys.path: this file does, after the standard library.
 
 CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`.
-- start, turn, heartbeat, idle, end: stdout one JSON line {bound, rowId, wakePath, pending, lines}; always exit 0.
+- start, turn, heartbeat, idle, end, compact: stdout one JSON line {bound, rowId, wakePath, pending, lines}; always exit 0.
   `bound` = the state file's `bound` (R5, as `path` reads it), true while unknown (damaged state, malformed `bound`,
   a placeholder: ruling T7-c; no `bound` while the database binds the row: A-I1; rewritten from the database's
-  binding); lines (start, turn only) once per notify key, marked
-  after the reply is out; start also marks extensionSeenAt, makes the scratch folder, and names a takeover; idle
-  counts cost (D8) and the model; end (value = the successor's session file, from Pi's targetSessionFile) writes
-  successor (the file's header `id`, else the id in Pi's file name) + endedAt in seenAt's second. Project = the
-  session file's header `cwd` (no header yet: the argv cwd, Pi's ctx.cwd; Pi writes the file only with the first
-  message, ruling T7-d), a linked tree mapped to its main tree (no git: budget), then sessions_files.project_root's
-  walk; a folder without the agreement: nothing written. Database read-only through the core; unreadable: no lines,
-  `pending` true (A-M2); a failure anywhere: no lines, no block.
+  binding); lines (start, turn only; compact: the re-briefing, every time, busy kept) once per notify key, marked
+  after the reply is out; start also marks extensionSeenAt, makes the scratch folder, and names a takeover; heartbeat
+  and idle count cost (D8) and the model; start and turn add the provider's spend line (j402 D4, every row: warn once,
+  wind-down every run start), compact the wind-down line, heartbeat it once a run (I1); every event lists Pi's
+  process (stage 2 D4: SINTER_PI_PID, start measured once; an ended entry with its pid replaced), start and end drop
+  ended ones; end (value = the successor's
+  session file, from Pi's targetSessionFile) writes successor (the file's header `id`, else the id in Pi's file name) + endedAt in
+  seenAt's second. Project = the session file's header `cwd` (no header yet: the argv cwd, Pi's ctx.cwd; Pi writes
+  the file only with the first message, ruling T7-d), a linked tree mapped to its main tree (no git: budget), then
+  sessions_files.project_root's walk; a folder without the agreement: nothing written. Database read-only through
+  the core; unreadable: no board lines, `pending` true (A-M2); a failure anywhere: no lines, no block.
 - path (value = the raw write/edit path): binding from the state file only, never the database (R5). Unbound: exit 0,
   nothing printed (the path left as Pi has it). Bound: exit 0 + the resolved absolute path (UTF-8), or exit 2 + the
   reason. Fails closed by design: damaged state, malformed `bound`, no tree, a deny root that cannot be found, any
-  error -> exit 2."""
+  error -> exit 2.
+- tree (value empty; j363 D4: a run's start, for the command check): binding from the state file only, as `path`.
+  Bound: exit 0 + one JSON line {tree, scratch} (absolute). Unbound: exit 0, nothing printed. Anything else (damaged
+  state, malformed `bound`, no tree, a bad argv, any error): exit 2 + the reason; never read as unbound."""
 from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -32,7 +39,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, NamedTuple, TextIO
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _folder in (_HERE, os.path.dirname(_HERE)):
@@ -40,23 +47,44 @@ for _folder in (_HERE, os.path.dirname(_HERE)):
         sys.path.append(_folder)  # after the standard library: a planted json.py never wins
 import outside_hook_core as core  # noqa: E402
 import outside_hook_cost as cost  # noqa: E402
+import outside_hook_process as process  # noqa: E402
 
-EVENTS = ('start', 'turn', 'heartbeat', 'idle', 'end')
+EVENTS = ('start', 'turn', 'heartbeat', 'idle', 'end', 'compact')
 PATH_EVENT = 'path'
+TREE_EVENT = 'tree'
+TREE_UNKNOWN = 'Sinter: the session tree cannot be told'  # a `tree` failure's reason (exit 2)
 PREFIX_FILES = (Path(_HERE) / 'session-command.json', Path(_HERE).parent / 'pi-command.json')  # Pi install; repo/Claude
 AGREEMENT = Path('.claude') / 'rules' / 'sessions.md'  # sessions_base.AGREEMENT
 SUCCESSOR_SCAN_S = 600  # start reads only state files written this recently for a mark naming it: end ran just before
 # A-M4: a start drops another row's unbound state file not written this long; past a month, so no file it drops holds
-# this month's cost (sessions_outside_rows.pi_sessions_month)
+# this month's cost, which counts toward the provider's monthly cap (outside_hook_cost.sessions_month, j402 D1)
 PRUNE_AFTER_S = 40 * 86400
 BRIEFING = ("Sinter: this session is on the project's board as {name}.\n"
             'Every turn, first, before other work: `{prefix} pi session inbox`\n'
             'Run board commands in this main session only, never from a subagent.')  # sessions_outside.PI main_thread
+COMPACT_BRIEF = ("Sinter: context was compacted. You are {name} on this project's board; your tree {tree}, branch "
+                 '{branch}: write, edit and cd only there. Every turn first: `{prefix} pi session inbox`. After a landing, '
+                 'rebase your tree onto main before new work.')
+UNBOUND_HINT = ('Sinter: this Pi session is not on the board. Free roles: {roles}. To join, after one message to Pi, '
+                'the person types /sinter-join <role>.')
+HINT_ROLES_MOST = 8  # free roles the hint names; the rest "+N more"
+VERSION_NOTICE = ('Sinter: Pi {found} is outside the tested {from} to below {below}: board lines, wake and the write '
+                  'fence may not work; tell the user.')
+VERSION_UNKNOWN = '(version unknown)'  # VERSION_NOTICE's {found} when Pi's version is missing or empty
+VERSION_UNREADABLE = '(unreadable version)'  # ... when the text is no version shape: outside text never reaches the model
+VERSION_RAW_MAX = 64  # longer environment text is never parsed or shown
+VERSION_SHOWN = re.compile(r'[0-9A-Za-z.+-]{1,40}')  # notice and key repeat only this shape, PI_VERSION read
+PI_VERSION = re.compile(r'v?([0-9]{1,9})[.]([0-9]{1,9})[.]([0-9]{1,9})(?:[-+].*)?', re.DOTALL)
 NEW_LINE = 'Sinter: {count} new for you: run `{prefix} pi session inbox`'
 WORK_LINE = 'Sinter: work cleared: run `{prefix} pi session go --entry j{job}`'
 TAKEOVER_LINE = ('Sinter: the session joined as {name} ended into this one: run '
                  '`{prefix} pi session join --role {role}` to take its role over.')
-END_LOCK_WAIT_S = 0.5  # M2: `end`'s mark is once only, so it outwaits a sessions.py writer longer (1 s hook budget)
+# M2: `end`'s mark is once only, `compact`'s brief has no notify key (nothing retries it), `start` lists the process and drops ended ones (D4): both outwait a sessions.py writer
+# longer (1 s hook budget)
+END_LOCK_WAIT_S = 0.5
+MONTH_SHAPE = re.compile('[0-9]{4}-[0-9]{2}')  # core.COST_MONTH_FORMAT's text: compared as text
+RUN_KEY = 'spend:{month}:{provider}:wind-down:run'  # notify key: this agent run was told the wind-down line
+WIND_DOWN_LEVELS = ('wind-down', 'spent')  # usd_level's levels given the wind-down line (sessions_pi_spend.GATE_LEVELS)
 # Pi's session file name `${fileTimestamp}_${sessionId}.jsonl` (session-manager.js newSession, createBranchedSession:
 # toISOString with ':' and '.' as '-'); the id in assertValidSessionId's shape
 SESSION_FILE_NAME = re.compile('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}Z_'
@@ -210,6 +238,25 @@ def path_answer(session_id: str, cwd: str, raw: str, env: Mapping[str, str]) -> 
     return (0, text) if allowed else (2, text)
 
 
+def tree_answer(session_id: str, env: Mapping[str, str]) -> tuple[int, str]:
+    """(0, '') unbound; (0, JSON {tree, scratch}) bound; (2, reason) when the binding or its tree cannot be told
+    (j363 D4: fail closed as `path`). Never the database."""
+    if not session_id:
+        return 2, f'{TREE_UNKNOWN}: no Pi session id'
+    row = core.row_id(session_id, core.PI_PREFIX)
+    state = core.state_file(core.pi_state_dir(env), row)
+    data = read_state(state)
+    if data is None or binding_unknown(data):
+        return 2, f'{TREE_UNKNOWN}: the session state {state} is damaged or holds a binding of unknown shape'
+    bound = bound_of(data)
+    if bound is None:
+        return 0, ''
+    tree = bound.get(core.BOUND_TREE)
+    if not isinstance(tree, str) or not tree:
+        return 2, f'{TREE_UNKNOWN}: no tree recorded for {bound[core.BOUND_NAME]}'
+    return 0, json.dumps({'tree': os.path.abspath(tree), 'scratch': str(core.scratch_dir(row))})
+
+
 def reply(event: str, session_id: str, cwd: str, session_file: str, value: str | None, env: Mapping[str, str],
           now: datetime, *, prefix_files: Iterable[Path] = PREFIX_FILES,
           emit: Callable[[dict], None] | None = None) -> dict:
@@ -224,16 +271,17 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
     project = project_of(header.get('cwd') if header is not None else cwd, _home())  # no file yet: ctx.cwd (T7-d)
     if project is not None:
         try:
-            with core.locked(core.lock_file(state), END_LOCK_WAIT_S if event == 'end' else None):
-                return _locked(event, answer, state, folder, project, session_file, value, now, prefix_files, emit)
+            with core.locked(core.lock_file(state), END_LOCK_WAIT_S if event in ('start', 'end', 'compact') else None):
+                return _locked(event, answer, state, folder, project, session_file, value, now, prefix_files, emit,
+                               env)
         except core.LockBusy:
             pass
     read = read_state(state)
     found = _database(project, answer['rowId'], now) if project is not None and event != 'end' else None
-    database_bound = found is not None and found[1] is not None  # A-I1: outweighs a state that lost its `bound`
+    database_bound = found is not None and found.name is not None  # A-I1: outweighs a state that lost its `bound`
     answer['bound'] = binding_unknown(read) or bound_of(read) is not None or database_bound
     # M3: the database needs no state lock; A-M2: unreadable -> pending (a settle's consumed wake keeps its turn)
-    answer['pending'] = _pending(found[0]) if found is not None else project is not None and event != 'end'
+    answer['pending'] = _pending(found.keys) if found is not None else project is not None and event != 'end'
     if emit is not None:
         emit(answer)
     return answer
@@ -241,11 +289,12 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
 
 def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, session_file: str,
             value: str | None, now: datetime, prefix_files: Iterable[Path],
-            emit: Callable[[dict], None] | None) -> dict:
+            emit: Callable[[dict], None] | None, env: Mapping[str, str]) -> dict:
     """reply's work under the state lock. Binding unknown (ruling T7-c: damaged, malformed, a placeholder; A-I1: no
     `bound` while the database binds the row): replied bound; the database settles the rewrite: the row bound there ->
     a placeholder `bound` without a tree (path refuses: join again), unbound -> none, the database unreadable ->
     nothing written. A complete `bound` the database lacks (a join before its commit) is kept."""
+    mark = env.get(core.PI_MARK_ENV) or ''
     read = read_state(state)
     unknown = binding_unknown(read) or placeholder(read)
     kept = read if read is not None else {}
@@ -253,8 +302,8 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
         and os.path.normcase(kept[core.KEY_PROJECT]) == os.path.normcase(str(project))
     data = dict(kept) if ours else {key: kept[key] for key in (core.KEY_BOUND,) if key in kept}  # R5: never dropped
     row, stamp = answer['rowId'], now.astimezone(timezone.utc).strftime(core.STAMP_FORMAT)
-    found = _database(project, row, now) if event != 'end' or unknown else ([], None)
-    keys, name = found if found is not None else ([], None)
+    found = _database(project, row, now) if event != 'end' or unknown else Snapshot([], None, [], False)
+    keys, name = (found.keys, found.name) if found is not None else ([], None)
     if name is not None and bound_of(data) is None:  # A-I1: lost (file gone, key gone): fail closed
         unknown = True
     answer['bound'] = unknown or bound_of(data) is not None
@@ -265,6 +314,16 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
     answer['pending'] = _pending(keys) if found is not None else True  # A-M2: unreadable -> pending
     notified = [key for key in data.get(core.KEY_NOTIFIED) or [] if isinstance(key, str)] \
         if isinstance(data.get(core.KEY_NOTIFIED), list) else []
+    if event == 'compact':  # no notify key: each compaction gets the brief (M8: a prefix and a complete binding)
+        bound = bound_of(data)
+        tree = bound.get(core.BOUND_TREE) if bound is not None else None
+        prefix = command_prefix(prefix_files)
+        if name is not None and isinstance(tree, str) and tree and prefix is not None:
+            answer['lines'] = [COMPACT_BRIEF.format(name=name, tree=tree, prefix=prefix,
+                                                    branch=core.PI_BRANCH.format(role=name[len(core.PI_HARNESS):]))]
+        spend = _spend(folder, data, now)
+        if spend is not None and spend.level in WIND_DOWN_LEVELS:  # bound or not: a compacted job must still stop
+            answer['lines'].append(spend.line)
     if event in ('start', 'turn'):
         prefix = command_prefix(prefix_files)
         fresh = [(key, kind) for key, kind in keys if key not in notified]
@@ -272,18 +331,42 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
             answer['lines'] = _lines(fresh, name, prefix)
             notified += [key for key, _ in fresh]
         if event == 'start':
-            answer['lines'] = _start_scan(folder, row, project, prefix) + answer['lines']
-        notified = core.kept_keys(notified, {key for key, _ in keys})
+            notices = [(key, line) for key, line in _start_notices(found, answer['bound'], env.get(core.PI_VERSION_ENV))
+                       if key not in notified]
+            notified += [key for key, _ in notices]
+            answer['lines'] = [line for _, line in notices] + _start_scan(folder, row, project, prefix) + answer['lines']
+        spend = _spend(folder, data, now)  # every served row, bound or not, prefix or not (j402 D4)
+        spend_key = f'spend:{spend.month}:{spend.provider}:warn' if spend is not None else None
+        run_key = RUN_KEY.format(month=spend.month, provider=spend.provider) if spend is not None else None
+        notified = [key for key in notified if not _run_key(key)]  # a new run: told afresh
+        if spend is not None and spend.level in WIND_DOWN_LEVELS:  # every run start (d164); heartbeat: not again
+            answer['lines'].append(spend.line)
+            notified.append(run_key)
+        elif spend is not None and spend.level == 'warn' and spend_key not in notified:
+            answer['lines'].append(spend.line)
+            notified.append(spend_key)
+        notified = core.kept_keys(notified, {key for key, _ in keys} | {key for key in (spend_key, run_key) if key})
+    if event == 'heartbeat':  # final review I1: a run crossing wind-down is told once, mid-run (the extension steers)
+        spend = _spend(folder, data, now)  # this heartbeat's cost is counted after the answer: one heartbeat late
+        run_key = RUN_KEY.format(month=spend.month, provider=spend.provider) if spend is not None else None
+        if spend is not None and spend.level in WIND_DOWN_LEVELS and run_key not in notified:
+            answer['lines'].append(spend.line)
+            notified = core.kept_keys(notified + [run_key], {key for key, _ in keys} | {run_key})
     if emit is not None:
         emit(answer)
     data.update({core.KEY_PROJECT: str(project), core.KEY_SEEN_AT: stamp, core.KEY_NOTIFIED: notified})
     if not isinstance(data.get(core.KEY_EXTENSION_SEEN_AT), str) or event == 'start':
         data[core.KEY_EXTENSION_SEEN_AT] = stamp
-    data[core.KEY_BUSY] = event == 'turn' or (event == 'heartbeat' and data.get(core.KEY_BUSY) is True)
+    data[core.KEY_BUSY] = event == 'turn' or (event in ('heartbeat', 'compact') and data.get(core.KEY_BUSY) is True)
     if event == 'start':  # the session runs: a mark it left at an earlier end no longer holds (spec D3)
         data.pop(core.KEY_SUCCESSOR, None)
         data.pop(core.KEY_ENDED_AT, None)
-    elif event == 'idle':
+        data.pop(core.KEY_EXTENSION_MARK, None)  # an extension without the mark (an old copy): none kept
+    if mark and data.get(core.KEY_EXTENSION_MARK) != core.mark_digest(mark):
+        # any event: only the extension runs the hook, so a start lost to a held lock or a lost state heals here
+        data[core.KEY_EXTENSION_MARK] = core.mark_digest(mark)
+        data[core.KEY_EXTENSION_SEEN_AT] = stamp
+    if event in ('heartbeat', 'idle'):  # heartbeat too: a long turn's cost reaches the cap check (j402 D1)
         models: list[tuple[object, object]] = []
 
         def seen(entry: object) -> None:
@@ -303,6 +386,10 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
             data[core.KEY_SUCCESSOR] = core.row_id(successor, core.PI_PREFIX)
         else:
             data.pop(core.KEY_SUCCESSOR, None)
+    processes = _processes(data, env, event)
+    data.pop(core.KEY_PROCESSES, None)
+    if processes:
+        data[core.KEY_PROCESSES] = processes
     if not (unknown and found is None):  # the binding still unknown: the next event tries again
         core.write_atomic(state, data)
     if bound_of(data) is not None and not placeholder(data):  # A-M4, T4b-N2: made on bind only (join, a bound reply)
@@ -311,18 +398,170 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
     return answer
 
 
-def _database(project: Path, row: str, now: datetime) -> tuple[list[tuple[str, str]], str | None] | None:
-    """The row's notify keys and its bound name, read-only through the core: ([], None) when the row is not bound or
-    the project has no database; None when the database cannot be read."""
+def _run_key(key: str) -> bool:
+    """A RUN_KEY of any month and provider."""
+    return key.startswith('spend:') and key.endswith(':wind-down:run')
+
+
+def _spend(folder: Path, data: Mapping[str, Any], now: datetime) -> Spend | None:
+    """The row's provider (state `model` before '/') against the level file (folder / core.SPEND_LEVEL_FILE, written by
+    sessions_pi_spend): total = its workersUsd + this month's Pi sessions for the provider + `unknown` (counted once).
+    A file of an earlier month (no caller ran this month, so no worker did: M1): its caps, workersUsd 0.
+    None: no model, the provider not capped (local ones never are), the file missing, damaged or of a later month, any
+    error, the line's text included (M5: the hook's answer never breaks on it)."""
+    try:
+        model = data.get(core.KEY_MODEL)
+        if not isinstance(model, str) or '/' not in model:
+            return None
+        provider = model.split('/', 1)[0]
+        month = now.astimezone().strftime(core.COST_MONTH_FORMAT)
+        stored = json.loads((folder / core.SPEND_LEVEL_FILE).read_text(encoding='utf-8'))
+        written = stored.get('month') if isinstance(stored, dict) else None
+        if not isinstance(written, str) or not MONTH_SHAPE.fullmatch(written) or written > month:
+            return None
+        providers = stored.get('providers')
+        entry = providers.get(provider) if isinstance(providers, dict) else None
+        if not isinstance(entry, dict):
+            return None
+        values = [entry.get(key) for key in ('workersUsd', 'capUsd', 'warnUsd', 'windDownUsd')]
+        if not all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+                   and value >= 0 for value in values):
+            return None
+        workers, cap, warn_usd, wind_down_usd = (float(value) for value in values)
+        workers = workers if written == month else 0.0
+        sessions = cost.sessions_month(folder / core.SESSIONS_FOLDER, month)
+        total = workers + sessions.get(provider, 0.0) + (sessions.get(cost.UNKNOWN_PROVIDER, 0.0)
+                                                         if provider != cost.UNKNOWN_PROVIDER else 0.0)
+        level = cost.usd_level(total, cap, warn_usd, wind_down_usd)
+        line = cost.wind_down_text(provider, total, cap) if level in WIND_DOWN_LEVELS else (
+            cost.warn_text(provider, total, cap) if level == 'warn' else '')
+        return Spend(level, provider, total, cap, month, line)
+    except Exception:  # noqa: BLE001 -- a spend line is advisory: never break the hook's answer
+        return None
+
+
+def _processes(data: dict, env: Mapping[str, str], event: str) -> list:
+    """The row's Pi processes (stage 2 spec D4), `{pid, start, view}` each. This process (SINTER_PI_PID; unreadable:
+    none) is added once, its start measured then and never again (failed: None), with its pid view. `start` and `end`
+    check every entry: another pid's GONE is dropped (end keeps this process's own: Pi may emit session_shutdown and
+    live on). Every event checks the entry with this pid: GONE = an earlier process that had the pid (this one runs:
+    it called the hook), measured afresh, so a start that wrote nothing (lock held, killed) leaves no stale entry.
+    Doubt keeps: an entry of another shape is never checked (a takeover reads the list malformed: refused), nor one of
+    another pid view or of none on Linux (final review I2: never this process's own either); UNVERIFIED or a check
+    that fails keeps its entry. `processes` no list: from this process again. Runs after the reply line is out."""
+    own, here = process.pid_from_text(env.get(core.PI_PID_ENV)), process.pid_view()
+    listed = data.get(core.KEY_PROCESSES)
+    entries = list(listed) if isinstance(listed, list) else []
+    checks_all = event in ('start', 'end')
+    entries = [each for each in entries
+               if not (_checkable(each, here) and (checks_all or each[core.PROCESS_PID] == own) and _gone(each))]
+    if own is not None and not any(_checkable(each, here) and each[core.PROCESS_PID] == own for each in entries):
+        try:
+            start = process.process_creation_time(own)
+        except Exception:  # noqa: BLE001 -- a measurement that fails: start unknown, the pid still listed
+            start = None
+        entries.append({core.PROCESS_PID: own, core.PROCESS_START: start if type(start) is int else None,
+                        core.PROCESS_VIEW: here})
+    return entries
+
+
+def _readable(entry: object) -> bool:
+    """The hook's own shape: an int pid > 0 (never a bool), start an int or None, view text or absent."""
+    if not isinstance(entry, dict):
+        return False
+    pid, start = entry.get(core.PROCESS_PID), entry.get(core.PROCESS_START, False)
+    view = entry.get(core.PROCESS_VIEW)
+    return (type(pid) is int and pid > 0 and (start is None or type(start) is int)
+            and (view is None or isinstance(view, str)))
+
+
+def _checkable(entry: object, here: str) -> bool:
+    """The hook's shape, its pid of this pid view (process.same_view)."""
+    return _readable(entry) and process.same_view(entry.get(core.PROCESS_VIEW), here)
+
+
+def _gone(entry: dict) -> bool:
+    try:
+        return process.process_state(entry[core.PROCESS_PID], entry[core.PROCESS_START]) is process.State.GONE
+    except Exception:  # noqa: BLE001 -- a check that fails: kept, never dropped on doubt
+        return False
+
+
+class Snapshot(NamedTuple):
+    """What one database read gives (stage 2 D2: one snapshot): the row's notify keys, its bound name, the free `pi:`
+    roles and whether a coordinator is present (both only while the row is unbound)."""
+    keys: list[tuple[str, str]]
+    name: str | None
+    free_roles: list[str]
+    coordinated: bool
+
+
+class Spend(NamedTuple):
+    """The row's provider's spend this month (_spend)."""
+    level: str  # outside_hook_cost.usd_level's
+    provider: str
+    total: float
+    cap: float
+    month: str  # core.COST_MONTH_FORMAT
+    line: str  # the level's line, built under _spend's try; '' at ok
+
+
+def _database(project: Path, row: str, now: datetime) -> Snapshot | None:
+    """The row's notify keys and its bound name, read-only through the core, in one snapshot: ([], None, [], False)
+    when the row is not bound (free roles and the coordinator flag read then) or the project has no database; None when
+    the database cannot be read."""
     db = project / core.DATABASE
     if not db.is_file():
-        return [], None
+        return Snapshot([], None, [], False)
     try:
         with core.snapshot(db) as conn:
             bound = core.binding_in(conn, row, core.PI_HARNESS)
-            return (core.pending_in(conn, bound, row, now), bound.name) if bound is not None else ([], None)
+            if bound is not None:
+                return Snapshot(core.pending_in(conn, bound, row, now), bound.name, [], False)
+            return Snapshot([], None, core.free_roles_in(conn, core.PI_HARNESS), core.coordinator_data(conn) != {})
     except (sqlite3.Error, OSError, core.Unreadable):
         return None
+
+
+def _start_notices(found: Snapshot | None, bound: bool, version: str | None) -> list[tuple[str, str]]:
+    """(notify key, line) at a start: the unbound hint (a free role, a coordinator, the row not on the board; once per
+    set of roles) and the version notice (once per version, bound or not)."""
+    notices: list[tuple[str, str]] = []
+    if found is not None and found.name is None and not bound and found.coordinated and found.free_roles:
+        roles = found.free_roles
+        text = ', '.join(roles[:HINT_ROLES_MOST]) + (f', +{len(roles) - HINT_ROLES_MOST} more'
+                                                     if len(roles) > HINT_ROLES_MOST else '')
+        notices.append((f"hint:{','.join(roles)}", UNBOUND_HINT.format(roles=text)))
+    outside = _version_outside(version)
+    if outside is not None:
+        key, shown = outside
+        notices.append((f'version:{key}', VERSION_NOTICE.format(found=shown, **{'from': _dotted(core.PI_TESTED_FROM)},
+                                                                below=_dotted(core.PI_TESTED_BELOW))))
+    return notices
+
+
+def _version_outside(version: str | None) -> tuple[str, str] | None:
+    """None: Pi's version (outside text: the extension's environment) is inside the tested range. Else (notify key text,
+    the text the notice names): only text of the VERSION_SHOWN shape that PI_VERSION reads is repeated (T6-N1), else a
+    fixed word; the length is capped before any parse."""
+    raw = version or ''
+    if len(raw) > VERSION_RAW_MAX:
+        return 'unreadable', VERSION_UNREADABLE
+    text = raw.strip()
+    if not text:
+        return 'missing', VERSION_UNKNOWN
+    if VERSION_SHOWN.fullmatch(text) is None:
+        return 'unreadable', VERSION_UNREADABLE
+    parsed = PI_VERSION.fullmatch(text)
+    if parsed is None:
+        return 'unreadable', VERSION_UNREADABLE
+    if core.PI_TESTED_FROM <= tuple(int(part) for part in parsed.groups()) < core.PI_TESTED_BELOW:
+        return None
+    return text, text
+
+
+def _dotted(version: tuple[int, ...]) -> str:
+    return '.'.join(str(part) for part in version)
 
 
 def _pending(keys: list[tuple[str, str]]) -> bool:
@@ -419,6 +658,15 @@ def main(argv: list[str], env: Mapping[str, str] | None = None, out: TextIO | No
             _write(out, text[:core.WRITE_REASON_MAX] if code else text + '\n')
             if code:
                 _write(out, '\n')
+        return code
+    if event == TREE_EVENT:
+        try:
+            code, text = tree_answer(argv[1], env) if len(argv) == 6 and shaped and argv[5] == '' else (
+                2, f'{TREE_UNKNOWN}: the hook needs tree <session id> <cwd> <session file> -- ""')
+        except Exception as error:  # fail closed on anything: never read as unbound
+            code, text = 2, f'{TREE_UNKNOWN}: the hook failed ({type(error).__name__}: {error})'
+        if text:
+            _write(out, (text[:core.WRITE_REASON_MAX] if code else text) + '\n')
         return code
     if event not in EVENTS or not shaped:
         return 0

@@ -107,11 +107,11 @@ def test_refused_with_env_stripped_but_agy_above(tmp_path, capsys, walk):
 
 
 @pytest.mark.parametrize('argv', ALLOWED, ids=['inbox', 'send', 'external'])
-def test_allowed_forms_pass_the_gate_without_a_walk(tmp_path, capsys, walk, argv):
+def test_allowed_forms_pass_the_gate_with_one_walk(tmp_path, capsys, walk, argv):
     calls = walk(ancestors('cmd.exe', 'agy.exe'))
     cli(tmp_path, *argv, **AG_ENV)
     assert OUTSIDE_VERBS not in capsys.readouterr().out
-    assert calls == []
+    assert calls == [1]  # the Pi gate's walk, every time (a Pi without its keys); the AG gate adds none
 
 
 def test_external_with_an_action_refused(tmp_path, capsys):

@@ -40,16 +40,24 @@
         "title": "Open the roadmap page in the browser",
         "category": "Session board",
         "icon": "$(map)"
+      },
+      {
+        "command": "claudeBoard.openGuide",
+        "title": "Open the Sinter guide in the browser",
+        "category": "Session board",
+        "icon": "$(book)"
       }
     ],
     "menus": {
       "view/title": [
         { "command": "claudeBoard.openInBrowser", "when": "view == claudeBoard.view", "group": "navigation" },
-        { "command": "claudeBoard.openRoadmap", "when": "view == claudeBoard.view", "group": "navigation" }
+        { "command": "claudeBoard.openRoadmap", "when": "view == claudeBoard.view", "group": "navigation" },
+        { "command": "claudeBoard.openGuide", "when": "view == claudeBoard.view", "group": "navigation" }
       ],
       "commandPalette": [
         { "command": "claudeBoard.openInBrowser", "when": "!sinter.boardElsewhere" },
-        { "command": "claudeBoard.openRoadmap", "when": "!sinter.boardElsewhere" }
+        { "command": "claudeBoard.openRoadmap", "when": "!sinter.boardElsewhere" },
+        { "command": "claudeBoard.openGuide" }
       ]
     },
     "configuration": {

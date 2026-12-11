@@ -227,6 +227,7 @@ interface Window { __ROADMAP__?: RoadmapData; __THEME__?: string } // set by roa
   const THEME_KEY = 'sinter-theme'
   const THEMES = [['sinter', 'Sinter'], ['light', 'Light'], ['dark', 'Dark']]
   // j33: VS Code's choice, unless this browser picked another while that choice stood (`<picked> <VS Code's then>`).
+  // Neither: the device (j308 P5), light on a light one, else Sinter.
   const savedTheme = (): string => {
     const known = (name: string | undefined): boolean => THEMES.some(([key]) => key === name)
     let saved = ''
@@ -237,7 +238,9 @@ interface Window { __ROADMAP__?: RoadmapData; __THEME__?: string } // set by roa
     }
     const [picked, when = ''] = saved.split(' ')
     if (known(picked) && when === (window.__THEME__ ?? '')) return picked
-    return known(window.__THEME__) ? window.__THEME__ as string : 'sinter'
+    if (known(window.__THEME__)) return window.__THEME__ as string
+    const deviceLight = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches
+    return deviceLight ? 'light' : 'sinter'
   }
   const themeSwitch = (chosen: string, picked: (name: string) => void): HTMLElement => {
     const box = element('span', 'theme-switch')

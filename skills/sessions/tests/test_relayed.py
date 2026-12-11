@@ -1,4 +1,4 @@
-"""Tests for the relayed-answers log (j377 spec G10): schema 19's `relayed_answers`, its upgrade step, merge moving
+"""Tests for the relayed-answers log (j377 spec G10): schema 20's `relayed_answers`, its upgrade step, merge moving
 its rows (session, recorder, carried ask ids), forget keeping them; the relay's log row, the typed and shown stamps,
 the board's `Relayed answers:` block and `relayedAnswers` key."""
 import json
@@ -78,11 +78,11 @@ def source(sid, old_id, name):
             'stuck': '', 'stuck_job': None, 'extra': None, 'ask_map': {}, 'handoff': None}
 
 
-def test_upgrade_18_to_19_adds_the_relayed_answers_table(tmp_path):
+def test_upgrade_19_to_20_adds_the_relayed_answers_table(tmp_path):
     put_file(tmp_path, SID_A, 'Guns.')
     with sessions._writing(project(tmp_path)) as conn:
         conn.execute('DROP TABLE IF EXISTS relayed_answers')
-        conn.execute('PRAGMA user_version = 18')
+        conn.execute('PRAGMA user_version = 19')
     old = sqlite3.connect(db(tmp_path))
     try:
         assert old.execute("SELECT COUNT(*) FROM sqlite_master WHERE name = 'relayed_answers'").fetchone()[0] == 0
@@ -100,7 +100,40 @@ def test_upgrade_18_to_19_adds_the_relayed_answers_table(tmp_path):
         assert tuple(table_sql(fresh)) == tuple(upgraded)
     finally:
         fresh.close()
-    assert list((db(tmp_path).parent / 'backup').glob('pre-v19-*.db'))
+    assert list((db(tmp_path).parent / 'backup').glob(f'pre-v{store.SCHEMA_VERSION}-*.db'))
+
+
+OPENED_COLUMNS = ('parent', 'opened_state', 'opened_at', 'opened_route', 'opened_model')
+
+
+def at_old_19(tmp_path, drop_table, drop_columns):
+    """A database set back to a schema 19 of one side of the j377/j404 merge: main's (opened columns, no
+    relayed_answers) or the j377 branch's own (relayed_answers, no opened columns); then opened by current code."""
+    put_file(tmp_path, SID_A, 'Guns.')
+    with sessions._writing(project(tmp_path)) as conn:
+        if drop_table:
+            conn.execute('DROP TABLE IF EXISTS relayed_answers')
+        if drop_columns:
+            for column in OPENED_COLUMNS:
+                conn.execute(f'ALTER TABLE sessions DROP COLUMN {column}')
+        conn.execute('PRAGMA user_version = 19')
+    with sessions._writing(project(tmp_path)) as conn:
+        version = conn.execute('PRAGMA user_version').fetchone()[0]
+        has_table = table_sql(conn) is not None
+        columns = {found['name'] for found in conn.execute('PRAGMA table_info(sessions)')}
+    return version, has_table, columns
+
+
+def test_a_main_schema_19_database_upgrades_to_20_with_both(tmp_path):
+    version, has_table, columns = at_old_19(tmp_path, drop_table=True, drop_columns=False)
+    assert version == store.SCHEMA_VERSION == 20
+    assert has_table and set(OPENED_COLUMNS) <= columns
+
+
+def test_a_j377_schema_19_database_upgrades_to_20_with_both(tmp_path):
+    version, has_table, columns = at_old_19(tmp_path, drop_table=False, drop_columns=True)
+    assert version == store.SCHEMA_VERSION == 20
+    assert has_table and set(OPENED_COLUMNS) <= columns
 
 
 def test_merge_moves_a_relayed_answer_row_to_the_target(tmp_path):

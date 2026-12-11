@@ -11,7 +11,9 @@ SKILL_LIMIT = 13798  # characters: the skill loads whole on every setup; detail 
 # xcode-select, agy)
 OTHER_FLAGS = {'--dry-run', '--task', '--config', '--scope', '--part', '--publish', '--loop', '--title', '--body-file', '--install',
                '--text-file', '--post', '--strict', '--user-data-dir',  # --user-data-dir: VS Code's (INSTALL.md second account)
-               '--version'}  # `claude --version` (AGENTS.md: is Claude Code here)
+               '--version',  # `claude --version` (AGENTS.md: is Claude Code here)
+               '--full',  # testing.py's (README "What is advice")
+               '--hook'}  # sessions.py's, in INSTALL.md's generated hook table
 SKILL_OTHER_FLAGS = {'--version', '--remove-extension'}  # `py -3 --version`; never offered (an `extra` is theirs)
 
 
@@ -233,3 +235,46 @@ def test_a_survey_reads_no_real_project(tmp_path, monkeypatch):
     # repo, so the memory folder's key names that temp folder.
     found = a_survey(tmp_path, monkeypatch)['memory']['folder']
     assert found.split('/')[-2] == re.sub(r'[^A-Za-z0-9]', '-', str(tmp_path / 'Sinter'))
+
+
+# j387 R1/R6/R7: the setup recommends the full set, says where the board is on each surface, ends on a first project.
+def test_vscode_question_answers_no_vscode_and_the_desktop_code_tab():
+    vscode = ' '.join(step(4)[step(4).index('c. VS Code'):step(4).index('\nd. ')].split())
+    assert 'Code tab' in vscode and 'browser' in vscode, vscode
+
+
+def test_coordinator_mod_is_recommended_by_default():
+    mods = ' '.join(step(4)[step(4).index('d. Mods'):step(4).index('\ne. ')].split())
+    assert '`coordinator` yes' in mods and 'several sessions' not in mods, mods
+
+
+def test_preferences_recommend_keeping_all():
+    preferences = ' '.join(step(4)[step(4).index('e. Preferences'):step(4).index('\nf. ')].split())
+    assert 'Recommend keeping all' in preferences and 'unless it clashes' not in preferences, preferences
+
+
+def test_the_agents_rule_is_a_preference_setup_offers_to_drop():
+    # j407 (decided for the user 2026-12-09): one profile's model and effort tables were kept without asking.
+    preferences = ' '.join(step(4)[step(4).index('e. Preferences'):step(4).index('\nf. ')].split())
+    offered, kept = preferences.split('Kept without asking', 1)
+    assert '- `agents`:' in step(4) and '`agents`' in offered and '`agents`' not in kept, preferences
+    assert 'the eight below' in preferences
+    readme = ' '.join((ROOT / 'README.md').read_text(encoding='utf-8').split())
+    assert 'Setup lists eight and asks which to drop' in readme and 'which model and effort each agent gets' in readme
+
+def test_reload_is_per_surface():
+    after = ' '.join(step(6).split())
+    assert 'Reload Window' in after and 'Code tab' in after and '/reload-plugins' in after, after
+
+
+def test_end_points_to_the_value_the_board_and_a_first_project():
+    end = ' '.join(step(7).split())
+    for phrase in ('What the session team costs and buys', '.claude/session-roles/dashboard/index.html',
+                   'never build another', '"new project"', 'empty folder'):
+        assert phrase in end, phrase
+
+
+def test_existing_config_branch_lives_beside_the_skill():
+    side = (SKILL_DIR / 'existing-config.md').read_text(encoding='utf-8')
+    assert 'own.md' in side and '`settings_remove`' in side and '--discard CLAUDE.md' in side
+    assert 'existing-config.md' in step(5) and 'own.md' not in step(5)

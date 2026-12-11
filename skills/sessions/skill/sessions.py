@@ -1,36 +1,40 @@
 """The Claude Code sessions on this machine: who each one is, what it handles, and how to reach it today.
 
-The user runs one Claude session per part of a project (guns, UI, sound and so on), and the sessions hand
-each other work. A session's message address changes every time its editor restarts; its conversation and
-its name do not. This joins Claude Code's own record of each running session with its conversation's name
-and with the file the session keeps in its project: a note on what it handles, the requests it holds, and
-whom it waits on.
+The user runs one Claude session per part of a project (guns, UI, sound and so on), and the sessions hand each other
+work. A session's message address changes every time its editor restarts; its conversation and its name do not. This
+joins Claude Code's own record of each running session with its conversation's name and with the file the session
+keeps in its project: a note on what it handles, the requests it holds, and whom it waits on.
 
 It reads Claude Code's files. Of them it changes only two, on a command: setup and tidy set the conversation
 retention (cleanupPeriodDays) in ~/.claude/settings.json; tidy deletes old subagent transcripts. Else it writes only
-in a project that has been set up:
-<project>/.claude/rules/sessions.md, the agreement every session there loads, and
-<project>/.claude/session-roles/: sessions.db, every session's record and the coordinator's (sessions_store.py),
-and the coordinator's notes (.md).
+in a project that has been set up: <project>/.claude/rules/sessions.md, the agreement every session there loads, and
+<project>/.claude/session-roles/: sessions.db, every session's record and the coordinator's (sessions_store.py), and
+the coordinator's notes (.md).
 Design: docs/ in the source folder.
 
     sessions.py                                       this project's sessions
     sessions.py all                                   every project's sessions on this machine
     sessions.py closed                                conversations closed in this folder, title only (adopting a project)
     sessions.py setup --user NAME [--project-part FILE] [--style workspace|per-project] [--own-board] [--dry-run]
+                                                      a first setup writes the coordinator section unless --no-coordinator
+    sessions.py setup --project-part FILE [--dry-run]   first fill of an agreement whose project part is empty
     sessions.py setup --refresh [--style workspace|per-project] [--dry-run]
-    sessions.py setup --coordinator | --no-coordinator [--dry-run]
+    sessions.py setup --coordinator | --no-coordinator [--dry-run]   a set-up project: add or remove the section
     sessions.py setup --state-dir PATH [--user NAME] [--dry-run]   from your own terminal: Linux Bash sandbox
-    sessions.py register --note TEXT [--coordinator]
+    sessions.py register --note TEXT [--coordinator] [--role coordinator|pm|tests|security|backup]
+    sessions.py ready [--json]                        is the full setup in place: coordinator, core roles, board page
+    sessions.py decline [--undo] ROLE                 record a declined session role in the agreement (ready counts it)
     sessions.py backlog                               this session's open requests, in full
     sessions.py backlog add --from SESSION --job LINE (--text TEXT | --text-file FILE)
     sessions.py backlog done j<id> [--note-file FILE]
     sessions.py wait --on SESSION --job LINE --then LINE
     sessions.py wait --done
     sessions.py status [--doing LINE] [--next LINE ...] [--stuck LINE [--job j<id>]]
+    sessions.py open --name N --brief-file F [--model M] [--dry-run]   a new session, named and briefed, under this one
+    sessions.py launch UUID                           an opened session's terminal runs it; never run it yourself
     sessions.py board                                 what every session here is doing, for the coordinator
     sessions.py board --brief                         the same without the Jobs block: counts for stuck work and projects
-    sessions.py board --publish [--loop]              the side bar's board page, where the coordinator mod cannot load
+    sessions.py board --publish [--loop]              the board page, where the coordinator mod cannot load (-h: where)
     sessions.py seen <session | all>                  mark it seen now: the board's `finished, not seen` ends (j209)
     sessions.py batch <plan.md>                       prove a plan's `Batch:` mark (tasks run at once), print the steps (j207)
     sessions.py land --open <plan.md> <n> | land --agents <plan.md> <n> <task id>=<agent id> ...  a batch's lanes (j208)
@@ -39,7 +43,8 @@ Design: docs/ in the source folder.
     sessions.py land (--accept | --snapshot | --close [--given-up <task id>]...) <plan.md> <n> | land --status
     sessions.py roadmap                               the project's roadmap page, a static file; prints its path
     sessions.py bridge [--apply]                      this project's Claude rules as Antigravity's .agents/rules: a plan
-    sessions.py day open (--total N | --unlimited) [--at-once N] [--auto]
+    sessions.py day open (--total N | --unlimited) [--at-once N]
+    sessions.py day open --auto [--total N] [--at-once N]  autonomous; no --total = unlimited (j385)
     sessions.py day set [--at-once N] [--total N | --unlimited] [--auto | --normal]
     sessions.py day close
     sessions.py grant SESSION --count N --tasks LINE  the coordinator clears a session for its next N tasks
@@ -79,6 +84,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_base               constants, errors, time stamps; Claude Code's records: processes, transcripts, warmth
     sessions_files              project root, each session's own file, the database scope a command writes in
     sessions_store              the database, sessions.db
+    sessions_opened_store       opened sessions' rows: parent, opening -> running, merge, forget, stale (j404)
     sessions_agreement          the agreement's parts and rendering
     sessions_coordination       the coordinator's file: day, grants, usage budget, queue
     sessions_accounts           Claude accounts by weekly reset: the machine-wide registry, in use, prompts, requests
@@ -90,9 +96,11 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_ag_rows            sessions_outside_rows' old name: its Antigravity names, re-exported
     sessions_pi_caller          pi session: a Pi caller, a refused Pi shell or none; a Pi caller's project (j353)
     sessions_directory          who is calling; the listing (no command, all)
+    sessions_background         background --hook: a session idle on its own background run is working (j291)
     sessions_resolve            name -> session: the resolver, a merged session's retired names (j219)
     sessions_park               parks: the data a parked session is read from (j55)
     sessions_workload           each session's work and ready counts; open me (j161)
+    sessions_reopen             reopen files read: an ask's held place, failed reopens, why one did not start (j427)
     sessions_mode               autonomous mode's store: the switch, day start, shares of the week (j68)
     sessions_state_dir          setup --state-dir: the state outside .claude, linked
     sessions_state              state_dir, env_value: the state folder and settings read by old or new name (j285)
@@ -107,6 +115,8 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_digest             decided, digest: decisions taken for the user, the digest (j68)
     sessions_routes             routes: Claude Code's undocumented open command and link, checked per version (j347)
     sessions_restore            restore: an autonomous project's sessions reopened, the logon task (j68)
+    sessions_open               open: a named, briefed session under its opener; its row first, then its route (j404)
+    sessions_launch             launch: an opened session's terminal starts or resumes it; model and env rules (j404)
     sessions_jobs               job stages a skill, plan script or gate moves
     sessions_next               a session's next lines as jobs
     sessions_work               queue, job, jobs, triage; job events
@@ -119,8 +129,11 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_merge_suggest      merge --suggest: candidates, pairs trading handovers and idle sessions; reads only (j235)
     sessions_board_outside      the board's Pi sessions block and piSessions[] items
     sessions_board              board, here, state, close-ask (j169)
+    sessions_nesting            board: opened sessions under their parent; parent, opened, did not start (j404)
     sessions_reach              reach: may a model's message go now; a merged source answers with its target (j219)
     sessions_publish            board --publish
+    sessions_decline            decline: the agreement's Declined roles line (j387)
+    sessions_ready              ready: the full setup's items and their fixes (j387)
     sessions_roadmap            roadmap: the page's data and files
     sessions_go                 go
     sessions_decisions          the owner's decisions go, grant and queue print: knowledge.py's lookup (j194)
@@ -128,6 +141,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_spaces             space, survey
     sessions_merge_files        merge's file planner: Spaces with former names, routing lines, mentions, prompts (j219)
     sessions_style              check: the work-style lines, split-board warnings (j226)
+    sessions_check              check: run_check and its lines (records, agreement, retention, spaces, sandbox, lost transcripts)
     sessions_raised             raise, raised: Sinter work noticed in any project (j1)
     sessions_gh_closed          ask --check-closed; the board's clearing of asks for closed GitHub issues (j189)
     sessions_busy               busy
@@ -166,11 +180,14 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_merge_apply        merge --apply: snapshot, one transaction, commit, then the files (j219)
     sessions_pi_state           pi: Pi workers' machine state: {pi_state}, models.json, ledger, start lock, run
                                 claims and liveness, provider spend, reconcile (j240)
+    sessions_pi_spend           pi: paid spend per provider: month total (workers + Pi sessions), levels, the level file (j402)
     sessions_pi_local           pi local: local-model provider records, URL and key rules, checksum, drift check (j272)
     sessions_pi_local_cli       pi local: setup, start, stop, status: records, key, Pi's provider, measure (j272)
     sessions_pi_local_fetch     pi local fetch: one file over https, size + yes, disk floor, resume, sha256, unzip (j272)
     sessions_pi_local_fit       pi local setup --fit: local-limits.json reader, the start's -c, the fit rule, trial
                                 loads through acquire / stop_server (j374)
+    sessions_pi_local_template  pi local setup: the model's GGUF chat template, later system turns allowed; its
+                                file under <localRoot>/templates (j359)
     sessions_pi_identity        pi: a worker's env allowlist; the kernel-state worker mark (runner mutex, ancestors,
                                 own Job Object; POSIX session leader) every verb but busy refuses (j240)
     sessions_pi_models          pi models: the list, month spend, track record, TIER_UP; add, set, remove, budget,
@@ -179,11 +196,15 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_pi_runner          pi: the detached runner: Pi rounds, live cost and caps, tests, commit; launch (j240)
     sessions_pi_clone           pi run: the clone outside the project, room and workspace checks (j240)
     sessions_room               tree room: checkout estimate vs cap, disk floor; the worktree hook loads it (j353 R7)
+    sessions_pi_private         pi run --private: model gate, run-folder deny, per-run model file, run folder (j277)
+    sessions_pi_private_runner  pi: the runner of a private run: fresh Pi rounds, no report or test output, hand-over (j277)
     sessions_outside_takeover   pi session join: a successor's takeover of an ended Pi row's role (j353 D3)
     sessions_pi_session         `pi session <verb>`: PI harness verbs, a joined row's own worktree (j353 D3)
+    sessions_pi_join_intent     `pi session join --add`: the one-shot intent the extension writes after the confirm (j403)
     sessions_pi_session_install `pi install-session`: Sinter's Pi extension into the Pi agent dir, its uninstall (j353)
     sessions_pi_land            pi verdict, land, clean: the track record line, the merge under the landing lock (j240)
     sessions_land_branch        land --branch: a Pi session's commit landed on main from a temp tree, per-role record (j353)
+    sessions_pi_tree            a Pi session branch beyond the target: tree holds landed commits, branch tip, rebase line
     sessions_pi_board           Pi runs on the board and in agent counts: the pi line, the board key, live runs per dispatcher (j240)
     sessions_pi                 pi: the parser; run, status, stop, report, the wait (j240)
     sessions_gpu                gpu: the machine-wide GPU record gpu.json: holds, waiters, freed, needs; take, release,
@@ -195,6 +216,11 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
                                 acquire to the runner to every end, the key in Pi's env only, wake lines (j272)
     sessions_pi_server_stop     pi local: the server's record files, ownership check, the stop and the clear that frees
                                 its GPU hold and waiters; a failed start or stop carries the waiters it woke (j272)
+    sessions_pi_lease           pi session lease: a live Pi process's lease keeps its local model server up (j350)
+    sessions_privacy            privacy on, off, check: privacy mode for a git repo; the check line, CLAUDE.md blocks (j277)
+    sessions_privacy_report     privacy scan (the gate), history, share (j277)
+    sessions_privacy_mark       privacy mark, unmark: plans and applies a mark; the private: check line (j277)
+    sessions_privacy_paths      mark patterns, Read deny rules, the workspace, .gitignore and settings bytes (j277)
 """
 
 from __future__ import annotations
@@ -214,7 +240,15 @@ from pathlib import Path
 # Windows: an exe in the starting folder must not run in place of git, py, tasklist; Claude Code sets this, a plain terminal does not.
 os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 
+if __name__ == '__main__' and sys.argv[1:] == ['background', '--hook']:  # review m8: the Stop hook, every turn end
+    try:  # re-review R-m2: a kit missing its part (half updated) still ends the turn silently
+        from sessions_background import hook_main  # its own part alone: the rest costs ~0.2 s a call
+    except BaseException:  # noqa: B036
+        sys.exit(0)
+    sys.exit(hook_main())
+
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+import outside_hook_process
 import sessions_base
 import sessions_process_chain
 import sessions_decisions
@@ -229,6 +263,7 @@ import sessions_directory
 import sessions_resolve
 import sessions_park
 import sessions_workload
+import sessions_reopen
 import sessions_mode
 import sessions_claude_md
 import sessions_state_dir
@@ -253,6 +288,8 @@ import sessions_board_outside
 import sessions_board
 import sessions_reach
 import sessions_publish
+import sessions_decline
+import sessions_ready
 import sessions_roadmap
 import sessions_go
 import sessions_autonomous
@@ -263,6 +300,7 @@ import sessions_advance
 import sessions_spaces
 import sessions_merge_files
 import sessions_style
+import sessions_check
 import sessions_busy
 import sessions_closed
 import sessions_worktrees
@@ -295,10 +333,13 @@ import sessions_outside_takeover
 import sessions_pi_session
 import sessions_pi_land
 import sessions_land_branch
+import sessions_pi_tree
 import sessions_pi_board
 import sessions_pi
 import sessions_gpu
 import sessions_pi_server_stop
+import sessions_pi_lease
+import sessions_privacy
 from sessions_busy import run_busy
 from sessions_closed import run_closed
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
@@ -310,7 +351,7 @@ import sessions_worktrees_pi  # noqa: F401  (a part: its tuple below)
 from sessions_rename import run_rename_project
 from sessions_rename_names import run_rename_names
 from sessions_base import (
-    AGREEMENT, BUSY, CLAUDE_DEFAULT_CLEANUP_DAYS, config_root, COORDINATOR_PART, DEFAULT_AT_ONCE, FALLBACK,
+    AGREEMENT, BUSY, CLAUDE_DEFAULT_CLEANUP_DAYS, config_root, COORDINATOR_PART, CORE_ROLES, DEFAULT_AT_ONCE, FALLBACK,
     FILES_DIR, find_transcript, GRANT_MAX, _int_or_none, load_records, NEWER, NO_SANDBOX_RULE, process_state,
     PROJECT_PART, READ_ONLY, read_title, _record_data, _record_kind, record_state, RecordsForeign, RecordsUnavailable,
     Refusal, RUN_MAX, SANDBOX_RULE_HEADING, SPACES_PART, State,
@@ -326,10 +367,13 @@ from sessions_setup import (
     effective_kept_days, read_settings, run_backup, run_migrate, run_register, run_setup, run_tidy, STYLE_FLAGS)
 from sessions_project_commands import run_gates, run_project, run_projects
 from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
+from sessions_background import hook_main, run_background_hook
 from sessions_remote import run_remote
 from sessions_autonomous import run_mode
 from sessions_digest import ASKED_MOST_DAYS, run_asked_most, run_decided, run_digest
 from sessions_restore import run_restore
+from sessions_launch import DEFAULT_MODEL, run_launch
+from sessions_open import HARNESSES, run_open
 from sessions_routes import run_routes
 from sessions_work import run_job, run_jobs, run_queue, run_triage
 from sessions_adopt import run_adopt, run_forget, run_recover_prompt
@@ -349,197 +393,13 @@ from sessions_merge_text import merge_usage, run_merge
 from sessions_merge_apply import apply_merge
 from sessions_merge_suggest import run_merge_suggest
 from sessions_publish import run_publish
+from sessions_decline import run_decline
+from sessions_ready import run_ready
 from sessions_roadmap import run_roadmap
 from sessions_go import run_go
 from sessions_advance import run_advance, run_plan
 from sessions_spaces import run_space, run_survey
-
-
-def _spaces_checks(project: Path, text: str) -> list[tuple[bool, str]]:
-    """check's lines on the agreement's spaces and the order of its sections."""
-    results: list[tuple[bool, str]] = []
-    if _spaces_part(text):
-        parsed = parse_spaces(_spaces_part(text))
-        results.append((not parsed.lost, f'its spaces: {", ".join(space.name for space in parsed.spaces)}'
-                        if not parsed.lost else 'its spaces section has lines a space command would drop: '
-                        + '; '.join(parsed.lost) + ' (fix them by hand)'))
-        if parsed.doubled:
-            results.append((False, 'sessions in more than one space (the first wins): ' + ', '.join(parsed.doubled)))
-        missing = [f'{folder} ({space.name})' for space in parsed.spaces for folder in space.folders
-                   if not (project / folder).is_dir()]
-        if missing:
-            results.append((False, 'space folders that no longer exist: ' + ', '.join(missing)))
-    project_at = _project_at(text)
-    for heading in (SPACES_PART, COORDINATOR_PART) if project_at >= 0 else ():
-        # Final review I2: appended after `## This project`, a section is that part's text, so nothing reads it.
-        if _heading_at(text[project_at:], heading) >= 0:
-            results.append((False, f"a {heading} heading sits inside {PROJECT_PART}, which makes it the project's "
-                                   'own text: move it above that heading'))
-    if not _in_order(text):
-        results.append((False, 'its sections are out of order: the next setup --refresh or space write puts them '
-                               'back'))
-    return results
-
-
-def _sandbox_checks(root: Path, env: Mapping[str, str], project: Path, set_up: bool) -> list[tuple[bool, str]]:
-    """CIDE #9: inside Claude Code's Bash sandbox (SANDBOX_RUNTIME=1), which .claude folders it mounts read-only, the
-    commands that then need the user's own terminal, whether the global CLAUDE.md holds Sinter's sandbox rules (#21:
-    seen only from inside, installed from outside), and, in a set-up project, whether the sessions state can be
-    written (a link out of .claude: setup --state-dir). Nothing outside a sandbox."""
-    if env.get('SANDBOX_RUNTIME') != '1':
-        return []
-    writable = sessions_state_dir._writable
-    folders = ', '.join(f'{folder.as_posix()} {"writable" if writable(folder) else "read-only"}'
-                        for folder in (root, project / '.claude'))
-    results = [(True, f'Bash sandboxed (SANDBOX_RUNTIME=1): {folders}; {len(TERMINAL_ONLY)} commands need the '
-                      f'user\'s own terminal: {"; ".join(TERMINAL_ONLY)} (Sinter docs/linux-team-sandbox.md)')]
-    rules = root / 'CLAUDE.md'
-    try:
-        has_rules = SANDBOX_RULE_HEADING in rules.read_text(encoding='utf-8').splitlines()
-    except (OSError, UnicodeDecodeError):
-        has_rules = False
-    results.append((True, f'sandbox rules in {rules.as_posix()} (Sinter rules/sandbox.md)') if has_rules
-                   else (False, NO_SANDBOX_RULE.format(path=rules.as_posix())))
-    if set_up:
-        state = project / FILES_DIR
-        if writable(state if state.exists() or state.is_symlink() else state.parent):
-            link = f' -> {os.readlink(state)}' if state.is_symlink() else ''
-            results.append((True, f'sessions state writable: {state.as_posix()}{link}'))
-        else:
-            results.append((False, READ_ONLY.format(path=state.as_posix())))
-    return results
-
-
-def _retention_check(root: Path, path: Path, settings: dict | None, problem: str | None) -> tuple[bool, str]:
-    """The check line for how long Claude Code keeps an unused conversation: the effective value, managed policy first
-    (GitHub #42), and the risk and fix when it is the default or less."""
-    found = effective_kept_days(root, settings or {})
-    if settings is None and not found.managed:
-        return False, f'could not read {path.as_posix()} ({problem})'
-    days = found.days
-    where = f' (managed: {found.source})' if found.managed else ''
-    ignored = ''
-    if found.managed and settings and 'cleanupPeriodDays' in settings:
-        ignored = f"; the user's cleanupPeriodDays {settings['cleanupPeriodDays']} in settings.json does not apply"
-    if days > CLAUDE_DEFAULT_CLEANUP_DAYS:
-        return True, f'Claude Code keeps conversations {days} days{where}{ignored}'
-    if not found.managed:
-        return False, (f'Claude Code deletes a conversation left unused {days} days: keep them longer with the '
-                       "user's OK (/sessions setup --refresh)")
-    return False, (f'Claude Code deletes a conversation left unused {days} days{where}{ignored}: idle sessions lose '
-                   f'their transcript after {days} days unused. The policy owner raises it, or keep each session in '
-                   f'use: touch it within {days} days')
-
-
-LOST_LINES_MAX = 3  # check: lost transcripts named one line each up to this many, else one summary line
-
-
-def _transcripts_gone(root: Path, env: Mapping[str, str]) -> list[tuple[bool, str]]:
-    """A failing line per closed session here whose transcript is gone (GitHub #43): its role survives in its file,
-    its context does not. Over LOST_LINES_MAX of them: one summary line (a mass loss is not N near-identical lines)."""
-    try:
-        directory = build_directory(root, env, datetime.now(timezone.utc))
-    except (RecordsUnavailable, store.StoreError):
-        return []  # the records line above says why; the database's own trouble shows in every other command
-    lost = [entry for entry in (*directory.dormant, *directory.old) if entry.transcript_gone]
-    way_out = "or, closed by choice, sessions.py forget \"{}\" on the user's word"
-    if len(lost) > LOST_LINES_MAX:
-        names = ', '.join(entry.name or entry.short_id for entry in lost[:LOST_LINES_MAX])
-        return [(False, f'{len(lost)} closed sessions lost their transcript: {names} '
-                        f'(+{len(lost) - LOST_LINES_MAX} more; the listing names them); '
-                        f'recover one in a new session: sessions.py recover-prompt "<name>"; '
-                        + way_out.format('<name>'))]
-    return [(False, f'closed session {entry.name or entry.short_id} ({entry.short_id}): its transcript is gone. '
-                    f'Recover it in a new session: sessions.py recover-prompt "{entry.name or entry.short_id}"; '
-                    + way_out.format(entry.name or entry.short_id))
-            for entry in lost]
-
-
-def run_check(root: Path, env: Mapping[str, str]) -> int:
-    """`check`: does this work on this machine, for this session?"""
-    results: list[tuple[bool, str]] = []
-    results.append((True, f'platform {sys.platform}, Python {sys.version.split()[0]}'))
-    stamp, stamp_from = this_machine_stamp(root, env)
-    records = None
-    try:
-        records, _ = load_records(root, stamp)
-        census = Counter('unreadable' if data is None else _record_kind(data, stamp)
-                         for data in map(_record_data, sorted((root / 'sessions').glob('*.json'))))
-        out_of_view = census['out of view']
-        results.append((True, f'{sum(census.values())} session record(s): {census["listed"]} this machine\'s '
-                              + (f'sessions, {out_of_view} this machine\'s from another PID namespace (the Bash '
-                                 'sandbox), ' if out_of_view else 'sessions, ')
-                              + f'{census["hidden"]} spare or background, {census["foreign"]} another '
-                              f'machine\'s, {census["unreadable"]} unreadable (stamp {stamp}, {stamp_from})'))
-    except RecordsForeign as error:
-        results.append((False, f'{error.foreign} session record(s), none carrying this machine\'s stamp ({stamp})'))
-    except RecordsUnavailable:
-        results.append((False, f'no readable session records in {(root / "sessions").as_posix()}'))
-    own = None
-    if records is not None:
-        own_pid = _int_or_none(env.get('CLAUDE_PID'))
-        own = next((record for record in records if record.pid == own_pid), None)
-        if own is None:
-            results.append((False, 'this session\'s own record was not found (run check from inside a session)'))
-        else:
-            if own.out_of_view:  # CIDE #5: no process outside the sandbox can be checked from inside it
-                results.append((True, f'this session (pid {own.pid}) runs outside this command\'s PID namespace '
-                                      '(the Bash sandbox): its record is trusted, its process not checked'))
-            else:
-                state = record_state(own)
-                timed = own.proc_start is not None
-                results.append((state is State.RUNNING and timed,
-                                f'this session (pid {own.pid}) is judged {state.value}'
-                                + ('' if timed else ', with no start time to check it by')))
-            transcript = find_transcript(root, own.session_id)
-            title = read_title(transcript, own.session_id) if transcript else None
-            results.append((transcript is not None,
-                            'its transcript ' + ('was found' if transcript else 'was not found')
-                            + (f', name "{title}"' if title else ', no name yet' if transcript else '')))
-    folder = Path(own.cwd) if own is not None and own.cwd else Path(os.getcwd())
-    project = project_root(folder)
-    agreement = project / AGREEMENT
-    if agreement.is_file():
-        text = agreement.read_text(encoding='utf-8')
-        changed = datetime.fromtimestamp(agreement.stat().st_mtime).strftime('%Y-%m-%d %H:%M')
-        owner = _agreement_user(text)
-        results.append((True, f'project {project.as_posix()} is set up: agreement {len(text.split())} words, '
-                              f'last changed {changed}'))
-        try:
-            current = owner is not None and _without_style(_standard_part(text)) == render_agreement(
-                _template(), owner, _script_path(root), '').strip()
-            results.append((current, 'its standard part matches the installed agreement.md' if current else
-                            'its standard part differs from the installed agreement.md: refresh it with the user\'s '
-                            'OK (/sessions setup --refresh)'))
-            section = _coordinator_part(text)
-            if section:
-                same = owner is not None and section == render_coordinator_part(owner, _script_path(root))
-                results.append((same, 'its coordinator section matches the installed coordinator-rules.md' if same
-                                else 'its coordinator section differs from the installed coordinator-rules.md: '
-                                     'refresh it with the user\'s OK (/sessions setup --refresh)'))
-        except Refusal as missing:  # a skill folder copied in part
-            results.append((False, str(missing)))
-        results += sessions_style.style_checks(project, text) + sessions_style.split_board_checks(project, text)
-        results += _spaces_checks(project, text)
-        path, settings, problem = read_settings(root)
-        results.append(_retention_check(root, path, settings, problem))
-        role = project_coordinator(project)
-        if role is None:
-            results.append((True, 'no coordinator'))
-        else:
-            running = records is not None and holder_running(role, records)
-            results.append((True, f'coordinator: {_holder_name(root, role, records or [])}, '
-                                  + ('running' if running else 'not running')))
-        if records is not None:
-            results += _transcripts_gone(root, env)
-    else:
-        results += sessions_style.unset_checks(project)  # inside a workspace: the folder to open, not setup
-    results += _sandbox_checks(root, env, project, agreement.is_file())
-    for ok, line in results:
-        print(('ok    ' if ok else 'FAIL  ') + line)
-    failed = sum(1 for ok, _ in results if not ok)
-    print('All checks passed.' if not failed else f'{failed} check(s) failed.')
-    return 0 if not failed else 1
+from sessions_check import run_check, _spaces_checks, _sandbox_checks, _retention_check, _transcripts_gone
 
 
 def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now: datetime) -> int:
@@ -550,6 +410,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     pi = pi_context(env, markers)  # j353 D2: agy above, then Pi, then ANTIGRAVITY_, then Claude Code
     if not pi_allowed(args, pi):
         raise Refusal(pi.reason)
+    if pi.kind == 'caller' and args.command == 'external':  # Pi spec D5: a bound row's list needs the mark too
+        sessions_pi_caller.require_extension_listing(env, pi.session_id or '', now)
     if pi.kind == 'none' and not outside_allowed(args) and antigravity_caller(env, markers):  # j215 D3
         raise Refusal(OUTSIDE_VERBS)
     if args.command in (None, 'all'):
@@ -563,7 +425,11 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_setup(root, env, args.user, args.project_part, args.refresh, args.dry_run, args.coordinator,
                          args.state_dir, args.style, args.own_board)
     if args.command == 'register':
-        return run_register(root, env, now, args.note, args.coordinator)
+        return run_register(root, env, now, args.note, args.coordinator, role=args.role)
+    if args.command == 'ready':
+        return run_ready(root, env, args.json)
+    if args.command == 'decline':
+        return run_decline(root, env, now, args.role, args.undo)
     if args.command == 'backlog':
         return run_backlog(root, env, now, args.action, getattr(args, 'sender', None),
                            getattr(args, 'job', None), getattr(args, 'text_file', None),
@@ -576,6 +442,10 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_status(root, env, now, args.doing, args.upcoming, args.stuck, args.on, args.job_done, job=args.job)
     if args.command == 'state':
         return run_state(root, env, args.session)
+    if args.command == 'open':
+        return run_open(root, env, now, args.name, args.brief_file, args.model, args.harness, args.dry_run)
+    if args.command == 'launch':
+        return run_launch(root, env, args.session)
     if args.command == 'reach':
         return run_reach(root, env, now, args.to, as_json=args.json)
     if args.command == 'merge' and args.suggest:
@@ -596,6 +466,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
                           buzz=args.buzz, hold=args.hold, typed_at=args.typed_at)
     if args.command == 'after-clear':
         return run_after_clear(root, env, sys.stdin.buffer.read().decode('utf-8-sig', 'replace'))
+    if args.command == 'background':
+        return run_background_hook(root, env, _hook_input(), now)
     if args.command == 'adopt':
         return run_adopt(root, env, now, args.session)
     if args.command == 'forget':
@@ -687,6 +559,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return sessions_pi.run_pi(root, env, now, args)
     if args.command == 'gpu':
         return sessions_gpu.run_gpu(root, env, now, args)
+    if args.command == 'privacy':
+        return sessions_privacy.run_privacy(root, env, now, args)
     if args.command == 'queue':
         return run_queue(root, env, now, args.session, args.job, args.text_file, args.drop, project=args.project,
                          phase=args.phase, text=args.text)
@@ -809,6 +683,15 @@ def build_parser() -> argparse.ArgumentParser:
     register.add_argument('--note', required=True, help='a line or two on what this session handles')
     register.add_argument('--coordinator', action='store_true',
                           help="take this project's coordinator role (when the user asks)")
+    register.add_argument('--role', choices=CORE_ROLES,
+                          help='its core role, kept until another --role; coordinator also takes the role')
+    ready = commands.add_parser('ready', help='is the full setup in place: coordinator, core roles, board page; '
+                                              'exit 1 with the fixes when not')
+    ready.add_argument('--json', action='store_true', help='coordinator, page, roles, fixes as JSON')
+    decline = commands.add_parser('decline', help="record that the person declined a session role, on the agreement's "
+                                                  '"Declined roles:" line; ready counts it')
+    decline.add_argument('role', help='a core role (' + ', '.join(CORE_ROLES) + ") or a role the agreement names")
+    decline.add_argument('--undo', action='store_true', help='take the decline back')
     backlog = commands.add_parser('backlog', help="this session's open requests")
     actions = backlog.add_subparsers(dest='action')
     add = actions.add_parser('add', help='record a request')
@@ -847,7 +730,10 @@ def build_parser() -> argparse.ArgumentParser:
     outputs = board.add_mutually_exclusive_group()
     outputs.add_argument('--json', action='store_true', help='the same as data, for the coordinator mod')
     outputs.add_argument('--publish', action='store_true',
-                         help="write the side bar's board page and data, as the coordinator mod does, where it cannot load")
+                         help="write the board page and its data, as the coordinator mod does, where it cannot load. "
+                              'Board = <project>/.claude/session-roles/dashboard/index.html (workspace style: the '
+                              "folder's), written by the coordinator; VS Code shows it in Sinter's side bar, elsewhere "
+                              'open it in a browser; never build another.')
     board.add_argument('--brief', action='store_true',
                        help='the text page without its Jobs block; stuck work and projects at risk as counts')
     board.add_argument('--loop', action='store_true', help='with --publish: again every two minutes until stopped')
@@ -865,7 +751,7 @@ def build_parser() -> argparse.ArgumentParser:
         totals.add_argument('--total', type=int, help='the most tasks the day may start')
         totals.add_argument('--unlimited', '--no-total', dest='unlimited', action='store_true',
                             help='no total: the day may start any number of tasks')
-    opening.add_argument('--auto', action='store_true', help='auto day, within --total')
+    opening.add_argument('--auto', action='store_true', help='auto day; --total optional (none = unlimited)')
     modes = setting.add_mutually_exclusive_group()
     modes.add_argument('--auto', dest='auto', action='store_const', const=True, help='auto day')
     modes.add_argument('--normal', dest='auto', action='store_const', const=False, help='normal day')
@@ -1028,6 +914,7 @@ def build_parser() -> argparse.ArgumentParser:
     sessions_bridge.add_bridge_parser(commands)
     sessions_pi.add_pi_parser(commands)
     sessions_gpu.add_gpu_parser(commands)
+    sessions_privacy.add_privacy_parser(commands)
     working = commands.add_parser('job', help="this session's current job, or one by handle; correct its stage, "
                                               'close, start, switch or merge jobs')
     working.add_argument('words', nargs='*', help='[j<id>] [done | drop | current], or new "<title>"')
@@ -1145,9 +1032,24 @@ def build_parser() -> argparse.ArgumentParser:
     remoting.add_argument('--typed-at', metavar='STAMP', help='with --hold: when the user last typed in this window')
     commands.add_parser('after-clear', help="Claude Code's SessionEnd hook on /clear (hook input on stdin): the "
                                             'conversation after it keeps the session file; never run it yourself')
+    commands.add_parser('background', help="Claude Code's Stop hook (hook input on stdin): saves the background tasks "
+                        'the turn left running (j291); never run it yourself').add_argument(
+        '--hook', action='store_true', required=True, help='read the hook input from stdin')
     checking = commands.add_parser('state', help='is a session running? running, not running (exit 0) or unknown; '
                                                  'writes nothing (the side bar asks before it reopens one)')
     checking.add_argument('session', help='its id, or eight or more characters of it')
+    open_command = commands.add_parser('open', help='open a new Claude Code session, named and briefed, listed under '
+                                                    'this one: a VS Code terminal tab, else a console window '
+                                                    '(Windows), else manual steps (j404)')
+    open_command.add_argument('--name', required=True, help='its name, as the listing shows it: one or two words')
+    open_command.add_argument('--brief-file', required=True, help='its brief: copied; its first prompt reads the copy')
+    open_command.add_argument('--model', default=DEFAULT_MODEL, help='opus (default), sonnet, haiku, opusplan or a '
+                                                                     'claude-opus|sonnet|haiku id; never Fable')
+    open_command.add_argument('--harness', choices=HARNESSES, default=HARNESSES[0], help='claude, the only one')
+    open_command.add_argument('--dry-run', action='store_true', help='print route, argv and row; write and start nothing')
+    launch_command = commands.add_parser('launch', help="an opened session's terminal runs this: starts or resumes "
+                                                        'it; never run it yourself')
+    launch_command.add_argument('session', help='its id, as open printed it')
     reaching = commands.add_parser('reach', help="may a model's message to this session go? allow, or deny when it is "
                                                  'cold; writes nothing (the coordinator mod asks before every send)')
     reaching.add_argument('--to', required=True, help='the recipient as the message names it: an address, '
@@ -1286,15 +1188,17 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
          now: datetime | None = None) -> int:
     words = sys.argv[1:] if argv is None else list(argv)
-    if words[:1] in (['fable'], ['permission'], ['remote']) and '--hook' in words:
+    if words == ['background', '--hook']:
+        return hook_main(env, now)  # the script's own start takes this before the other parts load (review m8)
+    if words[:1] in (['fable'], ['permission'], ['remote'], ['background']) and '--hook' in words:
         return _hook_main(words, env, now)
     return _main(words, env, now)
 
 
 def _hook_main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) -> int:
-    """`fable --hook` (PreModelSwitch, j116 M14), `permission --hook` (j123) and `remote --hook` (PreToolUse on
-    AskUserQuestion; B-M2: the Pi gate's refusal too): a non-zero exit would block, so any failure (argument parsing,
-    sessions.py's refusals, a write error) prints nothing and exits 0."""
+    """`fable --hook` (PreModelSwitch, j116 M14), `permission --hook` (j123), `remote --hook` (PreToolUse on
+    AskUserQuestion; B-M2: the Pi gate's refusal too) and `background --hook` (Stop, j291): a non-zero exit would block,
+    so any failure (argument parsing, sessions.py's refusals, a write error) prints nothing and exits 0."""
     _utf8_output()
     said = io.StringIO()
     try:
@@ -1361,16 +1265,16 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
         return 1
 
 
-_PARTS = (sessions_base, sessions_process_chain, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_outside_rows, sessions_wake_file, sessions_ag_rows, sessions_pi_caller, sessions_directory, sessions_resolve,
+_PARTS = (outside_hook_process, sessions_base, sessions_process_chain, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_outside_rows, sessions_wake_file, sessions_ag_rows, sessions_pi_caller, sessions_directory, sessions_resolve,
           sessions_mode,
-          sessions_claude_md, sessions_autonomous, sessions_routes, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
+          sessions_claude_md, sessions_autonomous, sessions_routes, sessions_restore, sessions_park, sessions_workload, sessions_reopen, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_outside, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_closed,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
-          sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
+          sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_board, sessions_reach, sessions_publish, sessions_decline, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_check, sessions_worktrees,
           sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
-          sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_pi_board, sessions_pi, sessions_worktrees_pi,
-          sessions_pi_server_stop)
+          sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_pi_tree, sessions_pi_board, sessions_pi, sessions_worktrees_pi,
+          sessions_pi_server_stop, sessions_pi_lease)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
 

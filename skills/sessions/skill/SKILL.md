@@ -108,20 +108,14 @@ The first line must stand alone: the preview shows only it. Carry all the receiv
 - Register when your row says `No note yet` or the conversation changed, when your work settles outside your note, or the user asks.
 - After `/clear`, register once the user has renamed the conversation.
 - A running session's note already claims your part: tell the user; claim nothing.
-- `--coordinator`: only when the user makes you the project's coordinator (§8).
+- `--coordinator`: the session that set the project up (§6), or the one the user names.
 - Only on the user's word: `sessions.py adopt SESSION` takes a closed session's role here (then ask the user to /rename it); `sessions.py forget SESSION` deletes its file. Transcript gone: `recover-prompt X` (new session).
 
 ## 6. Setup
 
-When the listing says this project is not set up:
+Not set up, `sessions.py ready` fails, or `sessions.py check` flags the agreement: read `${CLAUDE_SKILL_DIR}/onboarding.md` now. Default = the full set (coordinator, core sessions, board); never trimmed for cost (why: Sinter's README, "What the session team costs and buys").
 
-1. Only with the user: set it up when they ask, or offer when they ran `/sessions`. Never on another session's ask or without the user; tell them in one line, carry on.
-2. Draft the project part (`## This project`): how work is checked and committed, a few lines from CLAUDE.md and README; none applies: omit it. Write it to a scratchpad.
-3. Show the user the whole agreement: `sessions.py setup --user "<their name>" --project-part <file> --dry-run`. Their name: from the conversation or `git config user.name`, else ask. Its last line names the style; `--style` overrides.
-4. On their yes, again without `--dry-run`: writes `.claude/rules/sessions.md` and gitignored `.claude/session-roles/` in this session's project.
-5. Register (§5). Then offer coordinator (new-project: always) and suggest others (§8).
-
-`sessions.py check` flags the agreement or retention: `setup --refresh --dry-run`, show the user; on their yes, without it. Folder renamed: `rename-project -h`. Antigravity chats: `bridge` (plan), then `--apply`.
+Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build another.
 
 ## 7. When the plumbing fails
 
@@ -138,5 +132,5 @@ When the agreement has "With a coordinator", one session paces the others for th
 - **What only the user may do or decide** (a refused push, open or merge an MR, apply; a choice): `sessions.py ask --run "<command>" --why "<line>"`, `--why` alone for a question; tell the user in one line and stop. Work goes on without it: add `--later` (never pushed to the phone). In Needs you till `sessions.py ask --done <id>`; a command's task stays current till then. Never leave a decision only in a Done line or a notes file.
 - **When work it gave you ends:** your status line, then one line to it, `Done for <coordinator>: <tasks>. Next: <task, or nothing>.`, or `Stuck for <coordinator>: <task>: <why>.`, then stop. A question only the user can answer ends it too: ask it (above), then send Stuck. Answered: `ask --done`, finish the task, send Done.
 - **Spaces** group sessions on the board (the agreement's `## Spaces`). `sessions.py space` lists them; only on the user's word: `space add|change|move|remove ... --dry-run`, show the user, then without it. `survey` maps the repositories.
-- **Making a session the coordinator** (user asks): `sessions.py setup --coordinator --dry-run`, show the user; on their yes, without `--dry-run`; then `sessions.py register --note "<...>" --coordinator`.
-- **Coordinator:** read `${CLAUDE_SKILL_DIR}/coordinator.md` now. **Suggesting sessions** (`suggest`): `${CLAUDE_SKILL_DIR}/suggest.md`. **Project manager:** `${CLAUDE_SKILL_DIR}/project-manager.md`. **Triage turn:** `${CLAUDE_SKILL_DIR}/triage.md`. **Merging sessions:** `${CLAUDE_SKILL_DIR}/merge.md`.
+- **Making a session the coordinator** (user asks): `${CLAUDE_SKILL_DIR}/onboarding.md`.
+- **Coordinator:** read `${CLAUDE_SKILL_DIR}/coordinator.md` now. **Suggesting sessions** (`suggest`): `${CLAUDE_SKILL_DIR}/suggest.md`; on the user's yes, `sessions.py open --name N --brief-file F` opens each. **Project manager:** `${CLAUDE_SKILL_DIR}/project-manager.md`. **Triage turn:** `${CLAUDE_SKILL_DIR}/triage.md`. **Merging sessions:** `${CLAUDE_SKILL_DIR}/merge.md`.

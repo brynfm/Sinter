@@ -5,38 +5,45 @@ PreToolUse (D7): a bound chat's file-write tool aimed at a protected name inside
 Other events: nothing.
 
 Reads the project's sessions database read-only (own `mode=ro` connection, one read transaction), its own
-`ag-command.json`; writes only `<ag state>/chats/<row id>.json` under its lock. Stdlib only, never imports sessions.py:
-it ships alone in the Antigravity plugin (`scripts/ag_hook.py`); the rules it copies have equality tests.
+`ag-command.json`; writes only `<ag state>/chats/<row id>.json` under its lock. Stdlib only, never imports sessions.py.
+The rules it shares with the Pi hook (row id, state folder, env reader, database read, lock, atomic write, notify keys)
+live in outside_hook_core.py (j361), found beside this file (the plugin: `scripts/`, the install ships both) or in the
+repo's skills/sessions/skill/ (only when this file runs from the repo's harness/antigravity/, never from an installed
+plugin). Antigravity runs `<python> -I <plugin>/scripts/ag_hook.py` (j431): this folder is not on sys.path; the code
+below appends it, after the standard library. No core beside it (a half install): exits 0, prints nothing.
 A hook that exits non-zero or prints non-JSON blocks the agent's tool (L1): main() always exits 0, prints '' or one
 JSON object."""
 
 from __future__ import annotations
 
-import contextlib
-import hashlib
 import json
 import ntpath
 import os
 import posixpath
-import re
 import sqlite3
 import sys
-import time
 import unicodedata
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
-SCHEMA_EXPECTED = 19  # sessions_store.SCHEMA_VERSION: another schema -> no output
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_FOLDERS = [_HERE]
+if (os.path.basename(_HERE), os.path.basename(os.path.dirname(_HERE))) == ('antigravity', 'harness'):
+    # the repo's own copy only (an installed plugin never looks outside itself): harness/antigravity/ -> skills/sessions/skill/
+    _FOLDERS.append(os.path.join(os.path.dirname(os.path.dirname(_HERE)), 'skills', 'sessions', 'skill'))
+for _folder in _FOLDERS:
+    if _folder not in sys.path:
+        sys.path.append(_folder)  # appended: after the standard library
+try:
+    import outside_hook_core as core
+except Exception:  # noqa: BLE001 -- half install (no core, a damaged one): as bad input, print nothing, exit 0
+    if __name__ == '__main__':
+        sys.exit(0)
+    raise
+
 PREFIX_FILE = Path(__file__).with_name('ag-command.json')  # the plugin's own copy (D1); the Claude tree's never read
-LOCK_WAIT_S = 0.2  # spec D5 proposals
-LOCK_STALE_S = 10.0  # > the hooks.json timeout: a killed hook's lock clears soon
-REPLACE_TRIES = 3  # a Claude-side reader holding the chat file open fails a replace on Windows
-DB_TIMEOUT_S = 0.3
-LOCK_POLL_S = 0.02
-REPLACE_PAUSE_S = 0.05
-NOTIFIED_MAX = 200  # keys a chat file keeps: every still-pending one, then the newest others
 PRE_INVOCATION, STOP, PRE_TOOL_USE = 'PreInvocation', 'Stop', 'PreToolUse'
 # D7: L1 saw write_file, edit_file live; the docs name the rest (ruling B6-M2). hooks.json's PreToolUse matcher is
 # built from this list at install (sinterlib/antigravity.board_matcher).
@@ -45,19 +52,10 @@ WRITE_TOOLS = ('write_file', 'edit_file', 'write_to_file', 'replace_file_content
 # run_command (v1: unjudged).
 PATH_KEYS = ('Path', 'TargetFile')
 
-# Copies of the sessions skill's rules (tests/test_antigravity_hook.py test_copies_equal)
+# Copies of the sessions skill's rules the core does not hold (tests/test_antigravity_hook.py test_copies_equal)
 AGREEMENT = Path('.claude') / 'rules' / 'sessions.md'  # sessions_base.AGREEMENT
-DATABASE = Path('.claude') / 'session-roles' / 'sessions.db'  # sessions_base.DATABASE
-AG_PREFIX = 'ag-'
-ROW_ID_MAX = 61
-_ROW_ID_PART = re.compile(rf'[0-9A-Za-z-]{{1,{ROW_ID_MAX}}}')  # sessions_ag.row_id
-HARNESS = 'antigravity:'  # sessions_ag.HARNESS: a bound row's name starts so
 STATE_ENV = 'SINTER_AG_STATE'  # sessions_ag_rows.STATE_ENV
-SESSION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # sessions_base.SESSION_ID: the coordinator's holder
-STAMP_FORMAT = '%Y-%m-%dT%H:%M:%SZ'  # sessions_base.STAMP_FORMAT
-GRANTED_JOB = re.compile(r'\bj([1-9][0-9]{0,8})\b')  # sessions_go.GRANTED_JOB: the jobs a grant names
 MAIN_THREAD_ONLY = 'Run board commands in this main chat only, never from a subagent.'  # sessions_ag's
-_VISIBLE_JOB = "(origin != 'external' OR cleared_at IS NOT NULL)"  # sessions_store._VISIBLE_JOB
 PROTECTED = ('.claude/', 'CLAUDE.md', '.agents/', '.git/', '.gemini/')  # sessions_ag.PROTECTED
 _PROTECTED_NAMES = frozenset(entry.rstrip('/') for entry in PROTECTED)
 _PROTECTED_FOLDED = frozenset(name.casefold() for name in _PROTECTED_NAMES)
@@ -74,16 +72,7 @@ REFUSAL = ('Sinter: protected path, not written: {path}. A chat on the board nev
            '(each a whole name, at any depth in the project).')
 
 
-class Unreadable(Exception):
-    """The database is not the schema this hook reads."""
-
-
-class Binding(NamedTuple):  # a NamedTuple: loads by file path with no sys.modules entry
-    name: str  # antigravity:<role>
-    row: int  # sessions.id
-
-
-class _State(NamedTuple):
+class _State(NamedTuple):  # a NamedTuple: loads by file path with no sys.modules entry
     busy: bool
     notified: tuple[str, ...]
 
@@ -92,57 +81,13 @@ _FRESH = _State(False, ())
 
 
 def row_id(conversation: str) -> str:
-    """The row's conversation_id: `ag-` + the chat's id when it is 1-61 of [0-9A-Za-z-], else `ag-` + the first 61 hex
-    digits of its sha256 (a path-like or long id never reaches a file name)."""
-    if _ROW_ID_PART.fullmatch(conversation):
-        return AG_PREFIX + conversation
-    return AG_PREFIX + hashlib.sha256(conversation.encode('utf-8', 'surrogatepass')).hexdigest()[:ROW_ID_MAX]
-
-
-STATE_NAME = 'sinter'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
-OLD_STATE_NAME = 'cide'  # reader: an old install's folder, used until its state is moved
-MIGRATED_MARK = '.migrated'  # in the new folder: the state move finished, the old folder is no longer read
-ENV_PREFIX = 'SINTER_'
-OLD_ENV_PREFIX = 'CIDE_'  # reader: a setting an old install's user set by hand keeps working
-_NOTED_OLD_ENV: set[str] = set()  # old names already reported on stderr in this process
-
-
-def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -> Path:
-    """The state folder under `parent`: `name` once it holds installed.json or MIGRATED_MARK (an install or the state
-    move wrote it), else an old install's `old` while that folder exists, else `name` (a fresh machine). Copied into
-    every script that needs it (a script runs alone); tests/test_sinter_data_dir.py keeps the copies equal."""
-    current = parent / name
-    if (current / 'installed.json').is_file() or (current / MIGRATED_MARK).exists():
-        return current
-    previous = parent / old
-    return previous if previous.is_dir() else current
-
-
-def env_value(env: Mapping[str, str], suffix: str, prefix: str = ENV_PREFIX, old: str = OLD_ENV_PREFIX) -> str | None:
-    """A setting a person sets by hand: `prefix`+`suffix`, else an old install's `old`+`suffix` (one stderr line per
-    process per name). Runner-internal and test-only names are read directly, never through here."""
-    def find(name: str) -> str | None:
-        if name in env:
-            return env[name]
-        if os.name == 'nt':  # Windows names are case-insensitive; a plain dict may hold `Path` for `PATH`
-            for key, found in env.items():
-                if key.upper() == name.upper():
-                    return found
-        return None
-
-    value = find(prefix + suffix)
-    if value is not None or old == prefix:
-        return value
-    value = find(old + suffix)
-    if value is not None and old + suffix not in _NOTED_OLD_ENV:
-        _NOTED_OLD_ENV.add(old + suffix)
-        print(f'{old}{suffix} is the old name of {prefix}{suffix}: set {prefix}{suffix} instead.', file=sys.stderr)
-    return value
+    """The row's conversation_id: the core's row id under `ag-` (sessions_ag.row_id)."""
+    return core.row_id(conversation, core.AG_PREFIX)
 
 
 def ag_state_dir(env: Mapping[str, str], home: Path) -> Path:
-    given = env_value(env, 'AG_STATE')  # STATE_ENV names it in full
-    return Path(given) if given else state_dir(home / '.gemini') / 'antigravity'
+    given = core.env_value(env, 'AG_STATE')  # STATE_ENV names it in full
+    return Path(given) if given else core.state_dir(home / '.gemini') / 'antigravity'
 
 
 def project_walk(folder: Path, home: Path | None) -> Path:
@@ -177,109 +122,6 @@ def project_of(payload: dict, home: Path) -> Path | None:
         except (OSError, ValueError):
             continue
     return None
-
-
-@contextlib.contextmanager
-def _snapshot(db: Path, timeout_s: float) -> Iterator[sqlite3.Connection]:
-    """One read transaction on a read-only connection; the schema checked first. A hot journal fails the open."""
-    conn = sqlite3.connect(Path(os.path.abspath(db)).as_uri() + '?mode=ro', uri=True, timeout=timeout_s,
-                           isolation_level=None)
-    try:
-        conn.execute('BEGIN')
-        if conn.execute('PRAGMA user_version').fetchone()[0] != SCHEMA_EXPECTED:
-            raise Unreadable(str(db))
-        yield conn
-        conn.execute('ROLLBACK')
-    finally:
-        conn.close()
-
-
-def binding(db: Path, row_id: str, timeout_s: float) -> Binding | None:
-    """The chat's binding: its row holding an `antigravity:` name; None when unbound or the database unreadable."""
-    try:
-        with _snapshot(db, timeout_s) as conn:
-            return _binding_in(conn, row_id)
-    except (sqlite3.Error, OSError, Unreadable):
-        return None
-
-
-def _binding_in(conn: sqlite3.Connection, row: str) -> Binding | None:
-    found = conn.execute('SELECT id, name FROM sessions WHERE conversation_id = ?', (row,)).fetchone()
-    if found is None or not isinstance(found[1], str) or not found[1].startswith(HARNESS):
-        return None
-    return Binding(found[1], found[0])
-
-
-def _pending_in(conn: sqlite3.Connection, bound: Binding, row: str, now: datetime) -> list[tuple[str, str]]:
-    """Keys: `briefing:<name>`; `message:<outbox id>` per unread message; `job:<id>` per open unstarted job; at most
-    one `grant:<stamp>:j<id>`: the row's grant with clearance left on an open day not paused, for the first open
-    unstarted job it clears (its named jobs in order, else the row's oldest). Started = a start today under the job's
-    line, as go judges it, or the row's current job (ag go makes it so; B5-M3, as sessions_external._started)."""
-    keys = [(f'briefing:{bound.name}', 'briefing')]
-    keys += [(f'message:{found[0]}', 'new') for found in conn.execute(
-        'SELECT id FROM outbox WHERE to_name = ? AND read_at IS NULL ORDER BY id', (bound.name,))]
-    data = _coordinator_data(conn)
-    day = data.get('day') if isinstance(data.get('day'), dict) else {}
-    day_id = day.get('id') if _parse_stamp(day.get('id')) is not None else None
-    started = {found[0] for found in conn.execute('SELECT task FROM starts WHERE session = ? AND day = ?',
-                                                  (bound.row, day_id or ''))}
-    jobs = {found[0]: (found[1] or f'j{found[0]}', found[2]) for found in conn.execute(
-        f'SELECT id, title, current FROM jobs WHERE owner = ? AND closed_at IS NULL AND {_VISIBLE_JOB} ORDER BY id',
-        (bound.row,))}
-    unstarted = [number for number, (line, current) in jobs.items() if not current and line not in started]
-    keys += [(f'job:{number}', 'new') for number in unstarted]
-    if day_id is None or _text(day.get('closed')) or _paused(day, now):
-        return keys
-    grant = _grant_of(data, row)
-    if grant is None:
-        return keys
-    count, tasks, granted = grant
-    used = conn.execute("SELECT COUNT(*) FROM starts WHERE session = ? AND started_by = 'grant' AND grant_stamp = ?",
-                        (bound.row, granted)).fetchone()[0]
-    if count - used <= 0:
-        return keys
-    named = list(dict.fromkeys(int(found) for found in GRANTED_JOB.findall(tasks)))
-    order = [number for number in named if number in jobs] if named else list(jobs)
-    first = next((number for number in order if number in unstarted), None)
-    return keys + [(f'grant:{granted}:j{first}', 'work')] if first is not None else keys
-
-
-def _coordinator_data(conn: sqlite3.Connection) -> dict:
-    """The coordinator's record ({} when none, damaged, or no valid holder: sessions_coordination._coordinator_from)."""
-    found = conn.execute('SELECT data FROM coordinator WHERE only = 1').fetchone()
-    try:
-        data = json.loads(found[0]) if found is not None else None
-    except (TypeError, ValueError):
-        return {}
-    holder = data.get('holder') if isinstance(data, dict) else None
-    return data if isinstance(holder, str) and SESSION_ID.fullmatch(holder) else {}
-
-
-def _grant_of(data: dict, row: str) -> tuple[int, str, str] | None:
-    """The grant given to this row's id (count, tasks, granted stamp), as sessions_coordination._grant reads it."""
-    grants = data.get('grants')
-    item = grants.get(row) if isinstance(grants, dict) else None
-    count = item.get('count') if isinstance(item, dict) else None
-    if not isinstance(count, int) or isinstance(count, bool) or count < 1:
-        return None
-    return count, _text(item.get('tasks')), _text(item.get('granted'))
-
-
-def _text(value: object) -> str:
-    return value.strip() if isinstance(value, str) else ''
-
-
-def _parse_stamp(text: object) -> datetime | None:
-    try:
-        return datetime.strptime(text, STAMP_FORMAT).replace(tzinfo=timezone.utc)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return None
-
-
-def _paused(day: dict, now: datetime) -> bool:
-    """Ruling (task 5 report): go stops on a paused day, so the work line waits for the pause to lapse."""
-    until = _parse_stamp(day.get('pausedUntil'))
-    return until is not None and now < until
 
 
 def command_prefix(path: Path) -> str | None:
@@ -321,18 +163,17 @@ def reply(event: str, payload: dict, env: Mapping[str, str], home: Path, now: da
         return ''
     conversation = payload.get('conversationId') or env.get('ANTIGRAVITY_CONVERSATION_ID')
     project = project_of(payload, home) if isinstance(conversation, str) and conversation else None
-    if project is None or not (project / DATABASE).is_file():
+    if project is None or not (project / core.DATABASE).is_file():
         return ''
     row = row_id(conversation)  # type: ignore[arg-type]
     chat = ag_state_dir(env, home) / 'chats' / f'{row}.json'
-    lock = chat.with_name(chat.name + '.lock')
-    if not _lock(lock):
+    lock = core.lock_file(chat)
+    if not core.lock(lock):
         return ''
     try:
         return _locked_reply(event, payload, now, prefix_file, emit, project, row, chat)
     finally:
-        with contextlib.suppress(OSError):
-            lock.unlink()
+        core.unlock(lock)
 
 
 def _locked_reply(event: str, payload: dict, now: datetime, prefix_file: Path, emit, project: Path, row: str,
@@ -341,10 +182,10 @@ def _locked_reply(event: str, payload: dict, now: datetime, prefix_file: Path, e
     if state is None:
         return ''
     try:
-        with _snapshot(project / DATABASE, DB_TIMEOUT_S) as conn:
-            bound = _binding_in(conn, row)
-            keys = _pending_in(conn, bound, row, now) if bound is not None and event == PRE_INVOCATION else []
-    except (sqlite3.Error, OSError, Unreadable):
+        with core.snapshot(project / core.DATABASE) as conn:
+            bound = core.binding_in(conn, row, core.AG_HARNESS)
+            keys = core.pending_in(conn, bound, row, now) if bound is not None and event == PRE_INVOCATION else []
+    except (sqlite3.Error, OSError, core.Unreadable):
         return ''
     if bound is None:
         return ''
@@ -357,12 +198,14 @@ def _locked_reply(event: str, payload: dict, now: datetime, prefix_file: Path, e
             if emit is not None:
                 emit(text)  # raises: nothing marked, nothing written
             marked += [key for key, _ in fresh]
-        marked = _kept(marked, {key for key, _ in keys})
+        marked = core.kept_keys(marked, {key for key, _ in keys})
         busy = True
     else:
         busy = False if payload.get('fullyIdle') is True else state.busy
-    _write_state(chat, {'project': str(project), 'seenAt': now.astimezone(timezone.utc).strftime(STAMP_FORMAT),
-                        'busy': busy, 'notified': marked})
+    # False when every replace failed: the next call notifies again
+    core.write_atomic(chat, {core.KEY_PROJECT: str(project),
+                             core.KEY_SEEN_AT: now.astimezone(timezone.utc).strftime(core.STAMP_FORMAT),
+                             core.KEY_BUSY: busy, core.KEY_NOTIFIED: marked})
     return text
 
 
@@ -377,7 +220,7 @@ def _tool_reply(payload: dict, env: Mapping[str, str], home: Path) -> str:
     cwd = payload.get('cwd')
     base = cwd if isinstance(cwd, str) else ''
     reason = protected_refusal(project, call.get('name'), call.get('args'), base=base) if project is not None else None
-    if reason is None or binding(project / DATABASE, row_id(conversation), DB_TIMEOUT_S) is None:
+    if reason is None or core.binding(project / core.DATABASE, row_id(conversation), core.AG_HARNESS) is None:
         return ''
     return json.dumps({'decision': 'deny', 'reason': reason})
 
@@ -430,15 +273,6 @@ def _plain(path: str) -> str:
     return path[len(prefix):]
 
 
-def _kept(keys: list[str], pending_keys: set[str]) -> list[str]:
-    """At most NOTIFIED_MAX keys: every pending one, then the newest of the rest (a key gone stays a while: a job
-    started on an earlier day must not come back as new)."""
-    keys = list(dict.fromkeys(keys))
-    others = [key for key in keys if key not in pending_keys]
-    dropped = set(others[:max(0, len(keys) - NOTIFIED_MAX)])
-    return [key for key in keys if key not in dropped]
-
-
 def _read_state(chat: Path, project: Path) -> _State | None:
     """The chat file: missing, damaged (not UTF-8, not JSON, too deep: B5-M1) or another project's -> fresh (spec m1:
     reset); unreadable -> None."""
@@ -452,67 +286,12 @@ def _read_state(chat: Path, project: Path) -> _State | None:
         data = json.loads(text)
     except (ValueError, RecursionError):
         return _FRESH
-    if not isinstance(data, dict) or not isinstance(data.get('project'), str) \
-            or os.path.normcase(data['project']) != os.path.normcase(str(project)):
+    if not isinstance(data, dict) or not isinstance(data.get(core.KEY_PROJECT), str) \
+            or os.path.normcase(data[core.KEY_PROJECT]) != os.path.normcase(str(project)):
         return _FRESH
-    notified = data.get('notified')
+    notified = data.get(core.KEY_NOTIFIED)
     keys = tuple(key for key in notified if isinstance(key, str)) if isinstance(notified, list) else ()
-    return _State(data.get('busy') is True, keys)
-
-
-def _write_state(chat: Path, data: dict) -> bool:
-    """Temp file + os.replace, REPLACE_TRIES tries; False when every one failed (the next call notifies again)."""
-    temp = chat.with_name(chat.name + '.tmp')
-    try:
-        temp.write_text(json.dumps(data, indent=1) + '\n', encoding='utf-8')
-    except OSError:
-        return False
-    for attempt in range(REPLACE_TRIES):
-        try:
-            os.replace(temp, chat)
-            return True
-        except OSError:
-            if attempt + 1 < REPLACE_TRIES:
-                time.sleep(REPLACE_PAUSE_S)
-    with contextlib.suppress(OSError):
-        temp.unlink()
-    return False
-
-
-def _lock(path: Path) -> bool:
-    """Create `path` (O_EXCL) within LOCK_WAIT_S; a lock older than LOCK_STALE_S was a killed hook's: removed."""
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        return False
-    deadline = time.monotonic() + LOCK_WAIT_S
-    while True:
-        try:
-            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-            return True
-        except (FileExistsError, PermissionError):  # Windows: PermissionError while a delete is pending
-            if _stale(path) and _removed(path):
-                continue
-        except OSError:
-            return False
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(LOCK_POLL_S)
-
-
-def _stale(path: Path) -> bool:
-    try:
-        return time.time() - path.stat().st_mtime > LOCK_STALE_S
-    except OSError:
-        return False
-
-
-def _removed(path: Path) -> bool:
-    try:
-        path.unlink()
-        return True
-    except OSError:
-        return False
+    return _State(data.get(core.KEY_BUSY) is True, keys)
 
 
 def _payload(raw: str) -> dict:

@@ -17,10 +17,11 @@ import time
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import sessions_pi_runner
 import sessions_pi_session_install
+import sessions_pi_spend
 import sessions_pi_state
 import sessions_store as store
 from sessions_ag_rows import OUTSIDE
@@ -34,8 +35,9 @@ from sessions_pi_job import KILL_SECONDS, kill_tree
 from sessions_pi_land import VERDICTS, caller_ids, run_clean, run_diff, run_land, run_verdict, stopper_ids
 from sessions_pi_session import add_session_parser, run_session
 from sessions_pi_models import add_models_parser, auth_check, run_models
+from sessions_pi_private import REFUSED_VERBS, WANTS, prepare_private, refuse_verb, status_lines
 from sessions_pi_state import (ENDED_STATES, RUNNER_GONE, RUNS_FOLDER, TIERS, RunView, claim_run, end_run_forced,
-                               load_models, provider_spend, read_run, reconcile, runs, start_lock, state_dir,
+                               load_models, read_run, reconcile, runs, start_lock, state_dir,
                                write_record)
 from sessions_store import sanitize
 
@@ -56,7 +58,6 @@ UNCLEAN_IDENTITY = ("The project's git {key} {value!r} is one git would change i
 GIT_CRUD = ' ,:;<>"\\\''  # git's ident.c crud() (git keeps '.', 'J. Smith Jr.'): stripped from both ends of a name or email (with any control char)
 JOB_RUNNING = '{job} has a live Pi run already ({run}): pi status {run} shows it.'
 AT_ONCE_FULL = '{name} runs {count} of its {most} at once already ({runs}): wait for one to end (pi status).'
-BUDGET_SPENT = "{provider}'s month spend ${spent:.2f} has reached its cap ${cap:.2f}: no Pi run on it this month."
 NO_BUDGET = 'models.json has no budget for {provider}: the user sets one from the terminal (pi models budget).'
 PI_SETTINGS = "The user's Pi agent folder holds what every worker would load: {found}. Move it out, then run again."
 RESUME_LIMIT = '{run} has been resumed {count} times already (limit {limit}): take the work back to a Claude agent.'
@@ -67,6 +68,8 @@ NOT_DISPATCHER = '{run} was started by another session: only its dispatcher or t
 RUNNER_NOT_STARTED = 'the runner wrote no pid within {seconds} s of its launch'
 NOT_STARTED = 'Pi run {run} did not start: {reason}'
 STOP_FORCED = 'pi stop --force'
+TEST_NEEDED = 'pi run needs --test (the targeted test command the runner runs), unless --private.'
+PRIVATE_ONLY = '--want and --out go with --private only.'
 TEST_ALIAS = ("--test starts {program}, a Windows app execution alias: its processes leave the run's job (no caps, no "
               "kill at the end). Name the interpreter's real path, e.g. the python.exe that "
               "`{program} -c \"import sys; print(sys.executable)\"` prints.")
@@ -81,7 +84,10 @@ def add_pi_parser(commands: argparse._SubParsersAction) -> None:
     run.add_argument('--model', required=True, help='a name on the Pi model list')
     run.add_argument('--tier', required=True, choices=TIERS)
     run.add_argument('--brief', required=True, help='the task, a file (copied outside the clone)')
-    run.add_argument('--test', required=True, help='the targeted test command the runner runs in the clone')
+    run.add_argument('--test', help='the targeted test command the runner runs in the clone (never with --private)')
+    run.add_argument('--private', metavar='PATH', help='a private run (D23): Pi reads PATH in place, no clone')
+    run.add_argument('--want', choices=WANTS, help='with --private: stand-in, headers (.csv, .xlsx) or result')
+    run.add_argument('--out', metavar='FOLDER', help='with --private: where the stand-in or headers go')
     run.add_argument('--read-only', action='store_true', help='read, grep, find, ls only')
     run.add_argument('--resume', metavar='RUN', help='the same clone and Pi session as RUN')
     run.add_argument('--no-wait', action='store_true', help='print the run id and return')
@@ -127,8 +133,10 @@ def run_pi(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Nam
     if args.pi_verb == 'local':
         import sessions_pi_local_cli
         return sessions_pi_local_cli.run_local(root, env, now, args)
+    if args.pi_verb in REFUSED_VERBS:  # D23: nothing of a private run is handed to Claude
+        refuse_verb(state, args.pi_verb, args.run)
     if args.pi_verb == 'run':
-        return _run(root, env, now, state, args)
+        return _run(root, env, now, state, args, prepare_private(root, env, args, state) if args.private else None)
     if args.pi_verb == 'status':
         return _status(root, env, state, now, args.run)
     if args.pi_verb == 'stop':
@@ -227,7 +235,7 @@ def _refusals(state: Path, now: datetime, args: argparse.Namespace, job: str, re
             and not any(_within(repo, Path(p)) for p in entry.projects):
         raise Refusal(PROJECT_NOT_ALLOWED.format(name=entry.name, provider=entry.provider, repo=repo,
                                                  projects=', '.join(entry.projects) or 'none'))
-    program = alias_program(args.test, os.environ.get('PATH'))  # the PATH the runner inherits
+    program = alias_program(args.test, os.environ.get('PATH')) if args.test else None  # the PATH the runner inherits
     if program is not None:
         raise Refusal(TEST_ALIAS.format(program=program))
     live = _live_runs(state)
@@ -242,15 +250,27 @@ def _refusals(state: Path, now: datetime, args: argparse.Namespace, job: str, re
     budget = models.budgets.get(entry.provider)
     if budget is None:
         raise Refusal(NO_BUDGET.format(provider=entry.provider))
-    spent = provider_spend(state, entry.provider, now)
-    if budget.monthly_usd is not None and spent >= budget.monthly_usd:
-        raise Refusal(BUDGET_SPENT.format(provider=entry.provider, spent=spent, cap=budget.monthly_usd))
+    _spend_refusal(state, now, entry.provider, budget, local is not None)
     problems = _agent_dir_problems(Path.home() / '.pi' / 'agent')
     if problems:
         raise Refusal(PI_SETTINGS.format(found='; '.join(problems)))
     auth_check(entry.provider, local)  # last: one Pi start (N8)
     return {'model': entry.name, 'piModel': entry.model, 'provider': entry.provider, 'thinking': entry.thinking,
             **(run_local.record_fields(local) if local is not None else {})}
+
+
+def _spend_refusal(state: Path, now: datetime, provider: str, budget: sessions_pi_state.Budget, local: bool) -> None:
+    """j402 D3: no new paid work from wind-down (workers + Pi sessions), nor when one more run at its own cap could
+    pass the monthly cap. The level file refreshed first, refused or not. A local provider is never gated (D5)."""
+    sessions_pi_spend.refresh_levels(state, now)
+    cap = budget.monthly_usd
+    if local or cap is None:
+        return
+    spend = sessions_pi_spend.month_spend(state, provider, now)
+    if sessions_pi_spend.level(spend.total, cap) in sessions_pi_spend.GATE_LEVELS:
+        raise Refusal(sessions_pi_spend.refusal_text(provider, spend, cap, now))
+    if budget.max_run_usd is not None and spend.total + budget.max_run_usd > cap:  # M3: this cause named
+        raise Refusal(sessions_pi_spend.refusal_text(provider, spend, cap, now, max_run=budget.max_run_usd))
 
 
 def _resumed(state: Path, job: str, raw: str) -> dict[str, Any]:
@@ -282,7 +302,8 @@ def _end_unstarted(state: Path, run: str, reason: str, now: datetime) -> bool:
     if view is not None and 'runnerPid' in view.record:
         return False
     record = view.record if view is not None else {'run': run}
-    write_record(state, run, {**record, 'state': 'failed', 'reason': reason, 'ended': _stamp(now)})
+    write_record(state, run, {**record, 'state': 'failed', 'reason': sessions_pi_state.ended_reason(record, reason),
+                              'ended': _stamp(now)})
     reconcile(state, now)
     return True
 
@@ -304,8 +325,70 @@ def _git_cleans(value: str) -> bool:
     return any(mark in '<>' or ord(mark) < 32 for mark in value) or any(mark in GIT_CRUD for mark in ends)
 
 
-def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: argparse.Namespace) -> int:
+class RunPrep(Protocol):
+    """What differs between a clone run and a private run (P13); _run's job, lease, claim and launch are shared."""
+
+    def locate(self, cwd: Path, project: Path) -> Path: ...  # the repo _refusals' project check reads
+
+    def check(self, state: Path, resumed: dict[str, Any] | None) -> None: ...  # under start.lock, before the claim
+
+    def fields(self) -> dict[str, Any]: ...  # the run record's own fields
+
+    def prepare(self, state: Path, run: str) -> dict[str, Any]: ...  # after the claim; the record's `where`
+
+    def started_line(self, run: str, model: str, tier: str, where: dict[str, Any]) -> str: ...
+
+
+class CloneRunPrep:
+    """Today's run (spec D2): cwd's repository and HEAD, the project's commit identity, the clone and its branch."""
+
+    def __init__(self, args: argparse.Namespace) -> None:
+        if args.test is None:
+            raise Refusal(TEST_NEEDED)
+        if getattr(args, 'want', None) is not None or getattr(args, 'out', None) is not None:
+            raise Refusal(PRIVATE_ONLY)
+        self.args = args
+        self.repo, self.rev, self.name, self.email = Path(), '', '', ''
+        self.state: Path | None = None
+        self.resumed: dict[str, Any] | None = None
+
+    def locate(self, cwd: Path, project: Path) -> Path:
+        repo, rev = repo_head(cwd)
+        if not (_within(repo, project) or _within(project, repo)):
+            raise Refusal(NOT_THIS_PROJECT.format(repo=repo, project=project))
+        name, email = project_identity(repo)
+        if name is None or email is None:
+            name, email = sessions_pi_state.FALLBACK_COMMIT_NAME, sessions_pi_state.FALLBACK_COMMIT_EMAIL
+        for key, value in (('user.name', name), ('user.email', email)):
+            if _git_cleans(value):
+                raise Refusal(UNCLEAN_IDENTITY.format(key=key, value=value))
+        self.repo, self.rev, self.name, self.email = repo, rev, name, email
+        return repo
+
+    def check(self, state: Path, resumed: dict[str, Any] | None) -> None:
+        preflight(self.repo, self.rev, state, resume=resumed is not None)
+        self.state, self.resumed = state, resumed
+
+    def fields(self) -> dict[str, Any]:
+        return {'repo': str(self.repo), 'base': self.rev, 'test': self.args.test, 'readOnly': bool(self.args.read_only),
+                'commitName': self.name, 'commitEmail': self.email,
+                'sessionDir': str(Path(os.path.abspath(self.state or '.')) / 'sessions')}
+
+    def prepare(self, state: Path, run: str) -> dict[str, Any]:
+        clone = Path(os.path.abspath(state)) / 'work' / run
+        where = self.resumed or {'clone': str(clone), 'branch': f'pi/{run}', 'session': f'sinter-{run}'}
+        if self.resumed is None:
+            make_clone(self.repo, clone, self.rev, dict(os.environ), room=False)  # check's preflight, under this lock
+        return where
+
+    def started_line(self, run: str, model: str, tier: str, where: dict[str, Any]) -> str:
+        return f'{run}: Pi run started ({model}, {tier}) on {where.get("branch")} in {where.get("clone")}.'
+
+
+def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: argparse.Namespace,
+         prep: RunPrep | None = None) -> int:
     import sessions_pi_run_local as run_local  # j272: lazy, it imports parts after this one
+    prep = prep if prep is not None else CloneRunPrep(args)
     local = run_local.provider_for(state, args.model)
     held = local.name if local is not None and local.mode == 'on-demand' else None  # a server this run leases
     caller = _session_caller(root, env, writes=False)
@@ -317,15 +400,7 @@ def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: a
     with _reading(caller.root) as conn:
         row = store.job(conn, number) if conn is not None else None
     job, title = f'j{number}', (row['title'] if row is not None else f'j{number}')
-    repo, rev = repo_head(Path(os.getcwd()))
-    if not (_within(repo, caller.root) or _within(caller.root, repo)):
-        raise Refusal(NOT_THIS_PROJECT.format(repo=repo, project=caller.root))
-    name, email = project_identity(repo)
-    if name is None or email is None:
-        name, email = sessions_pi_state.FALLBACK_COMMIT_NAME, sessions_pi_state.FALLBACK_COMMIT_EMAIL
-    for key, value in (('user.name', name), ('user.email', email)):
-        if _git_cleans(value):
-            raise Refusal(UNCLEAN_IDENTITY.format(key=key, value=value))
+    repo = prep.locate(Path(os.getcwd()), caller.root)
     try:
         brief = Path(args.brief).read_bytes()
     except OSError as error:
@@ -337,35 +412,30 @@ def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: a
         with start_lock(state, now):
             _refusals(state, now, args, job, repo, env)
             resumed = _resumed(state, job, args.resume) if args.resume else None
-            preflight(repo, rev, state, resume=resumed is not None)
+            prep.check(state, resumed)
         lease = run_local.run_lease(caller.root, dispatcher, job, args.keep_up)
         code = run_local.bring_up(env, now, local, lease)
         if code is not None:
             return code
     unstarted = False
     view: RunView | None = None
+    where: dict[str, Any] = {}
     try:
         with start_lock(state, now):  # the claim: refusals again (an on-demand run's lease held since bring_up)
             fields = _refusals(state, now, args, job, repo, env)
             run_local.same_local(fields, local)  # M7: the lease taken matches the record
             resumed = _resumed(state, job, args.resume) if args.resume else None
-            preflight(repo, rev, state, resume=resumed is not None)
-            record = {**fields, 'title': title, 'project': str(caller.root), 'repo': str(repo), 'base': rev,
-                      'dispatcher': dispatcher,
+            prep.check(state, resumed)
+            record = {**fields, 'title': title, 'project': str(caller.root), 'dispatcher': dispatcher,
                       'dispatcherName': (mine.name if mine is not None else None)
                       or (caller.own.address if caller.own else None) or '',
-                      'tier': args.tier, 'test': args.test, 'readOnly': bool(args.read_only),
-                      'commitName': name, 'commitEmail': email,
-                      'sessionDir': str(Path(os.path.abspath(state)) / 'sessions')}
+                      'tier': args.tier, **prep.fields()}
             run = claim_run(state, job, record)
             brief_copy = Path(os.path.abspath(state)) / RUNS_FOLDER / f'{run}.brief.md'
-            clone = Path(os.path.abspath(state)) / 'work' / run
-            where = resumed or {'clone': str(clone), 'branch': f'pi/{run}', 'session': f'sinter-{run}'}
             failure = None
             try:
                 brief_copy.write_bytes(brief)
-                if resumed is None:
-                    make_clone(repo, clone, rev, dict(os.environ), room=False)  # preflight checked it under this lock
+                where = prep.prepare(state, run)
                 claimed = read_run(state, run)
                 write_record(state, run, {**(claimed.record if claimed else record), **where,
                                           'brief': str(brief_copy), 'launchedAt': time.time()})
@@ -395,7 +465,7 @@ def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: a
         code = run_local.hand_to_runner(env, now, local, lease, view, state)
         if code is not None:
             return code
-    print(f'{run}: Pi run started ({fields["model"]}, {args.tier}) on {where["branch"]} in {where["clone"]}.')
+    print(prep.started_line(run, fields['model'], args.tier, where))
     if not args.no_wait:
         args.pi_wait = (state, run) if local is None else (state, run, caller.root, env)
     return 0
@@ -413,7 +483,8 @@ def _one_line(value: object) -> str:
 
 
 def summary(view: RunView) -> str:
-    """A run as the waiter and `pi status RUN` print it: status, cost, rounds, tests, branch, commit, report."""
+    """A run as the waiter and `pi status RUN` print it: status, cost, rounds, tests, branch, commit, report; a private
+    run's hand-over fields."""
     record = view.record
     status = record.get('state') or 'unknown'
     if status not in ENDED_STATES:  # live: its stage; else not yet reconciled (lock busy): never its stored state
@@ -424,10 +495,13 @@ def summary(view: RunView) -> str:
              f'{record.get("tier")}); rounds {record.get("rounds", 0)}; turns {record.get("turns", 0)}.']
     if 'testExit' in record:
         lines.append(f'Tests: exit {record["testExit"]}, output {record.get("testOutput")}.')
-    lines.append(f'Branch {record.get("branch")} in {record.get("clone")}'
-                 + (f'; commit {record["commit"]}.' if record.get('commit') else '; no commit.'))
+    if not record.get('private'):  # D23: a private run has no clone, branch or commit
+        lines.append(f'Branch {record.get("branch")} in {record.get("clone")}'
+                     + (f'; commit {record["commit"]}.' if record.get('commit') else '; no commit.'))
     if record.get('report'):
         lines.append(f'Report {OUTSIDE}: pi report {view.run} ({record["report"]}).')
+    if record.get('private'):  # D23: the hand-over's code-made fields, all Claude gets (final I1)
+        lines.extend(status_lines(record))
     return '\n'.join(lines)
 
 

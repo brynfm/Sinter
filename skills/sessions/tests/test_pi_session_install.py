@@ -16,10 +16,16 @@ from helpers import cli
 from sessions_base import NO_WINDOW
 
 SKILL = Path(__file__).resolve().parents[1] / 'skill'
+SESSIONS = (SKILL / 'sessions.py').as_posix()  # session-command.json "sessions": the script the extension spawns
 PI_ENV = {'PI_CODING_AGENT': 'true', 'PI_SESSION_ID': '7c1e9a20-3b4d-4f5e-8a6b-9c0d1e2f3a4b'}
 COPIES = {'index.ts': SKILL / 'pi' / 'sinter-session' / 'index.ts',
+          'joins.ts': SKILL / 'pi' / 'sinter-session' / 'joins.ts',
+          'config.ts': SKILL / 'pi' / 'sinter-session' / 'config.ts',
+          'board.ts': SKILL / 'pi' / 'sinter-session' / 'board.ts',
           'pi_session_hook.py': SKILL / 'pi' / 'pi_session_hook.py',
-          'outside_hook_core.py': SKILL / 'outside_hook_core.py', 'outside_hook_cost.py': SKILL / 'outside_hook_cost.py'}
+          'outside_hook_core.py': SKILL / 'outside_hook_core.py', 'outside_hook_cost.py': SKILL / 'outside_hook_cost.py',
+          'outside_hook_process.py': SKILL / 'outside_hook_process.py',
+          **{f'guard/{name}': SKILL / 'pi' / 'sinter-session' / 'guard' / name for name in install.GUARD}}  # j363 D1
 
 
 @pytest.fixture
@@ -45,8 +51,10 @@ def verb(tmp_path, agent, *more, **env):
 
 
 def installed(agent):
+    """Every file below the extension folder, as a `/` path relative to it (guard/ copies included)."""
     folder = install.extension_dir(agent)
-    return sorted(path.name for path in folder.iterdir()) if folder.is_dir() else []
+    return sorted(path.relative_to(folder).as_posix() for path in folder.rglob('*') if path.is_file()) if (
+        folder.is_dir()) else []
 
 
 def test_install_copies_index_hook_core(tmp_path, agent, capsys, clean_prefix):
@@ -63,7 +71,7 @@ def test_install_copies_index_hook_core(tmp_path, agent, capsys, clean_prefix):
     assert installed(agent) == sorted([*COPIES, 'session-command.json']) and 'package.json' not in installed(agent)
     command = json.loads((folder / 'session-command.json').read_text(encoding='utf-8'))
     assert command == {'python': sys.executable,
-                       'prefix': f'{Path(sys.executable).as_posix()} {(SKILL / "sessions.py").as_posix()}'}
+                       'prefix': f'{Path(sys.executable).as_posix()} {SESSIONS}', 'sessions': SESSIONS}
     assert Path(command['python']).is_absolute()
     assert verb(tmp_path, agent) == 0
     assert capsys.readouterr().out.strip() == install.CURRENT.format(folder=folder.as_posix())
@@ -112,7 +120,7 @@ def test_uninstall_removes(tmp_path, agent, capsys, clean_prefix):
     assert len(installed(agent)) == len(install.INSTALLED)
     assert verb(tmp_path, agent, '--uninstall') == 0
     assert capsys.readouterr().out.strip() == install.REMOVED.format(folder=folder.as_posix(), names=order)
-    assert not folder.exists() and (agent / 'extensions').is_dir()
+    assert not folder.exists() and (agent / 'extensions').is_dir()  # guard/ emptied and removed first
     assert verb(tmp_path, agent, '--uninstall') == 0 and capsys.readouterr().out.strip() == ''
     assert verb(tmp_path, agent) == 0
     (folder / 'notes.md').write_text('mine\n', encoding='utf-8')
@@ -135,7 +143,7 @@ def test_pi_caller_refused_install(tmp_path, agent, capsys):
 def test_python_relative_or_store_alias_refused(tmp_path, agent, python):
     """Ruling T9-b: session-command.json's python is absolute and never the WindowsApps alias; nothing written."""
     with pytest.raises(install.InstallRefused):
-        install.install(agent, SKILL, python, 'p sessions.py', apply=True)
+        install.install(agent, SKILL, python, 'p sessions.py', apply=True, sessions=SESSIONS)
     assert not (agent / 'extensions').exists()
 
 
@@ -148,8 +156,26 @@ def test_store_install_real_path_accepted():
 
 def test_missing_source_refused(tmp_path, agent):
     with pytest.raises(install.InstallRefused, match='this Sinter has no'):
-        install.install(agent, tmp_path / 'empty', sys.executable, 'p', apply=True)
+        install.install(agent, tmp_path / 'empty', sys.executable, 'p', apply=True, sessions=SESSIONS)
     assert not (agent / 'extensions').exists()
+
+
+def test_install_sessions_path(tmp_path, agent, clean_prefix):
+    """Spec D2: session-command.json carries {python, prefix, sessions}: the absolute sessions.py the extension spawns;
+    a relative one is refused with nothing written; every installed copy equals its source."""
+    with pytest.raises(install.InstallRefused) as refused:
+        install.install(agent, SKILL, sys.executable, 'p sessions.py', apply=True, sessions='rel/sessions.py')
+    assert str(refused.value) == install.SESSIONS_RELATIVE.format(sessions='rel/sessions.py')
+    assert not (agent / 'extensions').exists()
+    assert json.loads(install.command_json(sys.executable, 'p sessions.py', SESSIONS)) == {
+        'python': sys.executable, 'prefix': 'p sessions.py', 'sessions': SESSIONS}
+    assert verb(tmp_path, agent) == 0
+    folder = install.extension_dir(agent)
+    command = json.loads((folder / 'session-command.json').read_text(encoding='utf-8'))
+    assert command == {'python': sys.executable, 'prefix': f'{Path(sys.executable).as_posix()} {SESSIONS}',
+                       'sessions': SESSIONS} and Path(command['sessions']).is_absolute()
+    for name, source in COPIES.items():
+        assert (folder / name).read_bytes() == source.read_bytes(), name
 
 
 def test_worker_argv_keeps_ne(tmp_path):
@@ -172,7 +198,8 @@ def test_installed_core_equals_source(tmp_path, agent, clean_prefix):
     script = ('import runpy, sys; runpy.run_path(sys.argv[1]); '
               "print(sys.modules['outside_hook_core'].__file__); print(sys.modules['outside_hook_cost'].__file__)")
     found = subprocess.run([sys.executable, '-I', '-c', script, str(folder / 'pi_session_hook.py')],
-                           capture_output=True, text=True, cwd=tmp_path, timeout=60, creationflags=NO_WINDOW)
+                           capture_output=True, text=True, cwd=tmp_path, timeout=60,
+                           creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
     assert found.returncode == 0, found.stderr
     assert [Path(line) for line in found.stdout.splitlines()] == [folder / 'outside_hook_core.py',
                                                                    folder / 'outside_hook_cost.py']
@@ -182,7 +209,7 @@ def test_uninstall_unlink_failure_is_a_line(tmp_path, agent, monkeypatch):
     """A-M7, T9-M1: a file that cannot be removed (a hook reading it, an antivirus scan) never raises: the others go,
     a line names what stayed for deletion by hand, so sinter.py uninstall still prints its own lines."""
     import sys
-    install.install(agent, SKILL, sys.executable, 'p sessions.py', apply=True)
+    install.install(agent, SKILL, sys.executable, 'p sessions.py', apply=True, sessions=SESSIONS)
     folder, real_unlink = install.extension_dir(agent), Path.unlink
 
     def unlink(path, *args, **kwargs):

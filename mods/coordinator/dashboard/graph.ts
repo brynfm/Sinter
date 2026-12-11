@@ -92,6 +92,8 @@ const renderGraph = (board: Board | null, needs: Need[]): void => {
     box.append(bar) // in order; an existing column moves and keeps its transition
     if (strip) strip.append(setAgents(agentColOf(s.id, s.name), s.id, s.agents, false))
   })
+  // A closed bar carries the reopen click for a row with a session file. A stale-opening row with a file has started,
+  // so that click is right; a did-not-start row has no file and never reaches closedColumns (j404 review M4).
   closedIds.clear()
   for (const c of closedColumns(board)) {
     seen.add(c.id)

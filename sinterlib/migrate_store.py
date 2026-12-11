@@ -521,7 +521,8 @@ class BulkList:
 
 def move_bulk(old: Path, new: Path, bulk: BulkList) -> None:
     """Same-volume rename, bulk.json first. `new` present: old's entries merged in (same file in both: newer kept,
-    the older one left where it is), no bulk.json entry: merge not undone, rollback never moves it (rev 5.2 M-11)."""
+    the older one left where it is; a linked folder on either side never entered, left where it is: T9-M7), no
+    bulk.json entry: merge not undone, rollback never moves it (rev 5.2 M-11)."""
     if not old.exists():
         return
     if new.exists():
@@ -537,6 +538,8 @@ def _merge(source: Path, target: Path) -> None:
         there = target / child.name
         if not there.exists():
             os.rename(child, there)
+        elif config.is_link(child) or config.is_link(there):
+            continue  # entering would empty or write a foreign folder
         elif child.is_dir() and there.is_dir():
             _merge(child, there)
         elif child.is_file() and there.is_file() and child.stat().st_mtime > there.stat().st_mtime:

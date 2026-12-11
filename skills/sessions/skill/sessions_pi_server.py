@@ -212,8 +212,14 @@ def _kept_up(lease: dict[str, Any], job_live_of: Callable[[str, str], bool] | No
     return job_live_of is None or job_live_of(*_key_of(lease))
 
 
+def _session_held(lease: dict[str, Any]) -> bool:
+    """A Pi session's lease (stage 2 D6, sessions_pi_lease): live while its Pi process runs."""
+    return lease.get('piSession') is True and _alive(lease.get('sessionPid'), lease.get('sessionStart'),
+                                                     lease.get('view'))
+
+
 def _lease_live(state: Path, lease: dict[str, Any], job_live_of: Callable[[str, str], bool] | None) -> bool:
-    return _run_live(state, lease) or _kept_up(lease, job_live_of)
+    return _run_live(state, lease) or _kept_up(lease, job_live_of) or _session_held(lease)
 
 
 def _lease_data(lease: Lease, env: Mapping[str, str]) -> dict[str, Any]:
@@ -672,7 +678,8 @@ def _dispatcher(state: Path, lease: dict[str, Any]) -> object:
 def _refuse_others(state: Path, provider: str, record: dict[str, Any], caller: frozenset[str] | None,
                    job_live_of: Callable[[str, str], bool]) -> None:
     """I1, ruling T5-d: a session (`caller` = its ids; None = the user's terminal, never refused) stops a server only
-    when every live lease on it is its own: its runs, its keep-up. Else Refusal(NOT_YOURS) naming the others' uses."""
+    when every live lease on it is its own: its runs, its keep-up (a Pi session's never is, D6). Else
+    Refusal(NOT_YOURS) naming the others' uses."""
     if caller is None:
         return
     uses = []
@@ -682,13 +689,15 @@ def _refuse_others(state: Path, provider: str, record: dict[str, Any], caller: f
             uses.append(f'run {lease.get("run") or "starting for " + str(lease.get("job"))}')
         if _kept_up(lease, job_live_of) and not (isinstance(session, str) and session in caller):
             uses.append(f'kept up by {str(session)[:8]} {lease.get("job")}')
+        if _session_held(lease):
+            uses.append(f'Pi session {str(session)[:8]}')
     if uses:
-        raise Refusal(NOT_YOURS.format(provider=provider, uses=', '.join(uses)))
+        raise Refusal(NOT_YOURS.format(provider=provider, uses=', '.join(dict.fromkeys(uses))))  # a row once
 
 
 def stop_server(env: Mapping[str, str], provider: str, now: datetime, end_run: Callable[[str], None],
                 caller: frozenset[str] | None = None, job_live_of: Callable[[str, str], bool] = job_not_closed,
-                unsaved: LocalProvider | None = None) -> list[Waiter]:
+                unsaved: LocalProvider | None = None, spare_session_leases: bool = False) -> list[Waiter]:
     """`pi local stop`: live runs on it end first through `end_run` (the existing stop path, outside server.lock),
     then the server stops; returns the waiters freed. Refusal(NOT_UP) with none. NotOurs when the recorded pid is
     another program (its record went, never killed): it carries the waiters freed (woken_of); the caller prints
@@ -696,7 +705,9 @@ def stop_server(env: Mapping[str, str], provider: str, now: datetime, end_run: C
     kill, and again under server.lock, while another session's live lease is on it (_refuse_others); None (default)
     = the user's terminal, never refused: a session-facing caller passes its ids (ledger T5-N5). `unsaved`: the
     provider object the server was started with when it is not the saved record (a fit's trial load, j374 D2): its
-    probe and ownership check use it; with the saved record its checksum differs (UNCHECKABLE, the server stays)."""
+    probe and ownership check use it; with the saved record its checksum differs (UNCHECKABLE, the server stays).
+    `spare_session_leases` (a bare stop, D6): a live Pi session's lease under server.lock -> SessionLeaseKept
+    (sessions_pi_lease), nothing stopped; the caller's lock-free check before it is advice only."""
     record = _read_file(server_json(env, provider))
     if record is None and not _pidfile(env, provider).exists():
         raise Refusal(NOT_UP.format(provider=provider))
@@ -712,6 +723,9 @@ def stop_server(env: Mapping[str, str], provider: str, now: datetime, end_run: C
         if record is None and not _pidfile(env, provider).exists():
             return []  # its last run's end stopped it meanwhile
         _refuse_others(state, provider, record or {}, caller, job_live_of)  # another session's run joined meanwhile
+        if spare_session_leases:
+            import sessions_pi_lease  # call time: it imports this module
+            sessions_pi_lease.spare_session_leases(record or {})  # a Pi session's lease landed meanwhile: kept
         return _stop_locked(env, provider, record or {}, p, now, answering)
 
 
@@ -737,10 +751,12 @@ def live_servers(env: Mapping[str, str]) -> list[Holder]:
             found.append(Holder('local', '', '', pid, start, view, '', since, f'{SERVER_WHAT}{name}, started by hand'))
         elif not live:
             found.append(Holder('local', '', '', pid, start, view, '', since, f'{SERVER_WHAT}{name}{ORPHAN}'))
-        else:
+        else:  # a Pi session's row is no Claude Code session: named in `what` (D6)
             first = live[0]
-            found.append(Holder('local', str(first.get('root', '')), str(first.get('session', '')), pid, start, view,
-                                str(first.get('job', '')), since, SERVER_WHAT + name))
+            row = str(first.get('session', ''))[:8] if _session_held(first) else ''
+            session, job = ('', '') if row else (str(first.get('session', '')), str(first.get('job', '')))
+            found.append(Holder('local', str(first.get('root', '')), session, pid, start, view, job, since,
+                                SERVER_WHAT + name + (f', Pi session {row}' if row else '')))
     return found
 
 
@@ -754,7 +770,7 @@ def server_up(env: Mapping[str, str], provider: str) -> bool:
 
 def status_lines(env: Mapping[str, str], now: datetime) -> list[str]:
     """`pi local status` and the board: `Local model: <provider> up, started by <run|hand>[, kept up by <session>
-    j<id>][, runs: ...][, orphan: ...]`, or `starting`."""
+    j<id>][, Pi session <row[:8]>][, runs: ...][, orphan: ...]`, or `starting`."""
     lines, state = [], state_dir(env)
     for path in sorted(_servers(env).glob('*.json')):
         record, name = (_read_file(path), path.stem) if is_local_name(path.stem) else (None, '')
@@ -767,6 +783,8 @@ def status_lines(env: Mapping[str, str], now: datetime) -> list[str]:
         leases = _leases(record)
         parts += [f'kept up by {str(lease.get("session", ""))[:8]} {lease.get("job")}' for lease in leases
                   if _kept_up(lease, None)]
+        parts += dict.fromkeys(f'Pi session {str(lease.get("session", ""))[:8]}' for lease in leases
+                               if _session_held(lease))  # two Pi processes on one row: named once
         runs = [str(lease['run']) for lease in leases if lease.get('run') and _run_live(state, lease)]
         if runs:
             parts.append('runs: ' + ', '.join(runs))

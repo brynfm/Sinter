@@ -22,6 +22,8 @@ REAL_VALIDATE = antigravity.validate  # the unit tests' copies: the autouse fixt
 REAL_FIND_INTERPRETER = antigravity.find_interpreter
 INBOX_SKILL = 'skills/sinter-inbox/SKILL.md'  # j58 T9: ships in every Antigravity install, from the harness folder
 CLAUDE_COPY = 'skills/sessions/ag-command.json'  # j215 T7: the Claude install writes and records it
+CORE_SOURCE = 'skills/sessions/skill/outside_hook_core.py'  # the board hook's core (j361)
+GUARD_PARTS = ('guard_claudefiles.py', 'guard_requests.py')  # G10, G11 (j436): guard.py loads both from beside it
 _hook_spec = importlib.util.spec_from_file_location('ag_hook', ROOT / 'harness' / 'antigravity' / 'ag_hook.py')
 ag_hook = importlib.util.module_from_spec(_hook_spec)
 _hook_spec.loader.exec_module(ag_hook)
@@ -35,10 +37,12 @@ def machine_tools(monkeypatch):
 
 
 def harness_files(world):
-    """The repo's guard, board hook and hooks template: a World has none, and an Antigravity install ships each."""
+    """The repo's guard, board hook, its core and hooks template: a World has none, and an Antigravity install ships
+    each."""
     plain_temp(world)
-    for name in ('guard.py', 'guard_windows.py', 'ag_hook.py', 'hooks.json', INBOX_SKILL):
+    for name in ('guard.py', 'guard_windows.py', *GUARD_PARTS, 'ag_hook.py', 'hooks.json', INBOX_SKILL):
         world.sinter_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
+    world.sinter_file(CORE_SOURCE, (ROOT / CORE_SOURCE).read_bytes())
 
 
 def gemini(world):
@@ -290,8 +294,10 @@ def test_antigravity_plan_exact_file_set(tmp_path):
     ag(world, third_party=['pk'])  # Antigravity only: no inbox skill (j391)
     wants = config.desired(ag_context(world))
     assert set(wants) == {'skills/s/SKILL.md', 'skills/s/a.py', 'skills/t/SKILL.md', 'skills/t/b.txt',
-                          'scripts/guard.py', 'scripts/guard_windows.py', 'scripts/ag_hook.py',
-                          'scripts/ag-command.json', 'hooks.json', 'rules/AGENTS.md', 'plugin.json'}
+                          'scripts/guard.py', 'scripts/guard_windows.py', 'scripts/guard_claudefiles.py',
+                          'scripts/guard_requests.py', 'scripts/ag_hook.py',
+                          'scripts/outside_hook_core.py', 'scripts/ag-command.json', 'hooks.json', 'rules/AGENTS.md',
+                          'plugin.json'}
     assert list(wants)[-1] == 'plugin.json'
     assert not any(rel.startswith(('sinter/', 'hooks/', 'agents/')) or rel == 'CLAUDE.md' for rel in wants)
 
@@ -315,7 +321,7 @@ def test_hooks_json_shape(tmp_path):
     ag(world)
     guard = f'{plugin(world).as_posix()}/scripts/guard.py'  # ag() skipped a temp path with a space: no quote
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
-    board = f'{INTERPRETER} {plugin(world).as_posix()}/scripts/ag_hook.py'
+    board = f'{INTERPRETER} -I {plugin(world).as_posix()}/scripts/ag_hook.py'  # j431: isolated, no cwd or env path
 
     def run(event):
         return {'type': 'command', 'command': f'{board} {event}', 'timeout': 5}
@@ -323,7 +329,7 @@ def test_hooks_json_shape(tmp_path):
     assert json.loads(installed(world, 'hooks.json')) == {
         'sinter-guard': {'enabled': True, 'PreToolUse': [
             {'matcher': '^run_command$', 'hooks': [
-                {'type': 'command', 'command': f'{INTERPRETER} {guard}', 'timeout': 5}]}]},  # no space: no quote
+                {'type': 'command', 'command': f'{INTERPRETER} -I {guard}', 'timeout': 5}]}]},  # no space: no quote
         'sinter-board': {'enabled': True, 'PreInvocation': [run('PreInvocation')], 'Stop': [run('Stop')],
                        'PreToolUse': [{'matcher': '^(' + '|'.join(ag_hook.WRITE_TOOLS) + ')$',
                                        'hooks': [run('PreToolUse')]}]}}  # no SessionStart (spec D1 m6)
@@ -349,6 +355,13 @@ def test_board_matcher_takes_every_write_tool():
     ('C:/P P/python.exe', 'C:/Some Dir/g.py', '"C:/P P/python.exe" "C:/Some Dir/g.py"')])
 def test_hook_command_quotes_only_a_path_with_whitespace(interpreter, guard, command):
     assert antigravity.hook_command(interpreter, guard) == command
+
+
+def test_an_isolated_hook_command_puts_dash_i_after_the_interpreter():
+    # j431: the two hooks run `python -I` (no script folder, cwd, PYTHON* env or user site on sys.path); sessions.py
+    # lines stay plain (they import their sibling modules from the script's folder).
+    assert antigravity.hook_command('C:/P P/python.exe', 'C:/g.py', isolated=True) == '"C:/P P/python.exe" -I C:/g.py'
+    assert antigravity.hook_command('C:/Py/python.exe', 'C:/g.py') == 'C:/Py/python.exe C:/g.py'
 
 
 BREAKERS = [' ', '"', "'", '$', '&', ';', '(', ')', '`', '@', '{', '}', '%', ',', '|', '<', '>', '^', '!', '[']
@@ -457,6 +470,15 @@ def test_missing_harness_file_refuses_nothing_written(tmp_path):
     (world.sinter / 'harness' / 'antigravity' / 'guard.py').unlink()
     code, out = world.run('install', '--machine', 'home')
     assert code == 1 and 'harness/antigravity/guard.py is missing' in out and 'Nothing was written.' in out, out
+
+
+def test_missing_core_source_refuses_nothing_written(tmp_path):
+    # j361: the board hook's core ships beside it; a Sinter checkout without it refuses before anything is written
+    world = World(tmp_path)
+    ag(world)
+    (world.sinter / CORE_SOURCE).unlink()
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 1 and f'{CORE_SOURCE} is missing' in out and 'Nothing was written.' in out, out
 
 
 def test_bad_hooks_template_refuses_nothing_written(tmp_path):
@@ -1112,7 +1134,11 @@ BEFORE_T7_PLAN = (  # the Claude plan below, taken before j215 T7 (the plugin's 
     'Write it: sinter.py install --machine box --harness claude --apply (a backup of everything replaced or removed goes '
     'to <tmp>/home/.claude/sinter/backup/ first).\n'
     'Third-party copies never checked against their sources here: python sinter.py packs.\n'
-    'Pi session extension: skipped, Pi is not set up here (no agent folder <tmp>/home/.pi/agent).\n')
+    'Pi session extension: skipped, Pi is not set up here (no agent folder <tmp>/home/.pi/agent).\n'
+    # j387 R14: the list leaves core pieces out
+    'Core pieces left out of this install: new-project, knowledge, testing, backup, guard, coordinator, sinter.sinter. '
+    'The session team, its checks and the board rest on them; to add one back, name it in the machine list. Recorded '
+    'in installed.json (declined_pieces); said again only when this set changes.\n')
 
 
 def claude_list(world):
@@ -1146,6 +1172,8 @@ def test_plugin_plans_hook_and_prefix(tmp_path):
     wants = config.desired(ag_context(world))
     order = list(wants)
     assert order.index('scripts/ag_hook.py') < order.index('hooks.json')  # the script lands before its hook
+    assert order.index('scripts/outside_hook_core.py') < order.index('scripts/ag_hook.py')  # j361: core first
+    assert wants['scripts/outside_hook_core.py'].data == (ROOT / CORE_SOURCE).read_bytes()
     assert order.index('scripts/ag-command.json') < order.index('hooks.json')
     assert wants['scripts/ag_hook.py'].data == (ROOT / 'harness' / 'antigravity' / 'ag_hook.py').read_bytes()
     assert wants['scripts/ag-command.json'].data == prefix_bytes(the_prefix(world))
@@ -1154,6 +1182,7 @@ def test_plugin_plans_hook_and_prefix(tmp_path):
     assert set(hooks['sinter-board']) == {'enabled', 'PreInvocation', 'Stop', 'PreToolUse'}  # no SessionStart
     code, out = plugin_install(world)
     assert code == 0 and 'add      scripts/ag_hook.py' in out and 'add      scripts/ag-command.json' in out, out
+    assert 'add      scripts/outside_hook_core.py' in out, out
     assert f' {CLAUDE_COPY}\n' not in out  # the plugin install writes only under its plugin (no plan line for it)
     assert plugin_install(world, '--apply')[0] == 0
     code, out = claude_install(world)  # the Claude install plans the Claude tree's copy (writer pick, T7 Step 1)
@@ -1353,7 +1382,7 @@ def test_lock_stale_over_hook_timeout(tmp_path):
     template = json.loads((ROOT / 'harness' / 'antigravity' / 'hooks.json').read_text(encoding='utf-8'))
     timeouts = [hook['timeout'] for event, groups in template['sinter-board'].items() if event != 'enabled'
                 for group in groups for hook in group.get('hooks', [group])]
-    assert timeouts and ag_hook.LOCK_STALE_S > max(timeouts)
+    assert timeouts and ag_hook.core.LOCK_STALE_S > max(timeouts)
 
 
 def test_extension_kept(tmp_path):
@@ -1413,6 +1442,40 @@ def test_plugin_removes_guard_before_guard_windows(tmp_path, monkeypatch):
     assert not (plugin(world) / 'scripts' / 'guard_windows.py').exists()
 
 
+def test_plugin_ships_guard_parts_before_guard(tmp_path):
+    """j436: guard.py denies every call without its G10 and G11 parts: both are written before it, verbatim."""
+    world = World(tmp_path)
+    ag(world)
+    order = list(config.desired(ag_context(world)))
+    for name in GUARD_PARTS:
+        assert order.index(f'scripts/{name}') < order.index('scripts/guard.py'), order
+    assert plugin_install(world, '--apply')[0] == 0
+    for name in GUARD_PARTS:
+        assert installed(world, f'scripts/{name}') == (ROOT / 'harness' / 'antigravity' / name).read_bytes()
+
+
+def test_plugin_removes_guard_before_its_parts(tmp_path, monkeypatch):
+    """j436, reverse: a removal takes guard.py first, so no moment holds a guard.py without its parts."""
+    world = World(tmp_path)
+    ag(world)
+    assert plugin_install(world, '--apply')[0] == 0
+    real = antigravity.desired
+    monkeypatch.setattr(antigravity, 'desired', lambda ctx: {rel: want for rel, want in real(ctx).items()
+                                                             if not rel.startswith('scripts/guard')})
+    removed = []
+    real_unlink = type(plugin(world)).unlink
+
+    def unlink(path, missing_ok=False):
+        removed.append(path.name)
+        return real_unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(type(plugin(world)), 'unlink', unlink)
+    code, out = plugin_install(world, '--apply')
+    assert code == 0, out
+    guards = [name for name in removed if name.startswith('guard')]
+    assert guards == ['guard.py', *GUARD_PARTS, 'guard_windows.py'], removed
+
+
 def plugin_hook_due(out):
     """Final review I1: the Claude install's line naming the Antigravity install, whose hook pins the board schema."""
     return [line for line in out.splitlines() if 'install --machine home --harness antigravity --apply' in line]
@@ -1438,6 +1501,36 @@ def test_claude_install_names_the_plugin_install_while_its_hook_differs(tmp_path
     code, out = claude_install(world, '--apply')
     assert code == 0 and plugin_hook_due(out) == [due], out
 
+
+
+def test_claude_install_names_the_plugin_install_while_the_hook_core_is_stale_or_missing(tmp_path):
+    """j361: the core beside the hook counts as the hook: a stale or missing scripts/outside_hook_core.py gets the same
+    one line, naming the core's path."""
+    world = World(tmp_path)
+    ag(world)
+    claude_list(world)
+    assert plugin_install(world, '--apply')[0] == 0
+    assert claude_install(world, '--apply')[0] == 0
+    assert plugin_install(world, '--apply')[0] == 0
+    code, same = claude_install(world)
+    assert code == 0 and plugin_hook_due(same) == [], same
+    core = plugin(world) / 'scripts' / 'outside_hook_core.py'
+    due = (f"The Antigravity plugin's board hook ({core.as_posix()}) differs from this Sinter's: run the Antigravity "
+           'install too (sinter.py install --machine home --harness antigravity --apply), or its chats lose the board, '
+           'their notices and the protected-path guard at the next sessions database change.')
+    original = core.read_bytes()
+    core.write_bytes(original + b'# older\n')
+    code, out = claude_install(world)
+    assert code == 0 and plugin_hook_due(out) == [due], out
+    core.unlink()
+    code, out = claude_install(world)
+    assert code == 0 and plugin_hook_due(out) == [due], out
+    core.write_bytes(original)
+    hook = plugin(world) / 'scripts' / 'ag_hook.py'
+    hook.write_bytes(hook.read_bytes() + b'# older\n')
+    core.unlink()
+    code, out = claude_install(world)  # both stale: one line, the core's (the first the check reads)
+    assert code == 0 and len(plugin_hook_due(out)) == 1 and plugin_hook_due(out) == [due], out
 
 def test_claude_install_without_an_antigravity_record_says_nothing_of_the_plugin(tmp_path):
     world = World(tmp_path)
@@ -1551,7 +1644,7 @@ def test_antigravity_only_install_takes_a_spaced_python_or_claude_config_path(tm
         code, out = plugin_install(world, *more)
         assert code == 0 and prefix_refusals(out) == [], out
     guard = json.loads(installed(world, 'hooks.json'))['sinter-guard']['PreToolUse'][0]['hooks'][0]['command']
-    assert guard == antigravity.hook_command(interpreter, f'{plugin(world).as_posix()}/scripts/guard.py')
+    assert guard == antigravity.hook_command(interpreter, f'{plugin(world).as_posix()}/scripts/guard.py', isolated=True)
 
 
 def test_windows_refuses_a_spaced_hook_path_whatever_the_claude_install(tmp_path, monkeypatch):

@@ -1,0 +1,13 @@
+build/
+.dart_tool/
+.gradle/
+local.properties
+*.keystore
+*.jks
+Pods/
+DerivedData/
+xcuserdata/
+node_modules/
+.expo/
+.env
+*.log

@@ -1,4 +1,4 @@
-"""`key` (j108 spec D1): the key sessions of an autonomous project, the ones whose main loop may run on Fable.
+"""`key` (j108 spec D1): the key sessions of an autonomous project, the ones whose main loop ran on Fable (off since 2026-12-09: sessions_fable.KEY_MAIN_LOOP_ON_FABLE).
 Default: the lead of each open project; no lead -> the coordinator. A per-session flag (`sessions.key_flag`) changes
 that: on adds, off removes. Attended mode: the set is shown, and changes nothing."""
 

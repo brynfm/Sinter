@@ -19,14 +19,16 @@ const pickPython = (env, platform, starts) => {
 const PYTHON = pickPython(process.env, process.platform, name => spawnSync(name, ['-c', '']).status === 0)
 const PAGES = ['coordinator/dashboard/style.css', 'coordinator/roadmap/style.css']
 // The board view's waiting page (no board folder yet): its style holds a block of the same tokens.
-const WAITING = 'sinter-extension/extension.ts'
+const WAITING = 'sinter-extension/waiting.ts'
 const THEME_FILES = ['sinter', 'sinter-light', 'sinter-dark'].map(name => `sinter-extension/themes/${name}-color-theme.json`)
 const THEMES = ['sinter', 'dark', 'light'] // palette.json's key for each theme; a page's data-theme (sinter: none)
 // The design system (mods/design-system/sinter): generated files, hand-written guidance, the fonts it ships from sinter-extension.
 const DS = 'design-system/sinter'
 const DS_FILES = [`${DS}/design-system.json`, `${DS}/build/tokens.css`, `${DS}/build/design_tokens.py`]
 const DS_GUIDANCE = ['principles', 'components', 'tone'].map(name => `${DS}/guidance/${name}.md`)
-const FONT_FILES = ['JetBrainsMono-Bold.ttf', 'JetBrainsMono-Regular.ttf', 'OFL.txt'].map(name => `sinter-extension/fonts/${name}`)
+// Sorted as the manifest lists them; OFL.txt = JetBrains Mono's licence, Inter-OFL.txt = Inter's.
+const FONT_NAMES = ['Inter-OFL.txt', 'Inter-Regular.ttf', 'Inter-SemiBold.ttf', 'JetBrainsMono-Bold.ttf', 'JetBrainsMono-Regular.ttf', 'OFL.txt']
+const FONT_FILES = FONT_NAMES.map(name => `sinter-extension/fonts/${name}`)
 const BEGIN = '/* tokens:begin (generated: make_themes.py) */'
 const END = '/* tokens:end */'
 const read = file => fs.readFileSync(path.join(MODS, file), 'utf8')
@@ -51,7 +53,7 @@ const split = (file, css = read(file)) => {
 // theme -> { '--token': value }, from the block's three rules.
 const tokens = file => Object.fromEntries(
   [...split(file).block.matchAll(/:root(?:\[data-theme="([a-z]+)"\])? \{([^}]*)\}/g)].map(([, theme, body]) =>
-    [theme ?? 'sinter', Object.fromEntries([...body.matchAll(/(--[a-z-]+): ([^;]+);/g)].map(([, name, value]) => [name, value]))]))
+    [theme ?? 'sinter', Object.fromEntries([...body.matchAll(/(--[a-z0-9-]+): ([^;]+);/g)].map(([, name, value]) => [name, value]))]))
 
 const rgba = value => {
   const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/.exec(value)
@@ -127,8 +129,11 @@ test("the board view's waiting page carries the board's tokens, a rule per theme
     assert.ok(from >= 0, `${theme}: no rule for ${selectors[theme]}`)
     const rule = block.slice(from, block.indexOf('}', from))
     assert.ok(Object.keys(page[theme]).length > 10, theme)
-    for (const [name, value] of Object.entries(page[theme])) assert.ok(rule.includes(`  ${name}: ${value};`), `${theme} ${name}`)
+    // The waiting page loads no font file: Inter (bundled, never installed) is left out so the stack says what renders.
+    for (const [name, value] of Object.entries(page[theme]))
+      assert.ok(rule.includes(`  ${name}: ${name === '--font' ? value.replace('"Inter", ', '') : value};`), `${theme} ${name}`)
   }
+  assert.equal(block.includes('Inter'), false, 'no Inter on the waiting page (j308 M-c)')
   assert.equal(block.includes('`') || block.includes('${'), false, 'the block sits inside a template text')
 })
 
@@ -186,6 +191,8 @@ test('a palette the generator cannot build from is refused by the role at fault:
     'a colour that is no text': [palette => { palette.roles.accent.dark = 5 }, "role 'accent'"],
     'a token that names no role': [palette => { palette.page['--accent'] = ['accent'] }, '--accent'],
     'a role nothing reads': [palette => { palette.roles.spare = spare }, "role 'spare'"],
+    'a per-theme alpha outside 0 to 1': [palette => { palette.page['--glow-tint'].light = { role: 'accent', alpha: 2 } }, '--glow-tint'],
+    'a per-theme value nested past role + alpha': [palette => { palette.page['--glow-tint'].dark = { sinter: 'accent' } }, '--glow-tint'],
   }
   for (const [what, [spoil, named]] of Object.entries(spoils)) {
     const copy = copyOfMods(t)
@@ -209,7 +216,7 @@ test('every role the template and the page tokens name has a colour in the palet
   const palette = JSON.parse(read('build/palette.json'))
   const inTemplate = [...read('build/theme-template.json').matchAll(/"\{([a-z]+)\}(?:[0-9a-f]{2})?"/g)].map(found => found[1])
   const inPage = Object.values(palette.page)
-    .flatMap(spec => typeof spec === 'string' ? [spec] : spec.role ? [spec.role] : Object.values(spec))
+    .flatMap(function roles(spec) { return typeof spec === 'string' ? [spec] : spec.role ? [spec.role] : Object.values(spec).flatMap(roles) })
   assert.ok(inTemplate.length > 0 && inPage.length > 0)
   const missing = [...new Set([...inTemplate, ...inPage])].flatMap(role =>
     THEMES.filter(theme => !/^#[0-9a-f]{6}$/.test(palette.roles[role]?.[theme] ?? '')).map(theme => `${role}.${theme}`))
@@ -260,7 +267,9 @@ for (const file of PAGES) {
     const names = Object.fromEntries(Object.entries(tokens(file)).map(([theme, token]) => [theme, Object.keys(token)]))
     assert.deepEqual(Object.keys(names).sort(), [...THEMES].sort())
     for (const theme of THEMES) assert.deepEqual(names[theme], names.sinter, theme)
-    assert.ok(names.sinter.includes('--font') && names.sinter.includes('--bold'))
+    for (const name of ['--font', '--bold', '--font-mono', '--on-fill', '--glow-tint', '--space-1', '--space-6']) {
+      assert.ok(names.sinter.includes(name), name)
+    }
   })
 
   test(`${file}: no colour is written outside the generated token block`, () => {
@@ -303,7 +312,7 @@ test('--window is gone with the boxes: not in the palette, a page, the waiting n
 const REQUIRED = [
   '--surface-ground', '--surface-raised', '--surface-sunken', '--surface-hover', '--surface-selected',
   '--line', '--line-strong', '--text-strong', '--text', '--text-muted', '--text-faint',
-  '--accent', '--accent-tint', '--warning', '--warning-tint', '--danger', '--danger-tint', '--success', '--success-tint',
+  '--accent', '--accent-tint', '--accent-ink', '--glow-tint', '--warning', '--warning-tint', '--danger', '--danger-tint', '--success', '--success-tint',
   '--font-body', '--font-mono', '--weight-bold',
   '--space-1', '--space-2', '--space-3', '--space-4', '--space-5', '--space-6',
   '--font-size-1', '--font-size-2', '--font-size-3', '--font-size-4', '--font-size-5',
@@ -319,7 +328,7 @@ const designTokens = (css = read(`${DS}/build/tokens.css`)) => Object.fromEntrie
 }))
 
 test(`the design system sets the ${REQUIRED.length} required tokens, the same names in the :root rule and each [data-theme] rule`, () => {
-  assert.equal(REQUIRED.length, 37)
+  assert.equal(REQUIRED.length, 39)
   const css = designTokens()
   for (const theme of Object.keys(DS_SELECTORS)) {
     const { 'color-scheme': scheme, ...named } = css[theme]
@@ -374,6 +383,117 @@ test('the board block keeps its own names: --font and --bold from palette type, 
   }
 })
 
+test('ink on a fill: --on-fill reads at TEXT_FLOOR on the accent, red and amber fills of every theme; the design system has it as --accent-ink', () => {
+  const { roles } = JSON.parse(read('build/palette.json'))
+  const css = designTokens()
+  for (const file of PAGES) {
+    for (const theme of THEMES) {
+      const token = tokens(file)[theme]
+      assert.equal(token['--on-fill'], roles.onfill[theme], `${file} ${theme}`)
+      const short = ['--accent', '--red', '--amber'].map(fill => [fill, contrast(rgba(token['--on-fill']), rgba(token[fill]))])
+        .filter(([, ratio]) => ratio < TEXT_FLOOR)
+      assert.deepEqual(short, [], `${file} ${theme}`)
+    }
+  }
+  for (const theme of THEMES) assert.equal(css[theme]['--accent-ink'], roles.onfill[theme], theme)
+})
+
+test('glow: --glow-tint is the accent at half strength in the dark themes and fully clear in light, on both pages and the design system', () => {
+  const { roles } = JSON.parse(read('build/palette.json'))
+  const css = designTokens()
+  for (const theme of THEMES) {
+    const [r, g, b] = rgba(roles.accent[theme])
+    const want = `rgba(${r}, ${g}, ${b}, ${theme === 'light' ? 0 : 0.5})`
+    for (const file of PAGES) assert.equal(tokens(file)[theme]['--glow-tint'], want, `${file} ${theme}`)
+    assert.equal(css[theme]['--glow-tint'], want, theme)
+  }
+})
+
+test('the page block carries --font-mono and the 4px space steps, copied from palette type and general', () => {
+  const { type, general } = JSON.parse(read('build/palette.json'))
+  const spaces = Object.entries(general).filter(([name]) => name.startsWith('--space-'))
+  assert.equal(spaces.length, 6)
+  for (const file of [...PAGES, WAITING]) {
+    const text = read(file)
+    assert.ok(text.includes(`  --font-mono: ${type.stacks.mono};`), file)
+    for (const [name, value] of spaces) assert.ok(text.includes(`  ${name}: ${value};`), `${file} ${name}`)
+  }
+  for (const theme of THEMES) {
+    const board = tokens(PAGES[0])[theme]
+    assert.equal(board['--font-mono'], type.stacks.mono, theme)
+    for (const [name, value] of spaces) assert.equal(board[name], value, `${theme} ${name}`)
+  }
+})
+
+// A top-level rule's body outside the generated block, by its exact selector text; comments are out already.
+const ruleOf = (file, selector) => {
+  const found = split(file).rest.split('}').find(chunk => chunk.split('{')[0].trim() === selector)
+  assert.ok(found, `${file}: no ${selector} rule`)
+  return found.split('{')[1]
+}
+
+test('text on a fill takes the ink, --on-fill, never the page ground: the open-terminal chip and both stale flags', () => {
+  for (const file of PAGES) assert.equal(split(file).rest.includes('color: var(--scrim)'), false, file)
+  for (const selector of ['.stale-flag', '.w-foot .stale', '.ctl.term.open, .ctl.term.open:hover']) {
+    assert.ok(ruleOf(PAGES[0], selector).includes('color: var(--on-fill)'), selector)
+  }
+})
+
+test('the accent stays off data series and done work: token-use segment hatched in --text, week marker --text, roadmap done and activity --text-dim', () => {
+  const segment = ruleOf(PAGES[0], '.meter.stack > i.c-new')
+  assert.ok(!segment.includes('--accent') && segment.includes('repeating-linear-gradient') && segment.includes('var(--text)'), segment)
+  assert.ok(ruleOf(PAGES[0], '.spark > i > b').includes('background: var(--text);'))
+  assert.ok(ruleOf(PAGES[1], '.track .done').includes('background: var(--text-dim);'))
+  assert.ok(ruleOf(PAGES[1], '.day.some').includes('background: var(--text-dim);'))
+  assert.ok(ruleOf(PAGES[1], '.track .now b').includes('background: var(--accent);'), 'now stays live')
+})
+
+test('glow, from --glow-tint (clear in light): the live cursor and every focus ring, on both pages; a stale board cursor none', () => {
+  const glow = 'box-shadow: 0 0 6px var(--glow-tint);'
+  assert.ok(ruleOf(PAGES[0], '.cursor').includes(glow))
+  assert.ok(ruleOf(PAGES[0], '.board.stale .cursor').includes('box-shadow: none;'))
+  for (const file of PAGES) assert.ok(ruleOf(file, ':focus-visible').includes(glow), file)
+  // Boxless inputs (filter: a line to type on; Set cap) keep their own focus mark, no glowing box.
+  assert.ok(ruleOf(PAGES[0], '.filter:focus-visible, input.cap:focus-visible').includes('box-shadow: none;'))
+})
+
+test('tokens.css follows the device: with no data-theme, a light device gets the light rule word for word', () => {
+  const css = read(`${DS}/build/tokens.css`)
+  const opener = '@media (prefers-color-scheme: light) {\n  :root:not([data-theme]) {\n'
+  assert.equal(css.split(opener).length, 2, 'one device block')
+  const body = css.slice(css.indexOf(opener) + opener.length, css.indexOf('\n  }\n}', css.indexOf(opener)))
+  const inBlock = Object.fromEntries([...body.matchAll(/([a-z0-9-]+): ([^;]+);/g)].map(([, name, value]) => [name, value]))
+  assert.deepEqual(inBlock, designTokens(css).light)
+})
+
+test('the guidance says the theme review rules (j308): accent allowed list, ink on fills, glow, follow the device, motion', () => {
+  const principles = read(`${DS}/guidance/principles.md`)
+  const components = read(`${DS}/guidance/components.md`)
+  for (const words of ['Never headings,', '--glow-tint', 'prefers-color-scheme', '150ms', 'prefers-reduced-motion'])
+    assert.ok(principles.includes(words), `principles.md: ${words}`)
+  for (const words of ['--accent-ink', 'box-shadow: 0 0 6px var(--glow-tint)'])
+    assert.ok(components.includes(words), `components.md: ${words}`)
+})
+
+test('Inter for reading (j308 P6): first in the sans stack, a face per bundled weight in tokens.css; the sinter body stays mono', () => {
+  const { type } = JSON.parse(read('build/palette.json'))
+  assert.equal(type.stacks.sans, '"Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif')
+  assert.deepEqual(type.body, { sinter: 'mono', dark: 'sans', light: 'sans' })
+  const css = read(`${DS}/build/tokens.css`)
+  for (const [family, file, weight] of [['JetBrains Mono', 'JetBrainsMono-Regular.ttf', 400], ['JetBrains Mono', 'JetBrainsMono-Bold.ttf', 700],
+    ['Inter', 'Inter-Regular.ttf', 400], ['Inter', 'Inter-SemiBold.ttf', 600]])
+    assert.ok(css.includes(`@font-face {\n  font-family: "${family}";\n  src: url("fonts/${file}") format("truetype");\n  font-weight: ${weight};`), file)
+  assert.ok(read('sinter-extension/fonts/Inter-OFL.txt').includes('SIL Open Font License, Version 1.1'))
+})
+
+test('counts, clock and status words take the mono stack with tabular figures (j308 P6); the readout sentence does not', () => {
+  for (const selector of ['.state', '.clock', '.gauges dd', '.label .count']) {
+    const rule = ruleOf(PAGES[0], selector)
+    assert.ok(rule.includes('font-family: var(--font-mono);') && rule.includes('font-variant-numeric: tabular-nums;'), selector)
+  }
+  assert.equal(ruleOf(PAGES[0], '.readout').includes('--font-mono'), false)
+})
+
 test('a build-file change with an unchanged design-system version is refused: exit 2, nothing written; a raised version writes', t => {
   const copy = copyOfMods(t)
   const palette = JSON.parse(copy.text('build/palette.json'))
@@ -412,8 +532,8 @@ test('the manifest names every guidance file and hashes the fonts the skill ship
   assert.equal(guidance.length, 3)
   assert.deepEqual(manifest.guidance, guidance.map(name => `guidance/${name}`))
   assert.deepEqual(Object.keys(manifest.fonts.files),
-    ['fonts/JetBrainsMono-Bold.ttf', 'fonts/JetBrainsMono-Regular.ttf', 'fonts/OFL.txt'])
-  assert.equal(manifest.fonts.licence, 'fonts/OFL.txt')
+    FONT_NAMES.map(name => `fonts/${name}`))
+  assert.deepEqual(manifest.fonts.licence, ['fonts/OFL.txt', 'fonts/Inter-OFL.txt']) // JetBrains Mono's, Inter's
   assert.equal(manifest.shipped, true)
   assert.deepEqual(manifest.platforms, { web: 'build/tokens.css', python: 'build/design_tokens.py' })
 })
@@ -434,5 +554,79 @@ test('system litter in the fonts folder is never listed in the manifest', t => {
   const run = generator('--root', copy.root, '--check')
   assert.equal(run.status, 0, output(run))
   assert.deepEqual(Object.keys(JSON.parse(copy.text(`${DS}/design-system.json`)).fonts.files),
-    ['fonts/JetBrainsMono-Bold.ttf', 'fonts/JetBrainsMono-Regular.ttf', 'fonts/OFL.txt'])
+    FONT_NAMES.map(name => `fonts/${name}`))
+})
+
+// j308 P7: spacing on the 4px grid. Drawing geometry keeps its literals; each entry says why (key: selector | property).
+const GRID_EXEMPT = {
+  '.graph-box | gap': 'graph columns; .graph-agents mirrors it',
+  '.graph-box | padding': 'plot: top under the cold line calc, left mirrored by .graph-agents, right 38px for the axis labels',
+  '.graph-box::before, .graph-box::after | right': 'axis labels inside the plot',
+  '.graph-box::before | top': 'axis label "now"',
+  '.graph-box::after | bottom': 'axis label "3 d" centred on the floor line',
+  '.graph-cold | bottom': 'cold line height, over the box top padding',
+  '.graph-cold::after | right': 'axis label "cold"',
+  '.graph-cold::after | top': 'axis label "cold"',
+  '.bar.coordinator | margin-right': 'graph column spacer; .agent-col.coordinator mirrors it',
+  '.agent-col.coordinator | margin-right': 'graph column spacer; mirrors .bar.coordinator',
+  '.graph-agents | gap': 'graph columns; mirrors .graph-box',
+  '.graph-agents | padding': 'sides mirror .graph-box; 3px top and bottom fit AGENT_BOXES_MOST boxes in its 36px',
+  '.spark | padding-top': 'spark chart: room for the week marker tick',
+  '.spark > i > b | top': 'spark chart: the week marker tick',
+}
+const SPACING = /^(margin(-[a-z]+)?|padding(-[a-z]+)?|scroll-margin|gap|row-gap|column-gap|top|right|bottom|left|inset|--gutter)$/
+// Spacing declarations after the token block, as [selector, property, value]; a rule in @media keeps its own selector.
+const spacing = file => {
+  const css = split(file).rest
+  const found = [], open = []
+  let last = 0
+  for (let at = 0; at < css.length; at++) {
+    if (css[at] === '{') { open.push(css.slice(last, at).trim().replace(/\s+/g, ' ')); last = at + 1 }
+    else if (css[at] === ';' || css[at] === '}') {
+      const declaration = css.slice(last, at).match(/^\s*([a-z-]+)\s*:\s*([\s\S]*?)\s*$/)
+      if (declaration && open.length && SPACING.test(declaration[1])) found.push([open.at(-1), declaration[1], declaration[2]])
+      if (css[at] === '}') open.pop()
+      last = at + 1
+    }
+  }
+  return found
+}
+
+test('board and roadmap spacing sits on the 4px grid through --space-n (j308 P7): no off-grid literal, no step written as px', () => {
+  const steps = new Set(Object.entries(JSON.parse(read('build/palette.json')).general)
+    .filter(([name]) => name.startsWith('--space-')).map(([, value]) => parseFloat(value)))
+  const problems = [], declared = new Set()
+  for (const file of PAGES) {
+    assert.ok(split(file).rest.includes('var(--space-'), file)
+    for (const [selector, property, value] of spacing(file)) {
+      const key = `${selector} | ${property}`
+      declared.add(key)
+      if (key in GRID_EXEMPT) continue
+      for (const [, number] of value.matchAll(/(-?\d+(?:\.\d+)?)px/g)) {
+        const size = Math.abs(Number(number))
+        if (size > 2 && (size % 4 !== 0 || steps.has(size))) problems.push(`${file}: ${selector} { ${property}: ${value} }`) // 1-2px: hairline
+      }
+    }
+  }
+  assert.deepEqual(problems, [])
+  for (const key of Object.keys(GRID_EXEMPT)) assert.ok(declared.has(key), `exempt entry names no declaration: ${key}`)
+})
+
+test('nested rows indent one --space-3 a level, written as one series (j308 M-a)', () => {
+  for (const depth of [1, 2, 3, 4])
+    assert.ok(ruleOf(PAGES[0], `.nested.depth-${depth}`).includes(`margin-left: calc(var(--space-3) * ${depth});`), depth)
+})
+
+test('roadmap counts take the mono stack with tabular figures, as the board does (j308 M-d)', () => {
+  for (const selector of ['.label .count', '.project-head .count, .project-head .due', '.whole-count', '.generated'])
+    assert.ok(ruleOf(PAGES[1], selector).includes('font-family: var(--font-mono);'), selector)
+})
+
+test('the grid keeps the binding worked examples (proposal P7)', () => {
+  const board = PAGES[0]
+  assert.ok(ruleOf(board, '.readout').includes('margin-top: var(--space-2);') && ruleOf(board, '.readout').includes('padding: 0 var(--space-1);'))
+  assert.ok(ruleOf(board, '.row-top').includes('gap: var(--space-3);'))
+  assert.ok(ruleOf(board, '.ask-summary').includes('margin: 0 0 var(--space-2);'))
+  assert.ok(ruleOf(board, '.run').includes('padding: var(--space-1) var(--space-2);'))
+  assert.ok(ruleOf(board, '.ctl').includes('padding: 0 var(--space-1);'))
 })

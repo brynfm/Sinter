@@ -16,7 +16,7 @@ class UnknownSession(Refusal):
     """resolve_session found no session by that name or id: a caller may answer it in its own words (send)."""
 
 
-NAME_PREFIX = 'sinter '  # a session's name starts so (the project's word, then the part)
+NAME_PREFIX = 'sntr '  # a session's name starts so (the project's code, then the part)
 OLD_NAME_PREFIX = 'cide '  # reader: the prefix names carried before the rename; this skill never imports cidelib
 MERGED_INTO = '{old} was merged into {target}: name {target}'  # a structural caller (adopt, key, park...) refuses
 MERGED_NOTE = '{old} was merged into {target}'  # a routing caller (grant, queue, wait...) follows, saying so

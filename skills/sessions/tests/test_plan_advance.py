@@ -510,6 +510,91 @@ def test_advance_names_parked_before_holds_a_grant(tmp_path, capsys):
     assert out['needs'][-1]['text'].endswith('p1 guns: parked')
 
 
+# -- j293 (2026-12-04): advance never grants past the day's at-once ---------------------------------------------------
+
+def granted(root):
+    return [grant.name for grant in role(root).grants]
+
+
+def test_a_busy_session_is_not_granted_while_another_busy_one_fills_the_only_place(tmp_path, capsys):
+    # 19:29: ships busy with no grant; guns busy on its own job: one place, guns holds it, so ships waits.
+    setting(tmp_path, at_once=1)
+    write_record(tmp_path, 100, SID_A, status='busy')
+    write_record(tmp_path, 101, SID_B, status='busy')
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    out = advance(tmp_path, capsys, as_json=True)
+    assert out['sends'] == [] and granted(tmp_path) == []
+
+
+def test_a_still_busy_session_is_not_granted_again_past_the_place_once_its_take_back_lapses(tmp_path, capsys):
+    # 19:51: ships granted while guns idle, then both busy; ships taken back; ships still busy 11 minutes on.
+    setting(tmp_path, at_once=1)
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    assert [each['name'] for each in advance(tmp_path, capsys, as_json=True)['sends']] == ['ships']
+    write_record(tmp_path, 100, SID_A, status='busy')
+    write_record(tmp_path, 101, SID_B, status='busy')
+    assert sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'ships', 0, state_of=alive) == 0
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    out = advance(tmp_path, capsys, as_json=True, now=NOW + timedelta(minutes=11))  # the hand release has lapsed
+    assert out['sends'] == [] and granted(tmp_path) == []
+
+
+def limited_guns(root, capsys):
+    """21:58: guns granted j1, started it (clearance spent), then stopped at its usage limit (reset 22:00), idle."""
+    setting(root, at_once=1)
+    plan(root, 'add', 'guns', 1, 'j1')
+    assert [each['name'] for each in advance(root, capsys, as_json=True)['sends']] == ['guns']
+    assert sessions.run_go(root, me(root, sid=SID_A, pid=100), NOW, entry='j1', state_of=alive) == 0
+    assert sessions.run_usage(root, me(root, sid=SID_A, pid=100), NOW, five_hour=100.0,
+                              five_hour_resets='2026-10-06T22:00:00Z') == 0
+    plan(root, 'add', 'ships', 1, 'j3')
+
+
+def test_a_granted_session_idle_at_its_usage_limit_keeps_its_place_until_the_reset(tmp_path, capsys):
+    limited_guns(tmp_path, capsys)
+    out = advance(tmp_path, capsys, as_json=True, now=NOW + timedelta(minutes=1))
+    assert out['sends'] == [] and granted(tmp_path) == ['guns']
+
+
+def _guns_place_name(root, now):
+    import sessions_day
+    directory = sessions.build_directory(root, me(root, sid=SID_C, pid=102), now, alive)
+    guns = next(row for row in directory.running if row.session_id == SID_A)
+    return sessions_day._place_name(sessions.load_coordinator(project(root)), guns, directory, now)
+
+
+def _limited_until(reset, now):
+    """The expected text in this machine's zone: the clock alone on the same local day, else the date first."""
+    moment, today = sessions._parse_stamp(reset).astimezone(), now.astimezone().date()
+    return f'guns: limited until {moment.strftime("%H:%M" if moment.date() == today else "%a %d %b %H:%M")}'
+
+
+def test_a_limited_place_names_its_reset(tmp_path, capsys):
+    # j300 m2: the coordinator tells a reset in minutes from one days off.
+    limited_guns(tmp_path, capsys)
+    soon = '2026-10-06T20:10:00Z'  # the same local day from UTC-12 to UTC+3:49
+    assert sessions.run_usage(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, five_hour=100.0,
+                              five_hour_resets=soon) == 0
+    now = NOW + timedelta(minutes=1)
+    assert _guns_place_name(tmp_path, now) == _limited_until(soon, now)
+
+
+def test_a_limited_place_on_another_day_names_the_date(tmp_path, capsys):
+    limited_guns(tmp_path, capsys)
+    week = '2026-10-09T22:00:00Z'
+    assert sessions.run_usage(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, seven_day=100.0,
+                              seven_day_resets=week) == 0
+    now = NOW + timedelta(hours=3)
+    assert _guns_place_name(tmp_path, now) == _limited_until(week, now)
+    assert ' Oct ' in _limited_until(week, now)
+
+
+def test_the_limit_hold_lapses_at_the_reset(tmp_path, capsys):
+    limited_guns(tmp_path, capsys)
+    out = advance(tmp_path, capsys, as_json=True, now=NOW + timedelta(hours=2, minutes=1))  # 22:01
+    assert [each['name'] for each in out['sends']] == ['ships']
+
+
 # -- j161 ruling R9: a closed session with ready work raises its own Needs-you line ----------------------------------
 
 def _closed_ui_setting(root, open_day=True, held=False):
@@ -565,3 +650,15 @@ def test_past_the_share_raises_no_open_me_need(tmp_path, capsys, monkeypatch):
     _closed_ui_setting(tmp_path)
     monkeypatch.setattr(sessions_advance, 'past_share', lambda root, now: 50)
     assert [need['sig'] for need in advance(tmp_path, capsys, as_json=True)['needs']] == ['share:50']
+
+
+def test_a_session_released_this_run_while_its_agents_work_keeps_its_place(tmp_path, capsys):
+    # j395 review M1: its main loop idle, its agents at work: the release ends no Done turn, so the place stays held
+    setting(tmp_path, at_once=1)
+    plan(tmp_path, 'add', 'guns', 3, 'j1')
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    advance(tmp_path, capsys)
+    assert sessions.run_agents(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, 2) == 0
+    close(tmp_path, 1)
+    assert advance(tmp_path, capsys)[0] == 'Released guns: j1 done.'
+    assert states(tmp_path) == [('p1', 'done'), ('p2', 'pending')]

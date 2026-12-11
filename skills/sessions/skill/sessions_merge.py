@@ -14,7 +14,7 @@ from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    ASKS_MAX, config_root, find_transcript, NOTE_MAX, process_state, read_title, _real, Record, Refusal, Who)
+    config_root, find_transcript, NOTE_MAX, process_state, read_title, _real, Record, Refusal, Who)
 from sessions_files import asks_on_user, _reading, load_session_files, SessionFile
 from sessions_coordination import Coordinator, grant_for, holder_record, plan_items, project_coordinator
 from sessions_directory import build_directory, Caller, Directory, MERGED_TAB, _mine
@@ -32,7 +32,6 @@ PARKED = '{name} is parked'
 AGENTS = '{name} has agents running'
 COORDINATOR = ('{name} holds the coordinator role: run the merge from another window, or move the role first '
                '(register --coordinator)')
-ASKS_OVER = 'answer or drop {count} asks first: {ids}'
 STUCK_HELD = '{name} holds {job} as stuck: clear it, or merge into a session without a stuck line'
 IN_BATCH = '{repository} has an open plan batch: land or close it first'
 NAME_TAKEN = '{new} is the name of another session'
@@ -180,16 +179,6 @@ def _party_refusals(party: _Party, coordinator: Coordinator | None, agents: Mapp
     if any(_agents_running(record, agents.get(sid)) or pi.live(sid, strict=True) for sid in party.ids):  # Pi run too
         out.append(AGENTS.format(name=party.name))
     return out
-
-
-def _asks_over(parties: list[_Party]) -> list[str]:
-    """The parties' open asks past ASKS_MAX, named per party (spec R1): never dropped by the merge."""
-    held = [(party.name, sorted(item.id for item in party.file.asks)) for party in parties]
-    total = sum(len(ids) for _, ids in held)
-    if total <= ASKS_MAX:
-        return []
-    named = '; '.join(f'{name} {", ".join(map(str, ids))}' for name, ids in held if ids)
-    return [ASKS_OVER.format(count=total - ASKS_MAX, ids=named)]
 
 
 def _stuck_holds(target: _Party, sources: list[_Party], refusals: list[str]) -> list[str]:
@@ -524,7 +513,6 @@ def _check(plan: MergePlan, conn: store.Connection, directory: Directory, files:
     pi = pi_snapshot(env)  # j240: the Pi runs, read once for the plan
     for party in (target, *sources):
         plan.refusals += _party_refusals(party, coordinator, agents, now, pi)
-    plan.refusals += _asks_over([target, *sources])
     stuck_carried = _stuck_holds(target, sources, plan.refusals)
     if note is None and any(source.file.note for source in sources):
         plan.refusals.append(NOTE_NEEDED)

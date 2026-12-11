@@ -18,11 +18,12 @@ from sessions_files import _reading, _writing
 from sessions_directory import find_caller, _terminal_caller
 from sessions_mode import _CLOCK, ATTENDED, AUTONOMOUS, read_day_start, read_mode, set_share_entry, _valid_share
 from sessions_claude_md import (
-    chain_line, CLAUDE_MD, EDITED_KEPT, EDITED_REFUSED, HOOK_NAME, hooks_dir, install_hook, _marked, mode_label,
+    chain_line, CLAUDE_MD, EDITED_KEPT, EDITED_REFUSED, HOOK_NAME, hook_file, hook_state, hooks_dir, install_hook,
+    mode_label,
     NO_GIT, _put_back, _read_or_none, remove_hook, remove_section, section_hash, template_text, write_section,
-    _written_hash)
+    WRITTEN_KEY, _written_hash)
 # Read as auto.<name> by test_autonomous_mode; run_mode's names above stay patchable here (it looks them up here).
-from sessions_claude_md import hook_state, SCANNER_PATH, section_state  # noqa: F401
+from sessions_claude_md import SCANNER_PATH, section_state  # noqa: F401
 
 
 def _week_line(project: Path) -> str:
@@ -52,15 +53,16 @@ def run_mode(root: Path, env: Mapping[str, str], now: datetime, action: str | No
     if action == ATTENDED:
         if share is not None or start is not None or rewrite:
             raise Refusal('mode attended takes no --share, --start or --rewrite.')
-        written = _written_hash(project)
+        written = _written_hash(project, WRITTEN_KEY)
         with _writing(project) as conn:
             store.set_setting(conn, 'mode', ATTENDED)
         if remove_section(path, template_text(), written=written) == 'edited-kept':
             print(EDITED_KEPT)
         if remove_hook(project) == 'unknown':
-            print(f'git cannot say where this project\'s hooks are: a pre-push scan hook (usually '
+            print(f'the pre-push scan hook was not removed (git cannot say where this project\'s hooks are, a hook '
+                  f'changed while removing, or a hook still runs it): it (usually '
                   f'{(project / ".git" / "hooks" / HOOK_NAME).as_posix()}) may remain and keep scanning pushes; '
-                  f'delete it by hand to stop it.')
+                  f'take it out by hand to stop it.')
         try:
             set_share_entry(env, project, None)
         except Refusal as refusal:  # the switch is made; its share stays registered until the file is fixed
@@ -81,19 +83,25 @@ def run_mode(root: Path, env: Mapping[str, str], now: datetime, action: str | No
     replaced = set_share_entry(env, project, share) if share is not None else None  # may refuse: nothing changed yet
     template = template_text()
     original, wrote = _read_or_none(path), None
-    had_ours = _marked(hooks / HOOK_NAME) is True
+    had_ours = hook_state(project) == 'ours'
     try:
-        section = write_section(path, template, rewrite=rewrite, written=_written_hash(project))
+        section = write_section(path, template, rewrite=rewrite, written=_written_hash(project, WRITTEN_KEY))
         if section == 'refused-edited':
             raise Refusal(EDITED_REFUSED)
         if section != 'same':
             wrote = _read_or_none(path)
-        if install_hook(project) == 'foreign':
-            print(f'{(hooks / HOOK_NAME).as_posix()} is not ours: kept, and no push scan installed. To chain the scan, '
-                  f'put these lines in it right after its shebang line (#!/bin/sh), as they are:\n{chain_line()}')
+        installed = install_hook(project)
+        if installed == 'foreign':
+            print(f'{hook_file(project).as_posix()} is not ours: kept, and no push scan installed. To chain the scan, '
+                  f'put these lines in it right after its shebang line (#!/bin/sh), as they are, then switch mode '
+                  f'autonomous again:\n{chain_line(project)}')
+        elif installed == 'shared':
+            print(f'{hooks.as_posix()} is shared by other repos: nothing written there, and no push scan installed. To '
+                  f'run the scan here, put these lines in {hook_file(project).as_posix()} right after its shebang line '
+                  f'(a new file: #!/bin/sh first), then switch mode autonomous again:\n{chain_line(project)}')
         with _writing(project) as conn:
             store.set_setting(conn, 'mode', AUTONOMOUS)
-            store.set_setting(conn, 'sectionWritten', section_hash(template))
+            store.set_setting(conn, WRITTEN_KEY, section_hash(template))
             if start is not None:
                 store.set_setting(conn, 'dayStart', start)
             if share is not None:

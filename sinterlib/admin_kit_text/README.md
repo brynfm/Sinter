@@ -56,6 +56,30 @@ To update, replace the folder from a newer kit; sessions pick it up when they re
 
 To remove, take the keys out of your policy and delete the folder. The mods then fall back to whatever your policy allows a user.
 
+## Organisation stacks (optional)
+
+Sinter's `stacks` skill helps a session choose how to build something: a language, a framework, a host. Your organisation can add stacks of its own, such as how your platform apps are built and deployed, and hide shipped ones it does not want offered. The folder stays in your organisation's repository. Sinter never uploads it, and nothing in it is read unless a machine is pointed at it.
+
+`org-stacks-template/` in this kit is a starter folder: `org.json`, a README, and one example stack and piece to copy. Put it in a repository your organisation controls and replace the examples.
+
+How a machine finds the folder:
+
+- Set `SINTER_ORG_STACKS` to the folder in the managed settings `env`. Claude Code gives it to every session on the machine, and a value there wins over a user's own `env` or shell setting. Write it as an absolute path, or as `~/` followed by a path under the home folder: one value then works on every system, and the script expands the `~/`.
+- A user can instead run `stacks.py register <folder>` once in a plain terminal. That writes one small file in the user's Sinter state folder. The environment variable wins over it.
+- The folder must sit outside `~/.claude` and outside any Sinter clone. The script refuses those two places.
+
+Sessions read the folder through the stacks script. Under a block on reads outside the working directories, Claude's own skill files stay readable, but sandboxed commands lose read access to the home folder, where `~/<folder>` sits. In that case list the folder in the managed `permissions.additionalDirectories`. Entries there count as working folders, so they are also writable inside the sandbox: protect the organisation repository the way you protect code (review before merge). The Bash allow rule for the script is in [POLICY-EFFECTS.md](POLICY-EFFECTS.md). Do not put the folder on a network share: a slow mount delays every session, and an absent one only produces a note.
+
+What to expect:
+
+- Entries are advice with the same standing as a project's CLAUDE.md. A session does not run a command written in one without the user's yes.
+- `hide` in `org.json` is a deny list: a stack that a later Sinter update ships is offered until you add its name. Hiding stops a session proposing an entry; Sinter's own skills still read the entries they depend on.
+- A mistake in the folder never stops sessions. The listing shows Sinter's entries and a warning line.
+- Run `python3 ~/.claude/skills/stacks/stacks.py check <folder>` (`python` on Windows) to see every problem, from any machine with Sinter, or from your repository's CI with a Sinter clone. It exits 1 when it finds any. Lines starting `warning:`, such as a Sinter stack that links an entry you hide, are advice and do not fail it.
+- Claude Code on the web has no machine of yours to hold the folder. Add the organisation repository as a second repository on the session and set `SINTER_ORG_STACKS` to its folder there. This is not yet tried.
+
+[REQUESTER.md](REQUESTER.md) section 8 covers getting the folder onto machines and workspaces.
+
 ## Documentation
 
 - Organization mods and the guard: https://code.claude.com/docs/en/plugins/mods/admin

@@ -8,7 +8,12 @@ messages and a ref that points at a blob or tree. A pattern scan catches common 
 Exit 1 = findings (push refused), 0 = clean, 2 = anything failed (push refused: never 0 on error). The hook runs this
 file by absolute path: the skill moved -> file not found -> push refused until `mode autonomous` is run again.
 Three `git show` calls per pushed commit (diff, message, names), no timeout: a push of many commits takes its time; a git that hangs hangs
-the push (Ctrl+C stops it, refused). Stdlib only: runs outside the skill's imports, from the pushing repo's root."""
+the push (Ctrl+C stops it, refused). Stdlib plus its sibling privacy_scan (keys, line readings, URL form, the
+P15 list-read rule: one source; and what that imports): runs outside the skill's imports, from the pushing repo's
+root, its own folder first on the path. A list present but unreadable refuses the push (exit 2, the path named).
+
+j277: `main` is a thin entry: privacy.json `mode` true -> privacy_hooks.pre_push; else this file's own scan
+(`run_today`), which also reads the user and project lists when present (P15) and scans ref names."""
 from __future__ import annotations
 
 import os
@@ -17,46 +22,21 @@ import subprocess
 import sys
 from pathlib import Path
 
+from outside_hook_privacy import read_config
+from privacy_scan import KEYS, ListsUnreadable, line_readings, load_lists, normalise_url, read_list
+
+__all__ = ['KEYS', 'ListsUnreadable', 'normalise_url']  # re-exported: callers and tests read them here too
+
 # Windows: an exe in the repo root (the hook's working folder) must not run in place of git.
 os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 
 PRIVATE_NAMES = 'private-names.local.txt'
 ZEROS = re.compile(r'0+')
-KEYS = [
-    ('AWS access key', re.compile(r'AKIA[0-9A-Z]{16}')),
-    ('GitHub token', re.compile(r'ghp_[A-Za-z0-9]{36}')),
-    ('GitHub fine-grained token', re.compile(r'github_pat_[A-Za-z0-9_]{22,}')),
-    ('Anthropic key', re.compile(r'sk-ant-[A-Za-z0-9_-]{20,}')),
-    ('Slack token', re.compile(r'xox[bpas]-[A-Za-z0-9-]{10,}')),
-    ('private key', re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----')),  # RSA, EC, DSA, ENCRYPTED, PGP
-    ('GitLab token', re.compile(r'glpat-[A-Za-z0-9_-]{20,}')),
-    ('GitHub OAuth or app token', re.compile(r'gh[ousr]_[A-Za-z0-9]{36,}')),  # OAuth, user, server, refresh
-    ('Google API key', re.compile(r'AIza[0-9A-Za-z_-]{35}')),
-    ('Stripe live key', re.compile(r'[sr]k_live_[0-9A-Za-z]{24,}')),  # sk_test_ is a test key: not a secret
-    ('OpenAI key', re.compile(r'sk-proj-[A-Za-z0-9_-]{20,}')),
-    ('npm token', re.compile(r'npm_[A-Za-z0-9]{36}')),
-    ('PyPI token', re.compile(r'pypi-AgE[A-Za-z0-9_-]{50,}')),  # a macaroon: base64 always starts AgE
-]
 
 
 SHARED_URL_KEY = 'sinter.sharedUrl'  # j205: git config key holding the shared repo's URL
 OLD_SHARED_URL_KEY = 'cide.sharedUrl'  # reader: an earlier product name's key, read while SHARED_URL_KEY has no value
-_SCHEME = re.compile(r'[a-z][a-z0-9+.-]*://')
-_SCP = re.compile(r'(?:[^/@:]+@)?([^/:]{2,}):')  # git@host:path; one letter before `:` is a Windows drive
 
-
-def normalise_url(url: str) -> str:
-    """One form per remote (j205), so two spellings of one repo compare equal: lowercase; no scheme, no user info
-    (`git@`, `user:token@`); scp form `git@host:path` -> `host/path`; no trailing `/` or `.git`."""
-    text = url.strip().lower()
-    scheme = _SCHEME.match(text)
-    if scheme:
-        text = re.sub(r'^[^/]*@', '', text[scheme.end():])
-    else:
-        scp = _SCP.match(text)
-        if scp:
-            text = f'{scp.group(1)}/{text[scp.end():]}'
-    return text.rstrip('/').removesuffix('.git').rstrip('/')
 
 class GitFailed(Exception):
     pass
@@ -64,11 +44,9 @@ class GitFailed(Exception):
 
 def read_names(root: Path) -> list[str]:
     """Format as sinterlib/pack.py `_names` (the source; not importable here): one a line, `name` or
-    `name = what text says instead`; `#` a comment. Missing or unreadable file = no names."""
-    try:
-        lines = (root / PRIVATE_NAMES).read_text(encoding='utf-8').splitlines()
-    except OSError:
-        return []
+    `name = what text says instead`; `#` a comment. Missing file = no names; present but unreadable (a folder, an
+    OSError, not UTF-8) -> ListsUnreadable naming it (plan P15: fail closed, as landing does)."""
+    lines = (read_list(root / PRIVATE_NAMES) or '').splitlines()
     names = (line.split('#', 1)[0].split('=', 1)[0].strip() for line in lines)
     return [name for name in names if name]
 
@@ -85,20 +63,8 @@ def private_pattern(names: list[str]) -> re.Pattern | None:
     return re.compile('|'.join(part(name) for name in names)) if names else None
 
 
-def _readings(line: str) -> list[str]:
-    """The line as text, plus, when it holds NUL bytes, its UTF-16 LE and BE readings: git splits a UTF-16 file at
-    the `\n` byte, so a LE line after the first starts with the newline's `\0`, a BE line ends with the next one's."""
-    raw = line.encode('utf-8', 'surrogateescape')
-    if b'\x00' not in raw:
-        return [line]
-    odd = len(raw) % 2 == 1
-    little = raw[1:] if odd and raw.startswith(b'\x00') else raw
-    big = raw[:-1] if odd and raw.endswith(b'\x00') else raw
-    return [line, little.decode('utf-16-le', 'replace'), big.decode('utf-16-be', 'replace')]
-
-
 def _kinds(line: str, names_pattern: re.Pattern | None) -> list[str]:
-    readings = _readings(line)
+    readings = line_readings(line)
     kinds = [kind for kind, pattern in KEYS if any(pattern.search(text) for text in readings)]
     if names_pattern is not None and any(names_pattern.search(text) for text in readings):
         kinds.append('private name')
@@ -112,14 +78,18 @@ def scan(text: str, names: list[str]) -> list[str]:
             for kind in _kinds(line, pattern)]
 
 
-def _git(*args: str) -> str:
-    """git's output; bytes that are not UTF-8 kept as surrogates (`_readings` recovers them). GIT_EXTERNAL_DIFF
-    dropped: an external diff would replace the text scanned. Replace refs off: `git replace` would show a stand-in
-    commit in place of the one pushed."""
-    env = {key: value for key, value in os.environ.items() if key.upper() != 'GIT_EXTERNAL_DIFF'}
+_DROPPED = ('GIT_EXTERNAL_DIFF', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR')
+
+
+def _git(*args: str, cwd: Path | None = None) -> str:
+    """git's output in `cwd` (the repo's top level; None = this folder); bytes that are not UTF-8 kept as surrogates
+    (`line_readings` recovers them). GIT_EXTERNAL_DIFF dropped: an external diff would replace the text scanned.
+    GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR dropped: `cwd` alone decides the repo (a hook's own name the same one).
+    Replace refs off: `git replace` would show a stand-in commit in place of the one pushed."""
+    env = {key: value for key, value in os.environ.items() if key.upper() not in _DROPPED}
     env['GIT_NO_REPLACE_OBJECTS'] = '1'
     try:
-        done = subprocess.run(['git', *args], capture_output=True, env=env)
+        done = subprocess.run(['git', *args], capture_output=True, env=env, cwd=cwd)
     except OSError as error:
         raise GitFailed(f'git did not start: {error}') from error
     if done.returncode != 0:
@@ -166,62 +136,64 @@ def _content(label: str, text: str) -> list[tuple[str, int, str]]:
     return [(label, number, line) for number, line in enumerate(text.split('\n'), 1)]
 
 
-def _commits(local_sha: str, remote_sha: str, remote: str) -> list[str]:
+def _commits(local_sha: str, remote_sha: str, remote: str, root: Path | None) -> list[str]:
     """Each commit the push adds: past the remote's old value (a force push included), or for a new ref each not
     yet on this remote."""
     if ZEROS.fullmatch(remote_sha):
-        return _git('rev-list', local_sha, '--not', f'--remotes={remote}').split()
-    return _git('rev-list', f'{remote_sha}..{local_sha}').split()
+        return _git('rev-list', local_sha, '--not', f'--remotes={remote}', cwd=root).split()
+    return _git('rev-list', f'{remote_sha}..{local_sha}', cwd=root).split()
 
 
-def _pushed_lines(remote: str, ref: str, local_sha: str, remote_sha: str) -> list[tuple[str, int, str]]:
+def _pushed_lines(remote: str, ref: str, local_sha: str, remote_sha: str,
+                  root: Path | None = None) -> list[tuple[str, int, str]]:
     """(path, line number, text) for each line the ref update carries: the added lines of every new commit, a tag's
     whole text (each tag in a chain), a blob's or tree's whole content."""
     found: list[tuple[str, int, str]] = []
-    sha, kind = local_sha, _git('cat-file', '-t', local_sha).strip()
+    sha, kind = local_sha, _git('cat-file', '-t', local_sha, cwd=root).strip()
     while kind == 'tag':
-        text = _git('cat-file', '-p', sha)
+        text = _git('cat-file', '-p', sha, cwd=root)
         found += _content(f'{ref} (tag message)', text)
         target = re.match(r'object ([0-9a-f]+)', text)
         if target is None:
             raise GitFailed(f'tag {sha} names no object')
         sha = target.group(1)
-        kind = _git('cat-file', '-t', sha).strip()
+        kind = _git('cat-file', '-t', sha, cwd=root).strip()
     if kind == 'commit':
-        for commit in _commits(sha, remote_sha, remote):
-            found += added_lines(_git(*SHOW, commit))
-            found += _content(f'{commit[:8]} (commit message)', _git('show', '-s', '--format=%B', commit))
-            found += [(f'{path} (file name)', 1, path) for path in _git(*NAMES, commit).split('\0') if path]
+        for commit in _commits(sha, remote_sha, remote, root):
+            found += added_lines(_git(*SHOW, commit, cwd=root))
+            found += _content(f'{commit[:8]} (commit message)', _git('show', '-s', '--format=%B', commit, cwd=root))
+            found += [(f'{path} (file name)', 1, path) for path in _git(*NAMES, commit, cwd=root).split('\0') if path]
     elif kind == 'blob':
-        found += _content(ref, _git('cat-file', 'blob', sha))
+        found += _content(ref, _git('cat-file', 'blob', sha, cwd=root))
     elif kind == 'tree':
-        for entry in _git('-c', 'core.quotePath=false', 'ls-tree', '-r', '-z', sha).split('\0'):
+        for entry in _git('-c', 'core.quotePath=false', 'ls-tree', '-r', '-z', sha, cwd=root).split('\0'):
             info, _, path = entry.partition('\t')
             fields = info.split(' ')
             if len(fields) == 3 and fields[1] == 'blob':
-                found += _content(f'{ref}:{path}', _git('cat-file', 'blob', fields[2]))
+                found += _content(f'{ref}:{path}', _git('cat-file', 'blob', fields[2], cwd=root))
     else:
         raise GitFailed(f'{ref} points at a {kind or "missing object"}: not scanned')
     return found
 
 
-def _names_roots() -> list[Path]:
-    """The worktree's root and the main checkout's (parent of the common git dir): the gitignored names file sits in
-    the main checkout, so a push from a linked worktree still reads it."""
-    top = Path(_git('rev-parse', '--show-toplevel').strip())
-    common = Path(_git('rev-parse', '--path-format=absolute', '--git-common-dir').strip())
-    return list(dict.fromkeys([top, common.parent]))
+def list_names(root: Path) -> list[str]:
+    """Every list present (P15, D3 mode off): the user list, the project list (privacy.json `id`), the compat
+    `private-names.local.txt` at the worktree's root and the main checkout's (a push from a linked worktree still
+    reads it). Absent = no names; present but unreadable -> ListsUnreadable naming it."""
+    lists = load_lists(root, os.environ, None, required=False)
+    return [entry.text for entry in (*lists.user, *lists.project, *lists.compat)]
 
 
-def names_apply(push_url: str) -> bool:
+def names_apply(push_url: str, root: Path | None = None) -> bool:
     """Names count only on a push to the shared repo (the private repo may hold them). Key SHARED_URL_KEY (else, only
     while it is unset, OLD_SHARED_URL_KEY) unset, or only blank values -> every push, as before; set -> the push URL
     must normalise to one of its values.
     Match is by normalised URL spelling only: an ssh host alias, an `ssh://host:port` form or a local path to the
     shared repo counts as not shared. Any other git failure raises: the push is refused, never waved through."""
     values: list[str] = []
+    env = {key: value for key, value in os.environ.items() if key.upper() not in _DROPPED}
     for key in dict.fromkeys((SHARED_URL_KEY, OLD_SHARED_URL_KEY)):
-        done = subprocess.run(['git', 'config', '--get-all', key], capture_output=True)
+        done = subprocess.run(['git', 'config', '--get-all', key], capture_output=True, cwd=root, env=env)
         if done.returncode == 1:  # key not set
             continue
         if done.returncode != 0:
@@ -240,29 +212,40 @@ def _shown(path: str) -> str:
     return path.encode('utf-8', 'surrogateescape').decode('utf-8', 'replace')
 
 
-def main(argv: list[str]) -> int:
-    # findings name paths as written: UTF-8 on stderr whatever the shell's code page (a tool reading it decodes UTF-8)
-    reconfigure = getattr(sys.stderr, 'reconfigure', None)
-    if reconfigure is not None:
-        reconfigure(encoding='utf-8', errors='replace')
+def _ref_shown(ref: str, pattern: re.Pattern | None) -> str:
+    """A ref name fit to print: listed names and keys -> `***`."""
+    for hide in ([pattern] if pattern is not None else []) + [key for _, key in KEYS]:
+        ref = hide.sub('***', ref)
+    return _shown(ref)
+
+
+def scan_push(root: Path, remote: str, url: str, lines: list[str]) -> list[str]:
+    """Privacy mode off: a finding line for each key (always) and listed name (only on a push to the shared repo) in
+    what the push carries and in its ref names. Raises on any failure."""
+    names = list_names(root) if names_apply(url, root) else []
+    pattern = private_pattern(list(dict.fromkeys(names)))
+    findings: list[str] = []
+    for entry in lines:
+        if not entry.strip():
+            continue
+        fields = entry.split()
+        if len(fields) != 4:
+            raise GitFailed(f'pre-push input not understood: {entry!r}')
+        local_ref, local_sha, remote_ref, remote_sha = fields
+        if ZEROS.fullmatch(local_sha):  # ref delete: nothing pushed
+            continue
+        findings += [f'{_ref_shown(ref, pattern)} (ref name): {kind}'
+                     for ref in dict.fromkeys((local_ref, remote_ref)) for kind in _kinds(ref, pattern)]
+        findings += [f'{_ref_shown(path, pattern)}: {kind} at line {number}'  # a label holds paths, ref names: masked
+                     for path, number, text in _pushed_lines(remote, local_ref, local_sha, remote_sha, root)
+                     for kind in _kinds(text, pattern)]
+    return findings
+
+
+def run_today(root: Path, remote: str, url: str, lines: list[str]) -> int:
+    """scan_push with its exit: 0 clean, 1 findings, 2 any failure (the push is refused, never waved through)."""
     try:
-        remote = argv[1] if len(argv) > 1 else ''
-        counted = names_apply(argv[2] if len(argv) > 2 else '')
-        names = [name for root in _names_roots() for name in read_names(root)] if counted else []
-        pattern = private_pattern(list(dict.fromkeys(names)))
-        findings = []
-        for entry in sys.stdin.read().splitlines():
-            if not entry.strip():
-                continue
-            fields = entry.split()
-            if len(fields) != 4:
-                raise GitFailed(f'pre-push input not understood: {entry!r}')
-            local_ref, local_sha, _, remote_sha = fields
-            if ZEROS.fullmatch(local_sha):  # ref delete: nothing pushed
-                continue
-            findings += [f'{_shown(path)}: {kind} at line {number}'
-                         for path, number, text in _pushed_lines(remote, local_ref, local_sha, remote_sha)
-                         for kind in _kinds(text, pattern)]
+        findings = scan_push(root, remote, url, lines)
     except Exception as error:  # any failure refuses the push
         print(f'pre-push scan failed, push refused: {error}', file=sys.stderr)
         return 2
@@ -272,6 +255,42 @@ def main(argv: list[str]) -> int:
             print(f'  {finding}', file=sys.stderr)
         return 1
     return 0
+
+
+def top_level() -> Path:
+    """The repo's top level as git sees it from this folder (a hook's own GIT_DIR honoured)."""
+    try:
+        done = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True)
+    except OSError as error:
+        raise GitFailed(f'git did not start: {error}') from error
+    if done.returncode != 0:
+        first = (done.stderr.decode('utf-8', 'replace').strip().splitlines() or [f'exit {done.returncode}'])[0]
+        raise GitFailed(f'no git work tree here: {first}')
+    return Path(done.stdout.decode('utf-8', 'surrogateescape').strip())
+
+
+def stdin_lines() -> list[str]:
+    """git's pre-push input as UTF-8 (a ref name as written, whatever the console code page)."""
+    stream = getattr(sys.stdin, 'buffer', None)
+    return (stream.read().decode('utf-8', 'surrogateescape') if stream is not None else sys.stdin.read()).splitlines()
+
+
+def main(argv: list[str]) -> int:
+    # findings name paths as written: UTF-8 on stderr whatever the shell's code page (a tool reading it decodes UTF-8)
+    reconfigure = getattr(sys.stderr, 'reconfigure', None)
+    if reconfigure is not None:
+        reconfigure(encoding='utf-8', errors='replace')
+    remote, url = (argv[1] if len(argv) > 1 else ''), (argv[2] if len(argv) > 2 else '')
+    try:
+        root = top_level()
+        lines = stdin_lines()
+        if (read_config(root) or {}).get('mode', False) is not False:  # on, or not a bool: privacy_hooks decides
+            import privacy_hooks  # only then: a copy of this file with its scan siblings alone runs mode off
+            return privacy_hooks.pre_push(root, remote, url, lines)
+    except Exception as error:  # any failure refuses the push
+        print(f'pre-push scan failed, push refused: {error}', file=sys.stderr)
+        return 2
+    return run_today(root, remote, url, lines)
 
 
 if __name__ == '__main__':

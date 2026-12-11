@@ -1,10 +1,10 @@
 """Migrate's close (spec M9 (c), F9, R5): `migrate --end` takes the files as they are now as the end state again,
 never silently: the listing against the current end.json first, one typed yes to absorb it (refused without a
 terminal; --accept-loss skips it), end.json written, then clean. `migrate --clean`, per stamp folder: the live stamp
-(the one the new state folders' `.migrated` names), CLEAN_AFTER_DAYS after its own end.json and no rollback started
--> its stamp folder moved into CLEANING_DIR first (out of every rollback's reach), then the old state folders its
-marker names, then the moved folder; a finished rollback's stamp -> its folder only, days from the finish; any other
-stamp left, one line. Plain `rollback` refuses the migration install
+(the one the new state folders' `.migrated` names), CLEAN_AFTER_DAYS after its own end.json, no rollback started and
+no install pending -> its stamp folder moved into CLEANING_DIR first (out of every rollback's reach), then the old
+state folders its marker names, then the moved folder; a finished rollback's stamp -> its folder only, days from
+the finish; any other stamp left, one line. Plain `rollback` refuses the migration install
 (refuse_migration_install). Roots from `env` only. No backup tool walks <claude> (T10b Step 0): nothing to skip."""
 from __future__ import annotations
 
@@ -163,6 +163,12 @@ def _when(start: datetime | None, now, paths: list[Path], what: str) -> tuple[li
     return (paths, '') if ready else ([], f'kept {what} until {due.isoformat(timespec="seconds")}')
 
 
+def _pending(stamp_dir: Path) -> list[str]:
+    """The harnesses PENDING_FILE lists (as migrate_install reads it; unreadable = none)."""
+    listed = (_json(stamp_dir / PENDING_FILE) or {}).get('harnesses')
+    return [each for each in listed if isinstance(each, str)] if isinstance(listed, list) else []
+
+
 def _judge(stamp_dir: Path, olds: list[Path] | None, now) -> tuple[list[Path], str]:
     """(paths to remove: old state folders first, the stamp folder last; [] = none now) and the line when none."""
     rollback = _json(stamp_dir / ROLLBACK_FILE)
@@ -178,6 +184,10 @@ def _judge(stamp_dir: Path, olds: list[Path] | None, now) -> tuple[list[Path], s
     if Record(stamp_dir).half_run() or end is None:
         return [], (f'left {stamp_dir}: the migration stopped half way: run `migrate --rollback {stamp_dir.name}`, '
                     'then start over')
+    pending = _pending(stamp_dir)
+    if pending:  # review N3: plain rollback's guard (migration_install) reads this stamp until each install ran
+        return [], (f'left {stamp_dir} and the old state folders it replaced: install pending for '
+                    f'{", ".join(pending)}; run each install first')
     return _when(_time(end.time), now, [*(old for old in olds if old.exists()), stamp_dir],
                  f'{stamp_dir} and the old state folders it replaced')
 

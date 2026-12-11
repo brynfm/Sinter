@@ -23,6 +23,7 @@ import outside_hook_core as core  # row_id read at call time: one rule with the 
 import sessions_bridge  # bridge_state read at call time: the seam tests replace
 import sessions_directory  # its _markers_above read at call time: the seam tests replace
 import sessions_go  # go_decision read at call time: one rule set with Claude go (spec D3)
+import sessions_handover  # end_waits_on: a Claude session's wait on this row ends at its done (j397)
 import sessions_outside_rows as outside_rows  # per-harness row constants: busy stale, state folder (Pi plan N6)
 import sessions_store as store
 import sessions_wake_file as wake_file
@@ -37,7 +38,7 @@ from sessions_files import (_claim, _input_text, load_session_files, _payload, p
                             Start, _writing)
 from sessions_mode import SHARE_SPENT
 from sessions_park import Park, park_of
-from sessions_pi_caller import PI_NO_SESSION_ID, PI_SESSION_ENV, pi_project
+from sessions_pi_caller import PI_NO_SESSION_ID, PI_SESSION_ENV, pi_mark, pi_project, require_extension
 from sessions_store import Connection, sanitize, title_of
 
 CONVERSATION_MAX = 256  # an outside id's cap (ANTIGRAVITY_CONVERSATION_ID measured: a 36-character UUID)
@@ -99,6 +100,7 @@ class Harness:
     # coordinator checks; None: cwd's project root
     own_tree: bool = False  # Pi spec D3 [I5]: join makes the row's worktree and writes state `bound` (R5)
     branch: str = ''  # an own-tree row's branch, {role} filled: the briefing's {branch}
+    paid_spend: Callable[[OutsideCaller, datetime], str | None] | None = None  # j402 D4: go's wind-down stop text
 
     @property
     def busy_stale_s(self) -> int:
@@ -159,6 +161,7 @@ Board commands (T = one line of text, quoted; F = a file):
 
 PI_TREE = 'pi-{role}'  # a joined Pi row's worktree folder, under .claude/worktrees (spec D3 [I5])
 PI_BRANCH = 'pi/{role}'  # its branch
+# The extension never ran for this session (no extensionSeenAt); PI_NO_EXTENSION (sessions_pi_caller) = it is not in this Pi process.
 NO_EXTENSION = ("Sinter's Pi extension has not run in this Pi session (no extensionSeenAt in its state): install it "
                 "(the user runs sinter.py install), start Pi again, then join.")
 
@@ -175,7 +178,8 @@ PI = Harness(
         other_name=('This Pi session is joined as {held}: one session, one name. To take {name} instead, run `pi '
                     'session leave` first (refused while {held} owns open jobs).'),
         bound=('{name} is bound to another Pi session. It frees when that session runs `pi session leave`, or when '
-               'the coordinator runs `external release {name}`.'),
+               'the coordinator runs `external release {name}`, or when its Pi process has ended (a crash or a closed '
+               'terminal): join again then.'),
         not_joined=('This Pi session holds no name here: join first (pi session join --role ROLE, a role the '
                     'coordinator added).'),
         leave_open=('{name} still owns open jobs: {jobs}. Finish each (pi session done j<id> --note-file F), or ask '
@@ -202,17 +206,18 @@ command with a cd into it; change and commit files only there (the board still r
 start work after a landing, rebase your tree onto main first.
 Your scratch folder: {scratch}, for files that are not the work (a done report): never in the tree, never committed.
 Protected: inside your tree, never change {protected} (each a whole path part, at any depth below the tree).
-With Sinter's Pi extension, write and edit stay inside your own tree and your scratch folder. bash and powershell, and
-other tools (MCP, other extensions' tools), are not checked: they can write anywhere, so keep their writes inside those
-two folders yourself. A session restarted with -ne (no extensions) stays joined, but then nothing is checked and no
-Sinter lines arrive: when a turn starts without Sinter lines, run {prefix} pi session inbox first.
+With Sinter's Pi extension, write and edit stay inside your own tree and your scratch folder, and bash, powershell,
+find and grep meet the same command rules as a Claude session. On a turn the board started (a wake), commands run only
+in your own tree or scratch folder. Other tools (MCP, other extensions' tools) are not checked: they can write anywhere,
+so keep their writes inside those two folders yourself.
+A Pi started without Sinter's extension (-ne) cannot use the board until it is restarted without -ne.
 {main_thread}
 Board commands (T = one line of text, quoted; F = a file):
 - every turn, first, before other work: {prefix} pi session inbox
 - what you are doing: {prefix} pi session status --doing T
 - a question for the user, or what blocks you: {prefix} pi session status --stuck T --on user
 - before you start a job: {prefix} pi session go --entry j<id>
-- a job finished, report in F (scratch folder; name the branch and the full commit id (git rev-parse HEAD)):
+- a job finished, report in F (scratch folder):
   {prefix} pi session done j<id> --note-file F
 - work for another session, in F (the coordinator clears it): {prefix} pi session send --to <name> --text-file F
 - this session stops working here: {prefix} pi session leave""",
@@ -242,6 +247,7 @@ class OutsideCaller:
     row_id: str
     name: str | None  # the name the row holds now; None: not joined, or left
     state: Path | None = None  # an own-tree harness's state folder (its rows' `bound`); None for AG
+    mark: str = ''  # an own-tree harness's env mark from its extension (Pi spec D5); '' for AG, or absent
 
 
 def outside_caller(env: Mapping[str, str], harness: Harness, markers: Callable[[], Collection[str]] | None = None,
@@ -272,7 +278,8 @@ def outside_caller(env: Mapping[str, str], harness: Harness, markers: Callable[[
         own = _own_payload(store.read_sessions(conn) if conn is not None else [], row)
     name = own.get('name') if own is not None else None
     return OutsideCaller(project, conversation, row, name if isinstance(name, str) and name else None,
-                         harness.state_folder(env) if harness.own_tree else None)
+                         harness.state_folder(env) if harness.own_tree else None,
+                         pi_mark(env) if harness.own_tree else '')
 
 
 def _own_payload(payloads: list[dict], row: str) -> dict | None:
@@ -317,10 +324,13 @@ def added_text(name: str, harness: Harness) -> str:
 
 
 def run_verb(env: Mapping[str, str], now: datetime, args: argparse.Namespace, harness: Harness) -> int:
-    """One verb (args.verb: join, leave, status, inbox, go, done, send) for the caller the env names."""
+    """One verb (args.verb: join, leave, status, inbox, go, done, send) for the caller the env names. An own-tree
+    harness's bound row: the extension's mark first (Pi spec D5), every verb."""
     caller = outside_caller(env, harness, claim=not (harness.own_tree and args.verb == 'join'))
+    if harness.own_tree:
+        require_extension(caller.mark, _state_of(caller), caller.row_id, now, database_bound=caller.name is not None)
     if args.verb == 'join':
-        return run_join(caller, args.role, now, harness)
+        return run_join(caller, args.role, now, harness, getattr(args, 'add', False), getattr(args, 'nonce', None))
     if args.verb == 'leave':
         return run_leave(caller, now, harness)
     if args.verb == 'status':
@@ -334,16 +344,18 @@ def run_verb(env: Mapping[str, str], now: datetime, args: argparse.Namespace, ha
     return run_done(caller, now, args.job, args.note_file, harness)
 
 
-def run_join(caller: OutsideCaller, role: str, now: datetime, harness: Harness) -> int:
+def run_join(caller: OutsideCaller, role: str, now: datetime, harness: Harness, add: bool = False,
+             nonce: str | None = None) -> int:
     """Bind this session's row to <name_prefix><role> (a name on the externals list) and print the briefing. Same
     session, same name: the briefing again, nothing written. Another name held here, or this name bound to another
-    session: refused (AG: no takeover; Pi: a successor's takeover, sessions_pi_session)."""
+    session: refused (AG: no takeover; Pi: a successor's takeover, sessions_pi_session). `add`, `nonce`: Pi's
+    `--add` (sessions_pi_join_intent)."""
     name = harness.name_prefix + role.strip()
     if not valid_name(name):
         raise Refusal(BAD_ROLE.format(role=_one_line(role)))
     if harness.own_tree:
         import sessions_pi_session as trees  # call time: it sits above this part
-        return trees.join_own_tree(caller, name, now, harness)
+        return trees.join_own_tree(caller, name, now, harness, add, nonce)
     stamp = _stamp(now)
     with _writing(caller.project) as conn:
         if name not in store.externals(conn):
@@ -576,6 +588,12 @@ def run_go(caller: OutsideCaller, now: datetime, entry: str, harness: Harness) -
         key = store.key_of(conn, caller.row_id)
         line = _own_job(conn, key, number, name, harness)['title'] or f'j{number}'
         facts = _facts(conn, pacing, number, key)
+    if harness.paid_spend is not None:
+        try:
+            stop = harness.paid_spend(caller, now)
+        except Exception:  # noqa: BLE001 -- fail closed: an unchecked spend starts no new paid work
+            stop = 'Pi paid spend could not be checked: no new paid work until it can (run sessions.py pi models).'
+        facts = dataclasses.replace(facts, paid_spend=stop)
     decision = sessions_go.go_decision(facts, line, now)
     if decision.code != 0:
         print(_stop_text(decision, facts, prefix, harness))
@@ -596,6 +614,13 @@ def run_go(caller: OutsideCaller, now: datetime, entry: str, harness: Harness) -
         if found is not None and found['closed_at'] is None and found['owner'] == key:
             store.make_current(conn, number, stamp)
     print(_go_text(decision, _one_line(line), prefix, harness))
+    if harness.own_tree:
+        import sessions_pi_tree as pi_tree  # call time: it sits above this part
+        role = name[len(harness.name_prefix):]
+        tree = pi_tree.tree_of(caller.project, role)
+        rebase = pi_tree.rebase_line(caller.project, role, tree) if tree is not None else None
+        if rebase is not None:
+            print(rebase)
     return 0
 
 
@@ -626,6 +651,8 @@ def _stop_text(decision: sessions_go.GoDecision, facts: sessions_go.GoFacts, pre
         return f'{_pause_text(day)}: start nothing new. {later}'
     if kind == 'share_spent':
         return SHARE_SPENT.format(share=facts.share_spent)
+    if kind == 'paid_spend' and facts.paid_spend is not None:
+        return facts.paid_spend
     if kind == 'other_job' and decision.named:
         handles = ', '.join(f'j{job}' for job in decision.named)
         return (f'Not cleared: your grant is for {handles}, not j{number}: {prefix} {verb} go --entry '
@@ -651,6 +678,11 @@ def run_done(caller: OutsideCaller, now: datetime, job: str, note_file: str | No
     number, prefix, pacing = _job_number(job, harness), _prefix(harness), _pacing(caller, now)
     note = _note_text(caller.project, note_file) if note_file is not None else None
     stamp = _stamp(now)
+    role, tip, target = name[len(harness.name_prefix):], None, None
+    if harness.own_tree:  # git is read before the transaction (spec D7)
+        import sessions_pi_tree as pi_tree  # call time: it sits above this part
+        tip = pi_tree.branch_tip(caller.project, role)
+        target = pi_tree.target_of(caller.project) if tip is None else None
     with _writing(caller.project) as conn:
         key = store.key_of(conn, caller.row_id)
         found = _own_job(conn, key, number, name, harness)
@@ -666,12 +698,31 @@ def run_done(caller: OutsideCaller, now: datetime, job: str, note_file: str | No
             filed = store.file_external(conn, owner, name, title_of(note), note, stamp)
             lines.append(NOTE_FILED.format(id=filed, owner=shown))
         _clear_doing(conn, caller.row_id, title or f'j{number}', stamp)  # B3b-N2: go's doing line, a handle when blank
+        if harness.own_tree:
+            lines.append(_tip_line(conn, number, role, tip, target, stamp))
         store.close_job(conn, number, 'done', stamp, 'session')
+        ended = sessions_handover.end_waits_on(conn, caller.row_id, name, number, stamp)
+        if ended:
+            names = ', '.join(owner_name(conn, caller.project, waiter) for waiter in ended)
+            lines.append(sessions_handover.WAITS_ENDED.format(names=names))
         following = _next_cleared(conn, pacing, key, now) if key is not None else None
     if following is not None:
         lines.append(harness.texts.next_cleared.format(left=following[0], prefix=prefix, id=following[1]))
     print('\n'.join(lines))
     return 0
+
+
+def _tip_line(conn: Connection, number: int, role: str, tip: str | None, target: str | None, stamp: str) -> str:
+    """Pi done: the branch tip (the sha the coordinator lands) as the job's `committed` fact unless it is already the
+    job's last one; nothing beyond the target -> say so (spec D7 G9)."""
+    import sessions_pi_tree as pi_tree  # call time: it sits above this part
+    if tip is None:
+        return pi_tree.TIP_NONE.format(role=role, target=target or 'the target branch')
+    last = store.job_facts(conn, [number]).get(number, {}).get('committed', {}).get('last')
+    if tip == last:
+        return pi_tree.TIP_KNOWN.format(role=role, short=tip[:12], id=number)
+    store.add_job_fact(conn, number, 'committed', tip, stamp)
+    return pi_tree.TIP_RECORDED.format(role=role, short=tip[:12], id=number)
 
 
 def _clear_doing(conn: Connection, row: str, title: str, stamp: str) -> None:

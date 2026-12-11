@@ -1,5 +1,7 @@
 # Stacks index
 
+Sessions run `stacks.py index` (organisation entries and hides included); this file lists the shipped entries only.
+
 ## web
 
 - [local-data-web-app](stacks/local-data-web-app.md) stack, proven: Python + Dash app served on localhost: data, charts, tables, one user on own machine.
@@ -77,10 +79,12 @@
 - [encrypted-archive-backup](pieces/encrypted-archive-backup.md) piece, proven: Scripted 7-Zip encrypted archive copied to a synced folder, for data and secrets git does not hold; proven by a restore.
 - [gate-scripts](pieces/gate-scripts.md) piece, proven: Test, lint/build and run-check scripts: exit non-zero, print only failures, enforce a minimum test count.
 - [hosting-checklist](pieces/hosting-checklist.md) piece, suggested: Small-scale hosting checklist: shipping, config as files, accounts and access, running it; each rule marked do now, later or not at our size.
+- [licences](pieces/licences.md) piece, suggested: Choosing a licence for a project that will be shared or published: MIT, Apache-2.0, GPL-3.0, AGPL-3.0, MPL-2.0, PolyForm Noncommercial, none (all rights reserved), CC licences for docs, media and data; what each lets others do, what it obliges, which fits which project.
 - [mcp-thin-adapter](pieces/mcp-thin-adapter.md) piece, proven: Local MCP server as a thin adapter over the project's core: typed access for sessions; what it exposes is the safety boundary.
 - [python](pieces/python.md) piece, proven: Python: proven language for local apps, data work, tools that run anywhere, editor scripts.
 - [rust](pieces/rust.md) piece, tried: Rust: new tools or apps doing heavy work in their own loops, always-running or instant-start programs, a single binary.
 - [shared-tree-sessions](pieces/shared-tree-sessions.md) piece, proven: Several Claude sessions in one git working tree and index: commit by pathspec, never stash, where isolated builds are costly.
+- [shellcheck](pieces/shellcheck.md) piece, tried: Lint every shell script as a project test: shellcheck found by env, PATH or the Python user scripts dir, SKIP when missing, its version keys reuse.
 - [sqlite-sqlalchemy-alembic](pieces/sqlite-sqlalchemy-alembic.md) piece, proven: SQLite WAL + SQLAlchemy 2 ORM + Alembic behind a repository layer; schema kept Postgres-portable.
 - [test-selection](pieces/test-selection.md) piece, tried: Run only the tests a change can affect: the testing skill's map, plus per-stack selectors (pytest, nextest, vitest, jest).
 - [visual-review](pieces/visual-review.md) piece, tried: Visual checks that cost little: numeric and text checks first, then a cropped or downscaled image, sheets judged by a short agent that returns words.

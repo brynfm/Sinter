@@ -1,0 +1,457 @@
+// The guard's rules (design §4.2). G1, python with no program, G5, a search over a whole drive (drivesearch.ts),
+// G8, claude without an explicit non-Fable model, and G9, a shell write to the sessions database outside sessions.py
+// (dbwrite.ts, called from register.ts), apply everywhere. G2-G4, the git rules, apply only in a project
+// set up for /sessions, where several sessions share one working tree. Pure: the caller says which directories
+// belong to such a project (`sessionsAt`; undefined = not known, rules off) and what an absolute path is on disk
+// (`kindOf`; undefined = not known or not there).
+
+import { cmdName, resolvePath, type Command, type Parsed } from './shell.ts'
+import { driveSearch } from './drivesearch.ts'
+
+export type SessionsAt = (dir: string) => boolean | undefined
+export type KindOf = (path: string) => 'file' | 'dir' | 'other' | undefined
+
+export const judge = (parsed: Parsed, sessionsAt: SessionsAt, kindOf: KindOf = () => undefined): string | null => {
+  // An uncertain parse is judged too: what was read is what the shell runs (shell.ts header).
+  const lineEnv = new Map<string, string>() // G8: model variables set so far in this call, by name
+  for (const cmd of parsed.commands) {
+    const tooWide = driveSearch(cmd, parsed.home)
+    if (tooWide) return tooWide
+    const name = cmdName(cmd.argv[0])
+    const env = modelEnv(cmd, lineEnv)
+    if (CLAUDE.test(name)) {
+      const refused = headlessClaude(cmd, env)
+      if (refused) return refused
+      continue
+    }
+    if (PYTHON.test(name)) {
+      const refused = python(name, cmd)
+      if (refused) return refused
+      continue
+    }
+    if (name !== 'git') continue
+    const git = splitGit(cmd, parsed.home)
+    // D-F1: a folder the command hides is judged as the session's; path questions keep it unknown, so only literal
+    // sweeps (`-A`, `.`, no paths, `--hard`) refuse there.
+    const project = git?.dir ?? parsed.fallbackDir
+    if (git === null || project === null || sessionsAt(project) !== true) continue
+    const refused = gitRule(git.sub, git.args, git.dir, kindOf)
+    if (!refused) continue
+    const hidden = git.dir === null ? " (Directory not readable from the command: judged as this session's project.)" : ''
+    return `${refused}${hidden} Another repository? Put \`cd <dir> &&\` or \`git -C <dir>\` in the same command.`
+  }
+  return null
+}
+
+// The directories the call's git commands run in, each once; one the command hides is the session's (D-F1).
+export const gitDirs = (parsed: Parsed): string[] => {
+  const dirs: string[] = []
+  for (const cmd of parsed.commands) {
+    if (cmdName(cmd.argv[0]) !== 'git') continue
+    const git = splitGit(cmd, parsed.home)
+    const dir = git === null ? null : (git.dir ?? parsed.fallbackDir)
+    if (dir && !dirs.includes(dir)) dirs.push(dir)
+  }
+  return dirs
+}
+
+// ---- G1: an interpreter with no program opens Python's interactive prompt, which a tool call cannot answer.
+
+const PYTHON = /^((python|pypy)[\d.]*w?|py)$/
+const PY_FLAGS = new Set('bBdEOPqsSuvxI')
+
+const python = (name: string, cmd: Command): string | null => {
+  const a = cmd.argv
+  let i = 1
+  if (name === 'py') {
+    if (a.slice(1).some(x => x === '-0' || x === '-0p' || x === '--list' || x === '--list-paths')) return null
+    while (i < a.length && (/^-\d/.test(a[i]) || a[i].startsWith('-V:'))) i++
+  }
+  let program = false
+  let interactive = false
+  scan: for (; i < a.length; i++) {
+    const x = a[i]
+    if (x === '-') break
+    if (x === '--') {
+      program = i + 1 < a.length
+      break
+    }
+    if (x.startsWith('--')) {
+      if (/^--(version|help(-env|-xoptions|-all)?)$/.test(x)) return null
+      if (x === '--check-hash-based-pycs') {
+        i++
+        continue
+      }
+      return null
+    }
+    if (x.startsWith('-') && x.length > 1) {
+      for (let k = 1; k < x.length; k++) {
+        const letter = x[k]
+        if (letter === 'c' || letter === 'm') {
+          program = true
+          break scan
+        }
+        if (letter === 'W' || letter === 'X') {
+          if (k === x.length - 1) i++
+          break
+        }
+        if (letter === 'h' || letter === 'V' || letter === '?') return null
+        if (letter === 'i') interactive = true
+        else if (!PY_FLAGS.has(letter)) return null
+      }
+      continue
+    }
+    program = true
+    break
+  }
+  if (cmd.stdin || (program && !interactive)) return null
+  return (
+    `guard G1: \`${a.join(' ').slice(0, 60)}\` starts Python with ${program ? 'its interactive prompt (-i)' : 'no program'}. ` +
+    "A tool call has no console, so Python's prompt prints errors without end (one such call wrote 266 GB, " +
+    '2026-09-30). Give it a program: `python -c "..."`, `python -m <module>`, a script file, or in Bash a heredoc ' +
+    "on stdin (`python - <<'EOF'`). In PowerShell a here-string is an argument, not stdin."
+  )
+}
+
+// ---- G8 (j116 D6): headless claude bills usage credits without asking when it runs Fable, and with no --model it
+// runs the default model, which can be Fable. A tool call has no terminal, so every run of claude's main command
+// here is headless, `-p` or not (review I2, checked live 2026-11-12): each needs an explicit non-Fable --model.
+
+const CLAUDE = /^claude(\.cmd|\.ps1|\.bat)?$/
+// Variables that choose a model: the main one, subagents', and what an alias (`--model opus`) resolves to. Any case:
+// Windows env names are case-insensitive.
+const MODEL_ENV = /^(ANTHROPIC_MODEL|CLAUDE_CODE_SUBAGENT_MODEL|ANTHROPIC_DEFAULT_[A-Z]+_MODEL)$/i
+// `claude --help` Commands (2026-11-12), aliases included: these call no model of the session's choosing.
+const CLAUDE_SUBCOMMANDS = new Set([
+  'agents', 'attach', 'auth', 'auto-mode', 'doctor', 'gateway', 'import', 'install', 'logs', 'mcp', 'plugin', 'plugins',
+  'purge', 'respawn', 'rm', 'setup-token', 'stop', 'kill', 'ultrareview', 'update', 'upgrade',
+])
+// Aliases and ids provably not Fable; any other alias (`default`, `best`, unknown) can resolve to Fable (review I1).
+const NOT_FABLE_ALIAS = /^(opus|sonnet|haiku|opusplan)(\[[^\]]*\])?$/
+const NOT_FABLE_ID = /claude-(opus|sonnet|haiku)/
+
+// j116 M3, one rule in all four predicates (sessions_fable.py is_fable, sinter-notice.py is_fable, coordinator fable.ts
+// isFable): trimmed, lowercase, a trailing `[...]` dropped; then `fable`, `fable-...`, or holding `claude-fable`.
+export const isFable = (model: string): boolean => {
+  const m = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, '')
+  return m === 'fable' || m.startsWith('fable-') || m.includes('claude-fable')
+}
+
+const provenNotFable = (model: string): boolean => {
+  const m = model.trim().toLowerCase()
+  return !isFable(m) && (NOT_FABLE_ALIAS.test(m) || NOT_FABLE_ID.test(m))
+}
+
+const putModelEnv = (env: Map<string, string>, words: readonly string[]) => {
+  for (const word of words) {
+    const at = word.indexOf('=')
+    if (at > 0 && MODEL_ENV.test(word.slice(0, at))) env.set(word.slice(0, at).toUpperCase(), word.slice(at + 1))
+  }
+}
+
+// The model variables this command sees. `export`/`declare`/`typeset` and PowerShell `$env:X = v` last for the rest
+// of the call (into lineEnv); a bash prefix (`X=v cmd`) reaches only its own command (review M3), whose children
+// shell.ts gives it.
+const modelEnv = (cmd: Command, lineEnv: Map<string, string>): Map<string, string> => {
+  const first = cmd.argv[0]
+  if (['export', 'declare', 'typeset'].includes(first)) putModelEnv(lineEnv, cmd.argv.slice(1))
+  else if (/^\$env:/i.test(first)) putModelEnv(lineEnv, [first.slice(5)]) // PowerShell `$env:X='v'`, one word
+  if (cmd.shell === 'powershell') putModelEnv(lineEnv, cmd.env ?? [])
+  const own = new Map(lineEnv)
+  if (cmd.shell === 'bash') putModelEnv(own, cmd.env ?? [])
+  return own
+}
+
+const headlessClaude = (cmd: Command, env: Map<string, string>): string | null => {
+  const a = cmd.argv
+  if (CLAUDE_SUBCOMMANDS.has(a[1] ?? '')) return null
+  const models: string[] = []
+  const fallbacks: string[] = []
+  for (let i = 1; i < a.length; i++) {
+    const x = a[i]
+    if (x === '--') break
+    if (/^(-h|--help|-v|--version)$/.test(x)) return null
+    const attached = /^--(model|fallback-model)=(.*)$/.exec(x)
+    let flag: string | null = null
+    let value = ''
+    if (attached) [flag, value] = [attached[1], attached[2]]
+    else if (x === '--model' || x === '--fallback-model') [flag, value] = [x.slice(2), a[++i] ?? '']
+    if (flag === 'model' && value.trim() !== '') models.push(value)
+    else if (flag === 'fallback-model') fallbacks.push(...value.split(',')) // a comma list, tried in order
+  }
+  // M7: any Fable value refuses, whichever of several the CLI takes.
+  const fableModel = models.find(isFable)
+  const fableFallback = fallbacks.find(isFable)
+  const envFable = [...env].find(([, value]) => isFable(value))
+  const unreadable = models.find(m => /[$`]/.test(m))
+  const unproven = models.find(m => !provenNotFable(m))
+  let why: string | null = null
+  if (fableModel !== undefined) why = `--model ${fableModel} is Fable`
+  else if (fableFallback !== undefined) why = `--fallback-model ${fableFallback} is Fable`
+  else if (models.length === 0)
+    why = envFable
+      ? `${envFable[0]}=${envFable[1]} in the env is Fable; pass --model`
+      : env.size > 0 ? 'a model set in the env is not checked here; pass --model' : 'no --model'
+  else if (unreadable !== undefined) why = `--model ${unreadable} is not readable before it runs; pass a literal model`
+  else if (unproven !== undefined)
+    why = `--model ${unproven} can resolve to Fable (default and best name the default model); name opus, sonnet or haiku`
+  else if (envFable) why = `${envFable[0]}=${envFable[1]} in the env is Fable`
+  if (why === null) return null
+  return (
+    'guard G8: headless claude bills usage credits without asking when it runs Fable (a tool call has no terminal, ' +
+    'so any claude run here is headless; the default model can be Fable). Pass an explicit non-Fable model: ' +
+    `--model opus. Here: ${why}.`
+  )
+}
+
+// ---- Git: global options before the subcommand, then the subcommand's own options.
+
+type Git = { dir: string | null; sub: string; args: string[]; configs: string[] } // configs: `-c` and `--config-env` values
+
+const GIT_FLAGS = new Set([
+  '--no-pager', '-p', '--paginate', '-P', '--literal-pathspecs', '--glob-pathspecs', '--noglob-pathspecs',
+  '--icase-pathspecs', '--bare', '--no-replace-objects', '--no-optional-locks', '--no-lazy-fetch', '--no-advice',
+  '--exec-path', '--html-path', '--man-path', '--info-path',
+])
+
+const splitGit = (cmd: Command, home?: string): Git | null => {
+  const a = cmd.argv
+  let dir = cmd.dir
+  const configs: string[] = []
+  let i = 1
+  while (i < a.length) {
+    const x = a[i]
+    const attached = /^--(git-dir|work-tree)=(.*)$/.exec(x)
+    if (x === '-C' || x === '--git-dir' || x === '--work-tree') {
+      dir = resolvePath(dir, a[i + 1] ?? '', home)
+      i += 2
+    } else if (attached) {
+      dir = resolvePath(dir, attached[2], home)
+      i++
+    } else if (x === '-c' || x === '--config-env') {
+      configs.push(a[i + 1] ?? '')
+      i += 2
+    } else if (x === '--namespace') i += 2
+    else if (x.startsWith('--config-env=')) {
+      configs.push(x.slice('--config-env='.length))
+      i++
+    } else if (/^--(namespace|exec-path|super-prefix)=/.test(x) || GIT_FLAGS.has(x)) i++
+    else break
+  }
+  if (i >= a.length || a[i].startsWith('-')) return null
+  return { dir, sub: a[i], args: a.slice(i + 1), configs }
+}
+
+// ---- G7 (final N4): a push that skips the hooks: `--no-verify` (or a prefix git takes for it, from `--no-ver`), or
+// `core.hooksPath` set by `-c` or `--config-env`. Pure: the caller reads each directory's CLAUDE.md (register.ts).
+
+const NO_VERIFY = '--no-verify'
+const HOOKS_PATH = /^core\.hookspath(=|$)/i
+
+// The directories of the call's pushes that skip the hooks, each once; one the command hides is the session's (D-F1).
+export const hookSkippingPushes = (parsed: Parsed): string[] => {
+  const dirs: string[] = []
+  for (const cmd of parsed.commands) {
+    if (cmdName(cmd.argv[0]) !== 'git') continue
+    const git = splitGit(cmd, parsed.home)
+    const dir = git?.dir ?? parsed.fallbackDir
+    if (git === null || git.sub !== 'push' || dir === null) continue
+    const skips = git.args.some(x => x.length >= 8 && NO_VERIFY.startsWith(x)) || git.configs.some(c => HOOKS_PATH.test(c))
+    if (skips && !dirs.includes(dir)) dirs.push(dir)
+  }
+  return dirs
+}
+
+type Opts = { flags: Set<string>; paths: string[]; dashDash: boolean }
+
+// A subcommand's options and paths: short clusters expanded (`-am` = `-a -m`); `shortValues` and `longValues`
+// name the options whose value is the next word (or, for a short one, the rest of its cluster).
+const options = (args: string[], shortValues: string, longValues: string[]): Opts => {
+  const flags = new Set<string>()
+  const paths: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const x = args[i]
+    if (x === '--') {
+      paths.push(...args.slice(i + 1))
+      return { flags, paths, dashDash: true }
+    }
+    if (x.startsWith('--')) {
+      const eq = x.indexOf('=')
+      const name = eq < 0 ? x : x.slice(0, eq)
+      flags.add(name)
+      if (eq < 0 && longValues.includes(name)) i++
+    } else if (x.startsWith('-') && x.length > 1) {
+      for (let k = 1; k < x.length; k++) {
+        flags.add('-' + x[k])
+        if (shortValues.includes(x[k])) {
+          if (k === x.length - 1) i++
+          break
+        }
+      }
+    } else paths.push(x)
+  }
+  return { flags, paths, dashDash: false }
+}
+
+const has = (o: Opts, ...names: string[]) => names.some(n => o.flags.has(n))
+const SWEEP = new Set(['.', './', '.\\', '*', '**', '**/*', '*.*', ':', ':/', ':/*', ':/.', ':(top)', ':(top).', ':(top)*'])
+// A trailing `/*`, `/**` or `\*` names what is in the folder before it: `./*` is `.` (D-F7).
+const bare = (path: string) => path.replace(/(?:[\\/]\*\*?)+$/, '') || path
+
+// A path naming the working folder or a folder above it (`..`, `../MyProject`, its absolute path) takes in the
+// whole folder, like `.`.
+const climbs = (path: string, dir: string | null): boolean => {
+  const to = resolvePath(dir, path)
+  if (to === null || dir === null) return false
+  const target = to.toLowerCase().replace(/\/$/, '')
+  const here = dir.toLowerCase().replace(/\/$/, '')
+  return here === target || here.startsWith(target + '/')
+}
+
+const sweeping = (o: Opts, dir: string | null) => o.paths.find(p => SWEEP.has(bare(p)) || climbs(bare(p), dir))
+
+const kindAt = (kindOf: KindOf, dir: string | null, path: string) => {
+  const to = resolvePath(dir, path)
+  return to === null ? undefined : kindOf(to.replace(/\/$/, ''))
+}
+
+const gitRule = (sub: string, args: string[], dir: string | null, kindOf: KindOf): string | null => {
+  if (args.includes('-h') || args.includes('--help')) return null
+  switch (sub) {
+    case 'add':
+      return add(args, dir)
+    case 'commit':
+      return commit(args, dir, kindOf)
+    case 'checkout': {
+      const rest = args.filter(x => !['-q', '--quiet', '--progress', '--no-progress'].includes(x))
+      return rest.length === 0 ? null : g4('checkout', args)
+    }
+    case 'restore': {
+      const o = options(args, 's', ['--source', '--pathspec-from-file'])
+      // Unstaging your own files is fine; unstaging the whole tree drops other sessions' staged new files.
+      return has(o, '-S', '--staged') && !has(o, '-W', '--worktree') && !sweeping(o, dir) ? null : g4('restore', args)
+    }
+    case 'reset':
+      return reset(args, dir, kindOf)
+    case 'stash':
+      return stash(args, dir)
+    case 'clean': {
+      const o = options(args, 'e', ['--exclude'])
+      return has(o, '-f', '--force') && !has(o, '-n', '--dry-run') ? g4('clean', args) : null
+    }
+    case 'merge':
+      return merge(args)
+    case 'switch':
+    case 'rebase':
+    case 'pull':
+      return g4(sub, args)
+    case 'rm': {
+      // D-F7: deletes and stages; recursive or the whole tree takes other sessions' files.
+      const o = options(args, '', ['--pathspec-from-file'])
+      if (has(o, '-n', '--dry-run')) return null
+      return has(o, '-r') || sweeping(o, dir) ? g4('rm', args) : null
+    }
+    case 'checkout-index': {
+      // D-F7: `-f` overwrites unstaged edits, `-a` writes every file. An export to another folder leaves the tree alone.
+      const o = options(args, '', [])
+      if (!has(o, '-f', '--force', '-a', '--all')) return null
+      const prefix = args.find(x => x.startsWith('--prefix='))?.slice('--prefix='.length)
+      if (prefix && resolvePath(dir, prefix) !== null && !climbs(prefix, dir)) return null
+      return g4('checkout-index', args)
+    }
+    case 'bisect':
+      // D-F7: every step moves HEAD under the other sessions; reading the log does not.
+      return args.length === 0 || ['log', 'view', 'visualize', 'help', 'terms'].includes(args[0]) ? null : g4('bisect', args)
+    default:
+      return null
+  }
+}
+
+// ---- G2
+
+const add = (args: string[], dir: string | null): string | null => {
+  const o = options(args, '', ['--chmod', '--pathspec-from-file'])
+  if (has(o, '-n', '--dry-run')) return null
+  // -A / -u with paths stage only under those paths (M9); with none, the whole tree.
+  const flag = o.paths.length > 0 ? undefined : ['-A', '--all', '--no-ignore-removal', '-u', '--update'].find(f => o.flags.has(f))
+  const what = flag ?? sweeping(o, dir)
+  if (what === undefined) return null
+  return (
+    `guard G2: \`git add ${what}\` stages every change in the shared working tree, other sessions' work included. ` +
+    'Stage only your own new files, by name (`git add <file>...`), then commit by pathspec ' +
+    '(`git commit -m "..." -- <paths>`).'
+  )
+}
+
+// ---- G3
+
+const COMMIT_LONG_VALUES = [
+  '--message', '--file', '--reuse-message', '--reedit-message', '--fixup', '--squash', '--author', '--date',
+  '--cleanup', '--trailer', '--template', '--pathspec-from-file',
+]
+
+const commit = (args: string[], dir: string | null, kindOf: KindOf): string | null => {
+  const o = options(args, 'mFCct', COMMIT_LONG_VALUES)
+  if (has(o, '--dry-run')) return null
+  // D-F7: matches files in any folder, unknown on disk. `[` is a class only when the path is not a file on disk (M4:
+  // `app/[id]/page.tsx`; git matches a pathspec literally as well as by glob).
+  const wildcard = o.paths.find(p => /[*?]/.test(p) || (p.includes('[') && kindAt(kindOf, dir, p) !== 'file'))
+  const folder = wildcard ?? o.paths.find(p => kindAt(kindOf, dir, p) === 'dir')
+  let why: string | null = null
+  if (has(o, '-a', '--all')) why = 'takes every tracked change in the shared tree (`-a`)'
+  else if (has(o, '--amend')) why = "rewrites the last commit, which may be another session's (`--amend`)"
+  else if (has(o, '-i', '--include', '--interactive', '-p', '--patch')) why = 'takes the shared index as well as your paths'
+  else if (sweeping(o, dir)) why = `names the whole tree as its pathspec (\`${sweeping(o, dir)}\`)`
+  else if (o.paths.length === 0 && !has(o, '--pathspec-from-file'))
+    why = "names no paths, so it takes the whole shared index, other sessions' staged files included"
+  else if (folder !== undefined)
+    why = `names a ${folder === wildcard ? 'wildcard' : 'folder'} (\`${folder}\`), which takes every change ${folder === wildcard ? 'it matches' : 'under it'}, other sessions' edits included; name your files`
+  if (why === null) return null
+  return `guard G3: this \`git commit\` ${why}. Commit by pathspec: \`git commit -m "..." -- <your paths>\` (or \`-F <file> -- <paths>\`).`
+}
+
+// ---- G4
+
+const g4 = (sub: string, args: string[]): string =>
+  `guard G4: \`git ${[sub, ...args].join(' ').slice(0, 60)}\` can overwrite or discard other sessions' uncommitted ` +
+  'work in the shared tree, or move the branch under them. To commit a file another session is also editing, follow ' +
+  "this project's rule for shared files (the .claude/rules/sessions.md of this repository or a folder above it). " +
+  'To undo your own edit, read `git diff -- <path>` and reverse only your lines with the Edit tool. To make a ' +
+  'build recompile a file, `touch` it. To unstage your own file, `git restore --staged <path>`.'
+
+// j65: `--ff-only` of one branch only moves the branch forward; git refuses when a file it would change has
+// uncommitted edits, so no other session's work is lost. Any other flag (strategy, squash, autostash, abort) is G4.
+const mergeQuiet = new Set(['--ff-only', '-q', '--quiet', '-v', '--verbose', '--stat', '-n', '--no-stat', '--progress',
+  '--no-progress'])
+const merge = (args: string[]): string | null => {
+  const refs = args.filter(x => !x.startsWith('-'))
+  const flags = args.filter(x => x.startsWith('-'))
+  if (flags.includes('--ff-only') && flags.every(f => mergeQuiet.has(f)) && refs.length === 1) return null
+  return g4('merge', args) + ' A fast-forward merge of one branch is allowed: `git merge --ff-only <branch>`.'
+}
+
+const looksLikeRef = (x: string) => /[~^@]/.test(x) || /^[0-9a-f]{7,40}$/i.test(x) || !/[./\\]/.test(x)
+
+// `git reset <word>` moves the branch when the word is a commit, unstages when it is a path; git refuses the
+// ambiguous case, so a word on disk is a path (M9).
+const reset = (args: string[], dir: string | null, kindOf: KindOf): string | null => {
+  const o = options(args, '', ['--pathspec-from-file'])
+  if (has(o, '--hard', '--merge', '--keep', '--soft')) return g4('reset', args)
+  if (has(o, '--pathspec-from-file')) return null
+  if (o.paths.length === 0 || sweeping(o, dir)) return g4('reset', args)
+  const [word] = o.paths
+  if (o.paths.length === 1 && !o.dashDash && looksLikeRef(word) && kindAt(kindOf, dir, word) === undefined)
+    return g4('reset', args)
+  return null
+}
+
+const stash = (args: string[], dir: string | null): string | null => {
+  const named = args.length > 0 && !args[0].startsWith('-')
+  const sub = named ? args[0] : 'push'
+  if (['list', 'show', 'pop', 'apply', 'branch', 'create', 'store'].includes(sub)) return null
+  if (sub === 'push') {
+    const o = options(named ? args.slice(1) : args, 'm', ['--message', '--pathspec-from-file'])
+    if ((o.paths.length > 0 && !sweeping(o, dir)) || has(o, '--pathspec-from-file')) return null
+  }
+  return g4('stash', args)
+}

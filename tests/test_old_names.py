@@ -23,3 +23,9 @@ def test_load_installer_by_path(tmp_path):
     keywords = installer_kwargs(tmp_path)
     assert list(keywords.values()) == [tmp_path]
     assert set(keywords) <= set(inspect.signature(module.main).parameters)
+
+
+def test_new_session_prefix_is_the_session_code():
+    """Owner decision 2026-12-06: sessions go by the code sntr (`sntr dev`), not the product word. Migrate renames
+    `<old> <role>` to it, rollback back; test_rename_after keeps the sessions skill's NAME_PREFIX equal."""
+    assert old_names.NEW_SESSION_PREFIX == 'sntr '

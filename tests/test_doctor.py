@@ -286,6 +286,16 @@ def test_an_empty_config_dir_gives_nulls_and_zeros(tmp_path, monkeypatch):
                      'plugins': None, 'unrecorded': {'skills': 0, 'agents': 0, 'hooks': 0}}
 
 
+
+def test_a_relative_config_dir_is_reported_not_raised(tmp_path, monkeypatch):
+    # j462: doctor reads any machine; a relative CLAUDE_CONFIG_DIR is a finding the setup skill reads
+    made, _ = probes(tmp_path, monkeypatch, env={'CLAUDE_CONFIG_DIR': '~/.claude'})
+    found = doctor.survey(a_zip(tmp_path), made)
+    assert 'not an absolute path' in found['claude_config_problem']
+    made, _ = probes(tmp_path, monkeypatch)
+    assert 'claude_config_problem' not in doctor.survey(a_zip(tmp_path), made)
+
+
 # folders
 
 def entry(found, path: Path):
@@ -643,8 +653,8 @@ def test_doctor_on_an_empty_config_dir_exits_0_and_prints_one_object(tmp_path, m
     assert code == 0
     found = json.loads(out)
     assert found['claude_dir']['exists'] is False and found['claude_dir']['record_machine'] is None
-    assert set(found) == {'os', 'python', 'git', 'claude', 'code', 'sandbox', 'marketplace_policy', 'sinter',
-                          'claude_dir', 'folders', 'memory', 'antigravity'}
+    assert set(found) == {'os', 'python', 'git', 'claude', 'code', 'surface', 'sandbox', 'marketplace_policy',
+                          'sinter', 'claude_dir', 'folders', 'memory', 'antigravity'}
 
 
 # antigravity block (j56 D5)
@@ -660,8 +670,11 @@ def installed_antigravity(tmp_path, monkeypatch):
     monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: '/usr/bin/python3')
     monkeypatch.setattr(antigravity, 'validate', lambda root: [])
     world = World(tmp_path)
-    for name in ('guard.py', 'guard_windows.py', 'ag_hook.py', 'hooks.json', 'skills/sinter-inbox/SKILL.md'):
+    for name in ('guard.py', 'guard_windows.py', 'guard_claudefiles.py', 'guard_requests.py', 'ag_hook.py',
+                 'hooks.json', 'skills/sinter-inbox/SKILL.md'):
         world.sinter_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
+    core = 'skills/sessions/skill/outside_hook_core.py'  # the board hook's core, shipped beside it (j361)
+    world.sinter_file(core, (ROOT / core).read_bytes())
     world.sinter_file('skills/s/skill/SKILL.md', 'S')
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one'], 'harness': 'antigravity'})
     code, out = world.run('install', '--machine', 'home', '--apply')
@@ -673,8 +686,8 @@ def test_doctor_old_keys_unchanged(tmp_path, monkeypatch):
     made, _ = probes(tmp_path, monkeypatch)
     before = doctor.survey(a_zip(tmp_path), made)
     assert list(before)[-1] == 'antigravity'
-    assert set(before) == {'os', 'python', 'git', 'claude', 'code', 'sandbox', 'marketplace_policy', 'sinter',
-                           'claude_dir', 'folders', 'memory', 'antigravity'}
+    assert set(before) == {'os', 'python', 'git', 'claude', 'code', 'surface', 'sandbox', 'marketplace_policy',
+                           'sinter', 'claude_dir', 'folders', 'memory', 'antigravity'}
     (made.home / '.gemini' / 'config' / 'plugins' / 'sinter').mkdir(parents=True)
     (made.home / '.gemini' / 'sinter').mkdir(parents=True)
     (made.home / '.gemini' / 'sinter' / 'installed.json').write_text('{"machine": "m"}', encoding='utf-8')
@@ -1045,3 +1058,22 @@ def test_memory_main_tree_matches_sessions_main_tree(tmp_path):
     for folder in (main, absolute, relative, no_commondir, not_gitdir, plain):
         assert doctor_memory.main_tree(folder) == theirs(folder), folder.name
     assert doctor_memory.main_tree(absolute) == main
+
+
+# surface (j387 5b): CLAUDE_CODE_ENTRYPOINT as-is, plus a plain name where known
+
+@pytest.mark.parametrize('value, name', [('cli', 'CLI'), ('vscode', 'VS Code'), ('claude-vscode', 'VS Code'),
+                                         ('desktop', 'Desktop Code tab'), ('claude-desktop', 'Desktop Code tab'),
+                                         ('sdk-py', 'Agent SDK'), ('sdk-ts', 'Agent SDK'),
+                                         ('something-new', 'unknown (something-new)')])
+def test_surface_shows_the_entrypoint_and_its_plain_name(tmp_path, monkeypatch, value, name):
+    made, _ = probes(tmp_path, monkeypatch, env={'CLAUDE_CODE_ENTRYPOINT': value})
+    assert doctor.survey(a_zip(tmp_path), made)['surface'] == {'entrypoint': value, 'name': name}
+
+
+def test_surface_unset_is_not_in_a_claude_session(tmp_path, monkeypatch):
+    made, _ = probes(tmp_path, monkeypatch)
+    found = doctor.survey(a_zip(tmp_path), made)
+    assert found['surface'] == {'entrypoint': None, 'name': 'not in a Claude session'}
+    keys = list(found)
+    assert keys.index('surface') == keys.index('code') + 1

@@ -44,6 +44,12 @@ def _clean(built, days: int, rehearse=None) -> list[str]:
     return end_side.migrate_clean(built.env, NOW + timedelta(days=days), rehearse)
 
 
+def _installs_ran(built) -> None:
+    """Each harness's install passed: every pending.json lists none (as clear_pending leaves it); clean may go on."""
+    for pending in (built.claude / MIGRATION_DIR).glob(f'*/{PENDING_FILE}'):
+        pending.write_text(json.dumps({'harnesses': []}), encoding='utf-8')
+
+
 def _main(built, checkout, *flags: str, now=NOW) -> int:
     return load_installer().main(['migrate', *flags], env=built.env, now=now, **installer_kwargs(checkout))
 
@@ -211,6 +217,7 @@ def test_rehearse_end_reads_new_record_when_old_cleaned(tmp_path, capsys):
 def test_clean_after_days_removes_old_folders(tmp_path, crash):
     built, checkout = _home(tmp_path / 'ended')
     assert _apply(built, checkout) == 0
+    _installs_ran(built)
     stamp_dir, olds = _stamp_dir(built), _present(_old_folders(built))
     assert olds
     before = _tree(tmp_path)
@@ -227,10 +234,29 @@ def test_clean_after_days_removes_old_folders(tmp_path, crash):
     assert _tree(tmp_path) == before and any(f'migrate --rollback {STAMP}' in line for line in lines)
 
 
+def test_clean_leaves_stamp_while_install_pending(tmp_path):
+    """Review N3: a direct --clean past the days while pending.json still lists a harness leaves the stamp (the
+    plain-rollback guard reads it) and the old folders, one line naming each pending harness; gone once none is."""
+    built, checkout = _home(tmp_path / 'home')
+    assert _apply(built, checkout) == 0
+    stamp_dir, olds = _stamp_dir(built), _present(_old_folders(built))
+    pending = json.loads((stamp_dir / PENDING_FILE).read_text(encoding='utf-8'))['harnesses']
+    assert pending and olds
+    before = _tree(tmp_path)
+    lines = _clean(built, CLEAN_AFTER_DAYS * 3)
+    assert _tree(tmp_path) == before
+    assert [line for line in lines if str(stamp_dir) in line and all(name in line for name in pending)]
+    (stamp_dir / PENDING_FILE).write_text(json.dumps({'harnesses': pending[1:]}), encoding='utf-8')
+    assert _clean(built, CLEAN_AFTER_DAYS * 3) and stamp_dir.is_dir() and _present(olds) == olds
+    _installs_ran(built)
+    assert _clean(built, CLEAN_AFTER_DAYS * 3) and not stamp_dir.exists() and _present(olds) == []
+
+
 def test_clean_ignores_rolled_back_stamp(tmp_path):
     built, checkout = _home(tmp_path)
     assert _apply(built, checkout) == 0 and _rollback(built, checkout) == 0  # stamp A, rolled back at NOW
     assert migrate.migrate_apply(built.env, checkout, NOW + timedelta(days=10), LATER_STAMP, None) == 0  # B live
+    _installs_ran(built)
     olds = _present(_old_folders(built))
     lines = _clean(built, CLEAN_AFTER_DAYS - 1)  # review T10b M-2: kept before its days from the finish
     assert _stamp_dir(built).is_dir() and any(line.startswith(f'kept {_stamp_dir(built)}') for line in lines)
@@ -244,6 +270,7 @@ def test_clean_ignores_rolled_back_stamp(tmp_path):
 def test_clean_counts_from_marker_stamp_end(tmp_path):
     built, checkout = _home(tmp_path)
     assert _apply(built, checkout) == 0
+    _installs_ran(built)
     stray = _stamp_dir(built, STRAY_STAMP)
     shutil.copytree(_stamp_dir(built), stray)
     data = json.loads((stray / END_FILE).read_text(encoding='utf-8'))
@@ -263,6 +290,7 @@ def test_clean_never_removes_through_a_link(tmp_path, monkeypatch):
     the guard, since rmtree itself refuses a top-level link."""
     built, checkout = _home(tmp_path / 'home')
     assert _apply(built, checkout) == 0
+    _installs_ran(built)
     linked, target = built.local / OLD_STATE, tmp_path / 'elsewhere'
     shutil.move(str(linked), str(target))
     _link_folder(linked, target)
@@ -293,6 +321,7 @@ def test_clean_failing_in_old_folder_leaves_no_rollback(tmp_path, monkeypatch, c
     rollback reader's reach, --clean exits 2, the new folders untouched; the next clean finishes."""
     built, checkout = _home(tmp_path)
     assert _apply(built, checkout) == 0
+    _installs_ran(built)
     olds, news = _present(_old_folders(built)), _news(built)
     first = olds[0]
     remover = PartRemove(lambda path: path == first,
@@ -316,6 +345,7 @@ def test_clean_failing_in_moved_stamp_names_no_rollback(tmp_path, monkeypatch, c
     `migrate --rollback`, no rollback takes it; the next clean finishes."""
     built, checkout = _home(tmp_path)
     assert _apply(built, checkout) == 0
+    _installs_ran(built)
     olds, news = _present(_old_folders(built)), _news(built)
     remover = PartRemove(lambda path: path.parent.name == CLEANING_DIR,
                          lambda path: [path / RECORD_FILE, path / END_FILE])
@@ -333,6 +363,7 @@ def test_clean_rename_failing_removes_nothing(tmp_path, monkeypatch, capsys):
     """C-1 ruling: the stamp folder cannot be moved out of reach -> nothing removed, exit 2, the next clean retries."""
     built, checkout = _home(tmp_path)
     assert _apply(built, checkout) == 0
+    _installs_ran(built)
     real_rename = os.rename
 
     def rename(source, target):
@@ -354,6 +385,7 @@ def test_clean_counts_a_folder_gone_as_removed(tmp_path, monkeypatch, capsys):
     removed: no failure line, the stamp folder goes, exit 0."""
     built, checkout = _home(tmp_path)
     assert _apply(built, checkout) == 0
+    _installs_ran(built)
     olds = _present(_old_folders(built))
     first, second = olds[0], olds[1]
 

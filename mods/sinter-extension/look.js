@@ -4,6 +4,7 @@
 //   to pick it; `sinter.py install` captures the installer's "pick Sinter" line, CIDE j397). A user value in any look key
 //   counts as applied: sinter.sinter's globalState starts empty, even where cide.cide-look ran before (spec D6).
 // - once: old theme names to the current ones (j33).
+// - once: VS Code's device-follow pair, Sinter dark and Sinter Light light, each key the user left unset (j308 P5).
 // - always: the chat font follows the theme (j23).
 // A later choice of the user's stands.
 'use strict'
@@ -29,6 +30,13 @@ const renamedThemes = (olds                   , currents                   )    
 const RENAMED                         = renamedThemes(OLD_THEMES, CURRENT_THEMES)
 const RENAME_DONE = 'sinter.look.renamed'
 const APPLIED = 'sinter.look.applied' // global state: true once the look is in this machine's user settings
+// For the user's own window.autoDetectColorScheme switch. Own flag: in LOOK a user value would mark the look applied, and
+// APPLIED is already true on machines set up before this.
+const PREFERRED                     = [
+  { key: 'workbench.preferredDarkColorTheme', value: 'Sinter' },
+  { key: 'workbench.preferredLightColorTheme', value: 'Sinter Light' },
+]
+const PREFERRED_DONE = 'sinter.look.preferred'
 const CHAT_KEYS = ['chat.fontFamily', 'chat.editor.fontFamily']
 const PLAIN_THEMES = ['Sinter Light', 'Sinter Dark']
 
@@ -36,6 +44,10 @@ const PLAIN_THEMES = ['Sinter Light', 'Sinter Dark']
 // `userValue`: the user's own (global) value, undefined = none.
 const lookUpdates = (applied         , userValue                          )            =>
   applied || LOOK.some(setting => userValue(setting.key) !== undefined) ? [] : [...LOOK]
+
+// The pair still to write: each key the user holds no value for (activate skips it once PREFERRED_DONE is set).
+const preferredUpdates = (userValue                          )            =>
+  PREFERRED.filter(setting => userValue(setting.key) === undefined)
 
 // j23: a plain theme takes the chat to VS Code's standard font, Sinter brings JetBrains Mono back. `saved`: the user's
 // own value; a font they chose themselves stays. undefined = remove the setting.
@@ -68,6 +80,15 @@ async function activate(context                     )                {
       // Not remembered: the next start renames again while the old name is set.
     }
   }
+  if (context.globalState.get         (PREFERRED_DONE) !== true) {
+    try {
+      for (const setting of preferredUpdates(key => config.inspect(key)?.globalValue))
+        await config.update(setting.key, setting.value, vscode.ConfigurationTarget.Global)
+      await context.globalState.update(PREFERRED_DONE, true)
+    } catch {
+      // Not remembered: the next start writes what is still unset.
+    }
+  }
   const updates = lookUpdates(context.globalState.get         (APPLIED) === true,
     key => config.inspect(key)?.globalValue)
   try {
@@ -89,5 +110,5 @@ async function activate(context                     )                {
 
 function deactivate()       {}
 
-module.exports = { activate, deactivate, lookUpdates, chatFontUpdates, renamedThemes, LOOK, APPLIED, RENAMED, OLD_THEMES,
-  CURRENT_THEMES }
+module.exports = { activate, deactivate, lookUpdates, chatFontUpdates, preferredUpdates, renamedThemes, LOOK, APPLIED,
+  PREFERRED, PREFERRED_DONE, RENAMED, OLD_THEMES, CURRENT_THEMES }

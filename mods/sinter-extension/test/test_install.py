@@ -42,9 +42,10 @@ def names(vsix):
 
 def test_packs_the_extension_and_nothing_else():
     assert install.packed_files(BOARD) == [
-        'board.js', 'extension.js', 'focusback.js', 'look.js', 'main.js', 'package.json', 'resources/necks-dark.svg',
-        'resources/necks-light.svg', 'resources/necks-mono.svg', 'resources/necks.png',
-        'themes/sinter-color-theme.json', 'themes/sinter-dark-color-theme.json', 'themes/sinter-light-color-theme.json']  # fonts: the system's
+        'asks.js', 'atomic.js', 'board.js', 'extension.js', 'focusback.js', 'look.js', 'main.js', 'openrequests.js', 'package.json',
+        'reopen.js', 'resources/necks-dark.svg',
+        'resources/necks-light.svg', 'resources/necks-mono.svg', 'resources/necks.png', 'route.js', 'seen.js',
+        'themes/sinter-color-theme.json', 'themes/sinter-dark-color-theme.json', 'themes/sinter-light-color-theme.json', 'waiting.js']  # fonts: the system's
 
 
 def test_leaves_out_tests_caches_packages_dot_files_and_itself(tmp_path):
@@ -62,7 +63,9 @@ def test_the_vsix_holds_the_extension_under_extension(tmp_path):
     install.build_vsix(BOARD, vsix)
     assert names(vsix) == sorted([
         '[Content_Types].xml', 'extension.vsixmanifest', 'extension/board.js', 'extension/extension.js',
-        'extension/focusback.js', 'extension/look.js', 'extension/main.js', 'extension/package.json', 'extension/resources/necks-dark.svg',
+        'extension/focusback.js', 'extension/look.js', 'extension/main.js', 'extension/openrequests.js', 'extension/package.json', 'extension/waiting.js',
+        'extension/asks.js', 'extension/atomic.js', 'extension/reopen.js', 'extension/route.js', 'extension/seen.js',
+        'extension/resources/necks-dark.svg',
         'extension/resources/necks-light.svg', 'extension/resources/necks-mono.svg', 'extension/resources/necks.png',
         'extension/themes/sinter-color-theme.json', 'extension/themes/sinter-dark-color-theme.json',
         'extension/themes/sinter-light-color-theme.json'])
@@ -370,7 +373,12 @@ def test_the_package_is_sinter_sinter_with_the_board_and_the_themes():
         'type': 'webview', 'id': 'claudeBoard.view', 'name': 'Board', 'when': '!sinter.boardElsewhere'}
     assert contributes['menus']['commandPalette'] == [
         {'command': 'claudeBoard.openInBrowser', 'when': '!sinter.boardElsewhere'},
-        {'command': 'claudeBoard.openRoadmap', 'when': '!sinter.boardElsewhere'}]
+        {'command': 'claudeBoard.openRoadmap', 'when': '!sinter.boardElsewhere'},
+        {'command': 'claudeBoard.openGuide'}]
+    assert {'command': 'claudeBoard.openGuide', 'when': 'view == claudeBoard.view', 'group': 'navigation'} in (
+        contributes['menus']['view/title'])
+    assert {'command': 'claudeBoard.openGuide', 'title': 'Open the Sinter guide in the browser',
+            'category': 'Session board', 'icon': '$(book)'} in contributes['commands']
     assert list(contributes['configuration']['properties']) == ['claudeBoard.dashboardFolder', 'claudeBoard.notify']
     assert package['categories'] == ['Themes', 'Other']
 
@@ -395,8 +403,10 @@ def test_sinter_dark_takes_the_boards_palette():
 
 def test_the_fonts_ship_with_their_open_font_licence():
     assert sorted(path.name for path in (BOARD / 'fonts').iterdir()) == [
-        'JetBrainsMono-Bold.ttf', 'JetBrainsMono-Regular.ttf', 'OFL.txt']
-    assert 'SIL Open Font License, Version 1.1' in (BOARD / 'fonts' / 'OFL.txt').read_text(encoding='utf-8')
+        'Inter-OFL.txt', 'Inter-Regular.ttf', 'Inter-SemiBold.ttf', 'JetBrainsMono-Bold.ttf', 'JetBrainsMono-Regular.ttf',
+        'OFL.txt']
+    for licence in ('OFL.txt', 'Inter-OFL.txt'):
+        assert 'SIL Open Font License, Version 1.1' in (BOARD / 'fonts' / licence).read_text(encoding='utf-8')
 
 
 def test_windows_fonts_go_to_the_users_font_folder_and_are_registered(tmp_path):

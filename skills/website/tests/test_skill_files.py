@@ -68,6 +68,6 @@ def test_every_machine_installs_the_skill():
 
 
 def test_the_screenshot_review_follows_the_agents_rule_row():
-    # j144 (owner, d113): the fresh-context screenshot review runs on Fable in the full tier.
+    # j388 (owner 2026-12-08): the fresh-context screenshot review runs on Opus (Fable only for final reviews).
     step = ' '.join(read('SKILL.md').split('7. Fresh-context review', 1)[1].split('\n8.', 1)[0].split())
-    assert 'screenshot row' in step and '`fable`' in step and '`sessions.py fable`' in step
+    assert 'screenshot row' in step and '`opus`, high' in step and 'fable' not in step.casefold()

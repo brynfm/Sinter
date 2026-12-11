@@ -9,7 +9,13 @@ G7 sessions.py: only `ag <verb>` and the inbox verbs (inbox, send --external, ex
 flags); G8 no change to the session-identity env (CLAUDE_CODE_SESSION_ID, CLAUDE_PID, any ANTIGRAVITY_ name, any
 case) by assignment, export, unset, env -i/-u, $env:, set, Remove-Item/Set-Item Env:, SetEnvironmentVariable (D8: an
 agent that drops its ANTIGRAVITY_ variables would pass the sessions.py caller check); G9 (D8) no agentapi, no agy
-beyond --version/--help, on every platform: agentapi is reachable from the agent's shell.
+beyond --version/--help, on every platform: agentapi is reachable from the agent's shell. G10 (j415,
+guard_claudefiles.py) no command naming Claude's login file, history or account file (port of
+mods/guard/hooks/claudefiles.ts; its raw half needs no parse and no guard_windows.py, judged first in hook_output).
+G11 (j422, guard_requests.py) any line naming a board's request folder or (j437) Pi's budget file
+{pi_state}/models.json but a plain read, and `sessions.py pi models budget` or `apply` (port of
+mods/guard/hooks/requests.ts; raw half as G10's). Both parts load by path at import; one missing or broken -> every
+call denied, naming it (j436).
 Allow on doubt: anything unparsed, unknown or unreadable (variables, scripts' own walks, heredoc bodies) passes."""
 import importlib.util
 import json
@@ -21,25 +27,63 @@ import sys
 from pathlib import Path
 
 
-def _load_windows_dialect():
-    """guard_windows.py beside this file, by path (never sys.path or the cwd), into sys.modules for the import below."""
-    spec = importlib.util.spec_from_file_location('guard_windows', Path(__file__).with_name('guard_windows.py'))
+def _load_sibling(name):
+    """<name>.py beside this file, by path (never sys.path or the cwd), into sys.modules for the imports below."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f'{name}.py'))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    sys.modules['guard_windows'] = module
+    sys.modules[name] = module
 
 
 # F1: a half-written plugin (no guard_windows.py yet) must not raise here: a hook that exits non-zero blocks every
 # Antigravity command (Gate L1). Missing -> DIALECT_LOADED False -> hook_output prints nothing = allowed.
 try:
-    _load_windows_dialect()
+    _load_sibling('guard_windows')
     from guard_windows import (  # noqa: F401 (windows_segments: the tests' entry point)
         ASSIGNMENT, ENV_REFUSAL, TEXT_COMMANDS, WHITESPACE, WindowsScope, _cmd_programs, _joined, _powershell_programs,
         _windows_parse, agentapi_refusal, program_name, windows_drive_path, windows_env_refusal, windows_location,
-        windows_search_roots, windows_segments, WINDOWS_SEARCHES)
+        posix_recursive, windows_search_roots, windows_segments, WINDOWS_SEARCHES)
     DIALECT_LOADED = True
 except Exception:
     DIALECT_LOADED = False
+
+# j436: G10 in guard_claudefiles.py, G11 in guard_requests.py (it imports the first's glob and fold helpers: loads
+# second). Fail closed, unlike F1: one missing or broken -> PART_MISSING, and hook_output and judge deny every call
+# with it, the raw half included. The install writes both before guard.py and removes them after it.
+PARTS = ('guard_claudefiles', 'guard_requests')
+REINSTALL = 'reinstall Sinter for Antigravity (`python sinter.py install --harness antigravity --apply`)'
+
+
+def _part_text(name):
+    return f'guard: {name}.py beside guard.py is missing or broken, so every command is refused: {REINSTALL}.'
+
+
+def _part_missing():
+    """Loads PARTS in order: None, or the deny text naming the first one missing or broken."""
+    for name in PARTS:
+        try:
+            _load_sibling(name)
+        except Exception:
+            return _part_text(name)
+    return None
+
+
+# Re-exported for callers and tests; new code imports from the part itself. A part lacking one of these names (an
+# older or renamed copy) is broken too: ImportError -> PART_MISSING, never a traceback and exit 1 (review M1).
+PART_MISSING = _part_missing()
+if PART_MISSING is None:
+    try:
+        from guard_claudefiles import (  # noqa: F401
+            CLAUDE_FILE_TEXTS, _tokens_of, claude_file, claude_file_refusal, claude_text_refusal, claude_words_refusal)
+    except ImportError:
+        PART_MISSING = _part_text('guard_claudefiles')
+if PART_MISSING is None:
+    try:
+        from guard_requests import (  # noqa: F401
+            BUDGET_FILE_LINE_TEXT, BUDGET_TEXT, CAP_TAIL, PI_CAP_TAIL, REQUEST_LINE_TEXT, _FILTERS, _READERS,
+            requests_line_refusal, requests_refusal)
+    except ImportError:
+        PART_MISSING = _part_text('guard_requests')
 
 ARG_KEYS = ('command', 'CommandLine', 'commandLine', 'cmd')
 CWD_KEYS = ('Cwd', 'cwd')
@@ -269,6 +313,10 @@ def _search_roots(name, args, dialect=False):
         return _past_pattern(args, r'^(-e|-f|--regexp(=.*)?|--file(=.*)?|--files)$')
     if name in ('du', 'tree'):
         return _or_here(_words(args))
+    if name == 'ls':  # -R, also combined (-lR, -1R), or --recursive down to --rec (j439 M4, review M3)
+        return _or_here(_words(args)) if posix_recursive(args) else None
+    if name == 'dir':  # Git Bash's dir: the mod's rule (/s, /?, -R)
+        return windows_search_roots('dir', args, False, MAX_DEPTH, posix=True)
     return None
 
 
@@ -280,14 +328,24 @@ def search_refusal(argv, cwd, home, dialect=False, host_windows=None):
     roots = _search_roots(name, argv[1:], dialect)
     if roots is None:
         return None
-    whole = windows_drive_path if (bool(dialect) if host_windows is None else host_windows) else drive_path
-    root = next((path for path in roots if whole(path, cwd, home)), None)
+    if bool(dialect) if host_windows is None else host_windows:
+        root = next((path for path in roots if windows_drive_path(path, cwd, home, not dialect)), None)
+    else:
+        root = next((path for path in roots if drive_path(path, cwd, home)), None)
     if root is None:
         return None
     return (
         f'guard G5: `{name} {root}` searches a whole drive or home folder. It can run for hours, slows everything '
         'on this machine, and keeps running after the agent that started it is gone. Search the folder the file is '
         "in. Sinter's skills are in ~/.gemini/config/plugins/sinter/skills/<name>.")
+
+
+def _drive_search(argv, cwd, home, dialect=False, host_windows=None):
+    """G5 alone in a guard: a bug in it means no G5 refusal, never the other rules skipped (j396 M6)."""
+    try:
+        return search_refusal(argv, cwd, home, dialect, host_windows)
+    except Exception:  # noqa: BLE001 -- any bug in G5 fails open for G5 only
+        return None
 
 
 SHELL_RUNNERS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell', 'su'}
@@ -456,39 +514,56 @@ def session_refusal(argv, depth=0, windows=False, scope=None, piped=False, place
         programs = _shell_programs(argv)
     for program, dialect in programs:  # each program judged in its own dialect, whatever the host
         inner_scope = WindowsScope()
+        inner_place = place  # cd inside the program followed from the outer cwd (j396 M5)
         for inner, flag in (_windows_parse(program, dialect == 'cmd') if dialect else segments(program)) or []:
             text = inner and (python_refusal(inner, flag, dialect)
-                              or (place and search_refusal(inner, place[0], place[1], dialect, place[2]))
-                              or session_refusal(inner, depth + 1, dialect, inner_scope, flag and dialect, place))
+                              or (inner_place and _drive_search(inner, inner_place[0], inner_place[1], dialect,
+                                                                inner_place[2]))
+                              or session_refusal(inner, depth + 1, dialect, inner_scope, flag and dialect, inner_place))
             if text:
                 return text
+            if inner and inner_place:
+                cwd = windows_location(inner, inner_place[0], inner_place[1], not dialect,
+                                       not dialect and inner_place[2])
+                inner_place = (cwd, inner_place[1], inner_place[2])
     return None
 
 
 def judge(payload, home, platform='linux'):
     """Deny text for the payload's command, or None. home = posix string. platform 'win32' = PowerShell/cmd rules,
-    cd/Set-Location followed across segments; anything else = POSIX shell rules. Both: G1, G5, G7, G8, G9."""
+    cd/Set-Location followed across segments (G10 follows cd on POSIX too); anything else = POSIX shell rules. Both:
+    G1, G5, G7, G8, G9, G10, G11. A missing part (j436) -> its deny text, whatever the payload."""
+    if PART_MISSING:
+        return PART_MISSING
     found = command_of(payload)
     if found is None:
         return None
     command, cwd = found
+    # G10, G11: raw text, before any parse
+    named = claude_text_refusal(command, home) or requests_line_refusal(command, cwd)
+    if named:
+        return named
     windows = platform == 'win32'
     parsed = _windows_parse(command) if windows else segments(command)
     if parsed is None:
         return None
     previous = []
     scope = WindowsScope()
+    here = cwd  # G10's folder on POSIX: cd followed (G5 keeps the payload's cwd there)
     for argv, stdin in parsed:
         if not argv:
             continue
         if windows:
-            text = (python_refusal(argv, stdin, True) or search_refusal(argv, cwd, home, True)
-                    or session_refusal(argv, 0, True, scope, stdin, (cwd, home, True)))
+            text = (python_refusal(argv, stdin, True) or _drive_search(argv, cwd, home, True)
+                    or session_refusal(argv, 0, True, scope, stdin, (cwd, home, True))
+                    or claude_words_refusal(argv, cwd, home))
             cwd = windows_location(argv, cwd, home)
         else:
-            text = (python_refusal(argv, stdin) or search_refusal(argv, cwd, home)
+            text = (python_refusal(argv, stdin) or _drive_search(argv, cwd, home)
                     or session_refusal(argv, place=(cwd, home, False))
-                    or (stdin and piped_shell_refusal(previous, argv)))
+                    or (stdin and piped_shell_refusal(previous, argv))
+                    or claude_words_refusal(argv, here, home))
+            here = windows_location(argv, here, home)
         previous = argv
         if text:
             return text
@@ -528,13 +603,30 @@ def main(stdin_text, home, platform=sys.platform):
     return json.dumps({'decision': 'deny', 'reason': text}) if text else ''
 
 
+def _raw_claude_refusal(text, home):
+    """M4: G10's and G11's raw halves alone (json, command_of, re), so a missing guard_windows.py (F1) or a parse
+    crash cannot hide the file, the request folder or pi models budget; any error -> None."""
+    try:
+        found = command_of(json.loads(text))
+        return (claude_text_refusal(found[0], home.as_posix()) or requests_line_refusal(*found)) if found else None
+    except Exception:
+        return None
+
+
 def hook_output(raw, home, platform=sys.platform):
     """main() on stdin's bytes, never raising: undecodable bytes are replaced; any error (RecursionError from deep
-    JSON) or no guard_windows.py beside this file (F1) -> '' = allowed."""
+    JSON) or no guard_windows.py beside this file (F1) -> '' = allowed; a missing G10/G11 part -> denied (j436). G10's
+    raw half first, on its own (M4); a payload it refuses skips main's opt-in log."""
+    if PART_MISSING:
+        return json.dumps({'decision': 'deny', 'reason': PART_MISSING})
+    text = raw.decode('utf-8', 'replace')
+    named = _raw_claude_refusal(text, home)
+    if named:
+        return json.dumps({'decision': 'deny', 'reason': named})
     if not DIALECT_LOADED:
         return ''
     try:
-        return main(raw.decode('utf-8', 'replace'), home, platform)
+        return main(text, home, platform)
     except Exception:
         return ''
 

@@ -112,7 +112,6 @@ describe('G5 a search over a whole drive or home folder', () => {
     'gci -Recurse',
     'gci -Recurse C:\\Dev',
     'gci -Recurse -Depth 2 C:\\',
-    'gci -Recurse -Filter C:\\ .',
     'dir /b C:\\',
     'find /c "text" notes.txt', // Windows find: a text search of one file, /c = count
     'where python',
@@ -206,4 +205,126 @@ describe('Glob and Grep from a whole drive', () => {
     expect((await $.tool.call({ tool: 'Grep', pattern: 'h', path: 'C:/Users/Robin/.claude' })).deny).toBeUndefined()
     expect(seen).toEqual(['**/x.ts', '**/y.ts', 'C:/Dev/**/z.ts', 'g', 'h'])
   })
+})
+
+// j396: review Minors 2-5 of j391, shared with the Antigravity guard (tests/test_antigravity_guard_windows.py).
+describe('G5 j396: depth alone, -Recurse:$true, glued switches, /d by dialect, /? help, cd in a runner', () => {
+  const atHome = (text: string, shell: Shell = 'powershell') =>
+    judge(parse(text, shell, { cwd: 'C:/Users/Robin', home: 'C:/Users/Robin' }), () => false)
+
+  const refused = ['gci -Depth 50 C:/', 'Get-ChildItem -Depth 4 C:/', 'gci -Recurse:$true C:/', 'gci -r:$TRUE C:/',
+    'cmd /c dir /s/b C:/', 'cmd /c "dir /b/s C:/"', 'cmd /c "cd /d C:/ && dir /s"', 'bash -c "cd /c && find . -name x"']
+  for (const text of refused) test(`PowerShell refuses: ${text}`, () => expect(verdict(text, 'powershell')).toContain('guard G5'))
+
+  const allowed = ['gci -Depth 2 C:/', 'gci -Depth 3 C:/', 'gci -Recurse:$false C:/', 'gci -r /d', 'Get-ChildItem -Recurse /c',
+    'gci -r /cygdrive/d', 'tree /?', 'tree C:/Dev /?', 'dir /s /?', 'cmd /c dir /s/?', 'cmd /c "tree /?"', 'where.exe /r /?',
+    'cmd /c dir /s/b C:/Dev']
+  for (const text of allowed) test(`PowerShell allows: ${text}`, () => expect(verdict(text, 'powershell')).toBeNull())
+
+  for (const text of ['ls -R /c', 'ls -R /d/', 'grep -r x /d']) {
+    test(`Git Bash refuses: ${text}`, () => expect(verdict(text)).toContain('guard G5'))
+  }
+  for (const text of ['tree /?', 'dir /s/?']) test(`bash allows: ${text}`, () => expect(verdict(text)).toBeNull())
+
+  for (const text of ['cmd /c "cd /d C:/Dev && dir /s"', 'cmd /c "cd /D C:/Dev && dir /s ."', 'bash -c "cd proj && grep -r x ."',
+    'powershell -Command "cd C:/Dev; gci -r"']) {
+    test(`a runner's cd is followed, home cwd allows: ${text}`, () => expect(atHome(text)).toBeNull())
+  }
+
+  test('drivePath reads /d by dialect', () => {
+    expect(drivePath('/d', 'C:/Dev/Sinter', 'C:/Users/Robin')).toBe(true)
+    expect(drivePath('/d', 'C:/Dev/Sinter', 'C:/Users/Robin', 'bash')).toBe(true)
+    expect(drivePath('/d', 'C:/Dev/Sinter', 'C:/Users/Robin', 'powershell')).toBe(false)
+    expect(drivePath('/d/..', 'C:/Dev/Sinter', 'C:/Users/Robin', 'powershell')).toBe(true)
+    expect(drivePath('/', 'C:/Dev/Sinter', 'C:/Users/Robin', 'powershell')).toBe(true)
+    expect(drivePath('/d', '/home/robin', '/home/robin', 'powershell')).toBe(false)
+  })
+})
+
+// j439: review Minors 1-3, 5 of j396, shared with the Antigravity guard (tests/test_antigravity_guard_windows.py).
+describe('G5 j439: -Depth:N, /? at home, Git Bash tree paths, cd to a home variable', () => {
+  const atHome = (text: string, shell: Shell = 'powershell') =>
+    judge(parse(text, shell, { cwd: 'C:/Users/Robin', home: 'C:/Users/Robin' }), () => false)
+
+  for (const text of ['gci -Depth:50 C:\\', 'gci -depth:50 C:/', 'gci -De:9 C:/', 'gci -DEPT:4 C:/']) {
+    test(`PowerShell refuses: ${text}`, () => expect(verdict(text, 'powershell')).toContain('guard G5'))
+  }
+  for (const text of ['gci -Depth:2 C:\\', 'gci -dep:3 C:/', 'gci -Recurse -Depth:1 C:/']) {
+    test(`PowerShell allows: ${text}`, () => expect(verdict(text, 'powershell')).toBeNull())
+  }
+
+  for (const shell of ['powershell', 'bash'] as Shell[]) {
+    for (const text of ['tree /?', 'dir /s /?', 'dir /s/?', 'where /r /?', 'tree /f /?']) {
+      test(`${shell} at home allows help: ${text}`, () => expect(atHome(text, shell)).toBeNull())
+    }
+    for (const text of ['tree', 'dir /s']) {
+      test(`${shell} at home still refuses: ${text}`, () => expect(atHome(text, shell)).toContain('guard G5'))
+    }
+  }
+
+  for (const text of ['tree /c/d', 'tree /f/a /c/d']) test(`Git Bash allows: ${text}`, () => expect(verdict(text)).toBeNull())
+  test('PowerShell reads tree /c/d as a folder', () => expect(verdict('tree /c/d', 'powershell')).toBeNull())
+
+  for (const text of ['bash -c "cd ${HOME} && find . -name x"', 'bash -c "cd $HOME && find . -name x"',
+    'cmd /c "cd %USERPROFILE% && dir /s"', 'cd $env:USERPROFILE; gci -r']) {
+    test(`a cd to a home variable is home: ${text}`, () => expect(verdict(text, 'powershell')).toContain('guard G5'))
+  }
+  test('a cd to a drive variable is unknown', () => expect(verdict('cd $env:SystemDrive; gci -r', 'powershell')).toBeNull())
+})
+
+// j439 review round: I1-I2, M1-M4 (tests/test_antigravity_guard_windows.py, test_g5_review_round_*).
+describe('G5 j439 review: /? beside recursion, -Depth: N, -Path:X, ${env:X}, ls -1R, known-letter split', () => {
+  const atHome = (text: string, shell: Shell = 'powershell') =>
+    judge(parse(text, shell, { cwd: 'C:/Users/Robin', home: 'C:/Users/Robin' }), () => false)
+
+  const refused = ['dir -Recurse C:\\ /?', 'dir -r C:\\ -Include /?', 'gci -Depth: 50 C:\\', 'gci -Recurse -Path:C:\\',
+    'gci -Recurse -LiteralPath:C:\\', 'gci -Depth:50 -Path:C:\\', 'gci -Recurse -Path: C:\\', 'gci -r -lp:C:\\',
+    'cd ${env:HOME}; gci -r', 'gci -r ${env:USERPROFILE}', 'where /q/r C:\\ x']
+  for (const text of refused) test(`PowerShell refuses: ${text}`, () => expect(verdict(text, 'powershell')).toContain('guard G5'))
+
+  const allowed = ['gci -Depth: 2 C:\\', 'gci -Recurse -Path:C:\\Dev', 'gci -Recurse -Path: C:\\Dev']
+  for (const text of allowed) test(`PowerShell allows: ${text}`, () => expect(verdict(text, 'powershell')).toBeNull())
+
+  for (const text of ['dir -R /c /?', 'ls -1R /c', 'ls --recur /c', 'ls --rec /c', 'dir --recursive /c']) {
+    test(`Git Bash refuses: ${text}`, () => expect(verdict(text)).toContain('guard G5'))
+  }
+  for (const text of ['ls -1 /c', 'dir -l /c']) test(`Git Bash allows: ${text}`, () => expect(verdict(text)).toBeNull())
+
+  test('tree /f/a at home splits into its own switches and walks home', () => expect(atHome('tree /f/a')).toContain('guard G5'))
+  for (const text of ['dir /s /?', 'dir /s/?']) test(`help at home still allowed: ${text}`, () => expect(atHome(text)).toBeNull())
+})
+
+// j439 re-review: R1, N1, unreadable Depth, comma lists, where's root (test_antigravity_guard_windows.py, test_g5_re_review_*).
+describe('G5 j439 re-review: path prefixes with a colon, blank colon before a flag, unreadable Depth, where root', () => {
+  const atHome = (text: string) => judge(parse(text, 'powershell', { cwd: 'C:/Users/Robin', home: 'C:/Users/Robin' }), () => false)
+
+  const refused = ['gci -pa:C:\\ -r', 'gci -pat:C:\\ -Recurse', 'gci -li:C:\\ -r', 'gci -ps:C:\\ -r', 'gci -literalp:C:\\ -r',
+    'gci -PsPa:C:\\ -r', 'Set-Location -Path:C:\\; gci -r', 'Set-Location -li:C:\\; gci -r', 'cd -pa: C:\\; gci -r',
+    'gci -Depth 0x32 C:\\', 'gci -Depth:5kb C:\\', 'gci -Recurse -Depth x C:\\',
+    'gci -r C:\\,C:\\Dev', 'gci -r -Path:C:\\,C:\\Dev', 'gci -r C:\\Dev,C:\\', 'gci -r -Path C:\\Dev,C:\\',
+    'where /r/q C:\\ x', 'where /r /q C:\\ x']
+  for (const text of refused) test(`PowerShell refuses: ${text}`, () => expect(verdict(text, 'powershell')).toContain('guard G5'))
+
+  for (const text of ['gci -Path: -r', 'gci -r -Path:', 'gci -r -Filter: -Depth:9']) {
+    test(`a blank colon before a flag takes no value, home is the root: ${text}`, () => expect(atHome(text)).toContain('guard G5'))
+  }
+
+  for (const text of ['where /q x', 'gci -pa:C:\\Dev -r', 'gci -Depth:2 C:\\', 'gci -r C:\\Dev,C:\\Dev\\src']) {
+    test(`PowerShell allows: ${text}`, () => expect(verdict(text, 'powershell')).toBeNull())
+  }
+  for (const text of ['Set-Location -Path:C:\\Dev; gci -r', 'Set-Location -pa: C:\\Dev; gci -r']) {
+    test(`Set-Location with a colon path moves the cwd: ${text}`, () => expect(atHome(text)).toBeNull())
+  }
+})
+
+// j439 re-review 3: R2, N2, N3 (test_antigravity_guard_windows.py, test_g5_re_review_3_*).
+describe('G5 j439 re-review 3: a value that is a drive, blank values before flags, PassThru prefixes', () => {
+  const refused = ['gci -Recurse -Filter C:\\ .', 'gci -r -Filter "-in" C:\\', "gci -r -Include '-ex' C:\\", 'gci -r -Filter: "-de" C:\\',
+    'gci -Include -x -r C:\\', 'gci -Filter -r C:\\', 'gci -lp -ex C:\\ -r', 'Set-Location -pass C:\\; gci -r',
+    'Set-Location -StackName s C:\\; gci -r']
+  for (const text of refused) test(`PowerShell refuses: ${text}`, () => expect(verdict(text, 'powershell')).toContain('guard G5'))
+  for (const text of ['gci -r -Filter /x', 'gci -r -Exclude src']) {
+    test(`a value never replaces the cwd root: ${text}`, () =>
+      expect(judge(parse(text, 'powershell', { cwd: 'C:/Users/Robin', home: 'C:/Users/Robin' }), () => false)).toContain('guard G5'))
+  }
 })

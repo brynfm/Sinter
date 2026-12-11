@@ -40,6 +40,20 @@ def test_read_manifest_refuses_bad_slug_semver_platform(sample, field, value):
     assert field in str(caught.value)
 
 
+def test_read_manifest_takes_one_licence_or_a_list_of_them(sample):
+    path = sample / 'design-system.json'
+    manifest = json.loads(path.read_text(encoding='utf-8'))
+    manifest['fonts']['licence'] = ['fonts/OFL.txt', 'fonts/Inter-OFL.txt']
+    path.write_text(json.dumps(manifest), encoding='utf-8')
+    assert read_manifest(sample)['fonts']['licence'] == ['fonts/OFL.txt', 'fonts/Inter-OFL.txt']
+    for bad in ([], ['fonts/OFL.txt', '../OFL.txt'], ['fonts/OFL.txt', 3]):
+        manifest['fonts']['licence'] = bad
+        path.write_text(json.dumps(manifest), encoding='utf-8')
+        with pytest.raises(Refused) as caught:
+            read_manifest(sample)
+        assert 'fonts.licence' in str(caught.value) or 'fonts is not' in str(caught.value), bad
+
+
 def test_verify_names_a_changed_and_a_missing_file(sample):
     assert verify(sample) == []
     (sample / 'build' / 'design_tokens.py').write_text('# edited\n', encoding='utf-8')

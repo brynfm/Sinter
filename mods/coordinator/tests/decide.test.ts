@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'claude-code/testing'
-import type { AgBoardRow, Board, BoardAccount, BoardJob, BoardQueued, BoardSession, Usage } from '../hooks/board.ts'
+import type { AgBoardRow, Board, BoardAccount, BoardJob, BoardQueued, BoardSession, PiBoardRow, Usage } from '../hooks/board.ts'
 import { CLOSE_ATTEMPTS, closeAsked, closeChoice, closedNews, DIGEST_COLD_MS, decide, digestWaitMs, freshMemory, headerName,
   NAME_MAX, reopenChoice, REOPEN_ATTEMPTS_TOTAL, reopenWritten, wakePrompt, type CloseMemory, type Inputs, type Memory, type ReopenMemory } from '../hooks/decide.ts'
 
@@ -21,6 +21,8 @@ const session = (name: string, over: Partial<BoardSession> = {}): BoardSession =
   open: [],
   waitsOn: null,
   countsAsWorking: false,
+  parent: null,
+  opened: null,
   ...over,
 })
 
@@ -2295,6 +2297,20 @@ describe('reopen on grant', () => {
     expect(choice.target?.id).toBe('map-0000')
   })
 
+  // j433 review BI1: reopened and seen running REOPEN_ATTEMPTS_TOTAL times today (attempts reset each time), closed
+  // again: never tried again today, so failed once its last wait passed; sessions.py then frees the place its granted
+  // plan item keeps (reopen-failed.json).
+  test('a closed session past the day total of reopens is failed once its last wait passed', () => {
+    const spent: ReopenMemory = { 'ui-0000': { day: '2026-10-13', attempts: 0, at: NOW - (WAIT - 1) * MIN, total: REOPEN_ATTEMPTS_TOTAL } }
+    expect(reopenChoice(reopenBoard(), spent, NOW).failed).toEqual({}) // its last reopen may still start
+    const later = reopenChoice(reopenBoard(), spent, NOW + MIN)
+    expect(later.failed).toEqual({ 'ui-0000': '2026-10-13' })
+    expect(later.target?.id).toBe('map-0000')
+    const running = reopenBoard()
+    running.sessions.push(session('ui'))
+    expect(reopenChoice(running, spent, NOW + MIN).failed).toEqual({}) // running again: registered
+  })
+
   test('test_reopen_skips_held_only: a closed session with no ready work is never the target', () => {
     expect(target(reopenBoard({ closedBars: [bar('ui', { ready: 0, openMe: false }), bar('map')] }))).toBe('map-0000')
   })
@@ -2369,7 +2385,7 @@ describe('reopen on grant', () => {
     expect(asked.length).toBe(REOPEN_ATTEMPTS_TOTAL)
     const after = reopenChoice(reopenBoard(), reopens, at)
     expect(after.target?.id).toBe('map-0000') // the next item; ui waits for tomorrow
-    expect(after.failed).toEqual({}) // it did start: no 'did not start' line
+    expect(after.failed).toEqual({ 'ui-0000': '2026-10-13' }) // j433 review BI1: never tried again today
     const tomorrow = reopenBoard({ today: { date: '2026-10-14', endsAt: '' } })
     expect(reopenChoice(tomorrow, reopens, at + DAY).target?.id).toBe('ui-0000')
   })
@@ -2566,5 +2582,24 @@ describe('Antigravity rows are display only', () => {
     }
     expect(JSON.stringify(closeChoice(withAg, {}, NOW))).not.toContain('ag-')
     expect(JSON.stringify(ticks(withAg, 4))).not.toContain('ag-')
+  })
+})
+
+describe('Pi rows are display only (j381)', () => {
+  const piRow = (over: Partial<PiBoardRow> = {}): PiBoardRow => ({
+    name: 'Piper', id: 'pi-1111-2222', status: '(outside, unverified) "porting"', seenAt: null, busy: false, quietSeconds: null,
+    open: 3, place: 'cleared', model: '(outside, unverified) "gpt-x"', costToday: 1.5, noExtension: false, ...over,
+  })
+
+  test('a board with Pi rows decides as the same board without; older data without piSessions parses', () => {
+    const plain = board([session('guns', { idleMinutes: 12, cleared: cleared(2) }), session('ships', { idleMinutes: 40, canClose: true })])
+    const withPi: Board = { ...plain, piSessions: [piRow(), piRow({ id: 'pi-3333', name: 'Pro', busy: true, quietSeconds: 7200 })] }
+    expect(plain.piSessions).toBeUndefined()
+    for (const nudge of [false, true]) {
+      const after = decide(inputs(withPi, { nudge }))
+      expect(after).toEqual(decide(inputs(plain, { nudge })))
+      expect(JSON.stringify(after)).not.toContain('pi-')
+    }
+    expect(JSON.stringify(ticks(withPi, 4))).not.toContain('pi-')
   })
 })

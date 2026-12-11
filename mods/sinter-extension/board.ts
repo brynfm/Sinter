@@ -194,8 +194,8 @@ const accountRequest = (value: unknown): AccountRequest | null => {
 
 // A control's click as the request file holds it (`sessions.py requests` reads it): the day's limit (1-20), its total
 // (1 or more, or null for none), its mode (auto or normal, j104), the usage budget's week (5, 7, or 0 for off), with
-// the time from this side's clock; or an account request alone (j276).
-// Null for anything else: nothing is written.
+// the time from this side's clock; or an account request alone (j276). Null for anything else, a `kind` too (j438: the
+// Pi cap is Set cap's typed command now, capCommand): nothing is written.
 const requestBody = (message: unknown, now: number): RequestBody | null => {
   if (!message || typeof message !== 'object' || !('type' in message) || message.type !== 'request') return null
   const body: RequestBody = { at: now }
@@ -206,6 +206,7 @@ const requestBody = (message: unknown, now: number): RequestBody | null => {
     body.account = account
     return body
   }
+  if ('kind' in message) return null
   if ('atOnce' in message) {
     if (!whole(message.atOnce, 1, 20)) return null
     body.atOnce = message.atOnce
@@ -326,11 +327,48 @@ const sessionsScript = (env: Record<string, string | undefined>, platform: strin
   script: path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'skills', 'sessions', 'sessions.py'),
 })
 
-// A reopen click (spec D3), before `state` is asked: the session must be on the latest board as not running, and not
-// open in a Claude tab here (`labels`), or Claude Code would start a second copy of it. j161: a closed session with no
-// work is only in closedBars (the graph's), so it is looked up there too.
+// Set cap (j438): `pi models budget` typed into this terminal unrun; only the user's Enter applies it. A page message
+// is model-drivable (the page files are writable), so nothing here runs a command or writes a request.
+const CAP_TERMINAL = 'Sinter: set cap'
+// Copy of sessions_pi_models.py CAP_USD_MOST (source; a Python test pins this one).
+const CAP_USD_MOST = 10000
+const CAP_PROVIDER = /^[a-z0-9][a-z0-9._-]*$/
+// What each quoting cannot hold: win32 double quotes (PowerShell, cmd, Git Bash all read them; `$` and backtick expand
+// in PowerShell and bash, `%` and `!` in cmd, PowerShell reads U+2018-U+201F as quotes); elsewhere POSIX single quotes
+// (backslash escapes in fish; pwsh reads U+2018-U+201B as single quotes). Control characters anywhere.
+const CAP_UNQUOTABLE: Record<'win32' | 'posix', RegExp> = {
+  win32: /["$`%!\u2018-\u201f\x00-\x1f\x7f]/, posix: /['\\\u2018-\u201b\x00-\x1f\x7f]/ }
+
+// The exact text Set cap types, or null: a provider name, 0 to CAP_USD_MOST USD in whole cents (float noise allowed),
+// printed with two decimals; python a bare word; the script path quoted for the platform's shells.
+const capCommand = (provider: unknown, usd: unknown, python: string, script: string, platform: string): string | null => {
+  if (typeof provider !== 'string' || !CAP_PROVIDER.test(provider)) return null
+  if (typeof usd !== 'number' || !(usd >= 0 && usd <= CAP_USD_MOST)) return null // NaN fails both
+  if (Math.abs(usd * 100 - Math.round(usd * 100)) > 1e-6) return null
+  if (!/^[A-Za-z0-9._-]+$/.test(python) || script === '') return null
+  const windows = platform === 'win32'
+  if (CAP_UNQUOTABLE[windows ? 'win32' : 'posix'].test(script)) return null
+  const quoted = windows ? `"${script}"` : `'${script}'`
+  return `${python} ${quoted} pi models budget ${provider} --monthly-usd ${usd.toFixed(2)}`
+}
+
+// Set cap's warning when capCommand refuses: the values as given, the provider cut short.
+const capWarning = (provider: unknown, usd: unknown): string =>
+  `Set cap typed nothing: provider ${JSON.stringify(String(provider).slice(0, 40))}, ${String(usd).slice(0, 40)} USD. ` +
+  `It takes a provider name and 0 to ${CAP_USD_MOST} USD in cents.`
+
+// j404: an opened session (`sessions.py open`) that never registered (sessions_nesting.py DID_NOT_START): no
+// conversation to open, so never reopened nor opened by open all.
+const DID_NOT_START = 'did not start'
+const didNotStart = (s: object): boolean => 'opened' in s && s.opened === DID_NOT_START
+
+// A reopen click (spec D3), before `state` is asked: the session must be on the latest board as not running. j161: a
+// closed session with no work is only in closedBars (the graph's), so it is looked up there too. j433: a Claude tab of its
+// name here (`labels`) is one Claude Code restored after a VS Code restart, not started until shown: `restored`, its
+// label, for the reopen to bring to the front once state says not running (a new open would start a second copy). One
+// such tab only, and one no other named session could own: else refused, as the wrong session would start.
 const reopenAllowed = (data: DashboardData | null | undefined, id: string, labels: string[]):
-  { ok: false; why: string } | { ok: true; name: string } => {
+  { ok: false; why: string } | { ok: true; name: string; terminal?: true; restored?: string } => {
   const board = data && data.board
   const closed = board && Array.isArray(board.notRunning) ? board.notRunning : []
   const bars = board && Array.isArray(board.closedBars) ? board.closedBars : []
@@ -340,14 +378,140 @@ const reopenAllowed = (data: DashboardData | null | undefined, id: string, label
   const name = entry.name
   if (gone && gone.transcriptGone)
     return { ok: false, why: `Its conversation file is gone: sessions.py recover-prompt "${name || id.slice(0, 8)}" rebuilds a starting prompt, or forget it.` }
+  if (gone && gone.opened === DID_NOT_START)
+    return { ok: false, why: `${name || id.slice(0, 8)} did not start: nothing to reopen; sessions.py forget "${name || id.slice(0, 8)}" clears it.` }
   // Ledger 4a M1: the mod's reopen skips it too (decide.ts runningNamed); before the tab check, whose tab is the twin's.
   const running = board && Array.isArray(board.sessions) ? board.sessions : []
   if (name && running.some(s => s && s.id !== id && s.name === name))
     return { ok: false, why: `${name}: a running session has the same name; adopt or forget the old one.` }
-  if (name && labels.some(label => tabNames(label, name)))
-    return { ok: false, why: `${name} is open in this window already.` }
+  const mine = name ? labels.filter(label => tabNames(label, name)) : []
+  // j404 review I2: route D's session (board `terminalTab`) reopens as its launch terminal, never a Claude tab (a copy).
+  // Review M3: so a Claude tab of its name here is never revived: refused, as before j433.
+  const terminal = 'terminalTab' in entry && entry.terminalTab === true
+  if (terminal && mine.length > 0) return { ok: false, why: `${name} is open in this window already.` }
+  if (mine.length > 1) return { ok: false, why: `More than one Claude tab here could be ${name}: bring its tab to the front by hand.` }
+  if (name && mine.length === 1) {
+    const others = [board ? board.coordinator : null, ...running, ...closed, ...bars]
+      .map(other => (other && other.id !== id ? other.name : null)).filter((other): other is string => typeof other === 'string' && other !== '')
+    if (others.some(other => tabNames(mine[0], other)))
+      return { ok: false, why: `${name}'s tab could be another session's: bring it to the front by hand.` }
+    return { ok: true, name, restored: mine[0] }
+  }
+  if (terminal) return { ok: true, name: entry.name || id.slice(0, 8), terminal: true }
   return { ok: true, name: entry.name || id.slice(0, 8) }
 }
+
+// A reopen's status line when `sessions.py state` said other than not running; `terminal`: route D's session;
+// `restored`: its Claude tab is here (j433), so a running one runs in it.
+const reopenRefused = (name: string, terminal: boolean, said: string, restored = false): string =>
+  said !== 'running' ? `Could not tell whether ${name} is running: not opened.`
+    : restored ? `${name} is open in this window already.`
+    : terminal ? `${name} runs in its terminal tab: open it there.` : `${name} is running somewhere: not opened here.`
+// j433: a revived tab's session still not running after the wait (reopen.ts revive).
+const restoredDidNotStart = (name: string): string => `${name}'s restored tab did not start: close it, then reopen ${name}.`
+
+// j365: one reopen of a session at a time across windows (a click here, the coordinator's ask taken by another, both
+// past `state`). Review I1: each take makes its own `<board folder>/reopening/<id>/<at ms>-<pid>.lock` (exclusive
+// create; at and pid in the name, so none is read half-written), then lists the folder: another pid's lock under
+// REOPEN_HOLD_MS from now (the name's at, else the file's mtime; ahead of now counts up to the hold too) -> its own
+// removed, held. Two at once may both back off: nothing opens, the next ask or click tries again. Another's lock inside
+// the hold is never removed (an unlink after a look could take one written meanwhile); past the hold, anyone's goes,
+// and this process's older own (its `reopening` map guards this window). A started reopen leaves its lock to lapse; a
+// failed one drops it (dropReopenLock). No lock can be written (folder read-only or gone): taken, the reopen goes on as
+// before the lock. 1fcb6638's single `reopening/<id>.lock`: ignored, removed.
+const REOPEN_HOLD_MS = 30_000 // after a reopen, its session's record may lag its tab: no second one meanwhile
+const REOPEN_LOCKS = 'reopening'
+const LOCK_NAME = /^(\d+)-(\d+)\.lock$/
+type LockFs = Pick<typeof import('node:fs'), 'mkdirSync' | 'openSync' | 'writeSync' | 'closeSync' | 'readdirSync' | 'statSync' | 'unlinkSync'>
+const lockName = (at: number, pid: number): string => `${at}-${pid}.lock`
+const takeReopenLock = (fs: LockFs, folder: string, id: string, now: number, pid: number): 'taken' | 'held' => {
+  const locks = path.join(folder, REOPEN_LOCKS, id)
+  const own = lockName(now, pid)
+  try {
+    fs.mkdirSync(locks, { recursive: true })
+  } catch {
+    // The create below says.
+  }
+  try {
+    const handle = fs.openSync(path.join(locks, own), 'wx')
+    try {
+      fs.writeSync(handle, JSON.stringify({ pid, at: now }))
+    } finally {
+      fs.closeSync(handle)
+    }
+  } catch (error) {
+    if (!(error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST')) return 'taken'
+    // EEXIST: this process's own, made this same ms: the list says.
+  }
+  let names: string[] = []
+  try {
+    names = fs.readdirSync(locks)
+  } catch {
+    // Its own was just made there: a list that fails is read as no other.
+  }
+  let held = false
+  for (const name of names) {
+    if (name === own) continue
+    const lock = lockOf(fs, path.join(locks, name), name)
+    if (lock === null) continue // gone meanwhile
+    if (lock.pid !== pid && Math.abs(now - lock.at) < REOPEN_HOLD_MS) held = true
+    else removeQuietly(fs, path.join(locks, name))
+  }
+  if (held) removeQuietly(fs, path.join(locks, own))
+  removeQuietly(fs, path.join(folder, REOPEN_LOCKS, `${id}.lock`))
+  return held ? 'held' : 'taken'
+}
+// A lock's {at, pid} by its name; a name that does not parse: its mtime, no pid. Null when gone.
+const lockOf = (fs: LockFs, file: string, name: string): { at: number; pid: number | null } | null => {
+  const parsed = LOCK_NAME.exec(name)
+  if (parsed) return { at: Number(parsed[1]), pid: Number(parsed[2]) }
+  try {
+    return { at: fs.statSync(file).mtimeMs, pid: null }
+  } catch {
+    return null
+  }
+}
+const removeQuietly = (fs: Pick<LockFs, 'unlinkSync'>, file: string): void => {
+  try {
+    fs.unlinkSync(file)
+  } catch {
+    // Gone meanwhile, or held open: it lapses.
+  }
+}
+// Review m3: a start known to have failed frees its session at once: this process's lock of that take removed.
+const dropReopenLock = (fs: Pick<LockFs, 'unlinkSync'>, folder: string, id: string, at: number, pid: number): void =>
+  removeQuietly(fs, path.join(folder, REOPEN_LOCKS, id, lockName(at, pid)))
+
+// j427: reopen.refused.json's text when the coordinator's asked reopen did not start: the claim's id and at (that ask),
+// its reason on one line, its moment ({id, at, refused, refusedAt}; sessions_reopen.reopen_refused shows it while the
+// claim is that ask). Review m2: the claim itself is never rewritten. Null when the claim is unreadable or another
+// session's (a later ask's).
+const REFUSED_MAX = 300
+const claimedRefusal = (text: string, id: string, why: string, now: number): string | null => {
+  let claim: unknown = null
+  try {
+    claim = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!claim || typeof claim !== 'object' || (claim as Record<string, unknown>).id !== id) return null
+  const refused = why.split(/\s+/).filter(Boolean).join(' ').slice(0, REFUSED_MAX)
+  return JSON.stringify({ id, at: (claim as Record<string, unknown>).at, refused, refusedAt: new Date(now).toISOString() })
+}
+
+// A close's fresh `sessions.py board --json` output (null: the run failed) as the board; null when unreadable.
+const freshBoard = (stdout: string | null): Board | null => {
+  if (stdout === null) return null
+  try {
+    const board: unknown = JSON.parse(stdout)
+    return board && typeof board === 'object' ? board as Board : null
+  } catch {
+    return null
+  }
+}
+// A coordinator close (j169 D7; j404 review I4, an opened terminal's too): the fresh row is still marked closeByCoordinator.
+const autoCloseMarked = (board: Board, id: string): boolean =>
+  (board.sessions || []).some(s => Boolean(s) && s.id === id && s.closeByCoordinator === true)
 
 // A close click (j161 Part 3): the session must be running on `data` with canClose (sessions.py's rule: idle a while,
 // nothing queued), never the coordinator, and exactly one Claude tab here (`labels`) could be it, a label no other named
@@ -390,6 +554,25 @@ const terminalAsk = (text: string, now: number): string | null | undefined => {
   const at = Date.parse(ask.at)
   return at > now - ASK_FRESH_MS && at < now + 5_000 ? ask.id : null
 }
+// j427 review m1: why terminalAsk dropped an ask (null for it): its id and the reason; null when it names no session.
+const droppedAsk = (text: string, now: number): { id: string; why: string } | null => {
+  let ask: unknown
+  try {
+    ask = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!ask || typeof ask !== 'object' || !('id' in ask) || typeof ask.id !== 'string' || !ask.id) return null
+  const at = 'at' in ask && typeof ask.at === 'string' ? Date.parse(ask.at) : NaN
+  if (Number.isNaN(at)) return { id: ask.id, why: 'The ask had no readable time: not opened.' }
+  const seconds = Math.abs(now - at) / 1000
+  const span = seconds < 120 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`
+  return {
+    id: ask.id,
+    why: at < now ? `The ask was ${span} old when this window saw it (fresh: under ${ASK_FRESH_MS / 1000} s): not opened.`
+      : `The ask was ${span} ahead of this window's clock: not opened.`,
+  }
+}
 
 // The board's named sessions, coordinator first, then running, then (`closed`) closed ones, each id once.
 const namedSessions = (board: Board, closed = true): Named[] => {
@@ -411,7 +594,7 @@ const openAllTargets = (data: DashboardData | null | undefined, labels: string[]
   const board = data && data.board
   if (!board) return []
   const all = namedSessions(board)
-  const targets = all.filter(s => labels.some(label => owns(all, label, s))).map(s => ({ id: s.id, name: s.name }))
+  const targets = all.filter(s => !didNotStart(s) && labels.some(label => owns(all, label, s))).map(s => ({ id: s.id, name: s.name }))
   const last = front === null ? -1 : targets.findIndex(t => owns(all, front, t))
   return last < 0 ? targets : [...targets.slice(0, last), ...targets.slice(last + 1), targets[last]]
 }
@@ -447,9 +630,11 @@ const seenMerge = (text: string | null, id: string, now: number): string => {
 
 const api = {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalName, terminalFor, sessionOf,
-  askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, closeAllowed, tmuxName, terminalOptions,
-  terminalAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
-  noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove,
+  askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, restoredDidNotStart, closeAllowed, tmuxName, terminalOptions,
+  terminalAsk, droppedAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
+  noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
+  freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, dropReopenLock, claimedRefusal, capCommand, capWarning,
+  CAP_USD_MOST, CAP_TERMINAL,
 }
 module.exports = api
 export type BoardApi = typeof api

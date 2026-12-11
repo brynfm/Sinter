@@ -11,6 +11,9 @@ a project with `.claude/tests.json`.
 - Full = `testing.py run --full` (no map: the project's full gate), only at a key gate: end of a plan or stage (after its
   final fix pass), before merge to main, milestone close, the user asks for the full suite by name. Release, deploy,
   go-live: `--full --fresh`.
+- A task that changes what a person sees or runs (UI, a command's output or effect, a page) ends with one real run of
+  that use (the `run` skill, or the command or page itself), its result quoted in the report; tests alone do not close
+  it. Docs-only or internal: none. Cannot run here (needs the user's device, account or eyes) -> unverified, and why.
 - Never twice on the same code: REUSED = the runner checked this code's id now, same machine, within the age cap. The
   controller quotes `testing.py status --json` record lines by `who`, runs only what changed since.
 - Runner exit 2 NOT COVERED = paths no target reads: run the affected targets by name (`--target`) or add the paths

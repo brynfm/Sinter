@@ -237,3 +237,13 @@ def test_fifty_failed_ticks_running_leave_the_loop_running_at_the_cap(tmp_path, 
     assert run(tmp_path, loop=True, sleep=lambda seconds: waits.append(seconds) or sleep(seconds), clock=ticking()) == 0
     cap = publish.BACKOFF_MOST.total_seconds()
     assert len(waits) == 51 and set(waits[5:]) == {cap}
+
+
+def test_publish_help_names_the_board_page_and_where_it_shows(capsys):
+    # j387 2b (R6): the help text carries the board sentence; the page is never rebuilt elsewhere.
+    with pytest.raises(SystemExit):
+        sessions.build_parser().parse_args(['board', '-h'])
+    shown = ''.join(capsys.readouterr().out.split())  # argparse wraps at hyphens too
+    assert ''.join(("Board = <project>/.claude/session-roles/dashboard/index.html (workspace style: the folder's), written by "
+            "the coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build "
+            "another.").split()) in shown

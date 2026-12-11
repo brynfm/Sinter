@@ -20,7 +20,7 @@ def shortcut_line(name: str, env: Mapping[str, str], windows: bool | None = None
     before `&&`: `set` would keep it in the value."""
     if not (WINDOWS if windows is None else windows):
         raise Refusal('account-window is Windows only: on another system, start VS Code with CLAUDE_CONFIG_DIR set '
-                      'and its own --user-data-dir (INSTALL.md, "A second Claude account").')
+                      'and its own --user-data-dir (INSTALL.md, "Optional: a second Claude account on one PC").')
     if not NAME.fullmatch(name):
         raise Refusal(f'--name is 1 to 16 lowercase letters or digits (got {name!r}).')
     for variable in ('USERPROFILE', 'APPDATA'):

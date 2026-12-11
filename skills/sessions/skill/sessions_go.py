@@ -22,7 +22,7 @@ from sessions_coordination import (
     project_coordinator)
 from sessions_directory import (build_directory, Caller, Directory, _holder_name, _identity, _mine, _owner_name,
                                 _session_caller, _waits_on)
-from sessions_day import past_share
+from sessions_day import past_share, _releases
 from sessions_decisions import print_decisions
 from sessions_handover import _job_ref, _write_own
 from sessions_mode import SHARE_SPENT
@@ -112,8 +112,8 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
 
 # -- the decision both callers share (spec D3 [I5]): Claude go here, an Antigravity chat's in sessions_ag -------------
 
-GO_KINDS = ('dropped', 'held', 'gpu_held', 'no_coordinator', 'coordinator', 'started', 'parked', 'paused',
-            'sender_waits', 'share_spent', 'other_job', 'cleared', 'coordinator_gone', 'day_not_open',
+GO_KINDS = ('dropped', 'held', 'gpu_held', 'paid_spend', 'no_coordinator', 'coordinator', 'started', 'parked',
+            'paused', 'sender_waits', 'share_spent', 'other_job', 'cleared', 'coordinator_gone', 'day_not_open',
             'used_up_current', 'used_up', 'no_grant')  # go's rules, in the order they answer
 AFTER_SENDER = GO_KINDS[GO_KINDS.index('sender_waits') + 1:]  # answers a waiting sender overrides
 
@@ -139,6 +139,7 @@ class GoFacts:
     gpu_holder: str | None = None  # the stop text naming the other kind's holder (blocked_text); Claude go only
     gpu_kind: str | None = None  # the task's GPU need: engine or local
     gpu_stuck: str | None = None  # the stuck line a GPU stop writes; None: the caller's own engine step
+    paid_spend: str | None = None  # j402 D4: a Pi session's wind-down stop text; None: no stop (Claude, AG)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -153,7 +154,8 @@ class GoDecision:
 def go_decision(facts: GoFacts, line: str, now: datetime) -> GoDecision:
     """go's rules in order, on facts alone; the first that applies answers. A project's order (dropped, held) comes
     before every pacing rule, no coordinator too (P1), then the GPU (j272 D5b: the coordinator and a task started
-    earlier are checked too); a task started today spends nothing; a park before the pause
+    earlier are checked too), then a Pi session's paid spend at wind-down (j402 D4: today's started task goes on, no
+    coordinator needed); a task started today spends nothing; a park before the pause
     (j55), the pause before a waiting sender; a grant's clearance before the coordinator running, the day open and
     the grant used up (j168: naming the open current job started today)."""
     number = facts.number
@@ -164,13 +166,16 @@ def go_decision(facts: GoFacts, line: str, now: datetime) -> GoDecision:
     if facts.gpu_holder is not None:
         return GoDecision('gpu_held', STOP)
     coordinator = facts.coordinator
+    if facts.paid_spend is not None and not (coordinator is not None and coordinator.day is not None and any(
+            start.task == line and start.day == coordinator.day.id for start in facts.starts)):
+        return GoDecision('paid_spend', STOP)  # j402 D4: wind-down stops new work; today's started task goes on
     if coordinator is None:
         return GoDecision('no_coordinator', 0)
     if facts.is_coordinator:
         return GoDecision('coordinator', 0)
     day = coordinator.day
     day_id = day.id if day is not None else ''
-    if any(start.task == line and start.day == day_id for start in facts.starts):
+    if any(start.task == line and start.day == day_id and _resumable(start, facts) for start in facts.starts):
         return GoDecision('started', 0)
     if facts.park is not None:
         return GoDecision('parked', STOP)
@@ -199,6 +204,12 @@ def go_decision(facts: GoFacts, line: str, now: datetime) -> GoDecision:
             return GoDecision('used_up_current', STOP)
         return GoDecision('used_up', STOP)
     return GoDecision('no_grant', STOP)
+
+
+def _resumable(start: Start, facts: GoFacts) -> bool:
+    """j292: a start made under a grant resumes free only while the session holds a grant (any: a re-grant mid-task
+    keeps it) or is parked (j55, owner 2026-12-05: a park stops new work only). Taken back: the grant rules answer."""
+    return start.by != 'grant' or facts.grant is not None or facts.park is not None
 
 
 def _following(facts: GoFacts, named: tuple[int, ...], day_id: str) -> int | None:
@@ -363,6 +374,8 @@ def _shell_word(name: str) -> str:
 
 NO_GRANT = ('Not cleared: this waits for the coordinator, who sees it on the board. If it told you to go, no grant is '
             'on record, and this decides: send it one line. Write your status line and stop.')
+TAKEN_BACK = ('Not cleared: your grant was taken back at {}; this waits for the coordinator, who sees it on the '
+              'board. Write your status line and stop.')
 REPOSITORY = 'Repository: {}: cd there before git, testing.py, knowledge.py or backup.py; name it in agent briefs.'
 NO_REPOSITORY = ('Repository: none named (sessions.py space change {} --folder ...): cd into the repository you '
                  'work in before git, testing.py, knowledge.py or backup.py.')
@@ -384,7 +397,10 @@ def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previou
         assert coordinator is not None  # every rule naming it comes after no_coordinator
         return _holder_name(root, coordinator, caller.records)
 
-    if kind in PLAIN:
+    released = _releases(coordinator).get(caller.session_id) if kind == 'no_grant' and coordinator else None
+    if released is not None:  # j292: the take-back's stamp, while the coordinator's record keeps it
+        print(TAKEN_BACK.format(_clock(_stamp(released))))
+    elif kind in PLAIN:
         print(PLAIN[kind])
         if decision.code == 0:
             try:
@@ -405,6 +421,8 @@ def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previou
                 _set_gpu_stuck(caller, mine, previous, now, facts.gpu_stuck, number)
         except WriteFailed as failed:  # the stop stands without its stuck line; its sentence says so (T7-N3)
             print(failed)
+    elif kind == 'paid_spend':
+        print(facts.paid_spend)
     elif kind == 'started':
         if mine is not None and mine.status is not None and mine.status.stuck:  # resumed: no longer stuck (§2)
             payload = _payload(mine, caller.session_id)

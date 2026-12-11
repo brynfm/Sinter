@@ -196,6 +196,7 @@ def test_status_doctor_read_the_old_state_folder(tmp_path):
     where the old install keeps them (the one rule decides); status exits 0, the line first."""
     built, checkout = _home(tmp_path)
     shutil.copytree(ROOT / antigravity.HARNESS_SOURCE, checkout / antigravity.HARNESS_SOURCE)  # Antigravity's status
+    _board_core(checkout)
     old = built.claude / OLD_STATE
     record = json.loads((old / 'installed.json').read_text(encoding='utf-8'))
     record['machine'] = config.LOCAL  # an install from --machine-file: its list is the copy in the state folder
@@ -286,11 +287,19 @@ def plan_seams(monkeypatch, tmp_path):
     return faked
 
 
+def _board_core(checkout: Path) -> None:
+    """The board hook's core (j361): the plugin install ships it from skills/sessions/skill/ beside the hook."""
+    for _rel, source in antigravity.BOARD_FILES:
+        (checkout / source).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / source, checkout / source)
+
+
 def _view_home(root: Path):
     """_home's old home and checkout, the checkout serving the new marketplace too: migrate could run on it. Both
     records list what their install wrote: the Antigravity plugin files, the old notice copy (review T13b M-1)."""
     built, checkout = _home(root)
     shutil.copytree(ROOT / antigravity.HARNESS_SOURCE, checkout / antigravity.HARNESS_SOURCE)  # Antigravity's source
+    _board_core(checkout)
     plugin = built.gemini / 'config' / 'plugins' / OLD_AG_PLUGIN
     record_file = built.gemini / OLD_STATE / 'installed.json'
     record = json.loads(record_file.read_text(encoding='utf-8'))
@@ -908,11 +917,16 @@ def test_install_failure_keeps_pending_and_end(tmp_path, plan_seams, monkeypatch
 
 def test_install_clears_pending_and_cleans(tmp_path, plan_seams):
     """R5: install calls migrate --clean on every run: the migration's install says when the old folders go (the
-    window counts from its end rewrite); a later install, the window passed, removes them and the stamp folder."""
+    window counts from its end rewrite); a later install, the window passed, removes them and the stamp folder. While
+    another harness's install is pending, clean leaves both (review N3)."""
     built, checkout = _migrated(tmp_path / 'machine')
     stamp_dir = _stamp_dir(built)
     code, out = _install(built, checkout)
     assert code == 0 and _pending(built) == [config.ANTIGRAVITY], out
+    assert f'left {stamp_dir} and the old state folders it replaced: install pending for {config.ANTIGRAVITY}' in out
+    assert out.splitlines()[-1] == statusing.CHECK_PASS
+    code, out = _install(built, checkout, '--harness', config.ANTIGRAVITY)
+    assert code == 0 and _pending(built) == [], out
     assert f'kept {stamp_dir} and the old state folders it replaced until' in out, out
     assert out.splitlines()[-1] == statusing.CHECK_PASS
     code, out = _install(built, checkout, now=NOW + timedelta(days=migrate_end.CLEAN_AFTER_DAYS))

@@ -21,6 +21,9 @@ ARGV = re.compile(r"""\[\s*(?:str\(\s*)?(?:['"]claude(?:\.exe)?['"]|\w*(?:claude
                   r"""\s*(?P<rest>[^\n]*)""", re.IGNORECASE)
 # A command string: `"claude ...` or a shell line starting with claude.
 COMMAND = re.compile(r"""(?:['"]|^\s*(?:&\s*)?)claude(?:\.exe)?\s+(?P<rest>\S[^\n]*)""", re.IGNORECASE | re.MULTILINE)
+# j371: a JS/TS template string: `claude ...` (a backtick in a .py docstring or a // comment is prose).
+TEMPLATE = re.compile(r'`\s*claude(?:\.exe)?\s+(?P<rest>[^`\n]*)', re.IGNORECASE)
+SCRIPT = ('.ts', '.mts', '.js', '.mjs')
 # claude's subcommands that call no model; `config` is none (guard G8 CLAUDE_SUBCOMMANDS: it runs as a prompt).
 NO_MODEL = re.compile(r"""['"]?(?:plugin|mcp|doctor|update|auth|install|--version|-v|--help|-h)['"\s,]""")
 PROBE = ('skills/sessions/skill/sessions_usage_probe.py', '*ARGUMENTS')
@@ -29,11 +32,19 @@ PROBE = ('skills/sessions/skill/sessions_usage_probe.py', '*ARGUMENTS')
 RESUME = ('skills/sessions/skill/sessions_restore.py', "'--resume', str(row['id'])])")
 # j347 D3: the extension's fallback types claude --resume into a VS Code terminal (a real terminal, no prompt): no model
 # turn until the user types. Exactly this sendText line, source and built; any other start still fails.
-RESUME_TERMINAL = (('mods/sinter-extension/extension.ts', "--resume ' + id)"),
-                   ('mods/sinter-extension/extension.js', "--resume ' + id)"))
+RESUME_TERMINAL = (('mods/sinter-extension/reopen.ts', "--resume ' + id)"),
+                   ('mods/sinter-extension/reopen.js', "--resume ' + id)"))
 # j310: the install rehearsal's live child is a model-calling `claude -p` by design: owner-run only (never in
 # tests.json), budget-capped, --no-session-persistence. Exactly this argv line in child_argv; any other start fails.
 LIVE_CHILD = ('rehearsal/child.py', "'-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',")
+# j404: `sessions.py launch` starts an opened session in a real terminal (console window or VS Code terminal tab): first
+# run with its name, id, model and one first prompt (no -p), the model checked against the rule (G8's, never Fable)
+# before. Exactly this argv line in sessions_launch.py; any other start still fails.
+OPEN_LAUNCH = ('skills/sessions/skill/sessions_launch.py',
+               "'-n', name, '--session-id', uuid, '--model', model, '--', first_prompt]")
+# j404: launch's resume of that session once its transcript exists: no prompt, no model turn until the user types (as
+# RESUME). Exactly this argv line in sessions_launch.py.
+OPEN_RESUME = ('skills/sessions/skill/sessions_launch.py', "'--resume', uuid, '--model', model]")
 
 
 def sources() -> list[str]:
@@ -46,14 +57,22 @@ def sources() -> list[str]:
 def starts(rel: str, text: str) -> list[str]:
     """Each claude main-command start in a file's text: `file:line: text`."""
     found = []
-    for pattern in (ARGV, COMMAND):
+    for pattern in (ARGV, COMMAND, TEMPLATE):
+        if pattern is TEMPLATE and not rel.endswith(SCRIPT):
+            continue
         for match in pattern.finditer(text):
-            rest = match.group('rest')
+            rest = match.group('rest') + (' ' if pattern is TEMPLATE else '')  # the template's end closes a word
             if (NO_MODEL.match(rest) or (rel, rest.split(']')[0].strip()) == PROBE or (rel, rest.strip()) == RESUME
-                    or (rel, rest.strip()) in RESUME_TERMINAL or (rel, rest.strip()) == LIVE_CHILD):
+                    or (rel, rest.strip()) in RESUME_TERMINAL or (rel, rest.strip()) in (LIVE_CHILD, OPEN_LAUNCH, OPEN_RESUME)):
                 continue
             if pattern is COMMAND and not re.match(r"""-|['"]""", rest):
                 continue  # prose ("claude did not start"), not a command
+            if pattern is TEMPLATE:
+                start = text.rfind('\n', 0, match.start()) + 1
+                if text[start:match.start()].lstrip().startswith(('//', '*', '/*')):
+                    continue  # a comment naming the command
+                if not re.match(r"""-|['"$]""", rest):
+                    continue  # prose, not a command
             if pattern is ARGV and 'claude' not in match.group(0).lower() and rel != PROBE[0]:
                 continue  # a `program` that is no claude
             line = text.count('\n', 0, match.start()) + 1
@@ -76,8 +95,19 @@ def test_the_scan_catches_a_start_with_or_without_print():
         assert not starts('x.py', text), text
 
 
+def test_the_scan_catches_a_start_in_a_template_string():
+    # j371: JS/TS backtick template strings
+    for text in ("execSync(`claude -p ${prompt}`)", "spawn(`claude --model fable ${x}`)", "exec(`claude ${prompt}`)"):
+        assert starts('x.ts', text), text
+        assert starts('x.js', text), text
+    for text in ("// A headless `claude -p` run is screened in sessions.py", " * `claude -p` in a doc comment",
+                 "exec(`claude --help`)", "`claude did not start`"):
+        assert not starts('x.ts', text), text
+    assert not starts('x.py', "execSync(`claude -p ${prompt}`)")  # a .py backtick: docstring prose
+
+
 def test_each_resume_exception_matches_exactly_once_in_its_file():
-    for rel, rest in (RESUME, *RESUME_TERMINAL, LIVE_CHILD):
+    for rel, rest in (RESUME, *RESUME_TERMINAL, LIVE_CHILD, OPEN_LAUNCH, OPEN_RESUME):
         text = (ROOT / rel).read_text(encoding='utf-8')
         hits = [m for pattern in (ARGV, COMMAND) for m in pattern.finditer(text) if m.group('rest').strip() == rest]
         assert len(hits) == 1, f'{rel}: {len(hits)} copies of the allowed resume line'
@@ -85,10 +115,10 @@ def test_each_resume_exception_matches_exactly_once_in_its_file():
 
 def test_the_terminal_resume_exception_is_that_one_line_in_that_one_file():
     allowed = "terminal.sendText('claude --resume ' + id)"
-    assert not starts('mods/sinter-extension/extension.ts', allowed)
+    assert not starts('mods/sinter-extension/reopen.ts', allowed)
     assert starts('mods/sinter-extension/board.ts', allowed)
     for text in ("terminal.sendText('claude --resume ' + id + ' -p hi')", "terminal.sendText('claude -p ' + id)"):
-        assert starts('mods/sinter-extension/extension.ts', text), text
+        assert starts('mods/sinter-extension/reopen.ts', text), text
 
 
 def test_the_live_child_exception_keeps_no_session_persistence():
@@ -96,6 +126,17 @@ def test_the_live_child_exception_keeps_no_session_persistence():
     body = text[text.index('def child_argv('):text.index('return argv', text.index('def child_argv('))]
     assert LIVE_CHILD[1] in body and "'--no-session-persistence'" in body
     assert starts('rehearsal/stage.py', '[str(claude), ' + LIVE_CHILD[1])  # that line elsewhere still fails
+
+
+def test_open_launch_exception_with_dash_p_still_fails():
+    for rel, rest in (OPEN_LAUNCH, OPEN_RESUME):
+        assert not starts(rel, '[claude_program, ' + rest)
+        assert starts('skills/sessions/skill/sessions_open.py', '[claude_program, ' + rest)  # that line elsewhere fails
+    for text in ("[claude_program, '-p', '-n', name, '--session-id', uuid, '--model', model, '--', first_prompt]",
+                 "[claude_program, '-n', name, '--session-id', uuid, '--model', model, '-p', '--', first_prompt]",
+                 "[claude_program, '--resume', uuid, '--model', model, '-p', first_prompt]",
+                 "[claude_program, '-p', first_prompt]"):
+        assert starts(OPEN_LAUNCH[0], text), text
 
 
 def test_the_usage_probe_makes_no_model_call():

@@ -265,7 +265,7 @@ CLAUDE_VERBS = [
     ['recover-prompt', NAME],
     ['park', NAME, '--reason', 'Waits for the gun'],
     ['plan', 'add', NAME, '--count', '1', '--tasks', 'j1'],
-    ['wait', '--on', NAME, '--job', 'Fit the gun', '--then', 'Test it'],
+    # wait --on: accepted since j397 (test_wait_outside)
     ['key', NAME, 'on'],
     ['close-ask', NAME],  # final review: pinned (spec: the mod never closes an AG row)
 ]

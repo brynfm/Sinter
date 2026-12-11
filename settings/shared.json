@@ -1,7 +1,7 @@
 {
   "env": {
     "PYTHON_BASIC_REPL": "1",
-    "SINTER_FABLE_SHARE": "100",
+    "SINTER_FABLE_SHARE": "50",
     "CLAUDE_CODE_SUBAGENT_EFFORT": "high"
   },
   "attribution": {
@@ -86,6 +86,11 @@
             "type": "command",
             "command": "{python} \"{claude}/hooks/knowledge-nudge.py\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{python} \"{claude}/skills/sessions/sessions.py\" background --hook",
+            "timeout": 5
           }
         ]
       }

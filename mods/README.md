@@ -4,13 +4,22 @@ Claude Code mods for projects run with /sessions (one Claude session per part of
 handing each other work).
 
 - **guard**: refuses commands that are unsafe in a working tree several sessions share: `git add -A`, a commit
-  of the whole index, a revert that can discard another session's edits, Python started with no program. It acts
-  only in projects /sessions has set up. In every project it refuses a search over a whole drive or home folder
+  of the whole index, a revert that can discard another session's edits. These git rules act only in projects
+  /sessions has set up. In an autonomous project (its CLAUDE.md holds `## Decisions: autonomous project`) it also
+  refuses a push that skips the pre-push secret scan (`--no-verify`, `core.hooksPath`). In every project it refuses
+  Python started with no program, and a search over a whole drive or home folder
   (`find /`, `grep -r x ~`, `Get-ChildItem -Recurse C:\`, Glob or Grep there), which can run for hours and slow the
   whole machine, and says where to look instead. In every project it also refuses `claude` (with `-p` or without:
   a tool call has no terminal, so every run there is headless) without an explicit non-Fable `--model`
   (`--model opus`): run on Fable, it bills usage credits without asking. The model must be written out: a
-  `--model $VAR` is refused as unreadable. When a subagent reports, it stops any background command that agent
+  `--model $VAR` is refused as unreadable. In every project it refuses a shell command naming Claude's login file
+  (`.credentials.json`), its conversation history or `~/.claude.json`: the machine's Read deny covers only the Read
+  tool. In every project it refuses a model's write into a board's request folder
+  (`.claude/session-roles/dashboard/requests/`, by a file tool; from the shell any line naming it except one plain read,
+  optionally piped into filters), a write to Sinter's Pi budget file (`models.json` in Sinter's Pi state folder,
+  the same way) and `sessions.py pi models budget` or `apply`: only
+  you raise a paid spending cap: the board's Set cap types the command into a terminal and you press Enter, or you
+  run it in your own terminal. When a subagent reports, it stops any background command that agent
   left running. It also caps each subagent's context in every project: past 80% of the cap the agent is told its context, at the cap its tool calls are refused and it reports (option
   `agentContextCap`; a brief's `Context cap: Nk` line overrides it). After each Agent call of the main conversation
   it tells the controller when agent worktrees (`.claude/worktrees/agent-*`) have nothing unmerged, are removable,
@@ -21,17 +30,19 @@ handing each other work).
   something needs it, and writes the session board page. It also guards Fable spend: once the week's Fable use
   passes the share in `SINTER_FABLE_SHARE`, each Fable step and agent runs on Opus until the week resets; the
   session is told once and the board marks it. At a share of 100 a session someone is watching keeps Fable, and
-  Claude Code asks before it spends extra usage. In an autonomous project it also runs each key session's main loop
-  on Fable while the share allows (`sessions.py key` shows or changes which sessions are key; your own terminal
-  can always change a flag, a session only in an autonomous project: the coordinator for another session, a lead
-  for the coordinator); the board marks them and notes when use is ahead of an even pace, which changes nothing.
+  Claude Code asks before it spends extra usage. Key sessions' main loop keeps the session's own model (`sessions.py key` shows or changes which
+  sessions are key; your own terminal can always change a flag, a session only in an autonomous project: the
+  coordinator for another session, a lead for the coordinator); the board notes when use is ahead of an even pace,
+  which changes nothing.
   Without this mod the main loop keeps the session's own model; on a plan with no Fable window there is no effect.
 - **screen-share**: screen-share mode, for every project, off by default. `/screen-share` (or `on`, `off`) hides
   personal and secret text in what Claude Code draws, in every session on the computer; the model still reads
   everything. See "Screen share" below.
 - **sinter-extension**: one VS Code extension, `sinter.sinter`: the session board in the secondary side bar, and Sinter, a
   colour theme in the board's palette, with JetBrains Mono. It runs where Claude Code runs (on a remote host,
-  there); the fonts go where VS Code runs.
+  there); the fonts go where VS Code runs. The board is one page, `<project>/.claude/session-roles/dashboard/index.html`
+  (workspace style: the folder's), written by the coordinator: VS Code shows it in Sinter's side bar; elsewhere (a
+  terminal, the desktop app's Code tab) open it in a browser; Claude Code on the web has none; never build another.
 
 ## Needs
 
@@ -195,7 +206,9 @@ again.
 ## The look
 
 The extension brings **Sinter**, a colour theme in the board's palette, and the installer puts JetBrains Mono
-(SIL Open Font License 1.1, `sinter-extension/fonts/OFL.txt`) in your user font folder. VS Code hands its
+(SIL Open Font License 1.1, `sinter-extension/fonts/OFL.txt`) in your user font folder. The board and roadmap
+pages in Sinter Dark and Sinter Light read in Inter (same licence, `sinter-extension/fonts/Inter-OFL.txt`), from a
+copy beside the pages when it is not installed; counts and status words stay in JetBrains Mono. VS Code hands its
 theme colours to the Claude chat too, so the sessions take the board's look; Claude's own orange accents, spacing and
 code colours stay. The first time it runs on a machine it sets itself in VS Code's user settings there (`LOOK` in
 `sinter-extension/look.ts`): the theme, and the two `chat.*` font settings, since the Claude chat reads its fonts only
@@ -212,12 +225,18 @@ changes. Dim text stays readable on a poor screen: `sinter-extension/test/contra
 colour to a contrast floor against the ground it sits on, and `sinter-extension/test/tokens.test.js` does the same for
 the two pages (a disabled control is the one exception). To change a colour, edit `build/palette.json` and run
 `python build/make_themes.py`: it writes the three theme files, the colour block at the top of each page's
-`style.css`, and the same block in the board view's waiting note (`sinter-extension/extension.ts`: build after it).
+`style.css`, and the same block in the board view's waiting note (`sinter-extension/waiting.ts`: build after it).
 
 ## Updating
 
 A machine with an older install runs `python sinter.py migrate` (plan, then `--apply`) before reinstalling the mods:
 `../INSTALL.md`, "A machine with an older install".
+
+Third-party copies, for whoever maintains Sinter: a machine whose policy blocks marketplaces takes the plugins' skills
+as copies in `third-party/` (`../INSTALL.md` step 5). Refresh them where the plugins are installed with `sinter.py
+copy-plugins`, then commit `third-party/`. `sinter.py packs` says whether every copy in `third-party/` (plugin copies
+and the GitHub ones: mattpocock, cloudflare, humanizer) is still its source's current text; install reminds when that
+check is a week old or found one behind.
 
 A marketplace added from a folder is read from the folder itself: replace or edit the folder, then
 `/reload-plugins`. For the extension, run `python sinter-extension/install.py` again; for /sessions, its `install.py`.

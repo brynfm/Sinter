@@ -6,6 +6,8 @@
 
 <One paragraph: what it does, who uses it, the smallest thing the user can try. Source: `docs/design/design.md`.>
 
+Confidential paths (kept out of git; prompts, notes and shared text cite them, never their content): <the gitignored paths, or delete this line>.
+
 ## Names
 
 - Code name: `<code name>`. Used for the folder, repo, packages, modules, executables, file names, env vars `<CODE>_...`, config keys, data folders, session names.

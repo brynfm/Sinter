@@ -43,12 +43,15 @@ RUN = re.compile(r'(j[1-9][0-9]*)-([1-9][0-9]*)')
 MODELS_FILE = 'models.json'
 LEDGER_FILE = 'ledger.jsonl'
 LOCK_FILE = 'start.lock'
+MODELS_LOCK_FILE = 'models.lock'
 RUNS_FOLDER = 'runs'
 ENDED_STATES = ('done', 'failed', 'stopped', 'over-budget')
 RUNNER_GONE = 'runner gone'
 RUNNER_NEVER_STARTED = 'the runner never started'
+PRIVATE_FAILED, PRIVATE_STOPPED = 'worker-failed', 'stopped'  # sessions_pi_private REASONS values (ended_reason)
 RUNNER_START_SECONDS = 60  # a launched run whose runner wrote no pid by then failed to start (setup errors go nowhere)
 START_WAIT_SECONDS = 5.0  # another pi command starting a run: waited this long, then START_BUSY
+MODELS_WAIT_SECONDS = 3.0  # another models.json writer: waited this long, then MODELS_BUSY (holds never probe)
 LOCK_PAUSE_SECONDS = 0.05
 RELEASE_RETRIES = 40  # x LOCK_PAUSE_SECONDS = 2 s: a waiter's read holds the file open only for a moment
 FORCED_POLL_SECONDS = 0.1  # end_run_forced: how often its bounded wait reads the killed run's record
@@ -61,6 +64,7 @@ FALLBACK_COMMIT_EMAIL = 'pi-worker@localhost'
 MODELS_DAMAGED = '{path} cannot be read ({detail}): fix it, or move it aside to start an empty model list.'
 MODELS_NOT_SAVED = 'Not saved: {detail}. {path} is unchanged.'
 START_BUSY = 'Another pi command is starting a run ({holder}): run again when it ends. Its lock: {path}.'
+MODELS_BUSY = 'Another pi command is changing models.json ({holder}): run again when it ends. Its lock: {path}.'
 
 def commit_identity(record: Mapping[str, Any]) -> tuple[str, str]:
     """(name, email) a run's commits carry: its record's commitName / commitEmail, the fallback for a record without."""
@@ -514,6 +518,15 @@ def start_lock(state: Path, now: datetime) -> Iterator[None]:
         yield
 
 
+@contextlib.contextmanager
+def models_lock(state: Path, now: datetime) -> Iterator[None]:
+    """{pi_state}/models.lock held for a models.json writer's reload + change + save (j423), so no writer saves over
+    another's change: waited MODELS_WAIT_SECONDS, then Refusal(MODELS_BUSY). Never held across a probe of Pi or a
+    server. Readers take none: the save is atomic."""
+    with pi_file_lock(state / MODELS_LOCK_FILE, now, MODELS_BUSY, MODELS_WAIT_SECONDS):
+        yield
+
+
 # -- run records ------------------------------------------------------------------------------------
 
 
@@ -685,10 +698,21 @@ def provider_spend(state: Path, provider: str, now: datetime, views: list[RunVie
                        if view.run not in ended and view.record.get('provider') == provider)
 
 
+def ended_reason(record: Mapping[str, Any], reason: str, stop: bool = False) -> str:
+    """The reason an end writes: a private record's is a sessions_pi_private REASONS value only (D23), any other text
+    mapped (`stop` -> `stopped`, else `worker-failed`); any other record's unchanged."""
+    if not record.get('private'):
+        return reason
+    import sessions_pi_private  # lazy: it imports this module
+    if reason in sessions_pi_private.REASONS:
+        return reason
+    return PRIVATE_STOPPED if stop else PRIVATE_FAILED
+
+
 def reconcile(state: Path, now: datetime) -> list[str]:
     """End lines for runs whose process is gone and that have none (spec D2 p-I3), under the start lock: status
-    `stopped`, reason `runner gone`, at the recorded cost; a record that already says how it ended keeps that. The
-    record is marked too. Returns the runs ended here."""
+    `stopped`, reason `runner gone` (private record: ended_reason), at the recorded cost; a record that already says
+    how it ended keeps that. The record is marked too. Returns the runs ended here."""
     done: list[str] = []
     with start_lock(state, now):
         ended = _ended(read_ledger(state))
@@ -699,7 +723,8 @@ def reconcile(state: Path, now: datetime) -> list[str]:
             finished = record.get('state') in ENDED_STATES
             unstarted = record.get('state') == 'starting'  # its runner never wrote its pid
             status = record['state'] if finished else 'failed' if unstarted else 'stopped'
-            reason = record.get('reason', '') if finished else RUNNER_NEVER_STARTED if unstarted else RUNNER_GONE
+            reason = ended_reason(record, record.get('reason', '') if finished else RUNNER_NEVER_STARTED if unstarted
+                                  else RUNNER_GONE)
             at = record['ended'] if finished and _month_of(record.get('ended')) is not None else _stamp(now)  # M2.3
             append_ledger(state, {'kind': 'end', 'run': view.run, 'job': record.get('job'),
                                   'project': record.get('project'), 'model': record.get('model'),
@@ -731,7 +756,8 @@ def end_run_forced(state: Path, run: str, now: datetime, outcome: str, reason: s
         return False
     with start_lock(state, now):
         if current is not None and current.record.get('state') not in ENDED_STATES:
-            write_record(state, run, {**current.record, 'state': outcome, 'reason': reason,
+            write_record(state, run, {**current.record, 'state': outcome,
+                                      'reason': ended_reason(current.record, reason, stop=True),
                                       'ended': now.astimezone(timezone.utc).isoformat()})
         reconcile(state, now)
     return True

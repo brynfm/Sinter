@@ -51,43 +51,60 @@ const coordinatorRow = (board: Board, query: string): HTMLElement | null => {
         fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))))
 }
 
-// ---- Antigravity chats (sessions.py board --json `antigravity[]`): shown, never counted, never acted on ---------------
+// ---- Antigravity chats and Pi sessions (board --json `antigravity[]`, `piSessions[]`): shown, never acted on; -------
+// a place they hold comes from sessions.py (placeHolders), never counted here.
 
-// Who holds a place, one `name: why` line each: the sessions, then the Antigravity chats (never a clickable id).
+// Who holds a place, one `name: why` line each: the sessions, then the Antigravity chats, then the Pi sessions (never a
+// clickable id).
 const placeHolders = (board: Board): string => [
   ...board.sessions.filter(s => s.place).map(s => `${nameOf(s)}: ${placeWhy(s).replace(/^holds a place: /, '')}`),
   ...(board.antigravity || []).filter(r => r.place).map(r => `${r.name} (Antigravity): ${r.place}`),
+  ...(board.piSessions || []).filter(r => r.place).map(r => `${r.name} (Pi): ${r.place}`),
 ].join('\n')
 
 // One row per chat the filter keeps. state: quiet <age> (set by quietSeconds) over never seen over busy or idle; the
 // status is the board's own quoted text, shown as it came. A missing quietSeconds or a missing or bad seenAt reads
 // as not quiet / never seen, never NaN (j215 B4-M3).
 type AgEntry = { name: string; id: string; state: { text: string; tone: string }; status: string; open: number; place: string; title: string }
-const agEntries = (board: Board | null | undefined, query: string): AgEntry[] => {
+const outsideKept = <R extends AgBoardRow>(rows: R[] | null | undefined, query: string): R[] => {
   const q = String(query || '').trim().toLowerCase()
-  return ((board && board.antigravity) || [])
-    .filter(r => !q || r.name.toLowerCase().includes(q) || (r.status || '').toLowerCase().includes(q))
-    .map(r => {
-      const seen = ms(r.seenAt)
-      const quiet = Number.isFinite(r.quietSeconds) ? r.quietSeconds as number : null
-      return { name: r.name, id: r.id,
-        state: quiet !== null ? { text: `quiet ${span(quiet / 60)}`, tone: 'warn' }
-          : !Number.isFinite(seen) ? { text: 'never seen', tone: '' } : { text: r.busy ? 'busy' : 'idle', tone: r.busy ? 'on' : '' },
-        status: r.status || 'No status.', open: r.open, place: r.place ? `holds a place: ${r.place}` : '',
-        title: Number.isFinite(seen) ? `Seen ${clockOf(seen)}` : 'Never seen' }
-    })
+  return (rows || []).filter(r => !q || r.name.toLowerCase().includes(q) || (r.status || '').toLowerCase().includes(q))
 }
-// The Antigravity group: names are plain text, no open, term or other control; null when the board has none.
-const agBlock = (board: Board | null | undefined, query: string): HTMLElement | null => {
-  const rows = agEntries(board, query)
+const outsideEntry = (r: AgBoardRow): AgEntry => {
+  const seen = ms(r.seenAt)
+  const quiet = Number.isFinite(r.quietSeconds) ? r.quietSeconds as number : null
+  return { name: r.name, id: r.id,
+    state: quiet !== null ? { text: `quiet ${span(quiet / 60)}`, tone: 'warn' }
+      : !Number.isFinite(seen) ? { text: 'never seen', tone: '' } : { text: r.busy ? 'busy' : 'idle', tone: r.busy ? 'on' : '' },
+    status: r.status || 'No status.', open: r.open, place: r.place ? `holds a place: ${r.place}` : '',
+    title: Number.isFinite(seen) ? `Seen ${clockOf(seen)}` : 'Never seen' }
+}
+const agEntries = (board: Board | null | undefined, query: string): AgEntry[] => outsideKept(board && board.antigravity, query).map(outsideEntry)
+
+// A Pi session's row (j381): an Antigravity row's fields + the model as the board quoted it, today's cost in USD ('' when
+// the state keeps none) and the no-extension mark (Pi spec D5), as the text board shows them.
+type PiEntry = AgEntry & { model: string; cost: string; noExtension: boolean }
+const NO_EXTENSION_TEXT = '(no extension: restart Pi)'
+const piEntries = (board: Board | null | undefined, query: string): PiEntry[] =>
+  outsideKept(board && board.piSessions, query).map(r => ({ ...outsideEntry(r), model: r.model || '',
+    cost: Number.isFinite(r.costToday) ? `${(r.costToday as number).toFixed(2)} USD today` : '', noExtension: Boolean(r.noExtension) }))
+
+// A group of outside rows: names are plain text, no open, term or other control.
+const outsideGroup = (title: string, kind: string, rows: (AgEntry & { model?: string; cost?: string; noExtension?: boolean })[]): HTMLElement | null => {
   if (!rows.length) return null
   return h('div.group', {},
-    h('h3.group-title', {}, 'Antigravity ', h('span.count', {}, String(rows.length))),
-    h('ul.group-rows', {}, rows.map(r => h('li.row.antigravity', {},
+    h('h3.group-title', {}, `${title} `, h('span.count', {}, String(rows.length))),
+    h('ul.group-rows', {}, rows.map(r => h(`li.row.${kind}`, {},
       h('div.row-top.wraps', {}, h('span.name', {}, r.name), h(`span.state${r.state.tone ? `.${r.state.tone}` : ''}`, { title: r.title }, r.state.text),
-        r.open ? h('span.dim', {}, `${r.open} open`) : null, r.place ? h('span.dim', {}, r.place) : null),
+        r.noExtension ? h('span.state.warn', {}, NO_EXTENSION_TEXT) : null,
+        r.open ? h('span.dim', {}, `${r.open} open`) : null, r.place ? h('span.dim', {}, r.place) : null,
+        r.model ? h('span.dim', {}, `model ${r.model}`) : null, r.cost ? h('span.dim', {}, r.cost) : null),
       h('div.muted', {}, r.status)))))
 }
+// The Antigravity group; null when the board has none.
+const agBlock = (board: Board | null | undefined, query: string): HTMLElement | null => outsideGroup('Antigravity', 'antigravity', agEntries(board, query))
+// The Pi group, under it (j381); null when the board has none or is older data without `piSessions`.
+const piBlock = (board: Board | null | undefined, query: string): HTMLElement | null => outsideGroup('Pi', 'pi', piEntries(board, query))
 
 // A name and its term as one item of the row, so the row lays out as it did with the name alone.
 const withTerm = (name: HTMLElement, term: HTMLElement | null): HTMLElement => (term ? h('span.who', {}, name, term) : name)
@@ -163,26 +180,70 @@ const canCloseSpan = (s: BoardSession): HTMLElement | null => {
 
 // `showSpace`: the activity view on a board with spaces tags each row with its space, first on the meta line: beside
 // the name it cost the name its last letters at side-bar width. A one-line asleep row carries none.
-const sessionRow = (s: BoardSession, board: Board, changed: Set<string>, showSpace = false): HTMLElement => {
+// j404: a session the coordinator opened (`parent`) lists right after its parent, indented by depth. Rows nest within
+// one list: a parent not in it (the coordinator is the header, a filter dropped it) leaves the child at top level, and
+// a did-not-start row is never a child. `root`: the top row of its family, whose kind or space places the family.
+type NestItem = { id: string; parent?: string | null; opened?: string | null }
+type NestedRow<T> = { item: T; depth: number; root: T }
+const nestRows = <T extends NestItem>(items: T[]): NestedRow<T>[] => {
+  const listed = new Set(items.map(i => i.id))
+  const nests = (i: T): boolean => Boolean(i.parent) && i.opened !== 'did not start' && i.parent !== i.id && listed.has(i.parent as string)
+  const kids = new Map<string, T[]>()
+  for (const i of items) if (nests(i)) kids.set(i.parent as string, [...(kids.get(i.parent as string) ?? []), i])
+  const out: NestedRow<T>[] = []
+  const seen = new Set<string>()
+  const walk = (i: T, depth: number, root: T): void => {
+    if (seen.has(i.id)) return
+    seen.add(i.id)
+    out.push({ item: i, depth, root })
+    for (const kid of kids.get(i.id) ?? []) walk(kid, depth + 1, root)
+  }
+  for (const i of items) if (!nests(i)) walk(i, 0, i)
+  for (const i of items) walk(i, 0, i) // a cycle of parents: no root above it, still drawn
+  return out
+}
+// The kind group's rows: every family whose top row is of `kind`, a child under its parent even when its own kind differs.
+const groupNested = (list: BoardSession[], kind: Kind): NestedRow<BoardSession>[] => nestRows(list).filter(r => kindOf(r.root) === kind)
+// The space group's rows, running and closed together: a child nests under its parent whether or not the parent runs.
+const spaceRows = (g: SpaceGroup): { item: BoardSession | BoardGone; depth: number; running: boolean }[] => {
+  const runningIds = new Set(g.running.map(s => s.id))
+  return nestRows<BoardSession | BoardGone>([...g.running, ...g.gone]).map(r => ({ item: r.item, depth: r.depth, running: runningIds.has(r.item.id) }))
+}
+// The parent's name when the parent's row is in the other list (running vs closed), so the child cannot nest under
+// it: its row says `under <name>`. Null for no parent, one in the same list or missing (the coordinator), itself, or a
+// did-not-start row (never under anyone).
+const otherParent = (item: { id: string; parent?: string | null; opened?: string | null }, board: { sessions: BoardSession[]; notRunning?: BoardGone[] }): string | null => {
+  if (!item.parent || item.parent === item.id || item.opened === 'did not start') return null
+  const running = board.sessions.some(s => s.id === item.id)
+  const [other, same] = running ? [board.notRunning ?? [], board.sessions] : [board.sessions, board.notRunning ?? []]
+  const parent = other.find(p => p.id === item.parent)
+  if (!parent || same.some(p => p.id === item.parent)) return null
+  return parent.name || String(parent.id).slice(0, 8)
+}
+const underMark = (under: string | null): HTMLElement | null => under ? h('span.dim', { title: 'The session that opened it is listed apart' }, ` under ${under}`) : null
+// The row's class suffix for its depth (style.css `.nested.depth-N`); none at top level.
+const nestedClass = (depth: number): string => depth > 0 ? `.nested.depth-${Math.min(depth, 4)}` : ''
+
+const sessionRow = (s: BoardSession, board: Board, changed: Set<string>, showSpace = false, depth = 0, under: string | null = null): HTMLElement => {
   const kind = kindOf(s)
   const st = stateText(s, board)
   const sleeping = asleep(s, board) && !needsYou(s)
   const folded = !sleeping && !openRows.has(s.id)
   const park = parkText(s)
-  const classes = `li.row.${kind}${sleeping ? '.asleep' : ''}${needsYou(s) ? '.needs' : ''}${changed.has(s.id) ? '.changed' : ''}${folded ? '.folded' : ''}${park !== null ? '.parked' : ''}`
+  const classes = `li.row.${kind}${sleeping ? '.asleep' : ''}${needsYou(s) ? '.needs' : ''}${changed.has(s.id) ? '.changed' : ''}${folded ? '.folded' : ''}${park !== null ? '.parked' : ''}${nestedClass(depth)}`
   const state = h(`span.state${st.tone ? `.${st.tone}` : ''}`, { title: s.unverified ? 'Its process could not be checked' : null }, st.text)
   // The name is never cut (j373, user 2026-10-20: at side-bar width it went first): its own line, the controls below;
   // an asleep row stays one line while it fits and wraps the rest below the name when it does not.
   if (sleeping)
     return h(classes, { id: `row-${s.id}`, title: s.status ? s.status.doing : '' },
-      h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name),
+      h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name), underMark(under),
         park !== null ? h('span.counts', { title: park }, 'parked') : null,
         state, unseenSpan(s), canCloseSpan(s), termControl(board, s.id)))
   const counts = folded ? foldedCounts(s) : []
   const fold = h('button.ctl.fold', { type: 'button', 'aria-expanded': String(!folded),
     title: folded ? 'Show all of it' : 'Fold it to a few lines', onclick: e => { e.stopPropagation(); toggleRow(s.id) } },
     foldMark(!folded))
-  const top = [h('div.row-name', {}, sessionLink(s.id, nameOf(s), s.name)),
+  const top = [h('div.row-name', {}, sessionLink(s.id, nameOf(s), s.name), underMark(under)),
     h('div.row-top', {}, fold, counts.length ? h('span.counts', {}, counts.join(' · ')) : null, state, unseenSpan(s),
       canCloseSpan(s), termControl(board, s.id))]
 
@@ -338,16 +399,25 @@ const writeFolded = (folded: Set<string>): void => {
 // (its markup as before spaces), `li.row.gone` inside a space.
 // The Not running fold's summary (j105 D9); none closed: no text, and the fold is hidden. `holding`: how many hold
 // open or queued work, so the shut fold says what waits inside it (D8).
-const goneSummary = (count: number, holding: number): string =>
-  count > 0 ? `Not running ${count}${holding > 0 ? `, ${holding} ${holding === 1 ? 'holds' : 'hold'} work` : ''}` : ''
+// `didNotStart` (j404): opened sessions that never started count apart, not in `count`.
+const goneSummary = (count: number, holding: number, didNotStart = 0): string => {
+  if (count <= 0 && didNotStart <= 0) return ''
+  return [count > 0 ? `Not running ${count}` : 'Not running', didNotStart > 0 ? `${didNotStart} did not start` : '',
+    holding > 0 ? `${holding} ${holding === 1 ? 'holds' : 'hold'} work` : ''].filter(Boolean).join(', ')
+}
 // A closed session whose transcript is gone (j157): nothing to reopen; the marker says why and the way out.
-const goneMark = (g: BoardGone): { text: string; title: string } | null => g.transcriptGone
+// j404: an opened session that did not start has no conversation to reopen: it says so and what clears it (`forget`).
+const goneMark = (g: BoardGone): { text: string; title: string; forget?: string } | null => g.opened === 'did not start'
+  ? { text: 'did not start', forget: `forget ${g.name || String(g.id).slice(0, 8)}`,
+      title: 'It never started. The row stays until it is forgotten: sessions.py forget.' }
+  : g.transcriptGone
   ? { text: 'transcript gone',
       title: `Its conversation file is gone: sessions.py recover-prompt "${g.name || String(g.id).slice(0, 8)}" rebuilds a starting prompt, or forget it.` }
   : null
-const goneRow = (g: BoardGone, tag = 'li'): HTMLElement => { const mark = goneMark(g); return h(tag, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`),
+const goneRow = (g: BoardGone, tag = 'li', depth = 0, under: string | null = null): HTMLElement => { const mark = goneMark(g); return h(`${tag}${nestedClass(depth)}`, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`), underMark(under),
   mark ? h('span.dim', { title: mark.title }, ` ${mark.text} `) : null,
-  vscode && !mark ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
+  mark && mark.forget ? h('span.dim', { title: mark.title }, `${mark.forget} `) : null,
+  vscode && !mark ? h('button.ctl.reopen', { type: 'button', title: reopenTitle(g.terminalTab),
     onclick: () => vscode.postMessage({ type: 'reopen', id: g.id }) }, 'reopen') : null,
   g.open ? h('span.warn', {}, `${g.open} open `) : null,
   g.queued ? h('span.warn', {}, `${g.queued} queued `) : null,
@@ -369,7 +439,9 @@ const spaceGroup = (g: SpaceGroup, board: Board, changed: Set<string>): HTMLElem
       h('button.ctl.fold', { type: 'button', 'aria-expanded': String(open), title: open ? 'Fold this space' : 'Unfold this space',
         onclick: toggle }, foldMark(open)), ' ', g.name, ' ', h('span.count', {}, String(g.running.length)),
       g.needs ? h('span.warn', {}, ` ${g.needs} need${g.needs === 1 ? 's' : ''} you`) : null),
-    open ? h('ul.group-rows', {}, [...g.running.map(s => sessionRow(s, board, changed)), ...g.gone.map(x => goneRow(x, 'li.row.gone'))]) : null)
+    open ? h('ul.group-rows', {}, spaceRows(g).map(r => r.running
+      ? sessionRow(r.item as BoardSession, board, changed, false, r.depth, r.depth ? null : otherParent(r.item, board))
+      : goneRow(r.item as BoardGone, 'li.row.gone', r.depth, r.depth ? null : otherParent(r.item, board)))) : null)
 }
 
 // The two views as a pair of switches; drawn only when the board has spaces.
@@ -396,18 +468,19 @@ const renderSessions = (whole: Board | null | undefined, changed: Set<string>): 
   const quiet = tabs ? h('p.muted.empty-tabs', {}, tabs) : null
   const co = coordinatorRow(whole, filterText)
   const ag = agBlock(whole, filterText)
+  const pi = piBlock(whole, filterText)
   if (view === 'space' && bySpace)
-    return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : h('p.nothing', {}, none), ag, quiet)
+    return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : h('p.nothing', {}, none), ag, pi, quiet)
   const list = sorted(board)
   const out: HTMLElement[] = []
   for (const group of GROUPS) {
-    const members = list.filter(s => kindOf(s) === group.kind)
+    const members = groupNested(list, group.kind)
     if (!members.length) continue
     out.push(h('div.group', {},
       h('h3.group-title', {}, group.title, ' ', h('span.count', {}, String(members.length))),
-      h('ul.group-rows', {}, members.map(s => sessionRow(s, board, changed, Boolean(bySpace))))))
+      h('ul.group-rows', {}, members.map(r => sessionRow(r.item, board, changed, Boolean(bySpace), r.depth, r.depth ? null : otherParent(r.item, board))))))
   }
-  fill(groups, switcher, co, out.length ? out : h('p.nothing', {}, none), ag, quiet)
+  fill(groups, switcher, co, out.length ? out : h('p.nothing', {}, none), ag, pi, quiet)
 }
 
 // What a session is doing, as one string: a change in it flashes the row when new data comes.

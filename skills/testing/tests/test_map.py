@@ -124,6 +124,30 @@ def test_a_target_reading_nothing_is_refused(repo, simple_map):
     assert testing.load_config(repo.path).target('a').inputs == ('conftest.py',)
 
 
+def test_an_always_target_defaults_to_every_path_and_refuses_tier_full_and_fallback(repo, simple_map):
+    """j294: `always: true` runs on every change its paths match (default `**`); tier full and fallback contradict it."""
+    data = simple_map()
+    data['targets'].append({'name': 'scan', 'command': ['{python}', '-c', 'pass'], 'always': True})
+    repo.write_map(data)
+    scan = testing.load_config(repo.path).target('scan')
+    assert scan.always is True and scan.paths == ('**',) and scan.inputs == ('**',)
+    assert testing.load_config(repo.path).target('a').always is False
+    for extra, reason in (({'tier': 'full'}, 'tier full never does'), ({'fallback': True}, 'fallback')):
+        broken = copy.deepcopy(data)
+        broken['targets'][-1].update(extra)
+        repo.write_map(broken)
+        with pytest.raises(testing.ConfigError, match=reason):
+            testing.load_config(repo.path)
+    data['targets'][-1]['always'] = 'yes'
+    repo.write_map(data)
+    with pytest.raises(testing.ConfigError, match='must be true or false'):
+        testing.load_config(repo.path)
+    del data['targets'][-1]['always']  # paths stays required without always
+    repo.write_map(data)
+    with pytest.raises(testing.ConfigError, match='paths is required'):
+        testing.load_config(repo.path)
+
+
 def test_full_covers_resolved(repo, simple_map):
     repo.write_map(simple_map(full={'budget_minutes': 5, 'command': ['{python}', '-c', 'pass'], 'covers': 'all'}))
     assert testing.load_config(repo.path).full.covers == ('a', 'b')
@@ -353,6 +377,19 @@ def test_check_map_clean_exits_0(repo, simple_map):
     assert 'a 2' in result.out
     sub = repo.cli('check-map', cwd=repo.path / 'a')
     assert sub.code == 0 and 'unmatched 0' in sub.out
+
+
+def test_check_map_keeps_unmatched_beside_an_always_target(repo, simple_map):
+    """j294: an always `**` target maps no path: check-map still lists the unmatched file and names it apart."""
+    _mapped_repo(repo, simple_map)
+    data = simple_map()
+    data['targets'].append({'name': 'scan', 'command': ['{python}', '-c', 'pass'], 'always': True})
+    repo.write_map(data)
+    repo.write('loose.txt')
+    repo.commit()
+    result = repo.cli('check-map')
+    assert result.code == 1 and 'unmatched 1' in result.out and 'loose.txt' in result.out, result.out
+    assert 'scan 0' in result.out and ['always', 'scan'] in [line.split()[:2] for line in result.out.splitlines()], result.out
 
 
 def test_check_map_names_targets_run_beside_the_full_command(repo, simple_map):

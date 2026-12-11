@@ -23,7 +23,11 @@ over-budget or slower runs it names). The testing role runs it; fixes what it ow
 9. Line endings: `git ls-files --eol | grep i/crlf` -> any hit: `git add --renormalize .` on those paths, commit by
    pathspec (a CRLF blob in the index hashes differently from the worktree: reuse misses).
 10. Tests' leftovers: the temp folder grows run by run -> the gate's run folder (adopt step 6), the helper to its owner.
-11. `testing.py checked`: records the check, clears CHECK DUE.
+11. Escapes: `python "${CLAUDE_SKILL_DIR}/testing.py" escapes` (fixes to landed work per month, by the stage that
+   should have caught them). A stage with 2+ in a month -> one proposed change to that stage (brief, prompt, gate)
+   sent to its owner (`/sessions`), never applied by the check. 0 over the window while commits land -> say so in
+   one line.
+12. `testing.py checked`: records the check, clears CHECK DUE.
 
 Shared tree (several sessions, one working tree):
 - A gate script edit is live for every session at once, and content ids hash the working tree: another session's run

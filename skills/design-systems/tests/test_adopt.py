@@ -56,13 +56,16 @@ def test_apply_copies_records_and_writes_the_line(tmp_path, env, shipped, shippe
     expected = {'assets/tokens.css': 'build/tokens.css', 'design_tokens.py': 'build/design_tokens.py',
                 'assets/fonts/JetBrainsMono-Regular.ttf': 'fonts/JetBrainsMono-Regular.ttf',
                 'assets/fonts/JetBrainsMono-Bold.ttf': 'fonts/JetBrainsMono-Bold.ttf',
-                'assets/fonts/OFL.txt': 'fonts/OFL.txt'}
+                'assets/fonts/OFL.txt': 'fonts/OFL.txt',
+                'assets/fonts/Inter-Regular.ttf': 'fonts/Inter-Regular.ttf',
+                'assets/fonts/Inter-SemiBold.ttf': 'fonts/Inter-SemiBold.ttf',
+                'assets/fonts/Inter-OFL.txt': 'fonts/Inter-OFL.txt'}
     for path, origin in expected.items():
         assert (project / path).read_bytes() == (source / origin).read_bytes(), path
     record = record_of(project)
     assert (record['name'], record['version'], record['source'], record['adopted']) == (
         'sinter', shipped_version, 'shipped', '2026-12-03')
-    assert len(record['files']) == 5
+    assert len(record['files']) == 8
     assert [entry['path'] for entry in record['files']] == sorted(expected)
     assert {entry['path']: entry['from'] for entry in record['files']} == expected
     assert {entry['path']: entry['platform'] for entry in record['files']}['design_tokens.py'] == 'python'

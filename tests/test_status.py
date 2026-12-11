@@ -79,21 +79,57 @@ def test_not_installed_says_how_to_start(tmp_path):
     assert 'install --machine NAME' in World(tmp_path).run('status')[1]
 
 
+# The hook gives its notice check 1 s (BUDGET_SECONDS): a Python start on a loaded machine (CPU 95%, compile, AV scan)
+# can pass it, and no line prints (j330/j332). This loader lifts that budget only; tests assert output, not speed.
+# -I keeps cwd off sys.path, as running the hook as a script does: a planted json.py in cwd must still not run.
+NOTICE_LOADER = ('import importlib.util, sys\n'
+                 'spec = importlib.util.spec_from_file_location("sinter_notice_hook", sys.argv[1])\n'
+                 'hook = importlib.util.module_from_spec(spec)\n'
+                 'spec.loader.exec_module(hook)\n'
+                 'hook.BUDGET_SECONDS = 25\n'
+                 'sys.exit(hook.main())\n')
+
+
+def run_notice_hook(env, cwd, payload=b'{}'):
+    return subprocess.run([sys.executable, '-I', '-c', NOTICE_LOADER, str(ROOT / 'hooks' / 'sinter-notice.py')],
+                          input=payload, capture_output=True, env=env, cwd=cwd, timeout=60)
+
+
 def test_the_notice_hook_prints_brief_and_nothing_when_clean(tmp_path):
     world = World(tmp_path)
     # The hook runs the installed copy of sinterlib: the fake Sinter folder needs the real one at install.
     shutil.copytree(ROOT / 'sinterlib', world.sinter / 'sinterlib', ignore=shutil.ignore_patterns('__pycache__'))
     installed(world)
     env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
-    hook = ROOT / 'hooks' / 'sinter-notice.py'
     cwd = world.home / 'elsewhere'  # under home: the walk stops inside tmp
     cwd.mkdir()
-    (cwd / 'file.txt').write_text('x')  # non-git, not empty: no nudge
-    done = subprocess.run([sys.executable, str(hook)], input=b'{}', capture_output=True, env=env, cwd=cwd, timeout=30)
+    (cwd / '.git').mkdir()
+    (cwd / '.sinter').mkdir()  # a git tree with a marker: no nudge
+    done = run_notice_hook(env, cwd)
     assert done.returncode == 0 and done.stdout == b''
     world.live_file('skills/other/SKILL.md', 'O')
-    done = subprocess.run([sys.executable, str(hook)], input=b'{}', capture_output=True, env=env, cwd=cwd, timeout=30)
+    done = run_notice_hook(env, cwd)
     assert done.stdout.decode().startswith('Sinter: 1 here but unknown to Sinter')
+
+
+def test_the_notice_hook_tests_survive_a_slow_notice(tmp_path):
+    # j332: a notice check slower than the hook's 1 s budget (a loaded machine: compile, AV scan) still prints its line
+    # through run_notice_hook; a plain script run of the same world prints nothing (the flake's exact output).
+    world = World(tmp_path)
+    shutil.copytree(ROOT / 'sinterlib', world.sinter / 'sinterlib', ignore=shutil.ignore_patterns('__pycache__'))
+    installed(world)
+    notice = world.claude / 'sinter/notice/sinterlib/notice.py'
+    notice.write_text('import time\ntime.sleep(1.5)\n' + notice.read_text(encoding='utf-8'), encoding='utf-8')
+    env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
+    cwd = world.home / 'elsewhere'
+    cwd.mkdir()
+    (cwd / '.git').mkdir()
+    (cwd / '.sinter').mkdir()
+    plain = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'sinter-notice.py')], input=b'{}', capture_output=True,
+                           env=env, cwd=cwd, timeout=30)
+    assert (plain.returncode, plain.stdout) == (0, b'')  # over budget: the hook gives up quietly
+    done = run_notice_hook(env, cwd)
+    assert done.stdout.decode().startswith('Sinter: '), done.stdout + done.stderr  # the planted edit counts as here
 
 
 def test_the_notice_hook_runs_nothing_from_the_sinter_folder(tmp_path):
@@ -108,17 +144,7 @@ def test_the_notice_hook_runs_nothing_from_the_sinter_folder(tmp_path):
                     'json.py', 're.py', 'hashlib.py'):
         (world.sinter / planted).write_text(payload, encoding='utf-8')
     env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
-    # The hook gives its notice check 1 s (BUDGET_SECONDS): a Python start on a loaded machine (CPU 95%) can pass it,
-    # and no line prints. The loader below lifts that budget only. -I keeps cwd off sys.path, as running the hook as
-    # a script does: a planted json.py in cwd must still not run.
-    loader = ('import importlib.util, sys\n'
-              'spec = importlib.util.spec_from_file_location("sinter_notice_hook", sys.argv[1])\n'
-              'hook = importlib.util.module_from_spec(spec)\n'
-              'spec.loader.exec_module(hook)\n'
-              'hook.BUDGET_SECONDS = 25\n'
-              'sys.exit(hook.main())\n')
-    done = subprocess.run([sys.executable, '-I', '-c', loader, str(ROOT / 'hooks' / 'sinter-notice.py')], input=b'{}',
-                          capture_output=True, env=env, cwd=world.sinter, timeout=60)
+    done = run_notice_hook(env, world.sinter)
     assert not marker.exists()
     assert done.stdout.decode().startswith('Sinter: '), done.stdout + done.stderr  # planted files count as newer in Sinter: the check still ran
 
@@ -129,7 +155,8 @@ def test_the_notice_hook_prints_nothing_before_the_copy_exists(tmp_path):
     env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
     cwd = world.home / 'elsewhere'
     cwd.mkdir()
-    (cwd / 'file.txt').write_text('x')
+    (cwd / '.git').mkdir()
+    (cwd / '.sinter').mkdir()  # marked git tree: no nudge, and no notice before the copy exists
     done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'sinter-notice.py')], input=b'{}', capture_output=True,
                           env=env, cwd=cwd, timeout=30)
     assert done.returncode == 0 and done.stdout == b''
@@ -197,7 +224,7 @@ def test_nudge_is_silent_in_home_even_when_home_is_a_git_tree_or_empty(tmp_path)
     assert hook.project_nudge(home, home, None) is None  # git tree without a marker
     (home / 'proj').mkdir()
     (home / 'proj' / 'f.txt').write_text('x')
-    assert hook.project_nudge(home / 'proj', home, None) is None  # the walk stops at home: its .git does not count
+    assert hook.project_nudge(home / 'proj', home, None) == hook.NUDGE_NO_GIT  # the walk stops at home: its .git does not count
 
 
 def test_nudge_is_silent_in_the_projects_root_but_not_below_it(tmp_path):
@@ -208,11 +235,31 @@ def test_nudge_is_silent_in_the_projects_root_but_not_below_it(tmp_path):
     assert hook.project_nudge(below, tmp_path / 'home', root) == NUDGE
 
 
-def test_nudge_is_silent_in_a_non_git_folder_with_files(tmp_path):
+def test_nudge_in_a_non_empty_folder_without_git_names_new_project(tmp_path):
     folder = tmp_path / 'plain'
     folder.mkdir()
     (folder / 'a.txt').write_text('x')
-    assert load_hook().project_nudge(folder, tmp_path, None) is None  # home = tmp_path: the walk stops inside tmp
+    line = load_hook().project_nudge(folder, tmp_path, None)  # home = tmp_path: the walk stops inside tmp
+    assert line is not None and 'new project' in line and 'new-project' in line
+
+
+def test_non_git_nudge_is_silent_in_home_and_the_projects_root(tmp_path):
+    hook = load_hook()
+    home = tmp_path / 'home'
+    home.mkdir()
+    (home / 'a.txt').write_text('x')
+    assert hook.project_nudge(home, home, None) is None
+    root = tmp_path / 'dev'
+    root.mkdir()
+    (root / 'a.txt').write_text('x')
+    assert hook.project_nudge(root, home, root) is None
+
+
+def test_no_nudge_in_a_marked_git_tree_with_files(tmp_path):
+    top = git_tree(tmp_path)
+    (top / '.sinter').mkdir()
+    (top / 'f.txt').write_text('x')
+    assert load_hook().project_nudge(top, tmp_path / 'home', None) is None
 
 
 def test_nudge_walk_stops_after_32_levels(tmp_path):
@@ -227,7 +274,8 @@ def test_nudge_walk_stops_after_32_levels(tmp_path):
     deeper = folder / 'a'
     deeper.mkdir()
     (deeper / 'f.txt').write_text('x')
-    assert hook.project_nudge(deeper, tmp_path, None) is None  # 33 up: not found, folder not empty
+    line = hook.project_nudge(deeper, tmp_path, None)  # 33 up: no git found, folder not empty: the no-git nudge
+    assert line is not None and line != NUDGE
 
 
 def test_nudge_never_opens_a_file(tmp_path, monkeypatch):

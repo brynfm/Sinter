@@ -22,8 +22,8 @@ from typing import TYPE_CHECKING, TypeVar
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from outside_hook_core import ROW_ID as OUTSIDE_ROW_ID
 from sessions_base import (
-    AGREEMENT, ASKS_MAX, COORDINATOR_FILE, DATABASE, decode_text, FILES_DIR, FORMER_IDS_MAX, _home, IMPORTED_PREFIX,
-    is_scratch_file, LIMIT_PERCENT, LINE_MAX, _number, parse_filetime, _parse_moment, QUEUE_DONE_MAX, _queue_items,
+    AGREEMENT, COORDINATOR_FILE, CORE_ROLES, DATABASE, decode_text, FILES_DIR, FORMER_IDS_MAX, _home, IMPORTED_PREFIX,
+    is_scratch_file, LIMIT_PERCENT, LINE_MAX, _number, parse_filetime, _parse_moment, _parse_stamp, QUEUE_DONE_MAX, _queue_items,
     read_text_file, _real, Record, Refusal, RUN_MAX, _same_start, SESSION_ID, SID_SHAPE, _stamp, STUCK_ON_WORDS,
     _stuck_kind, _text)
 
@@ -238,6 +238,7 @@ class SessionFile:
     next_jobs: tuple[int, ...] = ()  # its next tasks' jobs, aligned with status.next (stage 4); () when not
     current_job: int | None = None  # its current job's id (stage 4: the board shows it on doing)
     spoken_at: str = ''  # when the user last prompted it (j289: the mod's `spoke`); '' never
+    role: str = ''  # its core role, `register --role` (j387 R12); '' untagged
 
 
 def _entry(item: object) -> Entry | None:
@@ -375,11 +376,12 @@ def _session_file(data: object, path: Path) -> SessionFile | None:
         former_ids=tuple(item for item in former
                          if isinstance(item, str) and SESSION_ID.fullmatch(item))[-FORMER_IDS_MAX:],
         queue_done=tuple(number for number in map(_number, done) if number is not None)[-QUEUE_DONE_MAX:],
-        asks=tuple(item for item in map(_ask, asks) if item is not None)[:ASKS_MAX],
+        asks=tuple(item for item in map(_ask, asks) if item is not None),
         ask_last=_number(data.get('askLast')) or 0,
         next_jobs=ids if status is not None and len(ids) == len(status.next) else (),
         current_job=_number(data.get('currentJob')),
         spoken_at=_text(data.get('spokenAt')),
+        role=data['role'] if data.get('role') in CORE_ROLES else '',
         path=path,
     )
 
@@ -865,6 +867,7 @@ def _payload(file: SessionFile | None, session_id: str) -> dict:
         'asks': [ask_data(item) for item in file.asks],
         'askLast': file.ask_last,
         **({'spokenAt': file.spoken_at} if file.spoken_at else {}),
+        **({'role': file.role} if file.role else {}),
     }
 
 
@@ -895,6 +898,18 @@ def project_agents(project: Path) -> dict[str, tuple[int, str]]:
     """Each session's running agents as its mod last saved them (`agents`): (count, when), by conversation id."""
     with _reading(project) as conn:
         return store.agents_counts(conn) if conn is not None else {}
+
+
+def agents_running(record: Record | None, saved: tuple[int, str] | None) -> int:
+    """A running session's agents now, from its saved (count, when): none counted before its process started (they
+    died with the old one), none without a record."""
+    if record is None or saved is None:
+        return 0
+    count, at = saved
+    counted = _parse_stamp(at)
+    if counted is None or (record.started_at is not None and counted < record.started_at):
+        return 0
+    return count
 
 
 def project_limits(project: Path) -> dict[str, str]:

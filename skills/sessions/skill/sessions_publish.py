@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import sessions_store as store
-from sessions_base import FILES_DIR, NOT_SET_UP, process_state, Refusal, _stamp, State
+from sessions_base import board_line, FILES_DIR, NOT_SET_UP, process_state, Refusal, _stamp, State
 from sessions_board import board_data
 from sessions_directory import build_directory, find_caller
 from sessions_files import data_script, load_session_files, write_atomic
@@ -48,7 +48,7 @@ def dashboard_data(board: dict | None, error: str | None, now: datetime) -> dict
 
 
 def _publish(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State],
-             source: Path) -> tuple[Path, str | None]:
+             source: Path) -> tuple[Path, Path, str | None]:
     caller = find_caller(root, env)
     if not caller.set_up:
         raise Refusal(NOT_SET_UP)
@@ -62,7 +62,8 @@ def _publish(root: Path, env: Mapping[str, str], now: datetime, state_of: Callab
         error = str(refusal)
     except store.StoreBusy:  # another writer holds the database: the next tick tries again
         error = 'The sessions database is busy: the board is written again within two minutes.'
-    return write_atomic(target / 'board-data.js', data_script('__BOARD__', dashboard_data(board, error, now))), error
+    written = write_atomic(target / 'board-data.js', data_script('__BOARD__', dashboard_data(board, error, now)))
+    return written, caller.root, error
 
 
 def _start_token_scan(root: Path) -> None:
@@ -89,8 +90,9 @@ def run_publish(root: Path, env: Mapping[str, str], now: datetime, loop: bool = 
     if not all((source / name).is_file() for name in PAGE_FILES):
         raise Refusal(f'The board page is not installed beside sessions.py ({source.as_posix()}): run '
                       '"python sinter.py install --machine <name> --apply" from Sinter.')
-    path, error = _publish(root, env, now, state_of, source)
+    path, project, error = _publish(root, env, now, state_of, source)
     print(f'Board written to {path.as_posix()}' + (' every two minutes until stopped.' if loop else '.'))
+    print(board_line(project))
     if error:
         print(f'  board: {error}')
     tokens_at: datetime | None = None
@@ -101,7 +103,7 @@ def run_publish(root: Path, env: Mapping[str, str], now: datetime, loop: bool = 
             said = error
             at = clock()
             try:
-                path, error = _publish(root, env, at, state_of, source)
+                path, _, error = _publish(root, env, at, state_of, source)
                 failures = 0
             except Exception as failure:  # noqa: BLE001 - a background loop nobody watches: say it, carry on
                 failures = min(failures + 1, BACKOFF_STEPS)  # bounded: 2 ** failures must not overflow a timedelta

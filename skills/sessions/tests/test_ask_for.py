@@ -198,13 +198,13 @@ def test_a_command_on_the_card_is_no_other_question(project):
     assert asks(project, SID_A) == [(2, 'git push origin main', 'pushing needs the user'), (3, '', QUESTION)]
 
 
-def test_a_full_card_is_refused_but_the_same_question_is_still_the_one_there(project, capsys):
+def test_a_sixth_ask_on_a_card_is_stored_and_the_same_question_is_still_the_one_there(project, capsys):
+    """j385: no cap on a card's asks."""
     own(project, SID_A, 100, why=QUESTION)
-    for number in range(sessions.ASKS_MAX - 1):
+    for number in range(4):
         own(project, SID_A, 100, run=f'git push origin b{number}', why='pushing needs the user')
-    with pytest.raises(sessions.Refusal, match=(
-            rf'At most {sessions.ASKS_MAX} things wait for the user from one session: guns has a2, a3, a4, a5, a6\.')):
-        ask(project, why='Paint it red?', also=True)
+    assert ask(project, why='Paint it red?', also=True) == 0
+    assert asks(project, SID_A)[-1] == (7, '', 'Paint it red?') and len(asks(project, SID_A)) == 6
     capsys.readouterr()
     assert ask(project, why=QUESTION) == 0
     assert capsys.readouterr().out == 'guns already asks the user this, as guns a2: nothing added.\n'

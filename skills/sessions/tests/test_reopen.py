@@ -10,8 +10,10 @@ import pytest
 
 import sessions
 import sessions_store as store
-from helpers import NOW, SID_C, SID_D, alive, jsonl, me, project, put_file, title, write_record, write_transcript
-from sessions_base import Refusal, FILES_DIR, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE, REOPEN_FILE, REOPEN_WAIT_MINUTES
+import sessions_reopen
+from helpers import NOW, SID_A, SID_B, SID_C, SID_D, alive, jsonl, me, project, put_file, title, write_record, write_transcript
+from sessions_base import (Refusal, FILES_DIR, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE, REOPEN_FILE, REOPEN_REFUSED_FILE,
+                           REOPEN_WAIT_MINUTES)
 from test_board_json import SID_E, board_json, closed_entry, bar, closed_session
 from test_plan_advance import advance, plan, send, setting, states, status
 
@@ -195,3 +197,208 @@ def test_plan_not_running_skips_an_item_whose_named_jobs_are_none_ready(tmp_path
     assert data['planNotRunning'] == []
     plan(tmp_path, 'add', 'UI', 1, 'j5')
     assert board_json(tmp_path, sid=SID_C, pid=102)['planNotRunning'] == [{'item': 'p2', 'id': SID_D}]
+
+
+# -- j427: why the extension's claimed reopen did not start --------------------------------------------------------
+
+WHY = 'UI is open in this window already.'
+
+
+def refused(root, why=WHY, sid=SID_D, at=NOW, claim_at=None, **extra):
+    """The extension's claimed ask (claim_at: its own `at`, else `at`) and its reason beside it (j427 review m2:
+    REOPEN_REFUSED_FILE, {id, at, refused, refusedAt}); the closed session's transcript last written an hour before (a
+    refused reopen never writes it)."""
+    claimed(root, sid=sid, at=claim_at or at)
+    stamp = at.strftime('%Y-%m-%dT%H:%M:%S.000Z')
+    (project(root) / FILES_DIR / 'dashboard' / REOPEN_REFUSED_FILE).write_text(
+        json.dumps({'id': sid, 'at': stamp, 'refused': why, 'refusedAt': stamp, **extra}), encoding='utf-8')
+    quiet = (at - timedelta(hours=1)).timestamp()
+    os.utime(sessions.find_transcript(root, SID_D), (quiet, quiet))
+
+
+def board_text(root, capsys):
+    capsys.readouterr()
+    sessions.run_board(root, me(root, sid=SID_C, pid=102), NOW, state_of=alive)
+    return capsys.readouterr().out
+
+
+def test_a_first_refusal_carries_its_reason_on_the_not_running_entry_and_the_text_board(tmp_path, capsys):
+    setting(tmp_path)
+    closed_session(tmp_path, status=status('panel'))
+    refused(tmp_path, why='UI is open in\nthis window   already.')
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    entry = closed_entry(data, SID_D)
+    assert entry['reopenWhy'] == WHY and 'reopenFailed' not in entry
+    assert 'reopenWhy' not in bar(data, SID_D)  # the bar's beside reopenFailed only: the mod still tries again
+    assert f'opened UI, it did not start: {WHY}' in board_text(tmp_path, capsys)
+
+
+def test_the_reason_beside_reopen_failed_on_both_entries(tmp_path, capsys):
+    setting(tmp_path)
+    closed_session(tmp_path, status=status('panel'))
+    failed(tmp_path)
+    refused(tmp_path)
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    for entry in (closed_entry(data, SID_D), bar(data, SID_D)):
+        assert (entry['reopenFailed'], entry['reopenWhy']) == (True, WHY)
+    assert f'opened UI, it did not start: {WHY}' in board_text(tmp_path, capsys)
+
+
+@pytest.mark.parametrize('case', ['another day', 'ran since', 'another id', 'no reason', 'blank reason', 'no moment',
+                                  'another ask', 'claim of another id', 'no claim'])
+def test_a_reason_not_for_this_closed_run_is_left_out(tmp_path, capsys, case):
+    setting(tmp_path)
+    closed_session(tmp_path, status=status('panel'))
+    folder = project(tmp_path) / FILES_DIR / 'dashboard'
+    if case == 'another day':
+        refused(tmp_path, at=NOW - timedelta(days=1))
+    elif case == 'another id':
+        refused(tmp_path, sid=SID_E)
+    elif case == 'another ask':  # review m2: the claim is a later ask of the same session: its reason not given yet
+        refused(tmp_path, claim_at=NOW + timedelta(seconds=40))
+    elif case == 'claim of another id':
+        refused(tmp_path)
+        ask(tmp_path, sid=SID_E)
+        (folder / REOPEN_FILE).replace(folder / REOPEN_CLAIMED_FILE)
+    elif case == 'no claim':
+        refused(tmp_path)
+        (folder / REOPEN_CLAIMED_FILE).unlink()
+    else:
+        refused(tmp_path, **{'no reason': {'refused': None}, 'blank reason': {'refused': '  '},
+                             'no moment': {'refusedAt': 'soon'}, 'ran since': {}}[case])
+    if case == 'ran since':  # written after the refusal: the session ran since (reopened by hand)
+        os.utime(sessions.find_transcript(tmp_path, SID_D), (NOW.timestamp() + 60, NOW.timestamp() + 60))
+    assert 'reopenWhy' not in closed_entry(board_json(tmp_path, sid=SID_C, pid=102), SID_D)
+    text = board_text(tmp_path, capsys)
+    assert 'it did not start' not in text and 'open me: UI' in text
+
+
+# -- j445: a claimed ask that lapsed with no reason (a window on an extension build older than j427) ----------------
+
+def lapsed(root):
+    """The extension's claim of UI's ask, the mod's failed mark today, no reason; the transcript an hour before."""
+    claimed(root)
+    failed(root)
+    quiet = (NOW - timedelta(hours=1)).timestamp()
+    os.utime(sessions.find_transcript(root, SID_D), (quiet, quiet))
+
+
+def test_a_lapsed_claim_with_no_reason_shows_the_fallback_on_both_entries_and_the_text_board(tmp_path, capsys):
+    setting(tmp_path)
+    closed_session(tmp_path, status=status('panel'))
+    lapsed(tmp_path)
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    for entry in (closed_entry(data, SID_D), bar(data, SID_D)):
+        assert (entry['reopenFailed'], entry['reopenWhy']) == (True, sessions_reopen.NO_REASON)
+    # the text board may cut a long line: its start shows the reason is this one
+    assert 'opened UI, it did not start: no VS Code window said why' in board_text(tmp_path, capsys)
+
+
+@pytest.mark.parametrize('case', ['no failed mark', 'mark another day', 'claim of another id', 'claim another day', 'ran since'])
+def test_no_fallback_unless_this_claim_lapsed_today(tmp_path, capsys, case):
+    setting(tmp_path)
+    closed_session(tmp_path, status=status('panel'))
+    lapsed(tmp_path)
+    folder = project(tmp_path) / FILES_DIR / 'dashboard'
+    if case == 'no failed mark':
+        (folder / REOPEN_FAILED_FILE).unlink()
+    elif case == 'mark another day':
+        failed(tmp_path, day='2026-10-05')
+    elif case == 'claim of another id':
+        ask(tmp_path, sid=SID_E)
+        (folder / REOPEN_FILE).replace(folder / REOPEN_CLAIMED_FILE)
+    elif case == 'claim another day':
+        # review M2: yesterday's ask of D (its refusal now stale) plus today's failed mark: no window took today's asks
+        claimed(tmp_path, at=NOW - timedelta(days=1))
+        old = (NOW - timedelta(days=3)).timestamp()
+        os.utime(sessions.find_transcript(tmp_path, SID_D), (old, old))
+    else:
+        os.utime(sessions.find_transcript(tmp_path, SID_D), (NOW.timestamp() + 60, NOW.timestamp() + 60))
+    assert sessions_reopen.NO_REASON not in json.dumps(board_json(tmp_path, sid=SID_C, pid=102))
+    assert 'Sinter extension' not in board_text(tmp_path, capsys)
+
+
+# -- j433 Part B: a granted session that closed (a restart) keeps its place, plan order before open sessions ----------
+
+def granted_then_closed(root, capsys, at_once):
+    """guns granted p1 (j1), then closed (its record gone); ships's j3 planned as p2."""
+    setting(root, at_once=at_once)
+    plan(root, 'add', 'guns', 1, 'j1')
+    advance(root, capsys)
+    (root / 'sessions' / '100.json').unlink()  # guns closes
+    plan(root, 'add', 'ships', 1, 'j3')
+
+
+def test_a_granted_closed_session_is_first_to_reopen_and_holds_its_place(tmp_path, capsys):
+    granted_then_closed(tmp_path, capsys, at_once=1)
+    out = advance(tmp_path, capsys, as_json=True)
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'pending')]  # open, idle ships waits behind guns
+    assert not [need for need in out['needs'] if need['sig'].startswith('free:')]
+    assert board_json(tmp_path, sid=SID_C, pid=102)['planNotRunning'] == [{'item': 'p1', 'id': SID_A}]
+
+
+def test_a_granted_closed_session_takes_one_place_only(tmp_path, capsys):
+    granted_then_closed(tmp_path, capsys, at_once=2)
+    assert send('ships', 'j3') in advance(tmp_path, capsys)
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'granted')]
+
+
+def test_a_granted_closed_session_being_reopened_is_counted_once(tmp_path, capsys):
+    granted_then_closed(tmp_path, capsys, at_once=2)
+    ask(tmp_path, sid=SID_A)  # the stand-in holds guns's place already
+    assert send('ships', 'j3') in advance(tmp_path, capsys)
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'granted')]
+
+
+def test_a_granted_closed_session_whose_reopen_failed_today_holds_no_place(tmp_path, capsys):
+    granted_then_closed(tmp_path, capsys, at_once=1)
+    failed(tmp_path, sid=SID_A)
+    assert send('ships', 'j3') in advance(tmp_path, capsys)
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'granted')]
+
+
+def test_a_later_item_planned_ahead_of_the_granted_closed_one_is_granted(tmp_path, capsys):
+    # review BM4: a waiting item holds a place only for the items after it in plan order
+    setting(tmp_path, at_once=1)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    advance(tmp_path, capsys)
+    (tmp_path / 'sessions' / '100.json').unlink()  # guns closes
+    plan(tmp_path, 'add', 'ships', 1, 'j3', before='p1')
+    assert send('ships', 'j3') in advance(tmp_path, capsys)
+    assert states(tmp_path) == [('p2', 'granted'), ('p1', 'granted')]
+
+
+def test_a_granted_closed_session_reopened_under_a_new_id_holds_no_second_place(tmp_path, capsys):
+    # review BM1: running under a new, unlinked id, same name: registered (as reopen_pending and the mod read it)
+    granted_then_closed(tmp_path, capsys, at_once=2)
+    write_record(tmp_path, 104, SID_E, status='busy')
+    write_transcript(tmp_path, SID_E, jsonl(title(SID_E, 'guns')))
+    put_file(tmp_path, SID_E, 'Weapons.')
+    assert send('ships', 'j3') in advance(tmp_path, capsys)
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'granted')]
+
+
+def test_an_unreadable_reopen_ask_stands_for_the_first_waiting_session(tmp_path, capsys):
+    # review BM2: the mod's ask read mid-write names no id; it is the first waiting item's, so no double count
+    granted_then_closed(tmp_path, capsys, at_once=2)
+    path = project(tmp_path) / FILES_DIR / 'dashboard' / REOPEN_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"id": "5061', encoding='utf-8')
+    os.utime(path, (NOW.timestamp(), NOW.timestamp()))
+    assert send('ships', 'j3') in advance(tmp_path, capsys)
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'granted')]
+
+
+def test_a_cleared_idle_session_holds_a_place_a_granted_closed_one_keeps(tmp_path, capsys):
+    # review BM3: guns's place counts, so idle cleared ships holds the last place UI's p3 waits for
+    setting(tmp_path, at_once=2, ui=True)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    advance(tmp_path, capsys)
+    (tmp_path / 'sessions' / '100.json').unlink()  # guns closes
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    advance(tmp_path, capsys)
+    plan(tmp_path, 'add', 'UI', 1, 'j4')
+    write_record(tmp_path, 101, SID_B, statusUpdatedAt=1791295200000)  # ships idle since 14:00: 360 min at NOW
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'granted'), ('p3', 'pending')]
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    assert next(row for row in data['sessions'] if row['name'] == 'ships').get('holdsPlace') is True

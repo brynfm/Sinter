@@ -97,10 +97,11 @@ def test_brief_keeps_rows_gone_lines_and_counts(tmp_path):
     assert any(line.startswith('guns (') for line in brief) and '  cleared: 2 of 2 left (j1)' in brief
     assert any(line.startswith('  parked: waits (by coordinator since ') for line in brief)
     assert any(line.startswith('open me: UI, 1 ready (top: j') and line.endswith(' an icon)') for line in brief)
-    assert brief[-2:] == ['Stuck work: 1 (board)', 'Projects at risk: 1 (board)']
+    candidates = 'Session candidates: 4: ready'  # j387 R13: no pm, tests, security or backup session
+    assert brief[-3:] == ['Stuck work: 1 (board)', 'Projects at risk: 1 (board)', candidates]
     assert not any(line.startswith(('Jobs:', 'Projects:', '  p1 ', '  j1 ', '  intake:')) or 'empty Claude tab' in line
                    for line in brief)
-    assert set(brief) <= set(full) | {'Stuck work: 1 (board)', 'Projects at risk: 1 (board)'}  # nothing new but counts
+    assert set(brief) <= set(full) | {'Stuck work: 1 (board)', 'Projects at risk: 1 (board)', candidates}  # counts
 
 
 def test_brief_leaves_out_a_count_of_nothing(tmp_path):
@@ -803,3 +804,10 @@ def test_a_recent_start_resets_passed_over(tmp_path):
     own_job(tmp_path, SID_A, 'the recoil', at=_hours_ago(PASSED_OVER_HOURS + 30))
     assert 'passed over' not in _head(board(tmp_path, sid=SID_B, pid=101), 'guns')
     assert 'passedOver' not in session(board_json(tmp_path, sid=SID_B, pid=101), 'guns')
+
+
+def test_a_cleared_idle_session_whose_agents_work_is_not_flagged_as_holding_the_place(tmp_path):
+    # j395 review M2: idle only in its main loop; its agents work, so the place is in use
+    holding_setting(tmp_path)
+    assert sessions.run_agents(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, 1) == 0
+    assert not holds_place(tmp_path)

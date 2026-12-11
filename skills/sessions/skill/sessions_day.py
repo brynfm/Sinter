@@ -16,11 +16,12 @@ import sessions_projects  # beside this script: holds between jobs (spec 2026-10
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_accounts import accounts_path, Account, active, anchors_match, load as load_accounts, Registry
 from sessions_base import (
-    ACTIVE_MINUTES, _clock, DEFAULT_AT_ONCE, FILES_DIR, GRANT_MAX, _line, _named, notebook_line, _parse_moment,
-    _parse_stamp, parse_filetime, process_state, Record, Refusal, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE,
-    REOPEN_FILE, REOPEN_WAIT_MINUTES, ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text, Who)
+    ACTIVE_MINUTES, _clock, DEFAULT_AT_ONCE, GRANT_MAX, _line, _named, notebook_line, _parse_moment, _parse_stamp,
+    parse_filetime, process_state, Record, Refusal, ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text,
+    Who)
 from sessions_pace import places_now
-from sessions_files import load_session_files, once_saved, _reading, SessionFile
+from sessions_background import is_working
+from sessions_files import load_session_files, once_saved, project_limits, _reading, SessionFile
 from sessions_coordination import (
     Budget, _budget, BY_PROCESS, clearance, Coordinator, coordinator_process, Day, _day_data, Grant, grant_for,
     _pause_text, plan_items, _plan_named, project_coordinator, _save_coordinator, say_unavailable, _spent_text,
@@ -32,6 +33,7 @@ from sessions_outside_rows import OUTSIDE_KINDS, outside_grant_line
 import sessions_wake_file as wake_file  # write_wake read at call time: the seam tests replace
 from sessions_park import park_found, park_key, park_of, parks, parks_data
 from sessions_workload import _ids_of  # j161: moved there, beside the work counts it serves
+from sessions_reopen import reopen_pending  # j427 review m5: the reopen readers
 from sessions_mode import AUTONOMOUS, read_day_start, read_mode, read_share, SHARE_SPENT
 from sessions_decisions import print_decisions
 
@@ -109,16 +111,16 @@ def _until_moment(now: datetime, until: str) -> datetime:
 
 def _new_day(current: Day | None, now: datetime, action: str, at_once: int | None = None, total: int | None = None,
              unlimited: bool = False, auto: bool | None = None, until: str | None = None,
-             reason: str | None = None, pace: bool | None = None, roll: bool = False) -> Day:
+             reason: str | None = None, pace: bool | None = None) -> Day:
     """The day an action makes of the current one; refuses what the action cannot do. A day's total is a number or
-    unlimited, chosen on purpose (j364, the user 2026-10-20): `open` refuses without one. `roll` (j68 D6): the
-    autonomous roll carries the last day's settings, an unlimited auto day included."""
+    unlimited, chosen on purpose (j364, the user 2026-10-20): a normal `open` refuses without one. An autonomous day
+    needs none (j385): without one it is unlimited."""
     if total is not None and unlimited:
         raise Refusal('Give --total or --unlimited, not both.')
     if action == 'open':
         if current is not None and current.open:
             raise Refusal(f'A day is open since {_clock(current.id)}: close it first (day close).')
-        if total is None and not unlimited and not auto:  # autonomous: its own refusal below
+        if total is None and not unlimited and not auto:
             raise Refusal("Choose today's total: --total N, the most tasks the day may start, or --unlimited. Ask the "
                           'user which.')
         day = Day(id=_stamp(now), closed='', auto=bool(auto), at_once=at_once or DEFAULT_AT_ONCE, total=total,
@@ -136,8 +138,6 @@ def _new_day(current: Day | None, now: datetime, action: str, at_once: int | Non
         day = dataclasses.replace(current, paused_until='', pause_reason='')
     else:
         day = dataclasses.replace(current, closed=_stamp(now))
-    if day.auto and day.total is None and not roll:
-        raise Refusal('Autonomous mode needs --total: the most tasks the day may start.')
     return day
 
 
@@ -280,19 +280,30 @@ def _spoken(file: SessionFile | None, now: datetime) -> datetime | None:
 
 
 def _place(coordinator: Coordinator, row: Row, directory: Directory, now: datetime) -> str | None:
-    """Why a running session holds a place at once: 'busy' (a turn running), 'cleared' (clearance left), 'spoken'
-    (the user prompted it lately; a release does not undo that); None: it holds none. Parked (j55): busy or spoken
-    only, never its clearance. An outside stand-in (AG spec D2, Pi D7): fresh busy or clearance left, never spoken."""
+    """Why a running session holds a place at once: 'busy' (a turn running, idle with agents at work: j395, or on its
+    background run: j291), 'cleared' (clearance left), 'limited' (granted, stopped at a usage limit not yet reset:
+    j293), 'spoken' (the user prompted it lately; a release does not undo that); None: it holds none. Parked (j55):
+    busy or spoken only, never its grant. An outside stand-in (AG spec D2, Pi D7): fresh busy or clearance left only."""
     file = directory.files.get(row.session_id)
     if row.kind in OUTSIDE_KINDS:
         return 'busy' if row.status == 'busy' else 'cleared' if _clearance_of(coordinator, row, file)[1] else None
     if row.record is None:
         return 'reopening'  # j161 R11: _working's stand-in for a fresh reopen ask
-    if row.record.status == 'busy':
+    if is_working(row) or directory.agents(row):
         return 'busy'
-    if park_of(coordinator, row.session_id, file, now) is None and _clearance_of(coordinator, row, file)[1]:
-        return 'cleared'
+    if park_of(coordinator, row.session_id, file, now) is None:
+        grant, left = _clearance_of(coordinator, row, file)
+        if left:
+            return 'cleared'
+        until = _limit_reset(directory, row) if grant is not None else None
+        if until is not None and until > now:  # read only here: idle, granted, clearance spent (a database read)
+            return 'limited'
     return 'spoken' if _spoken(file, now) is not None else None
+
+
+def _limit_reset(directory: Directory, row: Row) -> datetime | None:
+    """When the session's usage limit resets (its newest reading at the limit), else None."""
+    return _parse_moment(project_limits(directory.root).get(row.session_id))
 
 
 def _working(coordinator: Coordinator, directory: Directory, holder: Record | None, now: datetime) -> list[Row]:
@@ -322,59 +333,6 @@ def outside_places(coordinator: Coordinator | None, directory: Directory, now: d
             for row in outside_stand_ins(directory)} if coordinator is not None else {}
 
 
-def _dashboard_json(project: Path, name: str) -> Any:
-    """A JSON file the coordinator mod writes in FILES_DIR/dashboard; None when missing or unreadable."""
-    try:
-        return json.loads((project / FILES_DIR / 'dashboard' / name).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return None
-
-
-def reopen_pending(directory: Directory, now: datetime) -> dict | None:
-    """The mod's reopen ask (REOPEN_FILE, j161 Part 2), or the extension's claim of it (REOPEN_CLAIMED_FILE, R21),
-    `{id, at}` while it holds a place: under REOPEN_WAIT_MINUTES old (a minute ahead allowed: clocks) and its session
-    not running yet, by any id it has had or (a new, unlinked id) by its name. Else None. A file present but unreadable
-    (read mid-write: the mod's write is not atomic) holds the place too, timed by its mtime, id ''."""
-    for name in (REOPEN_FILE, REOPEN_CLAIMED_FILE):
-        ask = _reopen_ask(directory.root / FILES_DIR / 'dashboard' / name)
-        if ask is None:
-            continue
-        sid, at = ask
-        if not timedelta(minutes=-1) <= now - at < timedelta(minutes=REOPEN_WAIT_MINUTES):
-            continue
-        shown = directory.display.get(sid) if sid else None
-        if sid and (sid in directory.aliases or any(row.session_id == sid or (shown and row.name == shown)
-                                                    for row in directory.running)):
-            continue  # registered: its own place rules count it now
-        return {'id': sid, 'at': at.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')}
-    return None
-
-
-def _reopen_ask(path: Path) -> tuple[str, datetime] | None:
-    """A reopen file's (id, at): None when missing or holding no id; ('', mtime) when unreadable."""
-    try:
-        text = path.read_text(encoding='utf-8')
-        mtime = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-    except OSError:
-        return None
-    try:
-        ask = json.loads(text)
-    except ValueError:
-        return '', mtime
-    if not isinstance(ask, dict) or not isinstance(ask.get('id'), str) or not ask['id']:
-        return None
-    at = _parse_moment(ask.get('at'))
-    return (ask['id'], at) if at is not None else None
-
-
-def reopen_failed(project: Path, now: datetime) -> set[str]:
-    """Sessions whose second reopen today did not start (REOPEN_FAILED_FILE, the mod's record): `{id: local date}`,
-    today's only."""
-    failed = _dashboard_json(project, REOPEN_FAILED_FILE)
-    today = now.astimezone().date().isoformat()
-    return {sid for sid, day in failed.items() if day == today} if isinstance(failed, dict) else set()
-
-
 def _place_name(coordinator: Coordinator, row: Row, directory: Directory, now: datetime) -> str:
     """A place holder's name and why it holds one: `guns: busy`, `ships: the user spoke at 15:20, holds to 15:30`
     (j191: `you spoke` read as the coordinator's own message; the hold lapses ACTIVE_MINUTES on)."""
@@ -385,6 +343,13 @@ def _place_name(coordinator: Coordinator, row: Row, directory: Directory, now: d
         lapse = spoken + timedelta(minutes=ACTIVE_MINUTES)
         return (f'{name}: the user spoke at {spoken.astimezone().strftime("%H:%M")}, '
                 f'holds to {lapse.astimezone().strftime("%H:%M")}')
+    if place == 'busy' and row.record is not None and row.record.status != 'busy':
+        return f'{name}: {"background run" if row.background else "agents running"}'
+    reset = _limit_reset(directory, row) if place == 'limited' else None
+    if reset is not None:  # j300 m2: a five-hour reset reads apart from a weekly one days off
+        local = reset.astimezone()
+        shape = '%H:%M' if local.date() == now.astimezone().date() else '%a %d %b %H:%M'
+        return f'{name}: limited until {local.strftime(shape)}'
     return f'{name}: {place}'
 
 
@@ -474,7 +439,7 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
                           f'other sessions, and {count} more. Grant fewer, or ask the user.')
     working = _working(coordinator, directory, caller.own, now)
     places, why = places_now(day, coordinator, caller.root, now, env)
-    if who.session_id not in {other.session_id for other in working} and len(working) >= places:
+    if len([other for other in working if other.session_id != who.session_id]) >= places:  # j293: as advance
         names = ', '.join(_place_name(coordinator, other, directory, now) for other in working)
         raise Refusal(f'{len(working)} sessions hold places ({names}), and the day allows {places} at once'
                       + (f' ({why})' if why else '') + ': wait for one to finish with plan add (advance grants it '
@@ -760,7 +725,7 @@ def _roll(caller: Caller, coordinator: Coordinator, now: datetime) -> tuple[str,
         return NO_ROLL
     # The record holds one day: today's replaces the last, closed or open (a close and an open, as one write).
     day = _new_day(None, now, 'open', at_once=last.at_once, total=last.total, unlimited=last.total is None,
-                   auto=True, pace=last.pace, roll=True)  # D6: always auto, even after a `day set --normal`
+                   auto=True, pace=last.pace)  # D6: always auto, even after a `day set --normal`
     until = _parse_stamp(last.paused_until)
     if until is not None and until > now:  # final review I3: a pause past the start hour (away till Monday) holds
         day = dataclasses.replace(day, paused_until=last.paused_until, pause_reason=last.pause_reason)

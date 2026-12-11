@@ -27,6 +27,9 @@ from sessions_coordination import (
 from sessions_directory import _session_caller
 from sessions_day import _coordinating, _day_text, _local_date, _new_day, _owner, _week_days, WEEK_USED, weighted_used
 
+PI_CAP_REFUSED = ('refused: the side bar no longer applies a cap; reload the window (Set cap types the command for you) '
+                  'or run sessions.py pi models budget <provider> --monthly-usd <usd>')
+
 
 def run_budget(root: Path, env: Mapping[str, str], now: datetime, percent: float, resets_at: str | None, at: str,
                state_of: Callable[[int, int | None], State] = process_state) -> int:
@@ -289,8 +292,17 @@ def _apply_account_request(body: dict, now: datetime, accounts: Path) -> tuple[b
     return applied, said if applied else f'refused: {said}'
 
 
+def _apply_kind_request(body: dict) -> tuple[bool, str]:
+    """A request named by its `kind`. `pi-cap` (j417) no longer applies (j438): the file is model-writable, so Set cap
+    types `pi models budget` into a terminal, unrun. The reply names no value from the file."""
+    kind = body['kind']
+    if kind == 'pi-cap':
+        return False, PI_CAP_REFUSED
+    return False, f'refused: unknown kind {store.sanitize(str(kind))}'
+
+
 def _apply_request(body: dict, moment: datetime, now: datetime, day: Day | None, ledger: Budget,
-                   accounts: Path) -> tuple[bool, str | None, Day | None, Budget]:
+                   accounts: Path, env: Mapping[str, str]) -> tuple[bool, str | None, Day | None, Budget]:
     """One side-bar request, against the day and ledger as the requests before it left them: whether it applied,
     what it said (None: not yet, try again next run), and the day and ledger after it. Values are absolute (the page
     sends the new limit, not +1), so one applied twice changes nothing more."""
@@ -300,6 +312,8 @@ def _apply_request(body: dict, moment: datetime, now: datetime, day: Day | None,
         return False, 'refused: its time is in the future', day, ledger
     if 'account' in body:
         return (*_apply_account_request(body, now, accounts), day, ledger)
+    if 'kind' in body:
+        return (*_apply_kind_request(body), day, ledger)
     if 'atOnce' in body and not _whole(body['atOnce'], 1, AT_ONCE_MAX):
         return False, f'refused: atOnce must be 1-{AT_ONCE_MAX}', day, ledger
     if 'total' in body and body['total'] is not None and not _whole(body['total'], 1):
@@ -362,12 +376,15 @@ def run_requests(root: Path, env: Mapping[str, str], now: datetime,
                 replies.append({'id': path.stem, 'ok': False, 'said': 'unreadable'})
                 answered.append(path)
                 continue
-            ok, said, day, ledger = _apply_request(body, moment, now, day, ledger, accounts)
+            try:
+                ok, said, day, ledger = _apply_request(body, moment, now, day, ledger, accounts, env)
+            except OverflowError:  # a JSON integer past any float (review I2): refused, never a file that blocks the rest
+                ok, said = False, 'refused: a number out of range'
             if said is None:
                 continue
             replies.append({'id': path.stem, 'ok': ok, 'said': said})
             answered.append(path)
-            changed = changed or (ok and 'account' not in body)
+            changed = changed or (ok and not {'account', 'kind'} & body.keys())  # those leave the record alone
         if changed:
             data = dict(coordinator.data)
             if ledger != _budget(coordinator.data.get('budget')):

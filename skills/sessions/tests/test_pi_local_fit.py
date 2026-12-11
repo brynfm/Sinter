@@ -2,6 +2,7 @@
 (fit_context with a fake load), and `pi local setup --fit` on the real acquire / stop_server with the server test seams
 (SPAWN, HTTP_GET, KILL_TREE, PROCESS_ARGUMENTS) and a fake card. Never a real server, GPU or Pi folder."""
 import json
+import os
 
 import pytest
 
@@ -12,11 +13,13 @@ import sessions_pi_server as server
 from helpers import NOW
 from sessions_base import Refusal
 from sessions_pi_local import key_path, provider_checksum
+from sessions_pi_local_template import template_path
 from sessions_pi_server_stop import _pidfile, server_file, server_json
 from sessions_pi_state import load_models, state_dir
 from test_pi_local_cli import (URL, machine, nothing_written, pi_agent_in_temp, pi_local,  # noqa: F401 (fixtures)
                                pi_models_path, program)
 from test_pi_server import ENV, FIRST_SERVER_PID, KEY, engine_take, exits, seam
+from test_pi_local_template import model_with_template
 
 GIB_PER_TOKEN = 39 / 1024 / 1024  # evidence: ~39 KiB of video memory per context token
 AT_128K = 20.94  # evidence: GiB the server took at 131072 on a 24 GB card
@@ -317,6 +320,42 @@ def test_setup_fit_on_a_24gb_card_keeps_the_asked_context_after_one_load(tmp_pat
     assert out.index('Local provider sinter-local set up') < out.index('Fit sinter-local')
     assert [model.get('contextWindow') for model in pi_entry()['models']] == [131072]
     assert no_server() and exits(machine) == [('exit', FIRST_SERVER_PID)]
+
+
+def template_fit_setup(tmp_path):
+    argv = [str(program()), '-c', '131072', '--jinja', '-m', str(model_with_template(tmp_path)), '--api-key-file',
+            '{keyFile}', '--port', '9931']
+    start = tmp_path / 'start.json'
+    start.write_text(json.dumps(argv), encoding='utf-8')
+    return pi_local('setup', NAME, '--mode', 'on-demand', '--alias', 'model-a', '--base-url', URL, '--start-file',
+                    str(start), '--fit')
+
+
+def test_setup_fit_loads_with_the_fixed_template_and_keeps_its_flag(tmp_path, machine, card, capsys):
+    """j359: the template is written before the trial load, whose start names it; the fitted start keeps the flag."""
+    assert template_fit_setup(tmp_path) == 0, capsys.readouterr().out
+    path = os.path.abspath(template_path(ENV, NAME))
+    p = load_models(state_dir(ENV)).local[NAME]
+    assert p.start[-2:] == ('--chat-template-file', path) and p.checksum == provider_checksum(p)
+    assert machine.spawned[0][-2:] == ['--chat-template-file', path] and os.path.isfile(path)
+
+
+@pytest.mark.parametrize('earlier', [None, 'the template an earlier setup wrote'])
+@pytest.mark.parametrize('case, code', [('start failed', 2), ('machine busy', 75)])
+def test_setup_fit_non_success_puts_the_template_back(tmp_path, machine, card, capsys, earlier, case, code):
+    """j359 review I1: a --fit that does not succeed leaves the template file as it was (an earlier provider's start may
+    name it) and prints no Chat template line."""
+    path = template_path(ENV, NAME)
+    if earlier is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(earlier, encoding='utf-8')
+    if case == 'start failed':
+        card.fail_line = BAD_MODEL_LOG
+    else:
+        machine.busy = ['a game runs']
+    assert template_fit_setup(tmp_path) == code
+    assert (path.read_text(encoding='utf-8') if path.exists() else None) == earlier
+    assert 'Chat template:' not in capsys.readouterr().out
 
 
 def test_setup_fit_on_a_21gb_card_writes_the_largest_context_that_fits(tmp_path, machine, card, capsys):

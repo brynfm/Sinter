@@ -2,7 +2,7 @@
 
 These skills give Claude working habits, checks and step-by-step methods. They work in two places:
 
-- Claude chat (claude.ai in the browser, and the Claude desktop app), where you upload files and download what Claude makes.
+- Claude chat (claude.ai in the browser, and the Claude desktop app's Chat tab), where you upload files and download what Claude makes. The desktop app's Code tab is Claude Code: it takes the full install instead (INSTALL.md in the Sinter repository).
 - Claude Code on the web, where Claude works in a copy of your GitHub repository on a cloud machine and commits its work there.
 
 Each skill has a part for each place, and Claude reads the one that fits where it is running.

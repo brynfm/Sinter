@@ -32,7 +32,7 @@ import {
 import { fromThePerson, isRemoteSurface, questionOf, toolQuestion } from './question.ts'
 import { AGENT_ANSWER_DENY, SPOKE_DENY, answersByAgent, runsSpoke } from './remote.ts'
 import { advancePlan, clearCarried, DONE_CUT_SHORT, holdRoutineDone, planOpen, readHeld } from './routinedone.ts'
-import { EVENT_TIMEOUT_MS, projectRoot, readPid, runSessions } from './run.ts'
+import { configFolder, EVENT_TIMEOUT_MS, projectRoot, readPid, runSessions } from './run.ts'
 import { screenShareOn } from './screenshareflag.ts'
 import { coldRefusal, filedNumber, jobLine, MERGED, parseReach } from './send.ts'
 import { isShellTool, SESSIONS_TOOL, sessionsCall, sessionsText } from './sessionstool.ts'
@@ -87,6 +87,7 @@ const readTheBoard: Step = async ($, tick) => {
   const wasCoordinator = live.dashboard !== null
   live.roles = got.board.caller.isCoordinator ? `${slashes(got.board.project)}/.claude/session-roles` : null
   live.dashboard = live.roles && `${live.roles}/dashboard`
+  if (live.roles && live.claudeSessions === null) live.claudeSessions = `${await configFolder($)}/sessions`
   if (live.dashboard && !wasCoordinator) await phoneAtTakeOver($) // j152: a phone attached before this read
   if (live.dashboard && !live.beating) {
     live.beating = true
@@ -189,19 +190,34 @@ const runTick = ($: EngineInterface) => {
   step(0)
 }
 
-// The session database's time and size (every record is in it since stage 1a; no .json is watched). Null when the
-// folder cannot be listed.
-const rolesSignature = async ($: EngineInterface, folder: string): Promise<string | null> => {
+// What the beat watches: the session database's time and size (every record is in it since stage 1a), and each
+// `.json` in Claude Code's own `sessions` folder (it rewrites `<pid>.json` as a session goes busy or idle; the database
+// does not change then). Listed only, never read; a `.key` file is no `.json`. Null when the roles folder cannot be
+// listed; an unlistable `sessions` folder adds nothing.
+type Stamped = { name: string; mtimeMs: number; size: number }
+const rolesSignature = async (
+  $: EngineInterface,
+  folder: string,
+  claudeSessions: string | null,
+): Promise<string | null> => {
+  const stamp = (entry: Stamped) => `${entry.name}:${entry.mtimeMs}:${entry.size}`
+  let database: string[]
   try {
     const entries = await $.fs.list(folder)
-    return entries
-      .filter(entry => entry.kind === 'file' && entry.name === DB_FILE)
-      .map(entry => `${entry.name}:${entry.mtimeMs}:${entry.size}`)
-      .sort()
-      .join('|')
+    database = entries.filter(entry => entry.kind === 'file' && entry.name === DB_FILE).map(stamp)
   } catch {
     return null
   }
+  let files: string[] = []
+  try {
+    if (claudeSessions) {
+      const entries = await $.fs.list(claudeSessions)
+      files = entries.filter(entry => entry.kind === 'file' && entry.name.endsWith('.json')).map(stamp)
+    }
+  } catch {
+    // No such folder: the database part still counts.
+  }
+  return [...database, ...files].sort().join('|')
 }
 
 // The side bar's requests (spec B1): `.json` files in the dashboard's `requests` folder go to `sessions.py requests`,
@@ -245,8 +261,9 @@ const applyRequests = async ($: EngineInterface) => {
   }
 }
 
-// Every ten seconds, in the coordinator session only: waiting side-bar requests are applied; a changed session file
-// starts the next tick now; a tick running five minutes is given up (its callback died) and another started.
+// Every ten seconds, in the coordinator session only: waiting side-bar requests are applied; a changed sessions
+// database or Claude Code session file (busy/idle) starts the next tick now; a tick running five minutes is given up
+// (its callback died) and another started.
 const beat = async ($: EngineInterface) => {
   await applyRequests($).catch(error => note($, `requests failed: ${String(error).slice(0, 160)}`))
   const now = await $.clock.now()
@@ -259,7 +276,7 @@ const beat = async ($: EngineInterface) => {
     return
   }
   if (!live.roles) return
-  const signature = await rolesSignature($, live.roles)
+  const signature = await rolesSignature($, live.roles, live.claudeSessions)
   if (signature === null) return
   const changed = live.signature !== null && signature !== live.signature
   live.signature = signature

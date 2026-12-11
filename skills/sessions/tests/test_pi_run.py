@@ -1,6 +1,7 @@
 """pi run, status, stop, report (j240 Task 6; spec D2, D3): refusals, the clone, the wait, the runner against fake Pi
 (PI_COMMAND seam; never real Pi, never API tokens), a temp git repo as the project."""
 import ast
+import dataclasses
 import importlib.util
 import json
 import os
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+import outside_hook_core as core
 import sessions
 import sessions_pi
 import sessions_pi_clone as pi_clone
@@ -199,7 +201,7 @@ CASES = {
     'resume-clone-gone': ('cannot be resumed: its clone is gone', {'extra': ('--resume', 'j7-1')}),
     'job-running': ('has a live Pi run already', {}),
     'at-once': ('at once already', {}),
-    'budget': ('has reached its cap', {}),
+    'budget': ('anthropic paid spend 10.00 of 10.00 USD this month', {}),
     'no-budget': ('has no budget for openai', {'model': 'gpt'}),
     'pi-settings': ('Pi agent folder', {}),
     'resume-limit': ('times already (limit 2)', {'extra': ('--resume', 'j7-3')}),
@@ -272,6 +274,109 @@ def test_pi_settings_refused(pi, monkeypatch, capsys, name, text):
     assert pi.run() == 2
     out = capsys.readouterr().out
     assert 'Pi agent folder' in out and (name in out) and ('shellCommandPrefix' in out or name != 'settings.json')
+
+
+def _spent(pi, usd, monthly=200.0, max_run=5.0):
+    """anthropic capped at `monthly` (per run `max_run`), `usd` already spent by workers this month."""
+    models = pi_state.load_models(pi.state)
+    budget = dataclasses.replace(models.budgets['anthropic'], monthly_usd=monthly, max_run_usd=max_run)
+    pi_state.save_models(pi.state, dataclasses.replace(models, budgets={**models.budgets, 'anthropic': budget}))
+    pi_state.append_ledger(pi.state, {'kind': 'end', 'run': 'j1-1', 'provider': 'anthropic', 'costUsd': usd,
+                                      'at': NOW.isoformat()})
+
+
+def _refused(pi, capsys, **kwargs):
+    capsys.readouterr()
+    assert pi.run(**kwargs) == 2
+    return capsys.readouterr().out
+
+
+def _levels(pi):
+    return json.loads((pi.state / core.SPEND_LEVEL_FILE).read_text(encoding='utf-8'))['providers']
+
+
+def test_run_refused_at_wind_down(pi, monkeypatch, capsys):
+    monkeypatch.setattr(runner, 'launch', lambda state, run: pytest.fail('launched'))
+    _spent(pi, 180.0)
+    out = _refused(pi, capsys)
+    assert 'anthropic paid spend 180.00 of 200.00 USD this month (workers 180.00, Pi sessions 0.00; 90%)' in out, out
+    assert 'no new paid work' in out and not (pi.state / 'runs' / 'j7-1.json').exists()
+
+
+def test_run_allowed_at_89(pi, monkeypatch):
+    monkeypatch.setattr(runner, 'launch', stand_in)
+    _spent(pi, 178.0, max_run=3.0)
+    assert pi.run() == 0 and pi_state.read_run(pi.state, 'j7-1').live
+    assert _levels(pi)['anthropic']['workersUsd'] == pytest.approx(178.0)  # an allowed start refreshes too
+
+
+def test_run_refused_when_run_cap_would_pass_cap(pi, monkeypatch, capsys):
+    monkeypatch.setattr(runner, 'launch', lambda state, run: pytest.fail('launched'))
+    _spent(pi, 170.0, max_run=40.0)  # level warn (85%), but 170 + 40 > 200
+    out = _refused(pi, capsys)
+    reason = '(workers 170.00, Pi sessions 0.00; 85%); one more run at its per-run cap 40.00 could pass the cap'
+    assert reason + ': no new paid work.' in out, out  # M3: the second cause named
+
+
+def test_run_no_max_run_usd_uses_level_only(pi, monkeypatch):
+    monkeypatch.setattr(runner, 'launch', stand_in)
+    _spent(pi, 170.0, max_run=None)
+    assert pi.run() == 0 and pi_state.read_run(pi.state, 'j7-1').live
+
+
+def _gate(state, monthly, max_run=None, provider='anthropic', local=False):
+    """The worker gate pi run and resume call (sessions_pi._spend_refusal), directly: no git project."""
+    budget = Budget(monthly_usd=monthly, max_run_usd=max_run, max_turns=50, max_minutes=10, idle_minutes=5,
+                    fix_rounds=1)
+    sessions_pi._spend_refusal(state, NOW, provider, budget, local)
+
+
+def _refusal(state, monthly, **kwargs):
+    with pytest.raises(sessions.Refusal) as refused:
+        _gate(state, monthly, **kwargs)
+    return str(refused.value)
+
+
+def test_gate_sessions_part_decides(tmp_path):
+    """M7: workers alone at 50%; with a Pi session's 80 the shared total reaches wind-down."""
+    state = tmp_path / 'pi-state'
+    pi_state.append_ledger(state, {'kind': 'end', 'run': 'j1-1', 'provider': 'anthropic', 'costUsd': 100.0,
+                                   'at': NOW.isoformat()})
+    _gate(state, 200.0, max_run=5.0)
+    session = core.state_file(state, 'pi-' + 'a' * 8)
+    session.parent.mkdir(parents=True, exist_ok=True)
+    month = '%04d-%02d' % pi_state._month(NOW)
+    session.write_text(json.dumps({core.KEY_COST: {core.COST_BY_MONTH_PROVIDER: {month: {'anthropic': 80.0}}}}),
+                       encoding='utf-8')
+    shown = 'anthropic paid spend 180.00 of 200.00 USD this month (workers 100.00, Pi sessions 80.00; 90%)'
+    assert shown + ': no new paid work.' in _refusal(state, 200.0, max_run=5.0)
+
+
+def test_gate_cap_zero_refuses_and_local_never_gated(tmp_path):
+    """T2-m3: cap 0 (the user's off switch) refuses with nothing spent; T2-m2: a local provider is never gated, even
+    with a USD cap a hand-edited file could give it."""
+    state = tmp_path / 'pi-state'
+    assert _refusal(state, 0.0).startswith(
+        'anthropic paid spend 0.00 of 0.00 USD this month (workers 0.00, Pi sessions 0.00): no new paid work.')
+    _gate(state, 0.0, provider='sinter-local', local=True)
+    _gate(state, None, provider='sinter-local', local=True)
+
+
+def test_resume_refused_at_wind_down(pi, monkeypatch, capsys):
+    monkeypatch.setattr(runner, 'launch', lambda state, run: pytest.fail('launched'))
+    chain(pi, 1)
+    _spent(pi, 180.0)
+    out = _refused(pi, capsys, extra=('--resume', 'j7-1'))
+    assert '(workers 180.00, Pi sessions 0.00; 90%)' in out, out
+    assert (pi.state / 'work' / 'j7-1').is_dir() and not (pi.state / 'runs' / 'j7-2.json').exists()  # clone kept
+
+
+def test_refused_start_still_refreshes_levels(pi, monkeypatch, capsys):
+    monkeypatch.setattr(runner, 'launch', lambda state, run: pytest.fail('launched'))
+    _spent(pi, 180.0)
+    _refused(pi, capsys)
+    levels = _levels(pi)['anthropic']
+    assert (levels['workersUsd'], levels['capUsd']) == (pytest.approx(180.0), 200.0)
 
 
 def test_run_not_counted_against_day_or_pace(pi, monkeypatch, capsys):

@@ -10,11 +10,11 @@ from datetime import timedelta
 import pytest
 
 import outside_hook_core as core
+import outside_hook_process
 import sessions
 import sessions_ag_rows
 import sessions_board
 import sessions_outside_rows as outside
-import sessions_pi_state
 from helpers import (NOW, SID_A, SID_C, START, alive, coordinated, coordinator_file, crew, me, project, put_file,
                      use_home)
 
@@ -171,6 +171,44 @@ def test_row_state_reads_pi_keys(board, tmp_path):
     assert (found.model, found.cost_today, found.extension_seen, found.bound) == (None, None, None, None)
 
 
+def entry(pid, start, **view):
+    return {core.PROCESS_PID: pid, core.PROCESS_START: start, **view}
+
+
+@pytest.mark.parametrize('written, read', [
+    ([entry(1, 2), entry(3, None)], ((1, 2, None), (3, None, None))),  # no view (an earlier hook's): None, unknown
+    ([entry(1, 2, view='pid:[4026531836]'), entry(3, 4, view='host')], ((1, 2, 'pid:[4026531836]'), (3, 4, 'host'))),
+    ([], ()),  # present and empty: a takeover still reads no process gone
+    ([entry(outside_hook_process.PID_MOST, 5)], ((outside_hook_process.PID_MOST, 5, None),)),
+    ([entry(1, 2, view=7)], None),  # a view that is no text: malformed
+    ([entry(True, 1)], None),  # a bool is no pid
+    ([{core.PROCESS_PID: '1'}], None),
+    ({core.PROCESS_PID: 1, core.PROCESS_START: 2}, None),  # no list
+    ('[]', None),
+    ([1], None),
+    ([[1, 2]], None),
+    ([entry(0, 1)], None),
+    ([entry(-4, 1)], None),
+    ([entry(outside_hook_process.PID_MOST + 1, 1)], None),  # past any pid: a Windows check would read another process
+    ([entry(1.0, 1)], None),
+    ([entry(1, 1.5)], None),
+    ([entry(1, False)], None),
+    ([entry(1, '2')], None),
+    ([{core.PROCESS_PID: 1}], None),  # start missing: not the hook's shape
+    ([entry(1, 2), 'junk'], None),  # one malformed entry: the whole list unread
+], ids=lambda value: repr(value)[:40])
+def test_state_processes(board, tmp_path, written, read):
+    """Stage 2 spec D5 (M3): `processes` read as (pid, start, view); any entry malformed -> None, as absent."""
+    state_file(tmp_path, board, seenAt=moment(NOW), processes=written)
+    assert outside.row_state(pi_state(tmp_path), PI_ROW, board).processes == read
+
+
+def test_state_processes_absent(board, tmp_path):
+    state_file(tmp_path, board, seenAt=moment(NOW))
+    assert outside.row_state(pi_state(tmp_path), PI_ROW, board).processes is None
+    assert outside.UNSEEN.processes is None
+
+
 def test_board_json_pi_sessions_keys(board, tmp_path):
     bind(tmp_path, doing='Fitting the guns')
     state_file(tmp_path, board, seenAt=moment(NOW - timedelta(minutes=5)), busy=True, model=MODEL,
@@ -180,12 +218,43 @@ def test_board_json_pi_sessions_keys(board, tmp_path):
     found = sessions.build_directory(tmp_path, env, NOW, alive, caller=caller)
     data = sessions.board_data(tmp_path, caller, found, sessions.load_session_files(caller.root), NOW, alive, env)
     [item] = data['piSessions']
-    assert set(item) == AG_KEYS | {'model', 'costToday'}
+    assert set(item) == AG_KEYS | {'model', 'costToday', 'noExtension'}
     assert item == {'name': NAME, 'id': PI_ROW, 'status': '(outside, unverified) "Fitting the guns"',
                     'seenAt': '2026-10-06T19:55:00Z', 'busy': True, 'quietSeconds': None, 'open': 0, 'place': 'busy',
-                    'model': f'(outside, unverified) "{MODEL}"', 'costToday': 1.5}  # busy holds a place (D7, T2b)
+                    'model': f'(outside, unverified) "{MODEL}"', 'costToday': 1.5,
+                    'noExtension': False}  # busy holds a place (D7, T2b)
     assert data['antigravity'] == [] and data['pi'] is None  # the workers' key unchanged: None without models.json
     assert PI_ROW not in json.dumps(data['sessions'])
+
+
+def test_no_extension_marked_until_a_newer_start(board, tmp_path, capsys):
+    """Spec D5: noExtensionAt (a refused caller without the mark) newer than extensionSeenAt -> the listing's and the
+    board's state cell say so and board --json `noExtension` is true; a newer extensionSeenAt (a start with the
+    extension) clears it; no extensionSeenAt at all -> marked."""
+    bind(tmp_path)
+    seen = moment(NOW - timedelta(minutes=5))
+    state_file(tmp_path, board, seenAt=seen, extensionSeenAt='2026-10-06T19:00:00Z', noExtensionAt='2026-10-06T19:30:00Z')
+    env = env_of(tmp_path)
+    [row] = outside.outside_rows(board, env, NOW, None, outside.PI)
+    assert row.no_extension is True
+    listing = block(sessions.format_directory(built(tmp_path)))[1][0]
+    assert 'idle, seen 2026-10-06T19:55:00Z (no extension: restart Pi)' in listing
+    capsys.readouterr()
+    assert sessions_board.run_board(tmp_path, env, NOW, state_of=alive) == 0
+    assert outside.NO_EXTENSION_SHOWN in block(capsys.readouterr().out)[1][0]
+    caller = sessions.find_caller(tmp_path, env)
+    found = sessions.build_directory(tmp_path, env, NOW, alive, caller=caller)
+    data = sessions.board_data(tmp_path, caller, found, sessions.load_session_files(caller.root), NOW, alive, env)
+    assert data['piSessions'][0]['noExtension'] is True
+    for kept in ({'extensionSeenAt': '2026-10-06T19:45:00Z'}, {'extensionSeenAt': '2026-10-06T19:30:00Z'}):
+        state_file(tmp_path, board, seenAt=seen, noExtensionAt='2026-10-06T19:30:00Z', **kept)
+        [row] = outside.outside_rows(board, env, NOW, None, outside.PI)
+        assert row.no_extension is False, kept
+        assert outside.NO_EXTENSION_SHOWN not in block(sessions.format_directory(built(tmp_path)))[1][0]
+    state_file(tmp_path, board, seenAt=seen, noExtensionAt='2026-10-06T19:30:00Z')
+    assert outside.outside_rows(board, env, NOW, None, outside.PI)[0].no_extension is True
+    state_file(tmp_path, board, seenAt=seen, extensionSeenAt='2026-10-06T19:00:00Z', noExtensionAt='not a stamp')
+    assert outside.outside_rows(board, env, NOW, None, outside.PI)[0].no_extension is False
 
 
 def test_board_json_no_pi_rows_empty_list(board, tmp_path):
@@ -254,27 +323,3 @@ def test_pi_row_file_not_a_closed_session(board, tmp_path):
     assert found.display[PI_ROW] == NAME
     assert found.files[PI_ROW].name == NAME
     assert [ok for ok, _ in sessions._transcripts_gone(tmp_path, env_of(tmp_path))] == []
-
-
-def test_pi_models_sessions_line_display_only(tmp_path, capsys):
-    """D8, Q2: `pi models` shows Pi sessions' month cost on a line of its own; provider_spend (worker caps) never
-    counts it."""
-    state = sessions_pi_state.state_dir({})
-    month = NOW.astimezone().strftime(core.COST_MONTH_FORMAT)
-    for row, spent in ((PI_ROW, {'anthropic': 1.25, 'google': 0.5}), ('pi-' + 'b' * 8, {'anthropic': 2.0})):
-        path = core.state_file(state, row)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({core.KEY_PROJECT: str(tmp_path), core.KEY_COST: {
-            core.COST_BY_MONTH_PROVIDER: {month: spent, '2000-01': {'anthropic': 99.0}}}}), encoding='utf-8')
-    (state / core.SESSIONS_FOLDER / 'pi-c.json').write_text('{', encoding='utf-8')  # damaged: skipped
-    assert outside.pi_sessions_month(state, NOW) == {'anthropic': 3.25, 'google': 0.5}
-    assert sessions.main(['pi', 'models'], {}, NOW) == 0
-    out = capsys.readouterr().out.splitlines()
-    at = out.index(outside.PI_SESSIONS_MONTH)
-    assert out[at + 1:at + 3] == ['  anthropic: 3.25 USD', '  google: 0.50 USD']
-    assert sessions_pi_state.provider_spend(state, 'anthropic', NOW) == 0.0
-
-
-def test_pi_models_no_sessions_line_without_cost(tmp_path, capsys):
-    assert sessions.main(['pi', 'models'], {}, NOW) == 0
-    assert outside.PI_SESSIONS_MONTH not in capsys.readouterr().out

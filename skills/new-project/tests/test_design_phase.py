@@ -48,7 +48,7 @@ def test_inputs_are_played_back_and_uncovered_sections_asked():
 
 
 def test_size_and_pace_keep_the_phase_short():
-    assert_marks('## Size and pace', ('"Take your recommendations for this section"', 'unmeasured',
+    assert_marks('## Size and pace', ('"Take your recommendations for this section"',
                                       'Each question carries "section k of n"', 'one page = draft then confirm',
                                       'companion: one playback, then the gaps'))
 
@@ -86,7 +86,13 @@ def test_end_of_phase_is_playback_yes_decision_note_and_later_changes():
 def test_resume_matches_only_the_templates_status_forms_and_never_overwrites():
     assert_marks('## Resume', ('first open section', 'never overwrite an existing `docs/design/design.md`',
                                'Status: draft (', 'Status: v1 agreed', '`docs/design/companion.md`',
-                               'code older than the document = an adopt that stopped', 'resume the document only'))
+                               # final review F8: v1 agreed may still lack the phase-end writes
+                               '`Status: v1 agreed`: End of phase items 4-7 first',
+                               'each checked and finished where missing; then setup from step 3',
+                               'code older than the document = an adopt that stopped', 'resume the document only',
+                               # j387 R9/R8: step 1 writes the agreement; a new session re-registers
+                               'absent, or without a project part (`## This project`',
+                               'Present with a project part', 'takes over when the old holder is not running'))
 
 
 def test_setup_reads_the_document_never_the_chat_and_maps_the_other_outlines():
@@ -97,3 +103,143 @@ def test_setup_reads_the_document_never_the_chat_and_maps_the_other_outlines():
 def test_shipped_text_holds_no_job_id_url_machine_path_or_skill_dir():
     assert not re.search(r'\bj\d+\b|://|[A-Za-z]:[\\/]|/home/|Users/', text())
     assert '${CLAUDE_SKILL_DIR}' not in text()
+
+
+K_OF_N_DEFINITION = '`<k>` = outline sections filled (progress, never position)'
+
+
+def test_section_k_of_n_is_defined_once_in_depth():
+    # j322 F1: one definition; the other files point to it
+    skill = TEXT_PATH.parent
+    texts = [path.read_text(encoding='utf-8') for path in (TEXT_PATH, skill / 'SKILL.md', skill / 'templates' / 'design.md')]
+    assert sum(' '.join(text.split()).count(K_OF_N_DEFINITION) for text in texts) == 1
+    assert_marks('## Depth', (K_OF_N_DEFINITION, '`<n>` = sections in the chosen outline',
+                              'First open section = the first unfilled section in outline order'))
+
+
+def test_enough_offers_the_setup_critical_sections_and_findings_wait_for_wrap_up():
+    # j322 F2, F12: setup reads Scope and How, so "enough" never leaves them open unasked
+    assert_marks('## Inputs', ('offer to fill the setup-critical sections (Scope: first build, How; one page, companion: First build)',))
+    assert_marks('## End of phase', ('one at a time, unless the user asked to wrap up: then one numbered round',
+                                     'Review brief:'))
+
+
+def test_k_of_n_covers_switch_companion_and_names_wait_and_wrap_up_order():
+    # j322 review M1, M2, M3, M4
+    assert_marks('## Depth', ('A depth switch: `<n>` = the new outline\'s sections, `<k>` recounted against it',
+                              "A companion counts its own sections; a gap question names the companion section its answer lands in",
+                              'Names waits until What and who are filled'))
+    assert_marks('## Inputs', ('(Scope: first build, How; one page, companion: First build)',
+                               'Words that ask to wrap up: one numbered round of what is left first; "enough" only on its own word'))
+
+
+def test_size_line_is_the_dated_measurement_and_said_again_on_resume():
+    # j322 F3, F12
+    assert_marks('## Size and pace', ('measured 2026-12-05', 'about 25-30 questions, about 45-60 minutes',
+                                      'a contradiction pass and a review round'))
+    assert_marks('## Resume', ('say the size left',))
+
+
+def test_setup_reads_core_roles_always_and_stack_roles_with_work_now():
+    # j387 2b (R1, R3; softening audit item 15): the first build's areas count as work now; core roles never filtered.
+    body = text()
+    assert '"with work now" is kept' not in body
+    assert 'the core set always (coordinator, project manager, tests, security, backup)' in body
+    assert "stack roles with work now (the first build's areas count as work now)" in body
+
+
+def test_method_asks_the_licence_only_when_shared_and_keeps_work_projects_closed():
+    assert_marks('## Method', ('- Licence: only when it will be shared, published or open-sourced',
+        "the stacks skill's licences piece", 'the closed-source row', 'one reply accepts it',
+        'holder: the name the user gives', 'nothing inferred from git config', 'Private: no question',
+        'none (all rights reserved)', 'Work or client: no open licence unless the employer or client has decided one',
+        'ask the employer first', 'not legal advice', 'One page: no question', 'marked recommended',
+        'else none (all rights reserved)',
+        # T2 review M2
+        'Settled in the one correction reply', 'holder a placeholder', 'Side project on employer time or equipment',
+        # final review F1: a found licence or other authors stop the question at any depth, new project or adopt
+        'First the repo, at any depth: a licence already there or other authors in its history',
+        'no question. The line names the found licence, its file and holder',
+        "`none yet: relicensing needs the other authors' consent`, plus an Open questions line",
+        # final review F2: a companion copies the source's licence in full, never a bare "see"
+        'Companion: the line always in full form', "the source's licence id and holder copied, its section cited",
+        'a gap when the source is silent'))
+    assert_marks('## Brought document', ("How's Licence line always in full form (Method)",))
+
+
+def end_item(number: int) -> str:
+    """Flattened text of one numbered item of End of phase."""
+    body = section('## End of phase')
+    return body[body.index(f' {number}. '):body.index(f' {number + 1}. ')]
+
+
+def test_end_of_phase_writes_licence_files_from_the_shipped_text_only():
+    item = end_item(6)
+    missing = [mark for mark in ('Never overwrite.', 'A licence already there', '`LICEN[CS]E*`', '`COPYING*`',
+        '`LICENSES/`', 'nothing written', '`licences/<SPDX-id>.txt` beside this file', 'shell copy',
+        'never retyped or written from memory', 'never Read then Write', '`Copyright (c) <year> <copyright holders>`',
+        'no second line', '`Required Notice: Copyright <year> <holder>`', 'a blank line', 'byte for byte',
+        '`LICENSES/<id>.txt`', 'no root `LICENSE`', 'SPDX headers in files that take comments',
+        'No shipped text', 'No holder named', 'Open questions', 'none (all rights reserved): no licence file',
+        # T5 review M1: one definition of other authors, here and in adopt.md's Detect
+        'Other authors = names in `git shortlog -sne HEAD`', "other than the user's own identities",
+        'ask when unclear', 'no commits yet: no authors',
+        # T3 review M2: notice and fills by bash, LF and no BOM; PowerShell writers banned
+        '`printf`', '`cat`', 'LF, no BOM', 'Never PowerShell `>`, `Out-File`, `Set-Content` or `Add-Content`',
+        # T3 review M4, final review F4: a -only id has no shipped text
+        'GPL and AGPL: the shipped ids are or-later', 'a `-only` id has no shipped text',
+        # final review F3: sidecars only for licensed assets
+        'a `<file>.license` sidecar for each licensed asset that cannot', 'Assets none: no sidecar',
+        # T3 review M5: both SPDX lines named once, in Setup reads the document
+        "both hold the two SPDX lines (Setup reads the document, step 8's licence)",
+        # final review F2: a companion line is never "see"
+        'A Licence line holding a gap') if mark not in item]
+    assert not missing, missing
+    assert '"see' not in item
+    assert_marks('## End of phase', ('`LICENSE`, `LICENSES/`',))
+
+
+def test_end_of_phase_readme_names_the_licence_and_holder():
+    item = end_item(5)
+    missing = [mark for mark in ('`Licence: <SPDX id> (LICENSE)`', '`Copyright <year> <holder>.`',
+        # final review F5: CC0 takes no copyright line
+        'Apache-2.0, GPL, AGPL, MPL, CC BY and CC BY-SA add', 'MIT, PolyForm-Noncommercial-1.0.0 and CC0-1.0 add nothing',
+        # final review F3, T3 review M3: the two-part form, assets none
+        '`Code: <id>. Assets: <id>.` (texts in `LICENSES/`)', '`Assets: all rights reserved.`',
+        '`All rights reserved.`',
+        # final review F1, F9: a found licence names its own file; an existing README section stays
+        'A licence found in the repo: the README names its file', 'kept and none added',
+        # T3 review M1: not settled -> no section
+        'A `none yet` line or a licence left open (item 6): no section until it is settled') if mark not in item]
+    assert not missing, missing
+
+
+def test_setup_reads_the_licence_line_at_steps_3_and_8():
+    rows = {line.split('|')[1].strip(): line for line in text().splitlines() if line.startswith('| ')}
+    assert rows['3 Stack'].startswith('| 3 Stack | How: where it runs, stack leaning, data kept, how it reaches people, '
+                                      'licence (dependency licences checked against it); Who builds it')
+    assert rows['8 First plan'].startswith('| 8 First plan | Scope: first build; How: how we know it works becomes the '
+                                           'gates; licence goes into the manifest; the product name moves')
+    # T4 review M6: the step 8 row's licence detail sits under the table
+    assert "Step 8's licence, from the Licence line:" in section('## Setup reads the document')
+
+
+def test_step_8_licence_carries_the_manifest_field_and_both_spdx_lines():
+    # T4 review M1: moved from SKILL.md step 8, marks kept; M2-M4 and T3 review M5 on top
+    body = section('## Setup reads the document')
+    part = body[body.index("Step 8's licence, from the Licence line:"):]
+    missing = [mark for mark in ('`"license"`', '`"UNLICENSED"`', '`"private": true`', '`license-files`', 'PEP 639',
+        'build backend supports it', 'Cargo.toml', '`publish = false`', 'No manifest: nothing.',
+        '`SPDX-License-Identifier: <id>`', '`SPDX-FileCopyrightText: <year> <holder>`', 'files that take comments',
+        '`.license` sidecar', 'CLAUDE.md Architecture rules',
+        "pyproject.toml `license` + `license-files` (PEP 639, when its build backend supports it: check the backend's "
+        "docs; else no field; the licence file alone; none: no field)",
+        'package.json `"license"`; none: `"UNLICENSED"` + `"private": true`.',
+        'Cargo.toml `license`; none: no field, `publish = false`.',
+        "(the file's own licence id: code or assets)",
+        'the code id, or `<code id> AND <assets id>` (such as `MIT AND CC-BY-4.0`) when the package ships the assets',
+        'a licensed file that cannot (images, audio, binaries) gets a `.license` sidecar with the same two lines')
+        if mark not in part]
+    assert not missing, missing
+    assert sum(text().count(line) for line in ('`SPDX-License-Identifier: <id>`',
+                                               '`SPDX-FileCopyrightText: <year> <holder>`')) == 2

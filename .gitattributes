@@ -34,6 +34,8 @@
 # Byte-exact on every checkout: both are sha256-pinned (page.json, the vendored copy's record).
 /third-party/sheetjs/xlsx.mini.min.js -text
 /skills/private-data/skill/stand-in-maker.html -text
+# Byte-exact: SPDX licence texts, sha256-pinned (skills/new-project/tests/test_licence_texts.py).
+/skills/new-project/skill/licences/** -text
 # Sinter's own development rules: never in a colleague's zip (setup-sinter ships from .claude/skills).
 /CLAUDE.md export-ignore
 /.claude/rules/knowledge.md export-ignore
