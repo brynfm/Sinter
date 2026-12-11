@@ -4,10 +4,12 @@ Fake secrets are built from parts at run time: no secret-shaped literal sits in 
 import io
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 import prepush_scan
+import privacy_hooks
 import sessions_claude_md as auto
 import sessions_files
 import sessions_store as store
@@ -285,9 +287,13 @@ def test_core_hooks_path_is_honoured(repo):
     assert git(folder, 'push', 'origin', 'main').returncode != 0
 
 
-def test_a_moved_skill_fails_closed(repo):
+def test_a_moved_skill_fails_closed(repo, tmp_path):
     _, folder = repo
-    auto.install_hook(folder, scanner=folder / 'gone' / 'prepush_scan.py')
+    moved = tmp_path / 'moved' / 'privacy_hooks.py'
+    moved.parent.mkdir()
+    moved.write_bytes(auto.SCANNER_PATH.read_bytes())
+    auto.install_hook(folder, scanner=moved)
+    moved.unlink()  # j277: the shim refuses with the fix (an install refuses a missing script outright)
     commit(folder, 'clean.txt', 'clean\n')
     before = remote_head(folder)
     assert git(folder, 'push', 'origin', 'main').returncode != 0
@@ -302,9 +308,9 @@ def test_install_writes_the_marked_hook(repo):
     auto.install_hook(folder)
     hook = folder / '.git' / 'hooks' / 'pre-push'
     lines = hook.read_bytes().decode('utf-8').split('\n')
-    assert lines[:2] == ['#!/bin/sh', '# sinter prepush-scan']
-    scanner = auto.SCANNER_PATH.as_posix()
-    assert f'exec {"python" if sys.platform == "win32" else "python3"} \'{scanner}\' "$@"' in lines
+    assert lines[:2] == ['#!/bin/sh', '# sinter privacy-hook']  # j277 T6: the privacy hooks' shim
+    assert f"py='{Path(sys.executable).as_posix()}'" in lines and f"hooks='{auto.SCANNER_PATH.as_posix()}'" in lines
+    assert 'exec "$py" "$hooks" pre-push "$@"' in lines
     assert b'\r' not in hook.read_bytes() and auto.SCANNER_PATH.is_file()
     assert auto.hook_state(folder) == 'ours'
 
@@ -331,7 +337,7 @@ def test_a_foreign_hook_is_kept_and_the_chaining_shown(repo, capsys):
     assert cli(root, 'mode', 'autonomous') == 0
     out = capsys.readouterr().out
     assert hook.read_bytes() == foreign and setting(folder, 'mode') == 'autonomous'
-    assert f'\'{auto.SCANNER_PATH.as_posix()}\' "$@" || exit 1' in out
+    assert auto.chain_line(folder) in out and (folder / '.git' / 'sinter-hooks' / 'pre-push').is_file()
     assert out.endswith('mode: autonomous (no push scan)\nstart 08:00, no share: the week is not gated\n')
     assert auto.hook_state(folder) == 'foreign' and auto.mode_label(folder) == 'autonomous (no push scan)'
     assert cli(root, 'mode', 'attended') == 0
@@ -476,15 +482,14 @@ def test_a_scanner_path_with_shell_characters_runs(repo, tmp_path):
     _, folder = repo
     odd = tmp_path / "it's $HOME `x`"
     odd.mkdir()
-    scanner = odd / 'prepush_scan.py'
-    scanner.write_bytes(auto.SCANNER_PATH.read_bytes())
-    for sibling in ('privacy_scan.py', 'privacy_readings.py', 'privacy_terms.py', 'privacy_text.py',
-                    'outside_hook_privacy.py', 'outside_hook_core.py'):
-        (odd / sibling).write_bytes(auto.SCANNER_PATH.with_name(sibling).read_bytes())  # j277: its imports
+    scanner = odd / auto.SCANNER_PATH.name
+    skill = auto.SCANNER_PATH.parent
+    for module in [*skill.glob('privacy_*.py'), *skill.glob('outside_hook_*.py'), skill / 'prepush_scan.py']:
+        (odd / module.name).write_bytes(module.read_bytes())  # j277: the hooks script and its imports
     auto.install_hook(folder, scanner=scanner)
+    assert "'\\''" in (folder / '.git' / 'hooks' / 'pre-push').read_text(encoding='utf-8')
     commit(folder, 'keys.txt', f'aws = {AWS}\n')
     push_fails_with(folder, 'main', 'keys.txt: AWS access key at line 1')
-    assert "'\\''" in auto.chain_line(scanner) and f'{auto._sh_quoted(scanner)} "$@" || exit 1' in auto.chain_line(scanner)
 
 
 def test_attended_says_when_git_cannot_find_the_hooks_folder(repo, monkeypatch, capsys):
@@ -522,7 +527,7 @@ def test_the_printed_chain_keeps_the_foreign_hooks_stdin(repo, tmp_path, capsys)
     start = next(index for index, line in enumerate(out) if 'right after its shebang line' in line) + 1
     end = next(index for index, line in enumerate(out) if line.startswith('mode: '))
     chain = '\n'.join(out[start:end])
-    hook.write_bytes(f'#!/bin/sh\n{chain}\ncat > {auto._sh_quoted(received)}\n'.encode('utf-8'))
+    hook.write_bytes(f'#!/bin/sh\n{chain}\ncat > {privacy_hooks.sh_quoted(received.as_posix())}\n'.encode('utf-8'))
     hook.chmod(0o755)  # j101: git on Linux ignores a hook without its execute bit (Windows has none)
     commit(folder, 'clean.txt', 'clean\n')
     head = git(folder, 'rev-parse', 'HEAD').stdout.strip()

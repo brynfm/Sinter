@@ -3,9 +3,10 @@ pre-push. Exit 0 clean, 1 findings, 2 any failure (fail closed: never 0 on an er
 run-time term, identity value or key (D20): masked path, line, kind, `U<n>`/`P<n>`; a list problem names the list's
 path (its fix needs it).
 
-The shim (T6) runs `python privacy_hooks.py <hook> [git's arguments]` in the repo; prepush_scan's entry calls pre_push.
-privacy.json absent or `mode` false: the commit hooks pass, pre-push runs prepush_scan's path (P15). Stdlib plus
-privacy_* / outside_hook_privacy / prepush_scan only: never a sessions module."""
+The shim (T6, privacy_hooks_install: installed there, its names re-exported here) runs `python privacy_hooks.py <hook>
+[git's arguments]` in the repo; prepush_scan's entry calls pre_push. privacy.json absent or `mode` false: the commit
+hooks pass, pre-push runs prepush_scan's path (P15). Stdlib plus privacy_* / outside_hook_privacy / prepush_scan only:
+never a sessions module."""
 from __future__ import annotations
 
 import os
@@ -19,9 +20,12 @@ from outside_hook_privacy import read_config
 from privacy_commits import (EMAIL_KIND, WARNING_KINDS, ZERO_SHA, GitFailed, Scope, git, mode_of, objects,
                              path_kinds, run_git, scan_commits, scope_of, staged, tag_findings)
 from privacy_config import identity_ok, real_identity
+from privacy_hooks_install import (CHAIN_LINE, CHANGED, FIX, GUARDED_LINE, HOOKS, HOOKS_PY, MARKER,  # noqa: F401
+                                   Change, HooksRefused, NotShell, apply_changes, chain_block, diff_text,
+                                   guard_block, hook_state, hooks_active, install, install_plan, is_ours, place_of,
+                                   sh_quoted, shim_text, uninstall)
 from privacy_scan import Finding, scan_text, shown
 
-HOOKS = ('pre-commit', 'commit-msg', 'pre-push')
 SCISSORS = re.compile(rb'^\S{1,2} -{24} >8 -{24}\r?$', re.MULTILINE)  # git's cut line (commit -v): no message below
 # commit -v writes its diff below the cut line; `commit -m` keeps a cut-shaped line as message (cleanup whitespace)
 VERBOSE_DIFF = re.compile(rb'^diff --git ', re.MULTILINE)

@@ -18,6 +18,9 @@ BACKSLASH = chr(92)
 SCANNER_MODULES = ('skills/sessions/skill/privacy_scan.py', 'skills/sessions/skill/privacy_readings.py',
                    'skills/sessions/skill/privacy_terms.py', 'skills/sessions/skill/privacy_text.py',
                    'skills/sessions/skill/outside_hook_privacy.py', 'skills/sessions/skill/outside_hook_core.py')
+# The privacy git hooks (j277 T5, T6): the push-safety list holds them too.
+HOOK_MODULES = ('skills/sessions/skill/privacy_hooks.py', 'skills/sessions/skill/privacy_hooks_install.py',
+                'skills/sessions/skill/privacy_commits.py', 'skills/sessions/skill/privacy_config.py')
 
 
 @pytest.fixture(autouse=True)
@@ -58,7 +61,7 @@ def test_publish_loader_imports_siblings():
 def test_check_files_hold_scanner_modules():
     targets = json.loads((ROOT / '.claude' / 'tests.json').read_text(encoding='utf-8'))['targets']
     paths = next(target for target in targets if target['name'] == 'publish')['paths']
-    for module in SCANNER_MODULES:
+    for module in SCANNER_MODULES + HOOK_MODULES:
         assert module in publish.CHECK_FILES and module in paths, module
 
 

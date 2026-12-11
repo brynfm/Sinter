@@ -18,11 +18,11 @@ from sessions_files import _reading, _writing
 from sessions_directory import find_caller, _terminal_caller
 from sessions_mode import _CLOCK, ATTENDED, AUTONOMOUS, read_day_start, read_mode, set_share_entry, _valid_share
 from sessions_claude_md import (
-    chain_line, CLAUDE_MD, EDITED_KEPT, EDITED_REFUSED, HOOK_NAME, hooks_dir, install_hook, _marked, mode_label,
+    chain_line, CLAUDE_MD, EDITED_KEPT, EDITED_REFUSED, HOOK_NAME, hook_state, hooks_dir, install_hook, mode_label,
     NO_GIT, _put_back, _read_or_none, remove_hook, remove_section, section_hash, template_text, write_section,
     _written_hash)
 # Read as auto.<name> by test_autonomous_mode; run_mode's names above stay patchable here (it looks them up here).
-from sessions_claude_md import hook_state, SCANNER_PATH, section_state  # noqa: F401
+from sessions_claude_md import SCANNER_PATH, section_state  # noqa: F401
 
 
 def _week_line(project: Path) -> str:
@@ -81,7 +81,7 @@ def run_mode(root: Path, env: Mapping[str, str], now: datetime, action: str | No
     replaced = set_share_entry(env, project, share) if share is not None else None  # may refuse: nothing changed yet
     template = template_text()
     original, wrote = _read_or_none(path), None
-    had_ours = _marked(hooks / HOOK_NAME) is True
+    had_ours = hook_state(project) == 'ours'
     try:
         section = write_section(path, template, rewrite=rewrite, written=_written_hash(project))
         if section == 'refused-edited':
@@ -90,7 +90,7 @@ def run_mode(root: Path, env: Mapping[str, str], now: datetime, action: str | No
             wrote = _read_or_none(path)
         if install_hook(project) == 'foreign':
             print(f'{(hooks / HOOK_NAME).as_posix()} is not ours: kept, and no push scan installed. To chain the scan, '
-                  f'put these lines in it right after its shebang line (#!/bin/sh), as they are:\n{chain_line()}')
+                  f'put these lines in it right after its shebang line (#!/bin/sh), as they are:\n{chain_line(project)}')
         with _writing(project) as conn:
             store.set_setting(conn, 'mode', AUTONOMOUS)
             store.set_setting(conn, 'sectionWritten', section_hash(template))

@@ -17,7 +17,6 @@ from sessions_base import FILES_DIR, _parse_moment, process_state, record_state,
 from sessions_files import merge_lookup
 from sessions_directory import find_caller, merged_target_name, _terminal_caller
 from sessions_mode import AUTONOMOUS, read_mode
-from sessions_claude_md import PYTHON
 from sessions_opened_store import in_terminal_tab
 import sessions_routes
 
@@ -34,7 +33,7 @@ RESTORE_OPEN_TIMEOUT_SECONDS = 30  # a `code` that blocks (first-run dialog, bro
 RESTORE_LOGON_OPEN_TIMEOUT_SECONDS = 120  # --at-logon's `code .`: a cold start at logon (disk, AV busy) is slow
 RESTORE_TASK_LIMIT = 261  # schtasks' cap on the /TR text
 RESTORE_SCRIPT = str(Path(__file__).with_name('sessions.py').resolve())  # the logon task's script
-RESTORE_PYTHON = sys.executable or PYTHON  # the logon task's python: the task's PATH may not find ours
+RESTORE_PYTHON = sys.executable or 'python'  # the logon task's python (Windows task): the task's PATH may not find ours
 _CMD_SPECIAL = '&^%"'  # cmd.exe reads these in a path as its own: the task's command would break
 _ACCOUNT_DIR = re.compile(r'\.claude-([a-z0-9]{1,16})')  # sinterlib/account_window.py's rule, D9 (no import: standalone)
 NOTHING_LISTED = f'restore: no live list ({LIVE_LIST.as_posix()}): nothing to open'
