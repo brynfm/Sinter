@@ -3,6 +3,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent.parent / 'skill'
@@ -760,7 +761,7 @@ def test_the_test_map_reruns_these_tests_when_chat_or_stacks_text_changes():
     test_map = json.loads((SKILL.parent.parent.parent / '.claude' / 'tests.json').read_text(encoding='utf-8'))
     target = next(entry for entry in test_map['targets'] if entry['name'] == 'new-project')
     assert {'chat/skills/new-project/**', 'skills/stacks/skill/**',
-            'skills/sessions/skill/privacy-block.md'} <= set(target['inputs'])  # j277 T17: the mode-off test reads it
+            'skills/sessions/skill/**'} <= set(target['inputs'])  # j277 T17: the mode-off test runs sessions.py
 
 
 # j277 T17: privacy mode in the new-project flow (spec: New project flow, Adopt flow, D14, D18)
@@ -768,6 +769,7 @@ PRIVACY_QUESTION = '"Will this project hold private data or names that must neve
 WRAP_UP = ('To share this repo with others later: `sessions.py privacy share`; never make this repo public or invite '
            'people to it.')
 PRIVACY_BLOCK = SKILL.parent.parent / 'sessions' / 'skill' / 'privacy-block.md'
+SESSIONS_SCRIPT = SKILL.parent.parent / 'sessions' / 'skill' / 'sessions.py'
 
 
 def steps(text: str) -> dict[int, str]:
@@ -815,6 +817,8 @@ def test_adopt_privacy_history_before_on_and_hits_stay():
                  'never offered', 'a new remote', '`sessions.py privacy share`', 'per repo'):
         assert mark in section, mark
     assert section.index('`sessions.py privacy history`') < section.index('`sessions.py privacy on`')
+    # fix round 1 M1: `--out` writes under temp/, which `on` gitignores later: findings to a file only once ignored
+    assert '`git check-ignore -q temp/x`' in section and section.index('`git check-ignore') < section.index('`--out')
 
 
 def test_mode_off_new_project_writes_no_hooks_settings_rules(tmp_path):
@@ -849,3 +853,20 @@ def test_mode_off_new_project_writes_no_hooks_settings_rules(tmp_path):
     assert not settings.exists() or 'deny' not in settings.read_text(encoding='utf-8')
     heading = PRIVACY_BLOCK.read_text(encoding='utf-8').splitlines()[0]
     assert heading.startswith('## ') and heading not in (project / 'CLAUDE.md').read_text(encoding='utf-8')
+    # fix round 1 M2: our own check, run in that repo with every Claude and Sinter root under tmp_path, says off and
+    # changes nothing
+    before = tree(project)
+    for name in ('CLAUDE_CONFIG_DIR', 'LOCALAPPDATA', 'APPDATA', 'SINTER_ACCOUNTS', 'SINTER_TESTS_DIR', 'SINTER_PI_STATE'):
+        env[name] = str(tmp_path / 'roots' / name.lower())
+    env.update(GIT_CEILING_DIRECTORIES=str(tmp_path), PYTHONUTF8='1')
+    done = subprocess.run([sys.executable, str(SESSIONS_SCRIPT), 'privacy', 'check'], cwd=project, env=env,
+                          capture_output=True, text=True, encoding='utf-8')
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.strip() == 'ok    privacy: not on in this repo (no .claude/privacy.json)', done.stdout
+    assert tree(project) == before
+
+
+def tree(folder: Path) -> dict[str, bytes]:
+    """Every file under `folder` (git objects aside) with its bytes."""
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in sorted(folder.rglob('*'))
+            if path.is_file() and '.git/objects/' not in path.relative_to(folder).as_posix() + '/'}

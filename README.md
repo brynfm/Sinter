@@ -283,8 +283,11 @@ has history, `sessions.py privacy history` first reports what earlier commits ho
 - `sessions.py check` prints a `privacy:` line saying whether the hooks are active and the lists are loaded.
   `sessions.py privacy scan` is the project's gate: it checks the tracked files, the new commits and the hooks.
 - `sessions.py privacy off` removes the hooks and the block and keeps your lists.
-- A file Claude must never open: `sessions.py privacy mark <path>` (a plan first, then `--apply`), and the private-data
-  skill for working with it.
+- `sessions.py privacy mark <path>` (a plan first, then `--apply`) marks a file or folder private. It is gitignored,
+  Claude's file tools are refused it, and a rule in CLAUDE.md tells Claude never to open it. Without a sandbox, which
+  is the default and the only choice on native Windows, a shell command Claude runs can still read it. On Linux and
+  macOS, Claude Code's sandbox applies the same refusal to shell commands, but Sinter has not tested that for
+  marked files yet, so do not count on it. The private-data skill covers working with such a file.
 
 To share the project, keep this repo private and publish a copy. `sessions.py privacy share` prepares it, then
 `python sinter.py publish --repo <project>`, run from the Sinter folder, puts a checked snapshot into a new shared
