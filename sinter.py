@@ -24,6 +24,8 @@
     python sinter.py admin-kit [--out DIR]      a zip an organization's admin reads to approve Sinter's mods
     python sinter.py account-window --name NAME the shortcut line for a second Claude account (INSTALL.md)
     python sinter.py install-doc [--check]      rewrite INSTALL.md's generated block (--check: report drift only)
+    python sinter.py guide [--write | --check]  open guide/index.html in a browser (--write: regenerate it;
+                                              --check: report drift only)
     python sinter.py publish [--apply] [--audit] [--allow-binary PATH]... [--new-top NAME]...   the shared repo: a
                                               snapshot of good minus private notes; plan first
 """
@@ -60,6 +62,7 @@ from sinterlib import config  # noqa: E402
 from sinterlib import core_pieces  # noqa: E402
 from sinterlib import doctor  # noqa: E402
 from sinterlib import extensions  # noqa: E402
+from sinterlib import guide  # noqa: E402
 from sinterlib import install_doc  # noqa: E402
 from sinterlib import machine_tokens  # noqa: E402
 from sinterlib import migrate_install  # noqa: E402
@@ -192,6 +195,10 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
     window.add_argument('--print', action='store_true', required=True, help='print the line (the only action)')
     sub.add_parser('install-doc', help="rewrite INSTALL.md's generated block from the settings and machine lists"
                    ).add_argument('--check', action='store_true', help='report drift and change nothing')
+    guide_mode = sub.add_parser('guide', help='open the guide page in a browser; --write regenerates it'
+                                ).add_mutually_exclusive_group()
+    guide_mode.add_argument('--write', action='store_true', help='regenerate guide/index.html from its sources')
+    guide_mode.add_argument('--check', action='store_true', help='report drift and change nothing')
     publish = sub.add_parser('publish', help='the shared repo: a snapshot of good minus private notes; plan first')
     publish.add_argument('--apply', action='store_true', help='push it, only when every check passed')
     publish.add_argument('--audit', action='store_true', help='check what the shared repo holds; pushes nothing')
@@ -213,7 +220,7 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
+def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=None) -> int:
     env = os.environ if env is None else env
     sinter_dir = HERE if sinter_dir is None else sinter_dir
     python_ok = run_python if python_ok is None else python_ok
@@ -245,6 +252,18 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None) -> int:
     if args.command == 'install-doc':  # a doc of the repo: no install context needed
         try:
             code, message = install_doc.run(Path(sinter_dir), args.check)
+        except config.Refusal as error:
+            print(error)
+            return 1
+        print(message)
+        return code
+
+    if args.command == 'guide':  # a page of the repo: no install context needed; opening writes nothing
+        try:
+            if args.write or args.check:
+                code, message = guide.run(Path(sinter_dir), 'write' if args.write else 'check')
+            else:
+                code, message = guide.open_guide(Path(sinter_dir), env, sys.platform, opener)
         except config.Refusal as error:
             print(error)
             return 1

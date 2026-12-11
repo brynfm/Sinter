@@ -1,0 +1,357 @@
+"""j454 task 3: the guide page (sinterlib/guide.py, guide_page.py) and `sinter.py guide`. Every test works on a tmp copy
+of the sources the page reads, with a fixture guide/source.md; no real browser (opener injected or webbrowser faked)."""
+import contextlib
+import io
+import re
+import shutil
+import webbrowser
+from pathlib import Path
+
+import pytest
+
+from helpers import ROOT, installer
+from sinterlib import config, guide, guide_page
+from sinterlib.config import Refusal
+
+COPIED = ('README.md', 'INSTALL.md', 'AGENTS.md', 'mods/README.md', 'skills/stacks/skill/INDEX.md',
+          'skills/stacks/skill/SKILL.md', 'skills/sessions/skill/sessions_base.py',
+          'mods/design-system/sinter/build/tokens.css')
+FIXTURE = '''# Sinter guide
+
+## Sinter in one page
+
+<!-- generated: intro -->
+
+It is for people who want work proven by checks. Read `README.md` for more.
+
+## Is it worth installing
+
+<!-- generated: worth -->
+
+## What day one gives you
+
+<!-- generated: gives -->
+
+<!-- slide -->
+
+<!-- generated: contents -->
+
+<!-- generated: skills -->
+
+## Where it runs
+
+<!-- generated: runs -->
+
+## Installing
+
+<!-- generated: install -->
+
+The steps without a session: [the install guide](../INSTALL.md).
+
+## Your session team
+
+Core roles:
+
+<!-- generated: roles -->
+
+<!-- generated: using -->
+
+## Project types
+
+<!-- generated: types -->
+
+<!-- generated: statuses -->
+
+## Updating and undoing
+
+<!-- generated: daily -->
+'''
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode('utf-8'))
+    return path
+
+
+def copy_of_sinter(folder: Path, source: str = FIXTURE) -> Path:
+    """The sources the page reads plus the files its links name: a tmp copy, never the real clone."""
+    for name in COPIED:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, folder / name)
+    for skill in sorted((ROOT / 'skills').glob('*/skill/SKILL.md')):
+        target = folder / skill.relative_to(ROOT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(skill, target)
+    shutil.copytree(ROOT / 'machines', folder / 'machines')
+    shutil.copytree(ROOT / 'sinterlib' / 'guide_assets', folder / 'sinterlib' / 'guide_assets')
+    write(folder / 'guide' / 'source.md', source)
+    return folder
+
+
+@pytest.fixture
+def folder(tmp_path):
+    return copy_of_sinter(tmp_path / 'sinter')
+
+
+def section_of(page: str, section_id: str) -> str:
+    match = re.search(rf'<section id="{section_id}">\n(.*?)\n</section>', page, re.S)
+    assert match, section_id
+    return match.group(1)
+
+
+def slides_of(page: str, section_id: str) -> list[str]:
+    return section_of(page, section_id).split('<div class="slide">')[1:]
+
+
+def main(folder, *args, **options):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = installer().main(['guide', *args], env={}, sinter_dir=folder, **options)
+    return code, out.getvalue()
+
+
+def dummy_page(folder: Path) -> Path:
+    return write(folder / 'guide' / 'index.html', '<!DOCTYPE html>\n')
+
+
+# generate
+
+def test_generate_deterministic(folder):
+    first = guide.generate(folder)
+    assert first == guide.generate(folder)
+    assert '\r' not in first and first.endswith('\n')
+    assert str(folder) not in first and folder.as_posix() not in first
+
+
+def test_same_page_from_two_folders(tmp_path):
+    one = copy_of_sinter(tmp_path / 'one' / 'sinter')
+    other = copy_of_sinter(tmp_path / 'with space' / 'sinter')
+    assert guide.generate(one) == guide.generate(other)
+
+
+def test_crlf_sources_same_page(tmp_path):
+    plain = copy_of_sinter(tmp_path / 'plain')
+    crlf = copy_of_sinter(tmp_path / 'crlf')
+    paths = [crlf / name for name in COPIED] + sorted(crlf.glob('skills/*/skill/SKILL.md'))
+    paths += sorted((crlf / 'machines').glob('*.json')) + sorted((crlf / 'sinterlib' / 'guide_assets').glob('*'))
+    paths.append(crlf / 'guide' / 'source.md')
+    for path in paths:
+        text = path.read_bytes().decode('utf-8').replace('\r\n', '\n')
+        path.write_bytes(text.replace('\n', '\r\n').encode('utf-8'))
+    assert guide.generate(crlf) == guide.generate(plain)
+
+
+def test_unknown_block_refused(tmp_path):
+    folder = copy_of_sinter(tmp_path / 'sinter', FIXTURE.replace('<!-- generated: roles -->', '<!-- generated: nope -->'))
+    with pytest.raises(Refusal, match=r'guide/source\.md line \d+.*nope'):
+        guide.generate(folder)
+
+
+def test_ids_unique_and_nav_matches(folder):
+    page = guide.generate(folder)
+    ids = re.findall(r'\sid="([^"]+)"', page)
+    assert len(ids) == len(set(ids))
+    sections = re.findall(r'<section id="([^"]+)">', page)
+    nav = re.search(r'<nav[^>]*>\n(.*?)\n</nav>', page, re.S).group(1)
+    assert re.findall(r'<a href="#([^"]+)">', nav) == sections
+    assert sections[0] == 'sinter-in-one-page' and 'installing' in sections and 'where-it-runs' in sections
+    assert page.count('<h1>') == 1 and '<h1>Sinter guide</h1>' in page
+
+
+def test_block_headings_kept_unless_section(folder):
+    page = guide.generate(folder)
+    assert 'id="readme-where-it-runs"' not in page  # same slug as its hand section: dropped
+    assert '<h3 id="readme-install">Install</h3>' in page
+    for heading in ('Every day', 'Updates are proven on one machine first', 'Removing Sinter', 'What it gives you'):
+        assert f'<h3 id="readme-{guide.slug(heading)}">{heading}</h3>' in page
+    assert '<h4 id="readme-what-code-enforces">What code enforces</h4>' in page
+    assert '<h4 id="readme-limits">Limits</h4>' in page
+    assert '<a href="../INSTALL.md">' in page and '<a href="#where-it-runs">Where it runs</a>' in page
+
+
+def test_block_names_source(folder):
+    page = guide.generate(folder)
+    assert set(guide.BLOCKS) == {'intro', 'worth', 'gives', 'contents', 'runs', 'install', 'using', 'roles', 'skills',
+                                 'types', 'statuses', 'daily'}
+    for name, collect in guide.BLOCKS.items():
+        label, body = collect(folder)
+        assert label and '--' not in label and body.strip()
+        attribute = guide.html.escape(label, quote=True)
+        assert f'<!-- generated: {name}, source: {label} -->' in page
+        assert f'<div class="block" data-source="{attribute}">' in page
+    blocks = re.findall(r'<div class="block[^"]*"([^>]*)>', page)
+    assert blocks and all(' data-source="' in attributes for attributes in blocks)
+    assert guide.BLOCKS['worth'](folder)[0] == 'README.md, "Is it worth installing?"'
+
+
+def test_description_escaped_not_rendered(folder):
+    page = guide.generate(folder)
+    assert 'p&lt;id&gt;' in page and 'p<id>' not in page
+    assert '<code>new-project</code>' in page
+
+
+def test_slide_split_marker(folder):
+    page = guide.generate(folder)
+    slides = slides_of(page, 'what-day-one-gives-you')
+    assert 'id="readme-what-it-gives-you"' in slides[0] and 'id="readme-what-is-in-it"' not in slides[0]
+    assert 'id="readme-what-is-in-it"' in slides[1]
+
+
+def test_slide_items_split_large_block(folder, monkeypatch):
+    monkeypatch.setitem(guide.SLIDE_ITEMS, 'skills', 5)
+    page = guide.generate(folder)
+    count = len(guide.BLOCKS['skills'](folder)[1].split('<li>')) - 1
+    label = guide.html.escape(guide.BLOCKS['skills'](folder)[0], quote=True)
+    parts = [slide for slide in slides_of(page, 'what-day-one-gives-you') if f'data-source="{label}"' in slide]
+    blocks = [re.search(rf'data-source="{re.escape(label)}">\n(.*?)\n</div>', part, re.S).group(1) for part in parts]
+    assert len(parts) == -(-count // 5) > 1
+    assert sum(block.count('<li>') for block in blocks) == count
+    assert all(block.count('<li>') <= 5 for block in blocks)
+    worth = slides_of(page, 'is-it-worth-installing')  # one slide per README ### subsection
+    assert len(worth) == 1 + 7 and all(slide.count('<h4 ') == 1 for slide in worth[1:])
+
+
+def test_self_contained(folder):
+    page = guide.generate(folder)
+    assert guide_page.check_self_contained(page, folder) == []
+    assert guide_page.check_self_contained(page) == []
+    planted = {
+        'src': '<img src="https://example.com/a.png" alt="">',
+        'url': '<style>main { background: url(a.png); }</style>',
+        'text': '<p>see https://example.com now</p>',
+        'fragment': '<a href="#no-such-id">x</a>',
+        'outside': '<a href="../../elsewhere.md">x</a>',
+        'script': '<script src="a.js"></script>',
+    }
+    for name, html_text in planted.items():
+        assert guide_page.check_self_contained(page.replace('</main>', html_text + '\n</main>')), name
+    missing = page.replace('</main>', '<a href="../NO-SUCH.md">x</a>\n</main>')
+    assert guide_page.check_self_contained(missing, folder)
+
+
+def test_colours_only_tokens(folder):
+    page = guide.generate(folder)
+    assert guide_page.check_colours(page) == []
+    for planted in ('<style>a { color: #fff; }</style>', '<p style="color: rgb(1, 2, 3)">x</p>'):
+        assert guide_page.check_colours(page.replace('</main>', planted + '\n</main>')), planted
+
+
+def test_switch_hidden_without_script(folder):
+    page = guide.generate(folder)
+    assert re.search(r'<button [^>]*id="mode-switch"[^>]*\shidden>', page)
+    assert re.search(r'<div class="slide-controls"[^>]*\shidden>', page)
+    assert '<nav' in page and '<script>' in page and '<script src' not in page
+
+
+# write, check
+
+def test_write_then_check_clean(folder):
+    code, message = guide.run(folder, 'write')
+    page = folder / 'guide' / 'index.html'
+    assert code == 0 and page.is_file() and b'\r\n' not in page.read_bytes()
+    assert page.read_bytes().decode('utf-8') == guide.generate(folder)
+    stamp = page.stat().st_mtime_ns
+    assert guide.run(folder, 'write')[0] == 0 and page.stat().st_mtime_ns == stamp
+    assert guide.run(folder, 'check')[0] == 0
+
+
+def test_check_reports_drift_exit_1(folder):
+    assert main(folder, '--check')[0] == 1  # no page yet
+    assert main(folder, '--write')[0] == 0
+    assert main(folder, '--check')[0] == 0
+    page = folder / 'guide' / 'index.html'
+    page.write_bytes(page.read_bytes() + b'<p>drift</p>\n')
+    code, out = main(folder, '--check')
+    assert code == 1 and 'python sinter.py guide --write' in out
+    crlf = page.read_bytes().replace(b'<p>drift</p>\n', b'').replace(b'\n', b'\r\n')
+    page.write_bytes(crlf)
+    assert main(folder, '--check')[0] == 0  # LF-normalised compare
+
+
+def test_refusal_leaves_page_unchanged(folder):
+    assert main(folder, '--write')[0] == 0
+    page = folder / 'guide' / 'index.html'
+    before = page.read_bytes()
+    readme = folder / 'README.md'
+    text = readme.read_text(encoding='utf-8')
+    marker = 'A project runs as a team from its first day.'
+    assert marker in text
+    readme.write_bytes(text.replace(marker, marker + ' A **bold** claim.').encode('utf-8'))
+    code, out = main(folder, '--write')
+    assert code == 1 and 'README.md line' in out and 'bold' in out
+    assert page.read_bytes() == before
+    assert not list((folder / 'guide').glob('*.tmp'))
+
+
+# open
+
+def test_open_writes_nothing_and_calls_opener(folder):
+    page = dummy_page(folder)
+    before = {path: path.stat().st_mtime_ns for path in folder.rglob('*')}
+    calls = []
+    code, message = guide.open_guide(folder, {}, 'win32', calls.append)
+    assert (code, message) == (0, str(page))
+    assert calls == [page.as_uri()] and calls[0].startswith('file:')
+    assert {path: path.stat().st_mtime_ns for path in folder.rglob('*')} == before
+
+
+def test_open_headless_no_call(folder):
+    page = dummy_page(folder)
+    for env, platform in (({}, 'linux'), ({'CLAUDE_CODE_REMOTE': 'true'}, 'win32'),
+                          ({'CLAUDE_CODE_REMOTE': 'true', 'DISPLAY': ':0'}, 'linux')):
+        calls = []
+        assert guide.open_guide(folder, env, platform, calls.append) == (0, str(page))
+        assert calls == [], (env, platform)
+    for env, platform in (({'DISPLAY': ':0'}, 'linux'), ({'WAYLAND_DISPLAY': 'wayland-0'}, 'linux'), ({}, 'darwin')):
+        assert guide.gui_likely(env, platform), (env, platform)
+    missing = guide.open_guide(folder / 'nowhere', {}, 'win32', calls.append)
+    assert missing[0] == 1 and 'sinter.py guide --write' in missing[1] and calls == []
+
+
+def test_open_uses_file_uri_with_spaces(tmp_path):
+    folder = tmp_path / 'a folder' / 'sinter'
+    page = dummy_page(folder)
+    calls = []
+    guide.open_guide(folder, {}, 'win32', calls.append)
+    assert calls == [page.as_uri()] and '%20' in calls[0] and ' ' not in calls[0]
+
+
+class FakeBrowser:
+    def __init__(self, name):
+        self.name = name
+        self.opened = []
+
+    def open(self, uri):
+        self.opened.append(uri)
+        return True
+
+
+def test_default_opener_skips_console_browser(folder, monkeypatch):
+    page = dummy_page(folder)
+    for name, opened in (('lynx', False), ('/usr/bin/w3m', False), ('www-browser', False), ('firefox', True)):
+        browser = FakeBrowser(name)
+        monkeypatch.setattr(webbrowser, 'get', lambda using=None: browser)
+        assert guide.open_guide(folder, {}, 'win32', None) == (0, str(page))
+        assert browser.opened == ([page.as_uri()] if opened else []), name
+
+
+def test_default_opener_no_browser_prints_path(folder, monkeypatch):
+    page = dummy_page(folder)
+
+    def no_browser(using=None):
+        raise webbrowser.Error('could not locate runnable browser')
+    monkeypatch.setattr(webbrowser, 'get', no_browser)
+    assert guide.open_guide(folder, {}, 'win32', None) == (0, str(page))
+
+
+def test_cli_guide_before_install_context(folder, monkeypatch):
+    page = dummy_page(folder)
+    sinter = installer()
+    monkeypatch.setattr(config, 'select_harness', lambda *args: (_ for _ in ()).throw(AssertionError('harness')))
+    monkeypatch.setattr(sinter, '_context', lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('context')))
+    monkeypatch.setattr(guide, 'gui_likely', lambda env, platform: True)
+    calls = []
+    code, out = main(folder, opener=calls.append)
+    assert code == 0 and out.splitlines()[0] == str(page) and calls == [page.as_uri()]
+    assert main(folder, '--write')[0] == 0 and main(folder, '--check')[0] == 0

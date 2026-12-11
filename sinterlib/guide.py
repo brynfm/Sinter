@@ -1,0 +1,289 @@
+"""The guide page (spec docs/2026-12-11-j454-guide-page-design.md): hand prose `guide/source.md` + generated blocks ->
+one self-contained `guide/index.html` (scroll mode, slide mode); `sinter.py guide` writes, checks or opens it.
+
+source.md: `# ` title (first heading), `## ` hand sections (id = slug of the text), `<!-- generated: NAME -->` a block of
+BLOCKS, `<!-- slide -->` a new slide; anything else is Markdown for guide_markdown.render. A Refusal writes nothing."""
+import html
+import os
+import re
+import webbrowser
+from pathlib import Path
+from typing import Callable, Mapping
+
+from . import guide_page
+from . import guide_sources as sources
+from .config import Refusal
+from .guide_markdown import inline, render, slug
+
+SOURCE = 'guide/source.md'
+PAGE = Path('guide') / 'index.html'
+ASSETS = Path('sinterlib') / 'guide_assets'
+README = sources.README
+WRITE_COMMAND = 'python sinter.py guide --write'
+GENERATED = re.compile(r'<!--\s*generated:\s*(\S+?)\s*-->')
+SLIDE = re.compile(r'<!--\s*slide\s*-->')
+HEADING_LINE = re.compile(r'<h[34][ >]')
+ID = re.compile(r'\sid="([^"]*)"')
+FRAGMENT = re.compile(r'\shref="#([^"]*)"')
+CONSOLE_BROWSERS = ('lynx', 'w3m', 'links', 'elinks', 'www-browser')
+
+# Items per slide in slide mode (list blocks: one item = one `<li>`; types: one item = one area). Scroll mode unchanged.
+SLIDE_ITEMS: dict[str, int] = {'roles': 12, 'skills': 4, 'statuses': 8, 'types': 3}
+
+
+def _readme_html(section: sources.Section) -> str:
+    """A whole README section, its own heading kept: `##` -> h3, `###` -> h4; ids prefixed `readme-`."""
+    body = sources.cross_references(section.body, README, section.first_line)
+    level = section.level + 1
+    title = inline(section.heading, README, '../', section.first_line - 1)
+    heading = f'<h{level} id="readme-{slug(section.heading)}">{title}</h{level}>'
+    return heading + '\n' + render(body, README, link_prefix='../', first_line=section.first_line,
+                                   id_prefix='readme-', heading_offset=1)
+
+
+def _readme_block(*headings: str) -> Callable[[Path], tuple[str, str]]:
+    def collect(sinter: Path) -> tuple[str, str]:
+        label = README + ', ' + ', '.join(f'"{heading}"' for heading in headings)
+        return label, '\n'.join(_readme_html(sources.readme_section(sinter, heading)) for heading in headings)
+    return collect
+
+
+def _intro(sinter: Path) -> tuple[str, str]:
+    intro = sources.readme_intro(sinter)
+    body = sources.cross_references(intro.body, README, intro.first_line)
+    return f'{README}, first paragraph under "# Sinter"', render(body, README, '../', intro.first_line)
+
+
+def _roles(sinter: Path) -> tuple[str, str]:
+    items = [f'<li>{html.escape(role)}</li>' for role in sources.core_roles(sinter)]
+    return f'{sources.ROLES_FILE.as_posix()}, CORE_ROLE_NAMES', '\n'.join(['<ul class="inline">', *items, '</ul>'])
+
+
+def _skills(sinter: Path) -> tuple[str, str]:
+    items = []
+    for skill in sources.skills(sinter):
+        note = f' <span class="note">not on: {html.escape(", ".join(skill.missing_on))}</span>' if skill.missing_on else ''
+        description = html.escape(' '.join(skill.description.split()))
+        items.append(f'<li><code>{html.escape(skill.name)}</code>: {description}{note}</li>')
+    return 'machines/*.json skills, skills/<name>/skill/SKILL.md descriptions', '\n'.join(['<ul>', *items, '</ul>'])
+
+
+def _types(sinter: Path) -> tuple[str, str]:
+    lines = []
+    for area in sources.stack_areas(sinter):
+        count = f' <span class="count">{area.pieces} piece{"" if area.pieces == 1 else "s"}</span>' if area.pieces else ''
+        lines.append(f'<h3>{html.escape(area.name)}{count}</h3>')
+        if area.stacks:
+            lines.append('<ul>')
+            lines.extend(f'<li><code>{html.escape(stack.name)}</code>, {html.escape(stack.status)}: '
+                         f'{html.escape(stack.line)}</li>' for stack in area.stacks)
+            lines.append('</ul>')
+    return (sources.STACKS_DIR / 'INDEX.md').as_posix(), '\n'.join(lines)
+
+
+def _statuses(sinter: Path) -> tuple[str, str]:
+    items = [f'<li><code>{html.escape(status)}</code>: {html.escape(meaning)}</li>'
+             for status, meaning in sources.statuses(sinter)]
+    return f'{(sources.STACKS_DIR / "SKILL.md").as_posix()}, Statuses', '\n'.join(['<ul>', *items, '</ul>'])
+
+
+# Block name -> (source label, HTML). README blocks keep every paragraph, list, table and subsection of their section.
+BLOCKS: dict[str, Callable[[Path], tuple[str, str]]] = {
+    'intro': _intro,
+    'worth': _readme_block('Is it worth installing?'),
+    'gives': _readme_block('What it gives you'),
+    'contents': _readme_block('What is in it'),
+    'runs': _readme_block('Where it runs'),
+    'install': _readme_block('Install'),
+    'using': _readme_block('Using it'),
+    'roles': _roles,
+    'skills': _skills,
+    'types': _types,
+    'statuses': _statuses,
+    'daily': _readme_block('Every day', 'Updates are proven on one machine first', 'Removing Sinter'),
+}
+
+
+def _chunks(items: list, size: int) -> list:
+    return [items[start:start + size] for start in range(0, len(items), size)] or [[]]
+
+
+def _slide_parts(name: str, body: str) -> list[str]:
+    """A block's HTML cut into slide parts: list blocks by SLIDE_ITEMS, README blocks at each heading after the first."""
+    lines = body.split('\n')
+    if name in SLIDE_ITEMS:
+        size = SLIDE_ITEMS[name]
+        if lines[0].startswith('<ul') and lines[-1] == '</ul>':
+            return ['\n'.join([lines[0], *chunk, lines[-1]]) for chunk in _chunks(lines[1:-1], size)]
+        groups: list[list[str]] = []
+        for line in lines:
+            if line.startswith('<h3') or not groups:
+                groups.append([])
+            groups[-1].append(line)
+        return ['\n'.join(line for group in chunk for line in group) for chunk in _chunks(groups, size)]
+    parts: list[list[str]] = [[]]
+    for index, line in enumerate(lines):
+        if index and HEADING_LINE.match(line) and parts[-1]:
+            parts.append([])
+        parts[-1].append(line)
+    return ['\n'.join(part) for part in parts]
+
+
+class _Section:
+    def __init__(self, heading: str, line: int):
+        self.heading = heading
+        self.anchor = slug(heading)
+        if not self.anchor:
+            raise Refusal(f'{SOURCE} line {line}: the section heading "{heading}" has no letters or digits '
+                          f'(it would have an empty id). Reword it.')
+        self.title = inline(heading, SOURCE, '', line)
+        self.slides = [[f'<h2>{self.title}</h2>']]
+        self.prose: list[tuple[int, str]] = []
+
+    def new_slide(self) -> None:
+        self.flush()
+        self.slides.append([f'<p class="slide-title">{self.title}</p>'])
+
+    def flush(self) -> None:
+        if any(text.strip() for _, text in self.prose):
+            rendered = render('\n'.join(text for _, text in self.prose), SOURCE, first_line=self.prose[0][0],
+                              heading_offset=0)
+            self.slides[-1].append(rendered)
+        self.prose = []
+
+    def add_block(self, name: str, sinter: Path) -> None:
+        self.flush()
+        label, body = BLOCKS[name](sinter)
+        if body.startswith(f'<h3 id="readme-{self.anchor}">'):  # README heading = this section's heading: once
+            body = body.split('\n', 1)[1] if '\n' in body else ''
+        attribute = html.escape(label, quote=True)
+        for index, part in enumerate(_slide_parts(name, body)):
+            if index:
+                self.new_slide()
+                self.slides[-1].append(f'<div class="block continued" data-source="{attribute}">')
+            else:
+                self.slides[-1].append(f'<!-- generated: {name}, source: {label} -->')
+                self.slides[-1].append(f'<div class="block" data-source="{attribute}">')
+            self.slides[-1].extend([part, '</div>'])
+
+    def html(self) -> str:
+        self.flush()
+        slides = ['<div class="slide">\n' + '\n'.join(slide) + '\n</div>' for slide in self.slides]
+        return f'<section id="{self.anchor}">\n' + '\n'.join(slides) + '\n</section>'
+
+
+def _parse(sinter: Path) -> tuple[str, list[_Section]]:
+    text = sources.read_text(sinter / SOURCE, f'Restore {SOURCE}: the guide page is built from it.')
+    title, sections = None, []
+    for number, line in enumerate(text.split('\n'), 1):
+        stripped = line.strip()
+        if line.startswith('# '):
+            if title is not None or sections:
+                raise Refusal(f'{SOURCE} line {number}: a second "# " title; the page has one, on the first heading.')
+            title = inline(line[2:].strip(), SOURCE, '', number)
+            continue
+        if line.startswith('## '):
+            if title is None:
+                raise Refusal(f'{SOURCE} line {number}: a section before the "# " title. Put the title first.')
+            if sections:
+                sections[-1].flush()
+            sections.append(_Section(line[3:].strip(), number))
+            continue
+        if not sections:
+            if stripped:
+                raise Refusal(f'{SOURCE} line {number}: text before the first "## " section. Move it into a section.')
+            continue
+        generated, slide = GENERATED.fullmatch(stripped), SLIDE.fullmatch(stripped)
+        if generated:
+            name = generated.group(1)
+            if name not in BLOCKS:
+                raise Refusal(f'{SOURCE} line {number}: unknown generated block "{name}". Known: '
+                              f'{", ".join(sorted(BLOCKS))}; fix the marker or add the block to sinterlib/guide.py.')
+            sections[-1].add_block(name, sinter)
+        elif slide:
+            sections[-1].new_slide()
+        else:
+            sections[-1].prose.append((number, line))
+    if title is None or not sections:
+        raise Refusal(f'{SOURCE} needs a "# " title and at least one "## " section.')
+    return title, sections
+
+
+def _check_anchors(page: str) -> None:
+    ids = ID.findall(page)
+    doubled = sorted({anchor for anchor in ids if ids.count(anchor) > 1})
+    if doubled:
+        raise Refusal(f'The guide page would hold the id "{doubled[0]}" twice. Rename a heading in {SOURCE} '
+                      f'(section ids = heading slugs; README block ids start "readme-").')
+    missing = sorted({target for target in FRAGMENT.findall(page) if target not in ids})
+    if missing:
+        raise Refusal(f'The guide page links to "#{missing[0]}" but no element has that id. A README cross-reference '
+                      f'names a guide section {SOURCE} lacks: add the section or fix GUIDE_SECTIONS.')
+
+
+def generate(sinter: Path) -> str:
+    """The whole page text, LF, deterministic: same sources -> same bytes, from any folder."""
+    title, sections = _parse(sinter)
+    nav = [f'<li><a href="#{section.anchor}">{section.title}</a></li>' for section in sections]
+    page = guide_page.assemble(
+        title=title, nav='\n'.join(nav), main='\n'.join(section.html() for section in sections),
+        tokens=sources.tokens_css(sinter).rstrip('\n'),
+        css=sources.read_text(sinter / ASSETS / 'page.css').rstrip('\n'),
+        script=sources.read_text(sinter / ASSETS / 'page.js').rstrip('\n'))
+    _check_anchors(page)
+    return page
+
+
+def run(sinter: Path, mode: str) -> tuple[int, str]:
+    """`write`: rewrite guide/index.html only when changed (whole text first, then a temp file + replace);
+    `check`: exit 1 on drift, LF-normalised."""
+    if mode not in ('write', 'check'):
+        raise ValueError(mode)
+    page = generate(sinter)
+    path = sinter / PAGE
+    current = path.read_bytes().decode('utf-8').replace('\r\n', '\n') if path.is_file() else None
+    if current == page:
+        return 0, f'{PAGE.as_posix()} is current.'
+    if mode == 'check':
+        state = 'is missing' if current is None else 'is out of date'
+        return 1, f'{PAGE.as_posix()} {state}: run {WRITE_COMMAND}.'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + '.tmp')
+    with open(temporary, 'w', encoding='utf-8', newline='\n') as handle:
+        handle.write(page)
+    os.replace(temporary, path)
+    return 0, f'{PAGE.as_posix()} written.'
+
+
+def gui_likely(env: Mapping[str, str], platform: str) -> bool:
+    """A browser window can open: Windows, macOS; elsewhere only with a display; never in a remote session."""
+    if env.get('CLAUDE_CODE_REMOTE', '').lower() == 'true':
+        return False
+    if platform.startswith('win') or platform == 'darwin':
+        return True
+    return bool(env.get('DISPLAY') or env.get('WAYLAND_DISPLAY'))
+
+
+def _default_opener(uri: str) -> None:
+    """The system browser; a console browser (it would take over the terminal) is skipped."""
+    browser = webbrowser.get()
+    name = os.path.basename(getattr(browser, 'name', '') or '').lower()
+    if name.endswith('.exe'):
+        name = name[:-4]
+    if name in CONSOLE_BROWSERS:
+        return
+    browser.open(uri)
+
+
+def open_guide(sinter: Path, env: Mapping[str, str], platform: str,
+               opener: Callable[[str], object] | None) -> tuple[int, str]:
+    """The page's path; opened in a browser only when a GUI is likely. Writes nothing."""
+    path = sinter / PAGE
+    if not path.is_file():
+        return 1, f'No guide page at {path}: run {WRITE_COMMAND}.'
+    if gui_likely(env, platform):
+        try:
+            (opener or _default_opener)(path.absolute().as_uri())
+        except webbrowser.Error:
+            pass  # no browser found: the printed path is the answer
+    return 0, str(path)
