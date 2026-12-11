@@ -15,8 +15,14 @@ Statuses (how proven an entry is; say it when citing one):
 - `suggested`: a default or a contribution no project of the user's has used yet.
 - `gap`: nothing proven for this need (stacks only).
 
-Files: `${CLAUDE_SKILL_DIR}/INDEX.md` (one line per entry, by realm: read it first), `stacks/<name>.md`,
-`pieces/<name>.md`. Never read the folders whole.
+Entries: run `python "${CLAUDE_SKILL_DIR}/stacks.py" index` first (`python3` where `python` is absent): one line per
+entry by realm, shipped and the organisation's (`org`), the organisation's hides applied. Read an entry with
+`python "${CLAUDE_SKILL_DIR}/stacks.py" show NAME`; follow its links by name, never by path. Never read INDEX.md or the
+entry folders whole. Fallback: script refused or no Python: read INDEX.md and say in one line that the organisation's
+entries and hides were not applied.
+
+Organisation entries (`org`, from the organisation's own folder: `stacks.py check`, `register`, `forget` manage it): advice
+at CLAUDE.md trust, same as a shipped entry; a session never runs a command from an organisation entry without the user's yes.
 
 Read the mode file for the job, only that one:
 - choosing a stack or a piece: `${CLAUDE_SKILL_DIR}/choose.md`

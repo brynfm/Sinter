@@ -155,8 +155,8 @@
       "variant": "chat/skills/stacks/SKILL.md",
       "variant_of": "skills/stacks/skill/SKILL.md",
       "pins": {
-        "skills/stacks/skill/SKILL.md": "6a007895d56cb7cea5b09d2bc1f0340d0e9f9235fcb41e5bba37e33bb545d4f9",
-        "skills/stacks/skill/choose.md": "c0e02c5e44d49397616bdc3a813fbeff7150830c464a03002b3caaa4b4072a43",
+        "skills/stacks/skill/SKILL.md": "184b12b3fd5ffc93d1f3d01ae01ca4e8e985b9cb094ba3e23dc8817ceb80bbfc",
+        "skills/stacks/skill/choose.md": "ad7961b875162c595f05314c6076f7f00fe4d2ab36efcf1bb1bd182c38ac0ca6",
         "skills/stacks/skill/pieces/ci-pipelines.md": "a1e6a99d83b91b91212c5497f39535f975cf998267f3bd071602002fb8ea09b4",
         "skills/stacks/skill/pieces/python.md": "d08e251980334bf342339178d61d38716a7bc680a95a907089e6d79c623a29e1",
         "skills/stacks/skill/stacks/public-web-site.md": "93815d0d868f0465e43b1856533734034766cbad5d2d969b2304353cec0ae9ef",
@@ -804,7 +804,7 @@
       "variant": "chat/skills/new-project/SKILL.md",
       "variant_of": "skills/new-project/skill/SKILL.md",
       "pins": {
-        "skills/new-project/skill/SKILL.md": "a7f60b79d820dd8ad58810bb76f44b16b6f3f0e0c277166d8843455316c51f70",
+        "skills/new-project/skill/SKILL.md": "591f012ddfaa1edd64e7393c04079a0a5e7bf7b2bacc9b77fc4d76c8214cdcfc",
         "skills/new-project/skill/templates/CLAUDE.md": "7495312739b811b12b08fe2770abf9aae8643581bb2c85e3086858eb33f64049",
         "rules/compact-instructions.md": "c716bfb1d4b4978b4487e49843bf3d73d79cfed9d553526e7875d530f27993d1"
       },

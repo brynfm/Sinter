@@ -200,7 +200,8 @@ design document.
 
 Kind of project (mix where it spans two):
 
-**Code** (web, desktop, game, tool): the stacks skill's `INDEX.md` picks the stack by realm in step 3; the stack's
+**Code** (web, desktop, game, tool): the stacks skill's merged index (`python "$HOME/.claude/skills/stacks/stacks.py" index`,
+`python3` where `python` is absent) picks the stack by realm in step 3, `show NAME` reads it; the stack's
 entry holds its pieces (gates and layout among them), sessions and tools. `.gitignore` per its kind (step 1's list). A
 package it ships (installer, bundle): building it and starting the result is a gate.
 Split code by area from the start, one reason to change per file; `testing.py sizes` checks file length.
@@ -211,7 +212,7 @@ production-change for each rollout. Gates are the deployment's own checks: confi
 run, a health check after rollout.
 
 **No code** (documents, records, office outputs, media): git, knowledge, sessions and backup as usual (steps 1, 5-7;
-`.gitignore` only for what the work makes). The design document: one page usually. Step 3: the stack from the INDEX's office or media realm. Confidential
+`.gitignore` only for what the work makes). The design document: one page usually. Step 3: the stack from the merged index's office or media realm. Confidential
 data: the private-data skill (a stand-in to build on; the real rows stay on the user's PC). Step 8's gates = the
 checker each deliverable's skill names (`check_record.py` for a change record, the website skill's `check.py`, a
 stack's review step); no walking skeleton and no test map until a script exists.

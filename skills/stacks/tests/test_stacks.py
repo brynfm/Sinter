@@ -179,3 +179,32 @@ def test_licences_piece_is_not_legal_advice_and_names_the_cloning_trap():
     assert fields['realm'] == 'any' and fields['status'] == 'suggested'
     assert 'Not legal advice' in body
     assert '"Permissive stops cloning": false.' in body
+
+
+def test_skill_routes_through_script():
+    # j460: entries come from `stacks.py index` (shipped + organisation, hides applied), read by `show`, links by name
+    for name in ('SKILL.md', 'choose.md'):
+        text = (SKILL / name).read_text(encoding='utf-8')
+        assert 'stacks.py" index' in text and 'stacks.py" show' in text, name
+    text = ' '.join((SKILL / 'SKILL.md').read_text(encoding='utf-8').split())  # wrapped lines joined
+    assert ("script refused or no Python: read INDEX.md and say in one line that the organisation's entries and hides "
+            "were not applied") in text
+    assert 'by name' in text
+
+
+def test_trust_sentence():
+    text = (SKILL / 'SKILL.md').read_text(encoding='utf-8')
+    assert 'never runs a command from an organisation entry without the user\'s yes' in text
+
+
+def test_contribute_keeps_org_entries_off_sinter():
+    text = ' '.join((SKILL / 'contribute.md').read_text(encoding='utf-8').split())
+    assert "organisation entry, or a lesson about one, is the organisation's: never an issue on Sinter" in text
+    assert "the organisation's own repo" in text
+
+
+def test_index_top_line_points_at_script():
+    lines = (SKILL / 'INDEX.md').read_text(encoding='utf-8').splitlines()
+    assert lines[0] == '# Stacks index'
+    top = next(line for line in lines[1:] if line.strip())
+    assert not top.startswith(('-', '*', '#')) and 'stacks.py' in top and 'index' in top and 'shipped' in top

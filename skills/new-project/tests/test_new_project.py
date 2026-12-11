@@ -232,7 +232,8 @@ def test_every_stack_in_the_index_is_reachable():
         text = path.read_text(encoding='utf-8')
         named = named_stacks(text, stacks)
         assert named in (set(), stacks), (path.name, sorted(stacks - named))
-        assert 'INDEX' in text, path
+        assert ('INDEX' in text) == (path == CHAT_VARIANT), path  # j460: the skill runs the script, chat reads INDEX
+        assert (path == CHAT_VARIANT) or 'stacks.py' in text and 'index' in text, path
 
 
 def test_the_gitignore_goes_by_kind_and_chat_builds_a_skeleton_only_for_code():
