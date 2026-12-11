@@ -1026,7 +1026,10 @@ def _graph_facts(row: Row | None, now: datetime, agents: Mapping[str, tuple[int,
             'context': row.warmth.context if row is not None else None,
             'idleMinutes': None if busy or record is None else _minutes_since(record.status_updated_at, now),
             'agents': _agents_running(record, (agents or {}).get(row.session_id) if row is not None else None)
-            + ((pi or pi_snapshot()).live(row.session_id) if row is not None else 0)}  # closed: no row, none shown
+            + ((pi or pi_snapshot()).live(row.session_id) if row is not None else 0),  # closed: no row, none shown
+            'background': list(row.background_lines) if row is not None else [],  # j475: its background tasks
+            'backgroundRunning': sum(1 for line in row.background_lines if line['state'] == 'running')
+            if row is not None else 0}
 
 
 # Claude Code's `"auto"` window: 400k (2.1.336 prompt "Autocompact now defaults to 400k", 2026-12-05). Graph fill only.

@@ -2,7 +2,10 @@
 Monitor) is working. Claude Code's Stop hook input lists the tasks still running (`background_tasks`, 2.1.332);
 `background --hook` saves its count per conversation; `background_running` trusts it only for the idle period that
 Stop began, and BACKGROUND_BUSY_MINUTES at most. Claude Code's record stays as read: a background run keeps no cache
-warm. Part of sessions.py, one module per area (j207)."""
+warm. j475: the save keeps each shown task (shell, Monitor; not a subagent: its agent box shows it) with its start, and
+a task gone from the next Stop as ended, its outcome from the transcript's task-notification; the board lists them
+(`background_state`). No hook fires when a background task starts or ends (2.1.345): Stop is the only feed.
+Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
@@ -10,20 +13,27 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sessions_base import (AGREEMENT, BACKGROUND_BUSY_MINUTES, config_root, FILES_DIR, load_records, _parse_moment,
+from sessions_base import (AGREEMENT, BACKGROUND_BUSY_MINUTES, BACKGROUND_ENDED_MINUTES, config_root, FILES_DIR,
+                           load_records, _parse_moment,
                            Record, RecordsUnavailable, SESSION_ID, _stamp, STOP_SLACK_SECONDS, this_machine_stamp)
 from sessions_files import project_root, write_atomic
 
 if TYPE_CHECKING:  # annotations only: sessions_directory imports this module
     from sessions_directory import Row
 
-BACKGROUND_DIR = FILES_DIR / 'background'  # `<session id>.json` = {running, at}; a stale one is harmless (the tie)
+BACKGROUND_DIR = FILES_DIR / 'background'  # `<session id>.json` = {running, at, tasks, ended}; a stale one is harmless
+TAIL_BYTES = 1 << 20  # the transcript's end read per Stop: a task's start and its notification sit in the last turns
+WHAT_CHARS = 80  # a task's line on the board: its description, else its command, one line
+LINES_MOST = 5  # a session's background lines on the board, newest first
+OUTCOMES = {'completed': 'done', 'failed': 'failed', 'stopped': 'stopped', 'killed': 'stopped'}  # notification -> line
+HIDDEN_TYPES = ('subagent',)  # shown as agent boxes already
 
 
 def hook_main(env: Mapping[str, str] | None = None, now: datetime | None = None) -> int:
@@ -41,9 +51,10 @@ def hook_main(env: Mapping[str, str] | None = None, now: datetime | None = None)
 
 def run_background_hook(root: Path, env: Mapping[str, str], text: str, now: datetime) -> int:
     """`background --hook`, Claude Code's Stop hook: saves how many background tasks the ending turn left running, 0
-    included (the list it replaces is over). Session and project from the hook input (its env may lack the session
-    id). Silent: Claude Code reads a Stop hook's stdout. Another event, a bad id, a project not set up, no list or bad
-    input: saves nothing. None running: its file goes (missing reads as 0). A write failure is the hook runner's
+    included (the list it replaces is over), each shown task, and those the last save listed that are gone (ended,
+    kept BACKGROUND_ENDED_MINUTES). Session and project from the hook input (its env may lack the session id). Silent:
+    Claude Code reads a Stop hook's stdout. Another event, a bad id, a project not set up, no list or bad input: saves
+    nothing. Nothing running nor ended kept: its file goes (missing reads as 0). A write failure is the hook runner's
     (sessions.py `_hook_main`: exit 0, nothing said)."""
     try:
         hook = json.loads(text)
@@ -59,12 +70,113 @@ def run_background_hook(root: Path, env: Mapping[str, str], text: str, now: date
     if not (project / AGREEMENT).is_file():
         return 0
     path = project / BACKGROUND_DIR / f'{session_id}.json'
-    if tasks:
-        write_atomic(path, json.dumps({'running': len(tasks), 'at': _stamp(now)}))
+    previous = _read(path)
+    earlier = {entry['id']: entry for entry in _entries(previous.get('tasks'))}
+    shown = [task for task in tasks if isinstance(task, dict) and isinstance(task.get('id'), str) and task['id']
+             and task.get('type') not in HIDDEN_TYPES]
+    lines = _tail_lines(hook.get('transcript_path')) if any(task['id'] not in earlier for task in shown) or (
+        set(earlier) - {task['id'] for task in shown}) else []
+    kept = [{'id': task['id'], 'type': str(task.get('type') or 'task'), 'what': _what(task),
+             'since': earlier[task['id']]['since'] if task['id'] in earlier else _started(lines, task['id'], now)}
+            for task in shown]
+    ids = {entry['id'] for entry in kept}
+    ended = [entry for entry in _entries(previous.get('ended'), ended=True)
+             if entry['id'] not in ids and _fresh(entry, now)]
+    ended += [dict(entry, endedAt=_stamp(now), outcome=_outcome(lines, task_id))
+              for task_id, entry in earlier.items() if task_id not in ids]
+    if tasks or ended:
+        write_atomic(path, json.dumps({'running': len(tasks), 'at': _stamp(now), 'tasks': kept, 'ended': ended}))
     else:
         with contextlib.suppress(FileNotFoundError):
             path.unlink()
+    _drop_leftovers(path.parent, session_id, now)
     return 0
+
+
+def _drop_leftovers(folder: Path, own: str, now: datetime) -> None:
+    """Other conversations' files saved BACKGROUND_BUSY_MINUTES+ ago: nothing in them shows any more (running past the
+    bound, ended past BACKGROUND_ENDED_MINUTES), and a closed session runs no Stop of its own (review m3: none kept
+    forever). Saved stamp, else the file's time. Only `<session id>.json` files; a failure leaves it."""
+    bound = now - timedelta(minutes=BACKGROUND_BUSY_MINUTES)
+    try:
+        files = [each for each in folder.iterdir() if each.suffix == '.json' and each.stem != own
+                 and SESSION_ID.fullmatch(each.stem)]
+    except OSError:
+        return
+    for each in files:
+        with contextlib.suppress(OSError):
+            saved = _parse_moment(_read(each).get('at')) or datetime.fromtimestamp(each.stat().st_mtime, timezone.utc)
+            if saved < bound:
+                each.unlink()
+
+
+def _read(path: Path) -> dict:
+    """A saved file, {} when missing or damaged."""
+    try:
+        saved = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return saved if isinstance(saved, dict) else {}
+
+
+def _entries(value: object, ended: bool = False) -> list[dict]:
+    """A saved file's `tasks` (or `ended`) as written, a damaged entry left out."""
+    def whole(entry: object) -> bool:
+        return (isinstance(entry, dict) and all(isinstance(entry.get(key), str) for key in ('id', 'type', 'what'))
+                and _parse_moment(entry.get('since')) is not None
+                and (not ended or (_parse_moment(entry.get('endedAt')) is not None
+                                   and entry.get('outcome') in (*OUTCOMES.values(), 'ended'))))
+    return [entry for entry in value if whole(entry)] if isinstance(value, list) else []
+
+
+def _fresh(entry: dict, now: datetime) -> bool:
+    ended = _parse_moment(entry['endedAt'])
+    return ended is not None and now - ended < timedelta(minutes=BACKGROUND_ENDED_MINUTES)
+
+
+def _what(task: Mapping) -> str:
+    """Its description, else its command, else its type: one line, WHAT_CHARS at most."""
+    text = next((value for value in (task.get('description'), task.get('command'))
+                 if isinstance(value, str) and value.strip()), str(task.get('type') or 'task'))
+    text = ' '.join(text.split())
+    return text if len(text) <= WHAT_CHARS else text[:WHAT_CHARS - 1] + '…'
+
+
+def _tail_lines(transcript: object) -> list[str]:
+    """The transcript's last TAIL_BYTES as lines; none when there is no path or it cannot be read."""
+    if not isinstance(transcript, str) or not transcript:
+        return []
+    try:
+        with open(transcript, 'rb') as file:
+            file.seek(0, os.SEEK_END)
+            file.seek(max(0, file.tell() - TAIL_BYTES))
+            return file.read().decode('utf-8', 'replace').splitlines()
+    except OSError:
+        return []
+
+
+def _started(lines: list[str], task_id: str, now: datetime) -> str:
+    """When the task started: the first transcript record naming its id (its launch result), else this Stop."""
+    named = re.compile(rf'(?<![\w]){re.escape(task_id)}(?![\w])')
+    for line in lines:
+        if named.search(line):
+            try:
+                moment = _parse_moment(json.loads(line).get('timestamp'))
+            except (ValueError, AttributeError):
+                continue
+            if moment is not None:
+                return _stamp(moment)
+    return _stamp(now)
+
+
+def _outcome(lines: list[str], task_id: str) -> str:
+    """How it ended, from its task-notification (the newest): done, failed or stopped; 'ended' when none is found."""
+    marker = f'<task-id>{task_id}</task-id>'
+    for line in reversed(lines):
+        if marker in line:
+            status = re.search(r'<status>(\w+)</status>', line[line.index(marker):])
+            return OUTCOMES.get(status.group(1), 'ended') if status else 'ended'
+    return 'ended'
 
 
 def _project(root: Path, env: Mapping[str, str], session_id: str, cwd: str) -> Path:
@@ -87,18 +199,32 @@ def background_running(record: Record, project: Path, now: datetime) -> int:
     """The background tasks a session's last Stop left running, while that list describes its idle period now: its
     record idle since a moment the save came at or after (STOP_SLACK_SECONDS either way: which Claude Code writes
     first is not known), under BACKGROUND_BUSY_MINUTES ago; else 0. Its file is read only then."""
+    return background_state(record, project, now)[0]
+
+
+def background_state(record: Record, project: Path, now: datetime) -> tuple[int, tuple[dict, ...]]:
+    """(background_running's count, its board lines): running tasks while that count is trusted, newest first, then
+    those ended under BACKGROUND_ENDED_MINUTES ago, newest first; LINES_MOST at most. A line: what, kind, state
+    (running, done, failed, stopped, ended), since, endedAt (stamps)."""
     since = record.status_updated_at
-    if record.status != 'idle' or since is None or now - since >= timedelta(minutes=BACKGROUND_BUSY_MINUTES):
-        return 0
-    try:
-        saved = json.loads((project / BACKGROUND_DIR / f'{record.session_id}.json').read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return 0
-    running = saved.get('running') if isinstance(saved, dict) else None
-    at = _parse_moment(saved.get('at')) if isinstance(saved, dict) else None
-    if not isinstance(running, int) or isinstance(running, bool) or at is None:
-        return 0
-    return max(running, 0) if at >= since - timedelta(seconds=STOP_SLACK_SECONDS) else 0
+    trusted = not (record.status != 'idle' or since is None
+                   or now - since >= timedelta(minutes=BACKGROUND_BUSY_MINUTES))
+    saved = _read(project / BACKGROUND_DIR / f'{record.session_id}.json')
+    if not saved:
+        return 0, ()
+    running = saved.get('running')
+    at = _parse_moment(saved.get('at'))
+    count = (max(running, 0) if trusted and isinstance(running, int) and not isinstance(running, bool)
+             and at is not None and at >= since - timedelta(seconds=STOP_SLACK_SECONDS) else 0)
+    tasks = sorted(_entries(saved.get('tasks')), key=lambda entry: _parse_moment(entry['since']), reverse=True)
+    ended = sorted((entry for entry in _entries(saved.get('ended'), ended=True) if _fresh(entry, now)),
+                   key=lambda entry: _parse_moment(entry['endedAt']), reverse=True)
+    lines = [{'what': entry['what'], 'kind': entry['type'], 'state': 'running',
+              'since': _stamp(_parse_moment(entry['since'])), 'endedAt': None} for entry in tasks if count] + [
+             {'what': entry['what'], 'kind': entry['type'], 'state': entry['outcome'],
+              'since': _stamp(_parse_moment(entry['since'])), 'endedAt': _stamp(_parse_moment(entry['endedAt']))}
+             for entry in ended]
+    return count, tuple(lines[:LINES_MOST])
 
 
 def is_working(row: Row) -> bool:

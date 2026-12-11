@@ -59,6 +59,10 @@ export type PiBoardRow = {
   model: string | null; costToday: number | null; noExtension: boolean
 }
 
+// j475: one background task of a session (a run_in_background shell, a Monitor; sessions_background.background_state):
+// running while its idle period trusts it, else how it ended, shown BACKGROUND_ENDED_MINUTES. Stamps UTC.
+export type BackgroundLine = { what: string; kind: string; state: 'running' | 'done' | 'failed' | 'stopped' | 'ended'; since: string; endedAt: string | null }
+
 export type BoardSession = {
   name: string | null
   id: string
@@ -73,6 +77,8 @@ export type BoardSession = {
   warmUntil?: string | null
   context?: number | null
   agents?: number // its agents running now, as its mod last saved them (`sessions.py agents`); absent in older data
+  background?: BackgroundLine[] // j475: its background tasks, newest first; absent in older data
+  backgroundRunning?: number // j475: how many of them run now
   limitedUntil?: string | null // its own newest reading has a window at 99%+: that window's reset (j279)
   idleMinutes: number | null
   releasedAt: string | null // the last hand release's stamp, raw: the page shows it
@@ -442,6 +448,8 @@ export type BoardCoordinator = {
   context?: number | null
   idleMinutes?: number | null
   agents?: number
+  background?: BackgroundLine[]
+  backgroundRunning?: number
 }
 
 export type BoardDay = {

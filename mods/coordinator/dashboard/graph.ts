@@ -5,6 +5,7 @@
 
 const bars = new Map<string, HTMLElement>() // session id -> its column
 const closedIds = new Set<string>() // the columns drawn as closed now: a click reopens (side bar) rather than opens
+const drawnBoxes = new WeakMap<HTMLElement, string>() // a column's boxes as drawn: agents+background (j475)
 const agentCols = new Map<string, HTMLElement>() // session id -> its agents' column, in the strip under the graph
 
 // Why a session holds one of the day's places: the capped columns' meaning, and the readout's words for one.
@@ -55,10 +56,14 @@ const agentColOf = (id: string, name: string | null): HTMLElement => {
   }
   return col
 }
-const setAgents = (col: HTMLElement, id: string, count: number | undefined, coordinator: boolean): HTMLElement => {
+const setAgents = (col: HTMLElement, id: string, count: number | undefined, coordinator: boolean, background = 0): HTMLElement => {
   col.className = `agent-col${coordinator ? ' coordinator' : ''}${pointed === id ? ' pointed' : ''}`
   const boxes = agentBoxes(count)
-  if (col.childElementCount !== boxes) col.replaceChildren(...Array.from({ length: boxes }, () => h('i')))
+  const hollow = Math.min(backgroundBoxes(background), AGENT_BOXES_MOST - boxes) // j475: its background tasks, after
+  if (drawnBoxes.get(col) !== `${boxes}+${hollow}`) {
+    drawnBoxes.set(col, `${boxes}+${hollow}`)
+    col.replaceChildren(...Array.from({ length: boxes }, () => h('i')), ...Array.from({ length: hollow }, () => h('i.bg')))
+  }
   return col
 }
 
@@ -77,7 +82,7 @@ const renderGraph = (board: Board | null, needs: Need[]): void => {
     setColumn(bar, co)
     bar.setAttribute('aria-label', `${co.name}, the coordinator, counted in nothing${agents ? `, ${agentsText(agents)}` : ''}`)
     box.append(bar)
-    if (strip) strip.append(setAgents(agentColOf(co.id, co.name), co.id, agents, true))
+    if (strip) strip.append(setAgents(agentColOf(co.id, co.name), co.id, agents, true, board && board.coordinator ? board.coordinator.backgroundRunning : 0))
   }
   if (board) list.forEach((s, index) => {
     seen.add(s.id)
@@ -90,7 +95,7 @@ const renderGraph = (board: Board | null, needs: Need[]): void => {
     const { st, what } = describe(s, board)
     bar.setAttribute('aria-label', `${nameOf(s)}, ${st.text}${s.place ? `, ${placeWhy(s)}` : ''}${s.agents ? `, ${agentsText(s.agents)}` : ''}${what ? `, ${what}` : ''}`)
     box.append(bar) // in order; an existing column moves and keeps its transition
-    if (strip) strip.append(setAgents(agentColOf(s.id, s.name), s.id, s.agents, false))
+    if (strip) strip.append(setAgents(agentColOf(s.id, s.name), s.id, s.agents, false, s.backgroundRunning))
   })
   // A closed bar carries the reopen click for a row with a session file. A stale-opening row with a file has started,
   // so that click is right; a did-not-start row has no file and never reaches closedColumns (j404 review M4).

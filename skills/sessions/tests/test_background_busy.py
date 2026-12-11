@@ -163,13 +163,17 @@ def test_a_session_cd_into_an_inner_repository_still_saves_under_its_board_proje
     assert ships(tmp_path)['isBusy'] is True
 
 
-def test_a_stop_with_nothing_running_removes_the_saved_file(tmp_path, monkeypatch):
-    # review m3: no file per conversation kept forever; a missing file reads as none running
+def test_a_stop_with_nothing_running_and_nothing_ended_removes_the_saved_file(tmp_path, monkeypatch):
+    # review m3: no file per conversation kept forever; a missing file reads as none running. j475: a task that just
+    # ended keeps the file BACKGROUND_ENDED_MINUTES (its board line); the next Stop past that removes it.
+    from sessions_base import BACKGROUND_ENDED_MINUTES
     scene(tmp_path)
     stop_hook(tmp_path, monkeypatch, [SHELL], NOW - timedelta(minutes=90))
     assert saved_file(tmp_path).is_file()
-    stop_hook(tmp_path, monkeypatch, [], NOW - timedelta(minutes=40))
-    assert not saved_file(tmp_path).exists() and ships(tmp_path)['isBusy'] is False
+    stop_hook(tmp_path, monkeypatch, [], NOW - timedelta(minutes=60))
+    assert saved_file(tmp_path).is_file() and ships(tmp_path)['isBusy'] is False
+    stop_hook(tmp_path, monkeypatch, [], NOW - timedelta(minutes=60 - BACKGROUND_ENDED_MINUTES))
+    assert not saved_file(tmp_path).exists()
 
 
 def test_a_bad_session_id_with_a_real_folder_and_list_writes_nothing(tmp_path, monkeypatch):

@@ -276,6 +276,10 @@ const sessionRow = (s: BoardSession, board: Board, changed: Set<string>, showSpa
   return h(classes, { id: `row-${s.id}`, onclick }, ...top,
     h('div.row-body', {},
       park !== null ? h('p.parked', {}, h('span.dim', {}, 'Parked: '), park) : null,
+      ...(s.background || []).map(line => { // j475: what it waits on while it looks idle
+        const shown = backgroundLineText(line, Date.now())
+        return h(`p.bg.${shown.tone}`, { title: `Background ${line.kind}: ${line.what}` }, shown.text)
+      }),
       s.state === 'waiting' ? h('p.question', {}, h('span.dim', {}, 'Waiting for: '), s.waitingFor || 'your answer in its window') : null,
       status && status.stuck ? h('p.question', {}, h('span.dim', {}, stuckLabel(status)), status.stuck) : null,
       doingOf(status) ? h('p.doing', {}, ...withHandle(doingOf(status))) : null,

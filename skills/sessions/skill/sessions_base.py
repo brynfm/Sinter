@@ -73,6 +73,7 @@ UNBUILT = ('spec', 'plan')  # designed, not built: done waits until the plan has
 HOLD_IDLE_MINUTES = 30  # j78: one held a place 11 h, cleared and idle, while nothing else could start
 CLOSE_IDLE_MINUTES = HOLD_IDLE_MINUTES  # j161: idle this long with no work -> the board says it can close
 BACKGROUND_BUSY_MINUTES = 120  # j291: idle on its own background run holds a session busy this long at most
+BACKGROUND_ENDED_MINUTES = 15  # j475: an ended background task's line stays on the board this long
 STOP_SLACK_SECONDS = 60  # j291: Stop hook save vs the record's idle stamp, either first; > every Stop timeout
 PASSED_OVER_HOURS = 24  # j161 4a: a session with ready work passed over this long goes first in the coordinator's order
 INTAKE_STALE_DAYS = 14  # j161 4b: an intake job older than this goes to the user in a triage turn, never dropped alone

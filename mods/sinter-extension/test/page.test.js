@@ -2896,3 +2896,40 @@ test('Set cap: only the saved row says typed; drafts stay until the board shows 
     assert.equal(boxOf('anthropic').attributes.value, '20')
   })
 })
+
+// j475: a session's background tasks (a run_in_background shell, a Monitor) under it, like its agents.
+const BG_NOW = Date.parse('2026-12-11T20:00:00Z')
+const bgAt = minutes => new Date(BG_NOW - minutes * 60_000).toISOString()
+const bgLine = over => ({ what: 'full test tier', kind: 'shell', state: 'running', since: bgAt(12), endedAt: null, ...over })
+
+test('backgroundLineText: running says kind, what and how long; ended says how, how long it ran and when', () => {
+  assert.deepEqual(page.backgroundLineText(bgLine(), BG_NOW), { text: 'shell: full test tier · 12 min', tone: 'on' })
+  assert.deepEqual(page.backgroundLineText(bgLine({ kind: 'monitor', what: 'deploy log', since: bgAt(0) }), BG_NOW),
+    { text: 'monitor: deploy log · under 1 min', tone: 'on' })
+  assert.deepEqual(page.backgroundLineText(bgLine({ state: 'failed', since: bgAt(30), endedAt: bgAt(4) }), BG_NOW),
+    { text: 'failed: full test tier · ran 26 min · 4 min ago', tone: 'warn' })
+  for (const state of ['done', 'stopped', 'ended'])
+    assert.deepEqual(page.backgroundLineText(bgLine({ state, since: bgAt(30), endedAt: bgAt(4) }), BG_NOW),
+      { text: `${state}: full test tier · ran 26 min · 4 min ago`, tone: 'dim' })
+  assert.deepEqual(page.backgroundLineText(bgLine({ since: 'nonsense' }), BG_NOW), { text: 'shell: full test tier', tone: 'on' })
+})
+
+test('sessionRow: its background lines lead the body, folded or open; none in data from before j475', () => {
+  const dom = fakeDom([])
+  withDom(dom, () => {
+    const s = session({ id: 'bg1', name: 'ships', isBusy: true, idleMinutes: null, status: status({ doing: 'waits on its tests' }),
+      background: [bgLine({ since: new Date(Date.now() - 12 * 60_000).toISOString() }),
+        bgLine({ what: 'lint', state: 'failed', since: new Date(Date.now() - 9 * 60_000).toISOString(), endedAt: new Date(Date.now() - 2 * 60_000).toISOString() })],
+      backgroundRunning: 1 })
+    const text = page.sessionRow(s, board([s]), new Set()).textContent
+    assert.ok(text.includes('shell: full test tier · 12 min'), text)
+    assert.ok(text.includes('failed: lint · ran 7 min · 2 min ago'), text)
+    assert.ok(text.indexOf('full test tier') < text.indexOf('waits on its tests'), 'before its doing line')
+    const old = session({ id: 'bg2', name: 'guns', isBusy: true, idleMinutes: null })
+    assert.ok(!page.sessionRow(old, board([old]), new Set()).textContent.includes('shell:'))
+  })
+})
+
+test('backgroundBoxes: a hollow box per running background task, at most ten; none for none or older data', () => {
+  assert.deepEqual([undefined, null, 0, -1, 1, 3, 14].map(page.backgroundBoxes), [0, 0, 0, 0, 1, 3, 10])
+})
