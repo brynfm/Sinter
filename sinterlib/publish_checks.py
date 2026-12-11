@@ -28,6 +28,7 @@ from sinterlib.old_names import OLD_PUBLIC_TERMS, OLD_PUBLISH_PERSON
 IDENTITY = 'Sinter <sinter@example.invalid>'
 PUBLISHED_FROM = 'Published-from: '
 ATTRIBUTE = 'publish-ignore'
+PROJECT_CONFIG = '.claude/privacy.json'  # a shared project's privacy config: never shipped by `--repo` (casefolded)
 # The one scanner (j277 privacy_scan) and its siblings: imported from the sessions skill folder, never a copy.
 SCANNER = Path(__file__).resolve().parent.parent / 'skills' / 'sessions' / 'skill' / 'privacy_scan.py'
 UNPACK_LIMIT = 256 * 1024 * 1024  # bytes unpacked from one archive; past it -> other binary, no unbounded read
@@ -122,8 +123,9 @@ def _revision(value: str) -> str:
     raise Refusal(f'{value!r} is not a full hash or full ref name')
 
 
-def _local_attributes_guard(repo: Path) -> None:
-    """`info/attributes` outranks good's .gitattributes and cannot be switched off: naming publish-ignore -> refuse."""
+def _local_attributes_guard(repo: Path, source: str = 'good') -> None:
+    """`info/attributes` outranks the source's .gitattributes and cannot be switched off: naming publish-ignore ->
+    refuse. `source`: what reasons call the commit published (`good`; `--repo`: the source commit)."""
     path = Path(_decode(run_git(repo, 'rev-parse', '--git-path', 'info/attributes')).strip())
     path = path if path.is_absolute() else repo / path
     try:
@@ -133,7 +135,8 @@ def _local_attributes_guard(repo: Path) -> None:
     except OSError as error:
         raise Refusal(f'cannot read {path}: {error}') from error
     if ATTRIBUTE.encode() in data:
-        raise Refusal(f'{path} (info/attributes) names {ATTRIBUTE}: only good\'s .gitattributes decides what publishes')
+        raise Refusal(f'{path} (info/attributes) names {ATTRIBUTE}: only the .gitattributes of {source} decides what '
+                      'publishes')
 
 
 def _staged(listing: bytes) -> dict[str, tuple[str, str]]:
@@ -150,11 +153,11 @@ def _staged(listing: bytes) -> dict[str, tuple[str, str]]:
     return staged
 
 
-def _attributes_guard(repo: Path, staged: dict[str, tuple[str, str]]) -> None:
+def _attributes_guard(repo: Path, staged: dict[str, tuple[str, str]], source: str = 'good') -> None:
     """Root .gitattributes stays the one exclusion source: it must be a regular file (git ignores a link one,
-    so every doc would publish), and no other .gitattributes in good may name publish-ignore in any form."""
+    so every doc would publish), and no other .gitattributes in `source` may name publish-ignore in any form."""
     if staged.get('.gitattributes', ('', ''))[0] != '100644':
-        raise Refusal('root .gitattributes missing from good or not a regular file (mode 100644): '
+        raise Refusal(f'root .gitattributes missing from {source} or not a regular file (mode 100644): '
                       'nothing would be held back from publishing')
     others = {path: object_id for path, (_, object_id) in staged.items()
               if path != '.gitattributes' and path.rsplit('/', 1)[-1].lower() == '.gitattributes'}
@@ -167,16 +170,18 @@ def _attributes_guard(repo: Path, staged: dict[str, tuple[str, str]]) -> None:
 def build_tree(repo: Path, good: str, *, owner_only: Sequence[str] | None = None) -> tuple[str, frozenset[str]]:
     """Tree of `good` minus every path good's own .gitattributes marks publish-ignore, and those paths. Guard: an
     owner-only path left unmarked -> Refusal; `owner_only` None = Sinter's owner-docs areas, else a project's
-    privacy.json `owner_only` entries (`--repo`)."""
+    privacy.json `owner_only` entries (`--repo`). `--repo` also never ships `.claude/privacy.json` (its private marks,
+    identity and allow lists), whatever the attributes say."""
     revision = _revision(good)
-    _local_attributes_guard(repo)
+    source = 'good' if owner_only is None else 'the source commit'
+    _local_attributes_guard(repo, source)
     with tempfile.TemporaryDirectory(prefix='sinter-publish-') as folder:
         index = Path(folder).resolve() / 'index'
         no_attributes = Path(folder).resolve() / 'attributes'  # stands in for core.attributesFile
         no_attributes.write_bytes(b'')
         _index_git(repo, index, 'read-tree', '--no-sparse-checkout', revision)
         staged = _staged(_index_git(repo, index, 'ls-files', '-s', '-z'))
-        _attributes_guard(repo, staged)
+        _attributes_guard(repo, staged, source)
         paths = list(staged)
         answers = _decode(_index_git(repo, index, 'check-attr', '--cached', '-z', '--stdin', ATTRIBUTE,
                                      stdin=b''.join(_encode(path) + b'\0' for path in paths),
@@ -195,6 +200,7 @@ def build_tree(repo: Path, good: str, *, owner_only: Sequence[str] | None = None
         marked = set(ignored)
         if owner_only is not None:
             _owner_only_guard([path for path in paths if path not in marked], owner_only)
+            ignored += [path for path in paths if path.casefold() == PROJECT_CONFIG and path not in marked]
         unmarked = [] if owner_only is not None else [
             path for path in paths if OWNER_DOCS.match(path) and path not in COLLEAGUE_DOCS and path not in marked]
         if unmarked:
@@ -211,7 +217,11 @@ def build_tree(repo: Path, good: str, *, owner_only: Sequence[str] | None = None
 
 
 def _owner_only_guard(kept: list[str], owner_only: Sequence[str]) -> None:
-    """A path at or under a privacy.json `owner_only` entry that would publish -> Refusal (fail closed)."""
+    """A path at or under a privacy.json `owner_only` entry that would publish -> Refusal (fail closed). An entry with
+    a backslash matches no git path, so it would guard nothing: refused."""
+    if any(isinstance(entry, str) and chr(92) in entry for entry in owner_only):
+        raise Refusal('privacy.json owner_only holds an entry with a backslash, which matches no path: use / '
+                      'between folder names')
     entries = [entry.strip().strip('/').casefold() for entry in owner_only
                if isinstance(entry, str) and entry.strip().strip('/')]
     if len(entries) != len(owner_only):
@@ -220,7 +230,8 @@ def _owner_only_guard(kept: list[str], owner_only: Sequence[str]) -> None:
                 if any(path.casefold() == entry or path.casefold().startswith(entry + '/') for entry in entries)]
     if unmarked:
         raise Refusal(f'{len(unmarked)} paths under privacy.json owner_only are not marked {ATTRIBUTE}, first '
-                      f'{unmarked[0]}: run privacy share again (it adds the .gitattributes lines)')
+                      f'{unmarked[0]}: commit .gitattributes with its {ATTRIBUTE} lines on the source branch '
+                      '(privacy share adds the lines to the work tree; publish reads the source commit)')
 
 
 def _entries(repo: Path, treeish: str, *, recursive: bool = True) -> list[Entry]:
@@ -468,15 +479,19 @@ def _has_name(hit: set[str], names: list[str]) -> bool:
 def _findings(scanner: ModuleType, text: str, lists: _Lists) -> list[tuple[int, str]]:
     """(line, kind) per finding: a key kind, `private name` or `run-time term (<kind>)`, from each line and its
     UTF-16 readings (a line holding NULs); the entry the matcher hit tells which list it came from. With an email
-    allow list: `email address` per address not allowed (D11)."""
+    allow list: `email address` per line with an address not allowed (D11), from the same readings."""
     matcher: Any = lists.matcher
-    emails = [] if lists.emails is None else [(finding.line, finding.kind)
-                                              for finding in scanner.email_findings(text, list(lists.emails))]
-    if '\x00' not in text and not matcher.may_hit(text) and not any(key.search(text) for _, key in scanner.KEYS):
+    allow = None if lists.emails is None else list(lists.emails)
+    plain = '\x00' not in text  # no NUL: each line's one reading is the line itself, so the whole text reads alike
+    emails = [] if allow is None or not plain else [(finding.line, finding.kind)
+                                                    for finding in scanner.email_findings(text, allow)]
+    if plain and not matcher.may_hit(text) and not any(key.search(text) for _, key in scanner.KEYS):
         return emails
     found: list[tuple[int, str]] = emails
     for number, line in enumerate(text.splitlines(), 1):
         readings = scanner.line_readings(line)
+        if allow is not None and not plain and any(scanner.email_findings(reading, allow) for reading in readings):
+            found.append((number, 'email address'))
         keys = [kind for kind, key in scanner.KEYS if any(key.search(reading) for reading in readings)]
         hit = {entry.text for reading in readings for entry in matcher.hits(reading)}
         kinds = (['private name'] if _has_name(hit, lists.names) else []) + [

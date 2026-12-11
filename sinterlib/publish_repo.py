@@ -2,9 +2,9 @@
 config gate. The engine stays sinterlib/publish.py; this module reads the project: privacy.json `shared` (refused when
 unset), the source ref resolved once to a full hash, the public identity, `owner_only`, `allow.emails`, the lists
 (user list required: counts printed, never entries). Every unreadable list or config, unresolvable ref or missing
-identity -> Refusal (fail closed). Config gate: privacy.json `shared`, `allow`, `owner_only` and the .gitattributes
-publish-ignore lines changed since the last `Published-from:` -> refused unless `--config-changed`, which only the
-user's own terminal passes (publish_checks._terminal_gate)."""
+identity -> Refusal (fail closed). Config gate: privacy.json `shared`, `allow`, `owner_only` or any .gitattributes
+text changed since the last `Published-from:` (the first publish: all of it) -> refused unless `--config-changed`,
+which only the user's own terminal passes (publish_checks._terminal_gate)."""
 from __future__ import annotations
 
 import json
@@ -35,7 +35,7 @@ class Project:
     """A shared project's publish inputs, read once."""
     root: Path  # the work tree's top level
     shown: str  # `--repo` as lines print it: `~/...` under home (D20: no home path)
-    config: dict[str, Any]  # the work tree's privacy.json: the one publish reads
+    config: dict[str, Any]  # privacy.json: the work tree's, equal to the source commit's (open_project)
     source_ref: str
     source: str  # full hash of source_ref, resolved once: every later step takes it
     identity: str  # `Name <email>`: author and committer of each publish commit
@@ -66,31 +66,41 @@ def home_shown(path: Path, env: Mapping[str, str]) -> str:
     return text
 
 
-def open_project(given: Path, env: Mapping[str, str], *, config_changed: bool) -> Project:
-    """The project at `given` (any folder in its work tree). Not shared (privacy.json absent, `shared` false) ->
-    Refusal: run privacy share first."""
+def read_project(given: Path) -> tuple[Path, dict[str, Any]]:
+    """The work tree's top level of `given` (any folder in it) and its privacy.json. Refused before the lists load,
+    so these refusals name no folder (nothing yet to mask it with; the user gave it): no folder, privacy.json
+    unreadable, not shared (privacy.json absent, `shared` false or without source_ref) -> run privacy share first."""
     if not Path(given).is_dir():
-        raise Refusal(f'Refused: --repo {home_shown(given, env)}: no such folder.')
+        raise Refusal('Refused: --repo names no folder here.')
     root = Path(checks._decode(checks.run_git(Path(given), 'rev-parse', '--show-toplevel')).strip()).resolve()
-    shown = home_shown(root, env)
     try:
         config = checks._skill_module('outside_hook_privacy').read_config(root)
     except Exception as error:  # ConfigUnreadable (the sibling's class): fail closed
-        raise Refusal(f'Refused: {shown}/.claude/privacy.json cannot be read ({error.__class__.__name__}): fix '
-                      'it first.') from error
+        raise Refusal(f'Refused: the project\'s {checks.PROJECT_CONFIG} cannot be read ({error.__class__.__name__}): '
+                      'fix it first.') from error
     shared = (config or {}).get('shared')
-    if not isinstance(shared, dict) or not shared.get('source_ref'):
-        raise Refusal(f'Refused: {shown} is not shared: run privacy share first (sessions.py privacy share, in that '
-                      'project).')
-    source_ref = shared['source_ref']
+    if config is None or not isinstance(shared, dict) or not shared.get('source_ref'):
+        raise Refusal('Refused: the project is not shared: run privacy share first (sessions.py privacy share, in '
+                      'that project).')
+    return root, config
+
+
+def open_project(root: Path, config: dict[str, Any], env: Mapping[str, str], *, config_changed: bool) -> Project:
+    """The shared project at `root` (read_project's), after its lists loaded: every refusal here goes out masked
+    (spec D20). The work tree's privacy.json must equal the source commit's: publish reads the committed one."""
+    source_ref = config['shared']['source_ref']
     source = _source(root, source_ref)
-    allow = config.get('allow', {}) if config else {}
+    if _json_at(root, source, checks.PROJECT_CONFIG) != config:
+        raise Refusal(f'Refused: the work tree\'s {checks.PROJECT_CONFIG} differs from the copy on {source_ref}: '
+                      f'commit {checks.PROJECT_CONFIG} on {source_ref} first (publish and its config gate read the '
+                      'committed one).')
+    allow = config.get('allow', {})
     emails = allow.get('emails', []) if isinstance(allow, dict) else None
-    owner_only = config.get('owner_only', []) if config else []
+    owner_only = config.get('owner_only', [])
     if not _strings(emails) or not _strings(owner_only):
         raise Refusal('Refused: privacy.json allow.emails or owner_only is not a list of texts: fix it first.')
-    return Project(root, shown, dict(config or {}), source_ref, source, _identity(config or {}), tuple(owner_only),
-                   tuple(emails), config_changed)
+    return Project(root, home_shown(root, env), dict(config), source_ref, source, _identity(config),
+                   tuple(owner_only), tuple(emails), config_changed)
 
 
 def _strings(value: object) -> bool:
@@ -123,12 +133,12 @@ def _identity(config: Mapping[str, Any]) -> str:
     return f'{name} <{email}>'
 
 
-def names_and_counts(project: Project, env: Mapping[str, str]) -> tuple[list[str], str]:
+def names_and_counts(root: Path, config: dict[str, Any], env: Mapping[str, str]) -> tuple[list[str], str]:
     """Every list entry (user, project, compat) and the counts line (spec D15: entries never printed). User list
     required (P4): missing, empty or unreadable -> Refusal naming the file."""
     scanner = checks._scanner()
     try:
-        lists = scanner.load_lists(project.root, env, project.config, required=True)
+        lists = scanner.load_lists(root, env, config, required=True)
     except scanner.ListsProblem as problem:
         raise Refusal(f'Refused: {home_shown(problem.path, env)}: {problem.fix}') from problem
     names = list(dict.fromkeys(entry.text for entry in [*lists.user, *lists.project, *lists.compat]))
@@ -149,55 +159,70 @@ def published_from(repo: Path, tip: str) -> str | None:
     return found.group(1) if found else None
 
 
-def gate(project: Project, tip: str) -> list[str]:
-    """Spec D15 config gate before a publish onto `tip`: no change -> []; a change -> Refusal, or with
-    `--config-changed` (terminal gate passed) the line saying what passed."""
-    since = published_from(project.root, tip)
-    changes = config_changes(project.root, since, project.source) if since else [
-        'the shared tip names no source: the whole config counts as changed']
+def gate(project: Project, tip: str | None) -> list[str]:
+    """Spec D15 config gate before a publish onto `tip` (None: the first publish, no baseline, so the whole config
+    counts as changed): no change -> []; a change -> Refusal, or with `--config-changed` (terminal gate passed) the
+    line saying what passed."""
+    since = None if tip is None else published_from(project.root, tip)
+    if tip is None:
+        changes = ['first publish: the whole config counts as changed']
+    elif since is None:
+        changes = ['the shared tip names no source: the whole config counts as changed']
+    else:
+        changes = config_changes(project.root, since, project.source)
     if not changes:
         return []
     if not project.config_changed:
-        raise Refusal(f'Refused: the privacy config changed since the last publish (source {(since or "none")[:7]}): '
+        basis = 'no publish yet' if tip is None else f'source {(since or "none")[:7]}'
+        raise Refusal(f'Refused: the privacy config changed since the last publish ({basis}): '
                       f'{"; ".join(changes)}. {GATE_FIX}')
     return [f'Config changed since the last publish (passed with --config-changed): {"; ".join(changes)}']
 
 
-def config_changes(repo: Path, since: str, source: str | None = None) -> list[str]:
-    """What changed since the last publish's source `since` in what decides what leaves: privacy.json `shared`,
-    `allow`, `owner_only` (now = the work tree's file: the one publish reads) and the .gitattributes publish-ignore
-    lines (now = `source`'s: the tree built; None = the work tree's). `since` missing here, or its privacy.json
-    unreadable -> every key counts as changed (fail closed)."""
+def config_changes(repo: Path, since: str, source: str) -> list[str]:
+    """What changed from the last publish's source commit `since` to `source` (both committed: open_project refused a
+    work-tree privacy.json that differs from `source`'s) in what decides what leaves: privacy.json `shared`, `allow`,
+    `owner_only`, and the full text of every .gitattributes file in the tree (root and subfolders: a root macro
+    such as `[attr]keep -publish-ignore` lets a line without the word unmark paths). `since` missing here, or a
+    privacy.json unreadable -> counted as changed (fail closed)."""
     found = checks.run_git(repo, 'rev-parse', '--verify', '--quiet', f'{checks._revision(since)}^{{commit}}', ok=(0, 1))
     if not checks._decode(found).strip():
         return [f'source {since[:7]} of the last publish is not in this repo: the whole config counts as changed']
-    try:
-        now_config = checks._skill_module('outside_hook_privacy').read_config(repo) or {}
-    except Exception:  # ConfigUnreadable: open_project refused it already; a change in between counts as changed
-        now_config = None
-    then_config = _json_at(repo, since, '.claude/privacy.json')
+    then_config = _json_at(repo, since, checks.PROJECT_CONFIG)
+    now_config = _json_at(repo, source, checks.PROJECT_CONFIG)
     changed = [f'privacy.json {key}' for key in GATED_KEYS
                if then_config is None or now_config is None or then_config.get(key) != now_config.get(key)]
-    then_lines = _ignore_lines(_blob_at(repo, since, '.gitattributes'))
-    now_lines = _ignore_lines(_blob_at(repo, source, '.gitattributes') if source else _work_file(repo, '.gitattributes'))
-    changed += [f'.gitattributes + {line}' for line in now_lines if line not in then_lines]
-    changed += [f'.gitattributes - {line}' for line in then_lines if line not in now_lines]
+    then_files, now_files = _attribute_files(repo, since), _attribute_files(repo, source)
+    for path in sorted(set(then_files) | set(now_files)):
+        then, now = then_files.get(path), now_files.get(path)
+        if then == now:
+            continue
+        then_lines, now_lines = _lines(repo, then), _lines(repo, now)
+        lines = ([f'{path} + {line}' for line in now_lines if line not in then_lines]
+                 + [f'{path} - {line}' for line in then_lines if line not in now_lines])
+        changed += lines or [f'{path} changed (line order, blank lines, mode or presence)']
     return changed
+
+
+def _attribute_files(repo: Path, commit: str) -> dict[str, tuple[str, str]]:
+    """Every .gitattributes in `commit`'s tree (name case-folded: stricter than any core.ignorecase): path ->
+    (mode, object)."""
+    return {entry.path: (entry.mode, entry.object) for entry in checks._entries(repo, commit)
+            if entry.path.rsplit('/', 1)[-1].casefold() == '.gitattributes'}
+
+
+def _lines(repo: Path, held: tuple[str, str] | None) -> list[str]:
+    """A .gitattributes blob's lines, trimmed, blank ones out (order and blanks: config_changes compares objects)."""
+    if held is None or held[0] not in ('100644', '100755', '120000'):
+        return []
+    text = checks._decode(checks.run_git(repo, 'cat-file', 'blob', held[1]))
+    return list(dict.fromkeys(line.strip() for line in text.splitlines() if line.strip()))
 
 
 def _blob_at(repo: Path, commit: str, path: str) -> bytes | None:
     found = checks.run_git(repo, 'rev-parse', '--verify', '--quiet', f'{checks._revision(commit)}:{path}', ok=(0, 1))
     blob = checks._decode(found).strip()
     return checks.run_git(repo, 'cat-file', 'blob', blob) if checks.FULL_HASH.fullmatch(blob) else None
-
-
-def _work_file(repo: Path, path: str) -> bytes | None:
-    try:
-        return (Path(repo) / path).read_bytes()
-    except FileNotFoundError:
-        return None
-    except OSError as error:
-        raise Refusal(f'cannot read {path}: {error.__class__.__name__}') from error
 
 
 def _json_at(repo: Path, commit: str, path: str) -> dict[str, Any] | None:
@@ -210,10 +235,3 @@ def _json_at(repo: Path, commit: str, path: str) -> dict[str, Any] | None:
     except (UnicodeDecodeError, ValueError):
         return None
     return value if isinstance(value, dict) else None
-
-
-def _ignore_lines(data: bytes | None) -> list[str]:
-    """The .gitattributes lines naming publish-ignore in any form (`-`, `!`, `=`), comments out."""
-    lines = checks._decode(data or b'').splitlines()
-    return list(dict.fromkeys(line.strip() for line in lines
-                              if checks.ATTRIBUTE in line and not line.lstrip().startswith('#')))

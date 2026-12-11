@@ -69,18 +69,19 @@ def publish(sinter: Path, env: Mapping[str, str], *, apply: bool, canary: bool, 
     counts: list[str] = []  # `--repo`: the lists' entry counts, first on every line set after they load
     try:
         now = _utc(now)
-        project = None if repo is None else publish_repo.open_project(repo, env, config_changed=config_changed)
-        root = sinter if project is None else project.root
+        root, config = (sinter, None) if repo is None else publish_repo.read_project(repo)
+        if config is not None:  # lists before any refusal that can name the project's branch (D20: masked)
+            names, line = publish_repo.names_and_counts(root, config, env)
+            counts = [line]
         url = shared_url(root)
         if url is None:
-            return 1, [NO_URL]
-        if project is None:
+            return 1, [*counts, NO_URL]
+        if config is None:
             names = _names(sinter, env)
-        else:
-            names, line = publish_repo.names_and_counts(project, env)
-            counts = [line]
         remotes = _remote_urls(root)
         terms = _terms(root, env, url, remotes)
+        project = None if config is None else publish_repo.open_project(root, config, env,
+                                                                        config_changed=config_changed)
         _refuse_remote_match(url, remotes)
         if config_changed:
             checks._terminal_gate()(env)  # P5: before any network step
@@ -202,7 +203,7 @@ def _flow(sinter: Path, url: str, names: list[str], terms: list[tuple[str, str]]
                          f'{tip}: whatever follows good stays behind. Publish never moves it alone; push it by hand: '
                          f'git push <shared URL> {tip}:{GOOD_REF}')
         return (1, lines + _check_lines('C4', c4)) if c4 or stale_good else (0, lines)
-    gated = [] if project is None or tip is None else publish_repo.gate(project, tip)  # D15 (first publish: none)
+    gated = [] if project is None else publish_repo.gate(project, tip)  # D15 (first publish: all counts as changed)
     message = checks.publish_message(now, good)
     new = _commit(sinter, tree, tip, message, now, identity)
     o = checks.Outgoing(sinter, new, good, tip, ignored, message, now, identity)

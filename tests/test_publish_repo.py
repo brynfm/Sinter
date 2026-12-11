@@ -110,9 +110,14 @@ def project(tmp_path):
     return make_project(tmp_path)
 
 
-def run_repo(p, *, apply=False, config_changed=False, env=ENV, audit=False, now=NOW):
-    return publish.run(p.sinter, env, apply=apply, audit=audit, canary=False, allow_binary=[], new_top=[], now=now,
-                       repo=p.root, config_changed=config_changed)
+def run_repo(p, *, apply=False, config_changed=False, env=ENV, audit=False, now=NOW, allow_binary=(), new_top=()):
+    return publish.run(p.sinter, env, apply=apply, audit=audit, canary=False, allow_binary=list(allow_binary),
+                       new_top=list(new_top), now=now, repo=p.root, config_changed=config_changed)
+
+
+def first_publish(p, **options):
+    """A first publish: the whole config counts as changed (D15 gate), so it goes with --config-changed."""
+    return run_repo(p, config_changed=True, **options)
 
 
 def heads(p):
@@ -143,10 +148,21 @@ def test_repo_publishes_source_ref_minus_publish_ignore(project):
     git(project.root, 'checkout', '-q', '-b', 'side')
     commit(project.root, {'side.txt': 'side work\n'})  # the work tree off the source branch: never published
     write(project.root, {'loose.txt': 'not committed\n'})
-    code, lines = run_repo(project, apply=True)
+    code, lines = first_publish(project, apply=True)
     assert code == 0, lines
     listed = git(project.shared, 'ls-tree', '-r', '--name-only', 'refs/heads/main').splitlines()
-    assert sorted(listed) == ['.claude/privacy.json', '.gitattributes', 'README.md', 'src/app.py']
+    assert sorted(listed) == ['.gitattributes', 'README.md', 'src/app.py']  # privacy.json never ships (M7)
+
+
+def test_first_publish_needs_config_changed(project):
+    """No shared tip = no baseline: the whole config counts as changed, so only the user's terminal passes it."""
+    code, lines = run_repo(project, apply=True)
+    shown = text_of(lines)
+    assert code == 1 and 'first publish' in shown and '--config-changed' in shown, lines
+    assert heads(project) == {}
+    code, lines = first_publish(project, apply=True)
+    assert code == 0, lines
+    assert any(line.startswith('Config changed since the last publish') for line in lines), lines
 
 
 def test_repo_skips_good_and_canary(project, monkeypatch):
@@ -155,7 +171,7 @@ def test_repo_skips_good_and_canary(project, monkeypatch):
     monkeypatch.setattr(publish, 'provenance', never)
     monkeypatch.setattr(publish, '_refuse_checks_differ', never)
     assert git(project.root, 'for-each-ref', 'refs/heads/good') == ''
-    code, lines = run_repo(project)  # canary False
+    code, lines = first_publish(project)  # canary False
     assert code == 0, lines
     assert not [line for line in lines if line.startswith('C4')], lines
     assert lines[-1].startswith('Apply: ')
@@ -163,7 +179,7 @@ def test_repo_skips_good_and_canary(project, monkeypatch):
 
 def test_repo_pushes_main_only(project, monkeypatch):
     calls = network_calls(monkeypatch)
-    code, lines = run_repo(project, apply=True)
+    code, lines = first_publish(project, apply=True)
     assert code == 0, lines
     new = heads(project)['refs/heads/main']
     assert pushes(calls) == [publish.push_args(str(project.shared), new, main_only=True)]
@@ -174,7 +190,7 @@ def test_repo_pushes_main_only(project, monkeypatch):
 
 
 def test_repo_identity_from_config(project):
-    code, lines = run_repo(project, apply=True)
+    code, lines = first_publish(project, apply=True)
     assert code == 0, lines
     first = heads(project)['refs/heads/main']
     people = git(project.shared, 'log', '-1', '--format=%an <%ae>|%cn <%ce>', first)
@@ -189,7 +205,7 @@ def test_repo_identity_from_config(project):
 
 
 def test_repo_published_from_source_hash(project):
-    code, lines = run_repo(project, apply=True)
+    code, lines = first_publish(project, apply=True)
     assert code == 0, lines
     message = git(project.shared, 'log', '-1', '--format=%B', 'refs/heads/main')
     assert f'Published-from: {project.head}' in message
@@ -202,9 +218,9 @@ def test_repo_url_from_project_git_config(project, monkeypatch):
     decoy = bare(project.sinter.parent / 'decoy' / 'shared.git')
     git(project.sinter, 'config', '--local', 'sinter.sharedUrl', str(decoy))  # Sinter's own key: never read
     git(project.root, 'config', '--local', '--unset', 'sinter.sharedUrl')
-    assert run_repo(project, apply=True) == (1, [publish.NO_URL])
+    assert run_repo(project, apply=True) == (1, ['Lists: user 1, project 1', publish.NO_URL])
     git(project.root, 'config', '--local', 'sinter.sharedUrl', str(project.shared))
-    code, lines = run_repo(project, apply=True)
+    code, lines = first_publish(project, apply=True)
     assert code == 0, lines
     assert 'refs/heads/main' in heads(project)
     assert git(decoy.parent, 'ls-remote', str(decoy)) == ''
@@ -243,7 +259,7 @@ def test_repo_unresolvable_source_ref_refused(tmp_path):
 
 def test_repo_email_not_allowed_refused(project):
     commit(project.root, {'src/contact.md': f'write to {EMAIL} today\n'})
-    code, lines = run_repo(project, apply=True)
+    code, lines = first_publish(project, apply=True)
     assert code == 1, lines
     assert any(line.startswith('C2 FAIL ') and 'src/contact.md:1' in line and 'email address' in line
                for line in lines), lines
@@ -251,15 +267,74 @@ def test_repo_email_not_allowed_refused(project):
     assert heads(project) == {}
 
 
+def test_repo_email_in_utf16_without_bom_refused(project):
+    """NUL-interleaved UTF-16 with no BOM: the address is found in a line's UTF-16 reading, binary allowed or not."""
+    (project.root / 'src' / 'wide.txt').write_bytes(f'write to {EMAIL} today\n'.encode('utf-16-le'))
+    commit(project.root)
+    code, lines = first_publish(project, apply=True, allow_binary=['src/wide.txt'])
+    assert code == 1, lines
+    assert any(line.startswith('C2 FAIL ') and 'src/wide.txt:1' in line and 'email address' in line
+               for line in lines), lines
+    assert heads(project) == {}
+
+
 def test_repo_email_in_allow_passes(tmp_path):
     data = privacy_config(allow={'emails': ['@corpexample.org'], 'binaries': [], 'paths': []})
     p = make_project(tmp_path, data, {'src/contact.md': f'write to {EMAIL} today\n'})
-    code, lines = run_repo(p)
+    code, lines = first_publish(p)
     assert code == 0 and 'C2 pass' in lines, lines
 
 
+@pytest.mark.parametrize('entry', ['docs/', 'docs', '/docs/', 'docs/notes.md'])
+def test_owner_only_unmarked_refused(tmp_path, entry):
+    """An owner_only path whose publish-ignore line is missing from the source commit's .gitattributes: refused, the
+    fix says to commit the lines on the source branch."""
+    p = make_project(tmp_path, privacy_config(owner_only=[entry]), {'.gitattributes': '*.png binary\n'})
+    code, lines = first_publish(p, apply=True)
+    shown = text_of(lines)
+    assert code == 1 and 'owner_only are not marked publish-ignore, first docs/notes.md' in shown, lines
+    assert 'commit .gitattributes' in shown and 'run privacy share again' not in shown, lines
+    assert heads(p) == {}
+
+
+def test_owner_only_unmarked_refused_case_folded(project):
+    """`Docs/x.md` under owner_only `docs/` where attributes match case by case (core.ignorecase false, as on Linux)."""
+    git(project.root, 'config', '--local', 'core.ignorecase', 'false')
+    blob = git(project.root, 'hash-object', '-w', '--stdin', stdin=b'owner page\n')
+    git(project.root, 'update-index', '--add', '--cacheinfo', f'100644,{blob},Docs/x.md')
+    git(project.root, 'commit', '-q', '-m', 'case')
+    code, lines = first_publish(project, apply=True)
+    assert code == 1 and 'not marked publish-ignore, first Docs/x.md' in text_of(lines), lines
+    assert heads(project) == {}
+
+
+def test_owner_only_backslash_refused(tmp_path):
+    p = make_project(tmp_path, privacy_config(owner_only=['docs' + chr(92)]))
+    code, lines = first_publish(p, apply=True)
+    assert code == 1 and 'backslash' in text_of(lines) and 'use /' in text_of(lines), lines
+    assert heads(p) == {}
+
+
+def test_no_root_gitattributes_worded_for_source(tmp_path):
+    p = make_project(tmp_path, privacy_config(owner_only=[]))
+    git(p.root, 'rm', '-q', '.gitattributes')
+    git(p.root, 'commit', '-q', '-m', 'no attributes')
+    code, lines = first_publish(p, apply=True)
+    shown = text_of(lines)
+    assert code == 1 and 'root .gitattributes missing from the source commit' in shown, lines
+    assert 'good' not in shown, lines
+    assert heads(p) == {}
+
+
+def test_source_ref_named_after_listed_name_masked(tmp_path):
+    p = make_project(tmp_path, privacy_config(shared={'source_ref': f'{USER_NAME}-work'}))
+    code, lines = run_repo(p, apply=True)
+    assert code == 1 and 'source_ref' in text_of(lines), lines
+    assert USER_NAME.lower() not in text_of(lines).lower(), lines
+
+
 def test_owner_only_change_refused_without_flag(project):
-    assert run_repo(project, apply=True)[0] == 0
+    assert first_publish(project, apply=True)[0] == 0
     first = heads(project)['refs/heads/main']
     commit(project.root, {'.claude/privacy.json': config_text(privacy_config(owner_only=['docs/', 'src/'])),
                           '.gitattributes': '/docs/** publish-ignore\n/src/** publish-ignore\n'})
@@ -273,18 +348,51 @@ def test_owner_only_change_refused_without_flag(project):
     assert heads(project)['refs/heads/main'] != first
 
 
-def test_work_tree_allow_change_refused(project):
-    """The config publish reads is the work tree's: an uncommitted widening is gated too."""
-    assert run_repo(project, apply=True)[0] == 0
+def test_uncommitted_privacy_json_refused_then_gated(project):
+    """A work-tree privacy.json that differs from the source commit's: refused until committed; once committed, the
+    gate compares committed against committed and the widening needs --config-changed."""
+    assert first_publish(project, apply=True)[0] == 0
+    first = heads(project)['refs/heads/main']
     commit(project.root, {'src/contact.md': f'write to {EMAIL} today\n'})
     data = privacy_config(allow={'emails': ['@corpexample.org'], 'binaries': [], 'paths': []})
     write(project.root, {'.claude/privacy.json': config_text(data)})
+    code, lines = run_repo(project, apply=True, now=LATER, config_changed=True)
+    assert code == 1 and 'commit .claude/privacy.json on main first' in text_of(lines), lines
+    commit(project.root)
     code, lines = run_repo(project, apply=True, now=LATER)
-    assert code == 1 and 'allow' in text_of(lines) and '--config-changed' in text_of(lines), lines
+    assert code == 1 and 'privacy.json allow' in text_of(lines) and '--config-changed' in text_of(lines), lines
+    assert heads(project)['refs/heads/main'] == first
+
+
+def test_committed_config_not_changed_needs_no_flag(project):
+    """Formatting alone (the committed copy re-indented) is no change: committed and work tree read the same."""
+    assert first_publish(project, apply=True)[0] == 0
+    commit(project.root, {'.claude/privacy.json': json.dumps(privacy_config()) + '\n', 'src/more.py': 'z = 3\n'})
+    code, lines = run_repo(project, apply=True, now=LATER)
+    assert code == 0, lines
+
+
+@pytest.mark.parametrize('where, text', [
+    ('notes/.gitattributes', '* keep\n'),
+    ('.gitattributes', '[attr]keep -publish-ignore\n/docs/** publish-ignore\n/notes/** publish-ignore\nnotes/** keep\n'),
+])
+def test_gitattributes_macro_change_gated(tmp_path, where, text):
+    """A macro defined in the root (`[attr]keep -publish-ignore`) unmarks paths with no publish-ignore word on the new
+    line: the gate compares every .gitattributes file's full text, so the change still needs --config-changed."""
+    root = '[attr]keep -publish-ignore\n/docs/** publish-ignore\n/notes/** publish-ignore\n'
+    p = make_project(tmp_path, files={'.gitattributes': root, 'notes/a.md': 'held back\n'})
+    assert first_publish(p, apply=True)[0] == 0
+    first = heads(p)['refs/heads/main']
+    commit(p.root, {where: text})
+    code, lines = run_repo(p, apply=True, now=LATER, new_top=['notes'])  # notes/a.md would now publish
+    shown = text_of(lines)
+    added = '* keep' if where != '.gitattributes' else 'notes/** keep'
+    assert code == 1 and f'{where} + {added}' in shown and '--config-changed' in shown, lines
+    assert heads(p)['refs/heads/main'] == first
 
 
 def test_private_change_passes(project):
-    assert run_repo(project, apply=True)[0] == 0
+    assert first_publish(project, apply=True)[0] == 0
     data = privacy_config(mode=False, private=[{'path': '/src/app.py', 'level': 'personal'}])
     commit(project.root, {'.claude/privacy.json': config_text(data), 'src/more.py': 'y = 2\n'})
     code, lines = run_repo(project, apply=True, now=LATER)
@@ -312,7 +420,7 @@ def test_config_changed_refused_with_claude_above(project, monkeypatch):
 
 def test_counts_printed_no_entry(project):
     commit(project.root, {'src/names.md': f'{USER_NAME} and {PROJECT_NAME}\n'})
-    code, lines = run_repo(project)
+    code, lines = first_publish(project)
     assert code == 1, lines
     assert 'Lists: user 1, project 1' in lines, lines
     shown = text_of(lines).lower()
@@ -334,7 +442,7 @@ def test_repo_without_user_list_refuses(project, lists, case):
 
 
 def test_repo_nothing_new_has_no_good_line(project):
-    assert run_repo(project, apply=True)[0] == 0
+    assert first_publish(project, apply=True)[0] == 0
     code, lines = run_repo(project, now=LATER)
     assert code == 0, lines
     assert any(line.startswith('Publish: nothing new') for line in lines), lines
@@ -344,19 +452,22 @@ def test_repo_nothing_new_has_no_good_line(project):
 def test_apply_line_carries_repo(tmp_path, confine_roots):
     p = make_project(confine_roots.home / 'work')
     env = {**ENV, 'USERPROFILE': str(confine_roots.home), 'HOME': str(confine_roots.home)}
-    code, lines = run_repo(p, env=env)
+    code, lines = first_publish(p, env=env)
+    assert code == 0, lines
+    assert lines[-1].endswith('publish --repo ~/work/proj --apply --config-changed'), lines
+    assert first_publish(p, env=env, apply=True)[0] == 0
+    commit(p.root, {'src/more.py': 'w = 4\n'})
+    code, lines = run_repo(p, env=env, now=LATER)
     assert code == 0, lines
     assert lines[-1].endswith('publish --repo ~/work/proj --apply'), lines
-    code, lines = run_repo(p, env=env, config_changed=True)
-    assert lines[-1].endswith('publish --repo ~/work/proj --apply --config-changed'), lines
 
 
 def test_cli_repo_tilde_expanded(tmp_path):
     world = helpers.World(tmp_path / 'cli')
     world.live_file('sinter/installed.json', json.dumps({'machine': 'home'}))
     p = make_project(world.home)
-    code, out = world.run('publish', '--repo', '~/proj')
-    assert code == 0 and 'Publish plan: ' in out and 'publish --repo ~/proj --apply' in out, out
+    code, out = world.run('publish', '--repo', '~/proj', '--config-changed')
+    assert code == 0 and 'Publish plan: ' in out and 'publish --repo ~/proj --apply --config-changed' in out, out
     code, out = world.run('publish', '--repo', '~/proj', '--audit')
     assert code == 1 and "--audit reads Sinter's shared repo only" in out, out
     assert heads(p) == {}
