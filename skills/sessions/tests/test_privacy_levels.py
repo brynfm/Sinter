@@ -248,8 +248,9 @@ def test_unreadable_config_counts_root_restricted(tmp_path):
 
 
 def test_pattern_with_backslash_or_dot_segment_counts_root_restricted(tmp_path):
-    """Review M1: a pattern no `/`-relative path can match would lower its files to the enclosing mark."""
-    for index, odd in enumerate(('proj\\secret\\', './proj/secret/', 'proj/../proj/secret/', '.')):
+    """Review M1, R1 N1 (empty middle name): a pattern no `/`-relative path can match would lower its files to the
+    enclosing mark."""
+    for index, odd in enumerate(('proj\\secret\\', './proj/secret/', 'proj/../proj/secret/', '.', 'proj//secret/')):
         root = _config(tmp_path / f'r{index}', [('/proj/', 'own'), (odd, 'restricted')])
         with pytest.raises(privacy.ConfigUnreadable):
             privacy.marks_at(root)

@@ -103,9 +103,10 @@ def marks_at(root: Path) -> list[Mark]:
 
 def check_pattern(pattern: str) -> None:
     """Raise ConfigUnreadable for a pattern no `/`-relative path can match as meant (empty, `\\`, a `.`/`..` name:
-    review M1) or one that does not compile as written or case-folded (review I1)."""
-    if not pattern.strip('/') or '\\' in pattern or any(name in ('.', '..') for name in pattern.split('/')):
-        raise ConfigUnreadable(f'mark pattern {pattern!r}: empty, a backslash or a `.`/`..` name')
+    review M1; an empty middle name `a//b`: R1 N1) or one that does not compile as written or case-folded (review I1)."""
+    names = pattern.strip('/').split('/')
+    if not pattern.strip('/') or '\\' in pattern or any(name in ('', '.', '..') for name in names):
+        raise ConfigUnreadable(f'mark pattern {pattern!r}: empty, a backslash, an empty name or a `.`/`..` name')
     try:
         for form in (pattern, pattern.casefold()):
             _pattern_regex(form)
