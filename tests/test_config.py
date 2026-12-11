@@ -367,3 +367,21 @@ def test_a_list_without_old_tokens_has_no_note(tmp_path):
     world.machine({'root': 'C:/Dev', 'settings': {'enabledPlugins': {'guard@other-mods': True}}})
     context = ctx(world)
     assert context.tokens_mapped == '' and machine_tokens.tokens_note(context) is None
+
+
+@pytest.mark.parametrize('value', ['~/.claude', '.claude', 'x/claude'])
+def test_a_relative_claude_config_dir_refuses_and_names_the_fix(tmp_path, value):
+    # j462: Claude Code uses CLAUDE_CONFIG_DIR as written (no ~ expansion, cwd-relative): installing would write
+    # where Claude Code looks only from one folder; refuse instead of guessing.
+    world = World(tmp_path)
+    world.env['CLAUDE_CONFIG_DIR'] = value
+    with pytest.raises(config.Refusal) as refused:
+        config.harness_dirs(world.env, config.CLAUDE)
+    assert value in str(refused.value) and 'absolute' in str(refused.value) and 'Nothing was written' in str(refused.value)
+
+
+@pytest.mark.parametrize('value', ['/home/x/.claude', 'C:/Users/x/.claude', 'C:\\Users\\x\\.claude', '\\\\server\\share'])
+def test_an_absolute_claude_config_dir_is_accepted_on_any_system(tmp_path, value):
+    world = World(tmp_path)
+    world.env['CLAUDE_CONFIG_DIR'] = value
+    assert config.harness_dirs(world.env, config.CLAUDE) == (Path(value), Path(value))

@@ -812,3 +812,15 @@ def test_register_and_forget_say_env_wins_only_when_usable(tmp_path, monkeypatch
     monkeypatch.delenv(ENV)
     for code, message in (stacks.register(str(folder), os.environ), stacks.forget(os.environ)):
         assert code == 0 and 'note' not in message, message
+
+
+def test_register_refuses_a_relative_claude_config_dir(tmp_path, monkeypatch):
+    # j462: Claude Code uses CLAUDE_CONFIG_DIR as written (`~` not expanded): a relative value would put the machine
+    # list where Claude Code finds it only from one folder; refuse and name the fix.
+    folder = org(tmp_path / 'org')
+    monkeypatch.chdir(tmp_path)
+    for value in ('~/.claude', 'cfg'):
+        monkeypatch.setenv('CLAUDE_CONFIG_DIR', value)
+        code, message = stacks.register(str(folder), os.environ)
+        assert code == 2 and value in message and 'absolute' in message, message
+    assert not any(tmp_path.glob('*/sinter/stacks.json')) and not (tmp_path / '~').exists()

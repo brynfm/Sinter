@@ -428,7 +428,7 @@ resource "coder_agent" "main" {
     SINTER_URL = "<this repository's git URL>"
     SINTER_REF = "<the full 40-character commit id>"
     # SINTER_ORG_STACKS = "~/<org-stacks folder>"  only for your organisation's own stacks (below)
-    # CLAUDE_CONFIG_DIR = "<folder>"  only if the workspaces use one
+    # CLAUDE_CONFIG_DIR = "<absolute folder>"  only if the workspaces use one; no ~ (not expanded)
   }
 }
 ```
