@@ -250,6 +250,7 @@ def test_stand_in_handed_to_out(make):
         workbook = book.read('xl/workbook.xml').decode('utf-8')
     assert workbook.index('name="_about"') < workbook.index('name="people"')
     assert record['handed'] == {'file': 'stand-in.xlsx', 'sheets': 1, 'columns': 2, 'rows': 1}
+    assert 'Handed stand-in.xlsx: sheets 1, columns 2, rows 1.' in _status_text(rig)  # final I1
 
 
 def _listed(tmp_path):
@@ -390,9 +391,36 @@ LISTED_OUTPUT = f'{COLUMN}-report.csv'  # fits the output-name shape: only the l
 NOW = datetime.now(timezone.utc)
 
 
+def _status_text(rig):
+    return sessions_pi.summary(pi_state.read_run(rig.state, RUN))
+
+
 def _shown_text(rig):
     """What reaches Claude: the record, the ledger, `pi status`."""
-    return json.dumps(rig.record()) + json.dumps(rig.ledger()) + sessions_pi.summary(pi_state.read_run(rig.state, RUN))
+    return json.dumps(rig.record()) + json.dumps(rig.ledger()) + _status_text(rig)
+
+
+def test_status_prints_result_fields(make):
+    """final I1: `pi status` prints the result status, all Claude gets (D23, pi-route.md): per output its name, size
+    and rows per sheet, plus the error class."""
+    rig = make([result_round('good')], want='result')
+    rig.go()
+    shown = _status_text(rig)
+    assert 'Result: error none; test exit none.' in shown
+    assert 'Output result.csv: 4 bytes; rows per sheet 1.' in shown
+
+
+def test_status_prints_no_free_text_from_a_forged_record():
+    """final I1: only code-made shapes are printed: a record edited by hand shows no text of its own."""
+    record = {'state': 'done', 'reason': 'done', 'private': True,
+              'handed': {'file': f'{PLANTED}.xlsx', 'sheets': PLANTED, 'columns': True, 'rows': 2},
+              'result': {'testExit': PLANTED, 'error': PLANTED, 'outputs': [
+                  {'name': f'{PLANTED}\n<said>', 'bytes': PLANTED, 'rows': [1, PLANTED]}, PLANTED]}}
+    shown = sessions_pi.summary(pi_state.RunView(RUN, record, False))
+    assert PLANTED not in shown
+    assert 'Handed (file unknown): sheets ?, columns ?, rows 2.' in shown
+    assert 'Result: error unknown; test exit ?.' in shown
+    assert 'Output (name withheld): size ?; rows per sheet ?.' in shown
 
 
 @pytest.mark.parametrize('case', ['listed', 'lists-unreadable'])
@@ -406,6 +434,7 @@ def test_listed_output_name_withheld(make, tmp_path, case):
     assert [(item['name'], item['bytes'], item['rows']) for item in record['result']['outputs']] == [
         (None, 3, [1]), (shown, 4, [1])]
     assert COLUMN not in _shown_text(rig)
+    assert 'Output (name withheld): 3 bytes; rows per sheet 1.' in _status_text(rig)  # final I1
 
 
 def test_result_out_link_never_moved(make, tmp_path):

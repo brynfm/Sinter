@@ -19,6 +19,7 @@ import privacy_sandbox
 import sessions_pi_local
 import sessions_setup
 from outside_hook_privacy import TRUSTS, DestinationFields, Level, Mark, StoreView, Trust
+from privacy_schema import ERROR_CLASSES, HEADERS_FILE, STAND_IN_FILE, _shown_name
 from sessions_base import Refusal, config_root
 from sessions_files import project_root
 from sessions_pi_clone import CONTEXT_ABOVE, CONTEXT_FILES
@@ -456,6 +457,44 @@ def is_private(state: Path, run: str) -> bool:
         return False
     view = read_run(state, run)
     return (view is not None and view.record.get('private') is True) or os.path.lexists(config_path(state, run))
+
+
+def _count(value: object) -> str:
+    """A count or size the runner wrote: an int (bool excluded); anything else (a record edited by hand) -> `?`."""
+    return str(value) if type(value) is int and value >= 0 else '?'
+
+
+def _output_line(output: object) -> str:
+    entry = output if isinstance(output, dict) else {}
+    name, size, rows = entry.get('name'), _count(entry.get('bytes')), entry.get('rows')
+    shown = name if isinstance(name, str) and _shown_name(name) == name else '(name withheld)'
+    if rows is None:
+        counted = 'rows not counted'
+    elif isinstance(rows, list) and all(_count(row) != '?' for row in rows):
+        counted = 'rows per sheet ' + (', '.join(str(row) for row in rows) or 'none')
+    else:
+        counted = 'rows per sheet ?'
+    return f'Output {shown}: ' + (f'{size} bytes' if size != '?' else 'size ?') + f'; {counted}.'
+
+
+def status_lines(record: Mapping[str, Any]) -> list[str]:
+    """`pi status` lines of a private run (D23, final I1): the hand-over's code-made fields (`handed`, `result`), each
+    re-checked against its shape, so a record edited by hand prints no text of its own."""
+    lines = []
+    handed = record.get('handed')
+    if isinstance(handed, dict):
+        file = handed.get('file') if handed.get('file') in (STAND_IN_FILE, HEADERS_FILE) else '(file unknown)'
+        lines.append(f'Handed {file}: sheets {_count(handed.get("sheets"))}, columns {_count(handed.get("columns"))}, '
+                     f'rows {_count(handed.get("rows"))}.')
+    result = record.get('result')
+    if isinstance(result, dict):
+        error = result.get('error') if result.get('error') in ERROR_CLASSES else 'unknown'
+        test_exit = result.get('testExit')
+        tested = 'none' if test_exit is None else str(test_exit) if type(test_exit) is int else '?'
+        lines.append(f'Result: error {error}; test exit {tested}.')
+        outputs = result.get('outputs')
+        lines.extend(_output_line(output) for output in (outputs if isinstance(outputs, list) else []))
+    return lines
 
 
 def refuse_verb(state: Path, verb: str, run: str) -> None:

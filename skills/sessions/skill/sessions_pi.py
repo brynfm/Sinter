@@ -35,7 +35,7 @@ from sessions_pi_job import KILL_SECONDS, kill_tree
 from sessions_pi_land import VERDICTS, caller_ids, run_clean, run_diff, run_land, run_verdict, stopper_ids
 from sessions_pi_session import add_session_parser, run_session
 from sessions_pi_models import add_models_parser, auth_check, run_models
-from sessions_pi_private import REFUSED_VERBS, WANTS, prepare_private, refuse_verb
+from sessions_pi_private import REFUSED_VERBS, WANTS, prepare_private, refuse_verb, status_lines
 from sessions_pi_state import (ENDED_STATES, RUNNER_GONE, RUNS_FOLDER, TIERS, RunView, claim_run, end_run_forced,
                                load_models, read_run, reconcile, runs, start_lock, state_dir,
                                write_record)
@@ -483,7 +483,8 @@ def _one_line(value: object) -> str:
 
 
 def summary(view: RunView) -> str:
-    """A run as the waiter and `pi status RUN` print it: status, cost, rounds, tests, branch, commit, report."""
+    """A run as the waiter and `pi status RUN` print it: status, cost, rounds, tests, branch, commit, report; a private
+    run's hand-over fields."""
     record = view.record
     status = record.get('state') or 'unknown'
     if status not in ENDED_STATES:  # live: its stage; else not yet reconciled (lock busy): never its stored state
@@ -499,6 +500,8 @@ def summary(view: RunView) -> str:
                      + (f'; commit {record["commit"]}.' if record.get('commit') else '; no commit.'))
     if record.get('report'):
         lines.append(f'Report {OUTSIDE}: pi report {view.run} ({record["report"]}).')
+    if record.get('private'):  # D23: the hand-over's code-made fields, all Claude gets (final I1)
+        lines.extend(status_lines(record))
     return '\n'.join(lines)
 
 
