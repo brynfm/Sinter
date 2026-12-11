@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import subprocess
 import tempfile
 import unicodedata
@@ -61,20 +62,34 @@ def config_bytes(data: dict[str, Any]) -> bytes:
 
 
 def write_config(root: Path, data: dict[str, Any]) -> bytes:
-    """Write `<root>/.claude/privacy.json` whole: text computed first (UTF-8, LF), a temp file in the same folder,
-    then os.replace, so a reader never sees half a file. Returns the bytes written."""
+    """Write `<root>/.claude/privacy.json` whole: text computed first (UTF-8, LF), a temp file in the same folder
+    given `file_mode`, then os.replace, so a reader never sees half a file. Returns the bytes written. No fsync: a
+    power cut can leave it unreadable, and an unreadable privacy.json fails closed (T4 review M4 ruling)."""
     path = Path(root) / CONFIG
     content = config_bytes(data)
     path.parent.mkdir(parents=True, exist_ok=True)
+    mode = file_mode(path)
     handle, temp_name = tempfile.mkstemp(dir=path.parent, prefix='.privacy.', suffix='.tmp')
     try:
         with os.fdopen(handle, 'wb') as temp:
             temp.write(content)
+        os.chmod(temp_name, mode)
         os.replace(temp_name, path)
     except BaseException:
         Path(temp_name).unlink(missing_ok=True)
         raise
     return content
+
+
+def file_mode(path: Path) -> int:
+    """Mode for a file written over `path`: the old file's, else 0644 less the umask (mkstemp alone gives 0600 on
+    POSIX, which would hide a tracked privacy.json from other users of a shared checkout: T4 review M4)."""
+    try:
+        return stat.S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:
+        mask = os.umask(0)
+        os.umask(mask)
+        return 0o644 & ~mask
 
 
 def _identity_pair(root: Path) -> tuple[str, str]:

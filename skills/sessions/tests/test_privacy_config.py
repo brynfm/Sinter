@@ -1,7 +1,10 @@
 """j277 T4: privacy.json writer and commit identity checks (privacy_config; spec D6, Q1; plan P8). Fake names only:
 Quillon (user list), Thornwick (run-time term); git only in repos under the temp folder."""
 import json
+import os
+import stat
 import subprocess
+import sys
 
 import pytest
 
@@ -178,3 +181,34 @@ def test_git_failure_raises_scan_failed(repo, monkeypatch):
             privacy_config.real_identity(repo)
         with pytest.raises(privacy_scan.ScanFailed):
             privacy_config.identity_ok(repo, 'Quillon <q@x.invalid>')
+
+
+# -- T4 review M4: privacy.json keeps a readable mode -----------------------------------------------------------------
+
+def test_mode_kept_from_old_file_else_umask_default(repo, monkeypatch):
+    monkeypatch.setattr(privacy_config.os, 'umask', lambda mask: 0o027)
+    assert privacy_config.file_mode(repo / 'absent.json') == 0o640
+    old = repo / 'old.json'
+    old.write_bytes(b'{}')
+    assert privacy_config.file_mode(old) == stat.S_IMODE(old.stat().st_mode)
+
+
+def test_write_applies_the_chosen_mode(repo, monkeypatch):
+    chosen = []
+    real_chmod = os.chmod
+    monkeypatch.setattr(privacy_config.os, 'chmod', lambda path, mode: (chosen.append(mode), real_chmod(path, mode)))
+    privacy_config.write_config(repo, privacy_config.new_config('Lantern Works'))
+    assert chosen == [privacy_config.file_mode(repo / 'absent.json')]
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='POSIX file modes')
+def test_written_file_mode_on_posix(repo):
+    mask = os.umask(0o022)
+    try:
+        privacy_config.write_config(repo, privacy_config.new_config('Lantern Works'))
+        assert stat.S_IMODE((repo / CONFIG).stat().st_mode) == 0o644
+        (repo / CONFIG).chmod(0o640)
+        privacy_config.write_config(repo, privacy_config.new_config('Lantern Works'))
+        assert stat.S_IMODE((repo / CONFIG).stat().st_mode) == 0o640
+    finally:
+        os.umask(mask)
