@@ -164,6 +164,30 @@ def test_name_within_digit_cap_kept(name):
     assert privacy_schema.validate(raw).sheets[0].columns[0].name == name
 
 
+@pytest.mark.parametrize('name', [
+    '\u0917\u094d\u0930\u093e\u0939\u0915 \u0928\u093e\u092e',  # Hindi: virama (Mn), vowel signs (Mc)
+    '\u0e0a\u0e37\u0e48\u0e2d\u0e25\u0e39\u0e01\u0e04\u0e49\u0e32',  # Thai: stacked vowel and tone marks (Mn)
+    '\u05e9\u05c1\u05b5\u05dd \u05dc\u05b8\u05e7\u05d5\u05b9\u05d7\u05b7',  # pointed Hebrew: shin dot and vowel points (Mn)
+])
+def test_name_with_combining_marks_after_letters_kept(name):
+    for where in ('column', 'sheet'):
+        raw = source_schema()
+        if where == 'column':
+            raw['sheets'][0]['columns'][0]['name'] = name
+            assert privacy_schema.validate(raw).sheets[0].columns[0].name == unicodedata.normalize('NFC', name)
+        else:
+            raw['sheets'][0]['name'] = name
+            assert privacy_schema.validate(raw).sheets[0].name == unicodedata.normalize('NFC', name)
+
+
+@pytest.mark.parametrize('name', ['\u0301Total', 'Q1 \u0301', '12\u0301', 'Ref-\u093e'])
+def test_combining_mark_not_after_a_letter_refused(name):
+    raw = source_schema()
+    raw['sheets'][0]['columns'][0]['name'] = name
+    with pytest.raises(SchemaRefused) as refused:
+        privacy_schema.validate(raw)
+    assert refused.value.reason == 'name-shape'
+
 @pytest.mark.parametrize('name', ['John_Smith_owes_1234_to_Acme_Ltd_by_Friday', 'a.b.c.d.e.f.g',
                                   'one-two-three-four-five-six-seven', 'a/b/c/d/e/f/g', 'a&b&c&d&e&f&g',
                                   'a+b+c+d+e+f+g', 'a(b)c#d%e f g'])

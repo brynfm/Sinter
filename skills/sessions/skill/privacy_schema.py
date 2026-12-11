@@ -187,13 +187,22 @@ def _nfc(text: object) -> object:
 
 
 def fits_name(text: object, bounds: tuple[int, int], punctuation: frozenset[str]) -> bool:
-    """PF12 name shape, on the NFC form: within `bounds` characters, letters (any script), digits, `punctuation` only,
-    at most NAME_MAX_WORDS words (split on every NAME_PUNCTUATION character), at most NAME_MAX_DIGITS digits in all."""
+    """PF12 name shape, on the NFC form: within `bounds` characters, letters (any script; combining marks Mn/Mc right
+    after a letter or its marks, counted in the length), digits, `punctuation` only, at most NAME_MAX_WORDS words
+    (split on every NAME_PUNCTUATION character), at most NAME_MAX_DIGITS digits in all."""
     text = _nfc(text)
     if not isinstance(text, str) or not bounds[0] <= len(text) <= bounds[1]:
         return False
-    if any(not (char.isalpha() or char in '0123456789' or char in punctuation) for char in text):
-        return False
+    after_letter = False
+    for char in text:
+        if char.isalpha():
+            after_letter = True
+        elif after_letter and unicodedata.category(char) in ('Mn', 'Mc'):
+            continue
+        elif char in '0123456789' or char in punctuation:
+            after_letter = False
+        else:
+            return False
     if len([word for word in NAME_WORD_SPLIT.split(text) if word]) > NAME_MAX_WORDS:
         return False
     return sum(char in '0123456789' for char in text) <= NAME_MAX_DIGITS
