@@ -15,7 +15,7 @@ import json
 import os
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import sessions_privacy as privacy  # a cycle (it registers these verbs): its attributes are read at call time only
@@ -147,11 +147,33 @@ def _left_empty(name: str, data: bytes) -> bool:
         and permissions.get('deny', []) == []
 
 
+def _absolute(relative: str) -> bool:
+    return Path(relative).is_absolute() or PureWindowsPath(relative).anchor != '' or relative.startswith(('/', '\\'))
+
+
+def _confined(plan: Plan, relative: str) -> bool:
+    """final-d N2: `created` is read from a tracked file: an entry counts only when it stays under the repo or its
+    workspace (mark makes files in both); an absolute path or a `..` out of both is not one mark made."""
+    if _absolute(relative):
+        return False
+    roots = [plan.top, *([workspace] if (workspace := workspace_of(plan.top)) is not None else [])]
+    target = os.path.normcase(os.path.realpath(plan.top / relative))
+    for root in roots:
+        base = os.path.normcase(os.path.realpath(root))
+        if target == base or target.startswith(base.rstrip(os.sep) + os.sep):
+            return True
+    return False
+
+
 def _removals(plan: Plan, created: list[str]) -> None:
     """final-b M3: unmark of the last mark deletes each file mark made that the plan leaves empty, and each folder it
     made once empty (as remove_section deletes a CLAUDE.md made for the block)."""
     after = {os.path.normcase(os.path.abspath(change.path)): change.after for change in plan.changes}
     for relative in created:
+        if not _confined(plan, relative):
+            plan.warnings.append(f'{CONFIG} `{CREATED}`: an entry outside the repo and its workspace kept, not '
+                                 f'removed ({"an absolute path" if _absolute(relative) else relative})')
+            continue
         path = Path(os.path.normpath(plan.top / relative))
         if relative.endswith('/'):
             plan.folders.append(path)

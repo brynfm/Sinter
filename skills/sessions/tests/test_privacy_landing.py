@@ -6,6 +6,7 @@ import pytest
 import privacy_commits
 import privacy_config
 import privacy_landing
+import privacy_scan
 import sessions_land_run as land_run
 from outside_hook_privacy import CONFIG
 from sessions_land_state import LandError
@@ -169,6 +170,28 @@ def test_unreadable_config_refuses(repo):
     (repo / CONFIG).write_bytes(b'{not json')
     found = privacy_landing.incoming_refusal(repo, before, tip)
     assert found is not None and found[0] == tip and found[1].startswith('privacy scan could not run: ')
+
+
+def test_unreadable_list_detail_prints_no_home_path(repo, tmp_path):
+    """j277 final-d N1 (D20): the lists cannot be read (no scope to mask with): the detail names the list from home
+    and its fix, never the home path (a run-time term) -- the landing line reaches Claude."""
+    before = head(repo)
+    tip = commit(repo, 'a.md', 'fine\n', 'work')
+    (tmp_path / '.claude' / 'sinter' / privacy_scan.USER_LIST).unlink()
+    (tmp_path / '.claude' / 'sinter' / privacy_scan.USER_LIST).mkdir()  # a folder at the list's path: unreadable
+    found = privacy_landing.incoming_refusal(repo, before, tip)
+    assert found is not None and found[0] == tip and found[1].startswith('privacy scan could not run: ')
+    assert '~/.claude/sinter/' in found[1], found
+    assert str(tmp_path).lower() not in found[1].lower() and tmp_path.as_posix().lower() not in found[1].lower()
+
+
+def test_unreadable_config_detail_is_the_error_type(repo, tmp_path):
+    """j277 final-d N1: a config error names no path either (its text holds <repo>/.claude/privacy.json)."""
+    before = head(repo)
+    tip = commit(repo, 'a.md', 'fine\n', 'work')
+    (repo / CONFIG).write_bytes(b'{not json')
+    found = privacy_landing.incoming_refusal(repo, before, tip)
+    assert found is not None and tmp_path.as_posix().lower() not in found[1].lower(), found
 
 
 def test_unreadable_config_refuses_even_when_mode_was_off(tmp_path):

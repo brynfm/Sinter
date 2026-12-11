@@ -333,13 +333,16 @@ def run_share(top: Path, env: Mapping[str, str], apply: bool, name: str | None) 
 
 def _share_masker(top: Path, env: Mapping[str, str], values: Sequence[str]) -> Any:
     """D20 (final-b M4, X1 N2): names and run-time terms as ***; the lists unreadable -> `values` and the repo's own
-    folder name hidden instead."""
+    folder name hidden instead, and the repo's path (its parent folders too: final-d N3) as `<repo>`."""
     try:
         scope = scope_of(top, env)
         return scope.mask
     except Exception:  # fail closed: say less
         hidden = sorted({value for value in (*values, top.name) if value}, key=len, reverse=True)
+        repo_forms = sorted({home_shown(top, env), Path(top).as_posix(), str(top)}, key=len, reverse=True)
         def hide(text: str) -> str:
+            for form in repo_forms:
+                text = text.replace(form, '<repo>')
             for value in hidden:
                 text = text.replace(value, '***')
             return text

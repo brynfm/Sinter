@@ -507,6 +507,23 @@ def test_share_prints_listed_names_masked(repo, tmp_path, capsys):
         assert 'quillon' not in said.lower() and 'acme' not in said.lower() and '***' in said, said
 
 
+def test_share_with_unreadable_lists_prints_no_parent_folder(tmp_path, capsys, monkeypatch):
+    """j277 final-d N3 (D20): nothing can mask (the lists are unreadable): the publish line names the repo as `<repo>`,
+    never the folders above it (a client folder), nor the repo's own name."""
+    folder = tmp_path / 'Clientco' / 'Widgetapp'
+    folder.mkdir(parents=True)
+    git(folder, 'init', '-q', '-b', 'main')
+    git(folder, 'config', 'user.name', 'Test Writer')
+    git(folder, 'config', 'user.email', 'writer@example.invalid')
+    commit(folder, 'README.md', '# Project\n', 'start')
+    monkeypatch.chdir(folder)
+    user_list(tmp_path).parent.mkdir(parents=True, exist_ok=True)
+    user_list(tmp_path).mkdir()  # a folder at the list's path: unreadable in any mode
+    code, said = privacy(capsys, 'share')
+    assert code == 0 and 'publish --repo' in said, said
+    assert '<repo>' in said and 'clientco' not in said.lower() and 'widgetapp' not in said.lower(), said
+
+
 def test_failed_scan_prints_no_home_path(repo, tmp_path, capsys):
     """final-b M4 (D20): the lists unreadable (no scope to mask with): the list path as ~, the fix, no home path."""
     user_list(tmp_path).unlink()

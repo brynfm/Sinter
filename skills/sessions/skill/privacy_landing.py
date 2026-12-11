@@ -36,7 +36,7 @@ def incoming_refusal(main: Path, before: str, tip: str) -> tuple[str, str] | Non
         found = scan_commits(top, commits, real_identity(top), scope=scope)
     except Exception as error:  # fail closed: a mode-on landing never passes unscanned
         text = ' '.join(str(error).split()) or type(error).__name__
-        return tip, SCAN_FAILED + (scope.mask(text) if scope is not None else text)
+        return tip, SCAN_FAILED + (scope.mask(text) if scope is not None else _unmasked(error))
     blocking = list(dict.fromkeys(finding for finding in found if finding.kind not in WARNING_KINDS))
     if not blocking:
         return None
@@ -44,6 +44,15 @@ def incoming_refusal(main: Path, before: str, tip: str) -> tuple[str, str] | Non
     commit = next((sha for sha in commits if first.path.startswith(sha[:12])), tip)  # label = commit[:12]
     more = f' (and {len(blocking) - 1} more)' if len(blocking) > 1 else ''
     return commit, f'privacy scan: {shown(first)}{more}'
+
+
+def _unmasked(error: Exception) -> str:
+    """No scope to mask with (D20, final-d N1): a list problem as its path from home and its fix, else the type."""
+    from privacy_scan import ListsProblem
+    if isinstance(error, ListsProblem):
+        from sessions_privacy_report import home_shown
+        return f'{home_shown(error.path, os.environ)}: {error.fix}'
+    return type(error).__name__
 
 
 def _top(main: Path) -> Path:

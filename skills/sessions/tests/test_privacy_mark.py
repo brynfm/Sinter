@@ -229,6 +229,28 @@ def test_unmark_of_the_last_mark_removes_what_mark_made_in_the_workspace(tmp_pat
     assert files_of(ws) == before and not (ws / '.claude').exists(), said  # app/.claude: sessions.py's own folder
 
 
+@pytest.mark.parametrize('escape', ['../outside/.gitignore', 'ABSOLUTE'])
+def test_unmark_never_removes_a_created_entry_outside_the_repo(tmp_path, monkeypatch, capsys, escape):
+    """j277 final-d N2: `created` comes from a tracked file: an entry leaving the repo (`..`, an absolute path) is
+    skipped with a warning, the blank file it names stays. Everything under tmp_path."""
+    monkeypatch.delenv('CLAUDE_CODE_SESSION_ID', raising=False)
+    box = tmp_path / 'box'
+    app = new_repo(box / 'app')
+    outside = box / 'outside' / '.gitignore'
+    outside.parent.mkdir()
+    outside.write_bytes(b'')
+    (app / 'data').mkdir()
+    monkeypatch.chdir(app)
+    assert privacy(capsys, 'mark', 'data', '--apply')[0] == 0
+    config = json.loads((app / '.claude' / 'privacy.json').read_bytes().decode('utf-8'))
+    config['created'] += [outside.as_posix() if escape == 'ABSOLUTE' else escape]
+    (app / '.claude' / 'privacy.json').write_bytes(json.dumps(config, indent=2).encode('utf-8'))
+    code, said = privacy(capsys, 'unmark', 'data', '--apply')
+    assert code == 0, said
+    assert outside.exists() and 'outside the repo' in said and 'kept' in said, said
+    assert not (app / '.claude' / 'privacy.json').exists()  # the entry inside the repo still goes
+
+
 def test_unmark_keeps_a_rule_another_mark_needs(repo, capsys):
     (repo / 'data').mkdir()
     assert privacy(capsys, 'mark', 'data', '--apply')[0] == 0
