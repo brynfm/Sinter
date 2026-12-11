@@ -1,6 +1,6 @@
 ---
 name: private-data
-description: "Use when a file's data is confidential: a stand-in is made on the user's PC and Claude builds on it."
+description: "Use when a file's data is confidential, or a file or folder is marked private: a stand-in is made on the user's PC and Claude builds on it."
 ---
 
 # private-data: build on a stand-in, never on the real file
@@ -17,7 +17,8 @@ All surfaces.
 2. Claude never opens, lists or previews a confidential file, on any surface. No AI run, remote or local, on real data.
 3. Checks on confidential data hold no real value; compared locally, by the user.
 4. Never paste figures or screenshots from the real file. Problem reports = words and column names only.
-5. Cowork / Claude Code: real file stays outside every folder Claude was given.
+5. Cowork / Claude Code: real file stays outside every folder Claude was given, or in a path marked private at any
+   level.
 6. Wrong upload: say plainly it already reached the server; delete the chat; start again with the stand-in.
 7. Never upload a workbook after real data went into it (the `_about` marker survives pasting).
 
@@ -32,7 +33,8 @@ writes a page of its own in its place. Only `scripts/hand_out.py` touches it.
    word for word, stop. Exit 0 -> give the steps of `${CLAUDE_SKILL_DIR}/guide.md` (download, open from the computer,
    pick the file, check the confirm screen, download `stand-in.xlsx`, read `_about`, look it over, upload it).
 4. Stand-in arrives -> `python "${CLAUDE_SKILL_DIR}/scripts/check_stand_in.py" <file>` before reading it. Exit 1 ->
-   relay its line, stop, do not open the file. Exit 0 (`Stand-in from maker <version>.`) -> build on it.
+   relay its line, stop, do not open the file. Exit 0 (`Stand-in from maker <version>.` or `Stand-in from Pi generator
+   <version>.`) -> build on it.
 5. Build what was asked on the stand-in, by the stacks skill's `dashboard` or `presentation` entry:
    - Excel dashboard workbook (piece `excel-workbook`): data sheets keep the stand-in's sheet names, heading row and
      columns; dashboard sheet reads them by whole-column formulas or tables (any row count).
@@ -53,3 +55,8 @@ Same steps.
 - `hand_out.py` writes to a folder the user names; never a guess.
 - Stand-in's path comes from the user.
 - Real file's folder is never listed or read, even when it is in reach.
+- Real file in a project folder -> offer to mark it: the sessions skill's `privacy mark <path>` at the default
+  `restricted` (gitignored, Read denied, CLAUDE.md block). A lower level only on the user's word; never suggest
+  lowering. Marked = private at any level: Claude reads none.
+- Pi route: `pi models` lists a local model, or the machine privacy store trusts one -> read
+  `${CLAUDE_SKILL_DIR}/pi-route.md` before step 3: Pi may make the stand-in from the real file instead of the page.

@@ -23,6 +23,9 @@ import check_stand_in  # noqa: E402
 import hand_out  # noqa: E402
 from sinterlib import chat_pack  # noqa: E402
 
+sys.path.append(str(ROOT / 'skills' / 'sessions' / 'skill'))  # Pi generator; appended: shadows nothing here
+import privacy_schema  # noqa: E402
+
 DAMAGED = ('This copy of the page is damaged or changed. Do not use it. '
            'Take stand-in-maker.html from the pack folder, beside HOW-TO.md.')
 REFUSED = 'Not a stand-in from the stand-in maker. Not opened.'
@@ -257,6 +260,31 @@ def test_check_accepts_the_golden_stand_in():
 def test_check_accepts_the_marker_as_a_shared_str_or_inline_string(tmp_path, kind):
     book = make_book(tmp_path / 'book.xlsx', kind=kind)
     assert check_stand_in.check(book) == (0, 'Stand-in from maker 1.0.0.')
+
+
+GENERATOR_SCHEMA = {'version': 1, 'format': 'xlsx', 'sheets': [{'name': 'Clients', 'rows': 3, 'columns': [
+    {'name': 'Region', 'kind': 'category', 'distinct': '2-10'},
+    {'name': 'Amount', 'kind': 'money', 'decimals': 2, 'magnitude': '100-10k'}]}]}
+
+
+def test_check_accepts_generator_stand_in(tmp_path):
+    """D24: a Pi private run's stand-in, made by the generator itself, passes step 4 and says where it came from."""
+    book = privacy_schema.write_stand_in(privacy_schema.validate(GENERATOR_SCHEMA), tmp_path, seed=1)
+    assert check_stand_in.check(book) == (0, 'Stand-in from Pi generator 1.0.0.')
+    done = run_script(book)
+    assert (done.returncode, done.stdout, done.stderr) == (0, 'Stand-in from Pi generator 1.0.0.\n', '')
+
+
+def test_marker_matches_privacy_schema():
+    assert check_stand_in.MARKER == privacy_schema.MARKER
+
+
+@pytest.mark.parametrize('a2', ['Pi generator version: 1.0', 'pi generator version: 1.0.0',
+                                'Pi Generator version: 1.0.0', 'Pi generator version 1.0.0', 'Pi generator version: 12345.0.0',
+                                'Pi generator version: 1.0.0 ', 'Maker Pi generator version: 1.0.0',
+                                'Pi generator Maker version: 1.0.0'])
+def test_check_refuses_a_near_generator_line(tmp_path, a2):
+    assert_refused(make_book(tmp_path / 'book.xlsx', a2=a2))
 
 
 def test_check_refuses_the_planted_file(tmp_path):

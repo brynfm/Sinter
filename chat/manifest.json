@@ -2022,7 +2022,7 @@
       "variant": "chat/skills/private-data/SKILL.md",
       "variant_of": "skills/private-data/skill/SKILL.md",
       "pins": {
-        "skills/private-data/skill/SKILL.md": "7388b74e60687c3ed9b710da84682b5e4960698332dbeabc0aa3022b59f92881"
+        "skills/private-data/skill/SKILL.md": "0c4b6188ec3bde52d517c801f8cac1bd244fe22dd7c3c087c3dfb99d02152bde"
       },
       "needs": [
         "stacks"
@@ -2057,6 +2057,11 @@
           "path": "LICENSE-sheetjs.txt",
           "source": "third-party/sheetjs/LICENSE",
           "action": "copy"
+        },
+        {
+          "source": "skills/private-data/skill/pi-route.md",
+          "action": "drop",
+          "why": "rule 2's exception for a local Pi model (sessions.py pi run --private): no Pi in chat, so rule 2 stays whole there"
         }
       ]
     },
