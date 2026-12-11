@@ -209,9 +209,9 @@ def mark_plan(root: Path, target: str | None, level: Level) -> Plan:
     places = _deny_pieces(plan, add=True)
     gitignore, deny = _added(found)  # review M1: what this mark added, so unmark takes out only that
     found['added'] = {'gitignore': gitignore or ignore is not None, 'deny': list(dict.fromkeys(deny + places))}
-    config = _config_change(top, before, data)
-    if config is not None:  # the entry first in the plan, as said and as written
-        plan.changes.insert(0, config)
+    entry_change = _config_change(top, before, data)
+    if entry_change is not None:  # the entry first in the plan, as said and as written
+        plan.changes.insert(0, entry_change)
         plan.said.insert(0, f'{CONFIG}: `private` entry {pattern} ({level})')
     state = _block_state(top)
     plan.block = 'write' if state in ('missing', 'older template') else 'same'
@@ -238,7 +238,7 @@ def unmark_plan(root: Path, target: str) -> Plan:
     if found is None or config is None:
         raise Refusal(f'{target}: no such mark in {CONFIG} `private`')
     left = [entry for entry in entries if not _same(entry['path'], found['path'])]  # a doubled entry goes too
-    gitignore, deny = False, []
+    gitignore, deny = False, list[str]()
     for entry in entries:
         if _same(entry['path'], found['path']):
             ignored, denied = _added(entry)
