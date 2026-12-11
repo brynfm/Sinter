@@ -37,7 +37,7 @@ table { border-collapse: collapse; font-size: var(--font-size-2); }
 main table { --table-width: min(calc(100vw - 2 * var(--space-6)), 140ch); width: var(--table-width); margin-left: calc(50% - var(--table-width) / 2); }
 th, td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 th { font-weight: var(--weight-regular); color: var(--text-muted); }
-td { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+td { font-variant-numeric: tabular-nums; overflow-wrap: break-word; }  /* anywhere would shrink a path column to one letter */
 table.slide-only { display: none; }
 .slide-title { display: none; }
 .control {

@@ -81,7 +81,38 @@ def test_cross_reference_becomes_guide_heading_link():
 
 def test_cross_reference_wrapped_across_lines():
     text = 'sessions ("Where\nit  runs" below).'
-    assert sources.cross_references(text, 'README.md', 1) == 'sessions ([Where it runs](#where-it-runs)).'
+    assert sources.cross_references(text, 'README.md', 1) == 'sessions\n([Where it runs](#where-it-runs)).'
+
+
+def test_wrapped_cross_reference_keeps_later_refusal_lines():
+    from sinterlib import guide_markdown
+    text = 'see the "Where\nit runs"\nbelow and\nthen **bold**'
+    out = sources.cross_references(text, 'README.md', 1)
+    assert out.count('\n') == text.count('\n')
+    with pytest.raises(Refusal, match='line 4'):
+        guide_markdown.render(out, 'README.md')
+
+
+def test_wrapped_cross_reference_in_list_item_renders():
+    from sinterlib import guide_markdown
+    out = sources.cross_references('- see "Where it runs"\n  below.\n- next', 'README.md', 1)
+    assert guide_markdown.render(out, 'README.md') == \
+        '<ul>\n<li>see <a href="#where-it-runs">Where it runs</a>.</li>\n<li>next</li>\n</ul>'
+
+
+def test_wrapped_cross_reference_with_no_place_for_its_breaks_refused():
+    message = refusal_of(sources.cross_references, 'a\n"Where\nit runs"\nbelow\n', 'README.md', 1)
+    assert 'line 2' in message and 'Where it runs' in message
+
+
+def test_code_span_across_lines_hides_cross_reference():
+    text = 'run `"Unknown part"\nbelow` now'
+    assert sources.cross_references(text, 'README.md', 1) == text
+
+
+def test_cross_reference_never_crosses_a_blank_line():
+    for text in ('"Install"\n\nbelow', '"Inst\n\nall" below'):
+        assert sources.cross_references(text, 'README.md', 1) == text
 
 
 def test_cross_reference_outside_guide_names_readme():
@@ -122,6 +153,17 @@ def test_roles_missing_constant_refused(tmp_path):
     assert 'CORE_ROLE_NAMES' in refusal_of(sources.core_roles, tmp_path)
 
 
+@pytest.mark.parametrize('text', ["CORE_ROLE_NAMES = frozenset({'a',\n", "CORE_ROLE_NAMES = frozenset({'a', 1})\n"])
+def test_roles_unparseable_or_mixed_refused(tmp_path, text):
+    write(tmp_path / 'skills/sessions/skill/sessions_base.py', text)
+    assert 'sessions_base.py' in refusal_of(sources.core_roles, tmp_path)
+
+
+def test_byte_order_mark_ignored(tmp_path):
+    readme = fixture_readme(tmp_path, '\ufeff# Sinter\n\nintro\n')
+    assert sources.readme_intro(readme).body == 'intro'
+
+
 def test_roles_real():
     assert 'coordinator' in sources.core_roles(ROOT)
 
@@ -159,6 +201,11 @@ def test_skill_file_missing_refused(tmp_path):
     assert 'alpha' in refusal_of(sources.skills, tmp_path)
 
 
+def test_no_machine_lists_refused(tmp_path):
+    (tmp_path / 'machines').mkdir()
+    assert 'machines' in refusal_of(sources.skills, tmp_path)
+
+
 def test_real_skills_all_described():
     found = sources.skills(ROOT)
     assert [item.name for item in found] == sorted(item.name for item in found)
@@ -181,6 +228,13 @@ def test_bad_index_line_refused(tmp_path):
     write(tmp_path / 'skills/stacks/skill/INDEX.md', INDEX + '- [three](stacks/three.md) stack proven no colon\n')
     message = refusal_of(sources.stack_areas, tmp_path)
     assert 'INDEX.md' in message and 'three' in message and 'line 12' in message
+
+
+@pytest.mark.parametrize('line', ['-[x](s/x.md) stack, proven: X.', '* [x](s/x.md) stack, proven: X.',
+                                  '+ [x](s/x.md) piece, tried: X.'])
+def test_malformed_index_entry_refused(tmp_path, line):
+    write(tmp_path / 'skills/stacks/skill/INDEX.md', INDEX + line + '\n')
+    assert 'line 12' in refusal_of(sources.stack_areas, tmp_path)
 
 
 def test_index_line_before_area_refused(tmp_path):

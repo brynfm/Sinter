@@ -53,7 +53,7 @@ Jobs, decisions and handovers are recorded, so work carries over a restart or a 
 ## A day's work
 
 1. You open the day in the coordinator's window: it proposes what to work on and in what order, and you say yes or change it.
-1. The coordinator clears each session for its tasks. A session starts work only when `sessions.py go` says go.
+1. The coordinator clears each session for its tasks. Work the coordinator hands a session starts when `sessions.py go` says go; what you ask in a session's own window goes ahead.
 1. Sessions work through their tasks, with the checks and reviews described under [Is it worth installing](#is-it-worth-installing).
 1. Anything only you can decide lands on the board under Needs you. Answer it there or in that session's window; the rest of the work carries on.
 1. When you say the day is done, the coordinator closes it. The roadmap page shows what finished.

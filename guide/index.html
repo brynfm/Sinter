@@ -222,7 +222,7 @@ table { border-collapse: collapse; font-size: var(--font-size-2); }
 main table { --table-width: min(calc(100vw - 2 * var(--space-6)), 140ch); width: var(--table-width); margin-left: calc(50% - var(--table-width) / 2); }
 th, td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 th { font-weight: var(--weight-regular); color: var(--text-muted); }
-td { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+td { font-variant-numeric: tabular-nums; overflow-wrap: break-word; }  /* anywhere would shrink a path column to one letter */
 table.slide-only { display: none; }
 .slide-title { display: none; }
 .control {
@@ -328,41 +328,41 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <p>These act whatever the model decides. The first three exist because of a recorded failure.</p>
 <table class="scroll-only">
 <thead><tr><th>Check</th><th>What it does</th><th>Why it exists</th><th>Where</th></tr></thead>
-<tr><td>Python with no program</td><td>Refused</td><td>One such tool call wrote 266 GB of error output until the disk was full (2026-09-30)</td><td><code>mods/guard/hooks/rules.ts</code></td></tr>
-<tr><td>Search over a whole drive or home folder</td><td>Refused</td><td>Three such searches ran 3 to 4 hours after their agents had ended and made every test on the machine about six times slower (2026-10-30)</td><td><code>mods/guard/hooks/drivesearch.ts</code></td></tr>
-<tr><td>Helper agent past its context cap</td><td>Warned near the cap, then its tool calls are refused</td><td>Agents ran to 313k to 335k tokens against a 250k limit that was only written in their instructions</td><td><code>mods/guard/hooks/cap.ts</code></td></tr>
-<tr><td>Shell command naming Claude&#x27;s login file, history or <code>~/.claude.json</code></td><td>Refused</td><td>Each machine denies the Read tool these files; a shell command such as <code>cat</code> would still read them</td><td><code>mods/guard/hooks/claudefiles.ts</code></td></tr>
-<tr><td>Model raising a paid spending cap (a shell line or file write touching the board&#x27;s request folder or Sinter&#x27;s Pi budget file other than a plain read, <code>sessions.py pi models budget</code> or <code>apply</code>)</td><td>Refused</td><td>Only the user raises a cap that moves money: the board&#x27;s Set cap types the command into a terminal for the user&#x27;s Enter, or they run it in their own terminal</td><td><code>mods/guard/hooks/requests.ts</code></td></tr>
-<tr><td>Conversation compacted</td><td>The handover note the model wrote beforehand is fed back in, to that conversation only</td><td>Compaction drops detail the next step needs</td><td><code>hooks/compact-handoff.py</code></td></tr>
+<tr><td>Python with no program</td><td>Refused</td><td>One such tool call wrote 266 GB of error output until the disk was full (2026-09-30)</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>rules.ts</code></td></tr>
+<tr><td>Search over a whole drive or home folder</td><td>Refused</td><td>Three such searches ran 3 to 4 hours after their agents had ended and made every test on the machine about six times slower (2026-10-30)</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>drivesearch.ts</code></td></tr>
+<tr><td>Helper agent past its context cap</td><td>Warned near the cap, then its tool calls are refused</td><td>Agents ran to 313k to 335k tokens against a 250k limit that was only written in their instructions</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>cap.ts</code></td></tr>
+<tr><td>Shell command naming Claude&#x27;s login file, history or <code>~/<wbr>.claude.json</code></td><td>Refused</td><td>Each machine denies the Read tool these files; a shell command such as <code>cat</code> would still read them</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>claudefiles.ts</code></td></tr>
+<tr><td>Model raising a paid spending cap (a shell line or file write touching the board&#x27;s request folder or Sinter&#x27;s Pi budget file other than a plain read, <code>sessions.py pi models budget</code> or <code>apply</code>)</td><td>Refused</td><td>Only the user raises a cap that moves money: the board&#x27;s Set cap types the command into a terminal for the user&#x27;s Enter, or they run it in their own terminal</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>requests.ts</code></td></tr>
+<tr><td>Conversation compacted</td><td>The handover note the model wrote beforehand is fed back in, to that conversation only</td><td>Compaction drops detail the next step needs</td><td><code>hooks/<wbr>compact-handoff.py</code></td></tr>
 <tr><td>Install</td><td>Shows a plan and changes nothing until <code>--apply</code>; backs up what it replaces; ends with <code>Check: pass</code> or <code>Check: FAIL</code>; <code>uninstall</code> puts your own files back</td><td></td><td><code>sinter.py</code></td></tr>
-<tr><td>Releases</td><td>This repository receives only versions that one test machine installed with <code>Check: pass</code> first</td><td></td><td><code>sinterlib/proven.py</code></td></tr>
+<tr><td>Releases</td><td>This repository receives only versions that one test machine installed with <code>Check: pass</code> first</td><td></td><td><code>sinterlib/<wbr>proven.py</code></td></tr>
 </table>
 <table class="slide-only">
 <thead><tr><th>Check</th><th>What it does</th><th>Why it exists</th><th>Where</th></tr></thead>
-<tr><td>Python with no program</td><td>Refused</td><td>One such tool call wrote 266 GB of error output until the disk was full (2026-09-30)</td><td><code>mods/guard/hooks/rules.ts</code></td></tr>
-<tr><td>Search over a whole drive or home folder</td><td>Refused</td><td>Three such searches ran 3 to 4 hours after their agents had ended and made every test on the machine about six times slower (2026-10-30)</td><td><code>mods/guard/hooks/drivesearch.ts</code></td></tr>
-<tr><td>Helper agent past its context cap</td><td>Warned near the cap, then its tool calls are refused</td><td>Agents ran to 313k to 335k tokens against a 250k limit that was only written in their instructions</td><td><code>mods/guard/hooks/cap.ts</code></td></tr>
+<tr><td>Python with no program</td><td>Refused</td><td>One such tool call wrote 266 GB of error output until the disk was full (2026-09-30)</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>rules.ts</code></td></tr>
+<tr><td>Search over a whole drive or home folder</td><td>Refused</td><td>Three such searches ran 3 to 4 hours after their agents had ended and made every test on the machine about six times slower (2026-10-30)</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>drivesearch.ts</code></td></tr>
+<tr><td>Helper agent past its context cap</td><td>Warned near the cap, then its tool calls are refused</td><td>Agents ran to 313k to 335k tokens against a 250k limit that was only written in their instructions</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>cap.ts</code></td></tr>
 </table>
 </div>
 </div>
 <div class="slide">
-<p class="slide-title">Is it worth installing</p>
+<p class="slide-title">Is it worth installing: What code enforces</p>
 <div class="block continued" data-source="README.md, &quot;Is it worth installing?&quot;">
 <table class="slide-only">
 <thead><tr><th>Check</th><th>What it does</th><th>Why it exists</th><th>Where</th></tr></thead>
-<tr><td>Shell command naming Claude&#x27;s login file, history or <code>~/.claude.json</code></td><td>Refused</td><td>Each machine denies the Read tool these files; a shell command such as <code>cat</code> would still read them</td><td><code>mods/guard/hooks/claudefiles.ts</code></td></tr>
-<tr><td>Model raising a paid spending cap (a shell line or file write touching the board&#x27;s request folder or Sinter&#x27;s Pi budget file other than a plain read, <code>sessions.py pi models budget</code> or <code>apply</code>)</td><td>Refused</td><td>Only the user raises a cap that moves money: the board&#x27;s Set cap types the command into a terminal for the user&#x27;s Enter, or they run it in their own terminal</td><td><code>mods/guard/hooks/requests.ts</code></td></tr>
-<tr><td>Conversation compacted</td><td>The handover note the model wrote beforehand is fed back in, to that conversation only</td><td>Compaction drops detail the next step needs</td><td><code>hooks/compact-handoff.py</code></td></tr>
+<tr><td>Shell command naming Claude&#x27;s login file, history or <code>~/<wbr>.claude.json</code></td><td>Refused</td><td>Each machine denies the Read tool these files; a shell command such as <code>cat</code> would still read them</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>claudefiles.ts</code></td></tr>
+<tr><td>Model raising a paid spending cap (a shell line or file write touching the board&#x27;s request folder or Sinter&#x27;s Pi budget file other than a plain read, <code>sessions.py pi models budget</code> or <code>apply</code>)</td><td>Refused</td><td>Only the user raises a cap that moves money: the board&#x27;s Set cap types the command into a terminal for the user&#x27;s Enter, or they run it in their own terminal</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>requests.ts</code></td></tr>
+<tr><td>Conversation compacted</td><td>The handover note the model wrote beforehand is fed back in, to that conversation only</td><td>Compaction drops detail the next step needs</td><td><code>hooks/<wbr>compact-handoff.py</code></td></tr>
 </table>
 </div>
 </div>
 <div class="slide">
-<p class="slide-title">Is it worth installing</p>
+<p class="slide-title">Is it worth installing: What code enforces</p>
 <div class="block continued" data-source="README.md, &quot;Is it worth installing?&quot;">
 <table class="slide-only">
 <thead><tr><th>Check</th><th>What it does</th><th>Why it exists</th><th>Where</th></tr></thead>
 <tr><td>Install</td><td>Shows a plan and changes nothing until <code>--apply</code>; backs up what it replaces; ends with <code>Check: pass</code> or <code>Check: FAIL</code>; <code>uninstall</code> puts your own files back</td><td></td><td><code>sinter.py</code></td></tr>
-<tr><td>Releases</td><td>This repository receives only versions that one test machine installed with <code>Check: pass</code> first</td><td></td><td><code>sinterlib/proven.py</code></td></tr>
+<tr><td>Releases</td><td>This repository receives only versions that one test machine installed with <code>Check: pass</code> first</td><td></td><td><code>sinterlib/<wbr>proven.py</code></td></tr>
 </table>
 <p>The first four need the guard mod, which loads as a Claude Code plugin. A sandboxed session that cannot load plugins runs without them. The guard reads the command&#x27;s text: what it cannot read, such as a path held in a variable, passes. The context cap lets a call through when the cap&#x27;s own check fails. The handover is only as good as the note the model wrote.</p>
 <p>Sinter&#x27;s own suite holds more than 8,000 automated tests (counted 2026-12-09), in <code>tests/</code>, <code>skills/*/tests/</code> and <code>mods/*/tests/</code>.</p>
@@ -593,7 +593,7 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <div class="block" data-source="README.md, &quot;Using it&quot;">
 <h3 id="readme-using-it">Using it</h3>
 <p>A project runs as a team from its first day. In an empty folder, say &quot;new project&quot;: the <code>new-project</code> skill sets up the coordinator and the session board from the start, then the project&#x27;s checks, the core sessions (project manager, tests, security, backup) and the sessions its stack needs. In an existing project, run <code>/sessions</code>: it sets the project up, makes one session the coordinator and names the sessions to open. Name each session after its part. <code>sessions.py ready</code> says whether the set is complete and what to run for a missing piece.</p>
-<p>The VS Code side bar holds the session board, which shows each session, what it is doing and what needs you. Buttons in its toolbar open the board in a browser and open the roadmap page. That page shows what finished and when, what is active and what comes next, by project. <code>sessions.py roadmap</code> writes it, and a project manager session groups the tasks and sets their order. Without VS Code, open <code>&lt;project&gt;/.claude/session-roles/dashboard/index.html</code> in a browser. Claude Code on the web has no board.</p>
+<p>The VS Code side bar holds the session board, which shows each session, what it is doing and what needs you. Buttons in its toolbar open the board in a browser, open the Sinter guide and open the roadmap page. That page shows what finished and when, what is active and what comes next, by project. <code>sessions.py roadmap</code> writes it, and a project manager session groups the tasks and sets their order. Without VS Code, open <code>&lt;project&gt;/.claude/session-roles/dashboard/index.html</code> in a browser. Claude Code on the web has no board.</p>
 </div>
 </div>
 </section>
@@ -602,7 +602,7 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <h2>A day&#x27;s work</h2>
 <ol>
 <li>You open the day in the coordinator&#x27;s window: it proposes what to work on and in what order, and you say yes or change it.</li>
-<li>The coordinator clears each session for its tasks. A session starts work only when <code>sessions.py go</code> says go.</li>
+<li>The coordinator clears each session for its tasks. Work the coordinator hands a session starts when <code>sessions.py go</code> says go; what you ask in a session&#x27;s own window goes ahead.</li>
 <li>Sessions work through their tasks, with the checks and reviews described under <a href="#is-it-worth-installing">Is it worth installing</a>.</li>
 <li>Anything only you can decide lands on the board under Needs you. Answer it there or in that session&#x27;s window; the rest of the work carries on.</li>
 <li>When you say the day is done, the coordinator closes it. The roadmap page shows what finished.</li>

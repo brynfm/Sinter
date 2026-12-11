@@ -114,6 +114,7 @@ def test_refuses_nested_list():
     ('| A | B |\n| --- | --- |\n| x |', '1 cells under a 2-cell header'),
     ('| A | B |\n| --- |\n| x | y |', 'separator with 1 cells'),
     ('| A | B |\n| :--- | --- |\n| x | y |', 'column alignment'),
+    ('| A | B |\n| :-- | --- |\n| x | y |', 'column alignment'),
     ('* item', r'"\*" or "\+" list marker'),
     ('+ item', r'"\*" or "\+" list marker'),
     ('1) item', r'"1\)" list marker'),
@@ -125,12 +126,25 @@ def test_refuses_nested_list():
     ('- a\nwrapped', 'unindented line right after a list item'),
     ('- a\n\n- b', 'blank line inside a list'),
     ('1. a\n\n2. b', 'blank line inside a list'),
+    ('- a\n\n  more', 'indented paragraph after a blank line in a list'),
+    ('1. a\n\n   more', 'indented paragraph after a blank line in a list'),
     ('# ####', 'no letters or digits'),
     ('## Dup\n\ntext\n\n## Dup', 'duplicate heading id'),
 ])
 def test_refuses_unsupported_constructs(text, reason):
     message = refusal_for(text)
     assert SOURCE in message and re.search(reason, message)
+
+
+def test_short_separator_dashes_accepted():
+    assert md.render('| A |\n| - |\n| x |', SOURCE) == '<table>\n<thead><tr><th>A</th></tr></thead>\n<tr><td>x</td></tr>\n</table>'
+
+
+def test_table_cell_code_paths_break_at_slash():
+    html_out = md.render('| `a/b` |\n| --- |\n| `mods/guard/x.py` and c/d |', SOURCE)
+    assert '<th><code>a/b</code></th>' in html_out  # header: short labels, no break points
+    assert '<td><code>mods/<wbr>guard/<wbr>x.py</code> and c/d</td>' in html_out
+    assert md.render('`mods/guard/x.py`', SOURCE) == '<p><code>mods/guard/x.py</code></p>'  # prose untouched
 
 
 def test_list_then_other_block_after_blank_is_fine():

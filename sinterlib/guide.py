@@ -23,6 +23,7 @@ WRITE_COMMAND = 'python sinter.py guide --write'
 GENERATED = re.compile(r'<!--\s*generated:\s*(\S+?)\s*-->')
 SLIDE = re.compile(r'<!--\s*slide\s*-->')
 HEADING_LINE = re.compile(r'<h[34][ >]')
+HEADING_TEXT = re.compile(r'^<h[34][^>]*>(.*)</h[34]>$', re.M)
 CONSOLE_BROWSERS = ('lynx', 'w3m', 'links', 'elinks', 'www-browser')
 RESERVED_IDS = ('slides',)  # page.js: `#slides` = slide mode
 
@@ -196,14 +197,19 @@ class _Section:
         if any(body.startswith(f'<h3 id="readme-{anchor}">') for anchor in sorted(same)):
             body = body.split('\n', 1)[1] if '\n' in body else ''
         attribute = html.escape(label, quote=True)
+        subsection = ''  # last heading text seen: a part that opens without one continues it ("...: What code enforces")
         for index, part in enumerate(_slide_parts(name, body)):
             if index:
-                self.new_slide(BLOCK_TITLES.get(name, ''))
+                opens_with_heading = HEADING_LINE.match(part) is not None
+                self.new_slide(BLOCK_TITLES.get(name, '') if opens_with_heading or not subsection else subsection)
                 self.slides[-1].append(f'<div class="block continued" data-source="{attribute}">')
             else:
                 self.slides[-1].append(f'<!-- generated: {name}, source: {label} -->')
                 self.slides[-1].append(f'<div class="block" data-source="{attribute}">')
             self.slides[-1].extend([part, '</div>'])
+            headings = HEADING_TEXT.findall(part)
+            if headings:
+                subsection = html.unescape(re.sub(r'<[^>]+>', '', headings[-1]))
 
     def html(self) -> str:
         self.flush()

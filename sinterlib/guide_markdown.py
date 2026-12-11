@@ -12,7 +12,7 @@ HEADING = re.compile(r'(#{1,6})\s+(\S.*?)\s*$')
 BULLET = re.compile(r'-\s+(\S.*)$')
 ORDERED = re.compile(r'\d+\.\s+(\S.*)$')
 NESTED = re.compile(r'\s+(?:[-*+]|\d+\.)\s')
-SEPARATOR = re.compile(r'\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?$')
+SEPARATOR = re.compile(r'\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$')
 LINK_LABEL = r'\[((?:[^\]`]|`[^`]*`)*)\]\('
 LINK = re.compile(LINK_LABEL + r'([^)\s]*)\)')
 LINK_OPENER = re.compile(LINK_LABEL)
@@ -61,8 +61,9 @@ def _href(target: str, link_prefix: str, source: str, line: int) -> str:
     return link_prefix + target
 
 
-def inline(text: str, source: str, link_prefix: str = '', line: int = 1) -> str:
-    """Inline code spans and links; `line` = file line of text's first character (newlines in text count)."""
+def inline(text: str, source: str, link_prefix: str = '', line: int = 1, path_breaks: bool = False) -> str:
+    """Inline code spans and links; `line` = file line of text's first character (newlines in text count).
+    `path_breaks`: `/` in a code span gets a `<wbr>` after it (table cells: long paths wrap at a folder, not mid-word)."""
     out = []
     plain_start = 0
     position = 0
@@ -79,7 +80,8 @@ def inline(text: str, source: str, link_prefix: str = '', line: int = 1) -> str:
             if close < 0:
                 raise _refuse(source, here, 'an unclosed backtick')
             flush(position)
-            out.append('<code>' + html.escape(text[position + run:close]) + '</code>')
+            code = html.escape(text[position + run:close])
+            out.append('<code>' + (code.replace('/', '/<wbr>') if path_breaks else code) + '</code>')
             position = plain_start = close + run
         elif text.startswith('![', position):
             raise _refuse(source, here, 'an image is outside the Markdown subset')
@@ -139,8 +141,8 @@ def render(text: str, source: str, link_prefix: str = '', first_line: int = 1, i
     closed_tag = ''  # list kind a blank line just closed: a same-kind item right after = a loose list
     seen_ids = set()
 
-    def inl(value: str, index: int) -> str:
-        return inline(value, source, link_prefix, first_line + index).replace('\n', ' ')
+    def inl(value: str, index: int, path_breaks: bool = False) -> str:
+        return inline(value, source, link_prefix, first_line + index, path_breaks).replace('\n', ' ')
 
     def end_paragraph() -> None:
         if paragraph:
@@ -169,6 +171,9 @@ def render(text: str, source: str, link_prefix: str = '', first_line: int = 1, i
             index += 1
             continue
         just_closed, closed_tag = closed_tag, ''
+        if just_closed and raw[0] in ' \t':
+            raise _refuse(source, here, 'an indented paragraph after a blank line in a list (a loose list) is outside the '
+                                        'Markdown subset')
         if items and raw[0] in ' \t':
             if NESTED.match(raw):
                 raise _refuse(source, here, 'a nested list is outside the Markdown subset')
@@ -218,7 +223,7 @@ def render(text: str, source: str, link_prefix: str = '', first_line: int = 1, i
                 if len(cells) != len(header):
                     raise _refuse(source, first_line + index,
                                   f'a table row with {len(cells)} cells under a {len(header)}-cell header')
-                blocks.append('<tr>' + ''.join(f'<td>{inl(cell, index)}</td>' for cell in cells) + '</tr>')
+                blocks.append('<tr>' + ''.join(f'<td>{inl(cell, index, True)}</td>' for cell in cells) + '</tr>')
                 index += 1
             blocks.append('</table>')
             continue

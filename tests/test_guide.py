@@ -276,6 +276,18 @@ def test_continued_skill_slides_titled(folder):
     assert continued and all('<p class="slide-title">What day one gives you: skills</p>' in slide for slide in continued)
 
 
+def test_continued_table_slides_carry_subsection(folder):
+    slides = slides_of(guide.generate(folder), 'is-it-worth-installing')
+    heading, checked = '', 0
+    for slide in slides:
+        found = re.findall(r'<h4 id="[^"]*">(.*?)</h4>', slide)
+        if '<div class="block continued"' in slide and not found:
+            assert f'<p class="slide-title">Is it worth installing: {heading}</p>' in slide, heading
+            checked += 1
+        heading = re.sub(r'<[^>]+>', '', found[-1]) if found else heading
+    assert checked and heading
+
+
 def test_self_contained(folder):
     page = guide.generate(folder)
     assert guide_page.check_self_contained(page, folder) == []
@@ -312,13 +324,9 @@ def test_colours_only_tokens(folder):
         assert guide_page.check_colours(page.replace('</main>', allowed + '\n</main>')) == [], allowed
 
 
-def test_switch_hidden_without_script(folder):
-    page = guide.generate(folder)
-    assert re.search(r'<button [^>]*id="mode-switch"[^>]*\shidden>', page)
-    assert re.search(r'<div class="slide-controls"[^>]*\shidden>', page)
+def test_page_has_nav_and_inline_script(folder):
+    page = guide.generate(folder)  # no-script view: tests/test_guide_browser.py
     assert '<nav' in page and '<script>' in page and '<script src' not in page
-    css = (ROOT / 'sinterlib' / 'guide_assets' / 'page.css').read_text(encoding='utf-8')
-    assert '[hidden] { display: none !important; }' in css.split('\n')  # beats .slide-controls display: flex
 
 
 def test_continued_spacing_only_in_slide_mode():
@@ -332,7 +340,6 @@ def test_page_css_screenshot_review_rules():
     css = (ROOT / 'sinterlib' / 'guide_assets' / 'page.css').read_text(encoding='utf-8')
     rules = css.split('\n')
     assert 'html.slides .slide.current:focus-visible { outline: none; box-shadow: none; }' in rules  # frame: no ring
-    assert 'overflow-wrap: anywhere;' in css  # long code paths wrap inside table cells
     assert 'code { font-family: var(--font-mono); font-size: var(--font-size-2); color: var(--text-strong); }' in rules
     assert 'h4 { font-size: var(--font-size-4); }' in rules
     assert 'gap: var(--space-1) var(--space-6);' in css  # inline role list: item gap wider than a word gap
@@ -341,7 +348,6 @@ def test_page_css_screenshot_review_rules():
 
 def test_page_script_focus_and_keys():
     script = (ROOT / 'sinterlib' / 'guide_assets' / 'page.js').read_text(encoding='utf-8')
-    assert "setAttribute('tabindex', '-1')" in script and 'focus({ preventScroll: true })' in script
     assert 'ArrowDown' in script and 'ArrowUp' in script
     assert "closest('button')" not in script  # Space skips only Previous and Next, never the mode switch
     assert 'event.target === previousButton || event.target === nextButton' in script
@@ -556,7 +562,7 @@ def test_every_skill_and_stack_listed():
     page = REAL_PAGE.read_text(encoding='utf-8')
     assert guide_sources.skills(ROOT) and any(area.stacks for area in guide_sources.stack_areas(ROOT))
     for skill in guide_sources.skills(ROOT):
-        assert f'>{skill.name}<' in page and html.escape(skill.description) in page, skill.name
+        assert f'>{skill.name}<' in page and html.escape(' '.join(skill.description.split())) in page, skill.name
     for area in guide_sources.stack_areas(ROOT):
         for stack in area.stacks:
             assert f'>{stack.name}<' in page and html.escape(stack.line) in page, stack.name

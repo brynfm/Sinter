@@ -26,8 +26,12 @@ GUIDE_SECTIONS: dict[str, str | None] = {
 }
 
 HEADING = re.compile(r'(#{1,6})\s+(\S.*?)\s*$')
-CODE_SPAN = re.compile(r'`[^`\n]*`')
-CROSS_REFERENCE = re.compile(r'"([^"]+)"\s+(above|below)\b')
+CODE_SPAN = re.compile(r'`[^`]*`')  # may wrap, as the renderer's spans do
+# At most one line break in the quoted heading and one before the direction: never across a blank line.
+CROSS_REFERENCE = re.compile(r'"(?P<heading>[^"\n]+(?:\n[^"\n]+)?)"(?:[ \t]+|[ \t]*\n[ \t]*)(?P<direction>above|below)\b')
+REFERENCE_OR_CODE = re.compile(f'{CODE_SPAN.pattern}|{CROSS_REFERENCE.pattern}')
+LINE_LEAD = re.compile(r'[ \t]*(?:(?:[-*+]|\d+\.|#{1,6})[ \t]+)?')  # indent and block marker: never a break point
+SPACES = re.compile(r'[ \t]+')
 INDEX_LINE = re.compile(r'- \[([^\]]+)\]\(([^)]+)\) (stack|piece), ([a-z-]+): (\S.*)$')
 STATUS_LINE = re.compile(r'- `([a-z-]+)`: (\S.*)$')
 FONT_FACE = re.compile(r'@font-face\s*\{[^}]*\}\s*')
@@ -35,7 +39,7 @@ FONT_FACE = re.compile(r'@font-face\s*\{[^}]*\}\s*')
 
 def read_text(path: Path, hint: str = 'Restore the file.') -> str:
     try:
-        return path.read_bytes().decode('utf-8').replace('\r\n', '\n')
+        return path.read_bytes().decode('utf-8-sig').replace('\r\n', '\n')
     except (OSError, UnicodeDecodeError) as error:
         raise Refusal(f'Cannot read {path.name} ({path}): {error}. {hint}') from error
 
@@ -98,24 +102,50 @@ def readme_intro(sinter: Path) -> Section:
 
 
 def cross_references(text: str, source: str, first_line: int) -> str:
-    """Each `"<heading>" (above|below)` outside code spans -> in-page link or a plain README citation."""
-    def replace(match: re.Match) -> str:
+    """Each `"<heading>" (above|below)` outside code spans -> in-page link or a plain README citation. A wrapped
+    reference keeps its line breaks (later Refusal line numbers hold): each moves into a space before it on its line,
+    else one goes after it; no place left -> Refusal."""
+    done, position = '', 0
+    for match in REFERENCE_OR_CODE.finditer(text):
         if match.group(0).startswith('`'):
-            return match.group(0)
-        heading = ' '.join(match.group(1).split())
+            continue
+        heading = ' '.join(match.group('heading').split())
+        line = first_line + text.count('\n', 0, match.start())
         if heading not in GUIDE_SECTIONS:
-            line = first_line + text.count('\n', 0, match.start())
-            raise Refusal(f'{source} line {line}: cross-reference "{heading}" {match.group(2)} names a README heading '
-                          f'the guide cannot place. Add it to GUIDE_SECTIONS in sinterlib/guide_sources.py.')
+            raise Refusal(f'{source} line {line}: cross-reference "{heading}" {match.group("direction")} names a README '
+                          f'heading the guide cannot place. Add it to GUIDE_SECTIONS in sinterlib/guide_sources.py.')
         target = GUIDE_SECTIONS[heading]
-        return f'{README}, "{heading}"' if target is None else f'[{target}](#{slug(target)})'
-    return re.sub(f'{CODE_SPAN.pattern}|{CROSS_REFERENCE.pattern}', replace, text)
+        replacement = f'{README}, "{heading}"' if target is None else f'[{target}](#{slug(target)})'
+        done += text[position:match.start()]
+        position = match.end()
+        breaks = match.group(0).count('\n')
+        if breaks:
+            indent = re.search(r'\n([ \t]*)[^\n]*$', match.group(0)).group(1)
+            start = done.rfind('\n') + 1
+            current = done[start:]
+            lead = LINE_LEAD.match(current).end()
+            places = [space for space in SPACES.finditer(current) if space.start() >= lead][-breaks:]
+            for space in reversed(places):
+                current = current[:space.start()] + '\n' + indent + current[space.end():]
+            done = done[:start] + current
+            rest = text[position:].split('\n', 1)[0]
+            if breaks - len(places) == 1 and rest.strip():
+                replacement += '\n' + indent
+            elif breaks > len(places):
+                raise Refusal(f'{source} line {line}: cross-reference "{heading}" {match.group("direction")} is '
+                              f'wrapped where its line breaks have no place in the guide text. Rejoin it onto one line.')
+        done += replacement
+    return done + text[position:]
 
 
 def core_roles(sinter: Path) -> list[str]:
     """Names in `CORE_ROLE_NAMES = frozenset({...})`, read by AST: the module is never imported."""
     path = sinter / ROLES_FILE
-    tree = ast.parse(read_text(path), filename=str(path))
+    try:
+        tree = ast.parse(read_text(path), filename=str(path))
+    except (SyntaxError, ValueError) as error:
+        raise Refusal(f'{ROLES_FILE} line {getattr(error, "lineno", None) or 1}: cannot parse it ({error}). '
+                      f'The guide reads the core roles from it: fix the file.') from error
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == 'CORE_ROLE_NAMES'
                                                 for target in node.targets):
@@ -124,7 +154,7 @@ def core_roles(sinter: Path) -> list[str]:
                     and len(call.args) == 1 and isinstance(call.args[0], ast.Set)):
                 try:
                     return sorted(ast.literal_eval(call.args[0]))
-                except ValueError:
+                except (ValueError, TypeError):  # a non-literal, or names of mixed types
                     break
             break
     raise Refusal(f'{ROLES_FILE} has no `CORE_ROLE_NAMES = frozenset({{...}})` of string literals. '
@@ -149,6 +179,9 @@ def skills(sinter: Path) -> list[Skill]:
         if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
             raise Refusal(f'{path.name}: "skills" must be a list of names. Fix the machine file.')
         lists[path.stem] = set(names)
+    if not lists:
+        raise Refusal(f'{sinter / "machines"} has no *.json machine list. The guide lists the skills they install: '
+                      f'restore the machines/ folder.')
     found = []
     for name in sorted(set().union(*lists.values())):
         path = sinter / 'skills' / name / 'skill' / 'SKILL.md'
@@ -183,7 +216,7 @@ def stack_areas(sinter: Path) -> list[Area]:
     for number, line in enumerate(read_text(path).split('\n'), 1):
         if line.startswith('## '):
             areas.append((line[3:].strip(), [], 0))
-        elif line.startswith('- ['):
+        elif re.match(r'[-*+][ \t]*\[', line):  # any entry-like line: a malformed one is refused, never dropped
             match = INDEX_LINE.match(line)
             if not match or not areas:
                 raise Refusal(f'{path.name} line {number}: cannot read "{line[:80]}" as `- [name](path) stack|piece, '

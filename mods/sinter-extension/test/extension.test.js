@@ -501,6 +501,19 @@ test('the guide button with a record but no page opens nothing', () => {
   })
 })
 
+test('the guide button with an unusable record names sinter.py install', () => {
+  for (const text of ['{', '{}', '{"sinter": 3}', '{"sinter": ""}', 'null']) {
+    withConfig(config => {
+      fs.mkdirSync(path.join(config, 'sinter'))
+      fs.writeFileSync(path.join(config, 'sinter', 'installed.json'), text)
+      open()
+      fake.commands.get('claudeBoard.openGuide')()
+      assert.deepEqual(fake.opened, [], text)
+      assert.deepEqual(fake.told, ['No Sinter guide found: run sinter.py install.'], text)
+    })
+  }
+})
+
 test('the setting names the folder instead', () => {
   const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-board-set-'))
   try {

@@ -211,7 +211,7 @@ up, makes one session the coordinator and names the sessions to open. Name each 
 `sessions.py ready` says whether the set is complete and what to run for a missing piece.
 
 The VS Code side bar holds the session board, which shows each session, what it is doing and what needs you. Buttons in
-its toolbar open the board in a browser and open the roadmap page. That page shows what finished and when, what is
+its toolbar open the board in a browser, open the Sinter guide and open the roadmap page. That page shows what finished and when, what is
 active and what comes next, by project. `sessions.py roadmap` writes it, and a project manager session groups the tasks
 and sets their order. Without VS Code, open `<project>/.claude/session-roles/dashboard/index.html` in a browser.
 Claude Code on the web has no board.
