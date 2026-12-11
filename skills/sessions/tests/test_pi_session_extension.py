@@ -23,7 +23,7 @@ PREFIX = 'PFX'
 WAKE_TEXT = f'Sinter: new work or a message for you: run `{PREFIX} pi session inbox`'
 UNAVAILABLE = 'Sinter session hook unavailable'
 HOOK_GONE = 'Sinter session hook missing: restart Pi; if it stays, run `python sinter.py install --apply`.'
-PI_VERSION = '1.7.3'  # the fake Pi package's VERSION
+PI_VERSION = '1.9.2'  # the fake Pi package's VERSION
 needs_node = pytest.mark.skipif(NODE is None, reason='no node on PATH')
 
 FAKE_HOOK = '''import json
@@ -1024,6 +1024,21 @@ def test_join_takes_a_waiting_wake(tmp_path):
     idle.wake.write_text('x', encoding='utf-8')
     out = idle.run([start(), command('r'), idle.exists()], {'start': idle.reply(), 'heartbeat': idle.reply(bound=True)})
     assert out['sent'] == [BRIEFING] and out['results'][-1] == {'exists': False}
+
+
+@needs_node
+def test_join_line_steers_a_running_run(tmp_path):
+    """j469 review M2: the join's heartbeat line (wind-down, once a run: the hook marks it told) steers a running run,
+    as turn_end's does; idle, it waits for the next turn."""
+    idle = JoinPi(tmp_path / 'idle', {'stdout': 'B', 'exit': 0})
+    scripted = {'start': idle.reply(), 'heartbeat': idle.reply(bound=True, lines=('W',))}
+    out = idle.run([start(), command('r')], scripted)
+    line = {'instance': 0, 'message': {'customType': 'sinter', 'content': 'W', 'display': True}}
+    assert out['sent'] == [BRIEFING, {**line, 'options': {'deliverAs': 'nextTurn'}}]
+    busy = JoinPi(tmp_path / 'busy', {'stdout': 'B', 'exit': 0})
+    scripted = {'start': busy.reply(), 'turn': busy.reply(), 'heartbeat': busy.reply(bound=True, lines=('W',))}
+    out = busy.run([start(), turn(), command('r')], scripted)
+    assert out['sent'] == [BRIEFING, {**line, 'options': {'deliverAs': 'steer'}}]
 
 
 @needs_node

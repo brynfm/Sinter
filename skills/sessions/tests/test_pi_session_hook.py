@@ -560,7 +560,7 @@ def hook_env(tmp_path) -> dict[str, str]:
     return {'SINTER_PI_STATE': str(tmp_path / 'pi-state'), 'HOME': str(home), 'USERPROFILE': str(home),
             'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'PI_CODING_AGENT_DIR': str(tmp_path / 'agent'),
             core.PI_MARK_ENV: PI_MARK,  # the extension's mark, as pi_env's shells carry it (spec D5)
-            core.PI_VERSION_ENV: '1.7.2'}  # a Pi inside the tested range: no version notice
+            core.PI_VERSION_ENV: '.'.join(map(str, core.PI_TESTED_FROM))}  # inside the tested range: no notice
 
 
 def call(hook, harness, tmp_path, event, chat=CHAT_A, value=None, now=NOW, emit=None):
