@@ -286,6 +286,16 @@ def test_an_empty_config_dir_gives_nulls_and_zeros(tmp_path, monkeypatch):
                      'plugins': None, 'unrecorded': {'skills': 0, 'agents': 0, 'hooks': 0}}
 
 
+
+def test_a_relative_config_dir_is_reported_not_raised(tmp_path, monkeypatch):
+    # j462: doctor reads any machine; a relative CLAUDE_CONFIG_DIR is a finding the setup skill reads
+    made, _ = probes(tmp_path, monkeypatch, env={'CLAUDE_CONFIG_DIR': '~/.claude'})
+    found = doctor.survey(a_zip(tmp_path), made)
+    assert 'not an absolute path' in found['claude_config_problem']
+    made, _ = probes(tmp_path, monkeypatch)
+    assert 'claude_config_problem' not in doctor.survey(a_zip(tmp_path), made)
+
+
 # folders
 
 def entry(found, path: Path):

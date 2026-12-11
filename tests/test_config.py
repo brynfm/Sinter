@@ -369,19 +369,38 @@ def test_a_list_without_old_tokens_has_no_note(tmp_path):
     assert context.tokens_mapped == '' and machine_tokens.tokens_note(context) is None
 
 
-@pytest.mark.parametrize('value', ['~/.claude', '.claude', 'x/claude'])
+
+@pytest.mark.parametrize('value', ['~', '~/.claude', '.claude', 'x/claude', '.\\x', 'C:x', '$HOME/.claude'])
 def test_a_relative_claude_config_dir_refuses_and_names_the_fix(tmp_path, value):
     # j462: Claude Code uses CLAUDE_CONFIG_DIR as written (no ~ expansion, cwd-relative): installing would write
     # where Claude Code looks only from one folder; refuse instead of guessing.
-    world = World(tmp_path)
-    world.env['CLAUDE_CONFIG_DIR'] = value
     with pytest.raises(config.Refusal) as refused:
-        config.harness_dirs(world.env, config.CLAUDE)
-    assert value in str(refused.value) and 'absolute' in str(refused.value) and 'Nothing was written' in str(refused.value)
+        config.require_absolute_config({'CLAUDE_CONFIG_DIR': value, 'HOME': str(tmp_path)})
+    assert repr(value) in str(refused.value) and 'absolute' in str(refused.value)
 
 
-@pytest.mark.parametrize('value', ['/home/x/.claude', 'C:/Users/x/.claude', 'C:\\Users\\x\\.claude', '\\\\server\\share'])
-def test_an_absolute_claude_config_dir_is_accepted_on_any_system(tmp_path, value):
+@pytest.mark.parametrize('value', ['/home/x/.claude', 'C:/Users/x/.claude', 'C:\\Users\\x\\.claude',
+                                   'c:/x', '\\\\server\\share', '\\\\?\\C:\\x'])
+def test_an_absolute_claude_config_dir_is_accepted_on_any_system(value):
+    config.require_absolute_config({'CLAUDE_CONFIG_DIR': value})
+    config.require_absolute_config({})
+
+
+def test_install_and_status_refuse_a_relative_config_dir_reading_paths_does_not(tmp_path, monkeypatch):
     world = World(tmp_path)
-    world.env['CLAUDE_CONFIG_DIR'] = value
-    assert config.harness_dirs(world.env, config.CLAUDE) == (Path(value), Path(value))
+    monkeypatch.chdir(tmp_path)
+    world.env['CLAUDE_CONFIG_DIR'] = '~/.claude'
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 1 and "CLAUDE_CONFIG_DIR is '~/.claude'" in out and 'Nothing was written' in out
+    code, out = world.run('status')
+    assert code == 1 and 'CLAUDE_CONFIG_DIR' in out
+    assert config.harness_dirs(world.env, config.CLAUDE)[0] == Path('~/.claude')  # reading paths never refuses
+    assert not (tmp_path / '~').exists()
+
+
+def test_migrate_plan_refuses_a_relative_config_dir_with_one_line(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    world.env['CLAUDE_CONFIG_DIR'] = 'cfg'
+    code, out = world.run('migrate')
+    assert code == 1 and out.startswith("CLAUDE_CONFIG_DIR is 'cfg'") and 'Traceback' not in out

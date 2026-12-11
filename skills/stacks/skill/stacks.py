@@ -573,8 +573,8 @@ def register(folder: str, env: Mapping[str, str]) -> tuple[int, str]:
     configured = env.get('CLAUDE_CONFIG_DIR')
     if configured and not re.match(r'[/\\]|[A-Za-z]:[/\\]', configured):
         # j462: Claude Code uses it as written (no ~ expansion); a list under a relative folder is found from one cwd
-        return 2, (f'CLAUDE_CONFIG_DIR is {configured!r}, not an absolute path: Claude Code does not expand ~. '
-                   'Set it to an absolute folder, then register again')
+        return 2, (f'CLAUDE_CONFIG_DIR is {configured!r}, not an absolute path: Claude Code uses it as written, '
+                   'relative to the folder it starts in. Set it to an absolute folder, then register again')
     path = expand(folder)
     if path is None:
         return 2, f'{folder!r} is not an absolute or ~/ path'

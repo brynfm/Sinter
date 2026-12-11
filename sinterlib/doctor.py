@@ -245,6 +245,15 @@ def _unrecorded(claude: Path, record: dict) -> dict:
                          and not known(f'hooks/{path.name}'))}
 
 
+def _config_problem(env) -> dict:
+    """j462: a relative CLAUDE_CONFIG_DIR is a finding here; install refuses it."""
+    try:
+        config.require_absolute_config(env)
+    except config.Refusal as error:
+        return {'claude_config_problem': str(error)}
+    return {}
+
+
 def _claude_dir(claude: Path, record: dict) -> dict:
     return {'path': posix(claude), 'exists': claude.is_dir(), 'settings_json': (claude / 'settings.json').is_file(),
             'record_machine': record.get('machine') or None, 'plugins': _plugin_names(claude),
@@ -452,6 +461,7 @@ def survey(sinter: Path, probes: Probes) -> dict:
         'code': _code(probes),
         'surface': _surface(probes),
         'sandbox': config.sandbox_source(probes.env),
+        **_config_problem(probes.env),
         'marketplace_policy': _marketplace_policy(),
         'sinter': _sinter(probes, sinter, claude),
         'claude_dir': _claude_dir(claude, record),

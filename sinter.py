@@ -50,6 +50,9 @@ from pathlib import Path  # noqa: E402
 os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 
 HERE = Path(__file__).resolve().parent
+# j462: commands that read or write the Claude config folder refuse a relative CLAUDE_CONFIG_DIR; packaging ones never
+CONFIG_COMMANDS = ('install', 'status', 'adopt', 'clear-allow', 'keep-local', 'uninstall', 'rollback', 'copy-plugins',
+                   'packs')
 sys.path.insert(0, str(HERE))
 
 from sinterlib import account_window  # noqa: E402
@@ -239,6 +242,12 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
         return 0
 
     if args.command == 'migrate':  # before _context: an old install's record makes install's context refuse
+        if not (args.rollback is not None or args.end or args.clean or args.verify):  # undo stays open (j462)
+            try:
+                config.require_absolute_config(env)
+            except config.Refusal as error:
+                print(error)
+                return 1
         return migrate_plan.run_cli(args, env, Path(sinter_dir), now)
 
     if args.command == 'account-window':  # prints only: no install context needed
@@ -282,6 +291,8 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
     old_line = False  # status, uninstall's plan on an old install: its lines first (OLD_INSTALL_LINE, half runs)
     try:
         choice = config.select_harness(getattr(args, 'harness', None), env)
+        if choice.name == config.CLAUDE and args.command in CONFIG_COMMANDS:
+            config.require_absolute_config(env)  # j462: Claude Code uses it as written; never guess another folder
         old = old_install.find(env, choice.name)  # I-6, rev 4.2 I-1: not migrated, or a migrate stopped half way
         if old is not None and old_install.refuses(args.command, getattr(args, 'apply', False)):
             raise config.Refusal(old.refusal(args.command))
