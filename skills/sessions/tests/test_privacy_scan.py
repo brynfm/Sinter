@@ -94,7 +94,8 @@ def test_minus_phrase_passes(root, lists_folder):
 
 def test_matcher_of_findings_and_mask():
     matcher = privacy_scan.matcher_of(['quillon', '~zeph'])
-    assert matcher.findings('ok\nQuillon and theZephyr\n') == [(2, Entry('quillon', 'C', 1)), (2, Entry('~zeph', 'C', 2))]
+    assert matcher.findings('ok\nQuillon and theZephyr\n') == [(2, Entry('quillon', 'C', 1)),
+                                                             (2, Entry('~zeph', 'C', 2))]
     assert matcher.mask('ok\nQuillon and theZephyr\n') == 'ok\n*** and the***yr\n'
     assert matcher.mask('clean text') == 'clean text' and matcher.findings('clean text') == []
     assert privacy_scan.matcher_of([]).hits('anything') == []

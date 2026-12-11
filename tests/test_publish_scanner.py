@@ -16,7 +16,8 @@ BACKSLASH = chr(92)
 # Every module the scanner loads: each must be in CHECK_FILES (N2) and in the `publish` test target's paths. A new
 # scanner module -> add it here.
 SCANNER_MODULES = ('skills/sessions/skill/privacy_scan.py', 'skills/sessions/skill/privacy_readings.py',
-                   'skills/sessions/skill/outside_hook_privacy.py', 'skills/sessions/skill/outside_hook_core.py')
+                   'skills/sessions/skill/privacy_terms.py', 'skills/sessions/skill/outside_hook_privacy.py',
+                   'skills/sessions/skill/outside_hook_core.py')
 
 
 @pytest.fixture(autouse=True)
