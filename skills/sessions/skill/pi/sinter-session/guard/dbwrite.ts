@@ -1,5 +1,6 @@
 // G9: a shell command writing the sessions database (<project>/.claude/session-roles/sessions.db) outside sessions.py
-// forges other sessions' records (asks, answers, grants): refused. Shell text: dbWrite; Write/Edit file text: dbWriteFile.
+// forges other sessions' records (asks, answers, grants): refused. Shell text: dbWrite; a file tool's text: dbWriteFile
+// (command.ts judgeFileText, for Claude Code's file tools and Pi's write and edit).
 // Same limit as envforge.ts: a tripwire on the honest path, blind to a name built at run time (a variable, joined
 // parts, a script file); sessions.py's own proofs still apply. Without the mod (sandbox sessions) there is no guard.
 // Raw text, same matching text as G6 (`visibleText`): continuations joined, a lone `sessions.py ask --run` value cut
@@ -14,8 +15,8 @@
 // grep naming the DB beside an SQL statement or `sqlite` (reword, `git commit -F file`); inline Python dev probes
 // importing sessions_ (CLAUDE.md: never import test helpers outside pytest); import text beside any inline Python.
 // DB_NAME: skills/sessions/tests/test_guard_db_name.py pins it equal to sessions_store.DB_NAME.
-// File form (owner 2026-12-05, option b; docs/knowledge decision j260-g9-guard-on-file-edits): clause (a) only, on the
-// text a Write or Edit puts in the file, without the bare `sqlite` word (FILE_WRITES: prose naming the database
+// File form (owner 2026-12-05, option b; docs/knowledge decision j260-g9-guard-on-file-edits): clause (a) only, on each
+// text a file tool puts in the file (Write, Edit, MultiEdit's edits, NotebookEdit; Pi's write, edit), without the bare `sqlite` word (FILE_WRITES: prose naming the database
 // beside it passes); exempt inside a Sinter checkout's own source (inSinterSource). Residual
 // accepted: a script written into such a folder, or into a folder whose root someone gave a sinter.py, escapes.
 

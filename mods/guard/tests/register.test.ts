@@ -194,8 +194,17 @@ const fileTools = (on: On) => {
     reached.push(`Edit ${slashes(e.file_path)}`)
     return { deny: 'reached the tool' }
   })
+  for (const tool of ['MultiEdit', 'NotebookEdit'] as const) {
+    on('tool.call', { tool } as never, (($: unknown, e: { file_path?: string; notebook_path?: string }) => {
+      reached.push(`${tool} ${slashes(e.file_path ?? e.notebook_path ?? '')}`)
+      return { deny: 'reached the tool' }
+    }) as never)
+  }
   return reached
 }
+// MultiEdit, NotebookEdit: the kit types no input for them.
+const call = ($: { tool: { call: (e: never) => Promise<unknown> } }, input: Record<string, unknown>) =>
+  $.tool.call(input as never) as Promise<{ deny?: string }>
 
 test('refuses a Write or Edit putting a sessions database write in a file outside Sinter source', async ($, on) => {
   world(on)
@@ -213,6 +222,27 @@ test('refuses a Write or Edit putting a sessions database write in a file outsid
     `Edit ${CHECKOUT}/tests/test_x.py`,
     `Write ${ACME}/probe.py`,
     `Edit ${ACME}/notes.md`,
+  ])
+})
+
+// j260 merge review M2: MultiEdit's every edits[].new_string and NotebookEdit's new_source meet G9's file form too.
+test('refuses a MultiEdit or NotebookEdit putting a sessions database write in a file outside Sinter source', async ($, on) => {
+  world(on)
+  const reached = fileTools(on)
+  const edits = (...texts: string[]) => texts.map(text => ({ old_string: 'a', new_string: text }))
+  const multi = await call($, { tool: 'MultiEdit', file_path: `${ACME}/forge.py`, edits: edits('plain', FORGE) })
+  const notebook = await call($, { tool: 'NotebookEdit', notebook_path: `${ACME}/forge.ipynb`, new_source: FORGE })
+  await call($, { tool: 'MultiEdit', file_path: `${CHECKOUT}/skills/x.py`, edits: edits(FORGE) })
+  await call($, { tool: 'NotebookEdit', notebook_path: `${CHECKOUT}/docs/x.ipynb`, new_source: FORGE })
+  await call($, { tool: 'MultiEdit', file_path: `${ACME}/notes.md`, edits: [{ old_string: FORGE, new_string: 'gone' }] })
+  await call($, { tool: 'MultiEdit', file_path: `${ACME}/odd.py`, edits: 'not a list' })
+  expect(multi.deny).toContain('guard G9')
+  expect(notebook.deny).toContain('guard G9')
+  expect(reached).toEqual([
+    `MultiEdit ${CHECKOUT}/skills/x.py`,
+    `NotebookEdit ${CHECKOUT}/docs/x.ipynb`,
+    `MultiEdit ${ACME}/notes.md`,
+    `MultiEdit ${ACME}/odd.py`,
   ])
 })
 

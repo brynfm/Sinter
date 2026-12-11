@@ -1,13 +1,12 @@
 // The guard (design §4): refuses shell commands (SHELL_TOOLS: Bash, PowerShell, Monitor) that break the shared-tree
-// rules, a file tool's write into a board's request folder or to Pi's budget file (G11, requests.ts), and a Write or
-// Edit whose text writes the sessions database (G9 file form, dbwrite.ts). The judgement is command.ts (pure, given a disk; the Pi extension runs copies of it); this file wires it to
+// rules, a file tool's write into a board's request folder or to Pi's budget file (G11, requests.ts), and a file tool's
+// text that writes the sessions database (G9 file form, dbwrite.ts). The judgement is command.ts (pure, given a disk; the Pi extension runs copies of it); this file wires it to
 // the engine: the session's folder, home, the disk, the error log. A disk it cannot read lets the command through; a
 // crash in its own check refuses the command (crash.ts, j112). Either leaves a line in the error log.
 
 import type { EngineInterface, Register } from 'claude-code'
-import { parse, resolvePath, SHELL_TOOLS, type Shell } from './shell.ts'
-import { absolute, judgeCommand, judgeWalk, judgeWrite, type GuardFs } from './command.ts'
-import { dbWriteFile, inSinterSource } from './dbwrite.ts'
+import { parse, SHELL_TOOLS, type Shell } from './shell.ts'
+import { absolute, judgeCommand, judgeFileText, judgeWalk, judgeWrite, type GuardFs } from './command.ts'
 import { registerCap } from './cap.ts'
 import { registerWorktrees } from './worktrees.ts'
 import { registerLeftovers } from './leftovers.ts'
@@ -82,13 +81,17 @@ const walkVerdict = async ($: EngineInterface, tool: string, path?: string, patt
   }
 }
 
-// G11 for the file tools (command.ts judgeWrite). Fails open on any error, the folder's read too. text: the field G9's
-// file form reads (Write, Edit only).
+// Each `key` of the objects in a list (MultiEdit's edits[].new_string); not a list: none.
+const listed = (items: unknown, key: string): unknown[] =>
+  Array.isArray(items) ? items.map(item => (typeof item === 'object' && item !== null ? (item as Record<string, unknown>)[key] : null)) : []
+
+// G11 for the file tools (command.ts judgeWrite). Fails open on any error, the folder's read too. texts: what G9's file
+// form reads, the text each call puts in the file.
 const FILE_TOOLS = [
-  { tool: 'Write', key: 'file_path', text: 'content' },
-  { tool: 'Edit', key: 'file_path', text: 'new_string' },
-  { tool: 'MultiEdit', key: 'file_path', text: null },
-  { tool: 'NotebookEdit', key: 'notebook_path', text: null },
+  { tool: 'Write', key: 'file_path', texts: (fields: Record<string, unknown>) => [fields.content] },
+  { tool: 'Edit', key: 'file_path', texts: (fields: Record<string, unknown>) => [fields.new_string] },
+  { tool: 'MultiEdit', key: 'file_path', texts: (fields: Record<string, unknown>) => listed(fields.edits, 'new_string') },
+  { tool: 'NotebookEdit', key: 'notebook_path', texts: (fields: Record<string, unknown>) => [fields.new_source] },
 ] as const
 const writeVerdict = async ($: EngineInterface, path: string): Promise<string | null> => {
   try {
@@ -101,18 +104,14 @@ const writeVerdict = async ($: EngineInterface, path: string): Promise<string | 
   }
 }
 
-// G9's file form: the text a Write or Edit puts in a file. A relative path is read from the session folder;
-// a path that cannot be resolved (a variable, no folder; a UNC, \\?\ or \\wsl$ path, which resolvePath reads as none) is
-// not Sinter source, so its text hit is refused even inside a checkout: tripwire grade, honest Sinter work sits on a
-// local drive. Fails open on any error: a guard error never blocks a Write.
-const fileVerdict = async ($: EngineInterface, filePath: unknown, text: unknown): Promise<string | null> => {
-  if (typeof filePath !== 'string' || typeof text !== 'string') return null
+// G9's file form (command.ts judgeFileText, as Pi's write and edit): the texts a file tool puts in a file; one not a
+// string is skipped. Fails open on any error, the folder's read too (logged): a guard error never blocks a write.
+const fileVerdict = async ($: EngineInterface, filePath: unknown, texts: unknown[]): Promise<string | null> => {
+  const strings = texts.filter((text): text is string => typeof text === 'string')
+  if (typeof filePath !== 'string' || strings.length === 0) return null
   try {
-    return await dbWriteFile(filePath, text, async raw => {
-      const cwd = absolute(await $.session.cwd())
-      const path = resolvePath(cwd, raw, await home($).catch(() => undefined), (cwd ?? raw).startsWith('/'))
-      return path !== null && (await inSinterSource(path, candidate => $.fs.exists(candidate)))
-    })
+    const exists = (candidate: string) => $.fs.exists(candidate)
+    return await judgeFileText(exists, await $.session.cwd(), await rawHome($).catch(() => undefined), filePath, strings)
   } catch (error) {
     await log($, filePath, error)
     return null
@@ -136,13 +135,11 @@ export const register: Register = (on, options) => {
     return deny ? { deny } : next(e)
   }).catch(($, e, next) => next(e))
 
-  for (const { tool, key, text } of FILE_TOOLS) {
+  for (const { tool, key, texts } of FILE_TOOLS) {
     on('tool.call', { tool }, async ($, e, next) => {
       const fields = e as Record<string, unknown>
       const path = fields[key]
-      const deny =
-        (typeof path === 'string' ? await writeVerdict($, path) : null) ??
-        (text !== null ? await fileVerdict($, path, fields[text]) : null)
+      const deny = (typeof path === 'string' ? await writeVerdict($, path) : null) ?? (await fileVerdict($, path, texts(fields)))
       return deny ? { deny } : next(e)
     }).catch(($, e, next) => next(e))
   }

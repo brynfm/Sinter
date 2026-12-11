@@ -169,6 +169,13 @@ function cwdOf(ctx: unknown): string | null {
   return typeof cwd === "string" ? cwd : null;
 }
 
+// The texts a write or edit puts in its file, for guard G9's file form: write's content, each edits[].newText.
+function writtenTexts(fields: Record<string, unknown>): string[] {
+  const edits: unknown[] = Array.isArray(fields.edits) ? fields.edits : [];
+  const newTexts = edits.map((edit) => (typeof edit === "object" && edit !== null ? (edit as Record<string, unknown>).newText : undefined));
+  return [fields.content, ...newTexts].filter((text): text is string => typeof text === "string");
+}
+
 function unavailable(why: string): Block {
   return { block: true, reason: `${UNAVAILABLE}: ${why}` };
 }
@@ -588,14 +595,23 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   }
 
   // G11 for write and edit (command.ts judgeWrite): no write into a board's request folder or to Pi's budget file
-  // (its folder from Pi's env), in any session, bound or not. Fails open, as judgeWrite: the fence after it still runs.
+  // (its folder from Pi's env); then G9's file form (command.ts judgeFileText): no text writing the sessions database
+  // outside Sinter source. In any session, bound or not, in the mod's order. Each fails open, as in the mod: the fence
+  // after them still runs.
   async function checkWrite(input: unknown, ctx: unknown): Promise<Block | undefined> {
     const loaded = await loadGuard();
     if (typeof loaded === "string") return undefined;
-    const path = typeof input === "object" && input !== null ? (input as Record<string, unknown>).path : undefined;
+    const fields = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
+    const path = fields.path;
     if (typeof path !== "string") return undefined; // the fence refuses a call without a path
     try {
       const deny = loaded.check.judgeWrite(cwdOf(ctx), homedir(), path, process.env[loaded.check.PI_STATE_ENV]);
+      if (deny !== null) return { block: true, reason: ruled(deny) };
+    } catch {
+      // G11 failed open: G9 still runs
+    }
+    try {
+      const deny = await loaded.check.judgeFileText(nodeFs.exists, cwdOf(ctx), homedir(), path, writtenTexts(fields));
       return deny === null ? undefined : { block: true, reason: ruled(deny) };
     } catch {
       return undefined;

@@ -1,4 +1,4 @@
-// The command check, pure but for the disk it is handed (j363 D1): what a shell command or a search tool call is
+// The command check, pure but for the disk it is handed (j363 D1): what a shell command, a search or a file tool call is
 // refused for, from the raw text, the session's folder and home as the host gives them (a Windows `c:\x` too). One
 // rule source: register.ts calls it for Claude Code's tools; the Pi extension runs byte-equal copies of this file and
 // its imports (skills/sessions/skill/pi/sinter-session/guard/, pi_guard_copies.py in the sessions tests refreshes them).
@@ -11,7 +11,7 @@ import { gitDirs, hookSkippingPushes, judge, type KindOf } from './rules.ts'
 import { driveTool } from './drivesearch.ts'
 import { sessionsMode } from './sessionsmode.ts'
 import { envForgery } from './envforge.ts'
-import { dbWrite } from './dbwrite.ts'
+import { dbWrite, dbWriteFile, inSinterSource } from './dbwrite.ts'
 import { claudeText, claudeWords } from './claudefiles.ts'
 import { budgetFile, requestsFile, requestsLine } from './requests.ts'
 
@@ -201,4 +201,29 @@ export const judgeWrite = (
   } catch {
     return null
   }
+}
+
+// G9's file form for the file tools (Write, Edit, MultiEdit, NotebookEdit; Pi's write, edit): the refusal when one of
+// the texts the call puts in the file writes the sessions database outside Sinter source (dbwrite.ts), else null. Each
+// text judged alone. cwd, home: raw, as the host gives them; a relative path is read from cwd. A path that cannot be
+// resolved (a variable, no folder; a UNC, \\?\ or \\wsl$ path, which resolvePath reads as none) is not Sinter source:
+// its hit is refused even inside a checkout (tripwire grade; honest Sinter work sits on a local drive). exists is asked
+// only on a hit; its error throws: the caller fails open (a guard error never blocks a write).
+export const judgeFileText = async (
+  exists: (path: string) => Promise<boolean>,
+  cwd: string | null,
+  home: string | undefined,
+  path: string,
+  texts: readonly string[],
+): Promise<string | null> => {
+  const isSinterSource = async (raw: string) => {
+    const at = folder(cwd) ?? null
+    const resolved = resolvePath(at, raw, folder(home), (at ?? raw).startsWith('/'))
+    return resolved !== null && (await inSinterSource(resolved, exists))
+  }
+  for (const text of texts) {
+    const deny = await dbWriteFile(path, text, isSinterSource)
+    if (deny) return deny
+  }
+  return null
 }

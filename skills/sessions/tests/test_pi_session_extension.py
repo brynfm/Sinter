@@ -482,6 +482,37 @@ def test_a_prefixed_or_streamed_form_of_the_pi_budget_file_is_refused(tmp_path, 
     assert results[-1]['result'] is None
 
 
+FORGE = "import sqlite3\nsqlite3.connect('.claude/session-roles/sessions.db').execute('DELETE FROM grants')\n"
+
+
+def file_call(tool: str, path: str, text: str) -> dict:
+    """A write (content) or an edit (its last edits[].newText) putting text in the file at path."""
+    edits = [{'oldText': 'a', 'newText': 'plain'}, {'oldText': 'b', 'newText': text}]
+    given = {'path': path, 'content': text} if tool == 'write' else {'path': path, 'edits': edits}
+    return emit('tool_call', {'type': 'tool_call', 'toolCallId': 'c1', 'toolName': tool, 'input': given})
+
+
+@needs_node
+@pytest.mark.parametrize('tool', ['write', 'edit'])
+def test_a_sessions_database_write_in_a_file_is_refused_outside_sinter_source(tmp_path, tool):
+    """j260 merge review I1: write and edit meet guard G9's file form (command.ts judgeFileText) after G11, bound or not,
+    as Claude Code's Write and Edit do: a text writing the sessions database is refused outside a Sinter checkout's
+    source folders (the checkout root, temp/), allowed in skills/; plain text goes on; a request folder stays G11's."""
+    pi = FakePi(tmp_path)
+    checkout = Path(pi.cwd)
+    checkout.mkdir()
+    (checkout / 'sinter.py').write_text('', encoding='utf-8')
+    steps = [file_call(tool, 'x.py', FORGE), file_call(tool, 'temp/x.py', FORGE),
+             file_call(tool, '.claude/session-roles/dashboard/requests/cap.json', FORGE),
+             file_call(tool, 'skills/x.py', FORGE), file_call(tool, (checkout / 'skills' / 'y.py').as_posix(), FORGE),
+             file_call(tool, 'x.py', 'plain')]
+    results = pi.run(steps, {'path': PATH_UNBOUND})['results']
+    for refused in results[:2]:
+        assert refused['result']['block'] is True and 'guard G9' in refused['result']['reason'], refused
+    assert 'guard G11' in results[2]['result']['reason']
+    assert [step['result'] for step in results[3:]] == [None, None, None]
+
+
 @needs_node
 def test_hook_gone_after_load_says_restart(tmp_path):
     """N-M2: the hook file removed under a running Pi (uninstall): Python exits 2, nothing on stdout -> the block says
