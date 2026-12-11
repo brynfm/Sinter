@@ -207,7 +207,7 @@ h2 { font-size: var(--font-size-5); }
 h3 { font-size: var(--font-size-4); }
 h4 { font-size: var(--font-size-4); }
 section { padding-top: var(--space-5); }
-p, ul, ol, table { margin: var(--space-3) 0 0; }
+p, ul, ol { margin: var(--space-3) 0 0; }
 ul, ol { padding-left: var(--space-5); }
 li + li { margin-top: var(--space-1); }
 .block.continued > ul:first-child { margin-top: var(--space-1); }
@@ -217,12 +217,6 @@ ul.inline li + li { margin-top: 0; }
 a { color: var(--accent); text-decoration: underline; transition: color 150ms; }
 code { font-family: var(--font-mono); font-size: var(--font-size-2); color: var(--text-strong); }
 .note { color: var(--text-muted); font-weight: var(--weight-regular); }
-table { border-collapse: collapse; font-size: var(--font-size-2); }
-/* Scroll mode: tables wider than the reading column, centred on it. */
-main table { --table-width: min(calc(100vw - 2 * var(--space-6)), 140ch); width: var(--table-width); margin-left: calc(50% - var(--table-width) / 2); }
-th, td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-th { font-weight: var(--weight-regular); color: var(--text-muted); }
-td { font-variant-numeric: tabular-nums; overflow-wrap: break-word; }  /* anywhere would shrink a path column to one letter */
 .slide-title { display: none; }
 .control {
   font: inherit;
@@ -261,7 +255,6 @@ html.slides .slide.current {
 html.slides .slide.current > :first-child { margin-top: 0; }
 html.slides .block.continued > :first-child { margin-top: var(--space-3); }
 html.slides .slide.current:focus-visible { outline: none; box-shadow: none; }
-html.slides main table { width: auto; margin-left: 0; }
 html.slides .slide-title { display: block; color: var(--text-muted); }
 .slide-controls {
   position: fixed;
@@ -326,7 +319,7 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <li>The session team keeps each session on its own part, but it uses more tokens in total than one long chat.</li>
 <li>Plugins do not load in a sandboxed session or on the web, so the guard is missing there.</li>
 </ul>
-<p>The evidence for each check, the measured costs and the limits are in the README, under <a href="../README.md#is-it-worth-installing">Is it worth installing?</a>.</p>
+<p>The evidence for each check, the measured costs and the limits are in the README, under <a href="../README.md#is-it-worth-installing">Is it worth installing</a>.</p>
 </div>
 </section>
 <section id="what-day-one-gives-you">
@@ -344,7 +337,7 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <section id="skills">
 <div class="slide">
 <h2>Skills</h2>
-<p>Every machine gets these. A skill is a written method Claude follows for one kind of work.</p>
+<p>Each machine gets these, except where a note says otherwise. A skill is a written method Claude follows for one kind of work.</p>
 <!-- generated: skills, source: machines/*.json skills, guide/source.md lines -->
 <div class="block" data-source="machines/*.json skills, guide/source.md lines">
 <ul>
@@ -365,7 +358,7 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <p class="slide-title">Skills</p>
 <div class="block continued" data-source="machines/*.json skills, guide/source.md lines">
 <ul>
-<li><code>redesign-page</code>: redesigns a page of a Dash app from a mockup, through one shared set of styles. <span class="note">not on: cloud, linux</span></li>
+<li><code>redesign-page</code>: redesigns a page of a Dash app from a mockup, through one shared set of styles. <span class="note">not on Claude Code on the web or Linux</span></li>
 <li><code>routine</code>: saves a task that repeats as a routine, with a check that proves each run.</li>
 <li><code>security-test</code>: tests a web app you run: attack scans on a local copy only, read-only checks on the live site.</li>
 <li><code>sessions</code>: finds the session that owns a piece of work, passes work between sessions and runs the coordinator.</li>
@@ -382,9 +375,10 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <div class="slide">
 <h2>Where it runs</h2>
 <ul>
-<li>Everything, the session team included: Claude Code in a terminal, in VS Code or in the desktop app&#x27;s Code tab, on Windows, macOS and Linux, and in Coder workspaces.</li>
+<li>Everything, the session team included: Claude Code in a terminal or in VS Code, on Windows, macOS and Linux, and in Coder workspaces.</li>
+<li>The same in the desktop app&#x27;s Code tab, with the board in a browser. One part there is not yet checked.</li>
 <li>Most skills, as a pack: Claude chat and Claude Code on the web. There is no session team there.</li>
-<li>Skills, rules and a small guard: Google Antigravity.</li>
+<li>Most skills and rules, and a small guard not yet checked live: Google Antigravity.</li>
 </ul>
 <p>The full table, with what each place leaves out: the README, <a href="../README.md#where-it-runs">Where it runs</a>.</p>
 </div>
@@ -399,10 +393,6 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <li>Answer its questions one at a time, read the plan it shows, and say yes.</li>
 </ol>
 <p>Step by step, for a machine with no session to run it: <a href="../INSTALL.md">INSTALL.md</a>.</p>
-</div>
-<div class="slide">
-<p class="slide-title">Installing</p>
-<p>An AI agent asked to install Sinter for you follows the rules in <code>README.md</code>, &quot;For an AI agent asked to install Sinter&quot;.</p>
 </div>
 </section>
 <section id="your-session-team">
@@ -421,9 +411,6 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 </ul>
 </div>
 <p>Jobs, decisions and handovers are recorded, so work carries over a restart or a new chat.</p>
-</div>
-<div class="slide">
-<p class="slide-title">Your session team</p>
 <ul>
 <li>New project: in an empty folder, say &quot;new project&quot;. Sinter sets up the coordinator, the board and the core sessions.</li>
 <li>Existing project: run <code>/sessions</code>. It sets the project up and names the sessions to open.</li>
@@ -436,7 +423,7 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <h2>A day&#x27;s work</h2>
 <ol>
 <li>You open the day in the coordinator&#x27;s window: it proposes what to work on and in what order, and you say yes or change it.</li>
-<li>The coordinator clears each session for its tasks. Work the coordinator hands a session starts when <code>sessions.py go</code> says go; what you ask in a session&#x27;s own window goes ahead.</li>
+<li>The coordinator clears each session for its tasks. What you ask in a session&#x27;s own window goes ahead without waiting.</li>
 <li>Sessions work through their tasks, with the checks and reviews described under <a href="#is-it-worth-installing">Is it worth installing</a>.</li>
 <li>Anything only you can decide lands on the board under Needs you. Answer it there or in that session&#x27;s window; the rest of the work carries on.</li>
 <li>When you say the day is done, the coordinator closes it. The roadmap page shows what finished.</li>
@@ -446,7 +433,19 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <section id="project-types">
 <div class="slide">
 <h2>Project types</h2>
-<p>The <code>new-project</code> skill sets a project up from its first day. The <code>stacks</code> skill suggests the languages and tools, grouped by kind of project:</p>
+<p>The <code>new-project</code> skill sets a project up from its first day. The <code>stacks</code> skill suggests the languages and tools, grouped by kind of project. Each is marked with how proven it is:</p>
+<!-- generated: statuses, source: skills/stacks/skill/SKILL.md, Statuses -->
+<div class="block" data-source="skills/stacks/skill/SKILL.md, Statuses">
+<ul>
+<li><code>proven</code>: in real use in one of the user&#x27;s projects for weeks.</li>
+<li><code>tried</code>: used in one project, early or small.</li>
+<li><code>suggested</code>: a default or a contribution no project of the user&#x27;s has used yet.</li>
+<li><code>gap</code>: nothing proven for this need (stacks only).</li>
+</ul>
+</div>
+</div>
+<div class="slide">
+<p class="slide-title">Project types</p>
 <!-- generated: types, source: skills/stacks/skill/INDEX.md, guide/source.md lines -->
 <div class="block" data-source="skills/stacks/skill/INDEX.md, guide/source.md lines">
 <h3>Web</h3>
@@ -480,19 +479,6 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <li><code>dashboard</code> <span class="note">suggested</span>: figures read at a glance, made once or refreshed.</li>
 <li><code>presentation</code> <span class="note">suggested</span>: slides for a meeting or to send.</li>
 <li><code>recurring-report</code> <span class="note">suggested</span>: a report made again on a rhythm, from daily to yearly.</li>
-</ul>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">Project types</p>
-<p>How proven each stack is:</p>
-<!-- generated: statuses, source: skills/stacks/skill/SKILL.md, Statuses -->
-<div class="block" data-source="skills/stacks/skill/SKILL.md, Statuses">
-<ul>
-<li><code>proven</code>: in real use in one of the user&#x27;s projects for weeks.</li>
-<li><code>tried</code>: used in one project, early or small.</li>
-<li><code>suggested</code>: a default or a contribution no project of the user&#x27;s has used yet.</li>
-<li><code>gap</code>: nothing proven for this need (stacks only).</li>
 </ul>
 </div>
 </div>

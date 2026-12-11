@@ -155,19 +155,13 @@ def test_skills_union_sorted_with_missing_on(tmp_path):
     machine(tmp_path, 'cloud', ['alpha'])
     skill_file(tmp_path, 'alpha', '---\r\nname: alpha\r\ndescription: Does a.\r\n---\r\nbody\r\n')
     skill_file(tmp_path, 'zeta', '---\nname: zeta\ndescription: Does z.\n---\nbody\n')
-    assert sources.skills(tmp_path) == [sources.Skill('alpha', 'Does a.', ()), sources.Skill('zeta', 'Does z.', ('cloud',))]
+    assert sources.skills(tmp_path) == [sources.Skill('alpha', ()), sources.Skill('zeta', ('cloud',))]
 
 
-def test_skill_without_description_refused(tmp_path):
-    machine(tmp_path, 'win', ['alpha'])
-    skill_file(tmp_path, 'alpha', '---\nname: alpha\n---\nbody\n')
-    assert 'alpha/skill/SKILL.md' in refusal_of(sources.skills, tmp_path).replace('\\', '/')
-
-
-def test_skill_frontmatter_unreadable_refused(tmp_path):
+def test_skill_without_description_still_listed(tmp_path):
     machine(tmp_path, 'win', ['alpha'])
     skill_file(tmp_path, 'alpha', 'no front matter here\n')
-    assert 'alpha/skill/SKILL.md' in refusal_of(sources.skills, tmp_path).replace('\\', '/')
+    assert sources.skills(tmp_path) == [sources.Skill('alpha', ())]
 
 
 def test_skill_file_missing_refused(tmp_path):
@@ -180,10 +174,9 @@ def test_no_machine_lists_refused(tmp_path):
     assert 'machines' in refusal_of(sources.skills, tmp_path)
 
 
-def test_real_skills_all_described():
+def test_real_skills_sorted():
     found = sources.skills(ROOT)
-    assert [item.name for item in found] == sorted(item.name for item in found)
-    assert all(item.description for item in found)
+    assert found and [item.name for item in found] == sorted(item.name for item in found)
 
 
 INDEX = ('# Stacks index\n\n## web\n\n- [one](stacks/one.md) stack, proven: First: with colon.\n'

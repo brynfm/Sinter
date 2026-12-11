@@ -4,6 +4,7 @@ import ast
 import contextlib
 import html
 import io
+import json
 import re
 import os
 import shutil
@@ -218,10 +219,30 @@ def test_hand_lines_rendered_inline_not_as_prose(folder):
 def test_skills_in_source_order_with_machine_note(tmp_path):
     reordered = FIXTURE.replace(SKILLS_LIST, hand_list(reversed(SKILL_NAMES)))
     folder = copy_of_sinter(tmp_path / 'sinter', reordered)
-    write(folder / 'machines' / 'zz-small.json', '{"system": "zz-small", "skills": ["backup"]}')
+    for machine in ('cloud', 'linux', 'macos'):  # backup left out on three machines
+        path = folder / 'machines' / f'{machine}.json'
+        data = json.loads(path.read_text(encoding='utf-8'))
+        data['skills'] = [name for name in data['skills'] if name != 'backup']
+        write(path, json.dumps(data))
     skills = block_of(guide.generate(folder), 'skills')[1]
     assert re.findall(r'<li><code>([^<]+)</code>:', skills) == SKILL_NAMES
-    assert '<span class="note">not on: zz-small</span></li>' in skills
+    assert '<span class="note">not on Claude Code on the web, Linux or macOS</span></li>' in skills
+
+
+def test_machine_names_for_people():
+    assert guide.machines_phrase(['linux']) == 'Linux'
+    assert guide.machines_phrase(['cloud', 'linux']) == 'Claude Code on the web or Linux'
+    assert guide.machines_phrase(['linux-sandbox', 'macos', 'windows']) == 'sandboxed Linux, macOS or Windows'
+    assert set(guide.MACHINE_NAMES) == {path.stem for path in (ROOT / 'machines').glob('*.json')}
+    page = REAL_PAGE.read_text(encoding='utf-8')
+    assert 'not on:' not in page and not re.search(r'class="note">not on [^<]*\b(cloud|linux|macos|windows)\b', page)
+
+
+def test_machine_without_a_name_refused(folder):
+    write(folder / 'machines' / 'zz-small.json', '{"system": "zz-small", "skills": ["backup"]}')
+    with pytest.raises(Refusal) as caught:
+        guide.generate(folder)
+    assert 'sinterlib/guide.py' in str(caught.value) and 'zz-small' in str(caught.value)
 
 
 def test_slide_split_marker(folder):
@@ -289,6 +310,15 @@ def test_hand_list_missing_refused(tmp_path, name, listed):
     assert f'guide/source.md line {marker_line(source, name)}' in message and 'list' in message
 
 
+@pytest.mark.parametrize('after', ['<!-- slide -->', '## Next section', '<!-- generated: roles -->'])
+@pytest.mark.parametrize('name, listed', [('skills', SKILLS_LIST), ('types', TYPES_LIST)])
+def test_hand_list_run_into_next_line_refused(tmp_path, name, listed, after):
+    source = FIXTURE.replace(listed, listed + '\n' + after)
+    message = refusal_with(tmp_path, source)
+    line = marker_line(source, name) + len(listed.split('\n')) + 1
+    assert f'guide/source.md line {line}' in message and 'A blank line must end the list' in message
+
+
 @pytest.mark.parametrize('name, listed', [('skills', SKILLS_LIST), ('types', TYPES_LIST)])
 def test_hand_list_blank_line_before_list_refused(tmp_path, name, listed):
     source = FIXTURE.replace(listed, '\n' + listed)
@@ -327,7 +357,9 @@ def test_hand_list_unknown_name_refused(tmp_path, name, listed):
     source = FIXTURE.replace(listed, listed + '\n- `no-such-thing`: made up.')
     message = refusal_with(tmp_path, source)
     line = marker_line(source, name) + len(listed.split('\n')) + 1
-    assert f'guide/source.md line {line}' in message and '`no-such-thing`' in message and 'remove it' in message
+    where = 'skills in machines/*.json' if name == 'skills' else 'stacks in skills/stacks/skill/INDEX.md'
+    assert f'guide/source.md line {line}' in message
+    assert f'`no-such-thing` is not one of the {where}: remove its line from guide/source.md' in message
 
 
 def test_self_contained(folder):
@@ -386,6 +418,7 @@ def test_page_css_screenshot_review_rules():
     assert 'h4 { font-size: var(--font-size-4); }' in rules
     assert 'gap: var(--space-1) var(--space-6);' in css  # inline role list: item gap wider than a word gap
     assert 'slide-only' not in css and 'scroll-only' not in css and '.count' not in css  # README tables, counts: gone
+    assert not re.search(r'\b(table|th|td)\b', css)  # no table on the page: no table rules
 
 
 def test_page_script_focus_and_keys():
@@ -650,8 +683,8 @@ def test_source_links_to_readme_and_install_resolve():
 
 # Owner (d182): people read the guide in a few minutes; README holds the depth behind links.
 # Visible words, tags stripped.
-MAX_SECTION_WORDS = 400
-MAX_PAGE_WORDS = 2500
+MAX_SECTION_WORDS = 360  # just above the largest real section (skills, 353 on 2026-12-11)
+MAX_PAGE_WORDS = 2000
 
 
 def visible_words(fragment: str) -> int:

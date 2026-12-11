@@ -1,5 +1,5 @@
 """Source collectors of the guide page (spec docs/2026-12-11-j454-guide-page-design.md, "Sources"): read the README
-intro, machine skill lists, SKILL.md descriptions, the stacks INDEX, core roles and design tokens into plain data.
+intro, machine skill lists, the stacks INDEX, core roles and design tokens into plain data.
 Every read normalises CRLF to LF; a missing or unreadable source -> Refusal naming file + heading/line. Order is
 source order or sorted, never set iteration. Rendering lives in guide_markdown / the page builder."""
 import ast
@@ -8,7 +8,6 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import chat_pack
 from .config import Refusal
 from .guide_markdown import slug
 
@@ -143,7 +142,6 @@ def core_roles(sinter: Path) -> list[str]:
 @dataclass(frozen=True)
 class Skill:
     name: str
-    description: str
     missing_on: tuple[str, ...]
 
 
@@ -164,14 +162,15 @@ def skills(sinter: Path) -> list[Skill]:
     found = []
     for name in sorted(set().union(*lists.values())):
         path = sinter / 'skills' / name / 'skill' / 'SKILL.md'
-        hint = f'Add skills/{name}/skill/SKILL.md or drop "{name}" from the machine lists.'
-        front = chat_pack.frontmatter(read_text(path, hint), strict=False)
-        if not front or not front.get('description'):
-            raise Refusal(f'skills/{name}/skill/SKILL.md has no readable flat frontmatter with a description. '
-                          f'The guide shows that description: fix the file.')
+        read_text(path, f'Add skills/{name}/skill/SKILL.md or drop "{name}" from the machine lists.')  # must exist
         missing = tuple(sorted(machine for machine, listed in lists.items() if name not in listed))
-        found.append(Skill(name, front['description'], missing))
+        found.append(Skill(name, missing))
     return found
+
+
+def machine_ids(sinter: Path) -> list[str]:
+    """The machine list ids (machines/<id>.json), sorted."""
+    return sorted(path.stem for path in (sinter / 'machines').glob('*.json'))
 
 
 @dataclass(frozen=True)

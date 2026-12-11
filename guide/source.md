@@ -14,7 +14,7 @@ Sinter is for people who run Claude Code on real projects and want work proven b
 - The session team keeps each session on its own part, but it uses more tokens in total than one long chat.
 - Plugins do not load in a sandboxed session or on the web, so the guard is missing there.
 
-The evidence for each check, the measured costs and the limits are in the README, under [Is it worth installing?](../README.md#is-it-worth-installing).
+The evidence for each check, the measured costs and the limits are in the README, under [Is it worth installing](../README.md#is-it-worth-installing).
 
 ## What day one gives you
 
@@ -26,7 +26,7 @@ The evidence for each check, the measured costs and the limits are in the README
 
 ## Skills
 
-Every machine gets these. A skill is a written method Claude follows for one kind of work.
+Each machine gets these, except where a note says otherwise. A skill is a written method Claude follows for one kind of work.
 
 <!-- generated: skills -->
 - `backup`: finds what a project could lose, plans its backup and proves a restore works.
@@ -51,9 +51,10 @@ Every machine gets these. A skill is a written method Claude follows for one kin
 
 ## Where it runs
 
-- Everything, the session team included: Claude Code in a terminal, in VS Code or in the desktop app's Code tab, on Windows, macOS and Linux, and in Coder workspaces.
+- Everything, the session team included: Claude Code in a terminal or in VS Code, on Windows, macOS and Linux, and in Coder workspaces.
+- The same in the desktop app's Code tab, with the board in a browser. One part there is not yet checked.
 - Most skills, as a pack: Claude chat and Claude Code on the web. There is no session team there.
-- Skills, rules and a small guard: Google Antigravity.
+- Most skills and rules, and a small guard not yet checked live: Google Antigravity.
 
 The full table, with what each place leaves out: the README, [Where it runs](../README.md#where-it-runs).
 
@@ -66,10 +67,6 @@ The full table, with what each place leaves out: the README, [Where it runs](../
 
 Step by step, for a machine with no session to run it: [INSTALL.md](../INSTALL.md).
 
-<!-- slide -->
-
-An AI agent asked to install Sinter for you follows the rules in `README.md`, "For an AI agent asked to install Sinter".
-
 ## Your session team
 
 A session is one Claude Code conversation. With Sinter, a project runs as a set of them, one per part, and the coordinator passes work between them.
@@ -80,8 +77,6 @@ The core roles:
 
 Jobs, decisions and handovers are recorded, so work carries over a restart or a new chat.
 
-<!-- slide -->
-
 - New project: in an empty folder, say "new project". Sinter sets up the coordinator, the board and the core sessions.
 - Existing project: run `/sessions`. It sets the project up and names the sessions to open.
 - The board sits in VS Code's side bar and shows each session, what it is doing and what needs you. Without VS Code, it opens in a browser.
@@ -89,14 +84,18 @@ Jobs, decisions and handovers are recorded, so work carries over a restart or a 
 ## A day's work
 
 1. You open the day in the coordinator's window: it proposes what to work on and in what order, and you say yes or change it.
-1. The coordinator clears each session for its tasks. Work the coordinator hands a session starts when `sessions.py go` says go; what you ask in a session's own window goes ahead.
+1. The coordinator clears each session for its tasks. What you ask in a session's own window goes ahead without waiting.
 1. Sessions work through their tasks, with the checks and reviews described under [Is it worth installing](#is-it-worth-installing).
 1. Anything only you can decide lands on the board under Needs you. Answer it there or in that session's window; the rest of the work carries on.
 1. When you say the day is done, the coordinator closes it. The roadmap page shows what finished.
 
 ## Project types
 
-The `new-project` skill sets a project up from its first day. The `stacks` skill suggests the languages and tools, grouped by kind of project:
+The `new-project` skill sets a project up from its first day. The `stacks` skill suggests the languages and tools, grouped by kind of project. Each is marked with how proven it is:
+
+<!-- generated: statuses -->
+
+<!-- slide -->
 
 <!-- generated: types -->
 - `local-data-web-app`: a small data app with charts and tables that runs on your own machine.
@@ -108,12 +107,6 @@ The `new-project` skill sets a project up from its first day. The `stacks` skill
 - `dashboard`: figures read at a glance, made once or refreshed.
 - `presentation`: slides for a meeting or to send.
 - `recurring-report`: a report made again on a rhythm, from daily to yearly.
-
-<!-- slide -->
-
-How proven each stack is:
-
-<!-- generated: statuses -->
 
 ## Use cases
 

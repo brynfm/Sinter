@@ -46,21 +46,36 @@ def _roles(sinter: Path) -> tuple[str, str]:
 
 
 HandList = list[tuple[int, str]]  # (source.md line number, line) of a block's hand list; empty for other blocks
+# machines/*.json id -> the name a person knows it by (the skills note: "not on Claude Code on the web or Linux").
+MACHINE_NAMES: dict[str, str] = {
+    'cloud': 'Claude Code on the web',
+    'linux': 'Linux',
+    'linux-sandbox': 'sandboxed Linux',
+    'macos': 'macOS',
+    'windows': 'Windows',
+}
 
 
-def _hand_lines(block: str, marker: int, items: HandList, names: list[str], kind: str) -> dict[str, str]:
-    """name -> rendered hand line; every source name has exactly one line, every line a source name."""
+def machines_phrase(ids: list[str]) -> str:
+    """Machine ids -> "A", "A or B", "A, B or C" in MACHINE_NAMES words."""
+    names = [MACHINE_NAMES[machine] for machine in ids]
+    return names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' or ' + names[-1]
+
+
+def _hand_lines(block: str, marker: int, items: HandList, names: list[str], kind: str, where: str) -> dict[str, str]:
+    """name -> rendered hand line; every source name has exactly one line, every line a source name. `kind` = one item
+    ("skill"), `where` = its source as "<kind>s in <file>"."""
     found: dict[str, str] = {}
     for number, line in items:
         match = HAND_ITEM.fullmatch(line.rstrip())
         if not match:
             raise Refusal(f'{SOURCE} line {number}: "{line.strip()[:80]}" is not "- `name`: line" in the {block} list. '
-                          f'Write each {kind} on one line in that shape.')
+                          f'Write each {kind} on one line in that shape; a blank line ends the list.')
         name, text = match.groups()
         if name in found:
             raise Refusal(f'{SOURCE} line {number}: a second line for `{name}` in the {block} list. Remove one.')
         if name not in names:
-            raise Refusal(f'{SOURCE} line {number}: `{name}` is not a {kind} Sinter has; remove it.')
+            raise Refusal(f'{SOURCE} line {number}: `{name}` is not one of the {where}: remove its line from {SOURCE}.')
         found[name] = inline(text, SOURCE, '', number)
     for name in names:
         if name not in found:
@@ -70,19 +85,24 @@ def _hand_lines(block: str, marker: int, items: HandList, names: list[str], kind
 
 
 def _skills(sinter: Path, marker: int, items: HandList) -> tuple[str, str]:
+    unnamed = [machine for machine in sources.machine_ids(sinter) if machine not in MACHINE_NAMES]
+    if unnamed:
+        raise Refusal(f'machines/{unnamed[0]}.json: the machine id "{unnamed[0]}" has no name for people in '
+                      f'MACHINE_NAMES in sinterlib/guide.py. Add one there.')
     found = sources.skills(sinter)
-    lines = _hand_lines('skills', marker, items, [skill.name for skill in found], 'skill on a machine list')
+    lines = _hand_lines('skills', marker, items, [skill.name for skill in found], 'skill', 'skills in machines/*.json')
     rows = []
     for skill in found:
-        note = f' <span class="note">not on: {html.escape(", ".join(skill.missing_on))}</span>' if skill.missing_on else ''
+        note = f' <span class="note">not on {html.escape(machines_phrase(list(skill.missing_on)))}</span>' \
+            if skill.missing_on else ''
         rows.append(f'<li><code>{html.escape(skill.name)}</code>: {lines[skill.name]}{note}</li>')
     return f'machines/*.json skills, {SOURCE} lines', '\n'.join(['<ul>', *rows, '</ul>'])
 
 
 def _types(sinter: Path, marker: int, items: HandList) -> tuple[str, str]:
     areas = sources.stack_areas(sinter)
-    lines = _hand_lines('types', marker, items, [stack.name for area in areas for stack in area.stacks],
-                        f'stack in {(sources.STACKS_DIR / "INDEX.md").as_posix()}')
+    lines = _hand_lines('types', marker, items, [stack.name for area in areas for stack in area.stacks], 'stack',
+                        f'stacks in {(sources.STACKS_DIR / "INDEX.md").as_posix()}')
     rows = []
     for area in areas:
         if not area.stacks:
@@ -219,6 +239,10 @@ def _parse(sinter: Path) -> tuple[str, list[_Section]]:
                     raise Refusal(f'{SOURCE} line {number}: <!-- generated: {name} --> needs its hand list on the next '
                                   f'line, one "- `name`: line" each, no blank line between. Add the list.')
                 while index < len(lines) and lines[index].strip():  # to a blank line or the end
+                    following = lines[index].strip()
+                    if lines[index].startswith('#') or SLIDE.fullmatch(following) or GENERATED.fullmatch(following):
+                        raise Refusal(f'{SOURCE} line {index + 1}: the {name} list runs into "{following}". A blank '
+                                      f'line must end the list: add one before that line.')
                     items.append((index + 1, lines[index]))
                     index += 1
             sections[-1].add_block(name, sinter, number, items)
