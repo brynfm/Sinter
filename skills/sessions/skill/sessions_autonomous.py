@@ -93,7 +93,8 @@ def run_mode(root: Path, env: Mapping[str, str], now: datetime, action: str | No
         installed = install_hook(project)
         if installed == 'foreign':
             print(f'{hook_file(project).as_posix()} is not ours: kept, and no push scan installed. To chain the scan, '
-                  f'put these lines in it right after its shebang line (#!/bin/sh), as they are:\n{chain_line(project)}')
+                  f'put these lines in it right after its shebang line (#!/bin/sh), as they are, then switch mode '
+                  f'autonomous again:\n{chain_line(project)}')
         elif installed == 'shared':
             print(f'{hooks.as_posix()} is shared by other repos: nothing written there, and no push scan installed. To '
                   f'run the scan here, put these lines in {hook_file(project).as_posix()} right after its shebang line '

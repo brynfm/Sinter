@@ -9,7 +9,7 @@ import sessions
 import sessions_claude_md as auto
 import sessions_files
 import sessions_store as store
-from helpers import NOW, SID_C, START, cli, coordinated, coordinator_file, crew, git_project, me, project
+from helpers import NOW, SID_C, START, cli, coordinated, coordinator_file, crew, git, git_project, me, project
 
 HEADING = '## Decisions: autonomous project'
 TEMPLATE = f'{HEADING}\n\n- One rule.\n\n### Sub\n\n- Another rule.\n'
@@ -177,6 +177,34 @@ def test_mode_writes_the_shipped_template_and_attended_removes_it(here, capsys):
     assert capsys.readouterr().out == 'mode: attended\n'
     assert (folder / 'CLAUDE.md').read_bytes() == original
 
+
+
+def test_mode_with_a_shared_hooks_folder_prints_the_lines_and_writes_nothing_there(here, capsys):
+    """W1 N2: run_mode's `shared` branch: the guarded lines and the rerun step printed, nothing written there."""
+    root, folder = here
+    shared = root / 'shared-hooks'
+    shared.mkdir()
+    git(folder, 'config', 'core.hooksPath', shared.as_posix())
+    assert cli(root, 'mode', 'autonomous') == 0
+    out = capsys.readouterr().out
+    assert out.startswith(f'{shared.resolve().as_posix()} is shared by other repos: nothing written there, and no '
+                          'push scan installed.')
+    assert f'then switch mode autonomous again:\n{auto.chain_line(folder)}\n' in out
+    assert 'mode: autonomous (no push scan)' in out
+    assert list(shared.iterdir()) == [] and not (folder / '.git' / 'sinter-hooks').exists()
+
+
+def test_mode_with_a_foreign_hook_says_to_switch_again_after_adding_the_lines(here, capsys):
+    """W1 N1: lines pasted where no side shim was written fail every push until the switch runs again."""
+    root, folder = here
+    hook = folder / '.git' / 'hooks' / 'pre-push'
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_bytes(b'#!/usr/bin/env python3\nprint("theirs")\n')
+    assert cli(root, 'mode', 'autonomous') == 0
+    out = capsys.readouterr().out
+    assert out.startswith(f'{hook.as_posix()} is not ours: kept, and no push scan installed.')
+    assert f'as they are, then switch mode autonomous again:\n{auto.chain_line(folder)}\n' in out
+    assert hook.read_bytes() == b'#!/usr/bin/env python3\nprint("theirs")\n'
 
 def test_shipped_template_starts_with_the_heading_and_names_no_person():
     text = auto.template_text()
