@@ -5,12 +5,13 @@ Commands: `index` (merged index, exit 0 whatever the organisation folder holds),
 unknown or bad name). Stdlib only, Python 3.10; runs alone from the installed skill folder. Reads only: nothing from
 the organisation folder is imported or run; the one file it may ever write is <config>/sinter/stacks.json.
 """
+import errno
 import json
 import os
 import re
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # an installed skill folder stays as installed
@@ -25,6 +26,7 @@ LIST_NAME = 'stacks.json'  # in the state folder: {"org": "<folder>"}
 ORG_FILE = 'org.json'  # in the organisation folder: {"name": "<label>", "hide": ["<shipped name>", ...]}
 MAX_ENTRY_BYTES = 256 * 1024
 NAME = re.compile(r'[a-z0-9-]+')
+CONTROL = re.compile(r'[\x00-\x1f\x7f]')  # stripped from organisation text a terminal shows
 INDEX_LINE = re.compile(r'- \[([a-z0-9-]+)\]\((stacks|pieces)/([a-z0-9-]+)\.md\) (stack|piece), ([a-z]+): (.*)')
 MISSING_NOTE = 'organisation folder not on this machine'
 COLLAPSED = '{count} organisation entries fail check: run stacks.py check'
@@ -110,19 +112,46 @@ def _listed_folder(env: Mapping[str, str]) -> tuple[Path | None, str | None, lis
     return folder, value, []
 
 
-def find_source(env: Mapping[str, str]) -> tuple[Source | None, list[str]]:
-    """The organisation source in force and warnings about the ones set but unusable. Env beats the machine list."""
+def _error_name(error: OSError) -> str:
+    return errno.errorcode.get(error.errno, type(error).__name__) if error.errno else type(error).__name__
+
+
+def unusable(folder: Path, env: Mapping[str, str]) -> str | None:
+    """Why a configured folder cannot be read now: refused, or unreachable (an OSError such as a stale network
+    mount). None = usable; a missing folder is usable (header note, not a warning)."""
+    try:
+        reason = refused(folder, env)
+        folder.is_dir()  # reachability probe: EIO, ESTALE, EACCES raise here on 3.10-3.13
+    except OSError as error:
+        return f'unreachable ({_error_name(error)})'
+    return reason
+
+
+def find_source(env: Mapping[str, str], check: bool = False) -> tuple[Source | None, list[str]]:
+    """The organisation source in force and warnings about the ones set but unusable. Env beats the machine list.
+    An env value that is not a path, or (check=True) is refused or unreachable -> one warning, then the machine list
+    applies when set: one rule for every unusable env value."""
     warnings = []
     listed, listed_text, list_warnings = _listed_folder(env)
     value = env.get(ORG_ENV, '')
     if value.strip():
         folder = expand(value)
-        if folder is not None:
+        reason = unusable(folder, env) if folder is not None and check else None
+        if folder is None:
+            warnings.append(f'{ORG_ENV} {value!r} is not an absolute or ~/ path: ignored')
+        elif reason:
+            warnings.append(f'organisation folder {folder.as_posix()} ({ENV_SOURCE}) ignored: {reason}')
+        else:
             ignored = listed.as_posix() if listed else listed_text
             return Source(ENV_SOURCE, folder, ignored), warnings
-        warnings.append(f'{ORG_ENV} {value!r} is not an absolute or ~/ path: ignored')
     warnings.extend(list_warnings)
-    return (Source(LIST_SOURCE, listed) if listed else None), warnings
+    if listed is None:
+        return None, warnings
+    reason = unusable(listed, env) if check else None
+    if reason:
+        warnings.append(f'organisation folder {listed.as_posix()} ({LIST_SOURCE}) ignored: {reason}')
+        return None, warnings
+    return Source(LIST_SOURCE, listed), warnings
 
 
 def org_source(env: Mapping[str, str]) -> Source | None:
@@ -164,21 +193,27 @@ def shipped_entries() -> tuple[list[Entry], list[str]]:
     return entries, realms
 
 
-def read_org_file(folder: Path) -> tuple[str, list[str], list[str]]:
-    """Label, hide list, warnings. Absent org.json = folder name, no hides; invalid = warning, the same."""
-    label, path = folder.name, folder / ORG_FILE
-    if not path.exists():
-        return label, [], []
+def clean(text: str, cap: int) -> str:
+    """One line, no control characters, at most `cap` characters."""
+    return CONTROL.sub('', ' '.join(text.split()))[:cap].rstrip()
+
+
+def read_org_file(folder: Path, cap: int) -> tuple[str, list[str], list[str]]:
+    """Label (cleaned, capped at `cap`), hide list, warnings. Absent org.json = folder name, no hides; invalid =
+    warning, the same."""
+    label, path = clean(folder.name, cap), folder / ORG_FILE
     try:
         data = json.loads(read_text(path))
+    except FileNotFoundError:
+        return label, [], []
     except (OSError, UnicodeDecodeError, ValueError, TooLarge) as error:
         return label, [], [f'{path.as_posix()} unreadable ({type(error).__name__}): no hides, entries still listed']
     if not isinstance(data, dict):
         return label, [], [f'{path.as_posix()} is not an object: no hides, entries still listed']
     warnings = []
     name = data.get('name')
-    if isinstance(name, str) and name.strip():
-        label = ' '.join(name.split())
+    if isinstance(name, str) and clean(name, cap):
+        label = clean(name, cap)
     elif name is not None:
         warnings.append(f'{path.as_posix()} name is not text: label is the folder name')
     hide = data.get('hide', [])
@@ -235,45 +270,62 @@ def org_entries(folder: Path, taken: set[str], cap: int) -> tuple[list[Entry], l
                 seen.add(name)
                 if stacks_rules.structural_problems(fields, body, stem, kind_folder):
                     failing += 1
-                description = ' '.join(fields['description'].split())[:cap].rstrip()
-                entries.append(Entry(name, kind, fields['realm'], fields.get('status') or 'no status', description,
-                                     path, True))
+                status = clean(fields.get('status', ''), cap) or 'no status'
+                entries.append(Entry(name, kind, fields['realm'], status, clean(fields['description'], cap), path,
+                                     True))
     if failing:
         warnings.append(COLLAPSED.format(count=failing))
     return entries, warnings
 
 
-def _org_state(env: Mapping[str, str]):
-    """Shipped entries, realm order, and the organisation's: (shipped, realms, source, label, hidden, org entries,
-    warnings, note). Refused folder -> source None with one warning."""
+@dataclass
+class OrgState:
+    """Shipped entries and realm order, and what the organisation source adds. source None = shipped only."""
+    shipped: list[Entry]
+    realms: list[str]
+    source: Source | None = None
+    label: str | None = None
+    hidden: set[str] = field(default_factory=set)
+    entries: list[Entry] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    note: str | None = None
+
+    @property
+    def visible(self) -> list[Entry]:
+        return [entry for entry in self.shipped if entry.name not in self.hidden] + self.entries
+
+
+def org_state(env: Mapping[str, str]) -> OrgState:
+    """Shipped entries merged with the usable organisation source. Any OSError reading the folder -> one warning,
+    shipped only: an organisation problem never stops the index."""
     shipped, realms = shipped_entries()
-    source, warnings = find_source(env)
-    label, hidden, entries, note = None, set(), [], None
+    source, warnings = find_source(env, check=True)
+    state = OrgState(shipped, realms, warnings=warnings)
     if source is None:
-        return shipped, realms, None, label, hidden, entries, warnings, note
-    reason = refused(source.folder, env)
-    if reason:
-        warnings.append(f'organisation folder {source.folder.as_posix()} ({source.kind}) ignored: {reason}')
-        return shipped, realms, None, label, hidden, entries, warnings, note
-    if not source.folder.is_dir():
-        return shipped, realms, source, label, hidden, entries, warnings, MISSING_NOTE
-    label, hide, org_warnings = read_org_file(source.folder)
-    warnings.extend(org_warnings)
-    names = {entry.name for entry in shipped}
-    for name in hide:
-        if name not in names:
-            warnings.append(f'{ORG_FILE} hides {name!r}: no shipped entry has that name')
-    hidden = set(hide) & names
-    cap = max((len(entry.description) for entry in shipped), default=0)
-    entries, entry_warnings = org_entries(source.folder, names, cap)
-    warnings.extend(entry_warnings)
-    return shipped, realms, source, label, hidden, entries, warnings, note
+        return state
+    try:
+        if not source.folder.is_dir():
+            state.source, state.note = source, MISSING_NOTE
+            return state
+        cap = max((len(entry.description) for entry in shipped), default=0)
+        label, hide, org_warnings = read_org_file(source.folder, cap)
+        names = {entry.name for entry in shipped}
+        hide_warnings = [f'{ORG_FILE} hides {name!r}: no shipped entry has that name'
+                         for name in hide if name not in names]
+        entries, entry_warnings = org_entries(source.folder, names, cap)
+    except OSError as error:
+        warnings.append(f'organisation folder {source.folder.as_posix()} ({source.kind}) ignored: '
+                        f'unreachable ({_error_name(error)})')
+        return state
+    state.source, state.label, state.hidden, state.entries = source, label, set(hide) & names, entries
+    warnings.extend(org_warnings + hide_warnings + entry_warnings)
+    return state
 
 
 def load(env: Mapping[str, str]) -> tuple[list[Entry], set[str], list[str], Source | None, str | None]:
     """(visible entries: shipped in INDEX.md order then organisation, hidden shipped names, warnings, source, note)."""
-    shipped, _, source, _, hidden, entries, warnings, note = _org_state(env)
-    return [entry for entry in shipped if entry.name not in hidden] + entries, hidden, warnings, source, note
+    state = org_state(env)
+    return state.visible, state.hidden, state.warnings, state.source, state.note
 
 
 def entry_line(entry: Entry) -> str:
@@ -297,16 +349,15 @@ def _header(source: Source | None, label: str | None, hidden: set[str], note: st
 
 
 def index_text(env: Mapping[str, str]) -> str:
-    shipped, realms, source, label, hidden, entries, warnings, note = _org_state(env)
-    visible = [entry for entry in shipped if entry.name not in hidden] + entries
-    order = realms + sorted(stacks_rules.REALMS - set(realms))
-    lines = [_header(source, label, hidden, note)]
+    state = org_state(env)
+    order = state.realms + sorted(stacks_rules.REALMS - set(state.realms))
+    lines = [_header(state.source, state.label, state.hidden, state.note)]
     for realm in order:
-        in_realm = [entry_line(entry) for entry in visible if entry.realm == realm]
+        in_realm = [entry_line(entry) for entry in state.visible if entry.realm == realm]
         if in_realm:
             lines += ['', f'## {realm}', '', *in_realm]
-    if warnings:
-        lines += ['', *(f'warning: {warning}' for warning in warnings)]
+    if state.warnings:
+        lines += ['', *(f'warning: {warning}' for warning in state.warnings)]
     return '\n'.join(lines) + '\n'
 
 
@@ -314,15 +365,15 @@ def show(name: str, env: Mapping[str, str]) -> tuple[int, str, str]:
     """(exit, stdout, stderr) for one entry by name: organisation or shipped, a hidden shipped one with a note."""
     if not NAME.fullmatch(name):
         return 2, '', f'stacks.py: {name!r} is not an entry name (a-z, 0-9, -)\n'
-    shipped, _, source, label, hidden, entries, _, _ = _org_state(env)
-    found = next((entry for entry in [*entries, *shipped] if entry.name == name), None)
+    state = org_state(env)
+    found = next((entry for entry in [*state.entries, *state.shipped] if entry.name == name), None)
     if found is None:
         return 2, '', f'stacks.py: no entry named {name!r}: run stacks.py index\n'
     try:
         text = read_text(found.path)
     except (OSError, UnicodeDecodeError, TooLarge) as error:
         return 2, '', f'stacks.py: {name} unreadable ({type(error).__name__})\n'
-    note = f'hidden by {label}\n' if name in hidden else ''
+    note = f'hidden by {state.label}\n' if name in state.hidden else ''
     return 0, text, note
 
 

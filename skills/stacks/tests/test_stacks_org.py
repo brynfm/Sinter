@@ -1,7 +1,9 @@
 """stacks.py: shipped stacks merged with one organisation folder; `index` and `show` (spec
 docs/2026-12-11-j460-org-stacks-design.md). Confined: temp config, temp home, temp org folders, env var cleared."""
+import errno
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -189,9 +191,13 @@ def test_hidden_shipped_absent_and_org_marked(tmp_path, monkeypatch):
     org_line = '- [org-hosting](org:pieces/org-hosting.md) piece, org, tried: An example piece.'
     assert org_line in lines
     position = lines.index(org_line)
-    assert lines[position - 1].startswith('- [typescript-web]') and lines[position + 2] == '## desktop'
-    assert entry_lines(text) == [line for line in SHIPPED_LINES if '[vercel]' not in line][:16] + [org_line] + \
-        [line for line in SHIPPED_LINES if '[vercel]' not in line][16:]
+    web_and_after = SHIPPED_TEXT.split('\n## web\n', 1)[1].split('\n## ', 1)
+    web = [line for line in web_and_after[0].splitlines() if line.startswith('- [') and '[vercel]' not in line]
+    next_heading = '## ' + web_and_after[1].splitlines()[0]
+    assert lines[position - 1] == web[-1] and lines[position + 2] == next_heading
+    kept = [line for line in SHIPPED_LINES if '[vercel]' not in line]
+    cut = kept.index(web[-1]) + 1
+    assert entry_lines(text) == kept[:cut] + [org_line] + kept[cut:]
     assert len(warnings(text)) == 1 and 'no-such-entry' in warnings(text)[0]
     hidden = stacks.load(os.environ)[1]
     assert hidden == {'vercel'}
@@ -253,6 +259,66 @@ def test_bounds(tmp_path, monkeypatch):
     monkeypatch.setenv(ENV, str(escaping))
     text = index()
     assert 'org:pieces/evil.md' not in text and any('evil.md' in line for line in warnings(text))
+
+
+def test_entry_file_linking_outside_is_skipped(tmp_path, monkeypatch):
+    folder = org(tmp_path / 'org')
+    put(folder, 'pieces', 'kept-one')
+    outside = tmp_path / 'evil.md'
+    outside.write_bytes(piece('evil').encode('utf-8'))
+    try:
+        os.symlink(outside, folder / 'pieces' / 'evil.md')
+    except OSError:
+        pytest.skip('file symlinks need rights here (a junction cannot link a file)')
+    monkeypatch.setenv(ENV, str(folder))
+    text = index()
+    assert 'org:pieces/kept-one.md' in text and 'org:pieces/evil.md' not in text
+    assert len(warnings(text)) == 1 and 'evil.md' in warnings(text)[0]
+
+
+def test_org_folder_os_error_is_one_warning(tmp_path, monkeypatch, capsys):
+    folder = org(tmp_path / 'org', hide=['vercel'])
+    put(folder, 'pieces', 'io-one')
+    monkeypatch.setenv(ENV, str(folder))
+    for method in ('is_dir', 'resolve'):  # a stale or unmounted network folder: EIO from stat or resolve
+        original = getattr(Path, method)
+
+        def failing(self, *args, _original=original, **kwargs):
+            if self == folder:
+                raise OSError(errno.EIO, 'Input/output error')
+            return _original(self, *args, **kwargs)
+        monkeypatch.setattr(Path, method, failing)
+        assert stacks.main(['index']) == 0, method
+        text = capsys.readouterr().out
+        assert entry_lines(text) == SHIPPED_LINES, method
+        assert len(warnings(text)) == 1 and folder.as_posix() in warnings(text)[0], method
+        monkeypatch.setattr(Path, method, original)
+
+
+def test_unusable_env_falls_back_to_machine_list(tmp_path, monkeypatch, config):
+    listed = org(tmp_path / 'listed')
+    put(listed, 'pieces', 'listed-one')
+    machine_list(config, str(listed))
+    inside = org(config / 'inside')
+    put(inside, 'pieces', 'inside-one')
+    for value, shown in (('relative/org', 'relative/org'), (str(inside), inside.as_posix())):
+        monkeypatch.setenv(ENV, value)
+        text = index()
+        assert 'org:pieces/listed-one.md' in text and 'inside-one' not in text, value
+        assert '(machine list, ' in text.splitlines()[0], value
+        assert len(warnings(text)) == 1 and shown in warnings(text)[0], value
+
+
+def test_label_capped_and_control_characters_stripped(tmp_path, monkeypatch):
+    folder = org(tmp_path / 'org', label='\x1b[1m' + 'L' * (LONGEST + 100), hide=['vercel'])
+    put(folder, 'pieces', 'esc-one', piece('esc-one', description='Red \x1b[31mtext\x07 here.\x7f'))
+    monkeypatch.setenv(ENV, str(folder))
+    text = index()
+    label = re.search(r'organisation "(.*)" \(', text.splitlines()[0]).group(1)
+    assert len(label) == LONGEST and label.startswith('[1mL')
+    assert '- [esc-one](org:pieces/esc-one.md) piece, org, suggested: Red [31mtext here.' in text.splitlines()
+    assert not re.search('[\x00-\x08\x0b-\x1f\x7f]', text)
+    assert stacks.show('vercel', os.environ)[2] == f'hidden by {label}\n'
 
 
 def test_vanishing_file_is_warning(tmp_path, monkeypatch):
