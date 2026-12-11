@@ -73,7 +73,7 @@ def names_lists(*names):
 @pytest.mark.parametrize('name', [
     'quillon.ashby@example.com',  # outside the name charset
     'Customer ' + 'x' * 70,  # past COLUMN_NAME_CHARS
-    'Ref 0412345678',  # a digit run past NAME_MAX_DIGIT_RUN
+    'Ref 0412345678',  # a digit run past NAME_MAX_DIGITS
     'twelve High Street Lower Townsville by the old mill',  # past NAME_MAX_WORDS
     'Name\nQuillon',  # a control character
 ])
