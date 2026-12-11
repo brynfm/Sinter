@@ -1,6 +1,8 @@
 """j454 task 3: the guide page (sinterlib/guide.py, guide_page.py) and `sinter.py guide`. Every test works on a tmp copy
 of the sources the page reads, with a fixture guide/source.md; no real browser (opener injected or webbrowser faked)."""
+import ast
 import contextlib
+import html
 import io
 import re
 import os
@@ -13,8 +15,9 @@ from pathlib import Path
 import pytest
 
 from helpers import ROOT, installer
-from sinterlib import config, guide, guide_page
+from sinterlib import config, guide, guide_page, guide_sources
 from sinterlib.config import Refusal
+from sinterlib.guide_markdown import slug
 
 COPIED = ('README.md', 'INSTALL.md', 'AGENTS.md', 'mods/README.md', 'skills/stacks/skill/INDEX.md',
           'skills/stacks/skill/SKILL.md', 'skills/sessions/skill/sessions_base.py',
@@ -438,3 +441,121 @@ def test_cli_guide_before_install_context(folder, monkeypatch):
     assert code == 0 and out.getvalue() == str(page) + '\n'
     assert calls == [(page.as_uri(), str(page) + '\n')]  # the path printed before the browser opens
     assert main(folder, '--write')[0] == 0 and main(folder, '--check')[0] == 0
+
+
+# j454 task 4: the real guide/source.md and the committed page, read-only.
+REAL_PAGE = ROOT / 'guide' / 'index.html'
+REAL_SOURCE = ROOT / 'guide' / 'source.md'
+NUMBER_WORDS = re.compile(r'\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|'
+                          r'sixteen|seventeen|eighteen|nineteen|twenty|dozen|hundred|thousand|twice)\b', re.I)
+CODE_SPAN = re.compile(r'`([^`]+)`')
+SCRIPT_COMMAND = re.compile(r'(?:python3? )?(sinter|sessions)\.py (\S+)')
+
+
+def real_sections() -> set[str]:
+    return {line[3:] for line in REAL_SOURCE.read_text(encoding='utf-8').splitlines() if line.startswith('## ')}
+
+
+def heading_texts(page: str) -> set[str]:
+    return {re.sub(r'<[^>]+>', '', inner) for inner in re.findall(r'<h[234][^>]*>(.*?)</h[234]>', page)}
+
+
+def sessions_commands() -> set[str]:
+    """Top-level sessions.py commands: `commands.add_parser('<name>'` in sessions.py and sessions_*.py, by AST."""
+    names = set()
+    for path in (ROOT / 'skills' / 'sessions' / 'skill').glob('sessions*.py'):
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'add_parser'
+                    and isinstance(node.func.value, ast.Name) and node.func.value.id == 'commands'
+                    and node.args and isinstance(node.args[0], ast.Constant)):
+                names.add(node.args[0].value)
+    return names
+
+
+def sinter_commands() -> set[str]:
+    parser = installer().build_parser()
+    return set(next(action.choices for action in parser._actions if getattr(action, 'choices', None)))
+
+
+def hand_prose() -> list[tuple[int, str]]:
+    """source.md lines a person wrote: marker comments dropped, list markers and link targets cut."""
+    lines = []
+    for number, line in enumerate(REAL_SOURCE.read_text(encoding='utf-8').splitlines(), 1):
+        if line.lstrip().startswith('<!--'):
+            continue
+        line = re.sub(r'^\s*(?:-|\d+\.)\s+', '', line)
+        lines.append((number, re.sub(r'\]\([^)]*\)', ']', line)))
+    return lines
+
+
+def test_committed_page_matches_sources():
+    fresh = guide.generate(ROOT)
+    committed = REAL_PAGE.read_text(encoding='utf-8').replace('\r\n', '\n')
+    assert fresh == committed, 'guide/index.html is out of date with its sources: run python sinter.py guide --write'
+
+
+def test_every_skill_and_stack_listed():
+    page = REAL_PAGE.read_text(encoding='utf-8')
+    for skill in guide_sources.skills(ROOT):
+        assert f'>{skill.name}<' in page and html.escape(skill.description) in page, skill.name
+    for area in guide_sources.stack_areas(ROOT):
+        for stack in area.stacks:
+            assert f'>{stack.name}<' in page and html.escape(stack.line) in page, stack.name
+
+
+def test_every_pulled_heading_present():
+    from test_guide_markdown import SECTIONS
+    texts = heading_texts(REAL_PAGE.read_text(encoding='utf-8'))
+    section_slugs = {slug(name) for name in real_sections()}
+    for heading in SECTIONS:
+        body = guide_sources.readme_section(ROOT, heading).body
+        nested = [line.lstrip('#').strip() for line in body.splitlines() if line.startswith('###')]
+        for text in [heading] + nested:
+            assert slug(text) in section_slugs or html.escape(text) in texts, text
+
+
+def test_guide_sections_match_map():
+    sections = real_sections()
+    for readme_heading, guide_heading in guide_sources.GUIDE_SECTIONS.items():
+        assert guide_heading is None or guide_heading in sections, (readme_heading, guide_heading)
+
+
+def test_real_page_self_contained():
+    assert guide_page.check_self_contained(REAL_PAGE.read_text(encoding='utf-8'), ROOT) == []
+
+
+def test_real_page_colours_only_tokens():
+    assert guide_page.check_colours(REAL_PAGE.read_text(encoding='utf-8')) == []
+
+
+def test_hand_prose_rules():
+    skill_names = {skill.name for skill in guide_sources.skills(ROOT)}
+    index_text = (ROOT / 'skills' / 'stacks' / 'skill' / 'INDEX.md').read_text(encoding='utf-8')
+    index_entries = set(re.findall(r'^- \[([^\]]+)\]', index_text, re.M))
+    commands = {'sinter': sinter_commands(), 'sessions': sessions_commands()}
+    problems = []
+    for number, line in hand_prose():
+        text = CODE_SPAN.sub('', line)
+        if re.search(r'\d', text) or NUMBER_WORDS.search(text):
+            problems.append(f'line {number}: a number in prose: {line}')
+        for span in CODE_SPAN.findall(line):
+            command = SCRIPT_COMMAND.match(span)
+            if command:
+                if command.group(2) not in commands[command.group(1)]:
+                    problems.append(f'line {number}: no such command: {span}')
+            elif span not in skill_names and span not in index_entries and not (ROOT / span).exists():
+                problems.append(f'line {number}: code span names nothing real: {span}')
+    assert problems == []
+
+
+def test_hand_prose_checker_catches_numbers_and_unknown_names():
+    assert NUMBER_WORDS.search('the five core sessions') and not NUMBER_WORDS.search('one session, often')
+    assert SCRIPT_COMMAND.match('python sinter.py guide').groups() == ('sinter', 'guide')
+    assert 'guide' in sinter_commands() and 'nosuch' not in sinter_commands()
+    assert {'go', 'raise', 'land'} <= sessions_commands() and 'nosuch' not in sessions_commands()
+
+
+def test_readme_points_at_the_guide():
+    readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+    intro = guide_sources.readme_intro(ROOT).body
+    assert 'guide/index.html' not in intro and 'sinter.py guide' in readme and 'guide/index.html' in readme

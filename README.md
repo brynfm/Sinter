@@ -10,6 +10,9 @@ runs only the tests a change can affect, handovers that carry across a compacted
 team of Claude sessions with a coordinator and a board. It installs from a plan you approve, backs up what it
 replaces, and uninstalls with `sinter.py uninstall`.
 
+A guided tour of Sinter, readable before you install, is in `guide/index.html`: open it in a browser, or run
+`python sinter.py guide`. It also has a slide mode for walking someone through it.
+
 ## Is it worth installing?
 
 For a person, or an agent asked to judge this repository. The checks in the table name the file that does each one,
