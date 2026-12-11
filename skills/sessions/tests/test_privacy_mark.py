@@ -293,6 +293,21 @@ def test_renamed_repo_stale_and_missing_deny_flagged(workspace, monkeypatch, cap
     assert marks.mark_check_lines(moved) == [(True, 'private: 1 path, ignored, denied')]
 
 
+def test_a_users_own_deny_for_an_absent_folder_is_kept(workspace, capsys):
+    """final-b M1: a workspace line mark never wrote stays though its folder is absent; only lines mark recorded go."""
+    held = settings(workspace)
+    held['permissions']['deny'].append('Read(/clients/data/**)')  # the user's own; `clients` not cloned here
+    (workspace / '.claude' / 'settings.json').write_bytes(json.dumps(held, indent=2).encode('utf-8'))
+    code, said = privacy(capsys, 'mark', '../data', '--apply')
+    assert code == 0, said
+    assert denied(workspace) == ['Read(/secrets/**)', 'Read(/clients/data/**)', 'Read(/app/data/**)']
+    assert 'kept (not written by mark' in said
+    assert read_config(workspace / 'app')['private'][0]['added']['rules'] == ['Read(/app/data/**)']
+    assert marks.mark_check_lines(workspace / 'app') == [(True, 'private: 1 path, ignored, denied')]
+    assert privacy(capsys, 'unmark', '/data/', '--apply')[0] == 0
+    assert denied(workspace) == ['Read(/secrets/**)', 'Read(/clients/data/**)']
+
+
 def test_mark_lower_than_existing_refused(repo, capsys):
     (repo / 'data').mkdir()
     (repo / 'notes').mkdir()

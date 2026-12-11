@@ -57,6 +57,7 @@ class Plan:
     block: str = 'same'  # the private-paths block: write, remove or same
     secrets: set[str] = field(default_factory=set)  # rules and the workspace prefix: hidden when nothing can mask
     kept: list[str] = field(default_factory=list)  # unmark: the marks left, whose deny lines stay
+    recorded: set[str] = field(default_factory=set)  # workspace rules this repo's marks wrote: only these go as stale
 
     def add(self, change: Change | None, line: str) -> None:
         if change is not None:
@@ -90,6 +91,20 @@ def _added(entry: Mapping[str, Any]) -> tuple[bool, list[str]]:
     deny = record.get('deny')
     return record.get('gitignore') is True, [place for place in (deny if isinstance(deny, list) else [])
                                              if isinstance(place, str)]
+
+
+def _rules(entry: Mapping[str, Any]) -> list[str]:
+    """The workspace rule texts mark wrote for this entry (final-b M1: a stale-looking line not among them is the
+    user's own and stays)."""
+    record = entry.get('added')
+    rules = record.get('rules') if isinstance(record, dict) else None
+    return [rule for rule in (rules if isinstance(rules, list) else []) if isinstance(rule, str)]
+
+
+def _recorded(config: Mapping[str, Any] | None) -> set[str]:
+    entries = (config or {}).get('private')
+    return {rule for entry in (entries if isinstance(entries, list) else []) if isinstance(entry, dict)
+            for rule in _rules(entry)}
 
 
 def _config_change(top: Path, before: bytes | None, data: dict[str, Any]) -> Change | None:
@@ -128,10 +143,11 @@ def _label(top: Path, path: Path) -> str:
     return Path(os.path.relpath(path, top)).as_posix()
 
 
-def _deny_pieces(plan: Plan, add: bool, added_to: Collection[str] = ()) -> list[str]:
+def _deny_pieces(plan: Plan, add: bool, added_to: Collection[str] = ()) -> tuple[list[str], list[str], list[str]]:
     """The repo's settings and, inside a workspace, the workspace's: the pattern's rule added or dropped there, and the
-    workspace lines this repo's marks left under an old repo path dropped. Mark: returns the settings files (path from
-    the repo) it adds the rule to. Unmark: the rule goes only from `added_to`, the files mark added it to (review M1)."""
+    workspace lines this repo's marks wrote under an old repo path (`plan.recorded`) dropped. Returns the settings files
+    (path from the repo) mark adds the rule to, the workspace rule it adds, the stale rules it drops. Unmark: the rule
+    goes only from `added_to`, the files mark added it to (review M1)."""
     top, pattern = plan.top, plan.pattern
     rule = deny_rule(pattern)
     plan.secrets.add(rule)
@@ -143,22 +159,26 @@ def _deny_pieces(plan: Plan, add: bool, added_to: Collection[str] = ()) -> list[
     places = [own] if added else []
     workspace = workspace_of(top)
     if workspace is None:
-        return places
+        return places, [], []
     prefix = _prefix(top, workspace)
     path = workspace / SETTINGS
     try:
-        stale = stale_rules(deny_of(read_settings(path)[1]), workspace, prefix, [pattern])
+        looks_stale = stale_rules(deny_of(read_settings(path)[1]), workspace, prefix, [pattern])
     except SettingsUnreadable:
-        stale = []
+        looks_stale = []
+    stale = [rule for rule in looks_stale if rule in plan.recorded]
     ours = deny_rule(pattern, prefix)
-    plan.secrets.update((prefix, ours, *stale))
+    plan.secrets.update((prefix, ours, *looks_stale))
     key = _label(top, path)
+    plan.warnings.extend(f'{key} (workspace): {rule} kept (not written by mark; its folder is absent here)'
+                         for rule in looks_stale if rule not in stale)
     drop = not add and ours not in {deny_rule(kept, prefix) for kept in plan.kept}
     if _settings_piece(plan, path, f'{key} (workspace)', [ours] if add else [],
                        stale + ([ours] if drop and key in added_to else []),
                        [ours] if drop and key not in added_to else []):
         places.append(key)
-    return places
+        return places, [ours] if add else [], stale
+    return places, [], stale
 
 
 def _block_state(top: Path) -> str:
@@ -203,12 +223,17 @@ def mark_plan(root: Path, target: str | None, level: Level) -> Plan:
         found = {'path': pattern, 'level': level}
         entries.append(found)
     data['private'] = entries
-    plan = Plan(top, pattern, level, create=create)
+    plan = Plan(top, pattern, level, create=create, recorded=_recorded(config))
     ignore = _gitignore_change(top / '.gitignore', pattern, keep=True)
     plan.add(ignore, f'.gitignore: add {pattern}')
-    places = _deny_pieces(plan, add=True)
+    places, wrote, dropped = _deny_pieces(plan, add=True)
     gitignore, deny = _added(found)  # review M1: what this mark added, so unmark takes out only that
-    found['added'] = {'gitignore': gitignore or ignore is not None, 'deny': list(dict.fromkeys(deny + places))}
+    rules = [rule for rule in dict.fromkeys(_rules(found) + wrote) if rule not in dropped]
+    found['added'] = {'gitignore': gitignore or ignore is not None, 'deny': list(dict.fromkeys(deny + places)),
+                      **({'rules': rules} if rules else {})}
+    for entry in entries:  # final-b M1: a stale rule dropped leaves every entry's record
+        if entry is not found and _rules(entry) and set(_rules(entry)) & set(dropped):
+            entry['added'] = {**entry['added'], 'rules': [rule for rule in _rules(entry) if rule not in dropped]}
     entry_change = _config_change(top, before, data)
     if entry_change is not None:  # the entry first in the plan, as said and as written
         plan.changes.insert(0, entry_change)
@@ -244,7 +269,8 @@ def unmark_plan(root: Path, target: str) -> Plan:
             ignored, denied = _added(entry)
             gitignore, deny = gitignore or ignored, deny + denied
     data = {**config, 'private': left}
-    plan = Plan(top, found['path'], level_value(found.get('level')), kept=[str(entry['path']) for entry in left])
+    plan = Plan(top, found['path'], level_value(found.get('level')), kept=[str(entry['path']) for entry in left],
+                recorded=_recorded(config))
     plan.add(_config_change(top, before, data), f'{CONFIG}: `private` entry {plan.pattern} removed')
     ignore = _gitignore_change(top / '.gitignore', plan.pattern, keep=False)
     if gitignore:
@@ -394,8 +420,13 @@ def mark_check_lines(root: Path) -> list[tuple[bool, str]]:
     workspace = workspace_of(top)
     if workspace is not None:
         prefix = _prefix(top, workspace)
+        try:
+            recorded = _recorded(_config_of(top)[1])
+        except Refusal:
+            recorded = set()
         problems += _deny_problems(workspace / SETTINGS, 'the workspace .claude/settings.json',
-                                   [deny_rule(pattern, prefix) for pattern in patterns], (workspace, prefix, patterns))
+                                   [deny_rule(pattern, prefix) for pattern in patterns],
+                                   (workspace, prefix, patterns, recorded))
     if _block_state(top) == 'missing':
         problems.append(f'the {privacy.PRIVATE_HEADING} block is gone from CLAUDE.md')
     count = f'{len(marks)} path' + ('' if len(marks) == 1 else 's')
@@ -405,14 +436,14 @@ def mark_check_lines(root: Path) -> list[tuple[bool, str]]:
 
 
 def _deny_problems(path: Path, label: str, rules: list[str],
-                   stale_for: tuple[Path, str, list[str]] | None = None) -> list[str]:
+                   stale_for: tuple[Path, str, list[str], set[str]] | None = None) -> list[str]:
     try:
         deny = deny_of(read_settings(path)[1])
     except SettingsUnreadable as why:
         return [f'{label} {why}']
     missing = [rule for rule in rules if rule not in deny]
     problems = [f'{len(missing)} missing from {label} (not denied)'] if missing else []
-    stale = stale_rules(deny, *stale_for) if stale_for else []
+    stale = [rule for rule in stale_rules(deny, *stale_for[:3]) if rule in stale_for[3]] if stale_for else []
     if stale:
         problems.append(f'{len(stale)} stale line(s) in {label} (a repo renamed or moved)')
     return problems
