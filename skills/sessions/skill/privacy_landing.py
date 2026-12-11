@@ -3,7 +3,8 @@ hooks, so a landing scans each incoming commit itself (lines, message, paths, au
 project. Kept beside `git hook run` (commit-msg, every project), never instead of it.
 
 privacy.json absent or `mode` false -> None, nothing else loaded: the privacy modules are imported only once a
-privacy.json is there. Any failure in a mode-on (or unreadable-config) repo refuses (fail closed). Output holds no
+privacy.json is there. Any failure in a mode-on (or unreadable-config) repo refuses (fail closed): an unreadable
+privacy.json cannot say mode is off, so it refuses even where mode was off (as P8's hooks; T8 M4). Output holds no
 list entry, run-time term, identity value or key (D20): masked path, line, kind, `U<n>`/`P<n>`."""
 from __future__ import annotations
 
@@ -12,6 +13,8 @@ import subprocess
 from pathlib import Path
 
 from outside_hook_privacy import CONFIG  # the guard's module: already loaded by sessions (sessions_claude_md)
+
+SCAN_FAILED = 'privacy scan could not run: '  # starts the detail of a scan that failed (no content refusal)
 
 
 def incoming_refusal(main: Path, before: str, tip: str) -> tuple[str, str] | None:
@@ -33,7 +36,7 @@ def incoming_refusal(main: Path, before: str, tip: str) -> tuple[str, str] | Non
         found = scan_commits(top, commits, real_identity(top), scope=scope)
     except Exception as error:  # fail closed: a mode-on landing never passes unscanned
         text = ' '.join(str(error).split()) or type(error).__name__
-        return tip, f'privacy scan could not run: {scope.mask(text) if scope is not None else text}'
+        return tip, SCAN_FAILED + (scope.mask(text) if scope is not None else text)
     blocking = list(dict.fromkeys(finding for finding in found if finding.kind not in WARNING_KINDS))
     if not blocking:
         return None

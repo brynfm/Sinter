@@ -361,13 +361,17 @@ def _messages_checked(main: Path, task: str, range_text: str, names: Names,
     lane tree), both folded by _comparable: substring, any case. A hit names sha and line, never the name. No list ->
     the skip note; an unreadable list -> 2 (fails closed). Each -z entry starts with its sha (40 or 64 hex), else 2:
     a NUL inside a message would split an entry and pass a message line off as a sha. A privacy-mode project: each
-    commit also through the scanner (D8(3); lazy import: mode-off never loads the privacy modules)."""
+    commit also through the scanner (D8(3); lazy import: mode-off never loads the privacy modules): a block -> 1, a
+    scan that cannot run -> 2."""
     if names.unreadable is not None:
         raise LandError(2, names.unreadable)
-    from privacy_landing import incoming_refusal
+    from privacy_landing import SCAN_FAILED, incoming_refusal
     refused = incoming_refusal(main, *range_text.split('..', 1))
+    if refused is not None and refused[1].startswith(SCAN_FAILED):  # T8 M3: no content refusal, fails closed
+        raise LandError(2, f'{_worded(wording, task).subject}: commit {refused[0]}: {refused[1]}: stop for the owner.')
     if refused is not None:
-        raise LandError(1, f'{_worded(wording, task).subject}: commit {refused[0]}: {refused[1]}: fix that commit, land again.')
+        raise LandError(1, f'{_worded(wording, task).subject}: commit {refused[0]}: {refused[1]}: fix that commit, '
+                           'land again.')
     if not names.listed:
         return (SKIP_NOTE,)
     ran = run_git(main, 'log', '-z', '--no-show-signature', '--encoding=UTF-8', '--format=%H%n%B', range_text)

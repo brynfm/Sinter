@@ -69,6 +69,20 @@ def test_no_hook_scanner_refuses_incoming_name(rig, capsys):
     rig.unchanged(before)
 
 
+def test_clean_commit_lands_in_privacy_mode(rig, capsys):
+    """T8 M1: mode on, a clean worker commit: pi land lands it (a scan that raised in the pi environment would refuse
+    every landing, fail closed hiding an outage)."""
+    code, out = landed(rig, capsys, {'app.txt': 'new\n'})
+    assert code == 0 and out.startswith('LANDED'), out
+
+
+def test_clean_session_landing_in_privacy_mode_passes(repo):
+    """T8 M1: land_run step 7 in a mode-on project, a clean commit, no names list: the skip note only."""
+    before = head(repo)
+    tip = commit(repo, 'notes.md', 'fine\n', 'clean work')
+    assert land_run._messages_checked(repo, '1', f'{before}..{tip}', NO_NAMES) == (land_run.SKIP_NOTE,)
+
+
 def test_incoming_refusal_names_the_commit_masked(repo):
     before = head(repo)
     clean = commit(repo, 'a.md', 'fine\n', 'clean work')
@@ -155,3 +169,30 @@ def test_unreadable_config_refuses(repo):
     (repo / CONFIG).write_bytes(b'{not json')
     found = privacy_landing.incoming_refusal(repo, before, tip)
     assert found is not None and found[0] == tip and found[1].startswith('privacy scan could not run: ')
+
+
+def test_unreadable_config_refuses_even_when_mode_was_off(tmp_path):
+    """T8 M4, intended: a privacy.json that cannot be read cannot say mode is off: the landing refuses (as P8's
+    hooks)."""
+    folder = new_repo(tmp_path, 'repo')
+    privacy_on(folder, tmp_path, mode=False)
+    before = commit(folder, 'README.md', '# Project\n', 'start')
+    tip = commit(folder, 'a.md', 'fine\n', 'work')
+    (folder / CONFIG).write_bytes(b'{not json')
+    found = privacy_landing.incoming_refusal(folder, before, tip)
+    assert found is not None and found[0] == tip and found[1].startswith('privacy scan could not run: ')
+
+
+def test_scan_that_cannot_run_stops_the_landing_for_the_owner(repo, monkeypatch):
+    """T8 M3: a scanner failure is no content refusal: exit 2 with its reason, never "fix that commit"."""
+    before = head(repo)
+    tip = commit(repo, 'a.md', 'fine\n', 'work')
+
+    def broken(*args, **kwargs):
+        raise RuntimeError('object missing')
+    monkeypatch.setattr(privacy_commits, 'scan_commits', broken)
+    with pytest.raises(LandError) as caught:
+        land_run._messages_checked(repo, '1', f'{before}..{tip}', NO_NAMES)
+    text = str(caught.value)
+    assert caught.value.code == 2 and 'privacy scan could not run: object missing' in text, text
+    assert 'fix that commit' not in text and text.startswith('Task 1: ')
