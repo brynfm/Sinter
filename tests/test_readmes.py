@@ -75,10 +75,22 @@ def test_install_md_has_a_claude_chat_section_pointing_at_the_pack():
     assert text.index('## Claude chat') < text.index('## Google Antigravity')
 
 
+def privacy_section() -> str:
+    """The README's privacy section, whitespace collapsed."""
+    text = (ROOT / 'README.md').read_text(encoding='utf-8')
+    return ' '.join(text.split('## Keeping a project private\n', 1)[1].split('\n## ', 1)[0].split())
+
+
+def sandbox_promises(section: str) -> list:
+    """Sentences that say the sandbox blocks, protects, refuses or stops, without saying that is untested."""
+    return [sentence for sentence in re.split(r'(?<=\.) ', section)
+            if 'sandbox' in sentence.lower() and re.search(r'block|protect|refus|stop', sentence)
+            and not ('not tested' in sentence and 'do not count on it' in sentence)]
+
+
 def test_the_privacy_section_names_real_verbs_keeps_the_private_repo_closed_and_promises_no_sandbox():
     # j277 T17 fix round 1 (M3, I1): the README's privacy section, held to what is built
-    text = (ROOT / 'README.md').read_text(encoding='utf-8')
-    section = ' '.join(text.split('## Keeping a project private\n', 1)[1].split('\n## ', 1)[0].split())
+    section = privacy_section()
     skill = ROOT / 'skills' / 'sessions' / 'skill'
     parsers = ''.join((skill / name).read_text(encoding='utf-8') for name in ('sessions_privacy.py', 'sessions_privacy_mark.py'))
     verbs = set(re.findall(r"add_parser\('([a-z]+)'", parsers))
@@ -91,6 +103,12 @@ def test_the_privacy_section_names_real_verbs_keeps_the_private_repo_closed_and_
     # a mark: file tools refused, shell reads pass without a sandbox; the sandbox's reach is untested, never promised
     mark = section[section.index('`sessions.py privacy mark'):]
     assert "Claude's file tools are refused it" in mark and 'a shell command Claude runs can still read it' in mark
-    for sentence in re.split(r'(?<=\.) ', section):
-        if 'sandbox' in sentence.lower() and re.search(r'block|protect|refus|stop', sentence):
-            assert 'not tested' in sentence and 'do not count on it' in sentence, sentence
+    assert not sandbox_promises(section)
+
+
+def test_privacy_texts_claim_no_sandbox_protection():
+    # j277 T19 (decision d178): the privacy blocks never name the sandbox; the README never promises its protection
+    skill = ROOT / 'skills' / 'sessions' / 'skill'
+    for name in ('privacy-block.md', 'private-block.md'):
+        assert 'sandbox' not in (skill / name).read_text(encoding='utf-8').lower(), name
+    assert not sandbox_promises(privacy_section())

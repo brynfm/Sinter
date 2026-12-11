@@ -15,9 +15,11 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
 import outside_hook_privacy as privacy
+import privacy_sandbox
 import sessions_pi_local
 from outside_hook_privacy import TRUSTS, DestinationFields, Level, Mark, StoreView, Trust
 from sessions_base import Refusal, config_root
+from sessions_files import project_root
 from sessions_pi_clone import CONTEXT_ABOVE, CONTEXT_FILES
 from sessions_pi_local import PI_MODELS_FILE, PROVIDER_CHANGED, _is_private, check_unchanged_data, is_loopback
 from sessions_pi_state import RUN, RUNS_FOLDER, load_models, read_run
@@ -397,6 +399,7 @@ def prepare_private(root: Path, env: Mapping[str, str], args: argparse.Namespace
     source = Path(os.path.abspath(args.private))
     if not os.path.lexists(source):
         raise Refusal(SOURCE_MISSING.format(path=source))
+    privacy_sandbox.refuse_sandboxed(env, project_root(Path.cwd()), args)  # T19: a sandboxed session -> terminal
     store = privacy.current_store()
     gated = gate(source, args.model, state, store, config_root(env) / 'settings.json')
     if args.out is not None:
