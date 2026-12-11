@@ -263,11 +263,12 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
             if args.write or args.check:
                 code, message = guide.run(Path(sinter_dir), 'write' if args.write else 'check')
             else:
-                code, message = guide.open_guide(Path(sinter_dir), env, sys.platform, opener)
+                code, message = guide.open_guide(Path(sinter_dir), env, sys.platform, opener, say=print)
         except config.Refusal as error:
             print(error)
             return 1
-        print(message)
+        if message:
+            print(message)
         return code
 
     if args.command == 'status' and args.brief:

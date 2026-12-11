@@ -3,7 +3,10 @@ of the sources the page reads, with a fixture guide/source.md; no real browser (
 import contextlib
 import io
 import re
+import os
 import shutil
+import subprocess
+import sys
 import webbrowser
 from pathlib import Path
 
@@ -117,11 +120,20 @@ def dummy_page(folder: Path) -> Path:
 
 # generate
 
-def test_generate_deterministic(folder):
+GENERATE = 'import sys; from pathlib import Path; from sinterlib import guide; ' \
+           'Path(sys.argv[2]).write_bytes(guide.generate(Path(sys.argv[1])).encode())'
+
+
+def test_generate_deterministic(folder, tmp_path):
     first = guide.generate(folder)
     assert first == guide.generate(folder)
     assert '\r' not in first and first.endswith('\n')
     assert str(folder) not in first and folder.as_posix() not in first
+    for seed in ('1', '2'):  # another process, another string-hash order: same bytes
+        out = tmp_path / f'page-{seed}.html'
+        env = {**os.environ, 'PYTHONHASHSEED': seed, 'PYTHONPATH': str(ROOT)}
+        subprocess.run([sys.executable, '-c', GENERATE, str(folder), str(out)], env=env, cwd=tmp_path, check=True)
+        assert out.read_bytes().decode('utf-8') == first, seed
 
 
 def test_same_page_from_two_folders(tmp_path):
@@ -209,7 +221,9 @@ def test_slide_items_split_large_block(folder, monkeypatch):
     assert sum(block.count('<li>') for block in blocks) == count
     assert all(block.count('<li>') <= 5 for block in blocks)
     worth = slides_of(page, 'is-it-worth-installing')  # one slide per README ### subsection
-    assert len(worth) == 1 + 7 and all(slide.count('<h4 ') == 1 for slide in worth[1:])
+    subsections = guide.sources.readme_section(folder, 'Is it worth installing?').body.count('\n### ')
+    assert subsections > 1 and len(worth) == 1 + subsections
+    assert all(slide.count('<h4 ') == 1 for slide in worth[1:])
 
 
 def test_self_contained(folder):
@@ -223,6 +237,11 @@ def test_self_contained(folder):
         'fragment': '<a href="#no-such-id">x</a>',
         'outside': '<a href="../../elsewhere.md">x</a>',
         'script': '<script src="a.js"></script>',
+        'import': '<style>@import "a.css";</style>',
+        'font': '<style>@font-face { font-family: x; }</style>',
+        'stylesheet': '<link rel="stylesheet" href="a.css">',
+        'protocol-relative': '<script>fetch("//example.com/x");</script>',
+        'refresh': '<meta http-equiv="refresh" content="0;url=a.html">',
     }
     for name, html_text in planted.items():
         assert guide_page.check_self_contained(page.replace('</main>', html_text + '\n</main>')), name
@@ -233,8 +252,14 @@ def test_self_contained(folder):
 def test_colours_only_tokens(folder):
     page = guide.generate(folder)
     assert guide_page.check_colours(page) == []
-    for planted in ('<style>a { color: #fff; }</style>', '<p style="color: rgb(1, 2, 3)">x</p>'):
+    for planted in ('<style>a { color: #fff; }</style>', '<p style="color: rgb(1, 2, 3)">x</p>',
+                    '<style>a { color: white; }</style>', '<p style="background: 1px solid Black">x</p>',
+                    '<svg><rect fill="#fff"></rect></svg>', '<svg><path stroke="red"></path></svg>',
+                    '<table bgcolor="navy"></table>', '<font color="blue">x</font>'):
         assert guide_page.check_colours(page.replace('</main>', planted + '\n</main>')), planted
+    for allowed in ('<style>a { color: var(--accent); background: none; white-space: nowrap; }</style>',
+                    '<style>a { border-color: currentColor; background: transparent; }</style>'):
+        assert guide_page.check_colours(page.replace('</main>', allowed + '\n</main>')) == [], allowed
 
 
 def test_switch_hidden_without_script(folder):
@@ -242,6 +267,38 @@ def test_switch_hidden_without_script(folder):
     assert re.search(r'<button [^>]*id="mode-switch"[^>]*\shidden>', page)
     assert re.search(r'<div class="slide-controls"[^>]*\shidden>', page)
     assert '<nav' in page and '<script>' in page and '<script src' not in page
+    css = (ROOT / 'sinterlib' / 'guide_assets' / 'page.css').read_text(encoding='utf-8')
+    assert '[hidden] { display: none !important; }' in css.split('\n')  # beats .slide-controls display: flex
+
+
+def test_continued_spacing_only_in_slide_mode():
+    rules = (ROOT / 'sinterlib' / 'guide_assets' / 'page.css').read_text(encoding='utf-8').split('\n')
+    assert 'html.slides .block.continued > :first-child { margin-top: 0; }' in rules
+    assert not [rule for rule in rules if rule.startswith('.block.continued > :first-child')]
+    assert '.block.continued > ul:first-child { margin-top: var(--space-1); }' in rules  # scroll: list reads whole
+
+
+def test_page_script_focus_and_keys():
+    script = (ROOT / 'sinterlib' / 'guide_assets' / 'page.js').read_text(encoding='utf-8')
+    assert "setAttribute('tabindex', '-1')" in script and 'focus({ preventScroll: true })' in script
+    assert 'ArrowDown' in script and 'ArrowUp' in script
+    assert "closest('button')" not in script  # Space skips only Previous and Next, never the mode switch
+    assert 'event.target === previousButton || event.target === nextButton' in script
+    assert 'show(current - 1, true)' in script  # paging back lands at the end of the previous slide
+
+
+def test_section_slug_slides_refused(tmp_path):
+    folder = copy_of_sinter(tmp_path / 'sinter', FIXTURE + '\n## Slides\n\nText.\n')
+    with pytest.raises(Refusal, match=r'guide/source\.md line \d+.*slides'):
+        guide.generate(folder)
+
+
+def test_dangling_hand_link_refused_naming_both_causes(tmp_path):
+    folder = copy_of_sinter(tmp_path / 'sinter', FIXTURE + '\nSee [this](#no-such-section).\n')
+    with pytest.raises(Refusal) as caught:
+        guide.generate(folder)
+    message = str(caught.value)
+    assert '#no-such-section' in message and 'hand link' in message and 'GUIDE_SECTIONS' in message
 
 
 # write, check
@@ -284,7 +341,30 @@ def test_refusal_leaves_page_unchanged(folder):
     assert not list((folder / 'guide').glob('*.tmp'))
 
 
+def test_unreadable_page_is_drift_and_overwritten(folder):
+    page = folder / 'guide' / 'index.html'
+    page.write_bytes(b'\xff\xfe not utf-8')
+    assert guide.run(folder, 'check')[0] == 1
+    assert guide.run(folder, 'write')[0] == 0 and page.read_bytes().decode('utf-8') == guide.generate(folder)
+
+
+def test_failed_write_leaves_no_temp_file(folder, monkeypatch):
+    def refuse(source, target):
+        raise OSError('disk full')
+    monkeypatch.setattr(guide.os, 'replace', refuse)
+    code, out = main(folder, '--write')
+    assert code == 1 and 'disk full' in out
+    assert sorted(path.name for path in (folder / 'guide').iterdir()) == ['source.md']
+
+
 # open
+
+def test_open_says_path_before_opening(folder):
+    page = dummy_page(folder)
+    said, seen = [], []
+    code, message = guide.open_guide(folder, {}, 'win32', lambda uri: seen.append(list(said)), say=said.append)
+    assert code == 0 and message == '' and said == [str(page)] and seen == [[str(page)]]
+
 
 def test_open_writes_nothing_and_calls_opener(folder):
     page = dummy_page(folder)
@@ -352,6 +432,9 @@ def test_cli_guide_before_install_context(folder, monkeypatch):
     monkeypatch.setattr(sinter, '_context', lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('context')))
     monkeypatch.setattr(guide, 'gui_likely', lambda env, platform: True)
     calls = []
-    code, out = main(folder, opener=calls.append)
-    assert code == 0 and out.splitlines()[0] == str(page) and calls == [page.as_uri()]
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = sinter.main(['guide'], env={}, sinter_dir=folder, opener=lambda uri: calls.append((uri, out.getvalue())))
+    assert code == 0 and out.getvalue() == str(page) + '\n'
+    assert calls == [(page.as_uri(), str(page) + '\n')]  # the path printed before the browser opens
     assert main(folder, '--write')[0] == 0 and main(folder, '--check')[0] == 0

@@ -5,6 +5,7 @@
   const FRAME_WIDTH = 960;
   const FRAME_HEIGHT = 540;
   const GAP = 16;
+  const LINE_SCROLL = 40;
   const root = document.documentElement;
   const slides = Array.from(document.querySelectorAll('main .slide'));
   const header = document.querySelector('header');
@@ -34,13 +35,20 @@
     slide.style.top = top + (height - FRAME_HEIGHT * scale) / 2 + 'px';
   }
 
-  function show(index) {
+  // atEnd: paging back lands at the bottom of an overflowing slide. Focus moves to the frame (keys scroll it, Space
+  // never presses the mode switch), unless a Previous or Next button holds it.
+  function show(index, atEnd) {
     const next = Math.max(0, Math.min(slides.length - 1, index));
     slides[current].classList.remove('current');
     slides[current].removeAttribute('style');
     current = next;
-    slides[current].classList.add('current');
-    slides[current].scrollTop = 0;
+    const slide = slides[current];
+    slide.classList.add('current');
+    slide.setAttribute('tabindex', '-1');
+    slide.scrollTop = atEnd ? slide.scrollHeight : 0;
+    if (document.activeElement !== previousButton && document.activeElement !== nextButton) {
+      slide.focus({ preventScroll: true });
+    }
     position.textContent = current + 1 + ' of ' + slides.length;
     progress.style.width = ((current + 1) / slides.length) * 100 + '%';
     previousButton.disabled = current === 0;
@@ -67,11 +75,13 @@
     const section = slides[current].closest('section');
     slides[current].classList.remove('current');
     slides[current].removeAttribute('style');
+    slides[current].removeAttribute('tabindex');
     root.classList.remove('slides');
     modeSwitch.setAttribute('aria-pressed', 'false');
     controls.hidden = true;
     history.replaceState(null, '', '#' + section.id);
     section.scrollIntoView();
+    modeSwitch.focus({ preventScroll: true });
   }
 
   // PageDown / Space: scroll an overflowing frame first, advance at its end. PageUp / Shift+Space: the reverse.
@@ -89,7 +99,7 @@
     if (slide.scrollTop > 0) {
       slide.scrollTop -= slide.clientHeight * 0.9;
     } else {
-      show(current - 1);
+      show(current - 1, true);
     }
   }
 
@@ -98,6 +108,12 @@
     ArrowLeft: () => show(current - 1),
     Home: () => show(0),
     End: () => show(slides.length - 1),
+    ArrowDown: () => {
+      slides[current].scrollTop += LINE_SCROLL;
+    },
+    ArrowUp: () => {
+      slides[current].scrollTop -= LINE_SCROLL;
+    },
     PageDown: forward,
     PageUp: back,
     Escape: leave,
@@ -108,8 +124,8 @@
       return;
     }
     if (event.key === ' ') {
-      if (event.target.closest && event.target.closest('button')) {
-        return; // Space presses a focused button
+      if (event.target === previousButton || event.target === nextButton) {
+        return; // Space presses a focused Previous or Next
       }
       event.preventDefault();
       (event.shiftKey ? back : forward)();

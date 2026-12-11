@@ -14,6 +14,28 @@ TAG = re.compile(r'<[^>]+>')
 HEX_COLOUR = re.compile(r'(?<![\w-])#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\w-])')
 COLOUR_FUNCTION = re.compile(r'\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(', re.I)
 FORBIDDEN_STYLE = ('url(', '@import', '@font-face')
+PROTOCOL_RELATIVE = re.compile(r'''["'`]//''')  # a script string starting `//`: fetched from another host
+COLOUR_PROPERTY = re.compile(r'(?<![\w-])([a-z-]*color|background|border(?:-[a-z]+)*|outline|fill|stroke|box-shadow|'
+                             r'text-shadow|text-decoration|column-rule)\s*:\s*([^;}]*)', re.I)
+VARIABLE = re.compile(r'var\([^)]*\)')
+WORD = re.compile(r'(?<![\w-])[a-zA-Z]+(?![\w-])')
+COLOUR_ATTRIBUTES = ('fill', 'stroke', 'color', 'bgcolor', 'stop-color', 'flood-color', 'lighting-color')
+NOT_A_COLOUR = ('', 'none', 'currentcolor', 'transparent', 'inherit', 'initial', 'unset')
+# CSS named colours (CSS Color 4; transparent and currentcolor are not literals).
+NAMED_COLOURS = frozenset('''aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue
+blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan
+darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon
+darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey
+dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey
+honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral
+lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue
+lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine
+mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise
+mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered
+orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple
+rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue
+slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow
+yellowgreen'''.split())
 
 
 def assemble(title: str, nav: str, main: str, tokens: str, css: str, script: str) -> str:
@@ -61,6 +83,7 @@ class _Scan(HTMLParser):
         self.scripts: list[str] = []
         self.texts: list[str] = []
         self.problems: list[str] = []
+        self.colour_attributes: list[tuple[str, str, str]] = []  # (tag, attribute, value): fill="", bgcolor="", ...
         self.inside: list[str] = []  # open code / style / script / tokens elements
 
     def handle_starttag(self, tag, attrs):
@@ -72,6 +95,11 @@ class _Scan(HTMLParser):
                 self.links.append((tag, name, attributes[name]))
         if 'style' in attributes:
             self.styles.append(attributes['style'])
+        for name in COLOUR_ATTRIBUTES:
+            if name in attributes:
+                self.colour_attributes.append((tag, name, attributes[name]))
+        if tag == 'meta' and attributes.get('http-equiv', '').lower() == 'refresh':
+            self.problems.append('a <meta http-equiv=refresh>: the page must not load another page')
         if tag == 'link' and 'stylesheet' in attributes.get('rel', '').lower():
             self.problems.append('a <link rel=stylesheet>: the page must inline its styles')
         if tag == 'script' and 'src' in attributes:
@@ -119,20 +147,33 @@ def _link_problem(tag: str, name: str, value: str, ids: set, root: Path | None) 
     return None
 
 
+def _anchor_problems(scan: _Scan) -> list[str]:
+    doubled = sorted({anchor for anchor in scan.ids if scan.ids.count(anchor) > 1})
+    ids = set(scan.ids)
+    return ([f'id "{anchor}" appears more than once' for anchor in doubled]
+            + [f'<{tag} {name}="{value}">: no element has that id' for tag, name, value in scan.links
+               if value.strip().startswith('#') and value.strip()[1:] not in ids])
+
+
+def anchor_problems(page: str) -> list[str]:
+    """Doubled ids and in-page `#id` links to no element: generate() refuses a page with any."""
+    return _anchor_problems(_scan(page))
+
+
 def check_self_contained(page: str, root: Path | None = None) -> list[str]:
     """T3: nothing fetched from outside the page; in-page links resolve; relative links stay in the repo (and, with
     `root` = the Sinter folder, name existing files)."""
     scan = _scan(page)
-    problems = list(scan.problems)
+    problems = list(scan.problems) + _anchor_problems(scan)
     ids = set(scan.ids)
-    doubled = sorted({anchor for anchor in scan.ids if scan.ids.count(anchor) > 1})
-    problems += [f'id "{anchor}" appears more than once' for anchor in doubled]
     for tag, name, value in scan.links:
         values = [part.strip().split(' ')[0] for part in value.split(',')] if name == 'srcset' else [value]
-        problems += [problem for part in values if (problem := _link_problem(tag, name, part, ids, root))]
+        problems += [problem for part in values if not part.strip().startswith('#')
+                     and (problem := _link_problem(tag, name, part, ids, root))]
     for text in scan.styles + scan.tokens + scan.scripts:
         problems += [f'"{word}" in a style or script' for word in FORBIDDEN_STYLE if word in text.lower()]
     problems += ['"://" in a script' for text in scan.scripts if '://' in text]
+    problems += ['a script string starting "//" (another host)' for text in scan.scripts if PROTOCOL_RELATIVE.search(text)]
     problems += [f'"://" in page text: {text.strip()[:60]}' for text in scan.texts if '://' in text]
     return problems
 
@@ -144,4 +185,11 @@ def check_colours(page: str) -> list[str]:
     for text in scan.styles + scan.scripts:
         for match in list(HEX_COLOUR.finditer(text)) + list(COLOUR_FUNCTION.finditer(text)):
             problems.append(f'colour literal "{match.group(0)}" outside the tokens block')
+        for match in COLOUR_PROPERTY.finditer(text):
+            words = WORD.findall(VARIABLE.sub('', match.group(2)))
+            problems += [f'named colour "{word}" in "{match.group(0).strip()}" outside the tokens block'
+                         for word in words if word.lower() in NAMED_COLOURS]
+    for tag, name, value in scan.colour_attributes:
+        if value.strip().lower() not in NOT_A_COLOUR and not value.strip().startswith('var('):
+            problems.append(f'<{tag} {name}="{value}">: a colour attribute outside the tokens block')
     return problems

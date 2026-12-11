@@ -23,9 +23,8 @@ WRITE_COMMAND = 'python sinter.py guide --write'
 GENERATED = re.compile(r'<!--\s*generated:\s*(\S+?)\s*-->')
 SLIDE = re.compile(r'<!--\s*slide\s*-->')
 HEADING_LINE = re.compile(r'<h[34][ >]')
-ID = re.compile(r'\sid="([^"]*)"')
-FRAGMENT = re.compile(r'\shref="#([^"]*)"')
 CONSOLE_BROWSERS = ('lynx', 'w3m', 'links', 'elinks', 'www-browser')
+RESERVED_IDS = ('slides',)  # page.js: `#slides` = slide mode
 
 # Items per slide in slide mode (list blocks: one item = one `<li>`; types: one item = one area). Scroll mode unchanged.
 SLIDE_ITEMS: dict[str, int] = {'roles': 12, 'skills': 4, 'statuses': 8, 'types': 3}
@@ -136,6 +135,9 @@ class _Section:
         if not self.anchor:
             raise Refusal(f'{SOURCE} line {line}: the section heading "{heading}" has no letters or digits '
                           f'(it would have an empty id). Reword it.')
+        if self.anchor in RESERVED_IDS:
+            raise Refusal(f'{SOURCE} line {line}: the section heading "{heading}" would take the id "{self.anchor}", '
+                          f'which the page keeps for slide mode (#{self.anchor}). Reword it.')
         self.title = inline(heading, SOURCE, '', line)
         self.slides = [[f'<h2>{self.title}</h2>']]
         self.prose: list[tuple[int, str]] = []
@@ -210,15 +212,12 @@ def _parse(sinter: Path) -> tuple[str, list[_Section]]:
 
 
 def _check_anchors(page: str) -> None:
-    ids = ID.findall(page)
-    doubled = sorted({anchor for anchor in ids if ids.count(anchor) > 1})
-    if doubled:
-        raise Refusal(f'The guide page would hold the id "{doubled[0]}" twice. Rename a heading in {SOURCE} '
-                      f'(section ids = heading slugs; README block ids start "readme-").')
-    missing = sorted({target for target in FRAGMENT.findall(page) if target not in ids})
-    if missing:
-        raise Refusal(f'The guide page links to "#{missing[0]}" but no element has that id. A README cross-reference '
-                      f'names a guide section {SOURCE} lacks: add the section or fix GUIDE_SECTIONS.')
+    problems = guide_page.anchor_problems(page)
+    if problems:
+        raise Refusal(f'The guide page would be broken: {"; ".join(problems)}. Ids come from headings in {SOURCE} '
+                      f'(section ids = heading slugs) and README blocks (ids start "readme-"); an in-page link comes '
+                      f'from a hand link [text](#id) in {SOURCE} or a README cross-reference (GUIDE_SECTIONS in '
+                      f'sinterlib/guide_sources.py). Fix that source.')
 
 
 def generate(sinter: Path) -> str:
@@ -241,7 +240,10 @@ def run(sinter: Path, mode: str) -> tuple[int, str]:
         raise ValueError(mode)
     page = generate(sinter)
     path = sinter / PAGE
-    current = path.read_bytes().decode('utf-8').replace('\r\n', '\n') if path.is_file() else None
+    try:
+        current = path.read_bytes().decode('utf-8').replace('\r\n', '\n') if path.is_file() else None
+    except UnicodeDecodeError:
+        current = ''  # not UTF-8: drift, overwritten by --write
     if current == page:
         return 0, f'{PAGE.as_posix()} is current.'
     if mode == 'check':
@@ -249,9 +251,14 @@ def run(sinter: Path, mode: str) -> tuple[int, str]:
         return 1, f'{PAGE.as_posix()} {state}: run {WRITE_COMMAND}.'
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + '.tmp')
-    with open(temporary, 'w', encoding='utf-8', newline='\n') as handle:
-        handle.write(page)
-    os.replace(temporary, path)
+    try:
+        with open(temporary, 'w', encoding='utf-8', newline='\n') as handle:
+            handle.write(page)
+        os.replace(temporary, path)
+    except OSError as error:
+        raise Refusal(f'Cannot write {PAGE.as_posix()}: {error}. The page was not changed.') from error
+    finally:
+        temporary.unlink(missing_ok=True)  # gone after os.replace; a failed write leaves none
     return 0, f'{PAGE.as_posix()} written.'
 
 
@@ -275,15 +282,20 @@ def _default_opener(uri: str) -> None:
     browser.open(uri)
 
 
-def open_guide(sinter: Path, env: Mapping[str, str], platform: str,
-               opener: Callable[[str], object] | None) -> tuple[int, str]:
-    """The page's path; opened in a browser only when a GUI is likely. Writes nothing."""
+def open_guide(sinter: Path, env: Mapping[str, str], platform: str, opener: Callable[[str], object] | None,
+               say: Callable[[str], object] | None = None) -> tuple[int, str]:
+    """The page's path; opened in a browser only when a GUI is likely. Writes nothing. With `say`, the path is said
+    before the browser starts (a browser may hold the terminal) and the message is empty."""
     path = sinter / PAGE
     if not path.is_file():
         return 1, f'No guide page at {path}: run {WRITE_COMMAND}.'
+    message = str(path)
+    if say is not None:
+        say(message)
+        message = ''
     if gui_likely(env, platform):
         try:
             (opener or _default_opener)(path.absolute().as_uri())
         except webbrowser.Error:
             pass  # no browser found: the printed path is the answer
-    return 0, str(path)
+    return 0, message

@@ -25,7 +25,7 @@ section { padding-top: var(--space-5); }
 p, ul, ol, table { margin: var(--space-3) 0 0; }
 ul, ol { padding-left: var(--space-5); }
 li + li { margin-top: var(--space-1); }
-.block.continued > :first-child { margin-top: 0; }
+.block.continued > ul:first-child { margin-top: var(--space-1); }
 nav ul { list-style: none; padding: 0; margin-top: var(--space-5); }
 ul.inline { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); list-style: none; padding: 0; }
 ul.inline li + li { margin-top: 0; }
@@ -72,6 +72,7 @@ html.slides .slide.current {
   transform-origin: 0 0;
 }
 html.slides .slide.current > :first-child { margin-top: 0; }
+html.slides .block.continued > :first-child { margin-top: 0; }
 html.slides .slide-title { display: block; color: var(--text-muted); }
 .slide-controls {
   position: fixed;
