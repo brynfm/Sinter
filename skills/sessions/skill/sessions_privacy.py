@@ -1,8 +1,9 @@
 """`privacy` (j277 T7; spec D3, D6, D8, D10, D13, D16, D18, D20, D24): privacy mode for the git repo this command
 runs in (its top level). `on` / `off` show a plan; `--apply` does it. `on`: privacy.json (mode true, project id,
 public identity), D10 gitignore lines, the local git identity, the hooks (privacy_hooks), the empty project list,
-the CLAUDE.md privacy and private-paths blocks. `off`: mode false, our hooks and the privacy block out; lists,
-private-paths block and identity kept; an autonomous project keeps its pre-push. `check`: the `privacy:` line
+the CLAUDE.md privacy and private-paths blocks. `off`: mode false, our hooks and the privacy block out (the
+private-paths block too when no mark holds); lists, gitignore lines and identity kept; an autonomous project keeps
+its pre-push. `check`: the `privacy:` line
 `sessions.py check` shows. `scan`, `history`, `share`: sessions_privacy_report; `mark`, `unmark`:
 sessions_privacy_mark. No verb prints a listed name, identity value or run-time term (D20); list paths are shown
 where the user must edit them (D3).
@@ -34,7 +35,9 @@ from sessions_files import _reading, _writing
 from sessions_mode import AUTONOMOUS, read_mode
 
 PRIVACY_HEADING = '## Privacy mode'
-PRIVATE_HEADING = '## Private paths'  # D24: `on`, `mark` write it; `off` keeps it; `unmark` of the last mark (mode off) drops it
+# D24: `on`, `mark` write it; `off` keeps it while a mark holds (final-b M3); `unmark` of the last mark (mode off)
+# drops it
+PRIVATE_HEADING = '## Private paths'
 PRIVACY_KEY = 'sectionWritten:privacy'  # settings keys: each block's hash as written (sessions_claude_md N3)
 PRIVATE_KEY = 'sectionWritten:private'
 BLOCKS = 'blocks'  # privacy.json key: {privacy: hash, private: hash} when the repo has no sessions database (M2)
@@ -359,13 +362,18 @@ def _off(top: Path, env: Mapping[str, str], apply: bool) -> int:
     keep_push = _autonomous(top)
     names = tuple(name for name in privacy_hooks.HOOKS if not (keep_push and name == 'pre-push'))
     masker = _masker(top, env)
-    kept = (f'kept: the names lists, {CONFIG} (mode off), the {PRIVATE_HEADING} block, the local git identity'
+    marked = bool(config and isinstance(config.get('private'), list) and config['private'])
+    kept = (f'kept: the names lists, {CONFIG} (mode off), the .gitignore lines ({", ".join(GITIGNORE_LINES)}), '
+            + (f'the {PRIVATE_HEADING} block (a mark holds), ' if marked else '') + 'the local git identity'
             + ('; the pre-push scan (this autonomous project relies on it)' if keep_push else ''))
+    blocks = [(PRIVACY_HEADING, PRIVACY_KEY, privacy_block_text())] + (
+        [] if marked else [(PRIVATE_HEADING, PRIVATE_KEY, private_block_text())])  # final-b M3: no mark, no block
     if not apply:
         print('privacy off: plan (nothing written; run again with --apply to do it):')
         print(f'  {CONFIG}: mode off' if config else f'  {CONFIG}: none')
         print(f'  hooks: our {", ".join(names)} removed (a foreign hook keeps its own lines)')
-        print(f'  CLAUDE.md: the {PRIVACY_HEADING} block removed')
+        headings = ' and '.join(heading for heading, _, _ in blocks)
+        print(f'  CLAUDE.md: the {headings} block' + ('s' if len(blocks) > 1 else '') + ' removed')
         print(f'  {kept}')
         return 0
     complete = True
@@ -380,12 +388,12 @@ def _off(top: Path, env: Mapping[str, str], apply: bool) -> int:
     complete = complete and not any(line.endswith(privacy_hooks.CHANGED) for line in said)
     for line in _hook_lines(top, said, masker):
         print(f'  hooks: {line}')
-    removed = remove_section(top / CLAUDE_MD, privacy_block_text(), written=_block_hash(top, PRIVACY_KEY),
-                             heading=PRIVACY_HEADING)
-    if removed == 'edited-kept':
-        complete = False
-        print(f'  CLAUDE.md {PRIVACY_HEADING}: edited by hand, kept; remove it yourself')
-    else:
-        print(f'  CLAUDE.md {PRIVACY_HEADING}: {removed}')
+    for heading, key, text in blocks:
+        removed = remove_section(top / CLAUDE_MD, text, written=_block_hash(top, key), heading=heading)
+        if removed == 'edited-kept':
+            complete = False
+            print(f'  CLAUDE.md {heading}: edited by hand, kept; remove it yourself')
+        else:
+            print(f'  CLAUDE.md {heading}: {removed}')
     print(f'  {kept}')
     return 0 if complete else 1

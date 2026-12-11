@@ -10,6 +10,7 @@ Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 from collections.abc import Callable, Collection, Mapping
@@ -39,6 +40,8 @@ TRACKED = ("warning: {count} tracked file(s) under it are in git history (histor
 SETTINGS_FIX = '{file}: {why}, left as it is; fix: make it a JSON object with a permissions.deny list, then {need}'
 UNMARKED_PRIVATE = 'private: `private/` not marked; fix: sessions.py privacy mark private --apply'
 MARK_FIX = 'sessions.py privacy mark <path> --apply again for each path in .claude/privacy.json `private`'
+CREATED = 'created'  # privacy.json: files and folders mark made (path from the repo, a folder ends `/`) (final-b M3)
+MADE_GONE = 'removed (mark made it; nothing left in it)'
 
 
 @dataclass
@@ -58,6 +61,8 @@ class Plan:
     secrets: set[str] = field(default_factory=set)  # rules and the workspace prefix: hidden when nothing can mask
     kept: list[str] = field(default_factory=list)  # unmark: the marks left, whose deny lines stay
     recorded: set[str] = field(default_factory=set)  # workspace rules this repo's marks wrote: only these go as stale
+    removes: list[tuple[Path, bytes]] = field(default_factory=list)  # unmark: files mark made, left empty: deleted
+    folders: list[Path] = field(default_factory=list)  # unmark: folders mark made: removed when empty
 
     def add(self, change: Change | None, line: str) -> None:
         if change is not None:
@@ -105,6 +110,60 @@ def _recorded(config: Mapping[str, Any] | None) -> set[str]:
     entries = (config or {}).get('private')
     return {rule for entry in (entries if isinstance(entries, list) else []) if isinstance(entry, dict)
             for rule in _rules(entry)}
+
+
+def _created(config: Mapping[str, Any] | None) -> list[str]:
+    made = (config or {}).get(CREATED)
+    return [path for path in (made if isinstance(made, list) else []) if isinstance(path, str)]
+
+
+def _made(plan: Plan, config_new: bool) -> list[str]:
+    """final-b M3: what this mark makes, path from the repo: files planned over no file (privacy.json when new), the
+    folders missing above them, `private/`."""
+    paths = [change.path for change in plan.changes if change.before is None]
+    paths += [plan.top / CONFIG] if config_new else []
+    made = []
+    for path in paths:
+        made += ([_label(plan.top, path.parent) + '/'] if not path.parent.exists() else []) + [_label(plan.top, path)]
+    return made + ([DEFAULT_FOLDER + '/'] if plan.create is not None else [])
+
+
+def _left_empty(name: str, data: bytes) -> bool:
+    """A file mark made holds nothing but what mark wrote, emptied: a blank .gitignore, settings with an empty deny,
+    privacy.json with mode off and no mark (its block hashes and record only)."""
+    if name == '.gitignore':
+        return not data.strip()
+    try:
+        value = json.loads(data.decode('utf-8-sig'))
+    except (UnicodeDecodeError, ValueError):
+        return False
+    if not isinstance(value, dict):
+        return False
+    if name == Path(CONFIG).name:
+        return set(value) <= {'version', 'mode', 'private', 'blocks', CREATED} and value.get('mode') is False \
+            and value.get('private') == []
+    permissions = value.get('permissions', {})
+    return set(value) <= {'permissions'} and isinstance(permissions, dict) and set(permissions) <= {'deny'} \
+        and permissions.get('deny', []) == []
+
+
+def _removals(plan: Plan, created: list[str]) -> None:
+    """final-b M3: unmark of the last mark deletes each file mark made that the plan leaves empty, and each folder it
+    made once empty (as remove_section deletes a CLAUDE.md made for the block)."""
+    after = {os.path.normcase(os.path.abspath(change.path)): change.after for change in plan.changes}
+    for relative in created:
+        path = Path(os.path.normpath(plan.top / relative))
+        if relative.endswith('/'):
+            plan.folders.append(path)
+            continue
+        key = os.path.normcase(os.path.abspath(path))
+        try:
+            data = after[key] if key in after else _bytes(path)
+        except Refusal:
+            continue  # unreadable: kept
+        if data is not None and _left_empty(path.name, data):
+            plan.removes.append((path, data))
+            plan.said.append(f'{_label(plan.top, path)}: {MADE_GONE}')
 
 
 def _config_change(top: Path, before: bytes | None, data: dict[str, Any]) -> Change | None:
@@ -234,6 +293,9 @@ def mark_plan(root: Path, target: str | None, level: Level) -> Plan:
     for entry in entries:  # final-b M1: a stale rule dropped leaves every entry's record
         if entry is not found and _rules(entry) and set(_rules(entry)) & set(dropped):
             entry['added'] = {**entry['added'], 'rules': [rule for rule in _rules(entry) if rule not in dropped]}
+    made = _made(plan, before is None)
+    if made:
+        data[CREATED] = list(dict.fromkeys(_created(config) + made))
     entry_change = _config_change(top, before, data)
     if entry_change is not None:  # the entry first in the plan, as said and as written
         plan.changes.insert(0, entry_change)
@@ -269,6 +331,9 @@ def unmark_plan(root: Path, target: str) -> Plan:
             ignored, denied = _added(entry)
             gitignore, deny = gitignore or ignored, deny + denied
     data = {**config, 'private': left}
+    created = [] if left else _created(config)
+    if not left:
+        data.pop(CREATED, None)  # each made file goes now or, holding more, is the user's
     plan = Plan(top, found['path'], level_value(found.get('level')), kept=[str(entry['path']) for entry in left],
                 recorded=_recorded(config))
     plan.add(_config_change(top, before, data), f'{CONFIG}: `private` entry {plan.pattern} removed')
@@ -278,6 +343,7 @@ def unmark_plan(root: Path, target: str) -> Plan:
     elif ignore is not None:
         plan.warnings.append(f'.gitignore: {plan.pattern} kept (there before the mark)')
     _deny_pieces(plan, add=False, added_to=set(deny))
+    _removals(plan, created)
     try:
         mode = mode_of(data)
     except ConfigUnreadable:
@@ -313,6 +379,18 @@ def apply_mark(plan: Plan, yes: Callable[[list[str]], bool]) -> tuple[list[str],
     elif plan.block == 'remove':
         removed = remove_section(top / CLAUDE_MD, text, written=written, heading=privacy.PRIVATE_HEADING)
         said.append(f'CLAUDE.md {privacy.PRIVATE_HEADING}: {removed}')
+    for path, expected in plan.removes:
+        try:
+            same = _bytes(path) == expected
+        except Refusal:
+            same = False
+        if same:
+            path.unlink()
+        said.append(f'{_label(top, path)}: ' + (MADE_GONE if same else 'kept (changed since the plan)'))
+    for folder in plan.folders:
+        with contextlib.suppress(OSError):  # not empty (or gone): kept
+            folder.rmdir()
+            said.append(f'{_label(top, folder)}/: {MADE_GONE}')
     if plan.tracked and yes(plan.tracked):
         names = b'\0'.join(name.encode('utf-8', 'surrogateescape') for name in plan.tracked)
         gone = run_git(top, '--literal-pathspecs', 'rm', '-r', '--cached', '-q', '--pathspec-from-file=-',

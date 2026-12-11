@@ -191,18 +191,42 @@ def test_glob_mark_deny_and_gitignore_forms(repo, capsys):
 
 
 def test_unmark_removes_them(repo, capsys):
+    """final-b M3: unmark of the last mark leaves the tree as before the mark: files mark made go when left empty."""
     (repo / 'data').mkdir()
+    before_mark, had_claude = files_of(repo), (repo / '.claude').exists()
     code, said = privacy(capsys, 'mark', 'data', '--apply')
     assert code == 0, said
     before = files_of(repo)
     code, said = privacy(capsys, 'unmark', 'data')
     assert code == 0, said
-    assert files_of(repo) == before
+    assert files_of(repo) == before and 'mark made it' in said
     code, said = privacy(capsys, 'unmark', 'data', '--apply')
     assert code == 0, said
-    assert read_config(repo)['private'] == []
-    assert '/data/' not in ignored(repo) and denied(repo) == []
+    assert files_of(repo) == before_mark and (repo / '.claude').exists() == had_claude
     assert block_state(repo) == 'missing'  # mode off, no mark left: the block goes too
+
+
+def test_unmark_keeps_a_file_mark_made_that_holds_more(repo, capsys):
+    (repo / 'data').mkdir()
+    assert privacy(capsys, 'mark', 'data', '--apply')[0] == 0
+    (repo / '.gitignore').write_bytes((repo / '.gitignore').read_bytes() + b'build/\n')
+    assert privacy(capsys, 'unmark', 'data', '--apply')[0] == 0
+    assert ignored(repo) == ['build/'] and not (repo / '.claude' / 'privacy.json').exists()
+
+
+def test_unmark_of_the_last_mark_removes_what_mark_made_in_the_workspace(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv('CLAUDE_CODE_SESSION_ID', raising=False)
+    ws = tmp_path / 'ws'
+    app = new_repo(ws / 'app')
+    (ws / 'CLAUDE.md').write_bytes(b'# ws\n')
+    (app / 'data').mkdir()
+    monkeypatch.chdir(app)
+    before = files_of(ws)
+    assert privacy(capsys, 'mark', 'data', '--apply')[0] == 0
+    assert denied(ws) == ['Read(/app/data/**)']
+    code, said = privacy(capsys, 'unmark', 'data', '--apply')
+    assert code == 0, said
+    assert files_of(ws) == before and not (ws / '.claude').exists(), said  # app/.claude: sessions.py's own folder
 
 
 def test_unmark_keeps_a_rule_another_mark_needs(repo, capsys):
@@ -223,7 +247,7 @@ def test_unmark_takes_a_doubled_entry_out_whole(repo, capsys):
     config['private'].append({'path': '/data/', 'level': 'own'})  # doubled by hand
     (repo / '.claude' / 'privacy.json').write_bytes(json.dumps(config).encode('utf-8'))
     assert privacy(capsys, 'unmark', 'data', '--apply')[0] == 0
-    assert read_config(repo)['private'] == [] and denied(repo) == []
+    assert read_config(repo) is None and denied(repo) == []  # privacy.json mark made, left empty: gone (final-b M3)
 
 
 def test_mark_works_with_mode_off(repo, tmp_path, capsys):
@@ -397,7 +421,7 @@ def test_unmark_keeps_lines_the_user_wrote(repo, capsys):
     assert read_config(repo)['private'][0]['added'] == {'gitignore': False, 'deny': []}
     code, said = privacy(capsys, 'unmark', 'data', '--apply')
     assert code == 0, said
-    assert read_config(repo)['private'] == []
+    assert read_config(repo) is None  # mark made privacy.json; the user's files stay
     assert ignored(repo) == ['/data/'] and denied(repo) == ['Read(/data/**)']
     assert 'kept' in said
 

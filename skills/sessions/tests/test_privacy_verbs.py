@@ -151,6 +151,16 @@ def test_off_removes_only_our_hooks_keeps_lists(repo, tmp_path, capsys):
     assert foreign.read_bytes() == b'#!/bin/sh\necho foreign\n'
     assert user_list(tmp_path).read_bytes() == b'Quillon\n' and project_list(tmp_path, repo).is_file()
     assert read_config(repo)['mode'] is False
+    assert states(repo) == ('missing', 'missing')  # final-b M3: no mark: the private-paths block `on` wrote goes too
+    assert all(line in said for line in sessions_privacy.GITIGNORE_LINES)  # the .gitignore lines named as kept
+
+
+def test_off_keeps_the_private_paths_block_while_a_mark_holds(repo, capsys):
+    turn_on(capsys)
+    (repo / 'data').mkdir()
+    assert privacy(capsys, 'mark', 'data', '--apply')[0] == 0
+    code, said = privacy(capsys, 'off', '--apply')
+    assert code == 0, said
     assert states(repo) == ('missing', 'same')
 
 
@@ -475,7 +485,10 @@ def test_off_keeps_a_block_edited_by_hand(repo, capsys):
     turn_on(capsys)
     edited = edit_block(repo)
     code, said = privacy(capsys, 'off', '--apply')
-    assert code == 1 and 'remove it yourself' in said and (repo / 'CLAUDE.md').read_bytes() == edited
+    assert code == 1 and 'remove it yourself' in said
+    assert states(repo) == ('edited', 'missing')  # no mark: the private-paths block goes (final-b M3)
+    kept = edited.split(sessions_privacy.PRIVATE_HEADING.encode('utf-8'))[0].rstrip()
+    assert kept in (repo / 'CLAUDE.md').read_bytes()
 
 
 def test_share_refuses_a_detached_head(repo, capsys):
