@@ -2,7 +2,11 @@
 that does not fit its field's kind; code makes every stand-in value; result status carries no message text.
 Fake names only: Quillon (user list)."""
 import json
+import os
+import pathlib
 import re
+import sys
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -133,6 +137,54 @@ def test_not_a_schema_object_refused(raw):
     assert refused.value.reason in privacy_schema.REFUSALS
 
 
+@pytest.mark.parametrize('name', [
+    '1234-5678-9012-3456',  # card, dashes
+    '4111.1111.1111.1111',  # card, dots
+    '4111 1111 1111 1111',  # card, spaces
+    '0161 496 0000',  # phone, spaces
+    '+44 (0)161-496-0000',  # phone, mixed separators
+    'GB29 NWBK 6016 1331 9268 19',  # IBAN, grouped
+])
+def test_name_over_digit_cap_refused_whatever_separators(name):
+    for where in ('column', 'sheet'):
+        raw = source_schema()
+        if where == 'column':
+            raw['sheets'][0]['columns'][0]['name'] = name
+        else:
+            raw['sheets'][0]['name'] = name
+        with pytest.raises(SchemaRefused) as refused:
+            privacy_schema.validate(raw)
+        assert refused.value.reason == 'name-shape', where
+
+
+@pytest.mark.parametrize('name', ['Q1 2021', 'Sales 2023-24', 'FY2024 Q3'])
+def test_name_within_digit_cap_kept(name):
+    raw = source_schema()
+    raw['sheets'][0]['columns'][0]['name'] = name
+    assert privacy_schema.validate(raw).sheets[0].columns[0].name == name
+
+
+@pytest.mark.parametrize('name', ['John_Smith_owes_1234_to_Acme_Ltd_by_Friday', 'a.b.c.d.e.f.g',
+                                  'one-two-three-four-five-six-seven', 'a/b/c/d/e/f/g', 'a&b&c&d&e&f&g',
+                                  'a+b+c+d+e+f+g', 'a(b)c#d%e f g'])
+def test_words_counted_over_every_name_separator(name):
+    raw = source_schema()
+    raw['sheets'][0]['columns'][0]['name'] = name
+    with pytest.raises(SchemaRefused) as refused:
+        privacy_schema.validate(raw)
+    assert refused.value.reason == 'name-shape'
+
+
+def test_name_normalised_to_nfc_before_shape():
+    decomposed = unicodedata.normalize('NFD', 'Café total')
+    assert decomposed != 'Café total'
+    raw = source_schema()
+    raw['sheets'][0]['columns'][0]['name'] = decomposed
+    raw['sheets'][0]['name'] = unicodedata.normalize('NFD', 'Données')
+    schema = privacy_schema.validate(raw)
+    assert schema.sheets[0].columns[0].name == 'Café total' and schema.sheets[0].name == 'Données'
+
+
 # -- stand-in ---------------------------------------------------------------------------------------------------------
 
 def test_valid_schema_stand_in_cells_from_generator_none_equal_source(tmp_path):
@@ -173,6 +225,50 @@ def test_stand_in_rows_capped(tmp_path):
 def test_marker_is_check_stand_in_marker():
     text = CHECK_STAND_IN.read_text(encoding='utf-8')
     assert f"MARKER = '{privacy_schema.MARKER}'" in text
+
+
+def test_ampersand_names_escaped_in_workbook(tmp_path):
+    raw = {'version': 1, 'format': 'xlsx', 'sheets': [{'name': 'R&D', 'rows': 2, 'columns': [
+        {'name': 'P&L', 'kind': 'number'}]}]}
+    sheets = cells_of(privacy_schema.write_stand_in(privacy_schema.validate(raw), tmp_path, seed=1))
+    assert list(sheets) == ['_about', 'R&D'] and sheets['R&D'][0] == ['P&L']
+
+
+def one_column_sheet(tmp_path, column, rows=200, seed=5):
+    raw = {'version': 1, 'format': 'csv', 'sheets': [{'name': 'Data', 'rows': rows, 'columns': [column]}]}
+    return cells_of(privacy_schema.write_stand_in(privacy_schema.validate(raw), tmp_path, seed=seed))['Data'][1:]
+
+
+@pytest.mark.parametrize('length', list(privacy_schema.LENGTH_BANDS))
+def test_stand_in_text_lengths_within_band(tmp_path, length):
+    low, high = privacy_schema.LENGTH_BANDS[length]
+    cells = [row[0] for row in one_column_sheet(tmp_path, {'name': 'Notes', 'kind': 'text', 'length': length})]
+    assert len(cells) == 200 and all(low <= len(cell) <= high for cell in cells)
+    assert all(cell == cell.strip() for cell in cells)
+
+
+@pytest.mark.parametrize('kind', ['number', 'money', 'date', 'id', 'text', 'category'])
+@pytest.mark.parametrize('band', ['1', '2-10'])
+def test_distinct_band_honoured_on_every_kind(tmp_path, kind, band):
+    low, high = privacy_schema.DISTINCT_BANDS[band]
+    cells = [row[0] for row in one_column_sheet(tmp_path, {'name': 'Value', 'kind': kind, 'distinct': band})]
+    assert len(cells) == 200 and low <= len(set(cells)) <= high
+
+
+def test_money_format_follows_decimals(tmp_path):
+    raw = {'version': 1, 'format': 'csv', 'sheets': [{'name': 'Data', 'rows': 3, 'columns': [
+        {'name': 'Whole', 'kind': 'money', 'decimals': 0}, {'name': 'Fine', 'kind': 'money', 'decimals': 3}]}]}
+    path = privacy_schema.write_stand_in(privacy_schema.validate(raw), tmp_path, seed=1)
+    with zipfile.ZipFile(path) as book:
+        styles = ET.fromstring(book.read('xl/styles.xml'))
+        sheet = ET.fromstring(book.read('xl/worksheets/sheet2.xml'))
+    codes = {fmt.get('numFmtId'): fmt.get('formatCode') for fmt in styles.iter(f'{MAIN}numFmt')}
+    xfs = list(styles.find(f'{MAIN}cellXfs'))
+    shown = {}
+    for cell in sheet.iter(f'{MAIN}c'):
+        if cell.get('s'):
+            shown.setdefault(cell.get('r')[0], set()).add(codes[xfs[int(cell.get('s'))].get('numFmtId')])
+    assert shown == {'A': {'#,##0'}, 'B': {'#,##0.000'}}
 
 
 # -- headers ----------------------------------------------------------------------------------------------------------
@@ -244,6 +340,93 @@ def test_result_status_unreadable_workbook(tmp_path):
     assert status['error'] == 'unreadable-output' and status['outputs'][0]['rows'] is None
 
 
+def make_link(target: Path, link: Path) -> None:
+    if sys.platform == 'win32':
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link)
+
+
+def test_result_status_skips_link_or_junction_under_out(tmp_path):
+    elsewhere = tmp_path / 'elsewhere'
+    elsewhere.mkdir()
+    (elsewhere / 'secret.csv').write_text('a\n', encoding='utf-8')
+    out = tmp_path / 'out'
+    out.mkdir()
+    (out / 'kept.csv').write_text('a\n', encoding='utf-8')
+    make_link(elsewhere, out / 'linked')
+    status = privacy_schema.result_status(0, out)
+    assert [entry['name'] for entry in status['outputs']] == ['kept.csv']
+    assert status['error'] == 'unreadable-output'
+
+
+def test_result_status_out_folder_a_link_is_no_output(tmp_path):
+    elsewhere = tmp_path / 'elsewhere'
+    elsewhere.mkdir()
+    (elsewhere / 'secret.csv').write_text('a\n', encoding='utf-8')
+    make_link(elsewhere, tmp_path / 'out')
+    assert privacy_schema.result_status(0, tmp_path / 'out') == {'testExit': 0, 'error': 'no-output', 'outputs': []}
+
+
+def test_result_status_without_junction_api(tmp_path, monkeypatch):  # Python 3.10/3.11: no is_junction, isjunction
+    monkeypatch.delattr(pathlib.Path, 'is_junction', raising=False)
+    monkeypatch.delattr(os.path, 'isjunction', raising=False)
+    out = tmp_path / 'out'
+    out.mkdir()
+    (out / 'a.csv').write_bytes(b'x\n')
+    status = privacy_schema.result_status(0, out)
+    assert status == {'testExit': 0, 'error': 'none', 'outputs': [{'name': 'a.csv', 'bytes': 2, 'rows': [1]}]}
+
+
+def test_result_status_fails_closed_on_any_error(tmp_path, monkeypatch):
+    def broken(*_):
+        raise RuntimeError('Quillon Ashby')
+    monkeypatch.setattr(privacy_schema, '_outputs', broken)
+    assert privacy_schema.result_status(0, tmp_path) == {'testExit': 0, 'error': 'unreadable-output', 'outputs': []}
+
+
+def test_result_status_unreadable_folder_is_an_error(tmp_path, monkeypatch):
+    (tmp_path / 'a.csv').write_text('x\n', encoding='utf-8')
+
+    def walk(top, onerror=None, **_):
+        yield str(top), [], ['a.csv']
+        if onerror is not None:
+            onerror(PermissionError('denied'))
+    monkeypatch.setattr(privacy_schema.os, 'walk', walk)
+    status = privacy_schema.result_status(0, tmp_path)
+    assert status['error'] == 'unreadable-output' and status['outputs'][0]['name'] == 'a.csv'
+
+
+def workbook_with_entries(path: Path, entries: int) -> None:
+    """A workbook whose `entries` sheet entries all name one part."""
+    sheets = ''.join(f'<sheet name="S{n}" sheetId="{n}" r:id="rId1"/>' for n in range(1, entries + 1))
+    rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    with zipfile.ZipFile(path, 'w') as book:
+        book.writestr('xl/workbook.xml', f'<workbook xmlns="{MAIN[1:-1]}" xmlns:r="{rel}"><sheets>{sheets}'
+                                         '</sheets></workbook>')
+        book.writestr('xl/_rels/workbook.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/'
+                      'package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/>'
+                      '</Relationships>')
+        book.writestr('xl/worksheets/sheet1.xml', f'<worksheet xmlns="{MAIN[1:-1]}"><sheetData><row r="1"/>'
+                                                  '<row r="2"/></sheetData></worksheet>')
+
+
+def test_result_status_bounds_sheets_per_output(tmp_path):
+    workbook_with_entries(tmp_path / 'many.xlsx', privacy_schema.OUTPUT_SHEETS_MAX + 1)
+    status = privacy_schema.result_status(0, tmp_path)
+    assert status['error'] == 'unreadable-output' and status['outputs'][0]['rows'] is None
+
+
+def test_result_status_reads_a_repeated_part_once(tmp_path, monkeypatch):
+    workbook_with_entries(tmp_path / 'same.xlsx', 3)
+    parsed = []
+    real = privacy_schema._xml
+    monkeypatch.setattr(privacy_schema, '_xml', lambda data: parsed.append(1) or real(data))
+    status = privacy_schema.result_status(0, tmp_path)
+    assert status['outputs'][0]['rows'] == [2, 2, 2] and len(parsed) == 3  # workbook, rels, the one part
+
+
 # -- prompt -----------------------------------------------------------------------------------------------------------
 
 def test_schema_prompt_lists_every_kind_and_band():
@@ -255,3 +438,8 @@ def test_schema_prompt_lists_every_kind_and_band():
         assert re.search(rf'(?<![\w-]){re.escape(value)}(?![\w%-])', prompt), value
     named_files = set(re.findall(r'`([^`]*(?:\.\w+|/))`', prompt))
     assert named_files == {'schema.json', 'out/'}
+
+
+def test_schema_prompt_gives_blank_names_without_a_header_row():
+    prompt = privacy_schema.SCHEMA_PROMPT
+    assert 'no header row' in prompt and '"name": ""' in prompt

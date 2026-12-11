@@ -17,7 +17,9 @@ import json
 import os
 import random
 import re
+import stat
 import tempfile
+import unicodedata
 import zipfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -45,15 +47,15 @@ KIND_DEFAULTS: dict[str, dict[str, Any]] = {'money': {'decimals': 2}, 'category'
 # PF12 name shape: a value outside it is refused (a sentence, an address, an email, an account number)
 SHEET_NAME_CHARS = (1, 31)  # Excel's sheet-name bounds
 COLUMN_NAME_CHARS = (0, 64)  # 0: a blank header is a real sheet's shape
-NAME_MAX_WORDS = 6
-NAME_MAX_DIGIT_RUN = 4  # a year fits; a phone, account or card number does not
+NAME_MAX_WORDS = 6  # words split on every NAME_PUNCTUATION character: `John_Smith_owes_...` is many words
+NAME_MAX_DIGITS = 6  # digits in the whole name, separators ignored: `Q1 2021`, `2023-24` fit; phone, card, IBAN do not
 NAME_PUNCTUATION = frozenset(' _-.()#%&+/')
+NAME_WORD_SPLIT = re.compile('[' + re.escape(''.join(sorted(NAME_PUNCTUATION))) + ']+')
 SHEET_PUNCTUATION = NAME_PUNCTUATION - {'/'}  # Excel refuses `/` in a sheet name
 RESERVED_SHEETS = ('_about', 'history')  # case-folded: the marker sheet; Excel's reserved name
 MAX_SHEETS = 64
 MAX_COLUMNS = 1024
 MAX_ROWS = 1_048_576  # Excel's row limit
-DIGIT_RUN = re.compile(r'[0-9]+')
 
 REFUSALS = ('not-an-object', 'unknown-key', 'missing-key', 'out-of-enum', 'bad-count', 'name-shape',
             'duplicate-sheet', 'names-found')  # SchemaRefused.reason: code-chosen, never schema text
@@ -69,7 +71,10 @@ TEXT_LETTERS = 'bcdfghjklmnpqrstvwxz'  # no vowels: a made value never reads as 
 DATE_RANGE = (date(1990, 1, 1), date(2029, 12, 31))
 EXCEL_EPOCH = date(1899, 12, 30)
 ID_PREFIX = 'SI-'
-STYLE_DATE, STYLE_MONEY = 1, 2  # cellXfs index in STYLES
+TEXT_WORD_LETTERS = 8  # letters between spaces in made text
+DISTINCT_ATTEMPTS = 20  # draws per wanted value: a narrow band (`0-1`, 0 decimals) has fewer values than asked
+STYLE_DATE, STYLE_MONEY_BASE = 1, 2  # cellXfs index in STYLES: money with d decimals = STYLE_MONEY_BASE + d
+MONEY_FORMAT_BASE_ID = 164  # first custom numFmtId; money with d decimals = this + d
 
 # result status
 ERROR_CLASSES = ('none', 'test-failed', 'no-output', 'output-cap', 'unreadable-output')
@@ -79,6 +84,7 @@ OUTPUT_PATH_CHARS = (1, 200)
 OUTPUT_SEGMENT_CHARS = (1, 64)
 OUTPUT_READ_MAX = 50 * 1024 * 1024  # bytes read from one output (csv, one xlsx part) to count rows
 OUTPUT_PARTS_MAX = 2000
+OUTPUT_SHEETS_MAX = MAX_SHEETS  # sheet entries per output workbook; past it -> unreadable
 
 MAIN_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -144,7 +150,9 @@ a JSON object with exactly these keys:
   - "empty" (share of empty cells): one of {_listed(EMPTY_BANDS)}
 Sheet and column names are the only text. Names: up to {SHEET_NAME_CHARS[1]} characters (sheet) or
 {COLUMN_NAME_CHARS[1]} (column); letters, digits, spaces and {''.join(sorted(NAME_PUNCTUATION - {' '}))} only; at
-most {NAME_MAX_WORDS} words. Any other key, any value outside its list, or any text from a cell refuses the whole run.
+most {NAME_MAX_WORDS} words and {NAME_MAX_DIGITS} digits. A file with no header row, or a title row above the data:
+"name": "" for every column; never copy a cell into a name. Any other key, any value outside its list, or any text
+from a cell refuses the whole run.
 When the task asks for a result: write its output files under `out/` and nothing else anywhere.
 """
 
@@ -173,21 +181,28 @@ def _count(value: object, low: int, high: int) -> int:
     return value
 
 
+def _nfc(text: object) -> object:
+    """NFC form of a string (a macOS-made file's decomposed accents compose), anything else as is."""
+    return unicodedata.normalize('NFC', text) if isinstance(text, str) else text
+
+
 def fits_name(text: object, bounds: tuple[int, int], punctuation: frozenset[str]) -> bool:
-    """PF12 name shape: within `bounds` characters, letters (any script), digits, `punctuation` only, at most
-    NAME_MAX_WORDS words, no digit run past NAME_MAX_DIGIT_RUN."""
+    """PF12 name shape, on the NFC form: within `bounds` characters, letters (any script), digits, `punctuation` only,
+    at most NAME_MAX_WORDS words (split on every NAME_PUNCTUATION character), at most NAME_MAX_DIGITS digits in all."""
+    text = _nfc(text)
     if not isinstance(text, str) or not bounds[0] <= len(text) <= bounds[1]:
         return False
     if any(not (char.isalpha() or char in '0123456789' or char in punctuation) for char in text):
         return False
-    if len(text.split()) > NAME_MAX_WORDS:
+    if len([word for word in NAME_WORD_SPLIT.split(text) if word]) > NAME_MAX_WORDS:
         return False
-    return all(len(run) <= NAME_MAX_DIGIT_RUN for run in DIGIT_RUN.findall(text))
+    return sum(char in '0123456789' for char in text) <= NAME_MAX_DIGITS
 
 
 def _column(raw: object) -> Column:
     given = _object(raw, ('name', 'kind'), BAND_KEYS)
-    if not fits_name(given['name'], COLUMN_NAME_CHARS, NAME_PUNCTUATION):
+    name = _nfc(given['name'])
+    if not isinstance(name, str) or not fits_name(name, COLUMN_NAME_CHARS, NAME_PUNCTUATION):
         raise SchemaRefused('name-shape')
     kind = _enum(given['kind'], KINDS)
     bands = {**DEFAULTS, **KIND_DEFAULTS.get(kind, {})}
@@ -196,13 +211,14 @@ def _column(raw: object) -> Column:
     for key in BAND_KEYS:
         if key in given:
             bands[key] = _enum(given[key], enums[key])
-    return Column(given['name'], kind, **bands)
+    return Column(name, kind, **bands)
 
 
 def _sheet(raw: object) -> Sheet:
     given = _object(raw, ('name', 'rows', 'columns'))
-    name = given['name']
-    if not fits_name(name, SHEET_NAME_CHARS, SHEET_PUNCTUATION) or name.casefold() in RESERVED_SHEETS:
+    name = _nfc(given['name'])
+    if not isinstance(name, str) or not fits_name(name, SHEET_NAME_CHARS, SHEET_PUNCTUATION) \
+            or name.casefold() in RESERVED_SHEETS:
         raise SchemaRefused('name-shape')
     columns = given['columns']
     if not isinstance(columns, list):
@@ -261,13 +277,13 @@ def _letters(number: int) -> str:
     return text
 
 
-Cell = str | float | int | tuple[int, int] | None  # (value, style) for a date or money number
-
-
 def _text(rng: random.Random, length: str) -> str:
+    """A length inside the band, spaces counted: TEXT_WORD_LETTERS letters, one space, ...; no space at either end."""
     low, high = LENGTH_BANDS[length]
-    letters = ''.join(rng.choice(TEXT_LETTERS) for _ in range(rng.randint(low, high)))
-    return ' '.join(letters[start:start + 8] for start in range(0, len(letters), 8))
+    size = rng.randint(low, high)
+    gap = TEXT_WORD_LETTERS + 1
+    return ''.join(' ' if index % gap == TEXT_WORD_LETTERS and index != size - 1 else rng.choice(TEXT_LETTERS)
+                   for index in range(size))
 
 
 def _number(rng: random.Random, column: Column) -> float | int:
@@ -276,20 +292,40 @@ def _number(rng: random.Random, column: Column) -> float | int:
     return int(value) if column.decimals == 0 else value
 
 
+def _value(rng: random.Random, column: Column, index: int, id_start: int) -> Any:
+    """One made cell of a non-empty kind: a string, a number, or (number, style) for money and dates."""
+    if column.kind == 'text':
+        return _text(rng, column.length)
+    if column.kind == 'number':
+        return _number(rng, column)
+    if column.kind == 'money':
+        return _number(rng, column), STYLE_MONEY_BASE + column.decimals
+    if column.kind == 'date':
+        span = (DATE_RANGE[1] - DATE_RANGE[0]).days
+        return (DATE_RANGE[0] - EXCEL_EPOCH).days + rng.randint(0, span), STYLE_DATE
+    if column.kind == 'id':
+        return f'{ID_PREFIX}{id_start + index:07d}'
+    return f'Category {_letters(index + 1)}'  # category
+
+
+def _pool(rng: random.Random, column: Column, rows: int, id_start: int) -> list[Any] | None:
+    """The values a column with a `distinct` band draws from: a size inside the band (at most `rows`); None = free."""
+    if column.distinct is None:
+        return None
+    low, high = DISTINCT_BANDS[column.distinct]
+    size = max(1, min(rng.randint(low, high), rows or 1))
+    made: dict[Any, None] = {}
+    for attempt in range(size * DISTINCT_ATTEMPTS):
+        made[_value(rng, column, attempt if column.kind in ('id', 'category') else 0, id_start)] = None
+        if len(made) == size:
+            break
+    return list(made)
+
+
 def _values(rng: random.Random, column: Column, rows: int) -> list[Any]:
     """Every cell of one column, made from its kind and bands only."""
-    pool: list[Any] | None = None
-    if column.distinct is not None and column.kind in ('text', 'category'):
-        low, high = DISTINCT_BANDS[column.distinct]
-        size = max(1, min(rng.randint(low, high), rows or 1))
-        if column.kind == 'category':
-            pool = [f'Category {_letters(number)}' for number in range(1, size + 1)]
-        else:
-            made: dict[str, None] = {}
-            while len(made) < size:
-                made[_text(rng, column.length)] = None
-            pool = list(made)
     id_start = rng.randrange(1, 9_000_000)
+    pool = _pool(rng, column, rows, id_start)
     empty_share = EMPTY_BANDS[column.empty]
     cells: list[Any] = []
     for index in range(rows):
@@ -297,19 +333,8 @@ def _values(rng: random.Random, column: Column, rows: int) -> list[Any]:
             cells.append(None)
         elif pool is not None:
             cells.append(rng.choice(pool))
-        elif column.kind == 'text':
-            cells.append(_text(rng, column.length))
-        elif column.kind == 'number':
-            cells.append(_number(rng, column))
-        elif column.kind == 'money':
-            cells.append((_number(rng, column), STYLE_MONEY))
-        elif column.kind == 'date':
-            span = (DATE_RANGE[1] - DATE_RANGE[0]).days
-            cells.append(((DATE_RANGE[0] - EXCEL_EPOCH).days + rng.randint(0, span), STYLE_DATE))
-        elif column.kind == 'id':
-            cells.append(f'{ID_PREFIX}{id_start + index:07d}')
-        else:  # category with no distinct band cannot happen (KIND_DEFAULTS)
-            cells.append(None)
+        else:
+            cells.append(_value(rng, column, index, id_start))
     return cells
 
 
@@ -334,15 +359,26 @@ def _sheet_xml(rows: list[list[Any]]) -> str:
             + ''.join(body) + '</sheetData></worksheet>')
 
 
+def _money_format(decimals: int) -> str:
+    return '#,##0' + ('.' + '0' * decimals if decimals else '')
+
+
+def _style_xf(format_id: int) -> str:
+    return f'<xf numFmtId="{format_id}" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+
+
 STYLES = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="{MAIN_NS}">'
+          f'<numFmts count="{len(DECIMALS)}">'
+          + ''.join(f'<numFmt numFmtId="{MONEY_FORMAT_BASE_ID + decimals}" formatCode="{_money_format(decimals)}"/>'
+                    for decimals in DECIMALS) + '</numFmts>'
           '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>'
           '<fills count="2"><fill><patternFill patternType="none"/></fill>'
           '<fill><patternFill patternType="gray125"/></fill></fills>'
           '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
           '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-          '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
-          '<xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
-          '<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
+          f'<cellXfs count="{STYLE_MONEY_BASE + len(DECIMALS)}">'
+          '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+          + _style_xf(14) + ''.join(_style_xf(MONEY_FORMAT_BASE_ID + decimals) for decimals in DECIMALS) + '</cellXfs>'
           '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>')
 
 
@@ -424,14 +460,22 @@ def _xlsx_rows(path: Path) -> list[int]:
         with book.open('xl/workbook.xml') as stream:
             workbook = _xml(_read_capped(stream))
         with book.open('xl/_rels/workbook.xml.rels') as stream:
-            targets = {rel.get('Id'): rel.get('Target') or '' for rel in _xml(_read_capped(stream))}
-        counts = []
-        for sheet in workbook.iter(f'{main}sheet'):
-            target = targets[sheet.get(f'{{{REL_NS}}}id')]
-            part = target.lstrip('/') if target.startswith('/') else f'xl/{target}'
-            with book.open(part) as stream:
-                counts.append(sum(1 for _ in _xml(_read_capped(stream)).iter(f'{main}row')))
-        return counts
+            targets = {rel.get('Id') or '': rel.get('Target') or '' for rel in _xml(_read_capped(stream))}
+        entries = list(workbook.iter(f'{main}sheet'))
+        if len(entries) > OUTPUT_SHEETS_MAX:
+            raise ValueError('over the sheet cap')
+        counted: dict[str, int] = {}  # part -> rows: a part named by many entries is read once
+        parts = [_part(targets, sheet) for sheet in entries]
+        for part in parts:
+            if part not in counted:
+                with book.open(part) as stream:
+                    counted[part] = sum(1 for _ in _xml(_read_capped(stream)).iter(f'{main}row'))
+        return [counted[part] for part in parts]
+
+
+def _part(targets: dict[str, str], sheet: ET.Element) -> str:
+    target = targets[sheet.get(f'{{{REL_NS}}}id') or '']
+    return target.lstrip('/') if target.startswith('/') else f'xl/{target}'
 
 
 def _csv_rows(path: Path) -> list[int]:
@@ -450,30 +494,41 @@ def _shown_name(relative: str) -> str | None:
     return relative
 
 
+def _linked(path: str | Path) -> bool:
+    """A symlink, or on Windows any reparse point (a junction too), by its own attributes: every Python 3.10+
+    (Path.is_junction, os.path.isjunction are 3.12+). An entry that cannot be read counts as linked: skipped."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return True
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, 'st_file_attributes', 0)
+                                              & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
 def _outputs(out_dir: Path) -> tuple[list[Path], bool]:
-    """Regular files under `out_dir` (links and junctions skipped), sorted; True when one was skipped."""
+    """Regular files under `out_dir` (links and junctions skipped), sorted; True when one was skipped or a folder
+    could not be listed."""
     found: list[Path] = []
+    problems: list[OSError] = []
     skipped = False
-    for folder, folders, files in os.walk(out_dir):
-        kept = [name for name in folders if not (Path(folder, name).is_symlink() or Path(folder, name).is_junction())]
+    for folder, folders, files in os.walk(out_dir, onerror=problems.append):
+        kept = [name for name in folders if not _linked(os.path.join(folder, name))]
         skipped |= len(kept) != len(folders)
         folders[:] = sorted(kept)
         for name in files:
             path = Path(folder, name)
-            if path.is_symlink() or not path.is_file():
+            if _linked(path) or not path.is_file():
                 skipped = True
             else:
                 found.append(path)
-    return sorted(found, key=lambda path: path.relative_to(out_dir).as_posix()), skipped
+    return sorted(found, key=lambda path: path.relative_to(out_dir).as_posix()), skipped or bool(problems)
 
 
-def result_status(test_exit: int | None, out_dir: Path) -> dict[str, Any]:
-    """Code-made status of a `result` run (None = no test ran): exit code, each output's name (when it fits the
-    shape) + bytes + rows per sheet (csv, xlsx; else None), one ERROR_CLASSES value. No text from any file."""
+def _status(test_exit: int | None, out_dir: Path) -> dict[str, Any]:
     outputs: list[dict[str, Any]] = []
     unreadable = False
     files: list[Path] = []
-    if out_dir.is_dir() and not out_dir.is_symlink() and not out_dir.is_junction():
+    if out_dir.is_dir() and not _linked(out_dir):
         files, unreadable = _outputs(out_dir)
     for path in files[:OUTPUT_FILES_MAX]:
         rows: list[int] | None = None
@@ -490,12 +545,22 @@ def result_status(test_exit: int | None, out_dir: Path) -> dict[str, Any]:
         outputs.append({'name': _shown_name(path.relative_to(out_dir).as_posix()), 'bytes': size, 'rows': rows})
     if test_exit not in (None, 0):
         error = 'test-failed'
+    elif unreadable:
+        error = 'unreadable-output'
     elif not files:
         error = 'no-output'
     elif len(files) > OUTPUT_FILES_MAX:
         error = 'output-cap'
-    elif unreadable:
-        error = 'unreadable-output'
     else:
         error = 'none'
     return {'testExit': test_exit, 'error': error, 'outputs': outputs}
+
+
+def result_status(test_exit: int | None, out_dir: Path) -> dict[str, Any]:
+    """Code-made status of a `result` run (None = no test ran): exit code, each output's name (when it fits the
+    shape) + bytes + rows per sheet (csv, xlsx; else None), one ERROR_CLASSES value. No text from any file; any
+    failure -> `unreadable-output` with no outputs (fail closed, never a crash)."""
+    try:
+        return _status(test_exit, out_dir)
+    except Exception:
+        return {'testExit': test_exit, 'error': 'unreadable-output', 'outputs': []}
