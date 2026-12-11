@@ -173,6 +173,7 @@ def _holds_part(text, name):
 
 # requests.ts globsBeforeStopsMarked (j449): a glob right before `=` or `:` names no folder (a regex's `\s*=`); marked
 # with quotes kept, the mark first so _request_named turns it down unparsed. Linear: one split, skipped without both.
+# A line stripping that `=`/`:` at run time (`tr -d =`, `${q%=}`): ruled blind spot, requests.ts header (j449 I1).
 _NAME_ENDS = re.compile(rf'''([{_JS_SPACE}\x85'"`=:/\\(),;|&<>{{}}+\[\]^\u2018-\u201f]+)''')  # _PARTS, ^, smart quotes
 _GLOB_CHAR = re.compile(r'[*?]')  # `[` is a stop: a piece holds no class
 _NAME_END_CHAR = re.compile(r'[=:]')
