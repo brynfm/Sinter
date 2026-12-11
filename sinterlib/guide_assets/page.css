@@ -20,22 +20,25 @@ h1 { margin: 0; font-size: var(--font-size-5); font-weight: var(--weight-bold); 
 h2, h3, h4 { margin: var(--space-5) 0 0; font-weight: var(--weight-regular); color: var(--text-strong); }
 h2 { font-size: var(--font-size-5); }
 h3 { font-size: var(--font-size-4); }
-h4 { font-size: var(--font-size-3); }
+h4 { font-size: var(--font-size-4); }
 section { padding-top: var(--space-5); }
 p, ul, ol, table { margin: var(--space-3) 0 0; }
 ul, ol { padding-left: var(--space-5); }
 li + li { margin-top: var(--space-1); }
 .block.continued > ul:first-child { margin-top: var(--space-1); }
 nav ul { list-style: none; padding: 0; margin-top: var(--space-5); }
-ul.inline { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); list-style: none; padding: 0; }
+ul.inline { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-6); list-style: none; padding: 0; }
 ul.inline li + li { margin-top: 0; }
 a { color: var(--accent); text-decoration: underline; transition: color 150ms; }
-code { font-family: var(--font-mono); color: var(--text-strong); }
+code { font-family: var(--font-mono); font-size: var(--font-size-2); color: var(--text-strong); }
 .note, .count { color: var(--text-muted); font-weight: var(--weight-regular); }
 table { border-collapse: collapse; font-size: var(--font-size-2); }
+/* Scroll mode: tables wider than the reading column, centred on it. */
+main table { --table-width: min(calc(100vw - 2 * var(--space-6)), 140ch); width: var(--table-width); margin-left: calc(50% - var(--table-width) / 2); }
 th, td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 th { font-weight: var(--weight-regular); color: var(--text-muted); }
-td { font-variant-numeric: tabular-nums; }
+td { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+table.slide-only { display: none; }
 .slide-title { display: none; }
 .control {
   font: inherit;
@@ -72,7 +75,11 @@ html.slides .slide.current {
   transform-origin: 0 0;
 }
 html.slides .slide.current > :first-child { margin-top: 0; }
-html.slides .block.continued > :first-child { margin-top: 0; }
+html.slides .block.continued > :first-child { margin-top: var(--space-3); }
+html.slides .slide.current:focus-visible { outline: none; box-shadow: none; }
+html.slides table.scroll-only { display: none; }
+html.slides table.slide-only { display: table; }
+html.slides main table { width: auto; margin-left: 0; }
 html.slides .slide-title { display: block; color: var(--text-muted); }
 .slide-controls {
   position: fixed;

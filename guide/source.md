@@ -16,8 +16,6 @@ Sinter is for people who run Claude Code on real projects and want work proven b
 
 <!-- slide -->
 
-What the folder holds:
-
 <!-- generated: contents -->
 
 <!-- slide -->
@@ -33,6 +31,8 @@ The skills each machine gets. A skill is a written method Claude follows for one
 ## Installing
 
 <!-- generated: install -->
+
+<!-- slide -->
 
 An AI agent asked to install Sinter for you follows the rules in `README.md`, "For an AI agent asked to install Sinter".
 
@@ -54,7 +54,7 @@ Jobs, decisions and handovers are recorded, so work carries over a restart or a 
 
 1. You open the day in the coordinator's window: it proposes what to work on and in what order, and you say yes or change it.
 1. The coordinator clears each session for its tasks. A session starts work only when `sessions.py go` says go.
-1. Sessions work through their tasks, with the checks and reviews described under Is it worth installing.
+1. Sessions work through their tasks, with the checks and reviews described under [Is it worth installing](#is-it-worth-installing).
 1. Anything only you can decide lands on the board under Needs you. Answer it there or in that session's window; the rest of the work carries on.
 1. When you say the day is done, the coordinator closes it. The roadmap page shows what finished.
 

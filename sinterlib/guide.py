@@ -28,6 +28,10 @@ RESERVED_IDS = ('slides',)  # page.js: `#slides` = slide mode
 
 # Items per slide in slide mode (list blocks: one item = one `<li>`; types: one item = one area). Scroll mode unchanged.
 SLIDE_ITEMS: dict[str, int] = {'roles': 12, 'skills': 4, 'statuses': 8, 'types': 3}
+# Body rows per slide for a README table: a longer table shows whole in scroll mode, split (header repeated) in slides.
+TABLE_ROWS = 3
+# Continued slides of these blocks name what they list after the section title ("What day one gives you: skills").
+BLOCK_TITLES: dict[str, str] = {'skills': 'skills'}
 
 
 def _readme_html(section: sources.Section) -> str:
@@ -70,13 +74,17 @@ def _skills(sinter: Path) -> tuple[str, str]:
 def _types(sinter: Path) -> tuple[str, str]:
     lines = []
     for area in sources.stack_areas(sinter):
-        count = f' <span class="count">{area.pieces} piece{"" if area.pieces == 1 else "s"}</span>' if area.pieces else ''
-        lines.append(f'<h3>{html.escape(area.name)}{count}</h3>')
-        if area.stacks:
-            lines.append('<ul>')
-            lines.extend(f'<li><code>{html.escape(stack.name)}</code>, {html.escape(stack.status)}: '
-                         f'{html.escape(stack.line)}</li>' for stack in area.stacks)
-            lines.append('</ul>')
+        if not area.stacks:
+            continue  # pieces only: nothing to list, and an empty heading says nothing
+        counts = [f'{len(area.stacks)} stack{"" if len(area.stacks) == 1 else "s"}']
+        if area.pieces:
+            counts.append(f'{area.pieces} piece{"" if area.pieces == 1 else "s"}')
+        name = area.name[:1].upper() + area.name[1:]  # sentence case; INDEX keeps its ids
+        lines.append(f'<h3>{html.escape(name)} <span class="count">{", ".join(counts)}</span></h3>')
+        lines.append('<ul>')
+        lines.extend(f'<li><code>{html.escape(stack.name)}</code>, {html.escape(stack.status)}: '
+                     f'{html.escape(stack.line)}</li>' for stack in area.stacks)
+        lines.append('</ul>')
     return (sources.STACKS_DIR / 'INDEX.md').as_posix(), '\n'.join(lines)
 
 
@@ -107,8 +115,33 @@ def _chunks(items: list, size: int) -> list:
     return [items[start:start + size] for start in range(0, len(items), size)] or [[]]
 
 
+def _table_parts(lines: list[str]) -> list[str]:
+    """One README part, its tables over TABLE_ROWS rows split: the whole table for scroll mode (`scroll-only`), then
+    TABLE_ROWS-row pieces with the header repeated for slides (`slide-only`), each piece after the first a new part."""
+    parts: list[list[str]] = [[]]
+    index = 0
+    while index < len(lines):
+        if lines[index] != '<table>':
+            parts[-1].append(lines[index])
+            index += 1
+            continue
+        end = lines.index('</table>', index)
+        header, rows = lines[index + 1], lines[index + 2:end]
+        if len(rows) <= TABLE_ROWS:
+            parts[-1].extend(lines[index:end + 1])
+        else:
+            parts[-1].extend(['<table class="scroll-only">', header, *rows, '</table>'])
+            for number, chunk in enumerate(_chunks(rows, TABLE_ROWS)):
+                if number:
+                    parts.append([])
+                parts[-1].extend(['<table class="slide-only">', header, *chunk, '</table>'])
+        index = end + 1
+    return ['\n'.join(part) for part in parts]
+
+
 def _slide_parts(name: str, body: str) -> list[str]:
-    """A block's HTML cut into slide parts: list blocks by SLIDE_ITEMS, README blocks at each heading after the first."""
+    """A block's HTML cut into slide parts: list blocks by SLIDE_ITEMS; README blocks at a heading once the part holds
+    one (a lead paragraph rides with the first subsection), long tables by TABLE_ROWS."""
     lines = body.split('\n')
     if name in SLIDE_ITEMS:
         size = SLIDE_ITEMS[name]
@@ -121,11 +154,11 @@ def _slide_parts(name: str, body: str) -> list[str]:
             groups[-1].append(line)
         return ['\n'.join(line for group in chunk for line in group) for chunk in _chunks(groups, size)]
     parts: list[list[str]] = [[]]
-    for index, line in enumerate(lines):
-        if index and HEADING_LINE.match(line) and parts[-1]:
+    for line in lines:
+        if HEADING_LINE.match(line) and any(HEADING_LINE.match(earlier) for earlier in parts[-1]):
             parts.append([])
         parts[-1].append(line)
-    return ['\n'.join(part) for part in parts]
+    return [piece for part in parts for piece in _table_parts(part)]
 
 
 class _Section:
@@ -142,9 +175,10 @@ class _Section:
         self.slides = [[f'<h2>{self.title}</h2>']]
         self.prose: list[tuple[int, str]] = []
 
-    def new_slide(self) -> None:
+    def new_slide(self, subject: str = '') -> None:
         self.flush()
-        self.slides.append([f'<p class="slide-title">{self.title}</p>'])
+        title = f'{self.title}: {html.escape(subject)}' if subject else self.title
+        self.slides.append([f'<p class="slide-title">{title}</p>'])
 
     def flush(self) -> None:
         if any(text.strip() for _, text in self.prose):
@@ -156,12 +190,15 @@ class _Section:
     def add_block(self, name: str, sinter: Path) -> None:
         self.flush()
         label, body = BLOCKS[name](sinter)
-        if body.startswith(f'<h3 id="readme-{self.anchor}">'):  # README heading = this section's heading: once
+        # README heading = this section's heading (same slug, or GUIDE_SECTIONS maps it here): said once.
+        same = {self.anchor} | {slug(readme) for readme, target in sources.GUIDE_SECTIONS.items()
+                                if target and slug(target) == self.anchor}
+        if any(body.startswith(f'<h3 id="readme-{anchor}">') for anchor in sorted(same)):
             body = body.split('\n', 1)[1] if '\n' in body else ''
         attribute = html.escape(label, quote=True)
         for index, part in enumerate(_slide_parts(name, body)):
             if index:
-                self.new_slide()
+                self.new_slide(BLOCK_TITLES.get(name, ''))
                 self.slides[-1].append(f'<div class="block continued" data-source="{attribute}">')
             else:
                 self.slides[-1].append(f'<!-- generated: {name}, source: {label} -->')

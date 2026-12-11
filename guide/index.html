@@ -205,22 +205,25 @@ h1 { margin: 0; font-size: var(--font-size-5); font-weight: var(--weight-bold); 
 h2, h3, h4 { margin: var(--space-5) 0 0; font-weight: var(--weight-regular); color: var(--text-strong); }
 h2 { font-size: var(--font-size-5); }
 h3 { font-size: var(--font-size-4); }
-h4 { font-size: var(--font-size-3); }
+h4 { font-size: var(--font-size-4); }
 section { padding-top: var(--space-5); }
 p, ul, ol, table { margin: var(--space-3) 0 0; }
 ul, ol { padding-left: var(--space-5); }
 li + li { margin-top: var(--space-1); }
 .block.continued > ul:first-child { margin-top: var(--space-1); }
 nav ul { list-style: none; padding: 0; margin-top: var(--space-5); }
-ul.inline { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); list-style: none; padding: 0; }
+ul.inline { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-6); list-style: none; padding: 0; }
 ul.inline li + li { margin-top: 0; }
 a { color: var(--accent); text-decoration: underline; transition: color 150ms; }
-code { font-family: var(--font-mono); color: var(--text-strong); }
+code { font-family: var(--font-mono); font-size: var(--font-size-2); color: var(--text-strong); }
 .note, .count { color: var(--text-muted); font-weight: var(--weight-regular); }
 table { border-collapse: collapse; font-size: var(--font-size-2); }
+/* Scroll mode: tables wider than the reading column, centred on it. */
+main table { --table-width: min(calc(100vw - 2 * var(--space-6)), 140ch); width: var(--table-width); margin-left: calc(50% - var(--table-width) / 2); }
 th, td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 th { font-weight: var(--weight-regular); color: var(--text-muted); }
-td { font-variant-numeric: tabular-nums; }
+td { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+table.slide-only { display: none; }
 .slide-title { display: none; }
 .control {
   font: inherit;
@@ -257,7 +260,11 @@ html.slides .slide.current {
   transform-origin: 0 0;
 }
 html.slides .slide.current > :first-child { margin-top: 0; }
-html.slides .block.continued > :first-child { margin-top: 0; }
+html.slides .block.continued > :first-child { margin-top: var(--space-3); }
+html.slides .slide.current:focus-visible { outline: none; box-shadow: none; }
+html.slides table.scroll-only { display: none; }
+html.slides table.slide-only { display: table; }
+html.slides main table { width: auto; margin-left: 0; }
 html.slides .slide-title { display: block; color: var(--text-muted); }
 .slide-controls {
   position: fixed;
@@ -317,14 +324,9 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <!-- generated: worth, source: README.md, "Is it worth installing?" -->
 <div class="block" data-source="README.md, &quot;Is it worth installing?&quot;">
 <p>For a person, or an agent asked to judge this repository. The checks in the table name the file that does each one, so you can read it before installing anything.</p>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">Is it worth installing</p>
-<div class="block continued" data-source="README.md, &quot;Is it worth installing?&quot;">
 <h4 id="readme-what-code-enforces">What code enforces</h4>
 <p>These act whatever the model decides. The first three exist because of a recorded failure.</p>
-<table>
+<table class="scroll-only">
 <thead><tr><th>Check</th><th>What it does</th><th>Why it exists</th><th>Where</th></tr></thead>
 <tr><td>Python with no program</td><td>Refused</td><td>One such tool call wrote 266 GB of error output until the disk was full (2026-09-30)</td><td><code>mods/guard/hooks/rules.ts</code></td></tr>
 <tr><td>Search over a whole drive or home folder</td><td>Refused</td><td>Three such searches ran 3 to 4 hours after their agents had ended and made every test on the machine about six times slower (2026-10-30)</td><td><code>mods/guard/hooks/drivesearch.ts</code></td></tr>
@@ -332,6 +334,33 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <tr><td>Shell command naming Claude&#x27;s login file, history or <code>~/.claude.json</code></td><td>Refused</td><td>Each machine denies the Read tool these files; a shell command such as <code>cat</code> would still read them</td><td><code>mods/guard/hooks/claudefiles.ts</code></td></tr>
 <tr><td>Model raising a paid spending cap (a shell line or file write touching the board&#x27;s request folder or Sinter&#x27;s Pi budget file other than a plain read, <code>sessions.py pi models budget</code> or <code>apply</code>)</td><td>Refused</td><td>Only the user raises a cap that moves money: the board&#x27;s Set cap types the command into a terminal for the user&#x27;s Enter, or they run it in their own terminal</td><td><code>mods/guard/hooks/requests.ts</code></td></tr>
 <tr><td>Conversation compacted</td><td>The handover note the model wrote beforehand is fed back in, to that conversation only</td><td>Compaction drops detail the next step needs</td><td><code>hooks/compact-handoff.py</code></td></tr>
+<tr><td>Install</td><td>Shows a plan and changes nothing until <code>--apply</code>; backs up what it replaces; ends with <code>Check: pass</code> or <code>Check: FAIL</code>; <code>uninstall</code> puts your own files back</td><td></td><td><code>sinter.py</code></td></tr>
+<tr><td>Releases</td><td>This repository receives only versions that one test machine installed with <code>Check: pass</code> first</td><td></td><td><code>sinterlib/proven.py</code></td></tr>
+</table>
+<table class="slide-only">
+<thead><tr><th>Check</th><th>What it does</th><th>Why it exists</th><th>Where</th></tr></thead>
+<tr><td>Python with no program</td><td>Refused</td><td>One such tool call wrote 266 GB of error output until the disk was full (2026-09-30)</td><td><code>mods/guard/hooks/rules.ts</code></td></tr>
+<tr><td>Search over a whole drive or home folder</td><td>Refused</td><td>Three such searches ran 3 to 4 hours after their agents had ended and made every test on the machine about six times slower (2026-10-30)</td><td><code>mods/guard/hooks/drivesearch.ts</code></td></tr>
+<tr><td>Helper agent past its context cap</td><td>Warned near the cap, then its tool calls are refused</td><td>Agents ran to 313k to 335k tokens against a 250k limit that was only written in their instructions</td><td><code>mods/guard/hooks/cap.ts</code></td></tr>
+</table>
+</div>
+</div>
+<div class="slide">
+<p class="slide-title">Is it worth installing</p>
+<div class="block continued" data-source="README.md, &quot;Is it worth installing?&quot;">
+<table class="slide-only">
+<thead><tr><th>Check</th><th>What it does</th><th>Why it exists</th><th>Where</th></tr></thead>
+<tr><td>Shell command naming Claude&#x27;s login file, history or <code>~/.claude.json</code></td><td>Refused</td><td>Each machine denies the Read tool these files; a shell command such as <code>cat</code> would still read them</td><td><code>mods/guard/hooks/claudefiles.ts</code></td></tr>
+<tr><td>Model raising a paid spending cap (a shell line or file write touching the board&#x27;s request folder or Sinter&#x27;s Pi budget file other than a plain read, <code>sessions.py pi models budget</code> or <code>apply</code>)</td><td>Refused</td><td>Only the user raises a cap that moves money: the board&#x27;s Set cap types the command into a terminal for the user&#x27;s Enter, or they run it in their own terminal</td><td><code>mods/guard/hooks/requests.ts</code></td></tr>
+<tr><td>Conversation compacted</td><td>The handover note the model wrote beforehand is fed back in, to that conversation only</td><td>Compaction drops detail the next step needs</td><td><code>hooks/compact-handoff.py</code></td></tr>
+</table>
+</div>
+</div>
+<div class="slide">
+<p class="slide-title">Is it worth installing</p>
+<div class="block continued" data-source="README.md, &quot;Is it worth installing?&quot;">
+<table class="slide-only">
+<thead><tr><th>Check</th><th>What it does</th><th>Why it exists</th><th>Where</th></tr></thead>
 <tr><td>Install</td><td>Shows a plan and changes nothing until <code>--apply</code>; backs up what it replaces; ends with <code>Check: pass</code> or <code>Check: FAIL</code>; <code>uninstall</code> puts your own files back</td><td></td><td><code>sinter.py</code></td></tr>
 <tr><td>Releases</td><td>This repository receives only versions that one test machine installed with <code>Check: pass</code> first</td><td></td><td><code>sinterlib/proven.py</code></td></tr>
 </table>
@@ -414,7 +443,6 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 </div>
 <div class="slide">
 <p class="slide-title">What day one gives you</p>
-<p>What the folder holds:</p>
 <!-- generated: contents, source: README.md, "What is in it" -->
 <div class="block" data-source="README.md, &quot;What is in it&quot;">
 <h3 id="readme-what-is-in-it">What is in it</h3>
@@ -444,7 +472,7 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 </div>
 </div>
 <div class="slide">
-<p class="slide-title">What day one gives you</p>
+<p class="slide-title">What day one gives you: skills</p>
 <div class="block continued" data-source="machines/*.json skills, skills/&lt;name&gt;/skill/SKILL.md descriptions">
 <ul>
 <li><code>private-data</code>: Use when a file&#x27;s data is confidential: a stand-in is made on the user&#x27;s PC and Claude builds on it.</li>
@@ -455,7 +483,7 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 </div>
 </div>
 <div class="slide">
-<p class="slide-title">What day one gives you</p>
+<p class="slide-title">What day one gives you: skills</p>
 <div class="block continued" data-source="machines/*.json skills, skills/&lt;name&gt;/skill/SKILL.md descriptions">
 <ul>
 <li><code>project-report</code>: Write a status report on one or every open project for people outside the sessions (a boss, a team) from Sinter&#x27;s numbers - state, % done, due date, done since last, in progress, blocked, decisions, next. Use for &quot;status report&quot;, &quot;how is p&lt;id&gt; going&quot;, &quot;weekly update for my boss&quot;, &quot;all projects&quot;.</li>
@@ -466,7 +494,7 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 </div>
 </div>
 <div class="slide">
-<p class="slide-title">What day one gives you</p>
+<p class="slide-title">What day one gives you: skills</p>
 <div class="block continued" data-source="machines/*.json skills, skills/&lt;name&gt;/skill/SKILL.md descriptions">
 <ul>
 <li><code>security-test</code>: Use ONLY when the user asks for a security test or scan of their running web app (Nuclei, ZAP, sslyze, TLS or header graders): attack scans on a local copy only; live = read-only graders with the owner&#x27;s OK. A code or design review is security-audit.</li>
@@ -477,7 +505,7 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 </div>
 </div>
 <div class="slide">
-<p class="slide-title">What day one gives you</p>
+<p class="slide-title">What day one gives you: skills</p>
 <div class="block continued" data-source="machines/*.json skills, skills/&lt;name&gt;/skill/SKILL.md descriptions">
 <ul>
 <li><code>token-audit</code>: Use when asked to audit token use or the setup for token waste, when a limit runs out sooner than it should, or as the routine of the session that owns tokens; also after a new plugin, MCP server, scheduled task or major instruction file. Reports only, changes nothing.</li>
@@ -492,11 +520,28 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <h2>Where it runs</h2>
 <!-- generated: runs, source: README.md, "Where it runs" -->
 <div class="block" data-source="README.md, &quot;Where it runs&quot;">
-<table>
+<table class="scroll-only">
 <thead><tr><th>Where</th><th>Rules</th><th>Skills</th><th>Sessions</th><th>Mods</th><th>How to install</th></tr></thead>
 <tr><td>Claude Code in a terminal or VS Code (Windows, macOS, Linux)</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td><a href="#installing">Installing</a></td></tr>
 <tr><td>Claude desktop app, Code tab</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes; whether the coordinator mod loads there is not yet checked</td><td><a href="#installing">Installing</a>. The board opens in a browser; without the coordinator mod, <code>sessions.py board --publish --loop</code> in the coordinator&#x27;s session writes it</td></tr>
 <tr><td>Claude Code on the web</td><td>As the working-habits skill (not yet checked live)</td><td>Most</td><td>No</td><td>No</td><td>Build the pack with <code>python sinter.py chat-pack</code> in a clone, then chat/HOW-TO.md. Or <code>sinter.py install --machine cloud</code> from the environment&#x27;s setup script: INSTALL.md, &quot;Claude Code cloud sessions&quot;</td></tr>
+<tr><td>Claude chat (claude.ai, desktop app&#x27;s Chat tab)</td><td>Pasted into a Project, and the working-habits skill</td><td>Most</td><td>No</td><td>No</td><td>Build the pack with <code>python sinter.py chat-pack</code> in a clone, then chat/HOW-TO.md</td></tr>
+<tr><td>Coder workspaces (Linux)</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>INSTALL.md, &quot;Coder workspaces&quot;</td></tr>
+<tr><td>Google Antigravity</td><td>Most, in one AGENTS.md</td><td>Most</td><td>No</td><td>A guard only (stops bare <code>python</code>, whole-drive searches and shell reads of Claude&#x27;s login file and history; not yet checked live)</td><td>INSTALL.md, &quot;Google Antigravity&quot;</td></tr>
+</table>
+<table class="slide-only">
+<thead><tr><th>Where</th><th>Rules</th><th>Skills</th><th>Sessions</th><th>Mods</th><th>How to install</th></tr></thead>
+<tr><td>Claude Code in a terminal or VS Code (Windows, macOS, Linux)</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td><a href="#installing">Installing</a></td></tr>
+<tr><td>Claude desktop app, Code tab</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes; whether the coordinator mod loads there is not yet checked</td><td><a href="#installing">Installing</a>. The board opens in a browser; without the coordinator mod, <code>sessions.py board --publish --loop</code> in the coordinator&#x27;s session writes it</td></tr>
+<tr><td>Claude Code on the web</td><td>As the working-habits skill (not yet checked live)</td><td>Most</td><td>No</td><td>No</td><td>Build the pack with <code>python sinter.py chat-pack</code> in a clone, then chat/HOW-TO.md. Or <code>sinter.py install --machine cloud</code> from the environment&#x27;s setup script: INSTALL.md, &quot;Claude Code cloud sessions&quot;</td></tr>
+</table>
+</div>
+</div>
+<div class="slide">
+<p class="slide-title">Where it runs</p>
+<div class="block continued" data-source="README.md, &quot;Where it runs&quot;">
+<table class="slide-only">
+<thead><tr><th>Where</th><th>Rules</th><th>Skills</th><th>Sessions</th><th>Mods</th><th>How to install</th></tr></thead>
 <tr><td>Claude chat (claude.ai, desktop app&#x27;s Chat tab)</td><td>Pasted into a Project, and the working-habits skill</td><td>Most</td><td>No</td><td>No</td><td>Build the pack with <code>python sinter.py chat-pack</code> in a clone, then chat/HOW-TO.md</td></tr>
 <tr><td>Coder workspaces (Linux)</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>INSTALL.md, &quot;Coder workspaces&quot;</td></tr>
 <tr><td>Google Antigravity</td><td>Most, in one AGENTS.md</td><td>Most</td><td>No</td><td>A guard only (stops bare <code>python</code>, whole-drive searches and shell reads of Claude&#x27;s login file and history; not yet checked live)</td><td>INSTALL.md, &quot;Google Antigravity&quot;</td></tr>
@@ -510,7 +555,6 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <h2>Installing</h2>
 <!-- generated: install, source: README.md, "Install" -->
 <div class="block" data-source="README.md, &quot;Install&quot;">
-<h3 id="readme-install">Install</h3>
 <ol>
 <li>Install Git and Claude Code. The setup tells you if Python 3.10 or later is missing, and how to get it.</li>
 <li>Get Sinter in a folder you choose. Clone this repository there (<code>git clone &lt;url&gt; &quot;&lt;your folder&gt;&quot;</code>, where <code>&lt;url&gt;</code> is this repository&#x27;s link), or unpack a zip: GitHub&#x27;s Download ZIP, or one made with <code>sinter.py pack</code>. The default is <code>~/sinter</code> in your home folder; an AI agent doing this for you asks where first, by the rule in README.md, &quot;For an AI agent asked to install Sinter&quot;. A path with a space works. Keep the folder: Claude Code reads the mods from it every time.</li>
@@ -520,6 +564,9 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <p>The same install step by step, for a machine with no session to run it or an AI session asked to follow it: <a href="../INSTALL.md">INSTALL.md</a>.</p>
 <p>Updating an install made under the old name: INSTALL.md, &quot;A machine with an older install&quot;.</p>
 </div>
+</div>
+<div class="slide">
+<p class="slide-title">Installing</p>
 <p>An AI agent asked to install Sinter for you follows the rules in <code>README.md</code>, &quot;For an AI agent asked to install Sinter&quot;.</p>
 </div>
 </section>
@@ -556,7 +603,7 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <ol>
 <li>You open the day in the coordinator&#x27;s window: it proposes what to work on and in what order, and you say yes or change it.</li>
 <li>The coordinator clears each session for its tasks. A session starts work only when <code>sessions.py go</code> says go.</li>
-<li>Sessions work through their tasks, with the checks and reviews described under Is it worth installing.</li>
+<li>Sessions work through their tasks, with the checks and reviews described under <a href="#is-it-worth-installing">Is it worth installing</a>.</li>
 <li>Anything only you can decide lands on the board under Needs you. Answer it there or in that session&#x27;s window; the rest of the work carries on.</li>
 <li>When you say the day is done, the coordinator closes it. The roadmap page shows what finished.</li>
 </ol>
@@ -568,16 +615,16 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <p>The <code>new-project</code> skill sets a project up from its first day. The <code>stacks</code> skill suggests the languages and tools, grouped by kind of project:</p>
 <!-- generated: types, source: skills/stacks/skill/INDEX.md -->
 <div class="block" data-source="skills/stacks/skill/INDEX.md">
-<h3>web <span class="count">15 pieces</span></h3>
+<h3>Web <span class="count">2 stacks, 15 pieces</span></h3>
 <ul>
 <li><code>local-data-web-app</code>, proven: Python + Dash app served on localhost: data, charts, tables, one user on own machine.</li>
 <li><code>public-web-site</code>, suggested: Public web site or web app for many users: TypeScript, typecheck, unit + Playwright end-to-end gates.</li>
 </ul>
-<h3>desktop <span class="count">3 pieces</span></h3>
+<h3>Desktop <span class="count">1 stack, 3 pieces</span></h3>
 <ul>
 <li><code>local-desktop-app</code>, gap: Desktop app for the user: proven only as a local web app in the browser; one native route tried, not proven.</li>
 </ul>
-<h3>game <span class="count">9 pieces</span></h3>
+<h3>Game <span class="count">1 stack, 9 pieces</span></h3>
 <ul>
 <li><code>unreal-multiplayer-game</code>, proven: Unreal 5 C++ multiplayer game: plugins, CSV tuning, scripted editor and Blender content, gated runs.</li>
 </ul>
@@ -586,26 +633,20 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <div class="slide">
 <p class="slide-title">Project types</p>
 <div class="block continued" data-source="skills/stacks/skill/INDEX.md">
-<h3>tools <span class="count">4 pieces</span></h3>
+<h3>Tools <span class="count">1 stack, 4 pieces</span></h3>
 <ul>
 <li><code>claude-tooling</code>, proven: Tools for Claude sessions: stdlib Python CLIs, TypeScript plugins with committed JS, Electron-run tests.</li>
 </ul>
-<h3>media <span class="count">4 pieces</span></h3>
+<h3>Media <span class="count">1 stack, 4 pieces</span></h3>
 <ul>
 <li><code>media-production</code>, suggested: Trailers, stills and carousels for a project&#x27;s audience: shots as data, ffmpeg cut lists, one review page; the user posts.</li>
 </ul>
-<h3>office <span class="count">7 pieces</span></h3>
+<h3>Office <span class="count">3 stacks, 7 pieces</span></h3>
 <ul>
 <li><code>dashboard</code>, suggested: Figures read at a glance from a table, once or on a refresh: a Data artifact by default; an Excel workbook when readers filter or the data is confidential.</li>
 <li><code>presentation</code>, suggested: Slides for a meeting or to send: a Slides artifact by default; a PowerPoint file for a company template, PowerPoint editors, offline use or confidential figures.</li>
 <li><code>recurring-report</code>, suggested: A report or note made again on a rhythm, daily to yearly: the routine skill saves the steps and checks; a Docs artifact by default, a Data artifact or an Excel workbook when the reader needs figures.</li>
 </ul>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">Project types</p>
-<div class="block continued" data-source="skills/stacks/skill/INDEX.md">
-<h3>any <span class="count">16 pieces</span></h3>
 </div>
 </div>
 <div class="slide">

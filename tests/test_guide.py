@@ -177,7 +177,7 @@ def test_ids_unique_and_nav_matches(folder):
 def test_block_headings_kept_unless_section(folder):
     page = guide.generate(folder)
     assert 'id="readme-where-it-runs"' not in page  # same slug as its hand section: dropped
-    assert '<h3 id="readme-install">Install</h3>' in page
+    assert 'id="readme-install"' not in page  # GUIDE_SECTIONS maps Install to the Installing section: dropped
     for heading in ('Every day', 'Updates are proven on one machine first', 'Removing Sinter', 'What it gives you'):
         assert f'<h3 id="readme-{guide.slug(heading)}">{heading}</h3>' in page
     assert '<h4 id="readme-what-code-enforces">What code enforces</h4>' in page
@@ -225,8 +225,55 @@ def test_slide_items_split_large_block(folder, monkeypatch):
     assert all(block.count('<li>') <= 5 for block in blocks)
     worth = slides_of(page, 'is-it-worth-installing')  # one slide per README ### subsection
     subsections = guide.sources.readme_section(folder, 'Is it worth installing?').body.count('\n### ')
-    assert subsections > 1 and len(worth) == 1 + subsections
-    assert all(slide.count('<h4 ') == 1 for slide in worth[1:])
+    assert subsections > 1 and sum(1 for slide in worth if '<h4 ' in slide) == subsections
+    assert all(slide.count('<h4 ') <= 1 for slide in worth)
+
+
+def test_lead_rides_with_first_subsection(folder):
+    worth = slides_of(guide.generate(folder), 'is-it-worth-installing')
+    assert '<p>For a person' in worth[0] and '<h4 id="readme-what-code-enforces">' in worth[0]
+
+
+def test_table_split_by_rows_header_repeated(folder):
+    page = guide.generate(folder)
+    assert guide.TABLE_ROWS >= 1
+    for section_id in ('is-it-worth-installing', 'where-it-runs'):
+        slides = slides_of(page, section_id)
+        full = re.findall(r'<table class="scroll-only">\n(.*?)\n</table>', section_of(page, section_id), re.S)
+        assert full, section_id  # scroll mode: the whole table, once
+        rows = full[0].count('<tr><td>')
+        assert rows > guide.TABLE_ROWS
+        chunks = [chunk for slide in slides
+                  for chunk in re.findall(r'<table class="slide-only">\n(.*?)\n</table>', slide, re.S)]
+        assert all(slide.count('<table class="slide-only">') <= 1 for slide in slides)
+        first_table = chunks[:-(-rows // guide.TABLE_ROWS)]
+        assert len(first_table) == -(-rows // guide.TABLE_ROWS)
+        assert all(chunk.startswith('<thead>') and chunk.count('<tr><td>') <= guide.TABLE_ROWS for chunk in first_table)
+        assert sum(chunk.count('<tr><td>') for chunk in first_table) == rows
+
+
+def test_types_areas_sentence_case_counts_no_empty(folder):
+    body = guide.BLOCKS['types'](folder)[1]
+    areas = guide_sources.stack_areas(folder)
+    assert any(not area.stacks and area.pieces for area in areas)  # the INDEX holds an area with pieces only
+    for area in areas:
+        name = area.name[:1].upper() + area.name[1:]
+        if not area.stacks:
+            assert f'<h3>{name}' not in body and f'<h3>{area.name}' not in body
+            continue
+        count = f'{len(area.stacks)} stack{"" if len(area.stacks) == 1 else "s"}'
+        if area.pieces:
+            count += f', {area.pieces} piece{"" if area.pieces == 1 else "s"}'
+        assert f'<h3>{name} <span class="count">{count}</span></h3>' in body
+    lines = body.split('\n')
+    assert all(lines[index + 1] == '<ul>' for index, line in enumerate(lines) if line.startswith('<h3>'))
+
+
+def test_continued_skill_slides_titled(folder):
+    slides = slides_of(guide.generate(folder), 'what-day-one-gives-you')
+    label = html.escape(guide.BLOCKS['skills'](folder)[0], quote=True)
+    continued = [slide for slide in slides if f'<div class="block continued" data-source="{label}">' in slide]
+    assert continued and all('<p class="slide-title">What day one gives you: skills</p>' in slide for slide in continued)
 
 
 def test_self_contained(folder):
@@ -276,9 +323,20 @@ def test_switch_hidden_without_script(folder):
 
 def test_continued_spacing_only_in_slide_mode():
     rules = (ROOT / 'sinterlib' / 'guide_assets' / 'page.css').read_text(encoding='utf-8').split('\n')
-    assert 'html.slides .block.continued > :first-child { margin-top: 0; }' in rules
+    assert 'html.slides .block.continued > :first-child { margin-top: var(--space-3); }' in rules
     assert not [rule for rule in rules if rule.startswith('.block.continued > :first-child')]
     assert '.block.continued > ul:first-child { margin-top: var(--space-1); }' in rules  # scroll: list reads whole
+
+
+def test_page_css_screenshot_review_rules():
+    css = (ROOT / 'sinterlib' / 'guide_assets' / 'page.css').read_text(encoding='utf-8')
+    rules = css.split('\n')
+    assert 'html.slides .slide.current:focus-visible { outline: none; box-shadow: none; }' in rules  # frame: no ring
+    assert 'overflow-wrap: anywhere;' in css  # long code paths wrap inside table cells
+    assert 'code { font-family: var(--font-mono); font-size: var(--font-size-2); color: var(--text-strong); }' in rules
+    assert 'h4 { font-size: var(--font-size-4); }' in rules
+    assert 'gap: var(--space-1) var(--space-6);' in css  # inline role list: item gap wider than a word gap
+    assert 'table.slide-only { display: none; }' in rules and 'html.slides table.scroll-only { display: none; }' in rules
 
 
 def test_page_script_focus_and_keys():
@@ -512,7 +570,8 @@ def test_every_pulled_heading_present():
         body = guide_sources.readme_section(ROOT, heading).body
         nested = [line.lstrip('#').strip() for line in body.splitlines() if line.startswith('###')]
         for text in [heading] + nested:
-            assert slug(text) in section_slugs or html.escape(text) in texts, text
+            mapped = guide_sources.GUIDE_SECTIONS.get(text) in real_sections()  # dropped: the section says it
+            assert slug(text) in section_slugs or mapped or html.escape(text) in texts, text
 
 
 def test_guide_sections_match_map():
