@@ -236,6 +236,81 @@ def test_unreadable_config_counts_root_restricted(tmp_path):
     (folder / privacy.CONFIG).mkdir(parents=True)
     assert level_of(_file(folder / 'x.txt'), NoTrustedStore('absent')) == 'restricted'
     assert privacy.read_config(tmp_path / 'nothing') is None
+    bad_range = _config(tmp_path / 'range', [('[z-a].txt', 'own')])  # review I1: a pattern that does not compile
+    assert level_of(_file(bad_range / 'x' / 'b.txt'), FakeStore({bad_range: {'[z-a].txt': 'own'}})) == 'restricted'
+    folded_range = _config(tmp_path / 'folded', [('[Z-a].txt', 'own')])  # compiles, but not once case-folded
+    assert level_of(_file(folded_range / 'b.txt'), NoTrustedStore('absent'), platform='win32') == 'restricted'
+    bad_floor = _config(tmp_path / 'floor', [])
+    assert level_of(_file(bad_floor / 'b.txt'), FakeStore({bad_floor: {'[z-a]': 'own'}})) == 'restricted'
+
+
+def test_pattern_with_backslash_or_dot_segment_counts_root_restricted(tmp_path):
+    """Review M1: a pattern no `/`-relative path can match would lower its files to the enclosing mark."""
+    for index, odd in enumerate(('proj\\secret\\', './proj/secret/', 'proj/../proj/secret/', '.')):
+        root = _config(tmp_path / f'r{index}', [('/proj/', 'own'), (odd, 'restricted')])
+        with pytest.raises(privacy.ConfigUnreadable):
+            privacy.marks_at(root)
+        store = FakeStore({root: {'/proj/': 'own', odd: 'restricted'}})
+        assert level_of(_file(root / 'proj' / 'secret' / 's.txt'), store) == 'restricted', odd
+
+
+def test_slashless_mark_covers_folder_contents_at_any_depth(tmp_path):
+    """Review M2 ruling: gitignore cover-below for any pattern that matches a folder (S3: None would be restricted)."""
+    assert matches('data', 'sub/data/x.txt', False)
+    root = _config(tmp_path / 'proj', [('data', 'own')])
+    assert level_of(_file(root / 'sub' / 'data' / 'x.txt'), FakeStore({root: {'data': 'own'}})) == 'own'
+
+
+def test_level_case_folded_darwin(tmp_path):
+    """Review I2: macOS volumes ignore case and realpath keeps the caller's, so darwin folds like win32."""
+    root = _config(tmp_path / 'proj', [('/data/', 'restricted')])
+    target = _file(root / 'DATA' / 'x.csv')
+    assert level_of(target, NoTrustedStore('absent'), platform='darwin') == 'restricted'
+    confirmed = _config(tmp_path / 'confirmed', [('/data/', 'own')])
+    store = FakeStore({confirmed: {'/DATA/': 'own'}})
+    assert level_of(_file(confirmed / 'DATA' / 'x.csv'), store, platform='darwin') == 'own'
+
+
+def test_folder_outside_projects_counts_loose_files_restricted(tmp_path):
+    """Review I3: a folder under no project config holding a file outside every nested project = restricted (S3)."""
+    stuff = tmp_path / 'stuff'
+    app = _config(stuff / 'app', [('/data/', 'own')])
+    _file(app / 'data' / 'a.csv')
+    (stuff / 'empty').mkdir()
+    store = FakeStore({app: {'/data/': 'own'}})
+    assert level_of(stuff, store) == 'own'
+    _file(stuff / 'clients.xlsx')
+    assert level_of(stuff, store) == 'restricted'
+
+
+def test_nested_config_stat_error_counts_present(tmp_path, monkeypatch):
+    """Review M3: a nested privacy.json a stat cannot see (POSIX `.claude` without execute) is never skipped."""
+    root = _config(tmp_path / 'proj', [])
+    sub = _config(root / 'sub', [('/data/', 'restricted')])
+    _file(sub / 'data' / 'f.csv')
+    hidden = os.path.normcase(os.path.normpath(str(sub / privacy.CONFIG)))
+    real_lexists, real_lstat = os.path.lexists, os.lstat
+
+    def is_hidden(path):
+        return os.path.normcase(os.path.normpath(os.fspath(path))) == hidden
+
+    def lstat(path, *args, **kwargs):
+        if is_hidden(path):
+            raise PermissionError(13, 'Permission denied')
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os.path, 'lexists', lambda path: False if is_hidden(path) else real_lexists(path))
+    monkeypatch.setattr(os, 'lstat', lstat)
+    assert level_of(root, FakeStore({root: {}, sub: {'/data/': 'own'}})) == 'restricted'
+
+
+def test_class_pattern_warns_nothing():
+    """Review M5: `[[:alpha:]]` must not reach `re` as a nested set (FutureWarning on a hook's stderr)."""
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        matches('[[:alpha:]]m5', 'a/[m5', False)
+        matches('[a&&b]m5', 'x', False)
 
 
 def _models(provider_entry):
@@ -303,6 +378,9 @@ def test_canonical_url_forms():
     assert privacy.canonical_url('http://[::1]/v1') == 'http://[::1]:80/v1'
     assert privacy.canonical_url('http://user:pw@Host:9/v1') == 'http://host:9/v1'
     assert privacy.canonical_url('http://h:80/v1') == privacy.canonical_url('http://h/v1/')
+    for broken in ('https://h:99999', 'https://h:abc', 'http://[::1/'):  # review M4
+        with pytest.raises(privacy.ResolveRefused):
+            privacy.canonical_url(broken)
 
 
 def test_module_imports_no_sessions():

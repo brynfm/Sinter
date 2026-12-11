@@ -231,6 +231,7 @@
   ["cidelib/publish.py", "NO_URL = .Set the shared URL first: git config --local cide\\.sharedUrl", "text naming the git key, not a state folder"],
   ["harness/antigravity/probe/install_probe.py", "probe, gemini / 'cide'\\)", "probe, run by hand on a test home"],
   ["rehearsal/witness.py", "roots.localappdata / 'cide'", "rehearsal witness: lists the installer's new-name folder on the real machine, names only, never writes"],
-  ["skills/sessions/skill/sessions_export.py", "SNAPSHOT_NAME = 'cide-export.json'", "a file name, not a state folder: the same bytes are written under the old name too"]
+  ["skills/sessions/skill/sessions_export.py", "SNAPSHOT_NAME = 'cide-export.json'", "a file name, not a state folder: the same bytes are written under the old name too"],
+  ["skills/sessions/skill/outside_hook_privacy.py", "KNOWN_FOLDER\\(FOLDERID_PROGRAM_DATA\\) / 'sinter'", "the machine privacy store (spec S7): a fixed machine-wide folder, not the per-user state folder; no old name to read"]
  ]
 }

@@ -90,15 +90,28 @@ def marks_at(root: Path) -> list[Mark]:
     marks = []
     for entry in entries:
         pattern = entry.get('path') if isinstance(entry, dict) else None
-        if not isinstance(pattern, str) or not pattern.strip('/'):
+        if not isinstance(pattern, str):
             raise ConfigUnreadable(f'{Path(root) / CONFIG}: a `private` entry has no path')
+        check_pattern(pattern)
         marks.append(Mark(Path(root), pattern, level_value(entry.get('level'))))
     return marks
 
 
+def check_pattern(pattern: str) -> None:
+    """Raise ConfigUnreadable for a pattern no `/`-relative path can match as meant (empty, `\\`, a `.`/`..` name:
+    review M1) or one that does not compile as written or case-folded (review I1)."""
+    if not pattern.strip('/') or '\\' in pattern or any(name in ('.', '..') for name in pattern.split('/')):
+        raise ConfigUnreadable(f'mark pattern {pattern!r}: empty, a backslash or a `.`/`..` name')
+    try:
+        for form in (pattern, pattern.casefold()):
+            _pattern_regex(form)
+    except re.error as error:
+        raise ConfigUnreadable(f'mark pattern {pattern!r} does not compile') from error
+
+
 def matches(pattern: str, relative: str, windows: bool) -> bool:
     """P10: does the root-relative gitignore `pattern` cover `relative` (`/`-separated)? A match on a folder covers
-    everything below it, as gitignore does; win32 folds case."""
+    everything below it, as gitignore does (review M2 ruling); `windows` = fold case (win32 and darwin volumes)."""
     if windows:
         pattern, relative = pattern.casefold(), relative.casefold()
     return bool(relative) and _pattern_regex(pattern).match(relative.strip('/')) is not None
@@ -133,11 +146,21 @@ def _segment_regex(segment: str) -> str:
             inner = segment[index + 1:close]
             negate = inner[:1] in ('!', '^')
             inner = inner[1:] if negate else inner
-            out += '[' + ('^/' if negate else '') + inner.replace('\\', '\\\\') + ']'
+            out += '[' + ('^/' if negate else '') + _class_body(inner) + ']'
             index = close
         else:
             out += re.escape(char)
         index += 1
+    return out
+
+
+def _class_body(inner: str) -> str:
+    """Review M5: `\\ [ & ~ |` and a doubled `-` escaped, so `re` never reads a nested set or set operation (a
+    FutureWarning on a hook's stderr); a single `-` keeps its range meaning."""
+    out = ''
+    for index, char in enumerate(inner):
+        doubled_dash = char == '-' and index > 0 and inner[index - 1] == '-'
+        out += '\\' + char if char in '\\[&~|' or doubled_dash else char
     return out
 
 
@@ -219,15 +242,19 @@ STORE_ROOT_OF: Callable[[str], Path] = store_root  # seam: tests point it at a t
 
 
 def open_store_view(root: Path) -> StoreView:
-    """P1: folder not there -> `absent` (S4); there -> `unjudged` until j325 T5 judges it; lstat failing otherwise ->
-    `unjudged` (never the looser `absent`)."""
+    """P1: folder not there -> `absent` (S4); there (or a stat error) -> `unjudged` until j325 T5 judges it."""
+    return NoTrustedStore('unjudged' if _present(root) else 'absent')
+
+
+def _present(path: str | Path) -> bool:
+    """Only a clean not-found is absent; any other stat error = present, never the looser answer (review M3)."""
     try:
-        os.lstat(root)
+        os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
-        return NoTrustedStore('absent')
+        return False
     except OSError:
-        return NoTrustedStore('unjudged')
-    return NoTrustedStore('unjudged')
+        pass
+    return True
 
 
 def current_store(platform: str = sys.platform) -> StoreView:
@@ -248,41 +275,48 @@ class _Scope(NamedTuple):
     prefix: str
     strip: str
     marks: list[Mark]
+    project: bool  # the root holds a config (or a store floor): content under it is judged by its marks
+
+
+class _Walk(NamedTuple):
+    store: StoreView
+    windows: bool  # settle, `.git` skipping
+    fold: bool  # case-insensitive volumes (win32, darwin default): matching and floor patterns
+    seen: set[str]
 
 
 def level_of(path: Path, store: StoreView, platform: str = sys.platform) -> Level | None:
     """S1: highest mark covering the path, judged on the lexical absolute path and the settled real path (P2); a
     folder also takes every mark below it. None = under no mark (S3 mapping is the caller's)."""
-    windows = platform == 'win32'
+    walk = _Walk(store, platform == 'win32', platform in ('win32', 'darwin'), set())
     lexical = os.path.abspath(path)
     try:
-        real = core.settle(lexical, windows)
+        real = core.settle(lexical, walk.windows)
     except core.Denied:
         return 'restricted'
-    seen: set[str] = set()
     found: Level | None = None
     for candidate in dict.fromkeys((lexical, real)):
-        found = _higher(found, _judge(candidate, store, windows, seen))
+        found = _higher(found, _judge(candidate, walk))
         if found == 'restricted':
             break
     return found
 
 
-def _judge(path: str, store: StoreView, windows: bool, seen: set[str]) -> Level | None:
-    key = os.path.normcase(path) if windows else path
-    if key in seen:
+def _judge(path: str, walk: _Walk) -> Level | None:
+    key = os.path.normcase(path).casefold() if walk.fold else path
+    if key in walk.seen:
         return None
-    seen.add(key)
-    scopes = list(_scopes_above(path, store, windows))
+    walk.seen.add(key)
+    scopes = list(_scopes_above(path, walk))
     found: Level | None = None
     for scope in scopes:
-        found = _higher(found, _scope_level(scope, '', windows))
+        found = _higher(found, _scope_level(scope, '', walk.fold))
     if found != 'restricted' and os.path.isdir(path):
-        found = _higher(found, _below(path, scopes, store, windows, seen))
+        found = _higher(found, _below(path, scopes, walk))
     return found
 
 
-def _scopes_above(path: str, store: StoreView, windows: bool) -> Iterator[_Scope]:
+def _scopes_above(path: str, walk: _Walk) -> Iterator[_Scope]:
     """Every root strictly above `path` up to the drive (or WALK_CEILING), its marks with `path`'s relative prefix."""
     parts = Path(path).parts
     ceiling = None if WALK_CEILING is None else os.path.normcase(os.path.abspath(WALK_CEILING))
@@ -290,7 +324,7 @@ def _scopes_above(path: str, store: StoreView, windows: bool) -> Iterator[_Scope
         root = Path(*parts[:depth])
         if ceiling is not None and not _at_or_below(os.path.normcase(str(root)), ceiling):
             return
-        yield _Scope('/'.join(parts[depth:]), '', _root_marks(root, store, windows))
+        yield _Scope('/'.join(parts[depth:]), '', *_root_marks(root, walk))
 
 
 def _at_or_below(path: str, ceiling: str) -> bool:
@@ -300,69 +334,78 @@ def _at_or_below(path: str, ceiling: str) -> bool:
         return False
 
 
-def _root_marks(root: Path, store: StoreView, windows: bool) -> list[Mark]:
+def _root_marks(root: Path, walk: _Walk) -> tuple[list[Mark], bool]:
     """S2: with a trusted store a mark counts max(json, floor) when the floor holds it, else `restricted`; floor-only
-    entries count; no trusted store -> every mark `restricted`. Unreadable config = the whole root restricted (P8)."""
+    entries count; no trusted store -> every mark `restricted`. Unreadable config or floor pattern = the whole root
+    restricted (P8). Second value: the root is a project (config present, or a floor pinned to it)."""
+    present = _present(os.path.join(root, CONFIG))
+    floor = walk.store.floor_for_root(root) if walk.store.trusted else None
+    whole = [Mark(root, WHOLE_ROOT, 'restricted')]
     try:
-        written = marks_at(root)
+        written = marks_at(root) if present else []
+        for pattern in (floor.marks if floor is not None else {}):
+            check_pattern(pattern)
     except ConfigUnreadable:
-        written = [Mark(root, WHOLE_ROOT, 'restricted')]
-    floor = store.floor_for_root(root) if store.trusted else None
+        return whole, True
+    project = present or floor is not None
     if floor is None:
-        return [mark._replace(level='restricted') for mark in written]
-
-    def fold(pattern: str) -> str:
-        return pattern.casefold() if windows else pattern
-
-    pinned = {fold(pattern): level_value(level) for pattern, level in floor.marks.items()}
+        return [mark._replace(level='restricted') for mark in written], project
+    folded: Callable[[str], str] = str.casefold if walk.fold else str
+    pinned = {folded(pattern): level_value(level) for pattern, level in floor.marks.items()}
     marks = []
     for mark in written:
-        held = pinned.get(fold(mark.pattern))
+        held = pinned.get(folded(mark.pattern))
         marks.append(mark._replace(level=_top(mark.level, held) if held is not None else 'restricted'))
-    written_patterns = {fold(mark.pattern) for mark in written}
+    written_patterns = {folded(mark.pattern) for mark in written}
     marks += [Mark(root, pattern, level_value(level)) for pattern, level in floor.marks.items()
-              if fold(pattern) not in written_patterns]
-    return marks
+              if folded(pattern) not in written_patterns]
+    return marks, project
 
 
-def _scope_level(scope: _Scope, entry: str, windows: bool) -> Level | None:
+def _scope_level(scope: _Scope, entry: str, fold: bool) -> Level | None:
     """Highest mark of `scope` covering `entry` (relative to the judged folder; '' = the folder itself)."""
     relative = scope.prefix + ('/' if scope.prefix and entry else '') + entry[len(scope.strip):]
     found: Level | None = None
     for mark in scope.marks:
-        if matches(mark.pattern, relative, windows):
+        if matches(mark.pattern, relative, fold):
             found = _higher(found, mark.level)
     return found
 
 
-def _below(folder: str, scopes: list[_Scope], store: StoreView, windows: bool, seen: set[str]) -> Level | None:
+def _below(folder: str, scopes: list[_Scope], walk: _Walk) -> Level | None:
     """Marks below a folder: every entry against the roots above and every nested config under it (walk skips
-    `.git`); a link or junction is judged at its real target. A folder that cannot be listed counts restricted."""
+    `.git`); a link or junction is judged at its real target. A folder that cannot be listed counts restricted.
+    Review I3: content under no project (no config at or above it) counts restricted (S3); folders only contain."""
     found: Level | None = None
-    pending = [(folder, '', scopes)]
+    pending = [(folder, '', scopes, any(scope.project for scope in scopes))]
     while pending:
-        directory, relative, outer = pending.pop()
+        directory, relative, outer, owned = pending.pop()
         inner = list(outer)
-        if os.path.lexists(os.path.join(directory, CONFIG)):
-            nested = _root_marks(Path(directory), store, windows)
-            inner.append(_Scope('', relative + '/' if relative else '', nested))
+        if _present(os.path.join(directory, CONFIG)):
+            nested, _ = _root_marks(Path(directory), walk)
+            inner.append(_Scope('', relative + '/' if relative else '', nested, True))
+            owned = True
         try:
             entries = list(os.scandir(directory))
         except OSError:
             return 'restricted'
         for entry in entries:
-            if (entry.name.casefold() if windows else entry.name) == SKIPPED_FOLDER:
+            if (entry.name.casefold() if walk.windows else entry.name) == SKIPPED_FOLDER:
                 continue
             name = relative + '/' + entry.name if relative else entry.name
             for scope in inner:
-                found = _higher(found, _scope_level(scope, name, windows))
+                found = _higher(found, _scope_level(scope, name, walk.fold))
             if _is_link(entry):
+                if not owned:
+                    return 'restricted'
                 try:
-                    found = _higher(found, _judge(core.settle(entry.path, windows), store, windows, seen))
+                    found = _higher(found, _judge(core.settle(entry.path, walk.windows), walk))
                 except core.Denied:
                     return 'restricted'
             elif entry.is_dir(follow_symlinks=False):
-                pending.append((entry.path, name, inner))
+                pending.append((entry.path, name, inner, owned))
+            elif not owned:
+                return 'restricted'
             if found == 'restricted':
                 return found
     return found
@@ -389,15 +432,20 @@ def is_credential_header(name: str) -> bool:
 
 
 def canonical_url(url: str) -> str:
-    """Scheme and host lower-cased, port explicit, no user info, no trailing `/` (one form per destination)."""
-    parts = urllib.parse.urlsplit(url.strip())
+    """Scheme and host lower-cased, port explicit, no user info, no trailing `/` (one form per destination). A port
+    or host urllib cannot read (models.json is user-writable) raises ResolveRefused (review M4)."""
+    try:
+        parts = urllib.parse.urlsplit(url.strip())
+        explicit_port = parts.port
+    except ValueError as error:
+        raise ResolveRefused(f'base URL {url!r} cannot be read: {error}') from error
     if not parts.netloc:
         return url.strip().rstrip('/')
     scheme = parts.scheme.lower()
     host = parts.hostname or ''
     if ':' in host:
         host = f'[{host}]'
-    port = parts.port if parts.port is not None else DEFAULT_PORTS.get(scheme)
+    port = explicit_port if explicit_port is not None else DEFAULT_PORTS.get(scheme)
     netloc = host + (f':{port}' if port is not None else '')
     query = '?' + parts.query if parts.query else ''
     return f'{scheme}://{netloc}{parts.path.rstrip("/")}{query}'
