@@ -20,7 +20,7 @@ FRONT = re.compile(r'---\n(.*?)^---(?:\n|\Z)', re.DOTALL | re.MULTILINE)
 
 def split_front(text: str) -> tuple[dict[str, str], str]:
     """Frontmatter fields and body. BOM stripped, CRLF -> LF. ValueError when there is no frontmatter block."""
-    text = text.lstrip('﻿').replace('\r\n', '\n')
+    text = text.lstrip('\ufeff').replace('\r\n', '\n')
     found = FRONT.match(text)
     if not found:
         raise ValueError('no frontmatter block')
@@ -31,15 +31,18 @@ def split_front(text: str) -> tuple[dict[str, str], str]:
         key, colon, value = line.partition(':')
         if not colon or not key.strip():
             raise ValueError(f'frontmatter line without a key: {line!r}')
+        if key.strip() in fields:
+            raise ValueError(f'frontmatter key repeated: {key.strip()}')
         fields[key.strip()] = value.strip()
     return fields, text[found.end():]
 
 
 def section(body: str, heading: str) -> str:
     """Text under a `## ` heading, up to the next one; empty when the heading is absent."""
-    if heading + '\n' not in body:
+    found = re.search(r'^' + re.escape(heading) + r'(?:\n|\Z)', body, re.MULTILINE)
+    if not found:
         return ''
-    return body.split(heading + '\n', 1)[1].split('\n## ', 1)[0]
+    return body[found.end():].split('\n## ', 1)[0]
 
 
 def linked_names(body: str) -> list[tuple[str, str]]:
@@ -77,10 +80,12 @@ def _field_problems(fields: dict, stem: str, folder: str) -> list[str]:
     return problems
 
 
-def _stack_problems(body: str) -> list[str]:
+def _pieces_problems(body: str) -> list[str]:
+    return [] if linked_names(section(body, '## Pieces')) else ['Pieces: a stack links at least one piece']
+
+
+def _stack_lines_problems(body: str) -> list[str]:
     problems = []
-    if not linked_names(section(body, '## Pieces')):
-        problems.append('Pieces: a stack links at least one piece')
     sessions = [line for line in section(body, '## Sessions').splitlines() if line.startswith('- ')]
     if not sessions or not all(ROLE.match(line) for line in sessions):
         problems.append('Sessions: each line is "- role (proven|tried|suggested): ..."')
@@ -101,5 +106,7 @@ def structural_problems(fields: dict, body: str, stem: str, folder: str) -> list
         if found != SECTIONS[kind]:
             problems.append(f'sections: expected {", ".join(SECTIONS[kind])}; found {", ".join(found) or "none"}')
         elif kind == 'stack':
-            problems.extend(_stack_problems(body))
+            problems.extend(_stack_lines_problems(body))
+    if kind == 'stack':  # whatever the section order, a stack links a piece
+        problems.extend(_pieces_problems(body))
     return problems

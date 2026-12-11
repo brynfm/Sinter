@@ -19,10 +19,6 @@ def entries() -> list[Path]:
     return sorted([*(SKILL / 'stacks').glob('*.md'), *(SKILL / 'pieces').glob('*.md')])
 
 
-def section(body: str, heading: str) -> str:
-    return body.split(heading + '\n', 1)[1].split('\n## ', 1)[0]
-
-
 def test_skill_frontmatter():
     fields, _ = read_front(SKILL / 'SKILL.md')
     assert fields['name'] == 'stacks' and 0 < len(fields['description']) <= 300

@@ -23,7 +23,7 @@ Read the mode file for the job, only that one:
 - contributing a project's pieces or lessons: `${CLAUDE_SKILL_DIR}/contribute.md`
 - integrating contributions (Sinter's own session only): `${CLAUDE_SKILL_DIR}/integrate.md`
 
-Entry rules (contributions and integration follow them; `stacks_rules.py` checks them: Sinter's `skills/stacks/tests/test_stacks.py` for shipped entries, `stacks.py check` for organisation entries, minus the privacy rules):
+Entry rules (contributions and integration follow them; `stacks_rules.py` checks them: Sinter's `skills/stacks/tests/test_stacks.py` for shipped entries, `python "${CLAUDE_SKILL_DIR}/stacks.py" check` for organisation entries, minus the privacy rules):
 - Frontmatter: `name` (= file stem), `kind` (`stack` | `piece`), `realm` (`web` | `desktop` | `game` | `tools` |
   `media` | `office` | `any`), `status`, `proven_by` (generic project descriptions, never real names; empty for `suggested` and `gap`),
   `description` (the index line).

@@ -100,7 +100,7 @@ def test_structural_problems_stack_pieces_and_line_shapes():
 
 def test_structural_problems_wrong_sections_do_not_raise():
     problems = rules.structural_problems(STACK_FIELDS, 'no headings\n', 'x', 'stacks')
-    assert len(problems) == 1 and 'sections' in problems[0]
+    assert any('sections' in problem for problem in problems)
 
 
 def test_linked_names_both_kinds():
@@ -113,3 +113,23 @@ def test_privacy_problems_drive_path():
     assert rules.privacy_problems('in /home/me') and rules.privacy_problems('Users/me')
     assert rules.privacy_problems('see https://example.com and http://a.b') == []
     assert rules.privacy_problems('plain text') == []
+
+
+def test_split_front_duplicate_key_raises_naming_it():
+    with pytest.raises(ValueError, match='name'):
+        rules.split_front('---\nname: a\nname: b\n---\nbody\n')
+
+
+def test_structural_problems_wrong_sections_still_report_missing_pieces_link():
+    body = STACK_BODY.replace('## Not for\ntext\n\n', '').replace('- [x](../pieces/x.md) the piece', '- none')
+    problems = rules.structural_problems(STACK_FIELDS, body, 'x', 'stacks')
+    assert len(problems) == 2 and any('sections' in p for p in problems) and any('Pieces' in p for p in problems)
+    problems = rules.structural_problems(STACK_FIELDS, 'no headings\n', 'x', 'stacks')
+    assert len(problems) == 2 and any('Pieces' in p for p in problems)
+
+
+def test_section_matches_the_exact_heading_line():
+    body = '### Pieces\n- [x](../pieces/x.md)\n\n## Pieces\nreal\n\n## Next\nmore\n'
+    assert rules.section(body, '## Pieces') == 'real\n'
+    assert rules.section('### Pieces\nnot it\n', '## Pieces') == ''
+    assert rules.section('## Pieces\nlast\n', '## Pieces') == 'last\n'
