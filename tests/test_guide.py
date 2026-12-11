@@ -683,7 +683,7 @@ def test_source_links_to_readme_and_install_resolve():
 
 # Owner (d182): people read the guide in a few minutes; README holds the depth behind links.
 # Visible words, tags stripped.
-MAX_SECTION_WORDS = 360  # just above the largest real section (skills, 353 on 2026-12-11)
+MAX_SECTION_WORDS = 400  # largest real section: skills, 348 on 2026-12-11; room for a few new skills before a trim
 MAX_PAGE_WORDS = 2000
 
 

@@ -38,7 +38,7 @@ Each machine gets these, except where a note says otherwise. A skill is a writte
 - `project-analysis`: takes a need to a decision: requirements, a fair comparison of options, costs and a recommendation.
 - `project-design`: turns a chosen option into a design across sessions, then into ordered build tasks.
 - `project-report`: writes a status report on your projects for people outside the sessions.
-- `project-tracker`: copies a project into a tracker such as Jira or Asana, and reports what colleagues changed there.
+- `project-tracker`: copies a project into a tracker such as Jira or Asana, and reports colleagues' changes.
 - `redesign-page`: redesigns a page of a Dash app from a mockup, through one shared set of styles.
 - `routine`: saves a task that repeats as a routine, with a check that proves each run.
 - `security-test`: tests a web app you run: attack scans on a local copy only, read-only checks on the live site.
@@ -47,7 +47,7 @@ Each machine gets these, except where a note says otherwise. A skill is a writte
 - `testing`: gives a project a test map, so a change runs only the tests it can affect.
 - `token-audit`: reports where tokens go and what wastes them; it changes nothing.
 - `toolbox`: points a project at vetted outside tools, such as browser automation or binary analysis.
-- `website`: builds or checks a public web page: honest content, no generated look, a checker run until clean.
+- `website`: builds or checks a public web page, with a checker run until it is clean.
 
 ## Where it runs
 
