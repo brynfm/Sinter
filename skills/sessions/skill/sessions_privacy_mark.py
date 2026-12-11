@@ -12,7 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -82,25 +82,38 @@ def _config_of(top: Path) -> tuple[bytes | None, dict[str, Any] | None]:
     return before, data
 
 
+def _added(entry: Mapping[str, Any]) -> tuple[bool, list[str]]:
+    """An entry's `added` record: whether mark added its .gitignore line, the settings files (path from the repo) it
+    added the deny to. No record (a hand-written entry) = nothing added: unmark keeps every line."""
+    record = entry.get('added')
+    record = record if isinstance(record, dict) else {}
+    deny = record.get('deny')
+    return record.get('gitignore') is True, [place for place in (deny if isinstance(deny, list) else [])
+                                             if isinstance(place, str)]
+
+
 def _config_change(top: Path, before: bytes | None, data: dict[str, Any]) -> Change | None:
     after = config_bytes(data)
     return None if after == before else Change(top / CONFIG, 'file', before, after)
 
 
-def _settings_piece(plan: Plan, path: Path, label: str, add: list[str], drop: list[str]) -> None:
-    """One settings file's deny list: `add` appended when missing, `drop` taken out. Unreadable -> refused with its fix."""
+def _settings_piece(plan: Plan, path: Path, label: str, add: list[str], drop: list[str],
+                   leave: Collection[str] = ()) -> bool:
+    """One settings file's deny list: `add` appended when missing, `drop` taken out; `leave` (unmark: lines mark did not
+    add) stays and is said. Unreadable -> refused with its fix. True when a rule of `add` was missing (mark adds it)."""
     try:
         before, data = read_settings(path)
     except SettingsUnreadable as why:
         need = (f'run again (it should deny {", ".join(add)})' if add else
                 f'take {", ".join(drop)} out of it by hand')
         plan.refused.append(SETTINGS_FIX.format(file=label, why=why, need=need))
-        return
+        return False
     deny = deny_of(data)
+    plan.warnings.extend(f'{label}: {rule} kept (there before the mark)' for rule in leave if rule in deny)
     kept = [rule for rule in deny if not (isinstance(rule, str) and rule in drop)]
     new = kept + [rule for rule in dict.fromkeys(add) if rule not in kept]
     if new == deny:
-        return
+        return False
     permissions = data.get('permissions', {})
     data = {**data, 'permissions': {**permissions, 'deny': new}}
     plan.labels[str(path)] = label
@@ -108,24 +121,29 @@ def _settings_piece(plan: Plan, path: Path, label: str, add: list[str], drop: li
     plan.add(Change(path, 'file', before, _json_bytes(data, before)),
              f'{label}: ' + '; '.join([f'deny {rule}' for rule in new if rule not in deny]
                                       + [f'no longer deny {rule}' for rule in gone]))
+    return any(rule not in deny for rule in add)
 
 
 def _label(top: Path, path: Path) -> str:
     return Path(os.path.relpath(path, top)).as_posix()
 
 
-def _deny_pieces(plan: Plan, add: bool) -> None:
+def _deny_pieces(plan: Plan, add: bool, added_to: Collection[str] = ()) -> list[str]:
     """The repo's settings and, inside a workspace, the workspace's: the pattern's rule added or dropped there, and the
-    workspace lines this repo's marks left under an old repo path dropped."""
+    workspace lines this repo's marks left under an old repo path dropped. Mark: returns the settings files (path from
+    the repo) it adds the rule to. Unmark: the rule goes only from `added_to`, the files mark added it to (review M1)."""
     top, pattern = plan.top, plan.pattern
     rule = deny_rule(pattern)
     plan.secrets.add(rule)
     needed = {deny_rule(kept) for kept in plan.kept}  # another mark's same rule (`/a/` and `/a/**`) stays
-    _settings_piece(plan, top / SETTINGS, SETTINGS.as_posix(), [rule] if add else [],
-                    [] if add or rule in needed else [rule])
+    own = SETTINGS.as_posix()
+    drop = not add and rule not in needed
+    added = _settings_piece(plan, top / SETTINGS, own, [rule] if add else [],
+                            [rule] if drop and own in added_to else [], [rule] if drop and own not in added_to else [])
+    places = [own] if added else []
     workspace = workspace_of(top)
     if workspace is None:
-        return
+        return places
     prefix = _prefix(top, workspace)
     path = workspace / SETTINGS
     try:
@@ -134,8 +152,13 @@ def _deny_pieces(plan: Plan, add: bool) -> None:
         stale = []
     ours = deny_rule(pattern, prefix)
     plan.secrets.update((prefix, ours, *stale))
-    _settings_piece(plan, path, f'{_label(top, path)} (workspace)', [ours] if add else [],
-                    stale + ([] if add or ours in {deny_rule(kept, prefix) for kept in plan.kept} else [ours]))
+    key = _label(top, path)
+    drop = not add and ours not in {deny_rule(kept, prefix) for kept in plan.kept}
+    if _settings_piece(plan, path, f'{key} (workspace)', [ours] if add else [],
+                       stale + ([ours] if drop and key in added_to else []),
+                       [ours] if drop and key not in added_to else []):
+        places.append(key)
+    return places
 
 
 def _block_state(top: Path) -> str:
@@ -177,17 +200,25 @@ def mark_plan(root: Path, target: str | None, level: Level) -> Plan:
     if found is not None:
         pattern, found['level'] = found['path'], level  # the stored form wins (a folded volume's case)
     else:
-        entries.append({'path': pattern, 'level': level})
+        found = {'path': pattern, 'level': level}
+        entries.append(found)
     data['private'] = entries
     plan = Plan(top, pattern, level, create=create)
-    plan.add(_config_change(top, before, data), f'{CONFIG}: `private` entry {pattern} ({level})')
-    plan.add(_gitignore_change(top / '.gitignore', pattern, keep=True), f'.gitignore: add {pattern}')
-    _deny_pieces(plan, add=True)
+    ignore = _gitignore_change(top / '.gitignore', pattern, keep=True)
+    plan.add(ignore, f'.gitignore: add {pattern}')
+    places = _deny_pieces(plan, add=True)
+    gitignore, deny = _added(found)  # review M1: what this mark added, so unmark takes out only that
+    found['added'] = {'gitignore': gitignore or ignore is not None, 'deny': list(dict.fromkeys(deny + places))}
+    config = _config_change(top, before, data)
+    if config is not None:  # the entry first in the plan, as said and as written
+        plan.changes.insert(0, config)
+        plan.said.insert(0, f'{CONFIG}: `private` entry {pattern} ({level})')
     state = _block_state(top)
     plan.block = 'write' if state in ('missing', 'older template') else 'same'
     if state == 'edited':
         plan.warnings.append(f'CLAUDE.md {privacy.PRIVATE_HEADING}: edited by hand, kept')
-    if any(char in pattern for char in GLOB_CHARS):
+    unescaped = pattern.replace('[[]', '').replace('[*]', '').replace('[?]', '')  # an on-disk name's escapes: no glob
+    if any(char in unescaped for char in GLOB_CHARS):
         plan.warnings.append(GLOB_WARNING)
     plan.tracked = tracked_files(top, pattern)
     return plan
@@ -200,18 +231,27 @@ def unmark_plan(root: Path, target: str) -> Plan:
     before, config = _config_of(top)
     entries = [dict(entry) for entry in (config or {}).get('private', [])]
     found = next((entry for entry in entries if _same(entry['path'], target)), None)
-    if found is None and not any(char in target for char in GLOB_CHARS):
+    if found is None:  # a path as mark stores it (anchored, disk case, glob characters escaped)
         typed = mark_pattern(top, target)
         found = next((entry for entry in entries if _same(entry['path'], typed) or _same(entry['path'], typed + '/')),
                      None)
     if found is None or config is None:
         raise Refusal(f'{target}: no such mark in {CONFIG} `private`')
     left = [entry for entry in entries if not _same(entry['path'], found['path'])]  # a doubled entry goes too
+    gitignore, deny = False, []
+    for entry in entries:
+        if _same(entry['path'], found['path']):
+            ignored, denied = _added(entry)
+            gitignore, deny = gitignore or ignored, deny + denied
     data = {**config, 'private': left}
     plan = Plan(top, found['path'], level_value(found.get('level')), kept=[str(entry['path']) for entry in left])
     plan.add(_config_change(top, before, data), f'{CONFIG}: `private` entry {plan.pattern} removed')
-    plan.add(_gitignore_change(top / '.gitignore', plan.pattern, keep=False), f'.gitignore: take out {plan.pattern}')
-    _deny_pieces(plan, add=False)
+    ignore = _gitignore_change(top / '.gitignore', plan.pattern, keep=False)
+    if gitignore:
+        plan.add(ignore, f'.gitignore: take out {plan.pattern}')
+    elif ignore is not None:
+        plan.warnings.append(f'.gitignore: {plan.pattern} kept (there before the mark)')
+    _deny_pieces(plan, add=False, added_to=set(deny))
     try:
         mode = mode_of(data)
     except ConfigUnreadable:

@@ -15,7 +15,7 @@ import sessions
 import sessions_claude_md as section
 import sessions_privacy
 import sessions_privacy_mark as marks
-from outside_hook_privacy import read_config
+from outside_hook_privacy import NoTrustedStore, level_of, matches, read_config
 from sessions_base import Refusal
 
 pytestmark = pytest.mark.usefixtures('privacy_git')
@@ -77,6 +77,11 @@ def ignored(folder):
     return path.read_bytes().decode('utf-8').splitlines() if path.exists() else []
 
 
+def marked(folder):
+    """The `private` entries as (path, level); the `added` record left out."""
+    return [(entry['path'], entry['level']) for entry in read_config(folder)['private']]
+
+
 def block_state(folder):
     return section.section_state(folder / 'CLAUDE.md', sessions_privacy.private_block_text(),
                                  heading=sessions_privacy.PRIVATE_HEADING)
@@ -96,7 +101,8 @@ def test_mark_adds_gitignore_deny_block(repo, capsys):
     assert files_of(repo) == before  # a plan writes nothing
     code, said = privacy(capsys, 'mark', 'data', '--apply')
     assert code == 0, said
-    assert read_config(repo)['private'] == [{'path': '/data/', 'level': 'restricted'}]
+    assert read_config(repo)['private'] == [{'path': '/data/', 'level': 'restricted',
+                                             'added': {'gitignore': True, 'deny': ['.claude/settings.json']}}]
     assert '/data/' in ignored(repo)
     assert denied(repo) == ['Read(/data/**)']
     assert block_state(repo) == 'same'
@@ -116,9 +122,12 @@ def test_workspace_settings_get_line(workspace, capsys):
     assert held['permissions']['allow'] == ['Bash(ls)']
     assert held['permissions']['deny'] == ['Read(/secrets/**)', 'Read(/app/data/**)']
     assert denied(app) == ['Read(/data/**)']
+    assert read_config(app)['private'][0]['added']['deny'] == ['.claude/settings.json', '../.claude/settings.json']
     code, said = privacy(capsys, 'mark', '*.xlsx', '--apply')
     assert code == 0, said
     assert denied(workspace)[-1] == 'Read(/app/**/*.xlsx)' and denied(app)[-1] == 'Read(/**/*.xlsx)'
+    assert privacy(capsys, 'unmark', '/data/', '--apply')[0] == 0  # what mark added goes again
+    assert denied(workspace) == ['Read(/secrets/**)', 'Read(/app/**/*.xlsx)'] and denied(app) == ['Read(/**/*.xlsx)']
 
 
 def test_workspace_walk_stops_below_home(tmp_path):
@@ -203,7 +212,7 @@ def test_unmark_keeps_a_rule_another_mark_needs(repo, capsys):
     assert denied(repo) == ['Read(/data/**)']
     code, said = privacy(capsys, 'unmark', '/data/**', '--apply')
     assert code == 0, said
-    assert denied(repo) == ['Read(/data/**)'] and read_config(repo)['private'] == [{'path': '/data/', 'level': 'restricted'}]
+    assert denied(repo) == ['Read(/data/**)'] and marked(repo) == [('/data/', 'restricted')]
     assert '/data/' in ignored(repo) and '/data/**' not in ignored(repo)
 
 
@@ -222,7 +231,7 @@ def test_mark_works_with_mode_off(repo, tmp_path, capsys):
     assert code == 0, said
     assert (repo / 'private').is_dir()
     config = read_config(repo)
-    assert config['mode'] is False and config['private'] == [{'path': '/private/', 'level': 'restricted'}]
+    assert config['mode'] is False and marked(repo) == [('/private/', 'restricted')]
     assert privacy_hooks.hook_state(repo, 'pre-commit') == 'absent'
     assert not (tmp_path / '.claude' / 'sinter').exists()  # no names list needed
     assert marks.mark_check_lines(repo) == [(True, 'private: 1 path, ignored, denied')]
@@ -291,10 +300,10 @@ def test_mark_lower_than_existing_refused(repo, capsys):
     code, said = privacy(capsys, 'mark', 'data', '--level', 'own', '--apply')
     assert code == 2
     assert marks.LOWERING in said and 'unmark' not in said
-    assert read_config(repo)['private'] == [{'path': '/data/', 'level': 'restricted'}]
+    assert marked(repo) == [('/data/', 'restricted')]
     assert privacy(capsys, 'mark', 'notes', '--level', 'own', '--apply')[0] == 0
     assert privacy(capsys, 'mark', 'notes', '--apply')[0] == 0  # raising is free
-    assert read_config(repo)['private'][-1] == {'path': '/notes/', 'level': 'restricted'}
+    assert marked(repo)[-1] == ('/notes/', 'restricted')
 
 
 def test_unmark_from_session_refused(repo, capsys):
@@ -302,7 +311,7 @@ def test_unmark_from_session_refused(repo, capsys):
     assert privacy(capsys, 'mark', 'data', '--apply')[0] == 0
     code, said = privacy(capsys, 'unmark', 'data', '--apply', env={**os.environ, 'CLAUDE_CODE_SESSION_ID': 'x'})
     assert code == 2 and 'own terminal' in said
-    assert read_config(repo)['private'] == [{'path': '/data/', 'level': 'restricted'}]
+    assert marked(repo) == [('/data/', 'restricted')]
 
 
 def test_unparseable_settings_refused_never_overwritten(repo, capsys):
@@ -325,6 +334,69 @@ def test_settings_keep_line_endings_and_indent(repo, capsys):
     data = (repo / '.claude' / 'settings.json').read_bytes()
     assert b'\r\n    "model": "x",\r\n' in data and b'\n' not in data.replace(b'\r\n', b'')
     assert denied(repo) == ['Read(/data/**)']
+
+
+def is_ignored(folder, name):
+    done = subprocess.run(['git', 'check-ignore', '-q', '--', name], cwd=folder, capture_output=True)
+    assert done.returncode in (0, 1), done.stderr.decode(errors='replace')
+    return done.returncode == 0
+
+
+def test_existing_name_with_glob_characters_marked_literally(repo, capsys):
+    """Review I1: an existing `a[1].csv` is a path, its `[` escaped as `[[]`: ignored, denied and covered; `a1.csv`
+    (what the bare class would match) is not. A glob that names no file stays a glob."""
+    (repo / 'a[1].csv').write_bytes(b'1')
+    (repo / 'a1.csv').write_bytes(b'1')
+    assert marks.mark_pattern(repo, 'a[1].csv') == '/a[[]1].csv'
+    assert marks.mark_pattern(repo, 'b[0-9].csv') == 'b[0-9].csv'
+    code, said = privacy(capsys, 'mark', 'a[1].csv', '--apply')
+    assert code == 0 and 'glob' not in said, said
+    assert '/a[[]1].csv' in ignored(repo) and denied(repo) == ['Read(/a[[]1].csv)']
+    assert is_ignored(repo, 'a[1].csv') and not is_ignored(repo, 'a1.csv')
+    assert matches('/a[[]1].csv', 'a[1].csv', False) and not matches('/a[[]1].csv', 'a1.csv', False)
+    assert level_of(repo / 'a[1].csv', NoTrustedStore('absent')) == 'restricted'
+    assert level_of(repo / 'a1.csv', NoTrustedStore('absent')) is None
+
+
+def test_existing_path_stored_in_its_disk_case(repo, capsys):
+    """Review I2: each name as its folder lists it. POSIX: a different-case path does not exist, kept as typed."""
+    (repo / 'Data' / 'Sub').mkdir(parents=True)
+    (repo / 'Data' / 'Sub' / 'f.csv').write_bytes(b'1')
+    if sys.platform != 'win32':
+        assert marks.mark_pattern(repo, 'DATA') == '/DATA'
+        return
+    assert marks.mark_pattern(repo, 'DATA') == '/Data/'
+    assert marks.mark_pattern(repo, 'data/SUB/F.CSV') == '/Data/Sub/f.csv'
+    code, said = privacy(capsys, 'mark', 'DATA', '--apply')
+    assert code == 0, said
+    assert denied(repo) == ['Read(/Data/**)'] and '/Data/' in ignored(repo)
+
+
+def test_unmark_keeps_lines_the_user_wrote(repo, capsys):
+    """Review M1: unmark takes out only the lines mark added; a line there before the mark stays."""
+    (repo / 'data').mkdir()
+    (repo / '.gitignore').write_bytes(b'/data/\n')
+    (repo / '.claude').mkdir(exist_ok=True)
+    (repo / '.claude' / 'settings.json').write_bytes(b'{"permissions": {"deny": ["Read(/data/**)"]}}\n')
+    assert privacy(capsys, 'mark', 'data', '--apply')[0] == 0
+    assert read_config(repo)['private'][0]['added'] == {'gitignore': False, 'deny': []}
+    code, said = privacy(capsys, 'unmark', 'data', '--apply')
+    assert code == 0, said
+    assert read_config(repo)['private'] == []
+    assert ignored(repo) == ['/data/'] and denied(repo) == ['Read(/data/**)']
+    assert 'kept' in said
+
+
+def test_worktree_is_never_its_main_repos_workspace(tmp_path):
+    """Review M2: an ancestor that is a git work tree is no workspace: a worktree under `<repo>/.claude/worktrees`
+    never writes into the main tree's settings."""
+    main = new_repo(tmp_path / 'proj')
+    (main / '.claude').mkdir()
+    (main / '.claude' / 'settings.json').write_bytes(b'{}')
+    git(main, 'commit', '-q', '--allow-empty', '-m', 'start')
+    git(main, 'worktree', 'add', '-q', '-b', 'wt', str(main / '.claude' / 'worktrees' / 'wt'))
+    assert (main / '.claude' / 'worktrees' / 'wt' / '.git').is_file()
+    assert marks.workspace_of(main / '.claude' / 'worktrees' / 'wt') is None
 
 
 def test_block_text_holds_no_trust_value():
