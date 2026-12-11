@@ -661,3 +661,14 @@ def test_xmp_text_with_apostrophe_and_brackets_passes():
                            b'</x:xmpmeta>')
     assert refusals(jpeg((0xE1, xmp))) == []
 
+
+@pytest.mark.parametrize('tag', [0x013B, 0x9286])  # Artist (text), UserComment (text, read at two offsets)
+def test_exif_xmp_tag_sharing_a_text_tags_value_still_read(tag):
+    """N7: the read-once key carries how a value is read: an XMP tag at an earlier text tag's span is parsed too."""
+    packet = b'<x:xmpmeta><rdf:Description exif:GPSLatitude="51,30N"/></x:xmpmeta>'
+    pool = pool_at(2)
+    entries = [(tag, 7 if tag == 0x9286 else 2, len(packet), struct.pack('<I', pool)),
+               (0x02BC, 1, len(packet), struct.pack('<I', pool))]
+    lines = refusals(jpeg((0xE1, EXIF + tiff_with(entries, packet))))
+    assert any('location' in line for line in lines), lines
+

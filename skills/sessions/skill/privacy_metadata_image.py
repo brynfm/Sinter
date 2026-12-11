@@ -17,6 +17,8 @@ TEXT_TYPES = (1, 2, 7)  # BYTE (XP* UTF-16), ASCII, UNDEFINED (UserComment)
 RATIONAL_TYPES = (5, 10)
 SUB_IFDS = {0x8769: 'exif', 0xA005: 'exif', 0x8825: 'gps'}  # pointer tag -> IFD kind
 XMP_TAG, IPTC_TAG = 0x02BC, 0x83BB  # EXIF tags holding a whole XMP packet / IPTC-NAA stream, any type (M6)
+USER_COMMENT_TAG = 0x9286  # text after an 8-byte charset header: read whole and from byte 8
+READINGS = {XMP_TAG: 'xmp', IPTC_TAG: 'iptc', USER_COMMENT_TAG: 'comment'}  # how a value is read; other tags 'text'
 IFD_LIMIT = 64  # IFDs per EXIF block; past it -> not fully checked
 IPTC_RESOURCE = 0x0404
 RAW_PROFILE = 'raw profile type '  # ImageMagick's PNG text keyword prefix
@@ -105,7 +107,7 @@ def tiff(data: bytes, found: Found) -> None:
         raise Unread('EXIF not readable')
     queue = [(first, 'ifd')]
     seen: set[tuple[int, str]] = set()  # (offset, kind)
-    read: set[tuple[int, int, int]] = set()  # (start, size, GPS value type or -1 for text) already read
+    read: set[tuple[int, int, int | str]] = set()  # (start, size, GPS value type or READINGS kind) already read
     while queue:
         offset, kind = queue.pop()
         if offset == 0 or (offset, kind) in seen:
@@ -134,8 +136,9 @@ def tiff(data: bytes, found: Found) -> None:
                 found.budget.match(size)
                 if _has_value(data[start:start + size], value_type):
                     found.location('EXIF GPS')
-            elif (start, size, -1) not in read and (tag in (XMP_TAG, IPTC_TAG) or value_type in TEXT_TYPES):
-                read.add((start, size, -1))  # -1: read as text, any type
+            elif (tag in READINGS or value_type in TEXT_TYPES) and \
+                    (key := (start, size, READINGS.get(tag, 'text'))) not in read:
+                read.add(key)  # once per way of reading: an XMP tag at a text tag's span is still parsed (N7)
                 found.budget.match(size)
                 _exif_value(tag, value_type, data[start:start + size], found)
         if kind == 'ifd':
@@ -150,7 +153,7 @@ def _exif_value(tag: int, value_type: int, value: bytes, found: Found) -> None:
         read_part(found, 'EXIF IPTC', lambda: iptc(value, found))
     elif value_type in TEXT_TYPES:
         label = FIELDS.exif.get(tag, f'EXIF tag {tag:#06x}')
-        for text in readings(value) + (readings(value[8:]) if tag == 0x9286 else []):
+        for text in readings(value) + (readings(value[8:]) if tag == USER_COMMENT_TAG else []):
             found.value(label, text)
 
 
