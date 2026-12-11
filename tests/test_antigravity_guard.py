@@ -1272,6 +1272,65 @@ def test_g11_j449_still_refuses_a_glob_that_can_be_the_folder(platform, command,
     said = g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
     assert 'guard G11' in said and 'request folder' in said, said
 
+
+# j452 (requests.ts spells): a name spelled with bracket classes or brace alternation counts as `req*` does; its first
+# letter pinned (a literal or a class holding no other letter); a glob before `=` or `:` still names no folder (j449).
+G11_J452_REFUSED = [
+    ('linux', 'cp x .claude/s[e]ssion-roles/d[a]shboard/r[e]quests/a.json'),  # the finding's line
+    ('linux', 'cp x .claude/[s]ession-roles/d[a]shboard/r[e]quests/a.json'),
+    ('linux', 'cp x .claude/[s]ession-roles/dashboard/requests/a.json'),
+    ('linux', 'cp x .claude/session-roles/d[a]shboard/r[e]quests/a.json'),
+    ('linux', 'cp x .claude/s[e]ssion-roles/d[a-z]shboard/[rR]equests/a.json'),
+    ('linux', 'cp x .claude/S[E]SSION-roles/D[A]SHBOARD/R[E]QUESTS/a.json'),  # any case
+    ('linux', 'cp x .claude/{session,x}-roles/d{a,x}shboard/r{e,x}quests/a.json'),  # brace alternation
+    ('linux', 'cp x .claude/{s,x}ession-roles/{dash,x}board/{r,x}equests/a.json'),
+    ('linux', 'cp x .claude/s{e{s,x},y}sion-roles/d{a..a}shboard/r{,e}{e,q}quests/a.json'),  # nested, range, empty
+    ('linux', 'cp x s[e]ssion-roles/d[a]shboard/r[e]quests/'),
+    ('linux', 'cp x .claude/s[^x]ssion-roles/d[^x]shboard/r[^x]quests/a.json'),  # a caret negates: not cmd's escape
+    ('linux', '''python -c "open('/'.join(['.claude', 's[e]ssion-roles', 'd[a]shboard', 'r[e]quests', 'a.json']), 'w')"'''),
+    ('linux', 'cd .claude/s[e]ssion-roles/d[a]shboard && cp x r[e]quests/'),
+    ('linux', 'find . -path "*/s[e]ssion-roles/*/r[e]quests" -exec cp x {} +'),
+    ('linux', 'cp x C:@p@.claude@s[e]ssion-roles@d[a]shboard@r[e]quests@a.json'),  # backslash separators
+    ('win32', 'Copy-Item x -Destination .claude@s[e]ssion-roles@d[a]shboard@r[e]quests'),
+    ('win32', 'Copy-Item x -Destination .claude@{session,x}-roles@d[a]shboard@r{e,x}quests@a.json'),
+    ('win32', 'Copy-Item x -Destination:C:@p@.claude@[s]ession-roles@[d]ashboard@[r]equests'),
+    ('linux', '''python -c "re.sub(r'@s[a-z-]*', '', t)"'''),  # accepted false refusal (requests.ts header)
+]
+G11_J452_ALLOWED = [
+    ('linux', 'cat docs/[abc]/notes.md'),  # a plain read of an unrelated class
+    ('linux', "grep '[0-9]' file.txt"),
+    ('linux', 'cat .claude/s[e]ssion-roles/d[a]shboard/r[e]quests/a.json'),  # reading the folder stays allowed
+    ('linux', 'sed -E "s/[a-z]*//" a.txt > b.txt'),  # a wide class at the first letter spells no name
+    ('linux', 'sed -E "s/^s[a-z]*=//" a.ini > b.ini'),  # j449: a glob right before `=` names no folder
+    ('linux', 'sed -E "s/^s[e]ssion-roles://" a.yml > b.yml'),
+    ('linux', 'cp x src/{a,b}/r.json'),
+    ('linux', 'echo {session,x} > out.txt'),  # no `-roles`: no name
+    ('linux', 'git log --oneline -- "src/[s]*.py" > log.txt'),
+]
+
+
+@pytest.mark.parametrize('platform, command', G11_J452_REFUSED)
+def test_g11_j452_refuses_a_name_spelled_with_classes_or_braces(platform, command, home):
+    said = g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
+    assert 'guard G11' in said and 'request folder' in said, said
+
+
+@pytest.mark.parametrize('platform, command', G11_J452_ALLOWED)
+def test_g11_j452_allows_a_class_or_brace_spelling_no_name(platform, command, home):
+    assert g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g11_j452_crafted_classes_and_braces_are_linear(platform, home):
+    for command in ('cp x ' + '.claude/s[e]ssion-roles/d[a]shboard/r{e,x}' * 1500, 'cp x .claude/s' + '[e' * 20000,
+                    'cp x .claude/s' + '{e,' * 20000, 'cp x .claude/s' + '{e,x}' * 15000 + 'ssion-roles',
+                    'cp x .claude/s' + '{' * 15000 + 'e,x' + '}' * 15000 + 'ssion-roles',
+                    'cp x .claude/s' + '{e..x}' * 15000, 'cp x .claude/s' + ',s' * 20000,  # list items
+                    'cp x .claude/s' + '{s,' * 10000 + '}' * 10000):  # nested alternation
+        started = time.perf_counter()
+        g10(command, home, platform)
+        assert time.perf_counter() - started < 1, command[:30]
+
 # --- j396 M6: an exception in G5 never skips the other rules ---
 
 def test_a_raising_g5_skips_only_g5(home, monkeypatch):

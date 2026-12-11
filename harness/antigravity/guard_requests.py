@@ -1,6 +1,7 @@
 """Command guard G11 for Antigravity (j422, j437), split from guard.py (j436): only the user raises a paid cap.
 guard.py loads this file by path after guard_claudefiles.py and re-exports its public names. Imports nothing of
 guard.py's; guard_claudefiles.py's helpers come from sys.modules, where guard.py put it (never the cwd)."""
+import bisect
 import re
 
 from guard_claudefiles import (
@@ -10,7 +11,7 @@ from guard_claudefiles import (
 # G11 (j422): only the user raises a paid cap. Port of mods/guard/hooks/requests.ts (its header holds the rule): same
 # matching, same lists, same texts. The whole line, before any parse: a line naming a board's request folder
 # (.claude/session-roles/dashboard/requests/) runs only as one plain read; no `sessions.py pi models budget` or `apply`.
-# Accepted false refusals and blind spots: requests.ts header.
+# Accepted false refusals and blind spots: requests.ts header (j452: names spelled with classes or braces, _spells).
 CAP_TAIL = ("A paid spending cap is raised only by the user, from the board's Set cap control or their own terminal; "
             "nothing to work around.")
 REQUEST_LINE_TEXT = ("names a board's request folder (.claude/session-roles/dashboard/requests/) other than in one plain "
@@ -79,9 +80,123 @@ def _line_refusal(command):
     return requests_refusal(_shown_line(command))
 
 
-def _request_named(segment, name, short):
+# j452 (requests.ts spells): a name spelled with classes or braces (`s[e]ssion-roles`, `[rR]equests`, `r{e,x}quests`).
+# Matched on the set of the name's positions reached (bits), each brace alternative from its group's start set: never
+# expanded, linear. The first letter pinned: a literal or a class holding no other letter; a `*` there matches only
+# empty. Called on a lowercase part.
+_SPELLING = re.compile(r'[\[{]')
+_LETTERS = 'abcdefghijklmnopqrstuvwxyz'
+_LITERAL, _OPEN, _COMMA, _CLOSE, _RANGE, _ANY, _SPLIT = range(7)
+
+
+def _pins(token, letter):
+    return all(token(other) == (other == letter) for other in _LETTERS)
+
+
+def _advanced(states, token, name):
+    if token == '*':
+        later = states & ~1
+        return states if later == 0 else (states & 1) | ((1 << (len(name) + 1)) - (later & -later))
+    following = 0
+    bits = states & ((1 << len(name)) - 1)
+    while bits:  # the set positions only
+        low = bits & -bits
+        bits ^= low
+        at = low.bit_length() - 1
+        if token(name[at]) and (at > 0 or _pins(token, name[0])):
+            following |= low << 1
+    return following
+
+
+_BRACE_MARKS = re.compile(r'[{},]')
+_DOUBLE_DOTS = re.compile(r'(?=\.\.)')
+
+
+def _brace_roles(part):
+    """requests.ts braceRoles, by regex (a per-character loop is slow here): each `{` paired by one stack; a pair with a
+    comma of its own alternates (_OPEN, _COMMA, _CLOSE), one holding `..` is a range (`{a..e}`: a class) or else `*`
+    (_ANY); any other brace is literal; a comma outside every pair ends a list item (_SPLIT). Returns (marks in order,
+    roles by index, close_at by index)."""
+    marks = [match.start() for match in _BRACE_MARKS.finditer(part)]
+    close_at, owner, commas, opened = {}, {}, {}, []
+    for at in marks:
+        char = part[at]
+        if char == '{':
+            opened.append(at)
+        elif char == '}':
+            if opened:
+                close_at[opened.pop()] = at
+        elif opened:
+            owner[at] = opened[-1]
+            commas[opened[-1]] = commas.get(opened[-1], 0) + 1
+        else:
+            owner[at] = -1
+    roles = {}
+    for at, group in owner.items():
+        roles[at] = _COMMA if group in close_at else _SPLIT  # no pair encloses a split (none holds an unpaired `{`)
+    dots = [match.start() for match in _DOUBLE_DOTS.finditer(part)] if '..' in part else []
+    for at, close in close_at.items():
+        if commas.get(at):
+            roles[at], roles[close] = _OPEN, _CLOSE
+            continue
+        first = bisect.bisect_left(dots, at + 1)
+        if first < len(dots) and dots[first] <= close - 2:  # a `..` inside
+            roles[at] = _RANGE if close == at + 5 and part[at + 2:at + 4] == '..' else _ANY
+    return marks, roles, close_at
+
+
+def _range_token(start, end):
+    low, high = min(start, end), max(start, end)
+    return lambda char: low <= char <= high
+
+
+def _spells(part, name):
+    if name[0] not in part:
+        return False  # a pinned first letter is written out: most parts unparsed
+    marks, roles, close_at = _brace_roles(part)
+    frames = []  # per open group: its start set, then the set its finished alternatives reach
+    whole = 1 << len(name)
+    states, run_start, skip_to = 1, 0, -1
+
+    def run(states, end):
+        if end <= run_start or states == 0:
+            return states
+        for token in _tokens_of(part[run_start:end]):
+            states = _advanced(states, token, name)
+            if states == 0:
+                break
+        return states
+    for at in marks:
+        role = roles.get(at, _LITERAL)
+        if role == _LITERAL or at <= skip_to:
+            continue
+        states = run(states, at)
+        run_start = at + 1
+        if role == _SPLIT:
+            if states & whole:
+                return True
+            states = 1  # frames are empty here
+        elif role == _OPEN:
+            frames += [states, 0]
+        elif role == _COMMA:
+            frames[-1] |= states
+            states = frames[-2]
+        elif role == _CLOSE:
+            states |= frames.pop()
+            frames.pop()
+        else:
+            token = _range_token(part[at + 1], part[at + 4]) if role == _RANGE else '*'
+            states = _advanced(states, token, name)
+            skip_to = close_at[at]
+            run_start = skip_to + 1
+    return bool(run(states, len(part)) & whole)
+
+
+def _request_named(segment, name, short, spelled=False):
+    """spelled (j452): a segment holding a class or brace may spell the name."""
     lower = segment.lower()
     return (lower == name or bool(short.match(lower))
+            or (spelled and bool(_SPELLING.search(lower)) and _spells(lower, name))
             or (bool(_WILDCARD.search(lower)) and lower[:1] == name[0] and _glob_matches(lower, name)))
 
 
@@ -90,11 +205,11 @@ def _request_segments(text):
     return [part for part in (piece.rstrip('. ') for piece in _PATH_STOPS.split(_folded(text))) if part]
 
 
-def _mention_ends(segments_, names=_REQUEST_NAMES):
+def _mention_ends(segments_, names=_REQUEST_NAMES, spelled=False):
     """Where each run of names (the folder's three by default) ends in segments_."""
     size = len(names)
     return [at + size - 1 for at in range(len(segments_) - size + 1)
-            if all(_request_named(segments_[at + offset], *names[offset]) for offset in range(size))]
+            if all(_request_named(segments_[at + offset], *names[offset], spelled) for offset in range(size))]
 
 
 def _in_request_folder(path):
@@ -149,12 +264,15 @@ def _push_segments(word, into):
             into.append(part)
 
 
-def _holds_run(visible):
+_SPELLED_PIECE_STOPS = re.compile(rf'[{_JS_SPACE}\x85;|&<>()+]+')  # j452: `,` and brackets kept: classes, braces
+
+
+def _holds_run(visible, spelled=False):
     """U3: `dashboard` then `requests` alone (`session-roles` may be built at run time)."""
     segments_ = []
-    for word in _G11_PIECE_STOPS.split(visible):
+    for word in (_SPELLED_PIECE_STOPS if spelled else _G11_PIECE_STOPS).split(visible):
         _push_segments(word, segments_)
-    return bool(_mention_ends(segments_, _REQUEST_NAMES[1:]))
+    return bool(_mention_ends(segments_, _REQUEST_NAMES[1:], spelled))
 
 
 def _js_trimmed(text):
@@ -171,21 +289,34 @@ def _holds_part(text, name):
     return any(_request_named(part.rstrip('. '), *name) for part in _PARTS.split(text))
 
 
+_SPELLED_PARTS = re.compile(rf'''[{_JS_SPACE}\x85'"`=:/\\();|&<>+]+''')  # j452: _PARTS but `[ ] { } ,` kept whole
+
+
+def _holds_spelled_part(text, name):
+    """j452: a part holding a class or brace may spell the name."""
+    return bool(_SPELLING.search(text)) and any(
+        _SPELLING.search(part) and _spells(part.rstrip('. ').lower(), name[0]) for part in _SPELLED_PARTS.split(text))
+
+
 # requests.ts globsBeforeStopsMarked (j449): a glob right before `=` or `:` names no folder (a regex's `\s*=`); marked
 # with quotes kept, the mark first so _request_named turns it down unparsed. Linear: one split, skipped without both.
 # A line stripping that `=`/`:` at run time (`tr -d =`, `${q%=}`): ruled blind spot, requests.ts header (j449 I1).
 _NAME_ENDS = re.compile(rf'''([{_JS_SPACE}\x85'"`=:/\\(),;|&<>{{}}+\[\]^\u2018-\u201f]+)''')  # _PARTS, ^, smart quotes
 _GLOB_CHAR = re.compile(r'[*?]')  # `[` is a stop: a piece holds no class
+# j452: the same on parts keeping `[ ] { } ,` whole, for a glob, class or brace (`s[e]ssion-roles=`).
+_SPELLED_NAME_ENDS = re.compile(rf'''([{_JS_SPACE}\x85'"`=:/\\();|&<>+^\u2018-\u201f]+)''')
+_SPELLED_GLOB_CHAR = re.compile(r'[*?\[{]')
+_SPELLED_HIDDEN = re.compile('[\'"`\u2018-\u201f]|(?<!\\[)\\^')  # _HIDDEN but a caret opening a class: negation
 _NAME_END_CHAR = re.compile(r'[=:]')
 _NOT_A_NAME = '\x00'
 
 
-def _globs_before_stops_marked(joined):
-    if not _GLOB_CHAR.search(joined) or not _NAME_END_CHAR.search(joined):
+def _globs_before_stops_marked(joined, ends=_NAME_ENDS, glob=_GLOB_CHAR):
+    if not glob.search(joined) or not _NAME_END_CHAR.search(joined):
         return joined
-    pieces = _NAME_ENDS.split(joined)
+    pieces = ends.split(joined)
     for at in range(0, len(pieces) - 1, 2):
-        if pieces[at + 1][:1] in ('=', ':') and _GLOB_CHAR.search(pieces[at]):
+        if pieces[at + 1][:1] in ('=', ':') and glob.search(pieces[at]):
             pieces[at] = _NOT_A_NAME + pieces[at]
     return ''.join(pieces)
 
@@ -214,7 +345,8 @@ def _plain_read(command, inside_folder):
         if at == 0 and not _reads(program, words[1:]):
             return False
         if at > 0 and (program not in _FILTERS or any(
-                _PATH_WORD.search(word) or _holds_part(word, _REQUESTS_NAME) for word in words[1:])):
+                _PATH_WORD.search(word) or _holds_part(word, _REQUESTS_NAME)
+                or _holds_spelled_part(word, _REQUESTS_NAME) for word in words[1:])):
             return False
     return True
 
@@ -363,12 +495,22 @@ def requests_line_refusal(command, cwd):
     marked = _globs_before_stops_marked(joined)  # the folder's clauses (j449)
     names = visible if marked is joined else _HIDDEN.sub('', marked)
     names_unslashed = unslashed if marked is joined else names.replace('\\', '')
-    requests_part = _holds_part(names, _REQUESTS_NAME) or _holds_part(names_unslashed, _REQUESTS_NAME)
+    # j452: names spelled with classes or braces, on parts keeping them whole, marked as j449's.
+    spelled_names = (_SPELLED_HIDDEN.sub('', _globs_before_stops_marked(joined, _SPELLED_NAME_ENDS, _SPELLED_GLOB_CHAR))
+                     if _SPELLING.search(visible) else '')
+    spelled_unslashed = spelled_names.replace('\\', '')
+    spelled_texts = [spelled_names] + ([] if spelled_unslashed == spelled_names else [spelled_unslashed])
+
+    def spelled_part(name):
+        return any(_holds_spelled_part(text, name) for text in spelled_texts)
+    requests_part = (_holds_part(names, _REQUESTS_NAME) or _holds_part(names_unslashed, _REQUESTS_NAME)
+                     or spelled_part(_REQUESTS_NAME))
     if requests_part and len(command) > _MAX_LINE:
         return _line_refusal(command)
     inside = _in_request_folder(cwd)
-    roles = (_holds_part(names, _ROLES_NAME) or _holds_part(names_unslashed, _ROLES_NAME)
+    roles = (_holds_part(names, _ROLES_NAME) or _holds_part(names_unslashed, _ROLES_NAME) or spelled_part(_ROLES_NAME)
              or (bool(cwd) and any(_request_named(part, *_ROLES_NAME) for part in _request_segments(cwd))))
     mentioned = (inside or _holds_run(names) or _holds_run(names_unslashed)
+                 or any(_holds_run(text, True) for text in spelled_texts)
                  or (roles and (requests_part or bool(_RUN_TIME.search(command)))))
     return _line_refusal(command) if mentioned and not _plain_read(command, inside) else None

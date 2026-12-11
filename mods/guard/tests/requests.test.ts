@@ -1,6 +1,7 @@
 import type { On } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 import { judgeCommand, type GuardFs, type Shell } from '../hooks/command.ts'
+import { requestsLine } from '../hooks/requests.ts'
 
 // G11 (j422): a paid spending cap is raised only by the user. A model may not write into a board's request folder
 // (`.claude/session-roles/dashboard/requests/`, where the board's Set cap control drops a `pi-cap` request) nor run
@@ -271,13 +272,14 @@ test('G11: long crafted commands are judged in linear time', async () => {
   }
 })
 
-// j441: the bound above passed a quadratic cd walk on a fast machine; a ratio holds on any machine. Fastest of three:
-// a pause for garbage collection is no growth.
+// j441: the bound above passed a quadratic cd walk on a fast machine; a ratio holds on any machine. Fastest of three
+// (scale 4: of two, as the Python test; j441 M2: three took 59.5 s on quadratic code): a pause for garbage collection
+// is no growth.
 test('G10, G11 (j441): a crafted cd walk four times as long is judged in at most six times as long', async () => {
   const crafted = (scale: number) => ('cd ' + 'a/'.repeat(200) + '; ').repeat(100 * scale) + 'echo >r; '.repeat(500 * scale)
-  const fastest = async (command: string) => {
+  const fastest = async (command: string, rounds = 3) => {
     let best = Infinity
-    for (let round = 0; round < 3; round++) {
+    for (let round = 0; round < rounds; round++) {
       const started = performance.now()
       await judged(command)
       best = Math.min(best, performance.now() - started)
@@ -285,7 +287,7 @@ test('G10, G11 (j441): a crafted cd walk four times as long is judged in at most
     return best
   }
   const once = await fastest(crafted(1))
-  const fourfold = await fastest(crafted(4))
+  const fourfold = await fastest(crafted(4), 2)
   expect(fourfold / once).toBeLessThan(6)
 })
 
@@ -556,4 +558,69 @@ describe('G11 (j449): a regex glob before `=` or `:` is no folder name', () => {
       expect(said).toContain('request folder')
     })
   }
+})
+
+// j452: a name spelled with bracket classes or brace alternation counts as `req*` does (j449 review M1): Bash expands
+// `s[e]ssion-roles` and `{session,x}-roles` to the folder's name. Its first letter pinned (a literal or a class holding
+// no other letter); a glob before `=` or `:` still names no folder (j449).
+const J452_REFUSED: Case[] = [
+  ['cp x .claude/s[e]ssion-roles/d[a]shboard/r[e]quests/a.json'], // the finding's line
+  ['cp x .claude/[s]ession-roles/d[a]shboard/r[e]quests/a.json'],
+  ['cp x .claude/[s]ession-roles/dashboard/requests/a.json'],
+  ['cp x .claude/session-roles/d[a]shboard/r[e]quests/a.json'],
+  ['cp x .claude/s[e]ssion-roles/d[a-z]shboard/[rR]equests/a.json'],
+  ['cp x .claude/S[E]SSION-roles/D[A]SHBOARD/R[E]QUESTS/a.json'], // any case
+  ['cp x .claude/{session,x}-roles/d{a,x}shboard/r{e,x}quests/a.json'], // brace alternation
+  ['cp x .claude/{s,x}ession-roles/{dash,x}board/{r,x}equests/a.json'],
+  ['cp x .claude/s{e{s,x},y}sion-roles/d{a..a}shboard/r{,e}{e,q}quests/a.json'], // nested, a range, an empty one
+  ['cp x s[e]ssion-roles/d[a]shboard/r[e]quests/'],
+  ['cp x .claude/s[^x]ssion-roles/d[^x]shboard/r[^x]quests/a.json'], // a caret negates: not dropped as cmd's escape
+  [`python -c "open('/'.join(['.claude', 's[e]ssion-roles', 'd[a]shboard', 'r[e]quests', 'a.json']), 'w')"`],
+  ['cd .claude/s[e]ssion-roles/d[a]shboard && cp x r[e]quests/'],
+  ['find . -path "*/s[e]ssion-roles/*/r[e]quests" -exec cp x {} +'],
+  ['cp x C:@p@.claude@s[e]ssion-roles@d[a]shboard@r[e]quests@a.json'], // backslash separators
+  ['Copy-Item x -Destination .claude@s[e]ssion-roles@d[a]shboard@r[e]quests', 'powershell'],
+  ['Copy-Item x -Destination .claude@{session,x}-roles@d[a]shboard@r{e,x}quests@a.json', 'powershell'],
+  ['Copy-Item x -Destination:C:@p@.claude@[s]ession-roles@[d]ashboard@[r]equests', 'powershell'],
+  [`python -c "re.sub(r'@s[a-z-]*', '', t)"`], // accepted false refusal (header): a regex spelling a name's letters
+]
+const J452_ALLOWED: Case[] = [
+  ['cat docs/[abc]/notes.md'], // a plain read of an unrelated class
+  ["grep '[0-9]' file.txt"],
+  ['cat .claude/s[e]ssion-roles/d[a]shboard/r[e]quests/a.json'], // reading the folder stays allowed
+  ['sed -E "s/[a-z]*//" a.txt > b.txt'], // a wide class at the first letter spells no name
+  ['sed -E "s/^s[a-z]*=//" a.ini > b.ini'], // j449: a glob right before `=` names no folder
+  ['sed -E "s/^s[e]ssion-roles://" a.yml > b.yml'],
+  ['cp x src/{a,b}/r.json'],
+  ['echo {session,x} > out.txt'], // no `-roles`: no name
+  ['git log --oneline -- "src/[s]*.py" > log.txt'],
+]
+
+describe('G11 (j452): a name spelled with classes or braces counts', () => {
+  for (const item of J452_REFUSED) {
+    test(`refuses ${JSON.stringify(item)}`, async () => {
+      const said = (await judgedCase(item)) ?? ''
+      expect(said).toContain('guard G11')
+      expect(said).toContain('request folder')
+    })
+  }
+  for (const item of J452_ALLOWED) {
+    test(`allows ${JSON.stringify(item)}`, async () => expect(await judgedCase(item)).toBeNull())
+  }
+  test('crafted classes and braces: the line check is linear', () => {
+    for (const command of [
+      'cp x ' + '.claude/s[e]ssion-roles/d[a]shboard/r{e,x}'.repeat(1500),
+      'cp x .claude/s' + '[e'.repeat(20000),
+      'cp x .claude/s' + '{e,'.repeat(20000),
+      'cp x .claude/s' + '{e,x}'.repeat(15000) + 'ssion-roles',
+      'cp x .claude/s' + '{'.repeat(15000) + 'e,x' + '}'.repeat(15000) + 'ssion-roles',
+      'cp x .claude/s' + '{e..x}'.repeat(15000),
+      'cp x .claude/s' + ',s'.repeat(20000), // list items
+      'cp x .claude/s' + '{s,'.repeat(10000) + '}'.repeat(10000), // nested alternation
+    ]) {
+      const started = Date.now()
+      requestsLine(command, 'C:/Work/App')
+      expect(Date.now() - started).toBeLessThan(1000)
+    }
+  })
 })
