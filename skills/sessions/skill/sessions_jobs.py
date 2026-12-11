@@ -493,8 +493,8 @@ def fact_tags(facts: dict) -> list[str]:
     words = []
     committed = facts.get('committed')
     if committed:
-        words.append(f"committed {committed['last']}" if committed['count'] == 1
-                     else f"committed {committed['count']}, last {committed['last']}")
+        last = committed['last'] if not re.fullmatch(r'[0-9a-f]{40}', committed['last']) else committed['last'][:12]
+        words.append(f"committed {last}" if committed['count'] == 1 else f"committed {committed['count']}, last {last}")
     if facts.get('pushed'):
         words.append(f"pushed {facts['pushed']['ref']}")
     if facts.get('tested'):

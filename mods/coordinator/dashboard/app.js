@@ -1,4 +1,4 @@
-// Generated from helpers.ts, header.ts, tokens.ts, graph.ts, needs.ts, jobs.ts, sessions.ts, render.ts, app.ts by mods/build/build.mts: edit the .ts and rebuild.
+// Generated from helpers.ts, header.ts, tokens.ts, pispend.ts, graph.ts, needs.ts, jobs.ts, sessions.ts, render.ts, app.ts by mods/build/build.mts: edit the .ts and rebuild.
 (() => {
 'use strict'
 // Board page part: constants, the page's state, DOM and time helpers, what each session is.
@@ -19,6 +19,11 @@ const WARM_FALLBACK_MIN = 60 // the cache's own hour, for a board from before `w
 // The ids index.html holds; the few an older index.html lacks are checked where they are used.
 const byId = (id        )              => document.getElementById(id)
 const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : null
+// A Reopen button's title (Not running fold, Needs you): route D's session (board `terminalTab`) reopens as its launch
+// terminal, any other in a Claude tab (final review M4).
+const reopenTitle = (terminal                     )         => terminal === true
+  ? 'Open its terminal tab again (sessions.py launch), if it runs nowhere'
+  : 'Open it in a Claude tab, if it runs nowhere'
 // Motion follows the page's own switch, not the system's reduce-motion: the user asked for a moving board, and their
 // Windows animation effects are off (2026-10-13), which browsers report as reduce-motion.
 const STILL_KEY = 'claudeBoard.still'
@@ -261,13 +266,17 @@ const themeForVsCode = (name                    , light         )         =>
   name === 'Sinter Light' ? 'light' : name === 'Sinter Dark' ? 'dark' : light ? 'light' : 'sinter'
 
 // j33: a browser tab's theme. VS Code's choice, unless this browser picked another while that choice stood (`saved`:
-// `<picked> <VS Code's theme then>`). No VS Code here: the pick stands.
-const browserTheme = (follow                    , saved                    )         => {
+// `<picked> <VS Code's theme then>`). No VS Code here: the pick stands. Neither: the device (j308 P5), light on a light
+// one (`deviceLight`), else Sinter.
+const browserTheme = (follow                    , saved                    , deviceLight = false)         => {
   const known = (name                    )          => THEMES.some(([key]) => key === name)
   const [picked, when = ''] = (saved ?? '').split(' ')
   if (known(picked) && when === (follow ?? '')) return picked
-  return known(follow) ? follow           : 'sinter'
+  return known(follow) ? follow           : deviceLight ? 'light' : 'sinter'
 }
+
+// j308 P8: the Motion switch. The user's stored choice stands; none stored, the device's reduced-motion ask decides.
+const stillChoice = (stored                     , deviceReduced         )          => stored ?? deviceReduced
 
 // The header's Roadmap link. `missing`: no page yet, the click says so. No board or older data: unknown, it just opens.
 const roadmapLink = (board                                 )                                      => {
@@ -412,6 +421,7 @@ const renderGauges = (board                          )       => {
   renderUsage(budget, five, weekPace, counted, advised)
   renderAccounts(accounts, accountRows, now, weekDays, (board && board.fableGuard) || null)
   renderTokens(board)
+  keepFocus(document, () => document.getElementById('pi-spend'), () => renderPiSpend(board))
   renderWorkWeek(budget, weekDays)
   renderDayMode(board)
 }
@@ -1012,11 +1022,8 @@ const placesOf = (day          , asked                )                         
 const modeMark = (day                             )                                           => (!day || !day.open ? null : day.mode === 'auto'
   ? { letter: 'A', title: "Autonomous: the coordinator hands out the day's work by itself, up to the total" }
   : { letter: 'M', title: 'Manual: the coordinator hands out work when you say' })
-// The picker's request: autonomous needs a total (sessions.py refuses one without); none set, what started plus
-// five, as the total's own [set] does.
-const modeRequest = (day          , mode                   )                 =>
-  mode === 'auto' && (day.total === null || day.total === undefined)
-    ? { mode, total: stepped('total', null, 0, day.started) } : { mode }
+// The picker's request: the mode alone. j385: an autonomous day needs no total, so an unlimited day stays unlimited.
+const modeRequest = (_day          , mode                   )                 => ({ mode })
 
 // The day's tasks (j92, user 2026-10-15: "started 10 of 12" read as ten at work): today's starts as done and
 // running (a working session on today's start), of the total; the meter's two parts, null with no total.
@@ -1064,6 +1071,80 @@ const staleness = (mod                             , now        )               
   const next = ms(mod?.nextTickAt)
   const after = Number.isFinite(next) && next > written ? 2 * (next - written) + STALE_SLACK_MS : STALE_MS
   return { stale: now - written > after, minutes: Math.floor((now - written) / MIN) }
+}
+
+// Board page part: Pi's paid spend this month per provider (board `pi.spend`, j402), and on a capped provider's row
+// the side bar's Set cap (j417): a `setCap` message; the extension types `pi models budget` into a terminal, unrun
+// (j438): only the user's Enter applies it. No request file, so nothing waits and `asked` is never set.
+// Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
+
+
+
+const PI_LEVELS_SHOWN = ['warn', 'wind-down', 'spent'] // sessions_pi_board.py SHOWN_LEVELS
+// What is typed in a cap box, by provider: kept through Save and redraws (a refusal keeps it to fix), dropped once
+// the board shows that cap.
+const piCapDrafts = new Map                ()
+// Providers whose Set cap typed a command: the row says where it went until the board shows that cap.
+const piCapTyped = new Set        ()
+const PI_CAP_TYPED = 'typed into the Sinter: set cap terminal: press Enter to apply'
+let piSpendBoard                           = null // the last drawn: Save redraws it
+// Copy of board.ts CAP_USD_MOST (a page test pins it): the row says typed only for what capCommand takes (fix M2).
+const PI_CAP_USD_MOST = 10000
+const piCapTakes = (usd        )          =>
+  usd >= 0 && usd <= PI_CAP_USD_MOST && Math.abs(usd * 100 - Math.round(usd * 100)) <= 1e-6
+const piCapCommand = (provider        )         => `sessions.py pi models budget ${provider} --monthly-usd N`
+const dollars = (usd        )         => `$${usd.toFixed(2)}`
+
+// A capped row's Set cap: a number box (the cap, or what is typed) and Save; Save posts the box's number, nothing when
+// it is not one. The extension refuses a bad value with a warning; `pi models budget` checks it again.
+const piCapControl = (provider        , cap        )                     => {
+  if (!vscode) return null
+  const box = h('input.cap', { type: 'number', min: 0, step: 0.01, value: piCapDrafts.get(provider) ?? String(cap),
+    'aria-label': `${provider} monthly cap, USD`, 'data-focus': `pi-cap:${provider}`,
+    oninput: () => { piCapDrafts.set(provider, box.value) } })
+  const save = ()       => {
+    const text = String(box.value ?? '').trim()
+    const usd = Number(text)
+    if (text === '' || !Number.isFinite(usd)) return
+    vscode?.postMessage({ type: 'setCap', provider, usd }) // a refused value too: the extension's warning names it
+    if (piCapTakes(usd)) piCapTyped.add(provider)
+    else piCapTyped.delete(provider)
+    renderPiSpend(piSpendBoard)
+  }
+  return controls(box, h('button.ctl', { type: 'button', onclick: save,
+    title: `Set ${provider}'s monthly Pi cap in USD, shared by every workspace: the command is ${PI_CAP_TYPED}. ` +
+      `Without the side bar: ${piCapCommand(provider)}` },
+  'Set cap'))
+}
+
+// The extension's capRefused: nothing was typed for this provider, so its row drops the hint.
+const piCapRefused = (provider        )       => {
+  if (piCapTyped.delete(provider)) renderPiSpend(piSpendBoard)
+}
+
+const renderPiSpend = (board                          )       => {
+  piSpendBoard = board
+  const el = document.getElementById('pi-spend') // an older index.html has none
+  if (!el) return
+  const rows               = (board && board.pi && board.pi.spend) || []
+  const out                = []
+  for (const row of rows) {
+    const draft = piCapDrafts.get(row.provider)
+    if (draft !== undefined && row.budget !== null && Number(draft) === row.budget) {
+      piCapDrafts.delete(row.provider)
+      piCapTyped.delete(row.provider) // applied: the board shows it
+    }
+    const warn = PI_LEVELS_SHOWN.includes(row.level)
+    out.push(h('dt', {}, row.provider), h(`dd${warn ? '.warn' : ''}`, { title: `Set the cap: ${piCapCommand(row.provider)}` },
+      row.budget === null ? null : meter(row.budget > 0 ? row.usd / row.budget : 1, warn),
+      dollars(row.usd) + (row.budget === null ? '' : ` of ${dollars(row.budget)}`) + (warn ? ` (${row.level})` : ''),
+      piCapTyped.has(row.provider) ? h('span.muted', {}, ` ${PI_CAP_TYPED}`) : null,
+      row.budget === null ? null : piCapControl(row.provider, row.budget)))
+  }
+  el.hidden = out.length === 0
+  const title = document.getElementById('pi-title')
+  if (title) title.hidden = el.hidden
+  fill(el, out)
 }
 
 // Board page part: the graph of running sessions.
@@ -1160,6 +1241,8 @@ const renderGraph = (board              , needs        )       => {
     box.append(bar) // in order; an existing column moves and keeps its transition
     if (strip) strip.append(setAgents(agentColOf(s.id, s.name), s.id, s.agents, false))
   })
+  // A closed bar carries the reopen click for a row with a session file. A stale-opening row with a file has started,
+  // so that click is right; a did-not-start row has no file and never reaches closedColumns (j404 review M4).
   closedIds.clear()
   for (const c of closedColumns(board)) {
     seen.add(c.id)
@@ -1282,7 +1365,8 @@ const needsOf = (board       )         => {
   for (const g of board.notRunning ?? [])
     if (g.openMe && !g.coordinator && !g.transcriptGone)
       out.push({ id: null, term: null, name: g.name || `(no name) ${String(g.id).slice(0, 8)}`, space: g.space || null,
-        question: openMeText(g, board.lineMax), age: null, job: null, closed: g.id })
+        question: openMeText(g, board.lineMax), age: null, job: null, closed: g.id,
+        ...(g.terminalTab === true ? { closedTerminal: true } : {}) })
   // Sinter work raised from anywhere: yours to take up or drop, no session holds it (j1). A file's or an issue's title.
   for (const r of board.raised ?? []) {
     const age = (Date.now() - ms(r.at)) / MIN
@@ -1294,12 +1378,12 @@ const needsOf = (board       )         => {
 
 // The text board's open-me line (sessions_workload.open_me_text), its top job when the JSON names one, cut at the
 // board's line width (`lineMax` from the board JSON) as format_board's _cut does: lineMax - 3 characters and `...`.
-// No lineMax (older data): uncut. reopenFailed (j161 Part 2): the mod's 2nd reopen today did not start, as
-// sessions_workload.reopen_failed_text.
+// No lineMax (older data): uncut. reopenFailed (j161 Part 2): the mod's 2nd reopen today did not start; reopenWhy
+// (j427): the extension's reason, from the first refusal: both as sessions_workload.reopen_failed_text.
 const openMeText = (g
-                                                 , lineMax         )         => {
+                                                                     , lineMax         )         => {
   const name = g.name || `(no name) ${String(g.id).slice(0, 8)}`
-  const line = g.reopenFailed ? `opened ${name}, it did not start`
+  const line = g.reopenFailed || g.reopenWhy ? `opened ${name}, it did not start` + (g.reopenWhy ? `: ${g.reopenWhy}` : '')
     : `open me: ${name}, ${g.ready || 0} ready` + (g.top ? ` (top: ${g.top} ${g.topTitle || ''})` : '')
   return lineMax === undefined || line.length <= lineMax ? line : `${line.slice(0, lineMax - 3)}...`
 }
@@ -1339,7 +1423,7 @@ const runLine = (n             )              =>
 const reopenLine = (n      )                     => {
   const id = n.closed
   return vscode && id
-    ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
+    ? h('button.ctl.reopen', { type: 'button', title: reopenTitle(n.closedTerminal),
         onclick: e => { e.stopPropagation(); vscode.postMessage({ type: 'reopen', id }) },
         onkeydown: e => e.stopPropagation() }, 'reopen')
     : null
@@ -1430,6 +1514,10 @@ const askSummaryText = (summary                                        , now    
   const age = (now - ms(oldest.at)) / MIN
   return `${head}; oldest ${oldest.name} a${oldest.id}${Number.isFinite(age) ? `, ${span(age)}` : ''}.`
 }
+// j385: the text board's nudge line under the Questions line, copied as sessions.py writes it (its thresholds live
+// there); null when none or no asks open.
+const askNudgeText = (summary                                        )                =>
+  summary && summary.open > 0 && summary.nudge ? summary.nudge : null
 
 // One need as a row of its own: a group of one, as before T2.
 const needRow = (board              , n      , arrived             )              => {
@@ -1498,7 +1586,8 @@ const renderNeeds = (board              , needs        , arrived             )  
   const summary = byId('needs-summary')                       // absent in a page from before j171
   if (summary) {
     const line = askSummaryText(board?.askSummary, Date.now())
-    summary.textContent = line ?? ''
+    const nudge = line === null ? null : askNudgeText(board?.askSummary)
+    fill(summary, line ?? '', nudge ? h('br') : null, nudge)
     summary.hidden = line === null
   }
   renderRelayed(board)
@@ -1918,43 +2007,60 @@ const coordinatorRow = (board       , query        )                     => {
         fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))))
 }
 
-// ---- Antigravity chats (sessions.py board --json `antigravity[]`): shown, never counted, never acted on ---------------
+// ---- Antigravity chats and Pi sessions (board --json `antigravity[]`, `piSessions[]`): shown, never acted on; -------
+// a place they hold comes from sessions.py (placeHolders), never counted here.
 
-// Who holds a place, one `name: why` line each: the sessions, then the Antigravity chats (never a clickable id).
+// Who holds a place, one `name: why` line each: the sessions, then the Antigravity chats, then the Pi sessions (never a
+// clickable id).
 const placeHolders = (board       )         => [
   ...board.sessions.filter(s => s.place).map(s => `${nameOf(s)}: ${placeWhy(s).replace(/^holds a place: /, '')}`),
   ...(board.antigravity || []).filter(r => r.place).map(r => `${r.name} (Antigravity): ${r.place}`),
+  ...(board.piSessions || []).filter(r => r.place).map(r => `${r.name} (Pi): ${r.place}`),
 ].join('\n')
 
 // One row per chat the filter keeps. state: quiet <age> (set by quietSeconds) over never seen over busy or idle; the
 // status is the board's own quoted text, shown as it came. A missing quietSeconds or a missing or bad seenAt reads
 // as not quiet / never seen, never NaN (j215 B4-M3).
 
-const agEntries = (board                          , query        )            => {
+const outsideKept =                       (rows                        , query        )      => {
   const q = String(query || '').trim().toLowerCase()
-  return ((board && board.antigravity) || [])
-    .filter(r => !q || r.name.toLowerCase().includes(q) || (r.status || '').toLowerCase().includes(q))
-    .map(r => {
-      const seen = ms(r.seenAt)
-      const quiet = Number.isFinite(r.quietSeconds) ? r.quietSeconds           : null
-      return { name: r.name, id: r.id,
-        state: quiet !== null ? { text: `quiet ${span(quiet / 60)}`, tone: 'warn' }
-          : !Number.isFinite(seen) ? { text: 'never seen', tone: '' } : { text: r.busy ? 'busy' : 'idle', tone: r.busy ? 'on' : '' },
-        status: r.status || 'No status.', open: r.open, place: r.place ? `holds a place: ${r.place}` : '',
-        title: Number.isFinite(seen) ? `Seen ${clockOf(seen)}` : 'Never seen' }
-    })
+  return (rows || []).filter(r => !q || r.name.toLowerCase().includes(q) || (r.status || '').toLowerCase().includes(q))
 }
-// The Antigravity group: names are plain text, no open, term or other control; null when the board has none.
-const agBlock = (board                          , query        )                     => {
-  const rows = agEntries(board, query)
+const outsideEntry = (r            )          => {
+  const seen = ms(r.seenAt)
+  const quiet = Number.isFinite(r.quietSeconds) ? r.quietSeconds           : null
+  return { name: r.name, id: r.id,
+    state: quiet !== null ? { text: `quiet ${span(quiet / 60)}`, tone: 'warn' }
+      : !Number.isFinite(seen) ? { text: 'never seen', tone: '' } : { text: r.busy ? 'busy' : 'idle', tone: r.busy ? 'on' : '' },
+    status: r.status || 'No status.', open: r.open, place: r.place ? `holds a place: ${r.place}` : '',
+    title: Number.isFinite(seen) ? `Seen ${clockOf(seen)}` : 'Never seen' }
+}
+const agEntries = (board                          , query        )            => outsideKept(board && board.antigravity, query).map(outsideEntry)
+
+// A Pi session's row (j381): an Antigravity row's fields + the model as the board quoted it, today's cost in USD ('' when
+// the state keeps none) and the no-extension mark (Pi spec D5), as the text board shows them.
+
+const NO_EXTENSION_TEXT = '(no extension: restart Pi)'
+const piEntries = (board                          , query        )            =>
+  outsideKept(board && board.piSessions, query).map(r => ({ ...outsideEntry(r), model: r.model || '',
+    cost: Number.isFinite(r.costToday) ? `${(r.costToday          ).toFixed(2)} USD today` : '', noExtension: Boolean(r.noExtension) }))
+
+// A group of outside rows: names are plain text, no open, term or other control.
+const outsideGroup = (title        , kind        , rows                                                                        )                     => {
   if (!rows.length) return null
   return h('div.group', {},
-    h('h3.group-title', {}, 'Antigravity ', h('span.count', {}, String(rows.length))),
-    h('ul.group-rows', {}, rows.map(r => h('li.row.antigravity', {},
+    h('h3.group-title', {}, `${title} `, h('span.count', {}, String(rows.length))),
+    h('ul.group-rows', {}, rows.map(r => h(`li.row.${kind}`, {},
       h('div.row-top.wraps', {}, h('span.name', {}, r.name), h(`span.state${r.state.tone ? `.${r.state.tone}` : ''}`, { title: r.title }, r.state.text),
-        r.open ? h('span.dim', {}, `${r.open} open`) : null, r.place ? h('span.dim', {}, r.place) : null),
+        r.noExtension ? h('span.state.warn', {}, NO_EXTENSION_TEXT) : null,
+        r.open ? h('span.dim', {}, `${r.open} open`) : null, r.place ? h('span.dim', {}, r.place) : null,
+        r.model ? h('span.dim', {}, `model ${r.model}`) : null, r.cost ? h('span.dim', {}, r.cost) : null),
       h('div.muted', {}, r.status)))))
 }
+// The Antigravity group; null when the board has none.
+const agBlock = (board                          , query        )                     => outsideGroup('Antigravity', 'antigravity', agEntries(board, query))
+// The Pi group, under it (j381); null when the board has none or is older data without `piSessions`.
+const piBlock = (board                          , query        )                     => outsideGroup('Pi', 'pi', piEntries(board, query))
 
 // A name and its term as one item of the row, so the row lays out as it did with the name alone.
 const withTerm = (name             , term                    )              => (term ? h('span.who', {}, name, term) : name)
@@ -2030,26 +2136,70 @@ const canCloseSpan = (s              )                     => {
 
 // `showSpace`: the activity view on a board with spaces tags each row with its space, first on the meta line: beside
 // the name it cost the name its last letters at side-bar width. A one-line asleep row carries none.
-const sessionRow = (s              , board       , changed             , showSpace = false)              => {
+// j404: a session the coordinator opened (`parent`) lists right after its parent, indented by depth. Rows nest within
+// one list: a parent not in it (the coordinator is the header, a filter dropped it) leaves the child at top level, and
+// a did-not-start row is never a child. `root`: the top row of its family, whose kind or space places the family.
+
+
+const nestRows =                     (items     )                 => {
+  const listed = new Set(items.map(i => i.id))
+  const nests = (i   )          => Boolean(i.parent) && i.opened !== 'did not start' && i.parent !== i.id && listed.has(i.parent          )
+  const kids = new Map             ()
+  for (const i of items) if (nests(i)) kids.set(i.parent          , [...(kids.get(i.parent          ) ?? []), i])
+  const out                 = []
+  const seen = new Set        ()
+  const walk = (i   , depth        , root   )       => {
+    if (seen.has(i.id)) return
+    seen.add(i.id)
+    out.push({ item: i, depth, root })
+    for (const kid of kids.get(i.id) ?? []) walk(kid, depth + 1, root)
+  }
+  for (const i of items) if (!nests(i)) walk(i, 0, i)
+  for (const i of items) walk(i, 0, i) // a cycle of parents: no root above it, still drawn
+  return out
+}
+// The kind group's rows: every family whose top row is of `kind`, a child under its parent even when its own kind differs.
+const groupNested = (list                , kind      )                            => nestRows(list).filter(r => kindOf(r.root) === kind)
+// The space group's rows, running and closed together: a child nests under its parent whether or not the parent runs.
+const spaceRows = (g            )                                                                        => {
+  const runningIds = new Set(g.running.map(s => s.id))
+  return nestRows                          ([...g.running, ...g.gone]).map(r => ({ item: r.item, depth: r.depth, running: runningIds.has(r.item.id) }))
+}
+// The parent's name when the parent's row is in the other list (running vs closed), so the child cannot nest under
+// it: its row says `under <name>`. Null for no parent, one in the same list or missing (the coordinator), itself, or a
+// did-not-start row (never under anyone).
+const otherParent = (item                                                                , board                                                        )                => {
+  if (!item.parent || item.parent === item.id || item.opened === 'did not start') return null
+  const running = board.sessions.some(s => s.id === item.id)
+  const [other, same] = running ? [board.notRunning ?? [], board.sessions] : [board.sessions, board.notRunning ?? []]
+  const parent = other.find(p => p.id === item.parent)
+  if (!parent || same.some(p => p.id === item.parent)) return null
+  return parent.name || String(parent.id).slice(0, 8)
+}
+const underMark = (under               )                     => under ? h('span.dim', { title: 'The session that opened it is listed apart' }, ` under ${under}`) : null
+// The row's class suffix for its depth (style.css `.nested.depth-N`); none at top level.
+const nestedClass = (depth        )         => depth > 0 ? `.nested.depth-${Math.min(depth, 4)}` : ''
+
+const sessionRow = (s              , board       , changed             , showSpace = false, depth = 0, under                = null)              => {
   const kind = kindOf(s)
   const st = stateText(s, board)
   const sleeping = asleep(s, board) && !needsYou(s)
   const folded = !sleeping && !openRows.has(s.id)
   const park = parkText(s)
-  const classes = `li.row.${kind}${sleeping ? '.asleep' : ''}${needsYou(s) ? '.needs' : ''}${changed.has(s.id) ? '.changed' : ''}${folded ? '.folded' : ''}${park !== null ? '.parked' : ''}`
+  const classes = `li.row.${kind}${sleeping ? '.asleep' : ''}${needsYou(s) ? '.needs' : ''}${changed.has(s.id) ? '.changed' : ''}${folded ? '.folded' : ''}${park !== null ? '.parked' : ''}${nestedClass(depth)}`
   const state = h(`span.state${st.tone ? `.${st.tone}` : ''}`, { title: s.unverified ? 'Its process could not be checked' : null }, st.text)
   // The name is never cut (j373, user 2026-10-20: at side-bar width it went first): its own line, the controls below;
   // an asleep row stays one line while it fits and wraps the rest below the name when it does not.
   if (sleeping)
     return h(classes, { id: `row-${s.id}`, title: s.status ? s.status.doing : '' },
-      h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name),
+      h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name), underMark(under),
         park !== null ? h('span.counts', { title: park }, 'parked') : null,
         state, unseenSpan(s), canCloseSpan(s), termControl(board, s.id)))
   const counts = folded ? foldedCounts(s) : []
   const fold = h('button.ctl.fold', { type: 'button', 'aria-expanded': String(!folded),
     title: folded ? 'Show all of it' : 'Fold it to a few lines', onclick: e => { e.stopPropagation(); toggleRow(s.id) } },
     foldMark(!folded))
-  const top = [h('div.row-name', {}, sessionLink(s.id, nameOf(s), s.name)),
+  const top = [h('div.row-name', {}, sessionLink(s.id, nameOf(s), s.name), underMark(under)),
     h('div.row-top', {}, fold, counts.length ? h('span.counts', {}, counts.join(' · ')) : null, state, unseenSpan(s),
       canCloseSpan(s), termControl(board, s.id))]
 
@@ -2205,16 +2355,25 @@ const writeFolded = (folded             )       => {
 // (its markup as before spaces), `li.row.gone` inside a space.
 // The Not running fold's summary (j105 D9); none closed: no text, and the fold is hidden. `holding`: how many hold
 // open or queued work, so the shut fold says what waits inside it (D8).
-const goneSummary = (count        , holding        )         =>
-  count > 0 ? `Not running ${count}${holding > 0 ? `, ${holding} ${holding === 1 ? 'holds' : 'hold'} work` : ''}` : ''
+// `didNotStart` (j404): opened sessions that never started count apart, not in `count`.
+const goneSummary = (count        , holding        , didNotStart = 0)         => {
+  if (count <= 0 && didNotStart <= 0) return ''
+  return [count > 0 ? `Not running ${count}` : 'Not running', didNotStart > 0 ? `${didNotStart} did not start` : '',
+    holding > 0 ? `${holding} ${holding === 1 ? 'holds' : 'hold'} work` : ''].filter(Boolean).join(', ')
+}
 // A closed session whose transcript is gone (j157): nothing to reopen; the marker says why and the way out.
-const goneMark = (g           )                                         => g.transcriptGone
+// j404: an opened session that did not start has no conversation to reopen: it says so and what clears it (`forget`).
+const goneMark = (g           )                                                          => g.opened === 'did not start'
+  ? { text: 'did not start', forget: `forget ${g.name || String(g.id).slice(0, 8)}`,
+      title: 'It never started. The row stays until it is forgotten: sessions.py forget.' }
+  : g.transcriptGone
   ? { text: 'transcript gone',
       title: `Its conversation file is gone: sessions.py recover-prompt "${g.name || String(g.id).slice(0, 8)}" rebuilds a starting prompt, or forget it.` }
   : null
-const goneRow = (g           , tag = 'li')              => { const mark = goneMark(g); return h(tag, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`),
+const goneRow = (g           , tag = 'li', depth = 0, under                = null)              => { const mark = goneMark(g); return h(`${tag}${nestedClass(depth)}`, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`), underMark(under),
   mark ? h('span.dim', { title: mark.title }, ` ${mark.text} `) : null,
-  vscode && !mark ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
+  mark && mark.forget ? h('span.dim', { title: mark.title }, `${mark.forget} `) : null,
+  vscode && !mark ? h('button.ctl.reopen', { type: 'button', title: reopenTitle(g.terminalTab),
     onclick: () => vscode.postMessage({ type: 'reopen', id: g.id }) }, 'reopen') : null,
   g.open ? h('span.warn', {}, `${g.open} open `) : null,
   g.queued ? h('span.warn', {}, `${g.queued} queued `) : null,
@@ -2236,7 +2395,9 @@ const spaceGroup = (g            , board       , changed             )          
       h('button.ctl.fold', { type: 'button', 'aria-expanded': String(open), title: open ? 'Fold this space' : 'Unfold this space',
         onclick: toggle }, foldMark(open)), ' ', g.name, ' ', h('span.count', {}, String(g.running.length)),
       g.needs ? h('span.warn', {}, ` ${g.needs} need${g.needs === 1 ? 's' : ''} you`) : null),
-    open ? h('ul.group-rows', {}, [...g.running.map(s => sessionRow(s, board, changed)), ...g.gone.map(x => goneRow(x, 'li.row.gone'))]) : null)
+    open ? h('ul.group-rows', {}, spaceRows(g).map(r => r.running
+      ? sessionRow(r.item                , board, changed, false, r.depth, r.depth ? null : otherParent(r.item, board))
+      : goneRow(r.item             , 'li.row.gone', r.depth, r.depth ? null : otherParent(r.item, board)))) : null)
 }
 
 // The two views as a pair of switches; drawn only when the board has spaces.
@@ -2263,18 +2424,19 @@ const renderSessions = (whole                          , changed             )  
   const quiet = tabs ? h('p.muted.empty-tabs', {}, tabs) : null
   const co = coordinatorRow(whole, filterText)
   const ag = agBlock(whole, filterText)
+  const pi = piBlock(whole, filterText)
   if (view === 'space' && bySpace)
-    return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : h('p.nothing', {}, none), ag, quiet)
+    return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : h('p.nothing', {}, none), ag, pi, quiet)
   const list = sorted(board)
   const out                = []
   for (const group of GROUPS) {
-    const members = list.filter(s => kindOf(s) === group.kind)
+    const members = groupNested(list, group.kind)
     if (!members.length) continue
     out.push(h('div.group', {},
       h('h3.group-title', {}, group.title, ' ', h('span.count', {}, String(members.length))),
-      h('ul.group-rows', {}, members.map(s => sessionRow(s, board, changed, Boolean(bySpace))))))
+      h('ul.group-rows', {}, members.map(r => sessionRow(r.item, board, changed, Boolean(bySpace), r.depth, r.depth ? null : otherParent(r.item, board))))))
   }
-  fill(groups, switcher, co, out.length ? out : h('p.nothing', {}, none), ag, quiet)
+  fill(groups, switcher, co, out.length ? out : h('p.nothing', {}, none), ag, pi, quiet)
 }
 
 // What a session is doing, as one string: a change in it flashes the row when new data comes.
@@ -2350,8 +2512,9 @@ const renderSide = (board                          )       => {
   const inSpaces = Boolean(board && boardView(board, sessionsView.read()) === 'space')
   const goneBox = document.getElementById('gone-box') // an older index.html has none
   if (goneBox) goneBox.hidden = inSpaces || gone.length === 0
-  byId('gone-title').textContent = goneSummary(gone.length, gone.filter(g => g.open || g.queued).length)
-  fill(byId('gone'), inSpaces ? [] : gone.map(g => goneRow(g)))
+  const unstarted = gone.filter(g => g.opened === 'did not start').length
+  byId('gone-title').textContent = goneSummary(gone.length - unstarted, gone.filter(g => g.open || g.queued).length, unstarted)
+  fill(byId('gone'), inSpaces ? [] : nestRows(gone).map(r => goneRow(r.item, 'li', r.depth, r.depth || !board ? null : otherParent(r.item, board))))
 }
 
 // ---- Live parts: the clock, the heartbeat, the data's age -----------------------------------------------------------
@@ -2512,16 +2675,16 @@ const accept = (next         )       => {
 
 // Loaded by a test (sinter-extension/test/page.test.js): hand over the pure parts and draw nothing.
 if (typeof module === 'object' && module.exports)
-  module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, boardNeedsCount, askSummaryText, relayedText, renderRelayed, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
+  module.exports = { themeForVsCode, browserTheme, stillChoice, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, boardNeedsCount, askSummaryText, askNudgeText, relayedText, renderRelayed, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
     doingOf,
     spaceGroups, boardView, foldKey,
     signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
-    accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock,
+    accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock, piEntries, piBlock,
     stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, unseenMark, closeControl,
     jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
-    projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens,
-    troubleLines, goneSummary, goneMark, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
+    projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, PI_CAP_USD_MOST,
+    troubleLines, goneSummary, goneMark, goneRow, sessionRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
 
 // The page itself, drawn only with a DOM: a test load has none and stops at the exports above.
 const start = ()       => {
@@ -2581,7 +2744,8 @@ const start = ()       => {
       box.append(button)
     }
     paintTheme = () => {
-      const now = browserTheme(window.__THEME__, kept.read())
+      const deviceLight = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches
+      const now = browserTheme(window.__THEME__, kept.read(), deviceLight)
       showTheme(now)
       for (const button of Array.from(box.children)                 ) button.setAttribute('aria-pressed', String(button.dataset.theme === now))
     }
@@ -2595,11 +2759,20 @@ const start = ()       => {
 
   // ---- Motion switch -------------------------------------------------------------------------------------------------
 
+  const storedStill = ()                      => {
+    if (vscode) {
+      const kept = (vscode.getState() || {}).still
+      return typeof kept === 'boolean' ? kept : undefined
+    }
+    const kept = localStorage.getItem(STILL_KEY)
+    return kept === null ? undefined : kept === '1'
+  }
   const readStill = ()          => {
+    const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     try {
-      return vscode ? Boolean((vscode.getState() || {}).still) : localStorage.getItem(STILL_KEY) === '1'
+      return stillChoice(storedStill(), reduced)
     } catch {
-      return false
+      return reduced // storage refused (a private window): the device decides
     }
   }
   const writeStill = (value         )       => {
@@ -2639,6 +2812,7 @@ const start = ()       => {
         openAllProgress = { done: message.done, total: message.total }
         renderOpenAll()
       }
+      if (message && message.type === 'capRefused' && typeof message.provider === 'string') piCapRefused(message.provider)
       if (message && message.type === 'terminals' && Array.isArray(message.ids)) {
         terminalIds = new Set(message.ids)
         renderSessions(data && data.board, new Set())

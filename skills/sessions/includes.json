@@ -7,5 +7,8 @@
   "roadmap/app.js": "mods/coordinator/roadmap/app.js",
   "roadmap/fonts/JetBrainsMono-Regular.ttf": "mods/sinter-extension/fonts/JetBrainsMono-Regular.ttf",
   "roadmap/fonts/JetBrainsMono-Bold.ttf": "mods/sinter-extension/fonts/JetBrainsMono-Bold.ttf",
-  "roadmap/fonts/OFL.txt": "mods/sinter-extension/fonts/OFL.txt"
+  "roadmap/fonts/OFL.txt": "mods/sinter-extension/fonts/OFL.txt",
+  "roadmap/fonts/Inter-Regular.ttf": "mods/sinter-extension/fonts/Inter-Regular.ttf",
+  "roadmap/fonts/Inter-SemiBold.ttf": "mods/sinter-extension/fonts/Inter-SemiBold.ttf",
+  "roadmap/fonts/Inter-OFL.txt": "mods/sinter-extension/fonts/Inter-OFL.txt"
 }

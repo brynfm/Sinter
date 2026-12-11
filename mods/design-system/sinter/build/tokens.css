@@ -14,6 +14,20 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/Inter-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/Inter-SemiBold.ttf") format("truetype");
+  font-weight: 600;
+  font-display: swap;
+}
+
 :root {
   --surface-ground: #060709;
   --surface-raised: #13161a;
@@ -28,6 +42,8 @@
   --text-faint: #8c9094;
   --accent: #8abee7;
   --accent-tint: rgba(138, 190, 231, 0.14);
+  --accent-ink: #060709;
+  --glow-tint: rgba(138, 190, 231, 0.5);
   --warning: #f6cf6d;
   --warning-tint: rgba(246, 207, 109, 0.14);
   --danger: #fb7668;
@@ -69,13 +85,15 @@
   --text-faint: #5e646a;
   --accent: #00538b;
   --accent-tint: rgba(0, 83, 139, 0.14);
+  --accent-ink: #ffffff;
+  --glow-tint: rgba(0, 83, 139, 0);
   --warning: #7c5000;
   --warning-tint: rgba(124, 80, 0, 0.14);
   --danger: #ac1a1c;
   --danger-tint: rgba(172, 26, 28, 0.14);
   --success: #15632f;
   --success-tint: rgba(21, 99, 47, 0.14);
-  --font-body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-body: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --weight-bold: 600;
   --space-1: 4px;
@@ -110,13 +128,15 @@
   --text-faint: #9fa5ac;
   --accent: #8dc5f1;
   --accent-tint: rgba(141, 197, 241, 0.14);
+  --accent-ink: #151a1f;
+  --glow-tint: rgba(141, 197, 241, 0.5);
   --warning: #f7cb65;
   --warning-tint: rgba(247, 203, 101, 0.14);
   --danger: #ff948a;
   --danger-tint: rgba(255, 148, 138, 0.14);
   --success: #8fdca4;
   --success-tint: rgba(143, 220, 164, 0.14);
-  --font-body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-body: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --weight-bold: 600;
   --space-1: 4px;
@@ -135,4 +155,49 @@
   --radius-1: 2px;
   --radius-2: 3px;
   color-scheme: dark;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --surface-ground: #ffffff;
+    --surface-raised: #f5f7f9;
+    --surface-sunken: #f1f4f6;
+    --surface-hover: #e4e8ec;
+    --surface-selected: #c9dcec;
+    --line: #dbdee2;
+    --line-strong: #bfc5ca;
+    --text-strong: #101418;
+    --text: #292e34;
+    --text-muted: #545c64;
+    --text-faint: #5e646a;
+    --accent: #00538b;
+    --accent-tint: rgba(0, 83, 139, 0.14);
+    --accent-ink: #ffffff;
+    --glow-tint: rgba(0, 83, 139, 0);
+    --warning: #7c5000;
+    --warning-tint: rgba(124, 80, 0, 0.14);
+    --danger: #ac1a1c;
+    --danger-tint: rgba(172, 26, 28, 0.14);
+    --success: #15632f;
+    --success-tint: rgba(21, 99, 47, 0.14);
+    --font-body: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+    --weight-bold: 600;
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 24px;
+    --space-6: 32px;
+    --font-size-1: 12px;
+    --font-size-2: 13px;
+    --font-size-3: 14px;
+    --font-size-4: 16px;
+    --font-size-5: 18px;
+    --weight-regular: 400;
+    --line-height: 1.45;
+    --radius-1: 2px;
+    --radius-2: 3px;
+    color-scheme: light;
+  }
 }

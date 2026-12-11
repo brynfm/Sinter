@@ -61,7 +61,7 @@ def test_upgrade_17_to_18_runs_the_step(tmp_path):
         assert table_sql(fresh) == upgraded
     finally:
         fresh.close()
-    assert list((db(tmp_path).parent / 'backup').glob('pre-v19-*.db'))
+    assert list((db(tmp_path).parent / 'backup').glob(f'pre-v{store.SCHEMA_VERSION}-*.db'))
 
 
 def test_record_merge_and_lookup(tmp_path):

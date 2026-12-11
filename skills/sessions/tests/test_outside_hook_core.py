@@ -1,10 +1,9 @@
-"""j362 T1b (Pi sessions plan R1, R2, R5; spec D1, D5): outside_hook_core, the stdlib core the Pi hook loads alone.
-Its copied rules equal their sources ({pi_state}: sessions_pi_state.state_dir; row id: sessions_ag.row_id) and its
-lock, atomic write and notify keys equal ag_hook's over the same fixtures (ag_hook keeps its own copy until j361).
-The parity test loads harness/antigravity/ag_hook.py by path (the `sessions` target lists it as an input)."""
+"""j362 T1b (Pi sessions plan R1, R2, R5; spec D1, D5): outside_hook_core, the stdlib core the Pi and Antigravity hooks
+load alone. Its copied rules equal their sources ({pi_state}: sessions_pi_state.state_dir; row id: sessions_ag.row_id).
+j361: ag_hook imports the core and holds no copy of it; that test reads harness/antigravity/ag_hook.py's text (the
+`sessions` target lists it as an input)."""
 import ast
 import hashlib
-import importlib.util
 import json
 import ntpath
 import os
@@ -37,14 +36,6 @@ CONVERSATIONS = (
     ntpath.join('C:', 'Users', 'someone', '.pi', 'agent', 'sessions', 'x.jsonl'),  # path-like
     'id with spaces', 'na' + chr(0xEF) + 've', 'id_underscore', 'x/../y', '-', chr(0xD800),  # bad characters
 )
-LOCK_CONSTANTS = ('LOCK_WAIT_S', 'LOCK_STALE_S', 'REPLACE_TRIES', 'LOCK_POLL_S', 'REPLACE_PAUSE_S', 'NOTIFIED_MAX')
-
-
-def load_hook():
-    spec = importlib.util.spec_from_file_location('ag_hook_for_core', HOOK_PATH)
-    hook = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hook)
-    return hook
 
 
 def fixture() -> dict:
@@ -359,8 +350,10 @@ def test_state_fixture_round_trip(tmp_path):
     """golden/pi-state.json holds one full state file, every key in STATE_KEYS order; the core writes it back whole."""
     data = fixture()
     assert tuple(data) == core.STATE_KEYS
-    assert len(set(core.STATE_KEYS)) == len(core.STATE_KEYS) == 11
+    assert len(set(core.STATE_KEYS)) == len(core.STATE_KEYS) == 14
     assert set(data[core.KEY_BOUND]) == {core.BOUND_NAME, core.BOUND_TREE}
+    assert all(set(each) == {core.PROCESS_PID, core.PROCESS_START, core.PROCESS_VIEW}
+               for each in data[core.KEY_PROCESSES])
     assert set(data[core.KEY_WAKES]) == {core.WAKES_DATE, core.WAKES_COUNT}
     assert set(data[core.KEY_COST]) == {core.COST_OFFSET, core.COST_BY_DAY, core.COST_BY_MONTH_PROVIDER}
     for key in (core.KEY_SEEN_AT, core.KEY_ENDED_AT, core.KEY_EXTENSION_SEEN_AT):
@@ -374,44 +367,52 @@ def test_state_fixture_round_trip(tmp_path):
     assert state.read_text(encoding='utf-8') == FIXTURE.read_text(encoding='utf-8')  # the fixture is the core's form
 
 
-# -- parity with ag_hook (ruling R1: ag_hook keeps its copy until j361) ---------------------------------------------
+# -- ag_hook holds no copy of the core (j361: it imports it; the copies and their parity test are gone) ---------------
 
-def test_core_parity_with_ag_hook(tmp_path, monkeypatch):
-    hook = load_hook()
-    for name in LOCK_CONSTANTS + ('STAMP_FORMAT', 'ROW_ID_MAX', 'AG_PREFIX'):
-        assert getattr(core, name) == getattr(hook, name), name
-    for conversation in CONVERSATIONS:
-        assert core.row_id(conversation, core.AG_PREFIX) == hook.row_id(conversation), repr(conversation)
-    # write: byte-equal files for the Pi fixture and an Antigravity chat file
-    chat = {'project': str(tmp_path), 'seenAt': '2026-10-06T20:00:00Z', 'busy': True, 'notified': ['briefing:x']}
-    for number, data in enumerate((fixture(), chat)):
-        mine, theirs = tmp_path / f'core-{number}.json', tmp_path / f'hook-{number}.json'
-        assert core.write_atomic(mine, data) and hook._write_state(theirs, data)
-        assert mine.read_bytes() == theirs.read_bytes()
-    # notify keys: the same kept list, past NOTIFIED_MAX too
+def test_kept_keys_keeps_pending_then_newest():
+    """The notify keys both hooks keep (the cases the retired ag_hook parity test ran): duplicates once, every pending
+    key, then the newest of the rest up to NOTIFIED_MAX."""
     many = [f'job:{number}' for number in range(core.NOTIFIED_MAX + 50)]
-    cases = (([], set()), (['a', 'b', 'a'], {'a'}), (['b', 'a'], set()), (many, set()), (many, set(many[:10])),
-             (many + many[:5], set(many[-3:])), (fixture()[core.KEY_NOTIFIED], {'job:12'}))
-    for keys, pending in cases:
-        assert core.kept_keys(list(keys), set(pending)) == hook._kept(list(keys), set(pending))
-    # lock: the same answers, fresh, held, stale, and with no folder to make
-    blocker = tmp_path / 'file'
-    blocker.write_text('', encoding='utf-8')
-    answers = {}
-    for name, take in (('core', core.lock), ('hook', hook._lock)):
-        lock = tmp_path / name / 'x.json.lock'
-        fresh, held = take(lock), take(lock)
-        old = time.time() - core.LOCK_STALE_S - 5
-        os.utime(lock, (old, old))
-        answers[name] = (fresh, held, take(lock), take(blocker / name / 'x.lock'))
-    assert answers['core'] == answers['hook'] == (True, False, True, False)
-    # write refused: both False after the same pauses, the temp file removed
-    pauses = refuse_replace(monkeypatch)
-    for name, write in (('core', core.write_atomic), ('hook', hook._write_state)):
-        target = tmp_path / f'refused-{name}.json'
-        assert not write(target, chat)
-        assert not target.exists() and not target.with_name(target.name + '.tmp').exists()
-    assert pauses == [core.REPLACE_PAUSE_S] * (2 * (core.REPLACE_TRIES - 1))
+    assert core.kept_keys([], set()) == []
+    assert core.kept_keys(['a', 'b', 'a'], {'a'}) == ['a', 'b']
+    assert core.kept_keys(many, set()) == many[50:]
+    assert core.kept_keys(many, set(many[:10])) == many[:10] + many[60:]
+    assert core.kept_keys(many + many[:5], set(many[-3:])) == many[50:]
+
+
+def test_ag_hook_holds_no_copy_of_the_core():
+    """Every top-level name ag_hook defines that the core defines too is a one-line delegate to the core's (`return
+    core.<name>(...)`); none of its retired copies is back; it imports the core."""
+    hook = ast.parse(HOOK_PATH.read_text(encoding='utf-8'))
+    core_tree = ast.parse(CORE_PATH.read_text(encoding='utf-8'))
+
+    def defined(tree):
+        names = {}
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                names[node.name] = node
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                    if isinstance(target, ast.Name):
+                        names[target.id] = node
+        return names
+
+    mine, theirs = defined(hook), defined(core_tree)
+    for name in sorted(set(mine) & set(theirs)):
+        node = mine[name]
+        body = node.body if isinstance(node, ast.FunctionDef) else []
+        can_document = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))  # an Assign has no docstring
+        documented = can_document and ast.get_docstring(node) is not None
+        delegate = (len(body) == 1 + documented and isinstance(body[-1], ast.Return)
+                    and isinstance(body[-1].value, ast.Call) and isinstance(body[-1].value.func, ast.Attribute)
+                    and isinstance(body[-1].value.func.value, ast.Name) and body[-1].value.func.value.id == 'core'
+                    and body[-1].value.func.attr == name)
+        assert delegate, f'ag_hook defines {name}, which the core holds: import it instead'
+    retired = ('_snapshot', '_binding_in', '_pending_in', '_coordinator_data', '_grant_of', '_parse_stamp', '_paused',
+               '_kept', '_write_state', '_lock', '_stale', '_removed', 'Unreadable', 'Binding', 'binding')
+    assert not set(retired) & set(mine), sorted(set(retired) & set(mine))
+    imports = {alias.name for node in ast.walk(hook) if isinstance(node, ast.Import) for alias in node.names}
+    assert 'outside_hook_core' in imports
 
 
 # -- the core stands alone (the Pi hook loads it with `python -I`) ---------------------------------------------------
@@ -479,3 +480,24 @@ def test_cost_parser_stands_with_core_only(tmp_path):
                          capture_output=True, text=True, timeout=60, creationflags=FLAGS)
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout.split('\n')[:2] == ["{'2026-12-01': 0.5}", '[]']
+
+
+def test_free_roles_in_lists_unbound_externals_of_one_harness():
+    """Stage 2 D2: roles of the `externals` names starting with the harness, minus every sessions.name, sorted."""
+    import sqlite3
+    conn = sqlite3.connect(':memory:')
+    conn.execute('CREATE TABLE externals (name TEXT PRIMARY KEY, added_at TEXT NOT NULL)')
+    conn.execute('CREATE TABLE sessions (id INTEGER PRIMARY KEY, name TEXT)')
+    conn.executemany('INSERT INTO externals VALUES (?, ?)',
+                     [(name, 'x') for name in ('pi:b', 'pi:a', 'pi:c', 'pi:', 'antigravity:z', 'pi:d')])
+    conn.executemany('INSERT INTO sessions (name) VALUES (?)', [('pi:c',), (None,), ('guns',)])
+    assert core.free_roles_in(conn, core.PI_HARNESS) == ['a', 'b', 'd']
+    assert core.free_roles_in(conn, core.AG_HARNESS) == ['z']
+    conn.execute("INSERT INTO sessions (name) VALUES ('pi:a'), ('pi:b'), ('pi:d')")
+    assert core.free_roles_in(conn, core.PI_HARNESS) == []
+
+
+def test_pi_tested_range_is_one_ascending_pair():
+    assert core.PI_VERSION_ENV == 'SINTER_PI_VERSION'
+    assert core.PI_TESTED_FROM < core.PI_TESTED_BELOW
+    assert all(type(part) is int for part in core.PI_TESTED_FROM + core.PI_TESTED_BELOW)

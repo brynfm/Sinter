@@ -14,17 +14,19 @@ from sessions_base import (ACTIVE_MINUTES, GRANT_MAX, HOLD_IDLE_MINUTES, _line, 
 from sessions_files import asks_on_user, load_session_files, once_saved, _reading, SessionFile, stuck_holds
 from sessions_coordination import (_coordinator_from, Coordinator, Day, _grant, grant_for, _pause_text,
                                    _plan_named as _named, plan_items, _queued_of, _save_coordinator)
+from sessions_background import is_working
 from sessions_directory import build_directory, Directory, _holder_name, Row, send_address
 from sessions_outside_rows import OUTSIDE_KINDS, seen_minutes
 from sessions_resolve import resolve_session
 from sessions_decisions import print_decisions
 from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row, _grant_words, _ids_of, _item_row,
-                          _jobs, _no_longer_cleared, past_share, _releases, _releases_kept, reopen_failed, _spoken,
+                          _jobs, _no_longer_cleared, past_share, _releases, _releases_kept, _spoken,
                           _started_today, _take_back, _working)
+from sessions_reopen import reopen_failed, reopen_pending
 from sessions_pace import places_now
 from sessions_park import park_of
 from sessions_mode import AUTONOMOUS, read_mode, SHARE_SPENT
-from sessions_workload import NO_WORK, open_me, open_me_text, reopen_failed_text, session_work
+from sessions_workload import NO_WORK, open_me, open_me_text, reopen_failed_text, session_work, Work
 
 
 ON_THE_USER = ('asks the user', 'stuck')  # _blocker's words for a wait only a person lifts (j191: the blocked need)
@@ -201,8 +203,9 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             holding = []
             for row in _working(over, directory, caller.own, now):
                 file = directory.files.get(row.session_id)
-                if row.session_id in ending and not _clearance_of(over, row, file)[1] and _spoken(file, now) is None:
-                    continue  # busy only with its ending Done turn
+                if (row.session_id in ending and not _clearance_of(over, row, file)[1] and _spoken(file, now) is None
+                        and not directory.agents(row) and not row.background):
+                    continue  # busy only with its ending Done turn (its agents or background run still hold it)
                 holding.append(row)
             return holding
 
@@ -212,13 +215,21 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
         spent_share = past_share(caller.root, now) if filling else None  # j68 T9 (D10): its week's share used
         if spent_share is not None:
             needs.append({'sig': f'share:{spent_share}', 'text': SHARE_SPENT.format(share=spent_share)})
+        works = session_work(caller.root, directory, current, now, files) if filling else {}
+        failed = reopen_failed(caller.root, now) if filling else set()
+        # j433: a granted item whose session closed (a restart) holds a place for the items after it, so an open idle
+        # session never jumps ahead of it; the mod reopens it first (planNotRunning).
+        waiting = _waiting(items, directory, files, works, failed, now) if filling else set()
+        ahead = 0
         for entry in items if filling else []:
+            if entry['id'] in waiting:
+                ahead += 1
             if entry['state'] != 'pending':
                 continue
             row = _item_row(entry, directory)
             open_jobs = [n for n in _named(entry['tasks']) if not closed(n)]
             blocker = _blocker(entry, row, current, directory, closed, held, hand, caller.root, per_job, now,
-                               lambda: working(current), places)
+                               lambda: working(current), places - ahead)
             if blocker is not None or row is None or row.record is None:
                 blockers.append((entry, blocker or 'not running'))
                 continue
@@ -260,7 +271,7 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             room = _room(day, current, directory, files, spent_share)
             ready = [row for row in directory.running if _ready(row, current, directory, held, ending, caller, now,
                                                                      per_job)]
-            free = places - len(holding)
+            free = places - len(holding) - len(waiting)
             on_user = [(entry, why) for entry, why in blockers if why in ON_THE_USER]
             shown = blockers if ready else on_user
             if free > 0 and room and (ready or on_user):
@@ -278,8 +289,6 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
         # another session is ready (spec [M2]); its own key per session and ready jobs.
         # j161 Part 2: the mod's second reopen today did not start -> `opened NAME, it did not start` in its place.
         if filling and spent_share is None:
-            works = session_work(caller.root, directory, current, now, files)
-            failed = reopen_failed(caller.root, now)
             for entry in (*directory.dormant, *directory.old):
                 work = works.get(entry.session_id, NO_WORK)
                 if not entry.coordinator and entry.session_id not in directory.aliases and open_me(
@@ -315,6 +324,47 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
         return 0
 
 
+def plan_not_running(items: list[dict], directory: Directory, files: Mapping[str, SessionFile],
+                     works: Mapping[str, Work]) -> list[dict]:
+    """Pending or granted plan items whose session is not running and one of whose named jobs is ready in that session
+    (its `Work.jobs`: an item naming only held, blocked or closed jobs would reopen a tab advance cannot use, final
+    review M-b), in plan order: `{item, id}` (j161 R11: the mod's reopen target is the first openMe one; j433: a
+    granted one closed by a restart comes first in its turn). id: the closed session's current id when the item names
+    one it had before a /clear (closedBars are keyed by it)."""
+    found = [entry for entry in items
+             if entry['state'] in ('pending', 'granted') and _item_row(entry, directory) is None]
+    if not found:
+        return []
+    closed = [entry.session_id for entry in (*directory.dormant, *directory.old)]
+
+    def current(sid: str) -> str:
+        if sid in closed:
+            return sid
+        return next((now_id for now_id in closed
+                     if sid in getattr(files.get(now_id), 'former_ids', ())), sid)
+
+    return [{'item': entry['id'], 'id': sid} for entry, sid in ((entry, current(entry['sessionId'])) for entry in found)
+            if set(_named(entry['tasks'])) & set(works.get(sid, NO_WORK).jobs)]
+
+
+def _waiting(items: list[dict], directory: Directory, files: Mapping[str, SessionFile], works: Mapping[str, Work],
+             failed: set[str], now: datetime) -> set[str]:
+    """j433: granted plan items whose session closed (a restart) and that the mod would reopen: openMe, not the
+    coordinator, not failed today, no running session carrying its name (reopened under a new, unlinked id: as
+    reopen_pending and decide.ts read it). Each holds a place in plan order. The session the current reopen ask names
+    is left out: its stand-in in `_working` counts it already; an ask read mid-write (id '') stands for the first."""
+    asked = reopen_pending(directory, now)
+    closed = {entry.session_id: entry for entry in (*directory.dormant, *directory.old)}
+    granted = {entry['id'] for entry in items if entry['state'] == 'granted'}
+    running = {row.name for row in directory.running if row.name}
+    waiting = [found['item'] for found in plan_not_running(items, directory, files, works)
+               if found['item'] in granted and (entry := closed.get(found['id'])) is not None and not entry.coordinator
+               and open_me(works.get(entry.session_id, NO_WORK), entry.transcript_gone)
+               and entry.session_id not in failed and directory.display.get(entry.session_id) not in running
+               and (asked is None or asked['id'] != entry.session_id)]
+    return set(waiting[1:] if asked is not None and asked['id'] == '' else waiting)
+
+
 def _blocker(entry: dict, row: Row | None, coordinator: Coordinator, directory: Directory,
              closed: Callable[[int], bool], held: set[int], hand: Mapping[str, datetime], root: Path, per_job: bool,
              now: datetime, holding: Callable[[], list[Row]], places: int) -> str | None:
@@ -339,9 +389,8 @@ def _blocker(entry: dict, row: Row | None, coordinator: Coordinator, directory: 
                'released by hand' if row.session_id in hand else
                'the user is talking to it' if _spoken(file, now) is not None else
                f'held by {_handles(waiting_on)}' if waiting_on else None)
-    if blocker is None:
-        taken = holding()
-        if row.session_id not in {other.session_id for other in taken} and len(taken) >= places:
+    if blocker is None:  # j293: a place it holds already is no exemption while the others fill every place
+        if len([other for other in holding() if other.session_id != row.session_id]) >= places:
             blocker = 'no place free'
     return blocker
 
@@ -392,7 +441,7 @@ def not_ready(row: Row, coordinator: Coordinator, directory: Directory, held: se
                  for item in _queued_of(coordinator, row.session_id, file))
     released = _hand_releases(coordinator, now).get(row.session_id)
     return ('cleared' if _clearance_of(coordinator, row, file)[1] else  # review M1: what the row shows, first
-            'busy' if record.status == 'busy' and row.session_id not in ending else
+            'busy' if is_working(row) and row.session_id not in ending else
             'no next line' if not (own_next or queued) else
             'stuck' if stuck and (stuck_job is None or not per_job) else
             'asks the user' if any(item.turn or item.blocks is None or not per_job for item in on_user) else
@@ -413,19 +462,25 @@ def not_offered(coordinator: Coordinator, directory: Directory, holder_pid: int 
 
 
 def place_holders(coordinator: Coordinator, directory: Directory, holder, caller, now: datetime,
-                  env: Mapping[str, str] | None = None) -> dict[str, int]:
+                  env: Mapping[str, str] | None = None, files: Mapping[str, SessionFile] | None = None,
+                  works: Mapping[str, Work] | None = None) -> dict[str, int]:
     """Cleared sessions idle HOLD_IDLE_MINUTES+ with no wait, ask or stuck line, holding a place while another session
     waits for one (every place held, another `_ready`, as step 4 reads it): session id -> idle minutes. An open day,
     not paused, only. `holder`: the coordinator's record, which holds no place. An outside row (B3a-M4, Pi D7): idle
-    or quiet, its minutes since its hook last saw it."""
+    or quiet, its minutes since its hook last saw it. `files`, `works`: the board's, when it has them (j433: the
+    places granted closed sessions keep count as held, `_waiting`)."""
     day = coordinator.day
     if day is None or not day.open or day.paused_at(now):
         return {}
     holding = _working(coordinator, directory, holder, now)
     places = places_now(day, coordinator, caller.root, now, env)[0]
-    if len(holding) < places:
+    plan = plan_items(coordinator.data)
+    files = load_session_files(caller.root) if files is None else files
+    works = session_work(caller.root, directory, coordinator, now, files) if works is None else works
+    waiting = _waiting(plan, directory, files, works, reopen_failed(caller.root, now), now)
+    if len(holding) + len(waiting) < places:
         return {}
-    items = [entry for entry in plan_items(coordinator.data) if entry['state'] == 'pending']
+    items = [entry for entry in plan if entry['state'] == 'pending']
     jobs, held = _jobs(caller.root, [n for entry in items for n in _named(entry['tasks'])])
     per_job = read_mode(caller.root) == AUTONOMOUS
     hand = _hand_releases(coordinator, now)
@@ -433,17 +488,24 @@ def place_holders(coordinator: Coordinator, directory: Directory, holder, caller
     def closed(number: int) -> bool:
         return number not in jobs or jobs[number]['closed_at'] is not None
 
-    # step 2's sync marks an item with every named job closed (or none named) done: never granted, so no wait for it
-    pending = [entry for entry in items if not all(closed(n) for n in _named(entry['tasks']))]
+    # step 2's sync marks an item with every named job closed (or none named) done: never granted, so no wait for it.
+    # Each with the places its plan position leaves (step 3: a waiting item keeps one for the items after it).
+    pending: list[tuple[dict, int]] = []
+    ahead = 0
+    for entry in plan:
+        if entry['id'] in waiting:
+            ahead += 1
+        elif entry['state'] == 'pending' and not all(closed(n) for n in _named(entry['tasks'])):
+            pending.append((entry, places - ahead))
 
     own_pid = holder.pid if holder is not None else None  # review M4: the coordinator takes no work, the reader may
     ready = any(not_ready(row, coordinator, directory, held, set(), own_pid, now, per_job) is None
                 for row in directory.running)
     if not ready and not any(_blocker(entry, _item_row(entry, directory), coordinator, directory, closed, held, hand,
-                                      caller.root, per_job, now, lambda: holding, places) == 'no place free'
-                             for entry in pending):
+                                      caller.root, per_job, now, lambda: holding, left) == 'no place free'
+                             for entry, left in pending):
         return {}
-    files, spent_share = load_session_files(caller.root), past_share(caller.root, now)
+    spent_share = past_share(caller.root, now)
     out = {}
     chats = {chat.session_id: chat for chat in [*directory.antigravity, *directory.pi_sessions]}
     for row in holding:
@@ -454,8 +516,8 @@ def place_holders(coordinator: Coordinator, directory: Directory, holder, caller
                 continue
         elif record is None or record.status != 'idle' or record.status_updated_at is None or row.status.endswith(
                 ', unverified') or not _clearance_of(coordinator, row, file)[1] or park_of(
-                coordinator, row.session_id, file, now) is not None:
-            continue
+                coordinator, row.session_id, file, now) is not None or directory.agents(row) or row.background:
+            continue  # j395, j291: idle main loop, agents or a background run at work: the place is in use
         else:
             idle = int((now - record.status_updated_at).total_seconds() // 60)
         grant = grant_for(coordinator, row.session_id, record)

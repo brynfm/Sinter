@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
+import functools
 import os
 import re
 import sys
@@ -13,24 +14,29 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     AGREEMENT, COORDINATOR_PART, _cut, FALLBACK, FILES_DIR, find_transcript, _int_or_none, load_records,
-    NOT_RUNNING_DAYS, NOT_SET_UP, _parse_stamp, process_state, PROJECT_PART, read_title, Record,
-    record_state,
+    NOT_RUNNING_DAYS, NOT_SET_UP, _parse_stamp, process_state, PROJECT_PART, read_title, Record, record_state,
     RecordsUnavailable, Refusal, _same_start, SESSION_ID, session_warmth, _stamp, State, TEMP_MAX_AGE,
     SHARED_ADDRESS, this_machine_stamp, UNKNOWN_ADDRESS, Warmth, warmth)
+from sessions_background import background_running, is_working
 from sessions_files import (
-    _claim, _continued, _key, load_session_files, merge_lookup, MergeLookup, project_root, _reading, SessionFile)
-from sessions_outside_rows import (AG, AG_HEADING, ag_cells, ag_rows, is_outside, KIND, outside_rows, OutsideRow, PI,
-                                   PI_HEADING, pi_cells)
+    agents_running, _claim, _continued, _key, load_session_files, merge_lookup, MergeLookup, project_agents,
+    project_root, _reading, SessionFile)
+from sessions_outside_rows import (AG, AG_HEADING, ag_cells, ag_rows, ended_since_seen, is_outside, KIND, outside_rows,
+                                   OutsideRow, PI, PI_HEADING, pi_cells)
 from sessions_agreement import _coordinator_part, _heading_at
-from sessions_strays import agy_above, claude_above, Process, read_processes
+from sessions_strays import agy_above, claude_above, pi_above, Process, read_processes
 from sessions_pi_caller import (  # noqa: F401 - re-exported: spec D2 puts it beside antigravity_decision
     PiContext, pi_allowed, pi_context, pi_project, project_main_tree)
 from sessions_coordination import (
     Coordinator, holder_record, holder_running, load_coordinator, project_coordinator, _queued_of)
+
+if TYPE_CHECKING:  # annotations only: imported lazily where read
+    from sessions_pi_board import PiSnapshot
 
 
 @dataclasses.dataclass(frozen=True)
@@ -113,6 +119,7 @@ class Row:
     empty: bool = False  # an empty tab (opened or /clear'd): no transcript, no session file (board truth §6)
     warmth: Warmth = dataclasses.field(default_factory=Warmth)  # whether a message to it re-writes its prompt cache
     merged_into: str | None = None  # a merged source's tab: its target's conversation id; no name, note MERGED_TAB
+    background: int = 0  # j291: background tasks its last Stop left running, while idle since (background_running)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -150,6 +157,23 @@ class Directory:
     antigravity: list[OutsideRow] = dataclasses.field(default_factory=list)  # bound Antigravity rows: never dormant/old
     pi_sessions: list[OutsideRow] = dataclasses.field(default_factory=list)  # bound Pi rows (Pi spec D1): the same
     merged: MergeLookup = dataclasses.field(default_factory=MergeLookup)  # the caller's project's merges (j219 M7)
+    env: Mapping = dataclasses.field(default_factory=dict, repr=False, compare=False)  # the caller's: names Pi state
+
+    @functools.cached_property
+    def pi(self) -> 'PiSnapshot':
+        """The Pi runs (PiSnapshot), read once per listing and only when asked (j240): board and _place share it."""
+        from sessions_pi_board import pi_snapshot  # lazy: most listings never read the runs
+        return pi_snapshot(self.env)
+
+    @functools.cached_property
+    def saved_agents(self) -> dict[str, tuple[int, str]]:
+        """Each session's agents as its mod last saved them (project_agents), read once per listing."""
+        return project_agents(self.root)
+
+    def agents(self, row: 'Row') -> int:
+        """`row`'s Claude agents running now (its mod's saved count since its start): they hold its place (j395). Pi
+        runs apart: a live one holds no place (Pi spec line 93; test_pi_run pins it)."""
+        return agents_running(row.record, self.saved_agents.get(row.session_id))
 
     def sharing(self, row: 'Row') -> int:
         """How many running sessions on the machine hold `row`'s address (0: it has none)."""
@@ -206,11 +230,14 @@ def _aliases(sessions: Mapping[str, tuple[Record, SessionFile | None]]) -> dict[
 
 
 def _warnings(sessions: Mapping[str, tuple[Record, SessionFile | None]], display: Mapping[str, str],
-              coordinated: Iterable[str] = (), aliases: Mapping[str, str] | None = None) -> list[str]:
+              coordinated: Iterable[str] = (), aliases: Mapping[str, str] | None = None,
+              outside: Iterable[str] = (), working: Iterable[str] = ()) -> list[str]:
     """What the listing warns about, each naming who should act. A session in a project with a coordinator holds
     its requests until it is cleared for them (`coordinated`): that is no cause for a warning. Waits and requests
-    name sessions through `aliases` (_aliases), so a /clear on either side changes nothing."""
-    paced = set(coordinated)
+    name sessions through `aliases` (_aliases), so a /clear on either side changes nothing. A wait on a bound outside
+    row while it is live (`outside`: Pi, Antigravity; j397) is no cause either: the row's done ends it. One idle on its
+    own background run (`working`, j291) is not idle: no take-them-up nudge."""
+    paced, bound, busy = set(coordinated), set(outside), set(working)
     aliases = aliases if aliases is not None else {sid: sid for sid in sessions}
     waits = {sid: file.waiting for sid, (_, file) in sessions.items() if file is not None and file.waiting}
     out = []
@@ -221,6 +248,8 @@ def _warnings(sessions: Mapping[str, tuple[Record, SessionFile | None]], display
     for sid, wait in sorted(waits.items()):
         who = display[sid]
         on = aliases.get(wait.on_id)
+        if on is None and wait.on_id in bound:
+            continue
         if on is None:
             out.append(f'{who} waits on {wait.on_name}, which is not running: {who}, tell the user.')
             continue
@@ -234,7 +263,7 @@ def _warnings(sessions: Mapping[str, tuple[Record, SessionFile | None]], display
                        'again; if one has, run wait --done.')
     for sid, (record, file) in sorted(sessions.items()):
         if (file is not None and file.backlog and file.waiting is None and record.status == 'idle'
-                and sid not in paced):
+                and sid not in paced and sid not in busy):
             out.append(f'{display[sid]} is idle with {len(file.backlog)} open and waits on no one: '
                        f'{display[sid]}, take them up unless they wait on an answer from the user.')
     return out
@@ -325,7 +354,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
         if state is State.UNVERIFIED:
             status += ', unverified'
         rows.append(Row(name=None if merged_into else name or None, address=record.address, status=status,
-                        short_id=record.session_id[:8],
+                        short_id=record.session_id[:8], background=background_running(record, project, now),
                         session_id=record.session_id, note=file.note if file else None,
                         is_you=caller.own is not None and record.pid == caller.own.pid, changed=changed,
                         folder=project.name or str(project), kind=record.kind,
@@ -336,6 +365,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
                         warmth=session_warmth(record, transcript, now), merged_into=merged_into))
     merged = dataclasses.replace(merged, ids=merged_ids)
     rows.sort(key=lambda row: (row.name is None, (row.name or row.address or '').casefold()))
+    working = [row.session_id for row in rows if is_working(row)]
     display = {row.session_id: row.name or row.short_id for row in rows}
     running_names = {row.name.casefold() for row in rows if row.name and row.merged_into is None}
     cutoff = now - timedelta(days=NOT_RUNNING_DAYS)
@@ -397,13 +427,17 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
              if file is not None and file.waiting is not None and file.waiting.on_id in aliases}
     bound = ag_rows(caller.root, env, now, files=files_in(caller.root))
     pi_bound = outside_rows(caller.root, env, now, files_in(caller.root), PI)
+    # Live by the board's rule (outside_stand_ins: busy, or seen within its stale time) and not ended since seen.
+    outside = [row.session_id for row in [*bound, *pi_bound]
+               if (row.busy or row.quiet is None) and not ended_since_seen(row.ended_at, row.seen_at)]
     return Directory(root=caller.root, set_up=caller.set_up, running=rows, dormant=dormant,
-                     unreadable=caller.unreadable, warnings=_warnings(sessions, display, coordinated, aliases),
+                     unreadable=caller.unreadable, warnings=_warnings(sessions, display, coordinated, aliases, outside,
+                                                                    working),
                      stale=stale, waits=waits, display=display,
                      files={sid: file for sid, (_, file) in sessions.items()}  # AG files: clearance, take-back
                      | {row.session_id: files_in(caller.root)[row.session_id] for row in [*bound, *pi_bound]},
                      aliases=aliases, everything=everything, old=old, renamed=renamed, addresses=addresses,
-                     antigravity=bound, pi_sessions=pi_bound, merged=merged)
+                     antigravity=bound, pi_sessions=pi_bound, merged=merged, env=env)
 
 
 def outside_stand_ins(directory: Directory) -> list[Row]:
@@ -618,7 +652,7 @@ def antigravity_env(env: Mapping[str, str]) -> bool:
 
 
 def _markers_above() -> set[str]:
-    """Which of 'agy' and 'claude' run above this process (the cheap walk); none found when unreadable. The seam
+    """Which of 'agy', 'claude' and 'pi' run above this process (the cheap walk); none found when unreadable. The seam
     tests replace (conftest: none found, in every test)."""
     import sessions_external  # lazy: sessions_external imports this module
     return sessions_external.markers_here()
@@ -651,7 +685,7 @@ def _terminal_only(env: Mapping[str, str], processes: Callable[[], list[Process]
                    pid: int | None = None) -> None:
     """Refuses a command only the user's terminal may run: CLAUDE_CODE_SESSION_ID, set by a session (and the
     coordinator mod's sessions tool), present-but-empty too (a stripped value is still a session's shell); (F2) a
-    Claude Code process above this one: a child can drop the variable, not its parents; an Antigravity caller by
+    Claude Code or Pi process above this one: a child can drop the variable, not its parents; an Antigravity caller by
     `antigravity_decision` on the same rows (refused with OUTSIDE_VERBS, first). List unreadable (a sandbox, no `ps`)
     -> the variables alone. Limit: a process whose parent has exited is cut off from the tree. The lister runs by fixed
     path with its own PATH: a caller's PATH or PSModulePath cannot blind it."""
@@ -662,9 +696,11 @@ def _terminal_only(env: Mapping[str, str], processes: Callable[[], list[Process]
         markers.add('agy')
     if rows is not None and claude_above(own, rows) is not None:
         markers.add('claude')
+    if rows is not None and pi_above(own, rows) is not None:
+        markers.add('pi')
     if antigravity_decision(env, markers):
         raise Refusal(OUTSIDE_VERBS)
-    if 'CLAUDE_CODE_SESSION_ID' in env or 'claude' in markers:
+    if 'CLAUDE_CODE_SESSION_ID' in env or markers & {'claude', 'pi'}:
         raise Refusal(TERMINAL_ONLY)
 
 

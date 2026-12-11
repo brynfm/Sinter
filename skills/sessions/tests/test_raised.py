@@ -255,6 +255,16 @@ def test_post_refuses_a_report_holding_a_private_name(tmp_path, capsys):
     assert run.calls == [] and path.exists()
 
 
+def test_post_with_an_unreadable_names_list_is_a_refusal_naming_it(tmp_path):  # review M4 (T3): no traceback
+    claude, sinter = tmp_path / 'claude', installed(tmp_path / 'claude', tmp_path / 'Sinter')
+    (sinter / 'private-names.local.txt').mkdir()  # present but unreadable: a folder at the list path
+    path = report(sinter)
+    run = gh_says()
+    with pytest.raises(Refusal, match=re.escape(str(sinter / 'private-names.local.txt'))):
+        raised.post(claude, path, run=run, gh='gh')
+    assert run.calls == [] and path.exists()
+
+
 def report(sinter, name='2026-11-12-a-report.md', text='# T\n\nRaised on machine-abcd, 2026-11-12\n\nbody\n'):
     (sinter / 'issues').mkdir(exist_ok=True)
     path = sinter / 'issues' / name

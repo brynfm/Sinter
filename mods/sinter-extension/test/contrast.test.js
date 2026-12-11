@@ -146,6 +146,20 @@ test('the contrast sum: white on black is 21:1, a colour on itself 1:1', () => {
   assert.equal(contrast(rgba('#4a4a4a'), rgba('#050505')).toFixed(1), '2.3') // the ignored files j494 found
 })
 
+// The accent marks only action, live, wanted, the active tab and focus (design-system principles.md): the primary
+// button fills with it under the ink; group headings, a peek's frame and info notes stay neutral.
+test('accent discipline: primary button in the accent under the ink; headings, frames and info notes neutral', () => {
+  const template = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'build', 'theme-template.json'), 'utf8')).colors
+  const want = {
+    'button.background': '{accent}', 'button.hoverBackground': '{accentbright}', 'button.foreground': '{onfill}',
+    'button.secondaryBackground': '{hover}', 'button.secondaryForeground': '{text}',
+    'pickerGroup.foreground': '{muted}', 'peekView.border': '{outline}',
+    'notificationsInfoIcon.foreground': '{text}', 'inputValidation.infoBorder': '{outline}',
+    'editorInfo.foreground': '{accent}',
+  }
+  assert.deepEqual(Object.fromEntries(Object.keys(want).map(key => [key, template[key]])), want)
+})
+
 each('every foreground and terminal colour is judged as text or a mark, or named as not text', () => {
   const judged = new Set([...Object.keys(TEXT), ...Object.keys(MARK), ...EXEMPT])
   const unjudged = Object.keys(colors).filter(key => /foreground$/i.test(key) || key.startsWith('terminal.ansi'))

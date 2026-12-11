@@ -8,16 +8,16 @@
 
 // Loaded by a test (sinter-extension/test/page.test.js): hand over the pure parts and draw nothing.
 if (typeof module === 'object' && module.exports)
-  module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, boardNeedsCount, askSummaryText, relayedText, renderRelayed, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
+  module.exports = { themeForVsCode, browserTheme, stillChoice, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, boardNeedsCount, askSummaryText, askNudgeText, relayedText, renderRelayed, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
     doingOf,
     spaceGroups, boardView, foldKey,
     signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
-    accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock,
+    accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock, piEntries, piBlock,
     stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, unseenMark, closeControl,
     jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
-    projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens,
-    troubleLines, goneSummary, goneMark, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
+    projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, PI_CAP_USD_MOST,
+    troubleLines, goneSummary, goneMark, goneRow, sessionRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
 
 // The page itself, drawn only with a DOM: a test load has none and stops at the exports above.
 const start = (): void => {
@@ -77,7 +77,8 @@ const start = (): void => {
       box.append(button)
     }
     paintTheme = () => {
-      const now = browserTheme(window.__THEME__, kept.read())
+      const deviceLight = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches
+      const now = browserTheme(window.__THEME__, kept.read(), deviceLight)
       showTheme(now)
       for (const button of Array.from(box.children) as HTMLElement[]) button.setAttribute('aria-pressed', String(button.dataset.theme === now))
     }
@@ -91,11 +92,20 @@ const start = (): void => {
 
   // ---- Motion switch -------------------------------------------------------------------------------------------------
 
+  const storedStill = (): boolean | undefined => {
+    if (vscode) {
+      const kept = (vscode.getState() || {}).still
+      return typeof kept === 'boolean' ? kept : undefined
+    }
+    const kept = localStorage.getItem(STILL_KEY)
+    return kept === null ? undefined : kept === '1'
+  }
   const readStill = (): boolean => {
+    const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     try {
-      return vscode ? Boolean((vscode.getState() || {}).still) : localStorage.getItem(STILL_KEY) === '1'
+      return stillChoice(storedStill(), reduced)
     } catch {
-      return false
+      return reduced // storage refused (a private window): the device decides
     }
   }
   const writeStill = (value: boolean): void => {
@@ -135,6 +145,7 @@ const start = (): void => {
         openAllProgress = { done: message.done, total: message.total }
         renderOpenAll()
       }
+      if (message && message.type === 'capRefused' && typeof message.provider === 'string') piCapRefused(message.provider)
       if (message && message.type === 'terminals' && Array.isArray(message.ids)) {
         terminalIds = new Set(message.ids)
         renderSessions(data && data.board, new Set())

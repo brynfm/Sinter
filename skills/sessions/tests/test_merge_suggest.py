@@ -209,6 +209,23 @@ def test_the_coordinator_and_core_roles_are_never_listed(tmp_path):
     assert lines(tmp_path) == []
 
 
+def test_core_roles_by_tag_or_name_suffix_are_never_listed(tmp_path):  # j387 R12: core_role_of, not exact names
+    conn = database(tmp_path)
+    tagged = session(conn, 1, 'helper', 30)
+    conn.execute('UPDATE sessions SET extra = ? WHERE id = ?', ('{"role": "security"}', tagged))
+    session(conn, 2, 'game-tests', 30)
+    session(conn, 3, 'Acme Project Manager', 30)
+    session(conn, 4, 'acme_backup', 30)
+    session(conn, 5, 'acme pm', 30)
+    session(conn, 6, 'contests', 30)  # no word boundary: not tests
+    session(conn, 7, 'Coordinator', 30)  # by name, though not the holder
+    session(conn, 8, 'acme_project_manager', 30)  # review 4-m3: the underscore spelling
+    junk = session(conn, 9, 'sound', 30)  # review 4-m1: a tag outside CORE_ROLES is no core role (ready agrees)
+    conn.execute('UPDATE sessions SET extra = ? WHERE id = ?', ('{"role": "wizard"}', junk))
+    done(conn)
+    assert sorted(line.split(':')[0] for line in lines(tmp_path)) == ['contests', 'sound']
+
+
 def test_merged_or_forgotten_sessions_are_not_listed(tmp_path):
     conn = database(tmp_path)
     session(conn, 1, 'guns', 30)
@@ -269,13 +286,15 @@ def test_suggest_takes_no_other_merge_words(tmp_path, capsys):
 
 # -- the coordinator's brief ------------------------------------------------------------------------------------------
 
-def brief(root, coordinator=True):
+def brief(root, coordinator=True, declined=None):
     """The brief board for SID_A (pid 100); `coordinator`: SID_A holds the role."""
     env = me(root, SID_A, 100)
     write_record(root, 100, SID_A)
     if coordinator:
         coordinated(root)
         coordinator_file(root, SID_A, 100, START + 100)
+    if declined:
+        decline(root, declined)
     caller = sessions.find_caller(root, env)
     directory = sessions.build_directory(root, env, NOW, alive, caller=caller)
     files = sessions.load_session_files(caller.root)
@@ -295,6 +314,36 @@ def test_the_brief_has_no_line_without_candidates(tmp_path):
     session(conn, 1, 'guns', 0)
     done(conn)
     assert not [line for line in brief(tmp_path) if 'Merge candidates' in line]
+
+
+def decline(root, line):
+    agreement = project(root) / '.claude' / 'rules' / 'sessions.md'
+    agreement.write_text(agreement.read_text(encoding='utf-8') + f'\n## This project\n\n{line}\n', encoding='utf-8')
+
+
+def candidates_lines(root, coordinator=True, declined=None):
+    return [line for line in brief(root, coordinator, declined) if line.startswith('Session candidates')]
+
+
+def test_the_brief_counts_core_roles_neither_registered_nor_declined(tmp_path):  # j387 R13
+    conn = database(tmp_path)
+    session(conn, 1, 'acme tests', 0)
+    done(conn)
+    # pm and security; the coordinator holds its role
+    assert candidates_lines(tmp_path, declined='Declined roles: backup (2026-12-01)') == ['Session candidates: 2: ready']
+
+
+def test_the_brief_has_no_candidates_line_when_every_core_role_is_there_or_declined(tmp_path):
+    conn = database(tmp_path)
+    session(conn, 1, 'acme tests', 0)
+    session(conn, 2, 'acme pm', 0)
+    done(conn)
+    assert candidates_lines(tmp_path, declined='Declined roles: backup (2026-12-01), security (2026-12-01)') == []
+
+
+def test_a_brief_for_another_session_has_no_candidates_line(tmp_path):
+    coordinated(tmp_path)  # no session holds the coordinator role: all five would be candidates
+    assert candidates_lines(tmp_path, coordinator=False) == []
 
 
 def never(*args, **kwargs):

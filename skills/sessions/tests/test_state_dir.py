@@ -395,3 +395,11 @@ def test_the_move_excludes_the_link_and_the_folder_once(tmp_path, monkeypatch, c
     assert git(repo, 'status', '--porcelain').stdout == ''
     exclude = (repo / '.git' / 'info' / 'exclude').read_text(encoding='utf-8').splitlines()
     assert exclude.count('/.claude/session-roles') == 1 and exclude.count(f'/{TARGET}/') == 1
+
+
+def test_no_coordinator_with_state_dir_on_a_first_setup_is_taken(tmp_path, monkeypatch, capsys):
+    fresh_repo(tmp_path, monkeypatch)  # review 3b M4: the opt-out of j387's default works with --state-dir too
+    records(tmp_path)
+    assert cli(tmp_path, 'setup', '--user', 'Robin', '--state-dir', TARGET, '--no-coordinator', '--dry-run') == 0
+    out = capsys.readouterr().out
+    assert out.startswith('Would set up ') and '## With a coordinator' not in out

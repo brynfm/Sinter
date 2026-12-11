@@ -446,6 +446,137 @@ def test_a_fallback_target_is_selected_only_by_paths_no_other_target_claims(proj
     assert testing.load_config(project.repo.path).target('other').fallback is True
 
 
+def _with_always_scan(project):
+    """j294: target scan, `always: true`, no paths (default `**`): a secret scan every change needs."""
+    project.repo.write('tools/scan.py', script('scan'))
+    project.data['targets'].append({'name': 'scan', 'command': ['{python}', 'tools/scan.py'], 'always': True})
+    project.set_map()
+    project.repo.commit()
+
+
+def test_an_always_target_runs_alone_on_a_docs_only_change(project):
+    _with_always_scan(project)
+    project.repo.write('docs/x.md', 'a secret maybe\n')
+    result = project.run('--since', 'HEAD')
+    assert result.code == 0 and project.ran() == ['scan'], result.out
+    assert line_of('PASS', 'scan', result.out) and 'NOT COVERED' not in result.out, result.out
+
+
+def test_an_always_target_runs_beside_the_selected_targets(project):
+    _with_always_scan(project)
+    project.repo.write('a/x.py', 'changed\n')
+    result = project.run('--since', 'HEAD')
+    assert result.code == 0 and project.ran() == ['a', 'scan'], result.out
+
+
+def test_an_always_target_never_covers_an_unmatched_path(project):
+    _with_always_scan(project)
+    project.repo.write('loose.txt', 'new\n')  # matched by scan's `**` only
+    result = project.run('--since', 'HEAD')
+    assert result.code == 2 and 'NOT COVERED' in result.out and 'loose.txt' in result.out, result.out
+    assert project.ran() == ['scan']
+
+
+def test_a_docs_commit_after_a_full_run_reruns_only_the_always_target(project):
+    _with_always_scan(project)
+    first = project.run('--full')
+    assert first.code == 0 and project.ran() == ['a', 'b', 'scan'], first.out
+    project.repo.write('docs/x.md', 'edited\n')
+    project.repo.commit()
+    again = project.run('--full')
+    assert again.code == 0 and project.ran() == ['a', 'b', 'scan', 'scan'], again.out
+    assert line_of('REUSED', 'a', again.out) and line_of('REUSED', 'b', again.out), again.out
+
+
+def test_a_docs_commit_after_a_full_command_run_reruns_it_when_it_covers_an_always_target(project):
+    # j301 review I1: docs leave the full id alone; the always target's own id must stop a whole reuse.
+    project.repo.write('tools/scan.py', script('scan'))
+    project.data['targets'].append({'name': 'scan', 'command': ['{python}', 'tools/scan.py'], 'always': True})
+    with_full_command(project, 'all')
+    first = project.run('--full')
+    assert first.code == 0 and project.ran() == ['full'], first.out
+    project.repo.write('docs/x.md', 'a secret maybe\n')
+    project.repo.commit()
+    again = project.run('--full')
+    assert again.code == 0 and line_of('REUSED', 'full', again.out) is None, again.out
+    assert project.ran() == ['full', 'full']
+
+
+def test_an_always_target_with_its_own_paths_is_selected_by_what_it_reads(project):
+    # j301 review M2: explicit paths plus inputs: a changed input selects it, a path outside both does not.
+    project.repo.write('tools/scan.py', script('scan'))
+    project.data['targets'].append({'name': 'scan', 'command': ['{python}', 'tools/scan.py'], 'always': True,
+                                    'paths': ['src/**'], 'inputs': ['cfg/x']})
+    project.set_map()
+    project.repo.commit()
+    for changed in ('src/m.py', 'cfg/x'):
+        plan = project.run('--files', changed, '--plan')
+        assert line_of('RUN', 'scan', plan.out), (changed, plan.out)
+    docs = project.run('--files', 'docs/x.md', '--plan')
+    assert line_of('RUN', 'scan', docs.out) is None, docs.out
+
+
+def _junit_cases(cases: str) -> str:
+    """A script body writing a JUnit report holding `cases` to argv[1]."""
+    xml = '<testsuites><testsuite name="s">' + cases + '</testsuite></testsuites>'
+    return f"with open(sys.argv[1], 'w', encoding='utf-8') as out:\n    out.write({xml!r})"
+
+
+SKIPPED_CASE = '<testcase classname="m" name="t1" time="0.1"><skipped message="no tool"/></testcase>'
+PASSED_CASE = '<testcase classname="m" name="t2" time="0.1"/>'
+
+
+def _junit_target_a(project, cases: str):
+    project.repo.write('a/t.py', script('a', body=_junit_cases(cases)))
+    project.data['targets'][0].update(command=['{python}', 'a/t.py', '{junit}'], junit=True)
+    project.set_map()
+
+
+def test_an_all_skipped_junit_passes_but_says_nothing_proven_and_is_never_reused(project):
+    # j295 B2: a test that SKIPs when its tool is missing exits 0: reused, it hid the lint after the tool came.
+    _junit_target_a(project, SKIPPED_CASE)
+    first = project.run('--since', 'HEAD')
+    assert first.code == 0 and 'all skipped: nothing proven' in (line_of('PASS', 'a', first.out) or ''), first.out
+    assert project.lines()[-1]['passed'] is True and project.lines()[-1]['reason'] == 'all skipped'
+    status = json.loads(project.repo.cli('status', '--json').out)  # j301 review M3: a reviewer reads it here
+    assert status['targets']['a']['last']['reason'] == 'all skipped', status['targets']['a']
+    again = project.run('--since', 'HEAD')
+    assert again.code == 0 and line_of('REUSED', 'a', again.out) is None and project.ran() == ['a', 'a'], again.out
+
+
+def test_an_all_skipped_target_is_left_out_of_a_full_line_and_reruns(project):
+    _junit_target_a(project, SKIPPED_CASE)
+    project.repo.commit()
+    first = project.run('--full')
+    assert first.code == 0 and 'a' not in project.lines()[-1]['covers_ids'], first.out
+    again = project.run('--full')
+    assert again.code == 0 and project.ran() == ['a', 'b', 'a'] and line_of('REUSED', 'b', again.out), again.out
+
+
+def test_an_all_skipped_full_command_is_never_reused_whole(project):
+    # j301 review M2: the full line takes the full command's `all skipped` reason, so the next --full runs it again.
+    data = copy.deepcopy(project.data)
+    data['full'] = {'command': ['{python}', 'ci/full.py', '{junit}'], 'covers': 'all', 'budget_minutes': 5,
+                    'junit': True}
+    data['full_on'] = ['ci/**']
+    project.set_map(data)
+    project.repo.write('ci/full.py', script('full', body=_junit_cases(SKIPPED_CASE)))
+    project.repo.commit()
+    first = project.run('--full')
+    assert first.code == 0 and project.lines()[-1]['reason'] == 'all skipped', first.out
+    again = project.run('--full')
+    assert again.code == 0 and line_of('REUSED', 'full', again.out) is None, again.out
+    assert project.ran() == ['full', 'full']
+
+
+def test_a_junit_with_one_skipped_and_one_passed_is_a_normal_pass(project):
+    _junit_target_a(project, SKIPPED_CASE + PASSED_CASE)
+    first = project.run('--since', 'HEAD')
+    assert first.code == 0 and 'nothing proven' not in first.out and line_of('PASS', 'a', first.out), first.out
+    again = project.run('--since', 'HEAD')
+    assert again.code == 0 and line_of('REUSED', 'a', again.out), again.out
+
+
 def test_junit_slowest(project):
     project.repo.write('a/t.py', script('a', body=JUNIT_BODY))
     project.data['targets'][0].update(command=['{python}', 'a/t.py', '{junit}'], junit=True)

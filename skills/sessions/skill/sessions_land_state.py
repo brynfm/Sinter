@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from outside_hook_process import pid_view
 from sessions_base import NO_WINDOW, State, process_creation_time, process_state
 from sessions_batch import GIT_SECONDS, _relative, plan_word
 from sessions_lanes import WINDOWS, LaneRules, _fold, glob_match
@@ -426,18 +427,6 @@ def this_batch(common: Path, plan: Path, number: int | None = None) -> BatchReco
 
 
 # -- the landing lock -------------------------------------------------------------------------------
-
-
-def pid_view(platform: str = sys.platform, readlink: Callable[[str], str] = os.readlink) -> str:
-    """The PID namespace this process's pids belong to (spec G2, review I1). Linux: `pid:[<inode>]`; the Bash sandbox
-    gives each command a namespace of its own, so a pid in a lock written there means nothing outside it. `host`
-    elsewhere, or when /proc cannot be read. Tests fake it."""
-    if not platform.startswith('linux'):
-        return 'host'
-    try:
-        return readlink('/proc/self/ns/pid')
-    except OSError:
-        return 'host'
 
 
 @contextlib.contextmanager

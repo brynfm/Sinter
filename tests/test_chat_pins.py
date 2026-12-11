@@ -65,4 +65,16 @@ def test_lane_rules_sinter_rows():
         ('skills/sessions/tests/test_types.py', ['skills/sessions/skill/*.py']),
     ]
     assert rules['derived'][0]['file'] == 'chat/manifest.json'
-    assert rules['unwatched'] == []
+    assert rules['unwatched'] == publish_ignored_folders()
+
+
+def publish_ignored_folders() -> list[str]:
+    """The `/**` publish-ignore patterns of .gitattributes, leading / dropped (j319): other sessions commit these docs by
+    pathspec, so land's snapshot leaves them out. The one `-publish-ignore` file under docs/ stays unwatched too: a
+    glob list has no exception."""
+    found = []
+    for line in (ROOT / '.gitattributes').read_text(encoding='utf-8').splitlines():
+        words = line.split()
+        if len(words) > 1 and 'publish-ignore' in words[1:] and words[0].endswith('/**'):
+            found.append(words[0].lstrip('/'))
+    return found

@@ -44,6 +44,7 @@ VFX: closed, 1 held
  "antigravity": [],
  "askSummary": {
   "newToday": 1,
+  "nudge": null,
   "oldest": {
    "at": "2026-10-06T19:00:00Z",
    "id": 1,
@@ -497,6 +498,8 @@ VFX: closed, 1 held
    "nextJobs": [],
    "open": 0,
    "openMe": false,
+   "opened": null,
+   "parent": null,
    "queued": 0,
    "queuedJobs": [],
    "ready": 0,
@@ -514,6 +517,8 @@ VFX: closed, 1 held
    "nextJobs": [],
    "open": 0,
    "openMe": false,
+   "opened": null,
+   "parent": null,
    "queued": 0,
    "queuedJobs": [],
    "ready": 0,
@@ -576,6 +581,8 @@ VFX: closed, 1 held
    "name": "effects",
    "notReady": "asks the user",
    "open": [],
+   "opened": null,
+   "parent": null,
    "park": null,
    "place": null,
    "queued": [

@@ -1,7 +1,8 @@
 """The outside verb tests' harness fixture (Pi plan T4a, T4b): each case one sessions_outside.Harness and how a test
 reaches it (CLI words, env, row id, prefix file seam), with literal expected values (T4a-M3: never read from the record
 under test). Pi's env writes the session file (Pi's file name; header `cwd` = the current folder) and the state file
-(project + extensionSeenAt, as the extension's hook would) once, under the temp folder conftest gives {pi_state};
+(project + extensionSeenAt + extensionMark, as the extension's hook would) once, under the temp folder conftest gives
+{pi_state}; the env carries the extension's mark (PI_MARK: one mark for every Pi caller here, spec D5);
 Pi's tree is a fake path (no git): the git forms live in test_pi_session_verbs.py."""
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ ROW_ID = outside_hook_core.row_id  # taken before any test spies it: the env's o
 EXTENSION_SEEN = '2026-10-06T19:00:00Z'
 PI_STARTED = '2026-10-06T19:00:00.000Z'  # a Pi header's timestamp (new Date().toISOString())
 PI_ID = re.compile('[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9])?')  # Pi's assertValidSessionId, length capped
+PI_MARK = 'ab' * 32  # the extension's env mark in every Pi env here (spec D5): pi_env's state keeps its digest
 
 
 def ag_env(chat: str) -> dict[str, str]:
@@ -56,9 +58,12 @@ def pi_env(chat: str, cwd: Path | None = None, extension_seen: bool = True) -> d
     state = outside_hook_core.state_file(state_root, ROW_ID(chat, 'pi-'))
     if not state.exists():
         state.parent.mkdir(parents=True, exist_ok=True)
-        data = {'project': started, **({'extensionSeenAt': EXTENSION_SEEN} if extension_seen else {})}
+        data = {'project': started, **({'extensionSeenAt': EXTENSION_SEEN,
+                                        'extensionMark': outside_hook_core.mark_digest(PI_MARK)}
+                                       if extension_seen else {})}
         state.write_text(json.dumps(data), encoding='utf-8')
-    return {'PI_CODING_AGENT': 'true', 'PI_SESSION_ID': chat, 'PI_SESSION_FILE': str(file)}
+    return {'PI_CODING_AGENT': 'true', 'PI_SESSION_ID': chat, 'PI_SESSION_FILE': str(file),
+            outside_hook_core.PI_MARK_ENV: PI_MARK}
 
 
 def fake_tree(project: Path, role: str, made: list[str] | None = None) -> Path:

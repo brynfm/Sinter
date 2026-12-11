@@ -6,6 +6,8 @@
 /* D-F16: the installed font first, else the roadmap page's bundled copy beside this folder; never a font service. */
 @font-face { font-family: "JetBrains Mono"; src: local("JetBrains Mono Regular"), local("JetBrainsMono-Regular"), url("../roadmap/fonts/JetBrainsMono-Regular.ttf"); font-weight: 400; }
 @font-face { font-family: "JetBrains Mono"; src: local("JetBrains Mono Bold"), local("JetBrainsMono-Bold"), url("../roadmap/fonts/JetBrainsMono-Bold.ttf"); font-weight: 700; }
+@font-face { font-family: "Inter"; src: local("Inter Regular"), local("Inter-Regular"), url("../roadmap/fonts/Inter-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "Inter"; src: local("Inter SemiBold"), local("Inter-SemiBold"), url("../roadmap/fonts/Inter-SemiBold.ttf"); font-weight: 600; }
 
 /* Colours, font and bold weight per theme: mods/build/palette.json by role, written here by make_themes.py. Never
    edit between the markers; no colour is written anywhere else in this file (sinter-extension/test/tokens.test.js). */
@@ -28,8 +30,17 @@
   --tint-amber: rgba(246, 207, 109, 0.14);
   --tint-ghost: rgba(153, 159, 166, 0.25);
   --tint-shine: rgba(242, 244, 245, 0.3);
+  --on-fill: #060709;
+  --glow-tint: rgba(138, 190, 231, 0.5);
   --font: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --bold: 700;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
   color-scheme: dark;
 }
 :root[data-theme="light"] {
@@ -50,8 +61,17 @@
   --tint-amber: rgba(124, 80, 0, 0.14);
   --tint-ghost: rgba(84, 92, 100, 0.25);
   --tint-shine: rgba(16, 20, 24, 0.3);
-  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --on-fill: #ffffff;
+  --glow-tint: rgba(0, 83, 139, 0);
+  --font: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --bold: 600;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
   color-scheme: light;
 }
 :root[data-theme="dark"] {
@@ -72,8 +92,17 @@
   --tint-amber: rgba(247, 203, 101, 0.14);
   --tint-ghost: rgba(173, 181, 190, 0.25);
   --tint-shine: rgba(245, 247, 249, 0.3);
-  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --on-fill: #151a1f;
+  --glow-tint: rgba(141, 197, 241, 0.5);
+  --font: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --bold: 600;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
   color-scheme: dark;
 }
 /* tokens:end */
@@ -81,10 +110,10 @@
 :root {
   --ease: cubic-bezier(0.215, 0.61, 0.355, 1); /* ease-out cubic */
   --fast: 120ms;
-  --mid: 220ms;
-  --slow: 380ms;
+  --mid: 150ms; /* j308 P8: motion is short fades, 150ms at most */
+  --slow: 150ms;
 
-  --gutter: 12px; /* the page's side margin; Needs you bleeds across it */
+  --gutter: var(--space-3); /* the page's side margin; Needs you bleeds across it */
 }
 
 * { box-sizing: border-box; }
@@ -132,15 +161,15 @@ button { font: inherit; color: inherit; }
 /* No boxes (j105 D2): a section sits on the page ground, under a hairline. */
 .w-needs, .w-sessions, .w-jobs, .w-side {
   min-width: 0;
-  margin-top: 24px;
-  padding-top: 12px;
+  margin-top: var(--space-5);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--line);
 }
 /* Needs you with something in it: the board's one filled area (D3), edge to edge, no rule above. */
 .w-needs.has-items {
   margin-left: calc(-1 * var(--gutter));
   margin-right: calc(-1 * var(--gutter));
-  padding: 12px var(--gutter);
+  padding: var(--space-3) var(--gutter);
   border-top: 0;
   background: var(--tint-amber);
 }
@@ -161,11 +190,12 @@ button { font: inherit; color: inherit; }
   font-size: 12px;
   font-weight: var(--bold);
   color: var(--text-dim);
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
-.label .count { color: var(--text-muted); font-weight: 400; }
+/* Counts, the clock, gauges and status words in mono with even figures (j308 P6): the same as --font in sinter. */
+.label .count { color: var(--text-muted); font-weight: 400; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .w-needs.has-items .label, .w-needs.has-items .label .count { color: var(--amber); }
-.label.sub { margin-top: 16px; }
+.label.sub { margin-top: var(--space-4); }
 /* A display rule beats the hidden attribute: an empty side list (Accounts, Tokens) hides with its title. */
 .label[hidden], .gauges[hidden], details.fold[hidden] { display: none; }
 .label + .gauges { margin-top: 0; }
@@ -173,7 +203,7 @@ button { font: inherit; color: inherit; }
 .muted { color: var(--text-muted); }
 /* j171: an ask the work goes on without; the asks summary line under Needs you */
 .needs.later .question, .need-item.later .question { color: var(--text-muted); }
-.ask-summary { margin: 0 0 6px; }
+.ask-summary { margin: 0 0 var(--space-2); }
 .ask-summary[hidden] { display: none; }
 .relayed { list-style: none; margin: 0 0 6px; padding: 0; max-height: 12em; overflow: auto; } /* a long list scrolls */
 .relayed[hidden] { display: none; }
@@ -182,27 +212,27 @@ button { font: inherit; color: inherit; }
 
 /* ---- Header --------------------------------------------------------------------------------------------- */
 
-.w-head { position: relative; padding-bottom: 12px; } /* the beat lies along its foot */
+.w-head { position: relative; padding-bottom: var(--space-3); } /* the beat lies along its foot */
 
 .head-top {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 /* The stale alarm, right under the clock (user: the clock stays top right); no row at all until it is needed. */
-.stale-row { padding-top: 4px; text-align: right; }
+.stale-row { padding-top: var(--space-1); text-align: right; }
 .stale-row[hidden] { display: none; }
 .stale-flag {
   display: inline-block;
-  padding: 1px 6px;
+  padding: 1px var(--space-2);
   background: var(--red);
-  color: var(--scrim);
+  color: var(--on-fill);
   font-size: 12px;
   font-weight: var(--bold);
 }
-.stale-row + .head-line { margin-top: 6px; }
+.stale-row + .head-line { margin-top: var(--space-2); }
 
 /* Margin: pushes it right, beside the clock, against the row's space-between. */
 .roadmap-link {
@@ -214,8 +244,13 @@ button { font: inherit; color: inherit; }
 }
 .roadmap-link:hover { color: var(--text-dim); }
 .roadmap-link:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+/* Every focus ring glows faintly in the dark themes (--glow-tint is clear in light). */
+:focus-visible { box-shadow: 0 0 6px var(--glow-tint); }
+/* Boxless inputs keep their own focus mark (the filter's underline): no glowing box. */
+.filter:focus-visible, input.cap:focus-visible { box-shadow: none; }
 
 .clock {
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--text-dim);
   white-space: nowrap;
@@ -225,15 +260,15 @@ button { font: inherit; color: inherit; }
   color: var(--text-dim);
   font-size: 12px;
 }
-.head-top + .head-line { margin-top: 8px; }
-.head-line[hidden] + .head-line { margin-top: 6px; } /* the coordinator's line shows only when something is wrong */
+.head-top + .head-line { margin-top: var(--space-2); }
+.head-line[hidden] + .head-line { margin-top: var(--space-2); } /* the coordinator's line shows only when something is wrong */
 .head-line .on { color: var(--accent); }
 .head-line .warn { color: var(--amber); }
 
 /* The board graph, a full-width band under the header (the user, 2026-11-13, j127; was the foot of Sessions, j105
    D6): one column per running session, its height how recently it worked, its fill its state. Unframed: gridlines,
    faint axis labels, one height at every width. */
-.graph { margin-top: 16px; }
+.graph { margin-top: var(--space-4); }
 
 .graph-box {
   position: relative;
@@ -363,8 +398,8 @@ button { font: inherit; color: inherit; }
 .readout {
   position: relative;
   min-height: 1.45em;
-  margin-top: 7px;
-  padding: 0 2px;
+  margin-top: var(--space-2);
+  padding: 0 var(--space-1);
   font-size: 12px;
   color: var(--text-dim);
 }
@@ -375,20 +410,21 @@ button { font: inherit; color: inherit; }
   display: inline-block;
   width: 0.6em;
   height: 1.05em;
-  margin-left: 5px;
+  margin-left: var(--space-1);
   vertical-align: -2px;
   background: var(--accent);
+  box-shadow: 0 0 6px var(--glow-tint); /* the one live thing glows (dark themes; the tint is clear in light) */
   animation: blink 1.1s steps(1) infinite;
 }
 @keyframes blink { 50% { opacity: 0; } }
-.board.stale .cursor { background: var(--red); animation: none; }
+.board.stale .cursor { background: var(--red); box-shadow: none; animation: none; }
 .readout .what {
   position: absolute; /* over the row below while a column is pointed at: no room kept for it at rest */
   top: 100%;
   left: 0;
   right: 0;
   z-index: 2;
-  padding: 0 2px 2px;
+  padding: 0 var(--space-1) 2px;
   background: var(--scrim);
   color: var(--text-muted);
   white-space: nowrap;
@@ -399,14 +435,14 @@ button { font: inherit; color: inherit; }
 .gauges {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px 12px;
-  margin-top: 12px;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-3);
   font-size: 12px;
 }
 .gauges dt { color: var(--text-muted); }
-.gauges dd { min-width: 0; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.gauges dd { min-width: 0; color: var(--text-dim); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 /* Usage on one line: wraps only where the side bar is too narrow, and never inside an item. */
-.gauges .usage { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.gauges .usage { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-3); }
 .use { white-space: nowrap; }
 .use-name { color: var(--text-muted); }
 .as-of { margin-left: auto; white-space: nowrap; color: var(--text-muted); }
@@ -414,9 +450,10 @@ button { font: inherit; color: inherit; }
 
 /* Controls (j105 D11): outlined pills, no brackets; a pressed one (the chosen week, view, pace) in the accent. */
 /* They wrap whole, never inside a label (the user, 2026-10-22: Teams Premium ran off a narrow side bar). */
-.ctls { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 8px; }
+.ctls { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); margin-left: var(--space-2); }
+input.cap { width: 7em; } /* j417 Set cap: room for 10000.00 in a narrow side bar */
 .ctl {
-  padding: 0 5px;
+  padding: 0 var(--space-1);
   white-space: nowrap;
   border: 1px solid var(--outline);
   border-radius: 3px;
@@ -436,7 +473,7 @@ button { font: inherit; color: inherit; }
 /* The chosen plan is pressed and disabled (no payload): full strength, never dimmed like an unavailable action. */
 .ctl[aria-pressed="true"]:disabled { color: var(--accent); opacity: 1; }
 
-.slots { display: inline-flex; gap: 3px; vertical-align: -1px; margin-right: 8px; }
+.slots { display: inline-flex; gap: var(--space-1); vertical-align: -1px; margin-right: var(--space-2); }
 .slot { width: 10px; height: 10px; border: 1px solid var(--accent); border-radius: 1px; }
 .slot.full { background: var(--accent); }
 .slot.over { border-color: var(--text-muted); background: var(--text-muted); }
@@ -447,25 +484,25 @@ button { font: inherit; color: inherit; }
   display: inline-block;
   width: 92px;
   height: 4px;
-  margin-right: 8px;
+  margin-right: var(--space-2);
   vertical-align: 2px;
   background: var(--track);
   border-radius: 2px;
   overflow: hidden;
 }
-.meter.mini { width: 22px; margin: 0 4px; }
+.meter.mini { width: 22px; margin: 0 var(--space-1); }
 .meter > i { display: block; height: 100%; width: var(--v, 0%); background: var(--text-dim); transition: width var(--slow) var(--ease); }
 .meter.warn > i { background: var(--amber); }
 .meter > b { position: absolute; top: 0; bottom: 0; left: var(--m, 0%); width: 2px; margin-left: -1px; background: var(--text); }
-.empty-tabs { margin-top: 10px; }
+.empty-tabs { margin-top: var(--space-3); }
 /* The day's tasks: done solid, running hatched after it (j92). */
 .meter.split { display: inline-flex; }
 .meter.split > i { flex: none; }
 .meter.split > i.run { background: repeating-linear-gradient(135deg, var(--accent) 0 2px, transparent 2px 4px); }
-/* Tokens (j743): this week's cache use, a segment per kind; read plain, new in the accent, re-written amber. */
+/* Tokens (j743): this week's cache use, a segment per kind; read plain, new hatched (shape, not the accent), re-written amber. */
 .meter.stack { display: inline-flex; }
 .meter.stack > i { flex: none; }
-.meter.stack > i.c-new { background: var(--accent); }
+.meter.stack > i.c-new { background: repeating-linear-gradient(135deg, var(--text) 0 2px, transparent 2px 4px); }
 .meter.stack > i[class*="c-rewrite"] { background: var(--amber); }
 .meter.stack > i.c-uncached { background: var(--text-muted); }
 /* The weekly ratio, oldest left: a column per week against the tallest, a tick above a week with a marker. */
@@ -486,16 +523,16 @@ button { font: inherit; color: inherit; }
   width: 2px;
   height: 3px;
   margin-left: -1px;
-  background: var(--accent);
+  background: var(--text);
 }
 .token-rows { margin: 0; padding: 0; list-style: none; }
 
 /* The filter box (j92): Jobs and Sessions keep what holds its text; Esc clears it. */
-.filter-row { margin-top: 12px; }
+.filter-row { margin-top: var(--space-3); }
 .filter {
   width: 100%;
   max-width: 320px;
-  padding: 3px 0;
+  padding: var(--space-1) 0;
   border: 0;
   border-bottom: 1px solid var(--outline); /* no box: a line to type on */
   border-radius: 0;
@@ -528,17 +565,17 @@ button { font: inherit; color: inherit; }
 .row {
   position: relative;
   margin-top: -1px;
-  padding: 8px 0 8px 12px;
+  padding: var(--space-2) 0 var(--space-2) var(--space-3);
   border-top: 1px solid var(--line);
   min-width: 0;
-  scroll-margin: 16px;
+  scroll-margin: var(--space-4);
 }
 .row::before {
   content: "";
   position: absolute;
   left: 0;
-  top: 5px;
-  bottom: 5px;
+  top: var(--space-1);
+  bottom: var(--space-1);
   width: 3px;
   border-radius: 1px;
   background: transparent;
@@ -568,7 +605,7 @@ button { font: inherit; color: inherit; }
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-3);
   min-width: 0;
 }
 .name {
@@ -586,6 +623,7 @@ button { font: inherit; color: inherit; }
   text-overflow: ellipsis;
   font-size: 12px;
   color: var(--text-muted);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -594,20 +632,20 @@ button { font: inherit; color: inherit; }
 .state.now { color: var(--amber); } /* j444: a prompt waiting on your reply now, not only something owed */
 
 .doing {
-  margin-top: 3px;
+  margin-top: var(--space-1);
   color: var(--text-dim);
   overflow-wrap: anywhere;
 }
-.question { margin-top: 3px; color: var(--text); overflow-wrap: anywhere; }
-p.parked { margin-top: 3px; color: var(--amber); overflow-wrap: anywhere; } /* j55: a parked session's why, by, since */
+.question { margin-top: var(--space-1); color: var(--text); overflow-wrap: anywhere; }
+p.parked { margin-top: var(--space-1); color: var(--amber); overflow-wrap: anywhere; } /* j55: a parked session's why, by, since */
 
 /* A command a session asks you to run (sessions.py ask): in the side bar a button that types it, unrun, into the
    session's terminal; on the browser page the command alone. */
 .run {
   display: block;
   width: 100%;
-  margin-top: 5px;
-  padding: 4px 7px;
+  margin-top: var(--space-1);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--outline);
   border-radius: 3px;
   background: var(--raised);
@@ -623,9 +661,9 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px
 /* term after a session's state, or beside its name (Needs you, Jobs). While its terminal is open, an accent chip
    (user, 2026-10-14: white did not stand out; accent text alone sits too near the muted grey). */
 .ctl.term, .ctl.close { flex: none; }
-.ctl.term.open, .ctl.term.open:hover { color: var(--scrim); background: var(--accent); border-color: var(--accent); font-weight: var(--bold); }
-.who { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; }
-.ctl.reopen { margin-right: 8px; }
+.ctl.term.open, .ctl.term.open:hover { color: var(--on-fill); background: var(--accent); border-color: var(--accent); font-weight: var(--bold); }
+.who { display: inline-flex; align-items: baseline; gap: var(--space-1); min-width: 0; }
+.ctl.reopen { margin-right: var(--space-2); }
 .row-top > .state { margin-left: auto; } /* with term beside it, the state still sits right */
 /* A session's name is never cut (j373, user 2026-10-20): its own line on session rows and Needs you cards, the
    controls on the line below, wrapping; an asleep row wraps its state and term below the name when they do not fit.
@@ -645,7 +683,8 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px
 .w-sessions .row-name .name { font-size: 15px; line-height: 1.3; }
 /* A folded session row (j92): its top line with the counts, then at most three lines; + or a click unfolds it. */
 .row.folded { cursor: pointer; }
-.row.folded .row-body { max-height: 4.35em; overflow: hidden; }
+/* Three whole lines, whatever the margins and font sizes inside (j308 I-1: a height clip cut lines through). */
+.row.folded .row-body { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .row-top > .ctl.fold { flex: none; }
 .row-top > .counts { flex: none; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
 
@@ -666,7 +705,7 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px
 .row.needs.link:hover .name { color: var(--amber); }
 /* A needs-you group (T2): its header toggles; its items under it, indented, each opening its session. */
 .need-head { cursor: pointer; }
-.need-items { margin: 2px 0 0; padding: 0 0 0 12px; }
+.need-items { margin: 2px 0 0; padding: 0 0 0 var(--space-3); }
 .need-item { padding: 2px 0; }
 .need-item.link { cursor: pointer; }
 .need-item.link:hover .question { color: var(--amber); }
@@ -675,21 +714,28 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px
 .meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
-  margin-top: 6px;
+  gap: var(--space-1) var(--space-4);
+  margin-top: var(--space-2);
   font-size: 12px;
   color: var(--text-muted);
 }
 .meta .warn { color: var(--amber); }
-.pips { display: inline-flex; gap: 2px; margin-right: 6px; vertical-align: -1px; }
+.pips { display: inline-flex; gap: 2px; margin-right: var(--space-2); vertical-align: -1px; }
 .pip { width: 7px; height: 10px; border: 1px solid var(--accent); border-radius: 1px; }
 .pip.left { background: var(--accent); }
 
 /* Sessions idle for hours: one line each. */
-.row.asleep { padding-top: 5px; padding-bottom: 5px; }
+.row.asleep { padding-top: var(--space-1); padding-bottom: var(--space-1); }
 .row.asleep .name { font-weight: 400; color: var(--text-dim); }
 
-.nothing { color: var(--text-muted); padding: 2px 0 2px 12px; }
+/* A session the coordinator opened, under the one that opened it (j404): indented by depth, deeper capped. */
+.nested { border-left: 2px solid var(--outline); }
+.nested.depth-1 { margin-left: calc(var(--space-3) * 1); }
+.nested.depth-2 { margin-left: calc(var(--space-3) * 2); }
+.nested.depth-3 { margin-left: calc(var(--space-3) * 3); }
+.nested.depth-4 { margin-left: calc(var(--space-3) * 4); }
+
+.nothing { color: var(--text-muted); padding: 2px 0 2px var(--space-3); }
 
 /* ---- Jobs: by stage or by session; a click shows a job's text and history ------------------------------------ */
 
@@ -712,7 +758,7 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px
 .row.job .state { flex: none; } /* the progress never gives way to a long owner name */
 .job-title {
   display: block;
-  margin-top: 3px;
+  margin-top: var(--space-1);
   padding: 0;
   border: 0;
   background: none;
@@ -726,29 +772,29 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px
 /* A closed row's title takes two lines at most (j105 D14); open, the whole of it. */
 .job-title[aria-expanded="false"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* Projects (projects spec): under Tasks in its section (j105 D10); a project's state in amber when at risk or late. */
-.projects { margin-top: 24px; }
+.projects { margin-top: var(--space-5); }
 .projects[hidden] { display: none; }
 .row.project { cursor: pointer; }
-.dots { display: inline-flex; gap: 3px; align-items: center; }
+.dots { display: inline-flex; gap: var(--space-1); align-items: center; }
 .dot { width: 6px; height: 6px; border: 1px solid var(--ghost); border-radius: 1px; }
 .dot.filled { background: var(--ghost); } /* dark: the current stage alone is bright */
 .dot.now { background: var(--accent); border-color: var(--accent); }
-.job-detail { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 12px; color: var(--text-dim); cursor: auto; }
-.job-text { margin-bottom: 6px; max-height: 18em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+.job-detail { margin-top: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--line); font-size: 12px; color: var(--text-dim); cursor: auto; }
+.job-text { margin-bottom: var(--space-2); max-height: 18em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
 .history li { overflow-wrap: anywhere; }
 .w-jobs .group-title { padding-left: 0; }
-.job-groups + .group { margin-top: 16px; } /* Earlier, after the groups (review P6) */
+.job-groups + .group { margin-top: var(--space-4); } /* Earlier, after the groups (review P6) */
 /* A session's own next tasks, on its Sessions row (R41; were the Tasks section's). */
-.steps { margin-top: 3px; counter-reset: step; font-size: 12px; color: var(--text-dim); }
-.steps li { position: relative; padding-left: 18px; counter-increment: step; overflow-wrap: anywhere; }
+.steps { margin-top: var(--space-1); counter-reset: step; font-size: 12px; color: var(--text-dim); }
+.steps li { position: relative; padding-left: 20px; counter-increment: step; overflow-wrap: anywhere; }
 .steps li::before { content: counter(step); position: absolute; left: 0; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 
 /* ---- Groups --------------------------------------------------------------------------------------------- */
 
-.group + .group { margin-top: 16px; }
+.group + .group { margin-top: var(--space-4); }
 .group-title {
-  margin-bottom: 4px;
-  padding-left: 12px;
+  margin-bottom: var(--space-1);
+  padding-left: var(--space-3);
   font-size: 12px;
   color: var(--text-muted);
 }
@@ -758,10 +804,10 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px
 
 /* Folds (j105 D5, D9): System, Not running. Native details: no stored state, the keyboard works.
    `details.fold`, never bare `.fold`: the fold toggles are `button.ctl.fold`. */
-details.fold { margin-top: 16px; font-size: 12px; }
+details.fold { margin-top: var(--space-4); font-size: 12px; }
 details.fold > summary { width: max-content; cursor: pointer; font-weight: var(--bold); color: var(--text-dim); }
 details.fold > summary:hover { color: var(--text); }
-details.fold[open] > summary { margin-bottom: 8px; }
+details.fold[open] > summary { margin-bottom: var(--space-2); }
 summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 /* The tests line: the testing role's, so its flags are bold text; amber is the owner's colour alone (D4). */
 #tests .warn { color: var(--text); font-weight: var(--bold); }
@@ -769,22 +815,22 @@ summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 .facts {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 5px 12px;
+  gap: var(--space-1) var(--space-3);
   font-size: 12px;
 }
 .facts dt { color: var(--text-muted); }
 .facts dd { color: var(--text-dim); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .facts .warn { color: var(--amber); }
 
-.log { margin-top: 12px; font-size: 12px; }
+.log { margin-top: var(--space-3); font-size: 12px; }
 /* Its marker is the summary's own, as the folds': in the summary's colour, never the ghost grey (D22). */
 .log summary { cursor: pointer; color: var(--text-muted); width: max-content; }
 .log summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 /* Motion: a pill as the controls are; on = pressed, in the accent (its text says no state). */
 .toggle {
   display: block;
-  margin-top: 8px;
-  padding: 0 5px;
+  margin-top: var(--space-2);
+  padding: 0 var(--space-1);
   border: 1px solid var(--outline);
   border-radius: 3px;
   background: none;
@@ -796,12 +842,12 @@ summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 .toggle:hover { color: var(--text); }
 .toggle[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 .toggle:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
-.setting { margin-top: 8px; font-size: 12px; color: var(--text-muted); }
+.setting { margin-top: var(--space-2); font-size: 12px; color: var(--text-muted); }
 /* The day's mode before the day line (j104): A autonomous (accent), M manual. */
 .mode {
   display: inline-block;
-  margin-right: 7px;
-  padding: 0 4px;
+  margin-right: var(--space-2);
+  padding: 0 var(--space-1);
   border: 1px solid var(--outline);
   font-size: 12px;
   font-weight: var(--bold);
@@ -810,59 +856,59 @@ summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 }
 .mode.auto { border-color: var(--accent); color: var(--accent); }
 .log-lines {
-  margin-top: 6px;
+  margin-top: var(--space-2);
   max-height: 240px;
   overflow: auto;
   color: var(--text-muted);
   font-size: 12px;
   border-left: 1px solid var(--outline);
-  padding-left: 10px;
+  padding-left: var(--space-3);
 }
 .log-lines li { padding: 1px 0; overflow-wrap: anywhere; }
-.log-lines time { color: var(--text-muted); margin-right: 6px; }
+.log-lines time { color: var(--text-muted); margin-right: var(--space-2); }
 
 .gone li {
-  padding: 4px 0 4px 12px;
+  padding: var(--space-1) 0 var(--space-1) var(--space-3);
   border-top: 1px solid var(--line);
   font-size: 12px;
   color: var(--text-muted);
   overflow-wrap: anywhere;
 }
 .gone li:first-child { border-top: 0; }
-.gone .name { color: var(--text-dim); font-weight: 400; margin-right: 8px; }
+.gone .name { color: var(--text-dim); font-weight: 400; margin-right: var(--space-2); }
 
 /* ---- Footer and notices --------------------------------------------------------------------------------- */
 
 .w-foot:empty { display: none; } /* fresh data: nothing to say (j105) */
 .w-foot {
-  margin-top: 24px;
+  margin-top: var(--space-5);
   font-size: 12px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 .w-foot .stale {
   display: inline-block;
-  margin-bottom: 4px;
-  padding: 1px 6px;
+  margin-bottom: var(--space-1);
+  padding: 1px var(--space-2);
   background: var(--red);
-  color: var(--scrim);
+  color: var(--on-fill);
   font-weight: var(--bold);
 }
 
 .notice {
-  padding: 10px 12px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--outline);
   border-left: 3px solid var(--amber);
   color: var(--text-dim);
   font-size: 12px;
 }
 .notice b { color: var(--text); }
-.w-head .notice { margin-top: 12px; }
+.w-head .notice { margin-top: var(--space-3); }
 
 /* ---- Very narrow: a side bar dragged thin --------------------------------------------------------------- */
 
 @media (max-width: 359px) {
-  :root { --gutter: 8px; }
+  :root { --gutter: var(--space-2); }
   .meter { width: 56px; }
   .graph-box { padding-right: 36px; }
   .graph-agents { padding-right: 36px; }
@@ -889,9 +935,9 @@ summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
       "side ."
       "foot foot";
     align-items: start;
-    padding: 18px;
+    padding: var(--space-4);
   }
-  .w-needs.has-items { margin-left: -12px; margin-right: -12px; padding: 12px; } /* a band in its column */
+  .w-needs.has-items { margin-left: calc(-1 * var(--space-3)); margin-right: calc(-1 * var(--space-3)); padding: var(--space-3); } /* a band in its column */
   /* The header in one row: name and day left, the gauges in the middle, the filter right. */
   .w-head {
     display: grid;
@@ -908,12 +954,12 @@ summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
   .group-rows {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    column-gap: 22px;
+    column-gap: var(--space-5);
   }
   .job-groups {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-    gap: 16px 22px;
+    gap: var(--space-4) var(--space-5);
     align-items: start;
   }
   .job-groups > .group + .group { margin-top: 0; }
@@ -930,19 +976,19 @@ summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 /* Spaces (spec 2026-10-14-spaces-design §3): a need's space tag, the fold toggle; a closed session inside its space
    reads as a closed row (above). */
 .space-tag { color: var(--text-muted); margin-left: .5em; }
-.view-switch { color: var(--text-muted); margin: 0 0 8px; }
-.view-switch .ctl { margin-left: 4px; }
+.view-switch { color: var(--text-muted); margin: 0 0 var(--space-2); }
+.view-switch .ctl { margin-left: var(--space-1); }
 .meta > .space-tag { margin-left: 0; }
 /* A fold toggle: + and the minus sign in one width, so the title beside it never shifts. */
-.ctl.fold { min-width: 1.5em; padding: 0 4px; text-align: center; }
+.ctl.fold { min-width: 1.5em; padding: 0 var(--space-1); text-align: center; }
 
 .roadmap-link[hidden] { display: none; }
 
 /* j23: the three themes' tokens are in the generated block at the top; nothing else differs by theme (j105 D13).
    Side bar: follows VS Code's theme; a browser tab: its own switch, in the System fold (app.ts). */
-.theme-switch { display: inline-flex; gap: 2px; margin-left: 8px; }
+.theme-switch { display: inline-flex; gap: 2px; margin-left: var(--space-2); }
 .theme-switch button { background: none; border: 1px solid transparent; border-radius: 3px; color: var(--text-muted);
-  cursor: pointer; font: inherit; font-size: 12px; padding: 0 5px; }
+  cursor: pointer; font: inherit; font-size: 12px; padding: 0 var(--space-1); }
 .theme-switch button:hover { color: var(--text-dim); }
 .theme-switch button[aria-pressed="true"] { border-color: var(--outline); color: var(--text); }
 .theme-switch button:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }

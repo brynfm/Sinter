@@ -10,6 +10,7 @@ from typing import Iterable
 
 from sinterlib.machine_tokens import map_old_tokens
 from sinterlib.old_install import reading, recorded
+from sinterlib.placeholders import PATH_PLACEHOLDERS, PI_STATE_RULE, expand, pi_state_rule_value, unexpand  # noqa: F401
 
 UNMANAGED_SKILLS = ('synced', '.trash')  # claude.ai's sync and Claude Code's bin: never listed, never touched
 IGNORED_DIRS = ('__pycache__', '.mypy_cache', '.pytest_cache')  # tool caches beside the code: never shipped
@@ -17,7 +18,6 @@ IGNORED_SUFFIXES = ('.pyc', '.tmp')
 HOOK_SCRIPT_SUFFIXES = ('.py', '.ps1', '.sh', '.cmd', '.js', '.ts')
 HEADING_LINE = re.compile(r'#{1,2} ')
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*')
-PATH_PLACEHOLDERS = ('claude', 'home', 'root', 'sinter')  # {sinter}: the Sinter folder, wherever it is (j786)
 RETIRE_KEY = 'sinter:retire'
 CLAUDE_MD = 'CLAUDE.md'
 OWN_RULES_FILE = 'own.md'  # <claude>/sinter/own.md: the machine's own part of CLAUDE.md (E-F2)
@@ -28,6 +28,10 @@ SANDBOX_RULE = 'sandbox'  # rules/sandbox.md: how to work when Bash is sandboxed
 PROFILE_RULE, PROFILE_HEADING = 'profile', '# Profile'
 PROFILE_READERS = ('agents', 'working-with-the-user', 'languages')  # rules pointing at it: a list naming one gets it
 TIERS = ('full', 'standard')  # rules/agents.md's row sets
+AGENTS_RULE = 'agents'
+# j394: a machine with a tier gets only its own row set; block = marker line .. line before the next block's marker
+# (full), marker .. first blank line after its table's last row (standard)
+TIER_MARKERS = {'full': b'`full` tier', 'standard': b'`standard` tier'}
 PROFILE_SHAPE = '{"reviews_code": true or false, "tier": "full" or "standard", "languages": ["Python", ...]}'
 REVIEWS_CODE_LINES = {
     False: ('The user does not write or review code, nor long technical documents. Done = proven by checks Claude ran '
@@ -137,6 +141,19 @@ def config_dir(env) -> Path:
     return Path(value) if value else home_dir(env) / '.claude'
 
 
+ABSOLUTE = re.compile(r'[/\\]|[A-Za-z]:[/\\]')  # POSIX root, UNC or drive root: absolute on any system
+
+
+def require_absolute_config(env) -> None:
+    """Claude Code uses CLAUDE_CONFIG_DIR as written: no `~` expansion, a relative value is relative to the folder
+    it starts in (probed 2.1.345, j462). Sinter never expands it, so both agree; a relative value refuses."""
+    value = env.get('CLAUDE_CONFIG_DIR')
+    if value and not ABSOLUTE.match(value):  # callers: sinter.py CONFIG_COMMANDS, migrate plan/apply, doctor
+        raise Refusal(f'CLAUDE_CONFIG_DIR is {value!r}, not an absolute path. Claude Code uses it as written and '
+                      'does not expand ~, so each folder you start Claude in gets its own config. Set it to an '
+                      f'absolute folder, for example {posix(home_dir(env) / ".claude")}. Nothing was written.')
+
+
 def harness_dirs(env, harness: str) -> tuple[Path, Path]:
     """(write root, data parent): the planner writes under the first; the second holds sinter/ (record, local list,
     backups), so record_path, load_record and local_list take it unchanged."""
@@ -227,33 +244,6 @@ def read_json(path: Path, what: str):
         raise Refusal(f'{what} is missing: {posix(path)}.') from None
     except (OSError, ValueError) as error:
         raise Refusal(f'{what} cannot be read: {posix(path)} ({error}).') from None
-
-
-def expand(value, values: dict):
-    """Each {name} placeholder in every string, through lists and objects."""
-    if isinstance(value, str):
-        for name, text in values.items():
-            value = value.replace('{' + name + '}', text)
-        return value
-    if isinstance(value, list):
-        return [expand(item, values) for item in value]
-    if isinstance(value, dict):
-        return {key: expand(item, values) for key, item in value.items()}
-    return value
-
-
-def unexpand(value, values: dict):
-    """expand's inverse for adopt, path placeholders only, longest text first ({claude} before {home})."""
-    if isinstance(value, str):
-        for name in sorted(PATH_PLACEHOLDERS, key=lambda key: -len(values.get(key, ''))):
-            if values.get(name):
-                value = value.replace(values[name], '{' + name + '}')
-        return value
-    if isinstance(value, list):
-        return [unexpand(item, values) for item in value]
-    if isinstance(value, dict):
-        return {key: unexpand(item, values) for key, item in value.items()}
-    return value
 
 
 def deep_merge(base: dict, over: dict) -> dict:
@@ -636,7 +626,7 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
     if not isinstance(listed, list) or not all(isinstance(each, str) for each in listed):
         raise Refusal(f'"{RETIRE_KEY}" "settings" in settings/shared.json must be a list of dotted key strings.')
     values = {'claude': posix(claude), 'home': posix(home_dir(env)), 'python': machine.get('python', 'python'),
-              'sinter': posix(sinter)}
+              'sinter': posix(sinter), PI_STATE_RULE: pi_state_rule_value(env)}
     if selected == ANTIGRAVITY:  # {claude} is the plugin there; the board commands run the Claude tree's sessions.py
         values['claude_config'] = posix(config_dir(env))
     values['root'], root_source = _root(machine, values, record, root, root_label)
@@ -778,9 +768,12 @@ def rule_parts(ctx: Context) -> list[tuple[str, bytes]]:
             continue
         path = ctx.sinter / 'rules' / f'{name}.md'
         try:
-            parts.append((name, path.read_bytes().replace(b'\r\n', b'\n')))
+            data = path.read_bytes().replace(b'\r\n', b'\n')
         except OSError:
             raise Refusal(f'Rule part "{name}" is missing: {posix(path)}.') from None
+        if name == AGENTS_RULE:
+            data = agents_for_tier(data, machine_profile(ctx).get('tier'), path)
+        parts.append((name, data))
     own = own_rules(ctx)
     if own is not None:
         if parts and not parts[-1][1].endswith(b'\n'):  # its first heading starts a line
@@ -789,6 +782,33 @@ def rule_parts(ctx: Context) -> list[tuple[str, bytes]]:
         check_own_rules(own, data.decode('utf-8'))
         parts.append((OWN_PART, data))
     return parts
+
+
+def agents_for_tier(data: bytes, tier: str | None, path: Path | None = None) -> bytes:
+    """The agents rule without the other tier's block; `tier` None -> unchanged. Refusal when a marker line is missing."""
+    if tier is None:
+        return data
+    starts = {}
+    for name, marker in TIER_MARKERS.items():
+        at = data.find(b'\n' + marker)
+        if at < 0:
+            where = f' in {posix(path)}' if path else ''
+            raise Refusal(f'The agents rule has no line starting "{marker.decode()}"{where}: cannot keep only the '
+                          f'"{tier}" row set. Nothing was written.')
+        starts[name] = at + 1
+    full_start, standard_start = starts['full'], starts['standard']
+    if standard_start < full_start:
+        raise Refusal('The agents rule holds its `standard` row set before its `full` one: cannot keep only the '
+                      f'"{tier}" row set. Nothing was written.')
+    if tier == 'standard':
+        return data[:full_start] + data[standard_start:]
+    header_end = data.find(b'\n\n', standard_start)
+    if header_end < 0 or not data.startswith(b'|', header_end + 2):  # else the cut would run on into the shared text
+        raise Refusal('The agents rule has no table right after its `standard` tier line: cannot keep only the '
+                      f'"{tier}" row set. Nothing was written.')
+    blank = data.find(b'\n\n', header_end + 2)  # the newline ending the table's last row
+    end = len(data) if blank < 0 else blank + 2
+    return data[:standard_start] + data[end:]
 
 
 def machine_profile(ctx: Context) -> dict:

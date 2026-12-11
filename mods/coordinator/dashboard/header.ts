@@ -9,13 +9,17 @@ const themeForVsCode = (name: string | undefined, light: boolean): string =>
   name === 'Sinter Light' ? 'light' : name === 'Sinter Dark' ? 'dark' : light ? 'light' : 'sinter'
 
 // j33: a browser tab's theme. VS Code's choice, unless this browser picked another while that choice stood (`saved`:
-// `<picked> <VS Code's theme then>`). No VS Code here: the pick stands.
-const browserTheme = (follow: string | undefined, saved: string | undefined): string => {
+// `<picked> <VS Code's theme then>`). No VS Code here: the pick stands. Neither: the device (j308 P5), light on a light
+// one (`deviceLight`), else Sinter.
+const browserTheme = (follow: string | undefined, saved: string | undefined, deviceLight = false): string => {
   const known = (name: string | undefined): boolean => THEMES.some(([key]) => key === name)
   const [picked, when = ''] = (saved ?? '').split(' ')
   if (known(picked) && when === (follow ?? '')) return picked
-  return known(follow) ? follow as string : 'sinter'
+  return known(follow) ? follow as string : deviceLight ? 'light' : 'sinter'
 }
+
+// j308 P8: the Motion switch. The user's stored choice stands; none stored, the device's reduced-motion ask decides.
+const stillChoice = (stored: boolean | undefined, deviceReduced: boolean): boolean => stored ?? deviceReduced
 
 // The header's Roadmap link. `missing`: no page yet, the click says so. No board or older data: unknown, it just opens.
 const roadmapLink = (board: Pick<Board, 'roadmapAt'> | null): { missing: boolean; title: string } => {
@@ -160,6 +164,7 @@ const renderGauges = (board: Board | null | undefined): void => {
   renderUsage(budget, five, weekPace, counted, advised)
   renderAccounts(accounts, accountRows, now, weekDays, (board && board.fableGuard) || null)
   renderTokens(board)
+  keepFocus(document, () => document.getElementById('pi-spend'), () => renderPiSpend(board))
   renderWorkWeek(budget, weekDays)
   renderDayMode(board)
 }

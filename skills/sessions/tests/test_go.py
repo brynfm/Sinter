@@ -1,4 +1,5 @@
 """Tests for `go`: whether a session may start other work now, answered in the design's order (spec §4.7)."""
+import dataclasses
 import json
 import shutil
 import threading
@@ -7,6 +8,7 @@ from datetime import timedelta
 import pytest
 
 import sessions
+import sessions_coordination
 import sessions_decisions
 import sessions_files
 import sessions_go
@@ -14,8 +16,8 @@ import sessions_gpu as gpu
 import sessions_pi_server
 import sessions_store as store
 from helpers import (DECISION_HEADER, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated,
-                     coordinator_file, crew, decision_note, drop_coordinator, me, no_record, project, put_file, read_file,
-                     refuse_database, request, wait_on, write_record)
+                     coordinator_file, crew, decision_note, drop_coordinator, me, no_record, project, put_file,
+                     read_coordinator, read_file, refuse_database, request, wait_on, write_record)
 from sessions import State
 from sessions_base import WriteFailed
 from sessions_busy import MACHINE_BUSY
@@ -480,6 +482,17 @@ def test_go_for_a_task_already_started_still_passes_while_parked(tmp_path, capsy
     assert go(tmp_path, 'attachments task 5') == 0
     assert capsys.readouterr().out == 'Go (already started: attachments task 5).\n'
     assert go(tmp_path, 'attachments task 6') == sessions.STOP
+
+
+def test_go_for_a_task_already_started_stops_once_the_park_ends(tmp_path, capsys):
+    # j300 m1 ruling: `park --off` drops the park and its release stamp, so nothing stored tells the park's take-back
+    # from the coordinator's; the started task waits for a re-grant (`plan add`) like any taken-back grant.
+    paced(tmp_path, grants={SID_A: GRANT})
+    assert go(tmp_path, 'attachments task 5') == 0
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, parks=PARKED)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY)  # park lifted: grant still taken back
+    capsys.readouterr()
+    assert go(tmp_path, 'attachments task 5') == sessions.STOP
 
 
 # -- decisions (j194 D4): go prints the owner's matching decisions after the start, never changing its answer --------
@@ -1008,3 +1021,94 @@ def test_failed_stuck_clear_still_goes(tmp_path, capsys, monkeypatch):
     assert capsys.readouterr().out == ('Go (no coordinator here).\n'
                                        'Could not clear the stuck line (disk full). Nothing changed; try again in a '
                                        'moment.\n')
+
+
+# -- j402 D4: a Pi session's paid spend at wind-down stops new work (go_decision on facts alone) ---------------------
+
+PAID = 'Pi paid spend at 91% of anthropic\'s cap: stop.'
+PAID_DAY = sessions_coordination.Day('2026-10-06T09:00:00Z', '', False, 3, None)
+PAID_COORDINATOR = sessions_coordination.Coordinator(SID_C, 102, START + 102, '2026-10-06T08:00:00Z', {}, PAID_DAY)
+
+
+def paid_start(task):
+    return sessions_files.Start(PAID_DAY.id, task, '2026-10-06T10:00:00Z', 'grant', '2026-10-06T09:30:00Z')
+
+
+def test_paid_spend_stops_before_no_coordinator():
+    for coordinator in (None, PAID_COORDINATOR):
+        decision = sessions_go.go_decision(sessions_go.GoFacts(coordinator, paid_spend=PAID), 'Map the hull', NOW)
+        assert (decision.kind, decision.code) == ('paid_spend', sessions_go.STOP)
+    order = sessions_go.GO_KINDS
+    assert order.index('gpu_held') + 1 == order.index('paid_spend') == order.index('no_coordinator') - 1
+
+
+def test_paid_spend_exempts_started_line():
+    # the grant it started under still stands (j292: a taken-back grant ends the free resume)
+    grant = sessions_coordination.Grant(SID_D, 'pi', 1, '', '2026-10-06T09:30:00Z', None, None)
+    facts = sessions_go.GoFacts(PAID_COORDINATOR, (paid_start('Map the hull'),), grant, paid_spend=PAID)
+    assert sessions_go.go_decision(facts, 'Map the hull', NOW) == sessions_go.GoDecision('started', 0)
+
+
+def test_paid_spend_next_task_stops():
+    facts = sessions_go.GoFacts(PAID_COORDINATOR, (paid_start('Map the deck'),), paid_spend=PAID)
+    assert sessions_go.go_decision(facts, 'Map the hull', NOW) == sessions_go.GoDecision('paid_spend', sessions_go.STOP)
+    no_day = dataclasses.replace(PAID_COORDINATOR, day=None)  # no day: a start under day '' never exempts
+    facts = sessions_go.GoFacts(no_day, (dataclasses.replace(paid_start('Map the hull'), day=''),), paid_spend=PAID)
+    assert sessions_go.go_decision(facts, 'Map the hull', NOW).kind == 'paid_spend'
+
+
+def test_dropped_held_gpu_before_paid_spend():
+    base = sessions_go.GoFacts(PAID_COORDINATOR, number=5, paid_spend=PAID)
+    for change, kind in (({'closed_how': 'dropped'}, 'dropped'), ({'holds': ((4, 'guns', 'build'),)}, 'held'),
+                         ({'gpu_holder': 'GPU held'}, 'gpu_held')):
+        assert sessions_go.go_decision(dataclasses.replace(base, **change), 'Map the hull', NOW).kind == kind
+
+
+# -- j292 (2026-12-03): a take-back ends the free resume of work started under the grant ------------------------------
+
+ONE_PLACE_DAY = {**DAY, 'atOnce': 1}
+JOB_GRANT = {**GRANT, 'count': 1, 'tasks': 'j1'}
+
+
+def started_then_taken_back(root, capsys):
+    """guns (SID_A, process 100) cleared for j1 'Sights', goes, then terrain (the coordinator) takes it back at +5 min."""
+    paced(root, day=ONE_PLACE_DAY, grants={SID_A: JOB_GRANT})
+    sessions.run_status(root, me(root), NOW, None, ['Sights'], None, state_of=alive)
+    assert sessions.run_go(root, me(root), NOW, None, 'j1', state_of=alive) == 0
+    assert sessions.run_grant(root, me(root, sid=SID_C, pid=102), NOW + timedelta(minutes=5), 'guns', 0,
+                              state_of=alive) == 0
+    data = read_coordinator(root)
+    assert SID_A not in data['grants'] and SID_A in data['released']  # what a take-back leaves
+    capsys.readouterr()
+
+
+def test_go_for_a_job_whose_grant_was_taken_back_stops(tmp_path, capsys):
+    started_then_taken_back(tmp_path, capsys)
+    code = sessions.run_go(tmp_path, me(tmp_path), NOW + timedelta(minutes=10), None, 'j1', state_of=alive)
+    out = capsys.readouterr().out
+    assert code == sessions.STOP, out
+    at = sessions._clock('2026-10-06T20:05:00Z')
+    assert out == (f'Not cleared: your grant was taken back at {at}; this waits for the coordinator, who sees it on '
+                   'the board. Write your status line and stop.\n')
+    assert len(read_file(tmp_path)['starts']) == 1  # nothing new started
+
+
+def test_go_after_the_job_is_granted_again_goes(tmp_path, capsys):
+    # guard: a take-back followed by a fresh grant for the same job (advance granting the re-added plan item) goes
+    started_then_taken_back(tmp_path, capsys)
+    assert sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW + timedelta(minutes=15), 'guns', 1,
+                              'j1', state_of=alive) == 0
+    capsys.readouterr()
+    assert sessions.run_go(tmp_path, me(tmp_path), NOW + timedelta(minutes=20), None, 'j1', state_of=alive) == 0
+
+
+def test_go_for_a_started_job_after_the_grant_was_replaced_goes(tmp_path, capsys):
+    # guard: a re-grant with no take-back (the next job, while j1 runs) keeps j1 resumable: a reload never stops mid-task
+    paced(tmp_path, day=ONE_PLACE_DAY, grants={SID_A: JOB_GRANT})
+    sessions.run_status(tmp_path, me(tmp_path), NOW, None, ['Sights', 'Reticle'], None, state_of=alive)
+    assert sessions.run_go(tmp_path, me(tmp_path), NOW, None, 'j1', state_of=alive) == 0
+    assert sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW + timedelta(minutes=5), 'guns', 1,
+                              'j2', state_of=alive) == 0
+    capsys.readouterr()
+    assert sessions.run_go(tmp_path, me(tmp_path), NOW + timedelta(minutes=10), None, 'j1', state_of=alive) == 0
+    assert capsys.readouterr().out.startswith('Go (already started: Sights).')

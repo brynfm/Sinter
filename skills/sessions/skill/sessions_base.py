@@ -3,28 +3,27 @@ Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
-import calendar
 import contextlib
 import dataclasses
 import decimal
-import enum
 import errno
-import functools
 import json
 import mmap
 import os
 import re
 import socket
-import subprocess
 import sys
 import tempfile
-import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+from outside_hook_process import (  # noqa: F401 -- the hook's stdlib copy; names re-exported unchanged
+    ERROR_INVALID_PARAMETER, FILETIME_PER_SECOND, LSTART_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, PS_SECONDS,
+    STILL_ACTIVE, State, _creation_filetime, _darwin_state, _int_or_none, _kernel32, _linux_state, _lstart_seconds,
+    _posix_state, _ps_start, _read_proc, _stat_fields, _windows_state, process_creation_time, process_state)
 
 if TYPE_CHECKING:  # annotations only: a run-time import here would be a cycle
     from sessions_files import Status
@@ -37,9 +36,33 @@ ROADMAP_DATA_FILE = 'roadmap-data.js'
 EXCLUDES = ('/.claude/rules/sessions.md', '/.claude/session-roles/')
 COORDINATOR_FILE = '_coordinator.json'  # before the database: imported by its first write
 DATABASE = FILES_DIR / store.DB_NAME
-# suggest.md's core roles, plus coordinator and project manager. Here (lowest part): merge's file planner and merge
-# --suggest both read it.
+# suggest.md's core roles, plus coordinator and project manager. Here (lowest part): merge's file planner reads it;
+# merge --suggest and ready use core_role_of (R12).
 CORE_ROLE_NAMES = frozenset({'coordinator', 'project manager', 'tests', 'security', 'backup'})
+CORE_ROLES = ('coordinator', 'pm', 'tests', 'security', 'backup')  # register --role, ready (j387 R12, R5)
+_ROLE_SUFFIX = re.compile(r'(?:^|[\s_-])(pm|project[\s_-]+manager|tests|security|backup)$', re.IGNORECASE)
+
+
+def core_role_of(name: str | None, role: str = '') -> str:
+    """A session's core role: its `register --role` tag, else (untagged, or a tag outside CORE_ROLES: review 4-m1)
+    its name's suffix (R12); '' none."""
+    if role in CORE_ROLES:
+        return role
+    found = _ROLE_SUFFIX.search((name or '').strip())
+    return '' if found is None else 'pm' if found.group(1).lower().startswith('project') else found.group(1).lower()
+
+
+def board_page(project: Path) -> Path:
+    """R6: the board page; `project` is the board root (workspace style: the folder's)."""
+    return project / FILES_DIR / 'dashboard' / 'index.html'
+
+
+def board_line(project: Path) -> str:
+    """R6's board sentence with the page's path: register --coordinator and board --publish print it."""
+    return (f'Board = {board_page(project).as_posix()}, written by the coordinator; VS Code shows it in Sinter\'s side '
+            'bar, elsewhere open it in a browser; never build another.')
+
+
 IMPORTED_PREFIX = 'imported-'  # the JSON records moved aside once imported: the rollback's copy (spec 1a)
 EVENTS_DIR = 'events'  # the coordinator mod's event files, in FILES_DIR (spec J27, R30)
 NOTEBOOK = FILES_DIR / '_coordinator.md'  # coordinator.md "Your notebook"
@@ -49,6 +72,8 @@ JOB_ACTIONS = ('done', 'drop', 'current', 'reopen')
 UNBUILT = ('spec', 'plan')  # designed, not built: done waits until the plan has run (j115, user 2026-10-15)
 HOLD_IDLE_MINUTES = 30  # j78: one held a place 11 h, cleared and idle, while nothing else could start
 CLOSE_IDLE_MINUTES = HOLD_IDLE_MINUTES  # j161: idle this long with no work -> the board says it can close
+BACKGROUND_BUSY_MINUTES = 120  # j291: idle on its own background run holds a session busy this long at most
+STOP_SLACK_SECONDS = 60  # j291: Stop hook save vs the record's idle stamp, either first; > every Stop timeout
 PASSED_OVER_HOURS = 24  # j161 4a: a session with ready work passed over this long goes first in the coordinator's order
 INTAKE_STALE_DAYS = 14  # j161 4b: an intake job older than this goes to the user in a triage turn, never dropped alone
 TRIAGE_OVER = 10  # j161 4b: a session holding more open jobs than this is triaged (once a day, or +TRIAGE_OVER // 2)
@@ -56,7 +81,8 @@ TRIAGE_OVER = 10  # j161 4b: a session holding more open jobs than this is triag
 # REOPEN_ASK, REOPEN_FAILED). A fresh ask holds a place until its session registers or this many minutes pass.
 REOPEN_WAIT_MINUTES = 10
 REOPEN_FILE = 'reopen.json'  # {id, at}: the mod writes, the claude-board extension claims by renaming it to
-REOPEN_CLAIMED_FILE = 'reopen.claimed.json'  # R21: same content; holds the place until registered or the wait passes
+REOPEN_CLAIMED_FILE = 'reopen.claimed.json'  # R21: the ask as claimed; holds the place until registered or the wait passes
+REOPEN_REFUSED_FILE = 'reopen.refused.json'  # j427: {id, at, refused, refusedAt}: why the claimed ask (id, at) did not start
 REOPEN_FAILED_FILE = 'reopen-failed.json'  # {id: local date}: the mod's sessions whose 2nd reopen did not start
 # j169: the coordinator opens and closes tabs, the same at the PC and away. Same dashboard folder. The claude-board
 # extension writes what it opened and which tab was in use; Python owns every rule on them.
@@ -83,8 +109,6 @@ NO_SANDBOX_RULE = ("Sinter's sandbox rules are not in {path}: give the user, for
                    '--sandbox --apply` (Sinter rules/sandbox.md: how to run commands in this sandbox)')
 DANGLING = ('.claude/session-roles links to {target}, which is missing: restore it, or remove the link to start a new '
             'state folder.')
-LSTART_FORMAT = '%a %b %d %H:%M:%S %Y'  # macOS `ps -o lstart`, Claude Code's procStart there (CIDE #12)
-PS_SECONDS = 5
 NEWER = "This project's sessions database is newer than sessions.py: update Sinter (sinter.py install)."
 LOCK_WAIT_SECONDS = 2.0  # the agreement lock's
 LOCK_STALE_SECONDS = 30  # a lock this old was left by a write that died: no write holds it that long
@@ -117,7 +141,8 @@ STATUS_NEXT_MAX = 5
 FORMER_IDS_MAX = 10  # the ids a conversation had before /clear (or adopted) that its session file remembers
 NO_DAY_STARTS_MAX = 5  # starts kept while no day is on file: no new day would ever clear them
 QUEUE_DONE_MAX = 50  # finished queue ids a session file keeps: the coordinator prunes them at its next write
-ASKS_MAX = 5  # asks (commands, questions) a session may have waiting for the user at once
+ASKS_NUDGE = 5  # open questions on the board from which it nudges a review (j385: no cap on waiting asks)
+ASKS_WALK = 10  # open questions past which the coordinator offers the user a chat walk-through
 ASK_NOW_SLACK = timedelta(minutes=1)  # a turn's question this soon before its session went idle: waiting now
 RUN_MAX = 1000  # an ask's command: printable ASCII, typed unrun into a terminal (S13)
 QUEUE_ORPHAN_DAYS = 14  # a queue key naming no session file goes once its newest item is this old
@@ -192,12 +217,6 @@ STAMP_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: a console child must not flash a window over a full-screen program
 DETACHED_PROCESS = 0x00000008  # no console of its parent's: it outlives the call that started it
 
-# Windows process checks, through kernel32.
-PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-STILL_ACTIVE = 259
-ERROR_INVALID_PARAMETER = 87
-FILETIME_PER_SECOND = 10_000_000
-
 REPLACE_TRIES = store.REPLACE_TRIES  # defined in sessions_store (the lowest module), which os.replace retries need
 REPLACE_PAUSE_SECONDS = store.REPLACE_PAUSE_SECONDS
 
@@ -259,12 +278,6 @@ def _file_named(error: OSError) -> str | None:
     return os.fsdecode(name) if isinstance(name, (str, bytes, os.PathLike)) else None
 
 
-class State(enum.Enum):
-    RUNNING = 'running'
-    UNVERIFIED = 'unverified'  # the process exists, but its start time could not be checked
-    GONE = 'gone'
-
-
 @dataclasses.dataclass(frozen=True)
 class Record:
     """One running session, as Claude Code records it in <config root>/sessions/<pid>.json."""
@@ -297,21 +310,6 @@ def parse_filetime(value: object) -> int | None:
         return int(decimal.Decimal(str(value)))
     except (decimal.InvalidOperation, ValueError, OverflowError):
         return _lstart_seconds(value) if isinstance(value, str) else None
-
-
-def _lstart_seconds(text: str) -> int | None:
-    """`ps -o lstart` text (UTC, C locale) as seconds since the epoch: Claude Code runs ps with TZ=UTC (CIDE #12)."""
-    try:
-        return calendar.timegm(time.strptime(text.strip(), LSTART_FORMAT))
-    except (ValueError, OverflowError):
-        return None
-
-
-def _int_or_none(value: object) -> int | None:
-    try:
-        return int(str(value))
-    except ValueError:
-        return None
 
 
 def _one_line(text: str) -> str:
@@ -353,10 +351,6 @@ def _parse_moment(text: str | None) -> datetime | None:
         return moment.astimezone(timezone.utc) if moment.tzinfo is not None else None
     except (ValueError, OverflowError):  # OverflowError: past datetime's range once in UTC (9999-12-31T23:59-01:00)
         return None
-
-
-def _read_proc(path: str) -> str:
-    return Path(path).read_text(encoding='utf-8', errors='replace')
 
 
 def machine_stamp(platform: str, hostname: str, read: Callable[[str], str] = _read_proc,
@@ -474,171 +468,10 @@ def load_records(root: Path, stamp: str) -> tuple[list[Record], int]:
     return records, unreadable
 
 
-@functools.lru_cache(maxsize=1)
-def _kernel32():
-    import ctypes
-    from ctypes import wintypes
-    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
-    kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
-    kernel32.GetProcessTimes.restype = wintypes.BOOL
-    kernel32.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
-    kernel32.CloseHandle.restype = wintypes.BOOL
-    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
-    return kernel32
-
-
-def _creation_filetime(kernel32, handle) -> int | None:
-    import ctypes
-    from ctypes import wintypes
-    times = [wintypes.FILETIME() for _ in range(4)]
-    if not kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
-        return None
-    return (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
-
-
-def _windows_state(pid: int, proc_start: int | None) -> State:
-    """Windows reuses process ids, so a live process whose creation time differs from the record's by more
-    than a second is a stranger."""
-    import ctypes
-    from ctypes import wintypes
-    kernel32 = _kernel32()
-    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-    if not handle:
-        # 87: no such process. Anything else (5 is access denied) means it exists but is not ours
-        # to open; listing it unverified beats hiding a live session.
-        return State.GONE if ctypes.get_last_error() == ERROR_INVALID_PARAMETER else State.UNVERIFIED
-    try:
-        code = wintypes.DWORD()
-        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-            return State.UNVERIFIED
-        if code.value != STILL_ACTIVE:
-            return State.GONE
-        if proc_start is None:
-            return State.RUNNING
-        created = _creation_filetime(kernel32, handle)
-        if created is None:
-            return State.UNVERIFIED
-        return State.RUNNING if abs(created - proc_start) <= FILETIME_PER_SECOND else State.GONE
-    finally:
-        kernel32.CloseHandle(handle)
-
-
-def _stat_fields(text: str) -> tuple[str, str] | None:
-    """The state and the start time from a /proc/<pid>/stat line, or None if it cannot be parsed.
-
-    The start time is field 22 (`starttime`). The command name in field 2 can hold spaces and brackets, so the
-    fields are counted after the last ')': the first is the state (field 3), the twentieth the start time.
-    """
-    close = text.rfind(')')
-    if close < 0:
-        return None
-    fields = text[close + 1:].split()
-    if len(fields) < 20:
-        return None
-    return fields[0], fields[19]
-
-
-def _posix_state(pid: int, alive: State, kill: Callable[[int, int], None] = os.kill) -> State:
-    """Whether a process exists, by os.kill(pid, 0), which on POSIX sends no signal.
-
-    Never on Windows: there CPython turns every signal but CTRL_C_EVENT and CTRL_BREAK_EVENT into
-    TerminateProcess, so the call would kill the session.
-    """
-    if sys.platform == 'win32' and kill is os.kill:
-        raise RuntimeError('os.kill(pid, 0) terminates the process on Windows')
-    try:
-        kill(pid, 0)
-    except ProcessLookupError:
-        return State.GONE
-    except OSError:  # PermissionError: it exists, and belongs to another user
-        return State.UNVERIFIED
-    return alive
-
-
-def _ps_start(pid: int, run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> int | None:
-    """A process's start on macOS, by `ps` in the C locale (English names, as strptime reads them) and in UTC, as
-    Claude Code writes procStart."""
-    try:
-        done = run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True, timeout=PS_SECONDS,
-                   env={**os.environ, 'LC_ALL': 'C', 'TZ': 'UTC'})
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return _lstart_seconds(done.stdout) if done.returncode == 0 and done.stdout.strip() else None
-
-
-def _darwin_state(pid: int, proc_start: int | None, start_of: Callable[[int], int | None] = _ps_start,
-                  kill: Callable[[int, int], None] = os.kill) -> State:
-    """macOS records carry the start as whole seconds (CIDE #12): a live pid whose start differs was reused."""
-    alive = _posix_state(pid, State.RUNNING, kill)
-    if alive is not State.RUNNING or proc_start is None:
-        return alive
-    started = start_of(pid)
-    if started is None:
-        return State.UNVERIFIED
-    return State.RUNNING if abs(started - proc_start) <= 1 else State.GONE
-
-
-def _linux_state(pid: int, proc_start: int | None, read: Callable[[str], str] = _read_proc,
-                 kill: Callable[[int, int], None] = os.kill) -> State:
-    """Linux records carry the start time from /proc (clock ticks since boot), which must match exactly."""
-    try:
-        text = read(f'/proc/{pid}/stat')
-    except FileNotFoundError:
-        return State.GONE
-    except OSError:  # /proc hidden from this user: existence only
-        return _posix_state(pid, State.UNVERIFIED, kill)
-    parsed = _stat_fields(text)
-    if parsed is None:
-        return State.UNVERIFIED
-    state, started = parsed
-    if state == 'Z':
-        return State.GONE
-    if proc_start is None:
-        return State.RUNNING
-    return State.RUNNING if _int_or_none(started) == proc_start else State.GONE
-
-
-def process_state(pid: int, proc_start: int | None) -> State:
-    """Whether the process behind a session record is still that session."""
-    if sys.platform == 'win32':
-        return _windows_state(pid, proc_start)
-    if sys.platform.startswith('linux'):
-        return _linux_state(pid, proc_start)
-    if sys.platform == 'darwin':
-        return _darwin_state(pid, proc_start)
-    return _posix_state(pid, State.RUNNING)  # others: existence only, untested
-
-
 def record_state(record: Record, state_of: Callable[[int, int | None], State] = process_state) -> State:
     """A record's process state by `state_of`; unverified when out of view (CIDE #5): the sandbox sees none of the
     host's processes, and `updatedAt` moves only on a status change, so an idle session's age proves nothing."""
     return State.UNVERIFIED if record.out_of_view else state_of(record.pid, record.proc_start)
-
-
-def process_creation_time(pid: int) -> int | None:
-    """When a process started, in its session record's unit: a FILETIME on Windows, clock ticks since boot on
-    Linux. None elsewhere, or when the process cannot be read. `check` and the tests use it."""
-    if sys.platform == 'win32':
-        kernel32 = _kernel32()
-        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-        if not handle:
-            return None
-        try:
-            return _creation_filetime(kernel32, handle)
-        finally:
-            kernel32.CloseHandle(handle)
-    if sys.platform.startswith('linux'):
-        try:
-            parsed = _stat_fields(_read_proc(f'/proc/{pid}/stat'))
-        except OSError:
-            return None
-        return _int_or_none(parsed[1]) if parsed else None
-    if sys.platform == 'darwin':
-        return _ps_start(pid)
-    return None
 
 
 PROCESS_COMMAND_LINE_INFORMATION = 60  # NtQueryInformationProcess's class for the command line, Windows 8.1 on

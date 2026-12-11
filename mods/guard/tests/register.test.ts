@@ -166,7 +166,7 @@ test('refuses a session env changed beside sessions.py; a read of it goes throug
   const forged = "python -c \"import os; os.environ.pop('CLAUDE_PID', None)\" && python sessions.py board"
   const result = await $.tool.call({ tool: 'Bash', command: forged })
   await $.tool.call({ tool: 'Bash', command: 'echo ${CLAUDE_PID}; python sessions.py backlog' })
-  expect(result.deny).toBe('Changing CLAUDE_CODE_SESSION_ID or CLAUDE_PID beside sessions.py poses as another session: refused.')
+  expect(result.deny).toBe('Changing CLAUDE_PID beside sessions.py poses as another session: refused.') // j363 D3: the name matched
   expect(seen).toEqual(['echo ${CLAUDE_PID}; python sessions.py backlog'])
 })
 

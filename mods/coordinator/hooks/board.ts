@@ -50,6 +50,15 @@ export type AgBoardRow = {
   open: number; place: string | null
 }
 
+// A Pi session's row (`sessions.py board --json` `piSessions[]`, j381): an `antigravity[]` row's keys + `model` (marked as
+// outside text; null: the state keeps none), `costToday` (USD; null: none), `noExtension` (Pi spec D5). Display only.
+// Spelled out, not `AgBoardRow &`: the contract check (tests/board_contract.py) reads object types only.
+export type PiBoardRow = {
+  name: string; id: string; status: string | null; seenAt: string | null; busy: boolean; quietSeconds: number | null
+  open: number; place: string | null
+  model: string | null; costToday: number | null; noExtension: boolean
+}
+
 export type BoardSession = {
   name: string | null
   id: string
@@ -79,8 +88,9 @@ export type BoardSession = {
   queued?: BoardQueued[]
   asks?: BoardAsk[]
   countsAsWorking: boolean
-  // Why it holds a place at once (j289): its turn runs, clearance left, or the user prompted it lately (spokenAt).
-  place?: 'busy' | 'cleared' | 'spoken' | null
+  // Why it holds a place at once (j289): its turn runs, clearance left, granted and stopped at a usage limit not yet
+  // reset (j293), or the user prompted it lately (spokenAt).
+  place?: 'busy' | 'cleared' | 'limited' | 'spoken' | null
   spokenAt?: string | null
   space?: string | null
   park?: Park | null // absent (older sessions.py) or null: not parked; readers test `!= null`
@@ -103,6 +113,12 @@ export type BoardSession = {
   triage?: boolean // j161 4b: over TRIAGE_OVER open jobs, none stamped today (`sessions.py triage done`); absent in older data
   // j161 final review I2: hours ready work waited (sessions_base.py PASSED_OVER_HOURS); present only past it
   passedOver?: number
+  // j404: the session that opened it (`sessions.py open`), its conversation id; null: none. opened: 'opening' |
+  // 'running' | 'did not start' (sessions_nesting.py); null: never opened. A child lists under a listed parent.
+  // Absent in older data.
+  parent?: string | null
+  opened?: string | null
+  terminalTab?: boolean // j404: route D started it (sessions_nesting tab_data): reopens as its launch terminal; absent: not
 }
 
 // A session not running that holds requests, queued work or a status line (board truth §8): its tasks stay on the
@@ -130,6 +146,10 @@ export type BoardGone = {
   triage?: boolean // as BoardSession
   passedOver?: number // as BoardSession
   reopenFailed?: boolean // j161 Part 2: the mod's 2nd reopen today did not start: `opened NAME, it did not start`
+  reopenWhy?: string // j427: the extension's reason the claimed reopen did not start (today's, one line): `...: WHY`
+  parent?: string | null // j404: as BoardSession; opened 'did not start': an opened row with no record, top level
+  opened?: string | null
+  terminalTab?: boolean // as BoardSession
 }
 
 // j161: one bar per registered closed session (dormant, then old), work 0 too: the graph draws them dimmed.
@@ -145,7 +165,9 @@ export type BoardClosedBar = {
   topTitle?: string
   triage?: boolean
   reopenFailed?: boolean // as BoardGone
+  reopenWhy?: string // as BoardGone, only beside reopenFailed
   transcriptGone?: boolean // as BoardGone: lost, drawn apart (j167)
+  terminalTab?: boolean // as BoardSession
 }
 
 export type BoardJobHistory = { stage: string; at: string; by: string; note: string }
@@ -262,6 +284,7 @@ export type Board = {
   day: BoardDay | null
   sessions: BoardSession[]
   antigravity?: AgBoardRow[] // Antigravity chats, shown only; absent: none (older data, or none bound)
+  piSessions?: PiBoardRow[] // Pi sessions, shown only; absent in older data
   // Claude tabs never typed into (§6): not in `sessions`. Absent in older data.
   emptyTabs?: { id: string; shortId: string; openedAt: string | null }[]
   notRunning: BoardGone[]
@@ -302,7 +325,9 @@ export type Board = {
   // coordinator runs. Absent in older data.
   remote?: boolean
   // j171 D4: open asks of running sessions, duplicates once, later ones in; newToday on the local day. Absent in older data.
-  askSummary?: { open: number; newToday: number; oldest: { name: string; id: number; at: string } | null }
+  // nudge (j385): the text board's line under Questions, null below its threshold; absent in older data.
+  askSummary?: { open: number; newToday: number; oldest: { name: string; id: number; at: string } | null
+    nudge?: string | null }
   relayedAnswers?: BoardRelayed[] // j377 G10: oldest first; absent when none, and in older data
   // j58: outside work (filed by a harness outside Claude Code) waiting for the coordinator's clear, oldest first, the
   // first few (sessions.py BOARD_SHOWN), then how many more; only on the coordinator's and the user's board, else
@@ -327,12 +352,12 @@ export type Board = {
   planNotRunning?: { item: string; id: string }[]
 }
 
-// sessions_pi_board.pi_summary: live runs, runs ended today, this month's spend per provider (budget null = none set).
+// sessions_pi_board.pi_summary: live runs, runs ended today, this month's spend per provider (usd = workers + Pi sessions, budget null = none set, level none|ok|warn|wind-down|spent).
 export type PiSummary = {
   running: { run: string; model: string | null; job: string | null }[]
   doneToday: number
   failedToday: number
-  spend: { provider: string; usd: number; budget: number | null }[]
+  spend: { provider: string; usd: number; budget: number | null; workersUsd: number; sessionsUsd: number; level: string }[]
 }
 
 // testing.py's status.json for one project, camelCase. Minutes = seconds / 60 to 0.1; `overBudget` holds 'full' for

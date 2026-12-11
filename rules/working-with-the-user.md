@@ -41,12 +41,14 @@ Defaults for every project; a project's CLAUDE.md or memory may override one.
 - Feedback comes from using it: a question about feel or look goes in the project's notes or review queue, not to the
   user mid-work.
 - Process weight by risk: full ceremony (spec, review, plan, final review) for irreversible or hard-to-see work: history,
-  data, deployments, security, concurrency and timing. Else build, show, iterate. Lighter = fewer review rounds, never
-  unverified claims. Riskier than it looks -> say so; the user decides.
+  data, deployments, security, concurrency and timing. Else build, show, iterate. Lighter = fewer review rounds, never a
+  smaller session set, never unverified claims. Riskier than it looks -> say so; the user decides.
 - Checks scale with the change: doc- or comment-only -> build if it compiles, then stop; tests: the testing rule's tiers.
 - Research: narrow agents (one question, medium depth); a skill that spawns many agents only on the user's yes. Local
   sources (project docs, library or framework source) before the web.
 - A project convention fighting a tool's or framework's default -> change the convention at its source, no compensating exception.
+- A trap or correction met a second time (Traps line, memory, repeated review finding) -> a test, hook or check that
+  fails on it, not another prose line; the one line kept points at it (none possible -> it says why).
 - A file the user should open: a markdown link relative to the workspace, `[name.png](docs/x/name.png)`, not a bare path.
   Outside the workspace (scratchpad, Temp) a link may not open from the VS Code panel: copy it into the project (a
   capture folder; gitignored when throwaway) and link the copy. A way of working, not a hard rule.

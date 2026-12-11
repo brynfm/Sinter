@@ -45,8 +45,9 @@ def agent_dir(env) -> tuple[Path | None, str]:
         return None, AGENT_DIR_UNUSABLE.format(error=error)
 
 
-def _command(ctx, module) -> tuple[str, str]:
-    """(python, prefix): find_interpreter's absolute path, then the Claude tree's sessions.py. InstallRefused: the Store
+def _command(ctx, module) -> tuple[str, str, str]:
+    """(python, prefix, script): find_interpreter's absolute path, the Claude tree's sessions.py (script) and both as a
+    prefix; session-command.json carries script as `sessions`. InstallRefused: the Store
     alias, not on PATH, a path a pasted shell line breaks on (never quoted, T9-d)."""
     python = ctx.values['python']
     try:
@@ -63,7 +64,7 @@ def _command(ctx, module) -> tuple[str, str]:
         if character is not None:
             raise module.InstallRefused(PREFIX_UNSAFE.format(prefix=prefix, character=antigravity._shown(character),
                                                              label=config.context_list_label(ctx)))
-    return found, prefix
+    return found, prefix, script
 
 
 def _prefix_copy(ctx) -> Want | None:
@@ -113,12 +114,12 @@ def install_lines(ctx, items: list, apply: bool) -> tuple[list[str], bool]:
     if absent is not None:
         return [absent], False
     try:
-        python, prefix = _command(ctx, module)
+        python, prefix, script = _command(ctx, module)
     except module.InstallRefused as error:
         lines, failed = _removal(ctx, module, apply)
         return [str(error)] + lines, failed
     try:
-        return module.install(ctx.pi_agent, ctx.sinter / SKILL_SOURCE, python, prefix, apply=apply), False
+        return module.install(ctx.pi_agent, ctx.sinter / SKILL_SOURCE, python, prefix, apply=apply, sessions=script), False
     except module.WriteFailed as error:
         return [str(error)], True
     except module.InstallRefused as error:

@@ -157,13 +157,16 @@ def _slower_at(passed: Sequence[tuple[datetime, Mapping[str, Any]]], index: int)
 
 def _line_facts(record: Mapping[str, Any]) -> dict[str, Any]:
     """head, exit and who of a run line, for status.json: the rule quotes record lines by who. sizeFlags (the run's
-    touched files past a line limit) only when the line has them: a reviewer reads them here."""
+    touched files past a line limit) and reason (`all skipped`: nothing proven) only when the line has them: a
+    reviewer reads them here."""
     head, code, who, sizes = record.get('head'), record.get('exit'), record.get('who'), record.get('sizeFlags')
+    reason = record.get('reason')
     return {'head': head if isinstance(head, str) else None,
             'exit': code if isinstance(code, int) and not isinstance(code, bool) else None,
             'who': {key: value if isinstance(value, str) else None for key, value in who.items()}
             if isinstance(who, dict) else None,
-            **({'sizeFlags': [flag for flag in sizes if isinstance(flag, dict)]} if isinstance(sizes, list) else {})}
+            **({'sizeFlags': [flag for flag in sizes if isinstance(flag, dict)]} if isinstance(sizes, list) else {}),
+            **({'reason': reason} if isinstance(reason, str) else {})}
 
 
 def _loaded(record: Mapping[str, Any]) -> bool:
@@ -309,9 +312,11 @@ def rebuild_status(folder: Path, config: Config | None, root: Path, now: datetim
 # --- reuse: the passed record a run may stand on ---------------------------------------------------------------------
 
 def _young_passes(config: Config, records: Sequence[Mapping[str, Any]], now: datetime) -> list[Mapping[str, Any]]:
-    """Passed run lines younger than reuse_max_age_hours, latest first."""
+    """Passed run lines younger than reuse_max_age_hours, latest first. An all-skipped pass (an optional tool missing)
+    proves nothing: never reused, so the tool, once installed, runs."""
     limit = timedelta(hours=config.reuse_max_age_hours)
     return [r for r in reversed(records) if r.get('kind') == 'run' and r.get('passed') is True
+            and r.get('reason') != 'all skipped'
             and (moment := parse_time(r.get('time'))) is not None and -CLOCK_SKEW <= now - moment < limit]
 
 
@@ -375,11 +380,13 @@ def target_reuse(config: Config, records: Sequence[Mapping[str, Any]], name: str
 def full_reuse(config: Config, records: Sequence[Mapping[str, Any]], fid: str | None,
                tids: Mapping[str, str | None], now: datetime) -> Mapping[str, Any] | None:
     """The passed full line the full tier reuses whole: same full id and full config hash, and every target the tier
-    runs itself (beside the command, or all without one) on its current config hash and id. Nothing inside the tier
-    is reused by target id."""
+    runs itself (beside the command, or all without one) on its current config hash and id, and every always target:
+    the full id leaves its inputs out (docs), so only its own id shows a change. Nothing inside the tier is reused by
+    target id."""
     if fid is None:
         return None
     own = config.beside if config.full.command is not None else tuple(t.name for t in config.targets)
+    own += tuple(t.name for t in config.targets if t.always and t.name not in own)
     for record in _young_passes(config, records, now):
         if record.get('target') != 'full' or record.get('full_id') != fid \
                 or record.get('config') != config.hashes['full']:

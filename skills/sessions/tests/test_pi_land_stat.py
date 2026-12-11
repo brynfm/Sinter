@@ -3,7 +3,7 @@ git's filters (line-ending normalisation) is no dirt; temp git repos only, on te
 import subprocess
 
 import sessions_pi_state as pi_state
-from test_pi_land import OWNER, git, rig  # noqa: F401  (rig: the fixture)
+from test_pi_land import FOO, OWNER, git, rig, seamed_git  # noqa: F401  (rig: the fixture)
 
 
 def stat_only_change(project):
@@ -79,3 +79,30 @@ def test_land_refuses_a_stat_only_file_a_fast_forward_would_change(rig, capsys):
     rig.work({'eol.txt': 'from the worker\n'})
     assert rig.verdict() == 0
     refused_untouched(rig, capsys, rig.head())
+
+
+def test_land_refuses_a_stat_only_file_main_renamed_the_branch_edit_into(rig, capsys, monkeypatch):
+    """The landed set's own DIRTY check: main moved x/foo.txt to y/foo.txt, now stat-only changed; the worker edits
+    x/foo.txt, so the merge would write y/foo.txt (the branch's side names only x/foo.txt): DIRTY names y/foo.txt."""
+    (rig.project / 'x').mkdir()
+    (rig.project / 'x' / 'foo.txt').write_bytes(FOO.encode())
+    git(rig.project, 'add', 'x/foo.txt')
+    git(rig.project, *OWNER, 'commit', '-q', '-m', 'foo')
+    git(rig.clone, 'fetch', '-q', str(rig.project), 'HEAD')
+    git(rig.clone, 'reset', '-q', '--hard', 'FETCH_HEAD')
+    (rig.project / 'y').mkdir()
+    git(rig.project, 'mv', 'x/foo.txt', 'y/foo.txt')
+    (rig.project / '.gitattributes').write_bytes(b'* text=auto eol=lf\n')
+    git(rig.project, 'add', '.gitattributes')
+    git(rig.project, *OWNER, 'commit', '-q', '-m', 'foo into y')
+    git(rig.project, 'config', 'core.autocrlf', 'true')
+    (rig.project / 'y' / 'foo.txt').write_bytes(FOO.encode().replace(b'\n', b'\r\n'))
+    head = rig.head()
+    rig.work({'x/foo.txt': 'pi\n' + FOO})
+    assert rig.verdict() == 0
+    calls = seamed_git(monkeypatch)
+    capsys.readouterr()
+    assert rig.land() == 1
+    out = capsys.readouterr().out
+    assert out.startswith('DIRTY') and 'y/foo.txt' in out and 'x/foo.txt' not in out, out
+    assert not [args for args, mutating in calls if mutating] and rig.head() == head

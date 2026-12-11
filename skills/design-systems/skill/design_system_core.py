@@ -171,8 +171,12 @@ def manifest_problems(data: dict) -> list[str]:
             problems.append('fonts is not {"files": {...}, "licence": ...}')
         else:
             problems += _hash_map_problems('fonts.files', fonts['files'])
-            if problem := _relative_problem('fonts.licence', fonts['licence']):
-                problems.append(problem)
+            licences = fonts['licence']  # one path, or a non-empty list: a licence per font family
+            if isinstance(licences, list) and not licences:
+                problems.append('fonts.licence: an empty list')
+            for licence in licences if isinstance(licences, list) else [licences]:
+                if problem := _relative_problem('fonts.licence', licence):
+                    problems.append(problem)
     return problems
 
 

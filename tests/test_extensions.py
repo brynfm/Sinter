@@ -5,12 +5,13 @@ import json
 import os
 import shlex
 import subprocess
+from pathlib import Path
 
 import pytest
 
 from helpers import ROOT, World
-from sinterlib import extensions, process
-from sinterlib.old_names import OLD_EXTENSION, OLD_RETIRED_EXTENSIONS
+from sinterlib import config, extensions, migrate_plan, placeholders, process, publish_checks
+from sinterlib.old_names import NEW_ENV_PREFIX, OLD_EXTENSION, OLD_RETIRED_EXTENSIONS
 
 
 def test_a_local_list_with_a_bad_vscode_extensions_names_its_own_file(tmp_path):
@@ -228,7 +229,119 @@ def test_the_sandbox_linux_list_is_remote_and_reads_the_claude_folder():
     assert machine['settings']['enabledPlugins']['playwright@claude-plugins-official'] is False
     assert machine['settings']['permissions']['additionalDirectories'] == ['{claude}']
     # Security unit 7 F1: {claude} is a working folder, so the Read tool could open the login file.
-    assert machine['settings']['permissions']['deny'] == ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)']
+    assert machine['settings']['permissions']['deny'] == ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)',
+                                                          'Read({pi_state_rule}/private/**)']
+
+
+CREDENTIAL_DENY = ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)']
+
+
+@pytest.mark.parametrize('path', sorted((ROOT / 'machines').glob('*.json')), ids=lambda path: path.name)
+def test_every_machine_list_denies_reading_the_login_file(path):
+    # j406 D1/D2: README says setup never reads login or credential files; a new machine list cannot drop the deny.
+    # `~` form: the rule follows the default config folder only; a moved CLAUDE_CONFIG_DIR is not covered (j406 M1).
+    machine = json.loads(path.read_text(encoding='utf-8'))
+    if machine.get('install') == 'files':  # j131 cloud: writes no settings at all; no login file there (env token)
+        assert machine['settings'] == {}, path.name
+        return
+    deny = machine['settings'].get('permissions', {}).get('deny', [])
+    assert set(CREDENTIAL_DENY) <= set(deny), path.name
+
+
+# -- j277 T18: Pi's private run folder (D23). T12's gate refuses every private run until the installed settings
+# deny Read on {pi_state}/private; the rule form ({pi_state_rule}) is what Claude Code matches (PF15).
+
+def private_runs():
+    return publish_checks._skill_module('sessions_pi_private')  # the T3 loader: one module object
+
+
+def settings_machines():
+    for path in sorted((ROOT / 'machines').glob('*.json')):
+        machine = json.loads(path.read_text(encoding='utf-8'))
+        if machine.get('install') != 'files':  # j131 cloud writes no settings
+            yield path, machine
+
+
+@pytest.mark.parametrize('path', [path for path, _ in settings_machines()], ids=lambda path: path.name)
+def test_every_settings_machine_denies_private_run_folder(path):
+    machine = json.loads(path.read_text(encoding='utf-8'))
+    assert private_runs().RUN_FOLDER_DENY in machine['settings']['permissions']['deny'], path.name
+
+
+@pytest.mark.parametrize('outside_home', [False, True], ids=['home-relative', 'outside-home'])
+def test_the_installed_deny_line_satisfies_the_private_run_gate(tmp_path, monkeypatch, outside_home):
+    world = World(tmp_path)
+    if outside_home:
+        world.env[NEW_ENV_PREFIX + migrate_plan.PI_STATE_SETTING] = str(tmp_path / 'elsewhere' / 'pi')
+    monkeypatch.setattr(Path, 'home', classmethod(lambda cls: world.home))  # the gate's home = the install's
+    values = config.load(world.sinter, world.env, 'home').values
+    state = migrate_plan.pi_state(world.env)
+    for path, machine in settings_machines():
+        deny = config.expand(machine['settings']['permissions']['deny'], values)
+        settings = tmp_path / f'{path.stem}.settings.json'
+        settings.write_text(json.dumps({'permissions': {'deny': deny}}), encoding='utf-8')
+        assert private_runs().run_folder_denied(settings, state), (path.name, deny)
+        assert private_runs().deny_line(state) in deny, path.name
+
+
+def test_pi_state_rule_placeholder_expands(tmp_path):
+    world = World(tmp_path)
+    local = world.home / 'local'
+    if os.name == 'nt':
+        world.env['LOCALAPPDATA'] = str(local)
+    else:
+        local = world.home / '.local' / 'state'
+    values = config.load(world.sinter, world.env, 'home').values
+    rule = (local / 'sinter' / 'pi').relative_to(world.home).as_posix()
+    assert values['pi_state_rule'] == placeholders.pi_state_rule_value(world.env) == '~/' + rule
+    assert config.expand('Read({pi_state_rule}/private/**)', values) == f'Read(~/{rule}/private/**)'
+    world.env[NEW_ENV_PREFIX + migrate_plan.PI_STATE_SETTING] = str(tmp_path / 'elsewhere' / 'pi')
+    absolute = (tmp_path / 'elsewhere' / 'pi').as_posix()
+    expected = '//' + absolute[0].lower() + absolute[2:] if os.name == 'nt' else '/' + absolute
+    assert placeholders.pi_state_rule_value(world.env) == expected
+
+
+RULE_CASES = [('{home}/AppData/Local/sinter/pi', '{home}'), ('{home}', '{home}'), ('{other}/pi', '{home}')]
+DRIVE_CASES = [('c:/Users/x/AppData/pi', 'C:/Users/x'), ('C:/Users/x/pi', 'c:/Users/x'), ('D:/pi', 'C:/Users/x'),
+               ('d:/Pi/State', 'C:/Users/x'), ('C:/Users/xy/pi', 'C:/Users/x')]
+
+
+@pytest.mark.parametrize('state, home', RULE_CASES + (DRIVE_CASES if os.name == 'nt' else []))
+def test_the_placeholder_rule_agrees_with_the_gates_rule(tmp_path, monkeypatch, state, home):
+    # sinterlib may not import skills/ code: two implementations of one rule form, pinned equal here
+    fill = {'{home}': (tmp_path / 'home').as_posix(), '{other}': (tmp_path / 'other').as_posix()}
+    for name, text in fill.items():
+        state, home = state.replace(name, text), home.replace(name, text)
+    monkeypatch.setattr(Path, 'home', classmethod(lambda cls: Path(home)))
+    assert placeholders.rule_form(Path(state), Path(home)) == private_runs().pi_state_rule(Path(state))
+
+
+def test_config_reexports_placeholders():
+    assert config.expand is placeholders.expand and config.unexpand is placeholders.unexpand
+    assert config.PATH_PLACEHOLDERS is placeholders.PATH_PLACEHOLDERS
+
+
+def test_unexpand_never_writes_the_rule_placeholder():
+    # expand-only: a rule form is no path, and a pi state at the home folder itself would be `~`
+    assert 'pi_state_rule' not in placeholders.PATH_PLACEHOLDERS
+    values = {'home': 'C:/Users/x', 'pi_state_rule': '~'}
+    assert config.unexpand('Read(~/.claude/x)', values) == 'Read(~/.claude/x)'
+
+
+def test_unexpand_maps_the_expanded_run_folder_line_back_whole_items_only():
+    # T18 review M2: adopt of permissions.deny writes the machine line, never this machine's expanded folder
+    values = {'home': 'C:/Users/x', 'pi_state_rule': '~/AppData/Local/sinter/pi'}
+    line = config.expand(placeholders.RUN_FOLDER_DENY, values)
+    deny = ['Read(~/.claude/.credentials.json)', line, line + ' ', 'X' + line]
+    assert config.unexpand(deny, values) == ['Read(~/.claude/.credentials.json)', placeholders.RUN_FOLDER_DENY,
+                                             line + ' ', 'X' + line]
+    assert placeholders.RUN_FOLDER_DENY == private_runs().RUN_FOLDER_DENY
+
+
+def test_the_settings_legend_explains_the_rule_placeholder():
+    # T18 review M3
+    text = (ROOT / 'INSTALL.md').read_text(encoding='utf-8')
+    assert '`{pi_state_rule}`' in text.split('| Key | Value | Lists | Why |')[0].rsplit('### Settings', 1)[1]
 
 
 def test_linux_machine_list_is_the_sandbox_list_without_the_sandbox():

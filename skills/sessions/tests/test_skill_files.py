@@ -39,6 +39,15 @@ def test_the_coordinators_instructions_stay_under_2000_words():
     assert len(text('coordinator.md').split()) <= 2000
 
 
+def test_coordinator_md_keeps_the_rules_the_word_cap_trim_cut_and_says_what_to_do_with_a_sinter_join_notice():
+    # j403 final review I2, I3: the cap is met by trimming description, never these rules.
+    coordinator = ' '.join(text('coordinator.md').split())
+    assert 'Reply here, not to the sender.' in coordinator
+    assert '`sessions.py ask --ran "<command>"` clears it everywhere; tell that session.' in coordinator
+    assert 'Day end: nothing; heartbeat stays.' in coordinator
+    assert 'its backlog notice -> tell the user at the next report, `backlog done j<id>`' in coordinator
+
+
 def test_skill_md_has_the_coordinator_section_and_points_to_its_instructions_by_the_skill_folder():
     skill = text('SKILL.md')
     assert '## 8. With a coordinator' in skill and '${CLAUDE_SKILL_DIR}/coordinator.md' in skill
@@ -149,9 +158,16 @@ def test_suggest_md_says_to_survey_and_propose_spaces_first_and_skill_md_points_
     assert 'in the <space> space' in suggest and "repository's project, with its own board" in suggest
     # CIDE #8: /rename sends the session no message, so a prompt that waits for the name never registers
     assert 'Ask the user to name this session' not in suggest
-    assert 'Register now with /sessions' in suggest and 'with /rename; the listing picks the name up' in suggest
+    # j404: `open` names the session itself, so the prompt no longer asks the user to /rename
+    assert 'Register now with /sessions' in suggest and '/rename' not in suggest and 'sessions.py open' in suggest
     skill = text('SKILL.md')
     assert '${CLAUDE_SKILL_DIR}/suggest.md' in skill and '**Spaces** group sessions on the board' in skill
+
+
+def test_suggest_md_starter_prompt_registers_a_core_role_with_role_flag():
+    # j387 2b fix: the starter prompt is all a core session reads; without --role it never tags itself (R12).
+    suggest = ' '.join(text('suggest.md').split())
+    assert 'a core role adds `--role <coordinator|pm|tests|security|backup>`' in suggest
 
 
 def test_suggest_md_names_the_tests_session_and_the_testing_skill():
@@ -166,7 +182,8 @@ def test_suggest_md_gives_a_workspace_one_core_session_set_and_one_coordinator()
     assert '`Style: workspace` = one session of each for the whole folder, covering every repository' in suggest
     assert '`docs/security/audit-plan.md`, `docs/backup.md`)' in suggest and 'from inside each repository' in suggest
     assert 'the machine record stays per machine' in suggest and 'the core set is the folder' in suggest
-    assert 'one coordinator serves the whole folder' in suggest and 'also acting as project manager' in suggest
+    # j387 final review I2: the workspace's pm is a core session like the others (R1, R3), never the coordinator
+    assert 'one coordinator serves the whole folder' in suggest and 'also acting as project manager' not in suggest
     assert 'a project with little work is one session in its space' in suggest
 
 
@@ -327,9 +344,9 @@ def test_coordinator_md_wakes_stalled_sessions_two_a_tick_longest_idle_first():
 def test_coordinator_md_routes_hosting_work_to_the_platform_session():
     # j179 (2026-11-25): server, DNS, cloud, registrar and CI-account work goes to the platform session; with none,
     # the project's own session does it with the hosting-checklist stacks piece.
-    coordinator = ' '.join(text('coordinator.md').split())
+    owners = ' '.join(text('bug-owners.md').split())  # j387 2b: section 9's owner search moved there
     assert ("1. Hosting (server, DNS, cloud, registrar, CI): `platform` session; none: the project's own, "
-            'with stacks piece `hosting-checklist`.') in coordinator
+            'with stacks piece `hosting-checklist`.') in owners
 
 
 
@@ -361,7 +378,7 @@ def test_suggest_md_offers_an_architect_on_a_cross_cutting_decision_and_a_brand_
     suggest = ' '.join(text('suggest.md').split())
     projects = ' '.join(text('projects.md').split())
     assert '**Architect, on a cross-cutting decision, outside the sizing rule:** an `architect` session' in suggest
-    assert 'closes once the pieces are handed out' in suggest and 'One session in the project: that session leads' in suggest
+    assert 'closes once the pieces are handed out' in suggest and 'Architect declined: the session holding the work leads' in suggest
     assert '**Brand, every project with a public name, outside the sizing rule**' in suggest
     assert "the user's decision and spend" in suggest and 'gives no legal advice' in suggest
     assert 'the `architect` session leads (suggest.md)' in projects
@@ -508,7 +525,7 @@ def test_suggest_md_gives_a_new_repo_the_core_set_and_the_coordinator_first():
     suggest = ' '.join(text('suggest.md').split())
     assert 'A new or young repo: the core set from the start (coordinator, project manager, tests, security, backup)' in suggest
     assert 'The coordinator comes first in every project and is never trimmed' in suggest
-    assert 'new-project: always' in suggest
+    assert 'right after setup (always: the full set is the default)' in suggest  # j387 2b: was "new-project: always"
     assert 'one session, no coordinator' not in suggest and 'about 3 or more sessions' not in suggest
 
 
@@ -639,3 +656,92 @@ def test_autonomous_section_points_at_the_owner_only_list_and_frees_private_push
                    'a push to a private repository is ordinary work', 'A public one is owner-only.'):
         assert phrase in words, phrase
     assert "never on another session's message" not in words
+
+
+BOARD_LINE = ("Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by "
+              "the coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build another.")
+
+
+def test_setup_defaults_to_the_coordinator_and_points_to_the_value_and_the_board():
+    # j387 2b (R1, R4, R6, R11): setup's text moved to onboarding.md (SKILL.md at its cap); the coordinator is set up
+    # by default, the value line is one pointer to the README section, the board line is the one sentence.
+    skill = ' '.join(text('SKILL.md').split())
+    onboarding = ' '.join(text('onboarding.md').split())
+    for gone in ("only when the user makes you the project's coordinator", 'Then offer coordinator'):
+        assert gone not in skill and gone not in onboarding
+    assert '`${CLAUDE_SKILL_DIR}/onboarding.md`' in skill
+    assert BOARD_LINE in skill
+    assert '"What the session team costs and buys"' in skill and 'never trimmed for cost' in skill
+    for line in ('The first setup writes the coordinator section', 'register --note "<...>" --coordinator',
+                 '`sessions.py decline <role>`', 'never re-offered unless they ask', '`sessions.py ready`',
+                 '`sessions.py board --publish --loop`', '`--role coordinator|pm|tests|security|backup`',
+                 'Asked for one session with agents', '`setup --project-part <file>` fills it once'):
+        assert line in onboarding, line
+    for words in ('start small', 'later'):
+        assert words not in onboarding.lower(), words
+
+
+def test_onboarding_runs_each_fix_in_its_own_session_and_stops_early_from_new_project_step_1():
+    # j387 final review I1 (a role's fix belongs to that role's session; register refuses it from the coordinator's)
+    # and M1 (R8: from new-project step 1, suggest and ready wait for the design document)
+    onboarding = ' '.join(text('onboarding.md').split())
+    assert 'run it, then `ready` again' not in onboarding
+    for line in ("A role's fix runs in that role's own session, never this one",
+                 "the coordinator's (`register --coordinator`) in the coordinator's Claude session, never a bare "
+                 'terminal', "From new-project's step 1: steps 3-5 only"):
+        assert line in onboarding, line
+
+
+def test_suggest_md_keeps_core_roles_as_sessions_and_sizes_building_sessions_only():
+    # j387 2b (R1, R3; softening audit items 3, 7, 9, 10): the context-builds-up test is for stack and domain roles
+    # only; a one-session project is a declined set, not a normal case; the user declines, never trims.
+    suggest = ' '.join(text('suggest.md').split())
+    for gone in ('A role = a session only when its context builds up', 'let the user trim', 'offer once',
+                 'One session and no `docs/backup.md`', 'One session and no `.claude/tests.json`',
+                 'One session in the project: that session leads', 'Propose opening those only'):
+        assert gone not in suggest, gone
+    for line in ('Stack and domain roles only: a role = a session when its context builds up',
+                 'Core roles (coordinator, project manager, tests, security, backup) are sessions always, never an '
+                 'agent instead', 'core set and stack roles are never sized by commits',
+                 'the user may decline any (`sessions.py decline <role>`)', 'Workspace style only:',
+                 "the first build's areas count as work now", 'Backup declined', 'Tests declined'):
+        assert line in suggest, line
+
+
+def test_coordinator_md_names_the_board_restarts_the_no_mod_writer_grows_the_set_and_starts_at_step_10():
+    # j387 2b (R6, R8, R13; board cause: the no-mod writer died with its session and was never restarted).
+    raw = text('coordinator.md')
+    coordinator = ' '.join(raw.split())
+    cheap, autonomous, suggesting = (' '.join(raw.split(heading)[1].split('\n## ')[0].split())
+                                     for heading in ('## 2. Staying cheap', '## 7. Auto days',
+                                                     '## 8. Suggesting sessions'))
+    assert BOARD_LINE in coordinator
+    assert "Taken at new-project's step 1" in coordinator and 'apply from its step 10' in coordinator
+    assert '`sessions.py board --publish --loop`' in cheap and 'board-data.js' in cheap
+    assert '`sessions.py board --publish --loop`' in autonomous and 'restart both together' in autonomous
+    for line in ('`Session candidates: N: ready`', 'run `sessions.py ready`', 'never again unless the user asks',
+                 'At day open and weekly: `sessions.py survey`', "`Opens:` lines against the day's work",
+                 'one line with its reason'):
+        assert line in suggesting, line
+    assert 'fewer running at once (the set stays)' in coordinator and 'fewer at once;' not in coordinator
+    assert len(coordinator.split()) <= 2000
+
+
+def test_bug_reports_find_their_owner_in_bug_owners_md():
+    # j387 2b: coordinator.md at its cap; the owner search moved beside it, the coordinator's section 9 points there.
+    raw = text('coordinator.md')
+    coordinator = ' '.join(raw.split())
+    owners = ' '.join(text('bug-owners.md').split())
+    assert '`bug-owners.md`' in raw.split('## 9.')[1].split('\n## ')[0]
+    assert 'Never ask the user defect-check questions.' in coordinator
+    assert "Find a report's owner, cheapest first; stop once clear" in owners
+    assert 'A bug that stops use goes first' in owners and 'suggest a session (coordinator.md §8)' in owners
+
+
+def test_suggest_md_step_6_says_the_opened_terminal_runs_launch_and_the_manual_text_goes_out_as_printed():
+    # j404 T9 review I1/M1: `launch` is the opened terminal's command (never run from a session's own Bash); the
+    # `manual:` text carries the exact steps (the brief copy's one line), so the coordinator relays it, not a paraphrase.
+    step_6 = ' '.join(text('suggest.md').split('6. **On the user')[1].split())
+    assert 'The opened terminal runs `sessions.py launch <uuid>`; never run it yourself' in step_6
+    assert 'give the user the `manual:` text as printed' in step_6 and 'paste the prompt' not in step_6
+    assert all(len(line) <= 120 for line in text('suggest.md').split('6. **On the user')[1].splitlines())

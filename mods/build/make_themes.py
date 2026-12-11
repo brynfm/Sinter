@@ -1,17 +1,17 @@
 """Sinter, Sinter Light and Sinter Dark, both pages' colour tokens, and Sinter's design system, from one palette by role name.
 
-palette.json: `roles` (role -> a colour per theme), `page` (CSS token -> role; a role per theme; or role + alpha),
+palette.json: `roles` (role -> a colour per theme), `page` (CSS token -> role; role + alpha; or per theme either one),
 `type` (font `stacks`; per theme the `body` stack and `bold` weight), `general` (token -> value, the same in every
 theme: space, font size, radius), `design-system` (name, version, description, `tokens`: the design system's colour
-token -> role or role + alpha).
+token, the same forms as `page`). Each page block also gets `--font`, `--bold`, `--font-mono` and general's `--space-*`.
 A role without a #rrggbb colour for a theme, or one nothing reads, is refused (exit 2, nothing written).
 theme-template.json: the VS Code theme, each colour `{role}` or `{role}aa` (aa = alpha).
 Writes sinter-extension/themes/*.json and, in coordinator/dashboard/style.css, coordinator/roadmap/style.css and
-sinter-extension/extension.ts (its waiting page's style), the text from the begin marker to the end marker.
-Also writes the design system under design-system/sinter/: build/tokens.css, build/design_tokens.py and the manifest
+sinter-extension/waiting.ts (the board view's waiting page style), the text from the begin marker to the end marker.
+Also writes the design system under design-system/sinter/: build/tokens.css (with a light-device block), build/design_tokens.py and the manifest
 design-system.json (hashes of both build files and the fonts, the guidance file names). Version rule: a changed build
 file with the same palette.json design-system.version is refused (exit 2): raise the version, then run.
-Run after changing the palette or the template, then build (extension.js is built from extension.ts); never edit an
+Run after changing the palette or the template, then build (waiting.js is built from waiting.ts); never edit an
 output (guidance/*.md is hand-written, the one exception).
 
     python make_themes.py           write what changed
@@ -36,7 +36,9 @@ THEMES = (
 PAGES = ('coordinator/dashboard/style.css', 'coordinator/roadmap/style.css')
 # The board view's waiting page (no board folder yet, so no style.css to load): the same tokens, inside its style text.
 # It runs no script: the theme is read off the body as VS Code marks it, the same pick as the page's themeForVsCode.
-WAITING = 'sinter-extension/extension.ts'
+WAITING = 'sinter-extension/waiting.ts'
+# The waiting page loads no font file: a family that only ships bundled (never installed) is left out of its stack.
+WAITING_LEAVES_OUT = ('Inter',)
 WAITING_SELECTORS = {'sinter': 'body', 'light': 'body.vscode-light', 'dark': 'body[data-vscode-theme-name="Sinter Dark"]'}
 BEGIN = '/* tokens:begin (generated: make_themes.py) */'
 END = '/* tokens:end */'
@@ -44,7 +46,10 @@ DESIGN_SYSTEM = 'design-system/sinter'
 FONTS = 'sinter-extension/fonts'  # the design system's fonts: ship from here, never copied into design-system/
 # The design system's own selectors (D1): the default theme on :root, each further theme by data-theme.
 DS_SELECTORS = {'sinter': ':root', 'light': '[data-theme="light"]', 'dark': '[data-theme="dark"]'}
-FONT_FACES = (('JetBrainsMono-Regular.ttf', '400'), ('JetBrainsMono-Bold.ttf', '700'))
+DEVICE_LIGHT = ':root:not([data-theme])'  # under @media (prefers-color-scheme: light): no theme picked, a light device
+# (family, file, weight): every face the design system bundles; Inter for reading (j308 P6), JetBrains Mono for labels.
+FONT_FACES = (('JetBrains Mono', 'JetBrainsMono-Regular.ttf', '400'), ('JetBrains Mono', 'JetBrainsMono-Bold.ttf', '700'),
+              ('Inter', 'Inter-Regular.ttf', '400'), ('Inter', 'Inter-SemiBold.ttf', '600'))
 PLACEHOLDER = re.compile(r'\{([a-z]+)\}([0-9a-f]{2})?')
 HEX = re.compile(r'#[0-9a-f]{6}')
 
@@ -85,9 +90,15 @@ def roles_read(template, page: dict) -> set[str]:
         placeholder = PLACEHOLDER.fullmatch(template) if isinstance(template, str) else None
         found = {placeholder.group(1)} if placeholder else set()
     for spec in page.values():
-        named = [value for key, value in spec.items() if key != 'alpha'] if isinstance(spec, dict) else [spec]
-        found.update(role for role in named if isinstance(role, str))
+        found.update(spec_roles(spec))
     return found
+
+
+def spec_roles(spec) -> list[str]:
+    """The roles one token spec names: a role, role + alpha, or per theme either one."""
+    if isinstance(spec, dict):
+        return [role for key, value in spec.items() if key != 'alpha' for role in spec_roles(value)]
+    return [spec] if isinstance(spec, str) else []
 
 
 def theme_text(template: dict, roles: dict, theme: str, name: str, kind: str) -> str:
@@ -101,12 +112,17 @@ def token_value(spec, roles: dict, theme: str, token: str) -> str:
     if isinstance(spec, str):
         return role_colour(roles, spec, theme, where)
     if isinstance(spec, dict) and set(spec) == {'role', 'alpha'}:
+        alpha = spec['alpha']
+        if isinstance(alpha, bool) or not isinstance(alpha, (int, float)) or not 0 <= alpha <= 1:
+            raise Refused(f'{where}: alpha {alpha!r} is not a number from 0 to 1')
         colour = role_colour(roles, spec['role'], theme, where)
         red, green, blue = (int(colour[at:at + 2], 16) for at in (1, 3, 5))
-        return f'rgba({red}, {green}, {blue}, {spec["alpha"]})'
+        return f'rgba({red}, {green}, {blue}, {alpha})'
     if isinstance(spec, dict) and set(spec) == {key for key, *_ in THEMES}:
-        return role_colour(roles, spec[theme], theme, where)
-    raise Refused(f'{where}: a role, a role per theme, or {{"role", "alpha"}}')
+        chosen = spec[theme]  # one level only: a role or role + alpha, never another per-theme object
+        if isinstance(chosen, str) or (isinstance(chosen, dict) and set(chosen) == {'role', 'alpha'}):
+            return token_value(chosen, roles, theme, token)
+    raise Refused(f'{where}: a role, {{"role", "alpha"}}, or per theme either one')
 
 
 def type_tokens(palette: dict, theme: str) -> tuple[str, str]:
@@ -115,15 +131,18 @@ def type_tokens(palette: dict, theme: str) -> tuple[str, str]:
     return typed['stacks'][typed['body'][theme]], typed['bold'][theme]
 
 
-def token_block(palette: dict, selectors: dict | None = None) -> str:
+def token_block(palette: dict, selectors: dict | None = None, leave_out: tuple[str, ...] = ()) -> str:
     """A block, markers included: one rule per theme, the same tokens in each. `selectors`: theme -> selector, else
-    both pages' own."""
+    both pages' own. `leave_out`: font families dropped from --font (the page cannot load them)."""
     rules = []
     for theme, _file, _name, kind, selector in THEMES:
         lines = [f'  {token}: {token_value(spec, palette["roles"], theme, token)};'
                  for token, spec in palette['page'].items()]
         font, bold = type_tokens(palette, theme)
-        lines += [f'  --font: {font};', f'  --bold: {bold};']
+        for family in leave_out:
+            font = font.replace(f'"{family}", ', '')
+        lines += [f'  --font: {font};', f'  --bold: {bold};', f'  --font-mono: {palette["type"]["stacks"]["mono"]};']
+        lines += [f'  {token}: {value};' for token, value in palette['general'].items() if token.startswith('--space-')]
         rules.append('\n'.join([f'{selectors[theme] if selectors else selector} {{', *lines, f'  color-scheme: {kind};', '}']))
     return '\n'.join([BEGIN, *rules, END])
 
@@ -151,12 +170,17 @@ def header(palette: dict) -> str:
 
 
 def tokens_css(palette: dict) -> str:
-    faces = [f'@font-face {{\n  font-family: "JetBrains Mono";\n  src: url("fonts/{file}") format("truetype");\n'
-             f'  font-weight: {weight};\n  font-display: swap;\n}}' for file, weight in FONT_FACES]
-    rules = []
+    faces = [f'@font-face {{\n  font-family: "{family}";\n  src: url("fonts/{file}") format("truetype");\n'
+             f'  font-weight: {weight};\n  font-display: swap;\n}}' for family, file, weight in FONT_FACES]
+    rules, kinds = [], {}
     for theme, _file, _name, kind, _selector in THEMES:
         lines = [f'  {token}: {value};' for token, value in design_tokens(palette, theme).items()]
         rules.append('\n'.join([f'{DS_SELECTORS[theme]} {{', *lines, f'  color-scheme: {kind};', '}']))
+        kinds[theme] = kind
+    # No data-theme set: a light device gets the light tokens, so an adopting page follows the device without script.
+    device = [f'    {token}: {value};' for token, value in design_tokens(palette, 'light').items()]
+    rules.append('\n'.join([f'@media (prefers-color-scheme: light) {{', f'  {DEVICE_LIGHT} {{', *device,
+                             f'    color-scheme: {kinds["light"]};', '  }', '}']))
     return '\n\n'.join([f'/* {header(palette)} */', *faces, *rules]) + '\n'
 
 
@@ -193,7 +217,7 @@ def manifest_text(root: Path, palette: dict, files: dict[str, str], fonts: dict[
         'platforms': {'web': 'build/tokens.css', 'python': 'build/design_tokens.py'},
         'files': files, 'released': system['version'],
         'guidance': [f'guidance/{name}' for name in guidance],
-        'fonts': {'files': fonts, 'licence': 'fonts/OFL.txt'},
+        'fonts': {'files': fonts, 'licence': ['fonts/OFL.txt', 'fonts/Inter-OFL.txt']},  # JetBrains Mono's, Inter's
     }
     return json.dumps(manifest, indent=2) + '\n'
 
@@ -241,7 +265,7 @@ def outputs(root: Path) -> dict[str, str]:
             for theme, file, name, kind, _selector in THEMES}
     block = token_block(palette)
     made.update({page: with_block(css, block, page) for page, css in pages.items()})
-    made[WAITING] = with_block(waiting, token_block(palette, WAITING_SELECTORS), WAITING)
+    made[WAITING] = with_block(waiting, token_block(palette, WAITING_SELECTORS, WAITING_LEAVES_OUT), WAITING)
     # A role nothing reads is a colour nobody will keep in step with the rest: out, or in use.
     named = {**palette['page'], **{f'design-system {token}': spec for token, spec in palette['design-system']['tokens'].items()}}
     spare = sorted(set(palette['roles']) - roles_read(template, named))

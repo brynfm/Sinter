@@ -199,7 +199,7 @@ CLAUDE_VERBS = [
     ['recover-prompt', NAME],
     ['park', NAME, '--reason', 'Waits for the gun'],
     ['plan', 'add', NAME, '--count', '1', '--tasks', 'j1'],
-    ['wait', '--on', NAME, '--job', 'Fit the gun', '--then', 'Test it'],
+    # wait --on: accepted since j397 (test_wait_outside)
     ['key', NAME, 'on'],
     ['close-ask', NAME],  # D7: the mod never closes a Pi row
 ]
@@ -275,8 +275,8 @@ def test_board_waiting_counts_pi_stuck_on_user(board, tmp_path, capsys):
 
 def test_board_sessions_never_hold_pi_id(board, tmp_path):
     """D7 [m12]: the mod's send, nudge, restore and close act on `sessions[]`, the empty tabs and the closed lists:
-    none holds a Pi row, busy, cleared, stuck and with work; `piSessions[]` does. The mod's source reads no
-    `piSessions` (it renders them after b4)."""
+    none holds a Pi row, busy, cleared, stuck and with work; `piSessions[]` does. The mod's source reads
+    `piSessions` only to type it (board.ts) and draw it (dashboard sessions.ts, built app.js): no hook acts on it (j381)."""
     bind(tmp_path, stuck='Which hull?', on='user')
     opened(tmp_path, grants={PI_ROW: pi_grant()})
     state_file(tmp_path, board, seenAt=moment(NOW - timedelta(minutes=5)), busy=True)
@@ -288,4 +288,5 @@ def test_board_sessions_never_hold_pi_id(board, tmp_path):
     scanned = [path for folder in MOD_SOURCE for path in (MOD / folder).rglob('*')
                if path.is_file() and path.suffix in ('.ts', '.js', '.mjs', '.json') and 'node_modules' not in path.parts]
     assert {path.relative_to(MOD).parts[0] for path in scanned} >= {'dashboard', 'hooks'}
-    assert [path.name for path in scanned if 'piSessions' in path.read_text(encoding='utf-8', errors='replace')] == []
+    reads = {path.name for path in scanned if 'piSessions' in path.read_text(encoding='utf-8', errors='replace')}
+    assert reads == {'board.ts', 'sessions.ts', 'app.js'}

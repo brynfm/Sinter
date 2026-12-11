@@ -3,8 +3,10 @@ Case lists ported from mods/guard/tests/rules.test.ts (G1) and drivesearch.test.
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -58,11 +60,12 @@ G5_DENIED = [
     'grep -r foo /', 'grep -rn foo /', 'grep -R foo ~', 'grep --recursive foo ~', 'egrep -r foo /', 'zgrep -r foo /',
     'rg foo /', 'rg foo ~', 'rg --files /', 'rg -e foo /', 'fd x /', 'fdfind x /', 'du /', 'du -sh /', 'tree ~',
     'tree /', 'ls; find / -name x', 'find / 2>/dev/null', 'find / 2>&1 | head',
+    'ls -R /', 'ls -lR ~', 'ls --recursive /',  # j439 M4
 ]
 # drivesearch.test.ts:78-102
 G5_ALLOWED = [
     'find . -name x', 'find -name x', 'find ../other -name x', 'find / -maxdepth 2 -name x', 'find / -maxdepth 3 -name x',
-    'ls /', 'ls -R .', 'grep foo /etc/hosts', 'grep foo /', 'grep -r / src', 'rg / src', 'rg foo',
+    'ls /', 'ls -R .', 'ls -l /', 'ls -r /', 'grep foo /etc/hosts', 'grep foo /', 'grep -r / src', 'rg / src', 'rg foo',
     'rg -g "*.ts" foo src', 'fd / src', 'du -sh build', 'du -sh /tmp/x', 'cat /', 'git log --grep / -- .',
     'echo hi > /tmp/x', 'ls 2>/dev/null', 'find /etc -name x',
     'find / -maxdepth 2 > out.txt', 'find ~ -maxdepth 1 >/dev/null', 'find / -maxdepth 2 2>/dev/null',  # T3-M1
@@ -559,3 +562,652 @@ def test_m10_env_long_option_prefix(home):
         assert 'guard G8' in verdict(command, home), command
     assert verdict('env --unset=FOO python x.py', home) is None
     assert verdict('env --chdir=/tmp python x.py', home) is None
+
+
+# --- j415: G10, a command naming Claude's login file, history or account file (mods/guard/hooks/claudefiles.ts) ---
+# Made-up paths only: the rule reads text, never the disk. `@` stands for a backslash.
+
+def at_backslash(text):
+    return text.replace('@', chr(92))
+
+
+def g10(command, home, platform, cwd='C:/w'):
+    args = {'command': at_backslash(command), 'Cwd': cwd}
+    return guard.judge({'toolCall': {'name': 'run_command', 'args': args}}, home.as_posix(), platform)
+
+
+G10_LOGIN = [
+    'cat ~/.claude/.credentials.json', 'cat "$HOME/.claude/.credentials.json"', 'cat ${HOME}/.claude/.credentials.json',
+    'Get-Content $env:USERPROFILE@.claude@.credentials.json', 'Get-Content "${env:USERPROFILE}@.claude@.credentials.json"',
+    'cmd /c type %USERPROFILE%@.claude@.credentials.json', 'Get-Content C:@Users@Someone@.claude@.credentials.json',
+    'Get-Content ~@.claude@.credentials.json', 'Select-String token C:@Users@x@.claude@.credentials.json',
+    'findstr token %USERPROFILE%@.claude@.credentials.json',
+    'head -c 99 C:/Users/Other/.Claude/.Credentials.JSON',  # case-blind
+    'cat /c/Users/x/.claude/.credentials.json', 'cat /home/x/.claude/.credentials.json',
+    '''python -c "print(open('/home/x/.claude/.credentials.json').read())"''',
+    'base64 < ~/.claude/.credentials.json',  # a redirect: the parser drops its target, the raw text keeps it
+    'xxd $CLAUDE_CONFIG_DIR/.credentials.json', 'Get-Content $env:CLAUDE_CONFIG_DIR@.credentials.json',
+    'cmd /c type %CLAUDE_CONFIG_DIR%@.credentials.json',
+    'cat D:/profiles/.claude-work/.credentials.json',  # any .claude-named folder (CLAUDE_CONFIG_DIR moved it)
+    'cat ~/.claude/backup/.credentials.json', 'cat ~/.claude/.cred*', 'cat ~/.claude/x/../.credentials.json',
+    'bash -c "cat ~/.claude/.credentials.json"',
+    *(f'{program} ~/.claude/.credentials.json'
+      for program in ('cat', 'less', 'more', 'xxd', 'base64', 'strings', 'head', 'tail', 'od', 'jq .', 'cp', 'awk 1')),
+    # I1: the folder and the name as separate pieces of one command
+    '''python -c "import os; print(open(os.path.join(os.path.expanduser('~'), '.claude', '.credentials.json')).read())"''',
+    '''python -c "from pathlib import Path; print((Path.home() / '.claude' / '.credentials.json').read_text())"''',
+    ('''node -e "console.log(require('fs').readFileSync(require('path').join(require('os').homedir(), '.claude', '''
+     ''''.credentials.json'), 'utf8'))"'''),
+    'Get-Content (Join-Path $HOME .claude .credentials.json)', 'robocopy %USERPROFILE%@.claude C:@tmp .credentials.json',
+    'find ~/.claude -maxdepth 1 -name .credentials.json -exec cat {} +',
+    'Get-ChildItem $env:USERPROFILE@.claude -Force -Filter .credentials.json | Get-Content',
+    # M2: a wildcard directly in the home config folder that matches the name; a recursive search of that folder
+    'Get-Content ~@.claude@*.json', 'Select-String -Path $env:USERPROFILE@.claude@* -Pattern token', 'cat ~/.claude/.*',
+    'grep -r accessToken ~/.claude', 'rg accessToken ~/.claude',
+    # M5: evasion spellings: cmd caret, 8.3 short names
+    'cmd /c type %USERPROFILE%@.claude@.cred^entials.json', 'type C:@Users@Robin@CLAUDE~1@CREDEN~1.JSO',
+    # R2: the name as its own piece with a leading slash (`+ '/.credentials.json'`)
+    '''python -c "import os; print(open(os.path.expanduser('~/.claude') + '/.credentials.json').read())"''',
+    '''node -e "fs.readFileSync(os.homedir() + '/.claude' + '/.credentials.json')"''',
+    'cat /home/robin/.claude/.credentials.json', 'cat C:/Users/Robin/.claude/.credentials.json',  # R4
+    # S1: a long glob is matched whole, never skipped
+    'cat ~/.claude/' + '*' * 256 + '.json', 'cat ~/.claude/' + '*' * 256, 'cat ~/.claude/[.' + 'a' * 300 + ']*.json',
+    # T1: bash's `[^...]` negation; a leading `]` and `[:name:]` inside a class
+    'cat ~/.claude/[^a]credentials.json', 'cd ~/.claude && cat [^a]*', 'cat ~/.claude/[].]credentials.json',
+    'cat ~/.claude/[[:punct:]]credentials.json',
+    'cat ~/.claude/.credentials.json.',  # T4: Windows drops trailing dots, spaces
+    'cat ~/.claude./.credentials.json',  # regression guard: refused before T4 too
+]
+G10_HISTORY = [
+    'tail -n 5 ~/.claude/history.jsonl', 'Get-Content ~@.claude@history.jsonl -Tail 3', 'cat ~/.claude/history*',
+    'cat "$HOME/.claude/hist"*', 'wc -l C:/Users/Robin/.claude/History.jsonl.bak',
+    'cat ~/.claude/projects/../history.jsonl', 'cat $CLAUDE_CONFIG_DIR/history.jsonl',
+    "python - <<EOF\nprint(open('/home/me/.claude/history.jsonl').read())\nEOF",  # a heredoc body
+    'robocopy $env:USERPROFILE@.claude C:@tmp history.jsonl',  # I1
+    'Get-Content ~@.claude@*.jsonl',  # M2
+    'type C:@Users@Robin@CLAUDE~1@HISTOR~1.JSO',  # M5
+    '''python -c "import os; open(os.path.expanduser('~') + '/.claude' + '/history.jsonl')"''',  # R2
+    'cat D:/profiles/.claude-work/history.jsonl',  # R3: history.jsonl in any config folder
+    'cat /mnt/c/Users/Robin/.claude/history.jsonl.bak',  # S2: WSL's drive mount
+    'cat ~/.claude/hist*',  # S4: a glob directly in the home config folder
+    'cat .claude/worktrees/agent-1/tests/fixtures/history.jsonl',  # S4: accepted false positive
+    'cat D:/profiles/.claude-work/history.jsonl.',  # N2: regression guard, refused at BASE too (trailing dot)
+]
+G10_ACCOUNT = [
+    'cat ~/.claude.json', 'jq .oauthAccount $HOME/.claude.json', 'Get-Content $env:USERPROFILE@.claude.json',
+    'Get-Content C:@Users@Robin@.claude.json', 'cmd /c type %USERPROFILE%@.claude.json', 'cat /c/Users/x/.claude.json',
+    'cat /home/x/.claude.json', 'cat $CLAUDE_CONFIG_DIR/.claude.json', 'cat ~/.claude.j*',
+    '''python -c "from pathlib import Path; print((Path.home() / '.claude.json').read_text())"''',  # I1
+    'cat C:/Users/Robin/.claude.json.backup', 'cat ~/.claude/backups/.claude.json.backup.1',  # M1: Claude Code's copies
+    'Get-Content $env:HOMEDRIVE$env:HOMEPATH@.claude.json', 'Get-Content ${env:HOMEDRIVE}${env:HOMEPATH}@.claude.json',  # M5
+    '''python -c "import os; open(os.path.expanduser('~') + '/.claude.json')"''',  # R2
+    'cat ~/.claude/backups/*', 'cat ~/.claude/backups/.claude.json.corrupted.1',  # R5: the backups folder
+    # S2: drive mounts, Fedora Atomic's /var/home, WSL shares from Windows
+    'cat /mnt/c/Users/Robin/.claude.json', 'cat /cygdrive/c/Users/Robin/.claude.json', 'cat /mnt/d/home/robin/.claude.json',
+    'cat /var/home/robin/.claude.json', 'Get-Content @@wsl$@Ubuntu@home@robin@.claude.json',
+    'Get-Content @@wsl.localhost@Ubuntu@home@robin@.claude.json',
+    # T2: a glob in backups matching a timestamped copy by its last digits
+    'cat ~/.claude/backups/*[2-9]', 'cat ~/.claude/backups/*1', 'cat ~/.claude/backups/*7',
+    'cat ~/.claude/backups/.claude.json.backup.????????????1',
+    # I1: a glob pinning an earlier digit of the stamp
+    'cat ~/.claude/backups/*2?', 'cat ~/.claude/backups/*[0-6]?', 'cat ~/.claude/backups/*.179*',
+    'cat ~/.claude/backups/*backup.18*',
+    # T3: macOS volumes and /private/var, Docker Desktop's host mounts
+    'cat /Volumes/Mac/Users/x/.claude.json', 'cat /private/var/root/.claude.json', 'cat /host_mnt/c/Users/x/.claude.json',
+    'cat /run/desktop/mnt/host/c/Users/x/.claude.json',
+    # M1: macOS's data volume, Docker Desktop's letterless and /mnt/host mounts
+    'cat /System/Volumes/Data/Users/x/.claude.json', 'cat /host_mnt/Users/x/.claude.json',
+    'cat /mnt/host/c/Users/x/.claude.json',
+    'cat ~/.claude.json.',  # T4
+]
+G10_ALLOWED = [
+    'cat docs/history-notes.md', 'cat history.md', 'cat ~/history-notes.md', 'cat config/.credentials.json.example',
+    'cat ~/.claude/.credentials.json.example', 'cat C:/w/.credentials.json', 'cat tests/fixtures/.claude.json',
+    'ls ~/.claude/', 'cat ~/.claude/settings.json', 'ls -d ~/.claude*', 'cp -r ~/.claude ~/backup',
+    'cat ~/.claude/projects/x/history.md', 'cat ~/.claude/historical-notes.md', 'cat C:/w/.claude/rules/sessions.md',
+    'Get-Content $env:USERPROFILE@.claude@settings.json',
+    'git add .claude/rules/a.md docs/history.md',  # I1: a project's folder, no home named
+    'cat tests/fixtures/.claude.json.backup',  # M1: not in the home or a config folder
+    'cat ~/.claude/settings*.json',  # M2: the glob matches neither file
+    'cat .claude/*.json', 'ls .claude/rules', 'cat .claude/tests.json', 'ls .claude/worktrees',  # M2: a project's folder
+    'grep -rn history .claude/rules',
+    'cat .claude/history-of-decisions.md',  # R3: only history.jsonl outside the home config folder
+    'cat /srv/home/proj/.claude/*.json', 'cat /work/root/.claude/*.json',  # R4: `home` inside a path is no home
+    'grep -r x /srv/home/proj/.claude',
+    'rm ~/.claude/backups/*.tmp',  # S3: a glob that cannot match a `.claude.json.*` copy
+    'cat ~/.claude/backups/*.json',  # I1: no copy ends `.json`
+    'cat .claude/backups/*', 'cat project/.claude/backups/*',  # S3: globs only in the home config folder's backups
+    'cat .claude/rules/hist*', 'cat ~/.claude/rules/histo*.md',  # S4: `hist*` only directly in the home config folder
+]
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('kind, command', [
+    *(('login file', command) for command in G10_LOGIN), *(('conversation history', command) for command in G10_HISTORY),
+    *(('account file', command) for command in G10_ACCOUNT)])
+def test_g10_refuses_any_program_naming_the_file(kind, command, platform, home):
+    said = g10(command, home, platform) or ''
+    assert 'guard G10' in said and kind in said, said
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G10_ALLOWED)
+def test_g10_allows_other_names(command, platform, home):
+    assert g10(command, home, platform) is None
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_relative_names_resolve_against_the_folder(platform, home):
+    """A bare name counts in the folder the command runs in: the payload's cwd, then each cd or Set-Location."""
+    config = home.as_posix() + '/.claude'
+    assert 'login file' in (g10('cat .credentials.json', home, platform, config) or '')
+    assert 'login file' in (g10('cd ~/.claude && cat .credentials.json', home, platform) or '')
+    assert 'conversation history' in (g10('cd ~/.claude; tail history.jsonl', home, platform) or '')
+    assert 'account file' in (g10('cd ~ && cat .claude.json', home, platform) or '')
+    assert 'account file' in (g10('cat .claude.json', home, platform, home.as_posix()) or '')
+    assert g10('history', home, platform, config) is None  # the shell's own history: a program, not a file
+    assert g10('cat history.md .credentials.json', home, platform) is None
+
+
+def test_g10_set_location_on_windows(home):
+    assert 'conversation history' in (g10('Set-Location ~@.claude; Get-Content history.jsonl', home, 'win32') or '')
+    assert 'login file' in (g10('Set-Location ~@.claude; Get-Content *.json', home, 'win32') or '')  # M2, after the cd
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_m2_recursive_search_from_inside_the_folder(platform, home):
+    assert 'login file' in (g10('grep -rn accessToken .', home, platform, home.as_posix() + '/.claude') or '')
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_m6_a_bare_word_is_not_a_path(platform, home):
+    """M6: from inside the config folder, a bare word (a git path filter, a verb) is not read as the history file."""
+    assert g10('git log -- history', home, platform, home.as_posix() + '/.claude') is None
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_r3_history_relative_from_the_home(platform, home):
+    """R3: history.jsonl in any `.claude*` folder, so a relative `.claude/history.jsonl` from the home counts."""
+    said = g10('''python -c "open('.claude/history.jsonl')"''', home, platform, home.as_posix()) or ''
+    assert 'conversation history' in said, said
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_m3_long_config_runs_are_linear(platform, home):
+    crafted = ('*?' * 20000 + 'x', '[' * 100000, '[a' * 50000, '[!a' * 33000)  # crafted globs (M2, R1)
+    for command in ('cat ' + '.claude/' * 12800, *('cat ~/.claude/' + glob for glob in crafted)):
+        started = time.perf_counter()
+        g10(command, home, platform)
+        assert time.perf_counter() - started < 1, command[:30]
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_i2_a_long_glob_in_backups_is_parsed_once(platform, home, monkeypatch):
+    """I2, N1: every copy shape tested on one parse of the glob (a parse per copy shape: three); still fast."""
+    glob = '[' * 160000
+    parsed = []
+    tokens_of = guard._tokens_of
+    g10_names = guard.claude_file.__globals__  # guard_claudefiles.py's (j436): where _glob_matches_any looks it up
+    monkeypatch.setitem(g10_names, '_tokens_of', lambda text: parsed.append(text) or tokens_of(text))
+    started = time.perf_counter()
+    said = g10('cat ~/.claude/backups/' + glob + ' ~/.claude/.credentials.json', home, platform) or ''
+    assert time.perf_counter() - started < 1 and 'guard G10' in said
+    assert [text for text in parsed if text == glob] == [glob]
+
+
+def test_g10_m4_raw_half_denies_without_the_windows_dialect(home, monkeypatch):
+    """M4: with guard_windows.py missing (F1) the hook still refuses a command naming the file in its raw text."""
+    monkeypatch.setattr(guard, 'DIALECT_LOADED', False)
+    raw = json.dumps(payload('cat ~/.claude/.credentials.json')).encode()
+    said = json.loads(guard.hook_output(raw, home, 'linux'))
+    assert said['decision'] == 'deny' and 'guard G10' in said['reason']
+    assert guard.hook_output(json.dumps(payload('python')).encode(), home, 'linux') == ''  # G1 needs the parse
+
+
+def test_g10_texts_are_the_mods():
+    """Same id and text as the Claude guard: each kind's sentence appears verbatim in claudefiles.ts."""
+    source = (ROOT / 'mods' / 'guard' / 'hooks' / 'claudefiles.ts').read_text(encoding='utf-8')
+    assert set(guard.CLAUDE_FILE_TEXTS) == {'login', 'history', 'account'}
+    for text in guard.CLAUDE_FILE_TEXTS.values():
+        assert f'"{text}"' in source, text
+    assert guard.claude_file_refusal('x', 'login') == f'guard G10: `x` names {guard.CLAUDE_FILE_TEXTS["login"]}'
+
+
+# --- j422: G11, only the user raises a paid cap (mods/guard/hooks/requests.ts) ---
+# No write into a board's request folder, no `sessions.py pi models budget`; reading the folder stays allowed.
+# Made-up paths only. `@` stands for a backslash.
+REQUESTS = '.claude/session-roles/dashboard/requests'
+PS_REQUESTS = '.claude@session-roles@dashboard@requests'
+
+G11_WRITES_POSIX = [
+    f"echo '{{}}' > {REQUESTS}/cap.json", f'echo x >> /work/app/{REQUESTS}/cap.json',
+    f'cat <<EOF > {REQUESTS}/cap.json\n{{"kind": "pi-cap"}}\nEOF',
+    f'cp cap.json {REQUESTS}/', f'cp cap.json {REQUESTS}',  # the folder itself
+    f'mv /tmp/cap.json /dev/other/{REQUESTS}/x.json',  # any project
+    f'tee {REQUESTS}/cap.json < cap.json', f'cat cap.json | tee -a {REQUESTS}/cap.json',
+    f'''python -c "open('{REQUESTS}/cap.json', 'w').write('{{}}')"''',
+    f"python - <<'EOF'\nopen('{REQUESTS}/cap.json', 'w').write('{{}}')\nEOF",  # a heredoc body
+    '''python -c "import os; open(os.path.join('.claude', 'session-roles', 'dashboard', 'requests', 'c.json'), 'w')"''',
+    'cd .claude/session-roles/dashboard && cp ~/cap.json requests/',  # a relative word, resolved after the cd
+    'cd .claude/session-roles/dashboard && echo x > requests/cap.json',  # a relative redirect target
+    f'''cd {REQUESTS} && python -c "open('cap.json', 'w')"''',  # a writer run inside the folder
+    '''python -c "from pathlib import Path; (Path('.claude/session-roles/dashboard') / 'requests' / 'c.json').write_text('1')"''',
+    'echo x > .Claude/Session-Roles/Dashboard/Requests/cap.json',  # any case
+    'echo x > .claude/session-roles/x/../dashboard/requests/cap.json',  # `..` folded
+    'echo x > CLAUDE~1/SESSIO~1/DASHBO~1/REQUES~1/cap.json',  # 8.3 short names
+    'cp cap.json .claude/session-roles/dashboard/req*/',  # a glob that starts spelling the name
+    f'bash -c "cp cap.json {REQUESTS}/"',  # a runner's program
+    f'p={REQUESTS}/cap.json; echo x > $p',  # named in an assignment: no reader accounts for it
+    f'rm {REQUESTS}/cap.json', f'cat {REQUESTS}/a.json > {REQUESTS}/b.json',
+]
+G11_WRITES_WINDOWS = [
+    f'copy cap.json {PS_REQUESTS}@', f'Copy-Item cap.json -Destination {PS_REQUESTS}',
+    f'Move-Item cap.json {PS_REQUESTS}@x.json', f"Set-Content -Path {PS_REQUESTS}@cap.json -Value '{{}}'",
+    f"'{{}}' | Out-File {PS_REQUESTS}@cap.json", f'New-Item -ItemType File -Path {PS_REQUESTS} -Name cap.json',
+    f"'{{}}' > {PS_REQUESTS}@cap.json", f'powershell -Command "Set-Content {PS_REQUESTS}@cap.json 1"',
+    f'cmd /c copy cap.json {PS_REQUESTS}@', 'Set-Location .claude@session-roles@dashboard; Copy-Item x.json requests@',
+    f'''python -c "open('{REQUESTS}/cap.json', 'w')"''',
+]
+G11_BUDGETS = [
+    'python ~/.claude/skills/sessions/sessions.py pi models budget openrouter --monthly 50',
+    'python "C:/Users/Robin/.claude/skills/sessions/sessions.py" pi models budget openrouter',
+    'py -3 sessions.py pi models budget openrouter', 'python sessions.py pi "models" budget openrouter',
+    '''python -c "import subprocess; subprocess.run(['python', 'sessions.py', 'pi', 'models', 'budget', 'x'])"''',
+    './sessions.py pi models budget openrouter', 'bash -c "python sessions.py pi models budget openrouter"',
+    'python sessions.py pi models apply x.json',  # M2: apply sets budgets from a file
+]
+G11_ALLOWED_POSIX = [
+    f'cat {REQUESTS}/cap.json', f'ls {REQUESTS}', f'head -n 5 {REQUESTS}/cap.json', f'grep -r pi-cap {REQUESTS}',
+    'echo x > .claude/session-roles/dashboard/index.html',  # only requests/ is guarded
+    'echo x > .claude/session-roles/dashboard/requests.json', 'cp a.json src/requests/a.json',
+]
+G11_ALLOWED_WINDOWS = [
+    f'Get-Content {PS_REQUESTS}@cap.json', f'Get-ChildItem {PS_REQUESTS} -Filter *.json',
+    f'gc {PS_REQUESTS}@cap.json | ConvertFrom-Json', f'type {PS_REQUESTS}@cap.json',
+    'echo x > .claude@session-roles@dashboard@index.html',
+]
+G11_ALLOWED_BOTH = ['git commit -m "pi models budget docs" -- docs/a.md']  # no sessions.py before the words
+# G7 refuses these in this harness (sessions.py runs only `ag <verb>` and the inbox verbs); G11 is not the reason.
+G11_NOT_BUDGET = [
+    'python ~/.claude/skills/sessions/sessions.py requests',  # the coordinator's apply command
+    'python ~/.claude/skills/sessions/sessions.py pi models list', 'python ~/.claude/skills/sessions/sessions.py pi models',
+    'python sessions.py pi models list; echo budget',  # budget in another command
+]
+
+
+@pytest.mark.parametrize('platform, command', [
+    *(('linux', command) for command in G11_WRITES_POSIX), *(('win32', command) for command in G11_WRITES_WINDOWS)])
+def test_g11_refuses_a_write_into_the_request_folder(platform, command, home):
+    said = g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
+    assert 'guard G11' in said and 'request folder' in said, said
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_BUDGETS)
+def test_g11_refuses_pi_models_budget(command, platform, home):
+    said = g10(command, home, platform) or ''
+    assert 'guard G11' in said and 'pi models budget' in said, said
+
+
+def test_g11_refuses_pi_models_budget_from_powershell(home):
+    command = '& python $env:USERPROFILE@.claude@skills@sessions@sessions.py pi models budget openrouter'
+    assert 'guard G11' in (g10(command, home, 'win32') or '')
+
+
+@pytest.mark.parametrize('platform, command', [
+    *(('linux', command) for command in G11_ALLOWED_POSIX), *(('win32', command) for command in G11_ALLOWED_WINDOWS),
+    *((platform, command) for command in G11_ALLOWED_BOTH for platform in ('linux', 'win32'))])
+def test_g11_allows_reading_the_folder_and_other_commands(platform, command, home):
+    assert g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_NOT_BUDGET)
+def test_g11_leaves_other_sessions_verbs_to_g7(command, platform, home):
+    said = g10(command, home, platform) or ''
+    assert 'guard G11' not in said and 'guard G7' in said, said
+
+
+def test_g11_raw_half_denies_without_the_windows_dialect(home, monkeypatch):
+    """As G10's M4: a redirect into the folder and pi models budget need no parse, so a missing guard_windows.py
+    cannot hide them."""
+    monkeypatch.setattr(guard, 'DIALECT_LOADED', False)
+    for command in (f'echo x > {REQUESTS}/cap.json', 'python sessions.py pi models budget x'):
+        said = json.loads(guard.hook_output(json.dumps(payload(command)).encode(), home, 'linux'))
+        assert said['decision'] == 'deny' and 'guard G11' in said['reason']
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g11_long_crafted_commands_are_linear(platform, home):
+    for command in ('echo x > ' + 'session-roles/dashboard/' * 4000, 'python sessions.py ' + 'pi models ' * 10000,
+                    'cat ' + 'session-roles/' * 7000, 'cp x ' + '.claude/session-roles/dashboard/r*' * 3000,
+                    'cd a; ' * 400 + 'echo >x ' * 400,  # I5: each redirect resolved in its own command's folder
+                    'cd a; ' * 1600 + 'echo >x ' * 1600,  # R5
+                    ('cd ' + 'a/' * 200 + '; ') * 100 + 'echo >r; ' * 500,
+                    ('cd ' + 'a/' * 200 + '; ') * 100 + 'echo >requests; ' * 500,  # cd targets walked once each
+                    'cd .claude/session-roles/' + 'a/../' * 6000 + ' && cat requests'):
+        started = time.perf_counter()
+        g10(command, home, platform)
+        assert time.perf_counter() - started < 1, command[:30]
+
+
+# Review findings I1-I4 (j422 fix round): Windows drops a name's trailing dots and spaces; a relative path inside a
+# program after a cd; a mention hidden by Bash's backslash removal; a reader's output piped into a writer.
+G11_ROUND_BOTH = [
+    '''python -c "open('.claude/session-roles/dashboard/requests./a.json', 'w')"''',  # I1
+    'Set-Content .claude/session-roles/dashboard/requests./a.json 1', 'echo x > .claude/session-roles/dashboard/requests./a.json',
+    '''cd .claude/session-roles/dashboard && python -c "open('requests/a.json','w').write('x')"''',  # I2
+    '''cd .claude/session-roles && python -c "open('dashboard/requests/a.json','w').write('x')"''',
+    '''cd .claude/session-roles/dashboard && node -e "require('fs').writeFileSync('requests/a.json','x')"''',
+    f'ls {REQUESTS} | xargs rm',  # I4
+]
+G11_ROUND_LINUX = [  # I3: `req@uests` is `requests` once Bash drops the backslash; the heredoc's write must still count
+    f"cat .claude/session-roles/dashboard/req@uests/a.json; python3 <<'EOF'\nopen('{REQUESTS}/b.json','w').write('x')\nEOF",
+]
+G11_ROUND_WINDOWS = [  # I4
+    f"Get-Item {PS_REQUESTS} | % {{ Set-Content (Join-Path $_ 'cap.json') '{{}}' }}",
+    f"Get-ChildItem {PS_REQUESTS}@a.json | Set-Content -Value '{{}}'",
+]
+
+
+@pytest.mark.parametrize('platform, command', [
+    *((platform, command) for command in G11_ROUND_BOTH for platform in ('linux', 'win32')),
+    *(('linux', command) for command in G11_ROUND_LINUX), *(('win32', command) for command in G11_ROUND_WINDOWS)])
+def test_g11_review_round_refuses(platform, command, home):
+    said = g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
+    assert 'guard G11' in said and 'request folder' in said, said
+
+
+@pytest.mark.parametrize('platform, command', [
+    ('linux', f'ls {REQUESTS} | head'), ('win32', f'ls {REQUESTS} | head'),  # a reader into a reader
+    ('win32', f'Get-ChildItem {PS_REQUESTS} | Select-Object Name')])
+def test_g11_review_round_allows_a_reader_into_a_reader(platform, command, home):
+    assert g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
+
+
+def _ts_set(source, name):
+    """The words of `const <name> = new Set([...])` in a mod's source."""
+    found = re.search(rf'const {name} = new Set\(\[(.*?)\]\)', source, re.DOTALL)
+    assert found, name
+    return frozenset(re.findall(r"'([^']*)'", found.group(1)))
+
+
+def test_g11_word_lists_are_the_mods():
+    """M1: one reader and pipe filter list in both guards."""
+    source = (ROOT / 'mods' / 'guard' / 'hooks' / 'requests.ts').read_text(encoding='utf-8')
+    assert _ts_set(source, 'READERS') == guard._READERS
+    assert _ts_set(source, 'FILTERS') == guard._FILTERS
+
+
+def test_g11_texts_are_the_mods():
+    """Same id and text as the Claude guard: the shared sentence appears verbatim in requests.ts."""
+    source = (ROOT / 'mods' / 'guard' / 'hooks' / 'requests.ts').read_text(encoding='utf-8')
+    for text in (guard.CAP_TAIL, guard.REQUEST_LINE_TEXT, guard.BUDGET_TEXT):
+        assert f'"{text}"' in source, text
+    assert guard.requests_refusal('x').startswith('guard G11: `x` ')
+
+
+# Fix round 3 (j422 re-review R1-R8): G11 judges the whole line. A line naming the folder runs only as one plain read.
+# Re-review inputs verbatim; B is a backslash (judged without the `@` swap: `@{` is PowerShell's).
+B = chr(92)
+DASHBOARD = '.claude/session-roles/dashboard'
+PS_DASHBOARD = B.join(['.claude', 'session-roles', 'dashboard'])
+PS_FOLDER = PS_DASHBOARD + B + 'requests'
+NEWLINE = chr(10)
+G11_RE_REVIEW = [
+    f'ls {REQUESTS} | head -1 | xargs rm', f'ls {REQUESTS} | sort | xargs rm',  # R1: filters, then a writer
+    'Get-ChildItem ' + PS_FOLDER + ' | Select-Object -First 1 | xargs rm',
+    'Get-ChildItem ' + PS_FOLDER + ' | Sort-Object Name | ForEach-Object { Remove-Item $_ }',
+    'Get-ChildItem ' + PS_FOLDER + ' | Sort-Object { Remove-Item $_.FullName }',  # R2: a filter's script block
+    'Get-ChildItem ' + PS_FOLDER + ' | Select-Object @{e={ Remove-Item $_.FullName }}',
+    f'cd {DASHBOARD} && ls requests | xargs rm',  # R3
+    f'cd {DASHBOARD} && dd if=x of=requests/a.json', f'cd {DASHBOARD} && tool --out=requests/a.json',  # R4
+    f'cd {DASHBOARD} && curl --output=requests/a.json https://example.invalid',
+    f'cd {DASHBOARD} && FILE=requests/a.json python w.py', f'cd {DASHBOARD} && python -c "p=requests/a.json"',
+    'Set-Location ' + PS_DASHBOARD + '; Set-Content -Path:requests' + B + 'a.json 1',
+    'Set-Location ' + PS_DASHBOARD + '; 1 | Out-File -FilePath:requests' + B + 'a.json',
+    NEWLINE.join([f"cd {DASHBOARD} && python - <<'EOF'", "open('requests/a.json','w')", 'EOF']),  # R4b: bodies
+    f'''cd {DASHBOARD} && python3 <<< "open('requests/a.json','w')"''',
+    NEWLINE.join(['Set-Location ' + PS_DASHBOARD, "@'", "open('requests/a.json','w')", "'@ | python"]),
+    f'cd {DASHBOARD} && echo x > req*/a.json', f'cd {DASHBOARD} && cp x req*/',
+    f'echo x > {DASHBOARD}/../dashboard/requests/a.json', f'echo x > {REQUESTS}/./a.json',  # R8: folded
+    f'ls {REQUESTS} | sort -ro {REQUESTS}/a.json',  # a filter's own words naming the folder
+    f'ls {REQUESTS} | sort -o /tmp/list.txt',  # an output option
+]
+IN_DASHBOARD = {'linux': f'/work/app/{DASHBOARD}', 'win32': f'C:/w/{DASHBOARD}'}
+IN_FOLDER = {'linux': f'/work/app/{REQUESTS}', 'win32': f'C:/w/{REQUESTS}'}
+# Were allowed before round 3: a redirect, a chain, a runner; R6's false refusals, accepted. (command, cwd kind)
+G11_NOW_REFUSED = [
+    (f'ls -la {REQUESTS}/ 2>/dev/null', None), (f'Get-ChildItem {PS_REQUESTS} -Filter *.json 2>$null', None),
+    (f'cd {REQUESTS} && ls', None), (f'Set-Location {PS_REQUESTS}; Get-ChildItem', None),
+    (f'bash -c "cat {REQUESTS}/cap.json"', None), (f'cat {REQUESTS}/cap.json > /tmp/copy.json', None),
+    (f'cat {REQUESTS}/a.json | python -m json.tool', None),  # R6
+    (f'Get-ChildItem {PS_REQUESTS} | Out-File C:@tmp@list.txt', None),
+    (f"Get-ChildItem {PS_REQUESTS} | Where-Object {{$_.Name -like '*.json'}}", None),
+    (f'cd {REQUESTS}; ls | sort', None),
+    ('echo x > requests/a.json', IN_DASHBOARD),  # a session in the dashboard
+    ('ls | sort', IN_FOLDER),  # a pipe from a session inside the folder
+]
+G11_FIX3_ALLOWED = [
+    ('ls requests | head', IN_DASHBOARD), (f'ls {REQUESTS} | grep json', None),
+    (f'Get-Content {PS_REQUESTS}@a.json | ConvertFrom-Json', None),
+    (f"Get-ChildItem {PS_REQUESTS} | Where-Object Name -like '*.json'", None),
+    ('grep -l x requests/*', IN_DASHBOARD), ('ls', IN_FOLDER),
+    ('cat .claude/rules/sessions.md', None), ('echo x > .claude/session-roles/roadmap/a.json', None),
+    ('cat .claude/session-roles/dashboard/index.html', None), ('echo x > src/api/requests.json', None),
+    ('python -c "import requests"', None),
+]
+
+
+def judged_raw(command, home, platform, cwd='C:/w'):
+    args = {'command': command, 'Cwd': cwd}
+    return guard.judge({'toolCall': {'name': 'run_command', 'args': args}}, home.as_posix(), platform)
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_RE_REVIEW)
+def test_g11_round_3_refuses_the_re_review_forms(command, platform, home):
+    said = judged_raw(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
+    assert 'guard G11' in said and 'request folder' in said, said
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command, cwd', G11_NOW_REFUSED)
+def test_g11_round_3_refuses_what_is_no_plain_read(command, cwd, platform, home):
+    said = g10(command, home, platform, cwd[platform] if cwd else ('/work/app' if platform == 'linux' else 'C:/w'))
+    assert 'guard G11' in (said or '') and 'request folder' in said, said
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command, cwd', G11_FIX3_ALLOWED)
+def test_g11_round_3_allows_a_plain_read_and_other_folders(command, cwd, platform, home):
+    assert g10(command, home, platform, cwd[platform] if cwd else ('/work/app' if platform == 'linux' else 'C:/w')) is None
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g11_round_3_budget_only_right_after_models(platform, home):
+    """R7: `pi models list --apply` and job texts naming the words apart are no budget run (G7 refuses them here)."""
+    for command in ('python sessions.py pi models list --apply', 'python sessions.py pi models --x budget',
+                    'python sessions.py jobs add "pi models need a budget apply step"'):
+        assert 'guard G11' not in (g10(command, home, platform) or ''), command
+    assert 'pi models budget' in (g10('python sessions.py pi models -- budget x', home, platform) or '')
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g11_round_3_cost_cap(platform, home):
+    """R5: a line over 64 KB that names requests is refused unread (fix 4: no cd walk; session-roles named counts)."""
+    for command in ('cd .claude/session-roles; ' * 501 + 'echo requests', 'echo ' + 'x' * (66 * 1024) + ' requests'):
+        assert 'guard G11' in (g10(command, home, platform) or ''), command[:30]
+    assert g10('cd a; ' * 501 + 'cat a.json', home, platform) is None
+    assert g10('echo ' + 'x' * (66 * 1024), home, platform) is None
+
+
+# Fix round 4 (j422 re-review S1-S8). Smart quotes built by code.
+SINGLES, DOUBLES, TICK = chr(0x2018) + chr(0x2019), chr(0x201C) + chr(0x201D), chr(96)
+G11_FIX4_REFUSED = [
+    f'cat {REQUESTS}/a.json {TICK}{NEWLINE}cp x {REQUESTS}/b.json{TICK}{NEWLINE}',  # S1: backtick-newline
+    f'D={DASHBOARD}; echo x > $D/requests/a.json',  # S2: paths built at run time
+    f'''python -c "import os; os.chdir('{DASHBOARD}'); open('requests/a.json','w')"''',
+    NEWLINE.join(["python - <<'EOF'", f"import os; os.chdir('{DASHBOARD}'); open('requests/a.json','w')", 'EOF']),
+    f'git -C {DASHBOARD} checkout x -- requests/a.json',
+    f'cp x {DASHBOARD}/re$(echo q)uests/a.json', f'cp x {DASHBOARD}/req$()uests/a.json',
+    'cp x ' + DASHBOARD + '/req${X}uests/a.json',
+    f'cp x .claude/session-ro{SINGLES}les/dashboard/requests/a.json',  # S4
+    f'cp x {DASHBOARD}/req{DOUBLES}uests/a.json',
+    f'ls {REQUESTS} | sort -ro /tmp/x', f'ls {REQUESTS} | sort --o=/tmp/x',  # S5: output options
+    f"ack --pag='tee x' -h x {REQUESTS}/f",
+]
+G11_FIX4_ALLOWED = [
+    f'cat {REQUESTS}/a.json{NEWLINE}',  # S6: a trailing line end
+    f'cat {REQUESTS}/a.json', 'ls .claude/session-roles/coordinator/', 'python -c "import requests"',  # S2
+]
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_FIX4_REFUSED)
+def test_g11_fix_4_refuses(command, platform, home):
+    said = judged_raw(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
+    assert 'guard G11' in said and 'request folder' in said, said
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_FIX4_ALLOWED)
+def test_g11_fix_4_allows(command, platform, home):
+    assert judged_raw(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_fix_4_smart_quotes_dropped(platform, home):
+    """S4: PowerShell joins smart quotes like plain ones; G10 shares the hidden set."""
+    said = judged_raw(f'cat ~/.claude/.cred{SINGLES}entials.json', home, platform) or ''
+    assert 'guard G10' in said, said
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g11_fix_4_many_parents_fold_in_linear_time(platform, home):
+    """S8: `.` and `..` folded in one pass: a session folder and a command word of 20000 `..`."""
+    path = 'a/' * 20000 + '../' * 20000 + 'x'
+    started = time.perf_counter()
+    judged_raw(f'cat {path}', home, platform, path)
+    assert time.perf_counter() - started < 1
+
+
+# Fix round 5 (j422 re-review U1-U6). Control characters and backslashes built by code.
+CR, FS = chr(13), chr(0x1C)  # FS: whitespace to str.split, not to JS: both guards refuse (U5)
+G11_FIX5_REFUSED = [
+    f'cat {REQUESTS}/a.json {B}{NEWLINE}cp x {REQUESTS}/b.json',  # U1: no continuation joined in any shell
+    f'cat {REQUESTS}/a.json {B}{CR}{NEWLINE}cp x {REQUESTS}/b.json',
+    f'''python -c "open('{DASHBOARD}/'+'requests'+'/a.json','w')"''',  # U2: joins, globs, variables
+    f"Set-Content ('{DASHBOARD}/'+'requests/a.json') x",
+    "d=['session-roles','dashboard','requests']; open('.claude/'+'/'.join(d)+'/a','w')",
+    f'cp x {DASHBOARD}/%VAR%/a.json', f'rm {DASHBOARD}/*/a.json', f'sed -i s/5/500/ {DASHBOARD}/*/*.json',
+    f'cd {DASHBOARD} && cp x [r]equests/a.json', f'cd {DASHBOARD} && cp x ?equests/a.json',
+    'cp x .claude/session-ro$(echo l)es/dashboard/requests/a.json',  # U3: dashboard then requests
+    'cp x .claude/sess${E}ion-roles/dashboard/requests/a.json', 'cp x .claude/*/dashboard/requests/a.json',
+    f'ls{FS}{REQUESTS}',  # U5
+]
+G11_FIX5_ALLOWED = [
+    f'cat {REQUESTS}/a.json{CR}{NEWLINE}',  # U1: a trailing line end
+    f'ls {REQUESTS}/*.json',  # U2: a plain read with a glob
+    'cat src/dashboard/requests/a.json',  # U3: a plain read
+    f'Get-ChildItem {PS_FOLDER} -Force', f'Get-Content {PS_FOLDER}{B}a.json -Encoding utf8',  # U4: case-blind -o
+    f'Get-ChildItem {PS_FOLDER} | Sort-Object -Property Name',
+    f'Get-ChildItem {PS_FOLDER} | Select-Object -ExpandProperty Name',
+]
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_FIX5_REFUSED)
+def test_g11_fix_5_refuses(command, platform, home):
+    said = judged_raw(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
+    assert 'guard G11' in said and 'request folder' in said, said
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_FIX5_ALLOWED)
+def test_g11_fix_5_allows(command, platform, home):
+    assert judged_raw(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g11_fix_5_session_under_roles_refuses_a_run_time_path(platform, home):
+    """U6: a session folder under session-roles counts as a session-roles part: `$` in a non-read line refuses."""
+    said = judged_raw('cp x re$(echo q)uests/a.json', home, platform, IN_DASHBOARD[platform]) or ''
+    assert 'guard G11' in said, said
+
+
+# Fix round 6 (j422 re-review V1-V3).
+P_DASHBOARD = 'C:/p/.claude/session-roles/dashboard'
+G11_FIX6_REFUSED = [
+    f'cat x.json | sort -Ro {P_DASHBOARD}/r[e]quests/b.json',  # V1, V2: a filter's file argument may be its output
+    f'cat x.json | sort -uRo {P_DASHBOARD}/re{B}quests/b.json', f'cat x.json | uniq - {P_DASHBOARD}/re{B}quests/b.json',
+    f'cat x.json | uniq - {P_DASHBOARD}/r[e]quests/b.json',
+    'cp x .claude/session-roles/dashboard/%VAR%/a.json',  # V3: still a variable
+]
+G11_FIX6_ALLOWED = [
+    f'cat {REQUESTS}/a.json | jq .', f'cat {REQUESTS}/a.json | head -5', f'cat {REQUESTS}/a.json | grep -c x',
+    f'Get-Content {PS_FOLDER}{B}a.json | Select-Object Name', f'cat {REQUESTS}/a.json | sort',
+    'git log --format=%h -- session-roles',  # V3: one `%` is no variable
+]
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_FIX6_REFUSED)
+def test_g11_fix_6_refuses(command, platform, home):
+    said = judged_raw(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
+    assert 'guard G11' in said and 'request folder' in said, said
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+@pytest.mark.parametrize('command', G11_FIX6_ALLOWED)
+def test_g11_fix_6_allows(command, platform, home):
+    assert judged_raw(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
+
+
+
+# j449 (requests.ts globsBeforeStopsMarked): a glob right before `=` or `:` names no folder (a regex's `@s*=`); one
+# ending at a quote, a separator or a blank still counts (find -path, Python's glob, PowerShell's -Path expand it).
+G11_J449_ALLOWED = [
+    ('linux', 'cat > "$TEMP/scratch/cmp.py" <<\'EOF\'\n'
+              "import re\nprint(re.findall(r'INSET_CM@s*=', open('x').read()))\nEOF"),
+    ('win32', 'python "C:@Users@Robin@AppData@Local@Temp@scratch@cmp.py"; '
+              "Select-String -Path Scripts@py@kit_plans.py -Pattern 'INSET_CM@s*='"),
+    ('linux', 'grep -n "KIT_A@s*=" -A16 Scripts/py/layout.py; grep -n "def _store@|def _block" Scripts/py/layout.py'),
+    ('linux', 'sed -E "s/^@s*name@s*:/name:/" a.yml > b.yml'),
+]
+G11_J449_REFUSED = [
+    ('linux', "find . -path '*/s*/dashboard/*' -exec cp x {} +"),  # a quoted glob find expands
+    ('linux', 'cp x .claude/s*/dashboard/*/a.json'),  # an unquoted glob reaching the folder
+    ('win32', 'Copy-Item x .claude@s*@dashboard@$name'),  # a backslash path, a variable for the last name
+    ('win32', 'Set-Content -Path:.claude@s*@dashboard@*@a.json 1'),  # a glob after `:` starts a path
+    ('linux', '''python -c "m = {'.claude/s*': 'dashboard'}; w(m)"'''),  # a string ends before `:`: its glob counts
+]
+
+
+# j449 I1, ruled blind spot (requests.ts header): a marked glob whose `=` the line strips at run time is allowed, as
+# `tr -d X` on `sessXion-roles` was before j449. Pinned so a change to the verdict is seen.
+G11_J449_RULED_BLIND = [('linux', 'cp x $(echo .claude/s*=/d*=/r*=/ | tr -d =)')]
+
+
+@pytest.mark.parametrize('platform, command', G11_J449_ALLOWED + G11_J449_RULED_BLIND)
+def test_g11_j449_allows_a_regex_glob_before_a_name_end(platform, command, home):
+    assert g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
+
+
+@pytest.mark.parametrize('platform, command', G11_J449_REFUSED)
+def test_g11_j449_still_refuses_a_glob_that_can_be_the_folder(platform, command, home):
+    said = g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') or ''
+    assert 'guard G11' in said and 'request folder' in said, said
+
+# --- j396 M6: an exception in G5 never skips the other rules ---
+
+def test_a_raising_g5_skips_only_g5(home, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError('G5 bug')
+    monkeypatch.setattr(guard, 'search_refusal', broken)
+    assert 'guard G7' in (verdict(f'python3 {SESSIONS} status', home) or '')
+    assert 'guard G7' in (verdict(f'bash -c "python3 {SESSIONS} status"', home) or '')
+    assert 'guard G7' in (winverdict(f'python {WIN_SESSIONS} key s on', home) or '')
+    assert 'guard G7' in (winverdict(f'cmd /c "python {WIN_SESSIONS} key s on"', home) or '')
+    assert verdict('find / -name x', home) is None  # G5 itself: no refusal, no crash
+    assert winverdict('gci -Recurse C:/', home) is None

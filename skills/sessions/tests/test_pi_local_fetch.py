@@ -231,7 +231,7 @@ def test_fetch_refuses_zip_slip(net, tmp_path, capsys, member):
     assert not any(path.name.startswith('evil') for path in tmp_path.rglob('*'))
 
 
-@pytest.mark.parametrize('folder', ['../up', 'keys', 'servers', 'C:/abs', '/abs', 'a/../b', 'con', ''])
+@pytest.mark.parametrize('folder', ['../up', 'keys', 'servers', 'templates', 'C:/abs', '/abs', 'a/../b', 'con', ''])
 def test_fetch_refuses_a_bad_unzip_folder(net, capsys, folder):
     runner = 'https://github.com/org/llama/releases/download/b1/llama-bin.zip'
     net.files[runner] = zipped({'llama-server.exe': b'MZ'})

@@ -5,7 +5,6 @@
     "raised":       { "sinter": "#13161a", "dark": "#242a30", "light": "#f5f7f9" },
     "hover":        { "sinter": "#1c2024", "dark": "#2c323a", "light": "#e4e8ec" },
     "select":       { "sinter": "#253542", "dark": "#334759", "light": "#c9dcec" },
-    "selecthover":  { "sinter": "#314555", "dark": "#3d556a", "light": "#bad1e6" },
     "line":         { "sinter": "#1f2225", "dark": "#2e3339", "light": "#dbdee2" },
     "outline":      { "sinter": "#31363b", "dark": "#414950", "light": "#bfc5ca" },
     "ghost":        { "sinter": "#5e646a", "dark": "#6e757e", "light": "#80878e" },
@@ -44,12 +43,14 @@
     "--tint-accent": { "role": "accent", "alpha": 0.14 },
     "--tint-amber": { "role": "amber", "alpha": 0.14 },
     "--tint-ghost": { "role": "muted", "alpha": 0.25 },
-    "--tint-shine": { "role": "strong", "alpha": 0.3 }
+    "--tint-shine": { "role": "strong", "alpha": 0.3 },
+    "--on-fill": "onfill",
+    "--glow-tint": { "sinter": { "role": "accent", "alpha": 0.5 }, "dark": { "role": "accent", "alpha": 0.5 }, "light": { "role": "accent", "alpha": 0 } }
   },
   "type": {
     "stacks": {
       "mono": "\"JetBrains Mono\", \"Cascadia Mono\", Consolas, ui-monospace, monospace",
-      "sans": "\"Segoe UI\", system-ui, -apple-system, \"Helvetica Neue\", Arial, sans-serif"
+      "sans": "\"Inter\", \"Segoe UI\", system-ui, -apple-system, \"Helvetica Neue\", Arial, sans-serif"
     },
     "body": { "sinter": "mono", "dark": "sans", "light": "sans" },
     "bold": { "sinter": "700", "dark": "600", "light": "600" }
@@ -61,14 +62,15 @@
   },
   "design-system": {
     "name": "sinter",
-    "version": "1.0.1",
+    "version": "1.3.0",
     "description": "Sinter's look: quiet surfaces, steel-blue accent for state, amber only for what waits on a person; three themes.",
     "tokens": {
       "--surface-ground": "ground", "--surface-raised": "raised", "--surface-sunken": "chrome",
       "--surface-hover": "hover", "--surface-selected": "select",
       "--line": "line", "--line-strong": "outline",
       "--text-strong": "strong", "--text": "text", "--text-muted": "muted", "--text-faint": "disabled",
-      "--accent": "accent", "--accent-tint": { "role": "accent", "alpha": 0.14 },
+      "--accent": "accent", "--accent-tint": { "role": "accent", "alpha": 0.14 }, "--accent-ink": "onfill",
+      "--glow-tint": { "sinter": { "role": "accent", "alpha": 0.5 }, "dark": { "role": "accent", "alpha": 0.5 }, "light": { "role": "accent", "alpha": 0 } },
       "--warning": "amber", "--warning-tint": { "role": "amber", "alpha": 0.14 },
       "--danger": "red", "--danger-tint": { "role": "red", "alpha": 0.14 },
       "--success": "green", "--success-tint": { "role": "green", "alpha": 0.14 }

@@ -48,6 +48,33 @@ test('browserTheme: VS Code\'s choice; a pick stands until that choice changes; 
   assert.equal(page.browserTheme('odd', 'old-name'), 'sinter')
 })
 
+test('browserTheme with no VS Code choice and no pick follows the device: light on a light device, else Sinter', () => {
+  assert.equal(page.browserTheme(undefined, undefined, true), 'light')
+  assert.equal(page.browserTheme(undefined, undefined, false), 'sinter')
+  assert.equal(page.browserTheme('odd', 'old-name', true), 'light')
+  assert.equal(page.browserTheme('sinter', undefined, true), 'sinter') // VS Code's choice wins over the device
+  assert.equal(page.browserTheme(undefined, 'dark ', true), 'dark') // so does this browser's pick
+})
+
+test('stillChoice: the stored Motion choice stands; none stored, the device decides (reduced motion = still)', () => {
+  assert.equal(page.stillChoice(undefined, true), true)
+  assert.equal(page.stillChoice(undefined, false), false)
+  assert.equal(page.stillChoice(false, true), false)
+  assert.equal(page.stillChoice(true, false), true)
+})
+
+test('motion: every duration token is 150ms at most, so a transition is a short fade (j308 P8)', () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'coordinator', 'dashboard', 'style.css'), 'utf8')
+  const durations = [...css.matchAll(/--(fast|mid|slow): ([0-9]+)ms;/g)].map(([, name, ms]) => [name, Number(ms)])
+  assert.deepEqual(durations.map(([name]) => name), ['fast', 'mid', 'slow'])
+  assert.deepEqual(durations.filter(([, ms]) => ms > 150), [])
+})
+
+test('the board page says it can paint dark or light before its style loads', () => {
+  const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'coordinator', 'dashboard', 'index.html'), 'utf8')
+  assert.ok(html.includes('<meta name="color-scheme" content="dark light">'))
+})
+
 test("openAllText: open all's progress the short way", () => {
   assert.equal(page.openAllText(null), '')
   assert.equal(page.openAllText({ done: 0, total: 9 }), 'opening 1 of 9')
@@ -166,6 +193,15 @@ test('needs you (j171): the ask summary line under the title, only while asks ar
   assert.equal(page.askSummaryText({ open: 0, newToday: 0, oldest: null }, now), null)
   assert.equal(page.askSummaryText(undefined, now), null)
   assert.equal(page.askSummaryText(null, now), null)
+})
+
+test('needs you (j385): the nudge line under the Questions line is copied from the board data', () => {
+  const nudge = 'Review them: ask --done the answered ones.'
+  assert.equal(page.askNudgeText({ open: 5, newToday: 0, oldest: null, nudge }), nudge)
+  assert.equal(page.askNudgeText({ open: 4, newToday: 0, oldest: null, nudge: null }), null)
+  assert.equal(page.askNudgeText({ open: 4, newToday: 0, oldest: null }), null)
+  assert.equal(page.askNudgeText({ open: 0, newToday: 0, oldest: null, nudge }), null)
+  assert.equal(page.askNudgeText(undefined), null)
 })
 
 test('needs you (j142 review I1): a stuck line sessions.py marks answered asks nothing of the user; unmarked still does', () => {
@@ -1039,9 +1075,9 @@ test("the day's mode as a letter at the top: A autonomous, M manual; none with n
   assert.equal(page.modeMark(null), null)
 })
 
-test('the picker asks for manual as it is, for autonomous with a total: what started plus five when none is set', () => {
+test('the picker asks for the mode alone: an unlimited day stays unlimited in autonomous mode (j385)', () => {
   assert.deepEqual(page.modeRequest({ total: 12, started: 3 }, 'auto'), { mode: 'auto' })
-  assert.deepEqual(page.modeRequest({ total: null, started: 3 }, 'auto'), { mode: 'auto', total: 8 })
+  assert.deepEqual(page.modeRequest({ total: null, started: 3 }, 'auto'), { mode: 'auto' })
   assert.deepEqual(page.modeRequest({ total: null, started: 3 }, 'normal'), { mode: 'normal' })
 })
 
@@ -2019,6 +2055,10 @@ test('the layout: one column in DOM order; wide, needs and usage left, sessions 
 test('folds and long text: a closed task title takes two lines, an asleep row wraps its state, a summary takes focus', () => {
   const css = rulesOf(dashFile('style.css'))
   assert.match(css, /[.]job-title[[]aria-expanded="false". [{][^}]*-webkit-line-clamp: 2/)
+  // A folded session row shows three whole lines, margins and mixed font sizes included (j308 I-1): a line clamp,
+  // never a height that cuts a line through.
+  const folded = ruleOf(dashFile('style.css'), '.row.folded .row-body')
+  assert.ok(folded.includes('-webkit-line-clamp: 3;') && folded.includes('display: -webkit-box;') && !folded.includes('max-height'), folded)
   assert.match(css, /[.]row-top[.]wraps > [.]state [{][^}]*white-space: normal/)
   assert.match(css, /summary:focus-visible [{][^}]*outline: 1px solid var[(]--accent[)]/)
   // Inside the fold a test flag is bold text: amber is the owner's colour alone (D4).
@@ -2063,7 +2103,130 @@ test('goneSummary: the Not running fold says how many, and how many of them hold
   assert.equal(page.goneSummary(3, 2), 'Not running 3, 2 hold work')
   assert.equal(page.goneSummary(3, 1), 'Not running 3, 1 holds work')
   const js = dashSource()
-  assert.ok(js.includes('goneSummary(gone.length, gone.filter(g => g.open || g.queued).length)'))
+  assert.ok(js.includes('goneSummary(gone.length - unstarted, gone.filter(g => g.open || g.queued).length, unstarted)'))
+})
+
+// j404 Task 5: sessions the coordinator opened nest under the session that opened them.
+const family = () => [
+  { id: 'a', name: 'lead', parent: null, opened: null },
+  { id: 'b', name: 'other', parent: null, opened: null },
+  { id: 'c', name: 'kid', parent: 'a', opened: 'running' },
+  { id: 'd', name: 'grandkid', parent: 'c', opened: 'opening' },
+  { id: 'e', name: 'orphan', parent: 'co', opened: 'running' }, // the coordinator is the header, not a row
+]
+
+test('renders a child row under its parent', () => {
+  const rows = page.nestRows(family())
+  assert.deepEqual(rows.map(r => [r.item.id, r.depth, r.root.id]),
+    [['a', 0, 'a'], ['c', 1, 'a'], ['d', 2, 'a'], ['b', 0, 'b'], ['e', 0, 'e']])
+  // Closed sessions nest the same way.
+  assert.deepEqual(page.nestRows([{ id: 'x', parent: 'p', opened: 'running' }, { id: 'p', parent: null, opened: null }])
+    .map(r => [r.item.id, r.depth]), [['p', 0], ['x', 1]])
+  assert.equal(page.nestedClass(0), '')
+  assert.equal(page.nestedClass(1), '.nested.depth-1')
+  assert.equal(page.nestedClass(9), '.nested.depth-4')
+  const js = dashSource()
+  assert.ok(js.includes('groupNested(list, group.kind)'), 'the kind groups draw the nested order')
+  assert.ok(js.includes('nestRows(gone)') || js.includes('nestRows(board.notRunning'), 'the Not running list too')
+  assert.ok(js.includes('nestedClass(depth)'), 'a row takes its depth class')
+  assert.match(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'coordinator', 'dashboard', 'style.css'), 'utf8'),
+    /\.nested\.depth-1/)
+})
+
+test('renders did not start at top level', () => {
+  const rows = page.nestRows([
+    { id: 'a', parent: null, opened: null },
+    { id: 'c', parent: 'a', opened: 'did not start' },
+    { id: 'b', parent: null, opened: null },
+  ])
+  assert.deepEqual(rows.map(r => [r.item.id, r.depth]), [['a', 0], ['c', 0], ['b', 0]])
+  // A cycle of parents never loops or drops a row.
+  const loop = page.nestRows([{ id: 'x', parent: 'y', opened: 'running' }, { id: 'y', parent: 'x', opened: 'running' }])
+  assert.deepEqual(loop.map(r => r.item.id).sort(), ['x', 'y'])
+  // A row that is its own parent is a top row, drawn once (review M2).
+  assert.deepEqual(page.nestRows([{ id: 's', parent: 's', opened: 'running' }]).map(r => [r.item.id, r.depth]), [['s', 0]])
+})
+
+test('groupNested: a child of another kind stays with its root and is counted there (review M1)', () => {
+  const root = session({ id: 'r', name: 'root', isBusy: true, state: 'busy', idleMinutes: null })
+  const kid = session({ id: 'k', name: 'kid', parent: 'r', opened: 'running' }) // idle, no work: kind empty
+  const b = board([root, kid])
+  assert.equal(page.kindOf(kid, b), 'empty')
+  assert.deepEqual(page.groupNested([root, kid], 'busy').map(r => [r.item.id, r.depth]), [['r', 0], ['k', 1]])
+  assert.deepEqual(page.groupNested([root, kid], 'empty'), [])
+})
+
+test('spaceRows: a running child of a gone parent nests under it in the space group (review I1)', () => {
+  const group = { name: 'Game', purpose: '', needs: 0,
+    running: [session({ id: 'k', name: 'kid', parent: 'p', opened: 'running' }), session({ id: 'o', name: 'other', parent: null })],
+    gone: [{ id: 'p', name: 'parent', open: 1, doing: null, parent: null, opened: null }] }
+  assert.deepEqual(page.spaceRows(group).map(r => [r.item.id, r.depth, r.running]),
+    [['o', 0, true], ['p', 0, false], ['k', 1, true]])
+})
+
+test('otherParent: the parent name when the parent sits in the other list, else null (review I1)', () => {
+  const up = { id: 'u', name: 'up', parent: null, opened: null }
+  const down = { id: 'd', name: null, parent: null, opened: null }
+  const b = { sessions: [session({ id: 'a', name: 'alive', parent: 'd' }), session({ id: 'a2', name: 'alive2', parent: 'a' }),
+    session({ id: 'a3', name: 'lost', parent: 'zz' }), session({ id: 'a4', name: 'self', parent: 'a4' }), session({ id: 'u2', name: 'x', parent: 'u' })],
+  notRunning: [{ ...down, id: 'abcdef123456' }, up, { id: 'g1', name: 'gone kid', open: 0, doing: null, parent: 'a', opened: 'running' },
+    { id: 'g2', name: 'never', open: 0, doing: null, parent: 'a', opened: 'did not start' }] }
+  const alive = b.sessions[0]
+  assert.equal(page.otherParent({ ...alive, parent: 'abcdef123456' }, b), 'abcdef12', 'a nameless parent: its short id')
+  assert.equal(page.otherParent(b.sessions[4], b), 'up', 'a running child, parent closed')
+  assert.equal(page.otherParent(b.notRunning[2], b), 'alive', 'a closed child, parent running')
+  assert.equal(page.otherParent(b.sessions[1], b), null, 'parent in the same list')
+  assert.equal(page.otherParent(b.sessions[2], b), null, 'parent missing (the coordinator)')
+  assert.equal(page.otherParent(b.sessions[3], b), null, 'its own parent')
+  assert.equal(page.otherParent(b.notRunning[3], b), null, 'did not start: never under anyone')
+  assert.equal(page.otherParent(session({ id: 'n' }), b), null, 'no parent')
+})
+
+test('goneRow through h(): the nested class is one combined class string, the under marker shows (review M3)', () => {
+  const dom = fakeDom([])
+  withDom(dom, () => {
+    const kid = { id: 'c', name: 'kid', open: 0, doing: null, parent: 'p', opened: 'running' }
+    assert.equal(page.goneRow(kid, 'li.row.gone', 2).className, 'row gone nested depth-2')
+    assert.equal(page.goneRow(kid, 'li', 1).className, 'nested depth-1')
+    assert.equal(page.goneRow(kid, 'li', 0).className, '')
+    assert.ok(page.goneRow(kid, 'li', 0, 'parent').textContent.includes('under parent'))
+    assert.ok(!page.goneRow(kid, 'li', 0).textContent.includes('under'))
+  })
+})
+
+test('sessionRow through h(): the under marker shows in the row, folded or asleep, and only when given (T5-RR-m1)', () => {
+  const dom = fakeDom([])
+  withDom(dom, () => {
+    const asleepKid = session({ id: 'k1', name: 'kid', state: 'idle', idleMinutes: 600 })
+    const awake = session({ id: 'k2', name: 'kid2', state: 'working', isBusy: true, idleMinutes: 0 })
+    for (const s of [asleepKid, awake]) {
+      const b = board([s])
+      assert.ok(page.sessionRow(s, b, new Set(), false, 1, 'parent').textContent.includes(' under parent'), `${s.id} shows it`)
+      assert.ok(!page.sessionRow(s, b, new Set(), false, 1, null).textContent.includes('under'), `${s.id} none without`)
+      assert.ok(page.sessionRow(s, b, new Set(), false, 1, null).className.includes('nested depth-1'), `${s.id} nested class`)
+    }
+  })
+})
+
+test('a did-not-start row has no reopen button and says forget NAME', () => {
+  const mark = page.goneMark({ id: 'u1', name: 'kid', opened: 'did not start' })
+  assert.equal(mark.text, 'did not start')
+  assert.equal(mark.forget, 'forget kid')
+  assert.equal(page.goneMark({ id: 'abcdef123456', name: null, opened: 'did not start' }).forget, 'forget abcdef12')
+  assert.equal(page.goneMark({ id: 'u1', name: 'kid', opened: 'running' }), null)
+  const js = dashSource()
+  const row = js.slice(js.indexOf('const goneRow'), js.indexOf('const spaceGroup = ('))
+  assert.ok(row.includes('vscode && !mark'), 'a mark hides reopen')
+  assert.ok(row.includes('mark.forget'), 'the row says the forget')
+})
+
+test('not-running summary counts did-not-start apart', () => {
+  assert.equal(page.goneSummary(2, 0, 1), 'Not running 2, 1 did not start')
+  assert.equal(page.goneSummary(0, 0, 3), 'Not running, 3 did not start')
+  assert.equal(page.goneSummary(2, 1, 1), 'Not running 2, 1 did not start, 1 holds work')
+  assert.equal(page.goneSummary(0, 0, 0), '')
+  const js = dashSource()
+  assert.ok(js.includes("g.opened === 'did not start'"), 'the page splits them out')
 })
 
 test('projectRowFacts: the counts beside the name, the other facts under it, never "no date" (j105 D10)', () => {
@@ -2269,7 +2432,7 @@ test('the copy: Roadmap, Motion, the filter and the controls by their plain word
 test('controls are outlined pills: muted, accent when pressed, half strength when disabled; ghost never colours text (j105 D11, D22)', () => {
   const css = dashFile('style.css')
   const ctl = ruleOf(css, '.ctl')
-  for (const part of ['border: 1px solid var(--outline)', 'border-radius: 3px', 'padding: 0 5px', 'font-size: 12px', 'white-space: nowrap',
+  for (const part of ['border: 1px solid var(--outline)', 'border-radius: 3px', 'padding: 0 var(--space-1)', 'font-size: 12px', 'white-space: nowrap',
     'color: var(--text-muted)'])
     assert.ok(ctl.includes(part), part)
   assert.ok(ruleOf(css, '.ctls').includes('flex-wrap: wrap'))
@@ -2289,7 +2452,7 @@ test('controls are outlined pills: muted, accent when pressed, half strength whe
   assert.equal(rulesOf(css).includes('.view-switch .ctl[aria-pressed'), false)
   // Motion: the same pill; pressed is its on state.
   const toggle = ruleOf(css, '.toggle')
-  for (const part of ['border: 1px solid var(--outline)', 'border-radius: 3px', 'padding: 0 5px', 'color: var(--text-muted)'])
+  for (const part of ['border: 1px solid var(--outline)', 'border-radius: 3px', 'padding: 0 var(--space-1)', 'color: var(--text-muted)'])
     assert.ok(toggle.includes(part), part)
   const on = ruleOf(css, '.toggle[aria-pressed="true"]')
   assert.ok(on.includes('color: var(--accent)') && on.includes('border-color: var(--accent)'), on)
@@ -2406,6 +2569,16 @@ test('openMeText: a reopen that did not start twice today reads as the text boar
   const g = { id: 'ships-id', name: 'ships', ready: 2, top: 'j12', topTitle: 'the panel', reopenFailed: true }
   assert.equal(page.openMeText(g), 'opened ships, it did not start')
   assert.equal(page.openMeText({ ...g, reopenFailed: undefined }), 'open me: ships, 2 ready (top: j12 the panel)')
+})
+
+test('openMeText: the reason a reopen did not start follows it, from the first refusal, cut at lineMax (j427)', () => {
+  const g = { id: 'ships-id', name: 'ships', ready: 2, top: 'j12', topTitle: 'the panel' }
+  const why = 'ships is open in this window already.'
+  assert.equal(page.openMeText({ ...g, reopenFailed: true, reopenWhy: why }), `opened ships, it did not start: ${why}`)
+  assert.equal(page.openMeText({ ...g, reopenWhy: why }), `opened ships, it did not start: ${why}`)
+  assert.equal(page.openMeText({ ...g, reopenWhy: why }, 30), 'opened ships, it did not st...')
+  assert.equal(page.openMeText({ ...g, reopenFailed: true }), 'opened ships, it did not start')
+  assert.equal(page.openMeText({ ...g, reopenWhy: '' }), 'open me: ships, 2 ready (top: j12 the panel)')
 })
 
 // Ledger 1b m4: the render paths around closed sessions. The page draws only with a document, and these parts are
@@ -2530,4 +2703,196 @@ test('board without antigravity renders as before', () => {
   assert.equal(page.placeHolders(b), 'guns: busy')
   assert.equal(page.placeHolders(board([])), '')
   assert.equal(page.agBlock(b, ''), null)
+})
+
+const piRow = over => agRow({ name: 'Piper', id: 'pi-1111-2222', model: '(outside, unverified) "gpt-x"', costToday: 1.5, noExtension: false, ...over })
+
+test('j381 Pi block renders: rows with name, state, status, model and cost today under the label Pi', () => {
+  const b = { ...board([]), piSessions: [
+    piRow({ busy: true, open: 1 }),
+    piRow({ name: 'Cold', id: 'pi-c', seenAt: null, model: null, costToday: null, status: null }),
+    piRow({ name: 'Free', id: 'pi-f', costToday: 0, noExtension: true }),
+  ] }
+  const rows = page.piEntries(b, '')
+  assert.deepEqual(rows.map(r => [r.name, r.state.text, r.model, r.cost, r.noExtension]),
+    [['Piper', 'busy', '(outside, unverified) "gpt-x"', '1.50 USD today', false], ['Cold', 'never seen', '', '', false],
+      ['Free', 'idle', '(outside, unverified) "gpt-x"', '0.00 USD today', true]])
+  assert.equal(rows[0].status, '(outside, unverified) "porting"')
+  assert.equal(rows[1].status, 'No status.')
+  assert.equal(page.piEntries(b, 'cold').length, 1)
+  const dom = fakeDom([])
+  withDom(dom, () => {
+    const block = page.piBlock(b, '')
+    const text = block.textContent
+    assert.ok(text.includes('Pi') && !text.includes('Antigravity') && text.includes('Piper') && text.includes('1.50 USD today')
+      && text.includes('gpt-x') && text.includes('(no extension: restart Pi)'))
+    assert.equal(page.agBlock(b, ''), null) // the Antigravity group never takes the Pi rows
+  })
+})
+
+test('j381 Pi block has no control (G12 is a later job)', () => {
+  const dom = fakeDom([])
+  withDom(dom, () => {
+    const control = n => ['button', 'a', 'input', 'select', 'textarea'].includes(n.tag) || Boolean(n.listeners)
+      || Object.keys(n.attributes || {}).some(key => key.startsWith('data-') || ['href', 'tabindex', 'role'].includes(key))
+    const all = node => [node, ...(node.children || []).flatMap(all)]
+    const nodes = all(page.piBlock({ ...board([]), piSessions: [piRow({ place: 'cleared' }), piRow({ name: 'Q', id: 'pi-q', quietSeconds: 60 })] }, ''))
+    assert.ok(nodes.length > 5)
+    assert.deepEqual(nodes.filter(control), [])
+  })
+})
+
+test('j381 place holders title names a Pi holder, after the sessions and the Antigravity chats', () => {
+  const b = { ...board([session({ name: 'guns', id: 'g', place: 'busy' })]), antigravity: [agRow({ place: 'cleared' })],
+    piSessions: [piRow({ place: 'busy' }), piRow({ name: 'Idle', id: 'pi-i' })] }
+  assert.equal(page.placeHolders(b), 'guns: busy\nGem (Antigravity): cleared\nPiper (Pi): busy')
+  assert.equal(page.placeHolders({ ...board([]), piSessions: [piRow({ place: 'x' })] }), 'Piper (Pi): x')
+})
+
+test('j381 board without piSessions renders as before: no Pi rows, no throw', () => {
+  const b = board([session({ name: 'guns', id: 'g', place: 'busy' })])
+  assert.deepEqual(page.piEntries(b, ''), [])
+  assert.equal(page.piBlock(b, ''), null)
+  assert.equal(page.piBlock(null, ''), null)
+  assert.equal(page.placeHolders(b), 'guns: busy')
+  assert.deepEqual(page.piEntries({ ...b, piSessions: null }, ''), [])
+})
+
+test('final review M4: a route D session (terminalTab) reopens as its terminal tab; each Reopen title says which', () => {
+  assert.equal(page.reopenTitle(true), 'Open its terminal tab again (sessions.py launch), if it runs nowhere')
+  assert.equal(page.reopenTitle(undefined), 'Open it in a Claude tab, if it runs nowhere')
+  const js = dashSource()
+  assert.ok(between(js, 'const goneRow', 'const spaceGroup = (').includes('title: reopenTitle(g.terminalTab)'))
+  assert.ok(between(js, 'const reopenLine', '\n}').includes('title: reopenTitle(n.closedTerminal)'))
+  const gone = { open: 0, doing: null, openMe: true, work: 1, ready: 1 }
+  const [tab, plain] = page.needsOf({ ...board([]), notRunning: [{ ...gone, id: 'tab-id', name: 'scout', terminalTab: true },
+    { ...gone, id: 'plain-id', name: 'ships' }] })
+  assert.equal(tab.closedTerminal, true)
+  assert.equal('closedTerminal' in plain, false)
+})
+
+// ---- Pi spend and its Set cap control (j417) -------------------------------------------------------------------
+
+const PI = { running: [], doneToday: 0, failedToday: 0, spend: [
+  { provider: 'anthropic', usd: 18.5, budget: 20, workersUsd: 2, sessionsUsd: 16.5, level: 'wind-down' },
+  { provider: 'google', usd: 1, budget: null, workersUsd: 1, sessionsUsd: 0, level: 'none' }] }
+const PI_IDS = ['pi-spend', 'pi-title', 'gauges', 'usage', 'usage-title', 'accounts', 'accounts-title', 'tokens', 'tokens-title', 'work-week', 'day-mode']
+const nodesIn = (node, pick) => [...(pick(node) ? [node] : []), ...(node.children || []).flatMap(c => nodesIn(c, pick))]
+// app.js loaded afresh as the side bar loads it: a webview API whose posts the test reads.
+const sideBarPage = () => {
+  const posted = []
+  const file = require.resolve('../../coordinator/dashboard/app.js')
+  const saved = require.cache[file]
+  delete require.cache[file]
+  globalThis.acquireVsCodeApi = () => ({ postMessage: m => posted.push(m), getState: () => undefined, setState: () => {} })
+  try { return { side: require(file), posted } } finally { delete globalThis.acquireVsCodeApi; require.cache[file] = saved }
+}
+
+test('renderPiSpend: a row per provider, its total, cap and level; a browser page has no control; no Pi, no section', () => {
+  const dom = fakeDom(PI_IDS)
+  withDom(dom, () => {
+    page.renderPiSpend({ ...board([]), pi: PI })
+    const text = dom.byId['pi-spend'].textContent
+    assert.ok(text.includes('anthropic') && text.includes('$18.50 of $20.00') && text.includes('wind-down'), text)
+    assert.ok(text.includes('google') && text.includes('$1.00') && !text.includes('$1.00 of'), text)
+    assert.equal(dom.byId['pi-spend'].hidden, false)
+    assert.equal(dom.byId['pi-title'].hidden, false)
+    assert.deepEqual(nodesIn(dom.byId['pi-spend'], n => n.tag === 'button' || n.tag === 'input'), [])
+    page.renderPiSpend({ ...board([]), pi: null })
+    assert.equal(dom.byId['pi-spend'].hidden, true)
+    assert.equal(dom.byId['pi-title'].hidden, true)
+    assert.equal(dom.byId['pi-spend'].children.length, 0)
+  })
+})
+
+test('renderPiSpend: an older page without #pi-spend draws nothing and throws nothing', () => {
+  withDom(fakeDom([]), () => assert.doesNotThrow(() => page.renderPiSpend({ ...board([]), pi: PI })))
+})
+
+const TYPED = 'typed into the Sinter: set cap terminal: press Enter to apply'
+
+test('Set cap (j438): in the side bar on capped rows only; Save posts setCap with the number, never a request; the row says where it went', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  withDom(dom, () => {
+    side.renderPiSpend({ ...board([]), pi: PI })
+    const saves = nodesIn(dom.byId['pi-spend'], n => n.tag === 'button')
+    assert.equal(saves.length, 1) // anthropic's: google has no cap
+    assert.match(saves[0].attributes.title, /sessions\.py pi models budget anthropic --monthly-usd/)
+    assert.ok(saves[0].attributes.title.includes(TYPED), saves[0].attributes.title)
+    const inputs = nodesIn(dom.byId['pi-spend'], n => n.tag === 'input')
+    assert.equal(inputs.length, 1)
+    assert.equal(inputs[0].attributes.value, '20')
+    inputs[0].value = '25.5'
+    saves[0].listeners.click({ stopPropagation() {} })
+    assert.deepEqual(posted, [{ type: 'setCap', provider: 'anthropic', usd: 25.5 }])
+    const text = dom.byId['pi-spend'].textContent
+    assert.ok(text.includes(TYPED), text)
+    assert.ok(!text.includes('asked'), text) // nothing waits on a request file
+    // Not a number: nothing is posted.
+    const again = nodesIn(dom.byId['pi-spend'], n => n.tag === 'input')[0]
+    again.value = 'lots'
+    nodesIn(dom.byId['pi-spend'], n => n.tag === 'button')[0].listeners.click({ stopPropagation() {} })
+    assert.equal(posted.length, 1)
+  })
+})
+
+// Fix M2: the page checks as capCommand does before it says typed; the extension's capRefused drops the hint.
+test('Set cap: a value capCommand refuses gets no typed hint; capRefused clears one', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  const save = value => {
+    const box = nodesIn(dom.byId['pi-spend'], n => n.tag === 'input')[0]
+    box.value = value
+    nodesIn(dom.byId['pi-spend'], n => n.tag === 'button')[0].listeners.click({ stopPropagation() {} })
+  }
+  withDom(dom, () => {
+    side.renderPiSpend({ ...board([]), pi: PI })
+    for (const value of ['1.005', '-1', String(side.PI_CAP_USD_MOST + 0.01)]) {
+      save(value)
+      assert.ok(!dom.byId['pi-spend'].textContent.includes(TYPED), value)
+    }
+    assert.equal(posted.length, 3) // posted all the same: the extension's warning names the value
+    save('25.5')
+    assert.ok(dom.byId['pi-spend'].textContent.includes(TYPED))
+    side.piCapRefused('anthropic')
+    assert.ok(!dom.byId['pi-spend'].textContent.includes(TYPED))
+  })
+})
+
+test("the page's CAP_USD_MOST copy is board.ts's (fix M2)", () => {
+  const { side } = sideBarPage()
+  assert.equal(side.PI_CAP_USD_MOST, require('../board.js').CAP_USD_MOST)
+})
+
+// j417 review M3, M4: a typed box keeps its text through Save and redraws (another provider's too) until the board
+// shows that cap; j438: only the saved provider's row says where the command went, until then.
+test('Set cap: only the saved row says typed; drafts stay until the board shows the cap', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  const two = { ...PI, spend: [...PI.spend, { provider: 'openai', usd: 3, budget: 10, workersUsd: 3, sessionsUsd: 0, level: 'ok' }] }
+  const rowText = provider => { const kids = dom.byId['pi-spend'].children
+    return kids[kids.findIndex(k => k.textContent === provider) + 1].textContent }
+  const boxOf = provider => nodesIn(dom.byId['pi-spend'], n => n.tag === 'input')
+    .find(n => n.attributes['data-focus'] === `pi-cap:${provider}`)
+  withDom(dom, () => {
+    side.renderPiSpend({ ...board([]), pi: two })
+    boxOf('openai').value = '12'
+    boxOf('openai').listeners.input({})
+    boxOf('anthropic').value = '25.5'
+    boxOf('anthropic').listeners.input({})
+    nodesIn(dom.byId['pi-spend'], n => n.tag === 'button')[0].listeners.click({ stopPropagation() {} })
+    assert.deepEqual(posted, [{ type: 'setCap', provider: 'anthropic', usd: 25.5 }])
+    side.renderPiSpend({ ...board([]), pi: two })
+    assert.ok(rowText('anthropic').includes(TYPED), rowText('anthropic'))
+    assert.ok(!rowText('openai').includes('typed'), rowText('openai'))
+    assert.ok(!rowText('google').includes('typed'), rowText('google'))
+    assert.equal(boxOf('anthropic').attributes.value, '25.5') // M4: not the old cap while the user decides
+    assert.equal(boxOf('openai').attributes.value, '12') // M3: another provider's typing kept
+    const applied = { ...two, spend: two.spend.map(r => r.provider === 'anthropic' ? { ...r, budget: 25.5 } : r) }
+    side.renderPiSpend({ ...board([]), pi: applied })
+    assert.ok(!rowText('anthropic').includes('typed'), rowText('anthropic')) // the board shows it: applied
+    side.renderPiSpend({ ...board([]), pi: two }) // the draft went once the board showed 25.5
+    assert.equal(boxOf('anthropic').attributes.value, '20')
+  })
 })

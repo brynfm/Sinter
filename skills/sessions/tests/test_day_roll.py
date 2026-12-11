@@ -183,7 +183,7 @@ def test_a_start_hour_the_clock_change_skips_rolls_at_the_first_moment_after(tmp
 
 def test_an_unlimited_auto_day_rolls_unlimited(tmp_path, capsys):
     setting(tmp_path, close=False)
-    record = data(tmp_path)  # an unlimited auto day (`day open --auto` refuses one; roll must not)
+    record = data(tmp_path)  # an unlimited auto day (j385: `day open --auto` opens one too)
     record['day'] = {**record['day'], 'total': None}
     sessions.write_coordinator(project(tmp_path), record, sessions._stamp(YESTERDAY))
     assert roll(tmp_path, capsys)['rolled'] is True

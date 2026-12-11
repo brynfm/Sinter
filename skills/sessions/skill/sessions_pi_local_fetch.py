@@ -38,7 +38,7 @@ USER_AGENT = 'sinter-pi-local-fetch'
 FILE_NAME = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9._+-]*[A-Za-z0-9_+-])?')  # no trailing dot: Windows drops it (M5)
 MODEL_SUFFIXES = ('.gguf', '.safetensors', '.bin')  # --to places these only (M6): never a program
 NETWORK = (OSError, http.client.HTTPException, ValueError)  # URLError, HTTPError, timeouts, TLS: all OSError
-SINTER_FOLDERS = ('keys', 'logs', 'servers', 'downloads', 'models')  # --unzip-to never writes into these
+SINTER_FOLDERS = ('keys', 'logs', 'servers', 'downloads', 'models', 'templates')  # --unzip-to never writes into these
 DRIVE = re.compile(r'[A-Za-z]:[\\/]?')
 
 NOT_HTTPS = '{url} is not an https URL of a file: pi local fetch fetches over https only.'

@@ -20,7 +20,7 @@ import sessions_relayed  # beside this script: the coordinator's relayed answers
 import sessions_remote  # beside this script: remote mode (j631)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    ASKS_MAX, _clock, _cut, _cut_text, find_transcript, grant_job_ids, JOB_HANDLE, _line, LINE_MAX, _named,
+    _clock, _cut, _cut_text, find_transcript, grant_job_ids, JOB_HANDLE, _line, LINE_MAX, _named,
     _one_line, process_arguments, process_state, started_to_print, QUEUE_DONE_MAX,
     Queued, read_title, Refusal, RUN_MAX, _same_start, SESSION_ID, _stamp, State, STATUS_NEXT_MAX, _stuck_kind,
     STUCK_ON_WORDS, _trim_job, UNBUILT, _unstuck, Who, WriteFailed)
@@ -230,7 +230,8 @@ def run_wait(root: Path, env: Mapping[str, str], now: datetime, on: str | None, 
         print(f'No longer waiting on {mine.waiting.on_name}.')
         return 0
     directory = build_directory(root, env, now, state_of, caller=caller)
-    who = resolve_session(directory, on or '', follow_merged=True)
+    # A bound outside row too (j397): its done ends the wait (end_waits_on).
+    who = resolve_session(directory, on or '', follow_merged=True, antigravity=True)
     if who.session_id == caller.session_id:
         raise Refusal('A session cannot wait on itself.')
     payload['waiting'] = {'on': who.name, 'onId': who.session_id, 'job': _line('--job', job),
@@ -246,6 +247,38 @@ def run_wait(root: Path, env: Mapping[str, str], now: datetime, on: str | None, 
     print(f'Waiting on {who.name}: {payload["waiting"]["job"]}. When the answer comes, run wait --done and carry '
           'on from your --then.')
     return 0
+
+
+WAITS_ENDED = 'Ended the wait on you of {names}: each has a notice in its backlog.'
+WAIT_NOTICE = ('{name} closed j{id}, which ended your wait on it (any done does). Not the work you waited for: wait on it '
+               'again. Else carry on from your --then: {then}')
+FOLLOW_UP = 'follow up: '  # a hand-back's backlog line (SKILL.md, Receiving)
+
+
+def end_waits_on(conn: store.Connection, row_id: str, row_name: str, number: int, stamp: str) -> list[int]:
+    """An outside row's done (j397), in its write transaction: every wait on `row_id` over, as wait --done ends it
+    (the stuck line too when it names the row), and each waiter a queued notice from the row (queue_work, as a hand-back
+    lands: `follow up: <its wait's job>`, its --then in the text; never the done note, which waits for the
+    coordinator's clear). Returns the waiters' rows, in row order."""
+    with store.classified(conn.path):  # sqlite's errors as the store's one-line ones
+        waiters = conn.execute('SELECT waits.session, waits.job, waits.then_text, sessions.conversation_id, '
+                               'sessions.name FROM waits JOIN sessions ON sessions.id = waits.session '
+                               'WHERE waits.on_id = ? ORDER BY waits.session', (row_id,)).fetchall()
+        for waiter in waiters:
+            conn.execute('DELETE FROM waits WHERE session = ?', (waiter['session'],))
+            conn.execute("UPDATE statuses SET stuck = '', stuck_on = NULL, stuck_job = NULL, at = ? "
+                         "WHERE session = ? AND stuck_on = ? AND stuck != ''", (stamp, waiter['session'], row_id))
+    sender = store.key_of(conn, row_id)
+    ended = []
+    for waiter in waiters:
+        job = waiter['job'] or f'j{number}'
+        room = LINE_MAX - len(FOLLOW_UP)
+        title = FOLLOW_UP + (job if len(job) <= room else job[:room - 1] + '…')
+        owner = waiter['name'] or waiter['conversation_id'][:8]
+        store.queue_work(conn, waiter['conversation_id'], owner, sender, row_id, row_name, title,
+                         WAIT_NOTICE.format(name=row_name, id=number, then=waiter['then_text'] or job), stamp)
+        ended.append(waiter['session'])
+    return ended
 
 
 def _tied_job(root: Path, raw: str, caller: Caller | None = None, mine: SessionFile | None = None) -> int:
@@ -446,9 +479,6 @@ def run_asked(root: Path, env: Mapping[str, str], now: datetime, question: str, 
         raise Refusal('A question names other sessions by name, as the listing does, never by address: '
                       f'addresses change at every restart. This one mentions {address}.')
     number = _put_ask(payload, mine, line, now, turn=True, dialog=dialog, project=caller.root)
-    if number is None:
-        print('Asks full: not recorded.')
-        return 0
     _write_own(caller, payload, previous, 'record the question')
     print(f'Asked the user, as a{number}: {line}')
     return 0
@@ -563,10 +593,10 @@ def _ask_ids(asks: Iterable[Ask]) -> str:
 
 def _put_ask(payload: dict, mine: SessionFile | None, why: str, now: datetime, run: str = '',
              turn: bool = False, detail: str = '', at_pc: bool = False, blocks: int | None = None, *,
-             project: Path, dialog: bool = False, later: bool = False) -> int | None:
+             project: Path, dialog: bool = False, later: bool = False) -> int:
     """An ask added to a payload (j441): its id, or that of an open ask already holding this question and command
-    (given its detail and at-PC flag now, if any). Full (ASKS_MAX), a turn's ask makes room by dropping the oldest
-    turn's ask; anything else gets None. `blocks`: the job it holds (--job); never on a turn's ask. A new id passes
+    (given its detail and at-PC flag now, if any). No cap (j385). `blocks`: the job it holds (--job); never on a
+    turn's ask. A new id passes
     every id `project` holds or held (d111), read on the command's write transaction: race-free only inside
     sessions.main (its claim). `dialog`: a turn's ask whose question dialog is open (j152); marks a same one too."""
     asks = payload['asks']
@@ -580,11 +610,6 @@ def _put_ask(payload: dict, mine: SessionFile | None, why: str, now: datetime, r
             same.pop('later', None)
             same.update({'later': True} if later else {})
         return same['id']
-    if len(asks) >= ASKS_MAX:
-        oldest = next((item for item in asks if item.get('turn')), None) if turn else None
-        if oldest is None:
-            return None
-        asks.remove(oldest)
     number = 1 + max([payload.get('askLast') or 0, *(item['id'] for item in asks), last_ask_id(project)])
     job = mine.current_job if mine is not None else None
     asks.append({'id': number, 'run': run, 'why': why, 'at': _stamp(now), **({'job': job} if job is not None else {}),
@@ -811,9 +836,6 @@ def _ask_for(root: Path, env: Mapping[str, str], now: datetime, name: str, run: 
         stop = '' if listed.endswith(('.', '?', '!', '…')) else '.'
         raise Refusal(f'{who.name} already asks the user: {listed}{stop} One ask per thing: if this is that decision, '
                       'leave it there; if it is another, again with --also.')
-    if len(held) >= ASKS_MAX:
-        raise Refusal(f'At most {ASKS_MAX} things wait for the user from one session: {who.name} has '
-                      f'{_ask_ids(held)}. One must be done first.')
     with _writing(caller.root) as conn:  # d111: the id is taken in the write that stores the ask
         number_given = store.add_ask(conn, who.session_id, {'why': line, 'at': _stamp(now), 'job': target.current_job,
                                                             'detail': full, 'atPc': at_pc is not None,
@@ -957,9 +979,6 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
     tied = _tied_job(caller.root, job, caller, mine) if job is not None else None
     number = _put_ask(payload, mine, line, now, run or '', detail=full, at_pc=at_pc is not None, blocks=tied,
                       project=caller.root, later=later)
-    if number is None:
-        raise Refusal(f'At most {ASKS_MAX} things wait for the user: you have {_ask_ids(asks)}. Mark the ones '
-                      'done with ask --done <id> first.')
     _write_own(caller, payload, previous, 'record the ask')
     if taken:
         _drop_copies(root, caller.root, taken, taken=True)

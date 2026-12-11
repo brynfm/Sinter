@@ -22,9 +22,11 @@ import sessions_pi_state
 from helpers import NOW, SID_A, SID_B, cli, crew
 from sessions_land_state import pid_view
 from sessions_pi_local import key_env_name, key_path, local_root
+from sessions_pi_local_template import later_system_fixed, template_path
 from sessions_pi_state import Budget, Models, load_models, save_models, state_dir, write_record
 from test_pi_server import (ENV, FIRST_SERVER_PID, KEY, Machine, engine_take, exits, is_up, key_of, lease, provider,
                             record, seam, set_up)
+from test_pi_local_template import QWEN_LIKE, model_with_template
 
 URL = 'http://127.0.0.1:9931/v1'
 PI_FIELDS = {'api': 'openai-completions', 'authHeader': True,
@@ -652,3 +654,145 @@ def test_stop_from_a_session_reads_a_starting_lease_by_its_session(tmp_path, mac
     assert 'starting for j7' in capsys.readouterr().out and is_up(p)
     assert session_stop(tmp_path, p.name, sid=SID_A) == 0, capsys.readouterr().out
     assert exits(machine) == [('exit', FIRST_SERVER_PID)] and not is_up(p)
+
+
+# -- setup's chat template (j359) -------------------------------------------------------------------------------------
+
+
+def template_setup(tmp_path, model, *flags):
+    argv = [str(program()), '--api-key-file', '{keyFile}', '--jinja', '-m', str(model), '--port', '9931', *flags]
+    return ('setup', 'sinter-local', '--mode', 'on-demand', '--alias', 'model-a', '--base-url', URL,
+            '--start-file', str(start_file(tmp_path, argv)))
+
+
+def stored_start():
+    return load_models(state_dir(ENV)).local['sinter-local'].start
+
+
+def test_setup_writes_the_fixed_template_and_appends_its_flag(tmp_path, capsys):
+    path = template_path(ENV, 'sinter-local')
+    assert pi_local(*template_setup(tmp_path, model_with_template(tmp_path))) == 0, capsys.readouterr().out
+    assert path.read_text(encoding='utf-8') == later_system_fixed(QWEN_LIKE)
+    p = load_models(state_dir(ENV)).local['sinter-local']
+    assert p.start[-2:] == ('--chat-template-file', os.path.abspath(path)) and '--jinja' in p.start
+    assert p.checksum == sessions_pi_local.provider_checksum(p)
+    assert local_cli.TEMPLATE_WRITTEN.format(path=os.path.abspath(path)) in capsys.readouterr().out
+
+
+def test_setup_without_jinja_keeps_the_start(tmp_path, capsys):
+    argv = [str(program()), '--api-key-file', '{keyFile}', '-m', str(model_with_template(tmp_path)), '--port', '9931']
+    assert pi_local('setup', 'sinter-local', '--mode', 'on-demand', '--alias', 'model-a', '--base-url', URL,
+                    '--start-file', str(start_file(tmp_path, argv))) == 0
+    assert '--chat-template-file' not in stored_start() and not template_path(ENV, 'sinter-local').exists()
+    assert 'Chat template' not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('flags', [('--chat-template-file', 'C:/mine.jinja'), ('--chat-template=chatml',)])
+def test_setup_with_a_template_flag_keeps_the_start(tmp_path, flags):
+    assert pi_local(*template_setup(tmp_path, model_with_template(tmp_path), *flags)) == 0
+    assert stored_start()[-len(flags):] == flags and stored_start().count('--chat-template-file') <= 1
+    assert not template_path(ENV, 'sinter-local').exists()
+
+
+def test_setup_with_a_template_without_the_raise_keeps_the_start(tmp_path):
+    model = model_with_template(tmp_path, "{{- '<|im_start|>' + message.role }}")
+    assert pi_local(*template_setup(tmp_path, model)) == 0
+    assert '--chat-template-file' not in stored_start() and not template_path(ENV, 'sinter-local').exists()
+
+
+def test_setup_refused_when_the_template_cannot_be_written(tmp_path, capsys):
+    blocker = template_path(ENV, 'sinter-local').parent
+    blocker.parent.mkdir(parents=True, exist_ok=True)
+    blocker.write_text('a file where the folder goes', encoding='utf-8')
+    assert pi_local(*template_setup(tmp_path, model_with_template(tmp_path))) == 2
+    assert 'cannot be written' in capsys.readouterr().out
+    assert nothing_written()
+
+
+def test_setup_that_fails_to_save_puts_the_template_back(tmp_path, capsys, monkeypatch):
+    """j359 review I1: a write after the template's failing (here the key) leaves the earlier template file as it was."""
+    path = template_path(ENV, 'sinter-local')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('the template an earlier setup wrote', encoding='utf-8')
+
+    def unwritable(key, secret):
+        raise OSError('the disk is full')
+
+    monkeypatch.setattr(local_cli, 'write_key', unwritable)
+    with pytest.raises(OSError):
+        pi_local(*template_setup(tmp_path, model_with_template(tmp_path)))
+    assert path.read_text(encoding='utf-8') == 'the template an earlier setup wrote'
+    assert 'Chat template:' not in capsys.readouterr().out
+
+
+# -- j423: setup and measure reload models.json under models.lock -----------------------------------------------------
+
+FLASH = {'entries': [{'name': 'flash', 'model': 'google/gemini-flash', 'thinking': 'low', 'tiers': [], 'atOnce': 1,
+                      'projects': ['C:/Dev/Acme'], 'notes': ''}], 'budgets': {}}
+
+
+def _add_flash():
+    state = state_dir(ENV)
+    models = load_models(state)
+    added = sessions_pi_state.models_from(FLASH).entries
+    save_models(state, replace(models, entries={**models.entries, **added}))
+
+
+def test_setup_keeps_an_entry_added_while_it_runs(tmp_path, monkeypatch):
+    real = local_cli._write_template
+
+    def meanwhile(template):
+        _add_flash()
+        return real(template)
+
+    monkeypatch.setattr(local_cli, '_write_template', meanwhile)
+    assert pi_local(*setup_args(tmp_path)) == 0
+    models = load_models(state_dir(ENV))
+    assert 'flash' in models.entries and 'sinter-local' in models.local
+
+
+def test_measure_keeps_an_entry_added_during_the_measure(tmp_path, machine, capsys, monkeypatch):
+    spawn = machine.spawn
+
+    def loading(argv, log, pidfile):
+        _add_flash()
+        return spawn(argv, log, pidfile)
+
+    seam(monkeypatch, 'SPAWN', loading)
+    monkeypatch.setattr(server, 'read_key', lambda p, env: KEY)
+    assert pi_local(*setup_args(tmp_path, 'sinter-local', '--measure')) == 0, capsys.readouterr().out
+    models = load_models(state_dir(ENV))
+    assert 'flash' in models.entries and models.local['sinter-local'].vram_measurable
+
+
+def test_setup_and_measure_save_under_the_models_lock(tmp_path, machine, capsys, monkeypatch):
+    real, held = local_cli.save_models, []
+
+    def saving(state, models):
+        held.append((state / 'models.lock').exists())
+        real(state, models)
+
+    monkeypatch.setattr(local_cli, 'save_models', saving)
+    monkeypatch.setattr(server, 'read_key', lambda p, env: KEY)
+    assert pi_local(*setup_args(tmp_path, 'sinter-local', '--measure')) == 0, capsys.readouterr().out
+    assert held == [True, True]
+
+
+def test_measure_never_saves_over_a_record_changed_meanwhile(tmp_path, machine, capsys, monkeypatch):
+    """Review M2: another setup rewrites the provider's record while it measures: that record stays, not measured."""
+    reads, state = [], state_dir(ENV)
+
+    def free_vram():
+        reads.append(1)
+        if len(reads) == 2:  # after the load: the record changes under the measure
+            models = load_models(state)
+            changed = replace(models.local['sinter-local'], alias='model-b')
+            save_models(state, replace(models, local={'sinter-local': changed}))
+        return machine.vram
+
+    monkeypatch.setattr(sessions_busy, 'free_vram_gb', free_vram)
+    monkeypatch.setattr(server, 'read_key', lambda p, env: KEY)
+    assert pi_local(*setup_args(tmp_path, 'sinter-local', '--measure')) == 2
+    assert 'changed while measuring' in capsys.readouterr().out
+    p = load_models(state).local['sinter-local']
+    assert (p.alias, p.vram_gb, p.vram_measurable) == ('model-b', None, False)

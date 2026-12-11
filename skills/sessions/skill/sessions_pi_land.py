@@ -27,6 +27,7 @@ from sessions_files import load_session_files
 from sessions_land_state import LandError, common_dir, land_lock, run_git
 from sessions_pi_state import (ENDED_STATES, RUN, RUNS_FOLDER, RunView, append_ledger, commit_identity, read_ledger,
                                read_run, reconcile, runs, start_lock, write_record)
+from sessions_pi_private import clean_private
 from sessions_store import sanitize
 
 VERDICTS = ('accepted', 'rejected')
@@ -51,6 +52,7 @@ DIFF_REF = 'refs/pi/{run}'  # pi diff's copy of the run's commit in the project
 DIFF_FLAGS = ('--no-ext-diff', '--no-textconv', '--no-color')  # the project's own config; no diff driver runs
 NEWLINE = chr(10)
 REFUSED = 1
+USAGE = 129  # git's exit on a usage error: an option this git lacks
 
 NO_SUCH_RUN = 'No Pi run {run} on this machine (pi status lists them).'
 NOT_DISPATCHER = '{run} was started by another session: only its dispatcher gives its verdict and lands it.'
@@ -71,13 +73,17 @@ PROTECTED_TOUCHED = ('PROTECTED_TOUCHED {branch} changes protected paths: review
                      '--protected-ok (paths ' + OUTSIDE + '):')
 LFS_PATHS = ('LFS_PATHS {branch} changes paths Git LFS stores, which the clone holds as pointers: land them by hand '
              '(paths ' + OUTSIDE + '):')
-LAND_CONFLICT = ('LAND_CONFLICT {branch} does not merge cleanly into {target}: merge aborted, {target} unchanged. '
+LAND_CONFLICT = ('LAND_CONFLICT {branch} does not merge cleanly into {target}: not merged, {target} unchanged. '
                  'Merge by hand, or take the work back to a Claude agent (paths ' + OUTSIDE + '):')
 LAND_FAILED = 'LAND_FAILED {branch} into {target}: {detail}; {target} unchanged.'
+OLD_GIT = 'git 2.38 or newer needed to land a run that needs a merge commit'  # merge-tree --write-tree: LAND_FAILED
+UNCHECKED_MERGE = ('UNCHECKED_MERGE {target} now holds merge commit {after}, whose tree is not the one checked: stop '
+                   'for the user; git reset --keep {before} undoes it; do not run pi land again (it would record it '
+                   'landed).')
 LEFT_CHANGED = 'Main tree {repo} left changed by a failed merge of {branch}: stop for the user. git status:'
 LANDED = 'LANDED {run}: {branch} merged into {target} ({how}) at {commit}.'
-HOOK_REFUSED = ("HOOK_REFUSED {branch}: the project's commit-msg hook refused commit {commit} ({detail}); {target} "
-                'unchanged. Its message comes from the job title: fix the title, then run the work again.')
+HOOK_REFUSED = ("HOOK_REFUSED {branch}: the project's commit-msg hook or privacy scan refused commit {commit} "
+                '({detail}); {target} unchanged. Its message comes from the job title: fix it or the work, run again.')
 UNLANDED = ('UNLANDED {runs}: accepted and not landed. pi land first; only the user\'s terminal drops accepted work '
             '(pi clean {run} --force).')
 UNJUDGED = ('UNJUDGED {runs}: ended, no verdict yet. Its dispatcher reviews it (pi verdict) or cleans it; only the '
@@ -399,6 +405,45 @@ def _changed(main: Path, base: str, tip: str) -> list[bytes]:
     return [path for path in bytes(ran.stdout).split(b'\0') if path]
 
 
+def _landing(main: Path, branch: str, target: str, before: str, tip: str) -> tuple[str | None, list[bytes]]:
+    """(merged tree, None for a fast-forward; the paths landing `tip` changes in main, raw). A fast-forward lands
+    before..tip; a merge commit the tree git merge-tree --write-tree gives, which follows main's renames (main moved
+    x/foo.py to hooks/foo.py: the branch's edit of x/foo.py lands in hooks/foo.py). Nothing merged: a conflict ->
+    LAND_CONFLICT; a git without --write-tree (before 2.38) -> LAND_FAILED, never a merge unchecked."""
+    if run_git(main, 'merge-base', '--is-ancestor', before, tip).returncode == 0:
+        return None, _changed(main, before, tip)
+    ran = run_git(main, 'merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', before, tip)
+    fields = [field for field in bytes(ran.stdout or b'').split(b'\0') if field]  # the tree, then conflicted paths
+    if ran.returncode == 1:
+        raise LandError(REFUSED, NEWLINE.join([LAND_CONFLICT.format(branch=branch, target=target),
+                                               *('  ' + sanitize(_name(path)) for path in fields[1:])]))
+    if ran.returncode == USAGE:
+        raise LandError(REFUSED, LAND_FAILED.format(branch=branch, target=target, detail=OLD_GIT))
+    tree = _name(fields[0]) if ran.returncode == 0 and fields else ''
+    if not HEX_COMMIT.fullmatch(tree):
+        raise LandError(2, f'git merge-tree failed in {main}: {_err(ran) or "no tree"}')
+    return tree, _changed(main, before, tree)
+
+
+def _paths_refused(main: Path, branch: str, run: str, tip: str, paths: list[bytes], protected_ok: bool) -> int | None:
+    """REFUSED, printed, when one of `paths` is stat-only changed in main (DIRTY), protected without --protected-ok
+    (PROTECTED_TOUCHED) or stored by LFS (LFS_PATHS); else None. Each path judged alone: a second call with only
+    the paths the first did not see refuses as one call with both would."""
+    if not paths:
+        return None
+    stat_only = sorted(set(paths) & _status_paths(main))
+    if stat_only:  # git's failed merge can rewrite such a file through its filters: refuse before trying
+        print(DIRTY.format(repo=main, why=_uncommitted([_name(path) for path in stat_only])))
+        return REFUSED
+    touched = protected_paths((_name(path) for path in paths), PROTECTED_BRANCH)  # land --branch's set (j380-7)
+    if touched and not protected_ok:
+        return _listed(PROTECTED_TOUCHED.format(branch=branch, run=run), touched)
+    lfs = _lfs_paths(main, tip, paths)
+    if lfs:
+        return _listed(LFS_PATHS.format(branch=branch), (_name(path) for path in lfs))
+    return None
+
+
 def _name(path: bytes) -> str:
     return path.decode('utf-8', errors='replace')
 
@@ -440,8 +485,10 @@ def run_land(state: Path, caller: Collection[str], run: str, protected_ok: bool,
     """`pi land RUN` (spec D6, plan I6), in order: the dispatcher; no run on its clone running; its latest verdict
     accepted (else NO_VERDICT, REJECTED); the landing lock on the project (held: exit 75); main on a branch and clean
     (DIRTY); the branch fetched from the clone, at the commit the verdict judged (BRANCH_MOVED); protected paths
-    (PROTECTED_TOUCHED unless `protected_ok`); LFS paths (LFS_PATHS); then the merge: fast-forward when main's HEAD
-    is an ancestor, else a merge commit; a conflict aborted (LAND_CONFLICT). The record gets `landed`."""
+    (PROTECTED_TOUCHED unless `protected_ok`); LFS paths (LFS_PATHS): on the branch's side, then on what landing
+    changes in main (a merge commit's tree from git merge-tree: its conflicts LAND_CONFLICT); then the merge:
+    fast-forward when main's HEAD is an ancestor, else a merge commit whose tree must be the one checked; a conflict
+    the merge still meets is aborted (LAND_CONFLICT). The record gets `landed`."""
     view = _settled(state, _dispatched(state, caller, run), now)
     for other in _sharing(state, view):
         if other.live:
@@ -485,39 +532,42 @@ def _land(state: Path, run: str, record: Mapping[str, Any], main: Path, where: t
     if found.returncode != 0 or not _out(found):
         print(LAND_FAILED.format(branch=branch, target=target, detail='no history in common'))
         return REFUSED
-    paths = _changed(main, _out(found), tip)
-    stat_only = sorted(set(paths) & _status_paths(main))
-    if stat_only:  # git's failed merge can rewrite such a file through its filters: refuse before trying
-        print(DIRTY.format(repo=main, why=_uncommitted([_name(path) for path in stat_only])))
-        return REFUSED
-    touched = protected_paths((_name(path) for path in paths), PROTECTED_BRANCH)  # land --branch's set (j380-7)
-    if touched and not protected_ok:
-        return _listed(PROTECTED_TOUCHED.format(branch=branch, run=run), touched)
-    lfs = _lfs_paths(main, tip, paths)
-    if lfs:
-        return _listed(LFS_PATHS.format(branch=branch), (_name(path) for path in lfs))
+    paths = _changed(main, _out(found), tip)  # the branch's side: cheap, before git merge-tree
+    stopped = _paths_refused(main, branch, run, tip, paths, protected_ok)
+    if stopped is not None:
+        return stopped
     if run_git(main, 'merge-base', '--is-ancestor', tip, before).returncode == 0:
         return _landed(state, run, record, branch, target, 'already in', before, tip, now)
+    tree, landed = _landing(main, branch, target, before, tip)  # what lands: main's renames carry the branch's edits
+    stopped = _paths_refused(main, branch, run, tip, sorted(set(landed) - set(paths)), protected_ok)
+    if stopped is not None:
+        return stopped
     stranger = _identity_refusal(main, before, tip, commit_identity(record))
     if stranger is not None:
         print(IDENTITY.format(run=run, sha=stranger[0], who=stranger[1], expected=_who(*commit_identity(record))))
         return REFUSED
     refused = _hook_refusal(main, before, tip)
+    if refused is None:  # D8(3): privacy mode scans each incoming commit; lazy: mode-off never loads privacy modules
+        from privacy_landing import incoming_refusal
+        refused = incoming_refusal(main, before, tip)
     if refused is not None:
         print(HOOK_REFUSED.format(branch=branch, commit=refused[0], detail=refused[1], target=target))
         return REFUSED
-    if run_git(main, 'merge-base', '--is-ancestor', before, tip).returncode == 0:
-        how, merged = 'fast-forward', run_git(main, *NO_AUTOSTASH, 'merge', '--ff-only', '--quiet', tip, mutating=True)
-    else:
+    settings = (*NO_AUTOSTASH, '-c', f'branch.{target}.mergeOptions=')  # its -s, --no-commit, --squash: unchecked
+    if tree is None:
+        how, merged = 'fast-forward', run_git(main, *settings, 'merge', '--ff-only', '--quiet', tip, mutating=True)
+    else:  # -s ort: merge-tree's strategy, never pull.twohead's
         message = f'Merge {branch} (pi land)'
-        how, merged = 'merge commit', run_git(main, *_identity(main), *NO_AUTOSTASH, 'merge', '--no-ff', '--no-edit',
-                                              '--quiet', '-m', message, tip, mutating=True)
+        how, merged = 'merge commit', run_git(main, *_identity(main), *settings, 'merge', '-s', 'ort', '--no-ff',
+                                              '--no-edit', '--quiet', '-m', message, tip, mutating=True)
     if merged.returncode != 0:
         return _failed(main, branch, target, before, merged)
     after = _tip(main, 'HEAD')
     parents = _out(run_git(main, 'rev-list', '--parents', '-n', '1', 'HEAD')).split()[1:]
-    if after is None or (after != tip if how == 'fast-forward' else parents != [before, tip]):
+    if after is None or (after != tip if tree is None else parents != [before, tip]):
         raise LandError(2, f'Main moved during the merge of {branch} (HEAD {after}): stop for the user.')
+    if tree is not None and _out(run_git(main, 'rev-parse', '--verify', '--quiet', 'HEAD^{tree}')) != tree:
+        raise LandError(2, UNCHECKED_MERGE.format(target=target, after=after, before=before))
     return _landed(state, run, record, branch, target, how, after, tip, now)
 
 
@@ -729,6 +779,7 @@ def _clean(state: Path, run: str, force: bool, caller: Collection[str], now: dat
     for path in _transcripts(state, view.record, run):
         path.unlink()
         removed.append(f'transcript {path.name}')
+    removed += clean_private(state, run)  # D23: a private run's run folder, agent dir and private config
     for other in group:
         tests = state / RUNS_FOLDER / f'{other.run}.tests'
         if os.path.lexists(tests):

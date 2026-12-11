@@ -1,10 +1,12 @@
 """`sessions.py pi install-session [--plan] [--uninstall]` (Pi sessions spec D5 install; plan R2, R6; rulings T9-a,
 T9-b): Sinter's Pi session extension into <Pi agent dir>/extensions/sinter-session/: index.ts, pi_session_hook.py,
-outside_hook_core.py, outside_hook_cost.py, all in one folder (the hook finds both core files beside itself), and a
-generated session-command.json {python, prefix}. No package.json: Pi then loads index.ts as it is. Pi absent (no agent
-folder) -> skipped, one line. sinterlib/pi_session.py calls the same functions for sinter.py install and uninstall
-(python and prefix: the machine list's interpreter and the Claude tree's sessions.py); the verb takes the Python that
-runs it and pi-command.json beside sessions.py. Refused for Pi callers (sessions_pi_caller.pi_allowed).
+outside_hook_core.py, outside_hook_cost.py, outside_hook_process.py, all in one folder (the hook finds the three
+outside_hook files beside itself), the guard mod's command check copies in guard/, joins.ts, config.ts and board.ts
+(index.ts imports them), and a generated session-command.json {python, prefix, sessions}. No package.json: Pi then
+loads index.ts as it is. Pi absent (no agent folder) -> skipped, one line. sinterlib/pi_session.py calls the same
+functions for sinter.py install and uninstall (python and prefix: the machine list's interpreter and the Claude
+tree's sessions.py); the verb takes the Python that runs it and pi-command.json beside sessions.py. Refused for Pi
+callers (sessions_pi_caller.pi_allowed).
 
 Stdlib plus outside_hook_core only, never a sessions module: sinterlib loads this file from its checkout."""
 from __future__ import annotations
@@ -18,12 +20,21 @@ from pathlib import Path
 import outside_hook_core as core
 
 EXTENSION = 'sinter-session'
-COMMAND_FILE = 'session-command.json'  # pi/sinter-session/index.ts CONFIG; pi_session_hook.PREFIX_FILES[0]
+COMMAND_FILE = 'session-command.json'  # pi/sinter-session/config.ts CONFIG; pi_session_hook.PREFIX_FILES[0]
 PREFIX_COPY = 'pi-command.json'  # beside sessions.py: sinter.py install writes it (plan R6); sessions_outside reads it
+GUARD_FOLDER = 'guard'  # index.ts GUARD: the copies pi_guard_copies.copy_list() names (a sessions test checks they agree)
+GUARD = ('claudefiles.ts', 'command.ts', 'crash.ts', 'drivesearch.ts', 'envforge.ts', 'requests.ts', 'rules.ts', 'sessionsmode.ts', 'shell.ts')
+JOINS = 'joins.ts'  # index.ts imports it with the guard copies: what joins a shell line's commands
+EXTENSION_PARTS = ('config.ts', 'board.ts')  # index.ts imports both: the config and the board's events
 SOURCES = {'outside_hook_core.py': 'outside_hook_core.py', 'outside_hook_cost.py': 'outside_hook_cost.py',
-           'pi_session_hook.py': 'pi/pi_session_hook.py', 'index.ts': 'pi/sinter-session/index.ts'}  # below the skill
+           'outside_hook_process.py': 'outside_hook_process.py',
+           'pi_session_hook.py': 'pi/pi_session_hook.py', 'index.ts': 'pi/sinter-session/index.ts',
+           JOINS: f'pi/sinter-session/{JOINS}',
+           **{name: f'pi/sinter-session/{name}' for name in EXTENSION_PARTS},
+           **{f'{GUARD_FOLDER}/{name}': f'pi/sinter-session/{GUARD_FOLDER}/{name}' for name in GUARD}}  # below the skill
 # write order: what index.ts runs before index.ts itself (Pi loads it: it goes live last); uninstall takes it first
-INSTALLED = ('outside_hook_core.py', 'outside_hook_cost.py', 'pi_session_hook.py', COMMAND_FILE, 'index.ts')
+INSTALLED = ('outside_hook_core.py', 'outside_hook_cost.py', 'outside_hook_process.py', 'pi_session_hook.py',
+             *(f'{GUARD_FOLDER}/{name}' for name in GUARD), JOINS, *EXTENSION_PARTS, COMMAND_FILE, 'index.ts')
 STORE_ALIAS_PARTS = ('appdata', 'local', 'microsoft', 'windowsapps')  # sinterlib/antigravity.STORE_STUB_PARTS
 TEMP_SUFFIX = '.tmp'
 # ruling T9-d: the prefix is pasted unquoted into shell lines; each path keeps to characters a shell takes as they are
@@ -43,6 +54,9 @@ PYTHON_RELATIVE = ('Pi session extension not installed: the Python path "{python
                    'interpreter.')
 PYTHON_STORE = ('Pi session extension not installed: "{python}" is the Microsoft Store alias (WindowsApps). Give the '
                 'full path of a real interpreter, or install Python from python.org.')
+SESSIONS_RELATIVE = ('Pi session extension not installed: the sessions.py path "{sessions}" is not absolute, and the '
+                     "extension would run whatever that name finds from the session's folder. Give the full path of "
+                     'sessions.py.')
 SOURCE_MISSING = 'Pi session extension not installed: this Sinter has no {path}.'
 PREFIX_UNSAFE = ('Pi session extension not installed: the command prefix {prefix} holds {character}: Pi sessions '
                  'paste it unquoted into shell lines, so each of its two paths may hold only letters, digits, _ . / : - '
@@ -78,9 +92,13 @@ def checked_python(python: str) -> str:
     return python
 
 
-def command_json(python: str, prefix: str) -> bytes:
-    """session-command.json: the two keys index.ts reads, {python, prefix}, and a newline."""
-    return (json.dumps({'python': checked_python(python), 'prefix': prefix}) + '\n').encode('utf-8')
+def command_json(python: str, prefix: str, sessions: str) -> bytes:
+    """session-command.json: the keys index.ts reads, {python, prefix, sessions}, and a newline; `sessions` = the
+    absolute sessions.py index.ts spawns (a relative one would resolve against the session's folder)."""
+    if not sessions or not os.path.isabs(sessions):
+        raise InstallRefused(SESSIONS_RELATIVE.format(sessions=sessions))
+    return (json.dumps({'python': checked_python(python), 'prefix': prefix, 'sessions': sessions}) + '\n').encode(
+        'utf-8')
 
 
 def verb_prefix(skill: Path, python: str) -> str:
@@ -115,10 +133,10 @@ def checked_prefix(python: str, script: str) -> str:
     return prefix
 
 
-def wanted(skill: Path, python: str, prefix: str) -> dict[str, bytes]:
-    """Installed name -> bytes, in INSTALLED order: the four copies from `skill` (the sessions skill folder, repo or
+def wanted(skill: Path, python: str, prefix: str, sessions: str) -> dict[str, bytes]:
+    """Installed name -> bytes, in INSTALLED order: the copies from `skill` (the sessions skill folder, repo or
     Claude install: the same layout) and session-command.json. InstallRefused: a bad python or a missing source."""
-    command = command_json(python, prefix)
+    command = command_json(python, prefix, sessions)
     files = {}
     for name in INSTALLED:
         if name == COMMAND_FILE:
@@ -136,13 +154,13 @@ def absent_line(agent: Path) -> str | None:
     return None if agent.is_dir() else PI_ABSENT.format(agent=agent.as_posix())
 
 
-def install(agent: Path, skill: Path, python: str, prefix: str, *, apply: bool) -> list[str]:
+def install(agent: Path, skill: Path, python: str, prefix: str, *, apply: bool, sessions: str) -> list[str]:
     """The extension's plan (apply False: writes nothing) or install; one line. Only files that differ are written, each
     whole (temp file, then replace). InstallRefused: a bad python, a missing source; WriteFailed: a failed write."""
     absent = absent_line(agent)
     if absent is not None:
         return [absent]
-    files = wanted(skill, python, prefix)
+    files = wanted(skill, python, prefix, sessions)
     folder = extension_dir(agent)
     due = [name for name, data in files.items() if _read(folder / name) != data]
     if not due:
@@ -152,7 +170,7 @@ def install(agent: Path, skill: Path, python: str, prefix: str, *, apply: bool) 
     written: list[str] = []
     for name in due:
         try:
-            folder.mkdir(parents=True, exist_ok=True)
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
             _write(folder / name, files[name])
         except OSError as error:
             raise WriteFailed(WRITE_FAILED.format(path=(folder / name).as_posix(), error=error.strerror or error,
@@ -162,10 +180,10 @@ def install(agent: Path, skill: Path, python: str, prefix: str, *, apply: bool) 
 
 
 def uninstall(agent: Path, *, apply: bool) -> list[str]:
-    """The extension's files out (index.ts first, so Pi stops loading it before its hook goes), then its folder when
-    empty; another file there keeps the folder. Nothing installed -> no line. index.ts stays -> RemoveFailed, nothing
-    else removed: a config or hook gone under a loaded index.ts blocks every Pi write (N-M1); a later file that stays
-    -> a NOT_REMOVED line, never a raise (A-M7, T9-M1)."""
+    """The extension's files out (index.ts first, so Pi stops loading it before its hook goes), then guard/ and its
+    folder when empty; another file there keeps the folder. Nothing installed -> no line. index.ts stays ->
+    RemoveFailed, nothing else removed: a config or hook gone under a loaded index.ts blocks every Pi write (N-M1); a
+    later file that stays -> a NOT_REMOVED line, never a raise (A-M7, T9-M1)."""
     folder = extension_dir(agent)
     present = [name for name in reversed(INSTALLED) if (folder / name).is_file()]
     if not present:
@@ -181,10 +199,11 @@ def uninstall(agent: Path, *, apply: bool) -> list[str]:
                 why = error.strerror or error
                 raise RemoveFailed(INDEX_STAYS.format(folder=folder.as_posix(), error=why)) from None
             left.append(name)
-    try:
-        folder.rmdir()
-    except OSError:
-        pass
+    for emptied in (folder / GUARD_FOLDER, folder):
+        try:
+            emptied.rmdir()
+        except OSError:
+            pass
     removed = [name for name in present if name not in left]
     return ([REMOVED.format(folder=folder.as_posix(), names=', '.join(removed))] if removed else []) + (
         [NOT_REMOVED.format(folder=folder.as_posix(), names=', '.join(left))] if left else [])
@@ -196,7 +215,8 @@ def run_verb(env: Mapping[str, str], skill: Path, python: str, *, plan: bool, re
     agent = core.pi_agent_dir(env)
     if remove:
         return uninstall(agent, apply=not plan)
-    return install(agent, skill, python, verb_prefix(skill, python), apply=not plan)
+    return install(agent, skill, python, verb_prefix(skill, python), apply=not plan,
+                   sessions=(skill / 'sessions.py').as_posix())
 
 
 def _read(path: Path) -> bytes | None:

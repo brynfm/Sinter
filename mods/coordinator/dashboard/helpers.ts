@@ -16,6 +16,11 @@ const WARM_FALLBACK_MIN = 60 // the cache's own hour, for a board from before `w
 // The ids index.html holds; the few an older index.html lacks are checked where they are used.
 const byId = (id: string): HTMLElement => document.getElementById(id) as HTMLElement
 const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : null
+// A Reopen button's title (Not running fold, Needs you): route D's session (board `terminalTab`) reopens as its launch
+// terminal, any other in a Claude tab (final review M4).
+const reopenTitle = (terminal: boolean | undefined): string => terminal === true
+  ? 'Open its terminal tab again (sessions.py launch), if it runs nowhere'
+  : 'Open it in a Claude tab, if it runs nowhere'
 // Motion follows the page's own switch, not the system's reduce-motion: the user asked for a moving board, and their
 // Windows animation effects are off (2026-10-13), which browsers report as reduce-motion.
 const STILL_KEY = 'claudeBoard.still'

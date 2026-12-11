@@ -98,7 +98,8 @@ def test_join_refused_for_claude(harness, board, tmp_path, capsys, monkeypatch):
 
 
 def test_join_unknown_role(harness, board, tmp_path, capsys):
-    assert ag(harness, tmp_path, 'join', '--role', 'nobody') == 2
+    # Pi: exit 4, its own code for not listed (j403: the extension may offer the add); AG: 2 as every refusal
+    assert ag(harness, tmp_path, 'join', '--role', 'nobody') == (4 if harness.harness.own_tree else 2)
     out = capsys.readouterr().out
     assert 'external add' in out and harness.name('nobody') in out
     assert row(board, harness.row(CHAT_A)) is None

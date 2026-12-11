@@ -16,6 +16,7 @@ from sessions_files import (Ask, asks_on_user, DIALOG_MARK, group_asks, load_ses
                             _writing)
 from sessions_coordination import (Coordinator, _holds_role, holder_record, holder_running, _pause_text,
                                    project_coordinator)
+from sessions_background import is_working
 from sessions_directory import build_directory, Caller, Directory, find_caller, _mine, Row
 from sessions_day import _as_coordinator, _day_text, _started_today
 
@@ -218,7 +219,7 @@ def _prompts(directory: Directory) -> list[str]:
 
 
 def _is_busy(row: Row) -> bool:
-    return row.record is not None and row.record.status == 'busy'
+    return is_working(row)  # j291: a background run is work: Working names it, Idle waits for it
 
 
 def _ask_text(directory: Directory, file: SessionFile, ask: Ask) -> str:

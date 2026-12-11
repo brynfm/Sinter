@@ -97,6 +97,14 @@ def test_window_commands_parse(tmp_path):
                     assert (args.rollback == STAMP) == key.startswith('rollback'), (key, argv)
                     assert args.end == key.startswith('end') and args.check == key.endswith('_check'), (key, argv)
                     assert args.accept_loss == (key in ('rollback_accept', 'end')), (key, argv)
+                    # review T14b-m3: apply's own flags and verify's mode land where migrate reads them too
+                    assert args.apply == (key == 'apply') and args.verify == (key == 'verify'), (key, argv)
+                    assert args.moved_from == (str(tmp_path / 'Old') if key == 'apply' else None), (key, argv)
+                    assert args.stamp == (STAMP if key in ('plan', 'apply', 'end_check', 'end') else None), (key, argv)
+                elif args.command == 'install':
+                    assert args.apply and args.machine == (MACHINE if key == 'install' else None), (key, argv)
+                    assert getattr(args, 'harness', None) == ('antigravity' if key == 'install_ag' else None) or (
+                        key == 'install' and getattr(args, 'harness', None) in (None, 'claude')), (key, argv)
 
 
 # --- quiet rules (M1 vs F1; m19) ---

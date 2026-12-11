@@ -91,8 +91,9 @@ def test_sinter_install_writes_pi_prefix_copy(tmp_path):
     assert code == 0 and wrote in out.splitlines(), out
     assert json.loads(world.live_bytes(config.PI_PREFIX_COPY)) == {'prefix': the_prefix(world)}
     command = json.loads((folder / installer().COMMAND_FILE).read_bytes())
-    assert command == {'python': PYTHON, 'prefix': the_prefix(world)}
-    assert os.path.isabs(command['python']) and 'windowsapps' not in command['python'].casefold()
+    script = f'{world.claude.as_posix()}/skills/sessions/sessions.py'
+    assert command == {'python': PYTHON, 'prefix': the_prefix(world), 'sessions': script}
+    assert os.path.isabs(command['sessions']) and os.path.isabs(command['python']) and 'windowsapps' not in command['python'].casefold()
     for name, rel in installer().SOURCES.items():
         assert (folder / name).read_bytes() == (SKILL / rel).read_bytes(), name
     code, out = install(world)

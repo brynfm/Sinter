@@ -324,51 +324,131 @@ def _cmd_programs(rest):
 
 
 # --- G5 on Windows: recursive listings and Windows paths (ported from mods/guard/hooks/drivesearch.ts) ---
+# Blind, as the mod (drivesearch.ts header): commands built at run time, aliases or functions set in a profile,
+# PowerShell splatting (`gci @options`).
 WINDOWS_SEARCHES = {'ls', 'dir', 'gci', 'get-childitem', 'where', 'tree', 'find'}
 HOME_OR_DRIVE_VARIABLE = re.compile(
     r'^(\$\{?(env:)?(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)\}?|%(USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)%)$', re.I)
 GIT_BASH_DRIVE = re.compile(r'^/(cygdrive/|mnt/)?[a-z]/*$', re.I)  # /c, /cygdrive/c, /mnt/c: a whole drive
-RECURSE = re.compile(r'^-r(e(c(u(r(s(e)?)?)?)?)?)?$', re.I)
-DEPTH = re.compile(r'^-de(p(t(h)?)?)?$', re.I)
-POWERSHELL_PATH = re.compile(r'^-(path|pspath|literalpath|lp)$', re.I)
+RECURSE = re.compile(r'^-r(e(c(u(r(s(e)?)?)?)?)?)?(:\$true)?$', re.I)  # -Recurse:$true too (j396 M2)
+DEPTH = re.compile(r'^-de(p(t(h)?)?)?(:.*)?$', re.I)  # `-Depth:N` too (j439 M1)
+# Every prefix of -Path, -PSPath, -LiteralPath; ambiguous -p, -l count too: over-refusing is safe (j439 R1)
+POWERSHELL_PATH = re.compile(r'^-(p(a(t(h)?)?)?|ps(p(a(t(h)?)?)?)?|l(i(t(e(r(a(l(p(a(t(h)?)?)?)?)?)?)?)?)?)?|lp)$', re.I)
 POWERSHELL_VALUE = re.compile(r'^-(filter|include|exclude|attributes|depth|de|dep|dept|fi|in|ex|at)$', re.I)
-CMD_SWITCH = re.compile(r'^//?[a-z](:.*)?$', re.I)
+CMD_SWITCH = re.compile(r'^//?[a-z?](:.*)?$', re.I)  # `/?` = help, never a root (M4)
+GLUED_SWITCHES = re.compile(r'^(//?[a-z?](:[^/]*)?){2,}$', re.I)  # cmd's `/s/b` = `/s /b` (M2)
+# tree/where split glued text only into their own switches: Git Bash's `tree /c/d` is a path (j439 M3)
+KNOWN_SWITCHES = {'tree': 'fa?', 'where': 'rqft?'}
+HELP = re.compile(r'^//?\?$')
+# Git Bash's ls/dir recursion: -R alone or combined (-lR, -1R), --recursive down to --rec (j439 review M3)
+POSIX_RECURSIVE = re.compile(r'^(-[a-zA-Z0-9]*R|--rec(u(r(s(i(v(e)?)?)?)?)?)?$)')
 
 
-def _depth_bounded(args, max_depth):
-    """`-Depth N` (any prefix down to -de) with N <= max_depth: a bounded look stays allowed."""
+def _colon(arg):
+    """`-Name:value` -> (`-Name`, value); no colon -> (arg, '')."""
+    flag, _, value = arg.partition(':')
+    return flag, value.strip()
+
+
+def _flag_value(args, at):
+    """(value, index past it) of the flag at args[at]: after its colon, else the next word unless that word is a flag
+    (then none: N1)."""
+    value = _colon(args[at])[1]
+    if value:
+        return value, at + 1
+    if at + 1 < len(args) and not args[at + 1].startswith('-'):
+        return args[at + 1], at + 2
+    return None, at + 1
+
+
+ABSOLUTE = re.compile(r'^([A-Za-z]:|[/\\~$%])')  # drive, root, home or a variable: its meaning needs no cwd
+
+
+def _listed(text):
+    """PowerShell's comma list `C:/,C:/Dev`: each item a root (j439 (b))."""
+    return [part for part in text.split(',') if part]
+
+
+def _depth(args):
+    """The number after `-Depth`, `-Depth:N` or `-Depth: N` (any prefix down to -de); None when absent. Unreadable
+    (`0x32`, `5kb`, none) = past any bound: fails closed (j439 (a))."""
     at = next((index for index, arg in enumerate(args) if DEPTH.match(arg)), None)
+    if at is None:
+        return None
     try:
-        return at is not None and int(args[at + 1]) <= max_depth
-    except (IndexError, ValueError):
-        return False
+        return int(_flag_value(args, at)[0])
+    except (TypeError, ValueError):
+        return float('inf')
 
 
-def windows_search_roots(name, args, powershell, max_depth):
+def _cmd_switches(args, known=None):
+    """Glued switches split; known: the letters a split may yield, else the text stays one word."""
+    out = []
+    for arg in args:
+        parts = re.findall(r'//?[^/]+', arg) if GLUED_SWITCHES.match(arg) else [arg]
+        if known is not None and not all(part.lstrip('/')[:1].lower() in known for part in parts):
+            parts = [arg]
+        out.extend(parts)
+    return out
+
+
+def windows_search_roots(name, args, powershell, max_depth, posix=False):
     """The folders a Windows command walks recursively, as typed; None when it is no recursive search. `dir /s` in
     either dialect; PowerShell: Get-ChildItem and its aliases with -Recurse (any prefix) unless -Depth is bounded;
-    `where /r ROOT`; `tree`; Windows `find` is a text search of named files: none."""
+    `where /r ROOT`; `tree`; Windows `find` is a text search of named files: none. `-Depth N` past max_depth recurses
+    alone; glued cmd switches split (tree/where: only into their own); `/?` = help only, no root (j439 M2), for dir
+    only when no other reading recurses (PowerShell: a value; Git Bash: a path). posix: Git Bash's dir (ls -R rule)."""
+    if name in ('dir', 'where', 'tree'):
+        args = _cmd_switches(args, KNOWN_SWITCHES.get(name))
+        help_asked = any(HELP.match(arg) for arg in args)
+        if help_asked and name != 'dir':
+            return None
+        if help_asked and not _other_recursion(args, max_depth):
+            return None
     if name == 'dir' and any(re.match(r'^//?s$', arg, re.I) for arg in args):
         return [arg for arg in args if not CMD_SWITCH.match(arg)] or ['.']
+    if name == 'dir' and posix:
+        return ([arg for arg in args if not arg.startswith('-')] or ['.']) if posix_recursive(args) else None
     if name == 'where':
         at = next((index for index, arg in enumerate(args) if re.match(r'^//?r$', arg, re.I)), None)
-        return [args[at + 1]] if at is not None and at + 1 < len(args) else None
+        root = None if at is None else next((arg for arg in args[at + 1:] if not arg.startswith('/')), None)
+        return None if root is None else [root]  # the first word past /r that is no switch (j439 (c))
     if name == 'tree':
-        return [arg for arg in args if not arg.startswith('-') and not re.match(r'^/[fa]$', arg, re.I)] or ['.']
+        return [arg for arg in args if not arg.startswith('-') and not re.match(r'^/[fa?]$', arg, re.I)] or ['.']
     if name == 'find' or not powershell:
         return None
-    if not any(RECURSE.match(arg) for arg in args) or _depth_bounded(args, max_depth):
+    depth = _depth(args)
+    if depth is not None and depth <= max_depth:
         return None
-    roots = []
-    words = iter(args)
-    for arg in words:
-        if POWERSHELL_PATH.match(arg):
-            roots.append(next(words, ''))
-        elif POWERSHELL_VALUE.match(arg):
-            next(words, None)
-        elif not arg.startswith('-'):
-            roots.append(arg)
-    return roots or ['.']
+    if depth is None and not any(RECURSE.match(arg) for arg in args):
+        return None
+    roots, values = [], []  # values: a flag's value typed absolute, also a root (j439 R2: `-Filter "-in" C:/`)
+    at = 0
+    while at < len(args):
+        arg = args[at]
+        flag = _colon(arg)[0] if arg.startswith('-') else ''
+        if POWERSHELL_PATH.match(flag):  # `-Path:X` too (j439 review M1)
+            value, at = _flag_value(args, at)
+            roots.extend(_listed(value or ''))
+        elif POWERSHELL_VALUE.match(flag):
+            value, at = _flag_value(args, at)
+            if value and ABSOLUTE.match(value):
+                values.extend(_listed(value))
+        else:
+            if not arg.startswith('-'):
+                roots.extend(_listed(arg))
+            at += 1
+    return (roots or ['.']) + values
+
+
+def posix_recursive(args):
+    return any(POSIX_RECURSIVE.match(arg) for arg in args)
+
+
+def _other_recursion(args, max_depth):
+    """Recursion by PowerShell's or Git Bash's reading of dir: then `/?` is a value or a path, not help (j439 I1)."""
+    depth = _depth(args)
+    return (depth is not None and depth > max_depth) or any(RECURSE.match(arg) for arg in args) or posix_recursive(args)
 
 
 def _slashed(path):
@@ -395,17 +475,17 @@ def _comparable(path):
     return ntpath.normpath(path).replace(ntpath.sep, '/').rstrip('/').lower()
 
 
-def windows_drive_path(path, cwd, home):
+def windows_drive_path(path, cwd, home, posix=True):
     """Whether a Windows path names a drive, the root, the home folder or the folder holding the homes. Backslash =
     slash, case ignored; cut from the first segment holding a wildcard (`C:/*.sln` walks C:/); $HOME,
-    $env:USERPROFILE, %USERPROFILE%, ~ = home; Git Bash drives (/c, /cygdrive/c, /mnt/c) count. Other variables:
-    unknown, allowed."""
+    $env:USERPROFILE, %USERPROFILE%, ~ = home; Git Bash drives (/c, /cygdrive/c, /mnt/c) count when posix (Git Bash's
+    dialect); PowerShell/cmd read `/d` as the folder `/d` on the cwd's drive (M3). Other variables: unknown, allowed."""
     if path == '':
         return False
     text = re.sub(r'/[^/]*[*?].*$', '/', _slashed(path))
     if HOME_OR_DRIVE_VARIABLE.match(text.rstrip('/')):
         return True
-    if re.match(r'^/+$', text) or GIT_BASH_DRIVE.match(text):
+    if re.match(r'^/+$', text) or (posix and GIT_BASH_DRIVE.match(text)):
         return True
     if re.search(r'[$`*?%]', text):
         return False
@@ -419,25 +499,37 @@ def windows_drive_path(path, cwd, home):
     return target == home_folder or target == posixpath.dirname(home_folder)
 
 
-def windows_location(argv, cwd, home):
+def windows_location(argv, cwd, home, posix=False, git_bash=False):
     """The cwd after a PowerShell/cmd segment: cd, Set-Location, pushd... move it (`cd /d X` too); a target that
-    cannot be read (a variable) makes it unknown (None); any other command leaves it."""
+    cannot be read (a variable) makes it unknown (None); any other command leaves it. posix: `/x` is a path, no
+    switch; git_bash (posix on Windows): `/c/x`, `/cygdrive/c/x`, `/mnt/c/x` = `c:/x`."""
     if program_name(argv[0], True) not in WIN_LOCATION:
         return cwd
-    words = iter(argv[1:])
+    args = argv[1:]
     target = None
-    for arg in words:
-        if POWERSHELL_PATH.match(arg):
-            target = next(words, None)
-            break
-        if not arg.startswith('-') and not CMD_SWITCH.match(arg):
+    at = 0
+    while at < len(args):
+        arg = args[at]
+        if re.match(r'^-stackname$', arg, re.I):  # its value names a stack, never the target (as the mod)
+            at += 2
+            continue
+        if arg.startswith('-') and POWERSHELL_PATH.match(_colon(arg)[0]):  # `-Path:X` too (j439 R1)
+            target, at = _flag_value(args, at)
+            if target is not None:
+                break
+            continue
+        if not arg.startswith('-') and (posix or not CMD_SWITCH.match(arg)):
             target = arg
             break
+        at += 1
     if target is None:
         return cwd
     text = _slashed(target)
     if HOME_OR_DRIVE_VARIABLE.match(text.rstrip('/')):
-        return home if re.search(r'HOME$|USERPROFILE', text, re.I) else None
+        return home if re.search(r'HOME\}?/*$|USERPROFILE', text, re.I) else None  # `${HOME}` too (M5)
     if re.search(r'[$`*?%]', text):
         return None
+    drive = re.match(r'^/(?:cygdrive/|mnt/)?([a-z])(?=/|$)', text, re.I) if git_bash else None
+    if drive:
+        text = drive.group(1) + ':' + (text[drive.end():] or '/')
     return _rooted(text, cwd, home)

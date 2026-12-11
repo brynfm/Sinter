@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -21,9 +22,10 @@ from typing import TYPE_CHECKING, Any
 
 import sessions_directory
 from sessions_base import NO_WINDOW, Refusal
-from sessions_outside_rows import PI_SESSIONS_MONTH, pi_sessions_month
+import outside_hook_cost as cost
+from sessions_pi_spend import Spend, level, month_spend, refresh_levels, sessions_by_provider
 from sessions_pi_state import (TIERS, Budget, ModelEntry, Models, budget_data, budget_from, entry_data,
-                               entry_from, load_models, models_from, provider_spend, read_ledger, save_models)
+                               entry_from, load_models, models_from, models_lock, read_ledger, runs, save_models)
 from sessions_store import sanitize
 
 if TYPE_CHECKING:
@@ -56,11 +58,17 @@ THINKING_NEEDED = ("{model} needs --thinking LEVEL, Pi's thinking level for it: 
                    'to off.')
 MODEL_EXISTS = '{name} is on the list already: change it with pi models set {name}.'
 NO_SUCH_MODEL = '{name} is not on the list (pi models shows it).'
+CHANGED_WHILE_CHECKING = '{name} changed while checking (another pi models command): run again. Nothing saved.'
 FIX_ROUNDS_NEEDED = 'A new budget for {provider} needs --fix-rounds (how many test-fix rounds a run gets).'
 BUDGET_REFUSED = 'Budget refused: {detail}.'
 APPLY_DAMAGED = ('{path} cannot be applied ({detail}): it takes {{"entries": [...], "budgets": {{...}}}}, as '
                  'models.json holds them.')
+UNKNOWN_LINE = '  unknown: Pi sessions {sessions:.2f} USD this month (no provider named; counts toward every cap)'
 NO_MODELS = 'No Pi models yet: add one from your terminal, pi models add NAME --model PROVIDER/ID --thinking LEVEL.'
+# `budget`'s USD caps: 0 to this many USD, whole cents. Source of truth; board.ts copies it (a test pins it).
+CAP_USD_MOST = 10000
+USD_REFUSED = f'{{text}}: a number of USD, 0 to {CAP_USD_MOST}, at most 2 decimals, or none'
+CAP_LOCAL = 'Budget refused: {provider} is a local provider: no spend, so no USD cap.'
 BUDGET_FLAGS = (('monthly_usd', 'monthlyUsd'), ('max_run_usd', 'maxRunUsd'), ('max_turns', 'maxTurns'),
                 ('max_minutes', 'maxMinutes'), ('idle_minutes', 'idleMinutes'), ('fix_rounds', 'fixRounds'))
 
@@ -205,27 +213,30 @@ def run_models(state: Path, env: Mapping[str, str], args: argparse.Namespace, no
     """`pi models [add|set|remove|budget|apply]`. The list reads only, from anywhere; every change from the user's
     terminal only (`_terminal_only`, first: a session is refused before anything is read or probed)."""
     verb = getattr(args, 'models_verb', None)
+    now = now or datetime.now(timezone.utc)
     if verb is None:
-        return _list(state, now or datetime.now(timezone.utc))
+        return _list(state, now)
     sessions_directory._terminal_only(env)
-    models = load_models(state)
+    models = load_models(state)  # for refusals and probes only: every save reloads under models_lock (j423)
     if verb == 'add':
-        return _add(state, env, models, args)
+        return _add(state, env, models, args, now)
     if verb == 'set':
-        return _set(state, env, models, args)
+        return _set(state, env, models, args, now)
     if verb == 'remove':
-        if args.name not in models.entries:
-            raise Refusal(NO_SUCH_MODEL.format(name=sanitize(args.name)))
-        save_models(state, replace(models, entries={name: entry for name, entry in models.entries.items()
-                                                    if name != args.name}))
+        with models_lock(state, now):
+            models = load_models(state)
+            if args.name not in models.entries:
+                raise Refusal(NO_SUCH_MODEL.format(name=sanitize(args.name)))
+            save_models(state, replace(models, entries={name: entry for name, entry in models.entries.items()
+                                                        if name != args.name}))
         print(f'Removed {args.name}.')
         return 0
     if verb == 'budget':
-        return _budget(state, models, args)
-    return _apply(state, env, models, Path(args.file))
+        return _budget(state, models, args, now)
+    return _apply(state, env, models, Path(args.file), now)
 
 
-def _add(state: Path, env: Mapping[str, str], models: Models, args: argparse.Namespace) -> int:
+def _add(state: Path, env: Mapping[str, str], models: Models, args: argparse.Namespace, now: datetime) -> int:
     thinking = args.thinking
     if thinking is None and str(args.model).split('/', 1)[0] in models.local:  # j374 D3: the local recipe runs it off
         thinking = 'off'
@@ -236,16 +247,40 @@ def _add(state: Path, env: Mapping[str, str], models: Models, args: argparse.Nam
                     'notes': args.notes or ''})
     if entry.name in models.entries:
         raise Refusal(MODEL_EXISTS.format(name=entry.name))
-    check_entry(entry, env, models.local.get(entry.provider))
-    save_models(state, replace(models, entries={**models.entries, entry.name: entry}))
+    check_entry(entry, env, models.local.get(entry.provider))  # slow: outside the lock
+    with models_lock(state, now):
+        models = load_models(state)
+        if entry.name in models.entries:  # another writer added it during the probe
+            raise Refusal(MODEL_EXISTS.format(name=entry.name))
+        save_models(state, replace(models, entries={**models.entries, entry.name: entry}))
     print(f'Added {entry.name}: {entry.model}, no tiers yet (pi models set {entry.name} --tiers TIER,...).')
     return 0
 
 
-def _set(state: Path, env: Mapping[str, str], models: Models, args: argparse.Namespace) -> int:
+def _set(state: Path, env: Mapping[str, str], models: Models, args: argparse.Namespace, now: datetime) -> int:
+    """The options given over the entry, probed outside the lock; then, under it, the same options over the reloaded
+    entry: what the probe checked (model, so provider; projects; the local provider) changed meanwhile -> refused."""
     current = models.entries.get(args.name)
     if current is None:
         raise Refusal(NO_SUCH_MODEL.format(name=sanitize(args.name)))
+    probed = _with_options(current, args)
+    local = models.local.get(probed.provider)
+    check_entry(probed, env, local)  # slow: outside the lock
+    with models_lock(state, now):
+        models = load_models(state)
+        reloaded = models.entries.get(args.name)
+        if reloaded is None:
+            raise Refusal(NO_SUCH_MODEL.format(name=sanitize(args.name)))
+        entry = _with_options(reloaded, args)
+        if (entry.model, entry.projects, models.local.get(entry.provider)) != (probed.model, probed.projects, local):
+            raise Refusal(CHANGED_WHILE_CHECKING.format(name=entry.name))
+        save_models(state, replace(models, entries={**models.entries, entry.name: entry}))
+    print(f'Set {entry.name}: {_entry_line(entry)}')
+    return 0
+
+
+def _with_options(current: ModelEntry, args: argparse.Namespace) -> ModelEntry:
+    """`pi models set`'s options over `current`: only the options given change."""
     data = entry_data(current)
     for option, key in (('model', 'model'), ('thinking', 'thinking'), ('at_once', 'atOnce'), ('notes', 'notes')):
         if getattr(args, option) is not None:
@@ -256,33 +291,40 @@ def _set(state: Path, env: Mapping[str, str], models: Models, args: argparse.Nam
         data['projects'] = [project_path(path) for path in args.project]
     if args.no_projects:
         data['projects'] = []
-    entry = _entry(data)
-    check_entry(entry, env, models.local.get(entry.provider))
-    save_models(state, replace(models, entries={**models.entries, entry.name: entry}))
-    print(f'Set {entry.name}: {_entry_line(entry)}')
+    return _entry(data)
+
+
+def _budget(state: Path, models: Models, args: argparse.Namespace, now: datetime) -> int:
+    changes = {key: getattr(args, option) for option, key in BUDGET_FLAGS
+               if hasattr(args, option)}  # SUPPRESS default: absent unless given; `none` clears
+    if args.provider in models.local and any(changes.get(key) is not None for key in ('monthlyUsd', 'maxRunUsd')):
+        raise Refusal(CAP_LOCAL.format(provider=sanitize(args.provider)))
+    budget = set_budget(state, args.provider, changes, now)
+    print(f'Budget {args.provider}: {_budget_text(budget)}')
     return 0
 
 
-def _budget(state: Path, models: Models, args: argparse.Namespace) -> int:
-    provider = args.provider
-    current = models.budgets.get(provider)
-    data = budget_data(current) if current is not None else {}
-    for option, key in BUDGET_FLAGS:
-        if hasattr(args, option):  # SUPPRESS default: absent unless given; `none` clears
-            data[key] = getattr(args, option)
-    if data.get('fixRounds') is None:
-        raise Refusal(FIX_ROUNDS_NEEDED.format(provider=sanitize(str(provider))))
-    try:
-        budget = budget_from(provider, data, provider in models.local)
-    except ValueError as error:
-        raise Refusal(BUDGET_REFUSED.format(detail=error)) from None
-    save_models(state, replace(models, budgets={**models.budgets, provider: budget}))
-    print(f'Budget {provider}: {_budget_text(budget)}')
-    return 0
+def set_budget(state: Path, provider: str, changes: Mapping[str, Any], now: datetime) -> Budget:
+    """The one budget writer (`pi models budget`): `changes` (models.json keys) over the provider's budget as
+    reloaded under models_lock, checked, saved, the level file refreshed. Refusal on a bad budget."""
+    with models_lock(state, now):
+        models = load_models(state)
+        current = models.budgets.get(provider)
+        data = {**(budget_data(current) if current is not None else {}), **changes}
+        if data.get('fixRounds') is None:
+            raise Refusal(FIX_ROUNDS_NEEDED.format(provider=sanitize(str(provider))))
+        try:
+            budget = budget_from(provider, data, provider in models.local)
+        except ValueError as error:
+            raise Refusal(BUDGET_REFUSED.format(detail=error)) from None
+        save_models(state, replace(models, budgets={**models.budgets, provider: budget}))
+        refresh_levels(state, now)  # the Pi hook reads the cap from it (j402 D2); under the lock: never an older cap
+    return budget
 
 
-def _apply(state: Path, env: Mapping[str, str], models: Models, path: Path) -> int:
-    """A file of entries + budgets, all checked as add checks them, then saved at once: one refusal changes nothing."""
+def _apply(state: Path, env: Mapping[str, str], models: Models, path: Path, now: datetime) -> int:
+    """A file of entries + budgets, all checked as add checks them (outside the lock), then merged into models.json
+    as reloaded under models_lock and saved at once: one refusal changes nothing."""
     try:
         given = models_from(json.loads(path.read_text(encoding='utf-8')))
     except (OSError, ValueError) as error:
@@ -291,7 +333,11 @@ def _apply(state: Path, env: Mapping[str, str], models: Models, path: Path) -> i
                for name, entry in given.entries.items()}
     for entry in entries.values():
         check_entry(entry, env, models.local.get(entry.provider))
-    save_models(state, replace(models, entries={**models.entries, **entries}, budgets={**models.budgets, **given.budgets}))
+    with models_lock(state, now):
+        models = load_models(state)
+        save_models(state, replace(models, entries={**models.entries, **entries},
+                                   budgets={**models.budgets, **given.budgets}))
+        refresh_levels(state, now)
     print(f'Applied {len(entries)} model(s) and {len(given.budgets)} budget(s): '
           + (', '.join(sorted(entries) + sorted(given.budgets)) or 'nothing'))
     return 0
@@ -309,6 +355,20 @@ def _usd(value: float | None) -> str:
 def _budget_text(budget: Budget) -> str:
     return (f'monthly {_usd(budget.monthly_usd)} USD, per run {_usd(budget.max_run_usd)}, turns {budget.max_turns}, '
             f'minutes {budget.max_minutes}, idle {budget.idle_minutes}, fix rounds {budget.fix_rounds}')
+
+
+def _spend_line(provider: str, spend: Spend, budget: Budget | None) -> str:
+    """`anthropic: spent 8.00 USD this month of 10.00 (workers 2.00, Pi sessions 6.00; 80%, warn); <budget>`: the
+    month total (workers + Pi sessions) against the monthly cap; cap 0 drops the percent."""
+    parts = f'workers {spend.workers:.2f}, Pi sessions {spend.sessions:.2f}'
+    head = f'  {provider}: spent {spend.total:.2f} USD this month'
+    if budget is None:
+        return f'{head} ({parts}), no budget'
+    if budget.monthly_usd is None:
+        return f'{head} ({parts}), no monthly cap; {_budget_text(budget)}'
+    pct = cost.percent(spend.total, budget.monthly_usd)
+    shown = ('' if pct is None else f'{pct}%, ') + level(spend.total, budget.monthly_usd)
+    return f'{head} of {_usd(budget.monthly_usd)} ({parts}; {shown}); {_budget_text(budget)}'
 
 
 def _entry_line(entry: ModelEntry) -> str:
@@ -342,31 +402,29 @@ def _tier_up(entry: ModelEntry, record: Counter[tuple[str, str, str]]) -> str | 
 
 def _list(state: Path, now: datetime) -> int:
     models = load_models(state)
-    record = track_record(read_ledger(state))
+    ledger = read_ledger(state)
+    record = track_record(ledger)
     print(f'Pi models ({state}):' if models.entries else NO_MODELS)
     for entry in models.entries.values():
         local = models.local.get(entry.provider)
         print(f'  {entry.name}: {_entry_line(entry)}' + (f' (local, no spend, {local.mode})' if local else ''))
         if entry.notes:
             print(f'    {sanitize(entry.notes)}')
-    providers = sorted({entry.provider for entry in models.entries.values()} | set(models.budgets))
+    sessions = sessions_by_provider(state, now)  # one read for every provider
+    providers = sorted({entry.provider for entry in models.entries.values()} | set(models.budgets) | set(sessions))
     if providers:
         print('Spend this local calendar month, by provider:')
+    views = runs(state) if providers else None
     for provider in providers:
-        spent, budget = provider_spend(state, provider, now), models.budgets.get(provider)
+        budget = models.budgets.get(provider)
         if provider in models.local:
             print(f'  {provider}: local, no spend ({models.local[provider].mode})'
                   + (f'; {_budget_text(budget)}' if budget is not None else ', no budget'))
-        elif budget is None:
-            print(f'  {provider}: spent {spent:.2f} USD this month, no budget')
+        elif provider == cost.UNKNOWN_PROVIDER:  # no provider named: counted in every cap's sessions part, never capped
+            print(UNKNOWN_LINE.format(sessions=sessions.get(provider, 0.0)))
         else:
-            cap = f' of {_usd(budget.monthly_usd)}' if budget.monthly_usd is not None else ', no monthly cap'
-            print(f'  {provider}: spent {spent:.2f} USD this month{cap}; {_budget_text(budget)}')
-    sessions_spent = pi_sessions_month(state, now)  # Pi sessions spec D8: a line of its own, never provider_spend
-    if sessions_spent:
-        print(PI_SESSIONS_MONTH)
-    for provider, usd in sessions_spent.items():
-        print(f'  {provider}: {usd:.2f} USD')
+            print(_spend_line(provider, month_spend(state, provider, now, views, ledger, sessions), budget))
+    refresh_levels(state, now)
     judged = sorted({model for model, _, _ in record})
     if judged:
         print('Track record (latest verdict per run):')
@@ -385,7 +443,21 @@ def _list(state: Path, now: datetime) -> int:
 
 
 def _usd_or_none(text: str) -> float | None:
-    return None if text.strip().lower() == 'none' else float(text)
+    """A USD cap: 0 to CAP_USD_MOST, whole cents within float noise, stored rounded; `none` clears. NaN fails the
+    range (every comparison is false), inf and 1e400 exceed it."""
+    if text.strip().lower() == 'none':
+        return None
+    refused = argparse.ArgumentTypeError(USD_REFUSED.format(text=sanitize(text)))
+    try:
+        value = float(text)
+    except ValueError:
+        raise refused from None
+    if not 0 <= value <= CAP_USD_MOST:
+        raise refused
+    cents = round(value, 2)
+    if abs(value - cents) > 1e-9:
+        raise refused
+    return 0.0 if cents == 0 else cents  # -0 parses to -0.0, which json would write as -0.0
 
 
 def _count_or_none(text: str) -> int | None:

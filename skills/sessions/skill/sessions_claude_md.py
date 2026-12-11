@@ -1,6 +1,6 @@
 """The autonomous mode's files in the project (j68, spec 2026-11-10 D2, D3; T3): the root CLAUDE.md's decision section,
-written from autonomous.md and removed only when unedited, and the pre-push secret scan hook (prepush_scan.py),
-installed, and removed only when ours. `mode_label`: the mode as `mode` and the board header show it. No command: the
+written from autonomous.md and removed only when unedited, and the pre-push secret scan hook (privacy_hooks' pre-push
+shim, j277 spec D7), installed, and removed only when ours. `mode_label`: the mode as `mode` and the board header show it. No command: the
 switch is sessions_autonomous. Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
@@ -9,11 +9,13 @@ import hashlib
 import os
 import re
 import subprocess
-import sys
 from collections.abc import Callable
 from pathlib import Path
 
+import privacy_hooks  # the hook shims (spec D7): mode autonomous installs pre-push through them
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+from outside_hook_privacy import ConfigUnreadable, read_config
+from privacy_commits import mode_of
 from sessions_base import Refusal
 from sessions_coordination import _project_lock
 from sessions_files import _reading
@@ -21,17 +23,16 @@ from sessions_mode import ATTENDED, AUTONOMOUS, read_mode
 
 TEMPLATE_PATH = Path(__file__).with_name('autonomous.md')
 HEADING = '## Decisions: autonomous project'
+WRITTEN_KEY = 'sectionWritten'  # settings key: hash of the autonomous section as written (N3)
 CLAUDE_MD = 'CLAUDE.md'
 CLAUDE_MD_LOCK = 'claude-md.lock'
 _BOM = b'\xef\xbb\xbf'
 CHANGED = 'CLAUDE.md changed under me: run again'
 EDITED_REFUSED = 'edited by hand: run with --rewrite to replace it'
 EDITED_KEPT = 'edited by hand: remove it yourself'
-SCANNER_PATH = Path(__file__).with_name('prepush_scan.py')
+SCANNER_PATH = privacy_hooks.HOOKS_PY  # the shim runs it; pre-push with privacy off = prepush_scan's path (P15)
 HOOK_NAME = 'pre-push'
-HOOK_MARKER = '# sinter prepush-scan'  # line 2 of our hook: install overwrites and attended removes only a marked hook
 NO_PUSH_SCAN = ' (no push scan)'
-PYTHON = 'python' if sys.platform == 'win32' else 'python3'  # as the hook's sh finds it on PATH
 NO_GIT = ('mode autonomous needs git: the project is not a git repository, or git is missing; the pre-push secret '
           'scan cannot be installed.')
 
@@ -47,7 +48,7 @@ def mode_label(root: Path) -> str:
     section still in CLAUDE.md (kept as edited by hand): `attended (section left)`, the section still grants (D3)."""
     if read_mode(root) == ATTENDED:
         return f'{ATTENDED} (section left)' if section_state(root / CLAUDE_MD, '') != 'missing' else ATTENDED
-    state = section_state(root / CLAUDE_MD, template_text(), _written_hash(root))
+    state = section_state(root / CLAUDE_MD, template_text(), _written_hash(root, WRITTEN_KEY))
     label = AUTONOMOUS if state == 'same' else f'{AUTONOMOUS} (section {state})'
     return label if hook_state(root) == 'ours' else label + NO_PUSH_SCAN
 
@@ -66,74 +67,91 @@ def hooks_dir(project: Path) -> Path | None:
     return (project / path).resolve() if done.returncode == 0 and path else None
 
 
-def _sh_quoted(path: Path) -> str:
-    """Single-quoted for sh: `$`, backticks and `"` stay literal; a `'` becomes `'\\''`."""
-    return "'" + path.as_posix().replace("'", "'\\''") + "'"
-
-
-# The scan runs one `git show` per pushed commit with no timeout (T3-M3): slow on a long push, never skipped.
-def hook_text(scanner: Path) -> str:
-    return (f'#!/bin/sh\n{HOOK_MARKER}\n# Installed by mode autonomous; the skill moved -> file not found -> every '
-            f'push refused: switch mode autonomous again.\nexec {PYTHON} {_sh_quoted(scanner)} "$@"\n')
-
-
-def chain_line(scanner: Path = SCANNER_PATH) -> str:
-    """The lines a foreign pre-push hook takes, right after its shebang, to run the scan first (final review I4): the
-    ref lines are saved, fed to the scan, then replayed as the hook's stdin (heredoc), so its own work (git-lfs
-    reads them) still gets them. Unindented: the heredoc's closing word must start its line."""
-    return ('sinter_refs=$(cat)\n'
-            f'printf \'%s\\n\' "$sinter_refs" | {PYTHON} {_sh_quoted(scanner)} "$@" || exit 1\n'
-            'exec 0<<SINTER_REFS\n'
-            '$sinter_refs\n'
-            'SINTER_REFS')
-
-
-def _marked(hook: Path) -> bool | None:
-    """True = our hook, False = another, None = none there."""
+def chain_line(project: Path | None = None) -> str:
+    """The lines a foreign pre-push hook takes, right after its shebang, to run the scan first (final review I4): git's
+    ref lines read once, fed to the scan, then to the hook's own work (git-lfs reads them). A hooks folder in the work
+    tree or shared with other repos takes the guarded line instead (a clone or repo without the shim pushes as before)."""
     try:
-        lines = hook.read_bytes().decode('utf-8', 'replace').splitlines()
-    except FileNotFoundError:
-        return None
-    except OSError:
-        return False
-    return len(lines) > 1 and lines[1].strip() == HOOK_MARKER
+        guarded = project is not None and privacy_hooks.place_of(project).guarded
+    except privacy_hooks.HooksRefused:
+        guarded = False
+    return (privacy_hooks.guard_block if guarded else privacy_hooks.chain_block)(HOOK_NAME)
+
+
+def hook_file(project: Path) -> Path:
+    """The pre-push file that takes the scan's lines (husky v9: `.husky/pre-push`, not its generated `.husky/_`)."""
+    try:
+        return privacy_hooks.place_of(project).scripts / HOOK_NAME
+    except privacy_hooks.HooksRefused:
+        return (hooks_dir(project) or project / '.git' / 'hooks') / HOOK_NAME
 
 
 def hook_state(project: Path) -> str:
-    """`ours`, `foreign`, `absent` or `unknown` (git cannot say where hooks live)."""
-    folder = hooks_dir(project)
-    if folder is None:
+    """`ours` (git runs our pre-push shim: as the hook, or through our chain or guarded line), `foreign`, `absent` or
+    `unknown` (git cannot say where hooks live)."""
+    if hooks_dir(project) is None:
         return 'unknown'
-    marked = _marked(folder / HOOK_NAME)
-    return 'absent' if marked is None else 'ours' if marked else 'foreign'
+    try:
+        return privacy_hooks.hook_state(project, HOOK_NAME)
+    except privacy_hooks.HooksRefused:
+        return 'unknown'
 
 
 def install_hook(project: Path, scanner: Path = SCANNER_PATH) -> str:
-    """`installed` (new, or ours rewritten), or `foreign`: another hook is there and is never overwritten.
-    Refusal when git cannot say where hooks live."""
-    folder = hooks_dir(project)
-    if folder is None:
+    """`installed` (the pre-push shim, new or ours rewritten), `foreign`: another hook is there and is never changed
+    here (chain_line shows the lines to add), or `shared`: the hooks folder is other repos' too, nothing written
+    (chain_line shows the guarded lines). A work-tree hooks folder with no pre-push gets the guarded one (it
+    overwrites nothing). Refusal: git cannot say where hooks live, Python or the hooks script missing, a file changed
+    while installing. P15: privacy off gains no commit hook, so pre-push only."""
+    if hooks_dir(project) is None:
         raise Refusal(NO_GIT)
-    hook = folder / HOOK_NAME
-    if _marked(hook) is False:
+    declined: list[privacy_hooks.Change] = []
+
+    def new_file_only(change: privacy_hooks.Change) -> bool:
+        if change.before is None:
+            return True
+        declined.append(change)
+        return False
+    try:
+        said = privacy_hooks.install(project, new_file_only, hooks=(HOOK_NAME,), hooks_py=scanner)
+    except privacy_hooks.NotShell:
         return 'foreign'
-    folder.mkdir(parents=True, exist_ok=True)
-    hook.write_bytes(hook_text(scanner).encode('utf-8'))
-    if sys.platform != 'win32':
-        hook.chmod(0o755)
-    return 'installed'
+    except privacy_hooks.SharedHooks:
+        return 'shared'
+    except privacy_hooks.HooksRefused as refused:
+        raise Refusal(str(refused)) from refused
+    stale = [line for line in said if line.endswith(privacy_hooks.CHANGED)]
+    if stale:
+        raise Refusal(stale[0])
+    return 'foreign' if declined else 'installed'
+
+
+def _privacy_keeps(project: Path) -> bool:
+    """Privacy mode on (or privacy.json unreadable: fail closed) keeps the pre-push shim when autonomous goes."""
+    try:
+        return mode_of(read_config(project))
+    except ConfigUnreadable:
+        return True
 
 
 def remove_hook(project: Path) -> str:
-    """`removed` when ours was there; `unknown` when git cannot say where hooks live; else `none` (absent or
-    foreign). Only `removed` touches anything."""
-    folder = hooks_dir(project)
-    if folder is None:
+    """`removed` when ours was there (our shim goes, our chain lines leave a foreign hook); `unknown` when git cannot
+    say where hooks live, a file changed while removing, or git still runs ours (lines pasted by hand, a shared folder
+    or a link kept); else `none` (absent, foreign, or privacy mode keeps it). A guarded line in a work-tree hook
+    stays: it passes without the shim."""
+    if hooks_dir(project) is None:
         return 'unknown'
-    if not _marked(folder / HOOK_NAME):
+    if _privacy_keeps(project):
         return 'none'
-    (folder / HOOK_NAME).unlink()
-    return 'removed'
+    try:
+        was = privacy_hooks.hook_state(project, HOOK_NAME)
+        said = privacy_hooks.uninstall(project, hooks=(HOOK_NAME,))
+        if any(line.endswith(privacy_hooks.CHANGED) for line in said) or \
+                privacy_hooks.hook_state(project, HOOK_NAME) == 'ours':
+            return 'unknown'
+    except privacy_hooks.HooksRefused:
+        return 'unknown'
+    return 'removed' if was == 'ours' else 'none'
 
 
 def _normal(text: str) -> list[str]:
@@ -154,12 +172,12 @@ def _split(data: bytes) -> tuple[bytes, bytes, bytes]:
 _TOP_HEADING = re.compile(rb'##?(?:[ \t]|$)')  # `# ` or `## ` ends the section; `### ` stays inside
 
 
-def _locate(body: bytes) -> tuple[tuple[int, int, bool] | None, int]:
+def _locate(body: bytes, heading_text: str = HEADING) -> tuple[tuple[int, int, bool] | None, int]:
     """The first section in `body`: (its heading line's offset, the offset after its last non-blank line, runs to
     EOF), None when absent; and how many heading lines the file holds (2+ = a copy: `edited`, T2-M2). Lines inside a
     ``` or ~~~ fence are text, never a heading (T2-M1). Blank lines after it stay outside: bytes outside the section
-    are never touched."""
-    heading = HEADING.encode('utf-8')
+    are never touched. `heading_text`: the section's heading line (the autonomous one, or a privacy block's)."""
+    heading = heading_text.encode('utf-8')
     offset, end, copies = 0, 0, 0
     start: int | None = None
     found: tuple[int, int, bool] | None = None
@@ -195,15 +213,17 @@ def section_hash(template: str) -> str:
     return hashlib.sha256('\n'.join(_normal(template)).encode('utf-8')).hexdigest()
 
 
-def _written_hash(project: Path) -> str | None:
+def _written_hash(project: Path, key: str) -> str | None:
+    """The hash stored under `key` (WRITTEN_KEY; a privacy block's own key) when its section was written."""
     with _reading(project) as conn:
-        value = store.get_setting(conn, 'sectionWritten') if conn is not None else None
+        value = store.get_setting(conn, key) if conn is not None else None
     return value if isinstance(value, str) else None
 
 
-def _state(body: bytes, template: str, written: str | None) -> tuple[str, tuple[int, int, bool] | None]:
+def _state(body: bytes, template: str, written: str | None,
+           heading: str = HEADING) -> tuple[str, tuple[int, int, bool] | None]:
     """(`same`, `older template` (equal to `written`, the hash of what was written), `edited` or `missing`; where)."""
-    found, copies = _locate(body)
+    found, copies = _locate(body, heading)
     if found is None:
         return 'missing', None
     if copies > 1:
@@ -234,7 +254,7 @@ def _separator(prefix: bytes, at_eof: bool) -> int:
     return first if not rest or _ending_length(rest) else 0
 
 
-def section_state(path: Path, template: str, written: str | None = None) -> str:
+def section_state(path: Path, template: str, written: str | None = None, heading: str = HEADING) -> str:
     """`same` (equal to the template), `older template` (equal to `written`: what `mode` last wrote), `edited`, or
     `missing` (no file, or no section in it)."""
     try:
@@ -242,7 +262,7 @@ def section_state(path: Path, template: str, written: str | None = None) -> str:
     except FileNotFoundError:
         return 'missing'
     _, body, _ = _split(data)
-    return _state(body, template, written)[0]
+    return _state(body, template, written, heading)[0]
 
 
 def _seen(path: Path) -> tuple[int, int] | None:
@@ -289,7 +309,8 @@ def _edit_claude_md(path: Path, change: Callable[[bytes | None], tuple[str, byte
 
 
 def write_section(path: Path, template: str, rewrite: bool = False,
-                  before_write: Callable[[], None] | None = None, written: str | None = None) -> str:
+                  before_write: Callable[[], None] | None = None, written: str | None = None,
+                  heading: str = HEADING) -> str:
     """Put the template's section in CLAUDE.md: appended when absent (a new file holds it alone), in the file's line
     ending, after one separating line ending. `written` (appended), `same` (already equal: file untouched),
     `replaced` (an older template's, `written` = its hash; an edited one only with `rewrite`), or `refused-edited`
@@ -299,7 +320,7 @@ def write_section(path: Path, template: str, rewrite: bool = False,
     def change(data: bytes | None) -> tuple[str, bytes | None]:
         bom, body, ending = _split(data or b'')
         section = ending.join(line.encode('utf-8') for line in lines) + ending
-        state, found = _state(body, template, written)
+        state, found = _state(body, template, written, heading)
         if found is None:
             return 'written', bom + (body + ending if body else b'') + section
         if state == 'same':
@@ -312,7 +333,7 @@ def write_section(path: Path, template: str, rewrite: bool = False,
 
 
 def remove_section(path: Path, template: str, before_write: Callable[[], None] | None = None,
-                   written: str | None = None) -> str:
+                   written: str | None = None, heading: str = HEADING) -> str:
     """Take a template-equal section (or an older template's, `written` = its hash) out with its separator,
     restoring the bytes it was written over (a file left empty is deleted: it was made for the section). `removed`,
     `edited-kept` (file untouched), or `absent`."""
@@ -320,7 +341,7 @@ def remove_section(path: Path, template: str, before_write: Callable[[], None] |
         if data is None:
             return 'absent', None
         bom, body, _ = _split(data)
-        state, found = _state(body, template, written)
+        state, found = _state(body, template, written, heading)
         if found is None:
             return 'absent', None
         if state == 'edited':

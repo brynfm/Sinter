@@ -102,6 +102,13 @@ def test_the_text_boards_tags_name_each_fact_seen():
         'committed 3, last 1a2b3c4 · pushed main · tests pass']
 
 
+def test_fact_tags_cuts_sha():
+    sha = 'a' * 40
+    assert jobs.fact_tags({'committed': {'count': 1, 'last': sha}}) == ['committed ' + 'a' * 12]
+    assert jobs.fact_tags({'committed': {'count': 2, 'last': sha}}) == ['committed 2, last ' + 'a' * 12]
+    assert jobs.fact_tags({'committed': {'count': 1, 'last': 'abc'}}) == ['committed abc']
+
+
 def test_a_pulls_fetched_ref_lines_are_no_push(db):
     run(db, 'git pull --rebase origin main && git push origin main',
         'From github.com:owner/repo\n * branch            main       -> FETCH_HEAD\n'

@@ -831,7 +831,7 @@ OLDR, NEWR = 'refs/oldname/shared/main', 'refs/newname/shared/main'
 
 
 def _renamed_keys(monkeypatch):
-    monkeypatch.setattr(checks._scanner(), 'SHARED_URL_KEY', 'newname.sharedUrl')
+    monkeypatch.setattr(checks._prepush(), 'SHARED_URL_KEY', 'newname.sharedUrl')
     monkeypatch.setattr(publish, 'OLD_SHARED_URL_KEY', 'oldname.sharedUrl')
     monkeypatch.setattr(publish, 'SHARED_REF', NEWR)
     monkeypatch.setattr(publish, 'OLD_SHARED_REF', OLDR)

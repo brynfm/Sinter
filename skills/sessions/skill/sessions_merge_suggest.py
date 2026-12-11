@@ -5,6 +5,7 @@ messages. Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
 import dataclasses
+import json
 import sqlite3
 from collections import Counter
 from collections.abc import Iterable, Mapping
@@ -12,7 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import CORE_ROLE_NAMES, _parse_moment
+from sessions_base import core_role_of, _parse_moment
 from sessions_files import _reading
 from sessions_coordination import project_coordinator
 from sessions_directory import _session_caller
@@ -47,9 +48,16 @@ class _Party:
             self.last = moment
 
 
-def _core_role(name: str | None) -> bool:
-    return isinstance(name, str) and ' '.join(name.replace('-', ' ').replace('_', ' ').split()).casefold() \
-        in CORE_ROLE_NAMES
+def _core_role(name: str | None, extra: str | None) -> bool:
+    """R12: its `register --role` tag (the row's extra JSON), else its name's suffix; a session named coordinator too
+    (the holder itself is skipped by id)."""
+    try:
+        data = json.loads(extra) if extra else {}
+    except ValueError:
+        data = {}
+    role = data.get('role') if isinstance(data, dict) else None
+    named = (name or '').strip().casefold()
+    return bool(core_role_of(name, role if isinstance(role, str) else '')) or named == 'coordinator'
 
 
 def _parties(conn: store.Connection, holder: str | None) -> dict[int, _Party]:
@@ -57,8 +65,8 @@ def _parties(conn: store.Connection, holder: str | None) -> dict[int, _Party]:
     held = {row['session'] for row in conn.execute('SELECT session FROM former_ids WHERE conversation_id = ?',
                                                    (holder,))} if holder else set()
     parties: dict[int, _Party] = {}
-    for row in conn.execute('SELECT id, conversation_id, name, updated_at FROM sessions WHERE has_file = 1'):
-        if row['conversation_id'] == holder or row['id'] in held or _core_role(row['name']):
+    for row in conn.execute('SELECT id, conversation_id, name, updated_at, extra FROM sessions WHERE has_file = 1'):
+        if row['conversation_id'] == holder or row['id'] in held or _core_role(row['name'], row['extra']):
             continue
         parties[row['id']] = _Party(row['id'], row['name'] or row['conversation_id'][:8],
                                     updated=_parse_moment(row['updated_at']))

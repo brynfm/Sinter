@@ -43,6 +43,13 @@
     "working-with-the-user"
   ],
   "settings": {
+    "permissions": {
+      "deny": [
+        "Read(~/.claude/.credentials.json)",
+        "Read(~/.claude/history*)",
+        "Read({pi_state_rule}/private/**)"
+      ]
+    },
     "enabledPlugins": {
       "guard@sinter-mods": true,
       "screen-share@sinter-mods": true,

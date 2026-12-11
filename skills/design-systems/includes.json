@@ -7,5 +7,8 @@
   "systems/sinter/guidance/tone.md": "mods/design-system/sinter/guidance/tone.md",
   "systems/sinter/fonts/JetBrainsMono-Regular.ttf": "mods/sinter-extension/fonts/JetBrainsMono-Regular.ttf",
   "systems/sinter/fonts/JetBrainsMono-Bold.ttf": "mods/sinter-extension/fonts/JetBrainsMono-Bold.ttf",
-  "systems/sinter/fonts/OFL.txt": "mods/sinter-extension/fonts/OFL.txt"
+  "systems/sinter/fonts/OFL.txt": "mods/sinter-extension/fonts/OFL.txt",
+  "systems/sinter/fonts/Inter-Regular.ttf": "mods/sinter-extension/fonts/Inter-Regular.ttf",
+  "systems/sinter/fonts/Inter-SemiBold.ttf": "mods/sinter-extension/fonts/Inter-SemiBold.ttf",
+  "systems/sinter/fonts/Inter-OFL.txt": "mods/sinter-extension/fonts/Inter-OFL.txt"
 }

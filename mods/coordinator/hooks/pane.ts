@@ -10,7 +10,7 @@ import type { BoardJob, Here } from './board.ts'
 export const PANE = 'session'
 export const PANE_TITLE = 'Session'
 export const PANE_COMMAND = 'session-pane'
-// Beside the board's data: Open terminal's ask, which the Sinter extension takes (sinter-extension/extension.ts).
+// Beside the board's data: Open terminal's ask, which the Sinter extension takes (sinter-extension/asks.ts, TerminalAsks).
 export const TERMINAL_ASK = 'open-terminal.json'
 // j161 Part 2: the coordinator's reopen ask {id, at} (extension claims it by unlink), and its record of sessions whose
 // last reopen today did not start {id: local date}, which sessions.py reads (sessions_base REOPEN_FILE, REOPEN_FAILED_FILE).

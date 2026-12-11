@@ -126,13 +126,13 @@
   ["hooks/knowledge-nudge.py", "OLD_STATE_NAME", "STATE_NAME"],
   ["skills/token-audit/skill/audit.py", "OLD_STATE_NAME", "STATE_NAME"],
   ["skills/design-systems/skill/design_system_core.py", "OLD_STATE_NAME", "STATE_NAME"],
-  ["harness/antigravity/ag_hook.py", "OLD_STATE_NAME", "STATE_NAME"],
+  ["skills/sessions/skill/outside_hook_core.py", "OLD_STATE_NAME", "STATE_NAME"],
   ["harness/antigravity/guard.py", "OLD_STATE_NAME", "STATE_NAME"],
   ["skills/testing/skill/testing_argv.py", "OLD_ENV_PREFIX", "ENV_PREFIX"],
   ["skills/backup/skill/backup.py", "OLD_ENV_PREFIX", "ENV_PREFIX"],
   ["skills/sessions/skill/sessions_accounts.py", "OLD_ENV_PREFIX", "ENV_PREFIX"],
   ["skills/sessions/skill/sessions_state.py", "OLD_ENV_PREFIX", "ENV_PREFIX"],
-  ["harness/antigravity/ag_hook.py", "OLD_ENV_PREFIX", "ENV_PREFIX"],
+  ["skills/sessions/skill/outside_hook_core.py", "OLD_ENV_PREFIX", "ENV_PREFIX"],
   ["skills/sessions/skill/sessions_raised.py", "OLD_RECORD_KEY", "RECORD_KEY"],
   ["project_backup.py", "OLD_ARCHIVE_PREFIX", "ARCHIVE_PREFIX"],
   ["project_backup.py", "FORMER_NAMES", null],
@@ -154,7 +154,7 @@
  "import_only": ["cidelib/migrate*.py", "tests/test_migrate*.py", "tests/old_home.py", "tests/test_old_names.py"],
  "env_convenience": [
   ["CIDE_ACCOUNTS", "convenience", "a person moves the account registry: env_value in sessions_accounts.py"],
-  ["CIDE_AG_STATE", "convenience", "a person moves the Antigravity chat state: env_value in sessions_outside_rows.py, ag_hook.py"],
+  ["CIDE_AG_STATE", "convenience", "a person moves the Antigravity chat state: env_value in sessions_outside_rows.py, outside_hook_core.py"],
   ["CIDE_BACKUP_MACHINE", "convenience", "a person moves the machine record: env_value in backup.py"],
   ["CIDE_BASH", "convenience", "a person names Git bash for the test runner: env_value in testing_argv.py"],
   ["CIDE_BLOCK_FILE", "identifier", "a test constant, not a variable"],
@@ -203,6 +203,9 @@
   ["harness/antigravity/guard.py", "state_dir\\(home / '.gemini'\\)", "resolver"],
   ["mods/screen-share/hooks/screenshareflag.ts", "stateDir\\(\\$, slashes\\(dir\\)", "resolver"],
   ["mods/coordinator/hooks/screenshareflag.ts", "stateDir\\(\\$, slashes\\(dir\\)", "resolver"],
+  ["mods/sinter-extension/extension.ts", "path\\.join\\(config, 'sinter', 'installed\\.json'\\)", "reader of the installer's record (the guide button): an old-name install has no guide page, the button says to run install"],
+  ["mods/sinter-extension/extension.js", "path\\.join\\(config, 'sinter', 'installed\\.json'\\)", "reader of the installer's record (the guide button): an old-name install has no guide page, the button says to run install"],
+  ["mods/sinter-extension/test/extension.test.js", "path\\.join\\(config, 'sinter'", "reader of the installer's record (the guide button's test): an old-name install has no guide page, the button says to run install"],
   ["cidelib/apply.py", "data / 'cide' / 'backup'", "installer: T13 refuses on an old install first; readers via old_record"],
   ["cidelib/config.py", "/ 'cide' / 'installed.json'", "installer: T13 refuses on an old install first; readers via old_record"],
   ["cidelib/config.py", "ctx.data / 'cide'", "installer: T13 refuses on an old install first; readers via old_record"],
@@ -231,6 +234,7 @@
   ["cidelib/publish.py", "NO_URL = .Set the shared URL first: git config --local cide\\.sharedUrl", "text naming the git key, not a state folder"],
   ["harness/antigravity/probe/install_probe.py", "probe, gemini / 'cide'\\)", "probe, run by hand on a test home"],
   ["rehearsal/witness.py", "roots.localappdata / 'cide'", "rehearsal witness: lists the installer's new-name folder on the real machine, names only, never writes"],
-  ["skills/sessions/skill/sessions_export.py", "SNAPSHOT_NAME = 'cide-export.json'", "a file name, not a state folder: the same bytes are written under the old name too"]
+  ["skills/sessions/skill/sessions_export.py", "SNAPSHOT_NAME = 'cide-export.json'", "a file name, not a state folder: the same bytes are written under the old name too"],
+  ["skills/sessions/skill/outside_hook_privacy.py", "KNOWN_FOLDER\\(FOLDERID_PROGRAM_DATA\\) / 'sinter'", "the machine privacy store (spec S7): a fixed machine-wide folder, not the per-user state folder; no old name to read"]
  ]
 }

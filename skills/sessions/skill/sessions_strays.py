@@ -16,7 +16,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -43,6 +43,17 @@ PYTHON_PROGRAM = re.compile(r'python[\d.]*|py')
 # What --stop may end with no tool call's mark: a search, its shell gone, past MANY_HANDLES. Never another program.
 SEARCHES = {'find', 'grep', 'rg', 'ag', 'ack', 'fd', 'du', 'ls', 'tree'}
 SHELLS = {'bash', 'sh', 'zsh', 'dash', 'cmd', 'powershell', 'pwsh', 'conhost', 'tee', 'tail', 'head', 'cat'}
+# Pi's entry script as node's script argument: <package>/dist/[bundle/]cli.js (package.json bin.pi), either slash
+PI_CLI = re.compile(r'pi-coding-agent[\\/]dist[\\/](?:[^\\/]+[\\/])*cli\.js\Z', re.IGNORECASE)
+# node's own options whose value is the next argument (node --help); one left out only hides a Pi so started, which
+# pi.cmd and Pi's shebang never do
+NODE_VALUE_OPTIONS = {'-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions',
+                      '--title', '--env-file', '--inspect-port', '--debug-port', '--input-type', '--redirect-warnings'}
+NODE_EVAL_OPTIONS = {'-e', '--eval', '-p', '--print'}  # code given inline: no script follows
+# a row's command line: node's own path (quoted, or up to the first word ending `node`/`node.exe`: a ps line keeps no
+# quotes), then arguments split at spaces outside double quotes
+_NODE_PATH = re.compile(r'\s*(?:"[^"]*"|.*?node(?:\.exe)?(?=\s|\Z)|\S+)', re.IGNORECASE)
+_ARGUMENT = re.compile(r'(?:"[^"]*"|[^\s"])+')
 WINDOWS_LIST = (
     "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $now = Get-Date; Get-CimInstance Win32_Process | ForEach-Object "
     "{ @{ pid = $_.ProcessId; parent = $_.ParentProcessId; name = $_.Name; handles = $_.HandleCount; command = "
@@ -152,6 +163,51 @@ def claude_above(pid: int, rows: list[Process]) -> int | None:
     by_id = {row.pid: row for row in rows}
     own = by_id.get(pid)
     return None if own is None else _owner(own, by_id)
+
+
+def is_pi(name: str, command: str) -> bool:
+    """Pi: its own exe name (`pi`, `pi.exe`: Pi sets its process title, Linux `comm`), or `node` running Pi's
+    cli.js (Windows: pi.cmd starts node.exe on it)."""
+    short = _short_name(name)
+    return short == 'pi' or (short == 'node' and runs_pi_cli(command_arguments(command)))
+
+
+def runs_pi_cli(arguments: Sequence[str]) -> bool:
+    """node's command line (`argv[0]` first) runs Pi's cli.js: its script argument, not any later one (a linter or
+    test run naming that file is no Pi)."""
+    script = node_script(arguments)
+    return script is not None and PI_CLI.search(script) is not None
+
+
+def node_script(arguments: Sequence[str]) -> str | None:
+    """node's script: the first argument after `argv[0]` that is no node option nor an option's value, or the one
+    after `--`; None when -e/-p give the code, or none follows."""
+    rest = iter(arguments[1:])
+    for argument in rest:
+        if argument == '--':
+            return next(rest, None)
+        if argument.split('=', 1)[0] in NODE_EVAL_OPTIONS:
+            return None
+        if argument in NODE_VALUE_OPTIONS:
+            next(rest, None)
+        elif argument == '-' or not argument.startswith('-'):
+            return argument
+    return None
+
+
+def command_arguments(command: str) -> list[str]:
+    """A process row's command line as `argv` (_NODE_PATH, _ARGUMENT), double quotes dropped."""
+    found = _NODE_PATH.match(command)
+    first = found.group().strip() if found is not None else ''
+    rest = command[found.end():] if found is not None else command
+    return [first.replace('"', ''), *(argument.replace('"', '') for argument in _ARGUMENT.findall(rest))]
+
+
+def pi_above(pid: int, rows: list[Process]) -> int | None:
+    """The nearest Pi process (`is_pi`) above `pid`, `_owner`'s id-reuse rule; None: none, or `pid` unlisted."""
+    by_id = {row.pid: row for row in rows}
+    own = by_id.get(pid)
+    return None if own is None else _nearest_above(own, by_id, lambda row: is_pi(row.name, row.command))
 
 
 def agy_above(pid: int, rows: list[Process]) -> int | None:

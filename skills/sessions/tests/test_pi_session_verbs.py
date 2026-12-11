@@ -176,6 +176,19 @@ def test_join_refused_without_extension_seen(pi_board, tmp_path, capsys):
     assert named(pi_board) is None and 'bound' not in state()
 
 
+def test_join_before_first_message(pi_board, tmp_path, capsys):
+    """Spec D2: Pi writes its session file at the first message; a path set but not on disk -> PI_FIRST_MESSAGE, before
+    any write (no tree, no row, no state). An empty path stays PI_EPHEMERAL."""
+    env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), **pi_env(CHAT_A)}
+    before = state()
+    for file, text in ((str(tmp_path / 'none.jsonl'), sessions_pi_caller.PI_FIRST_MESSAGE),
+                       ('', sessions_pi_caller.PI_EPHEMERAL)):
+        assert sessions.main(['pi', 'session', 'join', '--role', ROLE], {**env, 'PI_SESSION_FILE': file}, NOW) == 2
+        assert capsys.readouterr().out.strip() == text
+        assert not tree_of(pi_board).exists() and not has_branch(pi_board)
+        assert named(pi_board) is None and state() == before
+
+
 def test_join_creates_tree_and_branch(pi_board, tmp_path):
     assert pi(tmp_path, 'join', '--role', ROLE) == 0
     tree = tree_of(pi_board)
@@ -215,7 +228,7 @@ def test_join_writes_bound(pi_board, tmp_path):
     assert pi(tmp_path, 'join', '--role', ROLE) == 0
     data = state()
     assert data['bound']['name'] == 'pi:mapper' and Path(data['bound']['tree']).resolve() == tree_of(pi_board).resolve()
-    assert data['extensionSeenAt'] == '2026-10-06T19:00:00Z' and set(data) == {'project', 'extensionSeenAt', 'bound'}
+    assert data['extensionSeenAt'] == '2026-10-06T19:00:00Z' and set(data) == {'project', 'extensionSeenAt', 'extensionMark', 'bound'}
 
 
 def test_join_failure_removes_new_tree_and_branch(pi_board, tmp_path, capsys, monkeypatch):
@@ -240,7 +253,7 @@ def test_leave_clears_bound(pi_board, tmp_path, capsys, monkeypatch):
     assert 'stays locked' in capsys.readouterr().out and named(pi_board) == NAME and 'bound' in state()
     lock.unlink()
     assert pi(tmp_path, 'leave') == 0
-    assert named(pi_board) is None and set(state()) == {'project', 'extensionSeenAt'}
+    assert named(pi_board) is None and set(state()) == {'project', 'extensionSeenAt', 'extensionMark'}
     assert tree_of(pi_board).is_dir()  # leave keeps the tree and its work
 
 
@@ -270,10 +283,14 @@ def test_briefing_names_tree_and_q4_line(pi_board, tmp_path, capsys):
     scratch = core.scratch_dir('pi-' + CHAT_A)  # T4b-M5: D6's second write root, from its source
     assert scratch.as_posix() in flat and scratch.parent.name == 'sinter-pi'
     assert 'Start Pi in that folder' not in flat and 'cd into it' in flat  # T4b-M12: what the model can do
-    assert 'bash and powershell' in flat and 'MCP' in flat and 'other extensions' in flat and 'not checked' in flat
-    assert 'restarted with -ne' in flat and 'stays joined' in flat
+    assert 'MCP' in flat and 'other extensions' in flat and 'are not checked' in flat
+    assert 'bash, powershell, find and grep meet the same command rules as a Claude session' in flat  # spec D6
+    assert ('On a turn the board started (a wake), commands run only in your own tree or scratch folder.' in flat
+            and 'bash and powershell, and other tools' not in flat and 'commands unchecked' not in flat)
+    assert ("A Pi started without Sinter's extension (-ne) cannot use the board until it is restarted without -ne."
+            in flat and 'stays joined' not in flat and 'nothing is checked' not in flat)  # spec D5
     assert f'{PREFIX} pi session inbox' in out and f'{PREFIX} pi session done j<id> --note-file F' in out
-    assert 'full commit id (git rev-parse HEAD)' in flat  # B2-M4: land --commit takes no short id
+    assert 'report in F (scratch folder):' in flat and 'rev-parse' not in flat  # done records the full tip itself (G9)
 
 
 def test_briefing_no_prefix_file(pi_board, tmp_path, capsys, monkeypatch):

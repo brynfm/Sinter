@@ -33,6 +33,10 @@ No repository or test runner here: choose tests by reading the change.
 - `python <skill folder>/testing.py status`: last runs, times, slowest tests, flags.
 - `python <skill folder>/testing.py sizes`: code files past the soft or hard line limit (`fileLines` in the map);
   exit 1 when a file new or grown since HEAD (`--since REF`) is past hard: split it along a seam first.
+- `python <skill folder>/testing.py findings --review R... --ledger L...`: each review finding id fixed (an
+  existing commit) or ruled (a commit or path); exit 1 when one is open, unproven or has no id.
+- `python <skill folder>/testing.py done-when FILE`: plan or brief items naming no command+exit, file or number;
+  exit 1 when a task names none. (`models` is left out: it reads this machine's subagent transcripts.)
 
 Exit codes: 0 = PASS, REUSED, or NOTHING TO TEST (no target reads the paths: nothing proven). 1 = a failure or
 timeout: fix it. 2 = map error, bad `--since`, nothing changed, or NOT COVERED paths: the reason says which.

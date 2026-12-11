@@ -102,14 +102,16 @@ def test_day_without_the_records_says_to_tell_the_user(tmp_path):
         day(tmp_path, 'open', unlimited=True)
 
 
-def test_one_day_at_a_time_and_autonomous_mode_needs_a_total(tmp_path):
+def test_one_day_at_a_time_and_autonomous_mode_needs_no_total(tmp_path):
+    """j385: an autonomous day without --total opens unlimited."""
     coordinated_crew(tmp_path)
     day(tmp_path, 'open', unlimited=True)
     with pytest.raises(sessions.Refusal, match='A day is open since'):
         day(tmp_path, 'open', unlimited=True)
     day(tmp_path, 'close')
-    with pytest.raises(sessions.Refusal, match='Autonomous mode needs --total'):
-        day(tmp_path, 'open', auto=True)
+    assert day(tmp_path, 'open', auto=True) == 0
+    assert (role(tmp_path).day.auto, role(tmp_path).day.total) == (True, None)
+    day(tmp_path, 'close')
     assert day(tmp_path, 'open', auto=True, total=20, at_once=2) == 0
     assert (role(tmp_path).day.auto, role(tmp_path).day.at_once, role(tmp_path).day.total) == (True, 2, 20)
 
@@ -122,8 +124,9 @@ def test_day_set_changes_the_open_days_numbers_and_mode(tmp_path, capsys):
     capsys.readouterr()
     assert day(tmp_path, 'set', at_once=2, auto=True) == 0
     assert capsys.readouterr().out == 'Day set: auto day, 2 working at once, at most 12 tasks.\n'
-    with pytest.raises(sessions.Refusal, match='Autonomous mode needs --total'):
-        day(tmp_path, 'set', unlimited=True)
+    assert day(tmp_path, 'set', unlimited=True) == 0
+    assert (role(tmp_path).day.auto, role(tmp_path).day.total) == (True, None)
+    capsys.readouterr()
     day(tmp_path, 'set', auto=False, unlimited=True)
     assert (role(tmp_path).day.auto, role(tmp_path).day.total) == (False, None)
     assert capsys.readouterr().out.endswith('Day set: normal day, 2 working at once, unlimited tasks.\n')
@@ -350,6 +353,16 @@ def test_a_parked_busy_session_holds_a_busy_place(tmp_path):
     parked(tmp_path, SID_B)
     with pytest.raises(sessions.Refusal, match=r'2 sessions hold places \(guns: busy, ships: busy\)'):
         grant(tmp_path, 'UI', 1)
+
+
+def test_grant_refuses_a_busy_session_while_another_busy_one_holds_the_only_place(tmp_path):
+    # j293: a session already holding a place is no exemption when the others fill every place
+    coordinated_crew(tmp_path)
+    write_record(tmp_path, 100, SID_A, status='busy')
+    write_record(tmp_path, 101, SID_B, status='busy')
+    day(tmp_path, 'open', unlimited=True, at_once=1)
+    with pytest.raises(sessions.Refusal, match=r'2 sessions hold places \(guns: busy, ships: busy\)'):
+        grant(tmp_path, 'ships', 1)
 
 
 def test_a_release_of_a_session_with_no_grant_takes_nothing_back(tmp_path, capsys):

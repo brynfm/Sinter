@@ -7,9 +7,10 @@ const path = require('node:path')
 const {
   parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalName, terminalFor, sessionOf,
   tmuxName, terminalOptions, terminalAsk, openAllTargets, tabOwner, seenMerge,
-  askMatches, printable, projectFolder, sessionsScript, reopenAllowed, closeAllowed, tabNames, clearLineKeys,
+  askMatches, printable, projectFolder, sessionsScript, reopenAllowed, reopenRefused, closeAllowed, tabNames, clearLineKeys,
   resumeTerminalName, openGoneWarning, noOpenCommand, noOpenCommandAll, contributesCommand,
-  targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove,
+  targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, restoredDidNotStart, capCommand, capWarning,
+  CAP_USD_MOST, CAP_TERMINAL,
 } = require('../board.js')
 
 const data = { board: { projectName: 'Acme', sessions: [] }, error: null, mod: { writtenAt: '2026-10-13T20:00:00.000Z' } }
@@ -89,6 +90,9 @@ test('the board and roadmap pages name no third-party URL: the font is local (D-
     const style = fs.readFileSync(path.join(coordinator, file), 'utf8')
     assert.match(style, /@font-face \{ font-family: "JetBrains Mono"; src: local\("JetBrains Mono Regular"\), local\("JetBrainsMono-Regular"\), url\([^)]*JetBrainsMono-Regular\.ttf"\); font-weight: 400; \}/, file)
     assert.match(style, /@font-face \{ font-family: "JetBrains Mono"; src: local\("JetBrains Mono Bold"\), local\("JetBrainsMono-Bold"\), url\([^)]*JetBrainsMono-Bold\.ttf"\); font-weight: 700; \}/, file)
+    // j308 P6: Inter for reading in dark/light, the same way (installed first, bundled copy second).
+    assert.match(style, /@font-face \{ font-family: "Inter"; src: local\("Inter Regular"\), local\("Inter-Regular"\), url\([^)]*Inter-Regular\.ttf"\); font-weight: 400; \}/, file)
+    assert.match(style, /@font-face \{ font-family: "Inter"; src: local\("Inter SemiBold"\), local\("Inter-SemiBold"\), url\([^)]*Inter-SemiBold\.ttf"\); font-weight: 600; \}/, file)
   }
 })
 
@@ -162,6 +166,54 @@ test("requestBody: the day's mode (j104), autonomous with the total it needs; an
   assert.deepEqual(requestBody({ type: 'request', mode: 'auto', total: 8 }, at), { at, mode: 'auto', total: 8 })
   assert.deepEqual(requestBody({ type: 'request', mode: 'normal' }, at), { at, mode: 'normal' })
   for (const mode of ['fast', true, null, 'Auto']) assert.equal(requestBody({ type: 'request', mode }, at), null, String(mode))
+})
+
+test('requestBody: a kind field is never a request file (j438: Set cap types a command instead)', () => {
+  const at = 1791316800000
+  assert.equal(requestBody({ type: 'request', kind: 'pi-cap', provider: 'anthropic', usd: 25.5 }, at), null)
+  assert.equal(requestBody({ type: 'request', kind: 'other', provider: 'anthropic', usd: 5 }, at), null)
+  assert.equal(requestBody({ type: 'request', kind: 'pi-cap', atOnce: 4 }, at), null)
+})
+
+test('capCommand (j438): pi models budget for the terminal, unrun; quoted for the platform; cents printed', () => {
+  const win = 'C:\\Users\\Ann Lee\\.claude\\skills\\sessions\\sessions.py'
+  const posix = '/home/ann lee/.claude/skills/sessions/sessions.py'
+  assert.equal(capCommand('anthropic', 25.5, 'python', win, 'win32'),
+    `python "${win}" pi models budget anthropic --monthly-usd 25.50`)
+  assert.equal(capCommand('anthropic', 25.5, 'python3', posix, 'linux'),
+    `python3 '${posix}' pi models budget anthropic --monthly-usd 25.50`)
+  assert.equal(capCommand('open-ai.v2_x', 0, 'python', win, 'win32'),
+    `python "${win}" pi models budget open-ai.v2_x --monthly-usd 0.00`)
+  assert.equal(capCommand('anthropic', CAP_USD_MOST, 'python', win, 'win32'),
+    `python "${win}" pi models budget anthropic --monthly-usd ${CAP_USD_MOST}.00`)
+  assert.equal(capCommand('anthropic', 0.1 + 0.2, 'python', win, 'win32'),
+    `python "${win}" pi models budget anthropic --monthly-usd 0.30`) // float noise is cents
+})
+
+test('capCommand (j438): a provider or usd that could break out of the command, or no cap, is null', () => {
+  const win = 'C:\\Users\\Ann\\.claude\\skills\\sessions\\sessions.py'
+  const cap = (provider, usd) => capCommand(provider, usd, 'python', win, 'win32')
+  for (const provider of ['a;b', 'a b', "a'b", 'a"b', 'a\nb', 'a$(x)', 'a`x`', '-a', '', 'Anthropic', 'a&b', 'a|b', 7, null])
+    assert.equal(cap(provider, 5), null, JSON.stringify(provider))
+  for (const usd of [NaN, Infinity, -Infinity, -1, CAP_USD_MOST + 0.01, 1.005, 12.345, '5', null, undefined])
+    assert.equal(cap('anthropic', usd), null, String(usd))
+})
+
+test('capCommand (j438): a python or script path the quoting cannot hold is null', () => {
+  const good = 'C:\\Users\\Ann\\.claude\\skills\\sessions\\sessions.py'
+  assert.equal(capCommand('anthropic', 5, 'py thon', good, 'win32'), null)
+  assert.equal(capCommand('anthropic', 5, 'python;x', good, 'win32'), null)
+  for (const bad of ['C:\\a\u201db\\sessions.py', 'C:\\a!b\\sessions.py', 'C:\\a\u2018b\\sessions.py', 'C:\\a"b\\sessions.py', 'C:\\a$b\\sessions.py', 'C:\\a`b\\sessions.py', 'C:\\a%b%\\sessions.py', 'C:\\a\nb\\sessions.py', ''])
+    assert.equal(capCommand('anthropic', 5, 'python', bad, 'win32'), null, JSON.stringify(bad))
+  for (const bad of ['/home/a\\b/sessions.py', '/home/a\u2019b/sessions.py', "/home/a'b/sessions.py", '/home/a\nb/sessions.py'])
+    assert.equal(capCommand('anthropic', 5, 'python3', bad, 'linux'), null, JSON.stringify(bad))
+})
+
+test('capWarning (j438): names the values Set cap refused', () => {
+  const text = capWarning('a;b', 1.005)
+  assert.ok(text.includes('"a;b"') && text.includes('1.005') && text.includes(String(CAP_USD_MOST)), text)
+  assert.ok(capWarning('x'.repeat(500), 5).length < 300)
+  assert.equal(CAP_TERMINAL, 'Sinter: set cap')
 })
 
 test('requestBody accepts a valid account request', () => {
@@ -282,8 +334,8 @@ test('reopenAllowed: only a session the latest board lists as not running, and n
   const closed = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', open: 1, doing: null }] } }
   assert.deepEqual(reopenAllowed(closed, GUNS, []), { ok: true, name: 'weapons' })
   assert.deepEqual(reopenAllowed(closed, GUNS, ['ships']), { ok: true, name: 'weapons' })
-  assert.deepEqual(reopenAllowed(closed, GUNS, ['weapons']), { ok: false, why: 'weapons is open in this window already.' })
-  assert.deepEqual(reopenAllowed(closed, GUNS, ['weap…']), { ok: false, why: 'weapons is open in this window already.' })
+  assert.deepEqual(reopenAllowed(closed, GUNS, ['weapons']), { ok: true, name: 'weapons', restored: 'weapons' }) // j433
+  assert.deepEqual(reopenAllowed(closed, GUNS, ['weap…', 'weapons']), { ok: false, why: 'More than one Claude tab here could be weapons: bring its tab to the front by hand.' })
   assert.deepEqual(reopenAllowed(closed, CO, []), { ok: false, why: 'That session is not on the board as closed: look again.' })
   assert.deepEqual(reopenAllowed(null, GUNS, []), { ok: false, why: 'That session is not on the board as closed: look again.' })
   const unnamed = { board: { notRunning: [{ id: GUNS, name: null }] } }
@@ -303,10 +355,24 @@ test('reopenAllowed: a session whose conversation file is gone is refused with t
 test('reopenAllowed: a closed session only in closedBars (no work, so not in notRunning) reopens too (j161)', () => {
   const bars = { board: { sessions: [], notRunning: [], closedBars: [{ id: GUNS, name: 'weapons', space: null, work: 0, ready: 0, openMe: false }] } }
   assert.deepEqual(reopenAllowed(bars, GUNS, []), { ok: true, name: 'weapons' })
-  assert.deepEqual(reopenAllowed(bars, GUNS, ['weapons']), { ok: false, why: 'weapons is open in this window already.' })
+  assert.deepEqual(reopenAllowed(bars, GUNS, ['weapons']), { ok: true, name: 'weapons', restored: 'weapons' }) // j433
   assert.deepEqual(reopenAllowed(bars, CO, []), { ok: false, why: 'That session is not on the board as closed: look again.' })
   const older = { board: { sessions: [], notRunning: [] } }
   assert.equal(reopenAllowed(older, GUNS, []).ok, false)
+})
+
+// j404 task 7: a session `sessions.py open` started in a VS Code terminal tab (board `terminalTab`) comes back with
+// that tab; a Claude tab would be a second copy of it.
+test('reopen skips a vscode-route session: a closed one reopens as its launch terminal, a running one stays', () => {
+  const gone = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', open: 1, doing: null, terminalTab: true }] } }
+  assert.deepEqual(reopenAllowed(gone, GUNS, []), { ok: true, name: 'weapons', terminal: true }) // never a Claude tab
+  const bars = { board: { sessions: [], notRunning: [], closedBars: [{ id: GUNS, name: 'weapons', space: null, work: 0, ready: 0, openMe: false, terminalTab: true }] } }
+  assert.deepEqual(reopenAllowed(bars, GUNS, []), { ok: true, name: 'weapons', terminal: true })
+  const inConsole = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', open: 1, doing: null }] } }
+  assert.deepEqual(reopenAllowed(inConsole, GUNS, []), { ok: true, name: 'weapons' })
+  assert.equal(reopenRefused('weapons', true, 'running'), 'weapons runs in its terminal tab: open it there.')
+  assert.equal(reopenRefused('weapons', false, 'running'), 'weapons is running somewhere: not opened here.')
+  assert.equal(reopenRefused('weapons', true, ''), 'Could not tell whether weapons is running: not opened.')
 })
 
 // Ledger 4a M1: a closed session sharing a running one's name shows `open me` until adopted or forgotten; the refusal
@@ -322,6 +388,34 @@ test('reopenAllowed: a running session of the same name refuses with the cause a
   assert.deepEqual(reopenAllowed(other, GUNS, []), { ok: true, name: 'weapons' })
   const unnamed = { board: { sessions: [{ id: CO, name: null }], notRunning: [{ id: GUNS, name: null }] } }
   assert.deepEqual(reopenAllowed(unnamed, GUNS, []), { ok: true, name: '5061669f' })
+})
+
+// j433: after a VS Code restart Claude Code restores its tabs, named, their sessions not running: the reopen revives that
+// tab (`restored`: its label) once state says not running, never a new open. Only one tab no other session could own.
+test('reopenAllowed: a Claude tab of its name here is a restored tab to revive; two, or one another session could own, refused', () => {
+  const closed = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', open: 1, doing: null }] } }
+  assert.deepEqual(reopenAllowed(closed, GUNS, ['ships', 'weapons']), { ok: true, name: 'weapons', restored: 'weapons' })
+  assert.deepEqual(reopenAllowed(closed, GUNS, ['weap…']), { ok: true, name: 'weapons', restored: 'weap…' })
+  const bars = { board: { sessions: [], notRunning: [], closedBars: [{ id: GUNS, name: 'weapons', openMe: false }] } }
+  assert.deepEqual(reopenAllowed(bars, GUNS, ['weapons']), { ok: true, name: 'weapons', restored: 'weapons' })
+  assert.deepEqual(reopenAllowed(closed, GUNS, ['weapons', 'weap…']),
+    { ok: false, why: 'More than one Claude tab here could be weapons: bring its tab to the front by hand.' })
+  const kin = { board: { sessions: [{ id: CO, name: 'weaponry' }], notRunning: [{ id: GUNS, name: 'weapons' }] } }
+  assert.deepEqual(reopenAllowed(kin, GUNS, ['weap…']),
+    { ok: false, why: "weapons's tab could be another session's: bring it to the front by hand." })
+  assert.deepEqual(reopenAllowed(kin, GUNS, ['weapons']), { ok: true, name: 'weapons', restored: 'weapons' })
+  const coordinated = { board: { coordinator: { id: CO, name: 'weapons lead' }, sessions: [], notRunning: [{ id: GUNS, name: 'weapons' }] } }
+  assert.equal(reopenAllowed(coordinated, GUNS, ['weapons…']).ok, false)
+  // review M3 (j404 review I2): route D's session reopens only as its launch terminal, never a Claude tab: the old refusal
+  const terminal = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', terminalTab: true }] } }
+  assert.deepEqual(reopenAllowed(terminal, GUNS, ['weapons']), { ok: false, why: 'weapons is open in this window already.' })
+  assert.deepEqual(reopenAllowed(terminal, GUNS, ['weapons', 'weap…']), { ok: false, why: 'weapons is open in this window already.' })
+  const terminalBar = { board: { sessions: [], notRunning: [], closedBars: [{ id: GUNS, name: 'weapons', terminalTab: true }] } }
+  assert.deepEqual(reopenAllowed(terminalBar, GUNS, ['weap…']), { ok: false, why: 'weapons is open in this window already.' })
+  assert.deepEqual(reopenAllowed(terminal, GUNS, ['ships']), { ok: true, name: 'weapons', terminal: true })
+  assert.equal(reopenRefused('weapons', false, 'running', true), 'weapons is open in this window already.')
+  assert.equal(reopenRefused('weapons', false, '', true), 'Could not tell whether weapons is running: not opened.')
+  assert.equal(restoredDidNotStart('weapons'), "weapons's restored tab did not start: close it, then reopen weapons.")
 })
 
 // ---- Close (j161 Part 3): one idle session's Claude tab, only when nothing could make it the wrong tab ---------------
@@ -428,6 +522,24 @@ test('openAllTargets: board sessions with a tab here, coordinator first, closed 
   assert.deepEqual(openAllTargets(d, labels, null).map(t => t.id), ['c', 'g', 's', 'f'])
   assert.deepEqual(openAllTargets(d, labels, 'guns').map(t => t.id), ['c', 's', 'f', 'g'])
   assert.deepEqual(openAllTargets(null, labels, null), [])
+})
+
+// j404 Task 4 review I1: an opened session that did not start has no conversation to open: never reopened, never opened.
+test('reopenAllowed refuses a did-not-start entry', () => {
+  const unstarted = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', open: 0, doing: null, parent: CO, opened: 'did not start' }] } }
+  assert.deepEqual(reopenAllowed(unstarted, GUNS, []),
+    { ok: false, why: 'weapons did not start: nothing to reopen; sessions.py forget "weapons" clears it.' })
+  const started = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', open: 0, doing: null, parent: CO, opened: 'running' }] } }
+  assert.deepEqual(reopenAllowed(started, GUNS, []), { ok: true, name: 'weapons' })
+})
+
+test('open all never picks a did-not-start entry', () => {
+  const d = { board: {
+    sessions: [{ name: 'guns', id: 'g' }],
+    notRunning: [{ name: 'flight', id: 'f', opened: 'did not start' }, { name: 'ships', id: 's', opened: 'running' }],
+  } }
+  assert.deepEqual(openAllTargets(d, ['flight', 'guns', 'ships'], null).map(t => t.id), ['g', 's'])
+  assert.deepEqual(openAllTargets(d, ['flight', 'guns'], 'flight').map(t => t.id), ['g'])
 })
 
 test('openAllTargets: a cut-short tab label two sessions could own opens neither (a guess could start a second copy)', () => {
@@ -619,4 +731,177 @@ test('focusAsk: id and folder while younger than FOCUS_ASK_SECONDS; expired past
   assert.equal(focusAsk(JSON.stringify({ id: SHIPS_ID, folder: 'C:/p' }), now), 'expired')
   assert.equal(focusAsk('null', now), 'expired')
   assert.equal(focusAsk('{"id": "', now), undefined)
+})
+
+// ---- j365: one reopen at a time across windows; j427: an asked reopen that did not start says why --------------------
+const lockFs = require('node:fs')
+const LOCK_ID = '73239255-5541-4fe5-a139-c1bcc509206e'
+const { takeReopenLock, dropReopenLock, claimedRefusal, droppedAsk, REOPEN_HOLD_MS } = require('../board.js')
+
+test('droppedAsk (j427 review m1): why terminalAsk dropped an ask (old, ahead, no time); null when it names no session', () => {
+  const now = Date.parse('2026-10-16T09:00:00.000Z')
+  const ask = (at, id = 'a1b2') => JSON.stringify({ id, at })
+  assert.deepEqual(droppedAsk(ask('2026-10-16T08:59:15.000Z'), now),
+    { id: 'a1b2', why: 'The ask was 45 s old when this window saw it (fresh: under 30 s): not opened.' })
+  assert.equal(droppedAsk(ask('2026-10-16T07:00:00.000Z'), now).why,
+    'The ask was 120 min old when this window saw it (fresh: under 30 s): not opened.')
+  assert.equal(droppedAsk(ask('2026-10-16T09:00:06.000Z'), now).why, "The ask was 6 s ahead of this window's clock: not opened.")
+  assert.equal(droppedAsk(ask('not a time'), now).why, 'The ask had no readable time: not opened.')
+  assert.equal(droppedAsk(JSON.stringify({ id: 'a1b2' }), now).why, 'The ask had no readable time: not opened.')
+  assert.equal(droppedAsk(ask('2026-10-16T08:59:15.000Z', 7), now), null)
+  assert.equal(droppedAsk(ask('2026-10-16T08:59:15.000Z', ''), now), null)
+  assert.equal(droppedAsk('null', now), null)
+  assert.equal(droppedAsk('{"id": "', now), null)
+})
+// Review I1: each window's own lock, reopening/<id>/<at>-<pid>.lock; `lockAt(at, pid)` names one.
+const withLockFolder = run => {
+  const folder = lockFs.mkdtempSync(path.join(require('node:os').tmpdir(), 'reopen-lock-'))
+  try {
+    run(folder, (at, pid) => path.join(folder, 'reopening', LOCK_ID, `${at}-${pid}.lock`))
+  } finally {
+    lockFs.rmSync(folder, { recursive: true, force: true })
+  }
+}
+const locksIn = folder => lockFs.readdirSync(path.join(folder, 'reopening', LOCK_ID)).sort()
+const lockOf = file => JSON.parse(lockFs.readFileSync(file, 'utf8'))
+const putLock = (file, text = '') => {
+  lockFs.mkdirSync(path.dirname(file), { recursive: true })
+  lockFs.writeFileSync(file, text)
+}
+
+test('takeReopenLock: none yet -> taken, its folder made, its own lock named by at and pid, holding {pid, at}', () =>
+  withLockFolder((folder, lockAt) => {
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 11), 'taken')
+    assert.deepEqual(locksIn(folder), ['1000-11.lock'])
+    assert.deepEqual(lockOf(lockAt(1_000, 11)), { pid: 11, at: 1_000 })
+  }))
+
+test('takeReopenLock: another window holds a fresh one -> held, its own removed, the other left; this window again -> taken', () =>
+  withLockFolder(folder => {
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 11), 'taken')
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000 + REOPEN_HOLD_MS - 1, 22), 'held')
+    assert.deepEqual(locksIn(folder), ['1000-11.lock'])
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 2_000, 11), 'taken')
+    assert.deepEqual(locksIn(folder), ['2000-11.lock']) // its older own goes
+  }))
+
+test('takeReopenLock: a lock as old as the hold, or ahead by the hold, is removed and taken; ahead by less holds', () => {
+  withLockFolder(folder => {
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 11), 'taken')
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000 + REOPEN_HOLD_MS, 22), 'taken')
+    assert.deepEqual(locksIn(folder), [`${1_000 + REOPEN_HOLD_MS}-22.lock`])
+  })
+  withLockFolder((folder, lockAt) => {
+    putLock(lockAt(5_000 + REOPEN_HOLD_MS, 33))
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 5_000, 44), 'taken')
+    assert.deepEqual(locksIn(folder), ['5000-44.lock'])
+  })
+  withLockFolder((folder, lockAt) => {
+    putLock(lockAt(5_000 + REOPEN_HOLD_MS - 1, 33))
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 5_000, 44), 'held')
+    assert.deepEqual(locksIn(folder), [`${5_000 + REOPEN_HOLD_MS - 1}-33.lock`])
+  })
+})
+
+test('takeReopenLock: a name that does not parse is timed by its mtime: fresh holds, past the hold is removed', () =>
+  withLockFolder(folder => {
+    const odd = path.join(folder, 'reopening', LOCK_ID, 'odd.lock')
+    putLock(odd)
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, Date.now(), 44), 'held')
+    const old = (Date.now() - 2 * REOPEN_HOLD_MS) / 1000
+    lockFs.utimesSync(odd, old, old)
+    const now = Date.now()
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, now, 44), 'taken')
+    assert.deepEqual(locksIn(folder), [`${now}-44.lock`])
+  }))
+
+test("takeReopenLock: 1fcb6638's single reopening/<id>.lock is ignored and removed", () => withLockFolder(folder => {
+  const single = path.join(folder, 'reopening', `${LOCK_ID}.lock`)
+  putLock(single, JSON.stringify({ pid: 22, at: 1_000 }))
+  assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 11), 'taken')
+  assert.equal(lockFs.existsSync(single), false)
+}))
+
+test('takeReopenLock: no lock can be written (its folder a file) -> taken, as before the lock', () => withLockFolder(folder => {
+  lockFs.writeFileSync(path.join(folder, 'reopening'), '')
+  assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 11), 'taken')
+}))
+
+test('takeReopenLock: two windows take at once -> exactly one taken', () => withLockFolder(folder => {
+  const results = []
+  let raced = false
+  // The other window takes whole between this one's mkdir and its create.
+  const racing = {
+    ...lockFs,
+    openSync: (target, flags) => {
+      if (!raced) {
+        raced = true
+        results.push(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 22))
+      }
+      return lockFs.openSync(target, flags)
+    },
+  }
+  results.push(takeReopenLock(racing, folder, LOCK_ID, 1_000, 11))
+  assert.equal(raced, true)
+  assert.deepEqual(results, ['taken', 'held'])
+  assert.deepEqual(locksIn(folder), ['1000-22.lock'])
+}))
+
+// Review I1 probe: the other window's whole take runs inside this one's first call of `hook` (real fs).
+const interleaved = (folder, hook) => {
+  const results = []
+  let fired = false
+  const racing = {
+    ...lockFs,
+    [hook]: (...args) => {
+      if (!fired) {
+        fired = true
+        results.push(['B', takeReopenLock(lockFs, folder, LOCK_ID, 50_000, 22)])
+      }
+      return lockFs[hook](...args)
+    },
+  }
+  results.push(['A', takeReopenLock(racing, folder, LOCK_ID, 50_000, 11)])
+  assert.equal(fired, true)
+  return results
+}
+
+test('takeReopenLock (review I1): the other window looks while this one is still writing its new lock -> one taken', () =>
+  withLockFolder(folder => {
+    assert.deepEqual(interleaved(folder, 'writeSync'), [['B', 'held'], ['A', 'taken']])
+    assert.deepEqual(locksIn(folder), ['50000-11.lock'])
+  }))
+
+test('takeReopenLock (review I1): two windows clear one stale lock at once -> one taken, its fresh lock never removed', () =>
+  withLockFolder((folder, lockAt) => {
+    const stale = 50_000 - REOPEN_HOLD_MS - 1
+    putLock(path.join(folder, 'reopening', `${LOCK_ID}.lock`), JSON.stringify({ pid: 99, at: stale })) // 1fcb6638's
+    putLock(lockAt(stale, 99), JSON.stringify({ pid: 99, at: stale }))
+    assert.deepEqual(interleaved(folder, 'unlinkSync'), [['B', 'held'], ['A', 'taken']])
+    assert.deepEqual(locksIn(folder), ['50000-11.lock'])
+  }))
+
+test('dropReopenLock (review m3): removes only that take of this process; the session is free to another window', () =>
+  withLockFolder(folder => {
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_000, 11), 'taken')
+    dropReopenLock(lockFs, folder, LOCK_ID, 999, 11)
+    dropReopenLock(lockFs, folder, LOCK_ID, 1_000, 12)
+    assert.deepEqual(locksIn(folder), ['1000-11.lock'])
+    dropReopenLock(lockFs, folder, LOCK_ID, 1_000, 11)
+    assert.deepEqual(locksIn(folder), [])
+    assert.equal(takeReopenLock(lockFs, folder, LOCK_ID, 1_001, 22), 'taken')
+  }))
+
+test('claimedRefusal: the claim of that id kept, its reason and moment added on one line; another id or unreadable -> null', () => {
+  const at = '2026-12-10T02:05:00.000Z'
+  const claim = JSON.stringify({ id: LOCK_ID, at })
+  const now = Date.parse('2026-12-10T02:05:03.000Z')
+  assert.deepEqual(JSON.parse(claimedRefusal(claim, LOCK_ID, 'tests is open in this window already.', now)),
+    { id: LOCK_ID, at, refused: 'tests is open in this window already.', refusedAt: '2026-12-10T02:05:03.000Z' })
+  const many = JSON.parse(claimedRefusal(claim, LOCK_ID, '  Could not open tests:\n  no such   command  ', now))
+  assert.equal(many.refused, 'Could not open tests: no such command')
+  assert.ok(JSON.parse(claimedRefusal(claim, LOCK_ID, 'x'.repeat(1_000), now)).refused.length <= 300)
+  assert.equal(claimedRefusal(JSON.stringify({ id: 'other', at }), LOCK_ID, 'why', now), null)
+  assert.equal(claimedRefusal('{"id": "', LOCK_ID, 'why', now), null)
+  assert.equal(claimedRefusal('null', LOCK_ID, 'why', now), null)
 })

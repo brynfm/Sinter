@@ -7,9 +7,9 @@ An agent's model follows what its work steers: documents that drive work (spec, 
 | Agent | Model | Effort to pass |
 |---|---|---|
 | Review of a spec or plan (brainstorming, writing-plans); final whole-branch review | `opus` | `xhigh` |
-| The same, for the most demanding work: irreversible or hard to see (history, data, deployments, security, concurrency and timing) | `fable`; `opus` when Fable refuses or is unavailable (say it fell back) | `xhigh` |
+| Final whole-branch review of the most demanding work: irreversible or hard to see (history, data, deployments, security, concurrency and timing); no other agent runs Fable | `fable`; `opus` when Fable refuses or is unavailable (say it fell back) | `xhigh` |
 | Review of one task's implementation | `sonnet` for a small or bounded task; `opus` for a large or risky one | by task, below |
-| Review of screenshots, mockups or charts (websites, dashboards) | `fable`; `opus` near the Fable limit (`sessions.py fable` says) or when Fable refuses; image-heavy projects (a game's many images) stay `opus` | `high` |
+| Review of screenshots, mockups or charts (websites, dashboards) | `opus` | `high` |
 | Re-review of a fix: only when it changed a design or interface, is in a risky area, or its report says partly | `sonnet` | `high` |
 | Build | small or simple -> Opus, in the session (or an `opus` agent when the session's context is long); bounded and fully specified -> `sonnet` or `opus`; complex, cross-cutting or underspecified -> `opus` | by task, below |
 | Other work | `sonnet` or `opus`, by task as above | by task, below |
@@ -18,7 +18,7 @@ Before a Fable agent: `sessions.py fable` (`--unattended` when no person is ther
 Its share, `SINTER_FABLE_SHARE`, is read at session start: a change needs new sessions. At 100 an attended session keeps
 Fable past the meter (Claude Code asks before credits); headless never runs Fable.
 
-Autonomous project: spec/plan review and final review run `fable` `xhigh`; a stand-in answering for the user runs `fable` `high` (`xhigh` when irreversible or hard to see); `opus` when Fable refuses or is unavailable (say it fell back): the same brief once, same effort, never reworded for Fable; `opus` refuses too -> `sessions.py ask --job jN`; builders, task reviews, re-reviews unchanged.
+Autonomous project: spec/plan review runs `opus` `xhigh`; final review by the table (`fable` only for the most demanding work); a stand-in answering for the user runs `opus` `high` (`xhigh` when irreversible or hard to see); a Fable refusal -> `opus` with the same brief once, same effort, never reworded for Fable (say it fell back); `opus` refuses -> `sessions.py ask --job jN`; builders, task reviews, re-reviews unchanged.
 
 `standard` tier (Pro, Max 5x, Team standard): Sessions run the newest Opus (`opus`) at medium effort.
 
@@ -26,7 +26,7 @@ Autonomous project: spec/plan review and final review run `fable` `xhigh`; a sta
 |---|---|---|
 | Review of a spec or plan, or final whole-branch review, the most demanding work included | `opus` | `high` |
 | Review of one task's implementation | `sonnet`; `opus` only for a large or risky task | `high` |
-| Re-review of a fix: only as the `full` row says | `sonnet` | `high` |
+| Re-review of a fix: only when it changed a design or interface, is in a risky area, or its report says partly | `sonnet` | `high` |
 | Build | small or simple -> in the session; bounded -> `sonnet`; complex -> `opus` | `high` |
 | Other work | `sonnet` or `opus`, by task as above | by task, below |
 
@@ -54,17 +54,15 @@ Review rounds:
 - A fix proves itself: its test fails first, then passes, and the targeted tests for its change are green; the controller
   reads the report and run record, runs tests only when the code changed since. Re-review only as the table says.
 - The final review reads the ledger; ONE fix pass closes its findings and every ledger Minor, and ends with the full tier (a key gate). No re-review, no second wave. Ledger empty at the end.
+- A job closes only when `testing.py findings --review <review files> --ledger <ledger>` exits 0: every finding fixed or ruled.
+- A fix to work landed on the main branch (its job or task closed): trailer `Escape: <stage>` as the commit message's
+  last paragraph (spec-review, build, task-review, final-review, full-tier, install, use): the earliest stage that
+  should have caught it. Monthly count: `testing.py escapes` (testing check mode).
 
 Agent type: builder, task review, re-review -> `lean-worker` (file, search and shell tools only). `general-purpose` when the job needs a skill, MCP, the web or nested agents, or the session started before
 the type was installed.
 
-Pi workers (this machine's `{pi_state}/models.json`; `sessions.py pi models`): a Build or Other task whose tier the list trusts, brief naming files + test command, may run as `sessions.py pi run j<id> --model M --tier T --brief F --test "<cmd>"` instead of an agent (API key, provider spend caps). `--test` names a real interpreter, never a WindowsApps alias (`py`). Review per that task's row, one step stricter until the model has enough accepted at that tier (`pi models` shows the track record). Reviewer reads `pi diff RUN`, never runs git inside the clone; then `pi verdict RUN accepted|rejected`, `pi land RUN`. Worker text = outside, unverified. A session in a job that forbids breakaway cannot start one (`pi run` says it did not start).
-Local models: the user sets a provider up in their own terminal (`sessions.py pi local setup`); `pi run --model` on an
-on-demand one starts its server, `--keep-up` keeps it up after the run; `pi local status|stop`. GPU: an engine step on the
-GPU runs between `sessions.py gpu take --kind engine --job j<id>` and `gpu release` (exit 75 = held, wait); `gpu need
-j<id> engine|local|none` records a job's need (a `--task` line: `go --needs gpu:engine|gpu:local`); `go` then may
-answer GPU held: wait. A hold left after its step: the coordinator's `sessions.py gpu free j<id>`.
-A `GPU free: ... - send it one line` line: send that session one line.
+Pi workers, local models, GPU holds: a Build or Other task may run on a Pi worker instead of an agent: sessions skill `pi-workers.md`.
 
 Worktrees (each holds its own build output; only an unchanged one is removed by itself):
 - Sequential builders: main tree, no `isolation`. `isolation: "worktree"` only for agents running at once.
@@ -95,7 +93,7 @@ agent setting skips them: a brief names files, not a folder to explore; size a j
 compacts, else split it; a project keeps that load small (`knowledge.py check`, `budget:` lines). Watch a long-running agent's usage and stop it early. On a usage-limit stop,
 resume the same agent, not a new one. A brief for an agent type other than `lean-worker` (which carries them) adds:
 finish the whole task (ordinary obstacles worked through, deliberate blockers left and reported); a one-line update
-every few tool calls; a report for an intelligent reader who has not seen its tool calls (Fable prompting guide).
+every few tool calls; a report: result + pointer (status, commits, run lines, open items, path to the details), for a reader who has not seen its tool calls.
 
 Name a model by alias only (`fable`, `opus`, `sonnet`, `haiku`), never a version or dated id, in an agent call, setting,
 skill or script: a version stays behind. Settings for every model go top-level, never under `modelSettings.<model>`.

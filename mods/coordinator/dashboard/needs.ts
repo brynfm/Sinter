@@ -55,7 +55,8 @@ const needsOf = (board: Board): Need[] => {
   for (const g of board.notRunning ?? [])
     if (g.openMe && !g.coordinator && !g.transcriptGone)
       out.push({ id: null, term: null, name: g.name || `(no name) ${String(g.id).slice(0, 8)}`, space: g.space || null,
-        question: openMeText(g, board.lineMax), age: null, job: null, closed: g.id })
+        question: openMeText(g, board.lineMax), age: null, job: null, closed: g.id,
+        ...(g.terminalTab === true ? { closedTerminal: true } : {}) })
   // Sinter work raised from anywhere: yours to take up or drop, no session holds it (j1). A file's or an issue's title.
   for (const r of board.raised ?? []) {
     const age = (Date.now() - ms(r.at)) / MIN
@@ -67,12 +68,12 @@ const needsOf = (board: Board): Need[] => {
 
 // The text board's open-me line (sessions_workload.open_me_text), its top job when the JSON names one, cut at the
 // board's line width (`lineMax` from the board JSON) as format_board's _cut does: lineMax - 3 characters and `...`.
-// No lineMax (older data): uncut. reopenFailed (j161 Part 2): the mod's 2nd reopen today did not start, as
-// sessions_workload.reopen_failed_text.
+// No lineMax (older data): uncut. reopenFailed (j161 Part 2): the mod's 2nd reopen today did not start; reopenWhy
+// (j427): the extension's reason, from the first refusal: both as sessions_workload.reopen_failed_text.
 const openMeText = (g: { id: string; name: string | null; ready?: number; top?: string; topTitle?: string;
-                         reopenFailed?: boolean }, lineMax?: number): string => {
+                         reopenFailed?: boolean; reopenWhy?: string }, lineMax?: number): string => {
   const name = g.name || `(no name) ${String(g.id).slice(0, 8)}`
-  const line = g.reopenFailed ? `opened ${name}, it did not start`
+  const line = g.reopenFailed || g.reopenWhy ? `opened ${name}, it did not start` + (g.reopenWhy ? `: ${g.reopenWhy}` : '')
     : `open me: ${name}, ${g.ready || 0} ready` + (g.top ? ` (top: ${g.top} ${g.topTitle || ''})` : '')
   return lineMax === undefined || line.length <= lineMax ? line : `${line.slice(0, lineMax - 3)}...`
 }
@@ -112,7 +113,7 @@ const runLine = (n: CommandNeed): HTMLElement =>
 const reopenLine = (n: Need): HTMLElement | null => {
   const id = n.closed
   return vscode && id
-    ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
+    ? h('button.ctl.reopen', { type: 'button', title: reopenTitle(n.closedTerminal),
         onclick: e => { e.stopPropagation(); vscode.postMessage({ type: 'reopen', id }) },
         onkeydown: e => e.stopPropagation() }, 'reopen')
     : null
@@ -203,6 +204,10 @@ const askSummaryText = (summary: Board['askSummary'] | null | undefined, now: nu
   const age = (now - ms(oldest.at)) / MIN
   return `${head}; oldest ${oldest.name} a${oldest.id}${Number.isFinite(age) ? `, ${span(age)}` : ''}.`
 }
+// j385: the text board's nudge line under the Questions line, copied as sessions.py writes it (its thresholds live
+// there); null when none or no asks open.
+const askNudgeText = (summary: Board['askSummary'] | null | undefined): string | null =>
+  summary && summary.open > 0 && summary.nudge ? summary.nudge : null
 
 // One need as a row of its own: a group of one, as before T2.
 const needRow = (board: Board | null, n: Need, arrived: Set<string>): HTMLElement => {
@@ -271,7 +276,8 @@ const renderNeeds = (board: Board | null, needs: Need[], arrived: Set<string>): 
   const summary = byId('needs-summary') as HTMLElement | null // absent in a page from before j171
   if (summary) {
     const line = askSummaryText(board?.askSummary, Date.now())
-    summary.textContent = line ?? ''
+    const nudge = line === null ? null : askNudgeText(board?.askSummary)
+    fill(summary, line ?? '', nudge ? h('br') : null, nudge)
     summary.hidden = line === null
   }
   renderRelayed(board)

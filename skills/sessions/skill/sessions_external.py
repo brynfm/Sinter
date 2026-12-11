@@ -17,7 +17,8 @@ from typing import Any
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (  # TEXT_MAX: one cap for every filed text; the mod's FILED_TEXT_MAX matches (test_mod_parity)
-    AGREEMENT, _clock, JOB_HANDLE, NOT_SET_UP, process_state, Refusal, ROLE_UNREADABLE, State, _stamp, TEXT_MAX, Who)
+    AGREEMENT, _clock, JOB_HANDLE, NOT_SET_UP, process_arguments, process_state, Refusal, ROLE_UNREADABLE, State,
+    _stamp, TEXT_MAX, Who)
 from sessions_outside_rows import harness_of, is_outside, PI, PI_HARNESS, state_folder
 from sessions_coordination import Coordinator, holder_record, _holds_role, project_coordinator, _tidied_queue
 from sessions_day import _take_back
@@ -27,7 +28,7 @@ from sessions_files import _input_text, load_session_files, _reading, _writing
 from sessions_park import park_key, park_of
 from sessions_remote import is_holder
 from sessions_store import sanitize, title_of, TITLE_MAX, UNTITLED  # the store re-cleans each outside title it reads
-from sessions_strays import _short_name
+from sessions_strays import runs_pi_cli, _short_name
 import sessions_wake_file as wake_file  # write_wake read at call time: the seam tests replace
 
 OPEN_PER_NAME = 20  # open externals (uncleared or cleared, not done or dropped: spec D3) one outside name may hold
@@ -278,18 +279,32 @@ def _ancestry() -> tuple[Hop, bool]:
     raise OSError(f'no process walk on {sys.platform}')
 
 
-def _marker(name: str) -> str | None:
+def _arguments(pid: int) -> list[str] | None:
+    """A process's command line; unreadable, or any error -> None. The seam tests replace."""
+    try:
+        return process_arguments(pid)
+    except Exception:  # ruling: any error -> not read, never a crash in a gate
+        return None
+
+
+def _marker(name: str, pid: int, arguments: Callable[[int], list[str] | None] | None) -> str | None:
     # Claude Code by name only: the snapshot, /proc stat and ps comm hold no command line, so a `node` running Claude
     # Code (npm install) is not seen; with ANTIGRAVITY_ keys such a session stays refused (the safe side). A renamed
-    # binary may pass as `claude`: under ruling (c) that cancels only the env test, never an `agy` above
+    # binary may pass as `claude`: under ruling (c) that cancels only the env test, never an `agy` above. Pi: `pi` by
+    # name, or `node` whose command line (read for node only: the walk stays cheap) runs Pi's cli.js
     short = _short_name(name)
-    return short if short in ('agy', 'claude') else None
+    if short in ('agy', 'claude', 'pi'):
+        return short
+    if short == 'node' and arguments is not None and runs_pi_cli(arguments(pid) or ()):
+        return 'pi'
+    return None
 
 
-def markers_above(start: int, hop: Hop, check_created: bool) -> set[str]:
-    """Which of 'agy' and 'claude' run anywhere above `start` (itself excluded), up to where the chain ends: `start`
-    unknown, a parent unreadable or (`check_created`) created after its child, a loop, CHAIN_HOPS_MAX hops. What was
-    seen below a break is kept."""
+def markers_above(start: int, hop: Hop, check_created: bool,
+                  arguments: Callable[[int], list[str] | None] | None = None) -> set[str]:
+    """Which of 'agy', 'claude' and 'pi' run anywhere above `start` (itself excluded), up to where the chain ends:
+    `start` unknown, a parent unreadable or (`check_created`) created after its child, a loop, CHAIN_HOPS_MAX hops.
+    What was seen below a break is kept. `arguments` (a pid's command line) None: a `node` is never Pi."""
     found: set[str] = set()
     current = hop(start)
     seen = {start}
@@ -304,7 +319,7 @@ def markers_above(start: int, hop: Hop, check_created: bool) -> set[str]:
             break
         if check_created and (created is None or parent[2] is None or parent[2] > created):
             break  # a reused pid: that process is no ancestor
-        marker = _marker(parent[1])
+        marker = _marker(parent[1], parent_pid, arguments)
         if marker is not None:
             found.add(marker)
         seen.add(parent_pid)
@@ -316,7 +331,7 @@ def markers_here() -> set[str]:
     """`markers_above` from this process on this platform; any error -> none found (the env test alone decides)."""
     try:
         hop, check_created = _ancestry()
-        return markers_above(os.getpid(), hop, check_created)
+        return markers_above(os.getpid(), hop, check_created, _arguments)
     except Exception:  # ruling: any error -> not found, never a crash in a gate
         return set()
 

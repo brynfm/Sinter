@@ -15,26 +15,32 @@ from typing import NamedTuple
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    AGREEMENT, CLAUDE_DEFAULT_CLEANUP_DAYS, DATABASE, EXCLUDES, FILES_DIR, _home, KEEP_CONVERSATION_DAYS, NOT_SET_UP,
+    AGREEMENT, board_line, CLAUDE_DEFAULT_CLEANUP_DAYS, DATABASE, EXCLUDES, FILES_DIR, _home, KEEP_CONVERSATION_DAYS, NOT_SET_UP,
     NOTE_MAX, _one_line, _plural, process_state, PROJECT_PART, _queue_items, read_text_file, _real, RecordsUnavailable,
     Refusal, SESSION_ID, _stamp, State, SUBAGENT_FILE, WriteFailed)
 from sessions_files import (
     _json_records, load_session_files, _payload, _reading, write_atomic, write_session_file, _writing)
 from sessions_agreement import (
-    _agreement_user, agreement_style, _coordinator_part, _in_order, PER_PROJECT, _project_part, project_spaces,
-    render_agreement, style_problem, WORKSPACE,
+    _agreement_user, agreement_style, _coordinator_part, DECLINED_LINE, _in_order, PER_PROJECT, project_body,
+    project_part_present,
+    _project_part, project_spaces, render_agreement, style_problem, with_project_body, without_declined, WORKSPACE,
     render_coordinator_part, _script_path, space_of, _spaces_part, _template)
-from sessions_coordination import agreement_lock, load_coordinator, write_coordinator
+from sessions_coordination import agreement_lock, _holds_role, load_coordinator, write_coordinator
 from sessions_directory import (
     build_directory, _columns, _coordinator_instructions, _coordinator_refusal, _derived_address_in, find_caller,
     _folder, _identity, _mine, _running_cells, _session_caller)
+from sessions_ready import FIX_ROLE
 from sessions_state_dir import (
     describe_state_dir, make_state_dir, plan_state_dir, refuse_windows, state_dir_excludes, StateDirPlan)
 
 
 def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: str, coordinator: bool = False,
-                 state_of: Callable[[int, int | None], State] = process_state) -> int:
-    """`register`: set this session's note, then print its row as the listing now shows it."""
+                 state_of: Callable[[int, int | None], State] = process_state, role: str | None = None) -> int:
+    """`register`: set this session's note, then print its row as the listing now shows it. `role`: its core role
+    (j387 R12), kept until another --role; coordinator also takes the coordinator role, as --coordinator. Another
+    core role is refused to the coordinator's own session and with --coordinator: the role is a session of its own
+    (final review I1: a coordinator running ready's role fix retagged itself, and ready passed)."""
+    coordinator = coordinator or role == 'coordinator'
     if not SESSION_ID.fullmatch(env.get('CLAUDE_CODE_SESSION_ID', '')):
         print('register must run inside a Claude Code session: CLAUDE_CODE_SESSION_ID is missing or malformed.')
         return 2
@@ -52,13 +58,19 @@ def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: s
         print('A note names other sessions by name, as the listing does (guns, ships), never by address: '
               f'addresses change at every restart. This note mentions {address}.')
         return 2
+    mine, previous = _mine(caller, load_session_files(caller.root))
+    if role not in (None, 'coordinator') and (
+            coordinator or _holds_role(caller.session_id, mine, load_coordinator(caller.root))):
+        print(f"The {role} role is a session of its own, never this project's coordinator: "
+              + FIX_ROLE.format(role=role) + '.')
+        return 2
     if coordinator:
         refusal = _coordinator_refusal(root, caller, state_of)
         if refusal:
             print(refusal)
             return 2
-    mine, previous = _mine(caller, load_session_files(caller.root))
-    payload = {**_payload(mine, caller.session_id), 'note': text, **_identity(root, env, caller, now)}
+    payload = {**_payload(mine, caller.session_id), 'note': text, **_identity(root, env, caller, now),
+               **({'role': role} if role else {})}
     try:
         write_session_file(caller.root, payload, previous)
     except OSError as error:
@@ -81,6 +93,7 @@ def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: s
     else:
         print(f'Registered: {text}')
     if coordinator:
+        print(board_line(caller.root))
         print(f"You are this project's coordinator: read {_coordinator_instructions()} now.")
     spaces = project_spaces(caller.root)
     if spaces.spaces and not coordinator and not any(row.coordinator for row in mine_rows):
@@ -494,6 +507,8 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
               style: str | None = None, own_board: bool = False) -> int:
     """`setup`: write a project's agreement and make its sessions' folder; or rewrite the agreement from the
     installed templates (--refresh), adding or removing its coordinator section (--coordinator, --no-coordinator).
+    A first setup writes the coordinator section unless --no-coordinator (j387 R1, R8): `coordinator` None or 'add'
+    with it, 'remove' without. --project-part alone on an agreement whose project part is empty fills it (R10).
     --state-dir: the state in a folder outside .claude, linked (sessions_state_dir), alone or with the first setup.
     --style (STYLE_FLAGS): the agreement's work style; a first setup without it is per project (_first_style).
     A first setup in a repository under a board (sessions_style.board_above) is refused unless --own-board (j229)."""
@@ -511,9 +526,9 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
     script = _script_path(root)
     if state_dir is not None:
         refuse_windows()
-        if refresh or coordinator:
+        if refresh or (coordinator and target.exists()):  # a first setup takes either (review 3b M4)
             print('setup --state-dir goes alone, or with the first setup: leave out --refresh, --coordinator and '
-                  '--no-coordinator.')
+                  '--no-coordinator on a set-up project.')
             return 2
         if target.exists() and not (user or project_part_file):
             if style is not None:
@@ -521,8 +536,10 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
                       'changes the style).')
                 return 2
             return _relocate(root, caller, top, state_dir, dry_run)
-    first_with_coordinator = coordinator == 'add' and not refresh and not target.exists()  # j268: one call
-    if (refresh or coordinator) and not first_with_coordinator:
+    first = not refresh and not target.exists()
+    first_with_coordinator = first and coordinator in (None, 'add')  # j268: one call; j387: the default
+    first_without = first and coordinator == 'remove' and bool(user)  # j387: --no-coordinator on a first setup
+    if (refresh or coordinator) and not (first_with_coordinator or first_without):
         if user or project_part_file:
             print("setup --refresh, --coordinator and --no-coordinator keep the agreement's user and project part: "
                   'leave out --user and --project-part, or change those by hand with the user\'s OK.')
@@ -533,6 +550,15 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
         with agreement_lock(top):
             return _rewrite_agreement(root, target, script, refresh, dry_run, coordinator,
                                       None if style is None else STYLE_FLAGS[style])
+    if target.exists() and project_part_file and not user and state_dir is None:
+        if style is not None or own_board:  # review 3b M5: the first fill would ignore them
+            print('setup --project-part on a set-up project goes alone: leave out --style and --own-board '
+                  '(setup --refresh --style changes the style).')
+            return 2
+        with agreement_lock(top):
+            filled = _fill_project_part(target, project_part_file, dry_run)
+        if filled is not None:
+            return filled
     if target.exists():
         print(f'{target.as_posix()} exists already: change it by editing it, with the user\'s OK, or refresh its '
               'standard part (setup --refresh).')
@@ -594,7 +620,37 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
     note = keep_conversations(root, dry_run=False)
     if note:
         print(f'  {note}')
-    print('Next: register this session (/sessions register).')
+    print('Next: register this session as the coordinator (sessions.py register --note "<what it handles>" '
+          '--coordinator).' if section else 'Next: register this session (/sessions register).')
+    return 0
+
+
+def _fill_project_part(target: Path, project_part_file: str, dry_run: bool) -> int | None:
+    """R10: setup --project-part on an agreement whose project part is empty (a `Declined roles:` line alone counts
+    as empty, and is kept). None when the part holds text already: the caller's refusal stands."""
+    existing = target.read_text(encoding='utf-8')
+    if project_part_present(existing):
+        return None
+    body = project_body(existing)
+    try:
+        new = read_text_file(Path(project_part_file)).strip()
+    except OSError as error:
+        raise Refusal(f'Could not read the project part from {project_part_file} ({error}).') from error
+    new = new[len(PROJECT_PART):].strip() if new.startswith(PROJECT_PART) else new
+    kept = DECLINED_LINE.search(body)
+    if kept is not None and DECLINED_LINE.search(new) is None:
+        new = f'{new}\n\n{kept.group(0).strip()}'
+    text = with_project_body(existing, new)
+    if dry_run:
+        print(f'Would write the project part of {target.as_posix()}, which would then read:\n')
+        print(text, end='')
+        return 0
+    try:
+        write_atomic(target, text)
+    except OSError as error:
+        raise WriteFailed(f'Could not write {target.as_posix()} ({error}). Nothing changed; try again in a '
+                          'moment.') from error
+    print(f'Wrote the project part of {target.as_posix()} (first fill).')
     return 0
 
 

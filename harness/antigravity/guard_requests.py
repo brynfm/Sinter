@@ -1,0 +1,374 @@
+"""Command guard G11 for Antigravity (j422, j437), split from guard.py (j436): only the user raises a paid cap.
+guard.py loads this file by path after guard_claudefiles.py and re-exports its public names. Imports nothing of
+guard.py's; guard_claudefiles.py's helpers come from sys.modules, where guard.py put it (never the cwd)."""
+import re
+
+from guard_claudefiles import (
+    _CONTINUATION, _HIDDEN, _WILDCARD, _folded, _glob_matches, _program, _tokens_match, _tokens_of)
+
+
+# G11 (j422): only the user raises a paid cap. Port of mods/guard/hooks/requests.ts (its header holds the rule): same
+# matching, same lists, same texts. The whole line, before any parse: a line naming a board's request folder
+# (.claude/session-roles/dashboard/requests/) runs only as one plain read; no `sessions.py pi models budget` or `apply`.
+# Accepted false refusals and blind spots: requests.ts header.
+CAP_TAIL = ("A paid spending cap is raised only by the user, from the board's Set cap control or their own terminal; "
+            "nothing to work around.")
+REQUEST_LINE_TEXT = ("names a board's request folder (.claude/session-roles/dashboard/requests/) other than in one plain "
+                     "read (one reader such as cat, ls or Get-Content, piped only into filters, no redirect or chain); a "
+                     "Set cap request there raises a paid spending cap.")
+BUDGET_TEXT = "runs `sessions.py pi models budget` or `pi models apply`, which set a paid spending cap."
+# j437: Pi's budget file, {pi_state}/models.json (requests.ts header: what counts, what it is blind to). Antigravity has
+# no file-tool hook: the shell half only. Blind, as the mod, to deleting or moving the whole state folder (`rm -rf
+# <state>`, `Remove-Item -Recurse`, `mv <state> x`, `ls | xargs rm` from inside it).
+BUDGET_FILE_LINE_TEXT = ("names Sinter's Pi budget file ({pi_state}/models.json, each provider's paid monthly cap) other "
+                         "than in one plain read (one reader such as cat, ls or Get-Content, piped only into filters, no "
+                         "redirect or chain).")
+PI_CAP_TAIL = "A Pi cap is set from a terminal with `sessions.py pi models budget`, which the user runs; nothing to work around."
+_NO_SHORT = re.compile(r'(?!)')  # `pi` and the state folders have no 8.3 name
+_MODELS_NAME = ('models.json', re.compile(r'^models~\d+\.jso\Z'))
+_PI_NAME = ('pi', _NO_SHORT)
+_STATE_NAMES = (('sinter', _NO_SHORT), ('cide', _NO_SHORT))
+_STATE_ROWS = tuple((state, _PI_NAME) for state in _STATE_NAMES)
+_PI_STATE_WORD = re.compile(r'(?:SINTER|CIDE)_PI_STATE', re.I)
+_ROLES_NAME = ('session-roles', re.compile(r'^sessio~\d+\Z'))
+_REQUESTS_NAME = ('requests', re.compile(r'^reques~\d+\Z'))
+_REQUEST_NAMES = (_ROLES_NAME, ('dashboard', re.compile(r'^dashbo~\d+\Z')), _REQUESTS_NAME)  # each with its 8.3 name
+_PATH_STOPS = re.compile(r'[/\\=:]+')
+_COMMAND_STOPS = re.compile(r'[;|&\r\n]+')
+_WORD_CHAR = re.compile(r'\w', re.ASCII)
+_SESSIONS_SHORT = re.compile(r'(?:^|[/\\])sessio~\d+\.py\Z')
+_SHOWN_MAX = 200
+_LINE_BREAK = re.compile(r'\r?\n')
+_MAX_LINE = 64 * 1024
+# JavaScript's whitespace (its `\s`, `trim()`), a regex class body: G11 splits and trims as requests.ts does (U5).
+_JS_SPACE = r'\t\n\v\f\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
+_JS_BLANK = re.compile(rf'[{_JS_SPACE}]')
+_BLANKS = re.compile(rf'[{_JS_SPACE}\x85]+')
+_G11_PIECE_STOPS = re.compile(rf'[{_JS_SPACE}\x85;|&<>(),+\[\]]+')  # requests.ts PIECE_STOPS; G10's stays
+_BUDGET_WORD_STOPS = re.compile(rf'[{_JS_SPACE}\x85;|&<>()+]+')  # requests.ts BUDGET_WORD_STOPS: `[ ] { } ,` kept
+_LIST_STOPS = re.compile(r'[\[\]{},]+')
+_MAYBE_MODELS = re.compile(r'models|[*?\[{]', re.I)  # no unit can be `models.json` without one
+_PARTS = re.compile(rf'''[{_JS_SPACE}\x85'"`=:/\\(),;|&<>{{}}+\[\]]+''')  # where a program's text or an option ends a path
+# A path built at run time: a variable, a substitution, a brace, a join, a glob, a cmd `%VAR%` (V3: a lone `%` is not).
+_RUN_TIME = re.compile(rf'[$`{{+*?[]|%[^%{_JS_SPACE}]+%')
+_PATH_WORD = re.compile(r'[/\\]|[A-Za-z]:')  # a separator or a drive colon (V1, V2)
+_READERS = frozenset({
+    'cat', 'head', 'tail', 'less', 'more', 'ls', 'dir', 'wc', 'stat', 'du', 'grep', 'egrep', 'fgrep', 'zgrep', 'jq',
+    'diff', 'cmp', 'md5sum', 'sha1sum', 'sha256sum', 'type', 'findstr', 'get-content', 'gc', 'get-childitem', 'gci',
+    'get-item', 'gi', 'test-path', 'select-string', 'sls', 'get-filehash', 'format-hex'})
+_FIND_ACTIONS = re.compile(r'^-(?:exec|execdir|ok|okdir|delete|fprint0?|fprintf|fls)\Z')
+# Only shape what a pipe hands them; with no script block (_BREAKS) or output option none writes.
+_FILTERS = frozenset({
+    'sort', 'uniq', 'sort-object', 'select-object', 'select', 'format-table', 'ft', 'format-list', 'fl', 'format-wide',
+    'fw', 'measure-object', 'measure', 'convertfrom-json', 'out-string', 'where-object', 'where', '?', 'cut', 'tr', 'nl',
+    'rev', 'fold', 'column', 'wc', 'head', 'tail', 'jq', 'grep', 'egrep', 'fgrep', 'findstr', 'select-string', 'sls'})
+_BREAKS = re.compile(r'[;&<>`(){}\r\n]')
+_OUTPUT_OPTION = re.compile(r'^(?:-[a-z]*o|-O|--(?:o|l|pa|pr))')  # -o in a cluster (`-ro`), -Out*, --o=; not -Force
+
+
+def requests_refusal(shown):
+    return f'guard G11: `{shown}` {REQUEST_LINE_TEXT} {CAP_TAIL}'
+
+
+def _shown_line(command):
+    first = _LINE_BREAK.split(command.strip(), 1)[0]
+    return first[:_SHOWN_MAX] + '...' if len(first) > _SHOWN_MAX else first
+
+
+def _line_refusal(command):
+    return requests_refusal(_shown_line(command))
+
+
+def _request_named(segment, name, short):
+    lower = segment.lower()
+    return (lower == name or bool(short.match(lower))
+            or (bool(_WILDCARD.search(lower)) and lower[:1] == name[0] and _glob_matches(lower, name)))
+
+
+def _request_segments(text):
+    """Windows drops a name's trailing dots and spaces (`requests./a.json`)."""
+    return [part for part in (piece.rstrip('. ') for piece in _PATH_STOPS.split(_folded(text))) if part]
+
+
+def _mention_ends(segments_, names=_REQUEST_NAMES):
+    """Where each run of names (the folder's three by default) ends in segments_."""
+    size = len(names)
+    return [at + size - 1 for at in range(len(segments_) - size + 1)
+            if all(_request_named(segments_[at + offset], *names[offset]) for offset in range(size))]
+
+
+def _in_request_folder(path):
+    return path is not None and bool(_mention_ends(_request_segments(path)))
+
+
+def _trimmed(word):
+    start, end = 0, len(word)
+    while start < end and not _WORD_CHAR.match(word[start]):
+        start += 1
+    while end > start and not _WORD_CHAR.match(word[end - 1]):
+        end -= 1
+    return word[start:end].lower()
+
+
+def _sessions_script(word):
+    if not word.endswith('sessions.py'):
+        return bool(_SESSIONS_SHORT.search(word))
+    before = len(word) - len('sessions.py')
+    return before == 0 or word[before - 1] in '/\\'
+
+
+def _budget_run(visible):
+    """`sessions.py`, then `pi`, `models` and at once `budget` or `apply`, in one command; linear."""
+    for line in _COMMAND_STOPS.split(visible):
+        wanted = -1  # no sessions.py yet; 0: wants pi; 1: wants models; 2: the next word decides
+        for word in _G11_PIECE_STOPS.split(line):
+            bare = _trimmed(word)
+            if not bare:
+                continue  # `--`, a lone mark: argparse reads on
+            if wanted < 0:
+                wanted = 0 if _sessions_script(bare) else -1
+            elif wanted == 2:
+                if bare in ('budget', 'apply'):
+                    return f'guard G11: `{line.strip()}` {BUDGET_TEXT} {CAP_TAIL}'
+                wanted = 1 if bare == 'pi' else 0  # any other word resets (R7: `pi models list --apply`)
+            elif bare == ('pi' if wanted == 0 else 'models'):
+                wanted += 1
+    return None
+
+
+def _push_segments(word, into):
+    """A word's segments onto into, `.` and `..` folded within the word by a stack."""
+    start = len(into)
+    for raw in _PATH_STOPS.split(word):
+        if raw == '..':
+            if len(into) > start:
+                into.pop()
+            continue
+        part = raw.rstrip('. ')
+        if part:
+            into.append(part)
+
+
+def _holds_run(visible):
+    """U3: `dashboard` then `requests` alone (`session-roles` may be built at run time)."""
+    segments_ = []
+    for word in _G11_PIECE_STOPS.split(visible):
+        _push_segments(word, segments_)
+    return bool(_mention_ends(segments_, _REQUEST_NAMES[1:]))
+
+
+def _js_trimmed(text):
+    """JavaScript's trim(), by hand: a regex end anchor is quadratic."""
+    start, end = 0, len(text)
+    while start < end and _JS_BLANK.match(text[start]):
+        start += 1
+    while end > start and _JS_BLANK.match(text[end - 1]):
+        end -= 1
+    return text[start:end]
+
+
+def _holds_part(text, name):
+    return any(_request_named(part.rstrip('. '), *name) for part in _PARTS.split(text))
+
+
+# requests.ts globsBeforeStopsMarked (j449): a glob right before `=` or `:` names no folder (a regex's `\s*=`); marked
+# with quotes kept, the mark first so _request_named turns it down unparsed. Linear: one split, skipped without both.
+# A line stripping that `=`/`:` at run time (`tr -d =`, `${q%=}`): ruled blind spot, requests.ts header (j449 I1).
+_NAME_ENDS = re.compile(rf'''([{_JS_SPACE}\x85'"`=:/\\(),;|&<>{{}}+\[\]^\u2018-\u201f]+)''')  # _PARTS, ^, smart quotes
+_GLOB_CHAR = re.compile(r'[*?]')  # `[` is a stop: a piece holds no class
+_NAME_END_CHAR = re.compile(r'[=:]')
+_NOT_A_NAME = '\x00'
+
+
+def _globs_before_stops_marked(joined):
+    if not _GLOB_CHAR.search(joined) or not _NAME_END_CHAR.search(joined):
+        return joined
+    pieces = _NAME_ENDS.split(joined)
+    for at in range(0, len(pieces) - 1, 2):
+        if pieces[at + 1][:1] in ('=', ':') and _GLOB_CHAR.search(pieces[at]):
+            pieces[at] = _NOT_A_NAME + pieces[at]
+    return ''.join(pieces)
+
+
+def _reads(program, words):
+    if program == 'find':
+        return not any(_FIND_ACTIONS.search(word) for word in words)
+    if program == 'rg':
+        return not any(word.startswith('--pre') for word in words)
+    return program in _READERS
+
+
+def _plain_read(command, inside_folder):
+    """One reader piped only into filters. U1: no continuation joined, whatever the shell: an inner line end refuses."""
+    line = _js_trimmed(command)  # S6: a trailing line end is no second line
+    if _BREAKS.search(line):
+        return False
+    stages = _HIDDEN.sub('', line).split('|')
+    if inside_folder and len(stages) > 1:
+        return False
+    for at, stage in enumerate(stages):
+        words = _BLANKS.split(_js_trimmed(stage))  # U5: JavaScript's blanks and U+0085, as requests.ts
+        program = _program(words[0]) if words[0] else ''
+        if not program or any(_OUTPUT_OPTION.match(word) for word in words[1:]):
+            return False
+        if at == 0 and not _reads(program, words[1:]):
+            return False
+        if at > 0 and (program not in _FILTERS or any(
+                _PATH_WORD.search(word) or _holds_part(word, _REQUESTS_NAME) for word in words[1:])):
+            return False
+    return True
+
+
+_MEMBER_KINDS = ':=.'
+
+
+def _posix_classes_as_any(word):
+    """j437 N1 (requests.ts posixClassesAsAny): each bracket class holding a POSIX member (`[:name:]`, `[=x=]`,
+    `[.x.]`), negated or not, as `?`, before `:`/`=` cut the word; an unclosed class stays as is. Linear: member ends
+    from one backward table per kind; a failed scan marks its plain positions, so a later scan reaching one fails."""
+    if '[' not in word:
+        return word
+    length = len(word)
+    member_ends = []
+    for kind in _MEMBER_KINDS:
+        following = [-1] * (length + 1)  # first `kind]` at or after each index
+        for at in range(length - 2, -1, -1):
+            following[at] = at if word[at] == kind and word[at + 1] == ']' else following[at + 1]
+        member_ends.append(following)
+    failed = bytearray(length)
+
+    def class_end(start):
+        """End (after `]`) of the class opening at start and whether it holds a member; -1 when unclosed."""
+        at = start + 1
+        if at < length and word[at] in '!^':
+            at += 1
+        if at < length and word[at] == ']':
+            at += 1
+        member = False
+        visited = []
+        while at < length and not failed[at]:
+            visited.append(at)
+            char = word[at]
+            if char == ']':
+                return at + 1, member
+            kind = _MEMBER_KINDS.find(word[at + 1]) if char == '[' and at + 1 < length else -1
+            close = member_ends[kind][at + 2] if kind >= 0 else -1
+            if close >= 0:
+                member = True
+                at = close + 2
+            else:
+                at += 1
+        for position in visited:
+            failed[position] = 1
+        return -1, False
+
+    kept = []
+    at = 0
+    while at < length:
+        end, member = class_end(at) if word[at] == '[' else (-1, False)
+        if end < 0:
+            kept.append(word[at])
+            at += 1
+        else:
+            kept.append('?' if member else word[at:end])
+            at = end
+    return ''.join(kept)
+
+
+def _braces_as_star(segment):
+    """Bash's brace expansion (requests.ts bracesAsStar): each outermost `{...}` holding `,` or `..` as `*`. Linear."""
+    if '{' not in segment:
+        return segment
+    size = len(segment)
+    close_at = [-1] * size
+    marks = [0] * (size + 1)  # `,` or `..` starting before each index
+    opened = []
+    for at, char in enumerate(segment):
+        if char == '{':
+            opened.append(at)
+        elif char == '}' and opened:
+            close_at[opened.pop()] = at
+        mark = char == ',' or (char == '.' and segment[at + 1:at + 2] == '.')
+        marks[at + 1] = marks[at] + (1 if mark else 0)
+    kept = []
+    at = 0
+    while at < size:
+        close = close_at[at]
+        if close >= 0 and marks[close] > marks[at + 1]:
+            kept.append('*')
+            at = close + 1
+        else:
+            kept.append(segment[at])
+            at += 1
+    return ''.join(kept)
+
+
+def _budget_unit(text, word):
+    """A unit and the names it can be (requests.ts unitOf): (word, wild, state, pi, models); one glob parse."""
+    lower = text.lower()
+    wild = bool(_WILDCARD.search(lower))
+    tokens = _tokens_of(lower) if wild else None
+
+    def can(name, short):
+        return lower == name or bool(short.match(lower)) or (tokens is not None and _tokens_match(tokens, name))
+    return word, wild, any(can(*name) for name in _STATE_NAMES), can(*_PI_NAME), can(*_MODELS_NAME)
+
+
+def _budget_units(visible):
+    """A line's units two ways (requests.ts unitsOf): each segment whole, braces as `*`; each cut at `[ ] { } ,`."""
+    whole, pieces = [], []
+    for word, text in enumerate(_BUDGET_WORD_STOPS.split(visible)):
+        segments_ = []
+        _push_segments(_posix_classes_as_any(text), segments_)
+        for segment in segments_:
+            whole.append(_budget_unit(_braces_as_star(segment), word))
+            for piece in _LIST_STOPS.split(segment):
+                part = piece.rstrip('. ')
+                if part:
+                    pieces.append(_budget_unit(part, word))
+    return [whole, pieces]
+
+
+def _names_state_run(units):
+    """`sinter` or `cide` then `pi`: in one word, or across words when both are plain names."""
+    return any(unit[2] and following[3] and (following[0] == unit[0] or not (unit[1] or following[1]))
+               for unit, following in zip(units, units[1:]))
+
+
+def _names_budget_file(visible, unslashed, cwd):
+    """j437 (requests.ts namesBudgetFile): a unit that can be `models.json` and the state folder (a run, a {pi_state}
+    variable, or the session's folder inside a state folder), anywhere in the line. Linear."""
+    if not _MAYBE_MODELS.search(visible) and not _MAYBE_MODELS.search(unslashed):
+        return False
+    lists = _budget_units(visible)
+    if unslashed != visible:
+        lists += _budget_units(unslashed)
+    if not any(unit[4] for units in lists for unit in units):
+        return False
+    if _PI_STATE_WORD.search(visible) or any(_names_state_run(units) for units in lists):
+        return True
+    return bool(cwd) and any(_mention_ends(_request_segments(cwd), row) for row in _STATE_ROWS)
+
+
+def requests_line_refusal(command, cwd):
+    """G11 for a shell line (requests.ts requestsLine): needs no parse. cwd: the session's folder, None if unknown."""
+    joined = _CONTINUATION.sub('', command)
+    visible = _HIDDEN.sub('', joined)
+    budget = _budget_run(visible)
+    if budget:
+        return budget
+    unslashed = visible.replace('\\', '')
+    if _names_budget_file(visible, unslashed, cwd) and not _plain_read(command, False):
+        return f'guard G11: `{_shown_line(command)}` {BUDGET_FILE_LINE_TEXT} {PI_CAP_TAIL}'
+    marked = _globs_before_stops_marked(joined)  # the folder's clauses (j449)
+    names = visible if marked is joined else _HIDDEN.sub('', marked)
+    names_unslashed = unslashed if marked is joined else names.replace('\\', '')
+    requests_part = _holds_part(names, _REQUESTS_NAME) or _holds_part(names_unslashed, _REQUESTS_NAME)
+    if requests_part and len(command) > _MAX_LINE:
+        return _line_refusal(command)
+    inside = _in_request_folder(cwd)
+    roles = (_holds_part(names, _ROLES_NAME) or _holds_part(names_unslashed, _ROLES_NAME)
+             or (bool(cwd) and any(_request_named(part, *_ROLES_NAME) for part in _request_segments(cwd))))
+    mentioned = (inside or _holds_run(names) or _holds_run(names_unslashed)
+                 or (roles and (requests_part or bool(_RUN_TIME.search(command)))))
+    return _line_refusal(command) if mentioned and not _plain_read(command, inside) else None

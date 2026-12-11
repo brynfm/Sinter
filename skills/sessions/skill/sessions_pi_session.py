@@ -12,6 +12,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Collection, Iterator, Mapping
 from datetime import datetime
 from pathlib import Path
@@ -20,13 +21,18 @@ import outside_hook_core as core
 import sessions_outside as outside
 import sessions_outside_rows as outside_rows
 import sessions_outside_takeover as takeover
+import sessions_pi_join_intent as join_intent
+import sessions_pi_spend
 import sessions_room
 import sessions_store as store
 import sessions_wake_file as wake_file
 from sessions_base import NO_WINDOW, Refusal, _stamp
+from sessions_coordination import Coordinator, _coordinator_from
+from sessions_external import NAMES_FULL, NAMES_MAX, PI_RUN_SHAPED, RUN_SHAPED
 from sessions_files import _payload, _reading, _writing
 from sessions_outside_takeover import NameBound  # the takeover raises it too (review M5)
 from sessions_pi_clone import MAX_TREE_MB, MIN_FREE_GB, SKIP_LFS  # parity-tested copies of the hook's values
+from sessions_pi_caller import PI_NO_COORDINATOR, require_extension
 from sessions_pi_state import pid_lock
 from sessions_worktrees import _blocks, _unquote
 
@@ -43,11 +49,21 @@ BRANCH_ELSEWHERE = 'Branch {branch} is checked out in {where}: a joined Pi sessi
 JOIN_WAIT_SECONDS = 2.0  # a join of the same role holding its lock: waited this long, then JOIN_BUSY
 JOINS_FOLDER = 'joins'  # under the Pi state folder: the join locks
 JOIN_BUSY = 'Another join of {name} is under way ({holder}): join again when it ends. Its lock: {path}.'
+JOIN_NOT_LISTED_EXIT = 4  # role not on the externals list, no --add: the extension may offer the add (j403 spec D1)
+PROJECT_LINE = 'project: {project}'  # printed after the not-listed refusal: the extension's confirm names it (I5)
+ADD_REFUSED = 'This add needs /sinter-join typed in the Pi terminal.'
+ADD_TITLE = '{name} added through /sinter-join'
+ADD_NOTICE = ('{name} added through /sinter-join, confirmed in a Pi terminal, in {project}; external release {name}, '
+              'then external remove {name}, undoes it.')  # remove alone is refused while bound (REMOVE_BOUND_PI)
+
+
+class NotListed(Refusal):
+    """The role is not on the project's externals list: exit JOIN_NOT_LISTED_EXIT when `--add` was not given."""
 
 
 def harness() -> outside.Harness:
     """PI's Harness with this module's PREFIX_FILE, read now: a test's replacement reaches every verb."""
-    return dataclasses.replace(outside.PI, prefix_file=PREFIX_FILE)
+    return dataclasses.replace(outside.PI, prefix_file=PREFIX_FILE, paid_spend=sessions_pi_spend.go_gate)
 
 
 def added_text(name: str) -> str:
@@ -55,7 +71,12 @@ def added_text(name: str) -> str:
 
 
 def run_session(env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
-    """`pi session <verb>`."""
+    """`pi session <verb>`; `lease` (stage 2 D6) needs no join or coordinator: its own module."""
+    if args.verb == 'lease':
+        import sessions_pi_lease as lease  # call time: it sits above this part
+        return lease.run_lease(env, now, args.provider)
+    if args.verb == 'join' and args.add:
+        args.nonce = join_intent.read_nonce(sys.stdin)  # review I1, I7: first, before the caller and any lock
     return outside.run_verb(env, now, args, harness())
 
 
@@ -65,16 +86,17 @@ def run_session(env: Mapping[str, str], now: datetime, args: argparse.Namespace)
 def _join_checks(row: str, name: str, kept: Collection[str], payloads: list[dict], harness: outside.Harness,
                  folder: Path, project: Path) -> dict | None:
     """run_join's refusals, in its order: no such role, another name held by this row, the name bound elsewhere,
-    unless that row's state marks this one its successor (spec D3): then its payload, for the takeover. None: the
-    name free, or this row's."""
+    unless this row may take that one over (takeover.takeable: its state marks this one its successor, spec D3, or
+    every Pi process it listed is gone, stage 2 D5): then its payload, for the takeover. None: the name free, or this
+    row's."""
     if name not in kept:
-        raise Refusal(outside.UNKNOWN_ROLE.format(name=name))
+        raise NotListed(outside.UNKNOWN_ROLE.format(name=name))
     held = (outside._own_payload(payloads, row) or {}).get('name')
     if isinstance(held, str) and held and held != name:
         raise Refusal(harness.texts.other_name.format(held=outside._one_line(held), name=name))
     holder = next((payload for payload in payloads if payload.get('name') == name and payload['sessionId'] != row),
                   None)
-    if holder is not None and not takeover.succeeded_by(folder, holder['sessionId'], row, project):
+    if holder is not None and not takeover.takeable(folder, holder['sessionId'], row, project):
         raise NameBound(harness.texts.bound.format(name=name))
     return holder
 
@@ -86,17 +108,27 @@ def join_lock_file(state: Path, project: Path, role: str) -> Path:
     return state / JOINS_FOLDER / f'{key}-{role}.lock'
 
 
-def join_own_tree(caller: outside.OutsideCaller, name: str, now: datetime, harness: outside.Harness) -> int:
+def join_own_tree(caller: outside.OutsideCaller, name: str, now: datetime, harness: outside.Harness,
+                  add: bool = False, nonce: str | None = None) -> int:
     """Pi join (rulings T4b-b, T4b-d): the role's join lock held from the read checks to the commit or the drop (a
     second join meanwhile: refused, JOIN_BUSY, before any git); under it the checks on a read, the extension seen
     (R4), the tree (git under no DB write), then the row in its own write transaction, the checks again, `bound`
     written under the state lock before it commits (R5). Same session, same name: the tree kept or remade, `bound`
-    rewritten, no row write. The name bound to a row whose state names this one its successor: taken over
-    (sessions_outside_takeover), under this same lock."""
+    rewritten, no row write. The name bound to a row whose state names this one its successor, or whose listed Pi
+    processes are all gone: taken over (sessions_outside_takeover), under this same lock. `add` (j403): an unlisted
+    role added in the same write, with the one-shot intent the extension wrote for this row (_add_checks); without
+    `add`, an unlisted role an add could take -> its refusal, the project line, JOIN_NOT_LISTED_EXIT."""
     folder, role = outside._state_of(caller), name[len(harness.name_prefix):]
     busy = JOIN_BUSY.replace('{name}', name)  # pid_lock fills {holder} and {path}
-    with pid_lock(join_lock_file(folder, caller.project, role), now, JOIN_WAIT_SECONDS, busy):
-        tree = _join_locked(caller, name, now, harness, folder, role)
+    try:
+        with pid_lock(join_lock_file(folder, caller.project, role), now, JOIN_WAIT_SECONDS, busy):
+            tree = _join_locked(caller, name, now, harness, folder, role, add, nonce)
+    except NotListed as refusal:
+        if add:
+            raise  # listed at the read, gone by the write: refused as any other refusal
+        print(str(refusal))
+        print(PROJECT_LINE.format(project=caller.project.name))
+        return JOIN_NOT_LISTED_EXIT
     scratch = core.scratch_dir(caller.row_id)
     with contextlib.suppress(OSError):
         scratch.mkdir(parents=True, exist_ok=True)  # A-M4, T4b-N2: the second write root, made on bind only
@@ -105,29 +137,41 @@ def join_own_tree(caller: outside.OutsideCaller, name: str, now: datetime, harne
 
 
 def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harness: outside.Harness, folder: Path,
-                 role: str) -> Path:
+                 role: str, add: bool = False, nonce: str | None = None) -> Path:
     """join_own_tree's work under its lock. A failure after the tree removes what this join made, unless another row
     won the name (its tree) or the row reads as committed (an error after the commit, T4b-M3). A takeover: the
-    holder's `bound` put back too; after the commit its wake file deleted."""
+    holder's `bound` put back too; after the commit its wake file deleted. `add`: the intent taken first (review M5),
+    then the add's checks on the read (plan review I2), all before the tree."""
+    taken = join_intent.take_intent(folder, caller.row_id, role, nonce, now) if add else False
     with _reading(caller.project) as conn:
         kept, payloads = (store.externals(conn), store.read_sessions(conn)) if conn is not None else ([], [])
-    _join_checks(caller.row_id, name, kept, payloads, harness, folder, caller.project)
+        present = add and conn is not None and _coordinator_from(store.read_coordinator(conn)) is not None
+    adding = add and name not in kept  # a listed role: a plain join, whatever the intent
+    if adding:
+        _add_checks(taken, name, kept, present)
+    elif name not in kept:  # plain join, unlisted: exit 4 only when an add could pass on this read (final review M1)
+        _list_rules(name, kept)
+        _join_checks(caller.row_id, name, [*kept, name], payloads, harness, folder, caller.project)
+        raise NotListed(outside.UNKNOWN_ROLE.format(name=name))
+    _join_checks(caller.row_id, name, [*kept, name] if adding else kept, payloads, harness, folder, caller.project)
     if outside_rows.row_state(folder, caller.row_id, caller.project).extension_seen is None:
         raise Refusal(outside.NO_EXTENSION)
+    require_extension(caller.mark, folder, caller.row_id, now, joining=True)  # D5: and the mark of that start
     made: list[str] = []
     tree = make_tree(caller.project, role, made)
     bound, written = outside_rows.Bound(name, str(tree)), False
     holder: dict | None = None
     cleared: outside_rows.Bound | None = None  # the holder's `bound` the takeover removed
     try:
-        if caller.name == name:
+        if caller.name == name and not adding:
             outside_rows.write_bound(folder, caller.row_id, caller.project, bound)
         else:
             stamp = _stamp(now)
             with _writing(caller.project) as conn:
-                payloads = store.read_sessions(conn)
-                holder = _join_checks(caller.row_id, name, store.externals(conn), payloads, harness, folder,
-                                      caller.project)
+                payloads, kept = store.read_sessions(conn), store.externals(conn)
+                coordinator = _add_external(conn, name, kept, stamp) if adding and name not in kept else None
+                holder = _join_checks(caller.row_id, name, [*kept, name] if coordinator is not None else kept,
+                                      payloads, harness, folder, caller.project)
                 own = outside._own_payload(payloads, caller.row_id) or _payload(None, caller.row_id)
                 if holder is None:
                     store.write_session(conn, {**own, 'name': name, 'pid': None, 'procStart': None,
@@ -135,6 +179,8 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
                 else:
                     cleared = takeover.take_over(conn, folder, caller.project, holder, own, name, stamp,
                                                  harness.texts.bound.format(name=name))
+                if coordinator is not None:  # the last row write: the add, the row and the notice commit together
+                    _queue_notice(conn, coordinator, payloads, caller, name, stamp)
                 outside_rows.write_bound(folder, caller.row_id, caller.project, bound)
                 written = True
     except BaseException as error:
@@ -152,6 +198,49 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
     if holder is not None:
         wake_file.drop_wake(folder, holder['sessionId'])  # after the takeover's commit, its runtime ended
     return tree
+
+
+def _add_checks(taken: bool, name: str, kept: Collection[str], coordinator_present: bool) -> None:
+    """An unlisted role's add, on the read (plan review I2): the intent matched, then external add's own rules (not
+    run-shaped, NAMES_MAX), then a coordinator to tell. Refused -> nothing written, no tree."""
+    if not taken:
+        raise Refusal(ADD_REFUSED)
+    _list_rules(name, kept)
+    if not coordinator_present:
+        raise Refusal(PI_NO_COORDINATOR)
+
+
+def _list_rules(name: str, kept: Collection[str]) -> None:
+    """External add's own rules for a new name: not run-shaped, the list not full. Shared by the add and by a plain
+    join of an unlisted role, which offers the add (exit 4) only when these pass."""
+    if RUN_SHAPED.fullmatch(name[len(outside.PI.name_prefix):]):
+        raise Refusal(PI_RUN_SHAPED.format(name=name))
+    if len(kept) >= NAMES_MAX:
+        raise Refusal(NAMES_FULL.format(most=NAMES_MAX))
+
+
+def _add_external(conn: store.Connection, name: str, kept: Collection[str], stamp: str) -> Coordinator:
+    """The add in the join's write transaction: NAMES_MAX and the coordinator checked again, then the name kept
+    (external add's insert). Returns the coordinator, for the notice; a refusal rolls the whole join back."""
+    if len(kept) >= NAMES_MAX:
+        raise Refusal(NAMES_FULL.format(most=NAMES_MAX))
+    data = store.read_coordinator(conn)
+    coordinator = _coordinator_from(data) if data is not None else None
+    if coordinator is None:
+        raise Refusal(PI_NO_COORDINATOR)
+    store.add_external(conn, name, stamp)
+    return coordinator
+
+
+def _queue_notice(conn: store.Connection, coordinator: Coordinator, payloads: list[dict], caller: outside.OutsideCaller,
+                  name: str, stamp: str) -> None:
+    """The coordinator's backlog item naming the add (spec: the detection control), from this row, keyed by the
+    coordinator's conversation id as read_coordinator keys its queue (plan review I3)."""
+    holder = outside._own_payload(payloads, coordinator.holder) or {}
+    found = holder.get('name')
+    owner_name = found if isinstance(found, str) and found else 'coordinator'
+    store.queue_work(conn, coordinator.holder, owner_name, store.key_of(conn, caller.row_id), caller.row_id, name,
+                     ADD_TITLE.format(name=name), ADD_NOTICE.format(name=name, project=caller.project.name), stamp)
 
 
 def _committed_name(project: Path, row: str) -> str | None:
@@ -189,7 +278,8 @@ def _git(folder: Path, *args: str, env: Mapping[str, str] | None = None) -> subp
     try:
         return subprocess.run(['git', '-C', str(folder), *args], capture_output=True, text=True, encoding='utf-8',
                               errors='replace', stdin=subprocess.DEVNULL, timeout=TREE_GIT_SECONDS,
-                              env={**os.environ, **(env or {}), 'GIT_TERMINAL_PROMPT': '0'}, creationflags=NO_WINDOW)
+                              env={**os.environ, **(env or {}), 'GIT_TERMINAL_PROMPT': '0'},
+                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
     except (OSError, subprocess.TimeoutExpired) as error:
         return subprocess.CompletedProcess(args, 1, '', str(error))
 
@@ -267,6 +357,8 @@ def add_session_parser(verbs: argparse._SubParsersAction) -> None:
     joining = words.add_parser('join', help='take a role the coordinator added (external add pi:ROLE); makes the '
                                             "session's own tree; prints the briefing")
     joining.add_argument('--role', required=True, help='the role: lowercase letters, digits and hyphens')
+    joining.add_argument('--add', action='store_true', help="Sinter's extension, after /sinter-join is confirmed in the "
+                                                            'Pi terminal: add the role when unlisted (nonce on stdin)')
     words.add_parser('leave', help='give the name back; refused while the row owns open jobs')
     status = words.add_parser('status', help='what this session is doing, or what it is stuck on')
     status.add_argument('--doing', help='what this session is doing, one line')
@@ -282,3 +374,6 @@ def add_session_parser(verbs: argparse._SubParsersAction) -> None:
     sending = words.add_parser('send', help="file work for another session; it waits for the coordinator's clear")
     sending.add_argument('--to', required=True, help='the session: its name (a Claude session or a joined row)')
     sending.add_argument('--text-file', required=True, help='a file holding the work')
+    leasing = words.add_parser('lease', help="Sinter's extension: keep the on-demand local model server this Pi "
+                                             'process uses up while it runs')
+    leasing.add_argument('--provider', required=True, help="the provider of Pi's model now")

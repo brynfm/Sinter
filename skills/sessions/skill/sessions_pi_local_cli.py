@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import sessions_busy
+import sessions_pi_lease as pi_lease
 import sessions_pi_local
 from sessions_base import Refusal
 from sessions_directory import _terminal_only
@@ -32,11 +33,13 @@ from sessions_pi_land import stopper_ids
 from sessions_pi_local_fetch import run_fetch
 from sessions_pi_local_fit import (FIT_MULTI_GPU, FIT_NO_READER, ContextArgument, FitLimits, FitResult, context_argument,
                                    fit_limits, run_fit, with_context)
+from sessions_pi_local_template import gguf_chat_template, later_system_fixed, template_path
 from sessions_pi_run_local import project_of
 from sessions_pi_server import (BUSY_NOW, NOT_LOCAL, MachineBusy, _lock_wait, acquire, reconcile_local, server_lock,
                                  status_lines, stop_server)
 from sessions_pi_server_stop import _pidfile, _read_file, server_json, server_names, woken_of
-from sessions_pi_state import Models, _write_atomic, end_run_forced, load_models, models_text, save_models, state_dir
+from sessions_pi_state import (Models, _write_atomic, end_run_forced, load_models, models_lock, models_text, save_models,
+                               state_dir)
 
 DEFAULT_HEALTH_SECONDS = 120
 DEFAULT_STOP_GRACE_SECONDS = 10
@@ -67,7 +70,13 @@ MEASURE_DROPPED = ('{name}: its start command or baseUrl changed, so its vramGb 
                    'until setup runs again with --measure.')
 VRAM_FLOOR = ('{name}: the measured video memory drop ({measured} GB) was below its model file ({size} GB): the file '
               'size was recorded.')
+MEASURE_CHANGED = ('{name} changed while measuring (another pi local setup): not recorded. Measure again with '
+                   'pi local setup ... --measure.')
 MODEL_FLAGS = ('-m', '--model')  # llama.cpp: the model file argument
+TEMPLATE_FLAGS = ('--chat-template', '--chat-template-file')  # a start naming its own template keeps it (j359)
+TEMPLATE_WRITTEN = 'Chat template: {path} (the model\'s own, later system turns allowed: Claude Code sends them).'
+TEMPLATE_UNWRITTEN = 'Chat template {path} cannot be written ({detail}): setup stopped, nothing changed.'
+TEMPLATE_NOT_RESTORED = 'Chat template {path} could not be put back as it was ({detail}): run setup again.'
 GIB = 1024 ** 3  # free_vram_gb's unit
 
 
@@ -238,11 +247,16 @@ def _setup_files(env: Mapping[str, str], p: LocalProvider) -> _SetupFiles:
     return _SetupFiles(pi_path, pi_data, pi_mode, state, models)
 
 
-def _save_setup(files: _SetupFiles, p: LocalProvider, entry: dict[str, Any], key: Path, secret: str) -> None:
-    write_key(key, secret)
-    pi_data = {**files.pi_data, 'providers': {**files.pi_data.get('providers', {}), p.name: entry}}
-    _write_atomic(files.pi_path, json.dumps(pi_data, indent=2) + '\n', mode=files.pi_mode)
-    save_models(files.state, replace(files.models, local={**files.models.local, p.name: p}))
+def _save_setup(env: Mapping[str, str], now: datetime, p: LocalProvider, entry: dict[str, Any], key: Path,
+                secret: str) -> None:
+    """Both models files reread under models_lock (j423), setup's refusals checked again on them, then the key and
+    both files written: another writer's change meanwhile is kept, only `p` merged in."""
+    with models_lock(state_dir(env), now):
+        files = _setup_files(env, p)
+        write_key(key, secret)
+        pi_data = {**files.pi_data, 'providers': {**files.pi_data.get('providers', {}), p.name: entry}}
+        _write_atomic(files.pi_path, json.dumps(pi_data, indent=2) + '\n', mode=files.pi_mode)
+        save_models(files.state, replace(files.models, local={**files.models.local, p.name: p}))
     print(f'Local provider {p.name} set up: {p.mode}, {p.base_url}, serves {p.alias}. Key: {key} (Pi reads it as '
           f'${key_env_name(p.name)}). Pi provider written to {files.pi_path}.')
 
@@ -266,6 +280,9 @@ def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.
     start = _start_argv(args, key) if args.mode == 'on-demand' else ()
     limits = fit_limits() if args.fit else None  # j374 D1: limits and -c refused before any card read or write
     argument = context_argument(start, limits.context_floor) if limits is not None else None
+    template = _chat_template(env, name, start) if args.mode == 'on-demand' else None
+    if template is not None:  # in the start before its checksum: spawn and ownership use the start verbatim
+        start = (*start, '--chat-template-file', template[0])
     secret = _given_key(args.key_file) if args.key_file else secrets.token_hex(32)
     entry = _pi_entry(args, name)
     p = LocalProvider(name=name, mode=args.mode, base_url=args.base_url, alias=args.alias, key_file=str(key),
@@ -277,13 +294,19 @@ def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.
     if limits is not None and argument is not None:
         cards = sessions_busy.gpu_cards()
         if cards is not None and len(cards) == 1:
-            return _setup_fit(project, env, now, p, entry, key, secret, limits, argument, cards[0][0])
+            return _setup_fit(project, env, now, p, entry, key, secret, limits, argument, cards[0][0], template)
         print((FIT_MULTI_GPU if cards else FIT_NO_READER).format(cards=len(cards or []), asked=argument.asked))
     earlier = files.models.local.get(name)
     measured = earlier is not None and (earlier.vram_gb is not None or earlier.ram_gb is not None)
     if measured and earlier is not None and earlier.checksum == p.checksum:  # final review M5: same server, same load
         p = replace(p, vram_gb=earlier.vram_gb, ram_gb=earlier.ram_gb, vram_measurable=earlier.vram_measurable)
-    _save_setup(files, p, entry, key, secret)
+    template_before = _write_template(template)
+    try:
+        _save_setup(env, now, p, entry, key, secret)
+    except BaseException:  # review I1: the earlier provider's start may name this file
+        _restore_template(template, template_before)
+        raise
+    _template_line(template)
     if args.measure or args.fit:
         return _measure(project, env, now, p)
     if measured and p.vram_gb is None and p.ram_gb is None:
@@ -292,7 +315,8 @@ def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.
 
 
 def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalProvider, entry: dict[str, Any],
-               key: Path, secret: str, limits: FitLimits, argument: ContextArgument, total: float) -> int:
+               key: Path, secret: str, limits: FitLimits, argument: ContextArgument, total: float,
+               template: tuple[str, str] | None = None) -> int:
     """--fit (j374 D1, D2), all under server.lock: busy -> 75, nothing written; the key written first when absent (a
     trial load needs it), removed again on any non-success (refusal, 75, error, Ctrl-C); the trial loads (run_fit stops
     a trial server left up); then both models files read afresh, checked and written with the fitted -c."""
@@ -302,7 +326,8 @@ def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalPro
         except Refusal as held:  # another start or stop outlasts the bounded wait: a wait (M6)
             print(held)
             return sessions_busy.MACHINE_BUSY
-        made = done = False
+        made = done = wrote = False
+        template_before: bytes | None = None
         try:
             if _read_file(server_json(env, p.name), locked=True) is not None or _pidfile(env, p.name).exists():
                 raise Refusal(SERVER_UP.format(name=p.name))  # started since the check above
@@ -310,6 +335,7 @@ def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalPro
             if reasons:
                 print(BUSY_NOW.format(reasons='; '.join(reasons)))
                 return sessions_busy.MACHINE_BUSY
+            template_before, wrote = _write_template(template), True  # before the trial load: its start names the file
             if not key.exists():
                 write_key(key, secret)
                 made = True
@@ -318,9 +344,10 @@ def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalPro
                              _model_file_gb(p.start), _end_run(state_dir(env), now),
                              lambda waiters: _wake(waiters, project))
             fitted = _fitted(p, argument, result)
-            _save_setup(_setup_files(env, fitted), fitted, _sized_entry(entry, result.context), key, secret)
-            print(result.line(p.name))
+            _save_setup(env, now, fitted, _sized_entry(entry, result.context), key, secret)
             done = True
+            _template_line(template)
+            print(result.line(p.name))
             return 0
         except MachineBusy as busy:
             _wake(woken_of(busy), project)
@@ -332,6 +359,8 @@ def _setup_fit(project: Path, env: Mapping[str, str], now: datetime, p: LocalPro
         finally:
             if made and not done:
                 key.unlink(missing_ok=True)
+            if wrote and not done:  # review I1: as it was, as the key
+                _restore_template(template, template_before)
 
 
 def _fitted(p: LocalProvider, argument: ContextArgument, result: FitResult) -> LocalProvider:
@@ -360,6 +389,54 @@ def _sized_entry(entry: dict[str, Any], context: int) -> dict[str, Any]:
 
 def _gib_rounded_up(size: int) -> float:
     return (size * 10 + GIB - 1) // GIB / 10
+
+
+def _chat_template(env: Mapping[str, str], name: str, start: Sequence[str]) -> tuple[str, str] | None:
+    """(absolute path, text) of the model's own template with later system turns allowed (j359), when `start` holds
+    --jinja and no template flag, its model file reads as GGUF and the fix is known; else None (start unchanged)."""
+    joined = tuple(f'{flag}=' for flag in TEMPLATE_FLAGS)
+    if '--jinja' not in start or any(item in TEMPLATE_FLAGS or item.startswith(joined) for item in start):
+        return None
+    model = _model_file(start)
+    original = gguf_chat_template(Path(model)) if model else None
+    fixed = later_system_fixed(original) if original is not None else None
+    return None if fixed is None else (os.path.abspath(template_path(env, name)), fixed)
+
+
+def _write_template(template: tuple[str, str] | None) -> bytes | None:
+    """The template file by temp + replace; returns its earlier bytes (None: absent) for _restore_template. A failure
+    refuses setup before anything else is written."""
+    if template is None:
+        return None
+    path, text = template
+    try:
+        earlier = Path(path).read_bytes() if os.path.lexists(path) else None
+        _write_atomic(Path(path), text)
+    except OSError as error:
+        raise Refusal(TEMPLATE_UNWRITTEN.format(path=path, detail=error.strerror or error)) from None
+    return earlier
+
+
+def _restore_template(template: tuple[str, str] | None, earlier: bytes | None) -> None:
+    """The template file back as it was before setup wrote it (absent -> removed); a failure is said, never raised."""
+    if template is None:
+        return
+    path = Path(template[0])
+    try:
+        if earlier is None:
+            path.unlink(missing_ok=True)
+        else:
+            temp = path.with_name(f'{path.name}.{os.getpid()}.back')
+            temp.write_bytes(earlier)
+            os.replace(temp, path)
+    except OSError as error:
+        print(TEMPLATE_NOT_RESTORED.format(path=path, detail=error.strerror or error))
+
+
+def _template_line(template: tuple[str, str] | None) -> None:
+    """The Chat template line, once setup saved the provider whose start names the file."""
+    if template is not None:
+        print(TEMPLATE_WRITTEN.format(path=template[0]))
 
 
 def _model_file(start: Sequence[str]) -> str | None:
@@ -398,9 +475,13 @@ def _measure(project: Path, env: Mapping[str, str], now: datetime, p: LocalProvi
         print(VRAM_FLOOR.format(name=p.name, measured=vram, size=floor))
         vram = floor
     state = state_dir(env)
-    models = load_models(state)
     measured = replace(p, vram_gb=vram, ram_gb=ram, vram_measurable=vram_before is not None)
-    save_models(state, replace(models, local={**models.local, p.name: measured}))
+    with models_lock(state, now):  # reloaded under it: only this provider's record changes (j423)
+        models = load_models(state)
+        if models.local.get(p.name) != p:  # another setup rewrote it meanwhile: this measure is of the old one
+            print(MEASURE_CHANGED.format(name=p.name))
+            return 2
+        save_models(state, replace(models, local={**models.local, p.name: measured}))
     print(f'Measured {p.name}: video memory {vram} GB, memory {ram} GB.' if vram is not None else
           f'Measured {p.name}: memory {ram} GB. No video memory reader here: the video memory check is skipped.')
     return 0
@@ -448,21 +529,34 @@ def _known(env: Mapping[str, str], name: str) -> bool:
 
 def _stop(project: Path, env: Mapping[str, str], now: datetime, name: str | None, caller: frozenset[str] | None) -> int:
     """Each named server, else every one; `caller` (stopper_ids): a session's ids, refused per server while another
-    session's live lease is on it (I1, ruling T5-d); None = the user's terminal. Exit 2 when any was refused."""
+    session's live lease is on it (I1, ruling T5-d); None = the user's terminal. Exit 2 when any was refused. A live
+    Pi session's lease (D6): a bare stop keeps that server (KEPT; a session's KEPT_FOR_SESSION: naming it is refused
+    to it; skipped before any run ends, decided again under server.lock); named, the user's terminal stops it
+    (CUT_OFF names the Pi sessions), a session is refused."""
     names = [name] if name else server_names(env)
     if not names:
         print(NONE_UP)
         return 0
     code = 0
     for each in names:
+        rows = pi_lease.leased_rows(env, each)  # lock-free: advice; stop_server decides under server.lock
         try:
-            woken = stop_server(env, each, now, _end_run(state_dir(env), now), caller, job_not_closed)
+            if rows and name is None:
+                raise pi_lease.SessionLeaseKept(rows)
+            woken = stop_server(env, each, now, _end_run(state_dir(env), now), caller, job_not_closed,
+                                spare_session_leases=name is None)
+        except pi_lease.SessionLeaseKept as kept:
+            text = pi_lease.KEPT if caller is None else pi_lease.KEPT_FOR_SESSION
+            print(text.format(name=each, row=', '.join(kept.rows)))
+            continue
         except (MachineBusy, Refusal) as error:  # NotOurs too: its record went; never killed
             _wake(woken_of(error), project)
             print(error)
             code = 2 if isinstance(error, Refusal) else code or sessions_busy.MACHINE_BUSY
             continue
         print(f'Local model {each} stopped.')
+        if rows and caller is None:
+            print(pi_lease.CUT_OFF.format(name=each, row=', '.join(rows)))
         _wake(woken, project)
     return code
 

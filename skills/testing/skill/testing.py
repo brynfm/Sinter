@@ -7,6 +7,7 @@ passed run on identical content (a content id that is the same before and after 
     python testing.py check-map [--tracked]
     python testing.py checked
     python testing.py sizes [--since REF] [--json]
+    python testing.py findings --review R... --ledger L...  |  done-when FILE  |  models [SESSION]
 
 Exit: 0 passed or reused; 1 failure or timeout; 2 config error; 3 could not start; 75 paused.
 Stdlib only, Python 3.10+, Windows/Linux/macOS. Imports nothing from other skills; its sibling modules beside it.
@@ -38,6 +39,10 @@ from xml.etree import ElementTree
 if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 sys.modules.setdefault('testing', sys.modules[__name__])
+import testing_done_when
+import testing_escapes
+import testing_findings
+import testing_models
 import testing_sizes
 from testing_argv import NODE_FALLBACKS, _env_get, _find_bash, _resolve_node, env_value, resolve_argv
 from testing_argv import cannot_start_reason as _cannot_start_reason
@@ -78,6 +83,7 @@ class Target:
     one: tuple[str, ...] | None = None  # argv for one named test, with {test}; run by `run --one`
     full_only: bool = False             # whole-tree target: never selected by a change, runs in the full tier only
     fallback: bool = False              # catch-all: selected only by paths no non-fallback target matches
+    always: bool = False                # any changed input selects it; never maps a path (category, full id)
 
 
 @dataclass(frozen=True)
@@ -120,7 +126,8 @@ class Config:
 TOP_KEYS = frozenset({'version', 'full', 'targets', 'no_tests', 'full_on', 'shared_inputs', 'slowest',
                       'reuse_max_age_hours', 'tool_versions', 'env_keys', 'fileLines'})
 FULL_KEYS = frozenset({'command', 'covers', 'budget_minutes', 'junit', 'timeout_seconds'})
-TARGET_KEYS = frozenset({'name', 'paths', 'command', 'inputs', 'budget_seconds', 'timeout_seconds', 'junit', 'one', 'tier', 'fallback'})
+TARGET_KEYS = frozenset({'name', 'paths', 'command', 'inputs', 'budget_seconds', 'timeout_seconds', 'junit', 'one',
+                         'tier', 'fallback', 'always'})
 NAME_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*\Z')  # names start file names: logs/<name>-<pid>-<ms>.log
 
 
@@ -218,10 +225,11 @@ def load_config(root: Path) -> Config:
         if name in hashes:
             raise _fail(f'targets[{index}].name', f'{name} is used twice')
         where = f'target {name}'
-        for key in ('paths', 'command'):
+        always = _flag(raw, 'always', where)
+        for key in ('command',) if always else ('paths', 'command'):
             if key not in raw:
                 raise _fail(where, f'{key} is required')
-        paths = _strings(raw['paths'], f'{where}.paths', globs=True)
+        paths = _strings(raw['paths'], f'{where}.paths', globs=True) if 'paths' in raw else ('**',)
         command = _argv(raw['command'], f'{where}.command')
         given = _strings(raw['inputs'], f'{where}.inputs', globs=True) if 'inputs' in raw else ()
         inputs = tuple(dict.fromkeys(paths + given + shared_inputs))  # adds to paths, never replaces them
@@ -235,9 +243,14 @@ def load_config(root: Path) -> Config:
             raise _fail(f'{where}.tier', 'must be "targeted" or "full"')
         if one is not None and not any('{test}' in element for element in one):
             raise _fail(f'{where}.one', 'needs {test}')
+        fallback = _flag(raw, 'fallback', where)
+        if always and tier == 'full':
+            raise _fail(where, 'always targets run on every change; tier full never does')
+        if always and fallback:
+            raise _fail(where, 'always and fallback: a fallback takes only unclaimed paths')
         targets.append(Target(name, paths, command, inputs, _optional_positive(raw, 'budget_seconds', where),
                               _optional_positive(raw, 'timeout_seconds', where), junit, one, tier == 'full',
-                              _flag(raw, 'fallback', where)))
+                              fallback, always))
         # Only what changes a result: budget and timeout edits keep reuse; paths and inputs change the id's entries.
         hashes[name] = _config_hash({'command': list(command), 'junit': junit})
 
@@ -789,7 +802,7 @@ def _hidden_edited(root: Path, hidden: Mapping[str, bool]) -> set[str] | None:
 def _counted(config: Config) -> Callable[[str], bool]:
     """False only for a path whose selection category is no_tests: matching no_tests, and neither full_on nor any
     target's input set (a file a test reads selects its target and keys the ids)."""
-    selecting = config.full_on + tuple(p for t in config.targets for p in t.inputs)
+    selecting = config.full_on + tuple(p for t in config.targets if not t.always for p in t.inputs)
     return lambda path: not matches(config.no_tests, path) or matches(selecting, path)
 
 
@@ -903,7 +916,7 @@ def _category(config: Config, path: str) -> tuple[str, tuple[str, ...]]:
     """Selection order: full_on, then every target whose input set matches, then no_tests, else unmatched."""
     if matches(config.full_on, path):
         return 'full_on', ()
-    names = tuple(t.name for t in config.targets if matches(t.inputs, path))
+    names = tuple(t.name for t in config.targets if matches(t.inputs, path) and not t.always)
     if any(not config.target(n).fallback for n in names):  # a fallback target takes only what no other claims
         names = tuple(n for n in names if not config.target(n).fallback)
     if names:  # a tier: full target is picked by its own paths only; its other inputs wait for the full tier
@@ -926,6 +939,7 @@ def select(config: Config, paths: Sequence[str]) -> Selection:
             if path not in forced:
                 forced.append(path)
         hit.update(names)
+    hit.update(t.name for t in config.targets if t.always and any(matches(t.inputs, p) for p in paths))
     if full:
         return Selection(True, tuple(t.name for t in config.targets), {}, tuple(forced))
     reason = 'no changed path matches its paths or inputs' if paths else 'nothing changed'
@@ -998,6 +1012,15 @@ def junit_ran_nothing(path: Path) -> bool:
         return False
 
 
+def junit_all_skipped(path: Path) -> bool:
+    """A readable JUnit report whose every testcase (one at least) was skipped: an optional tool was missing."""
+    try:
+        cases = list(ElementTree.parse(path).getroot().iter('testcase'))
+    except (OSError, ElementTree.ParseError):
+        return False
+    return bool(cases) and all(case.find('skipped') is not None for case in cases)
+
+
 def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout: float, junit: bool) -> Outcome:
     """Runs one command from the root, output to work/logs/<name>-<pid>-<epoch ms>.log; past timeout it is killed
     with its children.
@@ -1040,6 +1063,8 @@ def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout:
         word, reason = ('PASS' if code == 0 else 'PAUSED' if code == PAUSED_EXIT else 'FAIL'), None
         if word == 'PASS' and junit_path is not None and junit_ran_nothing(junit_path):
             word, reason = 'FAIL', 'no tests'  # exit 0 with nothing run proves nothing, and is never reused
+        elif word == 'PASS' and junit_path is not None and junit_all_skipped(junit_path):
+            reason = 'all skipped'  # PASS: a machine without the tool still lands; never reused (testing_records)
     return Outcome(name, word, code, seconds, started, reason, test_seconds, slowest, log_path,
                    timeout if code is None else None, peak_rss_bytes=peak)
 
@@ -1388,6 +1413,10 @@ def _is_heavy(config: Config, records: Sequence[Mapping[str, Any]], unit: str, f
 
 # --- CLI ------------------------------------------------------------------------------------------------------------
 
+REVIEW_CHECKS = {'findings': testing_findings, 'done-when': testing_done_when, 'models': testing_models,
+                 'escapes': testing_escapes}  # read-only
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog='testing.py', description='Run the tests a change can affect; reuse a '
                                      'passed run on identical content.')
@@ -1413,6 +1442,8 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument('--tracked', action='store_true', help='tracked files only (ignore untracked)')
     commands.add_parser('checked', help='record a routine check')
     testing_sizes.add_parser(commands)
+    for module in REVIEW_CHECKS.values():
+        module.add_parser(commands)
     return parser
 
 
@@ -1465,6 +1496,9 @@ def _check_map(tracked_only: bool) -> int:
     print(f'  targets   {counts["targets"]}' + (f' ({detail})' if detail else ''))
     print(f'  no_tests  {counts["no_tests"]}')
     print(f'  unmatched {counts["unmatched"]}')
+    always = [t.name for t in config.targets if t.always]
+    if always:
+        print(f'  always    {", ".join(always)} (run on any change; map no path)')
     if groups:
         print("UNMATCHED (each forces the full tier: add it to a target's paths, full_on or no_tests):")
         for group, members in sorted(groups.items()):
@@ -1508,7 +1542,8 @@ class _Report:
             if outcome.reason == 'timeout' else 'ran no tests: its JUnit report holds no testcase' \
             if outcome.reason == 'no tests' else f'exit {outcome.exit}'
         self.say(f'{outcome.word:<11}{outcome.name}  {_seconds_text(outcome.seconds)}'
-                 + ('' if outcome.word == 'PASS' else f'  {detail}'))
+                 + (f'  {detail}' if outcome.word != 'PASS' else '  (all skipped: nothing proven)'
+                    if outcome.reason == 'all skipped' else ''))
         if outcome.slowest:
             self.say(' ' * 11 + 'slowest: ' + ', '.join(f'{n} {_seconds_text(s)}'
                                                          for n, s in outcome.slowest[:SHOWN_SLOWEST]))
@@ -1784,12 +1819,14 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
         started = tier[0].started if tier else now_utc()
         summary = Outcome('full', 'PASS' if passed else 'FAIL', 0 if first_bad is None else first_bad.exit,
                           round(sum(o.seconds for o in tier), 3), started,
-                          first_bad.reason if first_bad is not None and first_bad.reason == 'timeout' else None,
+                          first_bad.reason if first_bad is not None and first_bad.reason == 'timeout'
+                          else 'all skipped' if 'full' in outcomes and outcomes['full'].reason == 'all skipped' else None,
                           round(sum(t or 0.0 for t in timed), 3) if None not in timed else None,
                           sorted((c for o in tier for c in o.slowest), key=lambda c: -c[1]),
                           cpu_percent=tier[0].cpu_percent if tier else None)
+        skipped = {n for n, o in outcomes.items() if o.reason == 'all skipped'}  # left out: a partial reuse reruns it
         covers = None if plan.entries is None else \
-            {n: {'id': i, 'config': config.hashes[n]} for n, i in tids.items() if i is not None}
+            {n: {'id': i, 'config': config.hashes[n]} for n, i in tids.items() if i is not None and n not in skipped}
         if covers is not None and plan.partial_reuse:  # a reused target keeps the time of the pass it rests on
             for name, found in plan.reused.items():
                 if name in covers:
@@ -1853,6 +1890,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _status(args)
     if args.command == 'sizes':
         return testing_sizes.command(args)
+    if args.command in REVIEW_CHECKS:
+        return REVIEW_CHECKS[args.command].command(args)
     return _checked()
 
 

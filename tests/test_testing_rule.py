@@ -52,16 +52,21 @@ def test_code_review_labels_map_onto_the_ledger():
         assert needle in text, needle
 
 
-def test_screenshot_reviews_run_on_fable_in_the_full_tier():
-    # j144 (owner, d113): websites and dashboards; Opus near the Fable limit; image-heavy projects stay Opus.
+def test_screenshot_reviews_run_on_opus_in_the_full_tier():
+    # j388 (owner 2026-12-08): Fable only for final reviews of the most demanding work; screenshots move to Opus.
     agents = read('rules/agents.md')
     full = ' '.join(agents[agents.index('`full` tier'):agents.index('`standard` tier')].split())
     row = [line for line in full.split('| Review of ') if line.startswith('screenshots')]
-    assert row and '`fable`' in row[0] and 'near the Fable limit' in row[0] and 'image-heavy' in row[0]
+    shot = row[0].split('| |')[0] if row else ''
+    assert shot.endswith('`opus` | `high` ') and 'fable' not in shot.casefold(), shot
+    table = agents[agents.index('`full` tier'):agents.index('`standard` tier')].splitlines()
+    fable_rows = [line for line in table if line.startswith('| ') and '`fable`' in line]
+    assert len(fable_rows) == 1 and fable_rows[0].startswith('| Final whole-branch review'), fable_rows
 
 
 def test_carriers_point_at_the_tiers():
     assert 'targeted' in read('agents/lean-worker.md')
+    assert 'path of the file holding the details' in ' '.join(read('agents/lean-worker.md').split())
     heavy = read('rules/heavy-work.md')
     assert 'full test tier' in heavy
     assert 'whole test suite' not in heavy
@@ -89,3 +94,23 @@ def test_worktrees_names_the_plan_batch_rule():
     for needle in ('`sessions.py batch', 'passed batch only', 'run the tasks in order',
                    'plan review checks independence', 'up to 3 builders'):
         assert needle in worktrees, needle
+
+
+def test_a_fix_to_landed_work_carries_its_escape_stage():
+    agents = read('rules/agents.md')
+    rounds = ' '.join(agents[agents.index('Review rounds:'):agents.index('Agent type:')].split())
+    for needle in ('trailer `Escape: <stage>`', 'last paragraph', 'the earliest stage that should have caught it',
+                   '`testing.py escapes`'):
+        assert needle in rounds, needle
+
+
+def test_a_trap_met_twice_becomes_a_test_hook_or_check():
+    text = ' '.join(read('rules/working-with-the-user.md').split())
+    for needle in ('met a second time', 'a test, hook or check that fails on it', 'not another prose line'):
+        assert needle in text, needle
+
+
+def test_a_change_a_person_sees_ends_with_one_real_run():
+    text = ' '.join(read('rules/testing.md').split())
+    for needle in ('one real run of that use', 'tests alone do not close it', 'unverified, and why'):
+        assert needle in text, needle

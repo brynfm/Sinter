@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import outside_hook_core as core
 import sessions
 import sessions_gpu as gpu
 import sessions_pi_board as pi_board
@@ -67,7 +68,8 @@ def test_board_line_and_json_key(tmp_path, state):
     fill(state)
     summary = pi_board.pi_summary(state, NOW)
     assert summary == {'running': [{'run': 'j7-1', 'model': 'haiku', 'job': 'j7'}], 'doneToday': 1, 'failedToday': 1,
-                       'spend': [{'provider': 'anthropic', 'usd': 1.75, 'budget': 20.0}]}
+                       'spend': [{'provider': 'anthropic', 'usd': 1.75, 'budget': 20.0, 'workersUsd': 1.75,
+                                  'sessionsUsd': 0.0, 'level': 'ok'}]}
     assert pi_board.pi_line(summary) == 'pi: 1 running (j7-1 haiku), 1 done, 1 failed today; anthropic $1.75 of $20.00'
     assert 'pi: 1 running (j7-1 haiku), 1 done, 1 failed today; anthropic $1.75 of $20.00' in text_board(tmp_path)
     assert board_json(tmp_path)['pi'] == summary
@@ -241,7 +243,8 @@ def test_an_unreadable_runs_folder_leaves_the_board_standing(tmp_path, monkeypat
     text = text_board(tmp_path)
     assert 'Traceback' not in text and 'guns' in text
     assert board_json(tmp_path)['pi'] == {'running': [], 'doneToday': 0, 'failedToday': 0,
-                                          'spend': [{'provider': 'anthropic', 'usd': 0.0, 'budget': 20.0}]}
+                                          'spend': [{'provider': 'anthropic', 'usd': 0.0, 'budget': 20.0,
+                                                     'workersUsd': 0.0, 'sessionsUsd': 0.0, 'level': 'ok'}]}
 
 
 def _done_run(state, run, **extra):
@@ -279,7 +282,10 @@ def lines_of(state, session=SID_A, root=None):
 
 
 def files_under(state):
-    return {path: path.read_bytes() for path in state.parent.rglob('*') if path.is_file()}
+    """Every file beside the state folder; the spend level file is left out: the board refreshes it (j402 D2), the
+    GPU and server records stay read only."""
+    return {path: path.read_bytes() for path in state.parent.rglob('*')
+            if path.is_file() and path.name != core.SPEND_LEVEL_FILE}
 
 
 def short_name(root):
@@ -407,3 +413,61 @@ def test_board_local_model_lines_unreadable_say_so(tmp_path, state, monkeypatch)
 
     monkeypatch.setattr(sessions_pi_server, 'status_lines', broken)
     assert lines_of(state)[-1] == 'Local model: record unreadable.'
+
+
+def _session_spend(state, row, spent):
+    """A Pi session's state file with `spent` ({provider: USD}) booked in NOW's month."""
+    path = core.state_file(state, row)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    month = NOW.astimezone().strftime(core.COST_MONTH_FORMAT)
+    path.write_text(json.dumps({core.KEY_COST: {core.COST_BY_MONTH_PROVIDER: {month: spent}}}), encoding='utf-8')
+
+
+def test_board_summary_spend_fields(state):
+    """D5: one total per provider (workers + sessions, `unknown` counted toward each), its parts and level; a provider
+    only a session used shows too; `unknown` its own item, never capped. The level file is refreshed."""
+    fill(state)
+    _session_spend(state, 'pi-' + 'a' * 8, {'anthropic': 3.0, 'openai': 0.5, 'unknown': 0.25})
+    spend = pi_board.pi_summary(state, NOW)['spend']
+    assert spend == [
+        {'provider': 'anthropic', 'usd': 5.0, 'budget': 20.0, 'workersUsd': 1.75, 'sessionsUsd': 3.25, 'level': 'ok'},
+        {'provider': 'openai', 'usd': 0.75, 'budget': None, 'workersUsd': 0.0, 'sessionsUsd': 0.75, 'level': 'none'},
+        {'provider': 'unknown', 'usd': 0.25, 'budget': None, 'workersUsd': 0.0, 'sessionsUsd': 0.25,
+         'level': 'none'}]
+    levels = json.loads((state / core.SPEND_LEVEL_FILE).read_text(encoding='utf-8'))
+    assert levels['providers']['anthropic']['workersUsd'] == 1.75
+
+
+def test_board_keeps_every_capped_provider_in_the_level_file(state):
+    """T5-m2: the board, refresh_levels' one `spends=` caller, passes every capped provider: one no entry or session
+    uses keeps its line in the level file."""
+    fill(state)
+    models = pi_state.load_models(state)
+    save_models(state, Models(models.entries, {**models.budgets, 'google': Budget(50.0, None, None, None, None, 1)},
+                              models.local))
+    pi_board.pi_summary(state, NOW)
+    levels = json.loads((state / core.SPEND_LEVEL_FILE).read_text(encoding='utf-8'))['providers']
+    assert sorted(levels) == ['anthropic', 'google'] and levels['google']['capUsd'] == 50.0
+
+
+def test_board_text_shows_level_at_warn():
+    def line(usd, budget, level):
+        return pi_board.pi_line({'running': [], 'doneToday': 0, 'failedToday': 0, 'spend': [
+            {'provider': 'anthropic', 'usd': usd, 'budget': budget, 'level': level}]})
+
+    assert line(100.0, 200.0, 'ok').endswith('; anthropic $100.00 of $200.00')
+    assert line(160.0, 200.0, 'warn').endswith('; anthropic $160.00 of $200.00 (warn)')
+    assert line(185.0, 200.0, 'wind-down').endswith('; anthropic $185.00 of $200.00 (wind-down)')
+    assert line(200.0, 200.0, 'spent').endswith('; anthropic $200.00 of $200.00 (spent)')
+    assert line(5.0, None, 'none').endswith('; anthropic $5.00')
+
+
+def test_board_summary_survives_refresh_failure(state, monkeypatch):
+    fill(state)
+    expected = pi_board.pi_summary(state, NOW)
+
+    def broken(*_):
+        raise RuntimeError('level file')
+
+    monkeypatch.setattr(pi_board, 'refresh_levels', broken)
+    assert pi_board.pi_summary(state, NOW) == expected

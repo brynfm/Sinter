@@ -591,6 +591,7 @@ def test_own_board_sets_up_a_repository_under_a_board(tmp_path, monkeypatch):
     _, inner = board_with_inner(tmp_path, monkeypatch, '<!-- /sessions agreement for: Robin -->\n# Working with\n')
     assert setup(tmp_path, 'Robin', own_board=True) == 0
     assert (inner / '.claude' / 'rules' / 'sessions.md').is_file()
+    assert '## With a coordinator' not in (inner / '.claude' / 'rules' / 'sessions.md').read_text(encoding='utf-8')
 
 
 def test_refresh_in_a_repository_under_a_board_keeping_its_own_agreement_runs(tmp_path, monkeypatch):

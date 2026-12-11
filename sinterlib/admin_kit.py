@@ -13,10 +13,11 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from sinterlib import doctor, pack, process
+from sinterlib import doctor, pack, placeholders, process
 from sinterlib.config import Refusal, home_dir, posix
 
 TEXT = Path(__file__).parent / 'admin_kit_text'
+TEMPLATE = 'org-stacks-template'  # folder under admin_kit_text/, copied into the zip whole (j460)
 TEXT_FILES = ('README.md', 'REQUESTER.md', 'MODS.md', 'POLICY-EFFECTS.md')
 MARKETPLACE_FILE = 'mods/.claude-plugin/marketplace.json'
 DENY_SOURCE = 'machines/linux-sandbox.json'  # the machine list that holds Sinter's deny rules
@@ -28,6 +29,11 @@ FOLDERS = {
     'macos': '/Library/Application Support/ClaudeCode/sinter-mods',
     'linux': '/etc/claude-code/sinter-mods',
 }
+# {pi_state_rule} at each system's default Pi state (migrate_plan.pi_state, no SINTER_PI_STATE; a test pins this
+# system's one): managed rules have one value for every user, so a moved Pi state is not covered (POLICY-EFFECTS.md).
+PI_STATE_DEFAULTS = {'windows': '~/AppData/Local/sinter/pi', 'macos': '~/.local/state/sinter/pi',
+                     'linux': '~/.local/state/sinter/pi'}
+PLACEHOLDER = re.compile(r'\{([A-Za-z_][A-Za-z0-9_]*)\}')  # {name}; a brace glob ({pem,key}) has a comma
 
 
 def _marketplace(sinter: Path) -> dict:
@@ -43,6 +49,23 @@ def _marketplace(sinter: Path) -> dict:
     return market
 
 
+def _kit_deny(deny: list, system: str) -> list:
+    """The machine list's deny rules for managed settings: {pi_state_rule} -> this system's default, a rule with a
+    path placeholder dropped (one value per machine), any other {name} refused (no silent drop)."""
+    out = []
+    for rule in deny:
+        names = set(PLACEHOLDER.findall(rule)) if isinstance(rule, str) else set()
+        unknown = names - {placeholders.PI_STATE_RULE, *placeholders.PATH_PLACEHOLDERS}
+        if unknown:
+            named = ', '.join(f'{{{name}}}' for name in sorted(unknown))
+            raise Refusal(f'{DENY_SOURCE} deny rule {rule} holds {named}: the admin kit knows no value for it. Expand '
+                          'it or teach admin_kit.')
+        if names & set(placeholders.PATH_PLACEHOLDERS):
+            continue
+        out.append(placeholders.expand(rule, {placeholders.PI_STATE_RULE: PI_STATE_DEFAULTS[system]}))
+    return out
+
+
 def _permissions(sinter: Path, system: str) -> dict:
     """The smallest rules for a managed-rules-only policy; POLICY-EFFECTS.md gives each one's reason."""
     done = pack._git(sinter, 'show', f'HEAD:{DENY_SOURCE}')
@@ -54,9 +77,11 @@ def _permissions(sinter: Path, system: str) -> dict:
             raise TypeError(f'deny is {type(deny).__name__}')
     except (ValueError, KeyError, TypeError) as error:
         raise Refusal(f'HEAD:{DENY_SOURCE} holds no settings.permissions.deny list ({error!r}).') from error
+    deny = _kit_deny(deny, system)
     python = 'python' if system == 'windows' else 'python3'
     return {'permissions': {'allow': ['mcp__coordinator__sessions',
-                                      f'Bash({python} ~/.claude/skills/testing/testing.py *)'], 'deny': deny}}
+                                      f'Bash({python} ~/.claude/skills/testing/testing.py *)',
+                                      f'Bash({python} ~/.claude/skills/stacks/stacks.py *)'], 'deny': deny}}
 
 
 def _settings(market: dict, folder: str) -> tuple[dict, dict]:
@@ -138,12 +163,24 @@ def _sums(files: dict[str, bytes]) -> str:
     return ''.join(f'{hashlib.sha256(files[name]).hexdigest()}  {name}\n' for name in sorted(files))
 
 
+def _template_names() -> list[str]:
+    """TEMPLATE's files git tracks, relative to TEXT: an ignored or untracked file there (Thumbs.db, an editor's
+    swap file) passes build's change check, so listing the folder from disk would zip it."""
+    done = pack._git(TEXT, 'ls-files', '-z', '--', TEMPLATE)
+    names = sorted(name for name in done.stdout.split('\0') if name)
+    if done.returncode != 0 or not names:
+        raise Refusal(f'git lists no tracked files in {posix(TEXT / TEMPLATE)}: {done.stderr.strip()}')
+    return names
+
+
 def _contents(sinter: Path, stamp: str, claude: str | None) -> dict[str, bytes]:
     market = _marketplace(sinter)
     mods = _archive(sinter, market)
     files = {f'marketplace/{name}': data for name, data in mods.items()}
     for name in TEXT_FILES:
         files[name] = (TEXT / name).read_text(encoding='utf-8').replace('{{release}}', stamp).encode('utf-8')
+    for name in _template_names():  # the organisation's starter folder, as written, no {{release}}
+        files[name] = (TEXT / name).read_bytes()
     for system, folder in FOLDERS.items():
         main, allowlist = _settings(market, folder)
         files[f'settings/{system}/10-sinter-mods.json'] = (json.dumps(main, indent=2) + '\n').encode('utf-8')

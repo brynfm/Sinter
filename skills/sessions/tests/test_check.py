@@ -92,7 +92,8 @@ def test_check_names_the_coordinator_and_never_fails_on_it(tmp_path, monkeypatch
     assert setup(tmp_path, coordinator='add') == 0
     capsys.readouterr()
     sessions.run_check(tmp_path, env)
-    assert 'ok    no coordinator' in capsys.readouterr().out
+    assert ('ok    no coordinator: sessions.py ready says what the full setup lacks\n'
+            in capsys.readouterr().out)  # R5's pointer to ready (review 3a M4)
     coordinator_file(tmp_path, SID_B, 101, START + 101, folder=folder)
     assert sessions.run_check(tmp_path, env) == 0
     assert 'ok    coordinator: 73239255, not running' in capsys.readouterr().out
