@@ -261,12 +261,12 @@ def test_types_areas_sentence_case_no_counts_no_empty(folder):
     assert all(lines[index + 1] == '<ul>' for index, line in enumerate(lines) if line.startswith('<h3>'))
 
 
-def test_continued_skill_slides_titled(folder):
+def test_continued_skill_slides_carry_the_section_title(folder):
     page = guide.generate(folder)
     slides = slides_of(page, 'what-day-one-gives-you')
     label = html.escape(block_of(page, 'skills')[0], quote=True)
     continued = [slide for slide in slides if f'<div class="block continued" data-source="{label}">' in slide]
-    assert continued and all('<p class="slide-title">What day one gives you: skills</p>' in slide for slide in continued)
+    assert continued and all('<p class="slide-title">What day one gives you</p>' in slide for slide in continued)
 
 
 # Hand lists: each Refusal names guide/source.md, the line and what to do; nothing is written.

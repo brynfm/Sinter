@@ -32,8 +32,6 @@ RESERVED_IDS = ('slides',)  # page.js: `#slides` = slide mode
 # One section ~ one slide; types split at an area (all areas on one slide overflow the 960x540 frame; guide-browser
 # checks overflow).
 SLIDE_ITEMS: dict[str, int] = {'roles': 12, 'skills': 10, 'statuses': 8, 'types': 4}
-# Continued slides of these blocks name what they list after the section title ("What day one gives you: skills").
-BLOCK_TITLES: dict[str, str] = {'skills': 'skills'}
 
 
 def _intro(sinter: Path) -> tuple[str, str]:
@@ -171,7 +169,7 @@ class _Section:
         attribute = html.escape(label, quote=True)
         for index, part in enumerate(_slide_parts(name, body)):
             if index:
-                self.new_slide(BLOCK_TITLES.get(name, ''))
+                self.new_slide()  # continued slide: the section title again
                 self.slides[-1].append(f'<div class="block continued" data-source="{attribute}">')
             else:
                 self.slides[-1].append(f'<!-- generated: {name}, source: {label} -->')

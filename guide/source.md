@@ -24,9 +24,9 @@ The evidence for each check, the measured costs and the limits are in the README
 - Guards against unsafe commands, and setup never reads your login or credential files.
 - The same rules, skills and settings on every machine you install it on.
 
-<!-- slide -->
+## Skills
 
-The skills each machine gets. A skill is a written method Claude follows for one kind of work.
+Every machine gets these. A skill is a written method Claude follows for one kind of work.
 
 <!-- generated: skills -->
 - `backup`: finds what a project could lose, plans its backup and proves a restore works.
