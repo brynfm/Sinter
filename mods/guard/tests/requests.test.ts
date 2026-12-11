@@ -500,3 +500,35 @@ describe('G11 fix round 6 (V1-V3)', () => {
     test(`allows ${JSON.stringify(command)} (${shell})`, async () => expect(await judgedRaw(command, shell)).toBeNull())
   }
 })
+
+// j449: a glob directly before `=` or `:` names no folder (the name would hold that character): a regex's `@s*=` or
+// `@s*:` is no `session-roles`. A glob ending at a quote, a separator or a blank still counts: a program may expand
+// it (find -path, Python's glob, PowerShell's -Path).
+const J449_ALLOWED: Case[] = [
+  [[`cat > "$TEMP/scratch/cmp.py" <<'EOF'`, 'import re', "print(re.findall(r'INSET_CM@s*=', open('x').read()))", 'EOF']
+    .join(NEWLINE)],
+  [`python "C:@Users@Robin@AppData@Local@Temp@scratch@cmp.py"; Select-String -Path Scripts@py@kit_plans.py -Pattern 'INSET_CM@s*='`,
+    'powershell'],
+  ['grep -n "KIT_A@s*=" -A16 Scripts/py/layout.py; grep -n "def _store@|def _block" Scripts/py/layout.py'],
+  ['sed -E "s/^@s*name@s*:/name:/" a.yml > b.yml'],
+]
+const J449_REFUSED: Case[] = [
+  ["find . -path '*/s*/dashboard/*' -exec cp x {} +"], // a quoted glob find expands
+  ['cp x .claude/s*/dashboard/*/a.json'], // an unquoted glob reaching the folder
+  ['Copy-Item x .claude@s*@dashboard@$name', 'powershell'], // a backslash path, a variable for the last name
+  ['Set-Content -Path:.claude@s*@dashboard@*@a.json 1', 'powershell'], // a glob after `:` starts a path
+  [`python -c "m = {'.claude/s*': 'dashboard'}; w(m)"`], // a string ends before `:`: its glob still counts
+]
+
+describe('G11 (j449): a regex glob before `=` or `:` is no folder name', () => {
+  for (const item of J449_ALLOWED) {
+    test(`allows ${JSON.stringify(item)}`, async () => expect(await judgedCase(item)).toBeNull())
+  }
+  for (const item of J449_REFUSED) {
+    test(`refuses ${JSON.stringify(item)}`, async () => {
+      const said = (await judgedCase(item)) ?? ''
+      expect(said).toContain('guard G11')
+      expect(said).toContain('request folder')
+    })
+  }
+})
