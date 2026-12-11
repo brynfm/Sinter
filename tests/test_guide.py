@@ -496,6 +496,7 @@ def test_committed_page_matches_sources():
 
 def test_every_skill_and_stack_listed():
     page = REAL_PAGE.read_text(encoding='utf-8')
+    assert guide_sources.skills(ROOT) and any(area.stacks for area in guide_sources.stack_areas(ROOT))
     for skill in guide_sources.skills(ROOT):
         assert f'>{skill.name}<' in page and html.escape(skill.description) in page, skill.name
     for area in guide_sources.stack_areas(ROOT):
@@ -528,13 +529,14 @@ def test_real_page_colours_only_tokens():
     assert guide_page.check_colours(REAL_PAGE.read_text(encoding='utf-8')) == []
 
 
-def test_hand_prose_rules():
+def prose_problems(lines: list[tuple[int, str]]) -> list[str]:
+    """T5: no number in hand prose; every code span names a real command, skill, INDEX entry or repo path."""
     skill_names = {skill.name for skill in guide_sources.skills(ROOT)}
     index_text = (ROOT / 'skills' / 'stacks' / 'skill' / 'INDEX.md').read_text(encoding='utf-8')
     index_entries = set(re.findall(r'^- \[([^\]]+)\]', index_text, re.M))
     commands = {'sinter': sinter_commands(), 'sessions': sessions_commands()}
     problems = []
-    for number, line in hand_prose():
+    for number, line in lines:
         text = CODE_SPAN.sub('', line)
         if re.search(r'\d', text) or NUMBER_WORDS.search(text):
             problems.append(f'line {number}: a number in prose: {line}')
@@ -545,7 +547,19 @@ def test_hand_prose_rules():
                     problems.append(f'line {number}: no such command: {span}')
             elif span not in skill_names and span not in index_entries and not (ROOT / span).exists():
                 problems.append(f'line {number}: code span names nothing real: {span}')
-    assert problems == []
+    return problems
+
+
+def test_hand_prose_rules():
+    lines = hand_prose()
+    assert sum(1 for _, line in lines if line.strip()) > len(real_sections())  # prose present, not an emptied file
+    assert prose_problems(lines) == []
+
+
+def test_hand_prose_checker_reports_each_kind():
+    planted = [(1, 'the 5 core sessions'), (2, 'about twelve skills'), (3, 'run `sessions.py nosuch`'),
+               (4, 'see `no-such-skill`'), (5, 'run `python sinter.py guide`, the `testing` skill, `README.md`')]
+    assert [problem.split(':')[0] for problem in prose_problems(planted)] == ['line 1', 'line 2', 'line 3', 'line 4']
 
 
 def test_hand_prose_checker_catches_numbers_and_unknown_names():

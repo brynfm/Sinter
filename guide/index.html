@@ -309,13 +309,11 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <p>Sinter is a setup kit for Claude Code. It adds guards that refuse commands known to be costly, a test runner that runs only the tests a change can affect, handovers that carry across a compacted conversation, and, for a project, a team of Claude sessions with a coordinator and a board. It installs from a plan you approve, backs up what it replaces, and uninstalls with <code>sinter.py uninstall</code>.</p>
 </div>
 <p>Sinter is for people who run Claude Code on real projects and want work proven by checks that ran. It also suits you if you would rather split a project across several Claude sessions than keep one long chat, and if you want to read an install before it runs and be able to undo it.</p>
-<p>This page walks through what you get, how a day with Sinter goes, and what it costs. Every list and figure on it is copied from Sinter&#x27;s own files when the page is built, so it says what this copy of Sinter does today.</p>
 </div>
 </section>
 <section id="is-it-worth-installing">
 <div class="slide">
 <h2>Is it worth installing</h2>
-<p>Start here if you are deciding. Each claim names the file that makes it true, so you can check it yourself.</p>
 <!-- generated: worth, source: README.md, "Is it worth installing?" -->
 <div class="block" data-source="README.md, &quot;Is it worth installing?&quot;">
 <p>For a person, or an agent asked to judge this repository. The checks in the table name the file that does each one, so you can read it before installing anything.</p>
@@ -522,15 +520,14 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <p>The same install step by step, for a machine with no session to run it or an AI session asked to follow it: <a href="../INSTALL.md">INSTALL.md</a>.</p>
 <p>Updating an install made under the old name: INSTALL.md, &quot;A machine with an older install&quot;.</p>
 </div>
-<p>The full steps, including machines with no session to run them, are in <a href="../INSTALL.md">INSTALL.md</a>. An AI agent asked to install Sinter for you follows the rules in <code>README.md</code>, &quot;For an AI agent asked to install Sinter&quot;.</p>
+<p>An AI agent asked to install Sinter for you follows the rules in <code>README.md</code>, &quot;For an AI agent asked to install Sinter&quot;.</p>
 </div>
 </section>
 <section id="your-session-team">
 <div class="slide">
 <h2>Your session team</h2>
-<p>A session is one Claude Code conversation. With Sinter, a project runs as a set of them, one per part: each keeps its own context, so a long job on one part does not fill another part&#x27;s context.</p>
-<p>One session is the coordinator. It keeps the board, paces what runs today and passes work between the others. The board shows every session, what it is doing, and what is waiting on you.</p>
-<p>A new project starts with these core roles, unless you decline one:</p>
+<p>A session is one Claude Code conversation. With Sinter, a project runs as a set of them, one per part, and the coordinator passes work between them.</p>
+<p>The core roles:</p>
 <!-- generated: roles, source: skills/sessions/skill/sessions_base.py, CORE_ROLE_NAMES -->
 <div class="block" data-source="skills/sessions/skill/sessions_base.py, CORE_ROLE_NAMES">
 <ul class="inline">
@@ -541,7 +538,7 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <li>tests</li>
 </ul>
 </div>
-<p>The rest are part sessions named after what they own, such as the game&#x27;s networking or the web front end. Jobs, decisions and handovers are recorded, so work carries over a restart or a new chat.</p>
+<p>Jobs, decisions and handovers are recorded, so work carries over a restart or a new chat.</p>
 </div>
 <div class="slide">
 <p class="slide-title">Your session team</p>
@@ -559,16 +556,16 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <ol>
 <li>You open the day in the coordinator&#x27;s window: it proposes what to work on and in what order, and you say yes or change it.</li>
 <li>The coordinator clears each session for its tasks. A session starts work only when <code>sessions.py go</code> says go.</li>
-<li>Sessions build, review each other&#x27;s work and run the tests a change can affect. The whole suite runs at milestones, such as the end of a plan or before a merge.</li>
+<li>Sessions work through their tasks, with the checks and reviews described under Is it worth installing.</li>
 <li>Anything only you can decide lands on the board under Needs you. Answer it there or in that session&#x27;s window; the rest of the work carries on.</li>
-<li>At the end, the coordinator closes the day and the board shows what finished.</li>
+<li>When you say the day is done, the coordinator closes it. The roadmap page shows what finished.</li>
 </ol>
 </div>
 </section>
 <section id="project-types">
 <div class="slide">
 <h2>Project types</h2>
-<p>The <code>new-project</code> skill sets a project up from its first day: checks first, then the sessions its kind of work needs. The <code>stacks</code> skill suggests the languages and tools, grouped by kind of project:</p>
+<p>The <code>new-project</code> skill sets a project up from its first day. The <code>stacks</code> skill suggests the languages and tools, grouped by kind of project:</p>
 <!-- generated: types, source: skills/stacks/skill/INDEX.md -->
 <div class="block" data-source="skills/stacks/skill/INDEX.md">
 <h3>web <span class="count">15 pieces</span></h3>
@@ -629,12 +626,12 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <div class="slide">
 <h2>Use cases</h2>
 <ul>
-<li>A multiplayer game in Unreal: the <code>unreal-multiplayer-game</code> stack, with sessions for gameplay, networking and content, while the <code>testing</code> skill runs only the tests each change can affect.</li>
-<li>A local data app for your own use: the <code>local-data-web-app</code> stack, a Python app in your browser with no build chain.</li>
+<li>A multiplayer game in Unreal: the <code>unreal-multiplayer-game</code> stack.</li>
+<li>A local data app for your own use: the <code>local-data-web-app</code> stack.</li>
 <li>A small tool or a Claude Code add-on: the <code>claude-tooling</code> stack.</li>
 <li>A report you write again each week or month: the <code>recurring-report</code> stack and the <code>routine</code> skill.</li>
 <li>A change to a production system at work: the <code>production-change</code> skill writes a gated change request and runbook.</li>
-<li>A security check of a site you run: the <code>security-test</code> skill.</li>
+<li>A security test of a web app you run: the <code>security-test</code> skill attacks a local copy only, and runs read-only checks on the live site with your OK.</li>
 </ul>
 </div>
 </section>
@@ -642,11 +639,10 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <div class="slide">
 <h2>Using it, lightly</h2>
 <ul>
-<li>Start a project: open Claude Code in an empty folder and say &quot;new project&quot;. In a project that already exists, run <code>sessions</code> (the slash command) to set it up.</li>
 <li>Open the day: tell the coordinator to start the day. It proposes the order; you approve.</li>
 <li>Answer questions: they wait on the board under Needs you.</li>
 <li>Step away: tell a session you are heading out. While remote mode is on, questions go to the board, and those that block work reach your phone through Remote Control.</li>
-<li>Report a problem with Sinter: any session can write it up with <code>sessions.py raise</code>; you read the report and post it yourself.</li>
+<li>Report a problem with Sinter: a session with the <code>sessions</code> skill writes it up with <code>sessions.py raise</code>; you read the report and post it yourself.</li>
 </ul>
 </div>
 </section>
