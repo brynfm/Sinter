@@ -130,11 +130,32 @@ def deny_rule(pattern: str, prefix: str = '') -> str:
 
 # -- workspace (P9) --------------------------------------------------------------------------------------------------
 
+def _common_git_dir(tree: Path) -> str | None:
+    """The real path of the repository store `tree`'s .git leads to: the folder, or a `gitdir:` file's target, then its
+    `commondir` (a linked worktree's main store), as git resolves it. None when unreadable."""
+    dot_git = tree / '.git'
+    try:
+        if dot_git.is_dir():
+            git_dir = dot_git
+        else:
+            text = dot_git.read_text(encoding='utf-8').strip()
+            if not text.startswith('gitdir:'):
+                return None
+            git_dir = tree / text[len('gitdir:'):].strip()  # an absolute target replaces `tree`
+        common = git_dir / 'commondir'
+        if common.is_file():
+            git_dir = git_dir / common.read_text(encoding='utf-8').strip()
+        return _real(git_dir)
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def workspace_of(repo_top: Path) -> Path | None:
-    """P9: the nearest folder above the repo holding .claude/settings.json, CLAUDE.md or the agreement. The walk stops
-    below home (sessions_files.project_root), at a folder whose .claude is Claude Code's own config, and at a git work
-    tree (holds .git, file or folder: review M2; a worktree under `<repo>/.claude/worktrees` never writes the main
-    tree's settings)."""
+    """P9: the nearest folder above the repo holding .claude/settings.json, CLAUDE.md, the agreement or .git. The walk
+    stops below home (sessions_files.project_root), at a folder whose .claude is Claude Code's own config, and at the
+    main tree of a linked worktree (same repository store: review M2, a worktree under `<repo>/.claude/worktrees` never
+    writes the main tree's settings). An independent repo nested in an outer one (own store, a submodule too) has the
+    outer as its workspace (final-b I1, D22: a session opened there loads no inner settings)."""
     home = _home()
     homes = {_key(home), _real(home)} if home is not None else set()
     config = os.environ.get('CLAUDE_CONFIG_DIR')
@@ -144,7 +165,8 @@ def workspace_of(repo_top: Path) -> Path | None:
         if config and _real(candidate / '.claude') == _real(Path(config)):
             return None
         if os.path.lexists(candidate / '.git'):
-            return None
+            store = _common_git_dir(Path(os.path.abspath(repo_top)))  # unreadable: no workspace, as before
+            return None if store is None or store == _common_git_dir(candidate) else candidate
         if any((candidate / name).is_file() for name in (SETTINGS, CLAUDE_MD, AGREEMENT)):
             return candidate
     return None

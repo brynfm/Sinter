@@ -399,6 +399,21 @@ def test_worktree_is_never_its_main_repos_workspace(tmp_path):
     assert marks.workspace_of(main / '.claude' / 'worktrees' / 'wt') is None
 
 
+def test_nested_repo_gets_its_outer_projects_deny(tmp_path, monkeypatch, capsys):
+    """final-b I1: an independent repo inside an outer git repo that is the Claude project: the outer settings get the
+    deny (D22: a session opened there loads no inner repo settings). Only a linked worktree stops the walk (above)."""
+    monkeypatch.delenv('CLAUDE_CODE_SESSION_ID', raising=False)
+    outer = new_repo(tmp_path / 'proj')
+    (outer / 'CLAUDE.md').write_text('# proj\n', encoding='utf-8')
+    docs = new_repo(outer / 'docs')
+    (docs / 'private').mkdir()
+    monkeypatch.chdir(docs)
+    assert marks.workspace_of(docs) == outer
+    code, said = privacy(capsys, 'mark', 'private', '--apply')
+    assert code == 0, said
+    assert denied(outer) == ['Read(/docs/private/**)'] and denied(docs) == ['Read(/private/**)']
+
+
 def test_block_text_holds_no_trust_value():
     """S5: the block names the rules' source, never a rule value: no trust value (`open`, `org`, `machine`) as a
     value. The two words of D24's verbatim text that are no trust value (the verb, the store's name) are taken out
