@@ -85,6 +85,7 @@ def test_foreign_untracked_chained_after_yes_never_overwritten(repo, tmp_path):
     assert sorted(change.path.name for change in asked) == ['pre-commit', 'pre-push']
     for change in asked:
         assert change.kind == 'chain' and change.before in (mine.encode(), seen.encode())
+        assert f'+{privacy_hooks.CHAIN_LINE.format(name=change.path.name)}\n' in privacy_hooks.diff_text(change)
         assert change.path.read_bytes() == change.after
         assert privacy_hooks.CHAIN_LINE.format(name=change.path.name).encode() in change.after
         assert change.after.startswith(b'#!/bin/sh\n') and change.after.endswith(change.before.split(b'\n', 1)[1])
