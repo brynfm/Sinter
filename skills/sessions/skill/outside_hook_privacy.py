@@ -37,6 +37,10 @@ class ConfigUnreadable(Exception):
     """privacy.json present but not readable as a JSON object of the P8 shape: callers fail closed."""
 
 
+class NotSearchable(Exception):
+    """A strict walk (a Pi private-run search, j277 T15) met a `.git` entry or a folder it cannot list: refused."""
+
+
 class ResolveRefused(Exception):
     """The model cannot be resolved from Pi's models.json (provider or model missing, malformed); the CLI wraps it."""
 
@@ -284,12 +288,15 @@ class _Walk(NamedTuple):
     windows: bool  # settle, `.git` skipping
     fold: bool  # case-insensitive volumes (win32, darwin default): matching and floor patterns
     seen: set[str]
+    strict: bool = False  # a search (j277 T15): every file as its direct read, `.git` raises; reads to the end
 
 
-def level_of(path: Path, store: StoreView, platform: str = sys.platform) -> Level | None:
+def level_of(path: Path, store: StoreView, platform: str = sys.platform, strict: bool = False) -> Level | None:
     """S1: highest mark covering the path, judged on the lexical absolute path and the settled real path (P2); a
-    folder also takes every mark below it. None = under no mark (S3 mapping is the caller's)."""
-    walk = _Walk(store, platform == 'win32', platform in ('win32', 'darwin'), set())
+    folder also takes every mark below it. None = under no mark (S3 mapping is the caller's). `strict` (a search over
+    the path, j277 T15 review I1, M1): a file under no covering mark counts `restricted`, as its direct read; a `.git`
+    entry or an unlisted folder anywhere below raises NotSearchable. Same walk, read to the end."""
+    walk = _Walk(store, platform == 'win32', platform in ('win32', 'darwin'), set(), strict)
     lexical = os.path.abspath(path)
     try:
         real = core.settle(lexical, walk.windows)
@@ -298,7 +305,7 @@ def level_of(path: Path, store: StoreView, platform: str = sys.platform) -> Leve
     found: Level | None = None
     for candidate in dict.fromkeys((lexical, real)):
         found = _higher(found, _judge(candidate, walk))
-        if found == 'restricted':
+        if found == 'restricted' and not strict:
             break
     return found
 
@@ -312,8 +319,8 @@ def _judge(path: str, walk: _Walk) -> Level | None:
     found: Level | None = None
     for scope in scopes:
         found = _higher(found, _scope_level(scope, '', walk.fold))
-    if found != 'restricted' and os.path.isdir(path):
-        found = _higher(found, _below(path, scopes, walk))
+    if (found != 'restricted' or walk.strict) and os.path.isdir(path):
+        found = _higher(found, _below(path, scopes, walk, found is not None))
     return found
 
 
@@ -373,14 +380,15 @@ def _scope_level(scope: _Scope, entry: str, fold: bool) -> Level | None:
     return found
 
 
-def _below(folder: str, scopes: list[_Scope], walk: _Walk) -> Level | None:
+def _below(folder: str, scopes: list[_Scope], walk: _Walk, covered: bool = False) -> Level | None:
     """Marks below a folder: every entry against the roots above and every nested config under it (walk skips
     `.git`); a link or junction is judged at its real target. A folder that cannot be listed counts restricted.
-    Review I3: content under no project (no config at or above it) counts restricted (S3); folders only contain."""
+    Review I3: content under no project (no config at or above it) counts restricted (S3); folders only contain.
+    Strict (`covered`: a mark covers the folder): see level_of."""
     found: Level | None = None
-    pending = [(folder, '', scopes, any(scope.project for scope in scopes))]
+    pending = [(folder, '', scopes, any(scope.project for scope in scopes), covered)]
     while pending:
-        directory, relative, outer, owned = pending.pop()
+        directory, relative, outer, owned, covered = pending.pop()
         inner = list(outer)
         if _present(os.path.join(directory, CONFIG)):
             nested, _ = _root_marks(Path(directory), walk)
@@ -389,27 +397,39 @@ def _below(folder: str, scopes: list[_Scope], walk: _Walk) -> Level | None:
         try:
             entries = list(os.scandir(directory))
         except OSError:
+            if walk.strict:
+                raise NotSearchable('a folder below cannot be listed') from None
             return 'restricted'
         for entry in entries:
-            if (entry.name.casefold() if walk.windows else entry.name) == SKIPPED_FOLDER:
+            if (entry.name.casefold() if walk.windows or walk.strict else entry.name) == SKIPPED_FOLDER:
+                if walk.strict:
+                    raise NotSearchable('a .git entry lies below')
                 continue
             name = relative + '/' + entry.name if relative else entry.name
+            marked: Level | None = None
             for scope in inner:
-                found = _higher(found, _scope_level(scope, name, walk.fold))
+                marked = _higher(marked, _scope_level(scope, name, walk.fold))
+            found = _higher(found, marked)
             if _is_link(entry):
-                if not owned:
-                    return 'restricted'
-                try:
-                    found = _higher(found, _judge(core.settle(entry.path, walk.windows), walk))
-                except core.Denied:
-                    return 'restricted'
+                found = _higher(found, _linked_level(entry, owned, walk))
             elif entry.is_dir(follow_symlinks=False):
-                pending.append((entry.path, name, inner, owned))
-            elif not owned:
-                return 'restricted'
-            if found == 'restricted':
+                pending.append((entry.path, name, inner, owned, covered or marked is not None))
+            elif not owned or (walk.strict and not covered and marked is None):
+                found = 'restricted'
+            if found == 'restricted' and not walk.strict:
                 return found
     return found
+
+
+def _linked_level(entry: os.DirEntry[str], owned: bool, walk: _Walk) -> Level | None:
+    """A link below a judged folder: its real target's level; strict: under no mark `restricted` (its direct read)."""
+    if not owned:
+        return 'restricted'
+    try:
+        level = _judge(core.settle(entry.path, walk.windows), walk)
+    except core.Denied:
+        return 'restricted'
+    return level or 'restricted' if walk.strict else level
 
 
 def _is_link(entry: os.DirEntry[str]) -> bool:

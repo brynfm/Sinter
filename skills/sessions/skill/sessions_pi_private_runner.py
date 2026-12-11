@@ -13,7 +13,6 @@ import json
 import os
 import shutil
 import subprocess
-import time
 from pathlib import Path
 from typing import Any
 
@@ -22,29 +21,23 @@ from privacy_schema import (SCHEMA_PROMPT, STAND_IN_FILE, Schema, SchemaRefused,
                             write_headers, write_stand_in)
 from sessions_pi_local import PI_MODELS_FILE
 from sessions_pi_private import REASONS, config_path
-from sessions_pi_runner import (_NO_WINDOW, GUARD_PY, GUARD_TS, POLL_SECONDS, PRIVATE_FAILED, PRIVATE_WORKER_MD,
-                                STOP_ASKED, _Ended, _kill, _Runner)
+from sessions_pi_runner import GUARD_PY, GUARD_TS, PRIVATE_FAILED, PRIVATE_WORKER_MD, STOP_ASKED, _Ended, _Runner
 from sessions_pi_state import _write_atomic
 
 SCHEMA_FILE = 'schema.json'  # the worker's one file in the run folder (stand-in, headers)
 OUT_FOLDER = 'out'  # a result run's outputs, under the run folder
 BRIEF_FILE = 'brief.md'
-FIX_FILE = 'fix-{number}.md'
-TESTS_FOLDER = '.tests'  # SINTER_TESTS_DIR of the test command: inside the run folder, never runs/
+TESTS_FOLDER = '.tests'  # SINTER_TESTS_DIR in Pi's env: inside the run folder, never runs/ (no test runs: T15 M2)
 SCHEMA_BYTES_MAX = 16 * 1024 * 1024  # a full-size schema (privacy_schema MAX_SHEETS x MAX_COLUMNS) stays far below
 SOURCE_LINE = 'The private file (or folder): `{source}`. Read it in place, and nothing else.'
 RESULT_PROMPT = 'Write the output files the task asks for under `out/` in the current folder, and nothing else anywhere.'
-FIX_LINE = ('The runner ran the tests after your last round: they failed (exit {code}). The task again below: fix the '
-            'outputs under `out/` so the tests pass.')
 
 
-def private_prompt(task: str, source: str, want: str, code: int | None) -> str:
-    """A round's prompt: the task (Claude's brief), the private path, what to write (stand-in, headers: the schema
-    prompt; result: `out/` only, any kind of file). A fix round leads with the test exit code alone, never the test
-    output (D23)."""
-    parts = [FIX_LINE.format(code=code)] if code is not None else []
-    parts += [task.strip(), SOURCE_LINE.format(source=source),
-              RESULT_PROMPT if want == 'result' else SCHEMA_PROMPT.strip()]
+def private_prompt(task: str, source: str, want: str) -> str:
+    """The round's prompt: the task (Claude's brief), the private path, what to write (stand-in, headers: the schema
+    prompt; result: `out/` only, any kind of file)."""
+    parts = [task.strip(), SOURCE_LINE.format(source=source),
+             RESULT_PROMPT if want == 'result' else SCHEMA_PROMPT.strip()]
     return '\n\n'.join(parts) + '\n'
 
 
@@ -133,44 +126,22 @@ class PrivateRunner(_Runner):
     # -- the loop
 
     def loop(self) -> tuple[str, str]:
+        """One Pi round, then the hand-over. No test, no fix round (j277 T15 M2: a test command would run files the
+        worker wrote outside the Pi guard); a record still holding `test` (an older one) fails before Pi starts."""
+        if self.record.get('test'):
+            return 'failed', PRIVATE_FAILED
         refused = self.budget_start()
         if refused is not None:
             return refused
-        assert self.budget is not None
         task = Path(self.record['brief']).read_text(encoding='utf-8', errors='replace')
-        source, want = str(self.config['source']), str(self.config['want'])
-        prompt, fixes = self.folder / BRIEF_FILE, 0
-        _write_atomic(prompt, private_prompt(task, source, want, None))
-        while True:
-            self.pi_round(False, prompt)  # a fresh Pi each round: no session to resume
-            code = self.tests()
-            if code == 0:
-                return self.commit()
-            if fixes >= self.budget.fix_rounds:
-                self.record['result'] = self.result_status(code, self.folder / OUT_FOLDER)  # nothing moved
-                return 'failed', 'test-failed'
-            fixes += 1
-            prompt = self.folder / FIX_FILE.format(number=fixes)
-            _write_atomic(prompt, private_prompt(task, source, want, code))
+        prompt = self.folder / BRIEF_FILE
+        _write_atomic(prompt, private_prompt(task, str(self.config['source']), str(self.config['want'])))
+        self.pi_round(False, prompt)  # a fresh Pi: no session to resume
+        return self.commit()
 
     def tests(self) -> int:
-        """A result run's --test in the run folder, output discarded (D23); no test -> 0 (`test_exit` None)."""
-        command = self.record.get('test')
-        if self.config.get('want') != 'result' or not command:
-            return 0
-        process = subprocess.Popen(command, shell=True, cwd=self.folder, env=self.env, stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=_NO_WINDOW,
-                                   preexec_fn=self.preexec)
-        try:
-            while True:
-                try:
-                    self.test_exit = process.wait(timeout=POLL_SECONDS)
-                    return self.test_exit
-                except subprocess.TimeoutExpired:
-                    self.check(time.monotonic(), idle=False)
-        except BaseException:
-            _kill(process)
-            raise
+        """Never runs a command (T15 M2); `test_exit` stays None."""
+        return 0
 
     # -- the hand-over
 

@@ -50,7 +50,8 @@ RESOLVE_REFUSED = 'Pi models.json does not resolve {name}: {detail}.'
 PRIVATE_RESUME = '--private runs never resume: start a new run.'
 WANT_NEEDED = '--private needs --want stand-in, headers or result.'
 OUT_NEEDED = '--want {want} needs --out <folder>: where the {want} goes.'
-TEST_RESULT_ONLY = '--test goes with --want result only: a stand-in or headers run builds nothing to test.'
+TEST_PRIVATE = ('--private runs take no --test: the test would run files the worker wrote, outside the Pi guard '
+                '(j277 T15 M2, until a sandboxed test runner exists). Check the result yourself.')
 TABULAR_ONLY = ('--want {want} reads a .csv or .xlsx file; {path} is not one: give its structure in words, or use '
                 '--want result.')
 SOURCE_MISSING = '{path} is not there: --private takes an existing file or folder.'
@@ -353,7 +354,7 @@ class PrivateRunPrep:
         """Record fields: code-made and enums only, never the path (spec D23); provider and piModel the gate's, over
         _refusals' re-read (review I1: the runner launches the model the gate judged)."""
         return {'private': True, 'want': self.args.want, 'level': self.gate.level, 'trust': self.gate.trust,
-                'test': self.args.test, 'provider': self.gate.fields.provider, 'piModel': self.gate.pi_model}
+                'provider': self.gate.fields.provider, 'piModel': self.gate.pi_model}
 
     def prepare(self, state: Path, run: str) -> dict[str, Any]:
         base = Path(os.path.abspath(state)) / PRIVATE_FOLDER
@@ -380,8 +381,8 @@ def _argument_refusals(args: argparse.Namespace) -> None:
         raise Refusal(PRIVATE_RESUME)
     if args.want is None:
         raise Refusal(WANT_NEEDED)
-    if args.test is not None and args.want != 'result':
-        raise Refusal(TEST_RESULT_ONLY)
+    if args.test is not None:
+        raise Refusal(TEST_PRIVATE)
     if args.want in ('stand-in', 'headers'):
         if Path(args.private).suffix.casefold() not in TABULAR:
             raise Refusal(TABULAR_ONLY.format(want=args.want, path=args.private))

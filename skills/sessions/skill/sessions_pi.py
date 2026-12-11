@@ -84,7 +84,7 @@ def add_pi_parser(commands: argparse._SubParsersAction) -> None:
     run.add_argument('--model', required=True, help='a name on the Pi model list')
     run.add_argument('--tier', required=True, choices=TIERS)
     run.add_argument('--brief', required=True, help='the task, a file (copied outside the clone)')
-    run.add_argument('--test', help='the targeted test command the runner runs in the clone (private: --want result)')
+    run.add_argument('--test', help='the targeted test command the runner runs in the clone (never with --private)')
     run.add_argument('--private', metavar='PATH', help='a private run (D23): Pi reads PATH in place, no clone')
     run.add_argument('--want', choices=WANTS, help='with --private: stand-in, headers (.csv, .xlsx) or result')
     run.add_argument('--out', metavar='FOLDER', help='with --private: where the stand-in or headers go')

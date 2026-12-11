@@ -55,6 +55,7 @@ HIDDEN_SHORT_STEMS = ('git~', 'pi~')  # 8.3 aliases: GIT~1, PI~1
 DRIVE = re.compile('[A-Za-z]:')
 BACKSLASH = chr(92)  # built, never typed in source
 REASON_MAX = 300
+FOLDING_PLATFORMS = ('win32', 'darwin')  # volumes that fold case (review C1)
 JUDGED_STORES = ('absent', 'untrusted')  # no trusted store the gate ran under (S4); `unjudged` refused, as the gate
 CLONE_HINT = 'use a path relative to the clone'
 PRIVATE_HINT = 'use a full path or one relative to the run folder'
@@ -102,39 +103,66 @@ def _allowed_path(payload: Any, clone: str, brief: str, windows: bool) -> str:
 def _private_path(payload: Any, clone: str, brief: str, platform: str, private: PrivateRun,
                   store: StoreView | None) -> str:
     """S6: the run folder (read, write; not `restricted` to its own worker); else the real private path, read-only,
-    judged against the run's trust; the rest of the private folder (sibling runs, the agent dir: P11) refused."""
-    windows = platform == 'win32'
+    judged against the run's trust; the rest of the private folder (sibling runs, the agent dir: P11) refused. Folders
+    compared case-folded on win32 and darwin and by identity (_under: review C1)."""
+    windows, fold_case = platform == 'win32', platform in FOLDING_PLATFORMS
     tool, tool_input = _shape(payload)
     _check_patterns(tool, tool_input)
     privacy = _privacy()
     if private.trust not in privacy.TRUSTS:
         raise Denied("the run's trust is unknown")
     folder = _settle(private.run_folder, windows)
-    if _fold(_settle(clone, windows), windows) != _fold(folder, windows):
+    if _under(_settle(clone, windows), folder, fold_case) != []:
         raise Denied('the working folder is not the run folder')
     source = _settle(private.source, windows)
     resolved = _resolved(tool, tool_input, folder, (folder, source), windows, PRIVATE_HINT, absolute=not windows)
     if resolved is None:
         return _checked_text(folder)
-    names = core.names_below(resolved, folder, windows)
+    names = _under(resolved, folder, fold_case)
     if names is not None:
-        return _own_path(tool, resolved, names, brief, windows, 'the run folder is a folder, not a file')
+        return _own_path(tool, resolved, names, brief, windows, 'the run folder is a folder, not a file', fold_case)
     private_folder = os.path.dirname(folder)  # <pi state>/private/: every run's folder and agent dir
-    if core.names_below(resolved, private_folder, windows) is not None:
+    if _under(resolved, private_folder, fold_case) is not None:
         raise Denied("another private run's files are off limits")
-    names = core.names_below(resolved, source, windows)
+    names = _under(resolved, source, fold_case)
     if names is None:
         raise Denied('path is outside the run folder and the private path')
     if tool in WRITE_TOOLS:
         raise Denied('the private path is read-only')
-    if tool in SEARCH_TOOLS and core.names_below(private_folder, resolved, windows) is not None:
+    if tool in SEARCH_TOOLS and _under(private_folder, resolved, fold_case) is not None:
         raise Denied('a search here would reach other private runs; name a folder inside the private path')
     for name in names:
         _check_name(name, windows)
-    _check_level(privacy, resolved, private.trust, store, platform)
+    _check_level(privacy, resolved, private.trust, store, platform, tool in SEARCH_TOOLS)
     if tool in FILE_TOOLS and os.path.isdir(resolved):
         raise Denied('that is a folder, not a file')
     return _existing(tool, resolved)
+
+
+def _under(path: str, root: str, fold_case: bool) -> list[str] | None:
+    """Names of `path` below `root` ([] = root itself), None when outside: as text, case-folded on folding volumes,
+    else by identity of an existing ancestor (another case or Unicode form of the same folder: review C1)."""
+    names = core.names_below(path, root, fold_case)
+    if names is not None:
+        return names
+    root_id, head, tail = _identity(root), path, list[str]()
+    while root_id is not None:
+        if _identity(head) == root_id:
+            return list(reversed(tail))
+        parent, name = os.path.split(head)
+        if not name or parent == head:
+            break
+        tail.append(name)
+        head = parent
+    return None
+
+
+def _identity(path: str) -> tuple[int, int] | None:
+    try:
+        status = os.stat(path)
+    except (OSError, ValueError):
+        return None
+    return (status.st_dev, status.st_ino) if status.st_ino else None
 
 
 def _privacy() -> ModuleType:
@@ -143,13 +171,18 @@ def _privacy() -> ModuleType:
     return outside_hook_privacy
 
 
-def _check_level(privacy: ModuleType, resolved: str, trust: str, store: StoreView | None, platform: str) -> None:
+def _check_level(privacy: ModuleType, resolved: str, trust: str, store: StoreView | None, platform: str,
+                 search: bool) -> None:
     """S6: the D22 level of the real path (under no mark: `restricted`, S3) needs a rule at or below the run's trust.
-    The refusal names no level or trust (block text holds no trust value)."""
+    A search (review I1, M1) walks its whole folder once: each file counts as its direct read would; a `.git` entry or
+    an unlisted folder below refuses it. The refusal names no level or trust (block text holds no trust value)."""
     view = privacy.current_store(platform) if store is None else store
     if not view.trusted and view.reason not in JUDGED_STORES:
         raise Denied('the machine privacy store cannot be judged: no private read')
-    level = privacy.level_of(Path(resolved), view, platform) or 'restricted'
+    try:
+        level = privacy.level_of(Path(resolved), view, platform, strict=search) or 'restricted'
+    except privacy.NotSearchable as refusal:
+        raise Denied(f'no search here: {refusal}') from None
     ranks = {value: rank for rank, value in enumerate(privacy.TRUSTS)}
     if ranks[trust] < ranks.get(view.rule_for(level), len(ranks)):
         raise Denied("a mark above this run's trust covers this path")
@@ -180,13 +213,15 @@ def _resolved(tool: str, tool_input: dict, base: str, roots: tuple[str, ...], wi
     return _settle(joined, windows)
 
 
-def _own_path(tool: str, resolved: str, names: list[str], brief: str, windows: bool, root_refusal: str) -> str:
+def _own_path(tool: str, resolved: str, names: list[str], brief: str, windows: bool, root_refusal: str,
+              fold_case: bool | None = None) -> str:
     """A path in the folder the worker writes (the clone, a private run's folder)."""
+    fold = windows if fold_case is None else fold_case
     for name in names:
         _check_name(name, windows)
     if tool in FILE_TOOLS and not names:
         raise Denied(root_refusal)
-    if tool in WRITE_TOOLS and _fold(resolved, windows) == _fold(_settle(brief, windows), windows):
+    if tool in WRITE_TOOLS and _fold(resolved, fold) == _fold(_settle(brief, windows), fold):
         raise Denied('the brief is read-only')
     return _existing(tool, resolved)
 

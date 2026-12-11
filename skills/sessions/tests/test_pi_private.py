@@ -355,17 +355,18 @@ def test_org_run_refusal_and_record_hold_enums_only(rig, tmp_path, monkeypatch, 
     assert json.dumps(str(root))[1:-1] not in flat and 'people.csv' not in flat
 
 
-def test_test_flag_refused_without_result(rig, capsys):
-    for want in ('headers', 'stand-in'):
-        assert private_run(rig, '--test', 'python check.py', want=want) != 0
-        assert '--test goes with --want result only' in capsys.readouterr().out
+def test_test_flag_refused_for_private_runs(rig, capsys):
+    """j277 T15 M2: a test would run files the worker wrote outside the Pi guard: refused for every --want."""
+    for want in ('headers', 'stand-in', 'result'):
+        assert private_run(rig, '--test', 'python check.py', want=want, out=want != 'result') != 0
+        assert '--private runs take no --test' in capsys.readouterr().out
     assert cli(rig.root, 'pi', 'run', 'j7', '--model', 'haiku', '--tier', 'mechanical', '--brief', str(rig.brief),
                '--no-wait', **ME) != 0
     assert 'needs --test' in capsys.readouterr().out
     assert cli(rig.root, *rig.argv(extra=('--want', 'headers')), **ME) != 0
     assert '--want and --out go with --private only' in capsys.readouterr().out
     assert pi_state.read_run(rig.state, 'j7-1') is None
-    assert private_run(rig, '--test', rig.test, want='result', out=False) == 0
+    assert private_run(rig, want='result', out=False) == 0
 
 
 def test_stand_in_on_non_tabular_refused(rig, tmp_path, capsys):

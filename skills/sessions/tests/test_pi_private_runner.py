@@ -138,7 +138,7 @@ def handed(rig):
 
 
 def test_private_folder_holds_no_report_test_jsonl_or_stderr(make):
-    rig = make([result_round('bad'), result_round('good')], want='result', test=True)
+    rig = make([result_round('good')], want='result')
     code, record = rig.go()
     assert (code, record['state'], record['reason']) == (0, 'done', 'done')
     files = rig.state_files()
@@ -179,15 +179,14 @@ def test_ledger_reason_is_enum(make):
     assert PLANTED not in json.dumps(rig.ledger())
 
 
-def test_no_fix_file_outside_private(make):
-    rig = make([result_round('bad'), result_round('good')], want='result', test=True)
+def test_one_round_no_fix_file(make):
+    """T15 M2: no test, so no fix round: one Pi round, its prompt in the run folder, no fix file anywhere."""
+    rig = make([result_round('bad'), result_round('good')], want='result')
     code, record = rig.go()
-    assert code == 0 and record['rounds'] == 2
-    first, second = rig.calls()
-    assert first['argv'][-1] == f'@{rig.folder / "brief.md"}'
-    assert second['argv'][-1] == f'@{rig.folder / "fix-1.md"}'
-    assert (rig.folder / 'fix-1.md').is_file()
-    assert not [path for path in (rig.state / 'runs').iterdir() if 'fix' in path.name]
+    assert code == 0 and record['rounds'] == 1
+    [call] = rig.calls()
+    assert call['argv'][-1] == f'@{rig.folder / "brief.md"}'
+    assert not [path for path in rig.state_files() if 'fix' in path.name]
 
 
 def test_lease_released_after_private_run(make, monkeypatch):
@@ -201,12 +200,12 @@ def test_lease_released_after_private_run(make, monkeypatch):
 # -- the gated model file (P11) ------------------------------------------------------------------------------------
 
 
-def test_model_file_changed_between_rounds_stops_run(make, tmp_path):
-    rig = make([[write(tmp_path / 'pi-state' / 'private' / f'{RUN}.agent' / 'models.json', '{"providers": {}}'),
-                 *result_round('bad')], result_round('good')], want='result', test=True)
+def test_model_file_changed_before_launch_stops_run(make):
+    rig = make([result_round('good')], want='result')
+    (rig.agent / 'models.json').write_text('{"providers": {}}', encoding='utf-8')
     code, record = rig.go()
     assert (code, record['state'], record['reason']) == (1, 'failed', 'model-changed')
-    assert len(rig.calls()) == 1
+    assert rig.calls() == []
 
 
 def test_user_models_changed_after_gate_worker_uses_gated_endpoint(make, monkeypatch):
@@ -230,14 +229,14 @@ def test_user_models_changed_after_gate_worker_uses_gated_endpoint(make, monkeyp
 
 def test_result_written_under_marked_folder(make, tmp_path):
     root = marked(tmp_path, ('/data/', 'restricted'))
-    rig = make([result_round('good')], want='result', test=True, source=root / 'data' / 'people.csv')
+    rig = make([result_round('good')], want='result', source=root / 'data' / 'people.csv')
     code, record = rig.go()
     assert (code, record['state'], record['reason']) == (0, 'done', 'done')
     target = root / 'data' / 'pi-out' / RUN
     assert Path(rig.config['resultDir']) == target
     assert (target / 'result.csv').read_text(encoding='utf-8') == 'good'
     assert not (rig.folder / 'out').exists()
-    assert record['result']['testExit'] == 0 and record['result']['error'] == 'none'
+    assert record['result']['testExit'] is None and record['result']['error'] == 'none'
     assert [(item['name'], item['bytes']) for item in record['result']['outputs']] == [('result.csv', 4)]
     assert 'handed' not in record
 
@@ -309,28 +308,31 @@ def test_private_prompt_names_exactly_schema_json_and_out(tmp_path):
     worker = runner.PRIVATE_WORKER_MD.read_text(encoding='utf-8')
     source = str(tmp_path / 'private-data' / 'people.csv')
     for want in ('stand-in', 'headers', 'result'):
-        for code in (None, 3):
-            prompt = private_runner.private_prompt(TASK, source, want, code)
-            assert TASK.strip() in prompt and source in prompt
-            assert _named(prompt + worker) - {source} == {'schema.json', 'out/'}, (want, code)
-            files = set(re.findall('[A-Za-z0-9_.-]+[.](?:json|jsonl|md|txt|csv|xlsx)', prompt + worker))
-            assert files - {'people.csv'} == {'schema.json'}, (want, code)
-    assert 'schema.json' in private_runner.private_prompt(TASK, source, 'headers', None)
-    assert 'schema.json' not in private_runner.private_prompt(TASK, source, 'result', None)
+        prompt = private_runner.private_prompt(TASK, source, want)
+        assert TASK.strip() in prompt and source in prompt
+        assert _named(prompt + worker) - {source} == {'schema.json', 'out/'}, want
+        files = set(re.findall('[A-Za-z0-9_.-]+[.](?:json|jsonl|md|txt|csv|xlsx)', prompt + worker))
+        assert files - {'people.csv'} == {'schema.json'}, want
+    assert 'schema.json' in private_runner.private_prompt(TASK, source, 'headers')
+    assert 'schema.json' not in private_runner.private_prompt(TASK, source, 'result')
+    assert 'test' not in worker.casefold().replace('tests, builds', '')  # T15 M2: no test runs after the worker
 
 
-def test_fix_prompt_repeats_brief_and_exit_code_only(make):
-    rig = make([result_round('bad'), result_round('good')], want='result', test=True)
-    assert rig.go()[0] == 0
-    first = (rig.folder / 'brief.md').read_text(encoding='utf-8')
-    fix = (rig.folder / 'fix-1.md').read_text(encoding='utf-8')
-    assert first == private_runner.private_prompt(TASK, str(rig.source), 'result', None)
-    assert fix == private_runner.private_prompt(TASK, str(rig.source), 'result', 3)
-    assert TASK.strip() in fix and 'exit 3' in fix and TEST_OUTPUT not in fix
+def test_record_with_a_test_command_never_runs_it(make, tmp_path):
+    """T15 M2: a private record holding `test` (an older record) fails before Pi starts; the command never runs."""
+    rig = make([result_round('good')], want='result')
+    marker = tmp_path / 'ran.txt'
+    script = tmp_path / 'mark.py'
+    script.write_text(f'open({str(marker)!r}, "w").close()', encoding='utf-8')
+    pi_state.write_record(rig.state, RUN, {**rig.record(), 'test': f'"{sys.executable}" "{script}"'})
+    code, record = rig.go()
+    assert (code, record['state'], record['reason']) == (1, 'failed', 'worker-failed')
+    assert rig.calls() == [] and not marker.exists()
+    assert private.prepare_private  # the CLI refuses --test with --private (test_pi_private)
 
 
 def test_private_rounds_pass_no_session_flag(make):
-    rig = make([result_round('bad'), result_round('good')], want='result', test=True)
+    rig = make([result_round('good')], want='result')
     code, record = rig.go()
     assert code == 0
     for call in rig.calls():
@@ -403,20 +405,6 @@ def test_listed_output_name_withheld(make, tmp_path, case):
     shown = 'result.csv' if case == 'listed' else None  # unreadable lists: every name withheld (fail closed)
     assert [(item['name'], item['bytes'], item['rows']) for item in record['result']['outputs']] == [
         (None, 3, [1]), (shown, 4, [1])]
-    assert COLUMN not in _shown_text(rig)
-
-
-def test_fix_rounds_spent_test_failed_nothing_moved(make, tmp_path):
-    _listed(tmp_path)
-    rig = make([result_round('bad'), [write(f'out/{LISTED_OUTPUT}', 'a,b'), *result_round('worse')]],
-               want='result', test=True, fix_rounds=1)
-    code, record = rig.go()
-    assert (code, record['state'], record['reason']) == (1, 'failed', 'test-failed')
-    assert record['rounds'] == 2 and len(rig.calls()) == 2
-    assert (record['result']['testExit'], record['result']['error']) == (3, 'test-failed')
-    assert [item['name'] for item in record['result']['outputs']] == [None, 'result.csv']
-    assert (rig.folder / 'out' / 'result.csv').read_text(encoding='utf-8') == 'worse'
-    assert not os.path.lexists(rig.config['resultDir'])
     assert COLUMN not in _shown_text(rig)
 
 

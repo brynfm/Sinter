@@ -330,3 +330,54 @@ def test_the_shim_passes_private_when_present(tmp_path):
     assert passed == ['--clone', config['clone'], '--brief', config['brief'], '--private', private]
     for bad in ('runs/x.private.json', None, 7):
         assert shim_answer(tmp_path, {**config, 'private': bad}) == {'block': True, 'reason': f'{UNAVAILABLE}: config'}
+
+
+# --- fix round 1 (review C1, I1, M1) ---
+
+
+def keep_case(guard, monkeypatch):
+    """darwin: POSIX realpath keeps the given case while the volume folds it; settle stubbed to keep case here."""
+    monkeypatch.setattr(guard, '_settle', lambda path, windows: os.path.abspath(path))
+    monkeypatch.setattr(guard.core, 'settle', lambda path, windows: os.path.abspath(path))
+
+
+def ask_on(guard, rig, platform, tool, source, **tool_input):
+    run = guard.PrivateRun(str(rig.folder), str(source), 'machine')
+    return guard.judge({'toolName': tool, 'input': tool_input}, str(rig.folder), str(rig.brief), platform,
+                       private=run, store=NoTrustedStore('absent'))
+
+
+def test_darwin_case_variants_of_the_private_folder_refused(guard, rig, monkeypatch):
+    keep_case(guard, monkeypatch)
+    agent = rig.state / 'Private' / f'{RUN}.agent'
+    for raw in (str(rig.state / 'PRIVATE' / 'j7-2' / 'secret.txt'), str(agent / 'models.json')):
+        assert_denied(ask_on(guard, rig, 'darwin', 'read', rig.tmp, path=raw))
+    assert_denied(ask_on(guard, rig, 'darwin', 'write', rig.tmp, path=str(agent / 'auth.json'), content='{}'))
+    assert_denied(ask_on(guard, rig, 'darwin', 'grep', rig.tmp, pattern='x', path=str(rig.tmp / 'PISTATE')))
+
+
+def test_search_over_a_git_entry_refused(guard, rig):
+    (rig.data / 'sub' / '.git').mkdir()
+    (rig.data / 'sub' / '.git' / 'config').write_text('[remote]\n', encoding='utf-8')
+    store = ConfirmingStore()
+    for tool, extra in (('grep', {'pattern': 'A'}), ('find', {'pattern': '*.csv'}), ('ls', {})):
+        assert_denied(ask(guard, rig, tool, rig.data, 'machine', store, path=str(rig.data), **extra))
+    (rig.project / 'other' / '.git').write_text('gitdir: elsewhere\n', encoding='utf-8')  # a worktree's .git file
+    assert_denied(ask(guard, rig, 'grep', rig.project, 'machine', store, pattern='A', path=str(rig.project / 'other')))
+    clients = rig.data / 'clients'
+    assert_allowed(ask(guard, rig, 'grep', rig.data, 'machine', store, pattern='A', path=str(clients)), clients)
+
+
+def test_search_over_an_unmarked_file_refused_as_its_read(guard, rig):
+    nested = rig.project / 'nested'
+    (nested / '.claude').mkdir(parents=True)
+    (nested / '.claude' / 'privacy.json').write_text(json.dumps({'private': [{'path': 'docs', 'level': 'own'}]}),
+                                                     encoding='utf-8')
+    (nested / 'docs').mkdir()
+    (nested / 'docs' / 'd.txt').write_text('d\n', encoding='utf-8')
+    (nested / 'notes.txt').write_text('n\n', encoding='utf-8')
+    store = ConfirmingStore()
+    assert_allowed(ask(guard, rig, 'read', nested, 'org', store, path=str(nested / 'docs' / 'd.txt')), nested / 'docs' / 'd.txt')
+    assert_denied(ask(guard, rig, 'read', nested, 'org', store, path=str(nested / 'notes.txt')))
+    assert_denied(ask(guard, rig, 'grep', nested, 'org', store, pattern='n', path=str(nested)))
+    assert_allowed(ask(guard, rig, 'grep', nested, 'org', store, pattern='d', path=str(nested / 'docs')), nested / 'docs')
