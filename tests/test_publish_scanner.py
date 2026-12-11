@@ -55,7 +55,7 @@ def test_publish_loader_imports_siblings():
     assert 'outside_hook_privacy' in sys.modules
     assert checks._prepush().SHARED_URL_KEY == 'sinter.sharedUrl'
     assert checks._prepush().KEYS is scanner.KEYS  # one source
-    assert callable(checks._metadata)  # Task 11's module: the loader only, never called yet
+    assert callable(checks._metadata)  # Task 11's module: loaded by `--repo` publishes only (PF9)
 
 
 def test_check_files_hold_scanner_modules():

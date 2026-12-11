@@ -39,7 +39,7 @@ CHECK_FILES = ('sinterlib/publish.py', 'sinterlib/publish_checks.py', 'sinterlib
                'skills/sessions/skill/privacy_text.py', 'skills/sessions/skill/outside_hook_privacy.py',
                'skills/sessions/skill/outside_hook_core.py', 'skills/sessions/skill/privacy_hooks.py',
                'skills/sessions/skill/privacy_hooks_install.py', 'skills/sessions/skill/privacy_commits.py',
-               'skills/sessions/skill/privacy_config.py')
+               'skills/sessions/skill/privacy_config.py', 'skills/sessions/skill/privacy_metadata.py')
 CAUSE_PREFIXES = ('!', 'error:', 'fatal:', 'remote:')
 PLAIN_ARGUMENT = re.compile(r'[A-Za-z0-9_./:@%+=,-]+')
 
@@ -210,7 +210,8 @@ def _flow(sinter: Path, url: str, names: list[str], terms: list[tuple[str, str]]
     lines, totals = _plan_lines(o, names, terms)
     lines += checks.mask_reasons(gated, names, terms)
     c2, c3 = checks.content_clean(o, names, terms, allow_binary, emails=None if project is None else project.emails,
-                                  metadata=project is not None)
+                                  metadata=project is not None,
+                                  allow_patterns=() if project is None else project.binaries)
     c5 = checks.identity_exact(o, names=names, terms=terms)
     results = [('C1', checks.tree_matches(o, names=names, terms=terms)),
                ('C1b', checks.top_level_known(o, new_top, names=names, terms=terms)), ('C2', c2), ('C3', c3),

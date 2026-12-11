@@ -546,13 +546,16 @@ def _scan_blob(scanner: ModuleType, data: bytes, lists: _Lists) -> BlobScan:
 
 def content_clean(o: Outgoing, names: list[str], terms: list[tuple[str, str]], allow_binary: list[str], *,
                   binary_rule: bool = True, blob_findings: dict[str, BlobScan] | None = None,
-                  emails: Sequence[str] | None = None, metadata: bool = False) -> tuple[list[str], list[str]]:
+                  emails: Sequence[str] | None = None, metadata: bool = False,
+                  allow_patterns: Sequence[str] = ()) -> tuple[list[str], list[str]]:
     """C2 (names, run-time terms, binaries; with `emails`, an allow list, D11 addresses too) and C3 (keys) over every
     blob, path and archive member of the outgoing tree and the message. `blob_findings`: a caller's dict, blob id ->
     that blob's scan (kept across calls for one fixed names/terms/emails set): a blob already in it is neither read
-    nor scanned again. Paths, message and the binary rule are always per call. `metadata`: D19 fields, `--repo` only
-    (plan PF9); j277 Task 11 wires it to `_metadata()`: no field read yet."""
+    nor scanned again. Paths, message and the binary rule are always per call. `metadata` (`--repo` only, plan PF9):
+    each blob's D19 fields through privacy_metadata; `allow_patterns` (privacy.json allow.binaries) allow a binary as
+    `allow_binary` does. A blob unchanged since the shared tip, or allowed, is never `not fully checked`."""
     scanner = _scanner()
+    meta = _metadata() if metadata else None
     lists = _lists(names, terms, scanner, emails)
     c2: list[str] = [] if names else ['C2 no private-names list']
     c3: list[str] = []
@@ -577,10 +580,16 @@ def content_clean(o: Outgoing, names: list[str], terms: list[tuple[str, str]], a
         found, state = cache[entry.object]
         for suffix, number, kind in found:
             add(f'{where}{suffix}', [(number, kind)])
+        allowed = entry.path in allow_binary or (meta is not None and meta.allowed(entry.path, allow_patterns))
+        if meta is not None:
+            if entry.object not in blobs:  # scanned by an earlier call (blob_findings): bytes not fetched here
+                blobs.update(_objects(o.repo, [entry.object], 'blob'))
+            published = shared.get(entry.path) == entry.object  # on the shared tip already: not `not fully checked`
+            c2 += [f'C2 {reason}' for reason in meta.refusals(where, blobs[entry.object], lists.matcher,
+                                                               allowed=allowed or published)]
         if state == UNREADABLE:  # content no check read: refused whatever the binary rule or allow list says
             c2.append(f'C2 {where}: archive not fully readable')
-        elif (state == BINARY and binary_rule and shared.get(entry.path) != entry.object
-                and entry.path not in allow_binary):
+        elif state == BINARY and binary_rule and shared.get(entry.path) != entry.object and not allowed:
             c2.append(f'C2 {where}: other binary, new or changed since the shared tip; allow with --allow-binary {where}')
     add('message', list(_findings(scanner, o.message, lists)))
     return (list(dict.fromkeys(_shown(reason, scanner, lists) for reason in c2)),

@@ -41,6 +41,7 @@ class Project:
     identity: str  # `Name <email>`: author and committer of each publish commit
     owner_only: tuple[str, ...]
     emails: tuple[str, ...]  # allow.emails (D11)
+    binaries: tuple[str, ...]  # allow.binaries: patterns (P10) allowed as --allow-binary is (D19)
     config_changed: bool  # `--config-changed` given (the terminal gate ran before any network step)
 
 
@@ -96,11 +97,13 @@ def open_project(root: Path, config: dict[str, Any], env: Mapping[str, str], *, 
                       'committed one).')
     allow = config.get('allow', {})
     emails = allow.get('emails', []) if isinstance(allow, dict) else None
+    binaries = allow.get('binaries', []) if isinstance(allow, dict) else None
     owner_only = config.get('owner_only', [])
-    if not _strings(emails) or not _strings(owner_only):
-        raise Refusal('Refused: privacy.json allow.emails or owner_only is not a list of texts: fix it first.')
+    if not _strings(emails) or not _strings(binaries) or not _strings(owner_only):
+        raise Refusal('Refused: privacy.json allow.emails, allow.binaries or owner_only is not a list of texts: fix '
+                      'it first.')
     return Project(root, home_shown(root, env), dict(config), source_ref, source, _identity(config),
-                   tuple(owner_only), tuple(emails), config_changed)
+                   tuple(owner_only), tuple(emails), tuple(binaries), config_changed)
 
 
 def _strings(value: object) -> bool:
