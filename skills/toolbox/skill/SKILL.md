@@ -29,9 +29,9 @@ Steps:
    this machine; what this machine lacks; "Cost and trust". Ask. A missing prerequisite (Node, a JDK, an engine) is
    the user's machine: give the install command for their own terminal, never run it unasked.
 5. On yes: the entry's "Setup", from the project root, local scope only (`.claude/settings.local.json`: this project,
-   this machine; nothing committed, no plugin or skill user-wide; a program an entry puts on the machine, such as a
-   CLI, or a workspace it clones beside the project, only on that yes). Then the session restarts (VS Code: reload the window) to load it; run the entry's "Check"
-   in the new session before relying on it.
+   this machine; nothing committed, no plugin or skill user-wide; a program or a workspace beside the project only
+   on that yes). Then the session restarts (VS Code: reload the window) to load it; run the entry's "Check" in the
+   new session before relying on it (a workspace: in a new session opened in its folder).
 6. Note it in the project the way its knowledge rules say (CLAUDE.md or its knowledge base): which tool is on, for
    what, and the entry's "Remove" line.
 7. Work finished and not coming back: offer "Remove".

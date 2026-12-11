@@ -115,3 +115,14 @@ def test_blender_skills_copies_sinters_checked_folders_and_never_runs_upstreams_
         assert skill in text, skill
     trust = (SKILL / 'tools' / 'blender-skills.md').read_text(encoding='utf-8').split('\n## Cost and trust\n')[1]
     assert 'run_in_blender.py' in trust and 'allow' in trust
+
+
+def test_openmontage_setup_keeps_its_must_says():
+    # j459 security read section 5: AGPL workspace beside the project, pinned, never a skill copy in the project
+    text = setup(SKILL / 'tools' / 'openmontage.md')
+    musts = ['d56b9ab8d55af571f53b13f74257dd8e2929bc74', 'npm ci', '.git/info/exclude', 'allow_unsafe_code',
+             '.claude/rules/sinter-openmontage.md', 'API key', '../<project>-openmontage', 'Never `make hyperframes-warm`',
+             '.venv\\Scripts\\python.exe']
+    assert [must for must in musts if must not in text] == []
+    assert BESIDE_THE_PROJECT.search(text) and '.claude/skills/' not in text  # the workspace branch, not a skill copy
+    assert not re.search(r'Scripts.Activate', text)  # default policy refuses it; pip then hits global Python

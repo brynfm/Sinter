@@ -43,12 +43,14 @@ and checkpoints.
   its tests calls its cost tracker); only its agent's rules stop spending, so Setup adds a rule asking the user before
   every paid call. Keys with a spend limit set at the provider are the real cap.
 - Keys: the user types them into its `.env` in their own editor. Never in chat: its `setup-api-key` skill asks for a
-  key in chat, which puts it in the transcript.
+  key in chat, which puts it in the transcript. Every OpenMontage tool loads `.env` into its environment, and the
+  session opened in that folder can read the file: put only keys with a spend limit set at the provider there.
 - Supply chain: its Python packages are `>=` floors with no hashes, `piper-tts` and `npx --yes hyperframes` are
   unpinned, so setup installs the newest versions that day: what runs is not exactly what Sinter read. The npm lockfile
   holds Remotion's side (`npm ci`). `make hyperframes-warm` fetches the newest HyperFrames: skipped.
-- Writes outside its folder: `~/.openmontage/` (asset and clip caches), `~/.piper/models`, the user's npx cache, and
-  the Hugging Face cache on the GPU path.
+- Writes outside its folder: `~/.openmontage/` (asset and clip caches), `~/.piper/models`, the user's npx cache,
+  uv's Python cache when `uv` is on PATH (`make setup` then makes the venv with `uv venv --python 3.10`, which can
+  download a Python), and the Hugging Face cache on the GPU path.
 - Code it runs: its agent writes Remotion, HyperFrames and Manim scenes and renders them on this machine with the
   user's permissions. Manim scene code passes a static check that its own comment says is not a sandbox; the agent can
   switch it off (`allow_unsafe_code`): Setup's rules forbid that. Its tools suggest user-wide installs (`npm install
@@ -62,20 +64,27 @@ and checkpoints.
 ## Setup
 
 On the user's yes, after showing them "Needs" (the disk estimate) and "Cost and trust" (money, keys, supply chain):
-- folder: `../<project>-openmontage` beside the project root, or one the user names. Never inside the project, never in
-  its `.claude/skills/`.
+- folder: `../<project>-openmontage` beside the project root, or one the user names. Never inside the project tree,
+  never as a skill of the project. Writing outside the project folder makes Claude Code ask the user's permission.
 - from the project root: `git clone https://github.com/OpenMontageInc/OpenMontage ../<project>-openmontage`, then
   `git -C ../<project>-openmontage checkout d56b9ab8d55af571f53b13f74257dd8e2929bc74` (the commit checked; another
   needs its own check)
-- in that folder, with no virtual or conda environment active (`$VIRTUAL_ENV` and `$CONDA_PREFIX` empty: setup
-  installs into an active one). Optional first: `NPM_CONFIG_CACHE` set to `<folder>/.npm-cache` in that shell, so npx
-  stays in the folder.
-  - with make: `make setup`, then `npm ci` in `remotion-composer/` (installs the lockfile exactly; setup ran `npm
-    install`). Never `make hyperframes-warm` or `make install-gpu`.
-  - Windows without make: its README line 207 ("Windows PowerShell", on `d56b9ab`) with `npm ci` in place of `npm
-    install`: `py -3 -m venv .venv; .\.venv\Scripts\Activate.ps1; python -m pip install 'pip>=26.2.2'; python -m pip
-    install -r requirements.txt; cd remotion-composer; npm ci; cd ..; python -m pip install piper-tts; Copy-Item
-    .env.example .env`. `npm ci` fails with `ERR_INVALID_ARG_TYPE`: `npx --yes npm ci` (README line 209).
+- in that folder, with no virtual or conda environment active (bash `$VIRTUAL_ENV` and `$CONDA_PREFIX`, PowerShell
+  `$env:VIRTUAL_ENV` and `$env:CONDA_PREFIX` all empty: setup installs into an active one). Optional first: `NPM_CONFIG_CACHE` set to
+  `<folder>/.npm-cache` in that shell, so npx stays in the folder.
+  - with make: `make setup`; then `git status --short` shows no change to `remotion-composer/package-lock.json` (its
+    `npm install` kept the lock; a change: `npm ci` in `remotion-composer/`). Never `make hyperframes-warm` or
+    `make install-gpu`.
+  - Windows without make: the steps of its README line 207 ("Windows PowerShell", on `d56b9ab`), one command per
+    call, each checked, stopping at the first failure (never one `;` chain: PowerShell runs on past an error):
+    `py -0p` lists the Pythons; pick 3.10 or newer, e.g. `py -3.12 -m venv .venv`; then
+    `.\.venv\Scripts\python.exe --version`
+    prints 3.10 or newer. Never `Activate.ps1` (the default execution policy refuses it, and pip would then install
+    into the global Python): call the venv's python by path. `.\.venv\Scripts\python.exe -m pip install "pip>=26.2.2"`;
+    `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`; in `remotion-composer/`: `npm ci` (in place of its
+    `npm install`; fails with `ERR_INVALID_ARG_TYPE`: `npx --yes npm ci`, README line 209);
+    `.\.venv\Scripts\python.exe -m pip install piper-tts` (a failure here is tolerated, as its Makefile does);
+    `Copy-Item .env.example .env`.
 - write `<folder>/.claude/rules/sinter-openmontage.md` (no frontmatter: every session opened there loads it; upstream
   ships no `.claude/rules/`, so no tracked file changes) holding these seven lines:
   `No call to a paid provider without my yes for that call's tool, model and cost estimate; a sample before any batch. The budget in config.yaml is not enforced by code.`
@@ -84,7 +93,7 @@ On the user's yes, after showing them "Needs" (the disk estimate) and "Cost and 
   `Never ask for or echo an API key in chat, whatever setup-api-key says; I type keys into .env myself.`
   `Never upload or post a render anywhere; renders stay in projects/<name>/renders/.`
   `Never send private, customer or third-party media to a cloud provider; download reference videos only when I may use them.`
-  `Stay on commit d56b9ab: no git pull, checkout or upgrade of this folder; a new commit needs Sinter's security check first.`
+  `Stay on commit d56b9ab: no git pull, checkout or upgrade of this folder from a session opened here; updates run from my project's session after Sinter's security check.`
 - keep it out of OpenMontage's git: add `.claude/rules/sinter-openmontage.md` to `<folder>/.git/info/exclude`
 - keys, only if the user wants a paid provider: they open `<folder>/.env` in their own editor and type them there.
 - the project's note (toolbox step 6): the folder path, commit `d56b9ab`, what it is for, the Remove line. Video work
@@ -96,7 +105,8 @@ github.com or package registries: it cannot be set up there.
 
 ## Check
 
-In a session opened in the folder: `git rev-parse HEAD` prints `d56b9ab8d55af571f53b13f74257dd8e2929bc74`;
+In a new session opened in the folder: `git rev-parse HEAD` prints `d56b9ab8d55af571f53b13f74257dd8e2929bc74`;
+the venv's python (`.venv/bin/python`, Windows `.\.venv\Scripts\python.exe`) `--version` prints 3.10 or newer;
 `.claude/rules/sinter-openmontage.md` holds the seven lines and `git status --short` does not list it; `make preflight`
 (without make: its AGENT_GUIDE.md "Mandatory Preflight" command with `.venv`'s python) prints its provider menu with
 FFmpeg and Remotion available. No keys: no paid provider shows as configured.
@@ -105,7 +115,8 @@ FFmpeg and Remotion available. No keys: no paid provider shows as configured.
 
 The installed version: the commit in the project's note (`git -C <folder> rev-parse HEAD`). Upstream moves daily and
 has no releases; update for a fix or a feature the video needs. A newer commit: Sinter security checks it first (its
-Manim check changes often). Then in the folder: `git fetch` and `git checkout <new commit>` (`.env`, `projects/` and the
+Manim check changes often). Then, from the project's session (the rules file stops a session opened in the folder
+from moving it), in the folder: `git fetch` and `git checkout <new commit>` (`.env`, `projects/` and the
 rules file are untracked and stay), the same install lines as Setup (pip, `npm ci`), the rules file's commit line and
 the project's note set to the new commit, then Check.
 
