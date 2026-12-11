@@ -186,6 +186,19 @@ def test_pi_route_holds_the_exception_the_run_and_the_marks():
     assert '--want ' + '|'.join(constant('WANTS')) in route
 
 
+def test_pi_route_result_place_and_level_match_the_code():
+    """result_dir: outside every project beside the file, no mark; a project file needs a folder mark. gate: no level
+    flag, unmarked = restricted; a named level only through a mark, inside a project. Output names can be withheld."""
+    route = flat(PI_ROUTE.read_text(encoding='utf-8'))
+    for phrase in ("file outside every project: beside the file, `<file's folder>/pi-out/<run>/`; no mark needed",
+                   '`<nearest marked folder>/pi-out/<run>/`', 'under a file or glob mark only: `refused-out`',
+                   'Path under no mark, in a project or outside every project (rule 5): `restricted`, always',
+                   'No level flag on the run', 'marks exist only inside a project', '`restricted` holds',
+                   'an open job of this session', 'is withheld; its size and rows stay'):
+        assert phrase in route, phrase
+    assert 'Needs the file\'s folder marked' not in route and "that level's rule" not in route
+
+
 def test_pi_route_never_offers_test_on_a_private_run():
     route = PI_ROUTE.read_text(encoding='utf-8')
     assert '--test' not in route.replace('No `--test`', '')

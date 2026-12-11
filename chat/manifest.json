@@ -2022,7 +2022,7 @@
       "variant": "chat/skills/private-data/SKILL.md",
       "variant_of": "skills/private-data/skill/SKILL.md",
       "pins": {
-        "skills/private-data/skill/SKILL.md": "0c4b6188ec3bde52d517c801f8cac1bd244fe22dd7c3c087c3dfb99d02152bde"
+        "skills/private-data/skill/SKILL.md": "4fab31ad71ce8710bf486c405b842d67d577561f3c43f4de232a38cbe6ac62eb"
       },
       "needs": [
         "stacks"

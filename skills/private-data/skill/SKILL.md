@@ -55,7 +55,7 @@ Same steps.
 - `hand_out.py` writes to a folder the user names; never a guess.
 - Stand-in's path comes from the user.
 - Real file's folder is never listed or read, even when it is in reach.
-- Real file in a project folder -> offer to mark it: the sessions skill's `privacy mark <path>` at the default
+- Real file inside a project -> offer to mark its folder: the sessions skill's `privacy mark <folder>` at the default
   `restricted` (gitignored, Read denied, CLAUDE.md block). A lower level only on the user's word; never suggest
   lowering. Marked = private at any level: Claude reads none.
 - Pi route: `pi models` lists a local model, or the machine privacy store trusts one -> read
