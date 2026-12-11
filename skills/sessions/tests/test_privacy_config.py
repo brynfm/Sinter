@@ -7,7 +7,7 @@ import pytest
 
 import privacy_config
 import privacy_scan
-from outside_hook_privacy import CONFIG, read_config
+from outside_hook_privacy import CONFIG, ConfigUnreadable, read_config
 
 pytestmark = pytest.mark.usefixtures('privacy_git')
 
@@ -112,3 +112,69 @@ def test_write_is_whole_file(repo):
     assert read_config(repo) == config
     assert sorted(item.name for item in path.parent.iterdir()) == ['privacy.json']  # no temp file left
     assert privacy_config.write_config(repo / 'fresh', config) == (repo / 'fresh' / CONFIG).read_bytes()
+
+
+# -- T4 review M1: fail-closed and exactness paths --------------------------------------------------------------------
+
+def test_identity_compare_is_case_exact(repo):
+    config = privacy_config.new_config('Lantern Works')
+    privacy_config.write_config(repo, config)
+    git(repo, 'config', '--local', 'user.name', 'Quillon')
+    git(repo, 'config', '--local', 'user.email', 'q@x.invalid')
+    git(repo, 'config', '--local', 'sinter.privacy.realIdentity', 'true')
+    for ident in ('quillon <q@x.invalid>', 'Quillon <Q@x.invalid>', 'lantern works <lantern-works@example.invalid>',
+                  'Lantern Works <LANTERN-WORKS@example.invalid>'):
+        assert not privacy_config.identity_ok(repo, ident), ident
+
+
+@pytest.mark.parametrize('value', ['false', 'no', 'off', '0', '', 'True1', 'enabled'])
+def test_real_identity_off_unless_flag_reads_true(repo, value):
+    git(repo, 'config', '--local', 'user.name', 'Quillon')
+    git(repo, 'config', '--local', 'user.email', 'q@x.invalid')
+    git(repo, 'config', '--local', 'sinter.privacy.realIdentity', value)
+    assert privacy_config.real_identity(repo) is None
+    assert not privacy_config.identity_ok(repo, 'Quillon <q@x.invalid>')
+
+
+@pytest.mark.parametrize('content', [None, b'{"version": 1}', b'{"identity": {"name": "Lantern Works"}}',
+                                     b'{"identity": {"name": "", "email": "a@example.invalid"}}'])
+def test_no_identity_accepts_only_the_flagged_real_pair(repo, content):
+    if content is not None:
+        (repo / CONFIG).parent.mkdir(parents=True)
+        (repo / CONFIG).write_bytes(content)
+    with pytest.raises(privacy_config.IdentityMissing):
+        privacy_config.set_identity(repo)
+    with pytest.raises(privacy_config.IdentityMissing):
+        privacy_config.config_identity(repo)
+    assert not privacy_config.identity_ok(repo, 'Lantern Works <lantern-works@example.invalid>')
+    git(repo, 'config', '--local', 'user.name', 'Quillon')
+    git(repo, 'config', '--local', 'user.email', 'q@x.invalid')
+    assert not privacy_config.identity_ok(repo, 'Quillon <q@x.invalid>')
+    git(repo, 'config', '--local', 'sinter.privacy.realIdentity', 'true')
+    assert privacy_config.identity_ok(repo, 'Quillon <q@x.invalid>')
+    assert not privacy_config.identity_ok(repo, 'Lantern Works <lantern-works@example.invalid>')
+
+
+@pytest.mark.parametrize('content', [b'{not json', b'["a list"]', b'\xff\xfe'])
+def test_unreadable_config_propagates(repo, content):
+    (repo / CONFIG).parent.mkdir(parents=True)
+    (repo / CONFIG).write_bytes(content)
+    for call in (lambda: privacy_config.identity_ok(repo, 'Quillon <q@x.invalid>'),
+                 lambda: privacy_config.set_identity(repo), lambda: privacy_config.config_identity(repo)):
+        with pytest.raises(ConfigUnreadable):
+            call()
+
+
+def test_git_failure_raises_scan_failed(repo, monkeypatch):
+    def failed(*args, **kwargs):
+        return subprocess.CompletedProcess(args, 128, b'', b'fatal: bad config line 1\n')
+
+    def missing(*args, **kwargs):
+        raise FileNotFoundError('git')
+
+    for fake in (failed, missing):
+        monkeypatch.setattr(privacy_config.subprocess, 'run', fake)
+        with pytest.raises(privacy_scan.ScanFailed):
+            privacy_config.real_identity(repo)
+        with pytest.raises(privacy_scan.ScanFailed):
+            privacy_config.identity_ok(repo, 'Quillon <q@x.invalid>')
